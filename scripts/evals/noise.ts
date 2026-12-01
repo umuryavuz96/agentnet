@@ -7,7 +7,7 @@ const brain = arg("--brain")!, n = Number(arg("--repeat", "6")), home = arg("--h
 const tasks = (arg("--tasks", "verifier-seed-sum,verifier-seed-clean,verifier-seed-order")!).split(",");
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
 const sd = (a: number[]) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
-if (process.argv.includes("--run")) for (const id of tasks) for (let k = 1; k <= n; k++) runOnce(findTask(id, home), brain, null, "sonnet", "AA", k, home);
+if (process.argv.includes("--run")) for (const id of tasks) for (let k = 1; k <= n; k++) await runOnce(findTask(id, home), brain, null, "sonnet", "AA", k, home);
 const d = openResults(home);
 let band = 0, flips = 0, total = 0;
 console.log("task\truns\tpass\tcost mean\tcost CV\twall mean ms\todd-vs-even cost diff");

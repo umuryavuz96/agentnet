@@ -54,6 +54,46 @@ describe("pick-model", () => {
     await cli(a, { AGENTNET_HOME: home, MODEL_ROUTING_LOG: join(t, "y.jsonl") });
     expect(existsSync(join(t, "y.jsonl"))).toBe(true);
   });
+  describe("per-window stop lines", () => {
+    const base = ["pick-model", "--role", "backend-1", "--scope", "2", "--novelty", "1", "--risk", "0", "--no-log"];
+    const withCfg = (reserve: Record<string, unknown>) => {
+      const home = tmp("an-data-"); mkdirSync(join(home, "config"));
+      writeFileSync(join(home, "config", "model-routing.json"), JSON.stringify({ usage: { modes: { reserve } } }));
+      return home;
+    };
+    test("default 95 per window: the 5-hour window stops at 96 although the week is low", async () => {
+      const r = await cli([...base, "--windows", "five_hour=96,seven_day=10"]);
+      expect([r.code, r.out.startsWith("mode=reserve")]).toEqual([2, true]);
+      expect(r.err).toContain("5-hour window 96% >= its stop line 95");
+      expect((await cli([...base, "--windows", "five_hour=94,seven_day=94"])).code).toBe(0);
+    });
+    test("each window has its own line, and no 90 floor", async () => {
+      const home = withCfg({ five_hour: { value: 99 }, seven_day: { value: 60 } });
+      const r = await cli([...base, "--windows", "five_hour=96,seven_day=61"], { AGENTNET_HOME: home });
+      expect(r.code).toBe(2); expect(r.err).toContain("weekly window 61% >= its stop line 60");
+      expect((await cli([...base, "--windows", "five_hour=98,seven_day=59"], { AGENTNET_HOME: home })).code).toBe(0);
+      expect(r.err).not.toContain("WARNING");
+    });
+    test("an old single min_pct becomes both lines", async () => {
+      const home = withCfg({ min_pct: { value: 97 } });
+      expect((await cli([...base, "--windows", "five_hour=96,seven_day=96"], { AGENTNET_HOME: home })).code).toBe(0);
+      const r = await cli([...base, "--windows", "five_hour=10,seven_day=97"], { AGENTNET_HOME: home });
+      expect(r.code).toBe(2); expect(r.err).toContain("stop line 97");
+    });
+    test("usage-limit.json overrides both lines until it expires", async () => {
+      const f = join(tmp("an-lim-"), "usage-limit.json");
+      writeFileSync(f, JSON.stringify({ limit: 60, until: Date.now() / 1000 + 3600, why: "t" }));
+      const r = await cli([...base, "--windows", "five_hour=70,seven_day=10"], { AGENTNET_USAGE_LIMIT_FILE: f });
+      expect(r.code).toBe(2); expect(r.err).toContain("(temporary override)");
+      writeFileSync(f, JSON.stringify({ limit: 60, until: Date.now() / 1000 - 1 }));
+      expect((await cli([...base, "--windows", "five_hour=70,seven_day=10"], { AGENTNET_USAGE_LIMIT_FILE: f })).code).toBe(0);
+    });
+    test("a bare --usage number meets the lower line; a bad --windows is refused", async () => {
+      const home = withCfg({ five_hour: { value: 99 }, seven_day: { value: 80 } });
+      expect((await cli([...base, "--usage", "85"], { AGENTNET_HOME: home })).code).toBe(2);
+      expect((await cli([...base, "--windows", "hourly=5"])).code).toBe(1);
+    });
+  });
 });
 
 describe("join", () => {
@@ -233,7 +273,7 @@ describe("serve", () => {
   for (const sig of ["SIGTERM", "SIGINT"] as const) test(`${sig} to agentnet serve stops the server child`, async () => {
     const port = freePort();
     const p = Bun.spawn([process.execPath, "run", "src/cli.ts", "serve"], { cwd: REPO, stdout: "ignore", stderr: "ignore",
-      env: { PATH: process.env.PATH ?? "", HOME: tmp("an-home-"), AGENTNET_HOME: tmp("an-data-"), AGENTNET_PORT: String(port), AGENTNET_SWEEP: "0" } });
+      env: { PATH: process.env.PATH ?? "", HOME: tmp("an-home-"), AGENTNET_HOME: tmp("an-data-"), AGENTNET_PORT: String(port), AGENTNET_SWEEP: "0", AGENTNET_AUTH_CHECK: "0" /* a spawned server never asks the real Claude Code */ } });
     let up = false;
     for (let i = 0; i < 100 && !up; i++) { up = await listening(port); if (!up) await Bun.sleep(100); }
     expect(up).toBe(true);

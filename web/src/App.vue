@@ -26,6 +26,7 @@ import { foldTransition, isFoldKey, readCollapsed, writeCollapsed } from "./side
 import Evals from "./pages/Evals.vue";
 import UpdatePill from "./components/UpdatePill.vue";
 import CommandPalette from "./components/CommandPalette.vue";
+import { useOldDesktop } from "./oldDesktop";
 
 const em = readEmbed(location.search);
 const COMPONENTS: Record<Page, Component> = { agents: Agents, asks: Asks, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, evals: Evals, settings: Settings };
@@ -114,6 +115,8 @@ const onKey = (e: KeyboardEvent) => {
 onMounted(() => { if (!em.embed) { void checkHealth(); timer = setInterval(checkHealth, 30_000); } addEventListener("keydown", onKey); });
 onBeforeUnmount(() => { clearInterval(timer); removeEventListener("keydown", onKey); mq.removeEventListener("change", applyTheme); });
 watch(page, () => { menu.value = false; });
+// the desktop app's menus
+useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () => !compact.value, toggleSide, palette });
 </script>
 
 <template>
@@ -160,7 +163,7 @@ watch(page, () => { menu.value = false; });
 .embed .body{grid-row:1;padding:12px}
 .body > :deep(*){min-height:0}
 .fixed .body{overflow:hidden}
-.fixed .body > :deep(.anv),.fixed .body > :deep(.wt),.fixed .body > :deep(.fp),.fixed .body > :deep(.hk),.fixed .body > :deep(.rp),.fixed .body > :deep(.st){flex:1}
+.fixed .body > :deep(.cd),.fixed .body > :deep(.anv),.fixed .body > :deep(.wt),.fixed .body > :deep(.fp),.fixed .body > :deep(.hk),.fixed .body > :deep(.rp),.fixed .body > :deep(.st){flex:1}
 .pg-enter-active,.pg-leave-active{transition:opacity .14s var(--ease)}
 .pg-enter-from,.pg-leave-to{opacity:0}
 .sh-enter-active,.sh-leave-active{transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .2s var(--ease)}

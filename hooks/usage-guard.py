@@ -12,8 +12,16 @@ Usage data (the fresher of the two, ignored when older than AGENTNET_USAGE_MAX_A
      ({"ts": <s>, "windows": {"five_hour": {"used": <0-100>, "resets_at": <s>}}})
 No data, stale data or any error: the call passes (fail open).
 
+Stop line per window (five_hour, seven_day), first match wins:
+  1. a temporary override, $AGENTNET_USAGE_LIMIT_FILE or ~/.claude/hooks/state/usage-limit.json
+     ({"limit": <50-99>, "until": <epoch s>, "why": "..."}), for both windows until "until" passes
+  2. AGENTNET_USAGE_LIMIT, one percent for both windows
+  3. agentnet's routing config usage.modes.reserve.<window> ($AGENTNET_ROUTING_FILE, $MODEL_ROUTING_FILE or
+     $AGENTNET_HOME/config/model-routing.json); an old single reserve.min_pct counts for both windows
+  4. 95 for each window
+Each line is clamped to 50-99.
+
 Env:
-  AGENTNET_USAGE_LIMIT     percent at which heavy work stops, default 90
   AGENTNET_USAGE_MAX_AGE_H ignore older snapshots, default 3
   AGENTNET_USAGE_OVERRIDE  override file, default $AGENTNET_HOME/state/usage-override.
                            Touch it to let heavy work through for 2 hours.
@@ -30,6 +38,7 @@ HEAVY_BASH = re.compile(
     re.I,
 )
 NAMES = {"five_hour": "5-hour", "seven_day": "weekly"}
+LINE_MIN, LINE_MAX, LINE_DEFAULT = 50.0, 99.0, 95.0
 
 
 def num(x, d=None):
@@ -58,6 +67,29 @@ def snapshots():
     if isinstance(s, dict) and isinstance(s.get("windows"), dict):
         out.append((num(s.get("ts"), 0), [(k, num(w.get("used"), 0), num(w.get("resets_at"))) for k, w in s["windows"].items() if isinstance(w, dict)]))
     return out
+
+
+def clamp(x):
+    n = num(x)
+    return LINE_DEFAULT if n is None else max(LINE_MIN, min(LINE_MAX, n))
+
+
+def value(node):
+    return node.get("value") if isinstance(node, dict) else node
+
+
+def stop_lines(now):
+    """({window: line}, note): the override file, then the env, then the routing config, then 95."""
+    o = load(os.environ.get("AGENTNET_USAGE_LIMIT_FILE") or os.path.expanduser("~/.claude/hooks/state/usage-limit.json"))
+    if isinstance(o, dict) and (num(o.get("until"), 0) or 0) > now and num(o.get("limit")) is not None:
+        return {k: clamp(o["limit"]) for k in NAMES}, " (temporary override)"
+    if num(os.environ.get("AGENTNET_USAGE_LIMIT")) is not None:
+        return {k: clamp(os.environ["AGENTNET_USAGE_LIMIT"]) for k in NAMES}, ""
+    cfg = load(os.environ.get("AGENTNET_ROUTING_FILE") or os.environ.get("MODEL_ROUTING_FILE") or os.path.join(HOME, "config", "model-routing.json"))
+    r = (((cfg or {}).get("usage") or {}).get("modes") or {}).get("reserve") if isinstance(cfg, dict) else None
+    r = r if isinstance(r, dict) else {}
+    old = value(r.get("min_pct"))
+    return {k: clamp(value(r[k]) if k in r else old) for k in NAMES}, ""
 
 
 def log(rec):
@@ -89,18 +121,19 @@ def main():
             return 0
     except OSError:
         pass
-    limit = num(os.environ.get("AGENTNET_USAGE_LIMIT"), 90.0)
+    lines, note = stop_lines(now)
     max_age = num(os.environ.get("AGENTNET_USAGE_MAX_AGE_H"), 3.0) * 3600
     fresh = [s for s in snapshots() if s[0] and now - s[0] < max_age]
     if not fresh:
         return 0
     _, windows = max(fresh, key=lambda s: s[0])
     for key, pct, resets in windows:
-        if key not in NAMES or (resets and resets < now) or pct < limit:
+        if key not in NAMES or (resets and resets < now) or pct < lines[key]:
             continue
+        limit = lines[key]
         when = f" It resets {time.strftime('%a %H:%M', time.localtime(resets))}." if resets else ""
         log({"reason": "blocked " + tool, "window": key, "used": round(pct)})
-        print(f"Usage guard: the Claude {NAMES[key]} window is at {pct:.0f}% (limit {limit:.0f}%).{when} Heavy work "
+        print(f"Usage guard: the Claude {NAMES[key]} window is at {pct:.0f}% (its stop line is {limit:.0f}%{note}).{when} Heavy work "
               f"(agents, sub-agents, builds, training) is blocked; chat and light checks still work. Stop the heavy task and "
               f"tell the user. To allow it for 2 hours, the user can run: touch \"{ov}\"", file=sys.stderr)
         return 2

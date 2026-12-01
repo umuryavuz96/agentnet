@@ -22,7 +22,7 @@ Body: `name`, `job`, `boss`, `project`, `team`, and optional `model`, `effort`, 
 `risk` (0-3, default 1), `need` (persona keywords) and `ask` (the owner's words, read for expectation keywords). When `model`, `effort` or `soul`
 is missing, the service picks it (the same rubric as `agentnet pick-model` and `pick-soul`); a value you give always wins. The 201 reply adds
 `model`, `effort`, `soul`, `audit` (`mode=… model=… effort=… score=… reason=…` and `soul=…` lines) and `warnings`. The audit line is kept on the
-agent record. In reserve mode (usage at 90% or more) the spawn is refused with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
+agent record. In reserve mode (a usage window at or above its own stop line, 95% by default) the spawn is refused with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
 `name`, `boss`, `team` and `project` are placed the same way (see "Where a new agent lands" in docs/director.md); the reply adds `name`, `boss`, `team`, `compact_window` (tokens) and `reasons`.
 **Goal.** `goal` (8+ characters) is required for a new agent: the outcome that means it is done, not what it does (that is `job`). A missing or short goal
 is refused with 422 `goal is required: what does done look like?`. Exempt: root, channel bots joining as `kind: "member"` (`agentnet-join.sh`), and the auto team
@@ -30,10 +30,21 @@ created by placement (it takes the spawning agent's goal). `AGENTNET_REQUIRE_GOA
 (`goal` in the snapshot and `GET /v1/agent/agents`) and shown in the agent panel. `POST /v1/agent/teams` needs `goal` the same way. `plan-spawn` accepts `goal` and ignores it.
 `spawn-agent.sh --goal TEXT` and `council.sh --goal TEXT` pass it (council defaults to "Decision + integrated build for: <job>"); the MCP `spawn` tool lists `goal` as required.
 `POST` or `GET /v1/admin/plan-spawn` (`job` needed) returns `{plan}` with the same fields and no side effects.
+**Permission mode.** Optional `permissionMode`: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` (runs every command without asking);
+anything else is 422. Missing means Claude's own setting. The reply carries `permissionMode`, and `spawn-agent.sh` (`--permission-mode MODE`) starts `claude`
+with exactly that value. It is kept on the agent record (`permissionMode` in the snapshot), so a respawn of a lost agent and a standing restart keep it;
+a spawn after a despawn starts unset. `bypassPermissions` needs a root token (`run/root.token` or the live root agent's token), also when it is only kept
+from the last run: the loopback fallback gets 403. For the script, set `AGENTNET_ROOT_TOKEN_FILE`. `plan-spawn` checks the value and echoes `plan.permissionMode`.
+
+## Usage (`GET /v1/panel/usage`, `GET /v1/panel/stop-lines`)
+
+The numbers come from Claude Code's status line (docs/usage.md). With no current reading, a window's `accountPct` is null
+and it is left out of `windows` in stop-lines. `panel/usage` carries `account {readAt (epoch ms, null when never read), reason}`.
+`panel/stop-lines` carries `readAt` (epoch seconds) and `accountError`, the reason a plan window has no number.
 
 ## Accepted risk
 
-Any process of this user on this machine can act as root without a token. This is the same trust as before, where any such
+Any process of this user on this machine can act as root without a token (except to start a `bypassPermissions` agent; it can still read `run/root.token`). This is the same trust as before, where any such
 process could read the admin key file. A LAN or tailnet caller never gets root without the root agent's token.
 
 ## SSE frames (`/v1/panel/stream`)
@@ -110,4 +121,6 @@ Risk is derived from the command: `network` (curl, wget, nc, ssh, http), else `w
 Panel (root only for writes): `GET /v1/panel/adopt` (phase, scanner, report, plan, runs), `POST /v1/panel/adopt/scan {dir, mode: director|static}`, `/cancel`, `/plan {scanId, picks:{findings:{id:"apply"|"skip"}, skipActions:[id]}}`, `/apply {planId, confirmGlobal}`, `/rollback {runId?, force?}`, `/clean {dir}`.
 Admin (root agent token, scan phase only): `GET /v1/admin/adopt/facts`, `POST /v1/admin/adopt/report`. Apply answers 409 when the plan is not the current plan or a file changed since the preview.
 
-Director launch (panel): `GET /v1/panel/director` and `GET /v1/panel/adopt` carry `launch {state: idle|starting|waiting|connected|failed, startedAt, deadlineAt, stage: session|claude|trust|hello, error?, sessionName, attach, pane?, dialog?}`. `connected` only for a root hello after `startedAt`; the deadline is 300 s. `dialog {kind: trust|mcp, title, options[{id,label,selected}]}` is set while Claude Code waits at a trust or MCP-approval dialog; `POST /v1/panel/director/answer {option}` (root only) moves the cursor to that option and presses Enter, only when the pane shows exactly that dialog (409 otherwise). Option ids: trust `yes|no`, mcp `use|all|skip`. Retry a failed start with `POST /v1/panel/director/start {dir, restart:true}`. The adopt view also adds `report.findings[].change {before, after}` and `report.after {director, agents, stay, off, messaging}`.
+First-run checklist (panel, this machine only, owner only): `GET /v1/panel/setup` answers `{platform, home, firstRun, rows, ready, busy}` from read-only checks (`xcode-select -p`, the search path, `claude auth status`). `POST /v1/panel/setup/install {id}` runs the one fixed command of a row (`clt`, `brew`, `tmux`, `claude`, `signin`); any other id is 400 and no text of the request reaches a shell. One install runs at a time and rows go in order (409). Output is read as it comes; `GET` carries each row's last lines, so the page polls it. Homebrew (it asks for the Mac password) and the sign-in open a Terminal window.
+
+Director launch (panel): `GET /v1/panel/director` and `GET /v1/panel/adopt` carry `launch {state: idle|starting|waiting|connected|failed, startedAt, deadlineAt, stage: session|claude|trust|hello, error?, sessionName, attach, pane?, dialog?}`. `connected` only for a root hello after `startedAt`; the deadline is 300 s. `dialog {kind: trust|mcp, title, options[{id,label,selected}]}` is set while Claude Code waits at a trust or MCP-approval dialog; `POST /v1/panel/director/answer {option}` (root only) moves the cursor to that option and presses Enter, only when the pane shows exactly that dialog (409 otherwise). Option ids: trust `yes|no`, mcp `use|all|skip`. Retry a failed start with `POST /v1/panel/director/start {dir, restart:true}`. Sign-in: `GET /v1/panel/director` carries `auth {signedIn, authMethod, loginExpiresAt, error}`, the answer of `claude auth status` for the director's config folder (`null` before the first check; `signedIn: null` = could not check, which blocks nothing). `?check=1` asks again; without it the answer is the cached one (checked at server start, before each director start, and every 60 s while not signed in). While `signedIn` is `false` a start answers 422 `not-signed-in` and opens no terminal. `root` is false for a director that is only starting while its launch failed. The adopt view also adds `report.findings[].change {before, after}` and `report.after {director, agents, stay, off, messaging}`.

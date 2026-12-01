@@ -35,14 +35,16 @@ The rules are in `$AGENTNET_HOME/config/placement.json`: `team_by_project` (defa
 
 ## 2. Add the triage hook
 
-The hook runs before Claude sees each prompt. It asks a small model, through Claude Code, to classify the prompt and adds one `[triage]` line to the director's context.
+The hook runs on each prompt and does not hold the turn: its first output is `{"async": true}`, so Claude Code starts the turn at once and the hook runs on in the background. It asks a small model, through Claude Code, to classify the prompt and adds one `[triage]` line to the director's context.
+
+The line arrives at the model's next step, normally after its first tool call. A turn with no tool call gets it at a later step. The end of the line names the message it belongs to.
 
 ```sh
 bin/agentnet install-hooks            # prints the settings.json snippet, writes nothing
 bin/agentnet install-hooks --write    # backs up settings.json, then adds the hook once
 ```
 
-The hook needs `python3` and the `claude` command, logged in. It runs `claude -p` with no settings sources, so no hook (including itself) loads in the child call. Without a login it does nothing and never blocks your prompt. It fails open after a 7 second budget. Run `claude` once and log in if the Agents page says triage is skipping.
+The hook needs `python3` and the `claude` command, logged in. It runs `claude -p` with no tools and no settings sources, so the child call cannot act on your message and no hook (including itself) loads in it. Without a login it adds no line and never blocks your prompt. It fails open after a 7 second budget. Run `claude` once and log in if the Agents page says triage is skipping.
 
 | Env var | Default | Meaning |
 |---|---|---|
@@ -62,7 +64,7 @@ To show the hook on the Hooks page, copy `docs/hook-catalog.example.json` to `$A
 ## 3. Read the `[triage]` line
 
 ```
-[triage] kind=feature complexity=4 risk=1 route=team role=web-dev -> mode=normal model=sonnet effort=high score=6 ... soul=<id> soul_alts=<id>,<id> council=<angle>,<angle> integrators=web-dev | reason: ... | RULE: ...
+[triage] kind=feature complexity=4 risk=1 route=team role=web-dev -> mode=normal model=sonnet effort=high score=6 ... soul=<id> soul_alts=<id>,<id> council=<angle>,<angle> integrators=web-dev | reason: ... | RULE: ... | from agentnet's triage hook, for the message that starts "..."; ignore it if you have already answered that message
 ```
 
 | Field | Meaning |

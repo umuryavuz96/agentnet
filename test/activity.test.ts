@@ -1,0 +1,74 @@
+// The chat's activity line on the server: the plugin's spans, the words they become, and the hook found running.
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-act-"));
+const { activityOf, clearActivity, lineOf, runningHooks, setActivity, under } = await import("../src/net/activity");
+type Span = import("../src/net/activity").Span;
+
+const none = () => [] as string[];
+const span = (id: string, kind: Span["kind"], since: number, more: Partial<Span> = {}): Span => ({ id, kind, since, ...more });
+const HOOKS = [
+  { event: "UserPromptSubmit", command: 'python3 "/opt/an/hooks/triage.py"', name: "Triage each prompt", avgMs: 4100 },
+  { event: "UserPromptSubmit", command: "python3 /opt/an/hooks/quick.py", name: "Quick one", avgMs: 20 },
+  { event: "Stop", command: "sleep 4; echo done", name: "Custom hook" },
+];
+
+describe("the words", () => {
+  const words = (...s: Span[]) => lineOf(s, none)?.text;
+  test("nothing open: no line", () => expect(lineOf([], none)).toBeNull());
+  test("the span that started last speaks, with its own start", () => {
+    expect(lineOf([span("model", "think", 5), span("tool:1", "tool", 9, { tool: "Bash" })], none)).toEqual({ kind: "tool", text: "Running Bash", since: 9 });
+  });
+  test("thinking, writing, preparing, compacting", () => {
+    expect(words(span("m", "think", 1))).toBe("Thinking");
+    expect(words(span("m", "write", 1))).toBe("Writing the reply");
+    expect(words(span("m", "prepare", 1, { tool: "Edit" }))).toBe("Preparing Edit");
+    expect(words(span("c", "compact", 1))).toBe("Compacting conversation");
+  });
+  test("one file by name, several by their count, other tools together", () => {
+    const read = (n: number) => span(`tool:${n}`, "tool", n, { tool: "Read", file: `f${n}.ts` });
+    expect(words(read(1))).toBe("Reading f1.ts");
+    expect(words(read(1), read(2), read(3))).toBe("Reading 3 files");
+    expect(words(span("a", "tool", 1, { tool: "Bash" }), span("b", "tool", 2, { tool: "Bash" }))).toBe("Running 2 tools");
+  });
+  test("a hook by name when it is found running, else by its event", () => {
+    const s = span("hook:1", "hook", 1, { event: "UserPromptSubmit" });
+    expect(lineOf([s], () => ["Triage each prompt"])?.text).toBe("Hook: Triage each prompt");
+    expect(lineOf([s], () => ["Triage each prompt", "Quick one"])?.text).toBe("Hook: Triage each prompt +1");
+    expect(words(s)).toBe("Running UserPromptSubmit hooks");
+  });
+});
+
+describe("which hook runs", () => {
+  const ps = "  10     1 claude\n  11    10 /bin/sh -c python3 \"/opt/an/hooks/triage.py\"\n  12    11 python3 /opt/an/hooks/triage.py\n  20     1 python3 /opt/an/hooks/quick.py\n";
+  test("only the processes under the agent's own Claude Code count", () => {
+    expect(under(ps, 10).length).toBe(2);
+    expect(runningHooks("UserPromptSubmit", under(ps, 10), HOOKS)).toEqual(["Triage each prompt"]);
+  });
+  test("a command that sets its environment first is known by its script", () => {
+    const hook = [{ event: "UserPromptSubmit", command: 'AN_BIN="/opt/an/bin/agentnet" python3 "/opt/an/hooks/triage.py"', name: "Triage each prompt" }];
+    expect(runningHooks("UserPromptSubmit", under(ps, 10), hook)).toEqual(["Triage each prompt"]);
+  });
+  test("the usually slowest comes first; an inline command is known by its text; another event's hook is not named", () => {
+    expect(runningHooks("UserPromptSubmit", ["python3 /opt/an/hooks/quick.py", "python3 /opt/an/hooks/triage.py"], HOOKS)).toEqual(["Triage each prompt", "Quick one"]);
+    expect(runningHooks("Stop", ["/bin/sh -c sleep 4; echo done"], HOOKS)).toEqual(["Custom hook"]);
+    expect(runningHooks("PreToolUse", ["python3 /opt/an/hooks/triage.py"], HOOKS)).toEqual([]);
+  });
+});
+
+describe("the kept state", () => {
+  const read = () => activityOf("act-1", 10, null, () => "  11    10 python3 /opt/an/hooks/triage.py\n", () => HOOKS)?.text ?? null;
+  test("a late post is dropped, a new plugin process starts over, bye clears", () => {
+    expect(setActivity("act-1", "b1", 2, [{ id: "hook:1", kind: "hook", event: "UserPromptSubmit", since: 1 }])).toBe(true);
+    expect(read()).toBe("Hook: Triage each prompt");
+    expect(setActivity("act-1", "b1", 1, [])).toBe(false);
+    expect(read()).toBe("Hook: Triage each prompt");
+    expect(setActivity("act-1", "b2", 1, [{ id: "model", kind: "think", since: 2 }, { id: "bad", kind: "nope", since: 2 }])).toBe(true);
+    expect(read()).toBe("Thinking");
+    clearActivity("act-1");
+    expect(read()).toBeNull();
+  });
+});

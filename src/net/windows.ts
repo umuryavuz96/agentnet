@@ -31,7 +31,7 @@ export interface Tmux { run: (args: string[]) => { code: number; out: string } }
 export const underTest = () => process.env.NODE_ENV === "test" || /\.(test|spec)\.[cm]?[jt]sx?$/.test(Bun.main);
 /** Under `bun test` the real tmux server is never touched: a test that despawns "mobile-dev-1" must not close a live
  *  agent of that name. Tests that need tmux pass their own Tmux. */
-const tmuxBin = () => underTest() ? null : Bun.which("tmux");
+const tmuxBin = () => underTest() ? null : (Bun.which("tmux") ?? Bun.which("tmux", { PATH: process.env.PATH ?? "" })); // the second: a tmux installed while the server ran
 export const realTmux: Tmux = { run: (args) => { const t = tmuxBin(); if (!t) return { code: 127, out: "" }; const p = Bun.spawnSync([t, ...args]); return { code: p.exitCode, out: new TextDecoder().decode(p.stdout) }; } };
 
 const sessionExists = (s: string, t: Tmux) => t.run(["has-session", "-t", `=${s}`]).code === 0;
@@ -85,16 +85,22 @@ export function healRootSession(t: Tmux = realTmux): boolean {
   return ok;
 }
 /** Where the director runs in tmux: the root session; else the legacy one; else any pane whose process tree holds the director's pid. Null = not in tmux. */
-export function findRootSession(t: Tmux = realTmux, pid: number | null = null, ppid: (p: number) => number | null = (p) => psRow(p)?.ppid ?? null): string | null {
+export function findRootSession(t: Tmux = realTmux, pid: number | null = null, ppid: (p: number) => number | null = (p) => parentOf(p)): string | null {
   healRootSession(t);
   for (const s of [rootSession(), LEGACY_ROOT]) if (hasSession(s, t)) return s;
-  if (!pid || pid <= 1) return null;
+  return pid && pid > 1 ? paneSessionOf(pid, t, ppid) : null;
+}
+/** The tmux session with a pane whose process tree holds `pid`, or null. */
+export function paneSessionOf(pid: number, t: Tmux = realTmux, ppid: (p: number) => number | null = parentOf): string | null {
   for (const l of t.run(["list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]).out.split("\n")) {
     const i = l.lastIndexOf(" "), panePid = Number(l.slice(i + 1));
     if (i > 0 && panePid > 1 && inTree(pid, [panePid], ppid)) return l.slice(0, i);
   }
   return null;
 }
+export const parentOf = (p: number): number | null => psRow(p)?.ppid ?? null;
+/** A process's working folder (lsof), or null. */
+export const cwdOf = (pid: number): string | null => { const r = Bun.spawnSync(["/usr/sbin/lsof", "-a", "-p", String(pid), "-d", "cwd", "-Fn"]); const m = /^n(.+)$/m.exec(new TextDecoder().decode(r.stdout)); return m ? m[1]! : null; };
 
 export const DIR = () => join(ROOT, "run", "agentnet");
 /** Terminals and editors whose process name is not inside an .app path in `ps` (or is cut short): command name -> app for `open -a`. */

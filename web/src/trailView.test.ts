@@ -68,3 +68,8 @@ test("an agent from before jobs keeps its old trail", () => {
   expect(v).toMatchObject({ count: "1/2", job: null, plan: null });
   expect(v.steps).toHaveLength(2);
 });
+test("waiting on background work: busy with its words on the current step, counted from the wait; with no plan too", () => {
+  const waitingOn = "Waiting on 1 shell";
+  expect(trailView(row({ tasks: T(["done", "pending"]), waitingOn }))).toMatchObject({ mode: "work", word: waitingOn, since: 100, cur: 1 });
+  expect(trailView(row({ waitingOn }))).toMatchObject({ mode: "work", word: waitingOn });
+});

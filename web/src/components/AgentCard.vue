@@ -1,18 +1,21 @@
 <script setup lang="ts">
 // The one agent card: the 2D map, the Cards view and the director (running, not running, first set-up) all draw this.
-// Anatomy: a tile with the agent's dot mark whose edge shows the state (an arc turns round it while the agent works);
+// Anatomy: the agent's dotted globe, whose motion is the state (an amber or red edge when it needs you or is blocked);
 // name over the state word, context figure over model on the right; the line it works on; plan progress; the context window
 // as a fill along the card's bottom edge. A working card carries a soft wash of its colour. A state change cross-fades the wash
-// and the tile's edge, sweeps one band of light up the card and rolls the word. Nothing changes size on a state, selection or hover change:
+// and the globe's edge, sweeps one band of light up the card and rolls the word. Nothing changes size on a state, selection or hover change:
 // every effect is a layer whose transform or opacity moves.
 // Hover: every part reads one class (`hot`) and one token pair (--hv-d, --hv-e), so they start and end on the same frame.
 import { computed, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import TrailLine from "./TrailLine.vue";
-import { agentSlot, hueForSlot, nameHash } from "./chat/agentHue";
-import { net, windows, humanDoing, ctxView, bgVisible, bgShown, type AgentRow } from "../net";
+import { agentSlot, hueForSlot } from "./chat/agentHue";
+import Globe from "../next/pagekit/Globe.vue";
+import type { GlobeState } from "../next/pagekit/globe";
+import { net, windows, humanDoing, ctxView, bgVisible, bgShown, type AgentRow, type BgRow } from "../net";
 import { curJob, endedText, planCount, planLine } from "../plan";
 import { short } from "../trailView";
+import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState, modelShort } from "../crewTree";
 
 const props = withDefaults(defineProps<{
@@ -38,7 +41,7 @@ const st = computed<St>(() => {
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
-const word = computed(() => WORD[st.value]);
+const word = computed(() => (st.value === "working" && props.row?.waitingOn) || WORD[st.value]);
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });
@@ -47,25 +50,11 @@ const ctxv = computed(() => ctxView(props.row));
 const ctx = computed(() => (ctxv.value ? Math.round(ctxv.value.pct) : null));
 const tok = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "k");
 const win = computed(() => (ctxv.value ? tok(ctxv.value.window) : null));
-// the monogram: initials and number from the name (designer-3: D3), so an agent reads the same everywhere. Its colour is the
-// team's on the map (the card, its lines and its team node share it) and one from the name elsewhere.
-const hash = computed(() => nameHash(props.name));
 // each agent its own colour (owner msg 8240: "all agents are in same color"): the shared rule in chat/agentHue.ts, so the chat
-// shows the same hue as this card. slot: the agent's place among live agents (root 0, the rest from 1 in name order).
-const slot = computed(() => (isRoot.value ? 0 : agentSlot(props.name)));
-const hue = computed(() => hueForSlot(slot.value));
-// the dot mark (owner msg 8232 liked it): a 3x3 pattern from the name, so an agent looks the same everywhere; it waves while it works
-// and its own wave (owner msg 8239: "those animated illustrations are all the same"): its place picks one of six orders the dots
-// light in and a speed, so two working agents never pulse alike.
-const SPIRAL = [0, 1, 2, 7, 8, 3, 6, 5, 4];
-const waveKind = computed(() => slot.value % 6);
-const waveDur = computed(() => 1.1 + ((slot.value * 3) % 5) * 0.2);
-const dotDelay = (i: number) => {
-  const r = Math.floor(i / 3), c = i % 3, h = hash.value;
-  const step = [(r + c) * 120, r * 200, c * 200, (Math.abs(r - 1) + Math.abs(c - 1)) * 180, SPIRAL[i] * 95, ((h >>> (i * 3)) & 7) * 120][waveKind.value];
-  return step + "ms";
-};
-const mark = computed(() => { let b = (hash.value >>> 3) & 511; if ([...b.toString(2)].filter((x) => x === "1").length < 4) b ^= 0b101110101; return Array.from({ length: 9 }, (_, i) => !!((b >> i) & 1)); });
+// shows the same hue as this card.
+const hue = computed(() => hueForSlot(isRoot.value ? 0 : agentSlot(props.name)));
+// the agent's globe turns with the card's state: no live session is still and grey, work and starting spin, the rest turn slowly
+const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const ctxTip = computed(() => (ctxv.value ? `${tok(ctxv.value.tokens)} of ${tok(ctxv.value.window)} context used` : word.value));
 const isLead = computed(() => props.lead ?? Object.values(net.agents).some((a) => a.boss === props.name && a.name !== props.name));
 const winOpen = computed(() => (props.row?.window as { open?: boolean } | undefined)?.open === true);
@@ -74,11 +63,14 @@ const winOpen = computed(() => (props.row?.window as { open?: boolean } | undefi
 const blockedOn = computed(() => props.row?.reported?.blockedOn ?? null);
 const pl = computed(() => (props.row && st.value !== "notrunning" && !blockedOn.value ? planLine(props.row) : null));
 const doing = computed(() => { const t = props.row ? humanDoing(props.row.doing) ?? "" : ""; return t && t.toLowerCase() !== word.value.toLowerCase() && t.toLowerCase() !== st.value ? t : ""; });
+const ended = computed(() => { const p = pl.value; return p && !("no" in p) ? endedText(p, short(net.now - p.ended.closedAt!)) : ""; });
 const grew = computed(() => { const j = props.row ? curJob(props.row) : null; return !!j && !j.legacy && planCount(j).grew; });
 
 // background work (subagents, shells, monitors) the agent started itself
 const KIND: Record<string, string> = { subagent: "Subagent", shell: "Shell", monitor: "Monitor" };
-const bg = computed(() => bgVisible(props.row?.bg, now()).filter((b) => b.state === "running").slice(0, 2));
+// the clock is read only where a card shows a time, so a tick renders no other card
+const NO_BG: BgRow[] = [];
+const bg = computed(() => { const all = props.row?.bg; if (!all?.length) return NO_BG; const run = bgVisible(all, now()).filter((b) => b.state === "running").slice(0, 2); return run.length ? run : NO_BG; });
 const dur = (b: { startedAt: number; endedAt: number | null; state: string }) => { const s = Math.max(0, Math.round(((b.state === "running" ? now() : b.endedAt ?? Date.now()) - b.startedAt) / 1000)); return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"; };
 
 // a director that ran before and is gone: where it ran and when
@@ -103,7 +95,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 </script>
 
 <template>
-  <div ref="el" :class="['fcard', 'anc', 's-' + st, { dir: isRoot, sel, hot: isHot, near, norow: !row }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue, '--md': waveDur + 's' }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
+  <div ref="el" :class="['fcard', 'anc', 's-' + st, { dir: isRoot, sel, hot: isHot, near, norow: !row }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
     @click="emit('pick')" @keydown.enter.self.prevent="emit('pick')" @keydown.space.self.prevent="emit('pick')" @pointerenter="onEnter" @pointerleave="onLeave" @pointermove="onMove">
     <i class="fsh" aria-hidden="true" />
     <span class="ffx" aria-hidden="true">
@@ -115,7 +107,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     <span v-if="ctx != null" :class="['fbar', { hi: ctx >= 80 }]" aria-hidden="true"><i :style="{ transform: `scaleX(${Math.max(0.02, Math.min(1, ctx / 100))})` }" /></span>
 
     <span class="fhd">
-      <span class="fav" aria-hidden="true"><Transition name="xf"><i :key="st" class="fring" :data-s="st"><i class="frot" /></i></Transition><span class="fmk"><i v-for="(on, i) in mark" :key="i" :class="{ on }" :style="{ animationDelay: dotDelay(i) }" /></span></span>
+      <span class="fav" aria-hidden="true"><Globe :name="name" :size="32" :state="globe" /><Transition name="xf"><i v-if="st === 'waiting' || st === 'blocked'" :key="st" class="fring" :data-s="st" /></Transition></span>
       <span class="fid">
         <span class="fr">
           <span class="fch">
@@ -139,6 +131,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
               </span>
             </Transition>
           </span>
+          <span v-if="row && isBypass(row.permissionMode)" class="fchip byp" :title="modeText(row.permissionMode)">Bypass</span>
           <span v-if="row && modelShort(row.model)" class="fmd" :title="row.model ?? undefined">{{ modelShort(row.model) }}</span>
         </span>
       </span>
@@ -147,7 +140,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     <template v-if="row">
       <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ blockedOn }}</span>
       <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>
-      <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx">{{ endedText(pl, short(net.now - pl.ended.closedAt!)) }}</span>
+      <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx">{{ ended }}</span>
       <span v-else-if="doing" :key="doing" class="fline fx" :title="doing">{{ doing }}</span>
 
       <TransitionGroup v-if="bg.length" tag="ul" name="bgr" class="bgl" aria-label="Background work">
@@ -229,24 +222,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fch{display:flex;align-items:center;gap:3px 6px;min-width:0;flex:1;flex-wrap:wrap}
 .fnm{font-weight:600;font-size:14px;line-height:18px;letter-spacing:-.005em;overflow-wrap:anywhere;min-width:0}
 .fmd{flex:none;font-size:12px;line-height:16px;color:var(--muted)}
-/* the monogram tile: initials in the agent's colour. Its edge is the state: an arc turns round it while the agent works, a
-   still amber or red edge when it needs you or is blocked, a dashed edge that turns slowly while it starts */
-.fav{position:relative;flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--ac) 10%,var(--bg));box-shadow:inset 0 0 0 .75px var(--hair)}
-.fmk{position:relative;display:grid;grid-template-columns:repeat(3,4px);gap:2.5px}
-.fmk i{width:4px;height:4px;border-radius:1.2px;background:var(--ac);opacity:.16}
-.fmk i.on{opacity:1}
-.s-working .fmk i{animation:ac-dot var(--md,1.5s) ease-in-out infinite}
-.s-working .fmk i.on{animation-name:ac-dot-on}
-@keyframes ac-dot{0%,100%{opacity:.12}45%{opacity:.45}}
-@keyframes ac-dot-on{0%,100%{opacity:.35;transform:scale(.8)}45%{opacity:1;transform:scale(1.1)}}
-.s-idle .fmk i.on,.s-stopping .fmk i.on,.s-notrunning .fmk i.on{opacity:.55}
-.fring{position:absolute;inset:0;border-radius:inherit;padding:1.5px;overflow:hidden;pointer-events:none;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
-.fring[data-s="working"]{background:color-mix(in srgb,var(--sc) 26%,transparent)}
-.fring[data-s="waiting"],.fring[data-s="blocked"]{background:var(--sc)}
-.frot{position:absolute;inset:-45%}
-.fring[data-s="working"] .frot{background:conic-gradient(transparent 0 58%,color-mix(in srgb,var(--sc) 40%,transparent) 80%,var(--sc) 100%);animation:ac-spin 1.6s linear infinite}
-.fring[data-s="starting"] .frot{background:repeating-conic-gradient(var(--muted) 0 6%,transparent 0 12.5%);animation:ac-spin 4s linear infinite}
-@keyframes ac-spin{to{transform:rotate(1turn)}}
+/* the globe's slot; a still amber or red edge round it when the agent needs you or is blocked */
+.fav{position:relative;flex:none;width:32px;height:32px}
+.fring{position:absolute;inset:-2px;border-radius:50%;pointer-events:none;box-shadow:inset 0 0 0 1.5px var(--sc)}
 /* the state word: rolls in a slot of fixed height that takes the row's free width, so nothing beside it moves */
 .fslot{position:relative;flex:1;min-width:0;height:16px}
 .fpill{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:5px;height:16px;font-weight:600;font-size:12px;line-height:16px;white-space:nowrap;color:var(--pc,var(--muted))}
@@ -258,6 +236,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .xf-enter-active,.xf-leave-active{transition:opacity .45s ease}
 .xf-enter-from,.xf-leave-to{opacity:0}
 .fchip{display:inline-flex;align-items:center;gap:3px;height:16px;padding:0 5px;border-radius:5px;font-weight:550;font-size:10.5px;line-height:16px;color:var(--muted);background:color-mix(in srgb,var(--ink) 7%,transparent);white-space:nowrap}
+.fchip.byp{color:var(--bad);background:color-mix(in srgb,var(--bad) 15%,transparent)}
 .fchip.grew{color:var(--pend);background:color-mix(in srgb,var(--pend) 13%,transparent)}
 .fchip.win{color:var(--on);background:var(--on-bg)}
 /* what it works on: two lines at most; the whole text is in the tooltip and the peek */
@@ -304,7 +283,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .flast{display:grid;gap:2px;min-width:0;color:var(--muted);font-size:12px;line-height:1.35}
 .flast .mono{font-family:var(--mono);overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){
-  .frot,.faura,.bgi.running .bgd,.fx,.frip,.fmk i,.fsh::before{animation:none!important}
+  .faura,.bgi.running .bgd,.fx,.frip,.fsh::before{animation:none!important}
   .frip{display:none}
   .fcard.s-working :deep(.tr-seg.cur .sw){animation:none}
   .roll-enter-from,.roll-leave-to{transform:none}

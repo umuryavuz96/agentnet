@@ -21,7 +21,7 @@ export function checksPanelRoutes(api: Hono<Env>) {
   });
   api.post("/agentnet-panel/checks/:id/resolve", async (c) => {
     const id = Number(c.req.param("id")), b = await body(c as never);
-    const out = resolveCheck(id, b.option, b.note);
+    const out = resolveCheck(id, b.option, b.note, Date.now(), b.own === true);
     if ("error" in out) return out.status === 422 ? bad(c, out.error) : problem(c, out.status, out.status === 404 ? "Not Found" : "Conflict", out.error);
     const m = resolveMessage(out.check), root = resolveTo("root");
     // A root that is gone or failed refuses mail: the answer still lands in the loopback root inbox (ADMIN), never dropped.

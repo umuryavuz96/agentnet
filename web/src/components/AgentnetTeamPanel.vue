@@ -129,7 +129,7 @@ defineExpose({ el });
           <ul v-else class="tp-pl" aria-label="Member plans">
             <li v-for="m in plans" :key="m.name" :class="{ sub: !m.lead && !!team?.lead }">
               <button type="button" class="tp-pr" :disabled="!m.row" :title="m.row ? `Opens ${m.name}, Trail tab` : undefined" @click="m.row && emit('select', m.row.id, 'trail')">
-                <span class="tp-pt"><i :class="['tp-dot', 's-' + m.dot]" aria-hidden="true" /><b class="tp-pnm">{{ brk(m.name) }}</b><span v-if="m.lead" class="tp-pchip">Lead</span><span :class="['tp-pw', 's-' + m.dot]">{{ WORD[m.dot] ?? m.dot }}</span></span>
+                <span class="tp-pt"><i :class="['tp-dot', 's-' + m.dot]" aria-hidden="true" /><b class="tp-pnm">{{ brk(m.name) }}</b><span v-if="m.lead" class="tp-pchip">Lead</span><span :class="['tp-pw', 's-' + m.dot]">{{ m.row?.waitingOn || WORD[m.dot] || m.dot }}</span></span>
                 <span v-if="m.line.text" :class="['tp-pd', { mut: !m.line.no }]"><span v-if="m.line.no" class="tp-no tp-num">{{ m.line.no }}</span>{{ m.line.text }}</span>
                 <TrailLine v-if="m.row" :row="m.row" />
                 <span v-if="m.hasJobs" class="tp-pm"><span v-if="m.asks"><b class="tp-num">{{ m.asks }}</b> open {{ m.asks === 1 ? "ask" : "asks" }} · oldest {{ short(net.now - m.oldest) }}</span><span v-else>No open asks</span><span v-if="m.jobs > 1" class="tp-num">job {{ m.jobId }} of {{ m.jobs }}</span></span>

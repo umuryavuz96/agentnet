@@ -1,0 +1,18 @@
+// Menu items for Menu.vue, a table's row menu and its header menu.
+import type { IconName } from "../../ui/icons";
+export interface MenuItem {
+  label: string; icon?: IconName; danger?: boolean; disabled?: boolean;
+  /** a key hint at the right, e.g. "⌘." */
+  keys?: string;
+  /** a tick at the left (a column shown, a choice made) */
+  checked?: boolean;
+  /** a hairline above this item */
+  sep?: boolean;
+  run: () => void;
+}
+/** The next enabled item from i in direction d (wraps); -1 when none is enabled. */
+export function stepItem(items: readonly MenuItem[], i: number, d: 1 | -1): number {
+  const n = items.length;
+  for (let k = 1; k <= n; k++) { const j = (((i + d * k) % n) + n) % n; if (!items[j].disabled) return j; }
+  return -1;
+}

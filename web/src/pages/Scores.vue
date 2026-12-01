@@ -1,15 +1,19 @@
 <script setup lang="ts">
-// Scores, board page 06: average grade with bands, task discipline (10 days + today's five checks), grade next to cost per model,
-// best agents / roles / brains and the ones that need a look. Fixed to the window; the lists scroll inside.
+// Scores (design file artboard "Scores"): three tiles (average grade with its bands, task discipline, graded tasks), the
+// five habits with the days, the grade next to the cost per model, the best agents / roles / brains or the trends, and the
+// ones that need a look. The page stays put; the columns and the lists scroll inside.
 import { computed, onBeforeUnmount, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import MetricsTrend from "../components/MetricsTrend.vue";
-import { DISCIPLINE_CHECKS as CHK, scores, useScores, type AgentScoreRow, type GroupScoreRow } from "../net";
+import Seg from "../next/ui/Seg.vue";
+import AgentRef from "../next/pagekit/AgentRef.vue";
+import { band } from "../next/pagekit/scores";
+import { vMore } from "../next/pagekit/more";
+import { DISCIPLINE_CHECKS as CHK, scores, useScores, type GroupScoreRow } from "../net";
 
 const stop = useScores();
 onBeforeUnmount(stop);
 const d = computed(() => scores.data);
-const band = (s: number) => (s >= 80 ? "great" : s >= 60 ? "good" : s >= 40 ? "fair" : "poor");
 const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const short = (m: string | null) => (m ? m.replace(/^claude-/, "").replace(/-(\d)-(\d)$/, " $1.$2").replace(/-/g, " ") : "–");
 
@@ -52,9 +56,6 @@ const since = computed(() => { const f = d.value?.discipline.days[0]; return f &
 type Kind = "agents" | "roles" | "brains" | "trends";
 const KINDS = [["agents", "Agents"], ["roles", "Roles"], ["brains", "Brains"], ["trends", "Trends"]] as const;
 const kind = ref<Kind>("agents");
-const phoneTab = ref<"best" | "low" | "trend">("best");
-/** On a phone the Trends tab is the first list switched to trends. */
-const phoneTrend = (on: boolean) => { phoneTab.value = on ? "trend" : "best"; kind.value = on ? "trends" : kind.value === "trends" ? "agents" : kind.value; };
 const best = computed(() => [...scored.value].sort((a, b) => b.score! - a.score! || b.graded - a.graded).slice(0, 20));
 const low = computed(() => [...scored.value].sort((a, b) => a.score! - b.score! || a.graded - b.graded).slice(0, 10));
 /** Brains: grouped by brain name, with the versions graded so far. Rows from the old persona catalog are not ranked here. */
@@ -64,126 +65,154 @@ const groups = computed<(GroupScoreRow & { versions?: number[] })[]>(() => ((kin
 const few = (n: number) => n <= 4;
 const minNote = computed(() => { const f = low.value.find((a) => few(a.graded)); return f ? `Amber "graded" means 4 or fewer graded tasks: the score can still move a lot. ${f.agent} has ${f.graded} graded of ${f.tasks}.` : `An agent gets a score after ${d.value?.minGraded ?? 3} graded tasks.`; });
 const err = computed(() => (scores.err && !d.value ? `Scores not available (${scores.err}).` : !d.value ? "Loading…" : ""));
+const share = computed(() => (tasks.value ? Math.round((graded.value / tasks.value) * 100) : 0));
+const BAR: Record<string, string> = { great: "ok", good: "ok", fair: "warn", poor: "bad" };
+const title = computed(() => (kind.value === "trends" ? "Is it improving?" : "Best scores"));
+const note = computed(() => (kind.value === "trends" ? "" : "Score, graded tasks, cost a task"));
+const money = (n: number | null) => (n != null ? usd(n) : "–");
+const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0, (s ?? 0) / 100))})`;
 </script>
 
 <template>
-  <section class="page fp sc">
-    <header class="ph"><h1>Scores</h1><span v-if="avg != null" class="ph-s"><b class="num">{{ avg }}</b> average · <b class="num">{{ scored.length }}</b> agents</span></header>
-    <p v-if="err" class="rule pad">{{ err }}</p>
-    <div v-else class="grid">
-      <section class="uc" aria-label="Grade">
-        <h2><Icon name="gauge" :size="16" />Graded work is {{ avg != null ? band(avg) : "not scored yet" }}<span class="sp" /><small>{{ graded.toLocaleString("en-GB") }} of {{ tasks.toLocaleString("en-GB") }} tasks graded</small></h2>
-        <template v-if="avg != null">
-          <div class="big"><b class="num">{{ avg }}</b><small>average grade</small></div>
-          <div class="mt" role="meter" aria-label="Average grade" :aria-valuenow="avg" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: avg + '%' }" /><span v-for="p in [40, 60, 80]" :key="p" class="tk" :style="{ left: p + '%' }" /></div>
-          <div class="mk"><span v-for="[n, p] in [['fair', 40], ['good', 60], ['great', 80]]" :key="n" :style="{ left: p + '%' }">{{ n }} {{ p }}</span></div>
-        </template>
-        <p class="rule">Root grades finished tasks: {{ weights }}. An agent gets a score after <b>{{ d?.minGraded }}</b> graded tasks.</p>
-      </section>
-
-      <section class="uc" aria-label="Task discipline">
-        <h2><Icon name="circle-check" :size="16" />Task discipline<span class="sp" /><small>last {{ days.length }} days</small></h2>
-        <template v-if="today">
-          <div class="dh"><div class="big"><b class="num">{{ today.score ?? "–" }}</b><small>today</small></div>
-            <div class="days"><div v-for="(x, i) in days" :key="x.day" :class="{ today: i === days.length - 1 }" :title="`${x.day}: ${x.score ?? '–'}`"><i :style="{ height: Math.max(3, (x.score ?? 0) * 0.56) + 'px' }" />{{ dd(x.day) }}</div></div></div>
-          <div class="chk"><div v-for="[k, n] in CHK" :key="k" :class="{ bad: (today.checks?.[k] ?? 100) < 50 }"><span>{{ n }}</span><span class="mtr"><i :style="{ width: (today.checks?.[k] ?? 0) + '%' }" /></span><b class="num">{{ pc(today.checks?.[k]) }}</b></div></div>
-          <p class="rule"><template v-if="today.jobs != null">Today <b>{{ today.jobs }}</b> {{ today.jobs === 1 ? "job" : "jobs" }}, <b>{{ today.steps ?? 0 }}</b> {{ today.steps === 1 ? "step" : "steps" }}. </template>Share of steps in closed jobs that kept each habit.<template v-if="since"> New score from {{ since }}.</template><template v-if="worst">{{ " " }}<b class="badt">"{{ worst[0] }}" is {{ worst[1] }}% today.</b></template></p>
-        </template>
-        <p v-else class="rule">No discipline data yet.</p>
-      </section>
-
-      <section class="uc" aria-label="By model">
-        <h2><Icon name="cpu" :size="16" />By model</h2>
-        <table class="mtb"><thead><tr><th>Model</th><th>Grade</th><th>Graded</th><th>$ per task</th></tr></thead><tbody>
-          <tr v-for="m in byModel" :key="m.key"><td><b>{{ short(m.key) }}</b></td><td class="num">{{ m.score }} <span class="bd" :class="band(m.score!)">{{ band(m.score!) }}</span></td><td class="num">{{ m.graded }}</td><td class="num">{{ m.costPerTask != null ? usd(m.costPerTask) : "–" }}</td></tr></tbody></table>
-        <p class="rule">{{ costNote }}</p>
-      </section>
-
-      <div class="lists">
-        <section class="uc list" :class="{ off: phoneTab === 'low' }" aria-label="Best scores">
-          <h2><Icon :name="kind === 'trends' ? 'chart-line' : 'trophy'" :size="16" />{{ kind === "trends" ? "Is it improving?" : "Best scores" }}<span class="sp" />
-            <div class="seg dk" role="tablist" aria-label="List"><button v-for="[id, l] in KINDS" :key="id" type="button" role="tab" :aria-selected="kind === id" :class="{ on: kind === id }" @click="kind = id">{{ l }}</button></div>
-            <div class="seg ph2" role="tablist" aria-label="List"><button type="button" role="tab" :aria-selected="phoneTab === 'best'" :class="{ on: phoneTab === 'best' }" @click="phoneTrend(false)">Best</button><button type="button" role="tab" :aria-selected="phoneTab === 'trend'" :class="{ on: phoneTab === 'trend' }" @click="phoneTrend(true)">Trends</button><button type="button" role="tab" :aria-selected="phoneTab === 'low'" :class="{ on: phoneTab === 'low' }" @click="phoneTab = 'low'">Needs a look</button></div></h2>
-          <div class="tb">
-            <MetricsTrend v-if="kind === 'trends'" />
-            <template v-else-if="kind === 'agents'">
-              <div class="row hd"><span>#</span><span>Agent</span><span>Role</span><span>Model</span><span>Score</span><span class="r">Graded</span></div>
-              <div v-for="(a, i) in best" :key="a.agent" class="row"><span class="n">{{ i + 1 }}</span><span class="nm">{{ a.agent }}</span><span class="ro">{{ a.role }}</span><span class="chip">{{ short(a.model) }}</span><span class="scb"><span class="mtr"><i :style="{ width: a.score + '%' }" /></span><b class="num">{{ a.score }}</b></span><span class="r num" :class="{ few: few(a.graded) }">{{ a.graded }}/{{ a.tasks }}</span></div>
-            </template>
-            <template v-else>
-              <div class="row hd g"><span>#</span><span>{{ kind === "roles" ? "Role" : "Brain" }}</span><span>{{ kind === "brains" ? "Versions" : "" }}</span><span /><span>Score</span><span class="r">Graded</span></div>
-              <div v-for="(g, i) in groups" :key="g.key" class="row g"><span class="n">{{ g.score != null ? i + 1 : "" }}</span><span class="nm">{{ g.key }}</span><span class="ro">{{ g.versions?.map((v) => "v" + v).join(", ") ?? "" }}</span><span /><span class="scb"><span class="mtr"><i :style="{ width: (g.score ?? 0) + '%' }" /></span><b class="num">{{ g.score ?? "–" }}</b></span><span class="r num" :class="{ few: few(g.graded) }">{{ g.graded }}/{{ g.tasks }}</span></div>
-              <p v-if="!groups.length" class="rule pad">{{ kind === "brains" ? "No job from a brain has closed yet." : "Nothing scored here yet." }}</p>
-            </template>
-          <div v-if="kind !== 'trends'" class="pextra">
-            <section v-if="today" class="uc"><h2><Icon name="circle-check" :size="16" />Task discipline<span class="sp" /><small>today {{ today.score ?? "–" }}</small></h2>
-              <div class="chk"><div v-for="[k, n] in CHK" :key="k" :class="{ bad: (today.checks?.[k] ?? 100) < 50 }"><span>{{ n }}</span><span class="mtr"><i :style="{ width: (today.checks?.[k] ?? 0) + '%' }" /></span><b class="num">{{ pc(today.checks?.[k]) }}</b></div></div></section>
-            <section class="uc"><h2><Icon name="cpu" :size="16" />By model</h2>
-              <table class="mtb"><thead><tr><th>Model</th><th>Grade</th><th>$ per task</th></tr></thead><tbody><tr v-for="m in byModel" :key="m.key"><td><b>{{ short(m.key) }}</b></td><td class="num">{{ m.score }}</td><td class="num">{{ m.costPerTask != null ? usd(m.costPerTask) : "–" }}</td></tr></tbody></table></section>
-          </div>
-          </div>
-        </section>
-        <section class="uc list low" :class="{ on: phoneTab === 'low' }" aria-label="Needs a look">
-          <h2><Icon name="triangle-alert" :size="16" />Needs a look<span class="sp" /><small>lowest {{ low.length }}</small></h2>
-          <div class="tb"><div class="row hd"><span>Agent</span><span>Model</span><span>Score</span><span class="r">Graded</span></div>
-            <div v-for="a in low" :key="a.agent" class="row"><span><span class="nm">{{ a.agent }}</span><br /><span class="ro sm">{{ a.role }}</span></span><span class="chip">{{ short(a.model) }}</span><span class="scb"><span class="mtr"><i :style="{ width: a.score + '%' }" /></span><b class="num">{{ a.score }}</b></span><span class="r num" :class="{ few: few(a.graded) }">{{ a.graded }}/{{ a.tasks }}</span></div></div>
-          <div class="ft">{{ minNote }}</div>
-        </section>
+  <section class="page fp sx pgb sc" aria-label="Scores">
+    <div class="sx-top"><h1>Scores</h1><div class="acts"><Seg v-model="kind" :items="KINDS" fill label="List" class="seg-w" /></div></div>
+    <div v-if="err" class="sx-card"><p class="empty" role="status">{{ err }}</p></div>
+    <template v-else>
+      <div class="sx-hero">
+        <div class="sx-tile" style="--th:150">
+          <span class="t"><Icon name="gauge" :size="14" />Average grade</span>
+          <span v-if="avg != null" class="n">{{ avg }}<small>of 100, {{ scored.length }} {{ scored.length === 1 ? "agent" : "agents" }}</small></span>
+          <span v-else class="n">–<small>Not scored yet</small></span>
+          <div class="f"><template v-if="avg != null">
+            <div class="pg-mt" role="meter" aria-label="Average grade" :aria-valuenow="avg" aria-valuemin="0" aria-valuemax="100" :aria-valuetext="`${avg} of 100. Fair from 40, good from 60, great from 80.`" title="Fair from 40, good from 60, great from 80">
+              <div class="pg-bar" :class="BAR[band(avg)]"><b :style="{ transform: scale(avg) }" /></div><i v-for="p in [40, 60, 80]" :key="p" :style="{ left: p + '%' }" />
+            </div>
+            <span class="sx-st word" :class="BAR[band(avg)] === 'ok' ? '' : BAR[band(avg)]">{{ band(avg) }}</span>
+          </template></div>
+        </div>
+        <div class="sx-tile" style="--th:212">
+          <span class="t"><Icon name="square-check" :size="14" />Task discipline</span>
+          <span class="n">{{ today?.score ?? "–" }}<small>{{ today ? "today" : "No discipline data yet" }}</small></span>
+          <div class="f"><span v-if="today?.jobs != null">{{ today.jobs }} {{ today.jobs === 1 ? "job" : "jobs" }}, {{ today.steps ?? 0 }} {{ today.steps === 1 ? "step" : "steps" }}</span></div>
+        </div>
+        <div class="sx-tile" style="--th:262">
+          <span class="t"><Icon name="trophy" :size="14" />Tasks graded</span>
+          <span class="n">{{ graded.toLocaleString("en-GB") }}<small>of {{ tasks.toLocaleString("en-GB") }}</small></span>
+          <div class="f"><div class="pg-mt" role="img" :aria-label="`${share}% of tasks graded`"><div class="pg-bar purple"><b :style="{ transform: scale(share) }" /></div></div><span>{{ share }}%</span></div>
+        </div>
       </div>
-    </div>
+
+      <div class="sx-cols two">
+        <div v-more class="sx-col fd">
+          <section class="sx-sec" aria-label="Habits kept">
+            <h2 class="sx-h" style="--th:212"><Icon name="square-check" :size="14" />Habits kept<span class="grow" /><span class="nt">Today</span></h2>
+            <div class="sx-card">
+              <template v-if="today">
+                <div v-for="[k, n] in CHK" :key="k" class="sx-r pg-l"><span class="habit">{{ n }}</span><div class="pg-bar" :class="(today.checks?.[k] ?? 100) < 50 ? 'bad' : 'ok'"><b :style="{ transform: scale(today.checks?.[k]) }" /></div><span class="pg-m pc" :class="{ 'bad-t': (today.checks?.[k] ?? 100) < 50 }">{{ pc(today.checks?.[k]) }}</span></div>
+              </template>
+              <p v-else class="empty">No discipline data yet.</p>
+              <div v-if="today" class="sx-notes">
+                <div v-if="days.length" class="days" role="img" :aria-label="`Discipline score by day, last ${days.length} days: ${days.map((x) => `${x.day} ${x.score ?? 'no score'}`).join(', ')}`">
+                  <div v-for="(x, i) in days" :key="x.day" :class="{ today: i === days.length - 1 }" :title="`${x.day}: ${x.score ?? '–'}`"><span><i :style="{ transform: `scaleY(${Math.max(0.05, (x.score ?? 0) / 100)})` }" /></span>{{ dd(x.day) }}</div>
+                </div>
+                <p>Score by day, last {{ days.length }} days. Habits: share of steps in closed jobs that kept each one.<template v-if="since"> New score from {{ since }}.</template><template v-if="worst">{{ " " }}<b class="bad-t">"{{ worst[0] }}" is {{ worst[1] }}% today.</b></template></p>
+              </div>
+            </div>
+          </section>
+
+          <section class="sx-sec" aria-label="Grade by model">
+            <h2 class="sx-h" style="--th:40"><Icon name="cpu" :size="14" />Grade by model</h2>
+            <div class="sx-card">
+              <div v-for="m in byModel" :key="m.key" class="sx-r pg-l model">
+                <span class="mn">{{ short(m.key) }}</span>
+                <div class="pg-bar"><b :style="{ transform: scale(m.score) }" /></div>
+                <span class="pg-m sv">{{ m.score }}</span>
+                <span class="bd" :class="BAR[band(m.score!)]">{{ band(m.score!) }}</span>
+                <span class="pg-m d gc">{{ m.graded }} graded</span>
+                <span class="pg-m d cost">{{ m.costPerTask != null ? usd(m.costPerTask) + " a task" : "–" }}</span>
+              </div>
+              <p v-if="!byModel.length" class="empty">Nothing scored here yet.</p>
+              <div class="sx-notes"><p>{{ costNote }}</p></div>
+            </div>
+          </section>
+          <p class="sx-foot">Root grades finished tasks: {{ weights }}. An agent gets a score after {{ d?.minGraded }} graded tasks.</p>
+        </div>
+
+        <div class="sx-col">
+          <section class="sx-sec grow best" :class="{ wide: kind === 'trends' }" :aria-label="title">
+            <h2 class="sx-h" style="--th:150"><Icon :name="kind === 'trends' ? 'chart-line' : 'trophy'" :size="14" />{{ title }}<span class="grow" /><span class="nt">{{ note }}</span></h2>
+            <div :key="kind" v-more class="sx-card fd">
+              <div v-if="kind === 'trends'" class="trend"><MetricsTrend /></div>
+              <template v-else-if="kind === 'agents'">
+                <div v-for="(a, i) in best" :key="a.agent" class="sx-r pg-l row">
+                  <span class="pg-rk">{{ i + 1 }}</span><span class="pg-nm"><AgentRef :name="a.agent" /></span><span class="role">{{ a.role }}</span><span class="pg-mc"><span class="chip mono">{{ short(a.model) }}</span></span>
+                  <div class="pg-bar"><b :style="{ transform: scale(a.score) }" /></div>
+                  <span class="pg-m sv">{{ a.score }}</span><span class="pg-m gr" :class="few(a.graded) ? 'few' : 'd'" :title="`${a.graded} of ${a.tasks} tasks graded`">{{ a.graded }}/{{ a.tasks }}</span><span class="pg-m d money">{{ money(a.costPerTask) }}</span>
+                </div>
+                <p v-if="!best.length" class="empty">Nothing scored yet.</p>
+              </template>
+              <template v-else>
+                <div v-for="(g, i) in groups" :key="g.key" class="sx-r pg-l row">
+                  <span class="pg-rk">{{ g.score != null ? i + 1 : "" }}</span><span class="pg-nm gname"><span class="clip" :title="g.key">{{ g.key }}</span></span><span class="role clip">{{ g.versions?.map((v) => "v" + v).join(", ") ?? "" }}</span>
+                  <div class="pg-bar"><b :style="{ transform: scale(g.score) }" /></div>
+                  <span class="pg-m sv">{{ g.score ?? "–" }}</span><span class="pg-m gr" :class="few(g.graded) ? 'few' : 'd'" :title="`${g.graded} of ${g.tasks} tasks graded`">{{ g.graded }}/{{ g.tasks }}</span><span class="pg-m d money">{{ money(g.costPerTask) }}</span>
+                </div>
+                <p v-if="!groups.length" class="empty">{{ kind === "brains" ? "No job from a brain has closed yet." : "Nothing scored here yet." }}</p>
+              </template>
+            </div>
+          </section>
+
+          <section class="sx-sec grow low" aria-label="Needs a look">
+            <h2 class="sx-h" style="--th:0"><Icon name="triangle-alert" :size="14" />Needs a look<span class="grow" /><span class="nt">Lowest {{ low.length }}</span></h2>
+            <div v-more class="sx-card fd">
+              <div v-for="a in low" :key="a.agent" class="sx-r pg-l row">
+                <span class="pg-rk" /><span class="pg-nm"><AgentRef :name="a.agent" /></span><span class="role">{{ a.role }}</span><span class="pg-mc"><span class="chip mono">{{ short(a.model) }}</span></span>
+                <div class="pg-bar" :class="BAR[band(a.score!)]"><b :style="{ transform: scale(a.score) }" /></div>
+                <span class="pg-m sv">{{ a.score }}</span><span class="pg-m gr" :class="few(a.graded) ? 'few' : 'd'" :title="`${a.graded} of ${a.tasks} tasks graded`">{{ a.graded }}/{{ a.tasks }}</span><span class="pg-m d money">{{ money(a.costPerTask) }}</span>
+              </div>
+              <p v-if="!low.length" class="empty">Nothing scored yet.</p>
+            </div>
+            <p class="sx-foot">{{ minNote }}</p>
+          </section>
+        </div>
+      </div>
+    </template>
   </section>
 </template>
 
+<style src="../next/pagekit/pgb.css"></style>
 <style scoped>
-.sc{flex:1;min-height:0;gap:12px}
-.ph{justify-content:flex-start;gap:16px}.ph-s{color:var(--muted);font-size:14px}.ph-s b{color:var(--ink)}
-.grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:16px}
-.uc{display:grid;align-content:start;gap:10px;padding:18px 20px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);min-width:0}
-.uc h2{display:flex;gap:8px;align-items:center;margin:0;font:600 14px/1.3 var(--body)}.uc h2 small{font-weight:400;color:var(--muted);font-size:13px}
-.sp{flex:1}
-.big{display:flex;align-items:baseline;gap:6px}.big b{font:600 44px/1 var(--mono)}.big small{font:400 15px/1 var(--body);color:var(--muted)}
-.mt{position:relative;height:10px;border-radius:5px;background:var(--track)}.mt i{position:absolute;inset:0 auto 0 0;border-radius:5px;background:var(--on);transition:width .45s cubic-bezier(.2,.8,.2,1)}
-.tk{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--ink);opacity:.45}
-.mk{position:relative;height:20px;font-size:12px;color:var(--muted)}.mk>span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
-.rule{margin:0;color:var(--muted);font-size:13px;line-height:1.45}.rule b{color:var(--ink)}.rule .badt{color:var(--bad)}.pad{padding:16px 20px}
-.dh{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:end}
-.days{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px;align-items:end;height:72px}
-.days div{display:grid;gap:4px;justify-items:center;height:100%;align-content:end;font-size:11px;color:var(--muted)}
-.days i{display:block;width:100%;border-radius:4px 4px 2px 2px;background:var(--ink);opacity:.35;transition:height .3s cubic-bezier(.2,.8,.2,1)}.days div.today i{opacity:1}
-.chk{display:grid;gap:6px;font-size:13px}.chk>div{display:grid;grid-template-columns:150px minmax(0,1fr) 40px;gap:10px;align-items:center}
-.chk b{text-align:right}.chk .bad b{color:var(--bad)}
-.mtr{height:8px;border-radius:4px;background:var(--track);overflow:hidden;display:block}.mtr i{display:block;height:100%;border-radius:4px;background:var(--chrome);transition:width .45s cubic-bezier(.2,.8,.2,1)}
-.chk .bad .mtr i{background:var(--bad)}
-.mtb{width:100%;border-collapse:collapse;font-size:13px}.mtb td,.mtb th{padding:7px 0;border-top:1px solid var(--hair);text-align:right}
-.mtb th{color:var(--muted);font-weight:400;font-size:12px;border:0}.mtb td:first-child,.mtb th:first-child{text-align:left}
-.bd{font-size:12px;color:var(--muted)}.bd.great{color:var(--on)}.bd.fair{color:var(--pend)}.bd.poor{color:var(--bad)}
-.lists{grid-column:1/4;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;min-height:0}
-.list{grid-template-rows:auto minmax(0,1fr);padding:0;overflow:hidden;gap:0}.list.low{grid-template-rows:auto minmax(0,1fr) auto}.list>h2{padding:16px 20px 10px}
-.tb{overflow:auto;overscroll-behavior:contain;min-height:0}
-.row{display:grid;grid-template-columns:26px minmax(140px,1.3fr) minmax(90px,1fr) 110px minmax(120px,1.2fr) 70px;gap:12px;align-items:center;padding:8px 20px;border-top:1px solid var(--hair);font-size:14px}
-.low .row{grid-template-columns:minmax(130px,1.3fr) 110px minmax(100px,1fr) 82px}
-.row.hd{color:var(--muted);font-size:12px;position:sticky;top:0;background:var(--panel);z-index:1}
-.n{color:var(--muted);font:12px var(--mono)}.nm{font-weight:600;overflow-wrap:anywhere}.ro{color:var(--muted);overflow-wrap:anywhere}.sm{font-size:12px}
-.chip{justify-self:start;padding:2px 8px;border-radius:6px;background:var(--soft);font:12px/1.4 var(--mono);color:var(--muted);overflow-wrap:anywhere}
-.scb{display:flex;gap:8px;align-items:center}.scb .mtr{flex:1}.r{text-align:right}.few{color:var(--pend)}
-.ft{padding:10px 20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
-.seg{display:inline-grid;grid-auto-flow:column;gap:2px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--track)}
-.seg button{min-height:30px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:600 12px/1 var(--body);cursor:pointer}
-.seg button.on{background:color-mix(in srgb,var(--ink) 13%,transparent);color:var(--ink)}.seg button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
-.ph2,.pextra{display:none}
-@media (max-width:1279px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.grid>.uc:first-child{grid-column:1/3}.lists{grid-template-columns:minmax(0,1fr)}.row{grid-template-columns:24px minmax(100px,1.2fr) minmax(70px,1fr) 100px minmax(100px,1.2fr) 56px}}
+.seg-w{width:330px}
+.sc .two{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}
+.word{text-transform:capitalize}
+.pg-bar.purple b{background:hsl(262 var(--an-hue-s) var(--an-hue-l))}
+.habit{flex:none;width:96px;font-weight:500}.pc{width:40px}
+.days{display:flex;gap:6px;height:64px}
+.days>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
+.days span{flex:1;width:100%;overflow:hidden;border-radius:4px;display:flex}
+.days i{width:100%;border-radius:4px 4px 2px 2px;background:var(--an-sx-bar);opacity:.5;transform-origin:bottom;transition:transform var(--an-dur-bar) var(--an-ease-bar)}
+.days .today{color:var(--an-ink);font-weight:700}.days .today i{opacity:1}
+.mn{flex:none;width:96px;font-weight:600}
+.sv{flex:none;width:24px;font-weight:700}
+.bd{flex:none;width:36px;font:var(--an-font-sx-tag);color:var(--an-on)}.bd.warn{color:var(--an-pend)}.bd.bad{color:var(--an-bad)}
+.gc{width:80px}.cost{width:92px}
+.sx-col>.sx-sec.best{flex:3 1 0}.sx-col>.sx-sec.low{flex:2 1 0}.sx-col>.sx-sec.best.wide{flex-grow:6}
+.best,.low{container-type:inline-size}
+.pg-nm{width:200px}.gname{font-weight:600}
+.role{flex:none;width:140px;overflow-wrap:anywhere;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.pg-mc{width:92px}
+.gr{width:44px}.gr.few{color:var(--an-pend)}.money{width:52px}
+/* the trend table keeps its screen-reader rows absolutely placed: hold them inside this card */
+.trend,.trend :deep(.tw){position:relative}
+@container (max-width:700px){.role,.pg-mc{display:none}.pg-nm{width:170px}}
+@container (max-width:480px){.money{display:none}.pg-nm{width:130px}}
+@media (max-width:1179px){.sc .sx-col>.sx-sec.grow{flex:none}}
 @media (max-width:760px){
-  .ph{display:none}
-  .grid{display:flex;flex-direction:column;gap:12px}
-  .grid>.uc:first-child{grid-column:auto;flex:none}.grid>.uc:nth-child(2),.grid>.uc:nth-child(3){display:none}
-  .lists{display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-  .list{grid-area:1/1}.dk{display:none}.ph2{display:inline-grid}
-  .list.off,.list.low:not(.on){display:none}
-  .row,.low .row{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 14px}
-  .row.hd,.n,.ro:not(.sm),.row>.chip{display:none}
-  .row>.scb{grid-column:1/3}.row>.r{grid-column:1/3;text-align:left;font-size:12px}
-  .list>h2{flex-wrap:wrap}.list>h2 .sp{display:none}.list>h2 .seg{margin-left:auto}
-  .row>.r::after{content:" graded"}.pextra{display:grid;gap:12px;padding:12px 14px}.pextra .uc{padding:14px}
-  .big b{font-size:40px}
+  .seg-w{width:100%}
+  .row{flex-wrap:wrap;gap:6px 10px;padding:10px 14px}
+  .row .pg-rk{display:none}.row .pg-nm{width:auto;flex:1}
+  .row .pg-bar{order:5;flex-basis:100%}
+  .model{flex-wrap:wrap}.model .pg-bar{order:5;flex-basis:100%}.mn{flex:1}.bd{width:auto}
 }
+@media (prefers-reduced-motion:reduce){.days i{transition:none}}
 </style>

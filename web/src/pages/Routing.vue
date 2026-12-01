@@ -1,20 +1,19 @@
 <script setup lang="ts">
-// Routing tab of the Agent network page: the current usage mode, every tunable of var/config/model-routing.json as a form
-// (the same file scripts/pick-model.sh reads), and the recent decisions it logged. Save checks every value on the
-// server, backs the file up and writes it atomically; the 90% reserve cannot be set lower.
+// Routing page (design file "Routing"). Picks: three tiles (mode, ceiling, last picks), the score-to-model steps, where the
+// last picks ran and the pick list with a "why" pane. Rules: every tunable of var/config/model-routing.json as a form
+// (the same file scripts/pick-model.sh reads). Save checks every value on the server, backs the file up and writes it
+// atomically. Each usage window has its own stop line (reserve), 50-99%.
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { route, toHash } from "../router";
-import { pickCounts } from "../pickCounts";
 import { api, ago, toast } from "../ui/api";
 import Icon from "../ui/Icon.vue";
-import BentoCard from "../ui/BentoCard.vue";
+import Seg from "../next/ui/Seg.vue";
+import Switch from "../next/ui/Switch.vue";
+import { MODE_NOTE, askedText, bandList, ceilingTile, dotChart, modeRule, modeSteps, modelRanges, pickCounts, pickKind, pickWord, picks as pickList, scoreRows, stepChart, windowName, type Decision, type Pick, type Routing as Res } from "../next/pagekit/routing";
+import { vMore } from "../next/pagekit/more";
 
 interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]" | "bands"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 interface Band { max_score: number | null; model: string; effort: string }
-interface Win { key: string; pct: number; resetsAt: number | null; hours: number }
-interface Mode { mode: "normal" | "careful" | "eco" | "reserve"; usagePct: number; windows: Win[]; pace: string | null; source: string; override: boolean; thresholds: { careful: number; eco: number; reserve: number } }
-interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; effort: string; score: number | null; reason: string; status: string; warnings: string[] }
-interface Res { fields: Field[]; mode: Mode; decisions: Decision[]; backups: string[]; error: string | null }
 
 const data = ref<Res | null>(null), draft = ref<Record<string, any>>({}), err = ref(""), saving = ref(false), opened = ref(new Set<string>());
 const MODELS = ["haiku", "sonnet", "opus", "fable"], EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -61,21 +60,8 @@ async function save() {
 }
 const discard = () => { draft.value = {}; err.value = ""; cwErr.value = ""; if (cw.value) cwFill(cw.value); };
 let poll: ReturnType<typeof setInterval>; onMounted(() => { load(); loadCw(); poll = setInterval(load, 60_000); }); onUnmounted(() => clearInterval(poll));
-/** The four-step track: normal up to careful, careful up to eco, eco up to reserve, reserve to 100. Fill per step follows usagePct. */
-const steps = computed(() => {
-  const m = data.value?.mode; if (!m) return [];
-  const t = m.thresholds, edge = [0, t.careful, t.eco, t.reserve, 100];
-  return (["normal", "careful", "eco", "reserve"] as const).map((k, i) => ({ k, from: edge[i], w: Math.max(1, edge[i + 1] - edge[i]), fill: Math.min(100, Math.max(0, ((m.usagePct - edge[i]) / Math.max(1, edge[i + 1] - edge[i])) * 100)) }));
-});
-const MORDER = ["haiku", "sonnet", "opus", "fable"] as const;
-/** Windows line for the hero: every reported window, muted note when fewer than two. */
-const winLine = computed(() => { const w = data.value?.mode.windows ?? []; return w.map((x) => `${winName(x.key)} ${Math.round(x.pct)}%${x.resetsAt ? ", resets " + resets(x.resetsAt) : ""}`).join(" · ") + (w.length < 2 ? (w.length ? " · one window reported" : "No fresh usage reading") : ""); });
-const modeIdx = computed(() => (["normal", "careful", "eco", "reserve"] as const).indexOf(data.value?.mode.mode ?? "normal"));
-const share = computed(() => {
-  const l = data.value?.decisions ?? [];
-  return MORDER.map((k) => ({ k, n: l.filter((d) => d.model === k).length, pct: l.length ? (l.filter((d) => d.model === k).length / l.length) * 100 : 0 }));
-});
-const winName = (k: string) => (k === "seven_day" ? "Week" : k === "five_hour" ? "5 hours" : k);
+/** Windows line under the tiles: every reported window, a muted note when fewer than two. */
+const winLine = computed(() => { const w = data.value?.mode.windows ?? []; return w.map((x) => `${windowName(x.key)} ${Math.round(x.pct)}%${x.resetsAt ? ", resets " + resets(x.resetsAt) : ""}`).join(" · ") + (w.length < 2 ? (w.length ? " · one window reported" : "No fresh usage reading") : ""); });
 const resets = (t: number | null) => (t ? ago(t > 1e12 ? t / 1000 : t) : "");
 const isRoles = (g: string) => g === "Roles";
 const fullW = (g: string) => g === "Roles" || g === "Score bands" || g === "Usage modes";
@@ -88,7 +74,8 @@ const PLAIN: Record<string, string> = {
   "usage.pace.projected_pct": "Escalate at projected usage (%)", "usage.pace.min_elapsed": "Judge pace after (share of window)",
   "usage.modes.careful.min_pct": "Starts at (%)", "usage.modes.careful.effort_drop": "Effort levels dropped", "usage.modes.careful.opus_min_score": "Opus from score", "usage.modes.careful.allow_fable": "Allow Fable",
   "usage.modes.eco.min_pct": "Starts at (%)", "usage.modes.eco.builder_max_model": "Max model for writers", "usage.modes.eco.light_model": "Model for light roles", "usage.modes.eco.max_effort": "Max effort", "usage.modes.eco.max_active_teams": "Max active teams", "usage.modes.eco.max_agents_per_team": "Max agents per team",
-  "usage.modes.reserve.min_pct": "Starts at (%)",
+  "usage.modes.reserve.five_hour": "5-hour window stops at (%)",
+  "usage.modes.reserve.seven_day": "Weekly window stops at (%)",
 };
 const lab = (f: Field) => PLAIN[f.path] ?? f.label;
 /** Usage modes split into sub-headed sections; other groups are one section. */
@@ -111,7 +98,7 @@ const summary = (g: string, l: Field[]) => {
     case "Risk floors": return `Sonnet/high from risk ${val("floors.risk_sonnet_high")} · Opus from ${val("floors.risk_opus")}`;
     case "Roles": { const r = roleRows(l); return `${r.length} roles · ${r.filter((x) => x.fields.some((f) => f.path.endsWith(".writes") && cur(f))).length} write code`; }
     case "Score bands": { const b = bands(l[0]); const t = b[b.length - 1]; return `${b.length} bands, top ${t?.model}/${t?.effort}`; }
-    case "Usage modes": return `Window ${String(val("usage.window")).replace("_", " ")} · careful ${val("usage.modes.careful.min_pct")}% · eco ${val("usage.modes.eco.min_pct")}% · reserve ${val("usage.modes.reserve.min_pct")}%`;
+    case "Usage modes": return `Window ${String(val("usage.window")).replace("_", " ")} · careful ${val("usage.modes.careful.min_pct")}% · eco ${val("usage.modes.eco.min_pct")}% · stop 5 h ${val("usage.modes.reserve.five_hour")}%, week ${val("usage.modes.reserve.seven_day")}%`;
     default: return "";
   }
 };
@@ -132,134 +119,157 @@ const dirtyText = computed(() => [...dirty.value.map((p) => { const f = data.val
 const wide = (l: Field[]) => l.some((f) => f.type === "bands" || f.type === "string[]");
 const changes = (l: Field[]) => l.filter((f) => dirty.value.includes(f.path)).length;
 const when = (ts: string) => ago(Date.parse(ts) / 1000);
-const MODE_NOTE: Record<string, string> = { normal: "Full rubric: every agent gets the model its score says.", careful: "One effort level lower; Fable falls back to Opus unless asked for.", eco: "Builders max Sonnet, light roles Haiku, one team of at most three agents.", reserve: "No new heavy work. Chat and light checks only." };
 
 /** Picks (default) and Rules are two views of one page: #/routing and #/routing?view=rules. */
 const view = computed(() => (route.value.query.view === "rules" ? "rules" : "picks"));
 function setView(v: "picks" | "rules") { route.value = { page: "routing", query: v === "rules" ? { view: "rules" } : {} }; history.replaceState(null, "", toHash(route.value)); }
-const RANK = ["haiku", "sonnet", "opus", "fable"], ERANK = ["low", "medium", "high", "xhigh", "max"];
-const bandList = computed(() => ((data.value?.fields.find((f) => f.path === "bands")?.value ?? []) as Band[]));
-const bandIdx = (score: number | null) => (score == null ? -1 : bandList.value.findIndex((b) => b.max_score === null || score <= b.max_score));
-interface Pick { id: string; d: Decision; band: Band | null; changed: boolean; owner: boolean; tag: string }
-const picks = computed<Pick[]>(() => (data.value?.decisions ?? []).map((d) => {
-  const band = bandList.value[bandIdx(d.score)] ?? null, owner = /explicit:/.test(d.reason);
-  const changed = !!band && (band.model !== d.model || band.effort !== d.effort);
-  const lowerModel = !!band && RANK.indexOf(d.model) < RANK.indexOf(band.model);
-  const tag = owner ? `owner asked ${d.model}` : changed ? `${d.mode} ${lowerModel ? "capped" : "lowered effort"}` : "";
-  return { id: d.ts + d.agent, d, band, changed, owner, tag };
-}));
+const upper = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const picks = computed(() => (data.value ? pickList(data.value) : []));
 const cnt = computed(() => pickCounts(picks.value));
 const openPick = ref<string | null>(null);
 const pickedPick = computed(() => picks.value.find((p) => p.id === openPick.value) ?? null);
-const fval = (p: string) => data.value?.fields.find((f) => f.path === p)?.value;
-/** Eco is the only mode with a model ceiling: builders max Sonnet, effort max medium (both read from the saved rules). */
-const ceiling = computed(() => (data.value?.mode.mode === "eco" ? { model: String(fval("usage.modes.eco.builder_max_model") ?? "sonnet"), effort: String(fval("usage.modes.eco.max_effort") ?? "medium") } : null));
-const ceilText = computed(() => (ceiling.value ? `eco ceiling: ${ceiling.value.model}, ${ceiling.value.effort}` : ""));
-const above = (b: Band) => !!ceiling.value && (RANK.indexOf(b.model) > RANK.indexOf(ceiling.value.model) || (RANK.indexOf(b.model) === RANK.indexOf(ceiling.value.model) && ERANK.indexOf(b.effort) > ERANK.indexOf(ceiling.value.effort)));
-/** Ladder rows, top band first; the ceiling line is drawn above the first step that is not struck. */
-const bandRows = computed(() => {
-  const bl = bandList.value; let seenOk = false;
-  const rows = bl.map((b, i) => {
-    const lo = i === 0 ? null : (bl[i - 1].max_score ?? 0) + 1;
-    const range = b.max_score === null ? `${lo} +` : lo === null ? `up to ${b.max_score}` : lo === b.max_score ? `${lo}` : `${lo} to ${b.max_score}`;
-    return { model: b.model, effort: b.effort, range, struck: above(b), n: picks.value.filter((p) => bandIdx(p.d.score) === i).length, ceilingAbove: false };
-  }).reverse();
-  for (const r of rows) { if (!r.struck && !seenOk && ceiling.value) { r.ceilingAbove = rows.some((x) => x.struck); seenOk = true; } }
-  return rows;
-});
-/** Score sum rebuilt from the log line ("scope4 nov2 risk1 mobile-dev+1 expect:normal") and the saved point steps. */
-const pickedSum = computed(() => {
-  const d = pickedPick.value?.d; if (!d) return { rows: [] as { l: string; v: string }[] };
-  const n = (re: RegExp) => { const m = d.reason.match(re); return m ? Number(m[1]) : null; };
-  const sg = (v: number) => (v >= 0 ? "+" : "−") + Math.abs(v);
-  const scope = n(/scope(\d)/), nov = n(/nov(\d)/), risk = n(/risk(\d)/), role = d.reason.match(/\b([a-z][a-z0-9-]*)([+-]\d+)\b/), ex = d.reason.match(/expect:(\w+)/)?.[1];
-  const rows: { l: string; v: string }[] = [];
-  if (scope != null) rows.push({ l: `Scope ${scope} (files and systems)`, v: sg((scope - 1) * Number(fval("points.scope_step") ?? 1)) });
-  if (nov != null) rows.push({ l: `Novelty ${nov}`, v: sg((nov - 1) * Number(fval("points.novelty_step") ?? 2)) });
-  if (risk != null) rows.push({ l: `Risk ${risk}`, v: sg(risk * Number(fval("points.risk_step") ?? 2)) });
-  if (role) rows.push({ l: `Role ${role[1]}`, v: sg(Number(role[2])) });
-  if (ex) rows.push({ l: `Expectation: ${ex}`, v: sg(Number(fval("expect." + ex) ?? 0)) });
-  return { rows };
-});
-function modeRule(d: Decision) {
-  const at = d.usage != null ? ` at ${Math.round(d.usage)}%` : "";
-  if (d.mode === "normal") return `Normal mode${at}: the score picks the model as it is.`;
-  const note = MODE_NOTE[d.mode] ?? "";
-  return `${d.mode[0].toUpperCase() + d.mode.slice(1)} mode${at}: ${note[0]?.toLowerCase() ?? ""}${note.slice(1)}`;
-}
+const why = (p: Pick) => { openPick.value = openPick.value === p.id ? null : p.id; };
+const sum = computed(() => (data.value && pickedPick.value ? scoreRows(data.value, pickedPick.value.d) : []));
+const asked = computed(() => askedText(picks.value));
+/** The mode tile: the window that set the usage figure, and the track's four steps. */
+const steps = computed(() => (data.value ? modeSteps(data.value.mode) : []));
+const trackText = computed(() => steps.value.map((s) => `${s.k} ${s.from}%`).join(", "));
+const driving = computed(() => { const m = data.value?.mode, w = m?.windows.find((x) => Math.round(x.pct) === Math.round(m.usagePct)); return m ? `${w ? windowName(w.key).toLowerCase() + " " : ""}${Math.round(m.usagePct)}% used${w?.resetsAt ? ", resets " + resets(w.resetsAt) : ""}` : ""; });
+const top = computed(() => (data.value ? ceilingTile(data.value) : null));
+const lowered = computed(() => { const by = picks.value.filter((p) => !p.owner && p.changed); return `${cnt.value.mode} ${by.every((p) => p.d.mode === "eco") && by.length ? "lowered by eco" : "changed by the mode"}`; });
+// ---- charts ----
+const chart = computed(() => (data.value ? stepChart(data.value, picks.value.slice(0, 20)) : null));
+const dots = computed(() => dotChart(picks.value));
+const ranges = computed(() => (data.value ? modelRanges(bandList(data.value)) : {}));
+const capModel = computed(() => (data.value?.mode.mode === "eco" ? top.value?.n ?? null : null));
+const stepsAlt = computed(() => (chart.value ? `Score to model. ${chart.value.rows.slice().reverse().map((r) => `${r.range} ${r.model} ${r.effort}, ${r.n ? r.n + " of the last " + picks.value.length : "none lately"}${r.struck ? ", above the ceiling" : ""}`).join(". ")}.` : ""));
+const kindName = (p: Pick) => (p.owner ? "You named it" : p.changed ? `${upper(p.d.mode)} lowered it` : "Kept its band");
+const legend = computed(() => { const m = new Map<string, string>(); for (const d of dots.value.dots) { const k = pickKind(d.p), was = m.get(k), now = kindName(d.p); m.set(k, was && was !== now ? "The mode lowered it" : now); } return (["owner", "mode", "kept"] as const).filter((k) => m.has(k)).map((k) => ({ k, label: m.get(k)! })); });
+const dotText = (p: Pick) => `${p.d.agent || "unknown"} · score ${p.d.score ?? "n/a"} · ${p.d.model} · ${p.d.effort} · ${pickWord(p)} · ${when(p.d.ts)}`;
+const hover = ref<string | null>(null);
+const tip = computed(() => { const d = dots.value.dots.find((x) => x.p.id === hover.value); if (!d) return null; const text = dotText(d.p), w = Math.min(621, text.length * 6 + 24); return { text, w, x: Math.min(621 - w, Math.max(0, d.x - w / 2)), y: d.y < 80 ? d.y + 14 : d.y - 38 }; });
+const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y + 7} ${x - 7},${y}`;
 </script>
 
 <template>
-  <div class="page rp" :class="{ pk: !!pickedPick && view === 'picks' }">
-    <header class="ph">
-      <div class="rp-ttl"><h1>Routing</h1><span v-if="data" class="rp-meta num">{{ data.mode.mode }} · {{ Math.round(data.mode.usagePct) }}% used</span></div>
-      <div class="rp-seg" role="tablist" aria-label="View">
-        <button type="button" role="tab" :aria-selected="view === 'picks'" @click="setView('picks')">Picks</button>
-        <button type="button" role="tab" :aria-selected="view === 'rules'" @click="setView('rules')">Rules<span v-if="dirty.length" class="rp-dot" aria-label="unsaved changes" /></button>
-      </div>
-    </header>
-    <p v-if="data?.error" class="ar-err" role="alert">{{ data.error }}</p>
-    <p v-if="!data && err" class="ar-err" role="alert">{{ err }}</p>
-    <section v-if="view === 'picks'" class="rp-picks" aria-label="Model picks">
-      <div class="rp-left">
-        <BentoCard v-if="data" title="Mode now" flat>
-          <template #control><span v-if="data.mode.override" class="ar-tag">reserve override on</span></template>
-          <div class="rt-wrap">
-            <div class="rt" role="meter" aria-label="Usage and routing mode" :aria-valuenow="Math.round(data.mode.usagePct)" aria-valuemin="0" aria-valuemax="100" :aria-valuetext="`${Math.round(data.mode.usagePct)} percent used, mode ${data.mode.mode}; careful from ${data.mode.thresholds.careful}, eco from ${data.mode.thresholds.eco}, reserve from ${data.mode.thresholds.reserve}`">
-              <div v-for="(st, i) in steps" :key="st.k" class="rt-s" :class="{ on: st.k === data.mode.mode, past: i < modeIdx }" :style="{ flex: st.w + ' 1 0' }">
-                <span class="rt-b"><i :style="{ width: st.fill + '%' }" /></span>
-                <span class="rt-l"><b>{{ st.k }}</b><small class="num">{{ st.from === 0 ? "from 0%" : "from " + st.from + "%" }}</small></span>
-              </div>
-              <span class="rt-m" :style="{ left: Math.min(100, data.mode.usagePct) + '%' }"><em class="num">{{ Math.round(data.mode.usagePct) }}%</em></span>
+  <div class="sx rp" :class="{ pk: !!pickedPick && view === 'picks' }">
+    <div class="sx-top">
+      <h1>Routing</h1>
+      <div class="acts"><Seg :items="[['picks', 'Picks'], ['rules', dirty.length ? 'Rules •' : 'Rules']]" :model-value="view" label="View" @update:model-value="setView" /></div>
+    </div>
+    <p v-if="data?.error" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" />{{ data.error }}</p>
+    <p v-if="!data && err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" />{{ err }}</p>
+    <template v-if="view === 'picks'">
+      <div class="sx-hero">
+        <section class="sx-tile" style="--th:40" aria-label="Mode now">
+          <span class="t"><Icon name="sliders" :size="14" />Mode now</span>
+          <span class="n">{{ data ? upper(data.mode.mode) : "–" }}<small>{{ data ? driving : "Loading." }}</small></span>
+          <div class="f">
+            <div v-if="data" class="rt-mode" role="meter" aria-label="Usage and routing mode" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(data.mode.usagePct)" :aria-valuetext="`${Math.round(data.mode.usagePct)} percent used, mode ${data.mode.mode}; ${trackText}`" :style="{ gridTemplateColumns: steps.map((s) => s.w + 'fr').join(' ') }">
+              <span v-for="s in steps" :key="s.k" :class="{ cur: s.k === data.mode.mode }" :title="`${upper(s.k)} from ${s.from}%`" />
+              <b :style="{ left: Math.min(100, data.mode.usagePct) + '%' }" />
             </div>
           </div>
-          <p class="ar-win num">{{ winLine }}</p>
-          <p class="ar-note">{{ MODE_NOTE[data.mode.mode] }}<template v-if="data.mode.pace"> Raised one step because {{ data.mode.pace }}.</template></p>
-          <template #foot><span class="ar-lock2"><Icon name="lock" :size="12" /> Reserve from {{ data.mode.thresholds.reserve }}% is a fixed rule and cannot be set lower.</span> Source {{ data.mode.source }}.</template>
-        </BentoCard>
-        <section v-if="data && bandRows.length" class="rp-card rp-lad" aria-label="Score to model">
-          <h2>Score to model, and what {{ data.mode.mode }} allows</h2>
-          <ul>
-            <template v-for="(r, i) in bandRows" :key="i">
-              <li v-if="r.ceilingAbove" class="rp-ceil"><span>{{ ceilText }}</span></li>
-              <li class="rp-st"><span class="num rp-rg">{{ r.range }}</span><span class="rp-bar" :class="{ cut: r.struck }">{{ r.model }} · {{ r.effort }}</span><span class="rp-cn">{{ r.n ? r.n + " of the last " + picks.length : "none lately" }}</span></li>
-            </template>
-          </ul>
-          <p v-if="ceilText" class="rp-ft">Struck-through steps are above the {{ data.mode.mode }} ceiling, so they run lower unless the owner names a model.</p>
+        </section>
+        <section class="sx-tile" style="--th:28" aria-label="Ceiling">
+          <span class="t"><Icon name="arrow-up" :size="14" />Ceiling</span>
+          <span class="n">{{ top?.n ?? "–" }}<small>{{ top?.small }}</small></span>
+          <div class="f rp-wrap">{{ top?.foot }}</div>
+        </section>
+        <section class="sx-tile" style="--th:212" aria-label="Last picks">
+          <span class="t"><Icon name="refresh-cw" :size="14" />Last {{ picks.length }} picks</span>
+          <span class="n">{{ data ? cnt.owner : "–" }}<small>named by you</small></span>
+          <div class="f rp-wrap"><span class="sx-st" :class="cnt.mode ? 'warn' : 'off'">{{ lowered }}</span><span>{{ cnt.kept }} kept their own band</span></div>
         </section>
       </div>
-      <section class="rp-card rp-list" aria-label="Last picks">
-        <h2>Last {{ picks.length }} picks: <b>{{ cnt.mode }}</b> changed by the mode, <b>{{ cnt.owner }}</b> named by the owner, <b>{{ cnt.kept }}</b> kept their band</h2>
-        <p v-if="data && !picks.length" class="rp-ft">Nothing logged yet.</p>
-        <ul class="rp-rows" role="list">
-          <li v-for="p in picks" :key="p.id" :class="{ on: openPick === p.id }">
-            <button type="button" :aria-expanded="openPick === p.id" :aria-label="`${p.d.agent}: why it got ${p.d.model} ${p.d.effort}`" @click="openPick = openPick === p.id ? null : p.id">
-              <span class="rp-l1"><b>{{ p.d.agent || "unknown" }}</b><span class="rp-sc num">score {{ p.d.score ?? "n/a" }}</span><span class="rp-sc num">{{ p.d.mode }}<template v-if="p.d.usage != null"> · {{ Math.round(p.d.usage) }}%</template></span><span class="rp-when num">{{ when(p.d.ts) }}</span></span>
-              <span class="rp-l2">
-                <template v-if="p.changed && p.band"><s class="rp-was">{{ p.band.model }} · {{ p.band.effort }}</s><Icon name="arrow-right" :size="13" /></template>
-                <span class="rp-ran"><i :class="'m-' + p.d.model" />{{ p.d.model }} · {{ p.d.effort }}</span>
-                <span v-if="p.tag" class="rp-tag" :class="{ own: p.owner }">{{ p.tag }}</span>
-              </span>
-            </button>
-          </li>
-        </ul>
-      </section>
-      <aside v-if="pickedPick" class="rp-pane" aria-label="Why this pick">
-        <header><span class="rp-eb"><Icon name="sliders" :size="14" /> Pick · {{ when(pickedPick.d.ts) }}</span><button type="button" class="rp-x" aria-label="Close" @click="openPick = null"><Icon name="circle-x" :size="18" /></button></header>
-        <h2>Why {{ pickedPick.d.agent }} got {{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</h2>
-        <ul v-if="pickedSum.rows.length" class="rp-sum">
-          <li v-for="r in pickedSum.rows" :key="r.l"><span>{{ r.l }}</span><b class="num">{{ r.v }}</b></li>
-          <li class="tot"><span>Score</span><b class="num">{{ pickedPick.d.score ?? "n/a" }}</b></li>
-        </ul>
-        <p v-else class="rp-ft">This pick has no score breakdown in its log line.</p>
-        <ol class="rp-steps">
-          <li><i>1</i><span>Score {{ pickedPick.d.score ?? "n/a" }} falls in the band for <code>{{ pickedPick.band ? pickedPick.band.model + " · " + pickedPick.band.effort : "unknown" }}</code>.</span></li>
-          <li><i>2</i><span>{{ modeRule(pickedPick.d) }}</span></li>
-          <li class="last"><i>3</i><span>Ran as <code>{{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</code>.</span></li>
-        </ol>
-        <div class="rp-acts"><a class="rp-btn" :href="'#/agents?agent=' + encodeURIComponent(pickedPick.d.agent)"><Icon name="arrow-right" :size="14" /> Open {{ pickedPick.d.agent }}</a><button type="button" class="rp-btn" @click="setView('rules')"><Icon name="sliders" :size="14" /> See the rules</button></div>
-      </aside>
-    </section>
+      <p v-if="data" class="sx-foot">
+        <span>{{ winLine }}</span>
+        <span>{{ MODE_NOTE[data.mode.mode] }}<template v-if="data.mode.pace"> Raised one step because {{ data.mode.pace }}.</template></span>
+        <span>Heavy work stops at <span class="mono">{{ data.mode.stop ? `${data.mode.stop.five_hour}% of 5 h, ${data.mode.stop.seven_day}% of the week` : data.mode.thresholds.reserve + "%" }}</span><template v-if="data.mode.stop?.source === 'override'"> (temporary line)</template>; set it on <a href="#/usage">Usage</a>. Source {{ data.mode.source }}.</span>
+        <span>Modes start at: {{ trackText }}</span>
+        <span v-if="data.mode.override" class="stc warn">reserve override on</span>
+      </p>
+      <div class="sx-split rp-body">
+        <div class="rp-main">
+          <div v-if="chart" class="rp-charts">
+            <section class="sx-sec" aria-label="How a score picks a model">
+              <h2 class="sx-h" style="--th:150"><Icon name="chart-line" :size="14" />How a score picks a model<template v-if="chart.capped"><i class="grow" /><span class="rp-hint">Struck steps run lower in {{ data!.mode.mode }}, unless you name a model</span></template></h2>
+              <div class="sx-card rt-ch">
+                <svg viewBox="0 0 403 250" role="img" :aria-label="stepsAlt">
+                  <template v-if="chart.shade"><rect class="shade" :x="chart.shade.x" y="16" :width="chart.shade.w" height="200" rx="6" /><text class="ax" :x="chart.shade.x + chart.shade.w / 2" y="28" text-anchor="middle">recent picks</text></template>
+                  <g v-for="(r, i) in chart.rows" :key="i">
+                    <title>{{ r.range }}: {{ r.model }} {{ r.effort }}, {{ r.n ? r.n + " of the last " + picks.length : "none lately" }}</title>
+                    <line class="gl" x1="164" x2="389" :y1="r.y" :y2="r.y" />
+                    <text class="axm" :class="{ off: r.struck }" x="0" :y="r.y + 4">{{ r.model }}</text>
+                    <text class="ax" :class="{ struck: r.struck }" x="52" :y="r.y + 4">{{ r.effort }}</text>
+                    <text class="ax dim" x="148" :y="r.y + 4" text-anchor="end">{{ r.n ? `${r.n} of ${picks.length}` : "none" }}</text>
+                  </g>
+                  <path class="ln" :d="chart.normal" />
+                  <path v-if="chart.capped" class="ln cap" :d="chart.capped" />
+                  <text v-if="chart.capped" class="ax strong" x="346" :y="chart.rows[chart.rows.length - 1]!.y + 4" text-anchor="end">Normal</text>
+                  <text v-if="chart.capped && chart.cappedY != null" class="clt" x="389" :y="chart.cappedY + 20" text-anchor="end">In {{ data!.mode.mode }}: capped here</text>
+                  <text v-for="(k, i) in chart.ticks" :key="'t' + i" class="ax" :x="i ? k.x : k.x + 10" y="242" :text-anchor="i ? 'middle' : 'end'">{{ k.label }}</text>
+                </svg>
+              </div>
+            </section>
+            <section class="sx-sec" aria-label="Where the last picks ran">
+              <h2 class="sx-h" style="--th:212"><Icon name="activity" :size="14" />Where the last {{ dots.dots.length }} picks ran<i class="grow" /><span class="rt-lg"><span v-for="l in legend" :key="l.k"><i :class="l.k" />{{ l.label }}</span></span></h2>
+              <div class="sx-card rt-ch">
+                <svg viewBox="0 0 621 250" role="group" :aria-label="`The last ${dots.dots.length} picks, oldest to newest, by the model each ran on.${capModel ? ' The ceiling sits at ' + capModel + '.' : ''}`">
+                  <g v-for="m in ['fable', 'opus', 'sonnet', 'haiku']" :key="m">
+                    <line class="gl" x1="124" x2="605" :y1="dots.rowY(m)" :y2="dots.rowY(m)" />
+                    <text class="axm" x="0" :y="dots.rowY(m) + 4">{{ m }}</text>
+                    <text class="ax" x="54" :y="dots.rowY(m) + 4">{{ ranges[m] }}</text>
+                  </g>
+                  <template v-if="capModel && capModel !== 'fable'"><line class="cl" x1="124" x2="605" :y1="dots.rowY(capModel) - 25" :y2="dots.rowY(capModel) - 25" /><text class="clt" x="605" :y="dots.rowY(capModel) - 31" text-anchor="end">{{ upper(data!.mode.mode) }} ceiling</text></template>
+                  <path class="ln" :d="dots.line" />
+                  <text v-for="m in dots.marks" :key="m.p.id" class="ax" :x="m.x" y="242" :text-anchor="m.anchor">{{ when(m.p.d.ts) }}</text>
+                  <g v-for="d in dots.dots" :key="d.p.id" class="dot" :class="[pickKind(d.p), { cur: openPick === d.p.id }]" tabindex="0" role="button" :aria-label="dotText(d.p)" @click="why(d.p)" @keydown.enter.prevent="why(d.p)" @keydown.space.prevent="why(d.p)" @pointerenter="hover = d.p.id" @pointerleave="hover = null" @focus="hover = d.p.id" @blur="hover = null">
+                    <rect class="hit" :x="d.x - 12" :y="d.y - 16" width="24" height="32" />
+                    <polygon v-if="pickKind(d.p) === 'mode'" class="m" :points="diamond(d.x, d.y)" />
+                    <circle v-else class="m" :cx="d.x" :cy="d.y" r="5.5" />
+                  </g>
+                  <g v-if="tip" class="tip" aria-hidden="true"><rect :x="tip.x" :y="tip.y" :width="tip.w" height="24" rx="12" /><text :x="tip.x + tip.w / 2" :y="tip.y + 16" text-anchor="middle">{{ tip.text }}</text></g>
+                </svg>
+              </div>
+            </section>
+          </div>
+          <section class="sx-sec rp-latest" aria-label="Latest picks">
+            <h2 class="sx-h" style="--th:262"><Icon name="menu" :size="14" />Latest picks<b class="cnt2">{{ picks.length }}</b><i class="grow" /><span v-if="asked" class="rp-hint">{{ asked }}</span></h2>
+            <p v-if="data && !picks.length" class="sx-foot">Nothing logged yet.</p>
+            <p v-else-if="!data" class="sx-foot">Loading.</p>
+            <ul v-else v-more class="sx-card sx-fill">
+              <li v-for="p in picks" :key="p.id">
+                <button type="button" class="sx-r tab rt-r" :class="{ cur: openPick === p.id }" :aria-expanded="openPick === p.id" :aria-label="`${p.d.agent}: why it got ${p.d.model} ${p.d.effort}`" @click="why(p)">
+                  <span class="rp-line">
+                    <span class="k rt-who">{{ p.d.agent || "unknown" }}</span>
+                    <span class="vch">score {{ p.d.score ?? "n/a" }}</span>
+                    <template v-if="p.changed && p.band"><s class="rt-was">{{ p.band.model }} {{ p.band.effort }}</s><Icon name="arrow-right" :size="13" /></template>
+                    <span class="k">{{ p.d.model }}</span><span class="rt-eff">{{ p.d.effort }}</span>
+                  </span>
+                  <span class="sx-v"><span class="stc" :class="{ info: p.owner, warn: !p.owner && p.changed }">{{ pickWord(p) }}</span><span class="mono rt-mo">{{ p.d.mode }}<template v-if="p.d.usage != null"> · {{ Math.round(p.d.usage) }}%</template></span><span class="rt-ago">{{ when(p.d.ts) }}</span></span>
+                </button>
+              </li>
+            </ul>
+          </section>
+        </div>
+        <aside v-if="pickedPick" class="sx-det rp-pane" aria-label="Why this pick">
+          <header><span class="lbl"><Icon name="sliders" :size="14" />Pick · {{ when(pickedPick.d.ts) }}</span><button type="button" class="sx-b ico" aria-label="Close" @click="openPick = null"><Icon name="x" :size="14" /></button></header>
+          <h3>Why {{ pickedPick.d.agent }} got {{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</h3>
+          <ul v-if="sum.length" class="rp-sum">
+            <li v-for="r in sum" :key="r.label"><span>{{ r.label }}</span><b class="mono">{{ r.value }}</b></li>
+            <li class="tot"><span>Score</span><b class="mono">{{ pickedPick.d.score ?? "n/a" }}</b></li>
+          </ul>
+          <p v-else class="rp-ft">This pick has no score breakdown in its log line.</p>
+          <ol class="rp-steps">
+            <li><i>1</i><span>Score {{ pickedPick.d.score ?? "n/a" }} falls in the band for <code>{{ pickedPick.band ? pickedPick.band.model + " · " + pickedPick.band.effort : "unknown" }}</code>.</span></li>
+            <li><i>2</i><span>{{ modeRule(pickedPick.d) }}</span></li>
+            <li class="last"><i>3</i><span>Ran as <code>{{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</code>.</span></li>
+          </ol>
+          <div class="rp-acts"><a class="sx-b" :href="'#/agents?agent=' + encodeURIComponent(pickedPick.d.agent)"><Icon name="arrow-right" :size="13" />Open {{ pickedPick.d.agent }}</a><button type="button" class="sx-b" @click="setView('rules')"><Icon name="sliders" :size="13" />See the rules</button></div>
+        </aside>
+      </div>
+    </template>
     <section v-else class="ar rp-rules" :class="{ bar: nChg || err }" aria-label="Model routing rules">
       <div class="rr">
         <div v-for="(col, ci) in cols" :key="ci" class="rr-col">
@@ -277,20 +287,19 @@ function modeRule(d: Decision) {
                     <input :key="cur(f)" class="roll" type="number" inputmode="decimal" :aria-label="`${r.role} points`" :min="f.min" :max="f.max" :value="cur(f)" @change="typed(f, $event)" />
                     <button type="button" :aria-label="`${r.role} points more`" :disabled="f.max !== undefined && cur(f) >= f.max" @click="bump(f, 1)">+</button>
                   </div>
-                  <button v-else type="button" class="sw" role="switch" :aria-checked="!!cur(f)" :aria-label="`${r.role}: ${f.label.split(':').pop()?.trim()}`" @click="set(f, !cur(f))"></button>
+                  <Switch v-else :model-value="!!cur(f)" :label="`${r.role}: ${f.label.split(':').pop()?.trim()}`" @update:model-value="set(f, $event)" />
                 </td>
               </tr></tbody></table>
             <div v-for="sec in (isRoles(g) ? [] : sections(g, list))" :key="sec.h" class="ar-sec" :class="sec.cls"><h3 v-if="sec.h">{{ sec.h }}</h3>
             <div v-for="f in sec.fields" :key="f.path" class="ar-row" :class="{ changed: dirty.includes(f.path), wide: f.type === 'bands' || f.type === 'string[]' }">
               <div class="ar-l"><label :for="'f-' + f.path" class="ar-lt">{{ lab(f) }}</label><p v-if="f.hint" class="ar-h">{{ f.hint }}</p><p v-if="f.locked" class="ar-lock"><Icon name="lock" :size="11" /> {{ f.locked }}</p></div>
               <div class="ar-c">
-                <div v-if="f.path === 'usage.modes.reserve.min_pct'" class="ar-fix"><Icon name="lock" :size="13" /> fixed at <b class="num">{{ cur(f) }}%</b></div>
-                <div v-else-if="f.type === 'int' || f.type === 'float'" class="ar-step">
+                <div v-if="f.type === 'int' || f.type === 'float'" class="ar-step">
                   <button type="button" aria-label="Less" :disabled="f.min !== undefined && cur(f) <= f.min" @click="bump(f, -1)">−</button>
                   <input :key="cur(f)" class="roll" :id="'f-' + f.path" type="number" inputmode="decimal" :min="f.min" :max="f.max" :step="f.type === 'float' ? 0.05 : 1" :value="cur(f)" @change="typed(f, $event)" />
                   <button type="button" aria-label="More" :disabled="f.max !== undefined && cur(f) >= f.max" @click="bump(f, 1)">+</button>
                 </div>
-                <button v-else-if="f.type === 'bool'" :id="'f-' + f.path" type="button" class="sw" role="switch" :aria-checked="!!cur(f)" :aria-label="lab(f)" @click="set(f, !cur(f))"></button>
+                <Switch v-else-if="f.type === 'bool'" :id="'f-' + f.path" :model-value="!!cur(f)" :label="lab(f)" @update:model-value="set(f, $event)" />
                 <div v-else-if="f.type === 'enum'" class="ar-seg" role="radiogroup" :aria-label="lab(f)"><button v-for="o in f.options" :key="o" type="button" role="radio" :aria-checked="cur(f) === o" @click="set(f, o)">{{ o.replace("_", " ") }}</button></div>
                 <div v-else-if="f.type === 'string[]'" class="ar-chips">
                   <span v-for="w in cur(f)" :key="w" class="ar-chip">{{ w }}<button type="button" :aria-label="`Remove ${w}`" @click="set(f, cur(f).filter((x: string) => x !== w))">×</button></span>
@@ -349,8 +358,8 @@ function modeRule(d: Decision) {
       <Transition name="ar-bar">
         <div v-if="nChg || err" class="ar-save" role="region" aria-label="Unsaved changes">
           <span class="ar-sm" :class="{ bad: err }">{{ err || `${nChg} change${nChg > 1 ? "s" : ""}: ${dirtyText}` }}</span>
-          <button type="button" class="ar-b" :disabled="saving" @click="discard">Discard</button>
-          <button type="button" class="ar-b go" :disabled="saving || !nChg" @click="save">{{ saving ? "Saving…" : "Save" }}</button>
+          <button type="button" class="sx-b" :disabled="saving" @click="discard">Discard</button>
+          <button type="button" class="sx-b pri" :disabled="saving || !nChg" @click="save">{{ saving ? "Saving…" : "Save" }}</button>
         </div>
       </Transition>
     </section>
@@ -359,182 +368,139 @@ function modeRule(d: Decision) {
 
 <style scoped>
 .ar{display:flex;flex-direction:column;gap:12px;padding-bottom:24px}
-.ar-err,.bad{color:var(--warn)}
-.ar-tag{font:500 11px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
-.ar-note{margin:10px 0 0;color:var(--ink);font:400 13px/1.45 var(--body)}
-.ar-lock2{display:inline-flex;align-items:center;gap:5px;color:var(--lock)}
-.rt-wrap{padding:22px 4px 40px}
-.rt{position:relative;display:flex;gap:3px}
-.rt-s{min-width:0}
-.rt-b{display:block;height:12px;border-radius:4px;background:var(--track);overflow:hidden}
-.rt-b i{display:block;height:100%;background:var(--chrome);transform-origin:left;animation:rt-grow .45s cubic-bezier(.2,.8,.2,1) both}
-.rt-s.on .rt-b{box-shadow:0 0 0 1.5px var(--ink)}
-.rt-l{display:flex;flex-direction:column;margin-top:6px;color:var(--muted);font:500 11.5px/1.3 var(--body)}
-.rt-l b{font-weight:600;text-transform:capitalize}
-.rt-s.on .rt-l{color:var(--ink)}
-.rt-m{position:absolute;top:-6px;height:24px;width:2px;margin-left:-1px;background:var(--ink)}
-.rt-m em{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:2px;font:700 12px var(--mono);font-style:normal}
-.rt-w{display:block;height:10px;border-radius:5px;background:var(--track);overflow:hidden;margin-top:10px}
-.rt-w i{display:block;height:100%;border-radius:5px;background:var(--chrome);transform-origin:left;animation:rt-grow .45s cubic-bezier(.2,.8,.2,1) both}
-@keyframes rt-grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-.sh{display:flex;gap:2px;height:14px;border-radius:5px;overflow:hidden}
-.sh i{display:block;min-width:4px}
-.sh-k{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px;font-size:12.5px}
-.sh-k li{display:flex;align-items:center;gap:8px}
-.sh-k li i{width:10px;height:10px;border-radius:3px;flex:none}
-.sh-k li span{flex:1}
-.ar-cc{color:var(--muted);font:600 11.5px var(--mono)}
-.ar-tg{display:grid;place-items:center;width:44px;height:44px;margin:-8px -8px -8px 0;border:0;background:none;color:var(--muted);cursor:pointer}
-.ar-tg:focus-visible{outline:2px solid var(--ink);outline-offset:-4px;border-radius:10px}
-.ar-chev{transition:transform .22s}.ar-grp:not(.shut) .ar-chev{transform:rotate(180deg)}
-.ar-grp.shut{gap:0}
-.ar-gb{display:grid;grid-template-rows:1fr;transition:grid-template-rows .26s cubic-bezier(.2,.8,.2,1)}
-.ar-grp.shut .ar-gb{grid-template-rows:0fr}
+.bad{color:var(--an-pend)}
+.ar-cc{color:var(--an-sx-soft);font:600 11.5px var(--an-mono)}
 .ar-gi{overflow:hidden;min-height:0}
-.ar-grp.shut .ar-gi{visibility:hidden;transition:visibility 0s .26s}
-.ar-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 0;border-top:1px solid var(--line)}
+.ar-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 0;border-top:1px solid var(--an-sx-edge-2)}
 .ar-gi > .ar-row:first-child{border-top:0}
 .ar-row.wide{flex-direction:column;align-items:stretch;gap:8px}
-.ar-row.changed .ar-lt::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--hook);margin-left:8px;vertical-align:middle}
-.ar-l{min-width:0;flex:1}.ar-lt{font:500 13px var(--body);text-transform:capitalize}
-.ar-h{margin:2px 0 0;color:var(--muted);font:400 12px/1.4 var(--body)}
-.ar-lock{margin:3px 0 0;color:var(--lock);font:400 11.5px var(--body);display:flex;align-items:center;gap:5px}
+.ar-row.changed .ar-lt::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--an-pend);margin-left:8px;vertical-align:middle}
+.ar-l{min-width:0;flex:1}.ar-lt{font:500 13px var(--an-sans);text-transform:capitalize}
+.ar-h{margin:2px 0 0;color:var(--an-sx-soft);font:400 12px/1.4 var(--an-sans)}
+.ar-lock{margin:3px 0 0;color:var(--an-lock);font:400 11.5px var(--an-sans);display:flex;align-items:center;gap:5px}
 .ar-c{flex:none;max-width:100%}.ar-row.wide .ar-c{flex:1}
-.ar-step{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.ar-step button{width:36px;height:36px;border:0;background:var(--track);color:var(--ink);font:600 16px var(--body);cursor:pointer}
+.ar-step{display:inline-flex;align-items:center;border:1px solid var(--an-sx-edge-2);border-radius:10px;overflow:hidden}
+.ar-step button{width:36px;height:36px;border:0;background:var(--an-sx-fill);color:var(--an-ink);font:600 16px var(--an-sans);cursor:pointer}
 .ar-step button:disabled{opacity:.3;cursor:default}
-.ar-step input,.ar-band input{width:58px;height:36px;border:0;background:none;color:var(--ink);text-align:center;font:600 14px var(--body);-moz-appearance:textfield;appearance:textfield}
+.ar-step input,.ar-band input{width:58px;height:36px;border:0;background:none;color:var(--an-ink);text-align:center;font:600 14px var(--an-sans);-moz-appearance:textfield;appearance:textfield}
 .ar-step input::-webkit-outer-spin-button,.ar-step input::-webkit-inner-spin-button,.ar-band input::-webkit-outer-spin-button,.ar-band input::-webkit-inner-spin-button{-webkit-appearance:none}
-.ar-seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:10px;background:var(--track)}
-.ar-seg button{min-height:32px;padding:0 11px;border:0;border-radius:8px;background:none;color:var(--muted);font:600 12.5px var(--body);cursor:pointer;transition:background .15s,color .15s}
-.ar-seg button[aria-checked="true"]{background:color-mix(in srgb,var(--ink) 16%,transparent);color:var(--ink)}
+.ar-seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:10px;background:var(--an-sx-fill)}
+.ar-seg button{min-height:32px;padding:0 11px;border:0;border-radius:8px;background:none;color:var(--an-sx-soft);font:600 12.5px var(--an-sans);cursor:pointer;transition:background .15s,color .15s}
+.ar-seg button[aria-checked="true"]{background:color-mix(in srgb,var(--an-ink) 16%,transparent);color:var(--an-ink)}
 .ar-seg.sm button{min-height:28px;padding:0 8px;font-size:11.5px}
 .ar-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.ar-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 10px;border-radius:999px;background:var(--track);font:500 12px var(--body)}
-.ar-chip button{width:20px;height:20px;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer;font-size:14px}
-.ar-chips input{height:30px;min-width:110px;padding:0 10px;border-radius:999px;border:1px dashed var(--line);background:none;color:var(--ink);font:400 12px var(--body)}
+.ar-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 10px;border-radius:999px;background:var(--an-sx-fill);font:500 12px var(--an-sans)}
+.ar-chip button{width:20px;height:20px;border:0;border-radius:50%;background:none;color:var(--an-sx-soft);cursor:pointer;font-size:14px}
+.ar-chips input{height:30px;min-width:110px;padding:0 10px;border-radius:999px;border:1px dashed var(--an-sx-edge-2);background:none;color:var(--an-ink);font:400 12px var(--an-sans)}
 .ar-bands{display:flex;flex-direction:column;gap:8px}
-.ar-band{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border-radius:10px;background:var(--panel-2)}
-.ar-bl{width:52px;color:var(--muted);font:400 12px var(--body)}.ar-band input{width:48px;border:1px solid var(--line);border-radius:8px;height:30px}.ar-inf{width:48px;text-align:center;color:var(--muted)}
-.ar-x,.ar-add{border:1px solid var(--line);background:none;color:var(--muted);border-radius:8px;min-height:30px;padding:0 10px;cursor:pointer;font:500 12px var(--body)}
+.ar-band{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border-radius:10px;background:var(--an-sx-fill)}
+.ar-bl{width:52px;color:var(--an-sx-soft);font:400 12px var(--an-sans)}.ar-band input{width:48px;border:1px solid var(--an-sx-edge-2);border-radius:8px;height:30px}.ar-inf{width:48px;text-align:center;color:var(--an-sx-soft)}
+.ar-x,.ar-add{border:1px solid var(--an-sx-edge-2);background:none;color:var(--an-sx-soft);border-radius:8px;min-height:30px;padding:0 10px;cursor:pointer;font:500 12px var(--an-sans)}
 .ar-x:disabled,.ar-add:disabled{opacity:.3;cursor:default}.ar-add{align-self:flex-start}
-.cw-note{margin:0 0 6px}.cw-u{margin-left:8px;color:var(--muted);font:500 12px var(--mono)}.cw-role{width:140px!important;text-align:left!important;border:1px solid var(--line);border-radius:8px;padding:0 8px}
-.cw-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 0 0;border-top:1px solid var(--line)}.cw-foot .ar-sm{text-align:left}
+.cw-note{margin:0 0 6px}.cw-u{margin-left:8px;color:var(--an-sx-soft);font:500 12px var(--an-mono)}.cw-role{width:140px!important;text-align:left!important;border:1px solid var(--an-sx-edge-2);border-radius:8px;padding:0 8px}
 .ar-rt{width:100%;border-collapse:collapse;font-size:13px}
-.ar-rt th,.ar-rt td{padding:6px 8px;border-top:1px solid var(--line);text-align:center}
-.ar-rt thead th{border-top:0;color:var(--muted);font:600 11px var(--body)}
-.ar-rt tbody th{text-align:left;font:500 13px var(--body);text-transform:capitalize;white-space:nowrap}
-.ar-rt tr.changed th::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--hook);margin-left:8px;vertical-align:middle}
+.ar-rt th,.ar-rt td{padding:6px 8px;border-top:1px solid var(--an-sx-edge-2);text-align:center}
+.ar-rt thead th{border-top:0;color:var(--an-sx-soft);font:600 11px var(--an-sans)}
+.ar-rt tbody th{text-align:left;font:500 13px var(--an-sans);text-transform:capitalize;white-space:nowrap}
+.ar-rt tr.changed th::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--an-pend);margin-left:8px;vertical-align:middle}
 .ar-rt .ar-step{margin:0 auto}
-.ar-dec{max-height:408px;overflow:auto;margin-top:12px}
-.ar-dm{display:contents}
-.ar-d{display:grid;grid-template-columns:minmax(140px,1.6fr) 92px 72px 72px 80px 84px;gap:10px;align-items:center;min-height:51px;padding:6px 0;border-top:1px solid var(--line);font:400 12.5px var(--body)}
-.ar-d:first-child{border-top:0}
-.ar-dt{color:var(--muted);text-align:right;white-space:nowrap}.ar-da{display:flex;flex-direction:column;min-width:0}.ar-da b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ar-da small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ar-ds{color:var(--muted)}
-.ar-pill{display:inline-flex;align-items:center;gap:6px;justify-self:start;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--ink) 10%,transparent);font:600 11px var(--mono)}.ar-pill.dim{background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--muted)}
-.ar-pill.diff{color:var(--warn);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 50%,transparent)}
-.ar-pill i,.sh-k i{width:9px;height:9px;border-radius:3px;flex:none}
-.ar-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.ar-d{position:relative}
-.ar{--m-haiku:#3987e5;--m-sonnet:#d95926;--m-opus:#199e70;--m-fable:#c98500}
-:root[data-theme="light"] .ar{--m-haiku:#2a78d6;--m-sonnet:#eb6834;--m-opus:#1baf7a;--m-fable:#eda100}
-.m-haiku{background:var(--m-haiku)}.m-sonnet{background:var(--m-sonnet)}.m-opus{background:var(--m-opus)}.m-fable{background:var(--m-fable)}
-.sh-w{display:flex;flex-direction:column;gap:8px}
-.sh-t{color:var(--muted);font:500 12px var(--body)}
-.sh{display:flex;gap:2px;height:14px;border-radius:5px;overflow:hidden}.sh i{display:block;min-width:4px}
-.sh-k{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 22px;font-size:12.5px}
-.sh-k li{display:flex;align-items:center;gap:7px}.sh-k li.zero{color:var(--muted)}.sh-k li.zero i{opacity:.35}
-.ar-win{margin:8px 0 0;color:var(--muted);font:500 12.5px var(--mono)}
-.ar-sum.bd{margin:0;white-space:normal;max-width:none}
-.ar-sum{flex:1;min-width:0;max-width:46ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:400 12.5px var(--body)}
-.ar-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hook);margin-right:6px}
-.ar-sec h3{margin:12px 0 2px;color:var(--muted);font:600 11.5px var(--body);letter-spacing:.06em;text-transform:uppercase}
+.ar-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--an-pend);margin-right:6px}
+.ar-sec h3{margin:12px 0 2px;color:var(--an-sx-soft);font:600 11.5px var(--an-sans);letter-spacing:.06em;text-transform:uppercase}
 .ar-sec:first-child h3{margin-top:0}
-.ar-grp{align-self:start}
 @media(min-width:1280px){.ar-gi:has(.ar-sec ~ .ar-sec){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 28px}.ar-sec.gen{grid-column:1/-1}}
 @media(min-width:1280px){.ar-sec.gen{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}.ar-sec.gen h3{grid-column:1/-1}}
-.rt-s.past .rt-b i{background:color-mix(in srgb,var(--ink) 38%,var(--panel))}
-.rt-s.on .rt-b i{background:var(--ink)}
-.rt-s:last-child{overflow:visible}.rt-s:last-child .rt-l{width:max-content;position:absolute;right:0;align-items:flex-end;text-align:right;white-space:nowrap}
-.rt-l small{color:var(--ink);opacity:.78}
-.rt-l b,.rt-l small{white-space:nowrap}
-.ar-save{position:sticky;bottom:12px;margin-top:auto;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--ink);box-shadow:0 -10px 30px rgba(0,0,0,.25);z-index:20}
-.ar-sm{flex:1;font:500 13px var(--body)}
-.ar-b{min-height:44px;padding:0 16px;border-radius:9px;border:1px solid var(--line);background:none;color:var(--ink);font:600 13px var(--body);cursor:pointer}
-.ar-b.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}.ar-b:disabled{opacity:.5;cursor:default}
+.ar-save{position:sticky;bottom:12px;margin-top:auto;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:var(--an-sx-card);border:1px solid var(--an-ink);box-shadow:0 -10px 30px color-mix(in srgb,var(--an-shade) 25%,transparent);z-index:20}
+.ar-sm{flex:1;font:500 13px var(--an-sans)}
 .ar-bar-enter-active,.ar-bar-leave-active{transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .2s}
 .ar-bar-enter-from,.ar-bar-leave-to{transform:translateY(16px);opacity:0}
-@media (max-width:700px){.ar-d{grid-template-columns:minmax(0,1fr) auto;row-gap:4px;padding:8px 0}.ar-dm{grid-column:1/-1;grid-row:2;display:flex;align-items:center;flex-wrap:wrap;gap:8px}.ar-dt{grid-column:2;grid-row:1}.ar-row:not(.wide){flex-wrap:wrap}.ar-sum.hd{display:none}}
-@media (min-width:701px){.ar-sum.bd{display:none}}
+@media (max-width:700px){.ar-row:not(.wide){flex-wrap:wrap}}
 @media (max-width:420px){.ar-row:not(.wide){flex-direction:column;align-items:stretch;gap:8px}.ar-row:not(.wide) .ar-c{flex:none}}
-@media (prefers-reduced-motion:reduce){.ar-gb,.rt-b i,.rt-w i,.ar-bar-enter-active,.ar-bar-leave-active,.ar-chev{transition:none;animation:none}}
+@media (prefers-reduced-motion:reduce){.ar-bar-enter-active,.ar-bar-leave-active{transition:none;animation:none}}
 
-.rp{flex:1;min-height:0;gap:12px}
-.rp-ttl{display:flex;align-items:baseline;gap:12px}.rp-meta{color:var(--muted);font-size:13px}.num{font-variant-numeric:tabular-nums}
-.rp-seg{display:inline-flex;padding:3px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
-.rp-seg button{all:unset;box-sizing:border-box;position:relative;min-height:38px;padding:0 16px;display:inline-flex;align-items:center;border-radius:8px;font:600 13px var(--body);color:var(--muted);cursor:pointer}
-.rp-seg button[aria-selected="true"]{background:var(--track);color:var(--ink)}
-.rp-seg button:focus-visible,.rp-rows button:focus-visible,.rp-x:focus-visible,.rp-btn:focus-visible{outline:2px solid var(--on);outline-offset:2px}
-.rp-dot{width:7px;height:7px;border-radius:50%;background:var(--warn);margin-left:6px}
-.rp-picks{flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(300px,440px) minmax(0,1fr);gap:12px}
-.pk .rp-picks{grid-template-columns:minmax(280px,380px) minmax(0,1fr) 420px}
-.rp-left{display:flex;flex-direction:column;gap:12px;min-height:0;overflow-y:auto}
-.rp-card{padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:var(--panel);min-width:0}
-.rp-card h2{margin:0 0 10px;font:600 12.5px/1.4 var(--body);color:var(--muted)}.rp-card h2 b{color:var(--ink)}
-.rp-lad ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.rp-st{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;align-items:center;font:500 12px var(--mono)}
-.rp-rg{color:var(--muted)}
-.rp-bar{padding:4px 8px;border-radius:6px;background:var(--track);font:500 12px var(--mono)}
-.rp-bar.cut{text-decoration:line-through;color:var(--muted);background:repeating-linear-gradient(135deg,var(--track) 0 6px,transparent 6px 12px)}
-.rp-cn{color:var(--muted);font:400 12px var(--body)}
-.rp-ceil{border-top:2px dashed var(--warn);color:var(--warn);font:600 11.5px var(--body);text-align:right;padding-top:2px}
-.rp-ft{margin:8px 0 0;color:var(--muted);font:400 12.5px/1.45 var(--body)}
-.rp-list{display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.rp-rows{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1;min-height:0}
-.rp-rows li{border-top:1px solid var(--line)}.rp-rows li.on{background:var(--track);box-shadow:inset 3px 0 0 var(--ink)}
-.rp-rows button{all:unset;box-sizing:border-box;display:grid;gap:6px;width:100%;padding:12px 8px 12px 12px;cursor:pointer}
-.rp-l1{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.rp-l1 b{font:600 14px var(--body);overflow-wrap:anywhere}
-.rp-sc{color:var(--muted);font:400 12.5px var(--body)}.rp-when{margin-left:auto;color:var(--muted);font:400 12.5px var(--body)}
-.rp-l2{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:500 12px var(--mono)}
-.rp-was{color:var(--muted)}
-.rp-ran{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;background:var(--track)}
-.rp-ran i{width:8px;height:8px;border-radius:50%}
-.rp-tag{padding:2px 8px;border-radius:6px;font:600 11.5px var(--body);color:var(--warn);box-shadow:inset 0 0 0 1px var(--warn)}
-.rp-tag.own{color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
-.rp-pane{min-height:0;overflow-y:auto;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--panel);display:grid;gap:12px;align-content:start}
-.rp-pane header{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font:500 12.5px var(--body)}
-.rp-eb{display:inline-flex;align-items:center;gap:6px}
-.rp-x{all:unset;display:grid;place-items:center;width:44px;height:44px;margin:-8px -8px -8px 0;border-radius:10px;color:var(--muted);cursor:pointer}
-.rp-pane h2{margin:0;font:700 18px/1.3 var(--body);overflow-wrap:anywhere}
-.rp-sum{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.rp-sum li{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;font:400 13px var(--body);color:var(--muted);border-top:1px solid var(--line)}.rp-sum li:first-child{border-top:0}
-.rp-sum li.tot{background:var(--track);color:var(--ink);font-weight:600}.rp-sum b{color:var(--ink)}
-.rp-steps{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.rp-steps li{display:flex;gap:10px;font:400 13px/1.45 var(--body)}
-.rp-steps i{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--muted);font:600 11px var(--body);font-style:normal}
-.rp-steps li.last i{background:var(--ink);color:var(--panel);box-shadow:none}
-.rp-steps code{font:500 12px var(--mono);padding:1px 6px;border-radius:5px;background:var(--track)}
-.rp-acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
-.rp-btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 10px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);font:600 13px var(--body);color:var(--ink);cursor:pointer;white-space:nowrap;min-width:0}
+.rp{flex:1;min-height:0}
+p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+button:focus-visible,a:focus-visible,.dot:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
+.sx-tile{margin:0}
+.sx-tile .f.rp-wrap{flex-wrap:wrap;white-space:normal}
+.sx-foot a{color:var(--an-ink)}
+.rt-mode{position:relative;display:grid;flex:1;gap:3px}
+.rt-mode span{height:6px;border-radius:999px;background:var(--an-sx-fill-hover)}
+.rt-mode span.cur{background:var(--an-pend)}
+.rt-mode b{position:absolute;top:-4px;width:2px;height:14px;margin-left:-1px;border-radius:2px;background:var(--an-ink)}
+.rp-body{grid-template-columns:minmax(0,1fr);align-items:stretch}
+.pk .rp-body{grid-template-columns:minmax(0,1fr) 420px}
+.pk .rp-charts .rp-hint{display:none}
+.rp-main{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0;overflow-y:auto}
+.rp-charts{display:grid;grid-template-columns:minmax(0,403fr) minmax(0,621fr);gap:16px;flex:none}
+.sx-h{flex-wrap:wrap}.rp-hint{font:var(--an-font-sx-tag)}
+.rt-ch{padding:14px 16px 10px;justify-content:center}
+.rt-ch svg{display:block;width:100%;height:auto;max-height:34vh;overflow:visible}
+.rt-ch text{font:var(--an-font-sx-tag);fill:var(--an-sx-soft)}
+.rt-ch text.axm{font:var(--an-font-sx-h);fill:var(--an-ink)}
+.rt-ch text.axm.off{fill:var(--an-sx-dim);text-decoration:line-through}
+.rt-ch text.struck{text-decoration:line-through;fill:var(--an-sx-dim)}
+.rt-ch text.dim{fill:var(--an-sx-dim)}
+.rt-ch text.strong{font-weight:600;fill:var(--an-ink)}
+.rt-ch text.clt{font-weight:600;fill:var(--an-pend)}
+.shade{fill:var(--an-sx-row-hover)}
+.gl{stroke:var(--an-sx-rule);stroke-width:1}
+.ln{fill:none;stroke:var(--an-ink-20);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.ln.cap{stroke:color-mix(in srgb,var(--an-pend) 70%,var(--an-bg));stroke-width:3}
+.cl{stroke:var(--an-pend);stroke-width:1.5;stroke-dasharray:5 5}
+.dot{cursor:pointer;outline-offset:0}
+.hit{fill:transparent}
+.dot .m{fill:var(--an-sx-dim);stroke:var(--an-sx-card);stroke-width:2;transform-box:fill-box;transform-origin:center;transition:transform var(--an-dur-hover)}
+.dot.owner .m{fill:var(--an-sel)}.dot.mode .m{fill:color-mix(in srgb,var(--an-pend) 70%,var(--an-bg))}
+.dot:hover .m,.dot:focus-visible .m,.dot.cur .m{transform:scale(1.5)}
+.tip{pointer-events:none}.tip rect{fill:var(--an-sx-pop);stroke:var(--an-sx-edge-2)}.rt-ch .tip text{fill:var(--an-ink)}
+.rt-lg{display:flex;flex-wrap:wrap;gap:16px;font:var(--an-font-sx-sub);color:var(--an-sx-soft2)}
+.rt-lg i{display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:-1px;border-radius:50%;background:var(--an-sx-dim)}
+.rt-lg i.owner{background:var(--an-sel)}.rt-lg i.mode{border-radius:0;transform:rotate(45deg) scale(.85);background:color-mix(in srgb,var(--an-pend) 70%,var(--an-bg))}
+.rp-latest{flex:1;min-height:220px}
+.rp-latest>.sx-card{flex:0 1 auto}
+.rp-latest li+li{border-top:1px solid var(--an-sx-rule)}
+.rt-r{width:100%;min-height:40px;border-radius:0;font:var(--an-font-sx-k)}
+.rt-r.sx-r:only-child{border-radius:0}
+.rp-line{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+.rt-who{width:150px;white-space:normal;overflow-wrap:anywhere}
+.vch{display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:6px;font:var(--an-font-chip);font-weight:650;color:var(--an-bg);background:color-mix(in srgb,var(--an-ink) 80%,var(--an-bg))}
+.rt-was{font:var(--an-font-sx-v);color:var(--an-sx-dim)}
+.rp-line>.icon{color:var(--an-sx-dim)}
+.rt-eff{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.rt-r .sx-v{gap:14px}
+.rt-mo{min-width:76px;text-align:right}.rt-ago{min-width:76px;text-align:right}
+.rp-pane header{display:flex;align-items:center;justify-content:space-between}
+.rp-pane .lbl{display:flex;align-items:center;gap:6px}
+.rp-ft{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.rp-sum{overflow:hidden;border-radius:12px;background:var(--an-sx-fill)}
+.rp-sum li{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border-top:1px solid var(--an-sx-rule);font:var(--an-font-sx-v);color:var(--an-sx-soft)}.rp-sum li:first-child{border-top:0}
+.rp-sum li.tot{background:var(--an-sx-fill);color:var(--an-ink);font-weight:600}.rp-sum b{color:var(--an-ink)}
+.rp-steps{display:grid;gap:10px}
+.rp-steps li{display:flex;gap:10px;font:var(--an-font-sx-v)}
+.rp-steps i{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--an-sx-dim);font:var(--an-font-sx-tag);font-style:normal}
+.rp-steps li.last i{background:var(--an-ink);color:var(--an-bg);box-shadow:none}
+.rp-steps code{padding:1px 6px;border-radius:5px;font:var(--an-font-sx-mono);background:var(--an-sx-fill)}
+.rp-acts{display:flex;flex-wrap:wrap;gap:8px}
 .ar.rp-rules{flex:1;min-height:0;overflow:hidden;padding-bottom:12px}
-@media (max-width:1100px){.rp-picks,.pk .rp-picks{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}.pk .rp-picks{grid-template-columns:minmax(0,1fr) 360px}.pk .rp-left{display:none}}
+@media (max-width:1100px){.rp-charts{grid-template-columns:minmax(0,1fr)}.pk .rp-body{grid-template-columns:minmax(0,1fr) 360px}}
 @media (max-width:760px){
-  .rp-picks,.pk .rp-picks{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-  .rp-left{overflow:visible}.rp-lad{display:none}.pk .rp-left{display:flex}
-  .rp-pane{position:fixed;left:8px;right:8px;bottom:calc(68px + env(safe-area-inset-bottom));max-height:58vh;z-index:25;box-shadow:0 -8px 28px rgba(0,0,0,.35)}
+  .rp-body,.pk .rp-body{grid-template-columns:minmax(0,1fr)}
+  .rp-main{overflow:visible}.rp-charts{display:none}.rp-latest{flex:none}
+  .rt-who{width:100%}.rt-r{flex-direction:column;align-items:stretch;gap:6px;padding:10px 12px}.rt-r .sx-v{justify-content:flex-start;margin:0;gap:10px}.rt-mo,.rt-ago{min-width:0}
+  .rp-pane{position:fixed;left:8px;right:8px;bottom:calc(68px + env(safe-area-inset-bottom));max-height:58vh;z-index:25;box-shadow:0 -8px 28px color-mix(in srgb,var(--an-shade) 40%,transparent)}
+  .sx .rp-pane .sx-b.ico{width:44px}
 }
+@media (prefers-reduced-motion:reduce){.dot .m{transition:none}}
 
 .rr{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .rr-col{min-height:0;overflow-y:auto;display:grid;gap:12px;align-content:start}
-.rr-g{padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:var(--panel);min-width:0}
-.rr-g h2{margin:0 0 6px;display:flex;align-items:center;justify-content:space-between;gap:8px;font:650 14px var(--body)}
-.rr-s h3{margin:10px 0 0;color:var(--muted);font:600 11.5px var(--body);text-transform:capitalize}
+.rr-g{padding:14px 16px;border-radius:16px;background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge);min-width:0}
+.rr-g h2{margin:0 0 6px;display:flex;align-items:center;justify-content:space-between;gap:8px;font:650 14px var(--an-sans)}
+.rr-s h3{margin:10px 0 0;color:var(--an-sx-soft);font:600 11.5px var(--an-sans);text-transform:capitalize}
 .rr .ar-gi{overflow:visible}
 .rr .ar-row{padding:7px 0}
 .rr .ar-h{display:none}
 .rr .ar-row.wide .ar-h{display:block}
-.ar-fix{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--lock);color:var(--lock);font:600 13px var(--body)}
 .ar-step input.roll{animation:rr-roll .2s cubic-bezier(.2,.8,.2,1)}
 @keyframes rr-roll{from{transform:translateY(6px);opacity:0}to{transform:none;opacity:1}}
 .ar-save .ar-sm{overflow-wrap:anywhere}
@@ -557,4 +523,11 @@ function modeRule(d: Decision) {
 @media (min-width:1101px){.ar.rp-rules{position:relative;padding-bottom:0}.ar.rp-rules .ar-save{position:absolute;left:0;right:0;bottom:0;margin:0}.ar.rp-rules.bar .rr-col{padding-bottom:78px}}
 @media (max-width:1100px){.rr{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;overflow-y:auto}.rr-col{overflow:visible}}
 @media (prefers-reduced-motion:reduce){.ar-step input.roll{animation:none}.ar-bar-enter-active,.ar-bar-leave-active{transition:opacity .2s}.ar-bar-enter-from,.ar-bar-leave-to{transform:none}}
+.rr-g h2{font:var(--an-font-sx-h);color:var(--an-ink)}
+.rr .ar-step,.rr .ar-seg{border:0;border-radius:18px;background:var(--an-sx-fill-2)}
+.rr .ar-seg button{border-radius:999px}
+.rr .ar-x,.rr .ar-add{border:0;border-radius:999px;background:var(--an-sx-fill-2)}
+.ar-save{border:0;border-radius:999px;background:var(--an-sx-pop);box-shadow:inset 0 0 0 1px var(--an-sx-edge-2),0 -10px 30px color-mix(in srgb,var(--an-shade) 25%,transparent)}
+.ar-save .sx-b{height:32px}
+@media (max-width:760px){.rr{flex:none;overflow:visible}.ar.rp-rules{overflow:visible;flex:none}.ar-save .sx-b{height:44px}.ar-save{border-radius:16px;flex-wrap:wrap;bottom:0}}
 </style>

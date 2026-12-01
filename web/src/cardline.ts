@@ -79,6 +79,7 @@ export function cardLine(r: AgentRow, now: number, checks: Check[] = []): string
   if (r.reported?.blockedOn) return "Blocked: " + r.reported.blockedOn;
   const ask = checks.find((k) => k.state === "pending" && k.agent === r.name);
   if (ask) return "Waiting for the owner: " + ask.question;
+  if (r.waitingOn) return r.waitingOn;
   const tAt = toolAt(r), last = lastPhrase(r);
   const m = r.lastMsg;
   if (m && m.dir === "out" && (m.kind === "question" || m.kind === "task") && m.at > tAt && r.state !== "working") return `Waiting for ${m.peer} to reply`;

@@ -1,8 +1,10 @@
 // The agent's text markers from the canvas (Syntax artboard), as pure HTML builders plus a marked extension that md.ts loads.
-//   :ok[..] :warn[..] :bad[..] :info[..]   chip (max 40 chars)       ==text==   coloured text; alone on a line: key line
+//   :ok[..] :warn[..] :bad[..] :info[..]   state chip (max 40 chars)   ==text==   highlighted text; alone on a line: key line
+//   :val[..] value   :tag[..] tag   :key[⌘ K] key caps
 //   > [!NOTE|OK|WARN|BAD]                  callout card              #8931, step 1.2, job 14, PR #12, `839475a`   reference chips
 //   `web/src/a.ts:47`                      file chip once checked    ```ts title=web/src/a.ts:30   code block header with numbers
-//   AGN-388                                Jira key chip
+//   `feat/x`, `main`                       branch chip
+// Links the chat knows (a Jira ticket, a GitHub pull request or issue) and bare ticket keys are chatLinks.ts.
 // A marker that does not parse stays the text the agent typed. Every string that reaches HTML goes through esc().
 import type { MarkedExtension, Tokens, TokenizerAndRendererExtension } from "marked";
 import { iconSvg, type ChatIcon } from "./chatIcons";
@@ -10,30 +12,47 @@ import { iconSvg, type ChatIcon } from "./chatIcons";
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
 
-export type ChipTone = "ok" | "warn" | "bad" | "info";
+export type ChipTone = "ok" | "warn" | "bad" | "info" | "skip";
 export const CHIP_MAX = 40;
 
-const chip = (cls: string, icon: ChatIcon | null, text: string, extra = "") =>
-  `<span class="cx-chip ${cls}"${extra}>${icon ? iconSvg(icon) : ""}<b>${esc(text)}</b></span>`;
-export const toneChip = (tone: ChipTone, text: string) => chip("cx-" + tone, null, text);
+const chip = (cls: string, mark: string, text: string, extra = "") =>
+  `<span class="cx-chip ${cls}"${extra}>${mark}<b>${esc(text)}</b></span>`;
+export const toneChip = (tone: ChipTone, text: string) => chip("cx-" + tone, "", text);
+/** `:val[..]` one value: a number that starts with + or − reads as a rise or a fall. */
+function valueChip(text: string) {
+  const words = text.split(/\s+/).map((w) => (/^\+\d/.test(w) ? `<span class="cx-u">${esc(w)}</span>` : /^[-−]\d/.test(w) ? `<span class="cx-d">${esc(w)}</span>` : `<span>${esc(w)}</span>`));
+  const signed = words.some((w) => w.startsWith("<span class"));
+  return `<span class="cx-chip cx-val"><b>${signed ? words.join(" ") : esc(text)}</b></span>`;
+}
+/** `:key[⌘ K]` keys to press, one cap each. */
+const keyCaps = (text: string) => text.split(/\s+/).map((k) => chip("cx-kbd", "", k)).join("");
 const REFS = {
-  msg: "message-circle", step: "circle-dot", job: "clipboard-list", sha: "git-commit-horizontal", pr: "git-pull-request", file: "file-text",
+  msg: "message-circle", step: "circle-dot", job: "clipboard-list", sha: "git-commit-horizontal", pr: "git-pull-request", branch: "git-branch", file: "file-text",
 } as const satisfies Record<string, ChatIcon>;
 /** `data-ref` and `data-id` name what a chip points at; the chat reads them to make it work (components/chat/useRefChips.ts). */
 export const refChip = (kind: keyof typeof REFS, text: string, extra = "") =>
-  chip("cx-ref", REFS[kind], text, (kind === "file" ? "" : ` data-ref="${kind}" data-id="${esc(text.replace(/^(?:PR #|#|step |job )/, ""))}"`) + extra);
+  chip("cx-ref", iconSvg(REFS[kind]), text, (kind === "file" ? "" : ` data-ref="${kind}" data-id="${esc(text.replace(/^(?:PR #|#|step |job )/, ""))}"`) + extra);
 
 const SHA = /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,10}$/;
+// the Mac app's list (Markers.branch): other slashed words are paths
+const BRANCH = /^(?:main|master|(?:feat|feature|fix|chore|refactor|perf|build|ci|release|hotfix|bugfix|agentnet)\/[A-Za-z0-9](?:[\w./-]{0,100}[\w-])?)$/;
 const EXTS = "ts|tsx|js|mjs|cjs|jsx|vue|json|md|css|scss|html|py|sh|zsh|yml|yaml|toml|rs|go|sql|txt|lock|png|jpg|jpeg|gif|svg|webp|swift|kt|rb|php|c|h|cpp|java|env|conf";
+const EXT_END = new RegExp(`\\.(?:${EXTS})$`, "i");
 const PATH = new RegExp(`^(?:[\\w@~.+-]+/)*[\\w@.+-]+\\.(?:${EXTS})(?::\\d+(?:-\\d+)?)?$|^(?:~|\\.{1,2})?(?:/?[\\w@.+-]+/)+[\\w@.+-]*(?::\\d+(?:-\\d+)?)?$`, "i");
 
-/** What a backticked span is: a short sha, a file path, or plain code (null). */
-export function codespanKind(s: string): "sha" | "file" | null {
+/** What a backticked span is: a short sha, a branch, a file path, or plain code (null). */
+export function codespanKind(s: string): "sha" | "branch" | "file" | null {
   if (SHA.test(s)) return "sha";
+  // a name with a file ending is a file, whatever folder it starts with
+  if (BRANCH.test(s) && !EXT_END.test(s)) return "branch";
   if (s.length <= 120 && !/\s/.test(s) && PATH.test(s)) return "file";
   return null;
 }
-export const fileChip = (path: string) => refChip("file", path, ` data-path="${esc(path)}"`);
+export function fileChip(path: string) {
+  const [, dir = "", name = path, line = ""] = /^(.*\/)?([^/]+?)(:\d+(?:-\d+)?)?$/.exec(path) ?? [];
+  const part = (s: string) => (s ? `<i>${esc(s)}</i>` : "");
+  return `<span class="cx-chip cx-ref" data-path="${esc(path)}">${iconSvg(REFS.file)}<b>${part(dir)}${esc(name)}${part(line)}</b></span>`;
+}
 /** A path the page has not checked yet: plain code (canvas Files: "No chip, no card, no error") until checkFileChips finds it. */
 export const pathCode = (path: string, label = path) => `<code class="cx-pq" data-pq="${esc(path)}">${esc(label)}</code>`;
 
@@ -53,35 +72,22 @@ export function checkFileChips(root: ParentNode, agent: string, exists: (path: s
   }
 }
 
-// ---- Jira keys in prose: AGN-388. Words that look like keys but are standards or names stay text.
-// marked asks start() with the first character cut off, so a match at index 0 has an unknown left neighbour and is skipped;
-// a key right after an opening bracket or quote is taken with that character, so "(AGN-388)" still works.
-const NOT_JIRA = new Set("UTF ISO SHA AES RFC GPT COVID HTTP TLS SSL IPV ECMA ANSI IEEE WCAG MP ES RGB HSL CVE SOC PCI GDPR AWS GCP USB HDMI PS LTE".split(" "));
-const JIRA_RE = /^([(\["'\u201c\u2018]?)([A-Z]{2,10})-(\d{1,7})(?![\w-]|\.\d)/;
-const jiraAt = (s: string) => { const m = JIRA_RE.exec(s); return m && !NOT_JIRA.has(m[2]!) ? m : null; };
-const jiraExt: TokenizerAndRendererExtension = {
-  name: "cxJira", level: "inline",
-  start(s) {
-    for (const m of s.matchAll(/[(\["'\u201c\u2018]?[A-Z]{2,10}-\d/g)) if (m.index! > 0 && !/[\w/.@#-]/.test(s[m.index! - 1]!) && jiraAt(s.slice(m.index))) return m.index;
-  },
-  tokenizer(src) {
-    const m = jiraAt(src);
-    if (m) return { type: "cxJira", raw: m[0], lead: m[1], text: m[0].slice(m[1]!.length) };
-  },
-  renderer: (t) => esc(t.lead as string) + jiraChip(t.text as string),
-};
-export const jiraChip = (key: string) => chip("cx-jira", "circle-dot", key);
-
 // ---- inline extensions
-const TONES = "ok|warn|bad|info";
+const TONES = "ok|warn|bad|info|skip|val|tag|key|mark";
 const chipExt: TokenizerAndRendererExtension = {
   name: "cxChip", level: "inline",
-  start: (s) => s.match(/:(?:ok|warn|bad|info)\[/)?.index,
+  start: (s) => s.match(new RegExp(`:(?:${TONES})\\[`))?.index,
   tokenizer(src) {
     const m = new RegExp(`^:(${TONES})\\[([^\\]\\n]{1,${CHIP_MAX}})\\]`).exec(src);
     if (m && m[2]!.trim()) return { type: "cxChip", raw: m[0], tone: m[1], text: m[2]!.trim() };
   },
-  renderer: (t) => toneChip(t.tone as ChipTone, t.text as string),
+  renderer(t) {
+    const kind = t.tone as string, text = t.text as string;
+    if (kind === "val") return valueChip(text);
+    if (kind === "key") return keyCaps(text);
+    if (kind === "mark") return `<span class="cx-hl look">${esc(text)}</span>`;
+    return kind === "tag" ? chip("cx-tag", "", text) : toneChip(kind as ChipTone, text);
+  },
 };
 const hlExt: TokenizerAndRendererExtension = {
   name: "cxHl", level: "inline",
@@ -163,13 +169,13 @@ export function codeHtml(text: string, info: string | undefined): string {
 
 /** Everything md.ts hands to marked.use(). */
 export const markers: MarkedExtension = {
-  extensions: [chipExt, hlExt, refExt, jiraExt],
+  extensions: [chipExt, hlExt, refExt],
   renderer: {
     code({ text, lang }: Tokens.Code) { return codeHtml(text, lang); },
     codespan(this: { parser: unknown }, tok: Tokens.Codespan) {
       const raw = tok.text.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]!);
       const k = codespanKind(raw);
-      if (k === "sha") return refChip("sha", raw);
+      if (k === "sha" || k === "branch") return refChip(k, raw);
       if (k === "file") return pathCode(raw);
       return `<code>${tok.text}</code>`;
     },

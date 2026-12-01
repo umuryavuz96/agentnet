@@ -73,12 +73,15 @@ export function createCheck(i: { agent: string; question: unknown; detail?: unkn
 
 export type ResolveResult = { check: Check } | { error: string; status: 404 | 409 | 422 };
 /** `choice` is an option label (any case) or its 0-based index. The chosen label and tone are stored on the row. */
-export function resolveCheck(id: number, choice: unknown, note: unknown, now = Date.now()): ResolveResult {
+/** `own`: the owner typed the answer himself instead of tapping an option; it is kept as the answer with a neutral tone. */
+export function resolveCheck(id: number, choice: unknown, note: unknown, now = Date.now(), own = false): ResolveResult {
   ensureSchema();
   const n = typeof note === "string" && note.trim() ? note.trim() : null;
   if (n && n.length > NOTE_MAX) return { error: `note over ${NOTE_MAX} characters`, status: 422 };
   const cur = getCheck(id); if (!cur) return { error: `no check ${id}`, status: 404 };
-  const opt = typeof choice === "number" ? cur.options[choice] : typeof choice === "string" ? cur.options.find((o) => o.label.toLowerCase() === choice.trim().toLowerCase()) : undefined;
+  const typed = own && typeof choice === "string" && choice.trim() ? choice.trim() : "";
+  if (typed.length > NOTE_MAX) return { error: `answer over ${NOTE_MAX} characters`, status: 422 };
+  const opt = typeof choice === "number" ? cur.options[choice] : typeof choice === "string" ? cur.options.find((o) => o.label.toLowerCase() === choice.trim().toLowerCase()) ?? (typed ? { label: typed, tone: "neutral" as const } : undefined) : undefined;
   if (!opt) return { error: `option must be one of: ${cur.options.map((o) => o.label).join(", ")}`, status: 422 };
   if (cur.state !== "pending") return { error: `check ${id} is already answered`, status: 409 };
   db().run("UPDATE checks SET state = 'answered', answer = ?, answer_tone = ?, note = ?, resolved_at = ? WHERE id = ? AND state = 'pending'", [opt.label, opt.tone, n, now, id]);

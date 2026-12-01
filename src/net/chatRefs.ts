@@ -1,15 +1,22 @@
 // The git detail behind a reference chip in an agent's chat.
 // GET /agentnet/agents/:name/ref?kind=msg&id=<message number>  reads one message's sender, recipient, kind, subject and time
 //   (for a message older than the stream's snapshot).
-// GET /agentnet/agents/:name/ref?kind=sha|pr|branch&id=<7-40 hex | PR number | branch>  reads one commit, pull request or branch. The agent's project
-//   folder is asked first; agents often commit elsewhere, so then its terminal's folder and every folder an agent ran in, if
-//   it is a git repository. The first that has it wins and the answer names it (folder name only). A short commit id is all
-//   but unique; a pull request number is not, which is why the name is shown. Read only: fixed git and gh arguments passed as an array (never a shell string), the id checked by regex
-//   first, no fetch, no checkout, no lazy fetch, and the folder's config cannot start a helper (fsmonitor, ext diff,
-//   textconv, signature check). Anything that cannot be read answers 200 { available: false, reason }, so the chat says why
-//   instead of showing an error. Only a bad name, kind or id is 422. Answers are cached for 60 s per folder, kind and id.
+// GET /agentnet/agents/:name/ref?kind=sha|pr|branch&id=<7-40 hex | PR number | branch>  reads one commit, pull request or branch.
+//   A commit or branch: the agent's project folder is asked first; agents often commit elsewhere, so then its terminal's
+//   folder and every folder an agent ran in, if it is a git repository. The first that has it wins and the answer names it
+//   (folder name only). A short commit id is all but unique.
+//   A pull request number is not unique, so its repository is never guessed. It takes an optional repo=<owner/repo>, the one
+//   the agent wrote in its link: gh is then asked for that repository, from any folder. Without it only the agent's project
+//   folder is asked.
+//   Read only: fixed git and gh arguments passed as an array (never a shell string), id and repo checked by regex first, no
+//   fetch, no checkout, no lazy fetch, and the folder's config cannot start a helper (fsmonitor, ext diff, textconv,
+//   signature check). Anything that cannot be read answers 200 { available: false, reason }, so the chat says why instead of
+//   showing an error. Only a bad name, kind, id or repo is 422. Answers are cached per folder (or named repository),
+//   kind and id: a pull request that was read for ten minutes, so every chip of it in every chat shares one gh run, all
+//   else for 60 s. A pull request answer says how long it stays good (freshMs).
 import type { Hono } from "hono";
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename } from "node:path";
 import { problem, type Env } from "../core/http";
 import { NAME_RE } from "./routes";
@@ -25,16 +32,18 @@ export interface PrChecks { total: number; passed: number; failed: number; pendi
 export interface PrRef { number: number; title: string; state: "open" | "merged" | "closed" | "draft"; author: string; branch: string; base: string; url: string; checks: PrChecks; additions?: number; deletions?: number; changedFiles?: number; review?: "approved" | "changes" | "required" }
 /** A branch against the repository's main branch; `url` only for a branch pushed to GitHub. */
 export interface BranchRef { name: string; base: string; ahead: number; behind: number; latest: { sha: string; short: string; author: string; date: string; subject: string }; url?: string }
-export type RefAnswer =
+export type RefAnswer = { /** a pull request: how many milliseconds the cached answer stays good */ freshMs?: number } & (
   | { available: true; kind: "sha"; id: string; /** the folder name of the repository it was found in */ repo: string; commit: CommitRef }
   | { available: true; kind: "pr"; id: string; repo: string; pr: PrRef }
   | { available: true; kind: "branch"; id: string; repo: string; branch: BranchRef }
-  | { available: false; kind: RefKind; id: string; reason: string };
+  | { available: false; kind: RefKind; id: string; reason: string });
 
 export const REF_ID: Record<RefKind, RegExp> = { sha: /^[0-9a-f]{7,40}$/, pr: /^[1-9]\d{0,5}$/,
   // starts with a letter or digit, so it can never read as an option; git allows no ".." in a name
   branch: /^(?!.*\.\.)[A-Za-z0-9](?:[\w./-]{0,150}[\w-])?$/ };
-export const CACHE_MS = 60_000;
+/** "owner/repo" as GitHub writes it; neither part can read as an option or a path step. */
+export const REPO_RE = /^[A-Za-z0-9][\w-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._][\w.-]{0,99}$/;
+export const CACHE_MS = 60_000, PR_CACHE_MS = 10 * 60_000;
 const CACHE_MAX = 1000, FILES_MAX = 200, BRANCH_MAX = 20, BODY_MAX = 4000, OUT_MAX = 2 * 1024 * 1024, TIMEOUT_MS = 8000;
 
 export interface RunResult { status: number; out: string; err: string }
@@ -56,8 +65,9 @@ const GIT = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false
 
 /** The folder name of the repository around `dir` (a bare one has no top level: then the folder's own name). */
 const repoName = async (dir: string, run: Run) => basename((await run([...GIT, "rev-parse", "--show-toplevel"], dir)).out.trim() || dir);
+const unknownRepo = (id: string) => `Repository unknown: the agent wrote #${id} without a link`;
 const NOT_FOUND: Record<RefKind, string> = { sha: "No such commit in the agent's project folder", pr: "No such pull request in this repository", branch: "No such branch in the agent's project folder" };
-const NOWHERE: Record<RefKind, string> = { sha: "No such commit in the agent's project folder or the other known repositories", pr: "No such pull request in the agent's project folder or the other known repositories", branch: "No such branch in the agent's project folder or the other known repositories" };
+const NOWHERE: Record<Exclude<RefKind, "pr">, string> = { sha: "No such commit in the agent's project folder or the other known repositories", branch: "No such branch in the agent's project folder or the other known repositories" };
 /** Reasons that would be the same in every folder. */
 const SAME_EVERYWHERE = new Set(["git is not installed", "The GitHub CLI (gh) is not installed", "The GitHub CLI (gh) is not signed in"]);
 
@@ -148,17 +158,21 @@ export function checksOf(rollup: unknown): PrChecks {
   return c;
 }
 
-async function prRef(dir: string, id: string, run: Run): Promise<RefAnswer> {
+/** One pull request: of `slug` ("owner/repo") when the agent named it, else of the repository in `dir`. */
+async function prRef(dir: string, id: string, run: Run, slug?: string): Promise<RefAnswer> {
   const no = (reason: string): RefAnswer => ({ available: false, kind: "pr", id, reason });
-  const remotes = await run([...GIT, "remote"], dir);
-  if (remotes.status === 127) return no("git is not installed");
-  if (remotes.status !== 0) return no("The agent's project folder is not a git repository");
-  if (!remotes.out.trim()) return no("This repository has no remote");
-  const r = await run(["gh", "pr", "view", id, "--json", "number,title,state,isDraft,url,author,headRefName,baseRefName,statusCheckRollup,additions,deletions,changedFiles,reviewDecision"], dir);
+  if (!slug) {
+    const remotes = await run([...GIT, "remote"], dir);
+    if (remotes.status === 127) return no("git is not installed");
+    if (remotes.status !== 0) return no("The agent's project folder is not a git repository");
+    if (!remotes.out.trim()) return no("This repository has no remote");
+  }
+  const r = await run(["gh", "pr", "view", id, ...(slug ? ["-R", slug] : []), "--json", "number,title,state,isDraft,url,author,headRefName,baseRefName,statusCheckRollup,additions,deletions,changedFiles,reviewDecision"], dir);
   if (r.status === 127) return no("The GitHub CLI (gh) is not installed");
   if (r.status !== 0) {
     if (/Could not resolve to a PullRequest|no pull requests? found/i.test(r.err)) return no(NOT_FOUND.pr);
     if (/gh auth login|authentication|HTTP 401/i.test(r.err)) return no("The GitHub CLI (gh) is not signed in");
+    if (slug && /Could not resolve to a Repository/i.test(r.err)) return no("No such repository, or gh may not read it");
     if (/none of the git remotes|not a github/i.test(r.err)) return no("The remote of this repository is not on GitHub");
     return no("gh could not read this pull request");
   }
@@ -166,33 +180,45 @@ async function prRef(dir: string, id: string, run: Run): Promise<RefAnswer> {
     const j = JSON.parse(r.out) as { number: number; title: string; state: string; isDraft?: boolean; url: string; author?: { login?: string }; headRefName?: string; baseRefName?: string; statusCheckRollup?: unknown; additions?: number; deletions?: number; changedFiles?: number; reviewDecision?: string };
     if (!/^https:\/\//.test(j.url)) return no("gh gave no web address for this pull request");
     const state = j.state === "MERGED" ? "merged" : j.state === "CLOSED" ? "closed" : j.isDraft ? "draft" : "open";
-    return { available: true, kind: "pr", id, repo: await repoName(dir, run), pr: { number: j.number, title: j.title, state, author: j.author?.login ?? "", branch: j.headRefName ?? "", base: j.baseRefName ?? "", url: j.url, checks: checksOf(j.statusCheckRollup), additions: j.additions, deletions: j.deletions, changedFiles: j.changedFiles,
+    return { available: true, kind: "pr", id, repo: slug ?? await repoName(dir, run), pr: { number: j.number, title: j.title, state, author: j.author?.login ?? "", branch: j.headRefName ?? "", base: j.baseRefName ?? "", url: j.url, checks: checksOf(j.statusCheckRollup), additions: j.additions, deletions: j.deletions, changedFiles: j.changedFiles,
       review: j.reviewDecision === "APPROVED" ? "approved" : j.reviewDecision === "CHANGES_REQUESTED" ? "changes" : j.reviewDecision === "REVIEW_REQUIRED" ? "required" : undefined } };
   } catch { return no("gh could not read this pull request"); }
 }
 
-/** One resolver with its own 60 s cache; requests for the same reference share one run. */
+/** One resolver with its own cache; requests for the same reference share one run. */
 export function refResolver(run: Run = realRun, now: () => number = Date.now) {
-  const cache = new Map<string, { at: number; answer: Promise<RefAnswer> }>();
-  return (dir: string | null | undefined, kind: RefKind, id: string): Promise<RefAnswer> => {
+  const cache = new Map<string, { until: number; answer: Promise<RefAnswer> }>();
+  /** `slug`: the "owner/repo" of a pull request; the folder then does not matter. */
+  return (dir: string | null | undefined, kind: RefKind, id: string, slug?: string): Promise<RefAnswer> => {
     const no = (reason: string): Promise<RefAnswer> => Promise.resolve({ available: false, kind, id, reason });
-    if (!dir) return no("This agent has no project folder");
-    if (!existsSync(dir)) return no("The agent's project folder is gone");
-    const key = `${dir}\0${kind}\0${id}`, hit = cache.get(key);
-    if (hit && now() - hit.at < CACHE_MS) return hit.answer;
-    const answer = (kind === "sha" ? commitRef(dir, id, run) : kind === "pr" ? prRef(dir, id, run) : branchRef(dir, id, run));
-    cache.delete(key); cache.set(key, { at: now(), answer });
-    if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
-    answer.catch(() => cache.delete(key));
-    return answer;
+    const named = kind === "pr" ? slug : undefined;
+    // gh with -R reads no folder, but a program still needs one to start in
+    const cwd = named ? tmpdir() : dir;
+    if (!cwd) return no("This agent has no project folder");
+    if (!existsSync(cwd)) return no("The agent's project folder is gone");
+    // GitHub reads owner and repository names without case
+    const key = `${named?.toLowerCase() ?? cwd}\0${kind}\0${id}`;
+    let entry = cache.get(key);
+    if (!entry || now() >= entry.until) {
+      // a run on its way is always shared: the time starts when the answer is here
+      const made = { until: Infinity, answer: kind === "sha" ? commitRef(cwd, id, run) : kind === "pr" ? prRef(cwd, id, run, named) : branchRef(cwd, id, run) };
+      made.answer.then((a) => { made.until = now() + (kind === "pr" && a.available ? PR_CACHE_MS : CACHE_MS); }, () => cache.delete(key));
+      cache.delete(key); cache.set(key, entry = made);
+      if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+    }
+    const kept = entry;
+    return kind === "pr" ? kept.answer.then((a) => ({ ...a, freshMs: Math.max(0, kept.until - now()) })) : kept.answer;
   };
 }
 
 type Resolve = ReturnType<typeof refResolver>;
-/** The agent's own folder first, then the others in order (read only when needed); the first repository that has it wins. */
-export async function findRef(resolve: Resolve, own: string | null, others: () => string[], kind: RefKind, id: string): Promise<RefAnswer> {
-  const first = await resolve(own, kind, id);
+/** The agent's own folder first, then the others in order (read only when needed); the first repository that has it wins.
+ *  A pull request number means something else in every repository, so the others are never asked for one: it is read from
+ *  `slug` (the "owner/repo" the agent wrote), else from the agent's own folder. */
+export async function findRef(resolve: Resolve, own: string | null, others: () => string[], kind: RefKind, id: string, slug?: string): Promise<RefAnswer> {
+  const first = await resolve(own, kind, id, slug);
   if (first.available || SAME_EVERYWHERE.has(first.reason)) return first;
+  if (kind === "pr") return slug ? first : { available: false, kind, id, reason: unknownRepo(id) };
   let searched = false; // another repository was really asked and did not have it
   for (const dir of new Set(others())) {
     if (dir === own || !existsSync(dir)) continue;
@@ -229,6 +255,8 @@ export function chatRefRoutes(api: Hono<Env>, resolve = refResolver(), project: 
     }
     if (kind !== "sha" && kind !== "pr" && kind !== "branch") return problem(c, 422, "Can't do that", "kind must be sha, pr or branch");
     if (!REF_ID[kind].test(id)) return problem(c, 422, "Can't do that", kind === "sha" ? "id must be 7 to 40 hex characters" : kind === "pr" ? "id must be a pull request number" : "id must be a branch name");
-    return c.json(await findRef(resolve, project(name), () => others(name), kind, id), 200, { "Cache-Control": "private, no-cache" });
+    const slug = kind === "pr" ? c.req.query("repo") : undefined;
+    if (slug !== undefined && !REPO_RE.test(slug)) return problem(c, 422, "Can't do that", "repo must be owner/repo");
+    return c.json(await findRef(resolve, project(name), () => others(name), kind, id, slug), 200, { "Cache-Control": "private, no-cache" });
   });
 }

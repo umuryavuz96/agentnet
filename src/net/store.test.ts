@@ -19,6 +19,14 @@ describe("reduce", () => {
     expect(s.life).toBe("starting"); expect(s.state).toBe("idle");
     expect(st.reduce(s, { type: "Nonsense", ts: T0 + 1, data: {}, source: "mod" })).toEqual({ ...s, lastEventAt: T0 + 1 });
   });
+  test("a turn carries the session's model: a switch mid-session reaches the card, a turn without one keeps it", () => {
+    let s = st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "a", name: "a", model: "claude-sonnet-5-5" }, source: "spawn" })!;
+    s = st.reduce(s, { type: "AgentConnected", ts: T0 + 1, data: { session: "sid", pid: 42, model: "claude-sonnet-5-5" }, source: "mod" })!;
+    s = st.reduce(s, { type: "TurnStarted", ts: T0 + 2, data: { turn: "t1", model: "claude-opus-5-5" }, source: "mod" })!;
+    expect(s.model).toBe("claude-opus-5-5");
+    s = st.reduce(s, { type: "TurnStarted", ts: T0 + 3, data: { turn: "t2" }, source: "mod" })!;
+    expect(s.model).toBe("claude-opus-5-5");
+  });
   test("turn, tool, status and tasks", () => {
     let s = st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "a", name: "a" }, source: "spawn" })!;
     s = st.reduce(s, { type: "AgentConnected", ts: T0 + 1, data: { session: "sid", pid: 42, version: "2.1.319" }, source: "mod" })!;
@@ -167,5 +175,96 @@ describe("stale reports", () => {
     let s = ev(base(), "StatusReported", 1000, { doing: "old", blockedOn: "x" });
     s = ev(s, "TaskDone", 2000, { id: 9 }); expect(s.reported?.expired).toBe(true);
     s = ev(s, "StatusReported", 3000, { doing: "new" }); expect(s.reported?.expired).toBeUndefined(); expect(st.doing(s, T0 + 4000)).toBe("new");
+  });
+});
+
+describe("waiting on background work", () => {
+  const run = (s: ReturnType<typeof st.reduce>, type: string, ts: number, data: Record<string, unknown> = {}) => st.reduce(s, { type, ts, data, source: "mod" })!;
+  /** A live agent in a turn that has started one background shell. */
+  const inTurn = () => {
+    let s = run(null, "AgentSpawned", T0, { id: "a", name: "a" });
+    s = run(s, "AgentConnected", T0 + 1, { session: "sid", pid: 42 });
+    s = run(s, "TurnStarted", T0 + 2, { turn: "t1" });
+    return run(s, "BgUpdated", T0 + 3, { id: "bg:1", kind: "shell", label: "tests", state: "running" });
+  };
+  const ended = () => run(inTurn(), "TurnEnded", T0 + 10, { reason: "answer" });
+
+  test("a turn that ends on a running shell stays busy and says what it waits on", () => {
+    expect(inTurn().waitingOn).toBeUndefined(); // in a turn it is simply working
+    const s = ended();
+    expect(s).toMatchObject({ state: "working", waitingOn: "Waiting on 1 shell", stateSince: T0 + 10, turn: null });
+  });
+  test("the words count the jobs, by kind or all together; the wait keeps its start", () => {
+    let s = run(ended(), "BgUpdated", T0 + 20, { id: "bg:2", kind: "shell", label: "build", state: "running" });
+    expect(s).toMatchObject({ waitingOn: "Waiting on 2 shells", stateSince: T0 + 10 });
+    s = run(s, "BgUpdated", T0 + 30, { id: "sa:3", kind: "subagent", label: "review", state: "running" });
+    expect(s.waitingOn).toBe("Waiting on 3 jobs");
+  });
+  test("the last job ending makes it idle; an earlier one does not", () => {
+    let s = run(ended(), "BgUpdated", T0 + 20, { id: "bg:2", kind: "shell", label: "build", state: "running" });
+    s = run(s, "BgUpdated", T0 + 30, { id: "bg:1", kind: "shell", state: "done" });
+    expect(s).toMatchObject({ state: "working", waitingOn: "Waiting on 1 shell" });
+    s = run(s, "BgUpdated", T0 + 40, { id: "bg:2", kind: "shell", state: "failed" });
+    expect(s).toMatchObject({ state: "idle", waitingOn: null, stateSince: T0 + 40 });
+  });
+  test("the turn that the job's end starts is plain working", () => {
+    let s = run(ended(), "BgUpdated", T0 + 20, { id: "bg:1", kind: "shell", state: "done" });
+    s = run(s, "TurnStarted", T0 + 21, { turn: "t2" });
+    expect(s).toMatchObject({ state: "working", waitingOn: null });
+    s = run(s, "TurnEnded", T0 + 30);
+    expect(s).toMatchObject({ state: "idle", waitingOn: null });
+  });
+  test("a turn that opens while a job runs drops the words", () => {
+    const s = run(ended(), "TurnStarted", T0 + 20, { turn: "t2" });
+    expect(s).toMatchObject({ state: "working", waitingOn: null });
+  });
+  test("a gone agent's leftover rows never keep it busy; the same process coming back waits again", () => {
+    let s = run(ended(), "AgentGone", T0 + 20, { reason: "lost" });
+    expect(s).toMatchObject({ life: "gone", state: "idle", waitingOn: null });
+    s = run(s, "BgUpdated", T0 + 25, { id: "bg:9", kind: "shell", label: "late", state: "running" }); // a late hook post
+    expect(s).toMatchObject({ state: "idle", waitingOn: null });
+    s = run(s, "AgentConnected", T0 + 30, { session: "sid", pid: 42 });
+    expect(s.state).toBe("working");
+    s = run(s, "AgentConnected", T0 + 40, { session: "new", pid: 43 }); // another process: the old jobs are not watched
+    expect(s).toMatchObject({ state: "idle", waitingOn: null });
+  });
+  test("an activity reconcile to idle does not flip a waiting agent back", () => {
+    const s = run(ended(), "ActivityReconciled", T0 + 20, { state: "idle" });
+    expect(s).toMatchObject({ state: "working", waitingOn: "Waiting on 1 shell", stateSince: T0 + 10 });
+  });
+  test("a row running for an hour is stale and keeps nobody busy", () => {
+    const s = run(ended(), "ActivityReconciled", T0 + 3 + st.BG_STALE_MS, { state: "idle" });
+    expect(s).toMatchObject({ state: "idle", waitingOn: null });
+  });
+  test("a blocked report wins over the wait", () => {
+    let s = run(inTurn(), "StatusReported", T0 + 5, { blockedOn: "a password" });
+    s = run(s, "TurnEnded", T0 + 10);
+    expect(s.state).toBe("idle"); expect(s.waitingOn ?? null).toBeNull();
+  });
+});
+
+describe("a background agent that outlives the first look", () => {
+  const run = (s: ReturnType<typeof st.reduce>, type: string, ts: number, data: Record<string, unknown> = {}) => st.reduce(s, { type, ts, data, source: "hook" })!;
+  const sa = { id: "sa:1", kind: "subagent", label: "review" };
+  const waiting = () => {
+    let s = run(null, "AgentSpawned", T0, { id: "a", name: "a" });
+    s = run(s, "AgentConnected", T0 + 1, { session: "sid", pid: 42 });
+    s = run(s, "BgUpdated", T0 + 2, { ...sa, state: "running" });
+    return run(s, "TurnEnded", T0 + 3, { reason: "answer" });
+  };
+  test("a row said running again counts past the hour; a silent one still goes stale", () => {
+    const s = run(waiting(), "BgUpdated", T0 + st.BG_STALE_MS - 1000, { ...sa, state: "running" });
+    expect(st.waitingOn(s, T0 + st.BG_STALE_MS + 60_000)).toBe("Waiting on 1 subagent");
+    expect(st.waitingOn(s, T0 + 2 * st.BG_STALE_MS)).toBeNull();
+    expect(st.waitingOn(waiting(), T0 + st.BG_STALE_MS + 60_000)).toBeNull();
+    expect(s.bg![0]!.startedAt).toBe(T0 + 2); // the age shown stays the real one
+  });
+  test("a resumed agent runs again under its id; without the flag a late running still revives nothing", () => {
+    const done = run(waiting(), "BgUpdated", T0 + 10, { ...sa, state: "done" });
+    expect(run(done, "BgUpdated", T0 + 20, { ...sa, state: "running" }).bg![0]!.state).toBe("done");
+    const again = run(done, "BgUpdated", T0 + 20, { ...sa, state: "running", resumed: true });
+    expect(again.bg![0]).toMatchObject({ state: "running", startedAt: T0 + 20, endedAt: null });
+    expect(again).toMatchObject({ state: "working", waitingOn: "Waiting on 1 subagent" });
+    expect(run(again, "BgUpdated", T0 + 30, { ...sa, state: "done" }).bg![0]!.endedAt).toBe(T0 + 30);
   });
 });

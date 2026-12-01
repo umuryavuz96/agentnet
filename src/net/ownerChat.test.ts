@@ -166,6 +166,15 @@ describe("POST /send-now: the plugin ends the turn, nothing is pressed", () => {
     expect(await (await now("oc-1", { nonce: "sn-3" })).json()).toEqual({ agent: "oc-1", nonce: "sn-3", interrupted: false });
     expect(op.ownerTakeCut("oc-1")).toBeNull();
   });
+  test("waiting on a background job: no turn to end", async () => {
+    op.setOwnerCapable("oc-1", true); op.setOwnerAbortable("oc-1", true); const id = ev("AgentConnected"); lv.pollOpened(id);
+    st.emit({ agent: id, type: "BgUpdated", data: { id: "bg:w", kind: "shell", label: "tests", state: "running" }, source: "hook", ts: Date.now() }); ev("TurnEnded");
+    expect(st.get(id)!.state).toBe("working");
+    sent.add("oc-1", "while you wait", "sn-w");
+    expect(await (await now("oc-1", { nonce: "sn-w" })).json()).toEqual({ agent: "oc-1", nonce: "sn-w", interrupted: false });
+    expect(op.ownerTakeCut("oc-1")).toBeNull();
+    st.emit({ agent: id, type: "BgUpdated", data: { id: "bg:w", kind: "shell", state: "done" }, source: "hook", ts: Date.now() }); st.flush();
+  });
   test("a plugin that cannot end a turn: 409 NO_ABORT and no Escape, which would drop the message", async () => {
     op.setOwnerCapable("oc-1", true); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted"));
     sent.add("oc-1", "old", "sn-4");
@@ -227,5 +236,79 @@ describe("history page reads a window of the transcript, never the whole file", 
     const cache = new Map<string, { p: { start: number }; at: number }>();
     oc.historyPage(cache as never, f, "a", "h395:0", 10, 40_000);
     expect([...cache.values()][0]!.p.start).toBeGreaterThan(300_000);
+  });
+});
+
+describe("the director's chat after a reset", () => {
+  const cwd = "/work/director-proj", folder = projectDir(cwd, "root");
+  const line = (type: "user" | "assistant", uuid: string, text: string) => JSON.stringify({ type, uuid, timestamp: new Date().toISOString(), message: { content: type === "user" ? text : [{ type: "text", text }] } }) + "\n";
+  const connect = (session: string | null) => {
+    rt.createAgent({ name: "root", boss: "root", job: "d", by: "test", project: cwd });
+    if (session) { st.emit({ agent: st.all().find((a) => a.name === "root")!.id, type: "AgentConnected", data: { session }, source: "mod", ts: Date.now() } as never); st.flush(); }
+  };
+  /** The feed stream, one event at a time. */
+  async function feed() {
+    const res = await app.request("/api/v1/agentnet/agents/root/feed");
+    const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "", pending: Promise<{ done: boolean; value?: Uint8Array }> | null = null;
+    const next = async (ms = 1500) => {
+      const end = Date.now() + ms;
+      for (;;) {
+        const cut = buf.indexOf("\n\n");
+        if (cut >= 0) {
+          const ev = buf.slice(0, cut); buf = buf.slice(cut + 2);
+          const type = /^event: (.*)$/m.exec(ev)?.[1], data = /^data: (.*)$/m.exec(ev)?.[1];
+          if (type === "reset" || type === "items") { const d = JSON.parse(data!); return { type, chat: type === "reset" ? d.chat : undefined, texts: ((type === "reset" ? d.items : d) as { text?: string }[]).map((i) => i.text) }; }
+          continue;
+        }
+        pending ??= reader.read();
+        const r = await Promise.race([pending, Bun.sleep(Math.max(0, end - Date.now())).then(() => null)]);
+        if (!r || r.done) return null;
+        pending = null; buf += dec.decode(r.value);
+      }
+    };
+    return { next, close: () => reader.cancel() };
+  }
+  beforeEach(() => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "before-reset.jsonl"), line("user", "o1", "old question") + line("assistant", "o2", "old answer"));
+    writeFileSync(join(folder, "hook-side-call.jsonl"), line("user", "t1", "Hi") + line("assistant", "t2", '{"kind":"chat"}'));
+  });
+
+  test("a new chat shows nothing until the new session writes, then only its own lines", async () => {
+    connect("after-reset-1");
+    const f = await feed();
+    expect(await f.next()).toEqual({ type: "reset", chat: "after-reset-1", texts: [] });
+    writeFileSync(join(folder, "after-reset-1.jsonl"), line("user", "n1", "Hi") + line("assistant", "n2", "Hello there"));
+    expect(await f.next()).toEqual({ type: "reset", chat: "after-reset-1", texts: ["Hi", "Hello there"] });
+    await f.close();
+  });
+
+  test("an open chat is told about the new session before its first line", async () => {
+    connect("before-reset");
+    const f = await feed();
+    expect(await f.next()).toEqual({ type: "reset", chat: "before-reset", texts: ["old question", "old answer"] });
+    rt.retireAgent(rt.byName("root")!, "reset"); st.flush(); st.forgetByName("root"); // what resetDirector does
+    expect(await f.next()).toEqual({ type: "reset", chat: null, texts: [] });
+    connect(null); // joined, not connected yet: no session to name
+    expect(await f.next(150)).toBeNull();
+    st.emit({ agent: st.all().find((a) => a.name === "root")!.id, type: "AgentConnected", data: { session: "after-reset-2" }, source: "mod", ts: Date.now() } as never); st.flush();
+    expect(await f.next()).toEqual({ type: "reset", chat: "after-reset-2", texts: [] });
+    await f.close();
+  });
+});
+
+describe("GET /feed: the activity line", () => {
+  test("the stream says what runs, and null when it ends", async () => {
+    const { setActivity } = await import("./activity");
+    const res = await app.request("/api/v1/agentnet/agents/oc-1/feed"), reader = res.body!.getReader(), dec = new TextDecoder();
+    let text = "";
+    const until = async (re: RegExp) => { while (!re.test(text)) { const r = await reader.read(); if (r.done) break; text += dec.decode(r.value); } return re.exec(text); };
+    await until(/event: reset/);
+    setActivity("oc-1", "boot", 1, [{ id: "model", kind: "think", since: 1000 }]);
+    expect(await until(/event: activity\ndata: (\{[^\n]*"Thinking"[^\n]*\})/)).toBeTruthy();
+    setActivity("oc-1", "boot", 2, []);
+    text = "";
+    expect(await until(/event: activity\ndata: null/)).toBeTruthy();
+    await reader.cancel();
   });
 });

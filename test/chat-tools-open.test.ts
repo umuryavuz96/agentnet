@@ -17,7 +17,7 @@ test("the stored value is read back", () => {
 });
 
 test("the composer settings carry the switch, and a trail's open state follows it", () => {
-  const src = readFileSync(join(import.meta.dir, "..", "web", "src", "components", "AgentnetChat.vue"), "utf8");
-  expect(src).toMatch(/class="sw sm" role="switch" :aria-checked="prefs\.toolsOpen"/);
-  expect(src).toMatch(/flip\.value\.has\(w\.key\) !== prefs\.toolsOpen/);
+  const read = (f: string) => readFileSync(join(import.meta.dir, "..", "web", "src", "next", "chat", f), "utf8");
+  expect(read("ComposerSettings.vue")).toMatch(/<Switch v-model="prefs\.toolsOpen"/);
+  expect(read("Feed.vue")).toMatch(/\(type === "work" && prefs\.toolsOpen\) !== turned\.value\.has\(key\)/);
 });

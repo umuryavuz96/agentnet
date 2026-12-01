@@ -1,0 +1,152 @@
+// What runs for an agent right now, for the chat's activity line. The agent's plugin posts its open spans (hooks, the
+// model's step, tools, a compaction) to POST /activity; the owner's chat stream reads the one line to show. Memory only:
+// nothing here outlives the server, and the plugin sends the whole set each time.
+// Claude Code does not say which settings hook runs, so a hook is named by looking for it: the processes under the
+// agent's Claude Code process are matched against the hooks configured for the event. No match = the event's name.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { redactText, stepTitle } from "./feed";
+import { externalHooks, listHooks, scriptOf } from "./hooks";
+import { nameOf, noteRun, usualOf } from "./hookRuns";
+
+/** `block`: not a running thing, the last "no" of a hook (the map shows it until the next call or turn). */
+export interface Span { id: string; kind: "hook" | "tool" | "think" | "write" | "prepare" | "compact" | "block"; since: number; event?: string; tool?: string; file?: string; reason?: string }
+/** The hooks that run: their names (the usually slowest first), that one's usual time, the event and the tool around it. */
+export interface HookLive { event: string; names: string[]; usualMs?: number; tool?: string }
+export interface Line { kind: Span["kind"]; text: string; since: number; hook?: HookLive }
+/** What the map card says about hooks: one runs, or one said no. */
+export interface MapHook { live?: HookLive & { since: number }; block?: { name: string; reason: string; since: number } }
+/** A hook as it is matched and named. */
+export interface KnownHook { event: string; command: string; name: string; avgMs?: number | null }
+
+const KINDS = new Set(["hook", "tool", "think", "write", "prepare", "compact", "block"]);
+const SPANS_MAX = 40;
+const state = new Map<string, { boot: string; seq: number; spans: Span[] }>();
+const subs = new Map<string, Set<() => void>>(), all = new Set<() => void>();
+/** The names seen for a hook span while it ran (a look at the processes), by agent and span. */
+const seen = new Map<string, string[]>();
+const tell = (agent: string) => { for (const f of subs.get(agent) ?? []) f(); for (const f of all) f(); };
+export function onAnyActivity(f: () => void): () => void { all.add(f); return () => { all.delete(f); }; }
+export const activeAgents = (): string[] => [...state.keys()];
+
+export function setActivity(agent: string, boot: string, seq: number, raw: unknown): boolean {
+  const was = state.get(agent);
+  if (was && was.boot === boot && seq <= was.seq) return false; // an older post that arrived late
+  const str = (v: unknown, n: number) => (typeof v === "string" && v ? v.slice(0, n) : undefined);
+  const spans: Span[] = [];
+  for (const s of (Array.isArray(raw) ? raw : []).slice(-SPANS_MAX) as Record<string, unknown>[]) {
+    const id = str(s?.id, 120), since = Number(s?.since);
+    if (!id || !KINDS.has(String(s.kind)) || !Number.isFinite(since)) continue;
+    spans.push({ id, kind: s.kind as Span["kind"], since, event: str(s.event, 40), tool: str(s.tool, 120), file: str(s.file, 80), ...(s.kind === "block" ? { reason: str(s.reason, 600) } : {}) });
+  }
+  // a hook span that left has ended: with one name seen for it, that is one more run of that hook
+  for (const o of was?.boot === boot ? was.spans : []) if (o.kind === "hook" && !spans.some((s) => s.id === o.id)) {
+    const k = `${agent} ${boot} ${o.id}`, names = seen.get(k);
+    if (names?.length === 1) noteRun(names[0]!, Date.now() - o.since, k);
+    seen.delete(k);
+  }
+  state.set(agent, { boot, seq, spans });
+  tell(agent);
+  return true;
+}
+export function clearActivity(agent: string) { if (state.delete(agent)) { for (const k of seen.keys()) if (k.startsWith(`${agent} `)) seen.delete(k); tell(agent); } }
+export function onActivity(agent: string, f: () => void): () => void {
+  const set = subs.get(agent) ?? subs.set(agent, new Set()).get(agent)!;
+  set.add(f);
+  return () => { set.delete(f); if (!set.size) subs.delete(agent); };
+}
+
+/** "Running Bash", "Reading 3 files": the tool the newest span runs, counted with its likes. */
+function toolWords(s: Span, tools: Span[]): string {
+  const name = s.tool ?? "a tool";
+  const reads = tools.filter((t) => t.tool === "Read");
+  if (name === "Read" && reads.length > 1) return `Reading ${reads.length} files`;
+  if (tools.length > 1 && name !== "Read") return `Running ${tools.length} tools`;
+  if (["Read", "Edit", "MultiEdit", "Write"].includes(name) && s.file) return stepTitle(name, { file_path: s.file });
+  if (name.startsWith("mcp__")) return `Running ${stepTitle(name, {})}`;
+  return `Running ${name}`;
+}
+
+/** The one line to show: the span that started last. `hookNames` answers the configured hooks seen running for an event. */
+export function lineOf(spans: Span[], hookNames: (event: string) => string[]): Line | null {
+  const s = spans.reduce<Span | null>((a, b) => (b.kind !== "block" && (!a || b.since >= a.since) ? b : a), null);
+  if (!s) return null;
+  let text: string;
+  if (s.kind === "hook") {
+    const event = s.event ?? "", names = hookNames(event);
+    text = names.length ? `Hook: ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}` : `Running ${event} hooks`;
+    const times = names.map(usualOf).filter((x): x is number => x !== undefined);
+    const tool = /ToolUse/.test(event) ? spans.filter((x) => x.kind === "tool").at(-1)?.tool : undefined;
+    return { kind: s.kind, text, since: s.since, hook: { event, names, ...(times.length ? { usualMs: Math.max(...times) } : {}), ...(tool ? { tool } : {}) } };
+  } else if (s.kind === "tool") text = toolWords(s, spans.filter((x) => x.kind === "tool"));
+  else if (s.kind === "write") text = "Writing the reply";
+  else if (s.kind === "prepare") text = `Preparing ${s.tool?.startsWith("mcp__") ? stepTitle(s.tool, {}) : s.tool}`;
+  else text = s.kind === "compact" ? "Compacting conversation" : "Thinking";
+  return { kind: s.kind, text, since: s.since };
+}
+
+// ---------- which hook is running ----------
+/** `pid ppid command` rows: the commands of every process under `root`. */
+export function under(ps: string, root: number): string[] {
+  const rows = ps.split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m): m is RegExpExecArray => !!m).map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3]! }));
+  const found = new Set([root]), out: string[] = [];
+  for (let grew = true; grew; ) { grew = false; for (const r of rows) if (!found.has(r.pid) && found.has(r.ppid)) { found.add(r.pid); out.push(r.cmd); grew = true; } }
+  return out;
+}
+const ENV_PREFIX = /^\s*(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"']*)\s+)+/;
+/** The configured hooks of `event` that a running command belongs to, the usually slowest first. A hook is known by its
+ *  script's file name, an inline shell command by its first 60 characters. */
+export function runningHooks(event: string, commands: string[], hooks: KnownHook[]): string[] {
+  const hit = hooks.filter((h) => {
+    if (h.event !== event) return false;
+    const inline = /[;|<>\n]|&&|\$\(/.test(h.command);
+    // `NAME="/a/path" python3 script.py`: the settings of the environment are not the script, and ps does not show them
+    const needle = inline ? h.command.trim().slice(0, 60) : scriptOf(h.command.replace(ENV_PREFIX, "")).split("/").pop()!;
+    return needle.length > 2 && commands.some((c) => c.includes(needle));
+  });
+  const usual = (h: KnownHook) => usualOf(h.name) ?? h.avgMs ?? 0;
+  return [...new Set(hit.sort((a, b) => usual(b) - usual(a)).map((h) => h.name))];
+}
+/** The hooks of agentnet, the user and the plugins (hooks.ts), and the project's own settings files. */
+function knownHooks(project: string | null): KnownHook[] {
+  let list: KnownHook[] = [];
+  try { list = listHooks().filter((h) => h.enabled); } catch { /* no settings: nothing to name */ }
+  try { for (const h of externalHooks()?.hooks ?? []) list.push({ event: h.event, command: h.command, name: nameOf(h.command) }); } catch { /* no user file */ }
+  for (const f of project ? ["settings.json", "settings.local.json"] : []) {
+    try {
+      const j = JSON.parse(readFileSync(join(project!, ".claude", f), "utf8")) as { hooks?: Record<string, { hooks?: { command?: string; statusMessage?: string }[] }[]> };
+      for (const [event, groups] of Object.entries(j.hooks ?? {})) for (const g of groups) for (const h of g.hooks ?? []) if (h.command) list.push({ event, command: h.command, name: h.statusMessage ?? scriptOf(h.command).split("/").pop()! });
+    } catch { /* no such file */ }
+  }
+  return list;
+}
+const psAll = () => { try { return Bun.spawnSync(["ps", "-axo", "pid=,ppid=,command="]).stdout.toString(); } catch { return ""; } };
+
+/** The agent's line now, or null when nothing runs. */
+export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks): Line | null {
+  const spans = state.get(agent)?.spans;
+  return spans?.length ? lineOf(spans, (event) => namesNow(agent, event, pid, project, ps, hooks)) : null;
+}
+/** The hooks of `event` seen running under the agent now, kept with its span for when it ends. */
+function namesNow(agent: string, event: string, pid: number | null, project: string | null, ps: () => string, hooks: (p: string | null) => KnownHook[]): string[] {
+  const names = pid && pid > 1 ? runningHooks(event, under(ps(), pid), hooks(project)) : [];
+  const was = state.get(agent), span = was?.spans.filter((s) => s.kind === "hook" && s.event === event).at(-1);
+  if (!was || !span) return names;
+  const k = `${agent} ${was.boot} ${span.id}`, before = seen.get(k) ?? [];
+  if (!names.length) return before;
+  seen.set(k, [...new Set([...before, ...names])]);
+  return names;
+}
+/** The hook part of an agent's card: the newest running hook, else the last "no". null: nothing about hooks to say. */
+export function mapHookOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks): MapHook | null {
+  const spans = state.get(agent)?.spans ?? [];
+  const run = spans.filter((s) => s.kind === "hook").at(-1);
+  if (run) {
+    const line = lineOf([...spans.filter((s) => s.kind === "tool"), { ...run, since: Number.MAX_SAFE_INTEGER }], (event) => namesNow(agent, event, pid, project, ps, hooks));
+    return line?.hook ? { live: { ...line.hook, since: run.since } } : null;
+  }
+  const no = spans.filter((s) => s.kind === "block").at(-1);
+  if (!no) return null;
+  const m = /hook error: \[([^\n]*?)\]: ([\s\S]+)$/.exec(no.reason ?? "");
+  return { block: { name: m ? nameOf(m[1]!) : "A hook", reason: redactText((m ? m[2]! : no.reason ?? "").trim()), since: no.since } };
+}

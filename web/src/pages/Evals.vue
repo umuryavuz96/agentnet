@@ -1,131 +1,213 @@
 <script setup lang="ts">
-// Evals: the fixed exam per brain (docs/internal/SPEC-brain-evals.md). Read only. Per brain two charts over its arms in time order:
-// pass rate and cost per passed task; the grey band on the cost chart is the A/A noise around the first arm.
-import { computed, onMounted, ref } from "vue";
+// Evals (design file "Evals"): the fixed exam per brain (docs/internal/SPEC-brain-evals.md). Read only. Pick a brain: four tiles
+// put the lessons arm against the base arm, then its frozen tasks (a row opens its steps), the pass rate and cost charts
+// (the shaded band on the cost chart is the A/A noise around the first arm) and the whole-system estimate.
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api } from "../ui/api";
+import Icon from "../ui/Icon.vue";
+import Seg from "../next/ui/Seg.vue";
+import { ARM_TIME_HELP, armColumns, armLabel, armName, armTime, cell, cellNumbers, compare, current, examsOf, floors, money, pairArms, percent, plot, score, signed, verdict, type BrainEval, type Evals, type Exam } from "../next/pagekit/evals";
+import { vMore } from "../next/pagekit/more";
 
-interface Arm { version: string; lessons: string; arm: string; tasks: number; tries: number; passRate: number; reliability: number; costPerPassed: number | null; costTotal: number; medianWallMs: number }
-interface Paired { tasks: number; needed: number; ready: boolean; base: Arm | null; lessons: Arm | null; savedPerJob: number | null }
-interface BrainEval { name: string; smoke: boolean; arms: Arm[]; noiseBand: number | null; paired: Paired }
-interface Exam { id: string; brain: string; kind: string; status: string; project: string; what: string; steps: string[]; checks: number; proof: boolean }
-interface Cell { brain: string; task: string; arm: string; tries: number; pass: number; costMean: number }
-interface SysBrain { brain: string; pairedTasks: number; needed: number; ready: boolean; baseUsd: number | null; lessonsUsd: number | null; jobs: number; savedUsd: number | null }
-interface Summary { brains: BrainEval[]; exams?: Exam[]; grid?: Cell[]; system?: { brains: SysBrain[]; savedUsdEstimate: number | null; basis: string } }
-const data = ref<Summary | null>(null), err = ref(""), loading = ref(true);
-const brains = computed(() => data.value?.brains ?? []);
-async function load() { try { data.value = await api<Summary>("v1/panel/evals"); err.value = ""; } catch (e) { err.value = (e as Error).message; } finally { loading.value = false; } }
+const data = ref<Evals | null>(null), err = ref(""), loading = ref(true);
+async function load() { try { data.value = await api<Evals>("v1/panel/evals"); err.value = ""; } catch (e) { err.value = (e as Error).message; } finally { loading.value = false; } }
 onMounted(load);
 
-const exams = computed(() => data.value?.exams ?? []);
+const brains = computed(() => data.value?.brains ?? []);
+const picked = ref<string | null>(null);
+const brain = computed(() => (data.value ? current(data.value, picked.value) : null));
+const exams = computed(() => (data.value && brain.value ? examsOf(data.value, brain.value.name) : []));
+const tabs = computed(() => brains.value.map((b) => [b.name, `${b.name} ${data.value ? examsOf(data.value, b.name).length : 0}`] as const));
+const cols = computed(() => (data.value && brain.value ? armColumns(data.value, brain.value.name) : []));
+const cellOf = (task: string, arm: string) => (data.value && brain.value ? cell(data.value, brain.value.name, task, arm) : null);
+const tries = computed(() => [...new Set((data.value?.grid ?? []).filter((c) => c.brain === brain.value?.name).map((c) => c.tries))]);
+const meta = (e: Exam) => [e.project, `${e.checks} hidden check${e.checks === 1 ? "" : "s"}${e.proof ? " + proof" : ""}`].filter(Boolean).join(" · ");
+const open = ref<string[]>([]);
+const toggle = (id: string) => { open.value = open.value.includes(id) ? open.value.filter((x) => x !== id) : [...open.value, id]; };
+// ---- tiles ----
 const sys = computed(() => data.value?.system);
-const signed = (v: number | null) => (v == null ? "–" : `${v < 0 ? "−" : "+"}${usd(Math.abs(v))}`);
-const pairArms = (b: BrainEval) => (b.paired.ready ? [b.paired.base!, b.paired.lessons!] : []);
-const gridArms = (b: string) => [...new Set((data.value?.grid ?? []).filter((c) => c.brain === b).map((c) => c.arm))].sort((a, z) => Number(/ base$/.test(z)) - Number(/ base$/.test(a)) || a.localeCompare(z));
-const cell = (b: string, t: string, a: string) => (data.value?.grid ?? []).find((c) => c.brain === b && c.task === t && c.arm === a);
-const examsOf = (b: string) => exams.value.filter((e) => e.brain === b && e.status === "ready");
-const W = 360, H = 120, PX = 36, PY = 14, PR = 22;
-const x = (i: number, n: number) => (n < 2 ? W / 2 : PX + (i * (W - PX - PR)) / (n - 1));
-const y = (v: number, max: number) => H - PY - (v / max) * (H - 2 * PY);
-/** Points for one series; null values are skipped. */
-function pts(vals: (number | null)[], max: number) {
-  return vals.map((v, i) => (v == null ? null : { x: x(i, vals.length), y: y(v, max) })).filter((p): p is { x: number; y: number } => !!p);
-}
-const line = (p: { x: number; y: number }[]) => p.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(" ");
-const costMax = (b: BrainEval) => Math.max(0.01, ...pairArms(b).map((a) => a.costPerPassed ?? 0)) * 1.25;
-const usd = (v: number | null) => (v == null ? "–" : v < 1 ? `$${v.toFixed(3)}` : `$${v.toFixed(2)}`);
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const label = (a: Arm) => `${a.version.replace(/^[^@]*@/, "")} ${a.arm.slice(0, 6)}${a.lessons !== "e3b0c442" ? " +L" : ""}`;
-function band(b: BrainEval) {
-  const f = pairArms(b)[0]?.costPerPassed; if (f == null || b.noiseBand == null) return null;
-  const m = costMax(b), top = y(Math.min(m, f * (1 + b.noiseBand)), m), bottom = y(Math.max(0, f * (1 - b.noiseBand)), m);
-  return { y: top, h: Math.max(2, bottom - top) };
-}
+const mine = computed(() => sys.value?.brains.find((p) => p.brain === brain.value?.name) ?? null);
+const waiting = (b: BrainEval) => (b.smoke ? "Smoke only, no verdict" : !b.paired.ready ? "Waiting for paired runs" : "");
+const effect = computed(() => { const b = brain.value; if (!b) return null; const v = b.paired.effect?.verdict; const w = waiting(b); return w ? { text: w, tone: "off" } : v ? { text: verdict(v), tone: v === "better" ? "" : v === "worse" ? "bad" : "off" } : null; });
+const tiles = computed(() => {
+  const c = brain.value ? compare(brain.value) : null;
+  return ([["time", "Median time", "clock", 40], ["cost", "Median cost", "chart-line", 212], ["quality", "Quality", "circle-check", 262]] as const)
+    .map(([k, title, icon, hue]) => ({ k, title, icon, hue, v: c?.[k] ?? null }));
+});
+const none = computed(() => { const b = brain.value; return !b ? "" : b.smoke ? "smoke only" : b.paired.ready ? "no measured runs yet" : `${b.paired.tasks} of ${b.paired.needed} paired tasks`; });
+// ---- charts and the arm table ----
+const arms = computed(() => (brain.value ? pairArms(brain.value) : []));
+const allArms = computed(() => (brain.value && !brain.value.smoke ? brain.value.arms : []));
+// The chart box follows its card, so its type stays one size on any width.
+const W = ref(880), H = 180;
+const ro = new ResizeObserver(([e]) => { if (e!.contentRect.width) W.value = Math.max(260, Math.round(e!.contentRect.width)); });
+const watchBox = (el: unknown) => { if (el instanceof Element) ro.observe(el); };
+onBeforeUnmount(() => ro.disconnect());
+const charts = computed(() => {
+  const a = arms.value, b = brain.value;
+  if (!a.length || !b) return [];
+  const labels = a.map(armLabel), max = Math.max(0.01, ...a.map((x) => x.costPerPassed ?? 0)) * 1.25;
+  return [
+    { key: "pass", title: "Pass rate", note: "", alt: `Pass rate of ${b.name} per arm`, top: "100%", zero: "0%", labels, p: plot(a.map((x) => x.passRate), labels, 1, percent, W.value, H) },
+    { key: "cost", title: "Cost per passed task", note: b.noiseBand != null ? `Shaded band: A/A noise ±${Math.round(b.noiseBand * 100)}% cost` : "", alt: `Cost per passed task of ${b.name} per arm`, top: money(max), zero: "$0", labels, p: plot(a.map((x) => x.costPerPassed), labels, max, money, W.value, H, b.noiseBand) },
+  ];
+});
+const colX = (i: number, n: number) => 48 + ((i + 0.5) * (W.value - 72)) / Math.max(1, n);
+const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(" ");
 </script>
 
 <template>
-  <section class="page fp ev">
-    <header class="ph"><h1>Evals</h1><span v-if="brains.length" class="ph-s"><b class="num">{{ brains.length }}</b> {{ brains.length === 1 ? "brain" : "brains" }} examined</span></header>
-    <p v-if="loading" class="msg">Loading evals…</p>
-    <div v-else-if="err" class="msg" role="alert">Could not load the evals: {{ err }} <button type="button" class="lnk" @click="load">Retry</button></div>
-    <div v-else-if="!brains.length" class="msg"><b>No exam run yet.</b><br />Run <code>bun scripts/evals/run.ts &lt;task&gt; --brain &lt;name&gt;</code> and the charts appear here.</div>
-    <div v-else class="body">
-    <article v-if="sys && sys.brains.length" class="card sysc" aria-label="Whole system">
-      <h2>Whole system<em class="num">{{ sys.brains.length }} {{ sys.brains.length === 1 ? "brain" : "brains" }} with a real exam</em></h2>
-      <div class="sysrow num">
-        <div v-for="p in sys.brains" :key="p.brain"><span>{{ p.brain }}: USD per passed try, base vs lessons</span>
-          <b v-if="p.ready">{{ usd(p.baseUsd) }} vs {{ usd(p.lessonsUsd) }}</b><b v-else class="wait">waiting for paired runs</b>
-          <span v-if="p.ready">saved {{ signed(p.savedUsd) }} over {{ p.jobs }} real jobs</span><span v-else>{{ p.pairedTasks }} of {{ p.needed }} paired tasks</span></div>
-        <div><span>Saved so far (estimate)</span><b>{{ sys.savedUsdEstimate == null ? "waiting for paired runs" : signed(sys.savedUsdEstimate) }}</b></div>
+  <div class="sx fp ev">
+    <div class="sx-top">
+      <h1>Evals</h1>
+      <div class="acts">
+        <Seg v-if="tabs.length > 0" :items="tabs" :model-value="brain?.name ?? ''" label="Brain" @update:model-value="picked = String($event)" />
+        <button type="button" class="sx-b ico" aria-label="Reload" title="Reload" @click="load"><Icon name="refresh-cw" :size="14" /></button>
       </div>
-      <p class="note">{{ sys.basis }}.</p>
-    </article>
-    <div class="grid" role="list" aria-label="Evals per brain">
-      <article v-for="b in brains" :key="b.name" class="card" role="listitem">
-        <h2>{{ b.name }}<em v-if="b.smoke" class="num">smoke only, no verdict</em><em v-else-if="!b.paired.ready" class="num">waiting for paired runs</em><em v-if="b.noiseBand != null" class="num">A/A noise ±{{ Math.round(b.noiseBand * 100) }}% cost</em></h2>
-        <p v-if="b.smoke" class="note">Only hand-seeded smoke tasks ran for this brain. They are too easy to separate arms, so there are no charts.</p>
-        <p v-else-if="!b.paired.ready" class="note">{{ b.paired.tasks }} of {{ b.paired.needed }} tasks have both a base and a lessons run. Charts appear from {{ b.paired.needed }} paired tasks.</p>
-        <div v-else class="charts">
-          <figure>
-            <figcaption>Pass rate</figcaption>
-            <svg :viewBox="`0 0 ${W} ${H + 18}`" role="img" :aria-label="`Pass rate of ${b.name} per arm`">
-              <line :x1="PX" :x2="W - 8" :y1="H - PY" :y2="H - PY" class="ax" /><line :x1="PX" :x2="W - 8" :y1="PY" :y2="PY" class="ax" />
-              <text :x="PX - 6" :y="PY + 4" class="tk" text-anchor="end">100%</text><text :x="PX - 6" :y="H - PY + 4" class="tk" text-anchor="end">0%</text>
-              <polyline :points="line(pts(pairArms(b).map((a) => a.passRate), 1))" class="ln" />
-              <g v-for="(a, i) in pairArms(b)" :key="i"><circle :cx="x(i, 2)" :cy="y(a.passRate, 1)" r="4" class="dot" /><text :x="x(i, 2)" :y="H + 12" class="tk" text-anchor="middle">{{ label(a) }}</text></g>
-            </svg>
-          </figure>
-          <figure>
-            <figcaption>Cost per passed task</figcaption>
-            <svg :viewBox="`0 0 ${W} ${H + 18}`" role="img" :aria-label="`Cost per passed task of ${b.name} per arm`">
-              <rect v-if="band(b)" :x="PX" :width="W - PX - 8" :y="band(b)!.y" :height="band(b)!.h" class="bd" />
-              <line :x1="PX" :x2="W - 8" :y1="H - PY" :y2="H - PY" class="ax" />
-              <text :x="PX - 6" :y="PY + 4" class="tk" text-anchor="end">{{ usd(costMax(b)) }}</text><text :x="PX - 6" :y="H - PY + 4" class="tk" text-anchor="end">$0</text>
-              <polyline :points="line(pts(pairArms(b).map((a) => a.costPerPassed), costMax(b)))" class="ln" />
-              <circle v-for="(p, i) in pts(pairArms(b).map((a) => a.costPerPassed), costMax(b))" :key="i" :cx="p.x" :cy="p.y" r="4" class="dot" />
-              <text v-for="(a, i) in pairArms(b)" :key="'l' + i" :x="x(i, 2)" :y="H + 12" class="tk" text-anchor="middle">{{ label(a) }}</text>
-            </svg>
-          </figure>
-        </div>
-        <table v-if="b.paired.ready" class="tb num">
-          <thead><tr><th>Arm</th><th>Tasks</th><th>Tries</th><th>Pass</th><th>All repeats</th><th>$ / passed</th><th>Median time</th></tr></thead>
-          <tbody><tr v-for="(a, i) in pairArms(b)" :key="i"><td>{{ label(a) }}</td><td>{{ a.tasks }} paired</td><td>{{ a.tries }}</td><td>{{ pct(a.passRate) }}</td><td>{{ pct(a.reliability) }}</td><td>{{ usd(a.costPerPassed) }}</td><td>{{ (a.medianWallMs / 1000).toFixed(1) }} s</td></tr></tbody>
-        </table>
-      </article>
     </div>
-    <article v-for="b in brains" :key="'x' + b.name" class="card">
-      <h2>{{ b.name }} exam<em class="num">{{ examsOf(b.name).length }} frozen tasks</em><em v-if="b.smoke" class="num">smoke only</em></h2>
-      <table class="tb num">
-        <thead><tr><th>Exam</th><th>Kind</th><th>Project</th><th>Hidden checks</th><th v-for="a in gridArms(b.name)" :key="a">{{ a }}</th></tr></thead>
-        <tbody>
-          <template v-for="e in examsOf(b.name)" :key="e.id">
-            <tr><td><details><summary>{{ e.id }}</summary><p class="what">{{ e.what }}</p><ol v-if="e.steps.length"><li v-for="(st, i) in e.steps" :key="i">{{ st }}</li></ol></details></td><td>{{ e.kind }}</td><td>{{ e.project }}</td><td>{{ e.checks }}{{ e.proof ? " + proof" : "" }}</td>
-              <td v-for="a in gridArms(b.name)" :key="a">{{ cell(b.name, e.id, a) ? `${cell(b.name, e.id, a)!.pass}/${cell(b.name, e.id, a)!.tries} · ${usd(cell(b.name, e.id, a)!.costMean)}` : "–" }}</td></tr>
+    <p v-if="loading" class="sx-foot">Loading evals…</p>
+    <div v-else-if="err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span>Could not load the evals: {{ err }}</span><i class="grow" /><button type="button" class="sx-b" @click="load">Retry</button></div>
+    <div v-else-if="!brain" class="sx-card ev-none"><b>No exam run yet.</b><span>Run <code>bun scripts/evals/run.ts &lt;task&gt; --brain &lt;name&gt;</code> and the charts appear here.</span></div>
+    <template v-else>
+      <div class="sx-hero">
+        <section class="sx-tile" style="--th:150" aria-label="Saved by lessons">
+          <span class="t"><Icon name="dollar" :size="14" />Saved by lessons</span>
+          <span class="n">{{ mine?.ready && !brain.smoke ? signed(mine.savedUsd) : "–" }}<small>{{ mine?.ready && !brain.smoke ? `over ${mine.jobs} real jobs` : none }}</small></span>
+          <div class="f"><span v-if="effect" class="sx-st" :class="effect.tone">{{ effect.text }}</span><span v-if="brain.noiseBand != null">noise is ±{{ Math.round(brain.noiseBand * 100) }}%</span></div>
+        </section>
+        <section v-for="t in tiles" :key="t.k" class="sx-tile" :style="{ '--th': t.hue }" :aria-label="t.title">
+          <span class="t"><Icon :name="t.icon" :size="14" />{{ t.title }}</span>
+          <span class="n">{{ t.v?.n ?? "–" }}<small>{{ t.v?.was ?? none }}</small></span>
+          <div class="f"><span v-if="t.v?.change" class="vch" :class="{ up: t.v.good === true, dn: t.v.good === false }">{{ t.v.change }}</span><span v-if="t.v?.noise">{{ t.v.noise }}</span></div>
+        </section>
+      </div>
+      <div v-more class="sx-fill ev-body">
+        <p v-if="brain.smoke" class="sx-foot">Only hand-seeded smoke tasks ran for this brain. They are too easy to separate arms, so there are no charts.</p>
+        <p v-else-if="!brain.paired.ready" class="sx-foot">{{ brain.paired.tasks }} of {{ brain.paired.needed }} tasks have both a base and a lessons run. Charts appear from {{ brain.paired.needed }} paired tasks.</p>
+        <section class="sx-sec" :aria-label="`${brain.name} exam`">
+          <h2 class="sx-h" style="--th:307"><Icon name="flask" :size="14" />{{ brain.name }} exam<b class="cnt2">{{ exams.length }}</b><span v-if="brain.smoke" class="chip">smoke only</span></h2>
+          <p v-if="!exams.length" class="sx-foot">No frozen tasks yet.</p>
+          <template v-else>
+            <div class="pg-colh ev-colh"><span class="grow">{{ cols.length ? `Passed tries${tries.length === 1 ? " out of " + tries[0] : ""}, then quality · time · cost` : "Frozen tasks" }}</span><span v-for="c in cols" :key="c.key" class="pg-arm" :title="c.key">{{ c.label }}</span></div>
+            <ul class="sx-card">
+              <li v-for="e in exams" :key="e.id">
+                <component :is="e.steps.length ? 'button' : 'div'" :type="e.steps.length ? 'button' : undefined" class="sx-r pg-r ev-r" :class="{ tab: e.steps.length }" :aria-expanded="e.steps.length ? open.includes(e.id) : undefined" @click="e.steps.length && toggle(e.id)">
+                  <span class="tx">
+                    <span class="k"><span class="ev-id">{{ e.id }}</span><span class="chip">{{ e.kind }}</span><span class="ev-meta">{{ meta(e) }}</span><Icon v-if="e.steps.length" name="chevron-down" :size="13" class="ev-chev" /></span>
+                    <span class="s">{{ e.what }}</span>
+                  </span>
+                  <span v-if="cols.length" class="sx-v">
+                    <span v-for="c in cols" :key="c.key" class="pg-arm" role="img" :aria-label="cellOf(e.id, c.key) ? `${c.label}: ${cellOf(e.id, c.key)!.pass} of ${cellOf(e.id, c.key)!.tries} passed, ${cellNumbers(cellOf(e.id, c.key)!)}` : `${c.label}: no run`">
+                      <small class="ev-arm">{{ c.label }}</small>
+                      <template v-if="cellOf(e.id, c.key)">
+                        <span v-if="cellOf(e.id, c.key)!.tries <= 5" class="pg-pips"><i v-for="n in cellOf(e.id, c.key)!.tries" :key="n" :class="n <= cellOf(e.id, c.key)!.pass ? 'y' : 'n'" /></span>
+                        <span v-else>{{ cellOf(e.id, c.key)!.pass }}/{{ cellOf(e.id, c.key)!.tries }}</span>{{ cellNumbers(cellOf(e.id, c.key)!) }}
+                      </template>
+                      <template v-else>–</template>
+                    </span>
+                  </span>
+                </component>
+                <ol v-if="open.includes(e.id)" class="ev-steps"><li v-for="(st, i) in e.steps" :key="i">{{ st }}</li></ol>
+              </li>
+            </ul>
           </template>
-        </tbody>
-      </table>
-    </article>
-    </div>
-  </section>
+        </section>
+        <section v-if="charts.length" class="sx-sec" aria-label="Base against lessons">
+          <h2 class="sx-h" style="--th:212"><Icon name="chart-line" :size="14" />Base against lessons<i class="grow" /><span class="ev-hint">{{ brain.paired.tasks }} paired tasks</span></h2>
+          <div class="ev-charts">
+            <figure v-for="c in charts" :key="c.key" class="sx-card">
+              <figcaption>{{ c.title }}<small v-if="c.note">{{ c.note }}</small></figcaption>
+              <div :ref="watchBox">
+                <svg :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="`${c.alt}: ${c.p.points.map((q) => q.label + ' ' + q.text).join(', ')}`">
+                  <rect v-if="c.p.band" class="bd" x="48" :width="W - 56" :y="c.p.band.y" :height="c.p.band.h" rx="4" />
+                  <line class="gl" x1="48" :x2="W - 8" y1="18" y2="18" /><line class="gl" x1="48" :x2="W - 8" :y1="H - 18" :y2="H - 18" />
+                  <text x="42" y="22" text-anchor="end">{{ c.top }}</text><text x="42" :y="H - 14" text-anchor="end">{{ c.zero }}</text>
+                  <polyline class="ln" :points="line(c.p.points)" />
+                  <g v-for="(q, i) in c.p.points" :key="i"><circle :cx="q.x" :cy="q.y" r="5" /><text class="val" :x="q.x + 10" :y="q.y - 8">{{ q.text }}</text></g>
+                  <text v-for="(l, i) in c.labels" :key="'l' + i" :x="colX(i, c.labels.length)" :y="H - 2" text-anchor="middle">{{ l }}</text>
+                </svg>
+              </div>
+            </figure>
+          </div>
+        </section>
+        <section v-if="allArms.length" class="sx-sec" aria-label="Arms">
+          <h2 class="sx-h" style="--th:262"><Icon name="layers" :size="14" />Time, cost and quality per arm<i class="grow" /><span v-if="floors(brain.paired.effect)" class="ev-hint">{{ floors(brain.paired.effect) }}</span></h2>
+          <div class="sx-card ev-tbw">
+            <table class="ev-tb">
+              <thead><tr><th>Arm</th><th :title="ARM_TIME_HELP">Median time</th><th>Median cost</th><th>Quality</th><th>Finished</th><th>Tasks</th><th>Tries</th><th>Pass</th><th>All repeats</th><th>$ / passed</th></tr></thead>
+              <tbody><tr v-for="a in allArms" :key="`${a.version}|${a.lessons}|${a.arm}`"><th scope="row">{{ armName(a, allArms) }}</th><td>{{ armTime(a) }}</td><td>{{ money(a.medianCost) }}</td><td>{{ score(a.meanQuality) }}</td><td>{{ a.measured ? `${a.finished}/${a.measured}` : "–" }}</td><td>{{ a.tasks }}</td><td>{{ a.tries }}</td><td>{{ percent(a.passRate) }}</td><td>{{ percent(a.reliability) }}</td><td>{{ money(a.costPerPassed) }}</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section v-if="sys && sys.brains.length" class="sx-sec" aria-label="Whole system">
+          <h2 class="sx-h" style="--th:150"><Icon name="layers" :size="14" />Whole system<b class="cnt2">{{ sys.brains.length }} {{ sys.brains.length === 1 ? "brain" : "brains" }} with a real exam</b><i class="grow" /><span class="ev-hint">{{ brains.length }} {{ brains.length === 1 ? "brain" : "brains" }} examined</span></h2>
+          <ul class="sx-card">
+            <li v-for="p in sys.brains" :key="p.brain" class="sx-r"><span><span class="k">{{ p.brain }}</span><span class="s">USD per passed try, base vs lessons</span></span>
+              <span class="sx-v"><span v-if="p.ready" class="mono">{{ money(p.baseUsd) }} vs {{ money(p.lessonsUsd) }}</span><span v-else>waiting for paired runs</span><span class="ev-sv">{{ p.ready ? `saved ${signed(p.savedUsd)} over ${p.jobs} real jobs` : `${p.pairedTasks} of ${p.needed} paired tasks` }}</span></span></li>
+            <li class="sx-r"><span><span class="k">Saved so far (estimate)</span><span class="s">{{ sys.basis }}.</span></span><span class="sx-v"><span class="mono">{{ sys.savedUsdEstimate == null ? "waiting for paired runs" : signed(sys.savedUsdEstimate) }}</span></span></li>
+          </ul>
+        </section>
+        <p v-else class="sx-foot">{{ brains.length }} {{ brains.length === 1 ? "brain" : "brains" }} examined</p>
+      </div>
+    </template>
+  </div>
 </template>
 
 <style scoped>
-.ev{flex:1;min-height:0;gap:12px}
-.ph{justify-content:flex-start;gap:16px}.ph-s{color:var(--muted);font-size:14px}.ph-s b{color:var(--ink)}
-.msg{margin:0;padding:48px 20px;color:var(--muted);text-align:center;font-size:14px;line-height:1.6}.msg b{color:var(--ink)}
-.lnk{all:unset;cursor:pointer;text-decoration:underline;color:var(--ink)}
-code{font:500 12px var(--mono);color:var(--ink)}
-.body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;gap:14px;align-content:start;padding:2px 2px 24px}.wait{font-size:15px;color:var(--muted)}
-.sysrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.sysrow div{display:grid;gap:2px}.sysrow span{font-size:12px;color:var(--muted)}.sysrow b{font:700 22px var(--body)}
-.note{margin:0;font-size:12px;color:var(--muted)}.what{margin:6px 0;font-size:12.5px}summary{cursor:pointer;font-weight:600}details ol{margin:4px 0 6px 18px;padding:0;font-size:12.5px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(560px,1fr));gap:14px;align-content:start;padding:2px}
-.card{display:grid;gap:12px;align-content:start;padding:16px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);min-width:0}
-.card h2{margin:0;font:700 16px/1.2 var(--body);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.card h2 em{font:600 11.5px var(--mono);font-style:normal;padding:1px 6px;border-radius:5px;background:var(--soft);color:var(--ink)}
-.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-figure{margin:0;min-width:0}figcaption{font:600 12px var(--body);color:var(--muted);margin-bottom:4px}
-svg{width:100%;height:auto;display:block}
-.ax{stroke:var(--line);stroke-width:1}.ln{fill:none;stroke:var(--ink);stroke-width:2}.dot{fill:var(--ink)}.bd{fill:var(--soft)}
-.tk{font:10px var(--mono);fill:var(--muted)}
-.tb{width:100%;border-collapse:collapse;font-size:12.5px}.tb th{text-align:left;color:var(--muted);font-weight:600;padding:4px 6px}.tb td{padding:5px 6px;border-top:1px solid var(--line)}
-@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}.charts{grid-template-columns:minmax(0,1fr)}}
+.fp{flex:1;min-height:0}
+p,ul,ol,figure{margin:0;padding:0}ul{list-style:none}
+button:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
+code{font:var(--an-font-sx-mono);color:var(--an-ink)}
+.sx-tile{margin:0}
+.vch{display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:6px;font:var(--an-font-chip);font-weight:650;white-space:nowrap;color:var(--an-bg);background:color-mix(in srgb,var(--an-ink) 80%,var(--an-bg))}
+.vch.up{color:color-mix(in srgb,var(--an-on) 40%,var(--an-bg))}.vch.dn{color:color-mix(in srgb,var(--an-bad) 65%,var(--an-bg))}
+.ev-none{align-items:center;gap:8px;padding:48px 20px;text-align:center;font:var(--an-font-sx-v);color:var(--an-sx-soft)}.ev-none b{color:var(--an-ink)}
+.ev-body{flex:1;display:flex;flex-direction:column;gap:16px}
+.ev-body>*{flex:none}
+.ev-hint{font:var(--an-font-sx-tag)}
+.ev-colh{padding-right:12px}
+.ev-colh .grow{min-width:0}
+li+li>.ev-r{border-top:1px solid var(--an-sx-rule)}
+.ev-r{width:100%;border-radius:0}
+.ev-r.sx-r::before{display:none}
+li:first-child>.ev-r{border-radius:16px 16px 0 0}li:last-child>.ev-r:last-child{border-radius:0 0 16px 16px}
+.ev-r .k{flex-wrap:wrap;white-space:normal}
+.ev-id{overflow-wrap:anywhere}
+.ev-meta{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
+.ev-r .s{white-space:normal}
+.ev-chev{color:var(--an-sx-soft);transition:transform var(--an-dur-hover)}.ev-r[aria-expanded="true"] .ev-chev{transform:rotate(180deg)}
+.ev-arm{display:none}
+.ev-colh .pg-arm,.ev-r .pg-arm{width:236px}
+.ev-steps{padding:4px 16px 12px 34px;font:var(--an-font-sx-v);color:var(--an-sx-soft2)}.ev-steps li{padding:2px 0}
+.ev-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+figure.sx-card{gap:8px;padding:14px 16px 10px}
+figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font:var(--an-font-sx-h)}
+figcaption small{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
+figure svg{display:block;width:100%;height:auto;overflow:visible}
+figure text{font:var(--an-font-sx-tag);fill:var(--an-sx-soft)}
+figure text.val{font-weight:600;fill:var(--an-ink)}
+.gl{stroke:var(--an-sx-rule);stroke-width:1}
+.ln{fill:none;stroke:var(--an-ink-20);stroke-width:2}
+figure circle{fill:var(--an-sel)}
+.bd{fill:var(--an-sx-fill)}
+.ev-tbw{overflow-x:auto}
+.ev-tb{width:100%;border-collapse:collapse;font:var(--an-font-sx-v)}
+.ev-tb th,.ev-tb td{padding:9px 16px;text-align:left;white-space:nowrap}
+.ev-tb thead th{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
+.ev-tb tbody tr{border-top:1px solid var(--an-sx-rule)}
+.ev-tb tbody th{font:var(--an-font-sx-kb)}
+.sx-r>span:first-child{min-width:0}
+.ev-sv{min-width:220px;text-align:right}
+@media (max-width:1100px){.ev-charts{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){
+  .ev-body{flex:none}
+  .ev-colh .pg-arm{display:none}
+  .ev-r{flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px}
+  .ev-r .sx-v{flex-direction:column;align-items:stretch;gap:4px;margin:0}
+  .ev-r .pg-arm{width:auto}
+  .ev-arm{display:block;width:96px;font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
+  .ev-sv{min-width:0;text-align:left}
+  .sx-ban .sx-b,.sx .sx-b.ico{min-width:44px}
+}
+@media (prefers-reduced-motion:reduce){.ev-chev{transition:none}}
 </style>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # spawn-agent.sh <name|@role> [--project DIR] [--model ID] [--brain NAME] [--scope 1-5] [--novelty 1-3] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--boss NAME]
-#                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--account ID] [--standing] [--print-boot]
+#                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--account ID] [--standing] [--print-boot] [--permission-mode MODE]
 # agentnet's spawner. Registers the agent with agentnet (POST /agentnet/spawn -> 0600 token file), then starts
 # claude in a DETACHED tmux session agentnet-<name> with --plugin-dir plugin. Brain + house rules go in via
 # --append-system-prompt-file. The brain is --brain, else the service maps the role to one (AGENTNET_BRAINS_DIR, default ~/.agents/brains;
@@ -17,7 +17,7 @@ die() { echo "spawn-agent: $*" >&2; exit 1; }
 NAME=$1; shift; ROLE=""
 if [ "${NAME#@}" != "$NAME" ]; then ROLE="${NAME#@}"; NAME=""; fi   # @role: the service picks the number
 case "$NAME$ROLE" in ''|*[!a-z0-9-]*|-*) die "name must be lowercase letters, digits, dashes: $NAME$ROLE" ;; esac
-PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" SCOPE="" NOVELTY="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 MCP="${AGENTNET_SPAWN_MCP:-playwright}"
+PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" SCOPE="" NOVELTY="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT="${2:?--project needs a path}"; PROJECT_SET=1; shift 2 ;;
@@ -41,6 +41,7 @@ while [ $# -gt 0 ]; do
     --no-wait) WAIT=0; shift ;;
     --account) ACCOUNT="${2:?--account needs an id}"; shift 2 ;;   # Claude account (accounts/<id>): with a complete base the agent gets its own config dir
     --standing) STANDING=1; shift ;;   # never auto-finished on its done report (standing staff, e.g. from the import)
+    --permission-mode) PERM_MODE="${2:?--permission-mode needs a mode}"; shift 2 ;;   # claude --permission-mode (default, acceptEdits, plan, auto, bypassPermissions); kept by a respawn; bypassPermissions needs AGENTNET_ROOT_TOKEN_FILE, only on the owner's word
     --print-boot) PRINT_BOOT=1; WAIT=0; shift ;;   # print the boot script and stop before tmux (tests, checks); the agent stays registered
     --ready-timeout) READY_TIMEOUT="${2:?needs seconds}"; shift 2 ;;
     --team) TEAM="${2:?--team needs a team id}"; shift 2 ;;   # agentnet team id: the server adds the agent as a member (unknown id is ignored there)
@@ -86,7 +87,7 @@ AUTH=(); if [ -n "${AGENTNET_ROOT_TOKEN_FILE:-}" ] && [ -r "$AGENTNET_ROOT_TOKEN
 [ -n "$JOB" ] || JOB="(no job given)"
 
 # Register with agentnet
-BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"scope":i(a[8]),"novelty":i(a[9]),"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1"}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "$SCOPE" "$NOVELTY" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING")"
+BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"scope":i(a[8]),"novelty":i(a[9]),"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "$SCOPE" "$NOVELTY" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE")"
 RESP="$(curl -s -m 5 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/spawn" -d "$BODY")" \
   || die "service not answering at $URL (is agentnet running? try: agentnet status)"
 TOKEN_FILE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("token_file",""))' 2>/dev/null || true)"
@@ -97,6 +98,11 @@ RNAME="-"; IFS=$'\t' read -r MODEL_ID EFFORT SOUL COMPACT RBOSS RPROJECT RNAME R
 [ "$RNAME" = "-" ] || NAME="$RNAME"; [ "${RBRAIN:--}" = "-" ] || BRAIN="$RBRAIN"   # the name the service chose (also the explicit one, unchanged)
 OWN_CONFIG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("own_config") else "")' 2>/dev/null || true)"
 [ -n "$NAME" ] || die "service gave no agent name: $RESP"
+# The service is the gate for the permission mode (bypass needs a root token) and keeps it across a respawn: claude gets only what it confirmed.
+CONFIRMED_MODE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("permissionMode") or "")' 2>/dev/null || true)"
+[ -z "$PERM_MODE" ] || [ "$CONFIRMED_MODE" = "$PERM_MODE" ] || die "the service did not confirm --permission-mode $PERM_MODE for '$NAME' (an older agentnet service? restart it, then despawn '$NAME' and spawn again)"
+PERM_MODE="$CONFIRMED_MODE"
+[ -z "$PERM_MODE" ] || echo "spawn-agent: permission mode $PERM_MODE" >&2
 echo "spawn-agent: name=$NAME brain=${BRAIN:-none}" >&2
 BRAIN_TEXT="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("brain_text") or "")' 2>/dev/null || true)"
 # A workspace soul starts in its own repo when the caller gave no --project.
@@ -213,6 +219,7 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
   printf 'claude'
   [ -n "$MODEL_ID" ] && printf ' --model %q' "$MODEL_ID"
   [ -n "$EFFORT" ] && printf ' --effort %q' "$EFFORT"
+  [ -n "$PERM_MODE" ] && printf ' --permission-mode %q' "$PERM_MODE"
   printf ' --plugin-dir %q --append-system-prompt-file %q -n %q %q\n' "$MOD" "$SOUL_FILE" "$NAME" "$FIRST"
   echo 'rm -f "$0" 2>/dev/null'
   echo 'exec "${SHELL:-/bin/bash}" -i'

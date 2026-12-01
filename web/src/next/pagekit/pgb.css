@@ -1,0 +1,36 @@
+/* The report pages (usage, scores, trails, lines) on the design file's layout: what sx.css leaves to a page and these
+   four share. Every rule sits under .pgb. */
+.sx.pgb{font:var(--an-font-body);color:var(--an-ink)}
+.pgb *{box-sizing:border-box}
+.pgb p{margin:0}
+.pgb :focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
+.pgb .sx-r:focus-visible{outline-offset:-2px}
+.pgb .two{flex:1;grid-template-rows:minmax(0,1fr);align-items:stretch}
+.pgb .sx-col>.sx-sec{flex:none}
+.pgb .sx-col>.sx-sec.grow{flex:1 1 0}
+.pgb .sx-sec>.sx-card{flex:0 1 auto;min-height:0}
+/* a scrolling list or column: it fades at the bottom while there is more below (more.ts) */
+.pgb .fd{min-height:0;overflow:auto;overscroll-behavior:contain}
+.pgb .fd.more{-webkit-mask-image:linear-gradient(var(--an-shade) calc(100% - 24px),transparent);mask-image:linear-gradient(var(--an-shade) calc(100% - 24px),transparent)}
+/* the quiet note at the right of a section head, and empty, loading and error words inside a card */
+.pgb .nt{font:var(--an-font-sx-sub);color:var(--an-sx-soft);white-space:nowrap}
+.pgb .empty{padding:14px 16px;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
+.pgb .sx-foot p{min-width:0}
+.pgb .sx-foot b,.pgb .sx-notes b{font-weight:600;color:var(--an-ink)}
+.pgb .sx-notes p{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.pgb .sx-notes p.warn{color:var(--an-pend)}
+.pgb .sx-notes p.warn b{color:var(--an-pend)}
+.pgb .bad-t{color:var(--an-bad)}
+.pgb .sx-ban p{min-width:0}
+/* chart legend (canvas ".rt-lg") */
+.pgb .rt-lg{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;font:var(--an-font-sx-sub);color:var(--an-sx-soft2)}
+.pgb .rt-lg i{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:3px;vertical-align:-1px}
+.pgb .rt-lg b{margin-left:2px;font-weight:600;color:var(--an-ink)}
+.pgb .num{font-family:var(--an-mono);font-variant-numeric:tabular-nums}
+@media (max-width:1179px){
+  .sx.pgb:has(.two){overflow-y:auto}
+  .sx.pgb:has(.two)>*{flex:none}
+  .pgb .two{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:none}
+  .pgb .two .fd{overflow:visible;-webkit-mask-image:none;mask-image:none}
+  .pgb .two .sx-col>.sx-sec.grow{flex:none}
+}

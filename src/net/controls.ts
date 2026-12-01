@@ -2,7 +2,7 @@
 // Run now, Stop (interrupt the turn) and Close (despawn). Every control tells the agent's boss with an admin message.
 // Panel auth (root-only writes, see mount.ts isPanelWrite); not the agent token.
 import { readFileSync, statSync } from "node:fs";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { audit, logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
@@ -12,6 +12,7 @@ import { hasSession, interrupt, realTmux, sessionOf, type Tmux } from "./windows
 import { sent } from "./feed";
 import { cutTurn } from "./ownerPlugin";
 import { mcpSwitch, mcpView } from "./mcpControl";
+import { reloadPlugins, restartAgent, type AgentDeps, type Refusal } from "./agentRestart";
 
 export interface Schedule {
   id: string; kind: "session-cron" | "monitor" | "cron-job"; label: string; cron?: string; nextRunAt?: number; startedAt?: number;
@@ -82,8 +83,8 @@ export function schedulesOf(s: Snapshot, now = Date.now()): Schedule[] {
 // ---------- admin actions: the boss always hears about them ----------
 export const stamp = (now: number) => new Date(now).toLocaleString("sv-SE"); // 2026-11-09 14:03:22, local time
 /** Tell the boss (and root, when the boss is someone else), put the action in the agent's event log. Returns who was told. */
-export function adminAction(target: AgentRow, action: "stop" | "close" | "run-now", detail: string, now = Date.now()): string[] {
-  const verb = action === "stop" ? "stopped" : action === "close" ? "closed" : `triggered job ${detail} on`;
+export function adminAction(target: AgentRow, action: "stop" | "close" | "run-now" | "reload" | "restart", detail: string, now = Date.now()): string[] {
+  const verb = action === "stop" ? "stopped" : action === "close" ? "closed" : action === "reload" ? "reloaded the plugins of" : action === "restart" ? "restarted" : `triggered job ${detail} on`;
   const who = process.env.AGENTNET_OWNER_NAME?.trim() || "The owner";
   const text = `${who} ${verb} ${target.name} from the agentnet panel at ${stamp(now)}.`;
   emit({ agent: target.id, type: "AdminAction", data: { action, by: who, detail: detail || null }, source: "service", ts: now });
@@ -103,7 +104,25 @@ const realRun: RunDeps = { tmux: realTmux, spawn: (command, onExit) => { const p
 /** all.cron escapes a literal % as \% (cron itself treats a bare % as a newline); the shell wants the plain character. */
 const unescapePct = (c: string) => c.replace(/\\%/g, "%");
 
+/** Reload plugins and Restart (agentRestart.ts). */
+export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}) {
+  const refused = (c: Context<Env>, r: Refusal) =>
+    problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
+  api.post("/agentnet/agents/:name/reload", async (c) => {
+    const name = String(c.req.param("name")), r = await reloadPlugins(name, deps);
+    if (!r.ok) return refused(c, r);
+    audit(c.get("actor"), "agentnet.reload", name, "ok", c.get("trace"));
+    return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "reload", "") });
+  });
+  api.post("/agentnet/agents/:name/restart", (c) => {
+    const name = String(c.req.param("name")), r = restartAgent(name, c.get("actor") ?? "panel", deps);
+    if (!r.ok) return refused(c, r);
+    audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
+    return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);
+  });
+}
 export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
+  agentRestartRoutes(api);
   const find = (name: string) => (NAME_RE.test(name) ? byName(name) : null);
   api.get("/agentnet/agents/:name/schedules", (c) => {
     const t = find(String(c.req.param("name"))), s = t && get(t.id);
@@ -155,14 +174,14 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const name = String(c.req.param("name")), t = find(name);
     if (name === "root") return problem(c, 403, "Forbidden", "root cannot be stopped from the panel");
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
-    const now = get(t.id), wasWorking = now?.state === "working";
+    const now = get(t.id), wasWorking = now?.state === "working" && !now.waitingOn; // waiting on background work: no turn to stop
     // Through the plugin when it can: the turn ends and queued owner messages still run. Only an older plugin gets the Escape
     // key, and that drops what Claude Code holds for it, so those sends are marked as not sent.
     if (!cutTurn(t.name, t.id, now?.turn?.id ?? "")) {
       const session = sessionOf(t.name);
       if (!hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
       if (!interrupt(session, deps.tmux)) return problem(c, 500, "Stop failed", "tmux refused the keys");
-      if (now && now.state !== "idle") for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
+      if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
     }
     const told = adminAction(t, "stop", "");
     audit(c.get("actor"), "agentnet.stop", t.id, "ok", c.get("trace"));

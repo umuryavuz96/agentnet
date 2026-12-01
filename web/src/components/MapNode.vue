@@ -1,0 +1,77 @@
+<script setup lang="ts">
+// One node of the 2D map: a team's field, a team's name card, the director, an agent card or a quiet fold.
+// Its props never change, and it reads only its own values from the map (each through a computed that keeps its value when
+// nothing about this node changed), so a change to one agent renders that agent's node and no other.
+import { computed, inject } from "vue";
+import AgentCard from "./AgentCard.vue";
+import Globe from "../next/pagekit/Globe.vue";
+import Icon from "../ui/Icon.vue";
+import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
+
+const props = defineProps<{ id: string; kind: "dir" | "team" | "card" | "quiet" | "field" }>();
+const m = inject(MAP)!;
+const rg = props.id.slice(props.id.indexOf(":") + 1); // a team's id, for a field or a name card
+
+// ---------- agent card and director ----------
+// a card that is leaving the map keeps what it last showed: its line goes first, then the card
+const person = computed<Person | undefined>((prev) => (props.kind === "card" ? m.byId.value.get(props.id) ?? prev : props.kind === "dir" ? m.root.value ?? undefined : undefined));
+const name = computed(() => person.value?.name);
+const row = computed(() => person.value?.row ?? null);
+const lead = computed(() => !!person.value?.lead);
+const sel = computed(() => m.selected() === props.id);
+const hot = computed(() => m.hotId.value === props.id);
+const near = computed(() => !hot.value && m.hotKeys.value.has(props.id));
+const hadRoot = computed(() => m.hadRoot());
+const last = computed<{ dir: string | null; at: number } | null>((prev) => same(prev, m.last() ?? null));
+
+// ---------- team field and name card ----------
+const region = computed<Region | undefined>((prev) => (props.kind === "team" ? m.regionOf.value.get(rg) ?? prev : undefined));
+const head = computed<{ title: string; goal: string; n: number; working: number } | null>((prev) => {
+  const r = region.value; if (!r) return null;
+  return same(prev ?? undefined, { title: r.title, goal: r.goal, n: r.list.length, working: r.list.filter((p) => p.state === "working").length });
+});
+const hue = computed<number>((prev) => m.hueOf(rg) || prev || 0);
+const lit = computed(() => m.hotRg.value === rg);
+const picked = computed(() => m.selected() === "team:" + rg);
+const size = computed<{ width: string; height: string } | undefined>((prev) => (props.kind === "field" ? same(prev, m.boxOf(props.id)) : undefined));
+
+// ---------- quiet fold ----------
+const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return []; const now = m.quietOf(props.id); return now.length || !prev ? same(prev, now) : prev; });
+</script>
+
+<template>
+  <!-- a team's field: a faint area in its colour that shows on hover and when picked -->
+  <div v-if="kind === 'field'" :class="['frg', { open: rg === 'open', sel: picked, lit }]" :data-r="rg" :style="{ '--th': hue, ...size }" @click="m.pickTeam(rg)" />
+  <button v-else-if="kind === 'team' && head" type="button" :class="['frg-h', { open: rg === 'open' }]" :style="{ '--th': hue }" :disabled="rg === 'open'" :aria-pressed="picked ? 'true' : 'false'" :aria-label="rg === 'open' ? undefined : `Team ${head.title}: open team`" @click.stop="m.pickTeam(rg)" @pointerenter="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, true)" @pointerleave="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span class="sr-only">{{ head.title }}</span><span v-for="(w, i) in head.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><template v-if="head.working"><em>{{ head.working }} working</em></template>{{ head.n }} {{ head.n === 1 ? "agent" : "agents" }}</span><span v-if="head.goal" class="fgoal" :title="head.goal">{{ head.goal }}</span></button>
+  <!-- the director: running, or (while other agents run without it) not running with Resume / Start fresh -->
+  <AgentCard v-else-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :last="last" :sel="sel" :hot="hot" :near="near"
+    @pick="m.pick(id)" @details="m.details(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
+  <AgentCard v-else-if="kind === 'card' && name" :id="id" :name="name" :row="row" :lead="lead" :sel="sel" :hot="hot" :near="near" @pick="m.pick(id)" @details="m.details(id)" @hover="(on, el) => m.onHover(id, on, el)" />
+  <div v-else-if="kind === 'quiet' && quiet.length" class="fquiet" :data-q="id"><div class="fqh"><span>{{ quiet.length }} quiet</span></div><div v-for="q in quiet" :key="q.id" class="fqr"><Globe :name="q.name" :size="14" /><button type="button" @click="m.pick(q.id)">{{ q.name }}</button><span>{{ q.done ? "All done" : "No task list" }}</span></div></div>
+</template>
+
+<style scoped>
+/* a team's field: a faint area in its colour, shown on hover and when picked */
+.frg{--tc:hsl(var(--th,0) var(--ts) var(--tl));position:relative;border-radius:22px;cursor:pointer}
+.frg::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:color-mix(in srgb,var(--tc) 7%,transparent);opacity:0;transition:opacity var(--hv-d) var(--hv-e)}
+.frg.lit::before{opacity:1}
+.frg.sel::before{opacity:1;box-shadow:inset 0 0 0 1.5px var(--sel)}
+.frg.open{cursor:default}
+.frg.open::before{display:none}
+.frg-h{--tc:hsl(var(--th,0) var(--ts) var(--tl));display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:3px 8px;margin:0;width:var(--cw);box-sizing:border-box;padding:9px 14px 10px;border:0;border-radius:16px;background:color-mix(in srgb,var(--tc) 12%,var(--cd));box-shadow:0 0 0 .75px color-mix(in srgb,var(--tc) 22%,var(--cdl)),var(--nd);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.frg-h.open{--tc:var(--fiber)}
+.frg-h:disabled{cursor:default}
+.frg-h:focus-visible{outline:2px solid var(--sel);outline-offset:3px}
+.fti{color:var(--tc)}
+.ftn{min-width:0;font-weight:600;font-size:14px;line-height:18px;overflow-wrap:anywhere}
+.fw{display:inline-block;max-width:100%;margin-right:.26em}
+.fw:last-child{margin-right:0}
+.fcnt{font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap}
+.fcnt em{font-style:normal;color:var(--on);margin-right:8px}
+.fgoal{grid-column:1/-1;margin:0;color:var(--muted);font-size:12px;line-height:16px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.fquiet{width:var(--cw);box-sizing:border-box;border-radius:16px;padding:9px 12px;background:color-mix(in srgb,var(--cd) 55%,var(--cv));box-shadow:0 0 0 .75px var(--cdl);display:flex;flex-direction:column;gap:5px;font-size:12.5px;cursor:default}
+.fqh{font-weight:550;font-size:12px;line-height:1;color:var(--muted)}
+.fqr{display:flex;align-items:center;gap:8px}.fqr span:last-child{margin-left:auto;color:var(--muted)}
+.fqr button{border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;padding:0;text-align:left}
+.fqr button:focus-visible{outline:2px solid var(--sel);outline-offset:2px;border-radius:4px}
+</style>

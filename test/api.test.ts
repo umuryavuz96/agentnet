@@ -32,6 +32,13 @@ describe("v1 api", () => {
     expect(r.status).toBe(401);
     expect(((await r.json()) as { detail: string }).detail).toBe("agentnet: revoked agent token");
   });
+  test("4b the snapshot names closed agents, so a mention of one can read as gone", async () => {
+    const snap = async () => (await (await req("/v1/panel/snapshot", LOOP, { token: (await Bun.file(join((await import("../src/core/config")).ROOT, "run", "panel.token")).text()).trim() })).json()) as { closed: string[]; agents: Record<string, { name: string }> };
+    (await import("../src/net/store")).flush();
+    const s = await snap();
+    expect(s.closed).toContain("a-1");
+    expect(Object.values(s.agents).map((a) => a.name)).not.toContain("a-1");
+  });
   test("5 health from LAN", async () => {
     const r = await req("/v1/health", LAN);
     expect(r.status).toBe(200);

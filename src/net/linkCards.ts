@@ -1,0 +1,150 @@
+// The service's side of link chips (plugin/hooks/links.ts has the rules). A plugin reads a link of its reply through its
+// session's MCP servers and posts the card here; the chat feed puts the card on the item that has the link, waiting a
+// moment for a read that runs, so the chip shows filled the first time. A link whose chat has no card (its agent is gone
+// or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
+// In memory only: cards hold what one sign-in can see, and a restart reads them again. Only links that appear in a chat
+// are ever asked about.
+import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
+import { db } from "../core/db";
+import { redactText } from "./bgsum";
+import type { FeedItem } from "./feed";
+import { polledLately } from "./liveness";
+
+/** The longest anyone waits for a card: the plugin's own limit and the way there and back. */
+const WAIT_MS = LOOKUP_MS + 500;
+/** An item that found nothing is asked again after this. */
+const MISS_MS = 60_000;
+/** A reply just written waits this long for the plugin's word that it is reading its link. */
+const GRACE_MS = 300, FRESH_ITEM_MS = 5_000;
+const KEPT_MAX = 500, SEEN_MAX = 5_000, LIST_MAX = 20;
+
+const capable = new Map<string, string>(); // agent name -> id, of the plugins that said hello with caps "links"
+const servers = new Map<string, string[]>(); // agent name -> its connected link servers
+const asks = new Map<string, Set<string>>(); // agent name -> addresses its next poll carries
+const cards = new Map<string, { card: Card | null; until: number }>(); // by item
+const reading = new Map<string, { done: Promise<void>; settle: () => void }>(); // by item
+const seen = new Set<string>(); // items of links met in a chat
+let waker: (name: string) => void = () => {};
+
+export const setLinkWaker = (fn: (name: string) => void) => { const was = waker; waker = fn; return was; };
+/** Hello and bye. The servers are reported again after every hello. */
+export function setLinkCapable(name: string, id: string, on: boolean) {
+  servers.delete(name);
+  if (on) capable.set(name, id); else { capable.delete(name); asks.delete(name); }
+}
+export const linkReady = (name: string) => !!asks.get(name)?.size;
+/** What the /poll answer carries: the addresses to read. */
+export function linkTake(name: string): string[] | null {
+  const urls = [...(asks.get(name) ?? [])].slice(0, LIST_MAX);
+  asks.delete(name);
+  return urls.length ? urls : null;
+}
+
+const fresh = (key: string, now = Date.now()) => { const c = cards.get(key); return c && c.until > now ? c : undefined; };
+function keep(key: string, card: Card | null, until: number) {
+  cards.delete(key); cards.set(key, { card, until });
+  if (cards.size > KEPT_MAX) cards.delete(cards.keys().next().value!);
+}
+function saw(key: string) { seen.add(key); if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value!); }
+/** Says that a read of this item runs; it settles with its card, or by itself after the longest wait. */
+function expect(key: string) {
+  let r = reading.get(key);
+  if (r) return r;
+  let settle = () => {};
+  const done = new Promise<void>((res) => {
+    const t = setTimeout(() => settle(), WAIT_MS); t.unref?.();
+    settle = () => { clearTimeout(t); if (reading.get(key)?.done === done) reading.delete(key); res(); };
+  });
+  reading.set(key, r = { done, settle: () => settle() });
+  return r;
+}
+const until = (done: Promise<void>, ms: number) => Promise.race([done, Bun.sleep(Math.max(0, ms))]);
+
+/** A card as it came from a plugin: plain short words, secrets blanked. */
+function cleanCard(raw: unknown): Card | null {
+  const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const word = (v: unknown, max: number) => (typeof v === "string" ? redactText(v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max) : "");
+  const title = word(c.title, 200), status = word(c.status, 40), owner = word(c.owner, 80);
+  return title ? { title, ...(status ? { status } : {}), ...(owner ? { owner } : {}) } : null;
+}
+const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, LIST_MAX) : []);
+
+/** POST /agentnet/links: the plugin's servers, the reads it started, the cards it got. */
+export function linkPosted(name: string, raw: unknown, now = Date.now()) {
+  const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  if (Array.isArray(b.servers)) servers.set(name, b.servers.filter((s): s is string => typeof s === "string").slice(0, 50).map((s) => s.slice(0, 120)));
+  for (const url of list(b.pending)) {
+    const ref = typeof url === "string" ? itemOf(url) : null;
+    if (!ref) continue;
+    saw(ref.key);
+    if (!fresh(ref.key, now)?.card) { cards.delete(ref.key); expect(ref.key); }
+  }
+  for (const c of list(b.cards) as { url?: unknown; card?: unknown }[]) {
+    const ref = typeof c?.url === "string" ? itemOf(c.url) : null;
+    if (!ref) continue;
+    saw(ref.key);
+    const card = cleanCard(c.card);
+    if (card) keep(ref.key, card, now + KEEP_MS);
+    else if (!fresh(ref.key, now)?.card) keep(ref.key, null, now + MISS_MS);
+    reading.get(ref.key)?.settle();
+  }
+}
+
+export function keptCard(url: string, now = Date.now()): Card | undefined {
+  const ref = itemOf(url);
+  return (ref && fresh(ref.key, now)?.card) || undefined;
+}
+/** How long the kept card of an address stays good, in ms. */
+export const keptFor = (url: string, now = Date.now()) => { const ref = itemOf(url); return Math.max(0, ((ref && fresh(ref.key, now)?.until) || now) - now); };
+
+const can = (name: string, provider: Provider) => capable.has(name) && !!servers.get(name)?.some((s) => serves(s, provider));
+/** Waits for the card of one link of an item. */
+async function settled(ref: ItemRef, item: FeedItem, agent: string, end: number) {
+  const now = Date.now();
+  if (fresh(ref.key)) return;
+  // the plugin says it reads while the reply streams, but a link at its very end can reach the transcript first
+  if (item.kind === "assistant" && now - item.ts < FRESH_ITEM_MS && can(agent, ref.provider)) {
+    const grace = Math.min(end, now + GRACE_MS);
+    while (!reading.has(ref.key) && !fresh(ref.key) && Date.now() < grace) await Bun.sleep(20);
+  }
+  const r = reading.get(ref.key);
+  if (r) await until(r.done, end - Date.now());
+}
+/** The items with `links`: the card of every address in their text that has one. Items without any are returned as they
+ *  are. `waitMs` 0: only what is already here. */
+export async function linked<T extends FeedItem>(items: T[], agent: string, waitMs = WAIT_MS): Promise<T[]> {
+  const found = items.map((item) => ({ item, refs: item.text ? linksIn(item.text).flatMap((url) => { const ref = itemOf(url); return ref ? [{ url, ref }] : []; }) : [] }));
+  for (const f of found) for (const { ref } of f.refs) saw(ref.key);
+  if (waitMs > 0) { const end = Date.now() + waitMs; await Promise.all(found.flatMap((f) => f.refs.map(({ ref }) => settled(ref, f.item, agent, end)))); }
+  return found.map(({ item, refs }) => {
+    const links = refs.flatMap(({ url, ref }) => { const card = fresh(ref.key)?.card; return card ? [[url, card] as const] : []; });
+    return links.length ? { ...item, links: Object.fromEntries(links) } : item;
+  });
+}
+
+/** In a chat: met in a feed or a reply, or in a message between agents. */
+function inChat(url: string, key: string) {
+  if (seen.has(key)) return true;
+  try { return !!db().query("SELECT 1 FROM messages WHERE instr(body, ?) > 0 LIMIT 1").get(url); } catch { return false; }
+}
+/** The card of an address a chat shows: the one kept, else read now by the chat's agent or another that can. */
+export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Promise<Card | null> {
+  const ref = itemOf(url);
+  if (!ref || !inChat(url, ref.key)) return null;
+  const kept = fresh(ref.key);
+  if (kept) return kept.card;
+  let r = reading.get(ref.key);
+  if (!r) {
+    const who = [agent, ...capable.keys()].find((n) => can(n, ref.provider) && polledLately(capable.get(n)!));
+    if (!who) return null;
+    (asks.get(who) ?? asks.set(who, new Set()).get(who)!).add(url);
+    r = expect(ref.key);
+    waker(who);
+  }
+  await until(r.done, waitMs);
+  if (!fresh(ref.key)) { keep(ref.key, null, Date.now() + MISS_MS); r.settle(); }
+  return fresh(ref.key)?.card ?? null;
+}
+
+/** Tests only. */
+export function linksReset() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); }

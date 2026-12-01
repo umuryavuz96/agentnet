@@ -20,7 +20,7 @@ const snapshot = (dir: string, out = new Map<string, string>()): Map<string, str
   return out;
 };
 const env = (): Record<string, string> => {
-  const e: Record<string, string> = { PATH: process.env.PATH ?? "", HOME, AGENTNET_HOME: AN, AGENTNET_SWEEP: "0", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" /* bun itself caches under HOME */, USAGE_GUARD_FILE: "/nonexistent/agentnet-test-usage.json" };
+  const e: Record<string, string> = { PATH: process.env.PATH ?? "", HOME, AGENTNET_HOME: AN, AGENTNET_SWEEP: "0", AGENTNET_AUTH_CHECK: "0" /* never the real Claude Code */, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" /* bun itself caches under HOME */, USAGE_GUARD_FILE: "/nonexistent/agentnet-test-usage.json" };
   if (process.env.BUN_INSTALL) e.BUN_INSTALL = process.env.BUN_INSTALL;
   return e;
 };

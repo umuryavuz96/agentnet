@@ -1,7 +1,8 @@
 # Embedding the agentnet web app
 
 The agentnet web app is a static single page app served by agentnet itself at `/`. Any host app can show it in an
-iframe and keep its own navigation. This note is the contract for hosts.
+iframe and keep its own navigation. This note is the contract for hosts. Embed mode shows the old screens, with
+`#/<page>` addresses: the new screens have no embed mode yet.
 
 ## 1. Serve it from the same origin
 

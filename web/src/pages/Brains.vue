@@ -1,27 +1,27 @@
 <script setup lang="ts">
-// Brains: the fixed agent inventory every spawn starts from (brains dir, index.json maps roles to brains).
-// Read only: frontmatter, role mapping, newest changelog lines, spawn count and average job grade. Cards on the left,
-// the selected brain's detail beside them on desktop (always shown, so selection never resizes the grid); a non-modal half sheet on phone.
+// Brains (design file "Brains"): the fixed agent inventory every spawn starts from (brains dir, index.json maps roles to
+// brains), one row each with its average grade and spawn count; the picked brain's detail in the pane at the right (a half
+// sheet on a phone). Read only apart from "Add from Catalog". Data: GET v1/panel/brains; figures: next/pagekit/brains.ts.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import { route, toHash } from "../router";
 import BrainImport from "../components/BrainImport.vue";
+import { baseName, changeHead, changes, grade, gradeNote, homePath, sentence, shortDate, totalSpawns, version, type BrainsData } from "../next/pagekit/brains";
+import { listKeys } from "../next/pagekit/listKeys";
+import { vMore } from "../next/pagekit/more";
 
-interface Change { v: number | null; date: string | null; source: string | null; change: string }
-interface BrainRow { name: string; version: number | null; description: string; changelog: Change[]; reads: string[]; skills: string[]; lines: number; roles: string[]; uses: number; graded: number; grade_avg: number | null; error?: string }
-interface Res { dir: string; default: string | null; roles: Record<string, string>; brains: BrainRow[]; error?: string }
-
-const data = ref<Res | null>(null), err = ref(""), loading = ref(true);
+const data = ref<BrainsData | null>(null), err = ref(""), loading = ref(true);
 const brains = computed(() => data.value?.brains ?? []);
 const selName = computed(() => route.value.query.brain ?? "");
 const sel = computed(() => brains.value.find((b) => b.name === selName.value) ?? null);
 /** Desktop always shows a brain in the pane: the chosen one, else the first. Phone shows the sheet only after a tap. */
 const shown = computed(() => sel.value ?? brains.value[0] ?? null);
-const totalUses = computed(() => brains.value.reduce((n, b) => n + b.uses, 0));
+const total = computed(() => totalSpawns(brains.value));
 
 async function load() {
-  try { data.value = await api<Res>("v1/panel/brains"); err.value = ""; } catch (e) { err.value = (e as Error).message; } finally { loading.value = false; }
+  loading.value = !data.value;
+  try { data.value = await api<BrainsData>("v1/panel/brains"); err.value = ""; } catch (e) { err.value = (e as Error).message; } finally { loading.value = false; }
 }
 onMounted(load);
 
@@ -29,144 +29,149 @@ function pick(name: string | null) {
   route.value = { page: "brains", query: name ? { brain: name } : {} };
   history.replaceState(null, "", toHash(route.value));
 }
-const paneEl = ref<HTMLElement | null>(null);
-watch(selName, () => { paneEl.value?.scrollTo({ top: 0 }); });
+const det = ref<HTMLElement | null>(null), unfolded = ref<number | null>(null);
+watch(() => shown.value?.name, () => { unfolded.value = null; void nextTick(() => det.value?.scrollTo({ top: 0 })); });
 
-const vtxt = (b: BrainRow) => (b.version != null ? "v" + b.version : "v?");
-const gradeTxt = (b: BrainRow) => (b.grade_avg != null ? b.grade_avg.toFixed(1) : "–");
-const spawns = (n: number) => `${n} ${n === 1 ? "spawn" : "spawns"}`;
-const changeLine = (c: Change) => [c.v != null ? "v" + c.v : null, c.date].filter(Boolean).join(" · ");
-const home = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
+const plural = (n: number, w: string) => `${w}${n === 1 ? "" : "s"}`;
 const adding = ref(false);
 async function added(name: string) {
   adding.value = false; await load(); pick(name);
-  await nextTick(); document.querySelector(".bp .card[aria-current=true]")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  await nextTick(); document.querySelector(".bp .sx-r.cur")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 </script>
 
 <template>
-  <section class="page fp bp">
-    <header class="ph"><h1>Brains</h1><span v-if="brains.length" class="ph-s"><b class="num">{{ brains.length }}</b> brains · <b class="num">{{ totalUses }}</b> {{ totalUses === 1 ? "spawn" : "spawns" }}<template v-if="data?.default"> · default <b>{{ data.default }}</b></template></span></header>
-
-    <p v-if="loading" class="msg">Loading brains…</p>
-    <div v-else-if="err" class="msg" role="alert">Could not load the brains: {{ err }} <button type="button" class="lnk" @click="load">Retry</button></div>
-    <div v-else-if="!brains.length" class="msg">
-      <b>Brains are off.</b> No brain files in <code>{{ data ? home(data.dir) : "the brains folder" }}</code>.<br />Add <code>&lt;name&gt;.md</code> files and an <code>index.json</code> with a <code>roles</code> map; spawns then start from them.
+  <div class="sx bp">
+    <div class="sx-top">
+      <h1>Brains</h1>
+      <span v-if="brains.length" class="sum"><b>{{ brains.length }}</b> {{ plural(brains.length, "brain") }} · <b>{{ total }}</b> {{ plural(total, "spawn") }}</span>
+      <div v-if="brains.length" class="acts"><button type="button" class="sx-b pri" aria-haspopup="dialog" @click="adding = true"><Icon name="plus" :size="14" />Add from Catalog…</button></div>
     </div>
 
-    <div v-else class="main">
-      <div class="col">
-        <div class="top"><p class="note">Every spawn starts from one brain: the one named with <code>--brain</code>, else the role's brain from <code>index.json</code>, else the role's last word, else <b>{{ data?.default ?? "the default" }}</b>. Files live in <code>{{ home(data!.dir) }}</code>.</p><button type="button" class="btn add" aria-haspopup="dialog" @click="adding = true"><Icon name="plus" :size="16" />Add from catalog</button></div>
-        <p v-if="data?.error" class="err" role="alert">{{ data.error }}</p>
-        <div class="grid" role="list" aria-label="Brains">
-          <button v-for="b in brains" :key="b.name" type="button" role="listitem" class="card" :class="{ on: shown?.name === b.name, sel: sel?.name === b.name, bad: !!b.error }" :aria-current="shown?.name === b.name" @click="pick(b.name)">
-            <span class="hd"><b class="nm">{{ b.name }}</b><em class="ver num">{{ vtxt(b) }}</em><em v-if="data?.default === b.name" class="tag">default</em><span class="sp" /><span class="stat num" :title="b.graded ? `average of ${b.graded} graded jobs, 1 to 5` : 'no graded job yet'"><Icon name="gauge" :size="13" />{{ gradeTxt(b) }}</span></span>
-            <span v-if="b.error" class="ds bad"><Icon name="triangle-alert" :size="13" /> {{ b.error }}</span>
-            <span v-else class="ds">{{ b.description || "No description." }}</span>
-            <span class="rl"><template v-if="b.roles.length"><i v-for="r in b.roles" :key="r" class="chp">{{ r }}</i></template><i v-else class="dim">no role maps here<template v-if="data?.default === b.name">; picked when nothing else matches</template></i></span>
-            <span v-if="b.changelog[0]" class="cl"><b class="num">{{ changeLine(b.changelog[0]) }}</b>{{ b.changelog[0].change }}</span>
-            <span class="ft num">{{ spawns(b.uses) }} · {{ b.graded ? b.graded + " graded" : "not graded yet" }}</span>
-          </button>
-        </div>
+    <div v-if="err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">Could not load the brains: {{ err }}</span><button type="button" class="sx-b" @click="load">Retry</button></div>
+    <div v-if="data?.error" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">{{ data.error }}</span></div>
+
+    <p v-if="loading" class="sx-card msg" role="status">Loading brains…</p>
+    <p v-else-if="!brains.length && !err" class="sx-card msg">
+      <b>Brains are off.</b>
+      <span>No brain files in <code>{{ data ? homePath(data.dir) : "the brains folder" }}</code>.</span>
+      <span>Add <code>&lt;name&gt;.md</code> files and an <code>index.json</code> with a <code>roles</code> map; spawns then start from them.</span>
+    </p>
+
+    <div v-else-if="brains.length" class="sx-split">
+      <div v-more class="sx-card sx-fill" role="listbox" aria-label="Brains" @keydown="listKeys">
+        <button v-for="b in brains" :key="b.name" type="button" role="option" class="sx-r pg-r tab" :class="{ cur: shown?.name === b.name, sel: sel?.name === b.name }" :aria-selected="shown?.name === b.name" :tabindex="shown?.name === b.name ? 0 : -1" @click="pick(b.name)">
+          <span class="tx">
+            <span class="k"><span class="nm">{{ b.name }}</span><span class="chip">{{ version(b) }}</span><span v-if="data?.default === b.name" class="stc info">Default</span></span>
+            <span v-if="b.error" class="s bad" :title="b.error"><Icon name="triangle-alert" :size="12" /> {{ b.error }}</span>
+            <span v-else class="s" :title="b.description">{{ b.description || "No description." }}</span>
+          </span>
+          <span class="sx-v" :title="b.graded ? `average of ${b.graded} graded ${plural(b.graded, 'job')}, 1 to 5` : 'no graded job yet'">
+            <template v-if="b.grade_avg != null">
+              <span class="barw"><span class="pg-bar" :class="b.grade_avg < 4 ? 'warn' : 'ok'"><b :style="{ transform: `scaleX(${Math.min(1, b.grade_avg / 5)})` }" /></span></span>
+              <span class="pg-m gr">{{ grade(b) }}</span>
+            </template>
+            <span v-else class="pg-m d ng">Not graded yet</span>
+            <span class="pg-m d sp">{{ b.uses }} {{ plural(b.uses, "spawn") }}</span>
+          </span>
+        </button>
       </div>
 
-      <Transition name="pn">
-        <aside v-if="shown" :key="'pane'" ref="paneEl" class="pane" :class="{ open: !!sel }" role="region" :aria-label="'Brain ' + shown.name" @keydown.esc="pick(null)">
-          <div class="grab" aria-hidden="true" />
-          <div class="dt">
-            <div class="tp"><Icon name="brain" :size="15" />Brain<span class="sp" /><button type="button" class="ico x" aria-label="Close" @click="pick(null)"><Icon name="x" :size="17" /></button></div>
-            <h3>{{ shown.name }} <em class="ver num">{{ vtxt(shown) }}</em></h3>
-            <p v-if="shown.error" class="err">{{ shown.error }}</p>
-            <p v-else class="tx">{{ shown.description || "No description." }}</p>
-            <div class="kv">
-              <span>Roles</span><b>{{ shown.roles.join(", ") || (data?.default === shown.name ? "none (default brain)" : "none") }}</b>
-              <span>Spawns</span><b class="num">{{ shown.uses }}</b>
-              <span>Grade</span><b class="num">{{ shown.grade_avg != null ? `${shown.grade_avg.toFixed(1)} of 5, ${shown.graded} graded ${shown.graded === 1 ? "job" : "jobs"}` : "no graded job yet" }}</b>
-              <span>Body</span><b class="num">{{ shown.lines }} lines</b>
-              <span>File</span><b class="mono">{{ home(data!.dir) }}/{{ shown.name }}.md</b>
-            </div>
-            <h4>Reads before work <span class="num">{{ shown.reads.length }}</span></h4>
-            <ul v-if="shown.reads.length" class="rd"><li v-for="r in shown.reads" :key="r" class="mono">{{ r }}</li></ul>
-            <p v-else class="note s">No files to read first.</p>
-            <h4>Skills <span class="num">{{ shown.skills.length }}</span></h4>
-            <div v-if="shown.skills.length" class="chips"><i v-for="s in shown.skills" :key="s" class="chp">{{ s }}</i></div>
-            <p v-else class="note s">No skills listed.</p>
-            <h4>Changelog <span class="num">{{ shown.changelog.length }}</span></h4>
-            <ol v-if="shown.changelog.length" class="log">
-              <li v-for="(c, i) in shown.changelog" :key="i"><span class="num">{{ changeLine(c) || "undated" }}<template v-if="c.source"> · {{ c.source }}</template></span><p>{{ c.change }}</p></li>
-            </ol>
-            <p v-else class="note s">No changelog entries.</p>
+      <section v-if="shown" ref="det" class="sx-det" :class="{ open: !!sel }" :aria-label="'Brain ' + shown.name" @keydown.esc="pick(null)">
+        <button type="button" class="sx-b ico close" aria-label="Close" @click="pick(null)"><Icon name="x" :size="14" /></button>
+        <div class="hd">
+          <span class="tile" aria-hidden="true"><Icon name="cpu" :size="16" /></span>
+          <span class="who"><h3>{{ shown.name }}</h3><span class="path">{{ homePath(data!.dir) }}/{{ shown.name }}.md</span></span>
+          <span class="chip">{{ version(shown) }}</span>
+        </div>
+        <p v-if="shown.error" class="tx bad">{{ shown.error }}</p>
+        <p v-else class="tx">{{ shown.description || "No description." }}</p>
+        <div class="pg-stats">
+          <span :title="gradeNote(shown)"><b>{{ grade(shown) }}</b>{{ shown.grade_avg != null ? `of 5 · ${shown.graded} graded` : "not graded yet" }}</span>
+          <span><b>{{ shown.uses }}</b>{{ plural(shown.uses, "spawn") }}</span>
+          <span><b>{{ shown.lines }}</b>{{ plural(shown.lines, "line") }}</span>
+        </div>
+        <span class="lbl">Roles</span>
+        <div v-if="shown.roles.length" class="chips"><span v-for="r in shown.roles" :key="r" class="chip">{{ r }}</span></div>
+        <p v-else class="none">No role maps here<template v-if="data?.default === shown.name">; picked when nothing else matches</template>.</p>
+        <span class="lbl">Reads before work <span v-if="shown.reads.length" class="n">{{ shown.reads.length }}</span></span>
+        <div v-if="shown.reads.length" class="chips"><span v-for="r in shown.reads" :key="r" class="chip" :title="r">{{ baseName(r) }}</span></div>
+        <p v-else class="none">No files to read first.</p>
+        <span class="lbl">Skills <span v-if="shown.skills.length" class="n">{{ shown.skills.length }}</span></span>
+        <div v-if="shown.skills.length" class="chips"><span v-for="s in shown.skills" :key="s" class="chip">{{ s }}</span></div>
+        <p v-else class="none">No skills listed.</p>
+        <span class="lbl">Changes <span v-if="shown.changelog.length" class="n">{{ shown.changelog.length }}</span></span>
+        <div v-if="shown.changelog.length" class="pg-log">
+          <div v-for="(c, i) in changes(shown)" :key="i" :class="{ full: unfolded === i }">
+            <span class="chip">{{ c.v != null ? "v" + c.v : "v?" }}</span>
+            <button type="button" class="chg" :aria-expanded="unfolded === i" :title="[changeHead(c), c.change].filter(Boolean).join(': ')" @click="unfolded = unfolded === i ? null : i">
+              <span class="what">{{ sentence(c.change) }}</span>
+              <small v-if="unfolded === i">{{ [c.date, c.source].filter(Boolean).join(" · ") || "undated" }}</small>
+            </button>
+            <time class="pg-m d" :datetime="c.date ?? undefined">{{ shortDate(c.date) }}</time>
           </div>
-        </aside>
-      </Transition>
+        </div>
+        <p v-else class="none">No changelog entries.</p>
+      </section>
     </div>
+
+    <p v-if="brains.length" class="sx-foot">
+      <span>Every spawn starts from one brain: the one named with <code>--brain</code>, else the role's brain from <code>index.json</code>, else the role's last word, else <b>{{ data?.default ?? "the default" }}</b>. Files live in <code>{{ homePath(data!.dir) }}</code>.</span>
+    </p>
     <BrainImport :open="adding" :taken="brains.map((b) => b.name)" @close="adding = false" @added="added" />
-  </section>
+  </div>
 </template>
 
 <style scoped>
-.bp{flex:1;min-height:0;gap:0;position:relative}
-.ph{justify-content:flex-start;gap:16px}.ph-s{color:var(--muted);font-size:14px}.ph-s b{color:var(--ink)}
-.sp{flex:1}.dim{color:var(--muted);font-style:normal}
-.err{margin:0;color:var(--bad);font-size:13px}.lnk{all:unset;cursor:pointer;text-decoration:underline;color:var(--ink)}.lnk:focus-visible{outline:2px solid var(--on)}
-.msg{margin:0;padding:48px 20px;color:var(--muted);text-align:center;font-size:14px;line-height:1.6}.msg b{color:var(--ink)}
-code{font:500 12px var(--mono);color:var(--ink);white-space:nowrap}
-.main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 440px;gap:16px}
-.col{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}
-.note{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
-.top{display:flex;align-items:center;gap:12px 16px}.top .note{flex:1;min-width:0}
-.btn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);font:600 13.5px var(--body);color:var(--ink);white-space:nowrap}
-.btn:hover{background:var(--soft)}.btn:focus-visible{outline:2px solid var(--on);outline-offset:2px}
-.note.s{padding:8px 10px;border-radius:8px;background:var(--soft);font-size:12px}
-.grid{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-content:start;padding:2px}
-.card{all:unset;box-sizing:border-box;cursor:pointer;display:grid;align-content:start;gap:9px;padding:14px 16px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);font-size:13px;transition:box-shadow .15s,background .15s}
-.card:hover{background:color-mix(in srgb,var(--ink) 3%,var(--panel))}
-.card.on{box-shadow:inset 0 0 0 1.5px var(--ink)}
-.card:focus-visible{outline:2px solid var(--on);outline-offset:2px}
-.card.bad{box-shadow:inset 0 0 0 1px var(--bad)}
-.hd{display:flex;align-items:center;gap:8px;min-width:0}
-.nm{font:700 15px/1.2 var(--body);overflow-wrap:anywhere}
-.ver{font:600 11.5px var(--mono);font-style:normal;padding:1px 6px;border-radius:5px;background:var(--soft);color:var(--ink)}
-.tag{font:600 11px var(--body);font-style:normal;padding:2px 7px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--line);color:var(--muted)}
-.stat{display:inline-flex;align-items:center;gap:4px;font:600 13px var(--mono);color:var(--ink)}.stat :deep(svg){color:var(--muted)}
-.ds{color:var(--ink);line-height:1.45;overflow-wrap:anywhere}.ds.bad{color:var(--bad)}
-.rl,.chips{display:flex;flex-wrap:wrap;gap:4px}
-.chp{font:11.5px var(--mono);font-style:normal;padding:2px 7px;border-radius:6px;background:var(--soft);color:var(--ink)}
-.rl .dim{font-size:12px}
-.cl{display:block;padding:8px 10px;border-radius:8px;background:var(--soft);color:var(--muted);font-size:12px;line-height:1.45;overflow-wrap:anywhere}.cl b{color:var(--ink);font:600 11.5px var(--mono);margin-right:8px}
-.ft{color:var(--muted);font:12px var(--mono)}
-/* pane */
-.pane{min-height:0;overflow:auto;overscroll-behavior:contain;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
-.grab{display:none}
-.dt{padding:16px;display:grid;align-content:start;gap:14px}
-.tp{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px;min-height:34px}
-.ico{all:unset;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;margin:-6px -10px -6px 0;color:var(--muted);border-radius:8px}.ico:hover{color:var(--ink);background:var(--soft)}.ico:focus-visible{outline:2px solid var(--on)}
-.x{visibility:hidden}.pane.open .x{visibility:visible}
-.dt h3{margin:0;font:700 20px/1.3 var(--body);overflow-wrap:anywhere;display:flex;align-items:center;gap:8px}
-.tx{margin:0;font-size:13.5px;line-height:1.55;overflow-wrap:anywhere}
-.dt h4{margin:4px 0 0;font:600 12px/1 var(--body);color:var(--muted)}.dt h4 .num{color:var(--ink);margin-left:4px}
-.kv{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px 12px;font-size:13px}.kv>span{color:var(--muted)}.kv b{font-weight:600;overflow-wrap:anywhere}
-.mono{font:500 11.5px var(--mono)!important;overflow-wrap:anywhere}
-.rd{list-style:none;margin:0;padding:0;display:grid;gap:4px}.rd li{padding:6px 10px;border-radius:8px;background:var(--soft)}
-.log{list-style:none;margin:0;padding:0;display:grid;gap:0}
-.log li{display:grid;gap:3px;padding:10px 0 10px 14px;border-left:2px solid var(--line);position:relative}
-.log li::before{content:"";position:absolute;left:-5px;top:14px;width:8px;height:8px;border-radius:50%;background:var(--panel);box-shadow:inset 0 0 0 2px var(--ink)}
-.log li:first-child::before{background:var(--ink)}
-.log span{font:600 11.5px var(--mono);color:var(--muted)}.log p{margin:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
-.pn-enter-active,.pn-leave-active{transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .2s}.pn-enter-from,.pn-leave-to{transform:translateY(24px);opacity:0}
-@media (max-width:1100px){.main{grid-template-columns:minmax(0,1fr) 380px}.grid{grid-template-columns:minmax(0,1fr)}}
+/* the lower fade shows only while the list has more below */
+.bp{position:relative}
+.sum{min-width:0;font:var(--an-font-sx-k);font-weight:400;color:var(--an-muted)}
+.sum b{font-family:var(--an-mono);font-weight:600;color:var(--an-ink);font-variant-numeric:tabular-nums}
+code{font:var(--an-font-sx-mono);color:var(--an-ink)}
+.msg{display:grid;justify-items:center;gap:6px;margin:0;padding:40px 16px;text-align:center;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
+.msg b{font:var(--an-font-sx-kb);color:var(--an-ink)}
+.sx-split{grid-template-columns:minmax(0,1fr) 400px}
+.sx-r.pg-r{width:100%;font-family:var(--an-sans)}
+.sx-r.pg-r:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
+.nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bad{color:var(--an-bad)}.sx-r .s.bad{color:var(--an-bad)}.s :deep(svg){vertical-align:-1px}
+.barw{display:flex;width:110px}
+.gr{width:28px;font-weight:700}
+.ng{width:150px}
+.sp{width:72px}
+.hd{display:flex;align-items:center;gap:12px;min-width:0}
+.tile{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;color:hsl(212 90% var(--an-sx-icon-l));background:hsl(212 var(--an-hue-s) 55% / .15)}
+.who{display:flex;flex-direction:column;flex:1;min-width:0}
+.path{font:var(--an-font-sx-mono);color:var(--an-sx-soft);overflow-wrap:anywhere}
+.tx{margin:0;font:var(--an-font-reading);line-height:1.5;overflow-wrap:anywhere}
+.n{margin-left:4px;font-weight:400}
+.chips{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.sx .chips .chip{display:block;white-space:normal;overflow-wrap:anywhere}
+.none{margin:0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.sx .pg-log>div{align-items:flex-start}
+.chg{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;min-height:24px;justify-content:center;padding:0;border:0;border-radius:var(--an-radius-small);background:none;text-align:left;color:var(--an-ink);font:var(--an-font-sx-v);cursor:pointer}
+.what{max-width:100%;overflow-wrap:anywhere}
+.chg small{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.close{display:none}
+.sx-foot{margin:0}.sx-foot b{color:var(--an-ink)}.sx-foot code{overflow-wrap:anywhere}
+button:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
+@media (max-width:1279px){.sx-split{grid-template-columns:minmax(0,1fr) 340px}.barw,.ng{display:none}}
 @media (max-width:760px){
-  .ph{display:none}
-  .top{flex-direction:column;align-items:stretch}.btn.add{justify-content:center}
-  .main{grid-template-columns:minmax(0,1fr)}
-  .grid{grid-template-columns:minmax(0,1fr)}
-  .card.on:not(.sel){box-shadow:inset 0 0 0 1px var(--line)} /* phone: no pane beside the list, so only a tapped card is marked */
-  /* phone: the pane is a non-modal half sheet, only after a tap; the list stays usable behind it */
-  .pane{position:fixed;left:0;right:0;top:auto;bottom:calc(56px + env(safe-area-inset-bottom));height:62dvh;z-index:60;border-radius:18px 18px 0 0;box-shadow:inset 0 0 0 1px var(--line),0 -16px 40px -20px rgb(0 0 0/.6);
-    transform:translateY(calc(100% + 80px));visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s .26s}
-  .pane.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
-  .grab{display:block;width:36px;height:5px;border-radius:3px;background:var(--line);margin:8px auto 0}
-  .col:has(~ .pane.open) .grid::after{content:"";height:62dvh} /* the last cards can scroll above the sheet; a spacer, not padding, so the grid box keeps its size */
+  .sx .sx-top{display:flex;flex-wrap:wrap}
+  .sx-top .acts{width:100%;margin:0}.sx-top .acts .sx-b{flex:1}
+  .sx-split{grid-template-columns:minmax(0,1fr)}
+  .sx-r.pg-r{flex-wrap:wrap;gap:4px 12px;padding:10px 14px}
+  .pg-r>.tx{flex:1 0 100%}.pg-r .k{flex-wrap:wrap}.pg-r .s{white-space:normal}
+  .pg-r .sx-v{margin:0;width:100%;justify-content:flex-start}.sp,.gr{width:auto}
+  /* phone: no pane beside the list, so only a tapped row is marked */
+  .sx-r.cur:not(.sel){background:none}
+  /* a non-modal half sheet, only after a tap; the list stays usable behind it */
+  .sx-split>.sx-det{position:fixed;left:0;right:0;bottom:calc(56px + env(safe-area-inset-bottom));z-index:40;height:62dvh;max-height:none;overflow:auto;border-radius:20px 20px 0 0;box-shadow:inset 0 0 0 1px var(--an-sx-edge-2),var(--an-shadow-pop);transform:translateY(calc(100% + 80px));visibility:hidden;transition:transform var(--an-dur-fold) var(--an-ease-fold),visibility 0s var(--an-dur-fold)}
+  .sx-split>.sx-det.open{transform:none;visibility:visible;transition:transform var(--an-dur-fold) var(--an-ease-fold)}
+  .close{display:inline-flex;align-self:flex-end;margin-bottom:-4px}
+  .sx-b.close{width:44px}
+  .chg{min-height:44px}
+  .sx:has(.sx-det.open) .sx-fill{padding-bottom:62dvh}
 }
-@media (prefers-reduced-motion:reduce){.pn-enter-active,.pn-leave-active{transition:opacity .15s}.pn-enter-from,.pn-leave-to{transform:none}.pane,.pane.open{transition:none}}
+@media (prefers-reduced-motion:reduce){.sx-split>.sx-det,.sx-split>.sx-det.open{transition:none}}
 </style>

@@ -1,34 +1,97 @@
-/* Chat text parts from the canvas (Emphasis, Code): chips, coloured text, key line, callouts, code block.
+/* Chat text parts from the canvas (Chips, Emphasis, Code): chips, highlight, key line, callouts, code block.
    Plain global classes (cx-*) because md.ts writes HTML strings; Chip.vue, Callout.vue and CodeBlock.vue use the same classes.
-   Colours come from tokens.css; --ag is the speaking agent's hue (AgentnetChat.vue), falling back to the selection blue. */
-:root{--cx-jira-fg:#4c9aff;--cx-jira-bg:rgba(38,132,255,.16);--cx-info:var(--sel);--cx-tt-ok:#a8e6cb;--cx-tt-note:#ccd5f8;--cx-tt-warn:#f7daa2;--cx-tt-bad:#f7acb1}
-:root[data-theme="light"]{--cx-jira-fg:#0747a6;--cx-jira-bg:#deebff;--cx-info:color-mix(in srgb,var(--sel) 78%,#000);--cx-tt-ok:#105a41;--cx-tt-note:#2c4597;--cx-tt-warn:#7f4f07;--cx-tt-bad:#961d26}
+   Colours come from tokens.css; --ag is the speaking agent's hue, falling back to the selection blue. */
+:root{--chip-bg:#c4c4ca;--chip-ink:#000;--chip-dim:#4a4a52;--chip-up:#05683f;--chip-dn:#b0101c;--chip-merged:#6a2cc4;--chip-edge:transparent;--chip-hover:#fff;--chip-hover-sh:0 0 0 2px rgba(255,255,255,.28),0 4px 12px rgba(0,0,0,.45);--chip-state-mix:#fff;--chip-state-share:62%;--cx-info:var(--sel);--cx-tt-ok:#a8e6cb;--cx-tt-note:#ccd5f8;--cx-tt-warn:#f7daa2;--cx-tt-bad:#f7acb1}
+:root[data-theme="light"]{--chip-bg:#fff;--chip-edge:rgba(0,0,0,.14);--chip-hover-sh:0 0 0 2px var(--sel),0 4px 10px rgba(0,0,0,.12);--chip-state-mix:#000;--chip-state-share:80%;--cx-info:color-mix(in srgb,var(--sel) 78%,#000);--cx-tt-ok:#105a41;--cx-tt-note:#2c4597;--cx-tt-warn:#7f4f07;--cx-tt-bad:#961d26}
 
-/* Chip: one fact with a tone */
-.cx-chip{--t:var(--muted);box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;min-height:20px;max-width:100%;padding:2px 7px;border:0;border-radius:10px;font:500 11.5px/1.35 var(--mono);color:var(--t);background:color-mix(in srgb,var(--ink) 9%,var(--panel));box-shadow:0 0 0 .75px color-mix(in srgb,var(--ink) 9%,transparent),0 1px 2px rgba(0,0,0,.25);overflow-wrap:anywhere;text-align:left;text-decoration:none;vertical-align:baseline}
-.cx-chip > b{font-weight:600}
-.cx-chip svg{flex:none;width:12px;height:12px}
-.cx-ok{--t:var(--on);background:color-mix(in srgb,var(--on) 13%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.25)}
-.cx-warn{--t:var(--pend);background:color-mix(in srgb,var(--pend) 13%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.25)}
-.cx-bad{--t:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.25)}
-.cx-info{--t:var(--cx-info);background:color-mix(in srgb,var(--sel) 13%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.25)}
-.cx-ref{--t:var(--ink);background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 16%,transparent)}
-.cx-ref > b{font-weight:500}
-.cx-ref svg{color:var(--muted)}
-.cx-jira{--t:var(--cx-jira-fg);background:var(--cx-jira-bg);box-shadow:none;cursor:pointer}
-:root[data-theme="light"] .cx-chip{box-shadow:0 1px 2px rgba(22,22,26,.07),0 3px 6px -3px rgba(22,22,26,.12)}
-:root[data-theme="light"] .cx-chip:not(.cx-ref):not(.cx-jira):not(.cx-ok):not(.cx-warn):not(.cx-bad):not(.cx-info){background:#fff}
-:root[data-theme="light"] .cx-ref{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 16%,transparent)}
-:root[data-theme="light"] .cx-jira{box-shadow:none}
-button.cx-chip{font-family:var(--mono)}
-/* a reference chip that opens something: pointer, a firmer edge on hover (colour only, so nothing moves) */
-.cx-ref.cx-act{cursor:pointer;transition:background-color .15s var(--ease),box-shadow .15s var(--ease)}
-.cx-ref.cx-act:hover,.cx-ref.cx-act[aria-describedby]{background:color-mix(in srgb,var(--ink) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 38%,transparent)}
-@media (prefers-reduced-motion:reduce){.cx-ref.cx-act{transition:none}}
-button.cx-chip:focus-visible,.cx-ref:focus-visible{outline:2px solid var(--on);outline-offset:1px}
+/* Chips (canvas "Chips" artboard): round for actors and states, square for things, mono for identifiers, colour means
+   state. 21 px high, 19 px inside a tool call. The negative block margin keeps a line of text as tall as without a chip. */
+/* [class] puts the shape above a screen's own `button{font:inherit}` rule */
+.cx-chip[class]{box-sizing:border-box;position:relative;top:-1px;display:inline-flex;align-items:center;gap:4px;min-height:21px;max-width:100%;margin:-2px 1px;padding:0 7px 0 5px;border:0;border-radius:6px;
+  vertical-align:middle;font:650 12px/1.25 var(--an-mono);color:var(--chip-ink);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--chip-edge);text-align:left;text-decoration:none;overflow-wrap:anywhere}
+.cx-chip > b{min-width:0;font-weight:inherit}
+.cx-chip svg{flex:none;width:13px;height:13px;stroke-width:2.3}
+/* a file's folder and line number step back behind its name */
+.cx-chip b i{font-style:normal;color:var(--chip-dim)}
+/* a page's title and a link's words read as words; ids, keys and numbers stay in the mono face */
+.cx-chip > b.cx-title{font:700 12px/1.25 var(--an-sans);overflow-wrap:break-word}
+.cx-ref:has(> b.cx-title){padding:0 8px 0 6px;border-radius:999px;font:700 12px/1.25 var(--an-sans)}
+/* the words after a link chip's id: one line of 180 px; the chip's card shows them whole */
+.cx-lt{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 12px/1.25 var(--an-sans)}
+.cx-ref[data-ref="jira"] > b{flex:none}
+/* in a table cell a link chip's name stays whole on one line, and the words after it wrap beside it */
+.ac-md td .cx-ref > b:not(.cx-title){flex:none;white-space:nowrap}
+/* in a table a link chip stays one line like everywhere else: its title ends in an ellipsis (the hover card has it whole) */
+.ac-md td .cx-ref{flex-wrap:nowrap;max-width:100%;vertical-align:middle}
+.ac-md td .cx-ref > .cx-lt{min-width:0;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* what an MCP server read: the state and the owner, on a second line when the chip is narrow */
+.cx-ref:has(.cx-st,.cx-own){flex-wrap:wrap}
+.cx-ref:has(.cx-st,.cx-own) > b.cx-title{max-width:calc(100% - 18px)} /* a long title wraps beside its mark, not below it */
+.cx-st{max-width:100%;padding:0 5px;border-radius:6px;font:600 10.5px/1.45 var(--body);color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent)}
+.cx-own{min-width:0;font:500 11px/1.35 var(--body);color:var(--muted);overflow-wrap:anywhere}
+/* words a chip carries beside its name (state, owner): the chip is light in both themes, so they take its own ink */
+.cx-ref .cx-st{color:var(--chip-ink);background:rgba(0,0,0,.1);font-family:var(--an-sans)}
+.cx-ref .cx-own{color:var(--chip-dim);font-family:var(--an-sans)}
+/* a pull request's glyph says its state, once the chat knows it */
+.cx-ref[data-state="open"] > svg{color:var(--chip-up)}
+.cx-ref[data-state="merged"] > svg{color:var(--chip-merged)}
+.cx-ref[data-state="closed"] > svg{color:var(--chip-dn)}
+.cx-ref[data-state="draft"] > svg{color:var(--chip-dim)}
 
-/* Coloured text and key line, in the speaking agent's hue (darker in light mode, set by --agl) */
-.cx-hl{color:var(--ag,var(--sel));font-weight:600}
+/* a chip that opens something lights up, lifts 1 px and gets a ring; one that opens nothing never moves */
+.cx-ref.cx-act,.cx-ref[data-path],a.cx-ref,button.cx-ref{cursor:pointer;transition:background-color .14s ease,box-shadow .14s ease,transform .14s cubic-bezier(.3,1.4,.5,1)}
+.cx-ref.cx-act:hover,.cx-ref.cx-act[aria-describedby],.cx-ref[data-path]:hover,a.cx-ref:hover,button.cx-ref:hover{background:var(--chip-hover);box-shadow:var(--chip-hover-sh);transform:translateY(-1px)}
+.cx-ref.cx-act:active,.cx-ref[data-path]:active,a.cx-ref:active,button.cx-ref:active{transform:translateY(0) scale(.97)}
+.cx-ref:focus-visible,button.cx-chip:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+/* a chip that is a link reads as a chip, not as underlined text */
+.ac-md a.cx-ref,a.cx-ref{color:var(--chip-ink);text-decoration:none}
+
+/* State (round, a dot): passed, needs review, failed, running */
+.cx-chip.cx-ok{--c:var(--on)}.cx-chip.cx-warn{--c:var(--pend)}.cx-chip.cx-bad{--c:var(--bad)}.cx-chip.cx-info{--c:var(--sel)}.cx-chip.cx-skip{--c:var(--muted)}
+.cx-chip:is(.cx-ok,.cx-warn,.cx-bad,.cx-info,.cx-skip){gap:6px;padding:0 8px 0 7px;border-radius:999px;font:600 12px/1.25 var(--an-sans);color:color-mix(in srgb,var(--c) var(--chip-state-share),var(--chip-state-mix));
+  background:color-mix(in srgb,var(--c) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 40%,transparent)}
+.cx-chip:is(.cx-ok,.cx-warn,.cx-bad,.cx-info,.cx-skip)::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--c)}
+/* Value, tag and key */
+.cx-chip.cx-val{gap:6px;padding:0 7px}
+.cx-val .cx-u{color:var(--chip-up)}.cx-val .cx-d{color:var(--chip-dn)}
+.cx-chip.cx-tag{padding:0 8px;font:700 11.5px/1.25 var(--an-sans)}
+.cx-chip.cx-kbd{justify-content:center;min-width:21px;padding:0 5px;border-radius:5px;font:600 11.5px/1.25 var(--an-mono);box-shadow:inset 0 -2px 0 rgba(0,0,0,.22),inset 0 0 0 1px var(--chip-edge)}
+
+/* Agent (round): the agent's mark and name on its hue (--h is the hue's number) */
+.agc[class]{box-sizing:border-box;position:relative;top:-1px;display:inline-flex;align-items:center;gap:5px;height:21px;max-width:100%;margin:-2px 1px;padding:0 8px 0 3px;border:0;border-radius:999px;vertical-align:middle;
+  font:600 12.5px/1 var(--an-sans);color:var(--ink);background:hsl(var(--h) 60% 55% / .14);box-shadow:inset 0 0 0 1px hsl(var(--h) 60% 60% / .32);white-space:nowrap}
+.agc > b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;line-height:15px}
+/* in a tool call and its rows an agent chip is 19 high */
+.runbox .agc[class],.tr .agc[class]{height:19px;font-size:12px}
+button.agc{cursor:pointer;transition:background-color .14s ease,box-shadow .14s ease,transform .14s cubic-bezier(.3,1.4,.5,1)}
+button.agc:hover{background:hsl(var(--h) 70% 55% / .38);box-shadow:inset 0 0 0 1px hsl(var(--h) 80% 70% / .9),0 0 0 2px hsl(var(--h) 80% 60% / .25),0 4px 12px rgba(0,0,0,.45);transform:translateY(-1px)}
+:root[data-theme="light"] button.agc:hover{box-shadow:inset 0 0 0 1px hsl(var(--h) 60% 45% / .8),0 0 0 2px hsl(var(--h) 70% 50% / .25),0 4px 10px rgba(0,0,0,.12)}
+button.agc:active{transform:translateY(0) scale(.97)}
+button.agc:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){.cx-ref.cx-act,.cx-ref[data-path],a.cx-ref,button.cx-ref,button.agc{transition:none}.cx-ref.cx-act:hover,.cx-ref.cx-act[aria-describedby],.cx-ref[data-path]:hover,a.cx-ref:hover,button.cx-ref:hover,button.agc:hover{transform:none}}
+/* a link chip's mark: the owner's logo (next/chat/Logos, in the colours of brands.ts; black marks take the text colour),
+   else the site's own icon */
+.cx-logo{flex:none;display:inline-block;width:13px;height:13px;background:var(--ink);-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:contain;mask-size:contain}
+.cx-logo.big{width:16px;height:16px}
+.cx-logo[data-logo="github"]{-webkit-mask-image:url("../../next/chat/Logos/connector-github.svg");mask-image:url("../../next/chat/Logos/connector-github.svg")}
+.cx-logo[data-logo="notion"]{-webkit-mask-image:url("../../next/chat/Logos/connector-notion.svg");mask-image:url("../../next/chat/Logos/connector-notion.svg")}
+.cx-logo[data-logo="jira"]{background:#2684FF;-webkit-mask-image:url("../../next/chat/Logos/connector-jira.svg");mask-image:url("../../next/chat/Logos/connector-jira.svg")}
+.cx-logo[data-logo="atlassian"]{background:#2684FF;-webkit-mask-image:url("../../next/chat/Logos/connector-atlassian.svg");mask-image:url("../../next/chat/Logos/connector-atlassian.svg")}
+.cx-logo[data-logo="figma"]{background:#F24E1E;-webkit-mask-image:url("../../next/chat/Logos/connector-figma.svg");mask-image:url("../../next/chat/Logos/connector-figma.svg")}
+.cx-logo[data-logo="linear"]{background:#5E6AD2;-webkit-mask-image:url("../../next/chat/Logos/connector-linear.svg");mask-image:url("../../next/chat/Logos/connector-linear.svg")}
+.cx-logo[data-logo="gmail"]{background:#EA4335;-webkit-mask-image:url("../../next/chat/Logos/connector-gmail.svg");mask-image:url("../../next/chat/Logos/connector-gmail.svg")}
+/* a ticket's mark is the "J" tile (canvas ".cnl") */
+.cx-ref[data-ref="jira"]{padding-left:4px}
+.cx-chip.cx-jira{padding-left:4px}
+:is(.cx-ref[data-ref="jira"],.cx-jira,.rfc-h) > .cx-logo[data-logo="jira"]{display:grid;place-items:center;width:14px;height:14px;border-radius:4px;background:#3b3b43;-webkit-mask-image:none;mask-image:none}
+:is(.cx-ref[data-ref="jira"],.cx-jira,.rfc-h) > .cx-logo[data-logo="jira"]::after{content:"J";font:700 8.5px/1 var(--an-sans);color:#fff;-webkit-text-fill-color:#fff}
+.rfc-h > .cx-logo[data-logo="jira"]{width:18px;height:18px;border-radius:5px}
+.rfc-h > .cx-logo[data-logo="jira"]::after{font-size:10px}
+.cx-fav{flex:none;width:13px;height:13px;border-radius:3px;object-fit:contain}
+
+/* Highlight: a marker pen over words. The key line is in the speaking agent's hue (darker in light mode, set by --agl). */
+.cx-hl{color:var(--ink);background:hsl(44 100% 58% / .26);border-radius:4px;padding:1px 3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.cx-hl.look{background:color-mix(in srgb,var(--sel) 28%,transparent)}
 .ac-md p.cx-key{display:flex;align-items:baseline;gap:10px;margin:2px 0;font:650 18px/1.35 var(--body);letter-spacing:-.01em;max-width:60ch}
 .cx-key::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ag,var(--sel));transform:translateY(-2px);box-shadow:0 0 0 3px color-mix(in srgb,var(--ag,var(--sel)) 22%,transparent)}
 
@@ -81,3 +144,20 @@ button.cx-chip:focus-visible,.cx-ref:focus-visible{outline:2px solid var(--on);o
 .ac-md .md-code.open .md-more svg{transform:rotate(180deg)}
 .ac-md .md-code.cut:not(.open) pre{max-height:calc(8 * 1.6 * 12.5px + 20px);overflow-y:hidden;-webkit-mask-image:linear-gradient(#000 calc(100% - 28px),transparent);mask-image:linear-gradient(#000 calc(100% - 28px),transparent)}
 @media (prefers-reduced-motion:reduce){.ac-md .md-code .md-more svg{transition:none}}
+
+/* Tables (design: Tables): rows breathe, the head is a quiet label, short ref chips sit in their own row over a plain
+   title, and a state chip leads its column over a muted line (tableCell.ts makes the .refs, .ttl2 and .sub parts) */
+.ac-md .md-table{border:0;border-radius:14px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 10%,transparent)}
+.ac-md .md-table table,.ub-table table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.5}
+.ac-md .md-table th,.ub-table th{padding:10px 16px 8px;border-bottom:1px solid color-mix(in srgb,var(--ink) 10%,transparent);background:none;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap}
+.ac-md .md-table td,.ub-table td{padding:12px 16px;border-bottom:0;vertical-align:top;overflow-wrap:break-word}
+.ub-table th,.ub-table td{text-align:left}
+.ub-table td.right{white-space:nowrap}
+.ac-md .md-table tbody tr + tr > td,.ub-table tbody tr + tr > td{border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent)}
+:is(.ac-md .md-table,.ub-table) td:first-child:has(> .refs){width:58%}
+:is(.ac-md .md-table,.ub-table) .refs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
+:is(.ac-md .md-table,.ub-table) .refs .cx-chip{top:0;margin:0}
+:is(.ac-md .md-table,.ub-table) .ttl2{display:block;color:var(--ink)}
+:is(.ac-md .md-table,.ub-table) .sub{display:block;margin-top:6px;color:var(--muted);font-size:12.5px}
+/* a narrow chat gives the cells less room, so the words keep their width */
+@media (max-width:600px){:is(.ac-md .md-table,.ub-table) :is(th,td){padding-left:10px;padding-right:10px}:is(.ac-md .md-table,.ub-table) td:first-child:has(> .refs){width:55%}}

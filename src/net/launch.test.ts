@@ -55,7 +55,7 @@ describe("startDirector feeds the launch state", () => {
     startDirector(d, () => ({ status: 1, stderr: "boom" }), tools, () => false);
     expect(launchView({ ...deps(), now: Date.now })).toMatchObject({ state: "failed", error: "boom" });
     startDirector(d, () => ({ status: 0 }), tools, () => true);
-    expect(launchView({ ...deps(), now: Date.now }).error).toContain("already running");
+    expect(launchView({ ...deps(), now: Date.now }).error).toContain("still open from an earlier start");
   });
 });
 

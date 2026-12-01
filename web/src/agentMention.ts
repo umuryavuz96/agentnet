@@ -1,14 +1,16 @@
-// Agent names in chat text: a word that is exactly a known agent's name ("root", "designer-macmeng") becomes a placeholder
-// `<span class="cx-agm" data-ag="name">name</span>` that AgentnetChatBody.vue fills with AgentMention.vue (mark, name,
-// state dot, click opens that agent's chat). Pure: the name list comes in from the caller, so the tests need no store.
-// Only whole tokens match: the character before must be the start, a space or opening punctuation, and the one after must
-// not continue a name, a path, a file or an address. Code spans, fenced code, links and ui blocks are never touched.
+// Agent mentions in chat text: only an explicit `@name` of a known agent ("@root", "@designer-macmeng") becomes a
+// placeholder `<span class="cx-agm" data-ag="name">name</span>` that AgentnetChatBody.vue fills with AgentMention.vue
+// (mark, name, state, click opens that agent's chat). A name without "@" is a plain word and stays text. Pure: the name
+// list comes in from the caller, so the tests need no store.
+// Only whole tokens match: the character before "@" must be the start, a space or opening punctuation, and the one after
+// the name must not continue a name, a path, a file or an address. Code spans, fenced code, links and ui blocks are never
+// touched.
 import type { Tokens, TokenizerAndRendererExtension } from "marked";
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
 
-/** Characters that may stand right before a name (besides the start of the text). Not "[": a link's text must reach marked's
+/** Characters that may stand right before a mention (besides the start of the text). Not "[": a link's text must reach marked's
  *  link tokenizer whole, and extensions run before it. */
 const LEAD = `\\s({"'\\u201c\\u2018,;:!?`;
 const LEAD_RE = new RegExp(`[${LEAD}]`);
@@ -31,7 +33,7 @@ export function setMentionNames(names: readonly string[]): string {
   let re = built.get(k);
   if (!re) {
     const alt = list.map((n) => n.replace(/-/g, "\\-")).join("|");
-    re = [new RegExp(`(^|[${LEAD}])(${alt})${TAIL}`, "g"), new RegExp(`^([${LEAD}]?)(${alt})${TAIL}`)];
+    re = [new RegExp(`(^|[${LEAD}])@(${alt})${TAIL}`, "g"), new RegExp(`^([${LEAD}]?)@(${alt})${TAIL}`)];
     if (built.size > 20) built.clear();
     built.set(k, re);
   }

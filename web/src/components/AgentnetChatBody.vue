@@ -12,16 +12,20 @@ import ChatBlock from "./ChatBlock.vue";
 import FocusView from "./chat/FocusView.vue";
 import ChatSandbox from "./ChatSandbox.vue";
 import "./chat/chatText.css";
-import { renderMd } from "../md";
+import { keysOf, renderMd } from "../md";
+import type { KeyMap } from "../chatLinks";
 import AgentMention from "./chat/AgentMention.vue";
 import { mentionNames } from "../mentionNames";
+import { linkMetaOf, linkVersion, wantLink } from "../linkStore";
 import { checkFileChips } from "../chatMarkers";
 import { fileUrl } from "./chat/fileApi";
 import { copy } from "../ui/copy";
-import { parsePathRef, splitBlocks, type Segment } from "../chatBlocks";
+import { parsePathRef, REVIEW_QID, splitBlocks, type Segment } from "../chatBlocks";
 
-const props = defineProps<{ text: string; open: boolean; fold?: boolean; blocks?: boolean; answer?: string | null; canSend?: boolean; /** who wrote it: named on a live-UI frame */ from?: string }>();
-const emit = defineEmits<{ toggle: []; pick: [text: string]; edit: [text: string] }>();
+const props = defineProps<{ text: string; open: boolean; fold?: boolean; blocks?: boolean; answer?: string | null; canSend?: boolean; /** who wrote it: named on a live-UI frame */ from?: string; /** the ticket addresses the conversation knows up to this text; else the text's own */ keys?: KeyMap; /** the reply's feed item id: its questions then take a tapped answer */ item?: string; /** the questions answered by a tap: question id -> answer */ tapped?: Record<string, string> }>();
+const known = computed(() => props.keys ?? keysOf(props.text));
+const links = computed(() => ({ of: linkMetaOf, version: linkVersion.value }));
+const emit = defineEmits<{ toggle: []; pick: [text: string]; edit: [text: string]; answer: [q: { qid: string; title: string }, send: string] }>();
 const FOLD = 236, SLACK = 84;
 const parts = computed<Segment[]>(() => {
   if (!props.blocks) return [{ kind: "md", text: props.text }];
@@ -33,6 +37,16 @@ const parts = computed<Segment[]>(() => {
   }
   return out;
 });
+/** Each question's and review draft's id: the reply's item id and its number among the reply's blocks of that type
+ *  (next/chat/view.ts openQuestions, reviewViews). */
+const qids = computed(() => {
+  const all = parts.value.flatMap((p) => (p.kind === "ui" ? p.blocks : []));
+  const of = (type: "choices" | "review", from: number) => all.filter((b) => b.type === type).map((b, n): [unknown, string] => [b, `${props.item}/${from + n}`]);
+  return new Map<unknown, string>([...of("choices", 0), ...of("review", REVIEW_QID)]);
+});
+/** The questions of this reply that wait: the first one says how many. */
+const waiting = computed(() => (props.item && props.canSend && props.answer == null ? [...qids.value].filter(([b, id]) => (b as { type: string }).type === "choices" && props.tapped?.[id] === undefined).map(([, id]) => id) : []));
+const asks = (id: string | undefined) => (id && id === waiting.value[0] ? waiting.value.length : 0);
 const SMALL = new Set(["card", "stats", "checklist", "steps"]);
 /** Which blocks of a group take the full row: the large types, and a small one left without a neighbour. */
 function fullRow(blocks: { type: string }[]): boolean[] {
@@ -63,9 +77,13 @@ function mountChips() {
     chips.add(el);
   }
 }
-onUpdated(() => { checkPaths(); mountChips(); });
+// A link chip whose address says too little (chatLinks.ts data-fetch) asks once for its title and icon.
+function readLinks() {
+  for (const el of inner.value?.querySelectorAll<HTMLAnchorElement>("a[data-fetch]") ?? []) void wantLink(el.getAttribute("href")!, props.from ?? "root");
+}
+onUpdated(() => { checkPaths(); mountChips(); readLinks(); });
 onMounted(() => {
-  checkPaths(); mountChips();
+  checkPaths(); mountChips(); readLinks();
   const el = inner.value;
   if (!el) return;
   full.value = el.offsetHeight;
@@ -105,10 +123,10 @@ async function onClick(e: MouseEvent) {
       <div ref="inner" class="cb-parts" @click="onClick">
         <template v-for="(p, i) in parts" :key="i">
           <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-          <div v-if="p.kind === 'md'" class="ac-md" v-html="renderMd(p.text, mentionNames)" />
+          <div v-if="p.kind === 'md'" class="ac-md" v-html="renderMd(p.text, mentionNames, known, links)" />
           <ChatSandbox v-else-if="p.kind === 'html'" :html="p.html" :answer="answer" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" />
           <div v-else class="cb-ui">
-            <ChatBlock v-for="(b, j) in p.blocks" :key="i + ':' + j" :class="{ 'cb-full': fullRow(p.blocks)[j] }" :block="b" :answer="answer" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" />
+            <ChatBlock v-for="(b, j) in p.blocks" :key="i + ':' + j" :keys="known" :class="{ 'cb-full': fullRow(p.blocks)[j] }" :block="b" :answer="answer" :qid="item ? qids.get(b) : undefined" :tapped="tapped?.[qids.get(b) ?? '']" :asks="asks(qids.get(b))" @answer="(q, s) => emit('answer', q, s)" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" />
           </div>
         </template>
       </div>
@@ -167,9 +185,9 @@ async function onClick(e: MouseEvent) {
 .ac-md .md-ch{display:flex;align-items:center;justify-content:space-between}
 .ac-md pre{padding:9px 11px;max-height:340px;overflow:auto;overscroll-behavior-x:contain}
 .ac-md pre code{padding:0;border-radius:0;background:none;font:500 .87em/1.55 var(--mono);white-space:pre;overflow-wrap:normal}
-.ac-md .md-table{width:fit-content;max-width:100%;border:1px solid var(--hair,var(--line));border-radius:10px;overflow-x:auto;overscroll-behavior-x:contain}
-.ac-md table{width:max-content;border-collapse:collapse;font-size:.93em;line-height:1.4}
-.ac-md th,.ac-md td{max-width:30ch;padding:6px 10px;border-bottom:1px solid var(--hair,var(--line));text-align:left;vertical-align:top;overflow-wrap:break-word}
+.ac-md .md-table{max-width:100%;border:1px solid var(--hair,var(--line));border-radius:10px;overflow-x:auto;overscroll-behavior-x:contain}
+.ac-md table{width:100%;border-collapse:collapse;font-size:.93em;line-height:1.4}
+.ac-md th,.ac-md td{padding:6px 10px;border-bottom:1px solid var(--hair,var(--line));text-align:left;vertical-align:top;overflow-wrap:break-word}
 .ac-md th{background:color-mix(in srgb,var(--ink) 10%,transparent);font-weight:650;white-space:nowrap}
 .ac-md tr:last-child > td{border-bottom:0}
 .ac-md th[align="center"],.ac-md td[align="center"]{text-align:center}

@@ -146,7 +146,7 @@ async function answer(label: string) {
   </div>
 </template>
 
-<!-- the look of one call row on the branch, shared with the chat's steps (ChatWork.vue) -->
+<!-- the look of one call row on the branch -->
 <style scoped src="../ui/trail-row.css"></style>
 <style scoped>
 /* Board 10-agent-trail, "shared rail (peek and full)". Token map: --card = --panel, --ground = --panel-2, --k-question = --pend,

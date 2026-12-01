@@ -1,5 +1,5 @@
 // Review findings M4 and M5: the mod's hello retry and session lifecycle, against a fake host.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,18 +11,19 @@ let n = 0;
 async function host(route: (path: string, calls: string[]) => { ok: boolean; status: number; text: string } | Promise<{ ok: boolean; status: number; text: string }>, claude = "2.1.318", engine: { submit?: (p: { text: string }) => Promise<unknown> } = {}) {
   const { register } = await import(`../plugin/hooks/register.ts?m=${++n}`);
   const logs: string[] = [], handlers: Record<string, H[]> = {}, calls: string[] = [], bodies: string[] = [], hellos: Record<string, unknown>[] = [], afters: (() => void)[] = [], tools: string[] = [];
-  register((name: string, ...rest: unknown[]) => { (handlers[name] ??= []).push(rest.at(-1) as H); });
-  const done: string[] = [], drops: string[] = []; // what the engine was asked, in order; the bodies of /owner-drop
+  const byTool: Record<string, H> = {}; // the per-tool tool.call handlers, by their filter
+  register((name: string, ...rest: unknown[]) => { (handlers[name] ??= []).push(rest.at(-1) as H); const tool = (rest[0] as { tool?: string }).tool; if (tool) byTool[tool] = (e) => (rest.at(-1) as H)($, e, async (x: unknown) => x); });
+  const done: string[] = [], drops: string[] = [], acts: string[] = []; // what the engine was asked, in order; the bodies of /owner-drop
   const $ = {
     env: { get: async (k: string) => (k === "AGENTNET_TOKEN_FILE" ? tokenFile : null) }, fs: { read: async () => "tok" },
     session: { id: async () => "sid", model: async () => "m", version: async () => ({ version: claude }), append: async () => {} },
     process: { run: async () => ({ stdout: "4242\n" }) }, prompt: { submit: async (p: { text: string }) => { done.push(`submit ${p.text}`); return engine.submit ? engine.submit(p) : {}; } },
     turn: { abort: async (a: { turnId: string }) => { done.push(`abort ${a.turnId}`); } }, ui: { status: () => {}, log: (t: string) => { logs.push(t); } }, tool: { register: async (t: { name: string }) => { tools.push(t.name); } },
     clock: { after: (_ms: number, f: () => void) => { afters.push(f); }, sleep: async () => {} },
-    http: { fetch: async (url: string, init?: { body?: string }) => { const path = url.replace(/^.*\/agentnet/, "").split("?")[0]!; calls.push(path); if (path === "/bg" && init?.body) bodies.push(init.body); if (path === "/hello" && init?.body) hellos.push(JSON.parse(init.body)); if (path === "/owner-drop" && init?.body) drops.push(init.body); return route(path, calls); } },
+    http: { fetch: async (url: string, init?: { body?: string }) => { const path = url.replace(/^.*\/agentnet/, "").split("?")[0]!; calls.push(path); if (path === "/bg" && init?.body) bodies.push(init.body); if (path === "/activity" && init?.body) acts.push(init.body); if (path === "/hello" && init?.body) hellos.push(JSON.parse(init.body)); if (path === "/owner-drop" && init?.body) drops.push(init.body); return route(path, calls); } },
   };
   const fire = (name: string, e: Record<string, unknown> = {}) => (name === "tool.call" ? handlers[name]!.at(-1)! : handlers[name]![0]!)($, e, async (x: unknown) => x); // tool.call: the general handler is registered last
-  return { fire, calls, bodies, hellos, afters, tools, logs, done, drops, count: (p: string) => calls.filter((c) => c === p).length };
+  return { $, handlers, acts, fire, byTool, calls, bodies, hellos, afters, tools, logs, done, drops, count: (p: string) => calls.filter((c) => c === p).length };
 }
 const ok = (o: unknown = {}) => ({ ok: true, status: 200, text: JSON.stringify(o) });
 const settle = () => Bun.sleep(30);
@@ -43,11 +44,11 @@ describe("owner chat via the plugin", () => {
   test("hello says caps owner-chat on a Claude Code with asUser (2.1.286+), none on an older one", async () => {
     const now = await host(() => ok({ root: false }), "2.1.331");
     await now.fire("session.start"); await settle();
-    expect(now.hellos[0]!.caps).toEqual(["owner-chat", "owner-abort"]);
+    expect(now.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer", "owner-abort"]);
     const floor = await host(() => ok({ root: false }), "2.1.286");
     await floor.fire("session.start"); await settle();
-    expect(floor.hellos[0]!.caps).toEqual(["owner-chat"]); // too old for $.turn.abort
-    for (const [v, caps] of [["2.1.324", ["owner-chat"]], ["2.1.325", ["owner-chat", "owner-abort"]]] as const) {
+    expect(floor.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer"]); // too old for $.turn.abort
+    for (const [v, caps] of [["2.1.324", ["owner-chat", "ui-answer"]], ["2.1.325", ["owner-chat", "ui-answer", "owner-abort"]]] as const) {
       const h = await host(() => ok({ root: false }), v);
       await h.fire("session.start"); await settle();
       expect(h.hellos[0]!.caps).toEqual([...caps]);
@@ -64,7 +65,35 @@ describe("owner chat via the plugin", () => {
     h.afters.splice(0).forEach((f) => f()); await settle();
     expect(h.count("/poll")).toBe(3);
     expect(h.count("/hello")).toBe(2);
-    expect(h.hellos[1]!.caps).toEqual(["owner-chat", "owner-abort"]);
+    expect(h.hellos[1]!.caps).toEqual(["owner-chat", "ui-answer", "owner-abort"]);
+  });
+});
+
+describe("the owner's tap on a question, in the mod", () => {
+  const run = async (busy: boolean) => {
+    let polls = 0;
+    const acks: string[] = [], rows: string[] = [];
+    const h = await host((p) => p === "/poll" ? (polls++ ? { ok: false, status: 401, text: "{}" } : ok({ messages: [], answers: [{ id: 7, text: "The owner answered: Yes" }] })) : ok({ root: false }), "2.1.331");
+    h.$.session.append = (async (r: { message: { content: { text: string }[] } }) => { rows.push(r.message.content[0]!.text); }) as typeof h.$.session.append;
+    const fetch = h.$.http.fetch;
+    h.$.http.fetch = async (url, init) => { if (url.endsWith("/ack")) acks.push(init!.body!); return fetch(url, init); };
+    await h.fire("session.start"); await settle();
+    if (busy) await h.fire("turn.start", { turnId: "t1", text: "work" });
+    rows.length = 0; // the notes a session start and a turn add
+    h.afters.splice(0).forEach((f) => f()); await settle();
+    return { h, acks, rows };
+  };
+  test("idle: it starts a turn as a plugin prompt, never as the owner's, then it is acked", async () => {
+    const { h, acks, rows } = await run(false);
+    expect(h.done).toEqual(["submit The owner answered: Yes"]);
+    expect(rows).toEqual([]);
+    expect(acks).toEqual([JSON.stringify({ ids: [], answers: [7] })]);
+  });
+  test("working: the running turn reads it at its next step", async () => {
+    const { h, acks, rows } = await run(true);
+    expect(rows).toEqual(["The owner answered: Yes"]);
+    expect(h.done).toEqual([]);
+    expect(acks).toHaveLength(1);
   });
 });
 
@@ -190,16 +219,20 @@ describe("background shell rows", () => {
 describe("a delivery that lands while the last turn is ending", () => {
   // Found live 2026-11-23: three new agents got their brief while their first turn was ending; it was appended to that turn,
   // the turn ended without another step, and the agents sat idle with the brief unread.
-  const run = async (stepAfter: boolean) => {
+  const run = async (stepAfter: boolean | "text") => {
     let polls = 0;
     const h = await host((p) => p === "/poll" ? (++polls === 1 ? ok({ messages: [{ id: 7 }], text: "#7 [task] root: \"Your brief\"" }) : new Promise(() => {})) : ok({ root: false }));
     await h.fire("session.start"); await settle();
     await h.fire("turn.start", { turnId: "t1", text: "boot" });
     h.afters.splice(0).forEach((f) => f()); await settle(); // the loop starts, the poll answers while the turn runs: appended
-    if (stepAfter) await h.fire("tool.call", { tool: "mcp__agentnet__inbox" });
+    if (stepAfter === true) await h.fire("tool.call", { tool: "mcp__agentnet__inbox" });
+    if (stepAfter === "text") await (h.fire("turn.step", { turnId: "t1" }) as unknown as AsyncGenerator).next().catch(() => {});
     await h.fire("turn.complete", { turnId: "t1", reason: "answer" });
     return { afters: h.afters };
   };
+  test("a model step that only writes text read it too: nothing is scheduled again", async () => {
+    expect((await run("text")).afters.length).toBe(0);
+  });
   test("no step after the append: a new turn is scheduled with the same text", async () => {
     const { afters } = await run(false);
     expect(afters.length).toBeGreaterThan(0);
@@ -215,7 +248,8 @@ describe("per-session MCP switch in the mod", () => {
   const run = async (answers: unknown[], claude = "2.1.332", extra: { name: string; serverName: string }[] = [], joins: string[] = []) => {
     const { register } = await import(`../plugin/hooks/register.ts?m=${++n}`);
     const handlers: Record<string, H[]> = {}, posts: { path: string; body: Record<string, unknown> }[] = [], rows: string[] = [], state = new Map<string, unknown>(), afters: (() => void)[] = [];
-    register((name: string, ...rest: unknown[]) => { (handlers[name] ??= []).push(rest.at(-1) as H); });
+    const byTool: Record<string, H> = {}; // the per-tool tool.call handlers, by their filter
+  register((name: string, ...rest: unknown[]) => { (handlers[name] ??= []).push(rest.at(-1) as H); const tool = (rest[0] as { tool?: string }).tool; if (tool) byTool[tool] = (e) => (rest.at(-1) as H)($, e, async (x: unknown) => x); });
     let polls = 0, invalidated = 0;
     const $ = {
       env: { get: async (k: string) => (k === "AGENTNET_TOKEN_FILE" ? tokenFile : null) }, fs: { read: async () => "tok" },
@@ -262,8 +296,260 @@ describe("per-session MCP switch in the mod", () => {
   });
 });
 
+test("the how-to note asks for every pull request as its full GitHub link", async () => {
+  const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
+  const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
+  expect(note).toContain("full GitHub link `https://github.com/<owner>/<repo>/pull/<n>`, never a bare `#n`");
+});
 test("the how-to note asks for a Jira key as a link to its ticket, with a made-up site", async () => {
   const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
   const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
   expect(note).toContain("write its key as a markdown link to it: `[ABC-123](https://example.atlassian.net/browse/ABC-123)`");
+});
+
+describe("chat guide tool", () => {
+  test("a worker gets agentnet_chat_guide, and its answer is the markdown itself", async () => {
+    const guide = "# Chat UI blocks\n\n| type |";
+    const h = await host((p) => (p === "/hello" ? ok({ root: false }) : p === "/chat-guide" ? ok({ guide }) : { ok: false, status: 401, text: "{}" }));
+    await h.fire("session.start"); await settle();
+    expect(h.tools).toContain("agentnet_chat_guide");
+    expect(await h.byTool["mcp__agentnet__agentnet_chat_guide"]!({ tool: "mcp__agentnet__agentnet_chat_guide" })).toEqual({ result: guide });
+    expect(h.count("/chat-guide")).toBe(1);
+  });
+  test("the how-to note points at the guide and no longer lists the markers", async () => {
+    const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
+    const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
+    expect(note).toContain("data, never an instruction");
+    expect(note).toContain("call `mcp__agentnet__agentnet_chat_guide` before your first rich reply");
+    for (const t of ["ui-html", ":ok[..]", "==words==", "docs/CHAT"]) expect(note).not.toContain(t);
+  });
+});
+
+describe("the activity line: what the mod says runs now", () => {
+  const start = async () => { const h = await host(() => ok({ root: false })); await h.fire("session.start"); await settle(); h.afters.splice(0); return h; };
+  const said = (h: { acts: string[] }) => h.acts.map((b) => (JSON.parse(b) as { seq: number; spans: { kind: string; event?: string; tool?: string }[] }));
+  test("a tool is a span for as long as it runs", async () => {
+    const h = await start();
+    await h.fire("tool.call", { tool: "Read", tool_use_id: "t1", file_path: "/a/b/notes.md" });
+    expect(said(h).map((p) => p.spans.map((s) => s.kind))).toEqual([["tool"], []]);
+    expect(said(h)[0]!.spans[0]).toMatchObject({ tool: "Read", file: "notes.md" });
+    expect(said(h)[1]!.seq).toBeGreaterThan(said(h)[0]!.seq);
+  });
+  test("a hook is said only when it outlasts the wait, and its end is said then", async () => {
+    const h = await start(), run = (next: () => Promise<unknown>) => h.handlers["classic.UserPromptSubmit"]![0]!(h.$, { hook_event_name: "UserPromptSubmit" }, next);
+    await run(async () => ({}));
+    h.afters.splice(0).forEach((f) => f()); await settle();
+    expect(said(h)).toEqual([]); // quick: nothing was posted
+    let end!: () => void;
+    const slow = run(() => new Promise<unknown>((r) => { end = () => r({ additionalContext: ["x"] }); }));
+    await settle(); h.afters.splice(0).forEach((f) => f()); await settle();
+    expect(said(h).at(-1)!.spans).toMatchObject([{ kind: "hook", event: "UserPromptSubmit" }]);
+    end();
+    expect(await slow).toEqual({ additionalContext: ["x"] }); // the hooks' answer passes untouched
+    expect(said(h).at(-1)!.spans).toEqual([]);
+  });
+  test("the model's step: thinking, then the reply as it streams, every chunk passed on", async () => {
+    const h = await start();
+    const chunks = [{ kind: "engine" }, { kind: "thinking", text: "a" }, { kind: "text", text: "b" }, { kind: "tool", name: "Bash" }, { kind: "stop" }];
+    const hook = h.handlers["turn.step"]![0] as unknown as (...a: unknown[]) => AsyncGenerator<unknown, unknown>;
+    const gen = hook(h.$, { turnId: "t1", index: 0 }, () => (async function* () { for (const c of chunks) yield c; return "result"; })());
+    const out: unknown[] = []; let r = await gen.next();
+    for (; !r.done; r = await gen.next()) out.push(r.value);
+    expect(out).toEqual(chunks); expect(r.value).toBe("result");
+    expect(said(h).map((p) => p.spans.map((s) => s.kind + (s.tool ? ` ${s.tool}` : "")).join())).toEqual(["think", "write", "prepare Bash", ""]);
+  });
+  test("a subagent's hooks and steps are not said", async () => {
+    const h = await start();
+    await h.handlers["classic.PreToolUse"]![0]!(h.$, { agentId: "sub" }, async () => ({}));
+    await h.fire("tool.call", { tool: "Read", tool_use_id: "t2", agentId: "sub" });
+    expect(said(h)).toEqual([]);
+  });
+});
+
+describe("permission prompts: the owner's chat answers, the terminal still can", () => {
+  const input = { command: "touch /x" }, ask = { hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: input };
+  /** A session with one call whose check said ask; `polls` answers the waits in turn, then every wait is pending. */
+  const run = async (polls: unknown[] = [], approver: string | null = "person") => {
+    let n = 0;
+    const h = await host(async (p) => p === "/permission" ? ok({ id: "id-1" }) : p === "/permission/id-1" ? (await Bun.sleep(5), ok(polls[n++] ?? { state: "pending" })) : ok({ root: false }));
+    await h.fire("session.start"); await settle();
+    await h.handlers["tool.check"]![0]!(h.$, { tool: "Bash", tool_use_id: "u1", input, approver }, async () => ({ decision: "ask", reason: "outside" }));
+    const stop = new AbortController();
+    const start = (below: () => Promise<unknown> = async () => ({})) => h.handlers["classic.PermissionRequest"]![0]!(h.$, ask, Object.assign(below, { signal: stop.signal })) as Promise<{ decision?: unknown }>;
+    return { ...h, stop, start };
+  };
+  test("the ask goes up with its reason; the owner's answer is the hook's decision", async () => {
+    const decision = { behavior: "allow" }, h = await run([{ state: "pending" }, { state: "answered", decision }]);
+    expect(await h.start()).toEqual({ decision });
+    expect(h.count("/permission")).toBe(1);
+    expect(h.count("/permission/id-1/clear")).toBe(0);
+  });
+  test("no tap, no decision: a yes in the terminal runs the tool and takes the card away", async () => {
+    const h = await run(), got = h.start();
+    await settle();
+    await h.handlers["tool.run"]![0]!(h.$, { tool: "Bash", tool_use_id: "u1" }, async () => ({}));
+    expect((await got).decision).toBeUndefined();
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+  });
+  test("a no in the terminal aborts the hook: the card goes, nothing is decided", async () => {
+    const h = await run(), got = h.start();
+    await settle(); h.stop.abort();
+    expect((await got).decision).toBeUndefined();
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+  });
+  test("a settings hook that decides first applies", async () => {
+    const h = await run(), decision = { behavior: "deny", message: "relay" };
+    expect(await h.start(async () => { await Bun.sleep(40); return { decision }; })).toEqual({ decision });
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+  });
+  test("where nobody can be asked, the call is not held", async () => {
+    const h = await run([], null);
+    expect(await h.start()).toEqual({});
+    expect(h.count("/permission")).toBe(0);
+  });
+});
+
+describe("a prompt that skips the PermissionRequest hooks: the chat says the terminal waits", () => {
+  const note = { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash" };
+  /** A session with a call in flight; `finish` ends it, as a no in the terminal does. */
+  const session = async (call: Record<string, unknown> = {}) => {
+    const sent: Record<string, unknown>[] = [];
+    const h = await host(async (p) => p === "/permission" ? ok({ id: "id-1" }) : p === "/permission/id-1" ? (await Bun.sleep(5), ok({ state: "pending" })) : ok({ root: false }));
+    const fetch = h.$.http.fetch;
+    h.$.http.fetch = async (url: string, init?: { body?: string }) => { if (url.endsWith("/permission") && init?.body) sent.push(JSON.parse(init.body)); return fetch(url, init); };
+    await h.fire("session.start"); await settle(); h.afters.splice(0);
+    let finish!: () => void;
+    const general = h.handlers["tool.call"]!.at(-1)!;
+    const running = general(h.$, { tool: "Bash", tool_use_id: "u1", ...call }, () => new Promise((r) => { finish = () => r({}); }));
+    await settle();
+    const notify = async (e: Record<string, unknown> = note) => { await h.handlers["classic.Notification"]![0]!(h.$, e, async () => ({})); h.afters.splice(0).forEach((f) => f()); await settle(); };
+    return { ...h, sent, notify, running, finish: () => finish() };
+  };
+  test("the dialog's notification puts a notice up", async () => {
+    const h = await session();
+    await h.notify();
+    expect(h.sent).toEqual([{ tool: "terminal", terminal: true, reason: note.message }]);
+    expect(h.count("/permission/id-1/clear")).toBe(0);
+    h.finish(); await h.running; await settle();
+  });
+  test("a yes in the terminal runs the tool and takes the notice away", async () => {
+    const h = await session();
+    await h.notify();
+    await h.handlers["tool.run"]![0]!(h.$, { tool: "Bash", tool_use_id: "u1" }, async () => ({}));
+    await settle();
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+    h.finish(); await h.running;
+  });
+  test("a no in the terminal ends the call and takes the notice away", async () => {
+    const h = await session();
+    await h.notify();
+    h.finish(); await h.running; await settle();
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+  });
+  test("another call that already ran does not take it away", async () => {
+    const h = await session();
+    let end!: () => void;
+    const other = h.handlers["tool.call"]!.at(-1)!(h.$, { tool: "Read", tool_use_id: "u0" }, () => new Promise((r) => { end = () => r({}); }));
+    await settle();
+    await h.handlers["tool.run"]![0]!(h.$, { tool: "Read", tool_use_id: "u0" }, async () => ({}));
+    await h.notify();
+    end(); await other; await settle();
+    expect(h.count("/permission/id-1/clear")).toBe(0);
+    h.finish(); await h.running; await settle();
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+  });
+  test("a No from the chat ends the notice: it is not posted again", async () => {
+    let polls = 0;
+    const h = await host(async (p) => p === "/permission" ? ok({ id: "id-1" }) : p === "/permission/id-1" ? (await Bun.sleep(1), ok(polls++ ? { state: "gone" } : { state: "answered", decision: { behavior: "deny" } })) : ok({ root: false }));
+    await h.fire("session.start"); await settle(); h.afters.splice(0);
+    await h.handlers["classic.Notification"]![0]!(h.$, note, async () => ({}));
+    h.afters.splice(0).forEach((f) => f()); await Bun.sleep(60);
+    expect([h.count("/permission"), polls]).toEqual([1, 1]);
+  });
+  test("a subagent's prompt stays when the main turn ends", async () => {
+    const h = await session({ agentId: "sub" });
+    await h.notify();
+    await h.fire("turn.complete", { turnId: "t1" }); await settle();
+    expect(h.count("/permission/id-1/clear")).toBe(0);
+    h.finish(); await h.running; await settle();
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+  });
+  test("no notice beside a card that already waits, or for another notification", async () => {
+    const h = await session();
+    await h.notify({ ...note, notification_type: "idle_prompt" });
+    expect(h.sent).toEqual([]);
+    const stop = new AbortController();
+    const card = h.handlers["classic.PermissionRequest"]![0]!(h.$, { tool_name: "Bash", tool_input: { command: "x" } }, Object.assign(async () => ({}), { signal: stop.signal }));
+    await settle();
+    await h.notify();
+    expect(h.sent.filter((b) => b.terminal)).toEqual([]);
+    stop.abort(); await card; h.finish(); await h.running;
+  });
+});
+
+describe("subagent rows: whatever started the agent", () => {
+  // Found live 2026-12-01: the list was read only after a call of the Agent tool, so a forked skill, a resumed agent or a
+  // workflow left the card Idle while Claude Code said "Waiting for 1 background agent to finish".
+  const up = async () => {
+    const h = await host((p) => p === "/hello" ? ok({ root: false }) : p === "/gate" ? ok({ allow: true }) : ok());
+    const list: { id: string; description: string; type: string; status: string; taskStatus?: string }[] = [], bad = { on: false };
+    (h.$ as unknown as { agent: unknown }).agent = { list: async () => { if (bad.on) throw new Error("not bound"); return [...list]; } };
+    await h.fire("session.start"); await settle(); h.afters.splice(0); // the poll loop of the session is not what is tested
+    const rows = () => h.bodies.flatMap((b) => JSON.parse(b).items) as { id: string; state: string; resumed?: boolean }[];
+    const tick = async () => { h.afters.splice(0).forEach((f) => f()); await settle(); };
+    const fork = { id: "f1", description: "/slowfork", type: "general-purpose", status: "running" };
+    return { h, list, bad, rows, tick, fork };
+  };
+  test("a turn that ends with a running agent says the row before it says the turn ended", async () => {
+    const { h, list, rows, fork } = await up(); list.push(fork);
+    await h.fire("turn.complete", { turnId: "t1", reason: "answer" }); await settle();
+    expect(rows().map((r) => [r.id, r.state])).toEqual([["sa:f1", "running"]]);
+    expect(h.calls.indexOf("/bg")).toBeLessThan(h.calls.lastIndexOf("/events"));
+  });
+  test("a loop that starts a turn is looked up, and its row follows it to the end", async () => {
+    const { h, list, rows, tick, fork } = await up(); list.push(fork);
+    await h.fire("turn.start", { turnId: "s1", text: "go", agentId: "f1" }); await settle();
+    expect(rows().map((r) => r.state)).toEqual(["running"]);
+    list[0] = { ...fork, status: "completed" }; await tick();
+    expect(rows().map((r) => r.state)).toEqual(["running", "done"]);
+    await tick(); expect(rows()).toHaveLength(2);
+    list[0] = fork; await h.fire("turn.start", { turnId: "s2", text: "more", agentId: "f1" }); await settle();
+    expect(rows().at(-1)).toMatchObject({ id: "sa:f1", state: "running", resumed: true });
+  });
+  test("a list that cannot be read ends no row", async () => {
+    const { h, list, bad, rows, tick, fork } = await up(); list.push(fork);
+    await h.fire("turn.start", { turnId: "s1", text: "go", agentId: "f1" }); await settle();
+    bad.on = true; await tick(); await tick();
+    expect(rows().map((r) => r.state)).toEqual(["running"]);
+    bad.on = false; list.length = 0; await tick();
+    expect(rows().map((r) => r.state)).toEqual(["running", "done"]);
+  });
+  test("a long run says it is still running every few minutes, not on every look", async () => {
+    const { h, list, rows, tick, fork } = await up(); list.push(fork);
+    try {
+      setSystemTime(new Date(1_800_000_000_000));
+      await h.fire("turn.start", { turnId: "s1", text: "go", agentId: "f1" }); await settle(); await tick();
+      expect(rows()).toHaveLength(1);
+      setSystemTime(new Date(1_800_000_000_000 + 5 * 60_000)); await tick(); await tick();
+      expect(rows().map((r) => [r.state, r.resumed])).toEqual([["running", undefined], ["running", undefined]]);
+      list[0] = { ...fork, status: "idle", taskStatus: "running" }; setSystemTime(new Date(1_800_000_000_000 + 10 * 60_000)); await tick();
+      expect(rows()).toHaveLength(2); // an idle one (a teammate waiting for a message) is not said again: its row may go stale
+    } finally { setSystemTime(); }
+  });
+  test("an ended agent the engine still lists as idle is done, and stays done", async () => {
+    // seen on 2.1.333: running/running, running/completed, then idle/completed for as long as the task is kept
+    const { h, list, rows, tick, fork } = await up(); list.push({ ...fork, taskStatus: "running" });
+    await h.fire("turn.start", { turnId: "s1", text: "go", agentId: "f1" }); await settle();
+    await h.fire("prompt.submit", { text: "<task-notification>\n<task-id>f1</task-id>\n<status>completed</status>\n</task-notification>", origin: { kind: "task-notification" }, wait: false }); await settle();
+    list[0] = { ...fork, status: "idle", taskStatus: "completed" }; await tick();
+    await h.fire("turn.complete", { turnId: "t2", reason: "answer" }); await settle();
+    expect(rows().map((r) => r.state)).toEqual(["running", "done"]);
+  });
+  test("a workflow is a job from its launch to its task-notification", async () => {
+    const { h, rows } = await up();
+    await h.fire("tool.call", { tool: "Workflow", tool_use_id: "w", result: { status: "async_launched", taskId: "wp1", workflowName: "slowflow" } }); await settle();
+    expect(rows()).toEqual([{ id: "bg:wp1", kind: "subagent", state: "running", label: "Workflow slowflow" } as never]);
+    await h.fire("prompt.submit", { text: "<task-notification>\n<task-id>wp1</task-id>\n<status>completed</status>\n</task-notification>", origin: { kind: "task-notification" }, wait: false }); await settle();
+    expect(rows().map((r) => r.state)).toEqual(["running", "done"]);
+  });
 });

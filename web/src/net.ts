@@ -36,6 +36,8 @@ export interface Ask { id: number; from: string; subject: string; at: number; cl
 export interface AgentRow {
   id: string; name: string; job: string | null; boss: string | null; model: string | null; effort: string | null;
   life: Life; lifeSince: number; state: Activity; stateSince: number;
+  /** No turn is open and background work still runs: the service's words for it. `state` is then "working". */
+  waitingOn?: string | null;
   action: { tool: string; target: string | null; at: number } | null;
   reported: { doing: string | null; progress: number | null; phase: string | null; blockedOn: string | null; at: number } | null;
   tasks: Task[];
@@ -52,13 +54,15 @@ export interface AgentRow {
   weekly?: { pct: number; resetsAt: string | null } | null;
   /** The auto-compact window this agent was spawned with, in tokens; absent for root and older agents (they keep the model window). */
   compactWindow?: number | null;
+  /** The `claude --permission-mode` it was spawned with; absent or null: Claude's own setting. */
+  permissionMode?: string | null;
   /** Background work under the agent (subagents, shells, monitors); finished rows leave 2 min after they end. */
   bg?: BgRow[];
   [k: string]: unknown;
 }
 export type BgKind = "subagent" | "shell" | "monitor";
 export type BgState = "running" | "done" | "failed" | "killed";
-export interface BgRow { id: string; kind: BgKind; label: string; /** the raw command, when `label` is a summary sentence made from it */ cmd?: string; state: BgState; startedAt: number; endedAt: number | null }
+export interface BgRow { id: string; kind: BgKind; label: string; /** the raw command, when `label` is a summary sentence made from it */ cmd?: string; state: BgState; startedAt: number; endedAt: number | null; /** the session that started it ended and no end was heard */ lost?: boolean; /** when the session last said it still runs */ seenAt?: number }
 export { BG_KEEP_MS, bgVisible, bgShown } from "./bg";
 export { ctxView } from "./ctx";
 /** A message as the snapshot lists it; `subject` and `reply_to` arrive with M9 and are optional until then. */
@@ -83,15 +87,18 @@ function putCheck(k: Check) {
 /** Pending checks, oldest first. */
 export const pendingChecks = computed(() => Object.values(net.checks).filter((c) => c.state === "pending").sort((a, b) => a.id - b.id));
 /** The owner taps one of the buttons the asker wrote. The note is optional. Returns an error text, or "" on success. */
-export async function answerCheck(id: number, option: string, note: string): Promise<string> {
+export async function answerCheck(id: number, option: string, note: string, own = false): Promise<string> {
   try {
-    const r = await fetch(url(`v1/panel/checks/${id}/resolve`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ option, ...(note.trim() ? { note: note.trim() } : {}) }) });
+    const r = await fetch(url(`v1/panel/checks/${id}/resolve`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ option, ...(note.trim() ? { note: note.trim() } : {}), ...(own ? { own: true } : {}) }) });
     const j = await r.json().catch(() => null) as { check?: Check; detail?: string } | null;
     if (!r.ok) return j?.detail ?? `HTTP ${r.status}`;
     if (j?.check) putCheck(j.check);
     return "";
   } catch (e) { return (e as Error).message; }
 }
+
+/** The map holds the 2 s clock while its camera moves, so a timer's text is not repainted in the middle of a pan. */
+export const clock = { heldUntil: 0 };
 
 const STALE_MS = 2 * 15_000 + 2_000; // two missed pings (ping every 15 s) plus a little slack
 const MAX_MSGS = 300;
@@ -100,6 +107,8 @@ export const net = reactive({
   agents: {} as Record<string, AgentRow>,
   messages: [] as Msg[],
   checks: {} as Record<number, Check>,
+  /** Names of agents that closed before this page loaded (the hello frame): a mention of one reads as gone. */
+  closed: [] as string[],
   /** Counts `trails-stats-ready` frames: the Trails page reloads its figures when it changes. */
   trailsReady: 0,
   seq: 0,
@@ -133,6 +142,7 @@ function apply(f: Frame) {
     net.messages = ((d.messages ?? []) as Msg[]).slice(-MAX_MSGS);
     net.seq = Number(d.seq) || 0;
     cid = String(d.cid ?? ""); for (const t of topics) tell(t, true);
+    net.closed = (d.closed ?? []) as string[];
     net.checks = {}; for (const k of (d.checks ?? []) as Check[]) putCheck(k);
     return;
   }
@@ -193,7 +203,7 @@ document.addEventListener("visibilitychange", onVisibility);
 
 /** Ref-counted: the first view to mount opens the stream, the last one to unmount closes it. */
 export function useAgentnet() {
-  if (users++ === 0) { if (!document.hidden) open(); tick = setInterval(() => (net.now = Date.now()), 2_000); }
+  if (users++ === 0) { if (!document.hidden) open(); tick = setInterval(() => { if (Date.now() >= clock.heldUntil) net.now = Date.now(); }, 2_000); }
   return () => { if (--users === 0) { close(); clearInterval(tick); } };
 }
 
@@ -214,7 +224,10 @@ export interface Team { id: string; name: string; goal: string | null; lead: str
 export interface TeamTask { id: number; team: string; text: string; owner: string | null; status: "pending" | "in_progress" | "done"; created: number; updated: number }
 export interface TeamMsg { id: number; from: string; kind: string; subject: string; body: string; at: number }
 export const teams = reactive({ list: [] as Team[] });
-export async function loadTeams() { try { const r = await api<{ teams: Team[] }>("v1/panel/teams"); teams.list = r.teams; } catch { /* keeps the last list; the route is absent on an older server */ } }
+export async function loadTeams() { try {
+  const r = await api<{ teams: Team[] }>("v1/panel/teams");
+  if (JSON.stringify(r.teams) !== JSON.stringify(teams.list)) teams.list = r.teams; // a poll that says nothing new redraws nothing
+} catch { /* keeps the last list; the route is absent on an older server */ } }
 /** Poll while the Agents page is open; returns the stop function. */
 /** New agents wait here until the team list has been re-read (at most ~1 s). Teams are polled every 5 s, so without this a
  *  freshly spawned team member was drawn under its boss first and jumped into its team a few seconds later (user report 2026-11-09). */
@@ -294,7 +307,7 @@ export function useAgentHooks() {
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number }
 export interface UsageAgent { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
 export interface UsageWindow { since: number; kind: string; accountPct: number | null; resetsAt: string | null }
-export interface UsageData { at: number; windows: { fiveHour: UsageWindow; weekly: UsageWindow }; agents: UsageAgent[] }
+export interface UsageData { at: number; windows: { fiveHour: UsageWindow; weekly: UsageWindow }; account?: { readAt: number | null; reason: string | null }; agents: UsageAgent[] }
 export const usage = reactive({ data: null as UsageData | null, err: "" });
 /** Work the agent did itself: input plus output tokens. Cache reads are re-reads of the same context and would drown everything else. */
 export const worked = (t: Tokens) => t.input + t.output;

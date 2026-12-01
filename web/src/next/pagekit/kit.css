@@ -1,0 +1,16 @@
+/* Small shared looks of the F pages (titles, text, fields) so each page does not write them again. */
+.an-k-title{margin:0;font:var(--an-font-reading-title)}
+.an-k-body{margin:0;font:var(--an-font-reading);white-space:pre-wrap;overflow-wrap:anywhere}
+.an-k-muted{margin:0;font:var(--an-font-small);color:var(--an-muted)}
+.an-k-bad{color:var(--an-bad)}
+.an-k-row{display:flex;align-items:center;gap:10px;min-width:0}
+.an-k-wrap{display:flex;flex-wrap:wrap;gap:8px}
+.an-k-grow{flex:1;min-width:0}
+.an-k-field{box-sizing:border-box;width:100%;min-height:36px;padding:8px 12px;border:0;border-radius:var(--an-radius-field);background:var(--an-ink-6);color:var(--an-ink);font:var(--an-font-small)}
+.an-k-field::placeholder{color:var(--an-muted)}
+.an-k-cell2{display:flex;flex-direction:column;gap:2px;min-width:0;padding:4px 0}
+.an-k-cell2>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.an-k-dim{font-size:var(--an-text-aux);color:var(--an-muted)}
+.an-k-dot{display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--c,var(--an-muted));flex:none;vertical-align:middle}
+.an-k-mono{font-family:var(--an-mono);font-variant-numeric:tabular-nums}
+.an-k-list{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:var(--an-radius-card)}

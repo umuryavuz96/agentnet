@@ -15,7 +15,7 @@ import { buildPlan, defaultPicksFor, relocateLines, type Picks, type Plan } from
 import { applyPlan, listRuns, noteLateFile, rollbackRun } from "./adopt-apply";
 import { explainReport } from "./adopt-explain";
 import { launchView, setBeforeAnswer, setParkedMcp } from "./launch";
-import { checkDir, ensureDirectorHome, hasRoot, hasScanSession, hasSession, killScanSession as realKill, SESSION, startDirector as realStart, writeScanMarker } from "./director";
+import { checkDir, ensureDirectorHome, hasRoot, hasScanSession, hasSession, killScanSession as realKill, refreshDirectorAuth, SESSION, startDirector as realStart, writeScanMarker } from "./director";
 import { createdOf, SCAN_AGENT, scanSession } from "./windows";
 import { byName, retireAgent } from "./routes";
 import { loadRoles } from "./arsenal";
@@ -328,14 +328,15 @@ const body = async (c: Context<Env>) => (await c.req.json().catch(() => ({}))) a
 export function adoptRoutes(api: Hono<Env>): void {
   api.get("/agent-adopt", (c) => c.json(view()));
   api.post("/agent-adopt/scan", async (c) => {
-    const b = await body(c), r = startScan(b.dir, b.mode === "static" ? "static" : "director");
+    const b = await body(c); await refreshDirectorAuth(); // each of these three may start Claude Code
+    const r = startScan(b.dir, b.mode === "static" ? "static" : "director");
     return r.ok ? c.json(r) : fail(c, r);
   });
   api.post("/agent-adopt/cancel", (c) => c.json(cancelScan()));
   api.post("/agent-adopt/plan", async (c) => { const b = await body(c), r = makePlan(b.scanId, b.picks); return r.ok ? c.json(r.plan) : fail(c, r); });
-  api.post("/agent-adopt/apply", async (c) => { const b = await body(c), r = await applyCurrent(b.planId, b.confirmGlobal === true); return r.ok ? c.json(r) : fail(c, r); });
+  api.post("/agent-adopt/apply", async (c) => { const b = await body(c); await refreshDirectorAuth(); const r = await applyCurrent(b.planId, b.confirmGlobal === true); return r.ok ? c.json(r) : fail(c, r); });
   api.post("/agent-adopt/rollback", async (c) => { const b = await body(c), r = doRollback(b.runId, b.force === true); return r.ok ? c.json(r) : problem(c, 422, "failed", r.error ?? "rollback failed"); });
-  api.post("/agent-adopt/clean", async (c) => { const b = await body(c), r = startClean(b.dir); return r.ok ? c.json(r) : fail(c, r); });
+  api.post("/agent-adopt/clean", async (c) => { const b = await body(c); await refreshDirectorAuth(); const r = startClean(b.dir); return r.ok ? c.json(r) : fail(c, r); });
 }
 
 /** Root-only agent tools (called from agentnetRoutes after its auth): the scan phase gate is here. */

@@ -205,7 +205,7 @@ export async function autoTick(d: UpdateDeps = {}): Promise<{ run: boolean; why:
   const lastRunAt = st?.id ? Number(/^upd-(\d+)$/.exec(st.id)?.[1]) || null : null;
   const g = autoGate({
     enabled: autoOn(), hour: autoHour(), nowDate: new Date((d.now ?? Date.now)()), available: !!(lv && cur && cmp(lv, cur) > 0), tag: latest?.tag ?? null, mode: m,
-    working: live().some((s) => s.state === "working"), lastRunAt, skipTag: st?.skipTag ?? null, locked: !!readLock(home),
+    working: live().some((s) => s.state === "working" && !s.waitingOn), lastRunAt, skipTag: st?.skipTag ?? null, locked: !!readLock(home),
   });
   if (!g.run || !latest) return g;
   const pre = preflight(repo, { home, fetch: false, allowLocalOrigin: d.allowLocalOrigin });

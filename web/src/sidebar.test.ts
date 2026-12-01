@@ -6,14 +6,14 @@ const blocked = { getItem: () => { throw new Error("blocked"); }, setItem: () =>
 const key = (o: Partial<Parameters<typeof isFoldKey>[0]>) => ({ ctrlKey: true, metaKey: true, altKey: false, shiftKey: false, code: "KeyS", ...o });
 
 describe("sidebar", () => {
-  test("starts grown and remembers the fold", () => {
+  test("starts folded on a first open, then a saved choice wins", () => {
     const s = mem();
-    expect(readCollapsed(s)).toBe(false);
+    expect(readCollapsed(s)).toBe(true);
     writeCollapsed(true, s); expect(readCollapsed(s)).toBe(true);
     writeCollapsed(false, s); expect(readCollapsed(s)).toBe(false);
   });
-  test("blocked storage keeps it grown and never throws", () => {
-    expect(readCollapsed(blocked)).toBe(false);
+  test("blocked storage keeps it folded and never throws", () => {
+    expect(readCollapsed(blocked)).toBe(true);
     expect(() => writeCollapsed(true, blocked)).not.toThrow();
   });
   test("only Control Command S folds", () => {
@@ -35,7 +35,15 @@ describe("sidebar", () => {
     // the box centre moves from 1110 to 950 px: at 50 px per unit the camera target moves 3.2 units left
     expect(holdShift(1110, 950, 50)).toBeCloseTo(-3.2);
   });
+  // Both were once built on the new screens only, and went out of sight when the old ones became the default again.
+  test("the old screens carry the first-open checklist and the app's server switcher", async () => {
+    const read = (f: string) => Bun.file(new URL(f, import.meta.url)).text();
+    expect(await read("./pages/Agents.vue")).toContain("<SetupModal ");
+    const side = await read("./components/Sidebar.vue");
+    expect(side).toContain("<AccountMenu ");
+    expect(side).toContain("<AddServer />");
+  });
   test("account letter", () => {
-    expect(["agentnet.home", "localhost", "127.0.0.1", ""].map(accountInitial)).toEqual(["A", "L", "A", "A"]);
+    expect(["agents.example", "localhost", "127.0.0.1", ""].map(accountInitial)).toEqual(["A", "L", "A", "A"]);
   });
 });

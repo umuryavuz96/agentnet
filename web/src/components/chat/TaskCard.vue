@@ -8,7 +8,7 @@ import Icon from "../../ui/Icon.vue";
 import { liveTaskState, type Block, type TaskState } from "../../chatBlocks";
 import { net } from "../../net";
 import CardSurface from "./CardSurface.vue";
-import DotTile from "./DotTile.vue";
+import Globe from "../../next/pagekit/Globe.vue";
 import RailNode from "./RailNode.vue";
 import { agentHue } from "./agentHue";
 
@@ -40,7 +40,7 @@ const word = computed(() => (fresh.value ? WORD[state.value] : props.block.note 
       <span class="tk-id">{{ block.id }}</span>
     </div>
     <div v-if="block.owner || state !== 'todo' || done" class="tk-foot">
-      <DotTile v-if="block.owner" :hue="hue" :state="state === 'active' ? 'working' : state === 'wait' ? 'waiting' : state === 'blocked' ? 'blocked' : 'idle'" size="sm" />
+      <Globe v-if="block.owner" :name="block.owner" :size="20" />
       <b v-if="block.owner">{{ block.owner }}</b>
       <span :class="['tk-w', 'w-' + state]">{{ word }}</span>
       <span v-if="done" class="tk-p">{{ done.a }} of {{ done.b }} done</span>

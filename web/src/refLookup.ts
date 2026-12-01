@@ -1,37 +1,47 @@
-// What a reference chip points at (docs/CHAT-TEXT-MARKERS.md). A commit or pull request is asked from the service
-// (src/net/chatRefs.ts) and kept for 60 s; a message, step or job is looked up in what the chat already has.
+// What a reference chip points at (docs/CHAT-TEXT-MARKERS.md). A commit, branch, pull request or message is asked from
+// the service (src/net/chatRefs.ts) and kept as long as the service says (a pull request, up to ten minutes), else 60 s;
+// a step or job is looked up in the agent's plan. A hover only reads what is kept, and asks when that is missing or old.
+import { knownLink, type LinkKind, type LinkMeta } from "./chatLinks";
 import type { Job } from "./net";
 import type { ChipTone } from "./chatMarkers";
 import type { FeedItem } from "./chatFeed";
+import { splitBlocks } from "./chatBlocks";
+import type { JiraTicket } from "./chatJira";
 
-export type LookKind = "sha" | "pr";
+export type LookKind = "sha" | "pr" | "branch" | "msg";
 export interface RefFile { path: string; add: number | null; del: number | null }
 export interface CommitRef { sha: string; short: string; subject: string; body: string; author: string; date: string; branches: string[]; files: RefFile[]; filesChanged: number; insertions: number; deletions: number; pushed: boolean; hasRemote: boolean }
 export interface PrRef { number: number; title: string; state: "open" | "merged" | "closed" | "draft"; author: string; branch: string; base: string; url: string; checks: { total: number; passed: number; failed: number; pending: number; skipped: number } }
-export type RefAnswer =
+export interface BranchRef { name: string; base: string; ahead: number; behind: number; latest: { sha: string; short: string; author: string; date: string; subject: string }; url?: string }
+export interface MsgRef { from: string; to: string; kind: string; subject: string | null; at: number }
+export type RefAnswer = { /** from the service: how long this stays good */ freshMs?: number; /** set here: the time it goes old */ until?: number } & (
   | { available: true; kind: "sha"; id: string; /** folder name of the repository it was found in */ repo?: string; commit: CommitRef }
   | { available: true; kind: "pr"; id: string; repo?: string; pr: PrRef }
-  | { available: false; kind: LookKind; id: string; reason: string };
+  | { available: true; kind: "branch"; id: string; repo?: string; branch: BranchRef }
+  | { available: true; kind: "msg"; id: string; repo?: undefined; msg: MsgRef }
+  | { available: false; kind: LookKind; id: string; reason: string });
 
 const KEEP_MS = 60_000;
-const cache = new Map<string, { at: number; ask: Promise<RefAnswer>; got?: RefAnswer }>();
-const keyOf = (agent: string, kind: LookKind, id: string) => `${agent}\n${kind}\n${id}`;
+const cache = new Map<string, { until: number; ask: Promise<RefAnswer>; got?: RefAnswer }>();
+/** A pull request of a named repository is the same in every chat; anything else belongs to the agent asked. */
+const keyOf = (agent: string, kind: LookKind, id: string, repo = "") => (kind === "pr" && repo ? `pr\n${repo.toLowerCase()}#${id}` : `${agent}\n${kind}\n${id}\n${repo}`);
 /** The answer already here, or undefined: lets a click open a pull request without waiting. */
-export function knownRef(agent: string, kind: LookKind, id: string): RefAnswer | undefined {
-  const hit = cache.get(keyOf(agent, kind, id));
-  return hit && Date.now() - hit.at < KEEP_MS ? hit.got : undefined;
+export function knownRef(agent: string, kind: LookKind, id: string, repo?: string): RefAnswer | undefined {
+  const hit = cache.get(keyOf(agent, kind, id, repo));
+  return hit && Date.now() < hit.until ? hit.got : undefined;
 }
-/** `get` is the page's api(). Never rejects: a request that fails is a "not available" answer, and is asked again next time. */
-export function loadRef(agent: string, kind: LookKind, id: string, get: (path: string) => Promise<RefAnswer>): Promise<RefAnswer> {
-  const key = keyOf(agent, kind, id), hit = cache.get(key);
-  if (hit && Date.now() - hit.at < KEEP_MS) return hit.ask;
-  const entry: { at: number; ask: Promise<RefAnswer>; got?: RefAnswer } = { at: Date.now(), ask: null as unknown as Promise<RefAnswer> };
-  entry.ask = get(`v1/panel/agents/${encodeURIComponent(agent)}/ref?kind=${kind}&id=${encodeURIComponent(id)}`).then(
-    (a) => (entry.got = a),
-    (e: Error): RefAnswer => { cache.delete(key); return { available: false, kind, id, reason: /no such route|not found/i.test(e.message) ? "The agentnet service is older than this page. Restart it to read git details." : "The agentnet service did not answer" }; },
+/** `get` is the page's api(). `repo`: the "owner/repo" a pull request chip names. Never rejects: a request that fails is
+ *  a "not available" answer, and is asked again next time. */
+export function loadRef(agent: string, kind: LookKind, id: string, get: (path: string) => Promise<RefAnswer>, repo?: string): Promise<RefAnswer> {
+  const key = keyOf(agent, kind, id, repo), hit = cache.get(key);
+  if (hit && Date.now() < hit.until) return hit.ask;
+  const entry: { until: number; ask: Promise<RefAnswer>; got?: RefAnswer } = { until: Date.now() + KEEP_MS, ask: null as unknown as Promise<RefAnswer> };
+  entry.ask = get(`v1/panel/agents/${encodeURIComponent(agent)}/ref?kind=${kind}&id=${encodeURIComponent(id)}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}`).then(
+    (a) => { entry.until = Date.now() + (a.freshMs ?? KEEP_MS); return (entry.got = { ...a, until: entry.until }); },
+    (e: Error): RefAnswer => { cache.delete(key); return { available: false, kind, id, reason: /no such route|not found/i.test(e.message) ? "The agentnet service is older than this page. Restart it to read these details." : "The agentnet service did not answer" }; },
   );
-  cache.set(key, entry);
-  if (cache.size > 200) cache.delete(cache.keys().next().value!);
+  cache.delete(key); cache.set(key, entry);
+  if (cache.size > 500) cache.delete(cache.keys().next().value!);
   return entry.ask;
 }
 
@@ -40,6 +50,8 @@ export interface StateChip { tone: ChipTone; text: string }
 export function stateChips(a: RefAnswer): StateChip[] {
   if (!a.available) return [];
   if (a.kind === "sha") return [a.commit.pushed ? { tone: "ok", text: "pushed" } : { tone: "warn", text: a.commit.hasRemote ? "not pushed" : "local only" }];
+  if (a.kind === "msg") return [{ tone: "info", text: a.msg.kind }];
+  if (a.kind === "branch") return [{ tone: "info", text: `${a.branch.ahead} ahead` }, ...(a.branch.behind ? [{ tone: "warn" as const, text: `${a.branch.behind} behind` }] : [])];
   const tone = ({ merged: "ok", open: "info", draft: "warn", closed: "bad" } as const)[a.pr.state];
   const failed = a.pr.checks.failed;
   return [{ tone, text: a.pr.state }, ...(failed ? [{ tone: "bad" as const, text: `${failed} ${failed === 1 ? "check" : "checks"} failed` }] : [])];
@@ -47,6 +59,81 @@ export function stateChips(a: RefAnswer): StateChip[] {
 export function checksLine(c: PrRef["checks"]): string {
   if (!c.total) return "No checks";
   return [[c.passed, "passed"], [c.failed, "failed"], [c.pending, "running"], [c.skipped, "skipped"]].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(" · ");
+}
+
+/** The page a click on the chip opens in a new tab: a pull request, or a branch pushed to GitHub. */
+export const webPage = (a: RefAnswer) => (!a.available ? undefined : a.kind === "pr" ? a.pr.url : a.kind === "branch" ? a.branch.url : undefined);
+
+export interface PlanCard { head: string; state: StateChip; title: string; line: string }
+const STATE_TONE: Record<string, ChipTone> = { done: "ok", blocked: "warn", failed: "bad", dropped: "warn" };
+/** The hover card of a step or job chip, or null when the plan has no such one. */
+export function planCard(jobs: readonly Job[] | undefined, kind: "step" | "job", id: string): PlanCard | null {
+  const at = planTarget(jobs, kind, id), job = at && jobs!.find((j) => j.id === at.job);
+  if (!job) return null;
+  const state = (text: string): StateChip => ({ tone: STATE_TONE[text] ?? "info", text });
+  const step = job.steps.find((s) => s.n === at!.step);
+  if (step) return { head: `step ${job.id}.${step.n}`, state: state(step.status), title: step.text, line: job.goal ? `Job ${job.id}: ${job.goal}` : `Job ${job.id}` };
+  const live = job.steps.filter((s) => s.status !== "dropped"), done = live.filter((s) => s.status === "done").length;
+  return { head: `job ${job.id}`, state: state(job.outcome ?? "open"), title: job.goal ?? job.brief ?? "No goal written", line: live.length ? `${done} of ${live.length} steps done` : "No steps" };
+}
+
+/** What the chat's `jira` blocks say about a ticket. */
+export type TicketFacts = Pick<JiraTicket, "title" | "status" | "assignee" | "priority"> & { kind: JiraTicket["kind"] };
+/** Every ticket the `jira` blocks of these texts name, by key; the newest word on a key wins. */
+export function chatTickets(texts: readonly string[]): Map<string, TicketFacts> {
+  const out = new Map<string, TicketFacts>();
+  for (const text of texts) {
+    if (!text.includes("jira")) continue;
+    for (const part of splitBlocks(text)) {
+      if (part.kind !== "ui") continue;
+      for (const b of part.blocks) {
+        if (b.type !== "jira") continue;
+        if (b.epic && !out.has(b.epic.key)) out.set(b.epic.key, { title: b.epic.title, kind: "epic" });
+        for (const t of b.tickets) if (t.key) out.set(t.key, t);
+      }
+    }
+  }
+  return out;
+}
+
+/** The hover card of a Jira ticket or a GitHub issue chip. Read from the chip and the chat; nothing is asked or made up. */
+export interface LinkCard { head: string; tag: string; state: StateChip | null; title: string | null; rows: [label: string, value: string][]; line: string | null; foot: string; /** the chip's mark: a brand logo or the site's icon */ logo?: string; icon?: string }
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const statusTone = (s: string): ChipTone => (/done|closed|resolved|released|merged/i.test(s) ? "ok" : /block|refused|won.t/i.test(s) ? "bad" : /review|test/i.test(s) ? "warn" : "info");
+const TAG: Partial<Record<LinkKind, string>> = { commit: "Commit", repo: "Repository", figma: "Figma", linear: "Linear", notion: "Notion" };
+/** A link of any other kind: what it is, its title, and the whole address it opens. `title`: the chip's own words. */
+export function pageCard(href: string, title: string): LinkCard {
+  const link = knownLink(href);
+  let address = href.replace(/^https?:\/\//i, "");
+  try { address = decodeURI(address); } catch { /* as written */ }
+  const head = link?.kind === "commit" || link?.kind === "repo" ? link.name : link?.kind === "linear" ? link.id : link?.hidden ? link.name : address.split(/[/?#]/, 1)[0]!;
+  return { head, tag: (link && TAG[link.kind]) ?? "", state: null, title: title && title !== head ? title : null, rows: [], line: link?.hidden ? "A part of this address looked like a secret and is hidden" : address, foot: "Click to open in a new tab", logo: link?.logo };
+}
+/** `title`: the words the link had beside the name, empty when none. */
+export function linkCard(kind: "jira" | "issue", id: string, title: string, href: string, repo?: string, facts?: TicketFacts | null): LinkCard {
+  if (kind === "issue") return { head: `#${id}`, tag: "Issue", state: null, title: title || null, rows: [], line: repo ?? null, foot: "Click to open the issue in a new tab" };
+  const name = facts?.title ?? (title || null);
+  const rows: LinkCard["rows"] = [];
+  if (facts?.assignee) rows.push(["Assignee", facts.assignee]);
+  if (facts?.priority) rows.push(["Priority", cap(facts.priority)]);
+  return {
+    head: id, tag: facts ? cap(facts.kind) : "", state: facts?.status ? { tone: statusTone(facts.status), text: facts.status } : null, title: name, rows,
+    // with no words for it anywhere, the card says where it leads
+    line: name ? null : `Opens on ${/^https:\/\/([^/]+)/.exec(href)?.[1] ?? "Jira"}`, foot: "Click to open the ticket in a new tab",
+  };
+}
+
+/** The same card with what an agent's MCP server read about the thing: its title, status and owner. */
+export function withCard(card: LinkCard, meta: LinkMeta | undefined, href: string): LinkCard {
+  if (!meta?.mcp) return card;
+  const kind = knownLink(href)?.kind, mail = /^https?:\/\/mail\.google\.com\//i.test(href);
+  const label = mail ? "From" : kind === "jira" || kind === "linear" ? "Assignee" : "Owner";
+  return {
+    ...card, title: meta.title ?? card.title, state: meta.status ? { tone: statusTone(meta.status), text: meta.status } : card.state,
+    rows: meta.owner ? [...card.rows.filter(([l]) => l !== label), [label, meta.owner]] : card.rows,
+    // a ticket's "Opens on" line stood in for the title
+    line: kind === "jira" && meta.title ? null : card.line,
+  };
 }
 
 /** The job, and the step when one is named, behind `job 14`, `step 1.2` or `step 3` (a step of the current job). */

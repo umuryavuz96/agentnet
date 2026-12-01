@@ -11,13 +11,19 @@ import { assertInHome, inHome } from "../core/paths";
 import { isLoopback } from "../core/access";
 import { countLoopbackHit, isRootToken, loopbackRoot } from "../core/auth";
 import { audit, logEvent } from "../core/logger";
-import { problem, type Env } from "../core/http";
+import { bearer, problem, type Env } from "../core/http";
 import { summarize as summarizeBg, enabled as bgSumEnabled } from "./bgsum";
 import { emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type Snapshot, type Source } from "./store";
 import { pollOpened, pollClosed } from "./liveness";
 import { sent } from "./feed";
+import { clearActivity, setActivity } from "./activity";
+import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
+import { helloFrom, isHeld } from "./restartHold";
+import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
 import { ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
 import { mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
+import { linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } from "./linkCards";
+import { toolImagePosted } from "./toolImages";
 import { realTmux, createdOf, hasSession, sessionOf, SCAN_AGENT, type Tmux } from "./windows";
 import { sameTeam, getTeam, addMember, leaveTeams, createTeam, gatePasses, leadGate, teamsOf, goalError } from "./teams";
 import { teamRoutes, sendTeam } from "./teamRoutes";
@@ -39,6 +45,7 @@ import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
 import { goalsView, linkOpenedJob, reportGate, rootDrop, rootItemDone, rootItemLink, rootLink, stepGate, syncLinked } from "./ownerAsks";
 import { hasNoteFields, logTrail, trailConfig, writeNote, type NoteFields } from "./trails";
 import { addProof, bodyOf, activateLine, bootSection, eligible, forkLine, pickLine, retireLine, lineGate, linesOn, onSpawn, proposeUpgrade, readLine, upgradeOf, verifyProof, type Who } from "./lines";
+import { chatGuide } from "./chatGuide";
 
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 const token = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -60,7 +67,11 @@ export const deliveryText = (msgs: { id: number; from: string; kind: string; sub
   return msgs.length > 1 ? `agentnet: ${msgs.length} messages\n${lines.join("\n")}` : lines[0] ?? "";
 };
 
-export interface AgentRow { id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal?: string | null; audit?: string | null; project: string | null; spawned_by: string | null; spawned_at: number; token_hash: string | null; archived_at: number | null; placement?: string | null; token_file: string | null; kind: "agent" | "member"; standing?: number; keep_list?: string | null; account?: string | null }
+export interface AgentRow { id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal?: string | null; audit?: string | null; project: string | null; spawned_by: string | null; spawned_at: number; token_hash: string | null; archived_at: number | null; placement?: string | null; token_file: string | null; kind: "agent" | "member"; standing?: number; keep_list?: string | null; account?: string | null; permission_mode?: string | null }
+/** What `claude --permission-mode` takes. Unset = no flag: Claude's own setting. */
+export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
+const badMode = (m: unknown) => m != null && !(PERMISSION_MODES as readonly unknown[]).includes(m);
+const MODE_ERROR = `permissionMode must be one of ${PERMISSION_MODES.join(", ")}`;
 /** A request from this machine acts as root (the ADMIN pseudo-row): spawn, despawn, placement, reads. */
 export const ADMIN: AgentRow = { id: "@admin", name: "root", gen: 0, job: null, boss: null, model: null, effort: null, soul: null, project: null, spawned_by: null, spawned_at: 0, token_hash: null, archived_at: null, token_file: null, kind: "agent" };
 /** The sender of panel admin actions (Stop, Close, Run now): shown as "admin", never a real agent, no token. */
@@ -76,7 +87,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|send|inbox|report|status|events|bg|checks|gate|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|keep|review|pick|self-upgrade|upgrade-proof(\/agent)?|propose-(skill|rule)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|agent\/upgrade|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|keep|review|pick|self-upgrade|upgrade-proof(\/agent)?|propose-(skill|rule)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|agent\/upgrade|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; root outbound exempt ----------
 export const isRoot = (a: { name: string }) => a.name === "root";
@@ -105,7 +116,9 @@ const msgSubs = new Set<(id: number) => void>();
 export function onMessage(fn: (id: number) => void) { msgSubs.add(fn); return () => msgSubs.delete(fn); }
 const wake = (agent: string) => { for (const w of waiters.get(agent) ?? []) w(); };
 setOwnerWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // owner chat via the plugin (ownerPlugin.ts)
+export const wakeByName = (name: string) => { const a = byName(name); if (a) wake(a.id); };
 setMcpWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // the per-session MCP switch (mcpControl.ts)
+setLinkWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // a link another agent's chat cannot read (linkCards.ts)
 const snippet = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 120);
 /** Queue one message; `state` tells the sender what happened. Gone by despawn/failed = refused; other gone = held 24 h (cap 100). */
 export function enqueueMessage(from: AgentRow, to: AgentRow, body: string, kind: Kind, replyTo: number | null, subject = subjectOf(undefined, body), now = Date.now()): { id: number | null; state: "queued" | "held" | "gone"; lost?: true } {
@@ -157,7 +170,7 @@ export function releaseHeld(agent: string, now = Date.now()) {
 const revoke = (id: string, now: number) => db().run("INSERT OR IGNORE INTO revoked_tokens (hash, agent_id, at) SELECT token_hash, id, ? FROM agents WHERE id = ? AND token_hash IS NOT NULL", [now, id]);
 /** True when this token belonged to a retired agent. */
 export const isRevoked = (t: string): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM revoked_tokens WHERE hash = ?").get(sha(t)));
-export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on its done report (finish.ts). */ standing?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string }
+export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on its done report (finish.ts). */ standing?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string; permissionMode?: string }
 export const GHOST_MS = 60_000;
 export const ghostDeps = { pidAlive: (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } }, hasSession: (s: string) => hasSession(s) };
 /** A root (or setup-scan) row that will never be a director: it joined (got a token) but the plugin never said hello within GHOST_MS, or it did
@@ -197,8 +210,9 @@ export function createAgent(i: SpawnInput, now = Date.now()): { id: string; toke
   } catch (e) { try { unlinkSync(tokenFile); } catch { /* none */ } throw e; }
   if (i.standing) db().run("UPDATE agents SET standing = 1 WHERE id = ?", [id]);
   if (i.account) db().run("UPDATE agents SET account = ? WHERE id = ?", [i.account, id]);
+  if (i.permissionMode) db().run("UPDATE agents SET permission_mode = ? WHERE id = ?", [i.permissionMode, id]);
   if (old) db().run("UPDATE messages SET to_agent = ? WHERE to_agent = ? AND state = 'held'", [id, old.id]); // held for the gone one: the new one gets them on hello
-  emit({ agent: id, type: "AgentSpawned", data: { id, name: i.name, gen, job: i.job ?? null, boss: i.boss ?? null, model: i.model ?? null, effort: i.effort ?? null, soul: i.soul ?? null, goal: i.goal ?? null, audit: i.audit ?? null, compactWindow: i.compactWindow ?? null, project: i.project ?? null, by: i.by }, source: "spawn", ts: now });
+  emit({ agent: id, type: "AgentSpawned", data: { id, name: i.name, gen, job: i.job ?? null, boss: i.boss ?? null, model: i.model ?? null, effort: i.effort ?? null, soul: i.soul ?? null, goal: i.goal ?? null, audit: i.audit ?? null, compactWindow: i.compactWindow ?? null, project: i.project ?? null, permissionMode: i.permissionMode ?? null, by: i.by }, source: "spawn", ts: now });
   flush();
   onSpawn({ name: i.name, model: i.model, soul: i.soul, audit: i.audit }, now); // step 8a: the picks rows and the line's v1 on its first spawn; never throws
   return { id, tokenFile, token: t };
@@ -290,7 +304,7 @@ const LIVES = ["starting", "live", "stopping", "gone", "failed"];
 /** One compact row of list_agents: what root needs to pick an agent, about 400 bytes. The whole snapshot is get_status. */
 export const agentRow = (s: Snapshot) => {
   const st = activeStep(openJob(s));
-  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.state, model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt };
+  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.state, ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt };
 };
 /** get_status without the weight: steps of closed jobs lose their evidence lines (only a count stays), long text is cut. `jobs=all` keeps it all. */
 export const compactStatus = (s: Snapshot, keepAll: boolean) => {
@@ -348,46 +362,62 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!a) return problem(c, 401, "Unauthorized", "agentnet: unknown or revoked agent token");
     c.set("agent", a); c.set("actor", `agent:${a.name}`);
     if (Number(c.req.header("content-length") ?? 0) > REQ_MAX) return problem(c, 413, "Payload Too Large", "agentnet: body over 64 kB");
-    if (c.req.method === "POST" && /\/(events|send|tasks|report|plan|steps|done|drop)$/.test(c.req.path) && !isRoot(a) && !rateOk(a.id)) return problem(c, 429, "Too Many Requests", "agentnet: over 300 writes a minute");
+    if (c.req.method === "POST" && /\/(events|send|tasks|report|plan|steps|done|drop|links|tool-image)$/.test(c.req.path) && !isRoot(a) && !rateOk(a.id)) return problem(c, 429, "Too Many Requests", "agentnet: over 300 writes a minute");
     await next();
   });
   r.post("/hello", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c), now = Date.now(), prev = get(a.id);
     const session = typeof b.session === "string" ? b.session : null;
+    helloFrom(a.id, goodPid(b.pid)); // a restarted agent is back: its mail flows again
     emit({ agent: a.id, type: "AgentConnected", data: { session, pid: goodPid(b.pid), version: b.version ?? null, model: b.model ?? null, client: b.client ?? "claude-code" }, source: "mod", ts: now, dedup: session ? `hello:${a.id}:${session}:${b.pid ?? ""}:${prev?.life === "gone" ? prev.lifeSince : 0}` : undefined });
     releaseHeld(a.id, now); flush();
     const caps: unknown[] = Array.isArray(b.caps) ? b.caps : [];
-    setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp"));
+    setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
     return c.json({ agent: snap ? viewOf(snap) : null, root: isRoot(a), scan: isScan(a), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S });
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
+    if (isHeld(a.id)) return c.body(null, 204); // the process being restarted says goodbye: the agent stays
+    clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false);
     emit({ agent: a.id, type: "AgentGone", data: { reason: typeof b.reason === "string" ? b.reason.slice(0, 40) : "exit" }, source: "mod", dedup: goneKey(get(a.id), a.id) }); flush();
     return c.body(null, 204);
   });
   // Long-poll: everything still queued for me (server-owned cursor: redelivered until acked), or wait up to `wait` s for the first one.
   r.get("/poll", async (c: Ctx) => {
     const a = c.get("agent"), wait = Math.min(POLL_MAX_S, Math.max(0, Number(c.req.query("wait") ?? POLL_MAX_S)));
-    let msgs = pending(a);
+    let msgs = isHeld(a.id) ? [] : pending(a);
     pollOpened(a.id);
     try {
-      if (!msgs.length && !ownerReady(a.name) && !mcpReady(a.name) && wait > 0) {
+      const answered = () => answersDue(a.name, a.spawned_at).length > 0; // the owner's tap on a question (chatAnswers.ts)
+      const urgent = () => ownerReady(a.name) || mcpReady(a.name) || linkReady(a.name) || answered(); // nothing of these waits for agent mail
+      if (wait > 0 && (isHeld(a.id) || (!msgs.length && !urgent()))) {
         await new Promise<void>((res) => { const set = waiters.get(a.id) ?? waiters.set(a.id, new Set()).get(a.id)!; const w = () => { set.delete(w); clearTimeout(t); res(); }; set.add(w); const t = setTimeout(w, wait * 1000); c.req.raw.signal.addEventListener("abort", w); });
-        if (!c.req.raw.signal.aborted && !ownerReady(a.name) && !mcpReady(a.name)) await new Promise((res) => setTimeout(res, BURST_MS)); // gather the rest of a burst; the owner's words never wait for agent mail
+        if (!c.req.raw.signal.aborted && !urgent()) await new Promise((res) => setTimeout(res, BURST_MS)); // gather the rest of a burst; the owner's words never wait for agent mail
         msgs = pending(a);
       }
     } finally { pollClosed(a.id); }
     if (c.req.raw.signal.aborted) return c.body(null, 499 as 400); // the client went away mid-poll (killed, or reconnecting): the sweep decides
-    const own = ownerTake(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name);
+    if (isHeld(a.id)) return c.json({ messages: [], text: null }); // being restarted: the old process is handed nothing
+    const own = ownerTake(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), answers = answersDue(a.name, a.spawned_at);
     const names = nameMap(), out = msgs.map((m) => pub(m, names));
-    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text })) } : {}), ...(cut === null ? {} : { abort: cut }), ...(mcp ? { mcp } : {}) });
+    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text })) } : {}), ...(cut === null ? {} : { abort: cut }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(answers.length ? { answers } : {}) });
   });
   // The session's MCP servers as the plugin reads them (after hello, a switch, or the panel asking).
   r.post("/mcp", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     mcpReported(a.name, b.servers);
+    return c.body(null, 204);
+  });
+  // Link chips: the servers the plugin can read links with, the reads it started and the cards it got (linkCards.ts).
+  r.post("/links", async (c: Ctx) => {
+    linkPosted(c.get("agent").name, await body(c));
+    return c.body(null, 204);
+  });
+  // A picture link an MCP tool of the agent just returned: read and kept now, while it lives (toolImages.ts). Not awaited.
+  r.post("/tool-image", async (c: Ctx) => {
+    void toolImagePosted(c.get("agent").name, await body(c));
     return c.body(null, 204);
   });
   // Claude Code dropped an owner prompt the mod submitted (a stop in the terminal, a hook's refusal): the page shows it as not sent.
@@ -401,11 +431,13 @@ export function agentnetRoutes(api: Hono<Env>) {
     const a = c.get("agent"), b = await body(c), ids = Array.isArray(b.ids) ? b.ids.map(Number).filter(Number.isFinite) : [];
     const now = Date.now();
     for (const id of ids) for (const who of inboxIds(a)) db().run("UPDATE messages SET state = 'delivered', delivered_at = COALESCE(delivered_at, ?) WHERE id = ? AND to_agent = ? AND state = 'queued'", [now, id, who]);
+    if (Array.isArray(b.answers) && answerCapable(a.name)) ackAnswers(a.name, b.answers.map(Number).filter(Number.isFinite));
     return c.json({ acked: ids });
   });
   r.post("/inbox", async (c: Ctx) => { // the model reads: marks read; `peek` leaves the state alone
     const a = c.get("agent"), b = await body(c), names = nameMap(), limit = Math.min(50, Math.max(1, Number(b.limit) || 20));
     const ids = inboxIds(a), q = ids.map(() => "?").join(",");
+    if (isHeld(a.id)) return c.json({ messages: [], unread_left: 0 });
     const fetched = db().query(`SELECT * FROM messages WHERE to_agent IN (${q}) AND state IN ('queued', 'delivered') ORDER BY id LIMIT ?`).all(...ids, limit) as Msg[];
     // At most INBOX_BYTES of bodies per answer (the first message always comes): the rest stays unread for the next call, so no answer floods the context and no mail is lost.
     const rows: Msg[] = []; let used = 0;
@@ -630,6 +662,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (why) { emit({ agent: a.id, type: "Refused", data: { rule: "gate", detail: why.slice(0, 200) }, source: "service", dedup: `refused:gate:${a.id}:${Math.floor(now / 60_000)}` }); flush(); }
     return c.json(why ? { allow: false, reason: why } : { allow: true });
   });
+  r.get("/chat-guide", (c: Ctx) => c.json({ guide: chatGuide() })); // the agentnet_chat_guide tool
   r.post("/status", async (c: Ctx) => { // set_status
     const a = c.get("agent"), b = await body(c);
     emit({ agent: a.id, type: "StatusReported", data: { doing: typeof b.doing === "string" ? b.doing.slice(0, 120) : null, progress: b.progress == null ? null : Math.max(0, Math.min(100, Number(b.progress))), phase: typeof b.phase === "string" ? b.phase.slice(0, 40) : null, blockedOn: typeof b.blocked_on === "string" ? b.blocked_on.slice(0, 120) : null }, source: "mcp" }); flush();
@@ -650,6 +683,21 @@ export function agentnetRoutes(api: Hono<Env>) {
     flush();
     return c.json({ accepted: n });
   });
+  // The plugin's open spans, for the chat's activity line: {boot, seq, spans}. Memory only (activity.ts).
+  r.post("/activity", async (c: Ctx) => {
+    const a = c.get("agent"), b = await body(c);
+    setActivity(a.name, String(b.boot ?? ""), Number(b.seq) || 0, b.spans);
+    return c.body(null, 204);
+  });
+  // A permission prompt of this agent's session (permits.ts): the plugin posts it, waits here for the owner's answer and
+  // clears it when the terminal answered first. No agent route answers one.
+  r.post("/permission", async (c: Ctx) => {
+    const a = c.get("agent"), b = await body(c);
+    if (typeof b.tool !== "string" || !b.tool) return bad(c, "tool is required");
+    return c.json({ id: addPermit(a.name, { tool: b.tool, input: b.input, suggestions: b.suggestions, reason: b.reason, terminal: b.terminal }).id }, 201);
+  });
+  r.get("/permission/:id", async (c: Ctx) => c.json(await pollPermit(c.get("agent").name, String(c.req.param("id")), Math.min(POLL_MAX_S, Math.max(0, Number(c.req.query("wait") ?? POLL_MAX_S) || 0)) * 1000, c.req.raw.signal)));
+  r.post("/permission/:id/clear", (c: Ctx) => { clearPermit(c.get("agent").name, String(c.req.param("id"))); return c.body(null, 204); });
   /** A summary sentence for a background job that has no description, made once per job after its row exists. The row shows the raw command until it arrives. */
   const asked = new Set<string>();
   const describeBg = (agent: string, id: string, label: string, cmd: string) => {
@@ -672,7 +720,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       }
       if (typeof e.id !== "string" || !e.id || !BG_KINDS.includes(e.kind as never) || !BG_STATES.includes(e.state as never)) continue;
       const raw = e.raw === true && typeof e.label === "string" && e.label !== "" && (e.kind === "shell" || e.kind === "monitor");
-      emit({ agent: target.id, type: "BgUpdated", data: { id: e.id.slice(0, 80), kind: e.kind, state: e.state, label: typeof e.label === "string" ? e.label.slice(0, 120) : undefined, raw: raw || undefined, startedAt: Number(e.startedAt) || undefined, endedAt: Number(e.endedAt) || undefined }, source: "hook" }); n++;
+      emit({ agent: target.id, type: "BgUpdated", data: { id: e.id.slice(0, 80), kind: e.kind, state: e.state, label: typeof e.label === "string" ? e.label.slice(0, 120) : undefined, raw: raw || undefined, resumed: e.resumed === true || undefined, startedAt: Number(e.startedAt) || undefined, endedAt: Number(e.endedAt) || undefined }, source: "hook" }); n++;
       if (raw && bgSumEnabled() && !asked.has(`${target.id}:${e.id}`)) { asked.add(`${target.id}:${e.id}`); if (asked.size > 500) asked.delete(asked.values().next().value as string); describeBg(target.id, e.id.slice(0, 80), e.label as string, typeof e.cmd === "string" ? e.cmd : e.label as string); }
     }
     flush();
@@ -721,7 +769,8 @@ export function agentnetRoutes(api: Hono<Env>) {
   const plan = async (c: Ctx, b: Record<string, unknown>) => {
     const a = c.get("agent"); if (!isRoot(a)) return problem(c, 403, "Forbidden", "root only");
     if (!str(b.job)) return bad(c, "job needed");
-    try { return c.json({ plan: await planSpawn(planInput(b)) }); } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
+    if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
+    try { return c.json({ plan: { ...(await planSpawn(planInput(b))), permissionMode: str(b.permissionMode) ?? null } }); } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   };
   r.get("/plan-spawn", (c: Ctx) => plan(c, Object.fromEntries(new URL(c.req.url).searchParams)));
   r.post("/plan-spawn", async (c: Ctx) => plan(c, await body(c)));
@@ -731,19 +780,24 @@ export function agentnetRoutes(api: Hono<Env>) {
     try {
       const kind = b.kind === "member" ? "member" : "agent";
       if (kind === "agent") { const ge = goalError(b.goal); if (ge) return bad(c, ge); } // members (channel bots via agentnet-join) are exempt
+      if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
       const plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
       const name = plan?.name ?? String(b.name ?? "");
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
-      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: plan?.workspaceProject ? plan.project ?? undefined : str(b.project), by: a.name, kind, standing: b.standing === true, account: acct });
+      // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
+      const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);
+      // bypass is for the owner: it needs a root credential. The loopback fallback (a.id is ADMIN without root.token) is not one.
+      if (mode === "bypassPermissions" && a.id === ADMIN.id && !isRootToken(bearer(c) ?? "")) return problem(c, 403, "Forbidden", "bypassPermissions is for the owner only: this call carried no root token (spawn-agent.sh: set AGENTNET_ROOT_TOKEN_FILE)");
+      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: plan?.workspaceProject ? plan.project ?? undefined : str(b.project), by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode });
       const tm = plan?.team;
       if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members });
       else if (tm && getTeam(tm.id)) addMember(tm.id, name); // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
-      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], agent: made.id, token_file: made.tokenFile, state: "starting", name, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, brain_text: plan?.brain?.text ?? null, project: plan?.project ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: plan?.warnings ?? [], account: acct, own_config: usesOwnDir({ account: acct }) }, 201); // M6: spawn.sh launches it with this file
+      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], agent: made.id, token_file: made.tokenFile, state: "starting", name, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, brain_text: plan?.brain?.text ?? null, project: plan?.project ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: plan?.warnings ?? [], account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }) }, 201); // M6: spawn.sh launches it with this file
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   });
   r.post("/agents/:name/placement", async (c: Ctx) => { // spawn.sh after launch: where the pane is ("session:@win.%pane")

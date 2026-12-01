@@ -1,33 +1,43 @@
 <script setup lang="ts">
-// Usage, board page 05: week card (number, mode marks, mode in words), running now, model mix, one ranked list.
-// Fixed to the window; only the list scrolls. Data: the usage poll (net.ts) plus the mode from GET v1/panel/routing. No new polling.
+// Usage (design file artboard "Usage"): three tiles (this week with the mode marks, the last 5 hours, what runs now), the
+// stop line per window with the mode in words, the model mix, the live costs, and one ranked list. The page stays put;
+// the columns and the list scroll inside. Data: the usage poll (net.ts), the mode from GET v1/panel/routing and the stop
+// lines (pagekit/stopLines.ts).
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import StateMark from "../ui/StateMark.vue";
-import Skel from "../ui/Skel.vue";
+import Seg from "../next/ui/Seg.vue";
+import AgentRef from "../next/pagekit/AgentRef.vue";
+import { useStopLines, type StopKey } from "../next/pagekit/stopLines";
+import { atText, modelMix, modelName, resetText, shareText, tokensText, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
+import { vMore } from "../next/pagekit/more";
 import { api } from "../ui/api";
 import { net, usage, useUsage, worked, type UsageAgent } from "../net";
 
 const stop = useUsage();
 onBeforeUnmount(stop);
-const win = ref<"fiveHour" | "weekly">("weekly");
+const win = ref<Win>("weekly");
 const WINS = [["fiveHour", "5 hours"], ["weekly", "Week"]] as const;
 
-interface Mode { mode: string; thresholds: { careful: number; eco: number; reserve: number } }
 const mode = ref<Mode | null>(null);
 onMounted(async () => { try { mode.value = (await api<{ mode: Mode }>("v1/panel/routing")).mode; } catch { mode.value = null; } });
+const { d: sl, err: slErr, state, cur, dirty, set, save, reset, rows: stopRows, override, reading } = useStopLines();
 
-const k = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/0$/, "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
-const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const d = computed(() => usage.data);
 const pct = computed(() => d.value?.windows.weekly.accountPct ?? null);
-const resetTxt = computed(() => {
-  const r = d.value?.windows.weekly.resetsAt as unknown; const t = typeof r === "number" ? r : r ? Date.parse(String(r)) : NaN;
-  if (!Number.isFinite(t)) return null;
-  const x = new Date(Math.round(t / 60000) * 60000);
-  return x.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) + ", " + x.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-});
-const marks = computed(() => (mode.value ? (["careful", "eco", "reserve"] as const).map((m) => [m, mode.value!.thresholds[m]] as const) : []));
+const five = computed(() => d.value?.windows.fiveHour.accountPct ?? null);
+const weekReset = computed(() => resetText(d.value?.windows.weekly.resetsAt));
+const fiveReset = computed(() => { const r = d.value?.windows.fiveHour.resetsAt as unknown; const t = typeof r === "number" ? r : r ? Date.parse(String(r)) : NaN; return Number.isFinite(t) ? atText(t / 1000) : null; });
+const noFive = computed(() => !!sl.value && !sl.value.planWindows.includes("five_hour"));
+
+// The week's own stop line is the reserve mark on the week bar (each window stops at its own line).
+const weekLine = computed(() => mode.value?.stop?.seven_day ?? mode.value?.thresholds.reserve ?? 95);
+const fiveLine = computed(() => sl.value?.lines.five_hour ?? null);
+const marks = computed(() => weekMarks(mode.value));
+const marksText = computed(() => marks.value.map((m) => `${m.name} from ${Math.round(m.at)}`).join(", "));
+const weekSt = computed(() => weekStatus(mode.value?.mode, sl.value?.stoppedBy === "seven_day"));
+const fiveSt = computed(() => (noFive.value ? null : windowStatus(five.value, fiveLine.value, sl.value?.stoppedBy === "five_hour")));
+const barTone = (t: string | undefined, p: number) => (p > 90 ? "bad" : t ?? "");
 const RULE: Record<string, string> = {
   normal: "Routing picks models by task size, no limits.",
   careful: "Effort drops one level and Fable falls back to Opus unless asked for.",
@@ -35,156 +45,208 @@ const RULE: Record<string, string> = {
   reserve: "Heavy work stops; only chat and light checks run.",
 };
 const since = computed(() => (mode.value ? ({ normal: 0, ...mode.value.thresholds } as Record<string, number>)[mode.value.mode] : 0));
-const next = computed(() => (pct.value != null ? marks.value.find(([, p]) => p > pct.value!) ?? null : null));
-const near = computed(() => (next.value && pct.value != null && next.value[1] - pct.value <= 5 ? next.value : null));
+const near = computed(() => {
+  const n = pct.value != null ? marks.value.find((m) => m.at > pct.value!) : undefined;
+  return n && pct.value != null && n.at - pct.value <= 5 ? { name: n.name, left: Math.round(n.at - pct.value) } : null;
+});
+const noReading = computed(() => d.value?.account?.reason ?? "The last reading has no weekly window.");
+/** What a stop row says under its name. A window without a stop reading says so; it never shows a made-up count. */
+function stopNote(k: StopKey, used: number | null, stopped: boolean, resets: string | null) {
+  const left = stopped ? "Stopped now" : used == null ? "No reading" : `${Math.max(0, Math.round(cur(k) - used))} points left`;
+  return resets ? `${left}, resets ${resets}` : left;
+}
 
 const agents = computed(() => d.value?.agents ?? []);
-const live = computed(() => agents.value.filter((a) => a.live && a.costNow != null));
-const liveCost = computed(() => live.value.reduce((s, a) => s + (a.costNow ?? 0), 0));
-const five = computed(() => agents.value.reduce((s, a) => s + worked(a.fiveHour), 0));
-const fam = (m: string) => (/(opus|sonnet|haiku|fable)/i.exec(m)?.[1] ?? m).toLowerCase();
-const mix = computed(() => {
-  const f: Record<string, number> = {};
-  for (const a of agents.value) for (const [m, t] of Object.entries(a.byModel ?? {})) f[fam(m)] = (f[fam(m)] ?? 0) + worked(t);
-  const sum = Object.values(f).reduce((s, v) => s + v, 0) || 1;
-  return Object.entries(f).sort((a, b) => b[1] - a[1]).map(([n, v]) => [n, Math.round((v / sum) * 100)] as const).filter(([, p]) => p > 0);
-});
-const rows = computed(() => {
-  const l = agents.value.map((a) => ({ a, n: worked(a[win.value]) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n);
-  const sum = l.reduce((s, x) => s + x.n, 0) || 1;
-  return l.map((x) => ({ ...x, share: (x.n / sum) * 100 }));
-});
+const live = computed(() => agents.value.filter((a) => a.live && a.costNow != null).sort((a, b) => b.costNow! - a.costNow!));
+/** The total is the sum of the costs as shown, to the cent. */
+const liveCost = computed(() => live.value.reduce((s, a) => s + Math.round(a.costNow! * 100), 0) / 100);
+const fiveTokens = computed(() => agents.value.reduce((s, a) => s + worked(a.fiveHour), 0));
+const mix = computed(() => modelMix(agents.value, "weekly").map((m) => ({ ...m, pct: Math.round(m.share) })).filter((m) => m.pct > 0));
+const MIX = ["var(--an-sx-bar)", "color-mix(in srgb,var(--an-pend) 70%,var(--an-shade))", "hsl(262 var(--an-hue-s) var(--an-hue-l))", "var(--an-on)", "var(--an-muted)"];
+const colour = (i: number) => MIX[Math.min(i, MIX.length - 1)]!;
+const weekAgents = computed(() => usageRows(agents.value, "weekly").length);
+
+const rows = computed(() => usageRows(agents.value, win.value));
 const FOLD = 2;
 const shown = computed(() => rows.value.filter((r) => r.share >= FOLD));
 const small = computed(() => rows.value.filter((r) => r.share < FOLD));
 const open = ref(false);
 const smallShare = computed(() => small.value.reduce((s, r) => s + r.share, 0));
 const topShare = computed(() => rows.value[0]?.share || 1);
-const stOf = (a: UsageAgent) => (a.live ? net.agents[a.agent]?.state ?? "idle" : "notrunning");
-const turns = (a: UsageAgent) => a[win.value].turns;
-const modelTag = (a: UsageAgent) => (a.model ? a.model.replace(/^claude-/, "").replace(/-(\d)-(\d)$/, " $1.$2").replace(/-/g, " ") : "–");
+const listed = computed(() => (open.value ? rows.value : shown.value));
+const scale = (share: number) => `scaleX(${Math.max(0.02, share / topShare.value)})`;
+const stOf = (a: UsageAgent) => net.agents[a.agent]?.state ?? "idle";
+const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
 </script>
 
 <template>
-  <section class="page fp ug">
-    <header class="ph"><h1>Usage</h1><span v-if="pct != null" class="ph-s"><b class="num">{{ Math.round(pct) }}%</b> of the week<template v-if="mode"> · {{ mode.mode }}</template></span></header>
-    <div class="grid">
-      <section class="uc" aria-label="This week">
-        <h2><Icon name="chart-line" :size="16" />This week<span class="sp" /><small v-if="resetTxt">resets {{ resetTxt }}</small></h2>
-        <template v-if="pct != null">
-          <div class="big"><b class="num">{{ Math.round(pct) }}</b><small>% of the plan used</small></div>
-          <div class="mt" role="meter" aria-label="Weekly plan used" :aria-valuenow="Math.round(pct)" aria-valuemin="0" aria-valuemax="100" :aria-valuetext="`${Math.round(pct)} percent of the weekly plan${mode ? ', mode ' + mode.mode : ''}`">
-            <i :class="{ hot: pct > 90 }" :style="{ width: Math.min(100, pct) + '%' }" />
-            <span v-for="[m, p] in marks" :key="m" class="tk" :style="{ left: p + '%' }" />
-          </div>
-          <div class="mk"><span v-for="[m, p] in marks" :key="m" :class="{ on: m === mode?.mode }" :style="{ left: p + '%' }">{{ m }}<br /><span class="num">{{ p }}%</span></span></div>
-          <p v-if="mode" class="rule"><b>{{ mode.mode[0].toUpperCase() + mode.mode.slice(1) }} mode</b><template v-if="since"> since {{ since }}%</template>. {{ RULE[mode.mode] }}<template v-if="mode.mode !== 'reserve'"> At {{ mode.thresholds.reserve }}% heavy work stops and only chat runs.</template></p>
-          <p v-if="near" class="rule warn">{{ Math.round(near[1] - pct) }} points to {{ near[0] }} mode.</p>
-        </template>
-        <p v-else-if="usage.err && !d" class="rule">Usage not available ({{ usage.err }}). Showing nothing until it answers.</p>
-        <Skel v-else-if="!d" :lines="3" />
-        <p v-else class="rule">The plan reported no weekly percentage.</p>
-      </section>
+  <section class="page fp sx pgb ug" aria-label="Usage">
+    <div class="sx-top"><h1>Usage</h1><div class="acts"><Seg v-model="win" :items="WINS" fill label="Usage window" class="seg-w" /></div></div>
 
-      <section class="uc now" aria-label="Running now">
-        <h2><Icon name="activity" :size="16" />Running now</h2>
-        <template v-if="d">
-          <div class="big"><b class="num">{{ usd(liveCost) }}</b><small>so far</small></div>
-          <p class="rule">Cost of the <b>{{ live.length }}</b> live agents since they started<template v-if="live.length">: {{ live.map((a) => a.agent + " " + usd(a.costNow ?? 0)).join(", ") }}</template>.</p>
-          <p class="rule"><b class="num">{{ k(five) }}</b> output + input tokens in the last 5 hours.</p>
-        </template>
-        <p v-else class="rule">–</p>
-      </section>
+    <div v-if="usage.err && !d" class="sx-ban" role="status"><Icon name="triangle-alert" :size="16" /><p>Usage not available ({{ usage.err }}). Showing nothing until it answers.</p></div>
 
-      <section class="uc mdl" aria-label="By model, week">
-        <h2><Icon name="cpu" :size="16" />By model, week</h2>
-        <template v-if="mix.length">
-          <div class="mix"><i v-for="([n, p], i) in mix" :key="n" :style="{ width: p + '%', opacity: [1, .55, .25, .12][i] ?? .12 }" /></div>
-          <div class="key"><div v-for="([n, p], i) in mix" :key="n"><i :style="{ opacity: [1, .55, .25, .12][i] ?? .12 }" />{{ n }}<span class="sp" /><span class="num">{{ p }}%</span></div></div>
-          <p class="rule">Share of the week's tokens of the {{ rows.length }} agents listed.</p>
-        </template>
-        <p v-else class="rule">{{ d ? "No model data in this window." : "–" }}</p>
-      </section>
-
-      <section class="uc who" aria-label="Who used it">
-        <h2><Icon name="users" :size="16" />Who used it<span class="sp" />
-          <div class="seg" role="tablist" aria-label="Usage window"><button v-for="[id, label] in WINS" :key="id" type="button" role="tab" :aria-selected="win === id" :class="{ on: win === id }" @click="win = id">{{ label }}</button></div>
-        </h2>
-        <div class="tb">
-          <p v-if="usage.err && !d" class="rule pad">Usage not available ({{ usage.err }}).</p>
-          <Skel v-else-if="!d" :lines="4" class="pad" />
-          <p v-else-if="!rows.length" class="rule pad">No agent work in this window.</p>
-          <template v-else>
-            <div class="row hd"><span>#</span><span>Agent</span><span>Model</span><span>Share of tracked tokens</span><span class="r">Tokens</span><span class="r">Turns</span><span class="r">Cost now</span></div>
-            <div v-for="(r, i) in shown" :key="r.a.agent" class="row"><span class="n">{{ i + 1 }}</span>
-              <span class="nm"><StateMark :state="stOf(r.a)" :title="r.a.live ? stOf(r.a) : 'ended'" />{{ r.a.agent }}</span>
-              <span><span class="tag">{{ modelTag(r.a) }}</span></span>
-              <span class="bar"><span class="mtr" role="img" :aria-label="`${r.a.agent}: ${Math.round(r.share)}% of tracked work`"><i :style="{ width: Math.max(2, (r.share / topShare) * 100) + '%' }" /></span><span class="num">{{ r.share.toFixed(r.share < 10 ? 1 : 0) }}%</span></span>
-              <span class="r num">{{ k(r.n) }}</span><span class="r num">{{ turns(r.a) }}</span>
-              <span class="r num">{{ r.a.live && r.a.costNow != null ? usd(r.a.costNow) : "" }}<span v-if="!r.a.live" class="mu">ended</span></span>
+    <div class="sx-hero">
+      <div class="sx-tile" style="--th:40" :title="weekReset ? `Resets ${weekReset}` : undefined">
+        <span class="t"><Icon name="chart-line" :size="14" />This week</span>
+        <span v-if="pct != null" class="n">{{ Math.round(pct) }}%<small>of the plan<template v-if="!sl && weekReset">, resets {{ weekReset }}</template></small></span>
+        <span v-else class="n">–<small>{{ d ? "No reading" : usage.err ? "Not available" : "Loading" }}</small></span>
+        <div class="f">
+          <template v-if="pct != null">
+            <div class="pg-mt" role="meter" aria-label="Weekly plan used" :aria-valuenow="Math.round(pct)" aria-valuemin="0" aria-valuemax="100" :aria-valuetext="`${Math.round(pct)} percent used${marksText ? '. ' + marksText : ''}`" :title="marksText || undefined">
+              <div class="pg-bar" :class="barTone(weekSt?.tone, pct)"><b :style="{ transform: `scaleX(${Math.min(1, pct / 100)})` }" /></div>
+              <i v-for="m in marks" :key="m.name" :style="{ left: m.at + '%' }" />
             </div>
-            <template v-if="small.length">
-              <button type="button" class="row oth" :aria-expanded="open" @click="open = !open"><span class="n"><Icon name="chevron-down" :size="13" :class="{ rot: open }" /></span><span class="nm">Everyone else ({{ small.length }})</span><span /><span class="num">{{ smallShare.toFixed(1) }}%</span><span /><span /><span /></button>
-              <div v-if="open">
-                <div v-for="r in small" :key="r.a.agent" class="row oth"><span class="n" /><span class="nm"><StateMark :state="stOf(r.a)" />{{ r.a.agent }}</span><span><span class="tag">{{ modelTag(r.a) }}</span></span><span class="bar"><span class="mtr"><i :style="{ width: Math.max(2, (r.share / topShare) * 100) + '%' }" /></span><span class="num">{{ r.share < 1 ? "<1" : r.share.toFixed(1) }}%</span></span><span class="r num">{{ k(r.n) }}</span><span class="r num">{{ turns(r.a) }}</span><span class="r mu">{{ r.a.live ? "" : "ended" }}</span></div>
+            <span v-if="weekSt" class="sx-st" :class="weekSt.tone === 'ok' ? '' : weekSt.tone">{{ weekSt.text }}</span>
+          </template>
+          <span v-else-if="d" class="clip" :title="noReading">{{ noReading }}</span>
+        </div>
+      </div>
+      <div class="sx-tile" style="--th:150">
+        <span class="t"><Icon name="clock" :size="14" />Last 5 hours</span>
+        <span v-if="noFive" class="n">–<small>no 5-hour window on this plan</small></span>
+        <span v-else-if="five != null" class="n">{{ Math.round(five) }}%<small v-if="fiveReset">resets {{ fiveReset }}</small></span>
+        <span v-else class="n">–<small>{{ d ? "No reading" : usage.err ? "Not available" : "Loading" }}</small></span>
+        <div class="f">
+          <template v-if="five != null && !noFive">
+            <div class="pg-mt" role="meter" aria-label="5 hour window used" :aria-valuenow="Math.round(five)" aria-valuemin="0" aria-valuemax="100" :aria-valuetext="`${Math.round(five)} percent used${fiveLine != null ? `, heavy work stops at ${fiveLine}` : ''}`">
+              <div class="pg-bar" :class="barTone(fiveSt?.tone, five)"><b :style="{ transform: `scaleX(${Math.min(1, five / 100)})` }" /></div>
+              <i v-if="fiveLine != null" :style="{ left: fiveLine + '%' }" />
+            </div>
+            <span v-if="fiveSt" class="sx-st" :class="fiveSt.tone === 'ok' ? '' : fiveSt.tone">{{ fiveSt.text }}</span>
+          </template>
+        </div>
+      </div>
+      <div class="sx-tile" style="--th:212">
+        <span class="t"><Icon name="dollar" :size="14" />Running now</span>
+        <span class="n">{{ d ? usd(liveCost) : "–" }}<small v-if="d">{{ live.length }} live {{ live.length === 1 ? "agent" : "agents" }}</small></span>
+        <div class="f"><template v-if="live[0]"><span>Most:</span><AgentRef :name="live[0].agent" /><span class="num">{{ usd(live[0].costNow ?? 0) }}</span></template><span v-else-if="d">No agent runs now.</span></div>
+      </div>
+    </div>
+
+    <div class="sx-cols two">
+      <div v-more class="sx-col fd">
+        <section class="sx-sec" aria-label="Stop lines">
+          <h2 class="sx-h" style="--th:0"><Icon name="triangle-alert" :size="14" />Stop heavy work at<span class="grow" /><span v-if="sl?.plan" class="nt">{{ sl.plan }} plan</span></h2>
+          <div class="sx-card">
+            <p v-if="slErr && !sl" class="empty">{{ slErr.includes("root") ? "Only the owner can see and set the stop lines." : `Stop lines not available (${slErr}).` }}</p>
+            <p v-else-if="!sl" class="empty">Loading…</p>
+            <template v-else>
+              <div v-for="r in stopRows" :key="r.k" class="sx-r">
+                <label :for="'sl-' + r.k" class="grow"><span class="k">{{ r.name }}</span><span class="s" :class="{ 'bad-t': r.stopped }">{{ stopNote(r.k, r.used, r.stopped, r.resets) }}</span></label>
+                <div class="pg-step">
+                  <button type="button" :aria-label="`${r.name}: one point lower`" :disabled="cur(r.k) <= sl.min" @click="set(r.k, cur(r.k) - 1)"><Icon name="minus" :size="14" /></button>
+                  <b class="val"><input :id="'sl-' + r.k" type="number" inputmode="numeric" :aria-label="`${r.name}: stop heavy work at, percent`" :min="sl.min" :max="sl.max" step="1" :value="cur(r.k)" @change="set(r.k, Number(($event.target as HTMLInputElement).value))" />%</b>
+                  <button type="button" :aria-label="`${r.name}: one point higher`" :disabled="cur(r.k) >= sl.max" @click="set(r.k, cur(r.k) + 1)"><Icon name="plus" :size="14" /></button>
+                </div>
+              </div>
+              <div class="sx-r">
+                <span class="s grow" role="status" aria-live="polite">
+                  <span v-if="state === 'error'" class="bad-t">Not saved: {{ slErr }}</span>
+                  <template v-else-if="dirty.length">Unsaved change</template>
+                  <template v-else-if="state === 'saved'">Saved</template>
+                  <template v-else>Range {{ sl.min }}–{{ sl.max }}%</template>
+                </span>
+                <button v-if="dirty.length" type="button" class="sx-b" :disabled="state === 'saving'" @click="reset">Undo</button>
+                <button type="button" class="sx-b pri" :disabled="!dirty.length || state === 'saving'" @click="save">{{ state === "saving" ? "Saving…" : "Save" }}</button>
               </div>
             </template>
-          </template>
-          <div class="pextra"><section class="uc now2"><h2><Icon name="activity" :size="16" />Running now</h2><div class="big"><b class="num">{{ usd(liveCost) }}</b><small>so far</small></div></section>
-            <section v-if="mix.length" class="uc"><h2><Icon name="cpu" :size="16" />By model, week</h2><div class="key"><div v-for="([n, p]) in mix" :key="n">{{ n }}<span class="sp" /><span class="num">{{ p }}%</span></div></div></section></div>
-        </div>
-        <div class="ft">Share of tracked agents' input and output tokens; cache reads are not counted. Bars are scaled to the top agent. Cost now is the agent's own running cost, shown only while it runs.</div>
-      </section>
+            <div class="sx-notes">
+              <p v-if="override" class="warn"><b>Temporary line {{ override.limit }}%</b> for both windows until {{ atText(override.until) }}<template v-if="override.why">: {{ override.why }}</template>. Your saved lines apply after that.</p>
+              <p v-if="mode && pct != null"><b>{{ mode.mode[0].toUpperCase() + mode.mode.slice(1) }} mode</b><template v-if="since"> since {{ since }}%</template>. {{ RULE[mode.mode] }}<template v-if="mode.mode !== 'reserve'"> At {{ weekLine }}% of the week heavy work stops and only chat runs.</template></p>
+              <p v-if="near" class="warn">{{ near.left }} points to {{ near.name }} mode.</p>
+              <p v-if="marks.length" class="marks">Week marks: <span v-for="m in marks" :key="m.name" :class="{ on: m.name === mode?.mode }">{{ m.name }} {{ Math.round(m.at) }}%</span></p>
+              <p v-if="sl && sl.planWindows.length === 1">This plan has no 5-hour window, so only the week has a line.</p>
+              <p v-if="reading">{{ reading }}</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="sx-sec" aria-label="By model, this week">
+          <h2 class="sx-h" style="--th:262"><Icon name="cpu" :size="14" />By model, this week</h2>
+          <div class="sx-card model">
+            <template v-if="mix.length">
+              <div class="pg-stk" aria-hidden="true"><span v-for="(m, i) in mix" :key="m.model" :style="{ flexGrow: m.share, background: colour(i) }" /></div>
+              <div class="rt-lg"><span v-for="(m, i) in mix" :key="m.model"><i :style="{ background: colour(i) }" />{{ m.model }} <b>{{ m.pct }}%</b></span></div>
+              <p class="sub">Share of the week's tokens of the {{ weekAgents }} agents listed.</p>
+            </template>
+            <p v-else class="sub">{{ d ? "No model data in this window." : "–" }}</p>
+            <p v-if="d" class="sub"><b class="num">{{ tokensText(fiveTokens) }}</b> output + input tokens in the last 5 hours.</p>
+          </div>
+        </section>
+
+        <section class="sx-sec" aria-label="Cost of live agents">
+          <h2 class="sx-h" style="--th:212"><Icon name="dollar" :size="14" />Cost of live agents<b class="cnt2">{{ live.length }}</b><span class="grow" /><span class="nt">since they started</span></h2>
+          <div class="sx-card">
+            <p v-if="!live.length" class="empty">{{ d ? "No agent runs now." : "–" }}</p>
+            <div v-for="a in live" :key="a.agent" class="sx-r pg-l"><AgentRef :name="a.agent" /><span class="sx-v"><span class="mono">{{ usd(a.costNow ?? 0) }}</span></span></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="sx-col">
+        <section class="sx-sec grow who" aria-label="Who used it">
+          <h2 class="sx-h" style="--th:172"><Icon name="users" :size="14" />Who used it<span class="grow" /><span class="nt">{{ win === "weekly" ? "Share of tokens this week" : "Share of tokens, last 5 hours" }}</span></h2>
+          <div v-if="rows.length" class="pg-colh" aria-hidden="true"><span class="pg-rk">#</span><span class="pg-nm">Agent</span><span class="pg-mc">Model</span><span class="grow">Share<span class="long"> of tracked tokens</span></span><span class="c-sh" /><span class="c-tk">Tokens</span><span class="c-tn">Turns</span><span class="c-co">Cost now</span></div>
+          <div v-more class="sx-card fd">
+            <p v-if="usage.err && !d" class="empty">Usage not available ({{ usage.err }}).</p>
+            <p v-else-if="!d" class="empty">Loading…</p>
+            <p v-else-if="!rows.length" class="empty">No agent work in this window.</p>
+            <template v-else>
+              <div v-for="r in listed" :key="r.a.agent" class="sx-r pg-l row" :class="{ small: r.share < FOLD }">
+                <span class="pg-rk">{{ r.rank }}</span>
+                <span class="pg-nm"><AgentRef :name="r.a.agent" /><StateMark v-if="r.a.live" :state="stOf(r.a)" :title="stOf(r.a)" class="state" /></span>
+                <span class="pg-mc"><span class="chip mono">{{ modelName(r.a.model) }}</span></span>
+                <div class="pg-bar" role="img" :aria-label="`${r.a.agent}: ${small1(r.share)} of tracked work`"><b :style="{ transform: scale(r.share) }" /></div>
+                <span class="pg-m c-sh">{{ small1(r.share) }}</span>
+                <span class="pg-m d c-tk">{{ tokensText(r.total) }}</span>
+                <span class="pg-m d c-tn" :title="`${r.turns} turns`">{{ r.turns }}</span>
+                <span class="pg-m c-co" :class="{ d: !r.a.live }">{{ !r.a.live ? "ended" : r.a.costNow != null ? usd(r.a.costNow) : "–" }}</span>
+              </div>
+              <button v-if="small.length" type="button" class="sx-r pg-l tab fold" :aria-expanded="open" @click="open = !open">
+                <span class="pg-rk"><Icon name="chevron-down" :size="14" :class="{ rot: open }" /></span>
+                <span class="grow">{{ open ? "Fold the small ones" : "Everyone else" }} ({{ small.length }})</span>
+                <span class="pg-m">{{ shareText(smallShare) }}</span>
+              </button>
+            </template>
+          </div>
+          <p class="sx-foot">Share of tracked agents' input and output tokens; cache reads are not counted. Bars are scaled to the top agent. Cost now is the agent's own running cost, shown only while it runs.</p>
+        </section>
+      </div>
     </div>
   </section>
 </template>
 
+<style src="../next/pagekit/pgb.css"></style>
 <style scoped>
-.ug{flex:1;min-height:0;gap:12px}
-.ph{justify-content:flex-start;gap:16px}.ph-s{color:var(--muted);font-size:14px}.ph-s b{color:var(--ink)}
-.grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:16px}
-.uc{display:grid;align-content:start;gap:10px;padding:18px 20px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);min-width:0}
-.uc h2{display:flex;gap:8px;align-items:center;margin:0;font:600 14px/1.3 var(--body)}
-.uc h2 small{font-weight:400;color:var(--muted);font-size:13px}
-.sp{flex:1}
-.big{display:flex;align-items:baseline;gap:6px}.big b{font:600 44px/1 var(--mono)}.big small{font:400 15px/1 var(--body);color:var(--muted)}
-.mt{position:relative;height:10px;border-radius:5px;background:var(--track)}
-.mt i{position:absolute;inset:0 auto 0 0;border-radius:5px;background:var(--on);transition:width .45s cubic-bezier(.2,.8,.2,1)}.mt i.hot{background:var(--bad)}
-.tk{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--ink);opacity:.45}
-.mk{position:relative;height:32px;font-size:12px;color:var(--muted)}
-.mk>span{position:absolute;top:0;transform:translateX(-50%);text-align:center;line-height:1.3;white-space:nowrap}.mk>span.on{color:var(--ink);font-weight:600}
-.rule{margin:0;color:var(--muted);font-size:13px;line-height:1.45}.rule b{color:var(--ink)}.rule.warn{color:var(--warn)}.pad{padding:16px 20px}
-.mix{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px}.mix i{display:block;height:100%;background:var(--ink);transition:width .45s cubic-bezier(.2,.8,.2,1)}
-.key{display:grid;gap:6px;font-size:13px;text-transform:capitalize}.key div{display:flex;gap:8px;align-items:center}.key i{width:10px;height:10px;border-radius:3px;background:var(--ink)}
-.who{grid-column:1/4;grid-template-rows:auto minmax(0,1fr) auto;gap:0;padding:0;overflow:hidden}
-.who>h2{padding:16px 20px 12px}
-.tb{overflow:auto;overscroll-behavior:contain;min-height:0}
-.row{display:grid;grid-template-columns:28px minmax(140px,1.2fr) 120px minmax(160px,2fr) 84px 72px 84px;gap:14px;align-items:center;padding:9px 20px;border:0;border-top:1px solid var(--hair);font-size:14px;width:100%;text-align:left;background:none;color:var(--ink)}
-.row.hd{color:var(--muted);font-size:12px;position:sticky;top:0;background:var(--panel);z-index:1}
-.n{color:var(--muted);font:12px var(--mono);display:flex}.n :deep(.rot){transform:rotate(180deg)}
-.nm{display:flex;gap:8px;align-items:center;font-weight:600;min-width:0;overflow-wrap:anywhere}
-.st{width:8px;height:8px;border-radius:50%;flex:none;background:var(--off);opacity:.6}.st.on{background:var(--on);opacity:1}
-.r{text-align:right}.mu{color:var(--muted);font-size:12px}
-.tag{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--soft);font:12px/1.4 var(--mono);color:var(--muted);overflow-wrap:anywhere}
-.bar{display:flex;gap:10px;align-items:center}.mtr{flex:1;height:8px;border-radius:4px;background:var(--track);overflow:hidden}.mtr i{display:block;height:100%;border-radius:4px;background:var(--chrome);transition:width .45s cubic-bezier(.2,.8,.2,1)}
-.row.oth{color:var(--muted)}button.row{cursor:pointer;font-family:inherit}button.row:focus-visible{outline:2px solid var(--on);outline-offset:-2px}
-.ft{padding:10px 20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
-.seg{display:inline-grid;grid-auto-flow:column;gap:2px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--track)}
-.seg button{min-height:30px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:600 12px/1 var(--body);cursor:pointer}
-.seg button.on{background:color-mix(in srgb,var(--ink) 13%,transparent);color:var(--ink)}.seg button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
-.pextra{display:none}
-@media (max-width:1279px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.uc:first-child{grid-column:1/3}.now,.mdl{grid-column:auto}.who{grid-column:1/3}
-  .row{grid-template-columns:24px minmax(110px,1.2fr) 96px minmax(100px,1.5fr) 64px 56px 72px;gap:10px}}
+.seg-w{width:148px}
+.ug .two{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}
+.sx-r label{display:block}
+.val{display:inline-flex;align-items:baseline;justify-content:center}
+.val input{width:3ch;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:right;appearance:textfield;-moz-appearance:textfield}
+.val input::-webkit-inner-spin-button,.val input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.marks{display:flex;flex-wrap:wrap;gap:4px 12px}.marks span.on{font-weight:600;color:var(--an-ink)}
+.model{gap:12px;padding:16px}
+.sub{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}.sub b{font-weight:600;color:var(--an-ink)}
+.sx-col>.sx-sec.who{min-height:0}
+.who{container-type:inline-size}
+@container (max-width:960px){.long{display:none}}
+.pg-colh .pg-rk{font:inherit}.pg-colh .pg-mc,.pg-colh .pg-nm{display:block}
+.pg-mc{width:92px}
+.pg-nm{align-items:center;gap:6px}
+.state{flex:none}
+.c-sh{flex:none;width:44px}.c-tk{flex:none;width:52px;text-align:right}.c-tn{flex:none;width:40px;text-align:right}.c-co{flex:none;width:64px;text-align:right}
+.fold{width:100%;color:var(--an-sx-soft);cursor:pointer}
+.row.small{color:var(--an-sx-soft)}
+.fold .icon{transition:transform var(--an-dur-hover)}.rot{transform:rotate(180deg)}
+@container (max-width:660px){.pg-mc,.c-tn{display:none}.pg-nm{width:170px}}
 @media (max-width:760px){
-  .ph{display:none}
-  .grid{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:12px}
-  .uc:first-child,.who{grid-column:auto}.now,.mdl{display:none}
-  .big b{font-size:40px}
-  .row{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 14px}
-  .row.hd,.n,.row>:nth-child(3),.row>:nth-child(n+6){display:none}
-  .row .nm{grid-column:1;grid-row:1}.row>:nth-child(5){grid-column:2;grid-row:1}
-  .row .bar{grid-column:1/3;grid-row:2}
-  .row.oth{grid-template-columns:minmax(0,1fr) auto}.row.oth>span:empty{display:none}.row.oth .nm{grid-row:1}.row.oth>:nth-child(4){grid-column:2;grid-row:1}
-  .pextra{display:grid;gap:12px;padding:12px 14px}
+  .seg-w{width:100%}
+  .pg-colh{display:none}
+  .row{flex-wrap:wrap;gap:6px 10px;padding:10px 14px}
+  .row .pg-rk,.row .pg-mc,.row .c-tn,.row .c-co{display:none}
+  .row .pg-nm{width:auto;flex:1}
+  .row .pg-bar{order:5;flex-basis:100%}
+  .pg-step button{width:44px;height:44px}.pg-step{height:44px}
 }
+@media (prefers-reduced-motion:reduce){.fold .icon{transition:none}}
 </style>

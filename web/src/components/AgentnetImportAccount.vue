@@ -6,7 +6,8 @@ import { onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { api, toast } from "../ui/api";
 
-const props = defineProps<{ setup?: boolean }>();
+// "rows": the same account as the Settings page's rows (canvas Settings, inside the Director card).
+const props = defineProps<{ setup?: boolean; rows?: boolean }>();
 const emit = defineEmits<{ next: []; skip: []; back: [] }>();
 interface Account { id: string; kind: string; added: number; agents: number }
 const list = ref<Account[] | null>(null), loadErr = ref(""), err = ref(""), saving = ref(false), removing = ref(""), copied = ref(false);
@@ -34,7 +35,25 @@ defineExpose({ hasAccount: () => !!main() });
 </script>
 
 <template>
-  <div class="ac">
+  <template v-if="props.rows">
+    <div class="sx-r">
+      <span class="ac-k"><span class="k">Claude token</span><span class="s">{{ list === null ? "Checking for a saved account…" : main() ? `Saved ${when(main()!.added)}${main()!.agents ? `, used by ${main()!.agents} ${main()!.agents === 1 ? "agent" : "agents"}` : ""}. It is never shown again.` : "One token signs in every agent." }}</span></span>
+      <span class="sx-v">
+        <button v-if="main()" type="button" class="sx-b dng" :disabled="removing === 'main'" @click="remove('main')">{{ removing === "main" ? "Removing…" : "Remove" }}</button>
+        <template v-else><code class="mono">claude setup-token</code><button type="button" class="sx-b ico" :aria-label="copied ? 'Copied' : 'Copy command'" @click="copy"><Icon :name="copied ? 'check' : 'copy'" :size="14" /></button></template>
+      </span>
+    </div>
+    <div v-for="a in (list ?? []).filter((x) => x.id !== 'main')" :key="a.id" class="sx-r">
+      <span class="ac-k"><span class="k mono">{{ a.id }}</span><span class="s">added {{ when(a.added) }}</span></span>
+      <span class="sx-v"><button type="button" class="sx-b dng" :disabled="removing === a.id" @click="remove(a.id)">Remove</button></span>
+    </div>
+    <form v-if="list !== null && !main()" class="sx-r" autocomplete="off" @submit.prevent="save">
+      <input ref="field" class="sx-in" type="password" name="ac-token" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the token it prints" aria-label="Paste the token it prints" :aria-invalid="!!err" aria-describedby="ac-err" />
+      <button type="submit" class="sx-b" :disabled="saving">{{ saving ? "Saving…" : "Save" }}</button>
+    </form>
+    <p v-show="err || loadErr" id="ac-err" class="ac-err ac-pad" role="alert">{{ err || loadErr }}</p>
+  </template>
+  <div v-else class="ac">
     <p class="ac-t">Every agent gets its own Claude settings inside the agentnet folder. They all sign in with this one token.</p>
     <template v-if="list === null"><p class="ac-t sm" role="status"><Icon name="loader" :size="13" class="spin" /> Checking for a saved account…</p></template>
     <template v-else-if="main()">
@@ -72,6 +91,7 @@ defineExpose({ hasAccount: () => !!main() });
 
 <style scoped>
 .ac{display:grid;gap:12px;min-width:0}.ac *{min-width:0}
+.ac-k{min-width:0}.ac-pad{padding:0 16px 10px}
 .ac-t{margin:0;font-size:13.5px;line-height:1.45}.ac-t.sm{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--muted)}
 .ac-steps{margin:0;padding:0 0 0 20px;display:grid;gap:12px;font-size:13.5px}.ac-steps li{display:grid;gap:6px}.ac-steps label{font-weight:600}
 .ac-cmd{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--track)}

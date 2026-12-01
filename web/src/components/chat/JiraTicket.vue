@@ -69,7 +69,7 @@ const statusTone = (s: string) => (/done|closed|resolved/i.test(s) ? "done" : /p
             <dt>{{ f.label }}</dt>
             <dd>
               <template v-if="f.kind"><span class="jt-k s" :style="{ background: KIND[f.kind].bg }"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="KIND[f.kind].path" :fill="f.kind === 'task' || f.kind === 'subtask' ? 'none' : '#fff'" stroke="#fff" :stroke-width="f.kind === 'task' || f.kind === 'subtask' ? 2.2 : 0" stroke-linecap="round" stroke-linejoin="round" /></svg></span>{{ f.text }}</template>
-              <template v-else-if="f.who"><DotTile v-if="f.text" size="sm" state="idle" :hue="hue(f.text)" :pattern="dots(f.text)" />{{ f.text ?? "" }}<span v-if="!f.text" class="jt-un"><i />Unassigned</span></template>
+              <template v-else-if="f.who"><DotTile v-if="f.text" :hue="hue(f.text)" :pattern="dots(f.text)" />{{ f.text ?? "" }}<span v-if="!f.text" class="jt-un"><i />Unassigned</span></template>
               <template v-else-if="f.labels"><Chip v-for="l in f.labels" :key="l" tone="plain" :text="l" /></template>
               <template v-else-if="f.label === 'Priority'"><span v-if="f.text" class="jt-pr" :style="{ color: prioTone }"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PRIO[ticket.priority!]" /></svg>{{ f.text }}</span><span v-else class="jt-mute">Not set</span></template>
               <template v-else>{{ f.text }}</template>
@@ -78,7 +78,7 @@ const statusTone = (s: string) => (/done|closed|resolved/i.test(s) ? "done" : /p
         </dl>
         <dl v-if="ticket.links.length" class="jt-l">
           <dt>Linked issues</dt>
-          <dd><span v-for="l in ticket.links" :key="l.rel + l.key">{{ l.rel }} <Chip tone="jira" icon="circle-dot" :text="l.title ? l.key + ' ' + l.title : l.key" /></span></dd>
+          <dd><span v-for="l in ticket.links" :key="l.rel + l.key">{{ l.rel }} <Chip tone="jira" :text="l.title ? l.key + ' ' + l.title : l.key" /></span></dd>
         </dl>
       </div></div>
     </div>

@@ -178,7 +178,7 @@ export function autoAnswer(d: AnswerDeps = realAnswer): "theme" | "continue" | "
   return null;
 }
 
-export interface LaunchDeps { now: () => number; hasSession: (s: string) => boolean; capture: (s: string) => string; helloAt: () => number | null; /** true/false: does a claude process under the session's pane carry a non-empty --plugin-dir; null = cannot tell */ pluginLoaded?: (s: string) => boolean | null }
+export interface LaunchDeps { now: () => number; hasSession: (s: string) => boolean; capture: (s: string) => string; helloAt: () => number | null; /** a director said hello after `since`, even if it is gone now */ ran?: (since: number) => boolean; /** true/false: does a claude process under the session's pane carry a non-empty --plugin-dir; null = cannot tell */ pluginLoaded?: (s: string) => boolean | null }
 export const PLUGIN_CHECK_MS = 15_000;
 /** Pure: from `ps -ax -o pid=,ppid=,args=` rows, does a descendant of `root` run claude with a non-empty --plugin-dir? null when no claude process is found. */
 export function pluginInPs(rows: string, root: number): boolean | null {
@@ -197,7 +197,8 @@ const realPluginLoaded = (s: string, t: Tmux = realTmux): boolean | null => {
 const capturePane = (s: string, t: Tmux = realTmux): string => { const r = t.run(["capture-pane", "-p", "-t", `=${s}:`]); return r.code === 0 ? r.out : ""; };
 /** Latest connectedAt of a live root agent or of the setup scan. */
 const rootHelloAt = (): number | null => { const r = all().filter((a) => (a.name === "root" || a.name === "setup-scan") && a.life === "live").map((a) => a.connectedAt ?? 0); return r.length ? Math.max(...r) : null; };
-const real: LaunchDeps = { now: Date.now, hasSession: (s) => tmuxHas(s), capture: (s) => capturePane(s), helloAt: rootHelloAt, pluginLoaded: (s) => realPluginLoaded(s) };
+const rootRan = (since: number): boolean => all().some((a) => (a.name === "root" || a.name === "setup-scan") && (a.connectedAt ?? 0) >= since);
+const real: LaunchDeps = { now: Date.now, hasSession: (s) => tmuxHas(s), capture: (s) => capturePane(s), helloAt: rootHelloAt, ran: rootRan, pluginLoaded: (s) => realPluginLoaded(s) };
 
 /** What to do about the output of a director that died. */
 export function deathHint(out: string): string | undefined {
@@ -214,6 +215,7 @@ export function launchView(d: LaunchDeps = real): Launch {
   const base = { startedAt, deadlineAt, sessionName: session };
   const hello = d.helloAt();
   if (hello !== null && hello >= startedAt) return { ...base, state: "connected", stage: "hello" }; // a root that was live before the flow does not count
+  if (d.ran?.(startedAt)) return { state: "idle", startedAt: null, deadlineAt: null, stage: null, sessionName: null }; // it started fine and exited later: not a failed launch
   if (cur.failed) return { ...base, state: "failed", stage: "session", error: cur.failed };
   const age = d.now() - startedAt;
   if (!d.hasSession(session)) {

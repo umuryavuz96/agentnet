@@ -68,10 +68,10 @@ Run `bin/agentnet update`. It moves a git install to the newest release tag on `
 If any step after the checkout fails, agentnet goes back to the commit and the web build it had before, restarts, and
 says why. Store migrations stay automatic. `bin/agentnet update --check` only says whether a newer release exists.
 
-The web app shows an **Update vX.Y.Z** pill in the header when a newer release is out. It opens the changelog and an
-**Update now** button, shows each step as it runs, reconnects by itself after the restart and offers a reload. The button
-works when agentnet runs as the launchd or systemd service of this checkout. Otherwise the sheet shows the terminal
-command instead.
+When a newer release is out, the web app shows it under **Updates** in Settings, with the changelog and an update
+button. It shows each step as it runs, reconnects by itself after the restart and offers a reload. The button works when
+agentnet runs as the launchd or systemd service of this checkout. Otherwise it shows the terminal command instead. The
+web app also shows it as an **Update vX.Y.Z** pill.
 
 Optional automatic updates: set `AGENTNET_AUTO_UPDATE=1`. They run once a day in the quiet hour, only when no agent is
 working, and use the same path and rollback. A release that was rolled back is skipped until a newer one comes out.
@@ -99,6 +99,9 @@ The parts:
 - **Service**: a small local server (Bun, Hono, SQLite) on `127.0.0.1:3096`.
 - **Web app**: agents map (teams as trees) and cards, chat, tasks, teams, background jobs, decision notes and search,
   scores, usage, hooks, personas, model routing. Stop, close or run a schedule from an agent's panel.
+  Plan usage (5-hour and week) comes from Claude Code's status line: [set it up](docs/usage.md). agentnet reads no
+  Claude login token. A second set of screens in the style of the Mac app is under `#/next/<page>`
+  ([docs/desktop-next](docs/desktop-next/README.md)); a chat uses its new chat view.
 - **Claude Code plugin**: gives each agent the `mcp__agentnet__*` tools: `send`, `inbox`, `report`, `plan_set`,
   `step_done`, `step_add`, `step_drop`, `job_open`, `team_send`, `team_tasks`, `trail_search`, `set_status` (the older
   `task_add`, `task_start`, `task_done` still work). The root agent also gets `spawn`, `despawn`, `list_agents`,

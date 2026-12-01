@@ -10,6 +10,14 @@ describe("chips and coloured text", () => {
     expect(mdParse(long)).not.toContain("cx-chip");
     expect(mdParse(":nope[x]")).not.toContain("cx-chip");
   });
+  test("a value colours its plus and minus words, a tag is a tag, a key chip is one cap per key", () => {
+    const html = mdParse(":val[+3 −1] :tag[P1] :key[⌘ K]");
+    expect(html).toContain('class="cx-u">+3<');
+    expect(html).toContain('class="cx-d">−1<');
+    expect(html).toContain("cx-tag");
+    expect(html.match(/cx-kbd/g)).toHaveLength(2);
+    expect(mdParse(":skip[Skipped] :mark[<look>]")).toContain('<span class="cx-hl look">&lt;look&gt;</span>');
+  });
   test("==text== inline is coloured, alone on a line it is the key line", () => {
     expect(mdParse("so ==the rail== here")).toContain('<span class="cx-hl">the rail</span>');
     const k = mdParse("==One thing needs you.==");
@@ -24,9 +32,26 @@ describe("reference chips", () => {
     for (const t of ["#8931", "step 1.2", "job 14", "PR #12", "839475a"]) expect(h).toContain(`<b>${t}</b>`);
     expect(h.match(/cx-ref/g)?.length).toBe(5);
   });
+  test("a pull request's own page is its chip, naming the repository", () => {
+    for (const text of ["https://github.com/o/r/pull/12", "[PR #12](https://github.com/o/r/pull/12)"]) {
+      const h = mdParse(`see ${text} now`);
+      expect(h).toContain('<a class="cx-chip cx-ref" href="https://github.com/o/r/pull/12" target="_blank" rel="noopener noreferrer" data-ref="pr" data-id="12" data-repo="o/r" data-fetch="pr">');
+      expect(h).toContain("<b>o/r#12</b>");
+      expect(h.match(/cx-ref/g)?.length).toBe(1);
+    }
+    // a file or comment inside a pull request is its chip too; code stays code
+    for (const text of ["https://github.com/o/r/pull/12/files", "https://github.com/o/r/pull/12#issuecomment-1"]) expect(mdParse(text)).toContain('data-ref="pr" data-id="12" data-repo="o/r"');
+    expect(mdParse("`https://github.com/o/r/pull/12`")).not.toContain("data-repo");
+  });
+  test("a backticked branch is a branch chip; a path with a file ending stays a file", () => {
+    for (const b of ["main", "feat/desktop-updater", "fix/map-chips-logos", "agentnet/mcl"]) expect(codespanKind(b)).toBe("branch");
+    expect(codespanKind("fix/a.ts")).toBe("file");
+    expect(codespanKind("web/src/next")).toBe("file");
+    expect(mdParse("on `feat/x`")).toContain('data-ref="branch" data-id="feat/x"');
+  });
   test("too long or glued ids stay plain", () => {
     const h = mdParse("not #99999999 and abc#12 and https://x.dev/p#12");
-    expect(h).not.toContain("cx-ref");
+    expect(h.match(/data-ref="\w+"/g)).toEqual(['data-ref="link"']); // the address alone: no message chip
   });
   test("backticks: path stays plain code until the file check, code stays code", () => {
     const h = mdParse("see `web/src/chatBlocks.ts:47`");
@@ -76,12 +101,12 @@ describe("code block", () => {
 
 describe("plain text is unchanged", () => {
   test("no markers, same output as before", () => {
-    expect(mdParse("Hello **world**, a [link](https://example.com).\n\n- a\n- b")).toBe(
-      '<p>Hello <strong>world</strong>, a <a href="https://example.com" target="_blank" rel="noopener noreferrer">link</a>.</p>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n');
+    expect(mdParse("Hello **world**, a [mail](mailto:a@example.com).\n\n- a\n- b")).toBe(
+      '<p>Hello <strong>world</strong>, a <a href="mailto:a@example.com" target="_blank" rel="noopener noreferrer">mail</a>.</p>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n');
   });
 });
 
-describe("file check, Jira keys, picture paths", () => {
+describe("file check, picture paths", () => {
   // A tiny stand-in for the two DOM calls checkFileChips makes.
   const fakeRoot = (paths: string[]) => {
     const els = paths.map((p) => ({ dataset: { pq: p } as Record<string, string>, isConnected: true, outerHTML: `<code>${p}</code>` }));
@@ -106,15 +131,9 @@ describe("file check, Jira keys, picture paths", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(a.els[0]!.outerHTML).toBe("<code>x/y.ts</code>");
   });
-  test("Jira key in prose is a jira chip; look-alikes stay text", () => {
-    expect(mdParse("Filed AGN-388 for the rail.")).toContain('<span class="cx-chip cx-jira">');
-    expect(mdParse("Filed AGN-388 for the rail.")).toContain("<b>AGN-388</b>");
-    expect(mdParse("see (AGN-412) and AGN-9")).toMatch(/\(<span class="cx-chip cx-jira">.*AGN-412.*\).*AGN-9/);
-    for (const t of ["UTF-8 text", "a UTF-8 text", "uses SHA-256", "see CVE-2024-1234", "xAGN-12", "A-1", "ABCDEFGHIJK-1", "file BRIEF-2026-11-23.md"]) expect(mdParse(t)).not.toContain("cx-jira");
-  });
   test("a local picture in a sentence is a checked path; a web picture stays a link", () => {
     expect(mdParse("see ![The chat](docs/shot.png) here")).toContain('data-pq="docs/shot.png"');
-    expect(mdParse("see ![x](https://e.com/a.png)")).toContain('<a href="https://e.com/a.png"');
+    expect(mdParse("see ![x](https://e.com/a.png)")).toContain('<a class="cx-chip cx-ref" href="https://e.com/a.png"');
   });
   test("bold words opening a paragraph are marked as the lead; bold later is plain", () => {
     expect(mdParse("**Build passed** Typecheck is clean.")).toBe('<p><strong class="cx-lead">Build passed</strong> Typecheck is clean.</p>\n');

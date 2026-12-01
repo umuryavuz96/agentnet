@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const { pickFolder, triageState, directorCommand, checkDir, startDirector, sq, SESSION, composeDirectorPrompt, writeDirectorPrompt, ensureDirectorHome, writeScanMarker, killScanSession, scanMarkerPath } = await import("./director");
@@ -13,7 +13,7 @@ describe("director setup", () => {
   test("sq quotes a quote", () => expect(sq("a'b")).toBe(`'a'\\''b'`));
   test("command joins as root and starts claude with the plugin", () => {
     const c = directorCommand("/tmp/my proj", { repo: "/r", port: 3096, host: "127.0.0.1", rootToken: "/h/run/root.token" });
-    expect(c).toBe(`cd '/tmp/my proj' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/h/run/root.token' '/r/scripts/agentnet-join.sh' root Director '/tmp/my proj')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD"`);
+    expect(c).toBe(`cd '/tmp/my proj' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/h/run/root.token' '/r/scripts/agentnet-join.sh' root Director '/tmp/my proj')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion`);
   });
   test("a non-default port is carried in AGENTNET_URL", () => {
     expect(directorCommand("/x", { repo: "/r", port: 4321, host: "127.0.0.1", rootToken: "/t" })).toContain(`eval "$(AGENTNET_ROOT_TOKEN_FILE='/t' AGENTNET_URL='http://127.0.0.1:4321/api/v1/agentnet' '/r/scripts/agentnet-join.sh' root`);
@@ -139,7 +139,7 @@ describe("director modes", () => {
   const o = { repo: "/r", port: 3096, host: "127.0.0.1", promptFile: "/p/d.md", rootToken: "/t" };
   test("adopt: workspace cwd, prompt file, no --add-dir", () => {
     const c = directorCommand("/w", { ...o, mode: "adopt" });
-    expect(c).toBe(`cd '/w' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/t' '/r/scripts/agentnet-join.sh' root Director '/w')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD" --append-system-prompt-file '/p/d.md'`);
+    expect(c).toBe(`cd '/w' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/t' '/r/scripts/agentnet-join.sh' root Director '/w')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --append-system-prompt-file '/p/d.md'`);
     expect(c).not.toContain("--add-dir");
   });
   test("clean: own home as cwd, workspace via --add-dir", () => {
@@ -154,6 +154,13 @@ describe("director modes", () => {
     expect(c.endsWith(" -n scan 'Begin the scan.'")).toBe(true);
     expect(c).toContain("--setting-sources user --strict-mcp-config"); // D6/D9: no project settings, hooks or MCP approval
     expect(c.indexOf("--setting-sources")).toBeLessThan(c.indexOf("'Begin the scan.'")); // D8: the prompt is the last argument
+  });
+  test("every director mode is told about the chat: choices block, the guide once", () => {
+    for (const mode of ["clean", "adopt", "scan"] as const) {
+      const p = composeDirectorPrompt({ mode, workspace: "/w" });
+      expect(p).toContain("The owner talks to you in the agentnet chat. Call `agentnet_chat_guide` once at start.");
+      expect(p).toContain("reply with a `choices` block (a fenced `ui` block) or plain text");
+    }
   });
   test("precedence block only in adopt, placeholders filled", () => {
     const a = composeDirectorPrompt({ mode: "adopt", workspace: "/w", repos: ["/w/ios"], souls: ["ios"] });
@@ -227,5 +234,26 @@ describe("director command in a real shell", () => {
       const r = await run(directorCommand(dir, { mode: "adopt", repo, port: srv.port, host: "127.0.0.1" }), { http_proxy: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", AGENTNET_URL: "" });
       expect(r.out).toMatch(/CLAUDE-RAN --plugin-dir \/\S*plugin/);
     } finally { srv.stop(true); }
+  });
+});
+
+describe("a launcher in config/director.json starts the director its owner's way", () => {
+  const { directorLauncher } = require("./rootRestart") as typeof import("./rootRestart");
+  const home = mkdtempSync(join(tmpdir(), "launch-")), bin = join(home, "my launch.command"), cfg = (v: unknown) => { mkdirSync(join(home, "config"), { recursive: true }); writeFileSync(join(home, "config", "director.json"), JSON.stringify(v)); };
+  writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
+  const start = (opts: Parameters<typeof startDirector>[4]) => { const calls: string[][] = []; const r = startDirector(home, (c, a) => { calls.push([c, ...a]); return { status: 0 }; }, all, () => false, { root: home, hasTranscript: () => true, ...opts }); return { r, cmd: calls[0]?.[calls[0].indexOf("-c", calls[0].indexOf("sh")) + 1] ?? "" }; };
+  test("Start fresh runs the launcher alone, Resume adds --resume", () => {
+    cfg({ launcher: bin });
+    expect(directorLauncher(home)).toBe(bin);
+    expect(start({}).cmd).toBe(`exec ${sq(bin)}`);
+    expect(start({ resume: "11111111-2222" }).cmd).toBe(`exec ${sq(bin)} '--resume' '11111111-2222'`);
+  });
+  test("no config, a bad path or a missing file: the built-in command", () => {
+    for (const v of [{}, { launcher: "relative/x" }, { launcher: join(home, "gone") }, { launcher: 5 }]) { cfg(v); expect(directorLauncher(home)).toBeNull(); }
+    expect(start({}).cmd).toContain(`claude --plugin-dir "$AGENTNET_MOD"`);
+  });
+  test("setup modes never use it", () => {
+    cfg({ launcher: bin });
+    expect(start({ mode: "clean" }).cmd).toContain(`claude --plugin-dir`);
   });
 });

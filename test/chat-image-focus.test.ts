@@ -1,6 +1,6 @@
 // Owner 8402: "tapping on images preview opens it on another tab instead it should just expand into page center and focus".
-// The four chat picture previews keep a real href (middle/cmd-click still opens a tab) but a plain click opens FocusView.
-// No DOM harness here: plainClick is checked directly and the four sites are checked in the source.
+// The chat picture previews keep a real href (middle/cmd-click still opens a tab) but a plain click opens FocusView.
+// No DOM harness here: plainClick is checked directly and the preview sites are checked in the source.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,10 +31,11 @@ test("a plain click on a preview does not navigate: the default is prevented and
   expect(pf2.pic.value).toBe(null);
 });
 
-test("all four previews open FocusView and keep a real href", () => {
-  const sites = [read("ChatWork.vue"), read("ChatBlock.vue"), read("AgentnetChat.vue")];
+test("every preview opens FocusView and keeps a real href", () => {
+  const sites = [read("ChatBlock.vue"), read("../next/chat/OwnerBubble.vue")];
   const anchors = sites.flatMap((s) => s.match(/<a [^>]*role="button" aria-haspopup="dialog"[^>]*>/g) ?? []);
-  expect(anchors.length).toBe(4);
+  expect(anchors.length).toBe(2);
   for (const a of anchors) { expect(a).toMatch(/:href="/); expect(a).toMatch(/@click="/); }
-  for (const s of sites) expect(s).toMatch(/<FocusView v-if="pf\.pic\.value"/);
+  expect(read("../next/chat/OwnerBubble.vue")).toMatch(/@click="ctx\.openPicture\(/);
+  for (const s of [read("ChatBlock.vue"), read("../next/chat/ChatBody.vue")]) expect(s).toMatch(/<FocusView v-if="pf\.pic\.value"/);
 });

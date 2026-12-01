@@ -1,0 +1,41 @@
+/* The split's view transition (split/useSplit.ts), shared by the new screens' shell and the old Agents page
+   (components/ChatDock.vue). Each names its page box an-split-page and its chat box an-split-pane while it runs. */
+::view-transition-group(an-split-page),::view-transition-group(an-split-pane),::view-transition-group(an-split-insp){animation-duration:var(--an-dur-slide);animation-timing-function:var(--an-ease-slide)}
+::view-transition-group(an-split-page){overflow:clip}
+/* the Agents page's details panel (components/ChatDock.vue) is the split's right pane: it slides like the chat, over a
+   chat that comes or goes beside it. A pane that stays and changes width is drawn once, at its own size. */
+::view-transition-group(an-split-insp){z-index:2}
+::view-transition-group(an-split-pane){overflow:clip}
+::view-transition-old(an-split-pane):not(:only-child),::view-transition-old(an-split-insp):not(:only-child){display:none}
+::view-transition-new(an-split-pane):not(:only-child),::view-transition-new(an-split-insp):not(:only-child){animation:none;mix-blend-mode:normal;height:100%;width:auto;object-fit:none;object-position:left top}
+::view-transition-new(an-split-insp):only-child{animation:an-pane-in var(--an-dur-slide) var(--an-ease-slide) both}
+::view-transition-old(an-split-insp):only-child{animation:an-pane-out var(--an-dur-slide) var(--an-ease-slide) both}
+/* only the new page is drawn, at its own size: two layouts cross-fading over each other showed every line twice */
+::view-transition-old(an-split-page){display:none}
+::view-transition-new(an-split-page){animation:none;mix-blend-mode:normal;height:100%;width:auto;object-fit:none;object-position:left top}
+::view-transition-new(an-split-pane):only-child{animation:an-pane-in var(--an-dur-slide) var(--an-ease-slide) both}
+::view-transition-old(an-split-pane):only-child{animation:an-pane-out var(--an-dur-slide) var(--an-ease-slide) both}
+@keyframes an-pane-in{from{transform:translateX(calc(100% + var(--an-space-page-sides)))}to{transform:none}}
+@keyframes an-pane-out{from{transform:none}to{transform:translateX(calc(100% + var(--an-space-page-sides)))}}
+/* Reduce Motion: no travel. The sides take their places at once and the pane fades (ChatSplit.swift crossfade). */
+@media (prefers-reduced-motion:reduce){
+  ::view-transition-group(an-split-page),::view-transition-group(an-split-pane),::view-transition-group(an-split-insp){animation:none}
+  ::view-transition-new(an-split-pane):only-child,::view-transition-new(an-split-insp):only-child{animation:an-pane-show .2s ease-in-out both}
+  ::view-transition-old(an-split-pane):only-child,::view-transition-old(an-split-insp):only-child{animation:an-pane-show .2s ease-in-out reverse both}
+}
+@keyframes an-pane-show{from{opacity:0}to{opacity:1}}
+/* Full chat (useSplit.ts, owner 9858): it grows from the divider over the page and goes back to it. Each state's pane
+   has its own name, so neither is stretched into the other; only transform and opacity move. Reduce Motion runs no
+   transition at all. */
+::view-transition-group(an-chat-side),::view-transition-group(an-chat-full){animation:none}
+::view-transition-group(an-chat-full){z-index:1}
+::view-transition-new(an-chat-side){animation:an-side-in var(--an-dur-slide) linear both}
+::view-transition-old(an-chat-side){animation:an-side-out var(--an-dur-slide) linear both}
+::view-transition-new(an-chat-full){animation:an-full-in var(--an-dur-slide) var(--an-ease-slide) both}
+::view-transition-old(an-chat-full){animation:an-full-out var(--an-dur-slide) var(--an-ease-slide) both}
+.an-vt-full::view-transition-old(root),.an-vt-full::view-transition-new(root){animation-duration:var(--an-dur-slide)}
+/* one copy of the text at a time: the leaving one is almost gone before the arriving one shows */
+@keyframes an-side-out{25%,to{opacity:0}}
+@keyframes an-side-in{from,25%{opacity:0}}
+@keyframes an-full-in{from{transform:translateX(var(--an-full-shift));opacity:0}15%{opacity:0}55%{opacity:1}}
+@keyframes an-full-out{15%{opacity:1}55%{opacity:0}to{transform:translateX(var(--an-full-shift));opacity:0}}

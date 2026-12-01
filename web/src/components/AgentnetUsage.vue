@@ -32,7 +32,7 @@ const winInfo = computed(() => d.value?.windows[win.value] ?? null);
 const head = computed(() => {
   const w = winInfo.value; if (!w) return "";
   if (win.value === "weekly") { const t = w.resetsAt ? Date.parse(w.resetsAt) : NaN; return `${w.accountPct != null ? Math.round(w.accountPct) + "% of the plan used" : "plan share unknown"}${Number.isFinite(t) ? " · resets in " + dur(t - net.now) : ""}`; }
-  return "No 5-hour limit on this plan · rolling sum";
+  return `${w.accountPct != null ? Math.round(w.accountPct) + "% of the 5-hour window used" : "no 5-hour reading"} · rolling sum`;
 });
 const turns = (a: UsageAgent) => a[win.value].turns;
 const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

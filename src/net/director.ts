@@ -11,25 +11,28 @@ import type { Hono } from "hono";
 import { HOST, PORT, ROOT } from "../core/config";
 import { soulsDir } from "../core/layout";
 import { problem, type Env } from "../core/http";
-import { logEvent } from "../core/logger";
-import { all, flush, forgetByName, live } from "./store";
+import { audit, logEvent } from "../core/logger";
+import { directorLauncher, launcherCommand, restartRoot, restarting, restartState } from "./rootRestart";
+import { all, flush, forgetByName, get, live } from "./store";
 import { byName, retireAgent } from "./routes";
-import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootPid, rootSession, type Tmux } from "./windows";
+import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootPid, rootSession, type Tmux } from "./windows";
 import { listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
-import { answerDialog, clearLaunch, launchView, markLaunch } from "./launch";
+import { answerDialog, clearLaunch, launchView, markLaunch, type Launch } from "./launch";
 import { acceptTrust } from "./claude-trust";
-import { DEFAULT_ACCOUNT } from "./accounts";
-import { agentConfigDir, prepareConfig, usesOwnDir } from "./agent-config";
-const shq = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
+import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
+import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
+import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "./signin";
 
 export const REPO = join(import.meta.dir, "..", "..");
 /** The director runs in the root agent's tmux session, so Open window on root finds it. */
 export const SESSION = rootSession();
 
 export interface Tools { bun: boolean; claude: boolean; tmux: boolean; python3: boolean }
-export const tools = (): Tools => ({ bun: !!process.versions.bun, claude: !!Bun.which("claude"), tmux: !!Bun.which("tmux"), python3: !!Bun.which("python3") });
+/** The PATH the process started with, then today's: Bun.which alone never sees the install folders the first-run checklist adds. */
+const onPath = (bin: string) => !!(Bun.which(bin) ?? Bun.which(bin, { PATH: process.env.PATH ?? "" }));
+export const tools = (): Tools => ({ bun: !!process.versions.bun, claude: onPath("claude"), tmux: onPath("tmux"), python3: onPath("python3") });
 
 /** POSIX single-quote: safe for any string, newlines included. */
 export const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -51,7 +54,8 @@ export function directorCommand(dir: string, o: CommandOpts = {}): string {
   const url = `AGENTNET_ROOT_TOKEN_FILE=${sq(rootToken)} ` + (port === 3096 && host === "127.0.0.1" ? "" : `AGENTNET_URL=${sq(`http://${host}:${port}/api/v1/agentnet`)} `);
   // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
   const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${sq(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${sq(p)})" && [ -n "$AGENTNET_MOD" ]`;
-  const tail = `claude --plugin-dir "$AGENTNET_MOD"${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
+  // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.
+  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
   if (mode === "clean") return `cd ${sq(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""} --add-dir ${sq(dir)}`;
   if (mode === "scan") return `cd ${sq(dir)} && export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS=${sq((roots?.length ? roots : [dir]).join(":"))} && ${join_(dir, `${SCAN_AGENT} ${sq(SCAN_JOB)}`)} && ${tail} --setting-sources user --strict-mcp-config -n scan ${sq(SCAN_PROMPT)}`;
   return `cd ${sq(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}`;
@@ -125,6 +129,22 @@ export const withConfigEnv = (cmd: string, configDir: string, env: string, file:
 /** The director's own config dir name under agents/ (step 3): used only when the default account has a secret and the base is complete. */
 const DIRECTOR_DIR = "director";
 const directorOwnDir = () => usesOwnDir({ account: DEFAULT_ACCOUNT });
+/** `claude auth status` for the config folder the director will use: its own dir with the account secret (read by the shell,
+ *  as at start), else the default folder. `own` is replaceable for tests. */
+export function authCommand(own: { dir: string; env: string; file: string } | null = directorAuthDir()): string {
+  const ask = "claude auth status";
+  return own ? withConfigEnv(ask, own.dir, own.env, own.file) : ask;
+}
+function directorAuthDir(): { dir: string; env: string; file: string } | null {
+  const acc = directorOwnDir() ? accountFile(DEFAULT_ACCOUNT) : null;
+  return acc ? { dir: agentConfigDir(DIRECTOR_DIR), env: ACCOUNT_ENV[acc.kind], file: acc.file } : null;
+}
+const askClaude = (): Promise<SignIn> => checkSignIn(authCommand());
+/** AGENTNET_AUTH_CHECK=0 switches the check off (the test preload sets it: tests never ask the real Claude Code). */
+const authCheckOff = () => process.env.AGENTNET_AUTH_CHECK === "0";
+export const refreshDirectorAuth = async (): Promise<SignIn | null> => (authCheckOff() ? lastSignIn() : refreshSignIn(askClaude));
+/** Called once when the server listens: check now, then every 60 s while not signed in and every 5 min after. */
+export const startAuthWatch = (): void => { if (!authCheckOff()) startSignInWatch(askClaude); };
 /** A session id is a uuid-like token; anything else never reaches a path or a shell. */
 const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
 
@@ -158,9 +178,14 @@ export function triageNow(): TriageState {
 }
 
 export const hasScanSession = (): boolean => tmuxHas(scanSession());
-export const hasRoot = (): boolean => live().some((a) => a.name === "root");
+/** A root is present when it is live. One that is only "starting" while its launch failed (sign-in screen, refused join) is not:
+ *  it never said hello. `launch` is read only for a starting root. */
+export const hasRoot = (launch: () => Pick<Launch, "state"> = launchView): boolean => {
+  const r = live().find((a) => a.name === "root");
+  return !!r && !(r.life === "starting" && launch().state === "failed");
+};
 
-export interface StartResult { ok: boolean; resumed?: boolean; why?: string; code?: "no-tmux" | "no-claude" | "bad-dir" | "running" | "failed"; detail?: string; session?: string; attach?: string }
+export interface StartResult { ok: boolean; resumed?: boolean; why?: string; code?: "no-tmux" | "no-claude" | "bad-dir" | "running" | "failed" | "not-signed-in"; detail?: string; session?: string; attach?: string }
 
 /** Start the director in a detached tmux session. `run` is replaceable so tests never spawn tmux. */
 export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]) => { status: number | null; stderr?: string } = (c, a) => { const r = spawnSync(c, a, { encoding: "utf8" }); return { status: r.status, stderr: r.stderr }; }, t: Tools = tools(), exists: (() => boolean) | undefined = undefined, opts: { resume?: string; hasTranscript?: (dir: string, session: string) => boolean; mode?: DirectorMode; root?: string; repos?: string[]; souls?: string[]; roots?: string[] } = {}): StartResult {
@@ -169,16 +194,20 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   const d = checkDir(rawDir);
   if ("error" in d) return { ok: false, code: "bad-dir", detail: d.error };
   const SES = opts.mode === "scan" ? scanSession() : SESSION;
-  if ((exists ?? (() => tmuxHas(SES)))()) { const detail = `A director session (${SES}) is already running. Use Reset director on the Agents page to stop it, then start again.`; markLaunch(SES, Date.now(), detail); return { ok: false, code: "running", detail }; }
+  const auth = lastSignIn(); // the routes ask claude again right before they call this
+  if (auth?.signedIn === false) { const detail = auth.error ?? NOT_SIGNED_IN; markLaunch(SES, Date.now(), detail); return { ok: false, code: "not-signed-in", detail }; }
+  if ((exists ?? (() => tmuxHas(SES)))()) { const detail = `A director session (${SES}) is still open from an earlier start. Press Retry to close it and start again.`; markLaunch(SES, Date.now(), detail); return { ok: false, code: "running", detail }; }
+  const mode = opts.mode, root = opts.root ?? ROOT;
+  const launcher = mode ? null : directorLauncher(root); // the setup modes need their own flags
   let resume: string | undefined, why: string | undefined;
   if (opts.resume) {
     if (!SESSION_ID.test(opts.resume)) why = "The last session id is not valid.";
-    else if (!(opts.hasTranscript ?? ((dir, id) => ensureTranscript(dir, id)))(d.dir, opts.resume)) why = "The last conversation file was not found.";
+    else if (!(opts.hasTranscript ?? ((dir, id) => ensureTranscript(dir, id, launcher ? null : undefined)))(d.dir, opts.resume)) why = "The last conversation file was not found.";
     else resume = opts.resume;
   }
-  const mode = opts.mode, root = opts.root ?? ROOT;
   let cmd: string, cwd = d.dir;
-  if (!mode) cmd = directorCommand(d.dir, { resume });
+  if (launcher) cmd = launcherCommand(launcher, resume ? ["--resume", resume] : []);
+  else if (!mode) cmd = directorCommand(d.dir, { resume });
   else {
     const promptFile = writeDirectorPrompt({ mode, workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
     const home = mode === "clean" ? ensureDirectorHome(root) : undefined;
@@ -189,7 +218,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   clearDeath(SES);
   // Claude Code asks "do you trust this folder" once per folder. Answer it ahead of time for the folder we start in (merge, with a backup); the pane watcher is the fallback.
   const trusted = [...new Set([cwd, d.dir])];
-  if (directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
+  if (!launcher && directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
     try {
       const p = prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
       if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
@@ -230,8 +259,6 @@ export function lastDirector(): { session: string | null; dir: string | null; at
   if (!r) return null;
   return { session: r.session, dir: r.project, at: r.lifeSince };
 }
-/** A director running outside tmux: its working folder (lsof), or null. */
-const cwdOf = (pid: number): string | null => { const r = spawnSync("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8" }); const m = /^n(.+)$/m.exec(r.stdout ?? ""); return m ? m[1]! : null; };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } };
 export interface MoveDeps { pid: () => number | null; cwd: (pid: number) => string | null; stop: (pid: number) => void; gone: (pid: number) => Promise<boolean>; start: (dir: string, resume?: string) => StartResult; session?: () => string | null }
 const realMove: MoveDeps = { pid: rootPid, cwd: cwdOf, stop: (pid) => { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }, gone: async (pid) => { for (let i = 0; i < 30; i++) { if (!alive(pid)) return true; await Bun.sleep(100); } return false; }, start: (d, resume) => startDirector(d, undefined, undefined, undefined, resume ? { resume } : {}), session: () => lastDirector()?.session ?? null };
@@ -289,7 +316,17 @@ export async function resetDirector(d: ResetDeps = realReset, now = Date.now()):
   return { ok: true, stopped, ...(cleaned.length ? { cleaned } : {}) };
 }
 
+const RESTARTING = "The director is restarting. Wait about a minute.";
 export function directorRoutes(api: Hono<Env>): void {
+  // While a restart runs the page sees no director: nothing else may start, move or reset one then.
+  for (const p of ["start", "move", "reset"]) api.use(`/agent-director/${p}`, async (c, next) => (restarting() ? problem(c, 409, "restarting", RESTARTING) : next()));
+  // Restart the running director fresh (rootRestart.ts). Answers at once: the director itself may be the caller.
+  api.post("/agent-director/restart", (c) => {
+    const r = restartRoot(c.get("actor") ?? "unknown");
+    if (!r.ok) return problem(c, r.code === "busy" ? 409 : 422, r.code, r.detail);
+    audit(c.get("actor"), "agentnet.root-restart", r.session, "ok", c.get("trace"), { handoff: r.handoff });
+    return c.json({ ok: true, session: r.session, handoff: r.handoff }, 202);
+  });
   api.post("/agent-director/answer", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { option?: unknown };
     if (typeof b.option !== "string" || !/^[a-z-]{1,16}$/.test(b.option)) return problem(c, 400, "Bad Request", "option is required");
@@ -301,14 +338,23 @@ export function directorRoutes(api: Hono<Env>): void {
     return r.ok ? c.json(r) : problem(c, 422, "failed", r.detail ?? "could not reset");
   });
   api.post("/agent-director/move", async (c) => {
+    const auth = await refreshDirectorAuth();
+    if (auth?.signedIn === false) return problem(c, 422, "not-signed-in", auth.error ?? NOT_SIGNED_IN); // before the running director is stopped
     const r = await moveDirector();
     return r.ok ? c.json(r) : problem(c, 422, r.code ?? "failed", r.detail ?? "could not move");
   });
-  api.get("/agent-director", (c) => {
+  api.get("/agent-director", async (c) => {
+    if (c.req.query("check")) await refreshDirectorAuth(); else await pendingSignIn();
     const q = c.req.query("dir"), home = homedir();
     const d = checkDir(q ?? home);
     const dir = "dir" in d ? d.dir : home;
-    return c.json({ home, dir, dirError: "error" in d ? d.error : null, tools: tools(), root: hasRoot(), hadRoot: all().some((a) => a.name === "root"), last: lastDirector(), triage: triageNow(), session: hasSession(), sessionName: SESSION, command: directorCommand(dir), precheck: precheck(dir), launch: launchView() });
+    const auth = lastSignIn();
+    let launch = launchView();
+    if (auth?.signedIn && (launch.error === NOT_SIGNED_IN || launch.error === EXPIRED)) launch = { ...launch, error: SIGNED_IN_NOW };
+    const root = hasRoot(() => launch);
+    // a root that never said hello and is not present has not run: no "Not running" card with a Resume for it
+    const hadRoot = all().some((a) => a.name === "root" && (root || a.connectedAt != null || a.life !== "starting"));
+    return c.json({ home, dir, dirError: "error" in d ? d.error : null, tools: tools(), root, hadRoot, last: hadRoot ? lastDirector() : null, triage: triageNow(), session: hasSession(), sessionName: SESSION, command: directorCommand(dir), precheck: precheck(dir), launch, auth, restart: restartState() });
   });
   api.post("/agent-director/pick-folder", async (c) => {
     const r = await pickFolder();
@@ -319,7 +365,11 @@ export function directorRoutes(api: Hono<Env>): void {
   api.post("/agent-director/start", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { dir?: unknown; restart?: boolean; resume?: boolean };
     healRootSession();
-    if (b.restart && !hasRoot() && hasSession()) spawnSync("tmux", ["kill-session", "-t", `=${SESSION}`], { stdio: "ignore" }); // Not running card: a leftover shell session of the dead director must not block the start
+    if (b.restart && !hasRoot()) {
+      if (hasSession()) spawnSync("tmux", ["kill-session", "-t", `=${SESSION}`], { stdio: "ignore" }); // Not running card: a leftover shell session of the dead director must not block the start
+      const stuck = byName("root"); if (stuck && get(stuck.id)?.life === "starting") retireAgent(stuck, "launch failed"); // else the new join is refused for 60 s ("root is live already")
+    }
+    await refreshDirectorAuth();
     const r = startDirector(b.dir ?? defaultDirectorDir(), undefined, undefined, undefined, b.resume ? { resume: lastDirector()?.session ?? undefined } : {}); // no folder given (the Start director button on a Not running card): where root last ran
     if (r.ok) return c.json(r);
     const status = r.code === "running" ? 409 : r.code === "bad-dir" ? 400 : 422;

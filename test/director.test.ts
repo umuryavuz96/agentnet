@@ -48,7 +48,9 @@ describe("agentnet council (plan mode)", () => {
 describe("triage hook (stub mode)", () => {
   const stub = JSON.stringify({ kind: "feature", complexity: 4, risk: 1, route: "team", role: "web-dev", scope: 3, novelty: 2, specialty: "ui forms",
     council: "UX Designer, Security", integrators: "web-dev", reason: "multi-file UI" });
-  const ctx = (out: string) => JSON.parse(out).hookSpecificOutput.additionalContext as string;
+  const ASYNC = '{"async": true, "asyncTimeout": 10000}\n';
+  const answer = (out: string) => { expect(out).toStartWith(ASYNC); return JSON.parse(out.slice(ASYNC.length)).hookSpecificOutput; };
+  const ctx = (out: string) => answer(out).additionalContext as string;
 
   test("team route: [triage] line with model, soul and council", async () => {
     const r = await triage("build a settings page for the app", { AGENTNET_TRIAGE_STUB: stub });
@@ -57,7 +59,8 @@ describe("triage hook (stub mode)", () => {
     expect(c).toStartWith("[triage] kind=feature complexity=4 risk=1 route=team role=web-dev -> mode=");
     expect(c).toMatch(/model=\w+ effort=\w+ score=-?\d+/);
     expect(c).toContain("council=ux-designer,security integrators=web-dev");
-    expect(JSON.parse(r.stdout).hookSpecificOutput.hookEventName).toBe("UserPromptSubmit");
+    expect(answer(r.stdout).hookEventName).toBe("UserPromptSubmit");
+    expect(c).toEndWith('for the message that starts "build a settings page for the app"; ignore it if you have already answered that message');
   });
   test("inline route: no pick-model, no council", async () => {
     const r = await triage("what is a mutex?", { AGENTNET_TRIAGE_STUB: JSON.stringify({ kind: "question", route: "inline", role: "none", reason: "knowledge" }) });
@@ -70,11 +73,11 @@ describe("triage hook (stub mode)", () => {
     const r = await triage("build a settings page", {}, ["--self-test"]);
     expect(ctx(r.stdout)).toContain("reason: self-test stub");
   });
-  test("fails open: no claude, bad stub, skipped prompts, bad stdin all print nothing and exit 0", async () => {
-    for (const [p, env] of [["build a settings page", {}], ["build a settings page", { AGENTNET_TRIAGE_STUB: "{not json" }], ["/help me", { AGENTNET_TRIAGE_STUB: stub }], ["ok", { AGENTNET_TRIAGE_STUB: stub }]] as const) {
+  test("fails open: no claude and bad stub give no [triage] line, skipped prompts and bad stdin print nothing, all exit 0", async () => {
+    for (const [p, env, out] of [["build a settings page", {}, ASYNC], ["build a settings page", { AGENTNET_TRIAGE_STUB: "{not json" }, ASYNC], ["/help me", { AGENTNET_TRIAGE_STUB: stub }, ""], ["ok", { AGENTNET_TRIAGE_STUB: stub }, ""]] as const) {
       const r = await triage(p, { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, ...env }); // no claude on PATH
       expect(r.code).toBe(0);
-      expect(r.stdout).toBe("");
+      expect(r.stdout).toBe(out);
     }
     const bad = await run(["python3", "hooks/triage.py"], { stdin: "not json" });
     expect([bad.code, bad.stdout]).toEqual([0, ""]);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Hono } from "hono";
 import type { Env } from "../core/http";
-import { CACHE_MS, chatRefRoutes, checksOf, findRef, knownFolders, refResolver, REF_ID, webBase, type Run, type RunResult } from "./chatRefs";
+import { CACHE_MS, PR_CACHE_MS, chatRefRoutes, checksOf, findRef, knownFolders, refResolver, REF_ID, webBase, type Run, type RunResult } from "./chatRefs";
 
 const dir = mkdtempSync(join(tmpdir(), "chat-ref-"));
 const SHA = "839475a1".padEnd(40, "0");
@@ -83,6 +83,37 @@ describe("pull request reference", () => {
   });
 });
 
+describe("pull request of a named repository", () => {
+  const view = ok(JSON.stringify({ number: 12, title: "T", state: "MERGED", url: "https://github.com/o/r/pull/12" }));
+  test("gh is asked for that repository, with no git call and no project folder", async () => {
+    const f = fake({ gh: view }), resolve = refResolver(f.run);
+    for (const folder of [null, join(dir, "gone"), dir])
+      expect(await findRef(resolve, folder, () => [], "pr", "12", "o/r")).toMatchObject({ available: true, repo: "o/r", pr: { number: 12, state: "merged" } });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]!.slice(0, 6)).toEqual(["gh", "pr", "view", "12", "-R", "o/r"]);
+  });
+  test("two repositories do not share an answer", async () => {
+    const f = fake({ gh: view }), resolve = refResolver(f.run);
+    await resolve(dir, "pr", "12", "o/r"); await resolve(dir, "pr", "12", "o/other");
+    expect(f.calls.map((c) => c[5])).toEqual(["o/r", "o/other"]);
+  });
+  test("a failure says why, and no other folder is asked", async () => {
+    const ask = (err: string) => findRef(refResolver(fake({ gh: fail(err) }).run), dir, () => { throw new Error("searched"); }, "pr", "12", "o/r");
+    expect(await ask("GraphQL: Could not resolve to a PullRequest with the number of 12.")).toMatchObject({ reason: "No such pull request in this repository" });
+    expect(await ask("GraphQL: Could not resolve to a Repository with the name 'o/r'.")).toMatchObject({ reason: "No such repository, or gh may not read it" });
+  });
+  test("the route takes owner/repo and refuses anything else before a run", async () => {
+    const f = fake({ gh: view }), app = new Hono<Env>();
+    chatRefRoutes(app, refResolver(f.run), () => null, () => []);
+    const good = await app.request("/agentnet/agents/ada/ref?kind=pr&id=12&repo=o%2Fr");
+    expect(await good.json()).toMatchObject({ available: true, repo: "o/r" });
+    const before = f.calls.length;
+    for (const bad of ["", "o", "o/r/x", "-o/r", "o/-r", "o/..", "o/.", "o%20/r", "github.com/o/r"])
+      expect((await app.request("/agentnet/agents/ada/ref?kind=pr&id=12&repo=" + bad)).status).toBe(422);
+    expect(f.calls.length).toBe(before);
+  });
+});
+
 describe("cache", () => {
   test("one run for 60 s, shared by callers; a new one after", async () => {
     let t = 1000;
@@ -93,6 +124,31 @@ describe("cache", () => {
     expect(f.calls.length).toBe(first);
     t += 2; await resolve(dir, "sha", "839475a");
     expect(f.calls.length).toBe(first * 2);
+  });
+});
+
+describe("pull request card cache", () => {
+  const view = ok(JSON.stringify({ number: 12, title: "T", state: "OPEN", url: "https://github.com/o/r/pull/12" }));
+  test("two chips of one pull request, in any chat, are one gh run for ten minutes; then it is read again", async () => {
+    let t = 1000;
+    const f = fake({ gh: view }), app = new Hono<Env>();
+    chatRefRoutes(app, refResolver(f.run, () => t), () => null, () => []);
+    const ask = async (agent: string, repo: string) => (await (await app.request(`/agentnet/agents/${agent}/ref?kind=pr&id=12&repo=${repo}`)).json()) as { freshMs: number; pr: { title: string } };
+    const [a, b] = await Promise.all([ask("ada", "o%2Fr"), ask("bob", "O%2FR")]);
+    expect([a.pr.title, b.pr.title, a.freshMs, f.calls.length]).toEqual(["T", "T", PR_CACHE_MS, 1]);
+    t += PR_CACHE_MS - 1;
+    expect([(await ask("cy", "o%2Fr")).freshMs, f.calls.length]).toEqual([1, 1]);
+    t += 1;
+    expect([(await ask("ada", "o%2Fr")).freshMs, f.calls.length]).toEqual([PR_CACHE_MS, 2]);
+  });
+  test("a read that failed is asked again after a minute", async () => {
+    let t = 1000;
+    const f = fake({ gh: fail("boom") }), resolve = refResolver(f.run, () => t);
+    expect(await resolve(null, "pr", "12", "o/r")).toMatchObject({ available: false, freshMs: CACHE_MS });
+    t += CACHE_MS - 1; await resolve(null, "pr", "12", "o/r");
+    expect(f.calls).toHaveLength(1);
+    t += 1; await resolve(null, "pr", "12", "o/r");
+    expect(f.calls).toHaveLength(2);
   });
 });
 
@@ -132,14 +188,20 @@ describe("other repositories", () => {
   test("nowhere: the reason says that other repositories were searched; with none to search it keeps its own", async () => {
     expect(await findRef(world([]).resolve, own, () => [has], "sha", "839475a")).toMatchObject({ available: false, reason: "No such commit in the agent's project folder or the other known repositories" });
     expect(await findRef(world([]).resolve, own, () => [plain], "sha", "839475a")).toMatchObject({ reason: "No such commit in the agent's project folder" });
-    expect(await findRef(world([]).resolve, own, () => [has], "pr", "12")).toMatchObject({ reason: "No such pull request in the agent's project folder or the other known repositories" });
     expect(await findRef(world([]).resolve, null, () => [], "sha", "839475a")).toMatchObject({ reason: "This agent has no project folder" });
   });
-  test("a pull request is found the same way; gh missing stops the search", async () => {
-    expect(await findRef(world([has]).resolve, own, () => [has], "pr", "12")).toMatchObject({ available: true, repo: "has", pr: { number: 12 } });
+  test("a pull request without a repository is read from the agent's own folder only, never from another", async () => {
+    expect(await findRef(world([own]).resolve, own, () => [has], "pr", "12")).toMatchObject({ available: true, repo: "own", pr: { number: 12 } });
+    const w = world([has]);
+    let listed = 0;
+    const unknown = { available: false, reason: "Repository unknown: the agent wrote #12 without a link" };
+    for (const folder of [own, plain, null]) expect(await findRef(w.resolve, folder, () => (listed++, [has]), "pr", "12")).toMatchObject(unknown);
+    expect(listed).toBe(0);
+    expect(w.asked).not.toContain("has");
+  });
+  test("gh missing keeps its own reason", async () => {
     const w = world([has], (_, cmd) => (cmd[0] === "gh" ? fail("", 127) : undefined));
     expect(await findRef(w.resolve, own, () => [has], "pr", "12")).toMatchObject({ reason: "The GitHub CLI (gh) is not installed" });
-    expect(w.asked).not.toContain("has");
   });
   test("only git and gh read commands run in the other folders", async () => {
     const seen: string[][] = [];
@@ -172,7 +234,7 @@ describe("route", () => {
     expect(await r.json()).toMatchObject({ available: true, id: "839475a" });
     const n = await app.request("/agentnet/agents/bob/ref?kind=pr&id=3");
     expect(n.status).toBe(200);
-    expect(await n.json()).toMatchObject({ available: false, reason: "This agent has no project folder" });
+    expect(await n.json()).toMatchObject({ available: false, reason: "Repository unknown: the agent wrote #3 without a link" });
   });
   test("a bad kind or id is refused before anything runs", async () => {
     const before = f.calls.length;

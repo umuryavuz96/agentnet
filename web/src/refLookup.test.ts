@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { checksLine, knownRef, loadRef, messageTarget, planTarget, stateChips, type RefAnswer } from "./refLookup";
+import { describe, expect, test, setSystemTime } from "bun:test";
+import { checksLine, knownRef, loadRef, messageTarget, planCard, planTarget, stateChips, webPage, type RefAnswer } from "./refLookup";
 import { refChip } from "./chatMarkers";
 import { agentnetFeed } from "./agentnetRows";
 import type { Job } from "./net";
@@ -38,11 +38,44 @@ describe("lookup", () => {
     expect(n).toBe(1);
     expect(knownRef("ada", "sha", "839475a")).toMatchObject({ available: true });
   });
+  test("a pull request is asked in the repository the chip names, and kept per repository", async () => {
+    const asked: string[] = [];
+    const get = async (path: string) => { asked.push(path); return pr("open"); };
+    await loadRef("bob", "pr", "12", get, "o/r");
+    await loadRef("bob", "pr", "12", get);
+    await loadRef("bob", "branch", "feat/x", get);
+    expect(asked).toEqual(["v1/panel/agents/bob/ref?kind=pr&id=12&repo=o%2Fr", "v1/panel/agents/bob/ref?kind=pr&id=12", "v1/panel/agents/bob/ref?kind=branch&id=feat%2Fx"]);
+    expect(knownRef("bob", "pr", "12", "o/other")).toBeUndefined();
+  });
+  test("only a pull request and a pushed branch have a web page", () => {
+    expect(webPage(pr("open"))).toBe("https://github.com/o/r/pull/12");
+    expect(webPage(commit(true))).toBeUndefined();
+    expect(webPage({ available: false, kind: "pr", id: "1", reason: "x" })).toBeUndefined();
+  });
   test("a failed request says why and is asked again", async () => {
     const down = async (): Promise<RefAnswer> => { throw new Error("no such route"); };
     expect(await loadRef("ada", "pr", "5", down)).toMatchObject({ available: false, reason: expect.stringContaining("Restart") });
     expect(knownRef("ada", "pr", "5")).toBeUndefined();
     expect(await loadRef("ada", "pr", "5", async () => pr("open"))).toMatchObject({ available: true });
+  });
+  test("one pull request is one question for every chat, until the service says it is old", async () => {
+    const asked: string[] = [];
+    const get = async (path: string): Promise<RefAnswer> => { asked.push(path); return { ...pr("open"), freshMs: 600_000 } as RefAnswer; };
+    setSystemTime(new Date(1_000_000));
+    try {
+      await Promise.all([loadRef("ada", "pr", "31", get, "o/r"), loadRef("bob", "pr", "31", get, "O/R")]);
+      expect(knownRef("cy", "pr", "31", "o/r")).toMatchObject({ available: true, until: 1_600_000 });
+      setSystemTime(new Date(1_599_999)); await loadRef("ada", "pr", "31", get, "o/r");
+      expect(asked).toHaveLength(1);
+      setSystemTime(new Date(1_600_000));
+      expect(knownRef("ada", "pr", "31", "o/r")).toBeUndefined();
+      await loadRef("ada", "pr", "31", get, "o/r");
+      expect(asked).toHaveLength(2);
+    } finally { setSystemTime(); }
+  });
+  test("a message that cannot be read still has a card that says why", async () => {
+    const slow = async (): Promise<RefAnswer> => { throw new Error("The operation timed out"); };
+    expect(await loadRef("ada", "msg", "3938", slow)).toEqual({ available: false, kind: "msg", id: "3938", reason: "The agentnet service did not answer" });
   });
 });
 
@@ -65,5 +98,20 @@ describe("plan and message targets", () => {
     expect(messageTarget(works, 41)).toEqual({ key: "w1", item: "d1" });
     expect(messageTarget(works, 52)?.key).toBe("w1");
     expect(messageTarget(works, 99)).toBeNull();
+  });
+});
+
+describe("plan cards", () => {
+  const jobs = [{ id: 7, goal: "Ship it", brief: null, outcome: null, steps: [{ n: 1, text: "Map", status: "done" }, { n: 2, text: "Chips", status: "active" }, { n: 3, text: "Old", status: "dropped" }] }] as unknown as Job[];
+  test("a step says its state, text and job", () => {
+    expect(planCard(jobs, "step", "7.2")).toEqual({ head: "step 7.2", state: { tone: "info", text: "active" }, title: "Chips", line: "Job 7: Ship it" });
+    expect(planCard(jobs, "step", "1")!.state).toEqual({ tone: "ok", text: "done" });
+  });
+  test("a job says its goal and how far it is", () => {
+    expect(planCard(jobs, "job", "7")).toEqual({ head: "job 7", state: { tone: "info", text: "open" }, title: "Ship it", line: "1 of 2 steps done" });
+  });
+  test("what the plan does not have gets no card", () => {
+    expect(planCard(jobs, "step", "9")).toBeNull();
+    expect(planCard(undefined, "job", "7")).toBeNull();
   });
 });

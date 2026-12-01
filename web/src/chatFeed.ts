@@ -1,15 +1,24 @@
 // The Chat tab timeline: agentnet messages and the agent's terminal feed merged by time into display rows.
 // Messages = the agentnet thread only; Terminal = the terminal feed only (owner prompts, agent text, thinking, tool calls); All = both.
 // Thinking blocks and tool calls between two bubbles fold into one "work" row: one line when shut, the full run when open.
+import type { Card } from "../../plugin/hooks/links";
 import type { Msg } from "./net";
 
+/** A finished hook of one tool call (src/net/hookRuns.ts). */
+export interface HookRow { id: string; event: string; name: string; state: "ok" | "blocked" | "error" | "cancelled"; tool?: string; command?: string; said?: string; ms?: number; usualMs?: number; exit?: number }
+/** A hook that said no. */
+export interface HookBlock { name: string; event: string; reason: string; tool?: string }
+
 export interface FeedItem {
-  id: string; ts: number; kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event";
+  id: string; ts: number; kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event" | "hookblock";
+  /** the finished hooks of a step */ hooks?: HookRow[]; /** kind hookblock */ block?: HookBlock;
+  /** an owner message that came in through a channel (Telegram) */ via?: string;
   text?: string; nonce?: string; sending?: boolean; failed?: boolean; /** why a send failed, set by the page */ error?: string;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; msg?: number; /** what the call was given, short */ inp?: string;
   /** on a step that read an image file: the file's path, for a preview */ img?: string;
   /** on a step that wrote a file (Write, Edit, MultiEdit): the path and what went in (src/net/feed.ts stepFile) */ file?: { path: string; content?: string; edits?: { old: string; new: string }[] };
   /** what kind of tool a step ran: colours its tile */ tool?: "read" | "image" | "search" | "web" | "agent" | "edit" | "command" | "browser" | "other" | "agentnet";
+  /** the cards of links in `text`, read through an agent's MCP server, by address (linkStore.ts) */ links?: Record<string, Card>;
 }
 export type Filter = "all" | "messages" | "terminal";
 export const FILTERS: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "messages", label: "Messages" }, { id: "terminal", label: "Terminal" }];
@@ -18,10 +27,11 @@ export const FILTERS: { id: Filter; label: string }[] = [{ id: "all", label: "Al
 export type SendState = "sending" | "sent" | "shown" | "failed";
 export type Row =
   | { key: string; at: number; type: "msg"; m: Msg }
-  | { key: string; at: number; type: "owner"; text: string; state: SendState; nonce?: string; error?: string }
+  | { key: string; at: number; type: "owner"; text: string; state: SendState; nonce?: string; error?: string; via?: string }
   | { key: string; at: number; type: "assistant"; text: string }
   | { key: string; at: number; type: "work"; items: FeedItem[]; steps: number; thoughts: number; failed: number; running: boolean; ms: number }
-  | { key: string; at: number; type: "note"; text: string; body?: string };
+  | { key: string; at: number; type: "note"; text: string; body?: string }
+  | { key: string; at: number; type: "hookblock"; block: HookBlock };
 
 /** Keep the newest copy of every id, then drop a pending bubble whose nonce the transcript already shows. */
 export function feedItems(items: Map<string, FeedItem>, pending: FeedItem[]): FeedItem[] {
@@ -42,6 +52,18 @@ export function feedItems(items: Map<string, FeedItem>, pending: FeedItem[]): Fe
 }
 const SEND_SKEW = 5_000;
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+
+export interface ChatView { chat: string | null; items: Map<string, FeedItem>; local: FeedItem[] }
+/** What a chat shows after the stream's `reset`; `chat` names the session its items are from. The same session again is a
+ *  reconnect: the items merge, so the older pages the reader loaded stay. Another session (a director reset, /clear, a
+ *  restarted agent) starts clean, with only the sends still on their way. No name (the agent left) keeps what is shown. */
+export function resetChat(was: ChatView, d: { chat: string | null; items: FeedItem[] }): ChatView & { fresh: boolean } {
+  const fresh = !!d.chat && !!was.chat && d.chat !== was.chat;
+  const items = new Map(fresh ? [] : was.items);
+  for (const i of d.items) items.set(i.id, i);
+  const local = fresh ? feedItems(was.items, was.local).filter((i) => i.id.startsWith("sending:")) : was.local;
+  return { chat: d.chat ?? was.chat, items, local, fresh };
+}
 
 /** The page's own copy of a send wins over the server's for the same nonce, except that a send the server says Claude Code
  *  dropped turns failed (a retry on its way does not). A send the server lists is already queued there. */
@@ -81,8 +103,9 @@ export function buildRows(msgs: Msg[], items: FeedItem[], filter: Filter): Row[]
     flush();
     const sys = i.kind === "owner" ? harnessNote(i.text ?? "") : null;
     if (sys) out.push({ key: `e:${i.id}`, at: i.ts, type: "note", text: sys, body: i.text });
-    else if (i.kind === "owner") out.push({ key: ownerKey(i), at: i.ts, type: "owner", text: i.text ?? "", state: sendState(i), nonce: i.nonce, error: i.error });
+    else if (i.kind === "owner") out.push({ key: ownerKey(i), at: i.ts, type: "owner", text: i.text ?? "", state: sendState(i), nonce: i.nonce, error: i.error, ...(i.via ? { via: i.via } : {}) });
     else if (i.kind === "assistant") out.push({ key: `a:${i.id}`, at: i.ts, type: "assistant", text: i.text ?? "" });
+    else if (i.kind === "hookblock") { if (i.block) out.push({ key: `h:${i.id}`, at: i.ts, type: "hookblock", block: i.block }); }
     else if (i.kind === "delivery") out.push({ key: `d:${i.id}`, at: i.ts, type: "note", text: `message #${i.msg} delivered` });
     else out.push({ key: `e:${i.id}`, at: i.ts, type: "note", text: i.text ?? "" });
   }
@@ -172,7 +195,7 @@ export function turns(rows: Row[]): Turn[] {
 /** Where a row sits on the agent's rail. The agent's side of a turn (its words, its work, notes) reads as one line from top
  *  to bottom; the owner's bubbles and agentnet messages break it. `head` opens a stretch, `end` closes it. */
 export interface RailPos { on: boolean; head: boolean; end: boolean }
-const onRail = (r: Row | undefined) => !!r && (r.type === "assistant" || r.type === "work" || r.type === "note");
+const onRail = (r: Row | undefined) => !!r && (r.type === "assistant" || r.type === "work" || r.type === "note" || r.type === "hookblock");
 export function rail(rows: Row[]): RailPos[] {
   return rows.map((r, i) => ({ on: onRail(r), head: onRail(r) && !onRail(rows[i - 1]), end: onRail(r) && !onRail(rows[i + 1]) }));
 }

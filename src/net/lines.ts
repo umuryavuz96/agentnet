@@ -343,11 +343,10 @@ export function proposeUpgrade(a: Who, b: Record<string, unknown>, calls: Call[]
   scoreDb().run("INSERT INTO line_versions (line, version, parent_version, upgrade_json, born_gen, status, created) VALUES (?, ?, ?, ?, ?, 'pending', ?)", [a.name, version, line.current, JSON.stringify({ text, scope, check }), a.gen, now]);
   return { row: upgradeOf(a.name, a.gen)! };
 }
-/** The agent's current transcript file, found the way the feed finds it but strictly: its session's file (by project, or by the
- *  pid file), never the feed's "newest file in the project dir" fallback, which on a shared ~/.claude can be another agent's. */
+/** The agent's current transcript file, found the way the feed finds it: its session's file (by project, or by the pid file). */
 export function transcriptOf(a: { id: string; name: string }): string | null {
   const s = get(a.id); if (!s) return null;
-  try { return transcriptFor({ session: s.session, project: s.project, pid: s.pid, name: a.name }, { strict: true }); } catch { return null; }
+  try { return transcriptFor({ session: s.session, project: s.project, pid: s.pid, name: a.name }); } catch { return null; }
 }
 /** Session ids this agent generation said hello with, in order (a /clear or a resume adds one). A session belongs to the agent whose
  *  hello named it first: a later hello naming another agent's session does not make that transcript this agent's. */

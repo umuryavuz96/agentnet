@@ -16,7 +16,7 @@ const turn = (id: string, ago: number, out: number, model = "claude-sonnet-5-5")
 beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); });
 
 test("sums tokens per agent over the 5 h and weekly windows; missing 5 h limit is reported, not invented", () => {
-  writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { session: null, week: { pct: 20, resetsAt: (NOW + 24 * H) / 1000 } } }));
+  writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { fetchedAt: NOW / 1000 - 60, windows: [{ key: "seven_day", pct: 20, resetsAt: (NOW + 24 * H) / 1000 }] } }));
   spawn("a#1"); spawn("b#1");
   turn("a#1", 1, 100); turn("a#1", 10, 50); turn("a#1", 300, 999) /* before the week */; turn("b#1", 2, 25, "claude-opus-5-5");
   st.emit({ agent: "a#1", type: "AgentConnected", data: {}, source: "mod", ts: NOW - 100 * H }); st.emit({ agent: "a#1", type: "ContextMeasured", data: { tokens: 5, window: 100, pct: 5 }, source: "mod", ts: NOW - 50 * H });
@@ -27,13 +27,22 @@ test("sums tokens per agent over the 5 h and weekly windows; missing 5 h limit i
   expect(b.byModel["claude-opus-5-5"].output).toBe(25);
   expect(a.context?.pct).toBe(5);
   expect(u.windows.weekly.accountPct).toBe(20); expect(u.windows.fiveHour.accountPct).toBeNull();
+  expect(u.account).toEqual({ readAt: NOW - 60_000, reason: null });
   expect(a.weeklyShare! + b.weeklyShare!).toBeCloseTo(100, 0);
   expect(u.agents[0].agent).toBe("a");
 });
 
-test("no claude-usage.json: windows say null and the reason is in sources", () => {
+test("no usage reading: windows say null and the reason is in sources and account", () => {
   process.env.USAGE_DATA_DIR = mkdtempSync(join(tmpdir(), "sd-usage-none-"));
   const u = usageByAgent(NOW);
-  expect(u.windows.weekly.accountPct).toBeNull(); expect(u.sources.accountPct).toContain("missing");
+  expect(u.windows.weekly.accountPct).toBeNull(); expect(u.sources.accountPct).toContain("No usage reading yet");
+  expect([u.account.readAt, u.account.reason]).toEqual([null, u.sources.accountPct]);
   process.env.USAGE_DATA_DIR = d;
+});
+
+test("a stale reading gives no account percentage, its age and the reason", () => {
+  writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { fetchedAt: (NOW - 10 * H) / 1000, windows: [{ key: "seven_day", pct: 20, resetsAt: (NOW + 24 * H) / 1000 }] } }));
+  const u = usageByAgent(NOW);
+  expect([u.windows.weekly.accountPct, u.windows.weekly.resetsAt, u.windows.weekly.kind]).toEqual([null, null, "rolling"]);
+  expect(u.account.readAt).toBe(NOW - 10 * H); expect(u.account.reason).toContain("10 h ago");
 });

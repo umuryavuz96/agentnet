@@ -7,6 +7,8 @@
 
 import { parseJira, type JiraBlock } from "./chatJira";
 
+/** Review drafts count from here in a reply's block ids, apart from its questions, which count from 0. */
+export const REVIEW_QID = 50;
 export type Tone = "info" | "ok" | "warn" | "bad";
 export type StepState = "done" | "active" | "todo" | "failed";
 export type Block =
@@ -14,7 +16,8 @@ export type Block =
   | { type: "stats"; items: { label: string; value: string; note?: string }[] }
   | { type: "table"; columns: string[]; rows: string[][]; align: ("left" | "right")[] }
   | { type: "checklist"; title?: string; items: { text: string; done: boolean }[] }
-  | { type: "choices"; prompt?: string; options: { label: string; send: string }[] }
+  | { type: "choices"; prompt?: string; options: { label: string; send: string; note?: string }[] }
+  | ReviewBlock
   | { type: "section"; title: string; body: string; open: boolean }
   | { type: "steps"; title?: string; items: { text: string; state: StepState; note?: string }[] }
   | { type: "image"; src: string; alt: string; caption?: string }
@@ -23,6 +26,11 @@ export type Block =
   | { type: "draft"; kind: DraftKind; title: string; body: string; to?: string; actions: string[] }
   | JiraBlock
   | { type: "result"; kind: ResultKind; title: string; sub?: string; ref?: string; figures: { value: string; label: string }[]; path?: string; tags: string[]; checks: { text: string; state: CheckState }[]; foot?: string; by?: string; image?: string };
+export type FindingKind = "bug" | "question" | "nit";
+export type Verdict = "comment" | "changes" | "approve";
+export interface Finding { file?: string; line?: number; kind: FindingKind; text: string; /** false: unticked, so not posted */ post?: boolean }
+/** A code review that is not posted yet (a card with the owner's verdict), or one line once it is. */
+export interface ReviewBlock { type: "review"; pr: string; id?: string; state?: "draft" | "posted"; title?: string; what?: string; why?: string; who?: { name: string; note?: string }[]; findings?: Finding[]; suggested?: Verdict; version?: number; verdict?: Verdict; time?: string; note?: string; url?: string }
 export type TaskKind = "step" | "job" | "ticket" | "message";
 export type TaskState = "todo" | "active" | "done" | "blocked" | "wait";
 export type ResultKind = "commit" | "shot" | "report" | "pr" | "done";
@@ -32,9 +40,10 @@ export type Segment = { kind: "md"; text: string } | { kind: "ui"; blocks: Block
 /** The most source one `ui-html` fence may hold, in characters. */
 export const HTML_MAX = 60_000;
 
-export const BLOCK_TYPES = ["card", "stats", "table", "checklist", "choices", "section", "steps", "image", "file", "task", "draft", "result", "jira"] as const;
+export const BLOCK_TYPES = ["card", "stats", "table", "checklist", "choices", "section", "steps", "image", "file", "task", "draft", "result", "jira", "review"] as const;
 const MAX_ITEMS = 40, MAX_COLS = 8, MAX_ROWS = 60, SHORT = 200, LONG = 8000;
 const TASK_KINDS: TaskKind[] = ["step", "job", "ticket", "message"], TASK_STATES: TaskState[] = ["todo", "active", "done", "blocked", "wait"], RESULT_KINDS: ResultKind[] = ["commit", "shot", "report", "pr", "done"], CHECK_STATES: CheckState[] = ["done", "todo", "skip", "wait"], DRAFT_KINDS: DraftKind[] = ["message", "commit", "brief", "post"];
+const FINDING_KINDS: FindingKind[] = ["bug", "question", "nit"], VERDICTS: Verdict[] = ["comment", "changes", "approve"];
 const TONES: Tone[] = ["info", "ok", "warn", "bad"], STATES: StepState[] = ["done", "active", "todo", "failed"];
 // A picture is a file on this machine (an absolute path to a png, jpg, gif or webp: the service shows it when the agent read
 // it or named it here) or a web address (shown as a link: the chat loads no remote picture, since that would tell the
@@ -96,7 +105,7 @@ export function parseBlock(v: unknown): Block | null {
       return items ? { type: "checklist", title: opt(v.title), items } : null;
     }
     case "choices": {
-      const options = all(v.options, (x) => { const label = str(rec(x) ? x.label : x); return label ? { label, send: (rec(x) ? str(x.send, 2000) : null) ?? label } : null; }, 8);
+      const options = all(v.options, (x) => { const label = str(rec(x) ? x.label : x); return label ? { label, send: (rec(x) ? str(x.send, 2000) : null) ?? label, note: rec(x) ? opt(x.note) : undefined } : null; }, 8);
       return options ? { type: "choices", prompt: opt(v.prompt, 600), options } : null;
     }
     case "section": {
@@ -130,6 +139,22 @@ export function parseBlock(v: unknown): Block | null {
       return { type: "draft", title, body, kind: DRAFT_KINDS.includes(v.kind as DraftKind) ? (v.kind as DraftKind) : "message", to: opt(v.to, 40), actions };
     }
     case "jira": return parseJira(v);
+    case "review": {
+      const pr = str(v.pr, 300), title = opt(v.title), posted = v.state === "posted";
+      if (!pr || (!posted && !title)) return null;
+      const none = v.findings === undefined || (Array.isArray(v.findings) && !v.findings.length);
+      const findings = none ? [] : all(v.findings, (x): Finding | null => {
+        if (!rec(x) || !FINDING_KINDS.includes(x.kind as FindingKind)) return null;
+        const text = str(x.text, 2000);
+        const line = Number.isInteger(x.line) && (x.line as number) > 0 ? (x.line as number) : undefined;
+        return text ? { kind: x.kind as FindingKind, text, file: opt(x.file, 300), line, post: x.post === false ? false : undefined } : null;
+      }, 20);
+      if (!findings) return null;
+      const who = (Array.isArray(v.who) ? v.who : []).slice(0, 6).map((x) => { const name = str(rec(x) ? x.name : x, 40); return name ? { name, note: rec(x) ? opt(x.note, 60) : undefined } : null; }).filter((x): x is { name: string; note: string | undefined } => !!x);
+      const verdict = (x: unknown) => (VERDICTS.includes(x as Verdict) ? (x as Verdict) : undefined);
+      const url = typeof v.url === "string" && /^https:\/\/\S+$/.test(v.url) ? v.url.slice(0, 600) : undefined;
+      return { type: "review", pr, id: opt(v.id, 80), state: posted ? "posted" : "draft", title, what: opt(v.what, 2000), why: opt(v.why, 2000), who, findings, suggested: verdict(v.suggested), version: Number.isInteger(v.version) && (v.version as number) > 0 ? (v.version as number) : undefined, verdict: verdict(v.verdict), time: opt(v.time, 24), note: opt(v.note, 300), url };
+    }
     case "result": {
       const title = str(v.title);
       if (!title) return null;

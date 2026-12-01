@@ -8,9 +8,8 @@ import Icon from "../../ui/Icon.vue";
 import type { IconName } from "../../ui/icons";
 import type { Block } from "../../chatBlocks";
 import CardSurface from "./CardSurface.vue";
-import DotTile from "./DotTile.vue";
+import Globe from "../../next/pagekit/Globe.vue";
 import ToolTile from "./ToolTile.vue";
-import { agentHue } from "./agentHue";
 
 type DraftBlock = Extract<Block, { type: "draft" }>;
 const props = defineProps<{ block: DraftBlock; canSend?: boolean; /** the owner's next prompt after this reply: the draft was answered */ answer?: string | null }>();
@@ -41,7 +40,7 @@ function send() {
     <span v-if="beam" class="dr-beam" aria-hidden="true"><i /></span>
     <div class="dr-top">
       <ToolTile :kind="sent ? 'info' : 'plain'" :icon="sent ? 'send' : k.icon" />
-      <span class="dr-h">{{ sent ? k.sent : k.head }}<template v-if="block.to">{{ " to " }}<span class="dr-rcv"><DotTile :hue="agentHue(block.to)" :state="sent ? 'working' : 'idle'" size="sm" class="dr-to" /><b>{{ block.to }}</b><i v-if="ring" class="dr-ring" aria-hidden="true" /></span></template></span>
+      <span class="dr-h">{{ sent ? k.sent : k.head }}<template v-if="block.to">{{ " to " }}<span class="dr-rcv"><Globe :name="block.to" :size="20" class="dr-to" /><b>{{ block.to }}</b><i v-if="ring" class="dr-ring" aria-hidden="true" /></span></template></span>
       <span class="dr-s">{{ sent ? "sent" : k.state }}</span>
     </div>
     <div :class="['dr-body', { mono: block.kind === 'commit' }]"><b v-if="block.kind !== 'commit'">{{ block.title }}.</b> {{ block.body }}</div>

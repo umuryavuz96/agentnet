@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, waitingSends, harnessNote, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
+import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, waitingSends, harnessNote, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
 import type { Msg } from "./net";
 
 const step = (n: number, status: FeedItem["status"] = "ok"): FeedItem => ({ id: `t${n}`, ts: 1000 + n, kind: "step", title: `Step ${n}`, status });
@@ -241,3 +241,31 @@ describe("railSteps", () => {
     expect(doneWord(1)).toBe("Done, 1 failed");
   });
 });
+
+describe("resetChat: what the chat shows after the stream's reset", () => {
+  const item = (id: string, ts: number, kind: FeedItem["kind"], text: string): FeedItem => ({ id, ts, kind, text });
+  const map = (...l: FeedItem[]) => new Map(l.map((i) => [i.id, i]));
+  const send = (nonce: string, ts: number, text: string): FeedItem => ({ id: `sending:${nonce}`, ts, kind: "owner", text, nonce });
+  const old = map(item("o1", 1_000, "owner", "old question"), item("o2", 2_000, "assistant", "old answer"));
+
+  test("the same session again (a reconnect): merged, so older pages stay", () => {
+    const v = resetChat({ chat: "a", items: old, local: [] }, { chat: "a", items: [item("o3", 3_000, "assistant", "more")] });
+    expect([...v.items.keys()]).toEqual(["o1", "o2", "o3"]);
+    expect(v.fresh).toBe(false);
+  });
+  test("another session starts clean: no old turns, and no send the old chat already showed", () => {
+    const v = resetChat({ chat: "a", items: old, local: [send("n1", 900, "old question")] }, { chat: "b", items: [] });
+    expect(v).toEqual({ chat: "b", items: new Map(), local: [], fresh: true });
+  });
+  test("a send still on its way comes along to the new session", () => {
+    const hi = send("n2", 9_000, "Hi");
+    expect(resetChat({ chat: "a", items: old, local: [hi] }, { chat: "b", items: [] }).local).toEqual([hi]);
+  });
+  test("no session named (the director was reset, an agent left): what is shown stays; the next session replaces it", () => {
+    const gap = resetChat({ chat: "a", items: old, local: [] }, { chat: null, items: [] });
+    expect([...gap.items.keys()]).toEqual(["o1", "o2"]);
+    expect(gap.chat).toBe("a");
+    expect([...resetChat(gap, { chat: "b", items: [item("n1", 9_000, "owner", "Hi")] }).items.keys()]).toEqual(["n1"]);
+  });
+});
+

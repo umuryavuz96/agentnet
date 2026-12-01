@@ -1,18 +1,23 @@
 <script setup lang="ts">
-// The agent detail panel (Agents page): floats over the map or cards, never resizes them. Desktop: a sheet on the
-// right edge; phone: a bottom sheet (the view teleports it to <body> and adds the scrim). Layout after Vercel's
+// The agent detail panel (Agents page). Desktop: the split's right pane, so the map or the cards make room for it
+// (ChatDock.vue); in a window too narrow for that it floats over their right edge. Phone: a bottom sheet (the view
+// teleports it to <body>). Layout after Vercel's
 // deployment drawer and the GitHub Actions run sidebar (docs/research/agent-panel.md): header, a row of key numbers,
 // "Now" as the loudest block, tasks as a checklist, messages as a thread, identity and hooks folded away.
 // Every value comes from the agentnet snapshot row; a field the row does not have is left out, never invented.
+import "../ui/system.css";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentTrail from "./AgentTrail.vue";
+import Globe from "../next/pagekit/Globe.vue";
 import { brk } from "../crewTree";
 import TrailLine from "./TrailLine.vue";
 import Icon from "../ui/Icon.vue";
 import AgentnetJobs from "./AgentnetJobs.vue";
 import AgentnetControls from "./AgentnetControls.vue";
+import { director, reloadPlugins } from "../next/agents/actions";
 import AgentnetUsage from "./AgentnetUsage.vue";
 import AgentnetScore from "./AgentnetScore.vue";
+import { isBypass, modeText } from "../permissionMode";
 import { phrase } from "../trail";
 import { short, trailView } from "../trailView";
 import { earlierJobs, openAsks, planCount, type PlanCount } from "../plan";
@@ -59,7 +64,7 @@ const dot = computed(() => {
 const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
 const model = computed(() => r.value?.model?.replace(/^claude-/, "").replace(/-\d+(-\d+)*$/, "") ?? null);
 const modelChip = computed(() => (model.value ? model.value + (r.value?.effort ? " · " + r.value.effort : "") : null));
-const stateText = computed(() => (r.value?.name === "root" && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? r.value.state : r.value.life) : ""));
+const stateText = computed(() => (r.value?.name === "root" && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? r.value.waitingOn ?? r.value.state : r.value.life) : ""));
 const stateFor = computed(() => (r.value ? since(r.value.life === "live" ? r.value.stateSince : r.value.lifeSince) : null));
 const ctx = computed(() => ctxView(r.value));
 const ctxPct = computed(() => (ctx.value ? Math.min(100, Math.round(ctx.value.pct)) : 0));
@@ -82,7 +87,7 @@ const goalReview = computed(() => !!r.value?.goal && r.value.life === "live" && 
 const idRows = computed(() => {
   const x = r.value; if (!x) return [];
   const rows: [string, string | null, string?][] = [
-    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Brain", x.soul ?? null], ["Why these", x.audit ?? null],
+    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Brain", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", x.audit ?? null],
     ["Project", x.project?.split("/").filter(Boolean).pop() ?? null, x.project ?? undefined], ["Up since", x.spawnedAt ? `${new Date(x.spawnedAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${since(x.spawnedAt)})` : null],
     ["Session", x.session ? x.session.slice(0, 8) : null, x.session ?? undefined], ["PID", x.pid ? String(x.pid) : null],
   ];
@@ -183,7 +188,7 @@ defineExpose({ el });
     <header class="hd" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
       <span v-if="sheet" class="grab" aria-hidden="true" />
       <div class="t1">
-        <div class="tt"><i :class="['hdot', 'h-' + dot]" role="img" :aria-label="dot" />
+        <div class="tt"><span :class="['hmark', 'h-' + dot]" role="img" :aria-label="dot"><Globe :name="name" :size="26" /></span>
         <h2 class="ap-nm" :title="name">{{ brk(name) }}</h2>
         <span v-if="modelChip" class="ap-chip" :title="r?.model ?? ''">{{ modelChip }}</span>
         <span v-if="teamName" class="ap-chip tm">{{ teamName }}</span></div>
@@ -192,7 +197,7 @@ defineExpose({ el });
       <div class="fold-r hdf"><div class="fold-in">
       <p v-if="r?.goal || r?.job || isRoot" class="goal-t">{{ r?.goal ?? r?.job ?? "Director of every agent · main session" }}</p>
       <TrailLine v-if="r && !isRoot" class="hdtl" :row="r" />
-      <p v-if="r?.boss" class="boss">Reports to <a :href="'#/agents?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template></p>
+      <p v-if="r?.boss" class="boss">Reports to <a :href="'#/agents?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template><template v-if="r.permissionMode"> · Permissions: <span :class="{ byp: isBypass(r.permissionMode) }">{{ modeText(r.permissionMode) }}</span></template></p>
       </div></div>
       <div class="tabs" role="tablist" aria-label="Agent sections" @keydown="tabKey">
         <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span></button>
@@ -231,7 +236,7 @@ defineExpose({ el });
       </template>
       <section v-else-if="tab === 'trail'" class="sec" aria-label="Trail">
         <div class="th">
-          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ r.model.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2") }}</span></span></div>
+          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : r.waitingOn || ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ r.model.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2") }}</span></span></div>
           <div class="th-big"><span class="th-row"><b class="ap-num">{{ tv?.count || "–" }}</b><span v-if="plan?.added" :class="['plus', { grew: plan.grew }]" :title="`${plan.added} ${plan.added === 1 ? 'step' : 'steps'} added after the plan was set`">+{{ plan.added }}</span></span><span class="th-lbl">{{ plan ? "brief steps" : "steps" }}</span></div>
           <div :class="['th-ring', { hi: ctxPct >= 80 }]" role="img" :aria-label="`Context used ${ctx ? ctxPct : 0} percent`"><svg viewBox="0 0 44 44"><circle class="rt" cx="22" cy="22" r="18" /><circle v-if="ctx" class="rf" cx="22" cy="22" r="18" :stroke-dasharray="TH_C.toFixed(1)" :stroke-dashoffset="(TH_C * (1 - ctxPct / 100)).toFixed(1)" /></svg><span>{{ ctx ? ctxPct + "%" : "–" }}</span></div>
         </div>
@@ -333,15 +338,20 @@ defineExpose({ el });
         <a v-if="teamName" role="menuitem" :href="'#/agents?team=' + encodeURIComponent(teams.list.find((x) => x.members.includes(name))?.id ?? '')" @click="menuOpen = false"><Icon name="users" :size="16" /> Open team</a>
         <hr v-if="canAct" />
         <button v-if="canAct" type="button" role="menuitem" class="bad" @click="menuOpen = false; stopAsk = true"><Icon name="square" :size="16" /> Stop agent</button>
+        <template v-if="r?.life === 'live'">
+          <hr />
+          <button type="button" role="menuitem" @click="menuOpen = false; reloadPlugins(r.name)"><Icon name="refresh-cw" :size="16" /> Reload plugins</button>
+          <button type="button" role="menuitem" class="bad" @click="menuOpen = false; director.askRestart = r.name"><Icon name="rotate-ccw" :size="16" /> {{ isRoot ? "Restart fresh…" : "Restart…" }}</button>
+        </template>
       </div>
     </footer>
   </aside>
 </template>
 
 <style scoped>
-.hdot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--off)}
-.h-working{background:var(--on)}.h-idle{background:var(--muted)}.h-waiting{background:var(--warn)}.h-blocked{background:var(--bad)}.h-starting{background:transparent;border:2px dashed var(--muted)}
-/* Desktop: a sheet over the right edge of the map/cards area. The view decides where it sits; this file draws it. */
+/* the agent's globe; an amber or red edge when it needs you or is blocked */
+.hmark{display:grid;flex:none;border-radius:50%}.hmark.h-waiting{box-shadow:0 0 0 1.5px var(--warn)}.hmark.h-blocked{box-shadow:0 0 0 1.5px var(--bad)}
+/* The view decides where the panel sits (the split's pane, or over the page); this file draws it. */
 .hd{position:absolute;top:0;left:0;right:0;z-index:6;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 16px 12px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel) 72%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);box-shadow:0 6px 14px -10px rgba(0,0,0,.45)}
 .t1{display:flex;align-items:flex-start;gap:8px}.tt{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}.t1 .x{flex:none;margin-left:0}
 .ap-nm{flex:0 1 auto;min-width:0;margin:0;text-transform:none;color:var(--ink);overflow-wrap:anywhere;font:700 18px/1.2 var(--body);letter-spacing:-.01em}
@@ -351,15 +361,14 @@ defineExpose({ el });
 .x:focus{outline:none}
 .x:focus-visible,.fh:focus-visible{outline:2px solid var(--on);outline-offset:1px}
 .boss{margin:0;color:var(--muted);font-size:13px}.boss a{color:var(--ink);font-weight:600;text-decoration:none}.boss a:hover{text-decoration:underline}
+.boss .byp{color:var(--bad);font-weight:600}
 .ap-chip.tm{font-family:var(--body)}
 .tc{font-weight:500;opacity:.75}
 .bar{flex:none;position:relative;padding:12px 16px;border-top:1px solid var(--line);background:var(--panel-2)}
 .bar .row{display:flex;align-items:center;gap:8px}.bar .sp{flex:1}
-.bar .btn{white-space:nowrap;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding-inline:12px}
-.bar .btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}.bar .btn.ico{padding-inline:8px}
-.bar .btn.solid-danger{color:#fff;background:var(--bad);border-color:var(--bad)}
+.bar .btn.ico{padding-inline:8px}
 .confirm{display:grid;gap:10px}.confirm p{margin:0;font-size:14px;line-height:1.45}
-.menu{position:absolute;right:16px;bottom:calc(100% - 4px);width:240px;display:grid;padding:6px;border-radius:12px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line),0 18px 40px -16px rgb(0 0 0/.55);z-index:3}
+.menu{position:absolute;right:16px;bottom:calc(100% - 4px);width:240px;display:grid;padding:6px;border-radius:16px;background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);z-index:3}
 .menu > *{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:8px;font:500 14px var(--body);color:var(--ink);cursor:pointer}
 .menu > *:hover,.menu > *:focus-visible{background:var(--track)}.menu .bad{color:var(--bad)}.menu hr{all:unset;display:block;border-top:1px solid var(--line);margin:4px 6px;min-height:0;padding:0}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-left:-8px}
@@ -403,7 +412,7 @@ defineExpose({ el });
 .goal-hint{margin-left:auto;font-family:var(--body);color:var(--warn)}
 .now-h{display:flex;align-items:center;gap:8px}
 .now-h .ap-ph{margin-left:auto;font-family:var(--body);max-width:60%}
-.blk{display:flex;gap:7px;align-items:flex-start;margin:0;padding:8px 10px;border-radius:10px;background:var(--warn-bg);color:var(--warn);font:600 13.5px/1.35 var(--body);overflow-wrap:anywhere}
+.blk{display:flex;gap:7px;align-items:flex-start;margin:0;padding:8px 12px;border-radius:14px;background:var(--warn-bg);color:var(--warn);font:600 13.5px/1.35 var(--body);overflow-wrap:anywhere}
 .blk .icon{flex:none;margin-top:1px}
 .doing{margin:0;font:600 15.5px/1.35 var(--body);overflow-wrap:anywhere;transition:opacity .2s var(--ease)}
 .doing.dim{opacity:.6}
@@ -500,7 +509,7 @@ defineExpose({ el });
 .tabs button{box-shadow:inset 0 -2px 0 transparent}.tabs button.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink)}
 .tabs button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
 .ap-pn{display:grid;gap:16px;min-width:0}
-.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .16s var(--ease),transform .2s cubic-bezier(.2,.8,.2,1)}
+.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .14s var(--ease),transform .14s cubic-bezier(.2,.8,.2,1)}
 .tab-fwd-enter-from,.tab-back-leave-to{opacity:0;transform:translateX(10px)}
 .tab-fwd-leave-to,.tab-back-enter-from{opacity:0;transform:translateX(-10px)}
 .ap-spin{animation:spin 1.1s linear infinite}

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="color-scheme" content="dark light">
+<title>agentnet</title>
+<style>
+:root{--bg:#0d0d0f;--card:#151517;--line:#26262a;--ink:#f2f2f3;--muted:#9a9aa1;--track:#1f1f23;--on:#2fd38a;--bad:#ff3b45;--pend:#ffb21e}
+@media (prefers-color-scheme:light){:root{--bg:#f4f4f6;--card:#fff;--line:#d9d9de;--ink:#16161a;--muted:#62626b;--track:#e3e3e8;--on:#0e7550;--bad:#c8202b;--pend:#8a5a00}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;place-items:center;padding:24px;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,sans-serif;-webkit-app-region:drag;user-select:none}
+main{width:100%;max-width:32rem;max-height:100%;display:flex;flex-direction:column;padding:28px 24px;border:1px solid var(--line);border-radius:18px;background:var(--card);-webkit-app-region:no-drag}
+.mk{display:flex;align-items:center;gap:8px;margin-bottom:16px;color:var(--muted);font-weight:600;font-size:13px}
+.mk i{width:10px;height:10px;border-radius:50%;background:var(--bad)}
+.pairing .mk i{background:var(--on);animation:pulse 1.2s ease-in-out infinite}
+.starting .mk i{background:var(--on);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.mk i{animation:none!important}}
+h1{margin:0 0 6px;font-size:22px;line-height:1.25}
+p{margin:0;color:var(--muted)}
+pre{min-height:0;overflow:auto;margin:14px 0 0;padding:10px 12px;border-radius:10px;background:var(--track);font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.code{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:16px;user-select:all}
+.code span{display:grid;place-items:center;flex:0 1 40px;min-width:0;height:52px;border-radius:12px;background:color-mix(in srgb,var(--ink) 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 12%,transparent);font:700 26px/1 ui-monospace,"SF Mono",Menlo,monospace}
+.code span.gap{flex:none;width:10px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--ink) 30%,transparent);box-shadow:none}
+.wait{display:inline-flex;align-items:center;gap:6px;margin-top:16px;color:var(--pend);font-weight:600;font-size:12.5px}
+.wait::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.at{font-family:ui-monospace,"SF Mono",Menlo,monospace;color:var(--ink)}
+/* the pairing card (canvas "Pair"): centred, 440 wide, the two ways on as buttons and the ways out as links */
+.pairing main{max-width:440px;align-items:center;padding:32px 32px 24px;text-align:center}
+.pairing .mk{display:none}
+.pairing h1{font-size:20px;margin-bottom:16px}
+.pairing p{font-size:13.5px}
+.pairing nav{justify-content:center;gap:8px;margin-top:16px}
+.pairing nav a{min-height:36px;padding:0 18px;font-size:13.5px}
+.pairing nav .way{min-height:28px;padding:0 8px;background:none;color:var(--muted);font-size:13px}
+.break{display:none}
+.pairing .break{display:block;flex-basis:100%}
+nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+a{display:inline-flex;align-items:center;min-height:44px;padding:0 22px;border-radius:999px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none;cursor:default}
+a.quiet{background:var(--track);color:var(--ink)}
+a:focus-visible{outline:2px solid var(--on);outline-offset:2px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+  <div class="mk"><i></i>agentnet</div>
+  <h1 id="title">Starting agentnet</h1>
+  <p id="text">Looking for the local server.</p>
+  <div class="code" id="code" role="img" hidden></div>
+  <p class="wait" id="wait" role="status" hidden>Waiting for approval</p>
+  <pre id="detail" hidden></pre>
+  <nav>
+    <a id="open" href="agentnet-do:open" hidden>Open agentnet</a>
+    <a id="copy" class="quiet" href="agentnet-do:copy" hidden>Copy code</a>
+    <span class="break" aria-hidden="true"></span>
+    <a id="retry" href="agentnet-retry://now" hidden>Retry</a>
+    <a id="pair" href="agentnet-do:pair" hidden>Pair Again</a>
+    <a id="cancel" class="quiet" href="agentnet-do:cancel" hidden>Cancel</a>
+    <a id="local" class="quiet" href="agentnet-do:local" hidden>Use This Mac</a>
+  </nav>
+</main>
+<script>
+const q = new URLSearchParams(location.search);
+const el = (id) => document.getElementById(id);
+const state = q.get("state"), name = q.get("name") || "that server";
+// per state: the title, the line under it, and the buttons (the first one takes the focus)
+const VIEWS = {
+  starting: q.get("name") ? [`Connecting to ${name}`, "Waiting for the server to answer.", ["local"]] : null,
+  down: [q.get("title") || "The agentnet server is not running", "The app shows the web page of the agentnet server on this Mac.", ["retry"]],
+  unreachable: [`Cannot reach ${name}`, "The app tries again by itself.", ["retry", "local"]],
+  revoked: [`This Mac was removed from ${name}`, q.get("message") || "Its key no longer works there. Pair again to get a new one.", ["pair", "local"]],
+  nokey: [`The key for ${name} cannot be read`, "The app cannot open the key it saved. Pair again to get a new one.", ["pair", "local"]],
+  pairing: ["Approve this Mac", "", ["open", "copy", "cancel", "local"]],
+};
+const view = VIEWS[state];
+if (view) {
+  const [title, text, buttons] = view;
+  el("title").textContent = title;
+  el("text").textContent = text;
+  const pairing = state === "pairing", code = q.get("code") || "";
+  if (pairing) {
+    const at = document.createElement("span");
+    at.className = "at";
+    at.textContent = q.get("address") || name;
+    el("text").replaceChildren("Open agentnet at ", at, " and approve this code.");
+    el("code").setAttribute("aria-label", `Pairing code ${code}`);
+    el("code").replaceChildren(...[...code].map((c) => {
+      const box = document.createElement("span");
+      if (c === "-") box.className = "gap"; else box.textContent = c;
+      return box;
+    }));
+    for (const id of ["cancel", "local"]) el(id).className = "way";
+    el("copy").addEventListener("click", () => { el("copy").textContent = "Copied"; });
+  }
+  el("code").hidden = !pairing;
+  el("wait").hidden = !pairing;
+  el("detail").textContent = q.get("detail") || "";
+  el("detail").hidden = !q.get("detail");
+  for (const id of buttons) el(id).hidden = false;
+  el(buttons[0]).focus();
+}
+document.body.className = state === "starting" || state === "pairing" ? state : "";
+</script>
+</body>
+</html>

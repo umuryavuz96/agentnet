@@ -5,6 +5,7 @@
 import { computed, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { net, retryStream } from "../net";
+import { route } from "../router";
 import { api } from "./api";
 
 const deprecated = ref<string[]>([]);
@@ -18,7 +19,8 @@ const clock = computed(() => new Date(net.lastFrameAt).toLocaleTimeString([], { 
   <Transition name="ob">
     <div v-if="off" class="ob" role="status"><Icon name="loader" :size="16" /><b>Live updates paused</b><span>Lost the connection at {{ clock }}. Retrying every few seconds; numbers below may be old.</span><button type="button" @click="retryStream"><Icon name="rotate-ccw" :size="15" />Retry now</button></div>
   </Transition>
-  <div v-for="d in deprecated" :key="d" class="ob" role="status"><Icon name="triangle-alert" :size="16" /><b>Deprecated setting</b><span>{{ d }}</span></div>
+  <!-- Settings draws these lines itself, under its tiles -->
+  <div v-for="d in route.page === 'settings' ? [] : deprecated" :key="d" class="ob" role="status"><Icon name="triangle-alert" :size="16" /><b>Deprecated setting</b><span>{{ d }}</span></div>
 </template>
 
 <style scoped>

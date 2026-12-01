@@ -322,10 +322,10 @@ class Char {
     const top = this.anchor.y, show = (o, sp, vis, yy) => { const v = snap ? +vis : spring(sp, +vis, DT, 220, 0.5); if (v > 0.02 && this.alpha > 0.5) { o.g.position.set(this.anchor.x, yy, this.anchor.z); o.g.scale.setScalar(Math.max(0.001, v)); o.g.quaternion.copy(camera.quaternion); } else o.g.scale.setScalar(0); };
     show(this.bubble, this.bs, this.talk && this.speaking, top + 0.42); show(this.sign, this.ss, seat && this.state === 'blocked', top + 0.44 + 0.03 * LP * Math.sin(tt * 2.2));
     const lb = this.label; lb.el.style.opacity = this.alpha < 1 ? this.alpha.toFixed(2) : ''; lb.up = this.talk && this.speaking ? [0.42, 0.26] : seat && this.state === 'blocked' ? [0.47, 0.32] : null; // the bubble or the sign above the head: how far up it starts and how tall it is. The label goes above it
-    const st = this.talk ? 'talk' : this.arriving ? 'in' : !seat || this.onBreak ? 'away' : this.state, me = this.a.name === sel, key = st + (me ? '|' + (this.a.model || '') : '') + (this.a.desk.alt ? 'a' : '');
+    const st = this.talk ? 'talk' : this.arriving ? 'in' : !seat || this.onBreak ? 'away' : this.state, me = this.a.name === sel, key = st + (this.a.wait || '') + (me ? '|' + (this.a.model || '') : '') + (this.a.desk.alt ? 'a' : '');
     if (key !== this.key) { this.key = key; lb.w = 0; const boss = this.a.name === 'root';
       lb.el.className = 'lbl fig' + (this.a.desk.alt ? ' alt' : '') + (me ? ' sel' : '') + (boss ? ' dir' : ''); lb.el.dataset.s = st;
-      lb.el.innerHTML = `<span><i class="g g-${st === 'in' ? 'away' : st}"></i><b>${boss ? 'Director' : esc(this.a.name)}</b></span><em>${boss ? 'root · ' : ''}${STATE_TEXT[st]}${me && this.a.model ? ' · ' + esc(this.a.model) : ''}</em>`; }
+      lb.el.innerHTML = `<span><i class="g g-${st === 'in' ? 'away' : st}"></i><b>${boss ? 'Director' : esc(this.a.name)}</b></span><em>${boss ? 'root · ' : ''}${st === 'working' && this.a.wait ? esc(this.a.wait) : STATE_TEXT[st]}${me && this.a.model ? ' · ' + esc(this.a.model) : ''}</em>`; }
   }
   *appear() { const dur = RM ? 0.15 : 0.3; let u = 0; while (u < 1) { u = Math.min(1, u + DT / dur); this.alpha = u; this.rise = RM ? 0 : (sstep(0, 1, u) - 1) * 0.35; yield; } this.rise = 0; }
   *vanish() { const dur = RM ? 0.15 : 0.25; let u = 0; while (u < 1) { u = Math.min(1, u + DT / dur); this.alpha = 1 - u; this.rise = RM ? 0 : -sstep(0, 1, u) * 0.35; yield; } }
@@ -580,10 +580,10 @@ return {
   setNotes(n) { notes = n || {}; if (RM) rmFade(); rebuild(); wake(); },
   /** a new plan (someone joined or left, a team changed): furniture is rebuilt, people keep their state; someone new walks in through the door */
   setPlan(p) { if (RM) rmFade(); plan = p; rebuild(); syncPeople(false); setGoal(); wake(); },
-  /** rows: name -> {state, model}; same layout, only the state changed */
+  /** rows: name -> {state, model, wait}; same layout, only the state changed */
   setState(rows) {
     let ch = false;
-    for (const a of plan.agents) { const r = rows[a.name]; if (!r || (a.state === r.state && a.model === r.model)) continue; a.state = r.state; a.model = r.model; ch = true; const c = chars[a.name]; if (c) { c.state = r.state; c.key = ''; } }
+    for (const a of plan.agents) { const r = rows[a.name]; if (!r || (a.state === r.state && a.model === r.model && a.wait === r.wait)) continue; a.state = r.state; a.model = r.model; a.wait = r.wait; ch = true; const c = chars[a.name]; if (c) { c.state = r.state; c.key = ''; } }
     if (ch && RM) rmFade(); wake();
   },
   /** one real message: m = {from, to, kind}; skipped when either end has no desk in this office */

@@ -39,6 +39,16 @@ describe("agent token check and agentPath", () => {
   });
 });
 
+describe("chat guide", () => {
+  test("an agent token gets the guide text, on both paths; no token does not", async () => {
+    const r = await j(await call("backend-1", "GET", "/chat-guide"));
+    expect(r.status).toBe(200); expect(r.body.guide).toStartWith("# Chat UI blocks"); expect(r.body.guide).toContain("# Chat text markers");
+    expect((await call("nope", "GET", "/chat-guide")).status).toBe(401);
+    expect(rt.agentPath("/api/v1/agentnet/chat-guide")).toBe(true);
+    expect((await import("./mount")).toLegacy("/v1/agent/chat-guide")).toBe("/api/v1/agentnet/chat-guide");
+  });
+});
+
 describe("identity", () => {
   test("unknown token = 401; hello binds session and makes the agent live", async () => {
     expect((await call("nope", "POST", "/hello", {})).status).toBe(401);
@@ -348,6 +358,11 @@ describe("POST /bg", () => {
     expect(a.bg).toMatchObject([{ id: "t1", kind: "shell", label: "sleep 60", state: "running" }]);
     await call("sre-1", "POST", "/bg", { id: "t1", kind: "shell", state: "done" });
     expect(st.all().find((x) => x.name === "sre-1")!.bg![0]!.state).toBe("done");
+  });
+  test("the resumed flag reaches the fold, so an agent woken again runs again", async () => {
+    await call("sre-1", "POST", "/hello", { session: "sid-s", pid: 2 });
+    for (const x of [{ state: "running" }, { state: "done" }, { state: "running", resumed: true }]) await call("sre-1", "POST", "/bg", { id: "sa:again", kind: "subagent", label: "review", ...x });
+    expect(st.all().find((x) => x.name === "sre-1")!.bg!.find((b) => b.id === "sa:again")!.state).toBe("running");
   });
   test("a shell without a description gets a summary sentence later; the command stays in cmd; a described one is left alone", async () => {
     const sum = await import("./bgsum"); const asked: string[] = [];

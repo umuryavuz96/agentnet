@@ -30,6 +30,7 @@ export function trailView(a: AgentRow, check: Check | null = null): TrailView {
   else if (a.state === "blocked" || a.reported?.blockedOn) { v.mode = "block"; v.word = "Blocked"; }
   else if (check) { v.mode = "gate"; v.word = "Waiting for you"; v.since = check.createdAt; }
   else if (a.state === "waiting" && a.lastMsg?.dir === "out" && a.lastMsg.kind === "question") { v.mode = "reply"; v.word = `Waits for ${a.lastMsg.peer}`; v.since = a.lastMsg.at; }
+  else if (a.state === "working" && a.waitingOn) { v.mode = "work"; v.word = a.waitingOn; }
   else if (!n) { v.mode = "none"; v.word = "No plan yet"; }
   else if (a.state !== "working" || cur < 0) { v.mode = "idle"; v.word = job ? jobWord(job) ?? (open ? "Idle" : "Not reported yet") : done === n ? `All ${n} done` : "Idle"; }
   else { v.mode = "work"; v.word = a.action ? phrase(a.action) : "Working"; v.since = t[cur].startedAt ?? a.action?.at ?? null; } // the timer counts the step, so it does not restart on every tool call

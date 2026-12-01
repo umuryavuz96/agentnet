@@ -115,6 +115,20 @@ test("sandbox: prepare adds no sandbox key (read denies only are not possible), 
   for (const rel of ["run/**", "accounts/**", "agents/*/token"]) expect(s.permissions.deny).toContain(`Read(/${join(ROOT, rel)})`);
 });
 
+test("status line: an own config dir reports the usage windows, and the owner's status line from the base still shows", async () => {
+  const sf = join(cfg.agentConfigDir("cfg-1"), "settings.json"), base0 = readFileSync(join(base, "settings.json"), "utf8");
+  const prepare = async () => { expect((await call("root", "POST", "/agents/cfg-1/prepare-config", { project, mcp: "playwright" })).status).toBe(200); return JSON.parse(readFileSync(sf, "utf8")).statusLine; };
+  const ours = `AGENTNET_HOME='${ROOT}' python3 '${join(import.meta.dir, "..", "hooks", "agentnet-statusline.py")}'`;
+  expect(await prepare()).toEqual({ type: "command", command: ours });
+  writeFileSync(join(base, "settings.json"), JSON.stringify({ ...JSON.parse(base0), statusLine: { type: "command", command: "my-line --short", padding: 1 } }));
+  expect(await prepare()).toEqual({ type: "command", command: `${ours} 'my-line --short'`, padding: 1 });
+  const own = { type: "command", command: "python3 /elsewhere/agentnet-statusline.py" }; // the owner set it up: left alone, never wrapped twice
+  writeFileSync(join(base, "settings.json"), JSON.stringify({ ...JSON.parse(base0), statusLine: own }));
+  expect(await prepare()).toEqual(own);
+  writeFileSync(join(base, "settings.json"), base0);
+  expect(await prepare()).toEqual({ type: "command", command: ours });
+});
+
 test("readers: the agent's transcript is found in its own dir; an agent without an account uses ~/.claude", () => {
   const dir = cfg.agentConfigDir("cfg-1"), slug = project.replace(/[^a-zA-Z0-9]/g, "-");
   mkdirSync(join(dir, "projects", slug), { recursive: true }); writeFileSync(join(dir, "projects", slug, "s.jsonl"), "{}\n");

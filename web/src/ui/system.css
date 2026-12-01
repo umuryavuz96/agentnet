@@ -1,0 +1,60 @@
+/* The design system (canvas "00 Overview and system", mac.css) on the agents page (.anv), the agent details panel
+   (.ap), the team panel (.tp) and the dialogs the page opens: type faces, buttons, the segmented switch, status pills, the floating header's glass
+   capsules and the press. The old screens' shared rules (tokens.css) stay as they are for the other pages. */
+.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in{--body:var(--an-sans);--display:var(--an-sans);--mono:var(--an-mono);font-family:var(--an-sans)}
+
+/* buttons (".btn": 36 high, 9 corner, ink 8 %; ".sm": 32 and 8) */
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 14px;border:0;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font:600 13px/1.45 var(--an-sans);white-space:nowrap;transition:background-color .15s var(--ease),transform .15s var(--ease)}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 14%,transparent)}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn.sm{min-height:32px;padding:0 11px;border-radius:8px;font-size:12.5px}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:is(.pri,.primary){background:var(--ink);color:var(--bg)}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:is(.danger,.danger-ghost){background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:is(.danger,.danger-ghost):hover:not(:disabled){background:color-mix(in srgb,var(--bad) 20%,transparent)}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn.solid-danger{background:var(--bad);color:#fff}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) :is(.btn,.seg button):active:not(:disabled){transform:scale(.97)}
+
+/* the new team sheet's own two buttons are the same buttons; its picked chip is a choice (blue) */
+.tf.tf .tf-b button{min-height:36px;padding:0 14px;border:0;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font:600 13px/1.45 var(--an-sans)}
+.tf.tf .tf-b button.tf-ok{background:var(--ink);color:var(--bg)}
+.tf.tf .tf-b button:active:not(:disabled){transform:scale(.97)}
+.tf.tf .tf-chips button.on{border-color:color-mix(in srgb,var(--sel) 55%,var(--line));background:color-mix(in srgb,var(--sel) 16%,transparent)}
+
+/* segmented switch (".seg": track, 12 corner, 30 high segments, the current one lifted) */
+.anv .seg{flex:none;display:inline-flex;gap:2px;padding:3px;border:0;border-radius:12px;background:var(--track);white-space:nowrap}
+.anv .seg button{display:inline-flex;align-items:center;gap:6px;flex:none;width:auto;height:30px;min-height:30px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:600 13px/1.45 var(--an-sans);cursor:pointer;transition:background-color .14s var(--ease),color .14s var(--ease),transform .15s var(--ease)}
+.anv .seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.anv .seg button:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+
+/* status pill (".pill": 22 high, its own colour at 13 %, a dot) */
+.anv .anv-pill{height:22px;padding:0 9px;gap:6px;font:600 11.5px/1.45 var(--an-sans);letter-spacing:0;background:color-mix(in srgb,currentColor 13%,transparent)}
+
+/* floating over the map: glass capsules (".caps.gl": 36 high; ".cb": 28 high, the current one ink 14 %) */
+.anv .anv-h.ov :is(.seg,.btn,.anv-pill,.anv-wait){-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);border-radius:999px}
+.anv .anv-h.ov .seg{height:36px;padding:0 4px;align-items:center;background:var(--glass)}
+.anv .anv-h.ov .seg button{height:28px;min-height:28px;padding:0 10px;border-radius:999px;color:var(--ink)}
+.anv .anv-h.ov .seg button.on{background:color-mix(in srgb,var(--ink) 14%,transparent);box-shadow:none}
+.anv .anv-h.ov .btn{height:36px;min-height:36px;padding:0 14px;background:var(--glass);font-size:13px}
+.anv .anv-h.ov .btn:hover:not(:disabled){background:linear-gradient(color-mix(in srgb,var(--ink) 8%,transparent) 0 100%),var(--glass)}
+.anv .anv-h.ov .anv-pill{height:36px;padding:0 14px;background:linear-gradient(color-mix(in srgb,currentColor 13%,transparent) 0 100%),var(--glass)}
+.anv .anv-wait{height:36px;padding:0 14px;border:0;border-radius:999px;background:color-mix(in srgb,var(--pend) 13%,transparent);color:var(--pend);font:600 13px/1.45 var(--an-sans)}
+.anv .anv-h.ov .anv-wait{border:.75px solid color-mix(in srgb,var(--pend) 45%,transparent);background:linear-gradient(color-mix(in srgb,var(--pend) 13%,transparent) 0 100%),var(--glass)}
+
+/* the map's own floating controls: the Fit button (a 36 capsule, level with the header) and the Recent strip */
+/* Fit sits on the map bar and chat header line: centered 30px below the window top */
+.anv button:is(.fit,.o3-fit){top:12px;height:36px;padding:0 14px;border:.75px solid var(--glass-b);background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);font:600 13px/1.45 var(--an-sans)}
+
+/* corners: the details panel is a side panel (20); a sheet is 26 and glass */
+.ap.side-panel:not(.sheet),.tp.side-panel:not(.sheet){border-radius:20px}
+.tf.tf.tf,.cs.cs.cs:where([role="dialog"]),.mv.mv.mv{border:.75px solid var(--glass-b);border-radius:26px;background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh)}
+
+@media (max-width:760px){
+  .tf.tf .tf-b button{min-height:44px}
+  :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) :is(.btn,.btn.sm),.anv .anv-wait{min-height:44px}
+  .anv .seg button,.anv .anv-h.ov .seg button{height:38px;min-height:38px}
+  .anv .anv-h.ov .seg{height:44px}
+  .anv button:is(.fit,.o3-fit){height:44px}
+}
+@media (prefers-reduced-motion:reduce){
+  :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) :is(.btn,.seg button){transition:none}
+  :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) :is(.btn,.seg button):active:not(:disabled){transform:none}
+}

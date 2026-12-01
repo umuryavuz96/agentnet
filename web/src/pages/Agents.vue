@@ -9,13 +9,19 @@ import AgentnetFiberMap from "../components/AgentnetFiberMap.vue";
 import MapState from "../components/MapState.vue";
 const Office3D = defineAsyncComponent(() => import("../components/Office3D.vue")); // three.js loads only when 3D is shown
 import AgentnetPanel from "../components/AgentnetPanel.vue";
-import AgentChatView from "../components/AgentChatView.vue";
+import ChatDock from "../components/ChatDock.vue";
+import { shell } from "../next/shell/state";
 import AgentnetTeamPanel from "../components/AgentnetTeamPanel.vue";
 import AgentnetTeamForm from "../components/AgentnetTeamForm.vue";
 import AgentnetDirectorSetup from "../components/AgentnetDirectorSetup.vue";
+import SetupModal from "../next/setup/SetupModal.vue";
+import { closeSetup, openSetup } from "../next/setup/useSetup";
 import CheckSheet from "../components/CheckSheet.vue";
 import TriageTip from "../components/TriageTip.vue";
+import RestartSheet from "../next/agents/RestartSheet.vue";
 import HookAddSheet from "./HookAddSheet.vue";
+import "../ui/system.css";
+import { openTabs } from "../next/chat/openTabs";
 import { net, placing, useAgentnet, useAgentHooks, useTeams, staleSince, layoutKey, pendingChecks, checkUi, windows, windowCall } from "../net";
 import { api, toast } from "../ui/api";
 import { route, toHash } from "../router";
@@ -29,13 +35,8 @@ const stop = useAgentnet(), stopTeams = useTeams();
 const mode = ref<"map" | "cards">((() => { try { return localStorage.getItem("anv-mode") === "cards" ? "cards" : "map"; } catch { return "map"; } })());
 watch(mode, (m) => { try { localStorage.setItem("anv-mode", m); } catch { /* not remembered */ } });
 
-// 2D or 3D map, remembered per device. First visit: desktop 3D, phone 2D unless the device is fast; Reduce Motion or Save-Data start in 2D.
-const nav = navigator as Navigator & { connection?: { saveData?: boolean }; deviceMemory?: number };
-const dimDefault = (): "2d" | "3d" => {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches || nav.connection?.saveData) return "2d";
-  const phoneish = matchMedia("(max-width:760px)").matches;
-  return phoneish && !((nav.hardwareConcurrency ?? 4) >= 8 && (nav.deviceMemory ?? 4) >= 4) ? "2d" : "3d";
-};
+// 2D or 3D map, remembered per device. First visit: the 2D map (owner 9708 "map as default", 9736 old 2D map).
+const dimDefault = (): "2d" | "3d" => "2d";
 const dim = ref<"2d" | "3d">((() => { const q = route.value.query.view; if (q === "2d" || q === "3d") return q; try { const v = localStorage.getItem("anv-dim"); return v === "2d" || v === "3d" ? v : dimDefault(); } catch { return dimDefault(); } })());
 // the hash carries the choice too (#/agents?view=3d): a shared link opens the same view
 const setDim = (d: "2d" | "3d") => { dim.value = d; failed3d.value = null; history.replaceState(null, "", toHash({ page: route.value.page, query: { ...route.value.query, view: d } })); route.value = { page: route.value.page, query: { ...route.value.query, view: d } }; try { localStorage.setItem("anv-dim", d); } catch { /* not remembered */ } };
@@ -58,8 +59,9 @@ const count = computed(() => Object.keys(net.agents).length);
 
 // ---- side panel: kept open while its agent is in the map (also across a reconnect hello), closed otherwise ----
 const sel = ref<string | null>(null);
-const selRow = computed(() => (sel.value === ROOT ? rootRow.value : sel.value ? net.agents[sel.value] ?? null : null));
-const selName = computed(() => (sel.value === ROOT ? ROOT : selRow.value?.name ?? ""));
+// the panel draws the split's held id (ChatDock.vue), which lags `sel` while a slide takes its old picture
+const rowFor = (id: string | null) => (id === ROOT ? rootRow.value : id ? net.agents[id] ?? null : null);
+const dock = ref<InstanceType<typeof ChatDock> | null>(null);
 watch(() => sel.value && sel.value !== ROOT && !sel.value.startsWith("team:") && !net.agents[sel.value], (missing) => { if (missing) sel.value = null; });
 // Deep links: #/agents?agent=<name> opens that agent's panel (waits for the stream's hello if needed); ?team=<id> opens the team panel.
 let applied = ""; // each link applies once, so closing the panel is not undone by the next stream update
@@ -75,44 +77,43 @@ deepLink();
 watch(count, deepLink);
 watch(() => route.value, () => { applied = ""; deepLink(); });
 const setup = ref(/[?&]setup=1/.test(location.hash)), triageSheet = ref(false), tipN = ref(0);
+// A first run gets the checklist over the map (next/setup); "?setup=1" asks for the old sheet, so the checklist stays shut.
+if (setup.value) closeSetup(true);
+const rootLive = computed(() => rootRow.value?.life === "live");
+/** No director yet: the checklist; the old sheet where the server refuses it (another machine). */
+async function setUp() { if (!(await openSetup())) setup.value = true; }
 const triageAdded = (_r: unknown, name: string) => { toast(`${name} added`); tipN.value++; };
 /** The tab the agent panel opens on when it is opened from a team's Plans tab; any other way in starts on Now. */
 const startTab = ref<"trail" | undefined>();
 watch(sel, (_n, was) => { if (!was?.startsWith("team:")) startTab.value = undefined; });
-// ---- the chat (owner 8362): a card opens the agent's chat over the page; its small Details button opens the side panel ----
-// The chat lives in the hash (#/agents?chat=<name>&mode=panel|full), so a reload keeps it and Back closes it. It opens as a
-// side panel (owner 8377); the header chip expands it to the full view and back.
+// ---- the chat (owner 8362): a card opens the agent's chat; its small Details button opens the side panel ----
+// The chat lives in the hash (#/agents?chat=<name>&mode=panel|full), so a reload keeps it and Back closes it. It opens
+// beside the page, and more chats add up as tabs (owner 9725); "mode=full" puts it over the page (components/ChatDock.vue).
 const chatName = computed(() => route.value.query.chat || null);
-const chatMode = computed<"panel" | "full">(() => (route.value.query.mode === "full" ? "full" : "panel"));
-const chatCover = ref(0);
-function setChatMode(m: "panel" | "full") {
-  if (!chatName.value || m === chatMode.value) return;
-  const r = { page: route.value.page, query: { ...route.value.query, mode: m } };
-  history.replaceState(null, "", toHash(r)); route.value = r;
-}
-// The chat on screen: the route's, held a little longer while a floating chat shrinks back into its card (fly("out")).
-// The same agent asked again mid-close turns the box round from where it is (no second copy).
-const shownChat = ref<string | null>(chatName.value);
-const chatView = ref<InstanceType<typeof AgentChatView> | null>(null);
-let chatClosing = false;
-watch(chatName, async (n) => {
-  if (n) { const back = chatClosing && n === shownChat.value; chatClosing = false; shownChat.value = n; if (back) void chatView.value?.fly("in"); return; }
-  const v = chatView.value; if (!v || !shownChat.value) { shownChat.value = null; return; }
-  chatClosing = true;
-  await v.fly("out");
-  if (chatClosing && !chatName.value) { chatClosing = false; shownChat.value = null; }
+const chatFull = computed(() => route.value.query.mode === "full");
+/** The agent whose chat is on screen beside the map (its open tab): the map rings its card like a selection. */
+const chatSel = computed(() => {
+  const n = chatName.value ? openTabs.value.open ?? chatName.value : null;
+  if (!n) return null;
+  if (n === ROOT) return ROOT;
+  return Object.keys(net.agents).find((k) => net.agents[k]?.name === n && net.agents[k]?.life !== "gone") ?? null;
 });
-const chatRow = computed(() => { const n = shownChat.value; return !n ? null : n === ROOT ? rootRow.value : Object.values(net.agents).find((a) => a.name === n) ?? null; });
 let chatPushed = false, chatReturn: HTMLElement | null = null;
 watch(chatName, (n) => { if (!n) { chatPushed = false; const t = chatReturn; chatReturn = null; if (t?.isConnected) nextTick(() => t.focus({ preventScroll: true })); } });
-function openChat(id: string) {
-  if (id.startsWith("team:") || (id === ROOT && !rootRow.value)) return pick(id); // a team opens its panel; no director yet opens the set-up
-  const name = id === ROOT ? ROOT : net.agents[id]?.name; if (!name) return;
-  sel.value = null; chatReturn = document.activeElement as HTMLElement | null;
-  const query: Record<string, string> = { ...route.value.query, chat: name, mode: chatName.value ? chatMode.value : "panel" }; delete query.agent; delete query.team;
+function showChat(name: string) {
+  const query: Record<string, string> = { ...route.value.query, chat: name, mode: chatName.value && chatFull.value ? "full" : "panel" }; delete query.agent; delete query.team;
   const r = { page: route.value.page, query };
   if (chatName.value) history.replaceState(null, "", toHash(r)); else { history.pushState(null, "", toHash(r)); chatPushed = true; }
   route.value = r;
+}
+function openChat(id: string) {
+  if (id.startsWith("team:") || (id === ROOT && !rootRow.value)) return pick(id); // a team opens its panel; no director yet opens the set-up
+  const name = id === ROOT ? ROOT : net.agents[id]?.name; if (!name) return;
+  // the open panel stays right of the chat and moves to its agent, as on a chat tab switch; a window too narrow for
+  // both gives the chat the panel's place
+  if (!dock.value?.holdsBoth) sel.value = null; else if (sel.value && !sel.value.startsWith("team:")) sel.value = id;
+  chatReturn = document.activeElement as HTMLElement | null;
+  showChat(name);
 }
 function closeChat() {
   if (!chatName.value) return;
@@ -120,10 +121,23 @@ function closeChat() {
   const query = { ...route.value.query }; delete query.chat; delete query.mode;
   const r = { page: route.value.page, query }; history.replaceState(null, "", toHash(r)); route.value = r;
 }
+/** The chat's full button or keys: "mode=full" covers the page, and a reload keeps it. */
+function setChatFull(full: boolean) {
+  const r = { page: route.value.page, query: { ...route.value.query, mode: full ? "full" : "panel" } };
+  history.replaceState(history.state, "", toHash(r)); route.value = r;
+}
+/** The row id of the agent in the side panel, as the chat's Details button knows it. */
+const inspected = computed(() => (sel.value === ROOT ? rootRow.value?.id ?? null : sel.value && !sel.value.startsWith("team:") ? sel.value : null));
+/** The chat's Details button: the side panel right of the chat; in a window too narrow for both, a chat that covers
+ *  the page makes way for it. */
+function chatDetails(id: string | null, covering: boolean) {
+  if (!id) { sel.value = null; return; }
+  if (covering) closeChat();
+  sel.value = net.agents[id]?.name === ROOT ? ROOT : id;
+}
 /** The card's Details button: the side panel (Now, Trail, Usage), never the chat. */
-function details(id: string) { const n = id === ROOT ? ROOT : id; closeChat(); sel.value = n; }
-const chatDetails = () => { const row = chatRow.value; if (row) details(row.name === ROOT ? ROOT : row.id); };
-const pick = (id: string) => { if (id === ROOT && !rootRow.value) { if (hadRoot.value) void startRoot(true); else setup.value = true; return; } sel.value = sel.value === id ? null : id; };
+const details = (id: string) => { sel.value = id; };
+const pick = (id: string) => { if (id === ROOT && !rootRow.value) { if (hadRoot.value) void startRoot(true); else void setUp(); return; } sel.value = sel.value === id ? null : id; };
 // Hook stream only while something draws hooks (the map lane, or the open panel's Hooks section): Chrome allows
 // 6 HTTP/1.1 connections per host, and this page already holds the main SSE plus the shared agentnet stream.
 let stopHooks: (() => void) | null = null;
@@ -139,12 +153,15 @@ const onMq = () => { phone.value = mq.matches; };
 mq.addEventListener("change", onMq);
 onUnmounted(() => mq.removeEventListener("change", onMq));
 
-// The panel floats over the map/cards (never reflows them). Focus moves into it on open and back to the node or card
+// The panel is the split's right pane: the map or the cards make room for it. Where it does not fit it floats over them
+// (a narrow window) or rises as a sheet (a phone). Focus moves into it on open and back to the node or card
 // that opened it on close; Esc, the X, the scrim (phone) or a tap outside (desktop) closes it.
 const panel = ref<{ el: HTMLElement | null } | null>(null);
-let returnTo: HTMLElement | null = null;
+let returnTo: HTMLElement | null = null, wantFocus = false;
+// a docked panel appears only once the slide has its old picture, so focus waits for the element itself
+watch(() => panel.value?.el, (el) => { if (el && wantFocus) { wantFocus = false; el.focus({ preventScroll: true }); } }, { flush: "post" });
 watch(sel, (id, prev) => {
-  if (id && !prev) { returnTo = document.activeElement as HTMLElement | null; nextTick(() => panel.value?.el?.focus({ preventScroll: true })); }
+  if (id && !prev) { returnTo = document.activeElement as HTMLElement | null; wantFocus = true; }
   if (!id && prev) { const t = returnTo; returnTo = null; if (t?.isConnected) t.focus({ preventScroll: true }); }
   document.documentElement.style.overflow = id && phone.value && !half.value ? "hidden" : "";
 });
@@ -156,7 +173,7 @@ const onPUp = (e: PointerEvent) => {
   const d = down; down = null;
   if (!sel.value || phone.value || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
   const t = e.target as Element | null;
-  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, [role='dialog']")) return;
+  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .cd-pane, .cd-insp, [role='dialog']")) return;
   sel.value = null;
 };
 addEventListener("keydown", onKey); addEventListener("pointerdown", onPDown, true); addEventListener("pointerup", onPUp, true);
@@ -166,7 +183,8 @@ onUnmounted(() => { removeEventListener("keydown", onKey); removeEventListener("
 const half = computed(() => !!sel.value && phone.value && mode.value === "map" && dim.value === "3d");
 watch(half, (h) => { document.documentElement.toggleAttribute("data-half", h); }, { immediate: true });
 onUnmounted(() => document.documentElement.removeAttribute("data-half"));
-const cover = computed(() => (phone.value ? 0 : sel.value ? 452 : chatName.value ? chatCover.value : 0)); // panel width plus its gap, same as the Cards view push; the chat reports its own (its full view keeps the panel's, so the page behind holds still)
+const floating = computed(() => !!sel.value && !phone.value && !dock.value?.docks);
+const cover = computed(() => (!floating.value || (chatName.value && shell.width < 1700) ? 0 : 452)); // a floating panel's width plus its gap, same as the Cards view push; beside a chat on a smaller window there is no room to push into
 const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // ---- Terminal windows (M8) ----
@@ -202,6 +220,7 @@ const TIP = "Terminal windows on the server Mac";
 </script>
 
 <template>
+  <ChatDock ref="dock" v-slot="slot" :agent="chatName" :full="chatFull" :inspected="inspected" :details="sel" @show="showChat" @close="closeChat" @full="setChatFull" @details="chatDetails">
   <main class="anv" aria-label="Agents">
     <header :class="['ph', 'anv-h', { ov: mode === 'map' && !phone }]" :style="{ '--cover': cover + 'px' }">
       <span v-if="net.lastFrameAt > 0" class="pill anv-pill num" :class="net.connected && !staleSince ? 'ok' : 'warn'" role="status">
@@ -209,16 +228,16 @@ const TIP = "Terminal windows on the server Mac";
       </span>
       <button v-if="pendingChecks.length" type="button" class="pill anv-wait" aria-haspopup="dialog" @click="checkUi.id = 0; checkUi.list = true">{{ pendingChecks.length }} waiting for you</button>
       <div class="seg" role="tablist" aria-label="View">
-        <button type="button" role="tab" :aria-selected="mode === 'map'" :class="{ on: mode === 'map' }" @click="mode = 'map'"><Icon name="network" :size="14" /> Map</button>
-        <button type="button" role="tab" :aria-selected="mode === 'cards'" :class="{ on: mode === 'cards' }" @click="mode = 'cards'"><Icon name="layout-grid" :size="14" /> Cards</button>
+        <button type="button" role="tab" aria-label="Map" :aria-selected="mode === 'map'" :class="{ on: mode === 'map' }" @click="mode = 'map'"><Icon name="network" :size="14" /><span class="sl">Map</span></button>
+        <button type="button" role="tab" aria-label="Cards" :aria-selected="mode === 'cards'" :class="{ on: mode === 'cards' }" @click="mode = 'cards'"><Icon name="layout-grid" :size="14" /><span class="sl">Cards</span></button>
       </div>
       <div v-if="mode === 'map'" class="seg" role="tablist" aria-label="Map dimension">
         <button type="button" role="tab" :aria-selected="dim === '2d'" :class="{ on: dim === '2d' }" @click="setDim('2d')">2D</button>
         <button type="button" role="tab" :aria-selected="dim === '3d'" :class="{ on: dim === '3d' }" @click="setDim('3d')">3D</button>
       </div>
-      <button type="button" class="btn sm ghost nt" @click="newTeam = true"><Icon name="plus" :size="15" /> New team</button>
-      <button type="button" class="btn sm ghost cl" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
-        <Icon name="x" :size="15" /> Close all windows
+      <button type="button" class="btn sm ghost nt" aria-label="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
+      <button type="button" class="btn sm ghost cl" aria-label="Close all windows" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
+        <Icon name="x" :size="15" /><span class="sl">Close all windows</span>
       </button>
     </header>
 
@@ -226,10 +245,10 @@ const TIP = "Terminal windows on the server Mac";
     <TriageTip :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" />
     <HookAddSheet :open="triageSheet" template="agentnet-triage" @close="triageSheet = false" @added="triageAdded" />
 
-    <div :class="['anv-b', { pushed: !!sel && !phone, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
+    <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
       <Transition name="mode" mode="out-in">
-      <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="sel" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
-      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="sel" :cover="cover" :had-root="hadRoot" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
+      <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="sel ?? chatSel" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
+      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="sel ?? chatSel" :cover="cover" :had-root="hadRoot" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
       <section v-else key="cards" class="grid-wrap" aria-label="Live agents">
         <div class="grp">
           <h2>Director</h2>
@@ -255,8 +274,6 @@ const TIP = "Terminal windows on the server Mac";
       </section>
       </Transition>
 
-      <Transition name="acv"><AgentChatView v-if="shownChat" ref="chatView" :key="shownChat" :row="chatRow" :name="shownChat" :mode="chatMode" :phone="phone" @close="closeChat" @details="chatDetails" @mode="setChatMode" @cover="(px: number) => (chatCover = px)" /></Transition>
-
       <MapState v-if="mode === 'map'" :count="count" :cmd="SPAWN_CMD" :failed3d="dim === '2d' ? failed3d : null" @try3d="setDim('3d')" />
 
       <Teleport to="body"><div v-if="moveAsk" class="mv-scrim" @click.self="moveAsk = false" @keydown.esc="moveAsk = false">
@@ -267,16 +284,20 @@ const TIP = "Terminal windows on the server Mac";
             <button type="button" class="btn sm" :disabled="moving" @click="moveRoot">{{ moving ? "Moving…" : "Move director" }}</button></div>
         </div></div></Teleport>
       <Teleport to="body"><AgentnetDirectorSetup v-if="setup" @close="setup = false" /></Teleport>
+      <SetupModal :root-live="rootLive" @started="mode = 'map'" />
+      <RestartSheet />
       <Teleport to="body"><AgentnetTeamForm v-if="newTeam" @close="newTeam = false" @created="(id) => (sel = 'team:' + id)" /></Teleport>
-      <Teleport to="body" :disabled="!phone">
-            <Transition :name="phone ? 'sheet' : 'side'">
-        <AgentnetTeamPanel v-if="sel?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="sel.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
-        <AgentnetPanel v-else-if="sel" ref="panel" :key="phone ? 'sheet' : 'side'" :row="selRow" :name="selName" :sheet="phone" :start-tab="startTab"
-          @close="sel = null" @chat="sel && openChat(sel)" @open="selRow && openWin(selRow.name)" @close-win="selRow && closeWin(selRow.name)" />
+      <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
+      <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
+      <Transition :name="phone ? 'sheet' : 'side'" :css="!slot.docked">
+        <AgentnetTeamPanel v-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
+        <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === ROOT ? ROOT : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
+          @close="sel = null" @chat="sel && openChat(sel)" @open="rowFor(sel) && openWin(rowFor(sel)!.name)" @close-win="rowFor(sel) && closeWin(rowFor(sel)!.name)" />
       </Transition>
       </Teleport>
     </div>
   </main>
+  </ChatDock>
 </template>
 
 <style>
@@ -284,43 +305,54 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 </style>
 <style scoped>
 .mv-scrim{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:rgba(0,0,0,.45);padding:16px}
-.mv{max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px}
+.mv{max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:20px}
 .mv h3{margin:0 0 8px;font-size:16px}.mv p{margin:0 0 16px;font-size:14px;line-height:1.5;color:var(--muted)}
 .mv-b{display:flex;justify-content:flex-end;gap:8px}
 .anv{position:relative;display:flex;flex-direction:column;height:100%;min-height:0}
 /* on the map the controls float over its top edge (owner 8304): the map gets the full height; the right end stops before Fit and the open panel */
-.anv-h.ov{position:absolute;top:10px;left:10px;right:calc(78px + var(--cover,0px));z-index:5;margin:0;pointer-events:none}
+/* the map bar sits on the chat header's line: both center 30px below the window top (the page has 16px padding) */
+.anv-h.ov{position:absolute;top:-4px;left:10px;right:calc(78px + var(--cover,0px));z-index:5;margin:0;pointer-events:none}
 .anv-h.ov > *{pointer-events:auto}
-.anv-h.ov .btn{background:var(--panel);border:1px solid var(--line)}
-.anv-h{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
-.anv-pill{padding:4px 10px;background:var(--on-bg);color:var(--on);font:600 12px/1.2 var(--body)}
-.anv-pill.warn{background:var(--warn-bg);color:var(--warn)}
-.anv-wait{border:1px solid color-mix(in srgb,var(--pend) 60%,transparent);background:var(--pend-bg);color:var(--pend-ink);font:700 13px var(--body);min-height:36px;padding:0 14px;cursor:pointer;animation:wpop .4s var(--spring)}
+/* the map's header band: the chat header's own background (the page's) across the map, 60px like the chat toolbar, so cards pass under it */
+/* the header over the map: a blurred fade the cards pass under, the same as the chat header (owner 10291) */
+.anv:has(> .anv-h.ov)::before{content:"";position:absolute;z-index:4;top:-16px;left:-16px;right:-20px;height:calc(var(--an-space-toolbar,60px) + 28px);background:linear-gradient(var(--an-bg) 35%,color-mix(in srgb,var(--an-bg) 60%,transparent) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);-webkit-mask-image:linear-gradient(var(--an-shade) 55%,transparent);mask-image:linear-gradient(var(--an-shade) 55%,transparent);pointer-events:none}
+.anv-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.anv-pill{color:var(--on)}
+.anv-pill.warn{color:var(--warn)}
+.anv-wait{cursor:pointer;animation:wpop .4s var(--spring)}
 .anv-wait:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 @keyframes wpop{from{transform:scale(.85);opacity:0}}
-@media (max-width:760px){.anv-wait{min-height:44px}}
 @media (prefers-reduced-motion:reduce){.anv-wait{animation:none}}
 .cl{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
 .nt{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
 .nt + .cl{margin-left:0}
-.seg{flex:none;display:inline-flex;flex-direction:row;flex-wrap:nowrap;white-space:nowrap;padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--panel-2)}
-.seg button{flex:none;width:auto;display:inline-flex;flex-direction:row;white-space:nowrap;align-items:center;gap:5px;min-height:34px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:600 13px/1 var(--body);cursor:pointer;transition:background-color .2s var(--ease),color .2s var(--ease)}
-.seg button.on{background:var(--track);color:var(--ink)}
-.seg button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
-.mode-enter-active,.mode-leave-active{transition:opacity .18s var(--ease)}
+/* beside a chat the view switch and the two actions show their marks only; the words slide out under the pointer or the
+   keys (canvas "MapSplit") */
+@media (min-width:761px){
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h :is(.seg[aria-label="View"], .nt, .cl) .sl){display:inline-block;max-width:0;margin-left:-6px;overflow:hidden;opacity:0;white-space:nowrap;transition:max-width .22s cubic-bezier(.3,1.3,.5,1),margin-left .22s ease,opacity .15s ease}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .seg[aria-label="View"] button:is(:hover,:focus-visible) .sl){max-width:64px;margin-left:0;opacity:1}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl)){min-width:36px;justify-content:center;gap:0;padding:0 10px}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl) .sl){margin-left:0}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl):is(:hover,:focus-visible) .sl){max-width:140px;margin-left:6px;opacity:1}
+}
+@media (prefers-reduced-motion:reduce){:global(.cd .anv-h .sl){transition:none !important}}
+.mode-enter-active,.mode-leave-active{transition:opacity .14s var(--ease)} /* page switch: 140 ms cross-fade */
 .mode-enter-from,.mode-leave-to{opacity:0}
 .anv-b{flex:1;min-height:0;display:flex;gap:16px;position:relative}
+/* the map runs from the window top (under the header fade) to its bottom edge: no strip of page under it, and the Fit
+   button sits inside it at the header line, not clipped by its top edge (owner 10302, 10304) */
+.anv-b > :deep(:is(.fm,.o3)){margin-top:calc(-1 * var(--pad-y,16px));margin-bottom:calc(-1 * var(--pad-y,16px));border-top:0;border-bottom:0;border-radius:0}
 .anv-b.frozen :deep(.fm),.anv-b.frozen :deep(.o3){filter:grayscale(1);opacity:.55;pointer-events:none}
 .grid-wrap{flex:1;min-width:0;overflow-y:auto;padding-bottom:16px;transition:margin-right .3s cubic-bezier(.2,.8,.2,1)}
 .anv-b.pushed .grid-wrap{margin-right:452px}
 @media (prefers-reduced-motion:reduce){.grid-wrap{transition:none}}
-.grp{margin-bottom:18px}
+.grp{margin-bottom:24px}
 .grp h2{margin:0 0 8px;color:var(--muted);font:600 13px/1.2 var(--body)}
 .grp h2 span{margin-left:4px;opacity:.7}
 .an-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:1fr;gap:16px;padding:2px}
 .empty{color:var(--muted)}
 .empty p{margin:0 0 10px}
-.cmd{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.cmd{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
 .cmd code{flex:1;min-width:0;white-space:normal;word-break:break-word;color:var(--ink);font:12.5px/1.4 var(--mono)}
 .cp{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--ink);font:600 12px var(--body);cursor:pointer;transition:background .15s var(--ease)}
 .cp:hover{background:var(--panel-2)}
@@ -336,18 +368,6 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 /* while the side panel slides, its box reaches past the right edge and would widen the page's scroll width. Clip it for that time only.
    The 20px margin is the page padding, so the panel's shadow paints exactly as before and nothing pops when the slide ends. */
 .anv:has(> .anv-b > .side-enter-active,> .anv-b > .side-leave-active){contain:paint;overflow-clip-margin:20px}
-/* the chat opens: the docked panel slides in from the right edge like the details panel, the floating one and the full view
-   rise and fade; transform and opacity only (Motion board: 360 ms cubic-bezier(.2,.8,.2,1)) */
-/* Motion board view timing: 260 ms in, 180 ms out, cubic-bezier(.23,1,.32,1) (same as the expand/collapse FLIP) */
-.acv-enter-active,.acv-leave-active{transition:opacity .18s cubic-bezier(.23,1,.32,1),transform .26s cubic-bezier(.23,1,.32,1)}
-.acv-leave-active{transition-duration:.15s,.18s}
-.acv-enter-from,.acv-leave-to{opacity:0;transform:translateY(8px) scale(.995)}
-/* owner 8436: the docked chat only moves, it does not fade */
-.acv-enter-from.dock,.acv-leave-to.dock,.acv-leave-to.full{opacity:1;transform:translateX(calc(100% + 24px))}
-.anv:has(> .anv-b > .acv.dock.acv-enter-active,> .anv-b > .acv.dock.acv-leave-active,> .anv-b > .acv.full.acv-leave-active){contain:paint;overflow-clip-margin:20px}
-/* the floating chat grows out of its card and shrinks back (AgentChatView fly()); Vue's CSS run stays out of its way */
-@media (prefers-reduced-motion:no-preference){.acv-enter-active.float,.acv-leave-active.float{transition:none}.acv-enter-from.float,.acv-leave-to.float{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.acv-enter-active,.acv-leave-active{transition:opacity .15s}.acv-enter-from,.acv-leave-to,.acv-enter-from.dock,.acv-leave-to.dock,.acv-leave-to.full{transform:none}.acv-enter-from.dock,.acv-leave-to.dock,.acv-leave-to.full{opacity:0}}
 .anv-scrim{position:fixed;inset:0;z-index:60;background:transparent} /* sheets have no dark backdrop (board page 00); a tap outside still closes */
 .scrim-enter-active,.scrim-leave-active{transition:opacity .22s var(--ease)}
 .scrim-enter-from,.scrim-leave-to{opacity:0}

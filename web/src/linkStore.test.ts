@@ -1,0 +1,57 @@
+import { expect, test } from "bun:test";
+
+// the page's request helper reads its own address when it is loaded
+(globalThis as { location?: URL }).location ??= new URL("http://page.test/");
+const { KEEP_MS, linkMetaOf, linkVersion, wantLink } = await import("./linkStore");
+const { knownRef } = await import("./refLookup");
+
+test("an address is asked once, kept ten minutes, and the version moves only when something new arrived", async () => {
+  const asked: string[] = [];
+  let t = 1_000, title = "Notes";
+  const get = (async (path: string) => { asked.push(path); return { title }; }) as never;
+  const at = "https://example.com/notes?a=1", v = linkVersion.value;
+  await Promise.all([wantLink(at, "pm-1", get, () => t), wantLink(at, "pm-1", get, () => t)]);
+  expect(asked).toEqual([`v1/panel/link?url=${encodeURIComponent(at)}`]);
+  expect([linkMetaOf(at), linkVersion.value]).toEqual([{ title: "Notes" }, v + 1]);
+  t += KEEP_MS - 1; await wantLink(at, "pm-1", get, () => t);
+  expect(asked).toHaveLength(1);
+  t += 2; await wantLink(at, "pm-1", get, () => t);
+  expect([asked.length, linkVersion.value]).toEqual([2, v + 1]);
+  title = "Notes, v2"; t += KEEP_MS; await wantLink(at, "pm-1", get, () => t);
+  expect([linkMetaOf(at)?.title, linkVersion.value]).toEqual(["Notes, v2", v + 2]);
+});
+
+test("a failed read leaves the chip as it was", async () => {
+  const at = "https://example.com/gone", v = linkVersion.value;
+  await wantLink(at, "pm-1", (async () => { throw new Error("404"); }) as never);
+  expect([linkMetaOf(at), linkVersion.value]).toEqual([{}, v]);
+});
+
+test("a pull request's title comes from the reference read of its repository", async () => {
+  const asked: string[] = [], at = "https://github.com/o/r/pull/77";
+  await wantLink(at, "pm-1", (async (path: string) => { asked.push(path); return { available: true, kind: "pr", repo: "o/r", pr: { title: "Chips" } }; }) as never);
+  expect(linkMetaOf(at)).toEqual({ title: "Chips" });
+  expect(asked[0]).toContain("v1/panel/agents/pm-1/ref?kind=pr&id=77");
+  expect(asked[0]).toContain("repo=o%2Fr");
+});
+
+test("every link to one pull request is one read, and its card is there for the hover", async () => {
+  const asked: string[] = [];
+  const get = (async (path: string) => { asked.push(path); return { available: true, kind: "pr", repo: "o/r", freshMs: KEEP_MS, pr: { title: "One" } }; }) as never;
+  await Promise.all(["https://github.com/o/r/pull/88", "https://github.com/O/R/pull/88/files", "https://github.com/o/r/pull/88#discussion_r1"].map((at) => wantLink(at, "pm-1", get)));
+  await wantLink("https://github.com/o/r/pull/88", "pm-2", get);
+  expect(asked).toHaveLength(1);
+  expect(linkMetaOf("https://github.com/o/r/pull/88/commits")).toEqual({ title: "One" });
+  expect(knownRef("pm-3", "pr", "88", "o/r")).toMatchObject({ available: true });
+});
+
+test("a page is kept as long as the service says, under its address without the #part", async () => {
+  const asked: string[] = [];
+  let t = 5_000;
+  const get = (async (path: string) => { asked.push(path); return { title: "Doc", freshMs: 2_000 }; }) as never;
+  await wantLink("https://example.com/doc#one", "pm-1", get, () => t);
+  await wantLink("https://example.com/doc#two", "pm-1", get, () => t);
+  expect([asked.length, linkMetaOf("https://example.com/doc#two")]).toEqual([1, { title: "Doc" }]);
+  t += 2_000; await wantLink("https://example.com/doc", "pm-1", get, () => t);
+  expect(asked).toHaveLength(2);
+});

@@ -3,7 +3,7 @@
 // One block = a strip of rooms side by side with a corridor in front of it. Wide offices wrap into more blocks, front to back.
 export type PState = "working" | "idle" | "blocked";
 export interface PSeat { x: number; z: number; row: number; up: boolean; alt: boolean }
-export interface PAgent { name: string; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; room: string; isLead: boolean; drawn: boolean; desk: PSeat }
+export interface PAgent { name: string; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; /** words for an agent that waits on background work */ wait?: string | null; room: string; isLead: boolean; drawn: boolean; desk: PSeat }
 export interface PTeam { id: string; name: string; lead: string | null; members: string[]; goal: string }
 export interface PRoom {
   id: string; title: string; director: boolean; t?: PTeam; block: number;

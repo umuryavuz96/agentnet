@@ -6,7 +6,7 @@ import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { db } from "../core/db";
 import { bearer, type Env } from "../core/http";
-import { doing, progressPct, ensureSchema, lastSeq, live, onPatch, type Patch, type Snapshot } from "./store";
+import { all, doing, progressPct, ensureSchema, lastSeq, live, onPatch, type Patch, type Snapshot } from "./store";
 import { onCheck, visibleChecks, type Check } from "./checks";
 import { nameMap, onMessage, subjectOf } from "./routes";
 import { onStatsReady, trailsWatch } from "./trailStats";
@@ -28,7 +28,9 @@ export function recentMessages(limit = RECENT): MsgRow[] {
 /** One message row by id (the `msg` frame carries the whole row, so the page threads it without waiting for a hello). */
 export function messageRow(id: number): MsgRow | null { const m = db().query(`SELECT ${COLS} FROM messages WHERE id = ?`).get(id) as Raw | null; return m ? toRow(m, names()) : null; }
 export const row = (s: Snapshot) => ({ ...s, doing: doing(s), progressPct: progressPct(s) });
-export const snapshot = () => ({ seq: lastSeq(), agents: Object.fromEntries(live().map((s) => [s.id, row(s)])), messages: recentMessages(), checks: visibleChecks() });
+/** Names that only closed agents carry: the page needs them to read a mention of a gone agent. */
+const closedNames = () => { const on = new Set(live().map((s) => s.name)); return [...new Set(all().map((s) => s.name))].filter((n) => !on.has(n)); };
+export const snapshot = () => ({ seq: lastSeq(), agents: Object.fromEntries(live().map((s) => [s.id, row(s)])), closed: closedNames(), messages: recentMessages(), checks: visibleChecks() });
 
 /** RFC 7386 merge patch between two rows: changed keys only, `null` for a removed key, arrays and objects whole. */
 export function mergePatch(prev: Record<string, unknown> | null, next: Record<string, unknown>): Record<string, unknown> {

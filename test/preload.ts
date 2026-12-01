@@ -2,7 +2,12 @@
 process.env.AGENTNET_REQUIRE_GOAL = "0";
 process.env.AGENTNET_TASK_STRICT = "0"; // strict task rules (docs/task-discipline.md) are off by default in tests; test/discipline.test.ts turns them on
 // Auth house flags (src/core/auth.ts) are off by default; a test that turns one on gets it cleared after itself.
-import { afterEach, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeEach } from "bun:test";
+import { assertNotLive, isolateHome } from "./home-guard";
+// No test resolves a live data home: every run gets a fresh temp one before any file can import the config (the shell's own
+// AGENTNET_HOME is replaced), and the run fails at its end if the config was resolved to a live one anyway.
+const LIVE_HOMES = isolateHome();
+afterAll(async () => { assertNotLive((await import("../src/core/config")).ROOT, LIVE_HOMES); });
 delete process.env.AGENTNET_PANEL_LOGIN; delete process.env.AGENTNET_LOOPBACK_ROOT;
 afterEach(() => { delete process.env.AGENTNET_PANEL_LOGIN; delete process.env.AGENTNET_LOOPBACK_ROOT; });
 // Tests never read the live Claude usage of the shell they run in (an agent shell exports these; in reserve mode every routed spawn was a 409).
@@ -15,3 +20,5 @@ beforeEach(() => { process.env.USAGE_GUARD_FILE ??= NO_USAGE; });
 const NO_BRAINS = "/nonexistent/agentnet-test-brains";
 process.env.AGENTNET_BRAINS_DIR = NO_BRAINS;
 beforeEach(() => { process.env.AGENTNET_BRAINS_DIR ??= NO_BRAINS; });
+// Tests never ask the real Claude Code whether it is signed in; src/net/signin.test.ts turns the check on with a stub claude.
+process.env.AGENTNET_AUTH_CHECK = "0";

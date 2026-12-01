@@ -1,35 +1,69 @@
 // Reference chips that work (docs/CHAT-TEXT-MARKERS.md). One set of listeners on the chat, because the chips are v-html:
-// a commit or pull request chip shows its card after 300 ms of hover (it stays while the pointer is on the chip or the
-// card; Esc closes it) and opens on click; a message, step or job chip is a button only when the chat has that thing.
+// a chip with something to say shows its card after 400 ms of hover (it stays while the pointer is on the chip or the
+// card; Esc closes it). A click opens the commit, pull request, branch, message or plan; a step or job chip the plan does
+// not have stays plain.
 import { nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type Ref } from "vue";
-import { knownRef, loadRef, type LookKind, type RefAnswer } from "../../refLookup";
+import { knownRef, linkCard, loadRef, pageCard, webPage, withCard, type LinkCard, type LookKind, type PlanCard, type RefAnswer, type TicketFacts } from "../../refLookup";
 import { api } from "../../ui/api";
+import { linkMetaOf, wantLink } from "../../linkStore";
+import { iconPaths } from "../../chatIcons";
 
-export const SHOW_MS = 300, HIDE_MS = 160;
-export interface Card { kind: LookKind; id: string; rect: { left: number; top: number; bottom: number }; answer: RefAnswer | null }
+export const SHOW_MS = 400, HIDE_MS = 160;
+export interface Card { kind: LookKind | "step" | "job" | "jira" | "issue" | "link"; id: string; repo?: string; rect: { left: number; top: number; bottom: number }; answer: RefAnswer | null; /** a step or job: read from the plan, nothing to ask */ plan?: PlanCard; /** a ticket, issue or other page: read from the chip and the chat, nothing to ask */ link?: LinkCard }
 export interface RefTargets {
   agent: () => string;
   /** What a message, step or job chip does, or null when there is nothing to open (the chip then stays plain). */
   local: (kind: "msg" | "step" | "job", id: string) => (() => void) | null;
   openCommit: (id: string) => void;
+  /** What the plan says about a step or job chip, or null when it has no such one. */
+  plan: (kind: "step" | "job", id: string) => PlanCard | null;
+  /** What the chat's `jira` blocks say about a ticket, or null when none names it. */
+  ticket: (key: string) => TicketFacts | null;
 }
 const CHIP = ".cx-ref[data-ref]";
-const isLook = (k: string | undefined): k is LookKind => k === "sha" || k === "pr";
+const isLook = (k: string | undefined): k is LookKind => k === "sha" || k === "pr" || k === "branch" || k === "msg";
+const opensWeb = (k: string | undefined): k is "pr" | "branch" => k === "pr" || k === "branch";
+/** A chip that is a link (pull request, ticket, issue) opens by itself. */
+const isLink = (el: Element) => el.tagName === "A";
 
 export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, version: () => unknown) {
   const card = shallowRef<Card | null>(null);
   let chip: HTMLElement | null = null, showT: ReturnType<typeof setTimeout> | undefined, hideT: ReturnType<typeof setTimeout> | undefined, frame = 0;
   const chipOf = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>(CHIP + ".cx-act") ?? null;
 
+  const planOf = (el: HTMLElement) => { const { ref: k, id = "" } = el.dataset; return k === "step" || k === "job" ? targets.plan(k, id) : null; };
+  const linkOf = (el: HTMLElement) => {
+    const { ref: k, id = "", repo } = el.dataset, href = el.getAttribute("href") ?? "";
+    if (k === "link") return { ...withCard(pageCard(href, el.querySelector("b")?.textContent ?? ""), linkMetaOf(href), href), icon: el.querySelector("img.cx-fav")?.getAttribute("src") ?? undefined };
+    if (k !== "jira" && k !== "issue") return null;
+    return withCard(linkCard(k, id, el.querySelector(".cx-lt")?.textContent ?? "", href, repo, k === "jira" ? targets.ticket(id) : null), linkMetaOf(href), href);
+  };
+  const hasCard = (el: HTMLElement) => isLook(el.dataset.ref) || el.dataset.ref === "jira" || el.dataset.ref === "issue" || el.dataset.ref === "link" || !!planOf(el);
+  /** A pull request's repository: the chip's own link, else the one this chat links for the same number. */
+  function repoOf(el: HTMLElement): string | undefined {
+    const { ref: kind, id = "", repo } = el.dataset;
+    if (kind !== "pr" || repo) return repo;
+    const linked = new Set([...root.value?.querySelectorAll<HTMLElement>(`${CHIP}[data-repo]`) ?? []].filter((c) => c.dataset.id === id).map((c) => c.dataset.repo));
+    return linked.size === 1 ? [...linked][0] : undefined;
+  }
+
   /** Make each chip a button when it can do something, plain when it cannot. */
   function decorate() {
     frame = 0;
     for (const el of root.value?.querySelectorAll<HTMLElement>(CHIP) ?? []) {
       const { ref: kind, id = "" } = el.dataset;
-      const on = !el.parentElement?.closest("a,button") && (isLook(kind) || !!targets.local(kind as "msg" | "step" | "job", id));
+      // what the chat has already read about a pull request gives its glyph and colour; nothing is asked for it here
+      const known = kind === "pr" ? knownRef(targets.agent(), "pr", id, repoOf(el)) : undefined;
+      if (known?.available && known.kind === "pr" && el.dataset.state !== known.pr.state) {
+        el.dataset.state = known.pr.state;
+        const glyph = el.querySelector(":scope > svg");
+        if (glyph) glyph.innerHTML = iconPaths(known.pr.state === "merged" ? "git-merge" : known.pr.state === "closed" ? "git-pull-request-closed" : "git-pull-request");
+      }
+      const on = !el.parentElement?.closest("a,button") && (hasCard(el) || ((kind === "step" || kind === "job") && !!targets.local(kind, id)));
       if (on === el.classList.contains("cx-act")) continue;
       el.classList.toggle("cx-act", on);
-      if (on) { el.tabIndex = 0; el.setAttribute("role", kind === "pr" ? "link" : "button"); }
+      if (isLink(el)) continue;
+      if (on) { el.tabIndex = 0; el.setAttribute("role", opensWeb(kind) ? "link" : "button"); }
       else { el.removeAttribute("tabindex"); el.removeAttribute("role"); }
     }
     if (chip && !chip.isConnected) hide();
@@ -38,14 +72,18 @@ export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, 
 
   function show(el: HTMLElement) {
     clearTimeout(showT); clearTimeout(hideT);
-    const kind = el.dataset.ref, id = el.dataset.id ?? "";
-    if (!isLook(kind) || !el.isConnected) return;
+    const kind = el.dataset.ref, id = el.dataset.id ?? "", plan = planOf(el), link = linkOf(el);
+    if (!el.isConnected || (!isLook(kind) && !plan && !link)) return;
     chip?.removeAttribute("aria-describedby");
     chip = el; el.setAttribute("aria-describedby", "ref-card");
     const r = el.getBoundingClientRect(), agent = targets.agent();
-    const at = { kind, id, rect: { left: r.left, top: r.top, bottom: r.bottom } };
-    card.value = { ...at, answer: knownRef(agent, kind, id) ?? null };
-    void loadRef(agent, kind, id, api).then((answer) => { if (chip === el && card.value && agent === targets.agent()) card.value = { ...at, answer }; });
+    const repo = repoOf(el);
+    const at = { kind: kind as Card["kind"], id, repo, rect: { left: r.left, top: r.top, bottom: r.bottom } };
+    // a page's title and icon went old while the chip stood: read them again (nothing is asked while they are fresh)
+    if (el.dataset.fetch === "link") void wantLink(el.getAttribute("href")!, agent);
+    if (!isLook(kind)) { card.value = { ...at, answer: null, plan: plan ?? undefined, link: link ?? undefined }; return; }
+    card.value = { ...at, answer: knownRef(agent, kind, id, repo) ?? null };
+    void loadRef(agent, kind, id, api, repo).then((answer) => { later(); if (chip === el && card.value && agent === targets.agent()) card.value = { ...at, answer }; });
   }
   const close = () => { chip?.removeAttribute("aria-describedby"); chip = null; card.value = null; };
   function hide() { clearTimeout(showT); clearTimeout(hideT); close(); }
@@ -53,36 +91,36 @@ export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, 
   const hideSoon = () => { clearTimeout(showT); clearTimeout(hideT); hideT = setTimeout(close, HIDE_MS); };
   const keep = () => clearTimeout(hideT);
 
-  async function openPr(el: HTMLElement) {
-    const agent = targets.agent(), id = el.dataset.id ?? "";
-    const have = knownRef(agent, "pr", id);
-    if (have?.available && have.kind === "pr") { window.open(have.pr.url, "_blank", "noopener"); return; }
-    if (have) { show(el); return; }
+  async function openWeb(el: HTMLElement, kind: "pr" | "branch") {
+    const agent = targets.agent(), id = el.dataset.id ?? "", repo = repoOf(el);
+    const have = knownRef(agent, kind, id, repo);
+    if (have) { const page = webPage(have); if (page) window.open(page, "_blank", "noopener"); else show(el); return; }
     // the tab opens inside the click, or the browser blocks it; it gets its address when the answer is here
     const tab = window.open("", "_blank");
     if (tab) tab.opener = null;
-    const a = await loadRef(agent, "pr", id, api);
-    if (a.available && a.kind === "pr") tab?.location.replace(a.pr.url);
+    const page = webPage(await loadRef(agent, kind, id, api, repo));
+    if (page) tab?.location.replace(page);
     else { tab?.close(); void nextTick(() => show(el)); }
   }
   function act(el: HTMLElement) {
-    const kind = el.dataset.ref!, id = el.dataset.id ?? "";
-    if (kind === "pr") { void openPr(el); return; }
-    hide();
-    if (kind === "sha") targets.openCommit(id); else targets.local(kind as "msg" | "step" | "job", id)?.();
+    const kind = el.dataset.ref, id = el.dataset.id ?? "";
+    if (opensWeb(kind)) { void openWeb(el, kind); return; }
+    const go = kind === "sha" ? () => targets.openCommit(id) : targets.local(kind as "msg" | "step" | "job", id);
+    // nothing to open (a message or step outside this chat): the card is the answer, also on touch
+    if (go) { hide(); go(); } else show(el);
   }
 
   const over = (e: PointerEvent) => {
     const el = chipOf(e);
-    if (!el || e.pointerType === "touch" || !isLook(el.dataset.ref)) return;
+    if (!el || e.pointerType === "touch" || !hasCard(el)) return;
     if (el === chip) { keep(); return; }
     clearTimeout(showT); showT = setTimeout(() => show(el), SHOW_MS);
   };
   const out = (e: PointerEvent) => { const el = chipOf(e); if (el && !el.contains(e.relatedTarget as Node | null)) hideSoon(); };
   const focus = (e: FocusEvent) => { const el = chipOf(e); if (el?.matches(":focus-visible")) show(el); };
   const blur = (e: FocusEvent) => { if (chipOf(e)) hideSoon(); };
-  const click = (e: MouseEvent) => { const el = chipOf(e); if (el) { e.preventDefault(); act(el); } };
-  const keydown = (e: KeyboardEvent) => { const el = chipOf(e); if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); act(el); } };
+  const click = (e: MouseEvent) => { const el = chipOf(e); if (el && !isLink(el)) { e.preventDefault(); act(el); } };
+  const keydown = (e: KeyboardEvent) => { const el = chipOf(e); if (el && !isLink(el) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); act(el); } };
   // Esc closes the card first: this listener is added at set-up, before the chat's and the window's own Esc.
   const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && card.value) { e.preventDefault(); e.stopImmediatePropagation(); hide(); } };
   addEventListener("keydown", esc, true);

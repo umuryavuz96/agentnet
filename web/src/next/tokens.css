@@ -1,0 +1,205 @@
+/* Design tokens of the new screens, taken from the Mac app's Swift (agentnet-mac Sources/UI/Theme.swift, enum AN, at
+   1.3.42). Names follow Swift: AN.panel2 is --an-panel2, AN.Radius.card is --an-radius-card, AN.Fonts.cardTitle is
+   --an-font-card-title. Every new screen takes colour, type, space, corners and motion from here, never a literal.
+   The prefix keeps these apart from the old screens' tokens (ui/tokens.css), which stay loaded for old parts that the
+   new screens still reuse until part H. */
+
+:root{
+  /* colour (AN.bg ... AN.lit), dark */
+  --an-bg:#0d0d0f; --an-panel2:#111113; --an-panel:#151517; --an-card:#1e1e21; --an-track:#1f1f23; --an-line:#26262a;
+  --an-ink:#f2f2f3; --an-muted:#9a9aa1; --an-on:#2fd38a; --an-pend:#ffb21e; --an-bad:#ff3b45; --an-need-ink:#1a1200;
+  /* violet: a hook runs, not the agent */
+  --an-hook:hsl(262 90% 78%);
+  --an-sel:#5aa9ff; --an-lock:#b9b3ff; --an-fiber:#4a60a6; --an-lit:#dce7ff;
+  /* agent hue (AN.hue, Theme.swift:54-59: hsl(h 78% 66%) dark, 34% light) */
+  --an-hue-s:78%; --an-hue-l:66%;
+  /* black and white for shadows, scrims, sheens and masks, mixed with transparent where they are used */
+  --an-shade:#000; --an-sheen:#fff;
+  /* the shelf's stacked sheets (ShelfView.swift:138-185): how much of the depth darkening shows, and the shadow each casts up */
+  --an-sheet-veil:1; --an-sheet-shadow:28%;
+
+  /* derived shares (AN.ink(share), AN.soft(c, .13)) */
+  --an-ink-5:color-mix(in srgb,var(--an-ink) 5%,transparent);
+  --an-ink-6:color-mix(in srgb,var(--an-ink) 6%,transparent);
+  --an-ink-7:color-mix(in srgb,var(--an-ink) 7%,transparent);
+  --an-ink-8:color-mix(in srgb,var(--an-ink) 8%,transparent);
+  --an-ink-9:color-mix(in srgb,var(--an-ink) 9%,transparent);
+  --an-ink-11:color-mix(in srgb,var(--an-ink) 11%,transparent);
+  --an-ink-12:color-mix(in srgb,var(--an-ink) 12%,transparent);
+  --an-ink-14:color-mix(in srgb,var(--an-ink) 14%,transparent);
+  --an-ink-18:color-mix(in srgb,var(--an-ink) 18%,transparent);
+  --an-ink-20:color-mix(in srgb,var(--an-ink) 20%,transparent);
+  --an-soft-on:color-mix(in srgb,var(--an-on) 13%,transparent);
+  --an-soft-pend:color-mix(in srgb,var(--an-pend) 13%,transparent);
+  --an-soft-bad:color-mix(in srgb,var(--an-bad) 12%,transparent);
+  --an-soft-sel:color-mix(in srgb,var(--an-sel) 12%,transparent);
+  --an-soft-lock:color-mix(in srgb,var(--an-lock) 13%,transparent);
+  --an-soft-muted:color-mix(in srgb,var(--an-muted) 13%,transparent);
+  --an-hook-soft:color-mix(in srgb,var(--an-hook) 17%,transparent);
+
+  /* on a solid colour fill and on controls: a picked menu row, the switch knob (Theme.swift:583-584), the picked
+     segment's shadow (Theme.swift:438), and the popover's shadow (a system popover on the Mac) */
+  --an-on-accent:#fff; --an-knob:#fff;
+  --an-shadow-knob:0 .5px 1px rgba(0,0,0,.2);
+  --an-shadow-seg:0 1px 1px rgba(0,0,0,.25);
+  --an-shadow-pop:0 12px 32px rgba(0,0,0,.28);
+  /* the popover and menu fill. The Mac draws a system popover (AccountPicker.swift:91), whose material is brighter than
+     the sidebar in dark: #313132 over #212122 in the Mac app's shot (docs/shots/account-picker-r1). */
+  --an-pop-fill:rgba(51,51,52,.9);
+
+  /* glass (ANGlass, Theme.swift:194-212): white 7 % sheen to (.45,.45), material, dark: 0.75 hairline ink 12 %, light:
+     shadow black 8 % r10 y3. backdrop-filter only comes near the Mac material (docs/desktop-parity.md section 6,
+     limits): the panel tint is set so that, over --an-bg, a panel shows the colour measured in the Mac app's shots
+     (dark #212122, light #f3f3f5). --an-glass-fill is the folded rail icon's tint (Sidebar.swift:583). */
+  --an-glass-fill:rgba(30,30,34,.62);
+  --an-panel-glass:rgba(45,45,46,.62);
+  --an-glass-sheen:linear-gradient(135deg,rgba(255,255,255,.07) 0%,rgba(255,255,255,0) 45%);
+  --an-glass-edge:inset 0 0 0 .75px var(--an-ink-12);
+  --an-glass-shadow:0 0 0 0 transparent;
+  --an-glass-blur:blur(28px) saturate(1.6);
+
+  /* type (AN.Fonts). SF Pro and SF Mono where the system has them; Chromium may not offer SF Mono by name. */
+  --an-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro",system-ui,"Segoe UI",sans-serif;
+  --an-mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace;
+  --an-font-title:700 26px/1.15 var(--an-sans);        --an-track-title:-0.26px;
+  --an-font-summary:400 14px/1.3 var(--an-sans);
+  --an-font-summary-fig:600 14px/1.3 var(--an-mono);
+  --an-font-card-title:600 13px/1.3 var(--an-sans);
+  --an-font-card-title-lg:600 15px/1.3 var(--an-sans);
+  --an-font-note:400 12.5px/1.35 var(--an-sans);
+  --an-font-big:700 44px/1 var(--an-sans);
+  --an-font-big-compact:700 28px/1.1 var(--an-sans); /* the four cards in one row of a short window */
+  --an-font-unit:600 13px/1.3 var(--an-sans);
+  --an-font-body:400 15px/1.45 var(--an-sans);
+  --an-font-small:400 13px/1.35 var(--an-sans);
+  --an-font-foot:400 13px/1.35 var(--an-sans);
+  --an-font-nav:600 14px/1.2 var(--an-sans);
+  --an-font-nav-head:600 12px/1.2 var(--an-sans);
+  --an-font-button:600 13px/1 var(--an-sans);
+  --an-font-button-sm:600 12.5px/1 var(--an-sans);
+  --an-font-pill:600 11.5px/1 var(--an-sans);
+  --an-font-chip:500 11.5px/1 var(--an-mono);
+  --an-font-meta:500 11.5px/1.3 var(--an-mono);
+  --an-font-badge:700 11px/1 var(--an-mono);
+  --an-font-table-head:600 12.5px/1.2 var(--an-sans);
+  --an-font-cell:400 13.5px/1.3 var(--an-sans);
+  --an-font-cell-mono:400 13.5px/1.3 var(--an-mono);
+  /* chat prose: room for inline chips between two lines (canvas Chips, .cmsg 1.75) */
+  --an-leading-chat:1.75;
+  --an-font-chat:400 15px/var(--an-leading-chat) var(--an-sans);
+  --an-font-who:600 14.5px/1.3 var(--an-sans);
+  --an-font-tool:400 12.5px/1.35 var(--an-sans);
+  --an-font-code:500 12.5px/20px var(--an-mono);
+  /* sizes one part uses that AN.Fonts has no name for */
+  --an-font-chat-title:600 14px/1.3 var(--an-sans);
+  --an-font-working:500 14px/23px var(--an-sans);
+  --an-font-stat:700 22px/1.2 var(--an-mono);
+  --an-font-reading-title:600 16px/1.35 var(--an-sans);
+  --an-font-reading:400 13.5px/1.55 var(--an-sans);
+  --an-font-chart-title:600 12px/1.3 var(--an-sans);
+  --an-font-mode:600 13px/1.2 var(--an-sans);
+  --an-font-cover-title:700 18px/1.3 var(--an-sans);
+  --an-font-cover-text:400 13.5px/1.6 var(--an-sans);
+  --an-text-micro:10px; --an-text-fine:11.5px; --an-text-aux:12px; --an-text-cell-mono:12.5px; --an-text-habit:20px;
+
+  /* space (AN.Space) */
+  --an-space-page-top:0px; --an-space-page-sides:20px; --an-space-page-lead:16px; --an-space-page-bottom:16px;
+  --an-space-gap:16px; --an-space-card-pad:16px; --an-space-inner:10px; --an-space-toolbar:60px; --an-space-window-inset:8px;
+
+  /* corners (AN.Radius) */
+  --an-radius-small:8px; --an-radius-button:9px; --an-radius-field:10px; --an-radius-seg:999px; --an-radius-tool:12px;
+  --an-radius-card:14px; --an-radius-map-card:16px; --an-radius-stack:18px; --an-radius-side:20px; --an-radius-composer:22px;
+  --an-radius-sheet:26px; --an-radius-window:26px;
+
+  /* sizes (AN.Size) */
+  --an-size-side:296px; --an-size-rail:60px; --an-size-icon-rail:76px; --an-size-icon-zone:64px;
+  --an-size-compact:1100px; --an-size-wide:1800px; --an-size-lane:780px; --an-size-pill:36px; --an-size-pill-chat:32px;
+  --an-size-inspector:340px; --an-size-split-pane:640px; --an-size-split-min:440px; --an-size-split-max:1200px;
+
+  /* motion (AN.Motion): transform and opacity only. Lengths go to 0.01ms under Reduce Motion (below). */
+  --an-ease-hover:cubic-bezier(0,0,.58,1);           --an-dur-hover:.15s;   /* easeOut .15 */
+  --an-ease-page:cubic-bezier(.42,0,.58,1);          --an-dur-page:.14s;    /* easeInOut .14 */
+  --an-ease-row:cubic-bezier(.23,1,.32,1);           --an-dur-row:.28s;
+  --an-ease-fold:cubic-bezier(.23,1,.32,1);          --an-dur-fold:.24s;
+  --an-ease-bar:cubic-bezier(.23,1,.32,1);           --an-dur-bar:.5s;
+  --an-ease-slide:cubic-bezier(.2,.8,.2,1);          --an-dur-slide:.45s;   /* sidebar fold, chat split */
+  --an-ease-spring:cubic-bezier(.3,1.15,.5,1);       --an-dur-spring:.35s;  /* spring response .35, damping .82 */
+  --an-ease-grow:cubic-bezier(.34,1.35,.5,1);        --an-dur-grow:.55s;    /* rail hover capsule */
+  --an-ease-pop:cubic-bezier(.23,1,.32,1);           --an-dur-pop:.2s;      /* popover in (snappy .2) */
+  --an-press:.97;
+  --an-stagger:35ms;
+
+  /* the design file's page layout (canvas mac.css ".sx", 30 Nov): tiles on top, sections of rows, round controls */
+  --an-sx-card:#1d1d22; --an-sx-det:#22222a; --an-sx-pop:#2b2b33;
+  --an-sx-edge:color-mix(in srgb,var(--an-sheen) 9%,transparent); --an-sx-rule:color-mix(in srgb,var(--an-sheen) 7%,transparent);
+  --an-sx-edge-2:color-mix(in srgb,var(--an-sheen) 14%,transparent);
+  --an-sx-soft:#a9a9b4; --an-sx-soft2:#c9c9d2; --an-sx-dim:#7d7d88;
+  --an-sx-fill:color-mix(in srgb,var(--an-sheen) 9%,transparent); --an-sx-fill-2:color-mix(in srgb,var(--an-sheen) 12%,transparent);
+  --an-sx-fill-hover:color-mix(in srgb,var(--an-sheen) 20%,transparent); --an-sx-row-hover:color-mix(in srgb,var(--an-sheen) 5%,transparent);
+  --an-sx-title-l:80%; --an-sx-sub-l:74%; --an-sx-foot-l:72%; --an-sx-icon-l:76%; --an-sx-ring-l:70%;
+  --an-sx-tint-a:.26; --an-sx-tint-b:.07; --an-sx-tile-base:#1d1d23;
+  --an-sx-status-mix:62%; --an-sx-status-to:#fff;
+  --an-sx-bar:#4a94e8;
+  --an-sx-avatar:linear-gradient(140deg,hsl(212 85% 62%),hsl(262 80% 62%));
+  --an-font-sx-num:700 24px/1.1 var(--an-sans);        --an-track-sx-num:-.3px;
+  --an-font-sx-k:500 14px/1.3 var(--an-sans);          --an-font-sx-kb:600 14px/1.3 var(--an-sans);
+  --an-font-sx-sub:400 12.5px/1.35 var(--an-sans);     --an-font-sx-small:600 12.5px/1 var(--an-sans);
+  --an-font-sx-h:600 13px/1.3 var(--an-sans);          --an-font-sx-row:500 13.5px/1.3 var(--an-sans);
+  --an-font-sx-v:400 13px/1.3 var(--an-sans);          --an-font-sx-mono:500 12.5px/1.3 var(--an-mono);
+  --an-font-sx-tag:500 11.5px/1.35 var(--an-sans);     --an-font-sx-stc:600 12px/1 var(--an-sans);
+  --an-font-sx-det:650 15px/1.35 var(--an-sans);       --an-font-sx-lbl:600 12px/1.3 var(--an-sans);
+  --an-font-sx-stat:700 18px/1.1 var(--an-sans);
+  --an-font-pair-title:700 20px/1.2 var(--an-sans);    --an-font-pair-code:700 26px/1 var(--an-mono);
+
+  color-scheme:dark;
+}
+
+:root[data-theme="light"]{
+  --an-bg:#f4f4f6; --an-panel2:#eeeef1; --an-panel:#ffffff; --an-card:#fbfbfc; --an-track:#e3e3e8; --an-line:#d9d9de;
+  --an-ink:#16161a; --an-muted:#62626b; --an-on:#0e7550; --an-pend:#9a5b00; --an-bad:#c8202b; --an-need-ink:#ffffff;
+  --an-hook:hsl(262 55% 46%);
+  --an-sel:#1f6fd6; --an-lock:#5b52c9; --an-fiber:#9fadcf; --an-lit:#3557c8;
+  --an-hue-l:34%;
+  /* light: the sheets stay near white, so depth reads from the shadow, edge and inset, not from grey */
+  --an-sheet-veil:.07; --an-sheet-shadow:14%;
+  --an-glass-fill:rgba(255,255,255,.62);
+  --an-panel-glass:rgba(242,242,244,.62);
+  /* Swift strokes nothing in light; the system glass still draws a 1 px outline (#c1c1c3 in the Mac app's shots) */
+  --an-glass-edge:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 23%,transparent);
+  --an-glass-shadow:0 3px 10px rgba(0,0,0,.08);
+  --an-pop-fill:color-mix(in srgb,var(--an-panel) 88%,transparent);
+  --an-sx-card:#ffffff; --an-sx-det:#ffffff; --an-sx-pop:#ffffff;
+  --an-sx-edge:color-mix(in srgb,var(--an-ink) 12%,transparent); --an-sx-rule:color-mix(in srgb,var(--an-ink) 8%,transparent);
+  --an-sx-edge-2:color-mix(in srgb,var(--an-ink) 16%,transparent);
+  --an-sx-soft:#62626b; --an-sx-soft2:#3c3c44; --an-sx-dim:#7a7a83;
+  --an-sx-fill:color-mix(in srgb,var(--an-ink) 7%,transparent); --an-sx-fill-2:color-mix(in srgb,var(--an-ink) 8%,transparent);
+  --an-sx-fill-hover:color-mix(in srgb,var(--an-ink) 14%,transparent); --an-sx-row-hover:color-mix(in srgb,var(--an-ink) 4%,transparent);
+  --an-sx-title-l:28%; --an-sx-sub-l:32%; --an-sx-foot-l:32%; --an-sx-icon-l:34%; --an-sx-ring-l:45%;
+  --an-sx-tint-a:.16; --an-sx-tint-b:.04; --an-sx-tile-base:#ffffff;
+  --an-sx-status-mix:80%; --an-sx-status-to:#000;
+  --an-sx-bar:#2573cf;
+  color-scheme:light;
+}
+
+/* Reduce Motion: every animation of the new screens is off; components read the same lengths, so nothing else to do. */
+@media (prefers-reduced-motion:reduce){
+  :root{
+    --an-dur-hover:.01ms; --an-dur-page:.01ms; --an-dur-row:.01ms; --an-dur-fold:.01ms; --an-dur-bar:.01ms;
+    --an-dur-slide:.01ms; --an-dur-spring:.01ms; --an-dur-grow:.01ms; --an-dur-pop:.01ms; --an-stagger:0ms; --an-press:1;
+  }
+}
+
+/* ---- base of the new app (scoped to .an-app so a reused old part keeps its own look) ---- */
+.an-app{font:var(--an-font-body);color:var(--an-ink);background:var(--an-bg);-webkit-font-smoothing:antialiased}
+.an-app *,.an-app *::before,.an-app *::after{box-sizing:border-box}
+.an-app button{font:inherit;color:inherit}
+.an-app :focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
+.an-num{font-family:var(--an-mono);font-variant-numeric:tabular-nums}
+
+/* Glass surfaces (anGlass, anGlassPill, anGlassRound). Radius comes from the user: .an-glass{border-radius:...}. */
+.an-glass{position:relative;background:var(--an-glass-sheen),var(--an-panel-glass);-webkit-backdrop-filter:var(--an-glass-blur);backdrop-filter:var(--an-glass-blur);box-shadow:var(--an-glass-edge),var(--an-glass-shadow);border-radius:var(--an-radius-card)}
+.an-glass-pill{border-radius:999px}
+/* a card whose surface is drawn by its growing copy for the length of a size change (chat/motion.ts plate) */
+.an-plated{background:none!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* the folded rail's icons keep their own tint and thin ring (Sidebar.swift:576-590) */
+.rail .an-glass{--an-panel-glass:var(--an-glass-fill);--an-glass-edge:inset 0 0 0 .75px var(--an-ink-12)}

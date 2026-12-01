@@ -97,8 +97,8 @@ async function planSpawn(args: string[]): Promise<number> {
   const body: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i += 2) {
     const k = args[i]?.replace(/^--/, ""), v = args[i + 1];
-    if (!k || v === undefined || !["job", "project", "role", "name", "boss", "team", "model", "effort", "soul", "scope", "novelty", "risk", "need", "ask", "goal"].includes(k)) { console.error("usage: agentnet plan-spawn --job TEXT [--project DIR] [--role R] [--name N] [--boss B] [--team ID] [--model M] [--effort E] [--soul S] [--scope 1-5] [--novelty 1-3] [--risk 0-3] [--need WORDS] [--ask TEXT]"); return 2; }
-    body[k] = ["scope", "novelty", "risk"].includes(k) ? Number(v) : k === "project" ? resolve(tilde(v)) : v;
+    if (!k || v === undefined || !["permission-mode", "job", "project", "role", "name", "boss", "team", "model", "effort", "soul", "scope", "novelty", "risk", "need", "ask", "goal"].includes(k)) { console.error("usage: agentnet plan-spawn --job TEXT [--project DIR] [--role R] [--name N] [--boss B] [--team ID] [--model M] [--effort E] [--soul S] [--scope 1-5] [--novelty 1-3] [--risk 0-3] [--need WORDS] [--ask TEXT] [--permission-mode MODE]"); return 2; }
+    body[k === "permission-mode" ? "permissionMode" : k] = ["scope", "novelty", "risk"].includes(k) ? Number(v) : k === "project" ? resolve(tilde(v)) : v;
   }
   try {
     const r = await fetch(`${url()}/plan-spawn`, { method: "POST", headers: authed(), body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
@@ -196,7 +196,7 @@ async function doctor(): Promise<number> {
 async function init(args: string[]): Promise<number> {
   const start = args.includes("--start");
   const { doctorLines, formatDoctorLine } = await import("./update/doctor");
-  const { checkDir, directorCommand, startDirector } = await import("./net/director");
+  const { checkDir, directorCommand, refreshDirectorAuth, startDirector } = await import("./net/director");
   const lines = await doctorLines({ root: ROOT, host: HOST, port: PORT });
   console.log("1. Check your setup");
   for (const l of lines) console.log("   " + formatDoctorLine(l));
@@ -214,6 +214,7 @@ async function init(args: string[]): Promise<number> {
   console.log("\n3. Start the director in " + d.dir);
   if (hasRoot) { console.log(`   A director is already connected. Open ${origin}`); return 0; }
   if (start) {
+    await refreshDirectorAuth();
     const r = startDirector(d.dir);
     if (!r.ok) { console.log(`   ${r.detail}\n   Or run it yourself:\n   ${directorCommand(d.dir)}`); return 1; }
     console.log(`   Started in tmux session ${r.session}. agentnet answers Claude Code's first-run questions for this folder; if one needs you, the board shows it.`);

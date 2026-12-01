@@ -50,7 +50,7 @@ Path: `<project>/docs/council/<nn>-<topic>.md`. Sections, in order:
 
 ## House rules for every member
 
-- Keep a live task list (`mcp__agentnet__task_add`, `task_start`, `task_done`).
+- Keep a plan of at most 7 steps (`mcp__agentnet__plan_set`), and close each step with proof (`step_done`).
 - Local commits only. Never push.
 - No posts, messages, emails or purchases unless the brief says so.
 - Never print secrets.

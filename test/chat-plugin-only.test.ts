@@ -1,26 +1,27 @@
 // Owner chat reaches an agent only through its agentnet plugin: no Move director, no "cannot type into" lock, and a send the
 // plugin cannot take yet says so under the bubble.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-const src = readFileSync(join(import.meta.dir, "..", "web", "src", "components", "AgentnetChat.vue"), "utf8");
+const dir = join(import.meta.dir, "..", "web", "src", "next", "chat");
+const read = (f: string) => readFileSync(join(dir, f), "utf8");
+const all = readdirSync(dir).filter((f) => /\.(vue|ts)$/.test(f) && !f.endsWith(".test.ts")).map(read).join("\n");
 
 test("the chat offers no Move director and never locks the box over a terminal", () => {
-  expect(src).not.toMatch(/Move director|director\/move|NO_TERMINAL|noTerm|cannot type into/);
+  expect(all).not.toMatch(/Move director|director\/move|NO_TERMINAL|noTerm|cannot type into/);
 });
 
-test("a waiting answer shows one muted line under the message, in place of the queue line", () => {
-  expect(src).toMatch(/if \(j\.waiting\) waits\.value/);
-  expect(src).toMatch(/v-if="row\.state === 'sent' && waits\.has\(row\.nonce \?\? ''\) && !gone" class="ac-wait"[^>]*><span>Waiting for \{\{ name \}\} to connect<\/span><\/p>/);
+test("a waiting answer shows one muted line under the message", () => {
+  expect(read("useChat.ts")).toMatch(/if \(j\?\.waiting\) waits\.value/);
+  expect(read("OwnerBubble.vue")).toMatch(/v-(?:else-)?if="held && waiting" class="sub"[^>]*>\{\{ working \? `Queued, \$\{agent\} reads it next` : `Waiting for \$\{agent\} to connect` \}\}<\/p>/);
 });
 
-test("one Send now stands for every message that waits for the turn, with no line under each bubble", () => {
-  expect(src.match(/>Send now<\/button>/g)).toHaveLength(1);
-  expect(src).toMatch(/<div v-if="queued\.length" class="ac-q"/);
-  expect(src).not.toMatch(/waits? for \$?\{\{? ?name ?\}?\}? to finish its step|messages? waits? for this turn/);
+test("one Send now stands for every message that waits for the turn", () => {
+  expect(all.match(/>Send now<\/button>/g)).toHaveLength(1);
+  expect(read("Composer.vue")).toMatch(/v-if="c\.queued\.value\.length && !c\.gone\.value" class="now"/);
 });
 
 test("no wording says the message is typed into a terminal", () => {
-  expect(src).not.toMatch(/Delivered to the terminal|Type it into the terminal/);
+  expect(all).not.toMatch(/Delivered to the terminal|Type it into the terminal/);
 });

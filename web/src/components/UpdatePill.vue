@@ -6,10 +6,12 @@ import Icon from "../ui/Icon.vue";
 import { pill } from "../ui/update";
 import { useUpdate } from "../ui/useUpdate";
 import UpdateSheet from "./UpdateSheet.vue";
+import { bridge } from "../next/desktop";
 
 const u = useUpdate();
 const open = ref(false);
-const p = computed(() => pill(u.m.value, u.now.value));
+// The desktop app carries its own server and updates both at once (Settings, App update): no second update here.
+const p = computed(() => (bridge()?.update ? null : pill(u.m.value, u.now.value)));
 const icon = computed(() => (p.value?.kind === "busy" ? "loader" : p.value?.kind === "bad" ? "triangle-alert" : p.value?.kind === "ok" ? "circle-check" : "circle-arrow-up") as "loader" | "triangle-alert" | "circle-check" | "circle-arrow-up");
 function show() { open.value = true; void u.refresh(); }
 function reload() { u.dispatch({ type: "dismiss" }); location.reload(); }

@@ -9,6 +9,11 @@ import type { Page } from "../router";
 import { accountInitial, capsulePath, ringColor } from "../sidebar";
 import BrandLockup from "../brand/BrandLockup.vue";
 import UpdatePill from "./UpdatePill.vue";
+import AccountMenu from "../next/shell/AccountMenu.vue";
+import AddServer from "../next/shell/AddServer.vue";
+import { bridge } from "../next/desktop";
+import { servers, shownServer } from "../next/shell/servers";
+import { accountView } from "../next/shell/account";
 
 const props = defineProps<{
   page: Page; folded: boolean; /** too narrow to grow: the icons only, no toggle */ compact: boolean;
@@ -23,9 +28,14 @@ const rail = computed(() => props.groups.flatMap((g) => g.pages.map((p, i) => ({
 const label = (p: Page) => props.nav[p][0] + (props.counts[p] ? ` ${props.counts[p]}` : "");
 const status = computed(() => (props.health.ok ? "Service up" : "Not answering"));
 
-const host = location.hostname || "agentnet", initial = accountInitial(host);
+/** The desktop app's list of servers; null in a browser, which keeps the one-row menu below. */
+const switcher = computed(() => (bridge()?.servers ? servers.state : null));
+const host = computed(() => shownServer(switcher.value)?.name ?? (location.hostname || "agentnet"));
+const initial = computed(() => accountInitial(host.value));
+const account = computed(() => accountView(host.value, null, 0, props.health.ok ? "up" : "down"));
 
-// ---- the account tile's menu: this web app is served by one agentnet, so it lists that one ----
+// ---- the account tile's menu: a browser's page is served by one agentnet, so it lists that one; the desktop app
+// lists this Mac, the saved servers and "Add server…" (next/shell/AccountMenu.vue) ----
 const menu = ref<{ left: number; top: number } | null>(null);
 let opener: HTMLElement | null = null;
 function openMenu(e: MouseEvent) {
@@ -33,6 +43,7 @@ function openMenu(e: MouseEvent) {
   opener = e.currentTarget as HTMLElement;
   const r = opener.getBoundingClientRect();
   menu.value = { left: r.right + 10, top: r.top };
+  if (switcher.value) return; // the app's list closes itself
   addEventListener("pointerdown", outside, true); addEventListener("keydown", esc);
 }
 function closeMenu() { menu.value = null; removeEventListener("pointerdown", outside, true); removeEventListener("keydown", esc); }
@@ -107,7 +118,13 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
     </div>
   </nav>
 
-  <Transition name="am">
+  <template v-if="switcher">
+    <AccountMenu :open="!!menu" :anchor="opener" :at="menu && { x: menu.left, y: menu.top }" :account="account" :asks="Number(counts.asks ?? 0)" @close="closeMenu">
+      <a class="alink" href="#/settings" @click="closeMenu"><Icon :name="nav.settings[1]" :size="15" /> Settings</a>
+    </AccountMenu>
+    <AddServer />
+  </template>
+  <Transition v-else name="am">
     <div v-if="menu" class="amenu" role="menu" aria-label="Account" :style="{ left: menu.left + 'px', top: menu.top + 'px' }">
       <div class="arow" role="menuitem" aria-current="true"><b class="acct">{{ initial }}</b><span><strong>{{ host }}</strong><small>{{ health.ok ? `agentnet ${health.ver ?? ''}` : status }}</small></span><Icon name="check" :size="15" label="current" /></div>
       <a class="alink" role="menuitem" href="#/settings" @click="closeMenu"><Icon :name="nav.settings[1]" :size="15" /> Settings</a>
@@ -250,7 +267,6 @@ html[data-side-anim] .anv-h.ov > .cl{view-transition-name:side-close}
 html[data-side-anim] :is(.fm .fit,.o3-fit){view-transition-name:side-fit}
 html[data-side-anim] .anv-h.ov > *,html[data-side-anim] :is(.fm .fit,.o3-fit){view-transition-class:side-ctl}
 html[data-side-anim]::view-transition-group(*.side-ctl){animation-duration:.45s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
-html[data-side-anim] .fm .fstrip{view-transition-name:side-strip}
 html[data-side-anim]::view-transition-group(side-strip){animation:none}
 html[data-side-anim]::view-transition-image-pair(side-strip){isolation:isolate}
 html[data-side-anim]::view-transition-old(side-strip){--side-d:var(--side-full);width:auto;height:auto;mix-blend-mode:plus-lighter;animation:side-slide .45s cubic-bezier(.2,.8,.2,1) both,side-out .45s cubic-bezier(.2,.8,.2,1) both}

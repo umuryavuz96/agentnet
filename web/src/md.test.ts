@@ -15,7 +15,7 @@ describe("mdParse", () => {
     expect(h).toContain("&lt;script&gt;");
   });
   test("links open in a new tab with noopener; unsafe schemes lose the link", () => {
-    expect(mdParse("[a](https://example.com)")).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">a</a>');
+    expect(mdParse("[a](https://example.com)")).toContain('<a class="cx-chip cx-ref" href="https://example.com" target="_blank" rel="noopener noreferrer"');
     const bad = mdParse("[x](javascript:alert(1)) [y](data:text/html,hi) [z](/local)");
     expect(bad).not.toContain("<a ");
     expect(bad).not.toContain("javascript:");

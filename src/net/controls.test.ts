@@ -161,6 +161,16 @@ describe("routes", () => {
     expect(sent.pending("ctl-agent").find((e) => e.nonce === "stop-2")!.failed).toBe(true);
     sent.drop("ctl-agent", "stop-2");
   });
+  test("Stop on an agent that only waits on a background job: no turn was running, queued owner messages stay", async () => {
+    op.ownerReset();
+    for (const [type, data] of [["AgentConnected", {}], ["BgUpdated", { id: "bg:w", kind: "shell", label: "tests", state: "running" }], ["TurnEnded", {}]] as const) st.emit({ agent: aid("ctl-agent"), type, data, source: "mod", ts: Date.now() });
+    st.flush(); expect(st.get(aid("ctl-agent"))!.waitingOn).toBe("Waiting on 1 shell");
+    sent.add("ctl-agent", "queued", "stop-3");
+    expect(await (await req("POST", "/stop")).json()).toMatchObject({ stopped: true, wasWorking: false });
+    expect(sent.pending("ctl-agent").find((e) => e.nonce === "stop-3")!.failed).toBeUndefined();
+    sent.drop("ctl-agent", "stop-3");
+    st.emit({ agent: aid("ctl-agent"), type: "BgUpdated", data: { id: "bg:w", kind: "shell", state: "done" }, source: "hook", ts: Date.now() }); st.flush();
+  });
   test("Close: despawns the agent, boss and root hear about it, event log has the action", async () => {
     const id = aid("ctl-agent");
     const r = await req("POST", "/despawn"); expect(r.status).toBe(200);

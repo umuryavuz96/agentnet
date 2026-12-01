@@ -60,7 +60,7 @@ describe("askClaude (claude stubbed on PATH)", () => {
     chmodSync(join(dir, "claude"), 0o755);
     const old = process.env.PATH; process.env.PATH = `${dir}:${old}`;
     try { expect(await askClaude("until grep -q DONE log; do sleep 1; done")).toBe("Waits for the render batch to finish"); } finally { process.env.PATH = old; }
-    expect(readFileSync(join(dir, "args"), "utf8").trim()).toBe("-p --model haiku --strict-mcp-config --setting-sources  --disable-slash-commands"); // the empty value after --setting-sources is an empty argument
+    expect(readFileSync(join(dir, "args"), "utf8").trim()).toBe("-p --no-session-persistence --model haiku --strict-mcp-config --setting-sources  --disable-slash-commands"); // the empty value after --setting-sources is an empty argument
     expect(readFileSync(join(dir, "stdin"), "utf8")).toContain("until grep -q DONE log");
   });
   test("a failing or missing claude gives null", async () => {

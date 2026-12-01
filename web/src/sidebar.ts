@@ -4,7 +4,8 @@ const KEY = "agentnet.sideCollapsed";
 type Store = Pick<Storage, "getItem" | "setItem">;
 const store = (): Store | null => { try { return localStorage; } catch { return null; } };
 
-export function readCollapsed(s: Store | null = store()): boolean { try { return s?.getItem(KEY) === "1"; } catch { return false; } }
+/** No saved choice (a first open, or storage is blocked): folded. A saved one wins ("0" grown, "1" folded). */
+export function readCollapsed(s: Store | null = store()): boolean { try { return s?.getItem(KEY) !== "0"; } catch { return true; } }
 /** Storage can be blocked: then the choice lasts until reload. */
 export function writeCollapsed(v: boolean, s: Store | null = store()) { try { s?.setItem(KEY, v ? "1" : "0"); } catch { /* not remembered */ } }
 

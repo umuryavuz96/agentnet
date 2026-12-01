@@ -32,13 +32,7 @@ Tie-breaks: a score on a band edge takes the lower band. `--expect` beats `--ask
 
 ## Usage modes
 
-Usage is off by default: without a usage source the mode is always `normal`. To turn it on, point `AGENTNET_USAGE_FILE` at a JSON file that you keep fresh:
-
-```json
-{"last": {"fetchedAt": 1760000000, "windows": [{"key": "five_hour", "pct": 40, "resetsAt": 1760003600, "hours": 5}, {"key": "seven_day", "pct": 62, "resetsAt": 1760500000, "hours": 168}]}}
-```
-
-`fetchedAt` and `resetsAt` are Unix seconds. A file older than `usage.stale_hours` (default 3) is ignored. `--usage <pct>` overrides the file.
+Without a usage reading the mode is always `normal`. The server reads the numbers that Claude Code gives agentnet's status line: setup and the file format are in [usage.md](usage.md). `pick-model` run by hand reads the file only when `AGENTNET_USAGE_FILE` points at it. A reading older than `usage.stale_hours` (default 3) is ignored. `--usage <pct>` overrides the file.
 
 | Mode | Default trigger | Rules |
 |---|---|---|
@@ -63,6 +57,6 @@ The tunables live in `$AGENTNET_HOME/config/model-routing.json` (override: `MODE
 | `floors.risk_sonnet_high`, `risk_opus` | risk levels for the two floors |
 | `usage.window` | `max`, `five_hour` or `seven_day` |
 | `usage.stale_hours` | ignore older usage files |
-| `usage.modes.<mode>` | thresholds and limits per mode; `reserve.min_pct` cannot go below 90 |
+| `usage.modes.<mode>` | thresholds and limits per mode; `reserve.five_hour` and `reserve.seven_day` are the stop line of each window (50-99, default 95; an old single `reserve.min_pct` counts for both). `GET`/`PUT /api/v1/usage/stop-lines` (root only) reads and sets them; `~/.claude/hooks/state/usage-limit.json` `{limit, until, why}` overrides both until `until` |
 
 Validation: models are haiku, sonnet, opus or fable; efforts run from low up; bands ascend; careful is below eco, and eco is at most reserve.

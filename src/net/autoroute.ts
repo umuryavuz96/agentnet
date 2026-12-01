@@ -40,7 +40,8 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
   const res: Routed = { model: i.model, effort: i.effort, soul: i.soul, audit: null, warnings: [] };
   const lines: string[] = [];
   // Usage comes from the service's own reading (the same one the Routing page shows), so the picker never depends on the service's env.
-  const u = (() => { try { const m = usageMode(); return m.windows.length ? m.basePct : null; } catch { return null; } })();
+  // Per window, so each one meets its own stop line in the picker.
+  const u = (() => { try { const m = usageMode(); return m.windows.length ? m.windows.map((w) => `${w.key}=${w.pct}`).join(",") : null; } catch { return null; } })();
   // The name is tried as the role first; an unknown one falls back to roleCandidates (pick-model.sh exits 1 "unknown role" before it logs).
   let m = { code: 1, out: "", err: "" };
   for (const role of roleCandidates(i.name, i.brainName)) {
@@ -48,7 +49,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     if (!(m.code === 1 && m.err.includes("unknown role"))) break;
   }
   async function pick(role: string) { return run("pick-model.sh", ["--role", role, "--scope", String(clamp(i.scope, 1, 5, 2)), "--novelty", String(clamp(i.novelty, 1, 3, 2)), "--risk", String(clamp(i.risk, 0, 3, 1)),
-    "--ask", i.ask ?? "", "--job", i.job ?? "", ...(u === null ? [] : ["--usage", String(u)]), ...(i.noLog ? ["--no-log"] : []), ...(i.model && MODELS.includes(i.model) ? ["--explicit", i.model] : [])]); }
+    "--ask", i.ask ?? "", "--job", i.job ?? "", ...(u === null ? [] : ["--windows", u]), ...(i.noLog ? ["--no-log"] : []), ...(i.model && MODELS.includes(i.model) ? ["--explicit", i.model] : [])]); }
   if (m.code === 2) throw new RouteBlocked(`usage reserve: ${m.err.split("\n").find((l) => l.startsWith("BLOCKED")) ?? m.out}`);
   if (m.code === 0 && m.out.startsWith("mode=")) {
     lines.push(m.out);

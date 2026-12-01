@@ -1,6 +1,5 @@
 /* One call on a trail: a dot on a thin rail, the call in words, a figure on the right. The Trail tab's branch rows
-   (AgentTrail.vue) and the steps of a run in the chat (ChatWork.vue) both load this file as scoped style, so the two
-   cannot drift apart. `--tr-dim` is the unlit rail; the list that holds the rows sets it. */
+   (AgentTrail.vue) load this file as scoped style. `--tr-dim` is the unlit rail; the list that holds the rows sets it. */
 .tr-row{position:relative;display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:8px;align-items:start;padding:5px 0;font-size:12px;color:var(--muted)}
 /* the branch rail: from this row's node to the next one; lit up to the running call */
 .tr-row::after{content:"";position:absolute;left:7px;top:13px;bottom:-15px;width:2px;background:var(--tr-dim)}

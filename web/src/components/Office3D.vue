@@ -18,7 +18,7 @@ const host = ref<HTMLElement | null>(null), labels = ref<HTMLElement | null>(nul
 const status = ref<"loading" | "ready" | "fail">("loading");
 const reduce = typeof matchMedia === "function" && (matchMedia("(prefers-reduced-motion: reduce)").matches);
 type Notes = Record<string, string[]>;
-type Office = { setSel(n: string): void; resetView(): void; setPlan(p: Plan): void; setDark(d: boolean): void; setTilt(on: boolean): void; setNotes(n: Notes): void; setProgress(r: Record<string, string>): void; setState(r: Record<string, { state: string; model: string | null }>): void; pushMsg(m: Record<string, unknown>): void; dispose(): void; perf: Record<string, unknown>; bench(n?: number): number[] };
+type Office = { setSel(n: string): void; resetView(): void; setPlan(p: Plan): void; setDark(d: boolean): void; setTilt(on: boolean): void; setNotes(n: Notes): void; setProgress(r: Record<string, string>): void; setState(r: Record<string, { state: string; model: string | null; wait?: string | null }>): void; pushMsg(m: Record<string, unknown>): void; dispose(): void; perf: Record<string, unknown>; bench(n?: number): number[] };
 let office: Office | null = null, building = 0, makePlanFn: typeof import("../office3d/plan").makePlan | null = null, cleanFn: (s: string | null | undefined) => string = String;
 let rooms: string[] = [], notes: Notes = {}, notesKey = "";
 const strip = (n: string) => n.replace(/#\d+$/, "");
@@ -32,7 +32,7 @@ const sim = () => Number(route.value.query.sim) || 0;
 function plan(): Plan {
   const el = host.value!;
   const tl = teams.list.filter((t) => t.state === "active").map((t) => ({ id: t.id, name: t.name, lead: t.lead, members: t.members.map(strip), goal: cleanFn(t.goal) }));
-  const agents: { name: string; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number }[] = live().map((a) => ({ name: strip(a.name), model: modelShort(a.model), state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince }));
+  const agents: { name: string; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), model: modelShort(a.model), state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
   // #/agents?sim=20 pads the office with sample people (measuring only, never in normal use)
   for (let i = 0, n = sim(); agents.length < n; i++) { const t = tl[i % Math.max(1, tl.length)]; const name = `sample-${i + 1}`; t?.members.push(name); agents.push({ name, model: "sonnet", state: (["working", "idle", "blocked"] as const)[i % 3], boss: null, doing: "sample" }); }
   const p = makePlanFn!({ agents, teams: tl, aspect: el.clientWidth / Math.max(1, el.clientHeight) });
@@ -70,8 +70,8 @@ const replan = () => { clearTimeout(timer); timer = window.setTimeout(() => { if
 // peopleKey: an agent that turns live (or stops being live) after it was spawned changes neither layoutKey nor teamsKey
 const whoKey = computed(() => peopleKey(net.agents, placing));
 watch([layoutKey, teamsKey, whoKey], replan);
-const stateKey = computed(() => live().map((a) => `${strip(a.name)}:${stateOf(a)}:${a.model ?? ""}`).join("|"));
-watch(stateKey, () => { if (office) office.setState(Object.fromEntries(live().map((a) => [strip(a.name), { state: stateOf(a), model: modelShort(a.model) }]))); });
+const stateKey = computed(() => live().map((a) => `${strip(a.name)}:${stateOf(a)}:${a.model ?? ""}:${a.waitingOn ?? ""}`).join("|"));
+watch(stateKey, () => { if (office) office.setState(Object.fromEntries(live().map((a) => [strip(a.name), { state: stateOf(a), model: modelShort(a.model), wait: a.waitingOn }]))); });
 
 // progress strips: an agent's own job steps on its monitor; a team's screen pools the current steps of all its live members
 // (done first, then active, then left), because the screen belongs to the room and the job steps are already live in the store
@@ -121,7 +121,7 @@ onBeforeUnmount(() => { building++; clearInterval(teamPoll); clearTimeout(timer)
 .o3{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--panel-2)}
 .o3-s{position:absolute;inset:0}.o3-s canvas{display:block}
 .o3-l{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.o3-fit{position:absolute;right:calc(10px + var(--cover,0px));top:10px;z-index:4;height:32px;padding:0 12px;border:0;border-radius:10px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer}
+.o3-fit{position:absolute;right:calc(10px + var(--cover,0px));top:10px;z-index:4;height:32px;padding:0 12px;border:0;border-radius:999px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer}
 .o3-fit:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 .o3-st{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:var(--muted);font:600 13px var(--body)}
 .o3 .lbl{position:absolute;left:0;top:0;will-change:transform;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:10px;background:color-mix(in srgb,var(--panel) 90%,transparent);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);font:600 12px/1.1 var(--body);white-space:nowrap}

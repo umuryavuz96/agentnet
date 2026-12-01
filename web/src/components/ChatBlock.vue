@@ -15,27 +15,40 @@ import RailNode from "./chat/RailNode.vue";
 import ResultCard from "./chat/ResultCard.vue";
 import TaskCard from "./chat/TaskCard.vue";
 import ToolTile from "./chat/ToolTile.vue";
-import { renderMd } from "../md";
+import ReviewCard from "../next/chat/ReviewCard.vue";
+import { renderCell, renderMd } from "../md";
+import { linkMetaOf, linkVersion } from "../linkStore";
+import type { KeyMap } from "../chatLinks";
 import { isLocalImage, type Block, type StepState, type Tone } from "../chatBlocks";
 import { url } from "../ui/api";
 
-const props = defineProps<{ block: Block; /** the owner's next prompt after this reply, if any: locks choices */ answer?: string | null; canSend?: boolean; /** the agent that wrote it: a local picture is asked for in its name */ from?: string }>();
-const emit = defineEmits<{ pick: [text: string]; edit: [text: string] }>();
+const props = defineProps<{ block: Block; /** the ticket addresses that make bare keys links (md.ts) */ keys?: KeyMap; /** the owner's next prompt after this reply, if any: locks choices */ answer?: string | null; canSend?: boolean; /** the agent that wrote it: a local picture is asked for in its name */ from?: string; /** a question that takes a tapped answer: its id */ qid?: string; /** the answer tapped for it */ tapped?: string; /** on a waiting question: how many of this reply wait, said by the first one; 0 says nothing */ asks?: number }>();
+const emit = defineEmits<{ pick: [text: string]; edit: [text: string]; answer: [q: { qid: string; title: string }, send: string] }>();
 const RAIL = { done: "done", active: "cur", todo: "todo", failed: "blocked" } as const;
 const TONE_TINT: Record<Tone, string> = { info: "var(--sel)", ok: "var(--on)", warn: "var(--warn)", bad: "var(--bad)" };
 
 const STEP_LABEL: Record<StepState, string> = { done: "done", active: "in progress", todo: "to do", failed: "failed" };
 const open = ref(props.block.type === "section" && props.block.open);
 const picked = ref<string | null>(null);
-const locked = computed(() => picked.value !== null || props.answer != null);
-const chosen = (send: string) => (picked.value ?? props.answer ?? "").trim() === send.trim();
-function pick(send: string) { if (locked.value || !props.canSend) return; picked.value = send; emit("pick", send); }
+const locked = computed(() => props.tapped !== undefined || picked.value !== null || props.answer != null);
+const chosen = (send: string) => (props.tapped ?? picked.value ?? props.answer ?? "").trim() === send.trim();
+/** Still waits for the owner: marked open where it was written (and pinned over the chat). */
+const waiting = computed(() => !!props.qid && !locked.value && !!props.canSend);
+function pick(send: string) {
+  if (locked.value || !props.canSend) return;
+  // in the chat a tap is an answer the plugin delivers; where a block has no id it is sent as the owner's message
+  if (props.qid && props.block.type === "choices") return emit("answer", { qid: props.qid, title: props.block.prompt ?? "Question" }, send);
+  picked.value = send; emit("pick", send);
+}
+/** The words of the answer of a locked question: the picked option's label; null when the owner wrote their own. */
+const answered = computed(() => (props.block.type === "choices" ? props.block.options.find((o) => chosen(o.send))?.label ?? null : null));
 const done = computed(() => (props.block.type === "steps" ? props.block.items.filter((i) => i.state === "done").length : props.block.type === "checklist" ? props.block.items.filter((i) => i.done).length : 0));
 const broken = ref(false), tries = ref(0);
 function retry() { broken.value = false; tries.value++; }
 const pf = usePicFocus(); // the picture opens large in place, not in a new tab
 function openPic(e: MouseEvent | KeyboardEvent) { if (imgSrc.value && props.block.type === "image") pf.open(e, imgSrc.value + (tries.value ? `&r=${tries.value}` : ""), props.block.src); }
 /** Where the page loads a local picture from; null for a web address, which is only linked. */
+const links = computed(() => ({ of: linkMetaOf, version: linkVersion.value }));
 const imgSrc = computed(() => (props.block.type === "image" && isLocalImage(props.block.src) && props.from ? url(`v1/panel/agents/${encodeURIComponent(props.from)}/image?path=${encodeURIComponent(props.block.src)}`) : null));
 const uid = Math.random().toString(36).slice(2, 8);
 </script>
@@ -47,7 +60,7 @@ const uid = Math.random().toString(36).slice(2, 8);
     <div class="ub-cb">
       <h4 v-if="block.title">{{ block.title }}</h4>
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-      <div v-if="block.body" class="ac-md" v-html="renderMd(block.body)" />
+      <div v-if="block.body" class="ac-md" v-html="renderMd(block.body, [], keys, links)" />
     </div>
   </section>
 
@@ -60,7 +73,8 @@ const uid = Math.random().toString(36).slice(2, 8);
     <CardSurface :radius="14" />
     <div class="ub-ts"><table>
       <thead><tr><th v-for="(c, i) in block.columns" :key="i" :class="block.align[i]" scope="col">{{ c }}</th></tr></thead>
-      <tbody><tr v-for="(r, y) in block.rows" :key="y"><td v-for="(c, i) in r" :key="i" :class="block.align[i]">{{ c }}</td></tr></tbody>
+      <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
+      <tbody><tr v-for="(r, y) in block.rows" :key="y"><td v-for="(c, i) in r" :key="i" :class="block.align[i]" v-html="renderCell(c, keys, links)" /></tr></tbody>
     </table></div>
   </div>
 
@@ -71,6 +85,14 @@ const uid = Math.random().toString(36).slice(2, 8);
       <li v-for="(it, i) in block.items" :key="i" :class="{ done: it.done }"><span class="ub-box" role="img" :aria-label="it.done ? 'done' : 'not done'"><Icon :name="it.done ? 'circle-check' : 'circle'" :size="16" /></span><span>{{ it.text }}</span></li>
     </ul>
   </section>
+
+  <!-- a question in a chat waits in the card on the composer (next/chat/QuestionCard.vue); its reply only marks it,
+       and keeps one line once it is answered -->
+  <p v-else-if="block.type === 'choices' && waiting" class="ub ub-mark" :hidden="!asks"><i aria-hidden="true" />{{ (asks ?? 0) > 1 ? `${asks} questions waiting` : "Waiting for your answer" }}</p>
+
+  <p v-else-if="block.type === 'choices' && qid && locked" class="ub ub-ans">
+    <Icon name="check" :size="14" /><span v-if="block.prompt">{{ block.prompt }}</span><b>{{ answered ?? "Answered in your own words" }}</b>
+  </p>
 
   <section v-else-if="block.type === 'choices'" :class="['ub', 'ub-choices', { locked }]">
     <p v-if="block.prompt">{{ block.prompt }}</p>
@@ -88,7 +110,7 @@ const uid = Math.random().toString(36).slice(2, 8);
     <button type="button" class="ub-sh" :aria-expanded="open" :aria-controls="'ub-' + uid" @click="open = !open"><Icon name="chevron-down" :size="16" class="ub-cv" /><span>{{ block.title }}</span></button>
     <div :id="'ub-' + uid" :class="['ub-fold', { open }]" :inert="!open || undefined">
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-      <div><div class="ac-md ub-sb" v-html="renderMd(block.body)" /></div>
+      <div><div class="ac-md ub-sb" v-html="renderMd(block.body, [], keys, links)" /></div>
     </div>
   </section>
 
@@ -113,6 +135,8 @@ const uid = Math.random().toString(36).slice(2, 8);
   <JiraCard v-else-if="block.type === 'jira'" :block="block" :answer="answer" :can-send="canSend" @pick="(t) => emit('pick', t)" />
 
   <ResultCard v-else-if="block.type === 'result'" :block="block" :from="from" />
+
+  <ReviewCard v-else-if="block.type === 'review'" :block="block" :qid="qid" :tapped="tapped" :can-send="canSend" :from="from" @answer="(q, s) => emit('answer', q, s)" @pick="(t) => emit('pick', t)" />
 
   <figure v-else-if="block.type === 'image'" class="ub ub-img">
     <a v-if="imgSrc && !broken" :href="imgSrc + (tries ? `&r=${tries}` : '')" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :aria-label="`Open image: ${block.alt || block.src}`" @click="openPic" @keydown.space.prevent="openPic"><img :src="imgSrc + (tries ? `&r=${tries}` : '')" :alt="block.alt" loading="lazy" decoding="async" @error="broken = true"></a>
@@ -150,11 +174,6 @@ const uid = Math.random().toString(36).slice(2, 8);
 .ub-stats p{order:3;color:var(--muted);font-size:12px;line-height:1.3}
 
 .ub-ts{border-radius:14px;overflow-x:auto;overscroll-behavior-x:contain}
-.ub-table td{font:12.5px/1.4 var(--mono)}
-.ub-table table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.4}
-.ub-table th,.ub-table td{padding:8px 14px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-.ub-table th{border-bottom:1px solid color-mix(in srgb,var(--ink) 10%,transparent);color:var(--muted);font-size:12.5px;font-weight:600;white-space:nowrap}
-.ub-table tbody tr + tr > td{border-top:1px solid color-mix(in srgb,var(--ink) 5%,transparent)}
 .ub-table .right{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 
 .ub-list,.ub-steps{display:grid;gap:8px;padding:12px 14px 13px}
@@ -169,14 +188,24 @@ const uid = Math.random().toString(36).slice(2, 8);
 .ub-opts{display:flex;flex-wrap:wrap;gap:8px}
 /* choices (canvas Blocks): a pill tinted in the owner's blue; the picked one fills with it */
 .ub-choices > p:first-child{font-weight:600}
-.ub-opts button{--pc:#1e1e21;display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 14px;border:0;border-radius:999px;background:color-mix(in srgb,var(--sel) 14%,var(--pc));color:var(--ink);font:600 13px/1.2 var(--body);cursor:pointer;box-shadow:inset 0 0 0 1px rgba(90,169,255,.45),0 1px 2px rgba(0,0,0,.4),0 6px 12px -5px rgba(0,0,0,.5);transition:transform .16s cubic-bezier(.23,1,.32,1),background-color .15s var(--ease)}
+.ub-opts button{--pc:#1e1e21;position:relative;display:inline-flex;align-items:center;min-height:34px;padding:0 24px;border:0;border-radius:999px;background:color-mix(in srgb,var(--sel) 14%,var(--pc));color:var(--ink);font:600 13px/1.2 var(--body);cursor:pointer;box-shadow:inset 0 0 0 1px rgba(90,169,255,.45),0 1px 2px rgba(0,0,0,.4),0 6px 12px -5px rgba(0,0,0,.5);transition:transform .16s cubic-bezier(.23,1,.32,1),background-color .15s var(--ease)}
 :root[data-theme="light"] .ub-opts button{--pc:#fff;background:color-mix(in srgb,var(--sel) 9%,var(--pc));box-shadow:inset 0 0 0 1px rgba(31,111,214,.4),0 1px 2px rgba(22,22,26,.07),0 6px 12px -5px rgba(22,22,26,.14)}
 .ub-opts button.on{background:var(--sel);color:#07172b;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 1px 2px rgba(0,0,0,.4),0 8px 16px -6px rgba(90,169,255,.55)}
 :root[data-theme="light"] .ub-opts button.on{background:var(--sel);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 1px 2px rgba(22,22,26,.12),0 8px 16px -6px rgba(31,111,214,.5)}
 .ub-opts button:focus-visible,.ub-sh:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .ub-opts button:disabled{cursor:default}
+.ub-opts button svg{position:absolute;left:6px}
+@media (pointer:coarse){.ub-opts button{min-height:44px}}
 .ub-choices.locked .ub-opts button:not(.on){background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)}
 .ub-hint{color:var(--muted);font-size:12px}
+/* questions (design: Questions): a waiting mark in the reply; once answered, one line stays */
+.ub-mark{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px;font-weight:500}
+.ub-mark[hidden]{display:none}
+.ub-mark i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.ub-ans{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;font-size:13px;overflow-wrap:anywhere}
+.ub-ans svg{flex:none;align-self:center;color:var(--on)}
+.ub-ans span{min-width:0;color:var(--muted)}
+.ub-ans b{min-width:0;font-weight:600}
 /* press and hover (canvas Motion): pills .97, rise 1.5 px under a fine pointer */
 [data-lift="pill"]:not(:disabled):active{transform:scale(.97)}
 @media (hover:hover) and (pointer:fine){[data-lift="pill"]:not(:disabled):hover{transform:translateY(-1.5px)}[data-lift="pill"]:not(:disabled):active{transform:scale(.97)}.ub-sh:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}}

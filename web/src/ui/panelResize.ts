@@ -8,7 +8,8 @@ export const DEFAULT_W = 440;
 
 const kindOf = (el: Element) => KINDS.find((k) => el.classList.contains(k)) ?? null;
 const live = (el: Element | null): el is HTMLElement => !!el && el.classList.contains("side-panel") && !el.classList.contains("sheet") && !el.classList.contains("wide") && !!kindOf(el);
-const maxOf = (el: HTMLElement) => Math.max(MIN, (el.parentElement?.clientWidth ?? innerWidth) - 24);
+// a docked panel's box is only as wide as the panel, so that box names the widest it may be (data-max, ChatDock.vue)
+const maxOf = (el: HTMLElement) => Math.max(MIN, Number(el.parentElement?.dataset.max) || (el.parentElement?.clientWidth ?? innerWidth) - 24);
 const read = (k: string) => { try { const v = Number(localStorage.getItem(KEY + k)); return v >= MIN ? v : null; } catch { return null; } };
 const write = (k: string, v: number | null) => { try { v == null ? localStorage.removeItem(KEY + k) : localStorage.setItem(KEY + k, String(Math.round(v))); } catch { /* private mode */ } };
 const set = (el: HTMLElement, w: number | null) => (w == null ? el.style.removeProperty("--sp-w") : el.style.setProperty("--sp-w", `${Math.round(Math.min(maxOf(el), Math.max(MIN, w)))}px`));

@@ -115,3 +115,23 @@ describe("lost: tmux session gone", () => {
     expect((db().query("SELECT state FROM messages WHERE body='y'").get() as { state: string }).state).toBe("read");
   });
 });
+
+describe("sweep and background work", () => {
+  const bgAgent = () => {
+    const ev = (type: string, ts: number, data: Record<string, unknown>) => st.emit({ agent: "w#1", type, data, source: "mod", ts });
+    ev("AgentSpawned", T0, { id: "w#1", name: "w" }); ev("AgentConnected", T0 + 1, { session: "s", pid: 7 });
+    ev("BgUpdated", T0 + 2, { id: "bg:1", kind: "shell", label: "train", state: "running" }); ev("TurnEnded", T0 + 3, {}); st.flush();
+  };
+  const sweep = (at: number) => lv.sweep(at, () => true, null);
+  test("a waiting agent is left alone until its job row is stale, then it is idle once", () => {
+    bgAgent();
+    expect(sweep(T0 + 30_000)).toBe(0); expect(st.get("w#1")!.waitingOn).toBe("Waiting on 1 shell");
+    expect(sweep(T0 + 2 + st.BG_STALE_MS)).toBe(1); expect(st.get("w#1")).toMatchObject({ state: "idle", waitingOn: null });
+    expect(sweep(T0 + 3 + st.BG_STALE_MS)).toBe(0);
+  });
+  test("a fold stored without the words gets them", () => {
+    bgAgent();
+    const s = st.get("w#1")!; s.state = "idle"; delete s.waitingOn; // as an older service stored it
+    expect(sweep(T0 + 30_000)).toBe(1); expect(st.get("w#1")).toMatchObject({ state: "working", waitingOn: "Waiting on 1 shell" });
+  });
+});

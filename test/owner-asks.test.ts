@@ -321,3 +321,18 @@ test("owner-asks: root links a finished (archived) agent's closed job", async ()
   expect(oa.linksOf(g).map((l) => l.agent)).toEqual([a.name]);
   expect(oa.itemsOf(g).filter((i) => i.origin === "brief")).toHaveLength(2);
 });
+
+test("owner-asks: root links an owner item to a step that already has its brief item (no unique-constraint 500)", async () => {
+  reply = () => '{"kind":"goal","list":["make the limits adjustable in the app"],"about":null}';
+  const g = (await oa.ingest(msg("90", "make the limits adjustable in the app"), cfg, T0))!;
+  reply = () => '{"kind":"goal","list":[],"about":null}';
+  const a = await agent(["config", "web control"]);
+  expect(oa.rootLink(g, a.name)).toMatchObject({ id: g });
+  const owner = oa.itemsOf(g).find((x) => x.origin === "owner")!;
+  expect(oa.itemsOf(g).some((x) => x.origin === "brief" && x.step_n === 2)).toBe(true);
+  const r = await j(call("root", "POST", `/owner-items/${owner.id}/link`, { agent: a.name, step: 2 }));
+  expect(r.status).toBe(200);
+  const items = oa.itemsOf(g);
+  expect(items.find((x) => x.id === owner.id)).toMatchObject({ agent: a.name, step_n: 2 });
+  expect(items.filter((x) => x.step_n === 2).length).toBe(1);
+});

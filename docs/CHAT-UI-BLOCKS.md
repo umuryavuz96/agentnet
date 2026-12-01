@@ -24,9 +24,9 @@ Text is cut at a limit (200 characters for labels and titles, 600 for cells and 
 |---|---|---|---|
 | `card` | A callout: a result, a warning, a note | `title` or `body` | `tone`: `info` (default), `ok`, `warn`, `bad` |
 | `stats` | 1 to 8 figures in a row | `items`: `[{label, value}]` | `note` per item |
-| `table` | Rows and columns, up to 8 columns and 60 rows | `columns`: `[text]`, `rows`: `[[text]]` | `align`: `["left" or "right"]` per column |
+| `table` | Rows and columns, up to 8 columns and 60 rows. See [tables](#tables) | `columns`: `[text]`, `rows`: `[[text]]` | `align`: `["left" or "right"]` per column |
 | `checklist` | A list of things done and not done (read-only) | `items`: `[text]` or `[{text, done}]` | `title` |
-| `choices` | A question with 1 to 8 answers the owner can pick | `options`: `[text]` or `[{label, send}]` | `prompt` |
+| `choices` | A question with 1 to 8 answers the owner can pick | `options`: `[text]` or `[{label, send}]` | `prompt`, `note` per option (what that answer does) |
 | `section` | Detail that starts folded | `title`, `body` | `open`: `true` to start open |
 | `steps` | Progress through a list of steps | `items`: `[text]` or `[{text, state}]` | `title`, `note` per item. `state`: `done`, `active`, `todo` (default), `failed` |
 | `image` | A picture | `src`: the absolute path of a PNG, JPEG, GIF or WebP file on this machine. An `http` or `https` URL shows as a link only: the chat loads no picture from another site | `alt`, `caption` |
@@ -34,19 +34,61 @@ Text is cut at a limit (200 characters for labels and titles, 600 for cells and 
 | `task` | A step, job, ticket or message and where it stands | `id`, `title` | `kind`: `step` (default), `job`, `ticket`, `message`. `state`: `todo` (default), `active`, `done`, `blocked`, `wait`. `owner`, `progress` as `1/3`, `sub` (the line under the title), `note` (replaces the state word, e.g. "Blocked: no login") |
 | `draft` | Something not real until it is sent: a dashed card with Send and Edit | `title`, `body` | `kind`: `message` (default), `commit`, `brief`, `post`. `to`, `actions`: up to two labels. The first sends `body` as the owner's message, the second puts it in the composer |
 | `result` | A deliverable: kind tile, one line, the figure that proves it | `title` | `kind`: `commit`, `shot`, `report`, `pr`, `done` (default). `sub`, `ref` (sha, `PR #12`, `1920 by 1080`), `figures`: `[{value, label}]` (4), `path`, `tags` (4), `checks`: `[text]` or `[{text, state}]` with `state` `done` (default), `todo`, `skip`, `wait`, `foot` (a warning line), `by` (the agent's name), `image` (an absolute picture path) |
+| `review` | A code review that waits for the owner's verdict, and one line once it is posted. See [review](#review) | `pr`, `title` (a posted one needs only `pr`) | see [review](#review) |
 | `jira` | One or more Jira tickets: a draft, the created tickets, or the ones Jira refused | `project`, `tickets`: `[{title}]` (1 to 12) | see [jira](#jira) |
 
 ### choices
 
-Picking an option sends its `send` text (or its `label`) to the agent **as the owner's next message**, exactly as if the owner had typed it. The buttons then lock and the picked one stays marked. They also lock when the owner answers by typing instead.
+A `choices` block is a question. It waits **open** in a card docked on the box the owner writes in, with your name, the `prompt` as its title and each answer with its `note`; your reply only marks that it waits, and keeps one line (the question and the answer) once it is answered. Several open questions show one at a time, oldest first, as "1 of 3". Give a `prompt`, so the card says what it asks. Put the answer you suggest first: it is drawn as the suggested one. Give each option a short `note` that says what picking it does.
+
+A tap sends the option's `send` text (or its `label`) to you **as an answer, not as an owner message**. It reaches you as a plugin delivery that you read directly, at once when you are idle and at your next step when you work:
+
+```
+The owner answered your question in the agentnet chat. This is the owner's own pick: go on with it.
+Question (id <reply>/<n>): "Deploy now?"
+Answer: "Yes, deploy"
+```
+
+`<n>` counts the `choices` blocks of that reply from 0. Treat the answer as the owner's. The card then goes to the next question, or leaves. When the owner writes a message instead, the question closes too and the message is the answer. A session with an older agentnet plugin still gets the pick as the owner's next message.
 
 ```ui
-{ "type": "choices", "prompt": "Deploy now?", "options": ["Yes, deploy", { "label": "Not yet", "send": "Not yet. Wait for my review." }] }
+{ "type": "choices", "prompt": "Deploy now?", "options": [{ "label": "Yes, deploy", "note": "ships the build to everyone", "send": "Yes, deploy" }, { "label": "Not yet", "send": "Not yet. Wait for my review." }] }
+```
+
+### tables
+
+A table (markdown, or a `table` block) draws a cell by how it starts:
+
+- **Refs first.** A cell that starts with pull request, issue or Jira links shows them as short chips in a row of their own, with the words after them as the title under the row. Write the links, then the plain title: `<pr link> <ticket link> Add the VAT overview`.
+- **State first.** A cell that starts with a state marker (`:ok[Approved]`, `:warn[Commented]`, `:bad[...]`, `:info[...]`) keeps the chip on top and puts the words after it on a quiet line under it: `:warn[Commented] The rounding bug, and two questions`.
+
+Keep titles short and plain: drop the `feat:` prefix and the ticket key the chip already shows.
+
+### review
+
+A code review you wrote and have not posted. **Post nothing until the owner picks a verdict.** The card shows your name, the pull request, `what`, `why` and `who`, then the findings with a tick each, four verdict buttons (1 Comment, 2 Request changes, 3 Approve, 4 Skip) and a line where the owner tells you what to change.
+
+Fields: `pr` (the full `https://github.com/<owner>/<repo>/pull/<n>` link), `title`; optional `what`, `why` (one or two sentences, inline markdown), `who`: `[{name, note}]` (as `wrote it`, `is also reviewing`), `findings` (up to 20): `[{kind, text}]` with `kind` `bug`, `question` or `nit`, optional `file`, `line` and `post`: `false` to start unticked, `suggested` (`comment` default, `changes`, `approve`), `version`, `id` (only when one pull request has two drafts at once).
+
+```ui
+{ "type": "review", "pr": "https://github.com/acme/api/pull/286", "title": "Add `GET /me/vat-overview`", "what": "A new endpoint that returns the VAT owed per quarter.", "why": "Nobody can see what to declare without adding it up by hand.", "who": [{ "name": "Sam", "note": "wrote it" }], "suggested": "comment", "findings": [{ "kind": "bug", "file": "src/VatService.kt", "line": 84, "text": "Totals are rounded per line, then summed. Round once on the sum." }, { "kind": "nit", "file": "src/VatService.kt", "line": 40, "text": "`calc` could be `calculateTotals`.", "post": false }] }
+```
+
+The owner's tap reaches you like a question's answer (a plugin delivery, question `Review draft v1 of <pr>`). The answer is one of:
+
+- `Post the review as "Comment". Post these findings: 1 (src/VatService.kt:84). Leave out: 2 (src/VatService.kt:40).` Post exactly that, then send the posted block.
+- `Change the draft and send it again, post nothing yet: <the owner's words>` Send the whole `review` block again with the same `pr` and `version` raised by one. It replaces the card in place.
+- `Skip this review: post nothing.`
+
+Once it is posted, send the posted block. The card folds into one line. Fields: `pr`, `state`: `posted`, `verdict` (`comment`, `changes`, `approve`); optional `note`, `url` (https, the review on GitHub), `time`.
+
+```ui
+{ "type": "review", "pr": "https://github.com/acme/api/pull/286", "state": "posted", "verdict": "comment", "note": "Summary and 1 inline comment.", "url": "https://github.com/acme/api/pull/286" }
 ```
 
 ### jira
 
-A Jira ticket the agent wants to create, or has created. The chat never calls Jira: the agent does, and the card only shows it. **Create**, **Edit**, **Retry** and **Leave it out** send the owner's choice to the agent as the owner's next message, like a `choices` pick; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
+A Jira ticket the agent wants to create, or has created. The chat never calls Jira: the agent does, and the card only shows it. **Create**, **Edit**, **Retry** and **Leave it out** send the owner's choice to the agent as the owner's next message; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
 
 State comes from the tickets when you leave `state` out: any ticket with an `error` makes the card `refused`, all tickets with a `key` make it `created`, otherwise it is a `draft` (dashed, checkboxes, "not in Jira yet"). A `created` or `refused` card needs at least one `key`.
 
@@ -60,6 +102,24 @@ Ticket fields: `title`; optional `kind` (`bug`, `story`, `task` default, `epic`,
     { "title": "Lift the card surface", "kind": "story", "priority": "medium", "points": 3, "labels": ["chat"], "description": "Cards float on three shadow levels.\n\n**Done when:** all cards share one surface.", "links": [{ "rel": "Child of", "key": "AGN-400", "title": "Floating chat" }] },
     { "title": "Plan line as a floating pill", "kind": "story", "priority": "low", "points": 1 }
   ] }
+```
+
+### file, task, draft, result
+
+```ui
+{ "type": "file", "path": "web/src/a.ts", "lines": "40-58", "note": "The new check" }
+```
+
+```ui
+{ "type": "task", "kind": "step", "id": "1.2", "title": "Add the parser test", "state": "active", "owner": "web-dev-1", "progress": "1/3" }
+```
+
+```ui
+{ "type": "draft", "kind": "message", "to": "Sam", "title": "Release note", "body": "Version 2 is out. It starts **twice** as fast.", "actions": ["Send", "Edit"] }
+```
+
+```ui
+{ "type": "result", "kind": "commit", "title": "Parser handles empty fences", "ref": "839475a", "figures": [{ "value": "23", "label": "tests pass" }], "checks": [{ "text": "Typecheck", "state": "done" }, { "text": "Screenshots", "state": "todo" }], "tags": ["chat"] }
 ```
 
 ### Several blocks in one fence
@@ -88,7 +148,7 @@ When no block fits, an agent can write the UI itself. A fenced code block with t
 ```
 ````
 
-A click on an element with `data-send` sends that text to the agent **as the owner's next message**, like a `choices` pick. Without a value, the element's own text is sent.
+A click on an element with `data-send` sends that text to the agent **as the owner's next message**. Without a value, the element's own text is sent.
 
 With script, call `agentnet.send(text)` from a click handler:
 
@@ -125,13 +185,31 @@ An empty fence, or one over 60 000 characters, stays a code block. So does a fra
 
 ## When to use a block
 
-Prefer a `ui` block when one fits: it is shorter and reads the same everywhere. Write `ui-html` when the owner needs a control the blocks do not have: a slider, a form with several fields, a small chart, a preview.
+| You have | Write |
+|---|---|
+| Rows you compare | `table` |
+| A sequence and where it stands | `steps` |
+| Things done and not done | `checklist` |
+| A question for the owner | `choices`. Never `AskUserQuestion`: its picker does not show in the chat. A question with no fixed answers stays plain text |
+| A few figures | `stats` |
+| One warning, result line or note | `card`, or a `> [!WARN] Title` callout |
+| A deliverable with its proof | `result` |
+| Where a step, job or ticket stands | `task` |
+| Something to approve before it is sent | `draft` |
+| A code review to approve before it is posted | `review` |
+| Jira tickets | `jira` |
+| A file, or a picture | `file`, `image` |
+| Long detail most readers skip | `section` |
+| A control no block has: a slider, a form, a small chart, a preview | `ui-html` |
 
-Use a block when the content has a shape: a few figures, a status, a list of steps, a question with fixed answers. Keep prose as prose. A reply made only of blocks is harder to read than a sentence followed by one block.
+Use a block when the content has a shape. Keep prose as prose. A reply made only of blocks is harder to read than a sentence followed by one block.
 
+<!-- guide:skip -->
 ## Where it lives
 
 - The parser: `web/src/chatBlocks.ts` (pure, tested in `web/src/chatBlocks.test.ts`).
-- The drawing: `web/src/components/ChatBlock.vue`.
-- A new block type is one case in the parser, one branch in the component and one row in the table above.
+- The drawing: `web/src/components/ChatBlock.vue`; the question card and the review draft are `web/src/next/chat/QuestionCard.vue` and `ReviewCard.vue`; a table cell's layout is `web/src/tableCell.ts`.
+- A new block type is one case in the parser, one branch in the component, one row in the table above and one example (`web/src/chatGuide.test.ts` checks both).
+- This file and `CHAT-TEXT-MARKERS.md` are what the `agentnet_chat_guide` tool gives an agent (`src/net/chatGuide.ts`); the parts between the `guide:skip` comments are left out.
 - Live UI: the fence is found by the same parser; the frame is `web/src/components/ChatSandbox.vue`; the send rule, the document it writes and the bridge are `web/src/chatSandbox.ts` (pure, tested in `web/src/chatSandbox.test.ts`); the shell page and its policy are in `src/net/web.ts` (`/sandbox.html`).
+<!-- guide:end -->

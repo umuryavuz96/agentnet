@@ -1,18 +1,50 @@
 // The live terminal feed of one agent, read from Claude Code's own transcript (~/.claude/projects/<slug of cwd>/<session>.jsonl),
 // and the owner's typed prompts. Ported (not imported) from server-dash modules/bots/transcript.ts + dashsent.ts + botRoutes.ts.
 // The parser follows the file by byte offset and hands out only the items that changed. Reads only; every text is redacted.
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { redactText as redactSecrets } from "./bgsum";
+import type { Card } from "../../plugin/hooks/links";
+import { pictureLink } from "../../plugin/hooks/pictures";
+import { pictures, type ToolPictures } from "./toolImages";
+import { denyOf, hookRecord, nameOf, stopSummary, usualOf, type HookBlock, type HookRow } from "./hookRuns";
 
 // The secret filter also takes a long path or URL for a token (its last rule matches 28+ mixed characters, "/" included), which
 // broke every image a reply pointed at. A path or http(s) URL that ends in an image name and holds no login ("@") and no query
 // ("?") is put back as written; everything else stays filtered.
 const IMG_REF = /(?:https?:\/\/|\/)[^\s"'`<>()\[\]@?]+\.(?:png|jpe?g|gif|webp)\b/gi;
+// The same rule ate pull request links ("https://github.com/acme/App-iOS/pull/12" became "https://github.•••", which the chat
+// then linked as a punycode host). An http(s) URL with no login is filtered one path segment and one query value at a time,
+// so a token that is a whole segment or value is still caught, but a path is never read as one long token.
+// A GitHub address is often written without "https://", and was eaten the same way.
+const URL_REF = /(?:https?:\/\/|(?<![\w./@-])(?:www\.)?github\.com\/)[^\s"'`<>()\[\]]+/gi;
+// Two ids the filter takes for secrets are the address itself: the commit id of a GitHub address and the page id that ends a
+// Notion address. They are kept only in exactly that place.
+const COMMIT_AT = new Set(["commit", "commits", "blob", "tree", "compare", "blame"]);
+function filterUrl(url: string): string {
+  const auth = url.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0]!;
+  if (auth.includes("@")) return redactSecrets(url);
+  const [base, query] = [url.split("?", 1)[0]!, url.includes("?") ? url.slice(url.indexOf("?") + 1) : null];
+  const path = base.replace(/^((?:https?:\/\/)?[^/]+)(.*)$/i, (_, host: string, rest: string) => {
+    const name = host.replace(/^https?:\/\//i, "").replace(/^www\./i, "").toLowerCase();
+    const parts = rest.split("/");
+    return host + parts.map((seg, i) => {
+      if (name === "github.com" && COMMIT_AT.has(parts[i - 1] ?? "") && /^[0-9a-f]{7,40}(?:#[\w-]*)?$/.test(seg)) return seg;
+      const page = /^((?:[\w%.-]*-)?)([0-9a-f]{32})((?:#[0-9a-f]{32})?)$/.exec(seg);
+      if (page && (name === "notion.so" || name === "notion.com" || name === "app.notion.com" || name.endsWith(".notion.site"))) return redactSecrets(page[1]!) + page[2]! + page[3]!;
+      return redactSecrets(seg);
+    }).join("/");
+  });
+  if (query === null) return path;
+  // the query and the fragment are filtered apart: a hidden value must not take the rest of the address with it
+  const [asked, ...rest] = query.split("#"), filter = (q: string) => q.split("&").map((kv) => redactSecrets(kv)).join("&");
+  return `${path}?${filter(asked!)}${rest.length ? `#${filter(rest.join("#"))}` : ""}`;
+}
 export function redactText(text: string): string {
   const kept: string[] = [];
-  const out = redactSecrets(text.replace(IMG_REF, (m) => { kept.push(m); return `\u0000${kept.length - 1}\u0000`; }));
+  const keep = (m: string) => { kept.push(m); return `\u0000${kept.length - 1}\u0000`; };
+  const out = redactSecrets(text.replace(IMG_REF, keep).replace(URL_REF, (m) => keep(filterUrl(m))));
   return kept.length ? out.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)] ?? "") : out;
 }
 const IMG_FILE = /\.(png|jpe?g|gif|webp)$/i;
@@ -20,13 +52,16 @@ import { configDirOf } from "./agent-config";
 
 export interface FeedItem {
   id: string; ts: number;
-  /** owner = typed by the owner (terminal or the page), assistant = the agent's text, thinking = one thinking block (text only when the transcript kept it), step = one tool call, delivery = an agentnet message was handed over, event = compaction / interrupt */
-  kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event";
+  /** owner = typed by the owner (terminal or the page), assistant = the agent's text, thinking = one thinking block (text only when the transcript kept it), step = one tool call, delivery = an agentnet message was handed over, event = compaction / interrupt, hookblock = a hook said no */
+  kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event" | "hookblock";
+  /** the finished hooks of a step (hookRuns.ts) */ hooks?: HookRow[]; /** kind hookblock: who said no, and why */ block?: HookBlock;
+  /** an owner message that came in through a channel plugin (Telegram), not the terminal or the page: its name */ via?: string;
   text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean;
-  title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; /** a short form of what the call was given (the command, the old and new text, the pattern), for the page's In box */ inp?: string; /** what kind of tool a step ran */ tool?: ToolKind; /** a step that read an image file: its path, so the page can show it (chatImages.ts serves it) */ img?: string; /** agentnet message id of a delivery */ msg?: number;
+  title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; /** a short form of what the call was given (the command, the old and new text, the pattern), for the page's In box */ inp?: string; /** what kind of tool a step ran */ tool?: ToolKind; /** the picture of a step: the image file it read, or the kept copy of one its result returned (toolImages.ts); chatImages.ts serves both */ img?: string; /** agentnet message id of a delivery */ msg?: number;
   /** a step through an MCP connector: the chat shows the connector's tile and name (agentnet's own tools are not one) */
   mcp?: StepMcp;
   /** a step that wrote a file (Write, Edit, MultiEdit, NotebookEdit): the path and what went in, for the page's step panel */ file?: StepFile;
+  /** what an MCP server says about the links in `text`, by address (linkCards.ts) */ links?: Record<string, Card>;
 }
 /** The MCP server and tool a call went through. */
 export interface StepMcp { server: string; tool: string }
@@ -134,8 +169,8 @@ export function stepTitle(name: string, input: Record<string, unknown>): string 
       const c = s("command");
       if (/\b(bun|npm|pnpm|yarn) (run )?(test|check)\b|\b(vitest|pytest|jest)\b|\bbun test\b/.test(c)) return "Running tests";
       if (/\b(build|vite build|web:build)\b/.test(c)) return "Building";
-      if (/\bgit (commit|add|diff|status|log)\b/.test(c)) return "Using git";
-      return clip(s("description"), 80) || "Running a command";
+      // the agent's own words first; "git" is said only of a command that starts as one, not of a word inside it
+      return clip(s("description"), 80) || (/^\s*git (commit|add|diff|status|log)\b/.test(c) ? "Using git" : "Running a command");
     }
     case "Read": return `Reading ${base(s("file_path"))}`;
     case "Edit": case "MultiEdit": return `Editing ${base(s("file_path"))}`;
@@ -167,7 +202,8 @@ export class FeedParser {
   private offset = 0; private rest = ""; private skipPartial = false; private seq = 0;
   private rev = new Map<string, number>();
   private stepAt = new Map<string, number>();
-  constructor(public path: string, private agent: string, private claim: (agent: string, text: string, ts: number, id?: string) => { nonce: string | null } | null = (a, t, ts, id) => sent.claim(a, t, ts, id), tail = TAIL_BYTES, private max = FEED_MAX) {
+  private toolName = new Map<string, string>();
+  constructor(public path: string, private agent: string, private claim: (agent: string, text: string, ts: number, id?: string) => { nonce: string | null } | null = (a, t, ts, id) => sent.claim(a, t, ts, id), tail = TAIL_BYTES, private max = FEED_MAX, private pics: ToolPictures = pictures()) {
     if (tail > 0) { try { const size = statSync(path).size; if (size > tail) { this.offset = size - tail; this.skipPartial = true; } } catch { /* missing: from 0 */ } }
     this.start = this.offset;
   }
@@ -207,9 +243,11 @@ export class FeedParser {
     const ts = Date.parse(String(o.timestamp ?? "")) || 0, type = String(o.type), uuid = String(o.uuid ?? `${ts}-${this.items.length}`);
     if (type === "system" && o.subtype === "compact_boundary") { this.put({ id: uuid, kind: "event", ts, text: "Compacted" }); return; }
     if (o.isCompactSummary) return;
+    if (type === "system" && o.subtype === "stop_hook_summary") { stopSummary(o.hookInfos, uuid); return; }
     if (type === "attachment") { // a prompt that arrived mid-turn
       const a = o.attachment ?? {};
       if (a.type === "queued_command" && typeof a.prompt === "string") this.userText(a.prompt, uuid, ts, o.origin);
+      else this.hook(a, uuid, ts);
       return;
     }
     if (type !== "user" && type !== "assistant") return;
@@ -248,7 +286,7 @@ export class FeedParser {
         const inp = inputText(String(b.name), input), wrote = stepFile(String(b.name), input);
         const mcp = mcpOf(String(b.name));
         this.put({ id, kind: "step", ts, ...(mcp && mcp.server !== "agentnet" ? { mcp } : {}), title: redactText(stepTitle(String(b.name), input)), status: "running", tool: toolKind(String(b.name), input), ...(inp ? { inp: redactText(inp) } : {}), ...(file ? { img: file } : {}), ...(wrote ? { file: wrote } : {}) });
-        this.stepAt.set(id, ts);
+        this.stepAt.set(id, ts); this.toolName.set(id, String(b.name));
       }
     });
   }
@@ -256,7 +294,37 @@ export class FeedParser {
   private result(b: Record<string, any>, ts: number) {
     const id = String(b.tool_use_id ?? ""), step = this.get(id);
     if (!step) return;
-    this.put({ ...step, status: b.is_error ? "error" : "ok", ms: Math.max(0, ts - (this.stepAt.get(id) ?? ts)), out: redactText(clip(strip(contentText(b.content)).trim(), OUT_MAX)) });
+    const img = b.is_error || step.img ? null : this.picture(step, b.content);
+    const no = b.is_error ? denyOf(strip(contentText(b.content))) : null;
+    this.put({ ...step, status: b.is_error ? "error" : "ok", ms: Math.max(0, ts - (this.stepAt.get(id) ?? ts)), out: redactText(clip(strip(contentText(b.content)).trim(), OUT_MAX)), ...(img ? { img } : {}) });
+    if (no) this.addHook(id, { id: `${id}:deny`, event: no.event, name: nameOf(no.command), state: "blocked", command: no.command, said: no.reason, exit: 2 }, ts);
+  }
+
+  /** A hook's own line in the transcript: a row of its tool call, and a card when it said no. */
+  private hook(a: Record<string, any>, uuid: string, ts: number) {
+    const h = hookRecord(a, uuid);
+    if (h) this.addHook(h.use, h.row, ts);
+  }
+  private addHook(use: string, raw: HookRow, ts: number) {
+    const row: HookRow = { ...raw, name: redactText(raw.name), ...(raw.command ? { command: redactText(clip(raw.command, IN_MAX)) } : {}), ...(raw.said ? { said: redactText(clip(raw.said, OUT_MAX)) } : {}) };
+    if (row.usualMs === undefined) { const u = usualOf(row.name); if (u !== undefined) row.usualMs = u; }
+    const step = this.get(use), tool = this.toolName.get(use);
+    if (tool) row.tool = tool;
+    if (step?.kind === "step") this.put({ ...step, hooks: [...(step.hooks ?? []).filter((x) => x.id !== row.id && !(x.state === "blocked" && row.state === "blocked" && x.event === row.event)), row] });
+    if (row.state !== "blocked") return;
+    this.put({ id: `hookblock:${use || row.id}:${row.event}`, kind: "hookblock", ts, block: { name: row.name, event: row.event, reason: row.said ?? "", ...(tool ? { tool } : {}) } });
+  }
+
+  /** The kept copy of a picture the result returned: an image block, or an MCP answer's picture link. A link that is still
+   *  being read sets `img` later, and the step goes out again. */
+  private picture(step: FeedItem, content: unknown): string | null {
+    const block = Array.isArray(content) ? (content as Record<string, any>[]).find((b) => b?.type === "image") : null;
+    const data = block?.source?.data ?? block?.data;
+    if (typeof data === "string") return this.pics.keepData(this.agent, step.id, data);
+    if (!step.mcp) return null;
+    const have = this.pics.kept(this.agent, step.id), link = have ? null : pictureLink(content);
+    if (link) void this.pics.keepLink(this.agent, step.id, link, step.mcp.server).then((img) => { const now = img ? this.get(step.id) : undefined; if (now) this.put({ ...now, img: img! }); });
+    return have;
   }
 
   private userText(raw: string, uuid: string, ts: number, origin?: { kind?: string; name?: string; asUser?: boolean }) {
@@ -272,7 +340,9 @@ export class FeedParser {
       if (m) this.put({ id: uuid, kind: "delivery", ts, msg: Number(m[1]) });
       return; // the boot prompt of a plugin-started turn is not the owner either
     }
-    if (origin?.kind && origin.kind !== "human" && !ownerViaPlugin) return; // channel / hook / other plugin prompts
+    const ch = channelMessage(s);
+    if (ch) { this.put({ id: uuid, kind: "owner", ts, via: ch.via, text: redactText(clip(ch.text, TEXT_MAX)) }); return; }
+    if (origin?.kind && origin.kind !== "human" && !ownerViaPlugin) return; // hook / other plugin prompts
     const mine = this.claim(this.agent, s, ts, uuid);
     this.put({ id: uuid, kind: "owner", ts, text: redactText(clip(s, TEXT_MAX)), ...(mine?.nonce ? { nonce: mine.nonce } : {}) });
   }
@@ -282,21 +352,28 @@ export class FeedParser {
 export const claudeHome = () => process.env.AGENTNET_CLAUDE_HOME ?? join(homedir(), ".claude");
 /** The transcript folder of a working dir; with an agent, inside that agent's own config dir when it runs on one (agent-config.ts). */
 export const projectDir = (cwd: string, agent?: string | null) => join(agent ? configDirOf(agent) : claudeHome(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
-function newest(dir: string): string | null {
-  if (!existsSync(dir)) return null;
-  let best: string | null = null, bt = 0;
-  for (const f of readdirSync(dir)) { if (!f.endsWith(".jsonl")) continue; const t = statSync(join(dir, f)).mtimeMs; if (t > bt) { bt = t; best = join(dir, f); } }
-  return best;
-}
-/** Status-row session -> its jsonl; else ~/.claude/sessions/<pid>.json -> session + cwd; else the newest jsonl of the project folder. */
-export function transcriptFor(a: { session: string | null; project: string | null; pid: number | null; name?: string }, o: { strict?: boolean } = {}): string | null {
+/** The session's own transcript: status-row session -> its jsonl; else ~/.claude/sessions/<pid>.json -> session + cwd; else null.
+ *  Never "the newest jsonl of the project folder": Claude Code writes a session's file only after its first prompt, and until
+ *  then the newest file there is another session's (the one before a director reset, a hook's `claude -p`, a teammate). */
+export function transcriptFor(a: { session: string | null; project: string | null; pid: number | null; name?: string }): string | null {
   const ok = (p: string) => (existsSync(p) ? p : null), who = a.name ?? null;
   if (a.session && a.project) { const p = ok(join(projectDir(a.project, who), `${a.session}.jsonl`)); if (p) return p; }
   if (a.pid) {
     try {
       const j = JSON.parse(readFileSync(join(who ? configDirOf(who) : claudeHome(), "sessions", `${a.pid}.json`), "utf8")) as { sessionId?: string; cwd?: string };
-      if (j.sessionId && j.cwd) { const p = ok(join(projectDir(j.cwd, who), `${j.sessionId}.jsonl`)); if (p) return p; }
+      if (j.sessionId && j.cwd) return ok(join(projectDir(j.cwd, who), `${j.sessionId}.jsonl`));
     } catch { /* no pid file */ }
   }
-  return a.project && !o.strict ? newest(projectDir(a.project, who)) : null; // strict (proof checks): only the session's own file
+  return null;
+}
+
+/** A message the owner sent through a channel plugin, as Claude Code hands it over:
+ *  `<channel source="plugin:telegram:telegram" ... image_path="/x.jpg">text</channel>`. The text, its picture as an
+ *  `[image: path]` line (the chat shows it), and the channel's name; null for anything else. */
+export function channelMessage(s: string): { via: string; text: string } | null {
+  const m = /^<channel source="([^"]*)"([^>]*)>([\s\S]*)<\/channel>$/.exec(s.trim());
+  if (!m) return null;
+  const src = m[1]!.split(":").pop() || m[1]!, via = src.charAt(0).toUpperCase() + src.slice(1);
+  const img = /\bimage_path="([^"]+)"/.exec(m[2]!)?.[1];
+  return { via, text: [m[3]!.trim(), img ? `[image: ${img}]` : ""].filter(Boolean).join("\n") };
 }

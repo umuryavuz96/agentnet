@@ -2,7 +2,7 @@
 // Reads job_scores read-only, writes one JSON per candidate to <home>/evals/bank/<brain>/<id>.json, prints counts.
 // No agent runs, no network. Usage: bun scripts/evals/mine.ts [--home DIR] [--out DIR]
 import { Database } from "bun:sqlite";
-import { mkdirSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -61,8 +61,13 @@ export function mine(db: Database): Task[] {
 if (import.meta.main) {
   const db = new Database(join(HOME, "data", "agent-scores.db"), { readonly: true });
   const tasks = mine(db);
-  if (existsSync(OUT)) for (const d of readdirSync(OUT)) rmSync(join(OUT, d), { recursive: true, force: true });
-  for (const t of tasks) { const d = join(OUT, t.brain); mkdirSync(d, { recursive: true }); writeFileSync(join(d, `${t.id}.json`), JSON.stringify(t, null, 2) + "\n"); }
+  // only candidates are replaced: a task someone made ready (hand-written checks, a published exam hash) is never touched
+  const status = (f: string) => { try { return (JSON.parse(readFileSync(f, "utf8")) as { status?: string }).status; } catch { return undefined; } };
+  if (existsSync(OUT)) for (const d of readdirSync(OUT)) for (const f of readdirSync(join(OUT, d))) if (status(join(OUT, d, f)) === "candidate") rmSync(join(OUT, d, f), { force: true });
+  for (const t of tasks) {
+    const d = join(OUT, t.brain), f = join(d, `${t.id}.json`); mkdirSync(d, { recursive: true });
+    if (!existsSync(f)) writeFileSync(f, JSON.stringify(t, null, 2) + "\n");
+  }
   const n = new Map<string, number>(); for (const t of tasks) n.set(`${t.brain}\t${t.kind}`, (n.get(`${t.brain}\t${t.kind}`) ?? 0) + 1);
   console.log(`bank ${OUT}: ${tasks.length} candidate tasks\nbrain\tkind\tcount`);
   for (const [k, v] of [...n].sort()) console.log(`${k}\t${v}`);

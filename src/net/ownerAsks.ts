@@ -155,7 +155,7 @@ List each concrete thing he asked for that no item covers. Ignore greetings, ton
 export const claudeModel: Model = async (system, input) => {
   const bin = process.env.AGENTNET_CLAUDE_BIN || "claude";
   try {
-    const p = Bun.spawn([bin, "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--system-prompt", system, "--output-format", "json"],
+    const p = Bun.spawn([bin, "-p", "--no-session-persistence", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--system-prompt", system, "--output-format", "json"],
       { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: { ...process.env, AGENTNET_AGENT: "", AGENTNET_URL: "", AGENTNET_TOKEN_FILE: "" } });
     const t = setTimeout(() => p.kill(), 40_000);
     const out = await new Response(p.stdout).text(); clearTimeout(t); await p.exited;
@@ -366,6 +366,8 @@ export function rootItemLink(item: number, agent: string, step: number): ItemRow
   ensureSchema(); const it = db().query("SELECT * FROM owner_items WHERE id = ?").get(item) as ItemRow | null; if (!it) return { error: "no such item", status: 404 };
   const a = byName(agent), s = a ? get(a.id) : null, j = s ? jobsOf(s).at(-1) : undefined;
   if (!a || !j || !j.steps.some((x) => x.n === step)) return { error: `${agent} has no step ${step} in its job`, status: 404 };
+  // The step's own brief item in this goal holds the same slot (unique goal/agent/job/step): the owner's item takes it over.
+  db().run("DELETE FROM owner_items WHERE goal_id = ? AND agent_id = ? AND job_id = ? AND step_n = ? AND origin = 'brief' AND id != ?", [it.goal_id, a.id, j.id, step, item]);
   db().run("UPDATE owner_items SET agent_id = ?, agent = ?, job_id = ?, step_n = ? WHERE id = ?", [a.id, a.name, j.id, step, item]);
   syncGoal(it.goal_id); return db().query("SELECT * FROM owner_items WHERE id = ?").get(item) as ItemRow;
 }

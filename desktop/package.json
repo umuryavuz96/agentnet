@@ -1,0 +1,50 @@
+{
+  "name": "agentnet-desktop",
+  "productName": "agentnet desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The agentnet web app in its own Mac window.",
+  "license": "MIT",
+  "author": "agentnet",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "sh scripts/bundle-server.sh && electron-builder --mac dmg --arm64 --publish never",
+    "test": "bun test ./test/"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "dev.agentnet.desktop",
+    "productName": "agentnet desktop",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "!src/**/*.test.js",
+      "package.json"
+    ],
+    "electronDist": "node_modules/electron/dist",
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "extraResources": [
+      {
+        "from": "build/server",
+        "to": "server"
+      }
+    ],
+    "dmg": {
+      "title": "agentnet desktop ${version}",
+      "artifactName": "agentnet-desktop-${version}-${arch}.${ext}"
+    }
+  }
+}

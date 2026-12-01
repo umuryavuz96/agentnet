@@ -8,7 +8,7 @@ import type { IconName } from "../../ui/icons";
 import type { Block, CheckState, ResultKind } from "../../chatBlocks";
 import CardSurface from "./CardSurface.vue";
 import Chip from "./Chip.vue";
-import DotTile from "./DotTile.vue";
+import Globe from "../../next/pagekit/Globe.vue";
 import FocusView from "./FocusView.vue";
 import ToolTile, { type ToolKind } from "./ToolTile.vue";
 import { agentHue } from "./agentHue";
@@ -60,7 +60,7 @@ function show() { const r = thumb.value?.getBoundingClientRect(); origin.value =
       </li>
     </ul>
     <p v-if="block.foot" class="rc-foot">{{ block.foot }}</p>
-    <p v-if="block.by" class="rc-by"><DotTile :hue="hue" state="idle" size="sm" /><b>{{ block.by }}</b><span v-if="block.kind === 'done' && block.sub">{{ block.sub }}</span></p>
+    <p v-if="block.by" class="rc-by"><Globe :name="block.by" :size="20" /><b>{{ block.by }}</b><span v-if="block.kind === 'done' && block.sub">{{ block.sub }}</span></p>
     <FocusView v-if="open && block.image" :path="block.image" :from="from" :image-src="pic" :origin="origin" @close="open = false" />
   </section>
 </template>

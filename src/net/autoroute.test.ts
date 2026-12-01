@@ -8,8 +8,9 @@ beforeEach(() => {
   d = mkdtempSync(join(tmpdir(), "autoroute-"));
   process.env.AGENTNET_HOME = d;
   process.env.AGENTNET_USAGE_FILE = join(d, "usage.json"); process.env.USAGE_GUARD_FILE = join(d, "none"); process.env.USAGE_OVERRIDE_FILE = join(d, "none2");
+  process.env.AGENTNET_USAGE_LIMIT_FILE = join(d, "none3");
 });
-afterEach(() => { for (const k of ["AGENTNET_HOME", "AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE"]) delete process.env[k]; rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { for (const k of ["AGENTNET_HOME", "AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE", "AGENTNET_USAGE_LIMIT_FILE"]) delete process.env[k]; rmSync(d, { recursive: true, force: true }); });
 const usage = (pct: number) => writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct, resetsAt: null, hours: 5 }] } }));
 const { routeSpawn, RouteBlocked, roleCandidates } = await import("./autoroute");
 
@@ -49,6 +50,11 @@ test("reserve mode refuses, even with an explicit model", async () => {
   usage(95);
   await expect(routeSpawn({ name: "backend-1" })).rejects.toBeInstanceOf(RouteBlocked);
   await expect(routeSpawn({ name: "backend-1", model: "opus" })).rejects.toThrow(/reserve/);
+});
+
+test("each window meets its own stop line: a high week stops a spawn although the 5-hour window is low", async () => {
+  writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct: 10, resetsAt: null, hours: 5 }, { key: "seven_day", pct: 96, resetsAt: null, hours: 168 }] } }));
+  await expect(routeSpawn({ name: "backend-1" })).rejects.toThrow(/weekly window 96% >= its stop line 95/);
 });
 
 test("role candidates: name, trailing dash parts dropped, the brain's role, then the default", () => {

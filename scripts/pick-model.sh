@@ -4,7 +4,7 @@
 # (missing/invalid -> built-in defaults + warning).
 # Usage: pick-model.sh --role <web-dev-1|backend|qa|...> --scope 1-5 --novelty 1-3 --risk 0-3
 #          [--expect low|normal|high] [--ask "<the owner's words>"] [--explicit haiku|sonnet|opus|fable]
-#          [--usage <pct>] [--job "<text>"] [--no-log]
+#          [--usage <pct>] [--windows five_hour=<pct>,seven_day=<pct>] [--job "<text>"] [--no-log]
 #        pick-model.sh --write-default-config     (writes the defaults file if it does not exist)
 # Prints: mode=<m> model=<alias> effort=<level> score=<n> usage=<pct> reason=<short>   (warnings on stderr)
 # Exit: 0 ok, 1 bad input, 2 blocked (reserve mode, no override file).
@@ -15,6 +15,10 @@ H = os.path.expanduser
 AGH = H(os.environ.get("AGENTNET_HOME") or "~/.local/share/agentnet")
 CFG = H(os.environ.get("MODEL_ROUTING_FILE") or os.path.join(AGH, "config", "model-routing.json"))
 OVERRIDE = H(os.environ.get("AGENTNET_USAGE_OVERRIDE") or "")  # off unless set; a file younger than 2 h lifts the reserve block
+# A temporary stop line for both windows, {"limit": <50-99>, "until": <epoch>, "why": "..."}; ignored once "until" has passed.
+LIMIT_FILE = H(os.environ.get("AGENTNET_USAGE_LIMIT_FILE") or "~/.claude/hooks/state/usage-limit.json")
+WINDOWS = ("five_hour", "seven_day")
+LINE_MIN, LINE_MAX, LINE_DEFAULT = 50, 99, 95
 MODELS = ["haiku", "sonnet", "opus", "fable"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
@@ -90,7 +94,8 @@ DEFAULTS = {
         "max_agents_per_team": f(3, "Agents per team", type="int", min=1, max=10),
       },
       "reserve": {
-        "min_pct": f(90, "Usage % where heavy work stops (the owner's hard rule; cannot be set below 90)", type="int", min=90, max=100),
+        "five_hour": f(95, "Usage % of the 5-hour window where heavy work stops", type="int", min=50, max=99),
+        "seven_day": f(95, "Usage % of the weekly window where heavy work stops", type="int", min=50, max=99),
       },
     },
   },
@@ -111,20 +116,40 @@ def validate(c):
     m = [b["max_score"] for b in V(c["bands"])]
     assert m[-1] is None and all(isinstance(x, int) for x in m[:-1]) and m[:-1] == sorted(m[:-1])
     mo = c["usage"]["modes"]
-    assert V(mo["careful"]["min_pct"]) < V(mo["eco"]["min_pct"]) <= V(mo["reserve"]["min_pct"])
+    assert V(mo["careful"]["min_pct"]) < V(mo["eco"]["min_pct"])
+    for w in WINDOWS: assert isinstance(V(mo["reserve"][w]), int) and LINE_MIN <= V(mo["reserve"][w]) <= LINE_MAX
     for r in c["roles"].values(): assert isinstance(r["points"], int)
 
 warns = []
+def clamp_line(x):
+    try: return max(LINE_MIN, min(LINE_MAX, int(round(float(x)))))
+    except (TypeError, ValueError): return LINE_DEFAULT
+
+def migrate(raw):
+    """An old config has one reserve.min_pct: it becomes the line of both windows."""
+    r = ((raw.get("usage") or {}).get("modes") or {}).get("reserve")
+    if isinstance(r, dict) and "min_pct" in r:
+        old = clamp_line(V(r.pop("min_pct")))
+        for w in WINDOWS: r.setdefault(w, old)
+    return raw
+
 def load_cfg():
     c = copy.deepcopy(DEFAULTS)
     if not os.path.exists(CFG): return c  # built-in defaults, no noise on a fresh install
     try:
-        c = merge(c, json.load(open(CFG))); validate(c)
+        c = merge(c, migrate(json.load(open(CFG)))); validate(c)
     except Exception as e:
         warns.append(f"WARNING: {CFG} invalid ({e!r}), using built-in defaults"); return copy.deepcopy(DEFAULTS)
-    r = c["usage"]["modes"]["reserve"]["min_pct"]
-    if V(r) < 90: warns.append("WARNING: reserve.min_pct < 90 not allowed, using 90"); r["value"] = 90
     return c
+
+def stop_lines(cfg):
+    """({window: line}, source): the temporary override file wins while it has not expired."""
+    try:
+        o = json.load(open(LIMIT_FILE))
+        if float(o.get("until", 0)) > time.time():
+            return {w: clamp_line(o["limit"]) for w in WINDOWS}, "override"
+    except Exception: pass
+    return {w: V(cfg["usage"]["modes"]["reserve"][w]) for w in WINDOWS}, "config"
 
 def live_windows(cfg):
     """{key: (pct, resets_at, hours)} from the file in AGENTNET_USAGE_FILE. Off (empty) when the variable is unset."""
@@ -146,6 +171,7 @@ p.add_argument("--role"); p.add_argument("--scope", type=int, choices=range(1, 6
 p.add_argument("--novelty", type=int, choices=range(1, 4)); p.add_argument("--risk", type=int, choices=range(0, 4))
 p.add_argument("--expect", choices=["low", "normal", "high"]); p.add_argument("--ask", default="")
 p.add_argument("--explicit", choices=MODELS); p.add_argument("--usage", type=float)
+p.add_argument("--windows", default="", help="five_hour=<pct>,seven_day=<pct>: per-window usage, each checked against its own stop line")
 p.add_argument("--job", default=""); p.add_argument("--no-log", action="store_true")
 try: a = p.parse_args(sys.argv[1:])
 except SystemExit as e: sys.exit(1 if e.code else 0)
@@ -168,21 +194,35 @@ R = ROLES[rname]
 ask = a.ask.lower()
 has = lambda words: any(re.search(r"\b" + re.escape(w) + r"\b", ask) for w in words)
 expect = a.expect or ("high" if has(V(cfg["expect_keywords"]["high"])) else "low" if has(V(cfg["expect_keywords"]["low"])) else "normal")
-explicit = a.explicit or next((m for m in MODELS if re.search(r"\b" + m + r"\b", ask)), None)
+# a model counts only when asked for ("use opus", "on fable", "with sonnet"), never in "other model than the opus builder"
+explicit = a.explicit or next((m for m in MODELS if re.search(r"\b(?:use|using|on|with|in)\s+" + m + r"\b", ask)
+                               and not re.search(r"\b(?:than|not|except)\s+(?:the\s+)?" + m + r"\b", ask)), None)
 
 # usage -> mode
 pace_note = ""
-if a.usage is not None: usage, usrc, ws = a.usage, "flag", {}
+lines, lsrc = stop_lines(cfg)
+flag_ws = {}
+for part in filter(None, a.windows.split(",")):
+    k, _, v = part.partition("=")
+    if k.strip() not in WINDOWS:
+        print(f"--windows: unknown window '{k}', known: {', '.join(WINDOWS)}", file=sys.stderr); sys.exit(1)
+    try: flag_ws[k.strip()] = (float(v), None, 5 if k.strip() == "five_hour" else 168)
+    except ValueError: print(f"--windows: bad percent '{v}'", file=sys.stderr); sys.exit(1)
+if flag_ws: ws, usrc = flag_ws, "flag"; usage = max(v[0] for v in ws.values()) if a.usage is None else a.usage
+elif a.usage is not None: usage, usrc, ws = a.usage, "flag", {}
 else:
     ws, usrc = live_windows(cfg)
     pick = V(cfg["usage"]["window"])
     sel = ws if pick == "max" else {k: v for k, v in ws.items() if k == pick}
     usage = max((v[0] for v in sel.values()), default=0.0)
 order = ["normal", "careful", "eco", "reserve"]
-mode = ("reserve" if usage >= V(MO["reserve"]["min_pct"]) else "eco" if usage >= V(MO["eco"]["min_pct"])
+# each window stops at its own line; a bare --usage number has no window, so it meets the lower line
+stopped = next((k for k in WINDOWS if k in ws and ws[k][0] >= lines[k]), None)
+if stopped is None and not ws and a.usage is not None and usage >= min(lines.values()): stopped = "usage"
+mode = ("reserve" if stopped else "eco" if usage >= V(MO["eco"]["min_pct"])
         else "careful" if usage >= V(MO["careful"]["min_pct"]) else "normal")
 pc = cfg["usage"]["pace"]
-if V(pc["enabled"]) and mode in ("normal", "careful", "eco") and a.usage is None:
+if V(pc["enabled"]) and mode in ("normal", "careful", "eco") and usrc != "flag":
     for k, (pct, resets, hrs) in ws.items():
         if not resets: continue
         elapsed = 1 - (float(resets) - time.time()) / (hrs * 3600)
@@ -236,7 +276,9 @@ if mode == "reserve":
     if override: notes.append("reserve:override active, eco rules")
     else:
         status, code = "blocked", 2
-        warns.append(f"BLOCKED: reserve mode (usage {usage:g}% >= {V(MO['reserve']['min_pct'])}). No new heavy work; "
+        at = (f"{'5-hour' if stopped == 'five_hour' else 'weekly'} window {ws[stopped][0]:g}% >= its stop line {lines[stopped]}"
+              if stopped in ws else f"usage {usage:g}% >= stop line {min(lines.values())}") + (" (temporary override)" if lsrc == "override" else "")
+        warns.append(f"BLOCKED: reserve mode ({at}). No new heavy work; "
                      f"chat/light checks only. set AGENTNET_USAGE_OVERRIDE to a file path and touch it to lift this for 2 h")
 if eco:
     E = MO["eco"]

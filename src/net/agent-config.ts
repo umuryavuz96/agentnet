@@ -59,6 +59,18 @@ export const ownTranscriptDeny = (name: string): string[] =>
   ["projects/**", "sessions/**"].flatMap((rel) => absPats(join("agents", name, "claude", rel))).flatMap((p) => [`Edit(${p})`, `Write(${p})`]);
 const LINKS = ["CLAUDE.md", "rules", "skills", "agents", "commands"];
 
+/** One shell word. */
+export const shq = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
+const STATUS_SCRIPT = join(import.meta.dir, "..", "..", "hooks", "agentnet-statusline.py");
+/** The agent's status line reports the usage windows to agentnet (docs/usage.md). A status line from the base still runs
+ *  through it; one that already is agentnet's stays as the owner wrote it. */
+function statusLine(theirs: unknown): Record<string, unknown> {
+  const o = (theirs && typeof theirs === "object" && !Array.isArray(theirs) ? theirs : {}) as Record<string, unknown>;
+  const cmd = o.type === "command" && typeof o.command === "string" ? o.command : "";
+  if (cmd.includes("agentnet-statusline.py")) return o;
+  return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} python3 ${shq(STATUS_SCRIPT)}${cmd ? ` ${shq(cmd)}` : ""}` };
+}
+
 export interface Prepared { dir: string; own: boolean; account: string; kind?: string; env?: string; file?: string; enabled: string[]; mcpServers: string[] }
 /** Make (or refresh) agents/<name>/claude: settings.json from the base plus the deny rules and no auto-update, .claude.json with trust
  *  for the project and the base's user-scope MCP servers, and links to the base CLAUDE.md, rules, skills, agents and commands.
@@ -74,6 +86,7 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
   s.permissions = perms;
   // auto-update off: Claude Code 2.1.x migrates the legacy autoUpdates:false preference into env DISABLE_AUTOUPDATER (checked in the binary)
   s.env = { ...(s.env && typeof s.env === "object" && !Array.isArray(s.env) ? s.env as Record<string, unknown> : {}), DISABLE_AUTOUPDATER: "1" };
+  s.statusLine = statusLine(base.statusLine);
   writeJson(sf, s);
   // .claude.json: trust + project .mcp.json answers (preAnswerProject merges), user-scope servers from the base, autoUpdates false
   const cf = join(dir, ".claude.json");

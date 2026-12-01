@@ -3,7 +3,8 @@
 // then one pid check per silent agent. No hello within HELLO_MS (180 s) of spawn = failed. No heartbeat, no `unreachable` state.
 import { logEvent } from "../core/logger";
 import { db } from "../core/db";
-import { emit, flush, live, goneKey, type Snapshot } from "./store";
+import { isHeld } from "./restartHold";
+import { emit, flush, live, goneKey, waitingOn, type Snapshot } from "./store";
 import { attachedSessions, sessionOf, realTmux, type Tmux } from "./windows";
 
 /** A director with no pid on record (hello gave none) that has not polled for this long is not running: without it the card would say Idle for hours. */
@@ -68,13 +69,18 @@ export function sweep(now = Date.now(), check: (pid: number) => boolean = alive,
   const ls = tmux ? tmux.run(["list-sessions", "-F", "#{session_name}"]) : null;
   const sessions = ls && ls.code === 0 ? new Set(ls.out.split("\n").map((l) => l.trim()).filter(Boolean)) : ls && ls.code !== 127 ? new Set<string>() : null; // no tmux server = no sessions; no tmux binary = unknown
   for (const s of live()) {
+    if (isHeld(s.id)) continue; // agentnet is restarting it: no process for a moment is expected
     if (attached && s.life === "live") { const open = attached.has(sessionOf(s.name)); if (open !== (s.window?.open ?? false) || s.window === null) { emit({ agent: s.id, type: "WindowChanged", data: { open }, source: "service", ts: now }); n++; } }
     if (lostCheck(s, sessions, { polling: isPolling(s.id), same: () => (s.pid ? sameProcess(s.pid, s.connectedAt, check, start) : false) })) {
       holdUnread(s.id, now);
       emit({ agent: s.id, type: "AgentGone", data: { reason: "lost" }, source: "service", ts: now, dedup: goneKey(s, s.id) }); n++; continue;
     }
     const d = decide(s, { polling: isPolling(s.id), lastPoll: lastPoll.get(s.id) ?? null, pidAlive: s.pid ? check(s.pid) : null, recovering: recovering(now) }, now);
-    if (!d) continue;
+    if (!d) {
+      // no event says that a job row grew stale, and a fold stored before `waitingOn` existed has none: the fold is brought up to date here
+      if (!s.turn && waitingOn(s, now) !== (s.waitingOn ?? null)) { emit({ agent: s.id, type: "ActivityReconciled", data: { state: "idle" }, source: "reconcile", ts: now }); n++; }
+      continue;
+    }
     // its pid died and its tmux session is gone too: that is "lost" (senders get 409), not a plain exit. Unread messages wait for the respawn either way.
     if (d.type === "AgentGone") { if (sessions && s.name !== "root" && !sessions.has(sessionOf(s.name)) && seenInTmux.has(s.id)) d.reason = "lost"; holdUnread(s.id, now); }
     emit({ agent: s.id, type: d.type, data: { reason: d.reason }, source: "service", ts: now, dedup: d.type === "AgentFailed" ? `failed:${s.id}:${s.spawnedAt}` : goneKey(s, s.id) }); n++;

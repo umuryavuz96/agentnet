@@ -58,3 +58,9 @@ describe("cardLine", () => {
   });
   test("nothing known: null", () => { expect(cardLine(row(), NOW)).toBeNull(); });
 });
+
+describe("waiting on background work", () => {
+  test("the card line says it, never the idle summary", () => {
+    expect(cardLine(row({ waitingOn: "Waiting on 1 shell", lastTool: tool("Bash", "bun test", 90_000) }), NOW)).toBe("Waiting on 1 shell");
+  });
+});

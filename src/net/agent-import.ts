@@ -150,7 +150,7 @@ const defaultTmux = () => { const env = { ...process.env }; delete env.TMUX; con
 // ---------- run state ----------
 export type RunPhase = "proposed" | "previewed" | "applying" | "applied" | "failed" | "rolledback" | "cancelled";
 export interface Decision { accept: boolean; edits?: AgentEdits & TeamEdits }
-export interface AgentDef { name: string; model: string | null; boss: string; team: string | null; director: boolean; project: string; job: string; goal: string; soul: string | null; account: string | null; standing: true }
+export interface AgentDef { name: string; model: string | null; boss: string; team: string | null; director: boolean; project: string; job: string; goal: string; soul: string | null; account: string | null; standing: true; permissionMode?: string | null }
 export type ImportOp = { id: string; item: string | null; status?: "ok" | "failed" | "skipped"; error?: string } & (
   | { op: "copy-file"; source: string; target: string; sha: string; size: number }
   | { op: "copy-dir"; source: string; target: string; files: { rel: string; sha: string; size: number }[] }
@@ -189,13 +189,15 @@ export const currentRun = (): Run | null => cur;
 /** Tests: forget the in-memory run. */
 export const _resetImport = () => { cur = null; log.length = 0; };
 
+/** The `agentnet spawn` arguments for one standing agent. */
+export const spawnArgs = (d: AgentDef): string[] => ["spawn", d.name, "--standing", "--no-wait", "--project", d.project, "--job", d.job, "--goal", d.goal, "--boss", d.boss,
+  ...(d.model ? ["--model", d.model] : []), ...(d.team ? ["--team", d.team] : []), ...(d.soul ? ["--soul", d.soul] : []), ...(d.account ? ["--account", d.account] : []), ...(d.permissionMode ? ["--permission-mode", d.permissionMode] : [])];
+
 /** Test seams: the spawn path, the tmux check and the kill a rollback uses. Production never replaces them. */
 export const importSeams = {
   spawn: async (d: AgentDef): Promise<{ ok: boolean; error?: string }> => {
     const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST, repo = join(import.meta.dir, "..", "..");
-    const args = ["spawn", d.name, "--standing", "--no-wait", "--project", d.project, "--job", d.job, "--goal", d.goal, "--boss", d.boss,
-      ...(d.model ? ["--model", d.model] : []), ...(d.team ? ["--team", d.team] : []), ...(d.soul ? ["--soul", d.soul] : []), ...(d.account ? ["--account", d.account] : [])];
-    const p = Bun.spawn([process.execPath, "run", join(repo, "src", "cli.ts"), ...args], { env: { ...process.env, AGENTNET_ROOT_TOKEN_FILE: join(ROOT, "run", "root.token"), AGENTNET_URL: `http://${host}:${PORT}/api/v1/agentnet` }, stdout: "pipe", stderr: "pipe" });
+    const p = Bun.spawn([process.execPath, "run", join(repo, "src", "cli.ts"), ...spawnArgs(d)], { env: { ...process.env, AGENTNET_ROOT_TOKEN_FILE: join(ROOT, "run", "root.token"), AGENTNET_URL: `http://${host}:${PORT}/api/v1/agentnet` }, stdout: "pipe", stderr: "pipe" });
     const [err, code] = [await new Response(p.stderr).text(), await p.exited];
     return code === 0 ? { ok: true } : { ok: false, error: redactText(err.trim().split("\n").slice(-2).join(" ")).slice(0, 300) || `exit ${code}` };
   },
@@ -543,7 +545,7 @@ export async function restartStanding(o: { max?: number } = {}): Promise<string[
     const session = a.placement && /^agentnet-/.test(a.placement) ? a.placement : `agentnet-${a.name}`;
     if (importSeams.hasSession(session)) continue;
     emit({ agent: a.id, type: "AgentGone", data: { reason: "server-restart" }, source: "service", ts: Date.now() }); flush();
-    const def: AgentDef = { name: a.name, model: a.model, boss: a.boss ?? "root", team: teamsOf(a.name)[0]?.id ?? null, director: false, project: a.project ?? process.env.HOME ?? homedir(), job: a.job ?? `Standing agent ${a.name}`, goal: a.goal ?? `Standing agent ${a.name} stays available for work from its boss`, soul: a.soul, account: a.account ?? null, standing: true };
+    const def: AgentDef = { name: a.name, model: a.model, boss: a.boss ?? "root", team: teamsOf(a.name)[0]?.id ?? null, director: false, project: a.project ?? process.env.HOME ?? homedir(), job: a.job ?? `Standing agent ${a.name}`, goal: a.goal ?? `Standing agent ${a.name} stays available for work from its boss`, soul: a.soul, account: a.account ?? null, standing: true, permissionMode: a.permission_mode ?? null };
     const res = await importSeams.spawn(def);
     logEvent(res.ok ? "info" : "warn", `standing restart: ${a.name} ${res.ok ? "started again" : "failed"}`, res.ok ? {} : { error: res.error });
     started.push(a.name);

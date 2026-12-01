@@ -4,10 +4,22 @@ export const PAGES = ["agents", "asks", "usage", "scores", "trails", "lines", "s
 export type Page = (typeof PAGES)[number];
 export interface Route { page: Page; query: Record<string, string> }
 
+/** The old screens' own prefix once the new screens are the default (landing.ts): "#/old/<page>". */
+export const OLD_PREFIX = "#/old";
+
+/** "#/old/<page>/<part>?q" → "#/<page>?q"; "#/old/office" is the 3D office. Any other hash is unchanged. */
+function withoutOld(hash: string): string {
+  const m = /^#\/old(?:\/([a-z]*)[a-z/]*)?(?:\?(.*))?$/.exec(hash);
+  if (!m) return hash;
+  const [, page = "", search = ""] = m;
+  if (page === "office") return `#/agents?view=3d${search && `&${search}`}`;
+  return `#/${page || "agents"}${search && `?${search}`}`;
+}
+
 /** "#/scores?x=1" → { page: "scores", query: { x: "1" } }. "", "#", "#/", an unknown page or a malformed hash → agents, {}.
  *  Aliases: "#/teams?team=t" → { page: "agents", query: { team: "t" } }; "#/personas" → brains (the persona page was replaced); "#/waiting" → asks (the Waiting page was merged into Asks); "#/pair?code=X" → asks with { code: X } (an app's pairing link). */
 export function parseHash(hash: string): Route {
-  const m = /^#\/([a-z]+)(?:\?(.*))?$/.exec(hash);
+  const m = /^#\/([a-z]+)(?:\?(.*))?$/.exec(withoutOld(hash));
   if (!m) return { page: "agents", query: {} };
   const name = m[1] === "teams" ? "agents" : m[1] === "personas" ? "brains" : m[1] === "waiting" || m[1] === "pair" ? "asks" : m[1];
   if (!(PAGES as readonly string[]).includes(name)) return { page: "agents", query: {} };
@@ -18,10 +30,16 @@ export function parseHash(hash: string): Route {
   return { page: name as Page, query };
 }
 
-/** Inverse of parseHash (keys in insertion order, values encodeURIComponent). */
+/** "?k=v&…" (keys in insertion order, values encodeURIComponent), or "". */
+export function pageQuery(query: Record<string, string>): string {
+  const q = Object.entries(query).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  return q && "?" + q;
+}
+
+/** Inverse of parseHash. Under "#/old/" the address keeps that prefix, so a reload stays on the old screens. */
 export function toHash(r: Route): string {
-  const q = Object.entries(r.query).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
-  return `#/${r.page}${q ? "?" + q : ""}`;
+  const old = typeof location !== "undefined" && location.hash.startsWith(OLD_PREFIX + "/");
+  return `${old ? OLD_PREFIX : "#"}/${r.page}${pageQuery(r.query)}`;
 }
 
 /** Reactive current route; follows hashchange. */

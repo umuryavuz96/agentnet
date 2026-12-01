@@ -1,20 +1,29 @@
 <script setup lang="ts">
-// 2D map, "Fiber tree" (board page 02): agent cards nested under their boss inside one region per team, neutral fibers from the
-// director to every region and from each lead to its reports, a message as light running up to the nearest shared boss and
-// down. Ported from docs/redesign/proto/fiber-2d.js onto live data (net.agents, teams, net.messages). Fit to view: try stage
-// widths, keep the largest scale that fits with a 24 px margin (0.7 to 1.6); rerun on resize and when agents change.
-// Look (2026-11-23): a team is a line in its own colour, an agent is a card on it (AgentCard.vue). The line docks at the height
-// of the card's monogram; it steps back while the agent is idle and carries one soft pulse every few seconds while it works. A
-// message is one beam of light in its kind's colour that runs the lines from sender to receiver. GSAP runs the camera glide and the team-name intro;
-// card and fiber motion stay on the Web Animations code below (one system per property).
+// 2D map, "Fiber tree" (board page 02): agent cards under their boss, one block per team, neutral lines from the director to
+// every team and from each boss to its reports, a message as light running up to the nearest shared boss and down.
+// The canvas is Vue Flow (@vue-flow/core): it owns pan, zoom and the node layer. The places come from mapLayout.ts (a team is a
+// block: its lead on top, the reports in a grid of columns; teams fill the pane in rows; every place on the 20 px dot grid).
+// The lines (MapLines.vue) sit inside Vue Flow's transformed pane and are computed here from the same positions the nodes are
+// drawn at, so they never lag a card (the React Flow model: an edge is a function of its nodes' current boxes).
+// A change of layout moves the nodes by tweening their positions (transform only); the lines follow every frame.
+// A pan or zoom moves only the pane's transform: no node or line renders, and nothing lays out (REQUIREMENTS.md). Each node
+// (MapNode.vue) reads its own values only, so one agent's change renders that card and its line.
+// Motion: a new card comes in first, then its line draws from the boss to it; a leaving line goes first, then its card.
+// Lines stay still otherwise: only a real message runs a beam along them (owner, 2026-11-30).
 import gsap from "gsap";
-import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from "vue";
-import { net, teams, layoutKey, teamsKey, placing, ctxView, type AgentRow } from "../net";
-import { crewState, modelShort, type CrewState } from "../crewTree";
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import { VueFlow, useVueFlow, type Node } from "@vue-flow/core";
+import "@vue-flow/core/dist/style.css";
+import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, type AgentRow } from "../net";
+import { crewState, modelShort } from "../crewTree";
 import { agoWords } from "../trail";
-import AgentCard from "./AgentCard.vue";
-import Icon from "../ui/Icon.vue";
+import MapNode from "./MapNode.vue";
+import MapLines from "./MapLines.vue";
 import TrailPeek from "./TrailPeek.vue";
+import { wheelNotches } from "../mapWheel";
+import { gridLook, linePath } from "../mapGrid";
+import { clean, layoutMap, treeRoute, trunkRoute, type Box, type LNode, type Pt } from "../mapLayout";
+import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
 const props = defineProps<{ selected: string | null; cover?: number; hadRoot?: boolean; last?: { dir: string | null; at: number } | null }>();
 const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: []; fresh: [] }>();
@@ -23,7 +32,6 @@ const strip = (n: string) => n.replace(/#\d+$/, "");
 const live = computed(() => Object.values(net.agents).filter((a) => a.life === "live" && !placing.has(a.name)));
 const byName = computed(() => new Map(live.value.map((a) => [strip(a.name), a])));
 const ROOT = "root";
-interface Person { id: string; name: string; row: AgentRow; state: CrewState; lead: boolean; boss: string | null; team: string }
 const people = computed<Person[]>(() => {
   const rows = live.value, names = new Set(rows.map((a) => strip(a.name)));
   const tl = teams.list.filter((t) => t.state === "active");
@@ -38,8 +46,8 @@ const people = computed<Person[]>(() => {
     return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: b, team: n === ROOT ? "director" : t?.id ?? "open" };
   });
 });
+const byId = computed(() => new Map(people.value.map((p) => [p.id, p])));
 const root = computed(() => people.value.find((p) => p.name === ROOT) ?? null);
-interface Region { id: string; title: string; goal: string; list: Person[] }
 const regions = computed<Region[]>(() => {
   const tl = teams.list.filter((t) => t.state === "active");
   const rs: Region[] = tl.map((t) => ({ id: t.id, title: t.name && !t.name.includes("/") ? t.name : t.id, goal: t.goal ?? "", list: people.value.filter((p) => p.team === t.id) })).filter((r) => r.list.length);
@@ -48,29 +56,33 @@ const regions = computed<Region[]>(() => {
   if (open.length) rs.push({ id: "open", title: "No team", goal: "Agents that are not in a team.", list: open });
   return rs;
 });
+const regionOf = computed(() => new Map(regions.value.map((r) => [r.id, r])));
 const openTasks = (p: Person) => (p.row.tasks ?? []).some((t) => t.status !== "done");
 const isQuiet = (p: Person) => p.state === "idle" && p.id !== props.selected && !p.lead && !openTasks(p);
-interface Tn { p: Person; kids: Tn[] }
-interface Branch { cards: Tn[]; quiet: Person[] }
-function branch(list: Person[], boss: string | null, all: Person[]): Branch {
-  const here = list.filter((p) => (boss ? p.boss === boss : !p.boss || !list.some((b) => b.name === p.boss)));
-  const fold = all.length > 3 ? here.filter(isQuiet) : [];
-  return { cards: here.filter((p) => !fold.includes(p)).map((p) => ({ p, kids: [] as Tn[] })), quiet: fold };
-}
-const build = (list: Person[], boss: string | null, all: Person[]): Branch => {
-  const b = branch(list, boss, all);
-  for (const c of b.cards) { const k = build(list, c.p.name, all); c.kids = k.cards; if (k.quiet.length) quietOf.set(c.p.name, k.quiet); }
-  return b;
-};
-const quietOf = new Map<string, Person[]>();
-const trees = computed(() => { quietOf.clear(); return regions.value.map((r) => { const b = build(r.list, null, r.list); return { r, cards: b.cards, quiet: b.quiet, qmap: new Map(quietOf) }; }); });
 
+// ---------- the tree: what hangs under what (nodes of the map) ----------
+// node ids: an agent card is its agent id; a team's name card "rg:<team>", its field "f:<team>"; a quiet fold "q:<boss name>"
+// or "q:<team>" for the team's own top level
+type Kind = "dir" | "team" | "card" | "quiet" | "field";
+interface TNode { id: string; kind: Kind; rg: string; kids: TNode[] }
+const quietLists = new Map<string, Person[]>();
+const tree = computed(() => {
+  quietLists.clear();
+  const build = (list: Person[], boss: string | null, all: Person[], rg: string): TNode[] => {
+    const here = list.filter((p) => (boss ? p.boss === boss : !p.boss || !list.some((b) => b.name === p.boss)));
+    const fold = all.length > 3 ? here.filter(isQuiet) : [];
+    const out: TNode[] = here.filter((p) => !fold.includes(p)).map((p) => ({ id: p.id, kind: "card", rg, kids: build(list, p.name, all, rg) }));
+    if (fold.length) { const id = "q:" + (boss ?? rg); quietLists.set(id, fold); out.push({ id, kind: "quiet", rg, kids: [] }); }
+    return out;
+  };
+  return regions.value.map((r) => ({ r, head: { id: "rg:" + r.id, kind: "team" as Kind, rg: r.id, kids: build(r.list, null, r.list, r.id) } }));
+});
+const ROOT_ID = () => root.value?.id ?? "root";
+const showDir = computed(() => !!root.value || live.value.length > 0);
 
 // ---------- messages ----------
 const KIND: Record<string, [string, string]> = { task: ["#f2b04a", "T"], report: ["#3ecf8e", "R"], question: ["#6aa8ff", "?"], answer: ["#b48cff", "A"], info: ["#38c6d9", "i"] };
 const kindOf = (k: string) => KIND[k] ?? KIND.info;
-const recent = computed(() => [...net.messages].sort((a, b) => b.at - a.at).slice(0, 3));
-interface Flight { from: string; to: string; kind: string; id: number | null }
 type MsgIn = { id: number | null; from: string; to: string; kind: string };
 const flight = ref<Flight | null>(null);
 const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -92,183 +104,243 @@ watch(() => net.messages.length, () => {
   for (const m of fresh.filter((x) => Date.now() - x.at < 10_000).slice(-3)) startFlight(m);
 });
 
-// ---------- layout: fit to view, fibers ----------
-const host = ref<HTMLElement | null>(null), st = ref<HTMLElement | null>(null);
-const W = ref(900), H = ref(600), phone = computed(() => W.value < 760);
-// ---------- camera: pan / zoom the stage and the fibers as one transform ----------
-const view = ref({ x: 0, y: 0, k: 1 }), fib = ref<SVGSVGElement | null>(null);
-let userView = false;
-function applyView() {
-  const v = view.value, t = phone.value && v.k === 1 ? "none" : `translate(${v.x}px,${v.y}px) scale(${v.k})`;
-  if (st.value) st.value.style.transform = t;
-  // the plan grid moves with the camera (paint only): position and cell size follow the view
-  const h = host.value, on = t !== "none";
-  if (h) { h.style.setProperty("--gx", (on ? v.x : 0) + "px"); h.style.setProperty("--gy", (on ? v.y : 0) + "px"); h.style.setProperty("--g1", 28 * (on ? v.k : 1) + "px"); h.style.setProperty("--g5", 140 * (on ? v.k : 1) + "px"); }
+// ---------- canvas ----------
+const host = ref<HTMLElement | null>(null), dots = ref<SVGSVGElement | null>(null);
+const W = ref(900), H = ref(600);
+/** A narrow map pane (a phone, a small window, a chat beside the map). The map still pans and zooms: it never scrolls. */
+const narrow = computed(() => W.value < 760);
+const CW = computed(() => (narrow.value ? 280 : 320));
+const vf = useVueFlow("agentnet-map");
+const KMIN = 0.4, KMAX = 2;
+/** The dotted canvas moves with the camera: one dot per cell, on the stage's grid crossings. A pan only translates the
+ *  layer (by less than a cell); its tiles are redrawn when the zoom changes the cell. */
+let dotCell = 0;
+function applyDots() {
+  const v = vf.viewport.value, g = dots.value; if (!g) return;
+  const d = gridLook({ x: v.x, y: v.y, k: v.zoom }), p = g.querySelector("pattern"), c = g.querySelector("circle"); if (!p || !c) return;
+  if (d.cell !== dotCell) {
+    dotCell = d.cell;
+    for (const a of ["width", "height"]) p.setAttribute(a, String(d.cell));
+    c.setAttribute("cx", String(d.cell / 2)); c.setAttribute("cy", String(d.cell / 2)); c.setAttribute("r", String(d.r));
+  }
+  const at = (n: number) => (((n % d.cell) + d.cell) % d.cell) - d.cell;
+  g.style.transform = `translate(${at(d.x)}px,${at(d.y)}px)`;
 }
+// While the camera moves the map carries data-moving (set on the element, so nothing renders): the cards' ambient motion
+// stops (each running animation is a layer Chrome re-layers on every pan frame; prod trace at 100 agents: 20.2 ms main
+// thread per pan frame with it, 14.5 to 16.3 without), the peek is hidden, hover is left as it is and the 2 s clock waits.
+// A wheel or a drag by hand also raises a shield over the stage (data-shield), so cards passing under the resting pointer
+// are never hit-tested into hover.
+let movingT = 0;
+const isMoving = () => host.value?.dataset.moving !== undefined;
+function settle() {
+  const h = host.value; clearTimeout(movingT); if (!h || !isMoving()) return;
+  if (dragging) { movingT = window.setTimeout(settle, 180); return; } // a drag held still is still a pan: no hover under it
+  delete h.dataset.moving; delete h.dataset.shield; clock.heldUntil = 0;
+  // a hover that the camera carried away from the pointer ends once the browser knows what is under it again
+  window.setTimeout(() => { const v = hover.value; if (!v || isMoving()) return; const el = cardEl(v.id); if (el?.matches(":hover")) void place(v.id, el); else if (!pop.value?.matches(":hover")) hover.value = null; }, 150);
+}
+function onCamera() {
+  applyDots(); const h = host.value; if (!booted || !h) return;
+  if (!isMoving()) { h.dataset.moving = ""; clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); }
+  clock.heldUntil = Date.now() + 400;
+  clearTimeout(movingT); movingT = window.setTimeout(settle, 180);
+}
+watch(() => vf.viewport.value, onCamera, { flush: "sync" });
+const shield = () => { if (host.value) host.value.dataset.shield = ""; };
+let userView = false, booted = false, needFit = true;
+const setView = (x: number, y: number, k: number) => void vf.setViewport({ x, y, zoom: k });
 /** Camera glide (GSAP, transform only): Fit and bringing a picked card into view travel there; a touch of the map stops it. */
-let camTween: gsap.core.Tween | null = null, glide = false;
+let camTween: gsap.core.Tween | null = null;
 const stopCam = () => { camTween?.kill(); camTween = null; };
 const gctx = gsap.context(() => {});
-const KMIN = 0.4, KMAX = 2;
+function glideTo(to: { x: number; y: number; k: number }, glide: boolean) {
+  // a relayout during a glide (a card measured again as the chat opens) goes on gliding to the new target, never cuts
+  if (camTween && !userView) glide = true;
+  stopCam(); const v = vf.viewport.value, from = { x: v.x, y: v.y, k: v.zoom };
+  if (!glide || reduce || !booted || (Math.abs(to.x - from.x) <= 1 && Math.abs(to.y - from.y) <= 1 && Math.abs(to.k - from.k) <= 0.005)) { setView(to.x, to.y, to.k); return; }
+  const cam = { ...from };
+  camTween = gsap.to(cam, { ...to, duration: 0.55, ease: "power3.out", onUpdate: () => setView(cam.x, cam.y, cam.k), onComplete: () => { camTween = null; } });
+}
 function zoomAt(f: number, cx: number, cy: number) {
-  const v = view.value, k = Math.max(KMIN, Math.min(KMAX, v.k * f)), r = k / v.k;
-  userView = true;
-  if (phone.value) { // phone: the page scrolls natively; scale from the top left and keep the point under the fingers still
-    const h = host.value!, px = h.scrollLeft + cx, py = h.scrollTop + cy; view.value = { k, x: 0, y: 0 }; applyView(); h.scrollLeft = px * r - cx; h.scrollTop = py * r - cy; return;
-  }
-  view.value = { k, x: cx - (cx - v.x) * r, y: cy - (cy - v.y) * r }; applyView();
+  const v = vf.viewport.value, k = Math.max(KMIN, Math.min(KMAX, v.zoom * f)), r = k / v.zoom;
+  userView = true; setView(cx - (cx - v.x) * r, cy - (cy - v.y) * r, k);
 }
-const ptrs = new Map<number, { x: number; y: number }>();
-let drag: { x: number; y: number; vx: number; vy: number; moved: boolean } | null = null, pinch: { d: number; k: number } | null = null, panned = false;
 const local = (e: { clientX: number; clientY: number }) => { const r = host.value!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-const onDown = (e: PointerEvent) => {
-  stopCam();
-  ptrs.set(e.pointerId, local(e));
-  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, k: view.value.k }; drag = null; panned = true; }
-  else if (ptrs.size === 1 && !phone.value) drag = { x: e.clientX, y: e.clientY, vx: view.value.x, vy: view.value.y, moved: false };
-};
-const onMove = (e: PointerEvent) => {
-  if (!ptrs.has(e.pointerId)) return;
-  ptrs.set(e.pointerId, local(e));
-  if (pinch && ptrs.size >= 2) {
-    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-    zoomAt(Math.max(KMIN, Math.min(KMAX, pinch.k * d / pinch.d)) / view.value.k, (a.x + b.x) / 2, (a.y + b.y) / 2); return;
-  }
-  if (!drag) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-  if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-  // capture only once a real drag starts, so a plain tap still reaches the card
-  if (!drag.moved) (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-  drag.moved = true; panned = true; userView = true; view.value = { ...view.value, x: drag.vx + dx, y: drag.vy + dy }; applyView();
-};
-const onUp = (e: PointerEvent) => {
-  ptrs.delete(e.pointerId);
-  if (ptrs.size < 2) pinch = null;
-  if (ptrs.size === 0) { panned = panned || !!drag?.moved; drag = null; setTimeout(() => { panned = false; }, 60); }
-};
-/** Trackpad like Figma/Maps: two-finger scroll pans, pinch (sent as ctrl+wheel) zooms at the cursor. */
+/** A mouse wheel zooms at the cursor; a trackpad's two-finger scroll pans and its pinch (ctrl+wheel) zooms. Taken before Vue Flow sees it. */
 const onWheel = (e: WheelEvent) => {
-  if (phone.value) return;
-  e.preventDefault(); stopCam();
-  const m = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H.value : 1, dx = e.deltaX * m, dy = e.deltaY * m;
-  if (e.ctrlKey || e.metaKey) { const p = local(e); zoomAt(Math.exp(-dy * 0.01), p.x, p.y); return; }
-  userView = true; view.value = { ...view.value, x: view.value.x - dx, y: view.value.y - dy }; applyView();
+  e.preventDefault(); e.stopPropagation(); stopCam(); shield();
+  const m = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H.value : 1, dx = e.deltaX * m, dy = e.deltaY * m, p = local(e);
+  if (e.ctrlKey || e.metaKey) { zoomAt(Math.exp(-dy * 0.01), p.x, p.y); return; }
+  const n = wheelNotches(e as WheelEvent & { wheelDeltaY?: number });
+  if (n) { zoomAt(Math.exp(n * 0.15), p.x, p.y); return; }
+  const v = vf.viewport.value; userView = true; setView(v.x - dx, v.y - dy, v.zoom);
 };
+// a drag pans (Vue Flow); a click that ends a drag does not pick the card under it
+let down: { x: number; y: number } | null = null, panned = false, dragging = false;
+// the release is heard on the window: a drag may end outside the map
+const onDown = (e: PointerEvent) => { stopCam(); down = { x: e.clientX, y: e.clientY }; for (const t of ["pointerup", "pointercancel"] as const) window.addEventListener(t, onUp, { capture: true, once: true }); };
+const onMove = (e: PointerEvent) => {
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 5) { panned = true; dragging = true; userView = true; if (e.pointerType === "mouse") shield(); } // not for touch: a second finger must reach the pane to pinch
+  else if (!e.buttons && host.value?.dataset.shield !== undefined) settle(); // the pointer moves again after a wheel pan: the map is live at once
+};
+const onUp = () => { down = null; dragging = false; if (host.value) delete host.value.dataset.shield; if (panned) setTimeout(() => { panned = false; }, 60); };
 const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preventDefault(); } };
-const refit = () => { userView = false; needFit = true; glide = true; if (phone.value) { host.value!.scrollLeft = 0; } void layout(); };
-const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit")) refit(); };
-const paths = ref<{ key: string; d: string; sel: boolean; hot: boolean; th: number | null; q: boolean; len: number }[]>([]);
-/** Fibers and ports that just left: drawn once more at their last place while they fade out. */
-const ghosts = ref<{ key: string; d: string; x: number; y: number }[]>([]);
-let ghostN = 0;
-type Pt = [number, number];
-const link = new Map<string, { up: string; pts: Pt[]; rg: string }>();
-const chainOf = (n: string) => { const c = [n]; while (link.has(c[0])) c.unshift(link.get(c[0])!.up); return c; };
-/** Where a line enters a card: the height of the middle of its dot mark. A line leaves a card (or a team node) from a ring on its
- *  bottom edge, SPINE px in from the left, and runs down past the cards under it. */
-const DOCK = 28, SPINE = 20;
-function dPath(pts: Pt[], rad = 14) {
-  let s = `M${pts[0][0]},${pts[0][1]}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-    const r1 = Math.min(rad, Math.hypot(x1 - x0, y1 - y0) / 2, Math.hypot(x2 - x1, y2 - y1) / 2);
-    s += ` L${x1 - Math.sign(x1 - x0) * r1},${y1 - Math.sign(y1 - y0) * r1} Q${x1},${y1} ${x1 + Math.sign(x2 - x1) * r1},${y1 + Math.sign(y2 - y1) * r1}`;
+const refit = () => { userView = false; needFit = true; relayout(true); };
+const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, .frg-h")) refit(); };
+
+// ---------- layout and motion ----------
+// Places: target (from the layout) and cur (drawn now). A move tweens cur to target; every frame writes the nodes' positions
+// and bumps `frame`, so the lines recompute from the same numbers in the same render.
+interface Place { x: number; y: number; w: number; h: number }
+const cur = new Map<string, Place>(), from = new Map<string, Place>(), target = new Map<string, Place>();
+const frame = ref(0), size = ref({ w: 1, h: 1 });
+const EST: Record<Kind, number> = { dir: 230, team: 81, card: 197, quiet: 80, field: 0 };
+const dims = (id: string, kind: Kind) => { const n = vf.findNode(id); const h = n?.dimensions.height; return h && h > 0 ? h : EST[kind]; };
+const nodeKinds = new Map<string, Kind>();
+const nodesRef = shallowRef<Node[]>([]);
+const MOVE = 320;
+// enter: the card, then its line; leave: the line, then the card
+const IN = 220, DRAW = 260, UNDRAW = 180, OUT = 200, FADE = 300;
+const EASE = "cubic-bezier(.22,1,.36,1)", LINE_EASE = "cubic-bezier(.25,1,.5,1)";
+const ease = (t: number) => 1 - (1 - t) ** 3;
+let t0 = 0, mRaf = 0, holdUntil = 0; // the other cards close up only after a leaving line and card have mostly gone
+function tick(t: number) {
+  const u = t < t0 ? 0 : reduce ? 1 : Math.min(1, (t - t0) / MOVE), e = ease(u);
+  let moved = false; // lines and fields are worked out again only when a place really changed
+  for (const [id, b] of target) {
+    const a = from.get(id) ?? b, p = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, w: a.w + (b.w - a.w) * e, h: a.h + (b.h - a.h) * e };
+    const o = cur.get(id); if (!o || o.x !== p.x || o.y !== p.y || o.w !== p.w || o.h !== p.h) { cur.set(id, p); moved = true; }
+    const n = vf.findNode(id);
+    if (n && (n.position.x !== p.x || n.position.y !== p.y)) n.position = { x: p.x, y: p.y };
   }
-  const z = pts[pts.length - 1]; return s + ` L${z[0]},${z[1]}`;
+  if (moved) frame.value++;
+  mRaf = u < 1 ? requestAnimationFrame(tick) : 0;
 }
-const cardEl = (id: string) => st.value?.querySelector<HTMLElement>(`.fcard[data-id="${CSS.escape(id)}"]`) ?? null;
-let seq = 0, needFit = true;
-/** Layout box of an element in stage coordinates from offsets: ignores the FLIP transforms that may be running. */
-function lbox(el: HTMLElement) { const s = st.value!; let x = 0, y = 0, e: HTMLElement | null = el; while (e && e !== s) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent as HTMLElement | null; } return { l: x, t: y, r: x + el.offsetWidth, b: y + el.offsetHeight }; }
-async function layout() {
-  const me = ++seq; await nextTick(); const h = host.value, s = st.value; if (!h || !s || me !== seq) return;
+/** Starts a move from where everything is drawn now (interruptible). Says how long until the nodes are mostly in place. */
+function moveTo(next: Map<string, Place>, now: boolean): number {
+  from.clear(); for (const [id, b] of next) from.set(id, now ? b : cur.get(id) ?? b);
+  target.clear(); for (const [id, b] of next) target.set(id, b);
+  cancelAnimationFrame(mRaf);
+  const at = performance.now(), hold = now ? 0 : Math.max(0, holdUntil - at);
+  now ||= [...next].every(([id, b]) => { const a = from.get(id)!; return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h; });
+  // the first frame is written here, in the frame the change happened, so nothing paints at the new size with the old places
+  t0 = now ? at - MOVE : at + hold; tick(at);
+  return now ? Math.max(0, holdUntil - at) : hold + MOVE / 2;
+}
+/** Lays the map out from the nodes' measured heights and moves there. */
+function relayout(glide = false) {
+  const h = host.value; if (!h || !ready.value) return;
   W.value = h.clientWidth; H.value = h.clientHeight;
-  stopCam(); const from = { ...view.value };
-  // L: the part under the folded sidebar's icons (App.vue sets --bleed); the fit and the picked card stay right of it
-  const L = parseFloat(getComputedStyle(h).getPropertyValue("--bleed")) || 0;
-  const M = 24, TOP = 44, BOT = 52, aw = W.value - 2 * M - L, ah = H.value - TOP - BOT - 2 * M, hr = () => h.getBoundingClientRect();
-  const oldW = s.offsetWidth;
-  s.style.transform = "none"; s.style.left = "0px"; s.style.top = "0px"; s.style.width = "";
-  let fit = { x: 0, y: 0, k: 1 }, best_h = 0;
-  const rsEls = () => [...s.querySelectorAll<HTMLElement>(".frg:not(.fm-gone), .fdir > .fcard")];
-  if (!phone.value) {
-    const measure = (): [number, number] => { const rs = rsEls().map(lbox); if (!rs.length) return [1, 1]; return [Math.max(...rs.map((r) => r.r)) - Math.min(...rs.map((r) => r.l)) + 4, Math.max(...rs.map((r) => r.b)) + 4]; };
-    let best: { sw: number; w: number; h: number; k: number; fill: number } | null = null;
-    for (let sw = 640; sw <= 4200; sw += 80) {
-      s.style.width = sw + "px"; const [w, hh] = measure(), kk = Math.min(aw / w, ah / hh, 1.6), fill = Math.min(1, (w * kk) / aw) * Math.min(1, (hh * kk) / ah);
-      if (!best || kk > best.k + 0.01 || (Math.abs(kk - best.k) <= 0.01 && fill > best.fill)) best = { sw, w, h: hh, k: kk, fill };
-    }
-    const k = Math.max(0.7, best!.k); s.style.width = best!.sw + "px"; s.style.width = measure()[0] + "px";
-    fit = { k, x: L + M + Math.max(0, (aw - best!.w * k) / 2), y: TOP + M + Math.max(0, (ah - best!.h * k) / 2) }; // TOP: the page's controls float over the map's top edge
-    best_h = best!.h;
-  } else s.style.width = W.value + "px";
-  // fit on open, resize and Fit; a live change keeps the camera where it is (the stage stays centred on the same point), unless
-  // the user has not moved the camera and the map no longer fits: a card grew or an agent joined, so the lowest card would
-  // slide under the Recent strip (verifier-4, 1440x900)
-  const spill = !phone.value && !userView && (view.value.y + best_h * view.value.k > H.value - BOT - M + 1 || view.value.k > fit.k + 0.01);
-  if ((needFit || spill) && !userView) { if (spill && !needFit) glide = true; view.value = fit; }
-  else if (!phone.value && oldW) view.value = { ...view.value, x: view.value.x + ((oldW - s.offsetWidth) / 2) * view.value.k };
-  if (rsEls().length) needFit = false;
-  applyView();
-  // pan the picked card into view (phone: near the top, above the half sheet; desktop only while the user has not moved the camera)
-  const sc = props.selected ? cardEl(props.selected) : null;
-  if (sc) {
-    const m = hr(), r = sc.getBoundingClientRect();
-    if (phone.value) h.scrollTop += r.top - m.top - 40;
-    // the side panel floats over the right of the map (the map keeps its size): keep the picked card in the part it leaves free
-    else if (!userView && (r.left < m.left + L + M || r.right > m.right - (props.cover ?? 0) - M || r.top < m.top + TOP + M || r.bottom > m.bottom - BOT)) {
-      view.value = { ...view.value, x: view.value.x + (m.left + L + (W.value - L - (props.cover ?? 0)) / 2 - (r.left + r.width / 2)), y: view.value.y + (m.top + (H.value - BOT) / 2 - (r.top + r.height / 2)) }; applyView(); glide = true;
+  const cw = CW.value, L = parseFloat(getComputedStyle(h).getPropertyValue("--bleed")) || 0;
+  const ctl = narrow.value ? h.closest(".anv")?.querySelector<HTMLElement>(":scope > .anv-h.ov") : null;
+  const M = 24, TOP = Math.max(60, ctl ? ctl.offsetTop + ctl.offsetHeight : 0), BOT = 0, aw = W.value - 2 * M - L, ah = H.value - TOP - BOT - 2 * M;
+  const ln = (t: TNode): LNode => ({ id: t.id, w: cw, h: dims(t.id, t.kind), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
+  const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
+  const m = layoutMap(dir, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
+  const next = new Map<string, Place>();
+  for (const [id, [x, y]] of m.at) next.set(id, { x, y, w: cw, h: dims(id, nodeKinds.get(id) ?? "card") });
+  for (const [id, f] of m.fields) next.set("f:" + id, { x: f.x, y: f.y, w: f.w, h: f.h });
+  vias = m.via; size.value = { w: m.w, h: m.h };
+  const added = syncNodes(next), first = !booted;
+  const inPlace = moveTo(next, first);
+  if (!first && added.length) { enterAfter = inPlace; void nextTick(() => enter(added)); }
+  // camera: fit on open, resize and Fit; a live change keeps the camera, unless the user has not moved it and the map no
+  // longer fits (a card grew or an agent joined, so the lowest card would slide off the bottom)
+  const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / m.w)) : Math.max(KMIN, Math.min(aw / m.w, ah / m.h, 1.6));
+  const fit = narrow.value ? { k: fk, x: L + M + (aw - m.w * fk) / 2, y: TOP + (ctl ? 8 : M) } : { k: fk, x: L + M + Math.max(0, (aw - m.w * fk) / 2), y: TOP + M + Math.max(0, (ah - m.h * fk) / 2) };
+  const v = vf.viewport.value, spill = !userView && (v.y + m.h * v.zoom > H.value - BOT - M + 1 || v.zoom > fit.k + 0.01);
+  let to = { x: v.x, y: v.y, k: v.zoom };
+  if (!userView && (needFit || spill || performance.now() - bootAt < 1500)) { if (spill && !needFit) glide = true; to = fit; }
+  if (m.at.size) needFit = false;
+  // pan the picked card into view, only while the user has not moved the camera
+  const sel = props.selected ? next.get(props.selected) : null;
+  if (sel && !userView) {
+    const sx = to.x + sel.x * to.k, sy = to.y + sel.y * to.k, sw = sel.w * to.k, sh = sel.h * to.k;
+    if (sx < L + M || sx + sw > W.value - (props.cover ?? 0) - M || sy < TOP + M || sy + sh > H.value - BOT) {
+      to = { ...to, x: to.x + (L + (W.value - L - (props.cover ?? 0)) / 2 - (sx + sw / 2)), y: to.y + ((H.value - BOT) / 2 - (sy + sh / 2)) }; glide = true;
     }
   }
-  const to = { ...view.value };
-  if (glide && booted && !reduce && !phone.value && (Math.abs(to.x - from.x) > 1 || Math.abs(to.y - from.y) > 1 || Math.abs(to.k - from.k) > 0.005)) {
-    const cam = { ...from }; view.value = from; applyView();
-    camTween = gsap.to(cam, { ...to, duration: 0.55, ease: "power3.out", onUpdate: () => { view.value = { ...cam }; applyView(); }, onComplete: () => { camTween = null; fibers(); } });
-  }
-  glide = false;
-  fibers(); flip(); drawNew(); watchBoxes();
+  glideTo(to, glide);
+  if (first) { booted = true; bootAt = performance.now(); }
 }
-/** Fibers in stage coordinates from the cards as drawn (FLIP transforms included), so they follow moving cards every frame.
- *  Every fiber starts and ends on a port: a dot on the edge it belongs to (director bottom, region top, card left, parent bottom). */
-function fibers() {
-  const s = st.value, h = host.value; if (!s || !h) return;
-  const o = s.getBoundingClientRect(), kk = phone.value ? 1 : view.value.k, box = (el: Element) => { const r = el.getBoundingClientRect(); return { l: (r.left - o.left) / kk, t: (r.top - o.top) / kk, r: (r.right - o.left) / kk, b: (r.bottom - o.top) / kk }; };
-  link.clear(); const extra: { key: string; pts: Pt[]; rg: string }[] = [];
-  const rootEl = cardEl(ROOT_ID()), rc = rootEl ? box(rootEl) : null;
-  const rbox = regions.value.map((r) => { const el = s.querySelector<HTMLElement>(`.frg[data-r="${CSS.escape(r.id)}"]`); if (!el) return null; const b = box(el), [ox, oy] = running(el); return { r, el, b: { l: b.l + ox, t: b.t + oy, r: b.r + ox, b: b.b + oy }, row: el.offsetTop }; }).filter((x): x is NonNullable<typeof x> => !!x);
-  // rows of regions (same layout top), so a wrapped row's fiber drops through a gap that is clear in every row above it
-  const rowTops = [...new Set(rbox.map((x) => x.row))].sort((a, b) => a - b), rowOf = (t: number) => rowTops.indexOf(t);
-  const viaFor = (cx: number, ri: number) => {
-    const up = rbox.filter((x) => rowOf(x.row) < ri), clear = (gx: number) => up.every((x) => gx < x.b.l - 6 || gx > x.b.r + 6);
-    const cand = [...up.map((x) => x.b.r + 11), Math.min(...up.map((x) => x.b.l)) - 16, Math.max(...up.map((x) => x.b.r)) + 16].filter(clear);
-    return cand.reduce((a, g) => (Math.abs(g - cx) < Math.abs(a - cx) ? g : a), cand[0]);
-  };
-  const clean = (pts: Pt[]) => pts.filter((p0, j) => !j || p0[0] !== pts[j - 1][0] || p0[1] !== pts[j - 1][1]);
-  for (const { r, el, b, row } of rbox) {
-    const hb0 = box(el.querySelector(".frg-h")!), hb = { l: hb0.l + (b.l - box(el).l), t: hb0.t + (b.t - box(el).t), r: hb0.r + (b.l - box(el).l), b: hb0.b + (b.t - box(el).t) }, dx = (hb.l + hb.r) / 2, sx = hb.l + SPINE; // the trunk enters the team node at its top centre
-    if (rc && phone.value) { const tx = rc.l - 14; link.set("rg:" + r.id, { up: ROOT_ID(), rg: r.id, pts: clean([[rc.l, rc.t + DOCK], [tx, rc.t + DOCK], [tx, hb.t - 12], [dx, hb.t - 12], [dx, hb.t]]) }); }
-    else if (rc) {
-      const cx = (rc.l + rc.r) / 2, bus = rc.b + 20, ri = rowOf(row), gx = ri > 0 ? viaFor(dx, ri) : null;
-      link.set("rg:" + r.id, { up: ROOT_ID(), rg: r.id, pts: clean(gx == null ? [[cx, rc.b], [cx, bus], [dx, bus], [dx, hb.t]] : [[cx, rc.b], [cx, bus], [gx, bus], [gx, hb.t - 13], [dx, hb.t - 13], [dx, hb.t]]) });
-    }
-    el.querySelectorAll<HTMLElement>(".fcard, .fquiet").forEach((c) => {
-      const id = c.dataset.id, cb = box(c), nested = c.parentElement!.classList.contains("fkids");
-      let x: number, up: string;
-      // one continuous line: a top card hangs off the region's entry dot down the gutter; a report hangs off its lead's own dot,
-      // stepping 14 px out into the gap left of the lead and down, so every dot carries a line in and a line out (leaf cards only in)
-      const y = cb.t + (c.classList.contains("fquiet") ? 16 : DOCK);
-      let pts: Pt[];
-      if (nested) { const be = c.parentElement!.previousElementSibling as HTMLElement, pb = box(be); x = pb.l + SPINE; up = be.dataset.id!; pts = [[x, pb.b], [x, y], [cb.l, y]]; }
-      else { x = sx; up = "rg:" + r.id; pts = [[x, hb.b], [x, y], [cb.l, y]]; }
-      if (id) link.set(id, { up, rg: r.id, pts }); else extra.push({ key: "q" + extra.length + r.id, pts, rg: r.id });
-    });
+let vias = new Map<string, { x: number; turn: number } | null>(), bootAt = 0;
+/** Adds new nodes (returned, to come in), keeps the rest, and lets gone ones leave at their last place before removal. */
+const gone = new Map<string, number>(), entering = new Set<string>();
+let enterAfter = 0;
+function syncNodes(next: Map<string, Place>): string[] {
+  const have = new Map(vf.getNodes.value.map((n) => [n.id, n])), add: Node[] = [];
+  const kindOf2 = (id: string): Kind => (id === ROOT_ID() ? "dir" : id.startsWith("rg:") ? "team" : id.startsWith("f:") ? "field" : id.startsWith("q:") ? "quiet" : "card");
+  for (const [id, b] of next) {
+    const k = kindOf2(id); nodeKinds.set(id, k);
+    if (gone.has(id)) { clearTimeout(gone.get(id)); gone.delete(id); const n = have.get(id); if (n) n.class = ""; }
+    if (!have.has(id)) add.push({ id, type: "m", position: { x: b.x, y: b.y }, data: { k }, zIndex: k === "field" ? 0 : 2, draggable: false, selectable: false, connectable: false, focusable: false });
   }
-  const next = { links: [...link.entries()].map(([key, l]) => ({ key, pts: l.pts.map((q): Pt => [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10]), rg: l.rg })), extra }, sig = JSON.stringify(next);
-  // only a real change re-renders the fibers (fibers() also runs after every render, so an equal result must not trigger one)
-  if (sig !== geoSig) { geoSig = sig; fiberGeo.value = next; }
+  if (add.length) { vf.addNodes(add); if (booted) for (const n of add) entering.add(n.id); }
+  for (const [id, n] of have) {
+    if (next.has(id) || gone.has(id)) continue;
+    n.class = "fm-gone"; target.delete(id); holdUntil = performance.now() + UNDRAW + OUT / 2;
+    gone.set(id, window.setTimeout(() => { gone.delete(id); vf.removeNodes([id]); cur.delete(id); nodeKinds.delete(id); }, UNDRAW + OUT + 40));
+  }
+  nodesRef.value = vf.getNodes.value;
+  return add.map((n) => n.id);
 }
-let geoSig = "";
-const fiberGeo = ref<{ links: { key: string; pts: Pt[]; rg: string }[]; extra: { key: string; pts: Pt[]; rg: string }[] }>({ links: [], extra: [] });
+const nodeEl = (id: string) => host.value?.querySelector<HTMLElement>(`.vue-flow__node[data-id="${CSS.escape(id)}"]`) ?? null;
+const cardEl = (id: string) => nodeEl(id)?.querySelector<HTMLElement>(".fcard") ?? null;
+/** A node comes in (fade; a card or name card also grows from 0.96), then its line draws from the boss to it. On load it
+ *  runs top down: the root card, then the lines from it, then the cards they reach, level by level (a line draws once its
+ *  boss card is mostly in, the card comes in as its line arrives). Reduced motion: plain fades, same order. */
+function enter(ids: string[], boot = false) {
+  for (const id of ids) {
+    entering.delete(id);
+    const el = nodeEl(id)?.firstElementChild as HTMLElement | null | undefined; if (!el) continue;
+    const delay = boot ? 80 + depthOf(id) * LEVEL : enterAfter, field = id.startsWith("f:");
+    el.animate([reduce || field ? { opacity: 0, offset: 0 } : { opacity: 0, transform: "scale(.96)", offset: 0 }], { duration: reduce ? FADE : IN, delay, easing: reduce ? "ease" : EASE, fill: "backwards" });
+    // team signage comes in word by word (GSAP; the words are aria-hidden copies, the name itself is never split)
+    if (!reduce && id.startsWith("rg:")) gctx.add(() => { const ws = el.querySelectorAll(".fw"); if (ws.length) gsap.from(ws, { yPercent: 70, opacity: 0, duration: 0.4, ease: "power3.out", stagger: 0.04, delay: delay / 1000, clearProps: "transform,opacity" }); });
+    draw(id, boot ? delay - DRAW + ARRIVE : delay + (reduce ? FADE : IN), boot);
+  }
+}
+// on load: a level's lines start when its boss card is 60% in; a card starts as its line is 80 ms from arriving
+const ARRIVE = 80, LEVEL = Math.round(IN * 0.6) + DRAW - ARRIVE;
+/** The line to a node draws from its boss to the card; the boss's ring shows with it when it is new. */
+function draw(key: string, delay: number, boot = false) {
+  const path = host.value?.querySelector<SVGPathElement>(`.fb[data-k="${CSS.escape(key)}"]`); if (!path) return;
+  // the picked and hovered overlays of this line draw with it, so a chat open on load does not show its chain before the map
+  for (const p of [path, ...(host.value?.querySelectorAll<SVGPathElement>(`.fbo[data-o="${CSS.escape(key)}"]`) ?? [])]) {
+    if (reduce) p.animate([{ opacity: 0, offset: 0 }], { duration: FADE, delay, easing: "ease", fill: "backwards" });
+    // pathLength is 1: a dash of 1 shifted by a hair over 1 shows nothing, not even a round cap
+    else p.animate([{ strokeDasharray: "1 2", strokeDashoffset: "1.01" }, { strokeDasharray: "1 2", strokeDashoffset: "0" }], { duration: DRAW, delay, easing: LINE_EASE, fill: "backwards" });
+  }
+  const port = "a:" + (path.dataset.up || key);
+  if (boot || !seenPorts.has(port)) host.value?.querySelectorAll(`.fport[data-k="${CSS.escape(port)}"], .fpo[data-o="${CSS.escape(port)}"]`).forEach((c) => c.animate([{ opacity: 0, offset: 0 }], { duration: 120, delay, fill: "backwards" }));
+}
+const depthOf = (id: string): number => { if (id === ROOT_ID()) return 0; const qb = quietUp.get(id); if (qb) return depthOf(qb) + 1; let d = 1, k = id; while (link.has(k) && link.get(k)!.up !== ROOT_ID()) { k = link.get(k)!.up; d++; } return d; };
+
+// ---------- lines: from the places drawn this frame ----------
+const link = new Map<string, { up: string; pts: Pt[]; rg: string }>();
+// a quiet fold has no link of its own (its line is an extra); its boss sets when it comes in on load
+const quietUp = new Map<string, string>();
+const chainOf = (n: string) => { const c = [n]; while (link.has(c[0])) c.unshift(link.get(c[0])!.up); return c; };
+const box = (id: string): Box | null => { const p = cur.get(id); return p ? { x: p.x, y: p.y, w: p.w, h: dims(id, nodeKinds.get(id) ?? "card") } : null; };
+const fiberGeo = computed(() => {
+  void frame.value; void nodesRef.value;
+  link.clear(); quietUp.clear(); const extra: { key: string; pts: Pt[]; rg: string }[] = [];
+  const d = showDir.value ? box(ROOT_ID()) : null;
+  for (const { r, head } of tree.value) {
+    const hb = box(head.id); if (!hb) continue;
+    if (d) { const v = vias.get(r.id); link.set(head.id, { up: ROOT_ID(), rg: r.id, pts: trunkRoute(d, hb, v?.x ?? null, v?.turn ?? null) }); }
+    const walk = (t: TNode, up: string, ub: Box) => {
+      for (const k of t.kids) {
+        const kb = box(k.id); if (!kb) continue;
+        const pts = treeRoute(ub, kb, k.kind === "quiet" ? 20 : undefined);
+        if (k.kind === "quiet") { quietUp.set(k.id, up); extra.push({ key: k.id, pts, rg: r.id }); } else { link.set(k.id, { up, rg: r.id, pts }); walk(k, k.id, kb); }
+      }
+    };
+    walk(head, head.id, hb);
+  }
+  return { links: [...link.entries()].map(([key, l]) => ({ key, pts: l.pts, rg: l.rg })), extra };
+});
 
 // ---------- hover: a peek next to the card and its chain lit (desktop with a mouse only) ----------
 const fine = typeof matchMedia === "function" && matchMedia("(hover: hover) and (pointer: fine)").matches;
@@ -282,7 +354,7 @@ const hotId = computed(() => (hover.value?.on ? hover.value.id : null));
 const shown = ref<{ id: string; x: number; y: number; ox?: string } | null>(null);
 watch(hover, (v) => { if (v) shown.value = v; }, { flush: "sync" });
 function onHover(id: string, on: boolean, el: HTMLElement) {
-  if (!fine || phone.value) return;
+  if (!fine || narrow.value || isMoving()) return;
   clearTimeout(leaveT); clearTimeout(hoverT);
   if (!on) { leaveT = window.setTimeout(() => { hover.value = null; }, HV_OUT); return; }
   if (hotId.value === id) return;
@@ -290,21 +362,21 @@ function onHover(id: string, on: boolean, el: HTMLElement) {
 }
 // a team's field lights with a hovered card inside it, or with its own header, on the same clock
 const rgHov = ref<string | null>(null); let rgT = 0;
-const onRgHover = (id: string, on: boolean) => { if (!fine || phone.value) return; clearTimeout(rgT); rgT = window.setTimeout(() => { rgHov.value = on ? id : null; }, on ? HV_IN : HV_OUT); };
-const hotRg = computed(() => { const id = hotId.value; return (id && people.value.find((p) => p.id === id)?.team) || rgHov.value; });
+const onRgHover = (id: string, on: boolean) => { if (!fine || narrow.value || isMoving()) return; clearTimeout(rgT); rgT = window.setTimeout(() => { rgHov.value = on ? id : null; }, on ? HV_IN : HV_OUT); };
+const hotRg = computed(() => { const id = hotId.value; return (id && byId.value.get(id)?.team) || rgHov.value; });
 const popIn = () => clearTimeout(leaveT);
 const popOut = () => { leaveT = window.setTimeout(() => { hover.value = null; }, HV_OUT); };
 async function place(id: string, el: HTMLElement) {
-  if (drag?.moved || !el.isConnected) return;
+  if (dragging || !el.isConnected) return;
   const was = hover.value; hover.value = { id, x: was?.x ?? 0, y: was?.y ?? 0, on: false, ox: was?.ox }; await nextTick(); const pe = pop.value, h = host.value; if (!pe || !h) return;
   const m = h.getBoundingClientRect(), r = el.getBoundingClientRect(), pw = pe.offsetWidth, ph = pe.offsetHeight, right = W.value - (props.cover ?? 0) - 8;
-  // right of the card first (its fibers enter on the left), then left of it; kept inside the part of the map the panel leaves free
+  // right of the card first (its lines enter on the left), then left of it; kept inside the part of the map the panel leaves free
   let x = r.right - m.left + 12, ox = "left"; if (x + pw > right) { x = r.left - m.left - 12 - pw; ox = "right"; } x = Math.max(8 + (parseFloat(getComputedStyle(h).getPropertyValue("--bleed")) || 0), Math.min(x, right - pw));
   const y = Math.max(8, Math.min(r.top - m.top, H.value - 52 - ph - 8));
   hover.value = { id, x, y, on: true, ox }; // it grows from the corner next to its card
 }
 const peek = computed(() => {
-  const id = shown.value?.id; if (!id) return null; const p = people.value.find((x) => x.id === id); if (!p) return null;
+  const id = shown.value?.id; if (!id) return null; const p = byId.value.get(id); if (!p) return null;
   const r = p.row, c = ctxView(r), tasks = r.tasks ?? [], cur = tasks.find((t) => t.status === "in_progress"), done = tasks.filter((t) => t.status === "done").length, now = net.now || Date.now();
   const team = regions.value.find((x) => x.list.some((q) => q.id === id));
   const rows: [string, string][] = [];
@@ -320,7 +392,7 @@ const peek = computed(() => {
 });
 watch(() => props.selected, () => { hover.value = null; });
 
-/** The picked chain (agent: up to the director; team: its region) and the hovered chain (up to the director and every report under it). */
+/** The picked chain (agent: up to the director; team: its lines) and the hovered chain (up to the director and every report under it). */
 const selKeys = computed(() => {
   const sel = props.selected, g = fiberGeo.value; if (!sel) return new Set<string>();
   if (sel.startsWith("team:")) { const t = sel.slice(5); return new Set([...g.links, ...g.extra].filter((l) => l.rg === t).map((l) => l.key)); }
@@ -331,154 +403,46 @@ const hotKeys = computed(() => {
   const out = new Set(chainOf(id)); for (const l of g.links) if (chainOf(l.key).includes(id)) out.add(l.key);
   return out;
 });
-/** Lines that carry work: the line into each working agent and the trunk into its team. The rest of an agent's lines step back while it is idle. */
-const workIds = computed(() => new Set(people.value.filter((p) => p.state === "working").flatMap((p) => [p.id, "rg:" + p.team])));
 const idleIds = computed(() => new Set(people.value.filter((p) => p.state === "idle").map((p) => p.id)));
-/** The work pulse: one streak per line every PULSE ms, the trunk first, then each level under it, each line a little after the
- *  one above. Every line takes its delay from the page clock when it first shows, so all pulses stay on one clock. */
-const PULSE = 3200, pulseAt = new Map<string, number>();
-const pulses = computed(() => {
-  let i = 0;
-  return paths.value.filter((p) => workIds.value.has(p.key)).map((p) => {
-    const trunk = p.key.startsWith("rg:"); let at = pulseAt.get(p.key);
-    if (at == null) { at = (trunk ? 0 : (chainOf(p.key).length - 2) * 1300) + (trunk ? 0 : i * 250) - (performance.now() % PULSE) - PULSE * 2; pulseAt.set(p.key, at); }
-    if (!trunk) i++;
-    return { key: p.key, d: p.d, len: p.len, at };
-  });
-});
-const pathLen = (pts: Pt[]) => { let n = 0; for (let j = 1; j < pts.length; j++) n += Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]); return Math.round(n); };
-interface Port { k: string; x: number; y: number; sel: boolean; hot: boolean; st: string; th: number | null }
-const ports = ref<Port[]>([]);
-/** A fiber inside a team takes the team's colour; the trunks from the director and the "No team" group stay neutral. */
+/** A line inside a team takes the team's colour; the trunks from the director and the "No team" group stay neutral. */
 const lineHue = (key: string, rg: string) => (key.startsWith("rg:") || rg === "open" ? null : hueOf.value.get(rg) ?? null);
-watch([fiberGeo, selKeys, hotKeys, () => people.value.map((p) => p.id + p.state).join("|")], () => {
-  const g = fiberGeo.value, sk = selKeys.value, hk = hotKeys.value;
-  const was = paths.value;
-  // the order never changes (moving a path in the DOM would cut its transition): the hovered and the picked chain are overlays
-  // above every line, shown by opacity, so a shared trunk shows their colour
-  paths.value = [...g.links, ...g.extra].map((l) => ({ key: l.key, d: dPath(l.pts), sel: sk.has(l.key), hot: hk.has(l.key), th: lineHue(l.key, l.rg), q: idleIds.value.has(l.key) || !link.has(l.key), len: pathLen(l.pts) }));
-  if (booted) {
-    const now = new Set(paths.value.map((p) => p.key)), out = was.filter((p) => !now.has(p.key));
-    if (out.length) {
-      const gs = out.map((p) => { const e = /(-?[\d.]+),(-?[\d.]+)$/.exec(p.d); return { key: "g" + ghostN++ + p.key, d: p.d, x: e ? +e[1] : 0, y: e ? +e[2] : 0 }; }), ks = new Set(gs.map((x) => x.key));
-      ghosts.value = [...ghosts.value, ...gs]; window.setTimeout(() => { ghosts.value = ghosts.value.filter((x) => !ks.has(x.key)); }, OUT + 40);
-    }
+/** Keeps each item that says the same as before, and the whole list when every item was kept. */
+function kept<T>(prev: T[] | undefined, next: T[], key: (x: T) => string): T[] {
+  const old = new Map(prev?.map((x) => [key(x), x]));
+  const out = next.map((x) => same(old.get(key(x)), x));
+  return prev && out.length === prev.length && out.every((x, i) => x === prev[i]) ? prev : out;
+}
+// the order never changes (moving a path in the DOM would cut its transition): the hovered and the picked chain are overlays
+// above every line, shown by opacity, so a shared trunk shows their colour
+const paths = computed<Line[]>((prev) => { const g = fiberGeo.value, sk = selKeys.value, hk = hotKeys.value; return kept(prev, [...g.links, ...g.extra].map((l) => ({ key: l.key, up: link.get(l.key)?.up ?? "", d: linePath(l.pts), sel: sk.has(l.key), hot: hk.has(l.key), th: lineHue(l.key, l.rg), q: idleIds.value.has(l.key) || !link.has(l.key) })), (x) => x.key); });
+/** A ring where a line leaves its boss (one per boss; a line's end runs into the card's edge). */
+const ports = computed<Port[]>((prev) => {
+  const pm = new Map<string, Port>(), sk = selKeys.value, hk = hotKeys.value;
+  for (const l of [...fiberGeo.value.links, ...fiberGeo.value.extra]) {
+    const q = l.pts[0], up = link.get(l.key)?.up ?? l.key, k = "a:" + up; let c = pm.get(k);
+    if (!c) { c = { k, x: q[0], y: q[1], sel: false, hot: false, th: l.rg === "open" ? null : hueOf.value.get(l.rg) ?? null }; pm.set(k, c); }
+    c.sel ||= sk.has(l.key); c.hot ||= hk.has(l.key);
   }
-  // ports: one dot per fiber end, shared ends drawn once; a port is picked or lit when any fiber through it is
-  // a port is named after the card or region it sits on (the fiber's own end, or the start it shares with its siblings),
-  // so it keeps its element while fibers come and go around it
-  const pm = new Map<string, Port>(), names = new Set<string>(), stOf = new Map(people.value.map((p) => [p.id, p.state as string]));
-  for (const l of [...g.links, ...g.extra]) [l.pts[0], l.pts[l.pts.length - 1]].forEach((q, end) => {
-    const key = Math.round(q[0]) + ":" + Math.round(q[1]); let cur = pm.get(key);
-    if (!cur) { let k = end ? "b:" + l.key : "a:" + (link.get(l.key)?.up ?? l.key); while (names.has(k)) k += "'"; names.add(k); cur = { k, x: q[0], y: q[1], sel: false, hot: false, st: "", th: l.rg === "open" ? null : hueOf.value.get(l.rg) ?? null }; pm.set(key, cur); }
-    cur.sel ||= sk.has(l.key); cur.hot ||= hk.has(l.key);
-    // the end of a fiber on a card is that agent's state lamp (a quiet fold's end is an unlit lamp)
-    if (end) cur.st = stOf.get(l.key) ?? (l.key.startsWith("rg:") ? cur.st : cur.st || "idle");
-  });
-  ports.value = [...pm.values()];
+  return kept(prev, [...pm.values()], (x) => x.k);
+});
+/** A line that leaves is drawn once more at its last place and runs back into its boss, before its card goes. */
+const ghosts = ref<{ key: string; d: string; th: number | null }[]>([]);
+let ghostN = 0;
+const seenPorts = new Set<string>();
+watch(ports, (_now, was) => { seenPorts.clear(); for (const p of was ?? []) seenPorts.add(p.k); });
+watch(paths, (now, was) => {
+  if (!booted || !was) return;
+  const had = new Set(was.map((p) => p.key)), keys = new Set(now.map((p) => p.key));
+  // a new line to a card that was already there (the director arrives: the trunks appear) draws too, after its boss is in
+  const late = now.filter((p) => !had.has(p.key) && !entering.has(p.key)).map((p) => [p.key, entering.has(p.up) ? enterAfter + IN : 0] as const);
+  if (late.length) void nextTick(() => { for (const [k, delay] of late) draw(k, delay); });
+  const out = was.filter((p) => !keys.has(p.key)); if (!out.length) return;
+  const gs = out.map((p) => ({ key: "g" + ghostN++, d: p.d, th: p.th })), ks = new Set(gs.map((x) => x.key));
+  ghosts.value = [...ghosts.value, ...gs];
+  window.setTimeout(() => { ghosts.value = ghosts.value.filter((x) => !ks.has(x.key)); }, (reduce ? OUT : UNDRAW) + 40);
+  void nextTick(() => { for (const g of gs) host.value?.querySelector(`.fb[data-g="${g.key}"]`)?.animate(reduce ? [{ opacity: 1 }, { opacity: 0 }] : [{ strokeDasharray: "1 2", strokeDashoffset: "0" }, { strokeDasharray: "1 2", strokeDashoffset: "1.01" }], { duration: reduce ? OUT : UNDRAW, easing: LINE_EASE, fill: "forwards" }); });
 });
 
-// ---------- motion, ported from the map board (23-map-network): on load the fibers draw out from the director level by level
-// (e-draw, 420 ms) and each region and card fades in after its fiber (nd-in, 260 ms, opacity only). A live change uses the same
-// two moves: a new agent's fiber draws, then its card fades in; one that leaves fades out with its fiber; the rest glide to
-// their new places (FLIP, transform only) with the fibers attached every frame. Reduced motion: fades only, no delays. ----------
-interface Pos { x: number; y: number; w: number; el: HTMLElement; par: string | null }
-let prevPos = new Map<string, Pos>(), followUntil = 0, followRaf = 0, booted = false, bootAt = 0, seenF = new Set<string>(), seenP = new Set<string>();
-const EASE = "cubic-bezier(.2,.8,.2,1)", ND = 260, DRAW = 420, STEP = 260, OUT = 220, MOVE = 320;
-// the board's delays: a card fades in at 80 + depth x 260 ms, its fiber starts 200 ms before it; a region's fiber at 0, the region at 260
-const depthOf = (el: HTMLElement) => { if (el.closest(".fdir")) return 0; let d = 1; for (let e = el.parentElement; e && e !== st.value; e = e.parentElement) if (e.classList.contains("fkids")) d++; return d; };
-const nodeAt = (key: string, el: HTMLElement) => (key.startsWith("r:") ? STEP : 80 + depthOf(el) * STEP);
-const fiberAt = (key: string) => (key.startsWith("rg:") ? 0 : Math.max(1, chainOf(key).length - 2) * STEP - 120);
-/** A region never gets a transform or an opacity of its own: that would make it one layer, and the fibers could not sit between
- *  its background and its cards. Its background (::before) and its header move and fade instead; its cards move by themselves. */
-const hdr = (el: Element) => (el.classList.contains("frg") ? el.querySelector<HTMLElement>(".frg-h") : null);
-const anim = (el: Element, kf: Keyframe[], opt: KeyframeAnimationOptions) => { const h = hdr(el); return h ? [h.animate(kf, opt), el.animate(kf, { ...opt, pseudoElement: "::before" })] : [el.animate(kf, opt)]; };
-const fade = (el: Element, delay: number) => anim(el, [{ opacity: 0 }, { opacity: 1 }], reduce ? { duration: 300, easing: "ease", fill: "backwards" } : { duration: ND, delay: Math.max(0, delay), easing: EASE, fill: "backwards" });
-/** The map waits (hidden) for the team list, so the load motion plays once on the settled layout; at most half a second. */
-const ready = ref(false); let readyT = 0;
-watch([() => live.value.length > 0, () => teams.list.length], ([has, tn]) => {
-  if (ready.value || !has) return;
-  if (tn) ready.value = true; else readyT ||= window.setTimeout(() => { ready.value = true; }, 500);
-}, { immediate: true });
-function posMap() {
-  const s = st.value!, cw = s.offsetWidth / 2, m = new Map<string, Pos>();
-  const add = (key: string, el: HTMLElement, par: string | null) => { const b = lbox(el); m.set(key, { x: b.l - cw, y: b.t, w: el.offsetWidth, el, par }); };
-  s.querySelectorAll<HTMLElement>(".frg:not(.fm-gone)").forEach((e) => add("r:" + e.dataset.r, e, null));
-  s.querySelectorAll<HTMLElement>(".fcard:not(.fm-gone), .fquiet:not(.fm-gone)").forEach((e) => { const rg = e.closest<HTMLElement>(".frg"); add("c:" + (e.dataset.id ?? e.dataset.q), e, rg ? "r:" + rg.dataset.r : null); });
-  return m;
-}
-/** Where a running FLIP has the element right now, so a new change starts from what is on screen (interruptible). */
-const flips = new WeakMap<HTMLElement, Animation[]>();
-const running = (el: HTMLElement): Pt => { if (!flips.get(el)?.some((x) => x.playState === "running")) return [0, 0]; const m = new DOMMatrixReadOnly(getComputedStyle(hdr(el) ?? el).transform); return [m.m41, m.m42]; };
-function follow() { followUntil = performance.now() + MOVE + 40; if (followRaf) return; const tick = () => { fibers(); if (performance.now() < followUntil) followRaf = requestAnimationFrame(tick); else { followRaf = 0; fibers(); } }; followRaf = requestAnimationFrame(tick); }
-function flip() {
-  const s = st.value; if (!s || !ready.value) return;
-  const cur = posMap(); if (!cur.size) return;
-  const boot = !booted; let moved = false;
-  if (boot) { booted = true; bootAt = performance.now(); }
-  // new regions and cards fade in after their fiber; in a live change the first new fiber starts at once
-  const fresh = [...cur].filter(([key]) => !prevPos.has(key));
-  const base = boot ? 0 : Math.min(...fresh.map(([key, c]) => (c.par && !prevPos.has(c.par) ? Infinity : key.startsWith("r:") ? 0 : nodeAt(key, c.el) - 200)));
-  for (const [key, c] of fresh) fade(c.el, nodeAt(key, c.el) - base);
-  // team signage comes in word by word after its line (GSAP; the words are aria-hidden copies, the name itself is never split)
-  if (!reduce) gctx.add(() => {
-    for (const [key, c] of fresh) { if (!key.startsWith("r:")) continue; const ws = c.el.querySelectorAll(".fw"); if (ws.length) gsap.from(ws, { yPercent: 70, opacity: 0, duration: 0.5, ease: "power3.out", stagger: 0.05, delay: Math.max(0, nodeAt(key, c.el) - base) / 1000, clearProps: "transform,opacity" }); }
-    if (boot && host.value) gsap.from(host.value.querySelectorAll(".fit, .fstrip"), { opacity: 0, duration: 0.4, delay: 0.7, ease: "power1.out", clearProps: "opacity" });
-  });
-  if (!boot) {
-    for (const [key, c] of cur) {
-      const p = prevPos.get(key); if (!p) continue;
-      const mx = p.x - c.x, my = p.y - c.y;
-      if (Math.abs(mx) < 0.5 && Math.abs(my) < 0.5) continue;
-      const [rx, ry] = running(c.el); moved = true;
-      flips.get(c.el)?.forEach((x) => x.cancel());
-      flips.set(c.el, anim(c.el, reduce ? [{ opacity: 0.4 }, { opacity: 1 }] : [{ transform: `translate(${mx + rx}px,${my + ry}px)` }, { transform: "none" }], { duration: reduce ? 200 : MOVE, easing: EASE }));
-    }
-    for (const [key, p] of prevPos) {
-      if (cur.has(key) || p.el.isConnected || (p.par && !cur.has(p.par) && prevPos.has(p.par))) continue;
-      moved = true; const g = p.el; g.classList.add("fm-gone");
-      Object.assign(g.style, { position: "absolute", left: p.x + s.offsetWidth / 2 + "px", top: p.y + "px", width: p.w + "px", margin: "0", pointerEvents: "none" });
-      s.appendChild(g); g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: OUT, easing: EASE, fill: "forwards" }).onfinish = () => g.remove();
-    }
-  }
-  prevPos = cur;
-  if (moved || fresh.length) follow();
-}
-/** New fibers draw from their start to their card (stroke-dashoffset on a path of length 1); new ports fade in with the card. */
-function drawNew() {
-  const f = fib.value; if (!f || !booted) return;
-  const els = [...f.querySelectorAll<SVGPathElement>(".fb[data-k]")], pels = [...f.querySelectorAll<SVGCircleElement>(".fport[data-k]")];
-  const freshF = els.filter((e) => !seenF.has(e.dataset.k!)), freshP = pels.filter((e) => !seenP.has(e.dataset.k!));
-  seenF = new Set(els.map((e) => e.dataset.k!)); seenP = new Set(pels.map((e) => e.dataset.k!));
-  if (!freshF.length && !freshP.length) return;
-  const since = performance.now() - bootAt, boot = since < 400, at = (k: string) => (link.has(k) ? fiberAt(k) : STEP - 120);
-  const base = boot ? since : Math.min(...freshF.map((e) => at(e.dataset.k!)), ...(freshF.length ? [] : [0]));
-  for (const e of freshF) {
-    const delay = Math.max(0, at(e.dataset.k!) - base);
-    if (reduce) fade(e, 0);
-    else e.animate([{ strokeDasharray: "1 1.2", strokeDashoffset: 1.05 }, { strokeDasharray: "1 1.2", strokeDashoffset: 0 }], { duration: DRAW, delay, easing: EASE, fill: "backwards" });
-  }
-  for (const e of freshP) { const k = e.dataset.k!; fade(e, (k.startsWith("b:") ? at(k.slice(2)) + 200 : 0) - base); }
-}
-/** One layout pass per change: when cards or regions come, go or change place the fit runs in the same frame as the render,
- *  so everything glides once (a later refit would move it all a second time). */
-let structSig = "";
-onUpdated(() => {
-  const s = st.value; if (!s) return;
-  const sig = [...s.querySelectorAll<HTMLElement>(".frg:not(.fm-gone), .fcard:not(.fm-gone), .fquiet:not(.fm-gone)")].map((e) => e.dataset.r ?? e.dataset.id ?? e.dataset.q).join("|");
-  if (sig !== structSig) { structSig = sig; clearTimeout(timer); void layout().then(fitStrip); } else { flip(); fibers(); drawNew(); }
-});
-// a card can change height from inside (its trail line, a wrapped doing line) without this component re-rendering:
-// watch every card and region box, and glide the rest of the map to the new places
-// a card under the Recent strip (or past the map's bottom) while the camera is the untouched fit
-const spills = () => { const h = host.value, sp = stripEl.value; if (!h || phone.value) return false; const lim = (sp?.getBoundingClientRect().top ?? h.getBoundingClientRect().bottom) - 4; return [...h.querySelectorAll<HTMLElement>(".fcard")].some((c) => c.getBoundingClientRect().bottom > lim); };
-let cro: ResizeObserver | null = null, croRaf = 0;
-const watchBoxes = () => {
-  if (typeof ResizeObserver === "undefined" || !st.value) return;
-  cro ??= new ResizeObserver(() => { if (croRaf) return; croRaf = requestAnimationFrame(() => { croRaf = 0; flip(); fibers(); if (!userView && spills()) soon(); }); });
-  cro.disconnect(); st.value.querySelectorAll(".fcard, .fquiet, .frg").forEach((e) => cro!.observe(e));
-};
-const ROOT_ID = () => root.value?.id ?? "root";
 /** One calm hue per team, stable across reloads (hash of the id); greens, ambers and reds stay free for state. */
 // five line colours (cyan, blue, indigo, violet, magenta), all clear of the state colours. Each team keeps the hue its id hashes to unless an earlier
 // region took it or it sits next to the previous region's hue on the wheel; then the next free hue in turn.
@@ -499,26 +463,24 @@ const teamHue = (id: string) => hueOf.value.get(id) ?? 0;
 
 // ---------- the message light ----------
 const route = computed<Pt[] | null>(() => {
-  const f = flight.value; void paths.value; if (!f) return null;
+  const f = flight.value; void fiberGeo.value; if (!f) return null;
   const a = byName.value.get(f.from), b = byName.value.get(f.to); if (!a || !b) return null;
   const ca = chainOf(a.id), cb = chainOf(b.id); let i = 0; while (i < ca.length && i < cb.length && ca[i] === cb[i]) i++;
   if (!ca.every((n, j) => j === 0 || link.has(n)) && ca.length < 2 && a.name !== ROOT) return null;
   const pts: Pt[] = [];
   for (let j = ca.length - 1; j >= i; j--) { const l = link.get(ca[j]); if (l) pts.push(...[...l.pts].reverse()); }
   for (let j = i; j < cb.length; j++) { const l = link.get(cb[j]); if (l) pts.push(...l.pts); }
-  const c = pts.filter((p, j) => !j || p[0] !== pts[j - 1][0] || p[1] !== pts[j - 1][1]);
+  const c = clean(pts);
   return c.length > 1 ? c : null;
 });
-const beamD = computed(() => (route.value ? dPath(route.value) : null));
+const beamD = computed(() => (route.value ? linePath(route.value) : null));
 const beamCol = computed(() => (flight.value ? kindOf(flight.value.kind)[0] : "#38c6d9"));
 // The message beam is drawn outside Vue: each frame sets a dash on two paths and the ends of their gradient.
-// Nothing is laid out and the component does not re-render while it flies.
-const tailA = ref<SVGPathElement | null>(null), tailB = ref<SVGPathElement | null>(null), gradEl = ref<SVGLinearGradientElement | null>(null);
+const beamEls: MapCtx["beamEls"] = { tailA: null, tailB: null, grad: null };
 let fs = { t0: 0, D: 0, landed: false, miss: 0 };
 // the beam's tail follows LAG ms behind its tip, so the beam is as long as it is fast: it grows out of the sender, is longest
 // mid-way (MAXLEN at most) and closes up into the receiver
 const LAG = 170, MAXLEN = 170;
-// ease-in-out cubic, the curve of cubic-bezier(.65,0,.35,1): the same one the work pulse uses
 const inOut = (u: number) => { const v = Math.min(1, Math.max(0, u)); return v < 0.5 ? 4 * v ** 3 : 1 - (-2 * v + 2) ** 3 / 2; };
 /** A card's ring glows in the message colour: in over `inMs`, a short hold, then a slow fade (opacity of the ring only). */
 function glow(id: string | undefined, col: string, inMs: number, peak = 1, hold = 250, out = 800) {
@@ -528,7 +490,7 @@ function glow(id: string | undefined, col: string, inMs: number, peak = 1, hold 
   an.id = "glow"; an.onfinish = () => { if (!el.getAnimations({ subtree: true }).some((x) => x.id === "glow" && x.playState === "running")) delete el.dataset.glow; };
 }
 function beamFrame(t: number) {
-  const f = flight.value, a = tailA.value, b = tailB.value, gr = gradEl.value; if (!f) return;
+  const f = flight.value, { tailA: a, tailB: b, grad: gr } = beamEls; if (!f) return;
   const L = a && beamD.value ? a.getTotalLength() : 0;
   // no route (an end is not on the map) or not rendered yet: give it a few frames, then drop it
   if (!a || !b || !gr || !L) { if (++fs.miss > 6) endFlight(); else raf = requestAnimationFrame(beamFrame); return; }
@@ -541,174 +503,128 @@ function beamFrame(t: number) {
   if (e > fs.D + LAG + 20) { endFlight(); return; }
   raf = requestAnimationFrame(beamFrame);
 }
-// ---------- recent strip: whole items only ----------
-const stripEl = ref<HTMLElement | null>(null), stripN = ref(3);
-async function fitStrip() { stripN.value = phone.value ? 1 : 3; await nextTick(); const el = stripEl.value; if (!el) return; const sr = el.getBoundingClientRect(); const items = [...el.querySelectorAll<HTMLElement>(".m")]; let n = items.length; while (n > 1 && items[n - 1].getBoundingClientRect().right > sr.right - 10) n--; if (n < items.length) stripN.value = n; }
-const stripItems = computed(() => recent.value.slice(0, stripN.value));
-const sheetOpen = computed(() => phone.value && !!props.selected);
+const sheetOpen = computed(() => narrow.value && !!props.selected);
+
+/** The map waits (hidden) for the team list, so the load motion plays once on the settled layout; at most half a second. */
+const ready = ref(false), lit = ref(false); let readyT = 0;
+watch([() => live.value.length > 0, () => teams.list.length], ([has, tn]) => {
+  if (ready.value || !has) return;
+  if (tn) ready.value = true; else readyT ||= window.setTimeout(() => { ready.value = true; }, 500);
+}, { immediate: true });
+
+// One layout pass per change. The structure (who hangs where) and the measured heights both feed it; a height change is
+// handled in the same frame Vue Flow measured it (its ResizeObserver runs after layout and before paint).
+const structSig = computed(() => [ready.value, CW.value, showDir.value, ROOT_ID(), ...tree.value.map((t) => { const s = (n: TNode): string => n.id + "(" + n.kids.map(s).join(",") + ")"; return s(t.head); })].join("|"));
+const heightSig = computed(() => vf.getNodes.value.map((n) => n.id + ":" + Math.round(n.dimensions.height * 2)).join("|"));
+let booting = false;
+watch(structSig, () => {
+  if (!ready.value) return;
+  if (!booted && !booting) {
+    // first open: place the nodes at estimated heights, let Vue Flow measure them, then lay out for real and fade everything in
+    booting = true; relayoutBare();
+    void nextTick(() => requestAnimationFrame(() => { booting = false; relayout(); void nextTick(() => { enter(vf.getNodes.value.map((n) => n.id), true); lit.value = true; }); }));
+    return;
+  }
+  if (booted) relayout(!userView);
+}, { immediate: true });
+watch(heightSig, () => { if (booted) relayout(); });
+/** Places the nodes once (no camera, no motion), so Vue Flow can render and measure them. */
+function relayoutBare() {
+  const h = host.value; if (!h) return;
+  const cw = CW.value, ln = (t: TNode): LNode => ({ id: t.id, w: cw, h: EST[t.kind], kids: t.kids.map(ln) });
+  const m = layoutMap(showDir.value ? { id: ROOT_ID(), w: cw, h: EST.dir, kids: [] } : null, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), 1.8, narrow.value);
+  const next = new Map<string, Place>();
+  for (const [id, [x, y]] of m.at) next.set(id, { x, y, w: cw, h: 0 });
+  for (const [id, f] of m.fields) next.set("f:" + id, { x: f.x, y: f.y, w: f.w, h: f.h });
+  syncNodes(next); moveTo(next, true);
+}
 
 let ro: ResizeObserver | null = null, timer = 0;
-// a sidebar fold (sidebar.ts) re-fits at once, so the new picture the transition shows is already in place
-const resized = () => { needFit = true; if (document.documentElement.dataset.sideAnim) void layout().then(fitStrip); else soon(); };
-const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { void layout().then(fitStrip); }, 120); };
-watch([layoutKey, teamsKey, () => props.selected, () => props.cover, () => trees.value.map((t) => t.cards.length + ":" + t.quiet.length).join(","), () => live.value.map((a) => strip(a.name) + crewState(a)).join("|")], soon);
-watch(() => recent.value[0]?.id, () => void fitStrip());
-// safety net: a box can shift by a pixel or two with no resize or render we hear about (a neighbour's reflow);
-// re-measure once a second, which costs nothing when the geometry is unchanged (fibers() compares a signature)
-let settle = 0;
-onMounted(() => { settle = window.setInterval(() => { if (!followRaf && !document.hidden) fibers(); }, 1000); });
-onBeforeUnmount(() => clearInterval(settle));
-onMounted(() => { void layout().then(fitStrip); void document.fonts?.ready.then(() => { flip(); fibers(); }); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
-onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); cancelAnimationFrame(raf); cancelAnimationFrame(followRaf); cancelAnimationFrame(croRaf); cro?.disconnect(); });
+// a sidebar fold (sidebar.ts) re-fits at once, so the new picture the transition shows is already in place. Any other
+// resize, a chat split opening or closing included, glides to the new fit once the size has settled (soon): fitting
+// at once during the split aimed at a size the pane was still passing through and covered most of the way in ~80 ms.
+const resized = () => { needFit = true; if (document.documentElement.dataset.sideAnim) { relayout(); } else soon(); };
+// glides: a selection that opens the chat lands here 120 ms in, and a plain relayout cut the split's camera glide short
+const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { relayout(true); }, 120); };
+watch([layoutKey, teamsKey, () => props.selected, () => props.cover], () => { if (booted) soon(); });
+onMounted(() => { applyDots(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
+onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
 const pick = (id: string) => { if (!panned) emit("select", id); };
-/** A team region is selectable on its header and background; cards inside keep their own click. */
-const pickTeam = (id: string, e?: MouseEvent) => { if (panned || id === "open" || (e && (e.target as Element).closest(".fcard, .fquiet"))) return; emit("select", "team:" + id); };
-const ago = (t: number) => { const s = Math.max(0, Math.round(((net.now || Date.now()) - t) / 1000)); return s < 60 ? s + "s" : s < 3600 ? Math.round(s / 60) + "m" : Math.round(s / 3600) + "h"; };
-void ago;
+/** A team is selectable on its name card and its field; cards inside keep their own click. */
+const pickTeam = (id: string) => { if (panned || id === "open") return; emit("select", "team:" + id); };
+const fieldBox = (id: string) => { void frame.value; const p = cur.get(id); return p ? { width: p.w + "px", height: p.h + "px" } : undefined; };
+const quietOf = (id: string): Quiet[] => { void tree.value; return (quietLists.get(id) ?? []).map((q) => ({ id: q.id, name: q.name, done: !!q.row.tasks?.length })); };
+provide(MAP, {
+  selected: () => props.selected, hadRoot: () => props.hadRoot, last: () => props.last,
+  byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
+  pick, pickTeam, details: (id) => emit("details", id), resume: () => emit("resume"), fresh: () => emit("fresh"), onHover, onRgHover,
+  paths, ports, ghosts, flight, beamD, beamCol, beamEls,
+});
 </script>
 
 <template>
-  <section ref="host" :class="['fm', 'fm-fiber', { ph: phone, pre: !ready }]" aria-label="2D map: agents by team" :style="{ '--cover': (cover ?? 0) + 'px' }" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @wheel="onWheel" @click.capture="swallow" @dblclick="onDbl">
-    <div ref="st" class="fst">
-      <svg ref="fib" class="ffib" width="1" height="1" aria-hidden="true">
-        <path v-for="p in paths" :key="p.key" :data-k="p.key" pathLength="1" :class="['fb', { tm: p.th != null, q: p.q }]" :style="p.th != null ? { '--th': p.th } : undefined" :d="p.d" />
-        <path v-for="p in paths" :key="'h' + p.key" :class="['fbo', 'hot', { on: p.hot }]" :d="p.d" />
-        <path v-for="p in paths" :key="'s' + p.key" :class="['fbo', 'sel', { on: p.sel }]" :d="p.d" />
-        <circle v-for="q in ports" :key="q.k" :data-k="q.k" :class="['fport', { tm: q.th != null, ent: q.k.startsWith('b:') }]" :style="q.th != null ? { '--th': q.th } : undefined" :cx="q.x" :cy="q.y" r="2.5" />
-        <template v-for="q in ports" :key="'o' + q.k"><circle :class="['fpo', 'hot', { on: q.hot, ent: q.k.startsWith('b:') }]" :cx="q.x" :cy="q.y" r="2.5" /><circle :class="['fpo', 'sel', { on: q.sel, ent: q.k.startsWith('b:') }]" :cx="q.x" :cy="q.y" r="2.5" /></template>
-        <template v-for="p in pulses" :key="'fl' + p.key"><path class="ffl t" :d="p.d" :style="{ '--L': p.len + 'px', animationDelay: p.at + 'ms' }" /><path class="ffl" :d="p.d" :style="{ '--L': p.len + 'px', animationDelay: p.at + 'ms' }" /></template>
-        <template v-for="g in ghosts" :key="g.key"><path class="fb gone" :d="g.d" /><circle class="fport gone" :cx="g.x" :cy="g.y" r="2.5" /></template>
-        <g v-if="beamD" class="beam" :style="{ '--k': beamCol }">
-          <defs><linearGradient id="fm-beam" ref="gradEl" gradientUnits="userSpaceOnUse"><stop offset="0" class="b0" /><stop offset=".55" class="b1" /><stop offset="1" class="b2" /></linearGradient></defs>
-          <path ref="tailB" class="bt soft" :d="beamD" stroke="url(#fm-beam)" stroke-dasharray="0 9999" style="opacity:0" />
-          <path ref="tailA" class="bt" :d="beamD" stroke="url(#fm-beam)" stroke-dasharray="0 9999" style="opacity:0" />
-        </g>
-      </svg>
-      <!-- the director: running, or (while other agents run without it) not running with Resume / Start fresh -->
-      <div v-if="root || live.length" class="fdir">
-        <AgentCard :id="ROOT_ID()" name="root" :row="root?.row ?? null" dir :had-root="hadRoot" :last="last" :sel="selected === ROOT_ID()" :hot="hotId === ROOT_ID()" :near="hotKeys.has(ROOT_ID()) && hotId !== ROOT_ID()"
-          @pick="pick(ROOT_ID())" @details="emit('details', ROOT_ID())" @hover="(on, el) => root && onHover(root.id, on, el)" @resume="emit('resume')" @fresh="emit('fresh')" />
-      </div>
-      <div class="frgs">
-        <section v-for="t in trees" :key="t.r.id" :class="['frg', { open: t.r.id === 'open', sel: selected === 'team:' + t.r.id, lit: hotRg === t.r.id }]" :data-r="t.r.id" :style="{ '--th': teamHue(t.r.id) }" @click="pickTeam(t.r.id, $event)">
-          <button type="button" class="frg-h" :disabled="t.r.id === 'open'" :aria-pressed="selected === 'team:' + t.r.id ? 'true' : 'false'" :aria-label="t.r.id === 'open' ? undefined : `Team ${t.r.title}: open team`" @click.stop="pickTeam(t.r.id)" @pointerenter="(e) => e.pointerType === 'mouse' && onRgHover(t.r.id, true)" @pointerleave="(e) => e.pointerType === 'mouse' && onRgHover(t.r.id, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span class="sr-only">{{ t.r.title }}</span><span v-for="(w, i) in t.r.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><template v-if="t.r.list.filter((p) => p.state === 'working').length"><em>{{ t.r.list.filter((p) => p.state === "working").length }} working</em></template>{{ t.r.list.length }} {{ t.r.list.length === 1 ? "agent" : "agents" }}</span><span v-if="t.r.goal" class="fgoal" :title="t.r.goal">{{ t.r.goal }}</span></button>
-          <div class="ftree">
-            <template v-for="c in t.cards" :key="c.p.id">
-              <AgentCard :id="c.p.id" :name="c.p.name" :row="c.p.row" :lead="c.p.lead" :sel="selected === c.p.id" :hot="hotId === c.p.id" :near="hotKeys.has(c.p.id) && hotId !== c.p.id" @pick="pick(c.p.id)" @details="emit('details', c.p.id)" @hover="(on, el) => onHover(c.p.id, on, el)" />
-              <div v-if="c.kids.length || t.qmap.get(c.p.name)" class="fkids">
-                <template v-for="k in c.kids" :key="k.p.id">
-                  <AgentCard :id="k.p.id" :name="k.p.name" :row="k.p.row" :lead="k.p.lead" :sel="selected === k.p.id" :hot="hotId === k.p.id" :near="hotKeys.has(k.p.id) && hotId !== k.p.id" @pick="pick(k.p.id)" @details="emit('details', k.p.id)" @hover="(on, el) => onHover(k.p.id, on, el)" />
-                </template>
-                <div v-if="t.qmap.get(c.p.name)" class="fquiet" :data-q="'q:' + c.p.name"><div class="fqh"><span>{{ t.qmap.get(c.p.name)!.length }} quiet</span></div><div v-for="q in t.qmap.get(c.p.name)" :key="q.id" class="fqr"><i class="fdot" /><button type="button" @click="pick(q.id)">{{ q.name }}</button><span>{{ q.row.tasks?.length ? "All done" : "No task list" }}</span></div></div>
-              </div>
-            </template>
-            <div v-if="t.quiet.length" class="fquiet" :data-q="'q:' + t.r.id"><div class="fqh"><span>{{ t.quiet.length }} quiet</span></div><div v-for="q in t.quiet" :key="q.id" class="fqr"><i class="fdot" /><button type="button" @click="pick(q.id)">{{ q.name }}</button><span>{{ q.row.tasks?.length ? "All done" : "No task list" }}</span></div></div>
-          </div>
-        </section>
-      </div>
-    </div>
+  <section ref="host" :class="['fm', 'fm-fiber', { pre: !ready || !lit, narrow }]" aria-label="2D map: agents by team" :style="{ '--cover': (cover ?? 0) + 'px', '--cw': CW + 'px' }" @pointerdown.capture="onDown" @pointermove.capture="onMove" @wheel.capture="onWheel" @click.capture="swallow" @dblclick="onDbl">
+    <!-- the dotted canvas, under everything; applyDots() places its tiles -->
+    <svg ref="dots" class="fdots" aria-hidden="true">
+      <defs>
+        <pattern id="fm-dots" patternUnits="userSpaceOnUse" width="20" height="20"><circle cx="10" cy="10" r=".75" /></pattern>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#fm-dots)" />
+    </svg>
+    <VueFlow id="agentnet-map" class="fst" :min-zoom="KMIN" :max-zoom="KMAX" :zoom-on-scroll="false" :pan-on-scroll="false" :zoom-on-double-click="false" :prevent-scrolling="true" :nodes-draggable="false" :nodes-connectable="false" :elements-selectable="false" :disable-keyboard-a11y="true" :fit-view-on-init="false">
+      <!-- both slots only place a component: what changes on the map renders inside it, not with the pane -->
+      <template #zoom-pane><MapLines /></template>
+      <template #node-m="{ id, data }"><MapNode :id="id" :kind="data.k" /></template>
+    </VueFlow>
+    <div class="fshield" aria-hidden="true" />
     <!-- the peek stays mounted with its last content and only its `on` class flips, so it leaves on the same frame as the rest -->
     <div v-if="shown && peek" ref="pop" :class="['fpop', { on: hover?.on }]" :style="{ left: shown.x + 'px', top: shown.y + 'px', '--ox': shown.ox }" role="tooltip" :aria-hidden="hover?.on ? undefined : 'true'" @pointerenter="popIn" @pointerleave="popOut">
       <TrailPeek :row="peek.row" />
       <dl><template v-for="r in peek.rows" :key="r[0]"><dt>{{ r[0] }}</dt><dd>{{ r[1] }}</dd></template></dl>
     </div>
-    <button v-if="!phone || view.k !== 1" type="button" class="fit" aria-label="Fit map to view" @click="refit">Fit</button>
-    <div v-show="!sheetOpen" ref="stripEl" class="fstrip"><b>Recent</b><span v-for="(m, i) in stripItems" :key="m.id ?? i" :class="['m', { fly: i === 0 && !!flight }]"><i class="g" :style="{ background: kindOf(m.kind)[0] }" :title="m.kind" />{{ strip(m.from) }} → {{ strip(m.to) }}<template v-if="!phone"> · {{ m.subject ?? m.body }}</template></span><span v-if="!recent.length" class="m">No messages yet</span></div>
+    <button type="button" class="fit" aria-label="Fit map to view" @click="refit">Fit</button>
   </section>
 </template>
 
 <style scoped>
-/* A calm tree. Layers: plain canvas < thin lines, rings and the message beam < team nodes and cards. */
-.fm{--cv:#161618;--cd:#1e1e21;--cdl:rgba(255,255,255,.1);--ts:60%;--tl:62%;--fiber:color-mix(in srgb,var(--ink) 26%,var(--cv));--hv-d:.22s;--hv-e:cubic-bezier(.2,.8,.2,1);position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;border:1px solid var(--line);border-radius:16px;background:var(--cv)}
-/* stacking inside the stage, bottom to top: team fields, lines + rings + message beam (z 1), then team nodes, cards and quiet folds (z 2) */
-.ffib{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:1}
-.frg-h,.fcard,.fquiet{position:relative;z-index:2}
-/* thin lines with soft corners; a team's lines take a pale step of its colour. Focus is an overlay that fades in, never a recolour. */
-.fb{fill:none;stroke:var(--fiber);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:opacity .3s ease}
-.fb.q{opacity:.45}
-.fb.tm,.fport.tm{--tc:color-mix(in srgb,hsl(var(--th) var(--ts) var(--tl)) 62%,var(--cv))}
-.fb.tm{stroke:var(--tc)}
-.fbo{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:0;transition:opacity var(--hv-d) var(--hv-e)}
-.fbo.hot{stroke:color-mix(in srgb,var(--ink) 75%,var(--cv))}.fbo.sel{stroke:var(--sel);stroke-width:2.5}
-.fbo.on{opacity:1}
-.fport{fill:var(--fiber)}
-.fpo{opacity:0;transition:opacity var(--hv-d) var(--hv-e)}
-.fpo.hot{fill:color-mix(in srgb,var(--ink) 75%,var(--cv))}.fpo.sel{fill:var(--sel)}
-.fpo.on{opacity:1}
-.fport.tm{fill:var(--tc)}
-.fport.ent,.fpo.ent{visibility:hidden} /* a dot only where a line leaves a card; the end runs into the card's edge */
-/* the work pulse: one short streak (a bright head on a soft tail) leaves the boss, runs the line with a strong ease-in-out and
-   fades into the card; then the line rests. Two animations, so the easing covers the whole run and the fade stays linear. */
-.ffl{--n:14px;fill:none;stroke:color-mix(in srgb,var(--on) 82%,#fff);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:var(--n) 99999px;stroke-dashoffset:var(--n);opacity:0;animation:fm-run 3.2s cubic-bezier(.65,0,.35,1) infinite,fm-show 3.2s linear infinite}
-.ffl.t{--n:46px;stroke-opacity:.4}
-@keyframes fm-run{0%{stroke-dashoffset:var(--n)}41%,100%{stroke-dashoffset:calc(var(--n) - var(--L) - 48px)}}
-@keyframes fm-show{0%{opacity:0}4%,33%{opacity:1}40%,100%{opacity:0}}
-.fb.gone,.fport.gone{animation:fm-out .22s cubic-bezier(.2,.8,.2,1) forwards}
-@keyframes fm-out{to{opacity:0}}
-.pre .fst,.pre .ffib{opacity:0}
-/* a message: one beam in its kind's colour, bright at the tip and fading to nothing at the tail, over a soft wider copy of itself */
-.beam{--tip:color-mix(in srgb,var(--k) 35%,#fff)}
-.bt{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.bt.soft{stroke-width:7;stroke-opacity:.22}
-.beam .b0{stop-color:var(--k);stop-opacity:0}.beam .b1{stop-color:var(--k);stop-opacity:.75}.beam .b2{stop-color:var(--tip);stop-opacity:1}
-.fst{position:absolute;left:0;top:0;transform-origin:0 0;padding:0;box-sizing:border-box}
-.fdir{display:flex;justify-content:center;margin-bottom:40px}
-.frgs{display:flex;flex-wrap:wrap;justify-content:center;gap:28px 20px;align-items:flex-start}
-/* a team is a node in the tree: its agents hang under it. A faint field in its colour shows on hover and when picked. */
-.frg{--tc:hsl(var(--th,0) var(--ts) var(--tl));position:relative;border-radius:22px;padding:10px;min-width:0;cursor:pointer}
-.frg::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:color-mix(in srgb,var(--tc) 7%,transparent);opacity:0;transition:opacity var(--hv-d) var(--hv-e)}
-.frg.lit::before{opacity:1}
-.frg.sel::before{opacity:1;box-shadow:inset 0 0 0 1.5px var(--sel)}
-.frg.open{--tc:var(--fiber);cursor:default}
-.frg.open::before{display:none}
-.frg-h{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:3px 8px;margin:0 0 12px;width:300px;box-sizing:border-box;padding:9px 14px 10px;border:0;border-radius:16px;background:color-mix(in srgb,var(--tc) 12%,var(--cd));box-shadow:0 0 0 .75px color-mix(in srgb,var(--tc) 22%,var(--cdl)),var(--nd);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
-.frg-h:disabled{cursor:default}
-.frg-h:focus-visible{outline:2px solid var(--sel);outline-offset:3px}
-.fti{color:var(--tc)}
-.ftn{min-width:0;font-weight:600;font-size:14px;line-height:18px;overflow-wrap:anywhere}
-.fw{display:inline-block;max-width:100%;margin-right:.26em;will-change:transform}
-.fw:last-child{margin-right:0}
-.fcnt{font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap}
-.fcnt em{font-style:normal;color:var(--on);margin-right:8px}
-.fgoal{grid-column:1/-1;margin:0;color:var(--muted);font-size:12px;line-height:16px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.ftree{display:flex;flex-direction:column;gap:12px;padding-left:36px}
-.fkids{display:flex;flex-direction:column;gap:12px;padding-left:36px}
-.fst .fcard{width:300px}
-.fdot{width:6px;height:6px;border-radius:50%;background:var(--off);flex:none}
-.fquiet{width:300px;box-sizing:border-box;border-radius:16px;padding:9px 12px;background:color-mix(in srgb,var(--cd) 55%,var(--cv));box-shadow:0 0 0 .75px var(--cdl);display:flex;flex-direction:column;gap:5px;font-size:12.5px;cursor:default}
-.fqh{font-weight:550;font-size:12px;line-height:1;color:var(--muted)}
-.fqr{display:flex;align-items:center;gap:8px}.fqr span:last-child{margin-left:auto;color:var(--muted)}
-.fqr button{border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;padding:0;text-align:left}
-.fqr button:focus-visible{outline:2px solid var(--sel);outline-offset:2px;border-radius:4px}
+/* A calm tree. Layers: plain canvas < team fields < thin lines, rings and the message beam < team name cards, cards and quiet folds. */
+.fm{--cv:#161618;--cd:#1e1e21;--cdl:rgba(255,255,255,.1);--ts:60%;--tl:62%;--fiber:color-mix(in srgb,var(--ink) 26%,var(--cv));--dot:color-mix(in srgb,var(--ink) 23%,var(--cv));--hv-d:.22s;--hv-e:cubic-bezier(.2,.8,.2,1);position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;border:1px solid var(--line);border-radius:16px;background:var(--cv)}
+.fdots{position:absolute;left:0;top:0;width:calc(100% + 80px);height:calc(100% + 80px);pointer-events:none;will-change:transform;transition:opacity .3s ease}
+.fdots circle{fill:var(--dot)}
+.pre .fdots{opacity:0}
+.fst{position:absolute;inset:0;width:100%;height:100%}
+/* the stage is one compositor layer: a pan or zoom moves it without painting the cards again */
+.fst :deep(.vue-flow__transformationpane){will-change:transform}
+.fst :deep(.vue-flow__node){cursor:default}
+.fshield{position:absolute;inset:0;z-index:2;display:none;cursor:grabbing}
+.fm[data-shield] .fshield{display:block}
+/* Vue Flow sets pointer-events:none inline on a node that is neither selectable nor draggable and has no node listeners; the
+   cards carry their own hover and click, so they take the pointer back (a drag on a card still pans: the pane hears it). */
+.fst :deep(.vue-flow__node){pointer-events:all!important}
+.fst :deep(.vue-flow__node.fm-gone){pointer-events:none!important}
+/* a leaving card waits for its line to go, then fades and shrinks a little */
+.fst :deep(.vue-flow__node.fm-gone>*){animation:fm-out .2s cubic-bezier(.22,1,.36,1) .18s forwards}
+@keyframes fm-out{to{opacity:0;transform:scale(.96)}}
+.pre .fst{opacity:0}
+.fst :deep(.fcard){width:var(--cw)}
 .fpop{position:absolute;z-index:5;width:360px;box-sizing:border-box;padding:12px 14px;border-radius:16px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),0 12px 32px -8px rgba(0,0,0,.35);font-size:12.5px;opacity:0;transform:translateY(4px) scale(.98);transform-origin:var(--ox,left) top;transition:opacity var(--hv-d) var(--hv-e),transform var(--hv-d) var(--hv-e);pointer-events:none}
 .fpop.on{opacity:1;transform:none;pointer-events:auto}
-.fpn{display:block;font-weight:650;font-size:14px;margin-bottom:8px;overflow-wrap:anywhere}
+.fm[data-moving] .fpop{opacity:0;pointer-events:none;transition:none}
 .fpop dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line)}
 .fpop dt{color:var(--muted)}.fpop dd{margin:0;overflow-wrap:anywhere}
 .g{width:7px;height:7px;border-radius:2px;flex:none}
-/* recent messages: a strip as wide as its items, bottom left */
-.fstrip{position:absolute;left:calc(12px + var(--bleed,0px));max-width:calc(100% - 24px - var(--cover,0px) - var(--bleed,0px));bottom:12px;z-index:3;display:flex;gap:18px;align-items:center;height:34px;padding:0 14px;border-radius:10px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);font-size:12px;overflow:hidden;white-space:nowrap}
-.fstrip b{font:600 12px/1 var(--body);color:var(--muted)}
-.fstrip .m{display:flex;align-items:center;gap:6px;flex:none;color:var(--muted)}
-.fstrip .m:first-of-type{color:var(--ink)}
-.fstrip .m.fly{color:var(--ink);font-weight:600}
-.ph .fst{position:relative;flex:none;padding:14px 12px 20px 26px}
-.ph .fstrip{position:sticky;left:auto;right:auto;max-width:none;margin:auto 12px 12px;bottom:12px}
-.ph .frgs{flex-direction:column;flex-wrap:nowrap;gap:20px}
-.ph .frg,.ph .fdir{width:calc(100% - 38px);box-sizing:border-box}
-.ph .frg-h{width:100%}
-.ph .frg{padding:10px 10px 12px}
-.ph .fcard,.ph .fquiet,.ph .fdir .fcard{width:100%}
-.ph .fkids{padding-left:22px}
-.ph.fm{overflow:auto;touch-action:pan-x pan-y;display:flex;flex-direction:column}
-.fit{position:absolute;right:calc(12px + var(--cover,0px));top:12px;z-index:4;height:32px;padding:0 14px;border:0;border-radius:9px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer;transition:box-shadow var(--hv-d) var(--hv-e)}
+.fit{position:absolute;right:calc(12px + var(--cover,0px));top:12px;z-index:6;height:32px;padding:0 14px;border:0;border-radius:999px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer;transition:box-shadow var(--hv-d) var(--hv-e)}
 .fit:hover{box-shadow:0 0 0 .75px var(--muted),var(--nd)}
 .fit:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){.fpop{transform:none}.ffl{display:none}}
+@media (prefers-reduced-motion:reduce){
+  .fpop{transform:none}
+  .fst :deep(.vue-flow__node.fm-gone>*){animation:fm-fade .2s ease forwards}
+}
+@keyframes fm-fade{to{opacity:0}}
 </style>
 <style>
 /* Light steps for the 2D map; unscoped because a scoped rule cannot key off the root theme attribute. */
-:root[data-theme="light"] .fm-fiber{--cv:#fafafa;--cd:#ffffff;--cdl:rgba(0,0,0,.08);--ts:70%;--tl:56%;--nd:0 1px 1px -1px rgba(0,0,0,.1),0 1px 3px rgba(0,0,0,.06);--fiber:color-mix(in srgb,var(--ink) 22%,var(--cv))}
+:root[data-theme="light"] .fm-fiber{--dot:color-mix(in srgb,var(--ink) 24%,var(--cv));--cv:#fafafa;--cd:#ffffff;--cdl:rgba(0,0,0,.08);--ts:70%;--tl:56%;--nd:0 1px 1px -1px rgba(0,0,0,.1),0 1px 3px rgba(0,0,0,.06);--fiber:color-mix(in srgb,var(--ink) 22%,var(--cv))}
 .fm-fiber{--nd:0 1px 2px rgba(0,0,0,.35)}
 :root[data-theme="light"] .fm-fiber .beam{--tip:color-mix(in srgb,var(--k) 80%,#000)}
 </style>

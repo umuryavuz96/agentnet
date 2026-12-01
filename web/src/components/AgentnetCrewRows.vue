@@ -17,7 +17,7 @@ const flat = (t: CrewNode[], d = 0): { n: CrewNode; d: number }[] => t.flatMap((
 const liveRows = computed(() => flat(tree.value));
 const off = computed(() => { const o: CrewNode[] = []; const w = (t: CrewNode[]) => t.forEach((n) => { if (isOff(n)) o.push(n); w(n.kids); }); w(tree.value); return o; });
 const open = ref(false);
-const line = (n: CrewNode) => (!n.row ? "Not running" : n.state === "working" ? phrase(n.row.action ?? n.row.lastTool) || "Working" : n.state === "blocked" ? "Blocked" : n.state === "waiting" ? "Waiting for you" : "Idle");
+const line = (n: CrewNode) => (!n.row ? "Not running" : n.state === "working" ? n.row.waitingOn || phrase(n.row.action ?? n.row.lastTool) || "Working" : n.state === "blocked" ? "Blocked" : n.state === "waiting" ? "Waiting for you" : "Idle");
 const usd = (n: number | null | undefined) => (n == null ? "" : "$" + n.toFixed(2));
 const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting: "Waiting", blocked: "Blocked", starting: "Starting" };
 </script>
@@ -37,7 +37,7 @@ const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting
             <b class="cr-nm">{{ brk(n.name) }}</b>
             <span v-if="n.lead" class="cr-chip ring">Lead</span>
             <span v-if="modelShort(n.row?.model)" class="cr-chip">{{ modelShort(n.row?.model) }}</span>
-            <span :class="['cr-w', 's-' + n.state]">{{ WORD[n.state] ?? n.state }}</span>
+            <span :class="['cr-w', 's-' + n.state]">{{ (n.state === "working" && n.row?.waitingOn) || WORD[n.state] || n.state }}</span>
           </span>
           <span class="cr-do">{{ line(n) }}</span>
           <span v-if="ctxView(n.row)" class="cr-m">

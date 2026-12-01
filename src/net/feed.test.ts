@@ -111,13 +111,19 @@ describe("transcript path", () => {
   const cwd = "/Users/x/my.proj", dir = projectDir(cwd);
   mkdirSync(dir, { recursive: true });
   test("slug rule: every non-alphanumeric becomes a dash", () => expect(dir.endsWith("-Users-x-my-proj")).toBe(true));
-  test("session wins, then the pid file, then the newest jsonl", () => {
+  test("session wins, then the pid file", () => {
     writeFileSync(join(dir, "s1.jsonl"), "{}\n"); writeFileSync(join(dir, "s2.jsonl"), "{}\n");
     expect(transcriptFor({ session: "s1", project: cwd, pid: null })).toBe(join(dir, "s1.jsonl"));
     mkdirSync(join(home, "sessions"), { recursive: true }); writeFileSync(join(home, "sessions", "77.json"), JSON.stringify({ sessionId: "s2", cwd }));
     expect(transcriptFor({ session: "gone", project: cwd, pid: 77 })).toBe(join(dir, "s2.jsonl"));
-    expect(transcriptFor({ session: null, project: cwd, pid: null })).toMatch(/s[12]\.jsonl$/);
     expect(transcriptFor({ session: null, project: "/nope", pid: null })).toBeNull();
+  });
+  // The director's folder holds the session from before a reset, and a hook's `claude -p` writes more files there.
+  // Claude Code writes a new session's own file only after its first prompt: until then there is no transcript.
+  test("a session whose file is not there yet gets no other session's file", () => {
+    expect(transcriptFor({ session: "not-written-yet", project: cwd, pid: null })).toBeNull();
+    expect(transcriptFor({ session: "not-written-yet", project: cwd, pid: 424242 })).toBeNull();
+    expect(transcriptFor({ session: null, project: cwd, pid: null })).toBeNull(); // joined, not connected yet
   });
 });
 
@@ -125,6 +131,9 @@ test("stepTitle words", () => {
   expect(stepTitle("Write", { file_path: "/a/b.ts" })).toBe("Writing b.ts");
   expect(stepTitle("mcp__claude-in-chrome__navigate", {})).toBe("Chrome · navigate");
   expect(stepTitle("Bash", { command: "ls", description: "List files" })).toBe("List files");
+  expect(stepTitle("Bash", { command: "git status --short" })).toBe("Using git");
+  expect(stepTitle("Bash", { command: "ls; git log --oneline -3", description: "List the branch" })).toBe("List the branch");
+  expect(stepTitle("Bash", { command: "grep -rn 'git push' docs" })).toBe("Running a command");
 });
 
 test("a step through an MCP connector says which one; agentnet's own tools do not", () => {
@@ -230,4 +239,27 @@ describe("a long tmux paste wrapped in <pasted_content>", () => {
     expect((p.items[0] as { text: string }).text).not.toContain("pasted_content");
     expect(s.pending("a", Date.parse("2026-11-24T10:00:02Z"))).toEqual([]);
   });
+});
+
+test("a pull request link stays whole while secrets in a URL are still filtered", async () => {
+  const { redactText } = await import("./feed");
+  expect(redactText("PR https://github.com/acme/Acme-iOS/pull/1234 is open")).toBe("PR https://github.com/acme/Acme-iOS/pull/1234 is open");
+  expect(redactText("https://user:hunter2pass@host.example/x")).not.toContain("hunter2pass");
+  expect(redactText("https://api.example/v1?token=abcd1234efgh&page=2")).toBe("https://api.example/v1?token=•••&page=2");
+  expect(redactText("https://hooks.example/services/T0/B0/aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY")).toBe("https://hooks.example/services/T0/B0/•••");
+});
+
+// the shapes that reached the chat cut ("https://github.•••" is the one the owner saw): each must arrive whole
+test("GitHub and Notion links arrive whole in every shape; the same ids elsewhere are still filtered", async () => {
+  const { redactText } = await import("./feed");
+  const sha = "0123456789abcdef0123456789abcdef01234567", repo = "github.com/Acme-Corp/Acme-iOS-App";
+  for (const url of [
+    `https://${repo}/pull/1234`, `https://${repo}/pull/1234/files`, `https://${repo}/pull/1234#discussion_r1234567890`, `https://${repo}/pull/1234?w=1`,
+    `http://www.${repo}/pull/1234`, `${repo}/pull/1234`, `www.${repo}/pull/1234/files`,
+    `https://${repo}/commit/${sha}`, `https://${repo}/pull/12/commits/${sha}`, `https://${repo}/blob/${sha}/Sources/AppDelegate.swift`,
+    "https://www.notion.so/acme/Quarterly-Plan-0123456789abcdef0123456789abcdef",
+  ]) expect(redactText(`see ${url} now`)).toBe(`see ${url} now`);
+  for (const text of [`https://example.com/commit/${sha}`, `https://example.com/x/Plan-${sha.slice(0, 32)}`, `token ${sha}`, `https://${repo}/settings/${"aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY"}`])
+    expect(redactText(text)).toContain("•••");
+  expect(redactText(`https://user:hunter2pass@github.com/o/r/commit/${sha}`)).not.toContain(sha);
 });

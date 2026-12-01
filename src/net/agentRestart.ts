@@ -1,0 +1,156 @@
+// Two controls for one running agent. Reload plugins types /reload-plugins into its pane. Restart stops its session and
+// starts the same command again under the same name, resuming its own conversation: same agent, boss, team and mail.
+// Both act only on the tmux session that holds the agent's own process.
+import { existsSync, mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { ROOT } from "../core/config";
+import { db } from "../core/db";
+import { logEvent } from "../core/logger";
+import { clearActivity } from "./activity";
+import { transcriptSlug } from "./director";
+import { holdUnread } from "./liveness";
+import { clearPermits } from "./permits";
+import { holdAgent, isHeld, releaseHold } from "./restartHold";
+import { argvHead, keptArgs, readProc, startScript, type Proc } from "./rootRestart";
+import { byName, NAME_RE, wakeByName } from "./routes";
+import { emit, flush, get } from "./store";
+import { cleanOutput, cwdOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, sessionOf, type Tmux } from "./windows";
+
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+/** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
+ *  would send it. Dim text in the box is Claude Code's own hint. */
+export function inputReady(screen: string): boolean {
+  const lines = screen.split("\n"), bare = (l = "") => l.replace(ANSI, "");
+  for (let i = lines.length - 2; i > 0; i--) {
+    if (!bare(lines[i]).startsWith("❯")) continue;
+    const typed = bare(lines[i]!.replace(/\x1b\[2m.*?(\x1b\[(0|22)?m|$)/g, "")).slice(1).trim();
+    return !typed && bare(lines[i - 1]).startsWith("───") && bare(lines[i + 1]).startsWith("───");
+  }
+  return false;
+}
+
+/** The first prompt of a restarted agent. It must be there: resumed without one, Claude Code can stop at a question about
+ *  the old, large context, and nobody sits at an agent's terminal. */
+export const RESUME_PROMPT = "agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.";
+
+/** The argv the agent was started with, resuming `session`, with the model it runs now. The prompt goes first, so no
+ *  variadic flag swallows it. */
+export function resumeArgv(argv: string[], session: string, model: string | null): string[] {
+  const head = argvHead(argv), args = keptArgs(argv.slice(head));
+  if (model) {
+    const i = args.findIndex((a) => a === "--model" || a.startsWith("--model="));
+    if (i < 0) args.push("--model", model); else args.splice(i, args[i] === "--model" ? 2 : 1, "--model", model);
+  }
+  return [...argv.slice(0, head), RESUME_PROMPT, ...args, "--resume", session];
+}
+
+/** Is the conversation saved where `claude --resume` of this process would look? */
+export const hasConversation = (env: Record<string, string>, cwd: string, session: string): boolean =>
+  existsSync(join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "projects", transcriptSlug(cwd), `${session}.jsonl`));
+
+export interface AgentDeps {
+  tmux: Tmux; ppid: (p: number) => number | null; alive: (pid: number) => boolean; proc: (pid: number) => Proc | null; cwd: (pid: number) => string | null;
+  transcript: typeof hasConversation; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
+}
+const real: AgentDeps = {
+  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: hasConversation, sleep: (ms) => Bun.sleep(ms), now: Date.now,
+  alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
+  force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
+};
+
+export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "failed"; detail: string }
+const no = (code: Refusal["code"], detail: string): Refusal => ({ ok: false, code, detail });
+
+/** The live agent, its process and the tmux session that holds that process. */
+function target(name: string, d: AgentDeps) {
+  const row = NAME_RE.test(name) ? byName(name) : null, snap = row ? get(row.id) : null;
+  if (!row || !snap || snap.life !== "live") return no("not-found", "No live agent by that name.");
+  if (isHeld(row.id)) return no("busy", `${name} is restarting already.`);
+  const pid = snap.pid;
+  if (!pid || pid <= 1 || !d.alive(pid)) return no("not-running", `${name} has no running process.`);
+  const session = paneSessionOf(pid, d.tmux, d.ppid);
+  const own = name === "root" ? !!session && (!isAgentSession(session) || session === LEGACY_ROOT || session === "agentnet-root") : session === sessionOf(name);
+  if (!session || !own) return no("not-in-tmux", `${name} does not run in a tmux session of its own, so agentnet cannot reach it.`);
+  return { ok: true as const, id: row.id, snap, pid, session };
+}
+
+/** Type /reload-plugins into the agent's running session. Mid-turn, Claude Code queues it until the turn ends. */
+export async function reloadPlugins(name: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true; session: string } | Refusal> {
+  const d: AgentDeps = { ...real, ...deps }, t = target(name, d);
+  if (!t.ok) return t;
+  const pane = `=${t.session}:`, screen = d.tmux.run(["capture-pane", "-p", "-e", "-t", pane]);
+  if (screen.code !== 0 || !inputReady(screen.out)) return no("input-busy", `${name}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.`);
+  const key = (args: string[]) => d.tmux.run(["send-keys", "-t", pane, ...args]).code === 0;
+  const typed = key(["-l", "/reload-plugins"]);
+  await d.sleep(300); // the command menu opens first
+  if (!typed || !key(["Enter"])) return no("failed", "tmux refused the keys.");
+  logEvent("info", "agentnet: reload plugins typed", { agent: name, session: t.session });
+  return { ok: true, session: t.session };
+}
+
+const STOP_MS = 15_000, FORCED_MS = 3_000, HELLO_MS = 120_000, POLL_MS = 500;
+export type Restarted = { state: "done" } | { state: "failed"; detail: string };
+
+/** Check that the agent can be restarted, then do it in the background. `by` goes into the log. */
+export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
+  if (name === "root") return no("director", "The director has its own restart (Restart fresh).");
+  const d: AgentDeps = { ...real, ...deps }, t = target(name, d);
+  if (!t.ok) return t;
+  const { id, pid, session } = t, conversation = t.snap.session, proc = d.proc(pid), cwd = d.cwd(pid);
+  if (!proc || !cwd) return no("failed", "Could not read how the agent was started. Nothing was stopped.");
+  if (!conversation || !d.transcript(proc.env, cwd, conversation)) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
+
+  holdAgent(id, pid);
+  logEvent("info", "agentnet: agent restart asked", { by, agent: name, session, pid, conversation });
+  const end = (detail?: string): Restarted => {
+    releaseHold(id); wakeByName(name);
+    logEvent(detail ? "error" : "info", detail ? "agentnet: agent restart failed" : "agentnet: agent restarted", { by, agent: name, session, ...(detail ? { detail } : {}) });
+    return detail ? { state: "failed", detail } : { state: "done" };
+  };
+  /** The old process is stopped and no new one runs: the card goes, unread mail waits for a respawn. */
+  const lost = (detail: string): Restarted => {
+    holdUnread(id, d.now());
+    emit({ agent: id, type: "AgentGone", data: { reason: "restart_failed" }, source: "service", ts: d.now() }); flush();
+    return end(detail);
+  };
+
+  const run = async (): Promise<Restarted> => {
+    // 1. stop the old process
+    const gone = async (ms: number) => { for (const until = d.now() + ms; d.alive(pid) && d.now() < until; ) await d.sleep(200); return !d.alive(pid); };
+    d.tmux.run(["kill-session", "-t", `=${session}`]);
+    if (!(await gone(STOP_MS))) { d.force(pid); if (!(await gone(FORCED_MS))) return end("The old process did not stop, so no second one was started."); }
+    const life = get(id)?.life;
+    if (life !== "live") return end("The agent was closed while it stopped. Nothing was started.");
+
+    // 2. its turn is over; what it was handed and never opened is delivered again
+    db().run("UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'", [id]);
+    clearActivity(name); clearPermits(name);
+    emit({ agent: id, type: "AgentRestarted", data: { by }, source: "service", ts: d.now() }); flush();
+
+    // 3. the same command in the same environment (env -i + a one-shot 0600 script, as for the director)
+    const dir = join(ROOT, "run", "restart"), script = join(dir, `${name}-${d.now()}.sh`);
+    mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
+    writeFileSync(script, startScript(resumeArgv(proc.argv, conversation, t.snap.model), proc.env), { mode: 0o600 });
+    const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
+    const target = `=${session}:`;
+    const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", cwd, "sh", "-c", command,
+      ";", "set-option", "-t", target, "remain-on-exit", "on", ";", "set-option", "-w", "-t", target, "automatic-rename", "off"]);
+    const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
+    if (r.code !== 0) { drop(); return lost("tmux could not start the session."); }
+
+    // 4. back when it says hello
+    for (const until = d.now() + HELLO_MS; d.now() < until; ) {
+      await d.sleep(POLL_MS);
+      if (!isHeld(id)) return end();
+      const alive = d.tmux.run(["display-message", "-p", "-t", target, "#{pane_dead} #{pane_dead_status}"]).out.startsWith("0");
+      if (!alive) {
+        const out = cleanOutput(d.tmux.run(["capture-pane", "-p", "-S", "-40", "-t", target]).out, 600);
+        d.tmux.run(["kill-session", "-t", `=${session}`]); drop();
+        return lost(`The new process exited at once: ${out || "no output"}`);
+      }
+    }
+    return end(`${name} did not report back in ${HELLO_MS / 1000} s. Open its window to see why.`);
+  };
+  return { ok: true, session, done: run().catch((e) => lost((e as Error).message)) };
+}

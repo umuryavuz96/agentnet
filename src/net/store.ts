@@ -45,6 +45,7 @@ export function ensureSchema() {
   try { db().run("ALTER TABLE agents ADD COLUMN standing INTEGER NOT NULL DEFAULT 0"); } catch { /* fresh or already added */ } // never auto-finished (finish.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN keep_list TEXT"); } catch { /* fresh or already added */ } // the agent's keep tool: [{pid?, port?, reason}]
   try { db().run("ALTER TABLE agents ADD COLUMN pending_kill_at INTEGER"); } catch { /* fresh or already added */ } // finish.ts: session kill due (sweep.ts)
+  try { db().run("ALTER TABLE agents ADD COLUMN permission_mode TEXT"); } catch { /* fresh or already added */ } // claude --permission-mode it was spawned with; kept by a respawn
   for (const col of ["options", "answer", "answer_tone"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE messages ADD COLUMN subject TEXT"); } catch { /* fresh table has it; the live table from 2026-11-07 did not */ }
 }
@@ -59,18 +60,30 @@ export interface Task { id: number; text: string; status: "pending" | "in_progre
 export type BgKind = "subagent" | "shell" | "monitor";
 export type BgState = "running" | "done" | "failed" | "killed";
 /** `cmd` is set when the label began as a raw command (no description): the label may later become a plain-English sentence. */
-export interface BgRow { id: string; kind: BgKind; label: string; cmd?: string; state: BgState; startedAt: number; endedAt: number | null }
+/** `session` is the session that started it; `lost`: that session ended and no end of the job was heard (jobtail.ts). */
+/** `seenAt`: when the session last said a running row is still running. */
+export interface BgRow { id: string; kind: BgKind; label: string; cmd?: string; state: BgState; startedAt: number; endedAt: number | null; session?: string; lost?: boolean; seenAt?: number }
 export const BG_KINDS: BgKind[] = ["subagent", "shell", "monitor"], BG_STATES: BgState[] = ["running", "done", "failed", "killed"];
 export const BG_KEEP_MS = 2 * 60_000, BG_MAX = 12;
+/** A row still "running" this long after it was last said to run has most likely lost its end signal (the web dims it as stale at the same age): it no
+ *  longer keeps its agent busy. */
+export const BG_STALE_MS = 60 * 60_000;
 /** A cron job the agent made with CronCreate (session-only: it dies with the session and expires after 7 days). */
 export interface ScheduleRow { id: string; cron: string; prompt: string; recurring: boolean; createdAt: number }
 export const SCHEDULE_MAX = 20;
+/** The rows left when a session ends: its shells, the running ones closed as lost, so the chat can say what became of
+ *  them. Subagents and monitors die with the session and leave. */
+const endSession = (rows: BgRow[] | undefined, at: number): BgRow[] =>
+  (rows ?? []).filter((b) => b.kind === "shell" && (b.state === "running" || at - (b.endedAt ?? at) < BG_KEEP_MS))
+    .map((b) => (b.state === "running" ? { ...b, state: "killed", lost: true, endedAt: at } : b));
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
 export interface Snapshot {
-  id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; project: string | null;
+  id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
   spawnedAt: number; session: string | null; pid: number | null; version: string | null; connectedAt: number | null;
   life: Life; lifeSince: number; goneReason: string | null;
   state: Activity; stateSince: number;
+  /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
+  waitingOn?: string | null;
   turn: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns: number;
   action: { tool: string; target: string | null; at: number } | null;
   lastTool: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
@@ -93,6 +106,16 @@ export interface Snapshot {
 }
 export interface Event { type: string; ts: number; data: Record<string, unknown>; source: Source; seq?: number; v?: number }
 
+/** What a live agent with no open turn waits on, from its running background rows; null when nothing keeps it busy. A gone
+ *  agent, a blocked one and one that waits for input are never busy this way. */
+export function waitingOn(s: Pick<Snapshot, "life" | "turn" | "state" | "bg" | "reported">, now: number): string | null {
+  if (s.life !== "live" || s.turn || s.state === "waiting" || s.state === "blocked" || s.reported?.blockedOn) return null;
+  const run = (s.bg ?? []).filter((b) => b.state === "running" && now - (b.seenAt ?? b.startedAt) < BG_STALE_MS);
+  if (!run.length) return null;
+  const kind = run.every((b) => b.kind === run[0]!.kind) ? run[0]!.kind : "job";
+  return `Waiting on ${run.length} ${kind}${run.length === 1 ? "" : "s"}`;
+}
+
 const str = (x: unknown) => (typeof x === "string" ? x : null);
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const FINISHED_KEEP = 64;
@@ -104,7 +127,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   const d = e.data, at = e.ts;
   if (!s) {
     if (e.type !== "AgentSpawned") return null;
-    return { id: String(d.id), name: String(d.name), gen: num(d.gen) ?? 1, job: str(d.job), boss: str(d.boss), model: str(d.model), effort: str(d.effort), soul: str(d.soul), goal: str(d.goal), audit: str(d.audit), compactWindow: num(d.compactWindow), project: str(d.project),
+    return { id: String(d.id), name: String(d.name), gen: num(d.gen) ?? 1, job: str(d.job), boss: str(d.boss), model: str(d.model), effort: str(d.effort), soul: str(d.soul), goal: str(d.goal), audit: str(d.audit), compactWindow: num(d.compactWindow), project: str(d.project), permissionMode: str(d.permissionMode),
       spawnedAt: at, session: null, pid: null, version: null, connectedAt: null, life: "starting", lifeSince: at, goneReason: null, state: "idle", stateSince: at,
       turn: null, turns: 0, action: null, lastTool: null, reported: null, tasks: [], context: null, cost: null, weekly: null, lastMsg: null, lastReport: null, window: null, lastEventAt: at, seq: 0, v: 0 };
   }
@@ -123,11 +146,17 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     n.reported = rep;
   }
   switch (e.type) {
-    case "AgentConnected": n.session = str(d.session) ?? n.session; n.pid = num(d.pid) ?? n.pid; n.version = str(d.version) ?? n.version; n.connectedAt = at; n.model = str(d.model) ?? n.model; life("live"); break;
+    case "AgentConnected": {
+      const pid = num(d.pid);
+      if (s.pid && pid && pid !== s.pid) n.bg = endSession(n.bg, at); // a new process: what the old one ran is not watched any more
+      else if (pid && pid === s.pid) n.bg = n.bg?.map(({ lost, ...b }) => (lost ? { ...b, state: "running", endedAt: null } : b)); // gone in error: the same process is back
+      n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; n.version = str(d.version) ?? n.version; n.connectedAt = at; n.model = str(d.model) ?? n.model; life("live"); break;
+    }
     case "AgentStopping": life("stopping"); break;
-    case "AgentGone": n.bg = []; n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
+    case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
+    case "AgentGone": n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
     case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; break;
-    case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; state("working"); break;
+    case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; n.model = str(d.model) ?? n.model; state("working"); break;
     case "ToolStarted": n.action = { tool: String(d.tool), target: str(d.target), at }; if (n.turn) n.turn.tools++; if (!n.reported?.blockedOn) state("working"); break;
     case "ToolFinished": n.lastTool = { tool: String(d.tool), target: str(d.target), ok: d.ok !== false, ms: num(d.ms), at }; if (n.action?.tool === d.tool || !n.action?.tool) n.action = null; if (!n.reported?.blockedOn) state("working"); break;
     case "TurnEnded": n.turn = null; n.action = null; state("idle"); if (num(d.usd) != null) n.cost = num(d.usd); break;
@@ -147,8 +176,11 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       // d.raw: the label is the command itself (no description given). The row keeps it as `cmd`; a later event that repeats the same command must not undo the summary sentence.
       const cmd = d.raw === true && str(d.label) ? str(d.label)!.slice(0, 120) : prevRow?.cmd;
       const label = cmd && str(d.label) === cmd && prevRow ? prevRow.label : str(d.label) ?? prevRow?.label ?? kind;
-      const row: BgRow = { id, kind, label: label.slice(0, 120), ...(cmd ? { cmd } : {}), state, startedAt: prevRow?.startedAt ?? num(d.startedAt) ?? at, endedAt: state === "running" ? null : prevRow?.endedAt ?? num(d.endedAt) ?? at };
-      if (prevRow && prevRow.state !== "running" && state === "running") break; // a late "running" never revives a finished row
+      const session = prevRow ? prevRow.session : n.session ?? undefined; // the session that started it
+      const resumed = d.resumed === true && state === "running" && !!prevRow && prevRow.state !== "running"; // a message woke an ended agent
+      if (prevRow && prevRow.state !== "running" && state === "running" && !resumed) break; // a late "running" never revives a finished row
+      const seenAt = resumed ? undefined : state === "running" && prevRow ? at : prevRow?.seenAt;
+      const row: BgRow = { id, kind: prevRow?.kind ?? kind, label: label.slice(0, 120), ...(cmd ? { cmd } : {}), ...(session ? { session } : {}), state, startedAt: resumed ? at : prevRow?.startedAt ?? num(d.startedAt) ?? at, endedAt: state === "running" ? null : prevRow?.endedAt ?? num(d.endedAt) ?? at, ...(seenAt ? { seenAt } : {}) };
       const rest = (n.bg ?? []).filter((b) => b.id !== id && (b.state === "running" || at - (b.endedAt ?? at) < BG_KEEP_MS));
       n.bg = [...rest, row].sort((a, b) => a.startedAt - b.startedAt).slice(-BG_MAX);
       break;
@@ -167,6 +199,12 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;
     default: break;
   }
+  // Claude Code wakes an agent when its background job ends, so a turn that ended on a running job is not idle. Settled
+  // after every event, so no writer of `state` above has to know about background work.
+  const wait = waitingOn(n, at);
+  if (wait) { state("working"); n.stateSince = s.waitingOn ? s.stateSince : at; }
+  else if (s.waitingOn && !n.turn && n.state === "working") state("idle");
+  if (wait || s.waitingOn) n.waitingOn = wait;
   foldJob(n, e); // jobs, steps, asks and the `tasks` view (also the old TaskAdded / TaskStarted / TaskDone)
   return n;
 }

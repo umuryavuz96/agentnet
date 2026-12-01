@@ -16,7 +16,7 @@
   {
     "id": "agentnet-usage-guard",
     "name": "Stop heavy work near the usage limit",
-    "about": "Blocks new agents, sub-agent tool calls and long builds when a Claude usage window (5-hour or weekly) is at 90% or more, so chat keeps working. Reads agentnet's usage data; with no fresh data it lets everything through. Touch the override file it names to allow heavy work for 2 hours.",
+    "about": "Blocks new agents, sub-agent tool calls and long builds when a Claude usage window (5-hour or weekly) reaches its stop line (agentnet's routing config, 95% by default), so chat keeps working. Reads agentnet's usage data; with no fresh data it lets everything through. Touch the override file it names to allow heavy work for 2 hours.",
     "category": "Before a tool runs",
     "event": "PreToolUse",
     "matcher": null,
