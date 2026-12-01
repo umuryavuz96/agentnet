@@ -44,9 +44,6 @@ const qids = computed(() => {
   const of = (type: "choices" | "review", from: number) => all.filter((b) => b.type === type).map((b, n): [unknown, string] => [b, `${props.item}/${from + n}`]);
   return new Map<unknown, string>([...of("choices", 0), ...of("review", REVIEW_QID)]);
 });
-/** The questions of this reply that wait: the first one says how many. */
-const waiting = computed(() => (props.item && props.canSend && props.answer == null ? [...qids.value].filter(([b, id]) => (b as { type: string }).type === "choices" && props.tapped?.[id] === undefined).map(([, id]) => id) : []));
-const asks = (id: string | undefined) => (id && id === waiting.value[0] ? waiting.value.length : 0);
 const SMALL = new Set(["card", "stats", "checklist", "steps"]);
 /** Which blocks of a group take the full row: the large types, and a small one left without a neighbour. */
 function fullRow(blocks: { type: string }[]): boolean[] {
@@ -126,7 +123,7 @@ async function onClick(e: MouseEvent) {
           <div v-if="p.kind === 'md'" class="ac-md" v-html="renderMd(p.text, mentionNames, known, links)" />
           <ChatSandbox v-else-if="p.kind === 'html'" :html="p.html" :answer="answer" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" />
           <div v-else class="cb-ui">
-            <ChatBlock v-for="(b, j) in p.blocks" :key="i + ':' + j" :keys="known" :class="{ 'cb-full': fullRow(p.blocks)[j] }" :block="b" :answer="answer" :qid="item ? qids.get(b) : undefined" :tapped="tapped?.[qids.get(b) ?? '']" :asks="asks(qids.get(b))" @answer="(q, s) => emit('answer', q, s)" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" />
+            <ChatBlock v-for="(b, j) in p.blocks" :key="i + ':' + j" :keys="known" :class="{ 'cb-full': fullRow(p.blocks)[j] }" :block="b" :answer="answer" :qid="item ? qids.get(b) : undefined" :tapped="tapped?.[qids.get(b) ?? '']" @answer="(q, s) => emit('answer', q, s)" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" />
           </div>
         </template>
       </div>

@@ -2,19 +2,24 @@
 // PermissionRequest (Claude Code shows its terminal dialog meanwhile and the first answer wins), posts the ask here and
 // long-polls it. Only an answer from the owner's panel route settles it; this module never decides by itself. A terminal
 // answer, a stopped turn or a plugin that stops polling takes the ask away. Memory only.
-// A `terminal` ask is a notice: Claude Code lets only a person at the terminal allow that prompt, so its one option is No.
+// A `terminal` ask is a notice: Claude Code lets only a person at the terminal answer that prompt. Its one option is No,
+// until the session's tmux pane shows a dialog that can be read (paneDialog.ts): then it holds that dialog's choices, and
+// a tap presses the choice in the pane (ownerChat.ts).
 import { redactText, stepTitle } from "./feed";
+import { switchesMode, type PaneAsk } from "./paneDialog";
 
-export interface PermitOption { id: "yes" | "always" | "no"; label: string }
+export interface PermitOption { id: "yes" | "always" | "no" | `pane:${string}`; label: string }
 /** What the chat shows. `detail` is what the call was given; `clipped` says the chat does not hold all of it. */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; since: number }
+export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
 export type Decision = { behavior: "allow"; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
-interface Held { agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void> }
+interface Held { agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
 
 export const DETAIL_MAX = 4_000;
 /** A plugin asks again at once after each wait; one silent this long has ended or lost the call. */
 export const SILENT_MS = 15_000;
 export const NO_WORDS = "The owner said no to this tool call in the agentnet chat.";
+/** How long a pane's dialog is missing before it counts as gone: one look can catch a half drawn screen. */
+export const GONE_AFTER_MS = 1_000;
 const PER_AGENT = 20;
 const held = new Map<string, Held>();
 const subs = new Map<string, Set<() => void>>();
@@ -72,7 +77,7 @@ export function addPermit(agent: string, a: AskInput, now = Date.now()): Permit 
   };
   const mine = [...held].filter(([, h]) => h.agent === agent);
   for (const [id] of mine.slice(0, Math.max(0, mine.length - PER_AGENT + 1))) drop(id);
-  held.set(shown.id, { agent, shown, rules: always?.rules ?? [], decision: null, polled: now, waiting: new Set() });
+  held.set(shown.id, { agent, shown, plain: shown, rules: always?.rules ?? [], decision: null, polled: now, waiting: new Set() });
   told(agent);
   return shown;
 }
@@ -89,6 +94,34 @@ export function permitsOf(agent: string, now = Date.now()): Permit[] {
     if (!h.decision) out.push(h.shown);
   }
   return out;
+}
+/** What the pane of a terminal notice shows now: a dialog, a prompt that cannot be read ("unread"), or none (null). A
+ *  notice that never showed a dialog stays as it is. One that did follows the screen: plain again while the prompt cannot
+ *  be read, and ended once no prompt is on it. */
+export function showPane(id: string, dialog: PaneAsk | "unread" | null, now = Date.now()) {
+  const h = held.get(id);
+  if (!h?.shown.terminal || h.decision) return;
+  if (dialog === null) {
+    if (!h.read) return;
+    h.unseen ??= now;
+    if (now - h.unseen < GONE_AFTER_MS) return;
+    h.decision = { behavior: "deny", message: "The prompt left the terminal." }; // the plugin only reads that it ended, and stops waiting
+  } else if (dialog === "unread") {
+    h.unseen = undefined;
+    if (h.shown === h.plain) return;
+    h.shown = h.plain;
+  } else {
+    h.unseen = undefined; h.read = true;
+    const full = safe(dialog.detail).trim();
+    const shown: Permit = {
+      ...h.shown, pane: true, title: dialog.title, ask: safe(dialog.question), detail: full.slice(0, DETAIL_MAX), clipped: full.length > DETAIL_MAX,
+      options: dialog.options.flatMap((o, n) => (switchesMode(o.label) ? [] : [{ id: `pane:${dialog.hash}:${n}` as const, label: safe(o.label).slice(0, 300) }])),
+    };
+    if (JSON.stringify(shown) === JSON.stringify(h.shown)) return;
+    h.shown = shown;
+  }
+  if (h.decision) for (const f of h.waiting) f();
+  told(h.agent);
 }
 /** The owner's tap. False: the ask is gone or answered, or it has no such option. */
 export function answerPermit(agent: string, id: string, option: string): Permit | null {

@@ -6,12 +6,14 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import type { Env } from "../src/core/http";
 import { LOOP, rootToken } from "./helpers";
+import { fakePane, screen as dialog } from "./fixtures/dialogs/fake";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-permit-"));
 const p = await import("../src/net/permits");
+const { GONE_AFTER_MS } = p;
 const { buildApp, makeFetch } = await import("../src/server");
 const rt = await import("../src/net/routes");
-const { ownerChatRoutes } = await import("../src/net/ownerChat");
+const { ownerChatRoutes, lookAtPane } = await import("../src/net/ownerChat");
 const st = await import("../src/net/store");
 { const { Database } = await import("bun:sqlite"); const { useDatabase } = await import("../src/core/db"); useDatabase(new Database(":memory:")); st._reset(); }
 const f = makeFetch(buildApp());
@@ -169,5 +171,114 @@ describe("a prompt only the terminal answers", () => {
     await reader.cancel();
     expect(buf).toContain('"text":"Waiting at a prompt in its terminal"');
     expect(buf).not.toContain("Waiting for your OK");
+  });
+});
+
+describe("a terminal prompt read from the pane is answered in the chat", () => {
+  const note = { tool: "terminal", terminal: true, reason: "Claude needs your permission to use figma - create_new_file (MCP)" };
+  const raise = async () => (await call("POST", "/api/v1/agentnet/permission", note, mine)).body.id as string;
+  let pane = fakePane(dialog("bash-always"));
+  const tmux = { run: (a: string[]) => { if (a[0] === "send-keys") pane.keys(a.slice(3)); return { code: 0, out: a[0] === "capture-pane" ? pane.text : "" }; } };
+  const api = new Hono<Env>(); ownerChatRoutes(api, { tmux });
+  const tap = async (id: string, option: string, token = OWNER) => {
+    const r = await api.request("/agentnet/agents/pm-1/permission", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ id, option }) });
+    return { status: r.status, detail: ((await r.json()) as any).detail as string | undefined };
+  };
+  const card = (t = Date.now()) => { lookAtPane("pm-1", { tmux }, t); return p.permitsOf("pm-1")[0]; };
+  beforeEach(() => { pane = fakePane(dialog("bash-always")); });
+
+  test("the card shows the dialog and its choices, never a mode switch", async () => {
+    const id = await raise();
+    const shown = card()!;
+    expect(shown).toMatchObject({ id, terminal: true, pane: true, title: "Bash command", ask: "Do you want to proceed?" });
+    expect(shown.detail).toContain("mkdir -p");
+    expect(shown.options.map((o) => o.label)).toEqual(["Yes", "Yes, and don’t ask again for: mkdir *", "No"]);
+    expect(pane.sent).toEqual([]);
+  });
+  test("a tap presses that choice, and the card goes once the dialog has left the screen", async () => {
+    const id = await raise(), always = card()!.options[1]!.id;
+    expect((await tap(id, always)).status).toBe(200);
+    const t = Date.now();
+    expect(pane.entered).toBe("Yes, and don’t ask again for: mkdir *");
+    expect(card(t)?.id).toBe(id); // one look without it is not enough: a screen can be half drawn
+    expect(card(t + GONE_AFTER_MS)).toBeUndefined();
+    expect((await poll(id)).body.state).toBe("answered"); // the plugin stops waiting and does not post it again
+  });
+  test("No in the dialog is pressed the same way", async () => {
+    const id = await raise(), no = card()!.options.at(-1)!;
+    expect(no.label).toBe("No");
+    expect((await tap(id, no.id)).status).toBe(200);
+    expect(pane.entered).toBe("No");
+  });
+  test("a changed screen: nothing pressed, the card says why and shows the new dialog", async () => {
+    const id = await raise(), old = card()!.options[0]!.id;
+    pane = fakePane(dialog("mcp-tool"));
+    expect(await tap(id, old)).toEqual({ status: 409, detail: "The terminal screen changed. Nothing was pressed." });
+    expect(card()).toMatchObject({ id, title: "Tool use" });
+    expect(await tap(id, old)).toEqual({ status: 409, detail: "The terminal screen changed. Nothing was pressed." });
+    expect(pane.sent).toEqual([]);
+  });
+  test("no dialog any more: nothing pressed, and why", async () => {
+    const id = await raise(), old = card()!.options[0]!.id;
+    pane = fakePane(dialog("idle-after"));
+    expect(await tap(id, old)).toEqual({ status: 409, detail: "The terminal shows no permission dialog. Nothing was pressed." });
+    expect(pane.sent).toEqual([]);
+  });
+  test("a mode switch or a made-up choice is pressed by no tap", async () => {
+    const id = await raise(), yes = card()!.options[0]!.id;
+    for (const option of [yes.replace(/0$/, "2"), yes.replace(/0$/, "9"), "yes", "1"]) expect((await tap(id, option)).status).toBe(409);
+    expect(pane.sent).toEqual([]);
+  });
+  test("no agent token and not root.token presses a choice", async () => {
+    const id = await raise(), yes = card()!.options[0]!.id;
+    for (const token of [mine, other, ROOT_T]) expect((await tap(id, yes, token)).status).toBe(403);
+    expect(pane.sent).toEqual([]);
+  });
+  test("a pane that is not understood keeps the notice with No alone", async () => {
+    await raise();
+    pane = fakePane(" Some other question\n Esc to cancel\n");
+    expect(card()).toMatchObject({ title: "Waiting in the terminal", detail: "", options: [{ id: "no", label: "No" }] });
+    expect(card(Date.now() + 60_000)?.options).toHaveLength(1);
+  });
+  test("a prompt that stops being readable but stays up: the plain notice again, not gone", async () => {
+    const id = await raise(), t = Date.now();
+    card(t);
+    const whole = dialog("bash-always");
+    pane = fakePane(whole.slice(whole.indexOf(" Do you want to proceed?"))); // the top scrolled off a small window
+    card(t);
+    expect(card(t + 60_000)).toMatchObject({ id, title: "Waiting in the terminal", detail: "", options: [{ id: "no", label: "No" }] });
+    expect(p.permitsOf("pm-1")[0]!.pane).toBeUndefined();
+    pane = fakePane(whole);
+    expect(card(t + 61_000)).toMatchObject({ id, pane: true, title: "Bash command" });
+    pane = fakePane(whole.slice(whole.indexOf(" Do you want to proceed?")));
+    card(t + 62_000);
+    pane = fakePane(dialog("idle-after"));
+    card(t + 63_000);
+    expect(card(t + 63_000 + GONE_AFTER_MS)).toBeUndefined(); // read once: it still ends with its prompt
+  });
+  test("an agent without a tmux session keeps the notice", async () => {
+    await raise();
+    lookAtPane("pm-1", { tmux: { run: () => ({ code: 1, out: "" }) } }, Date.now());
+    expect(p.permitsOf("pm-1")[0]!.options).toEqual([{ id: "no", label: "No" }]);
+  });
+  test("an ordinary card is never changed by the pane", async () => {
+    await post();
+    expect(card()).toMatchObject({ title: "Bash", detail: "touch /outside/x" });
+  });
+  test("the chat feed sends the pane's choices", async () => {
+    await raise();
+    const app = new Hono<Env>(); ownerChatRoutes(app, { tmux, tickMs: 20 });
+    const res = await app.request("/agentnet/agents/pm-1/feed");
+    const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "";
+    const until = async (re: RegExp) => {
+      const end = Date.now() + 3000;
+      while (!re.test(buf) && Date.now() < end) { const r = await Promise.race([reader.read(), Bun.sleep(end - Date.now()).then(() => null)]); if (!r || r.done) break; buf += dec.decode(r.value); }
+      return re.test(buf);
+    };
+    expect(await until(/event: permits\ndata: \[\{[^\n]*"title":"Bash command"/)).toBe(true);
+    pane = fakePane(dialog("idle-after"));
+    buf = "";
+    expect(await until(/event: permits\ndata: \[\]/)).toBe(true);
+    await reader.cancel();
   });
 });

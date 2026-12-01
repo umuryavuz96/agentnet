@@ -485,7 +485,8 @@ async function permit<R extends Ruled>($: $, e: Json, signal: AbortSignal, run: 
   return ruled ?? below;
 }
 /** A dialog that no PermissionRequest hook is asked about, such as one only a person at the terminal may answer. The chat
- *  says that the terminal waits and offers only No. The notice goes when a call that had not run yet runs or ends. */
+ *  says that the terminal waits; the service adds the dialog's choices when it can read them from the session's tmux pane,
+ *  else it offers only No. The notice goes when a call that had not run yet runs or ends, or the dialog leaves the pane. */
 async function terminalAsk($: $, message: string) {
   const held = [...PERM.calls].filter(([, c]) => !c.ran), calls = held.length ? held : [...PERM.calls];
   const a: Ask = { id: "", tool: "terminal", input: "", waits: new Set(calls.map(([id]) => id)), agent: calls.every(([, c]) => c.agent) ? calls[0]?.[1].agent : undefined, over: false };
@@ -501,7 +502,7 @@ async function terminalAsk($: $, message: string) {
     if (a.over) break;
     if (!r?.ok) { await $.clock.sleep(backoff); backoff = Math.min(BACKOFF_MAX, backoff * 2); continue; }
     backoff = BACKOFF_MIN;
-    if (r.json?.state === "answered") break; // the chat said No, and the service pressed Escape in the terminal
+    if (r.json?.state === "answered") break; // the chat said No (Escape in the terminal), or the dialog left the pane
     if (r.json?.state === "gone") await post(); // a restarted service forgot it
   }
   permitOver($, a);

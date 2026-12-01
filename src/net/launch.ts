@@ -2,6 +2,7 @@
 // Memory only. A claude that waits at a dialog (trust folder, approve MCP server, login) inside the hidden tmux session never
 // says hello; without this the page waits forever with no reason. connected = a root hello that arrived after startedAt.
 import { realpathSync } from "node:fs";
+import { chooseOption } from "./paneDialog";
 import { all } from "./store";
 import { deathOf, hasSession as tmuxHas, realTmux, type Tmux } from "./windows";
 
@@ -128,10 +129,8 @@ export function answerDialog(id: string, d: AnswerDeps = realAnswer): { ok: true
   const from = first.options.findIndex((o) => o.selected), to = first.options.findIndex((o) => o.id === id);
   if (to < 0) return { ok: false, reason: `That choice is not in the dialog (${first.kind}).` };
   { const e = beforeAnswer(first.kind); if (e) return { ok: false, reason: e }; }
-  if (to !== from) { d.keys(s, Array(Math.abs(to - from)).fill(to > from ? "Down" : "Up")); d.pause(); }
-  const now = parseDialog(d.capture(s));
-  if (!now || now.kind !== first.kind || now.options.findIndex((o) => o.selected) !== to) return { ok: false, reason: "The cursor did not move to that choice. Nothing was confirmed." };
-  d.keys(s, ["Enter"]);
+  const cursor = () => { const now = parseDialog(d.capture(s)); return now?.kind === first.kind ? now.options.findIndex((o) => o.selected) : null; };
+  if (!chooseOption(from, to, cursor, { keys: (k) => d.keys(s, k), pause: d.pause })) return { ok: false, reason: "The cursor did not move to that choice. Nothing was confirmed." };
   return { ok: true, kind: first.kind };
 }
 

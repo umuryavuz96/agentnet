@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="color-scheme" content="dark light">
+<title>Software Update</title>
+<style>
+/* the app's colours (web/src/ui/tokens.css) and the design system's buttons and corners (web/src/ui/system.css) */
+:root{--bg:#0d0d0f;--panel:#151517;--line:#26262a;--ink:#f2f2f3;--muted:#9a9aa1;--on:#2fd38a;--bad:#ff3b45;--pend:#ffb21e;--sel:#5aa9ff;--on-ink:#04150d;--ease:cubic-bezier(.23,1,.32,1)}
+@media (prefers-color-scheme:light){:root{--bg:#f4f4f6;--panel:#fff;--line:#d9d9de;--ink:#16161a;--muted:#62626b;--on:#0e7550;--bad:#c8202b;--pend:#9a5b00;--sel:#1f6fd6;--on-ink:#fff}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+/* the same rows in every state: nothing moves or resizes when the state changes */
+body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:16px;padding:44px 20px 20px;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;user-select:none;cursor:default}
+.drag{position:fixed;inset:0 0 auto;height:40px;-webkit-app-region:drag}
+header{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:14px;height:80px}
+.mark{position:relative;width:80px;height:80px;display:grid;place-items:center}
+.mark img{width:56px;height:56px}
+.ring{position:absolute;inset:0;width:80px;height:80px;fill:none;stroke-width:2.5;stroke-linecap:round;opacity:0;transition:opacity .2s var(--ease)}
+.ring .track{stroke:color-mix(in srgb,var(--ink) 10%,transparent)}
+.ring .arc{stroke:var(--sel);stroke-dasharray:60 173}
+:is([data-phase="checking"],[data-phase="downloading"]) .ring{opacity:1;animation:turn 1.1s linear infinite}
+.badge{position:absolute;right:6px;bottom:6px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--on);color:var(--on-ink);box-shadow:0 0 0 3px var(--bg);opacity:0;transform:scale(.6);transition:opacity .2s var(--ease),transform .24s var(--ease)}
+.badge svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+:is([data-phase="current"],[data-phase="ready"],[data-phase="failed"]) .badge{opacity:1;transform:none}
+/* the colour goes with the sign, so a badge that fades out keeps both */
+.badge[data-sign="ready"]{background:var(--sel)}
+.badge[data-sign="failed"]{background:var(--bad)}
+h1{margin:0 0 3px;font-size:17px;font-weight:700;line-height:1.25;letter-spacing:-.005em}
+p{margin:0}
+#text{color:var(--muted);text-wrap:pretty}
+#body{min-height:0;display:flex;flex-direction:column;gap:10px}
+#warning{padding:8px 12px;border-radius:9px;background:color-mix(in srgb,var(--pend) 13%,transparent);color:var(--pend);font-weight:600;overflow-wrap:anywhere}
+.card{position:relative;flex:1;min-height:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}
+.pane{position:absolute;inset:0;display:flex;flex-direction:column;padding:14px 16px}
+h2{margin:0 0 8px;font-size:13px;font-weight:600}
+#notes{flex:1;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:auto}
+#wait{gap:14px;padding-top:18px}
+#wait i{display:block;height:11px;border-radius:6px;background:color-mix(in srgb,var(--ink) 9%,transparent);animation:pulse 1.4s ease-in-out infinite}
+#wait i:nth-child(1){width:38%}
+#wait i:nth-child(2){width:92%;animation-delay:.12s}
+#wait i:nth-child(3){width:78%;animation-delay:.24s}
+#wait i:nth-child(4){width:85%;animation-delay:.36s}
+#wait i:nth-child(5){width:56%;animation-delay:.48s}
+#progress{justify-content:center;align-items:stretch;gap:12px;padding:20px 28px;text-align:center}
+#percent{font:700 34px/1.1 ui-monospace,"SF Mono",Menlo,monospace;font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.bar i{display:block;height:100%;background:var(--sel);transform-origin:left;transform:scaleX(0);transition:transform .35s linear}
+.bar.busy i{width:35%;transform:none;transition:none;animation:slide 1.1s ease-in-out infinite alternate}
+#step{color:var(--muted)}
+#fail{justify-content:center;gap:12px;padding:20px 24px;overflow:auto}
+#reason{font-size:15px;line-height:1.45}
+#detail{color:var(--muted);font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;overflow-wrap:anywhere;user-select:text;cursor:auto;max-height:50%;overflow:auto}
+nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;min-height:36px}
+a{display:inline-flex;align-items:center;justify-content:center;min-width:88px;min-height:36px;padding:0 16px;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font-weight:600;text-decoration:none;cursor:default;-webkit-user-drag:none;transition:background-color .15s var(--ease),transform .15s var(--ease)}
+a:hover{background:color-mix(in srgb,var(--ink) 14%,transparent)}
+a:active{transform:scale(.97)}
+a.primary{background:var(--ink);color:var(--bg)}
+a.primary:hover{background:color-mix(in srgb,var(--ink) 88%,transparent)}
+a:focus-visible,#notes:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+@keyframes turn{to{transform:rotate(1turn)}}
+@keyframes pulse{50%{opacity:.4}}
+@keyframes slide{from{transform:translateX(0)}to{transform:translateX(185.7%)}}
+/* reduced motion: nothing moves or scales; what waits fades slowly */
+@media (prefers-reduced-motion:reduce){
+  :is([data-phase="checking"],[data-phase="downloading"]) .ring{animation:pulse 2s ease-in-out infinite}
+  .badge,a{transition:opacity .2s;transform:none}
+  a:active{transform:none}
+  .bar i{transition:none}
+  .bar.busy i{width:100%;animation:pulse 2s ease-in-out infinite}
+}
+</style>
+</head>
+<body>
+  <div class="drag"></div>
+  <header>
+    <div class="mark">
+      <img src="../build/icon.png" alt="">
+      <svg class="ring" viewBox="0 0 80 80" aria-hidden="true"><circle class="track" cx="40" cy="40" r="37"/><circle class="arc" cx="40" cy="40" r="37"/></svg>
+      <span class="badge" id="badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path id="sign"/></svg></span>
+    </div>
+    <div class="fade" role="status"><h1 id="title"></h1><p id="text"></p></div>
+  </header>
+  <section id="body">
+    <p id="warning" hidden></p>
+    <div class="card">
+      <div class="pane" id="wait" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="pane" id="progress" hidden>
+        <p id="percent"></p>
+        <div class="bar" id="bar" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <p id="step"></p>
+      </div>
+      <div class="pane" id="release" hidden>
+        <h2 id="notes-title"></h2>
+        <div id="notes" tabindex="0" aria-labelledby="notes-title"></div>
+      </div>
+      <div class="pane" id="fail" hidden><p id="reason"></p><p id="detail"></p></div>
+    </div>
+  </section>
+  <nav id="actions"></nav>
+<script>
+const el = (id) => document.getElementById(id);
+const PANE = { checking: "wait", downloading: "progress", ready: "release", current: "release", failed: "fail" };
+const SIGN = { current: "M5 12.5l4.5 4.5L19 7.5", ready: "M12 5v13M6.5 12.5L12 18l5.5-5.5", failed: "M12 6v7M12 17.5v.01" };
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let shown = ""; // the screen on show: a download's new percent keeps it
+
+/** One screen of update-window.js's `updateView`. */
+function render(view) {
+  const screen = `${view.phase} ${view.key ?? ""}`;
+  const fresh = screen !== shown;
+  const first = !shown;
+  shown = screen;
+  document.body.dataset.phase = view.phase;
+  el("title").textContent = view.title;
+  el("text").textContent = view.text;
+  el("warning").textContent = view.warning ?? "";
+  el("warning").hidden = !view.warning;
+  for (const id of new Set(Object.values(PANE))) el(id).hidden = id !== PANE[view.phase];
+  if (SIGN[view.phase]) {
+    el("sign").setAttribute("d", SIGN[view.phase]);
+    el("badge").dataset.sign = view.phase;
+  }
+  if (view.phase === "downloading") {
+    // before the first byte and after the last one there is no number to show
+    const busy = !(view.percent > 0 && view.percent < 100);
+    el("percent").textContent = `${view.percent}%`;
+    el("step").textContent = view.percent >= 100 ? "macOS is checking the new version…" : view.percent > 0 ? "Downloading…" : "Starting the download…";
+    el("bar").classList.toggle("busy", busy);
+    el("bar").firstElementChild.style.transform = busy ? "" : `scaleX(${view.percent / 100})`;
+    if (busy) el("bar").removeAttribute("aria-valuenow"); else el("bar").setAttribute("aria-valuenow", view.percent);
+  }
+  if (!fresh) return;
+  if (PANE[view.phase] === "release") {
+    el("notes-title").textContent = view.notesTitle;
+    el("notes").textContent = view.notes || "This version has no release notes.";
+  }
+  el("reason").textContent = view.reason ?? "";
+  el("detail").textContent = view.detail ? `Details: ${view.detail}` : "";
+  el("actions").replaceChildren(...view.actions.map((action, i) => {
+    const a = document.createElement("a");
+    a.id = action.id;
+    a.href = `agentnet-update:${action.id}`;
+    a.textContent = action.label;
+    if (i === view.actions.length - 1 && view.actions.length > 1) a.className = "primary";
+    return a;
+  }));
+  el("actions").lastElementChild.focus({ focusVisible: false });
+  if (first) return;
+  // no empty frame: the card and the buttons stay, the new words and the card's content start partly there
+  const from = { opacity: .4, transform: still.matches ? "none" : "translateY(4px)" };
+  for (const part of document.querySelectorAll(".fade, .pane:not([hidden])")) part.animate([from, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.23,1,.32,1)" });
+}
+
+// Escape is the window's way out: Later when there is one, else Close
+addEventListener("keydown", (e) => { if (e.key === "Escape") (el("later") ?? el("close"))?.click(); });
+render(JSON.parse(new URLSearchParams(location.search).get("view")));
+</script>
+</body>
+</html>

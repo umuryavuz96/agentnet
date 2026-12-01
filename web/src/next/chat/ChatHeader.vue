@@ -9,6 +9,7 @@ import Globe from "../pagekit/Globe.vue";
 import { useNow } from "./useNow";
 import { modelFamily, stateWord, toneColor } from "./view";
 import { agentHue } from "../../components/chat/agentHue";
+import QuestionsToggle from "./QuestionsToggle.vue";
 import SessionMenu from "./SessionMenu.vue";
 
 const props = defineProps<{ agent: string; row: AgentRow | undefined; place: "pane" | "window" }>();
@@ -32,6 +33,7 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
     </div>
     <span class="space" />
     <span v-if="place === 'window' && model" class="model an-glass full">{{ model }}</span>
+    <QuestionsToggle :agent="agent" />
     <SessionMenu :agent="agent" small />
     <template v-if="place === 'pane'">
       <HeaderRound icon="app-window" name="Open this chat in its own window" small @click="$emit('detach')" />

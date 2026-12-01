@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // One row of the chat (agentnet-mac Sources/Chat/Feed/FeedRowView.swift): the day line when the day changes, the time
 // gutter (46) with the agent's mark at the head of a reply, then the reply, the owner's bubble, a run of calls or a note.
+import { computed } from "vue";
 import AgentnetChatBody from "../../components/AgentnetChatBody.vue";
 import Icon from "../../ui/Icon.vue";
 import type { Row } from "../../chatFeed";
@@ -9,10 +10,21 @@ import Globe from "../pagekit/Globe.vue";
 import HookBlockCard from "./HookBlockCard.vue";
 import OwnerBubble from "./OwnerBubble.vue";
 import ToolRun from "./ToolRun.vue";
+import WaitBox from "./WaitBox.vue";
+import { jobId, waitView } from "./waits";
+import type { ShellJob } from "./tail";
 import { clock, type ToolItem } from "./toolText";
 import type { Pending, RunHook } from "./view";
 
-defineProps<{ row: Row; agent: string; head: boolean; day: string | null; answer?: string | null; /** the questions answered by a tap */ tapped?: Record<string, string>; working: boolean; canSend: boolean; held: boolean; opened: ReadonlySet<string>; open: boolean; /** ticket addresses the chat knows up to this row */ keys: KeyMap; /** the step this run holds until its next call */ pending?: Pending | null; /** the hooks that run around a call of this run */ hook?: RunHook | null }>();
+const props = defineProps<{ /** the background shell jobs, for a wait that runs as one */ jobs?: ReadonlyMap<string, ShellJob>; row: Row; agent: string; head: boolean; day: string | null; answer?: string | null; /** the questions answered by a tap */ tapped?: Record<string, string>; working: boolean; canSend: boolean; held: boolean; opened: ReadonlySet<string>; open: boolean; /** ticket addresses the chat knows up to this row */ keys: KeyMap; /** the step this run holds until its next call */ pending?: Pending | null; /** the hooks that run around a call of this run */ hook?: RunHook | null }>();
+/** A call that waits for CI, read for its box; null: it shows as any other call. */
+const wait = computed(() => {
+  const r = props.row;
+  if (r.type !== "work" || !r.wait) return null;
+  const item = r.items[0] as ToolItem, id = jobId(item.out), job = id ? props.jobs?.get(id) : undefined;
+  const view = waitView(item, job, Date.now());
+  return view ? { item, job, view } : null;
+});
 const emit = defineEmits<{
   /** a fold turns: its key, the part that grows, and how it moves */
   toggle: [key: string, box: HTMLElement, motion: "row" | "spring"];
@@ -35,6 +47,7 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
           <div class="words"><AgentnetChatBody :text="row.text" :keys="keys" :open="true" blocks :answer="answer" :item="row.key.slice(2)" :tapped="tapped" @answer="(q, s) => emit('answer', q, s)" :can-send="canSend" :from="agent" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" /></div>
         </article>
         <OwnerBubble v-else-if="row.type === 'owner'" :row="row" :keys="keys" :agent="agent" :open="open" :working="working" :can-send="canSend" :held="held" @toggle="(box) => emit('toggle', row.key, box, 'row')" @retry="emit('retry')" @discard="emit('discard')" />
+        <WaitBox v-else-if="wait" :view="wait.view" :item="wait.item" :seen="wait.job?.next" :open="opened.has(wait.item.id)" :opened="opened" @toggle="(id, box) => emit('toggle', 'row:' + id, box, 'row')" />
         <ToolRun v-else-if="row.type === 'work'" :items="(row.items as ToolItem[])" :running="row.running" :pending="pending" :hook="hook" :ms="row.ms" :open="open" :opened="opened" @toggle="(box) => emit('toggle', row.key, box, 'spring')" @row="(id, box) => emit('toggle', 'row:' + id, box, 'row')" />
         <HookBlockCard v-else-if="row.type === 'hookblock'" :block="row.block" />
         <div v-else-if="row.type === 'note'" class="note">
@@ -49,6 +62,9 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
 
 <style scoped>
 .row{min-width:0}
+/* the question the open Questions panel is on */
+.qp-hit .reply{position:relative}
+.qp-hit .reply::before{content:"";position:absolute;left:-9px;top:2px;bottom:2px;width:3px;border-radius:3px;background:var(--an-pend)}
 .day{display:flex;align-items:center;gap:12px;margin-bottom:18px;font:var(--an-font-meta);color:var(--an-muted)}
 .day::before,.day::after{content:"";flex:1;height:1px;background:var(--an-ink-14)}
 .line{display:grid;grid-template-columns:46px minmax(0,1fr)}

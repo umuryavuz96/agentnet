@@ -3,6 +3,7 @@
 // Thinking blocks and tool calls between two bubbles fold into one "work" row: one line when shut, the full run when open.
 import type { Card } from "../../plugin/hooks/links";
 import type { Msg } from "./net";
+import { isWait } from "./next/chat/waits";
 
 /** A finished hook of one tool call (src/net/hookRuns.ts). */
 export interface HookRow { id: string; event: string; name: string; state: "ok" | "blocked" | "error" | "cancelled"; tool?: string; command?: string; said?: string; ms?: number; usualMs?: number; exit?: number }
@@ -29,7 +30,7 @@ export type Row =
   | { key: string; at: number; type: "msg"; m: Msg }
   | { key: string; at: number; type: "owner"; text: string; state: SendState; nonce?: string; error?: string; via?: string }
   | { key: string; at: number; type: "assistant"; text: string }
-  | { key: string; at: number; type: "work"; items: FeedItem[]; steps: number; thoughts: number; failed: number; running: boolean; ms: number }
+  | { key: string; at: number; type: "work"; items: FeedItem[]; steps: number; thoughts: number; failed: number; running: boolean; ms: number; /** one call that waits for CI: it stands alone, as its own box */ wait?: boolean }
   | { key: string; at: number; type: "note"; text: string; body?: string }
   | { key: string; at: number; type: "hookblock"; block: HookBlock };
 
@@ -93,12 +94,13 @@ export function buildRows(msgs: Msg[], items: FeedItem[], filter: Filter): Row[]
     const steps = run.filter((s) => s.kind === "step");
     const last = run[run.length - 1]!;
     out.push({ key: `w:${run[0]!.id}`, at: run[0]!.ts, type: "work", items: run, steps: steps.length, thoughts: run.length - steps.length,
-      failed: steps.filter((s) => s.status === "error").length, running: steps.some((s) => s.status === "running"), ms: Math.max(0, last.ts + (last.ms ?? 0) - run[0]!.ts) });
+      failed: steps.filter((s) => s.status === "error").length, running: steps.some((s) => s.status === "running"), ms: Math.max(0, last.ts + (last.ms ?? 0) - run[0]!.ts), ...(run.length === 1 && isWait(run[0]!) ? { wait: true } : {}) });
     run = [];
   };
   for (const { row } of raw) {
     if ("type" in row) { flush(); out.push(row); continue; }
     const i = row;
+    if (isWait(i)) { flush(); run.push(i); flush(); continue; }
     if (i.kind === "step" || i.kind === "thinking") { run.push(i); continue; }
     flush();
     const sys = i.kind === "owner" ? harnessNote(i.text ?? "") : null;

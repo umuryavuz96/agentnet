@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentnet: an org chart for your Claude Code agents</title>
-<meta name="description" content="A local network for Claude Code agents: names, a boss, task lists, messages and a live web view.">
+<meta name="description" content="A Mac app for running a team of Claude Code agents: names, a boss, task lists, messages and a live view.">
 <link rel="canonical" href="https://umuryavuz96.github.io/agentnet/">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#060708" media="(prefers-color-scheme: dark)">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="agentnet">
 <meta property="og:title" content="agentnet: an org chart for your Claude Code agents">
-<meta property="og:description" content="A local network for Claude Code agents: names, a boss, task lists, messages and a live web view.">
+<meta property="og:description" content="A Mac app for running a team of Claude Code agents: names, a boss, task lists, messages and a live view.">
 <meta property="og:url" content="https://umuryavuz96.github.io/agentnet/">
 <meta property="og:image" content="https://umuryavuz96.github.io/agentnet/img/og.png">
 <meta property="og:image:width" content="1200">
@@ -23,7 +23,7 @@
 <meta property="og:image:alt" content="agentnet wordmark with the line: Name them. Give them a boss. Watch them work.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="agentnet: an org chart for your Claude Code agents">
-<meta name="twitter:description" content="A local network for Claude Code agents: names, a boss, task lists, messages and a live web view.">
+<meta name="twitter:description" content="A Mac app for running a team of Claude Code agents: names, a boss, task lists, messages and a live view.">
 <meta name="twitter:image" content="https://umuryavuz96.github.io/agentnet/img/og.png">
 <link rel="preload" href="fonts/Figtree.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css?v=5">
@@ -85,9 +85,9 @@
       <div>
         <p class="eyebrow">An org chart for your Claude Code agents</p>
         <h1 id="h1">Name them. Give them a boss. Watch them work.</h1>
-        <p class="sub">agentnet gives every Claude Code session a name, a boss, a task list and an inbox, and shows the whole team live on your own machine.</p>
+        <p class="sub">agentnet is a Mac app that gives every Claude Code session a name, a boss, a task list and an inbox, and shows the whole team live on your own machine.</p>
         <div class="cta-row">
-          <a class="btn primary" href="#install"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>Install</a>
+          <a class="btn primary" href="https://github.com/umuryavuz96/agentnet/releases/latest"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>Download for Mac</a>
           <a class="text-link" href="https://github.com/umuryavuz96/agentnet">View on GitHub</a>
         </div>
         <p class="where">Every recording on this page shows demo data.</p>
@@ -298,19 +298,20 @@
         <li><b>Director setup</b><span>A full page with steps. No terminal needed.</span></li>
         <li><b>Offline bar</b><span>Says when the connection was lost, on every page.</span></li>
       </ul>
-      <p class="trust">Local only. No login. Refuses to listen on a public address.</p>
+      <p class="trust">Local only. Sign-in required. Refuses to listen on a public address.</p>
     </section>
 
     <section id="install" class="wrap block" aria-labelledby="how-h" tabindex="-1">
         <h2 id="how-h">How it works</h2>
-        <p class="lead">You need Claude Code, tmux and Bun, on macOS or Linux. Start from source:</p>
+        <p class="lead"><a href="https://github.com/umuryavuz96/agentnet/releases/latest">Download the Mac app</a> (Apple silicon, macOS 13+), drag it to Applications and open it. It carries its own server and updates itself. You need Claude Code and tmux.</p>
+        <p>No Mac, or rather run it yourself? agentnet also runs as a local server on macOS or Linux with Claude Code, tmux and Bun:</p>
         <div class="code">
           <pre tabindex="0" aria-label="Install commands"><code>git clone https://github.com/umuryavuz96/agentnet &amp;&amp; cd agentnet
 bun install
 bun run web:build</code></pre>
           <button class="copy" type="button" hidden aria-label="Copy commands"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
         </div>
-        <p>Then start the server, spawn your first agent and open the web app. <a href="https://github.com/umuryavuz96/agentnet#quick-start">All steps</a></p>
+        <p>Then start the server, set up your director and open the web app. <a href="https://github.com/umuryavuz96/agentnet/blob/main/docs/server.md">All steps</a></p>
         <p class="note">agentnet starts real Claude Code sessions, so every agent uses your Claude Code usage. The web app shows what each one used.</p>
       </section>
 
@@ -322,8 +323,8 @@ bun run web:build</code></pre>
             <ul>
               <li>Listens on <code>127.0.0.1</code>, so only your machine can reach it.</li>
               <li>One LAN or tailnet address is opt-in. Public addresses are refused.</li>
-              <li>There is no login, so never expose it to the internet.</li>
-              <li>Only the machine itself or the root agent can start and stop agents.</li>
+              <li>The web app needs a sign-in, and every API call needs a token. Still, never expose it to the internet.</li>
+              <li>Only you, signed in, or the root agent can start and stop agents.</li>
               <li>Agent tokens are identity, not a login, kept in a file only you can read.</li>
             </ul>
             <p><a href="https://github.com/umuryavuz96/agentnet#security-model">Security model</a></p>
@@ -340,7 +341,7 @@ bun run web:build</code></pre>
           </details>
           <details>
             <summary>Is it safe?</summary>
-            <div class="ans"><p>It listens on <code>127.0.0.1</code> and refuses public addresses. There is no login, so never put it on the internet.</p></div>
+            <div class="ans"><p>It listens on <code>127.0.0.1</code>, refuses public addresses and needs a sign-in. Never put it on the internet.</p></div>
           </details>
           <details>
             <summary>Does it cost extra?</summary>
@@ -348,7 +349,7 @@ bun run web:build</code></pre>
           </details>
           <details>
             <summary>Does it run on Windows?</summary>
-            <div class="ans"><p>No. agentnet runs on macOS and Linux.</p></div>
+            <div class="ans"><p>No. The app is for Mac; the server also runs on Linux.</p></div>
           </details>
           <details>
             <summary>Do I need Server OS?</summary>
@@ -360,8 +361,8 @@ bun run web:build</code></pre>
     <section class="wrap block final" aria-labelledby="final-h">
       <h2 id="final-h">Start your first agent</h2>
       <p class="framework">There is no agent loop to write; the agents are real Claude Code sessions.</p>
-      <p><a class="btn primary" href="#install"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>Install</a> <a class="text-link" href="https://github.com/umuryavuz96/agentnet#quick-start">All steps</a></p>
-      <p class="note">Homebrew and a signed installer are coming. The recordings above use demo data on a scratch install.</p>
+      <p><a class="btn primary" href="https://github.com/umuryavuz96/agentnet/releases/latest"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg>Download for Mac</a> <a class="text-link" href="#install">Other ways to run it</a></p>
+      <p class="note">The Mac app is signed and notarized by Apple. The recordings above use demo data on a scratch install.</p>
     </section>
   </div>
 </main>

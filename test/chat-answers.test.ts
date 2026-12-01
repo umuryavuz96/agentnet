@@ -60,6 +60,21 @@ describe("an answer goes to the agent through its plugin", () => {
     expect(buf).toContain('data: {"u-1:0/0":"Yes, deploy"}');
     expect(buf.indexOf("event: answers")).toBeLessThan(buf.indexOf("event: reset"));
   });
+  test("the stream also says each answered question's words and time, for the Questions panel", async () => {
+    await answer();
+    const res = await f(new Request("http://x/v1/panel/agents/qa-1/feed", { headers: { authorization: `Bearer ${OWNER}` } }), LOOP);
+    const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "";
+    const end = Date.now() + 3000;
+    while (!buf.includes("event: reset") && Date.now() < end) { const r = await Promise.race([reader.read(), Bun.sleep(end - Date.now()).then(() => null)]); if (!r || r.done) break; buf += dec.decode(r.value); }
+    await reader.cancel();
+    const sent = JSON.parse(/event: answered\ndata: (.*)/.exec(buf)![1]!);
+    expect(sent).toEqual([{ ...Q, at: expect.any(Number) }]);
+  });
+  test("an earlier namesake's answers are not in the new agent's list", () => {
+    an.addAnswer("qa-1", Q, 1000);
+    expect(an.answeredOf("qa-1", 2000)).toEqual([]);
+    expect(an.answeredOf("qa-1")).toHaveLength(1);
+  });
   test("one question takes one answer", async () => {
     await answer();
     const again = await answer({ ...Q, answer: "Not yet" });

@@ -1,15 +1,16 @@
 {
   "name": "agentnet-desktop",
   "productName": "agentnet desktop",
-  "version": "0.1.0",
+  "version": "0.8.1",
   "private": true,
   "description": "The agentnet web app in its own Mac window.",
   "license": "MIT",
   "author": "agentnet",
-  "main": "src/main.js",
+  "main": "src/start.js",
   "scripts": {
     "start": "electron .",
-    "build": "sh scripts/bundle-server.sh && electron-builder --mac dmg --arm64 --publish never",
+    "build": "sh scripts/bundle-server.sh && electron-builder --mac dmg --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false",
+    "release": "sh scripts/release-build.sh",
     "test": "bun test ./test/"
   },
   "devDependencies": {
@@ -26,15 +27,24 @@
     "files": [
       "src/**/*",
       "!src/**/*.test.js",
-      "package.json"
+      "package.json",
+      "build/icon.png"
     ],
     "electronDist": "node_modules/electron/dist",
+    "publish": {
+      "provider": "github",
+      "owner": "umuryavuz96",
+      "repo": "agentnet"
+    },
     "mac": {
-      "target": "dmg",
+      "target": ["dmg", "zip"],
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.png",
-      "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": true,
+      "artifactName": "agentnet-desktop-${version}-${arch}.${ext}"
     },
     "extraResources": [
       {
@@ -44,7 +54,11 @@
     ],
     "dmg": {
       "title": "agentnet desktop ${version}",
-      "artifactName": "agentnet-desktop-${version}-${arch}.${ext}"
+      "sign": true,
+      "writeUpdateInfo": false
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, rowOf, stateWord, liveLine, emptyWords, runPending } from "./view";
+import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, runPending } from "./view";
 
 const agent = (over: Partial<AgentRow> = {}) => ({ id: "web#1", name: "web", life: "live", state: "idle", stateSince: 0, ...over }) as AgentRow;
 const run = (running: boolean): Row => ({ key: "w", at: 10, type: "work", steps: 1, thoughts: 0, failed: 0, running, ms: 0,
@@ -142,5 +142,26 @@ describe("open questions", () => {
   test("with no prompt, the line over the block asks it", () => {
     const text = "Done.\n\n**Deploy now?**\n\n```ui\n{\"type\":\"choices\",\"options\":[\"Yes\"]}\n```";
     expect(openQuestions([reply("a", text)], {})[0]!.title).toBe("Deploy now?");
+  });
+});
+
+describe("the Questions panel", () => {
+  const ask = "```ui\n" + JSON.stringify({ type: "choices", prompt: "Deploy?", options: [{ label: "Yes", send: "Yes, deploy" }, "No"] }) + "\n```";
+  const items: FeedItem[] = [{ id: "a", ts: 10, kind: "assistant", text: ask }];
+  const kept = (qid: string, answer: string, at: number) => ({ qid, question: "Deploy?", answer, at });
+  test("an asked question keeps its reply and time, also once the owner wrote", () => {
+    const q = askedQuestions([...items, { id: "o", ts: 20, kind: "owner", text: "later" }]).get("a/0")!;
+    expect([q.item, q.at, q.title]).toEqual(["a", 10, "Deploy?"]);
+  });
+  test("answered: newest first, without review drafts; one just sent shows until the service lists it", () => {
+    const list = answeredList([kept("a/0", "No", 20), kept("a/50", "Post it", 30)], [kept("a/0", "No", 19), kept("b/0", "Later", 40)]);
+    expect(list.map((a) => [a.qid, a.at])).toEqual([["b/0", 40], ["a/0", 20]]);
+  });
+  test("only an answer in the owner's own words shows as a reply, under the last row before it", () => {
+    const rows: Row[] = [{ key: "a:a", at: 10, type: "assistant", text: ask }, { key: "a:b", at: 50, type: "assistant", text: "ok" }];
+    const asked = askedQuestions(items);
+    expect(typedReplies(rows, asked, [kept("a/0", "Yes, deploy", 20)]).size).toBe(0);
+    expect(typedReplies(rows, asked, [kept("a/0", "After lunch", 20)]).get("a:a")!.map((a) => a.answer)).toEqual(["After lunch"]);
+    expect(typedReplies(rows, asked, [kept("a/0", "After lunch", 5), kept("x/0", "Unknown", 20)]).size).toBe(0);
   });
 });

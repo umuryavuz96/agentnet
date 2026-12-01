@@ -1,165 +1,275 @@
-// The updater against a fake feed on a local port: newer, same, older, bad sha, offline; then the install helper on
-// made-up app folders.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+// The updater around a made-up electron-updater and Squirrel; the update window's screens and buttons; the feed address; the menu.
+import { afterAll, describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FEED, createUpdater, feedBase, newer, openArgs, readFeed } from "../src/updater.js";
+import { createUpdater, feedBase, GITHUB, newer } from "../src/updater.js";
+import { createUpdateWindow, updateView } from "../src/update-window.js";
 import { template } from "../src/menu.js";
 
 const root = mkdtempSync(join(tmpdir(), "agentnet-update-"));
-const ZIP = Buffer.from("a new app, zipped");
-const sha = createHash("sha256").update(ZIP).digest("hex");
-const feed = (over = {}) => ({ version: "0.1.5", file: "agentnet-desktop-0.1.5-arm64.zip", sha256: sha, size: ZIP.length, notes: "fixes", ...over });
+afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-let served = feed(), body = ZIP, hits = 0, server, base;
-beforeAll(() => {
-  server = Bun.serve({
-    port: 0, hostname: "127.0.0.1",
-    fetch(req) {
-      const name = new URL(req.url).pathname.slice(1);
-      if (name === FEED) return served === null ? new Response("", { status: 404 }) : new Response(typeof served === "string" ? served : JSON.stringify(served));
-      hits++;
-      return new Response(body);
+/** electron-updater and Squirrel as far as updater.js uses them: `feed` is the version on offer, `refuse` Squirrel's
+ *  error after a download. */
+function fakes(running) {
+  const native = new EventEmitter(), engine = new EventEmitter();
+  Object.assign(engine, {
+    feed: "0.1.5", notes: "fixes", offline: null, refuse: null, silent: false, downloads: 0, restarts: 0,
+    setFeedURL(options) { this.options = options; },
+    async checkForUpdates() {
+      if (this.offline) throw this.offline;
+      return { isUpdateAvailable: newer(this.feed, running), updateInfo: { version: this.feed, releaseNotes: this.notes } };
     },
+    async downloadUpdate() {
+      this.downloads++;
+      this.emit("download-progress", { percent: 42.7 });
+      if (!this.silent) setTimeout(() => (this.refuse ? native.emit("error", this.refuse) : native.emit("update-downloaded")), 5);
+    },
+    quitAndInstall() { this.restarts++; },
   });
-  base = `http://127.0.0.1:${server.port}/`;
-});
-afterAll(() => { server.stop(true); rmSync(root, { recursive: true, force: true }); });
-
-/** A made-up app folder whose one file says which build it is. */
-function app(dir, build) {
-  mkdirSync(join(dir, "Contents"), { recursive: true });
-  writeFileSync(join(dir, "Contents", "build"), build);
-  return dir;
+  return { engine, native };
 }
 let n = 0;
 function make(over = {}) {
-  const home = join(root, `case-${++n}`);
-  const target = app(join(home, "agentnet desktop.app"), "old");
-  const seen = [], percents = [];
-  const updater = createUpdater({
-    base, version: "0.1.4", target, dir: join(home, "updates"),
-    changed: (s) => { seen.push(s.phase); if (s.phase === "downloading") percents.push(s.percent); },
-    unpack: async (_zip, into) => app(join(into, "agentnet desktop.app"), "new"), ...over,
-  });
-  return { updater, target, seen, percents, home, logged: () => readFileSync(join(home, "updates", "update.log"), "utf8") };
+  const dir = over.dir ?? join(root, `case-${++n}`);
+  const { engine, native } = fakes(over.version ?? "0.1.4");
+  const seen = [];
+  const updater = createUpdater({ base: "http://feed.example/mac/", version: "0.1.4", dir, engine, native, changed: (s) => seen.push(s), ...over });
+  return { updater, engine, native, seen, dir, logged: () => readFileSync(join(dir, "update.log"), "utf8") };
 }
-const serve = (f = feed(), b = ZIP) => { served = f; body = b; hits = 0; };
-const ended = (child) => new Promise((resolve) => child.on("exit", resolve));
-const DEAD = 2 ** 22 + 12345; // no process has this pid on macOS
 
 describe("check", () => {
-  test("a newer version is downloaded, verified and ready", async () => {
-    serve();
-    const { updater, seen, percents, logged } = make();
+  test("electron-updater reads the feed folder, downloads on its own order and installs on quit", () => {
+    const { engine } = make();
+    expect(engine.options).toEqual({ provider: "generic", url: "http://feed.example/mac/" });
+    expect(engine).toMatchObject({ autoDownload: false, autoInstallOnAppQuit: true });
+  });
+
+  test("without a set address electron-updater reads the GitHub Releases", () => {
+    const { updater, engine, logged } = make({ base: feedBase({ file: join(root, "no-update.json") }) });
+    expect(engine.options).toEqual({ provider: "github", owner: "umuryavuz96", repo: "agentnet" });
+    engine.checkForUpdates = async () => ({ isUpdateAvailable: false });
+    updater.start();
+    updater.close();
+    expect(logged()).toContain("feed GitHub Releases of umuryavuz96/agentnet");
+  });
+
+  test("a newer version is downloaded and ready once Squirrel has it", async () => {
+    const { updater, seen, native, logged } = make();
     expect(await updater.check()).toEqual({ phase: "ready", running: "0.1.4", version: "0.1.5", notes: "fixes", checkedAt: expect.any(Number) });
-    expect([...new Set(seen)]).toEqual(["checking", "downloading", "ready"]);
-    expect([percents[0], percents.at(-1)]).toEqual([0, 100]);
-    expect(logged()).toContain(`verified sha256 ${sha}`);
+    expect([...new Set(seen.map((s) => s.phase))]).toEqual(["checking", "downloading", "ready"]);
+    expect(seen.filter((s) => s.phase === "downloading").map((s) => s.percent)).toEqual([0, 42]);
+    expect(native.listenerCount("update-downloaded") + native.listenerCount("error")).toBe(0);
+    expect(logged()).toContain("update-downloaded: 0.1.5");
   });
 
-  test("the same or an older version downloads nothing", async () => {
-    for (const version of ["0.1.4", "0.1.3"]) {
-      serve(feed({ version }));
-      const { updater } = make();
-      expect(await updater.check()).toMatchObject({ phase: "current", running: "0.1.4", checkedAt: expect.any(Number) });
-      expect(hits).toBe(0);
+  test("the same version downloads nothing and keeps its release notes", async () => {
+    const { updater, engine } = make();
+    engine.feed = "0.1.4";
+    expect(await updater.check()).toMatchObject({ phase: "current", running: "0.1.4", notes: "fixes" });
+    expect(engine.downloads).toBe(0);
+    engine.feed = "0.1.3"; // an older feed's notes are another version's
+    expect(await updater.check()).toMatchObject({ phase: "current", notes: "" });
+  });
+
+  test("a build Squirrel refuses is not ready, and says why", async () => {
+    const { updater, engine } = make();
+    engine.refuse = new Error("Code signature at URL file:///x did not pass validation: code failed to satisfy specified code requirement(s)");
+    expect(await updater.check()).toMatchObject({ phase: "failed", why: engine.refuse.message });
+    expect(updater.restart()).toBe(false);
+    expect(engine.restarts).toBe(0);
+  });
+
+  test("errors become one short line", async () => {
+    const { updater, engine } = make();
+    for (const [error, why] of [
+      [new Error("net::ERR_CONNECTION_REFUSED"), "the update server did not answer (net::ERR_CONNECTION_REFUSED)"],
+      [Object.assign(new Error("Cannot find channel\nHttpError: 404"), { code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND" }), "the update server has no latest-mac.yml"],
+      [new Error("sha512 checksum mismatch\n    at x"), "sha512 checksum mismatch"],
+    ]) {
+      engine.offline = error;
+      expect((await updater.check()).why).toBe(why);
     }
   });
 
-  test("a download with the wrong checksum is refused and removed", async () => {
-    serve(feed(), Buffer.from("a bad app, zipped"));
-    const { updater, home } = make();
-    expect(await updater.check()).toMatchObject({ phase: "failed", why: "the download does not match its checksum" });
-    expect(existsSync(join(home, "updates", "staged", "0.1.5.zip"))).toBe(false);
-    expect(updater.install({ pid: DEAD })).toBe(null);
+  test("a download that never ends is given up", async () => {
+    const { updater, engine } = make({ timeout: 20 });
+    engine.silent = true;
+    expect(await updater.check()).toMatchObject({ phase: "failed", why: "the update did not finish in time" });
   });
 
-  test("a download of the wrong size is refused", async () => {
-    for (const b of [ZIP.subarray(1), Buffer.concat([ZIP, ZIP])]) {
-      serve(feed(), b);
-      expect((await make().updater.check()).why).toContain("wrong size");
-    }
-  });
-
-  test("no answer, no feed and a broken feed give a plain reason", async () => {
-    const offline = make({ base: "http://127.0.0.1:1/" });
-    expect(await offline.updater.check()).toMatchObject({ phase: "failed", why: "the update server did not answer" });
-    for (const [f, why] of [[null, `the update server said 404 for ${FEED}`], ["<html>", "the update feed is not valid"], [feed({ file: "../x.zip" }), "the update feed is not valid"]]) {
-      serve(f);
-      expect((await make().updater.check()).why).toBe(why);
-    }
-  });
-
-  test("an unpack that fails says why and keeps the old app", async () => {
-    serve();
-    const { updater, target } = make({ unpack: async () => { throw new Error("the download is another app"); } });
-    expect(await updater.check()).toMatchObject({ phase: "failed", why: "the download is another app" });
-    expect(readFileSync(join(target, "Contents", "build"), "utf8")).toBe("old");
-  });
-
-  test("a ready update stays ready when a later check fails, and is not downloaded twice", async () => {
-    serve();
-    const { updater } = make();
+  test("a ready update stays ready when a later check fails, is not downloaded twice, and a newer one replaces it", async () => {
+    const { updater, engine } = make();
     await updater.check();
     await updater.check();
-    expect(hits).toBe(1);
-    served = null;
+    expect(engine.downloads).toBe(1);
+    engine.offline = new Error("net::ERR_INTERNET_DISCONNECTED");
     expect((await updater.check()).phase).toBe("ready");
-  });
-
-  test("a copy that cannot be replaced says so before any download", async () => {
-    serve();
-    const { updater } = make({ target: "/private/var/folders/x/AppTranslocation/y/d/agentnet desktop.app" });
-    expect((await updater.check()).why).toContain("read-only place");
-    expect(hits).toBe(0);
+    Object.assign(engine, { offline: null, feed: "0.1.6" });
+    expect(await updater.check()).toMatchObject({ phase: "ready", version: "0.1.6" });
+    expect(updater.restart()).toBe(true);
+    expect(engine.restarts).toBe(1);
   });
 
   test("without an address updates are off", async () => {
-    const { updater } = make({ base: "" });
-    updater.start();
+    const { updater, engine } = make({ base: "", engine: null });
+    expect(updater.start()).toEqual({ updated: false });
     expect(await updater.check()).toEqual({ phase: "off", running: "0.1.4" });
-    updater.close();
+    expect(engine).toBeDefined();
   });
 
   test("it checks on start and then again and again", async () => {
-    serve(feed({ version: "0.1.4" }));
-    const { updater, seen } = make({ every: 20 });
+    const { updater, engine, seen } = make({ every: 20 });
+    engine.feed = "0.1.4";
     updater.start();
     await Bun.sleep(150);
     updater.close();
-    expect(seen.filter((p) => p === "current").length).toBeGreaterThan(2);
+    expect(seen.filter((s) => s.phase === "current").length).toBeGreaterThan(2);
   });
 });
 
-describe("install", () => {
-  test("the helper swaps the app after the old process ended", async () => {
-    serve();
-    const { updater, target, logged } = make();
-    await updater.check();
-    const old = Bun.spawn(["/bin/sleep", "0.6"]);
-    const child = updater.install({ pid: old.pid });
-    await Bun.sleep(250);
-    expect(readFileSync(join(target, "Contents", "build"), "utf8")).toBe("old");
-    await old.exited;
-    expect(await ended(child)).toBe(0);
-    expect(readFileSync(join(target, "Contents", "build"), "utf8")).toBe("new");
-    expect(existsSync(`${target}.old`) || existsSync(`${target}.new`)).toBe(false);
-    expect(logged()).toContain("installed into");
+describe("start", () => {
+  const begin = (dir, version) => {
+    const made = make({ dir, version });
+    made.engine.checkForUpdates = async () => ({ isUpdateAvailable: false });
+    const out = made.updater.start();
+    made.updater.close();
+    return { ...made, ...out };
+  };
+
+  test("the first start of a new version says so, once", () => {
+    const dir = join(root, "ran");
+    expect([begin(dir, "0.1.4"), begin(dir, "0.1.5"), begin(dir, "0.1.5")].map((r) => r.updated)).toEqual([false, true, false]);
   });
 
-  test("a failed swap keeps the old app and the next start says why", async () => {
-    serve();
-    const { updater, target, home } = make();
+  test("a downloaded update that did not install is named", async () => {
+    const { updater, dir } = make();
     await updater.check();
-    rmSync(join(home, "updates", "staged"), { recursive: true });
-    await ended(updater.install({ pid: DEAD }));
-    expect(readFileSync(join(target, "Contents", "build"), "utf8")).toBe("old");
-    const next = createUpdater({ base: "", version: "0.1.4", target, dir: join(home, "updates") });
-    next.start();
-    expect(next.state()).toEqual({ phase: "off", running: "0.1.4", installFailed: "could not replace the old app" });
+    expect(begin(dir, "0.1.4").updater.state().installFailed).toBe("version 0.1.5 did not install");
+    expect(begin(dir, "0.1.4").updater.state().installFailed).toBeUndefined();
+  });
+
+  test("one that did install is not", async () => {
+    const { updater, dir } = make();
+    await updater.check();
+    expect(begin(dir, "0.1.5").updater.state().installFailed).toBeUndefined();
+  });
+
+  test("what the earlier updater left is read once and removed", () => {
+    const dir = join(root, "left");
+    mkdirSync(join(dir, "staged", "0.1.3"), { recursive: true });
+    writeFileSync(join(dir, "install.sh"), "#!/bin/sh\n");
+    writeFileSync(join(dir, "install-failed.txt"), "could not replace the old app");
+    expect(begin(dir, "0.1.4").updater.state().installFailed).toBe("could not replace the old app");
+    for (const name of ["staged", "install.sh", "install-failed.txt"]) expect(existsSync(join(dir, name))).toBe(false);
+  });
+});
+
+describe("the update window's screens", () => {
+  const view = (state) => updateView({ running: "0.1.4", ...state });
+  const buttons = (state) => view(state).actions.map((a) => a.label);
+
+  test("each state of the updater has its own screen and buttons", () => {
+    expect(view({ phase: "checking" }).title).toBe("Checking for updates…");
+    expect(view({ phase: "idle" }).phase).toBe("checking");
+    expect(view({ phase: "downloading", version: "0.1.5", percent: 42 })).toMatchObject({ title: "Downloading version 0.1.5", percent: 42 });
+    expect(view({ phase: "ready", version: "0.1.5", notes: "fixes" })).toMatchObject({ title: "Version 0.1.5 is ready", notes: "fixes", notesTitle: "New in version 0.1.5" });
+    expect(view({ phase: "current", notes: "old fixes" })).toMatchObject({ title: "agentnet is up to date", text: "You have version 0.1.4.", notes: "old fixes" });
+    expect([{ phase: "checking" }, { phase: "downloading" }, { phase: "ready" }, { phase: "current" }, { phase: "failed" }].map(buttons))
+      .toEqual([["Close"], ["Close"], ["Later", "Restart now"], ["Close"], ["Close", "Try again"]]);
+  });
+
+  test("a failure says why in plain words and keeps the updater's line", () => {
+    for (const [why, words] of [
+      ["the update server did not answer (net::ERR_CONNECTION_REFUSED)", "The update server did not answer."],
+      ["the update server did not answer (net::ERR_INTERNET_DISCONNECTED)", "not connected to the internet"],
+      ["the update server has no latest-mac.yml", "no update list"],
+      ["the update did not finish in time", "took too long"],
+      ["Code signature at URL file:///x did not pass validation: code failed to satisfy specified code requirement(s)", "signature does not match"],
+      ["sha512 checksum mismatch, expected a, got b", "damaged"],
+      ["500 Internal Server Error", "answered with an error"],
+      ['Cannot download "http://feed.example/mac/a.zip", status 404: Not Found', "answered with an error"],
+      ["something new", "stopped with an error"],
+    ]) {
+      const shown = view({ phase: "failed", why });
+      expect(shown.reason).toContain(words);
+      expect(shown.detail).toBe(why);
+    }
+  });
+
+  test("an install that did not work is said", () => {
+    expect(view({ phase: "current", installFailed: "version 0.1.5 did not install" }).warning).toContain("version 0.1.5 did not install");
+    expect(view({ phase: "current" }).warning).toBe("");
+  });
+});
+
+describe("the update window", () => {
+  function windows() {
+    const made = [], installs = [], retries = [];
+    class Window extends EventEmitter {
+      constructor(options) {
+        super();
+        Object.assign(this, { options, loads: [], pushed: [], focused: 0, webContents: new EventEmitter() });
+        this.webContents.executeJavaScript = async (code) => { this.pushed.push(JSON.parse(code.slice("render(".length, -1))); };
+        made.push(this);
+      }
+      show() {}
+      isVisible() { return true; }
+      focus() { this.focused++; }
+      close() { this.emit("closed"); }
+      async loadFile(file, { query }) { this.loads.push([file.split("/").pop(), JSON.parse(query.view)]); }
+    }
+    const prompt = createUpdateWindow({ BrowserWindow: Window, look: () => ({}), install: () => installs.push(1), retry: () => retries.push(1) });
+    const press = (url) => made.at(-1).webContents.emit("will-navigate", { preventDefault() {} }, url);
+    const load = () => made.at(-1).webContents.emit("did-finish-load");
+    return { prompt, made, installs, retries, press, load };
+  }
+  const checking = { phase: "checking", running: "0.1.4" };
+  const ready = { phase: "ready", version: "0.1.5", running: "0.1.4", notes: "fixes" };
+
+  test("opens on the state it is given and follows the next ones without loading again", () => {
+    const { prompt, made, load } = windows();
+    prompt.show(checking);
+    expect(made[0].loads).toEqual([["update.html", updateView(checking)]]);
+    prompt.update({ ...checking, phase: "current" }); // before the page is there
+    expect(made[0].pushed).toEqual([]);
+    load();
+    expect(made[0].pushed.at(-1).phase).toBe("current");
+    prompt.update(ready);
+    expect(made[0].pushed.at(-1)).toEqual(updateView(ready));
+    prompt.show(ready);
+    expect([made.length, made[0].loads.length, made[0].focused]).toEqual([1, 1, 1]);
+  });
+
+  test("a new state does not open a closed window", () => {
+    const { prompt, made, press } = windows();
+    prompt.update(ready);
+    expect(made.length).toBe(0);
+    prompt.show(checking);
+    press("agentnet-update:close");
+    prompt.update(ready);
+    expect(made.length).toBe(1);
+  });
+
+  test("Restart now installs; Later and Close only close; Try again keeps the window", () => {
+    const { prompt, made, installs, retries, press, load } = windows();
+    prompt.show({ phase: "failed", running: "0.1.4", why: "no space" });
+    load();
+    press("agentnet-update:retry");
+    prompt.update(checking);
+    expect([retries.length, made[0].pushed.at(-1).phase]).toEqual([1, "checking"]);
+    press("agentnet-update:close");
+    prompt.show(ready);
+    press("agentnet-update:later");
+    expect(installs.length).toBe(0);
+    prompt.show(ready);
+    expect(made.length).toBe(3);
+    press("https://example.com/");
+    expect(installs.length).toBe(0);
+    press("agentnet-update:install");
+    expect(installs.length).toBe(1);
   });
 });
 
@@ -168,23 +278,17 @@ describe("settings", () => {
     expect(newer("0.1.10", "0.1.9")).toBe(true);
     expect(newer("0.2", "0.1.99")).toBe(true);
     expect(newer("0.1.0", "0.1")).toBe(false);
-    expect(() => readFeed(feed({ sha256: "abc" }))).toThrow();
   });
 
-  test("the address: environment, then the app's file, then the built-in one", () => {
+  test("the address: environment, then the app's file, then the built-in one, then GitHub", () => {
     const file = join(root, "update.json");
-    expect(feedBase({ file })).toBe("");
+    expect(feedBase({ file })).toBe(GITHUB);
+    expect(feedBase({ file, built: "" })).toBe("");
     expect(feedBase({ file, built: "http://a.example/mac" })).toBe("http://a.example/mac/");
     writeFileSync(file, '{"url":"https://b.example/u/"}');
     expect(feedBase({ file, built: "http://a.example/mac" })).toBe("https://b.example/u/");
     expect(feedBase({ env: { AGENTNET_UPDATE_URL: "" }, file, built: "http://a.example/" })).toBe("");
     expect(feedBase({ env: { AGENTNET_UPDATE_URL: "file:///tmp" }, file })).toBe("");
-  });
-
-  test("a relaunch keeps the app's own settings, never a secret", () => {
-    expect(openArgs({ env: { HOME: "/h", PATH: "/bin", AGENTNET_HOME: "/d", AGENTNET_TOKEN: "x" }, argv: ["--user-data-dir=/u"], home: "/h" }))
-      .toEqual(["--env", "AGENTNET_HOME=/d", "--args", "--user-data-dir=/u"]);
-    expect(openArgs({ env: { HOME: "/t" }, argv: [], home: "/h" })).toEqual(["--env", "HOME=/t"]);
   });
 });
 

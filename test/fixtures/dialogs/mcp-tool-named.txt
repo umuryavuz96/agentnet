@@ -1,0 +1,24 @@
+ ▝▝   ▝▝   /…/a924bd02-cd1d-4557-b980-1617f7864273/scratchpad/scratch-proj
+
+
+❯ Call the figma MCP tool create_new_file with fileName demo-board, then say in
+  one short line what it returned.
+
+⏺ Calling figma… (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ figma — Create New File Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ fileName: "demo-board"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the figma — Create New File Tool:
+ │ Create a new design file
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel · Tab to amend
+───────────────────────────────────────────────────────────────────── termdemo ─
+

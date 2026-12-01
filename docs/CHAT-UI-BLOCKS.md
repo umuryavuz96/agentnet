@@ -39,7 +39,7 @@ Text is cut at a limit (200 characters for labels and titles, 600 for cells and 
 
 ### choices
 
-A `choices` block is a question. It waits **open** in a card docked on the box the owner writes in, with your name, the `prompt` as its title and each answer with its `note`; your reply only marks that it waits, and keeps one line (the question and the answer) once it is answered. Several open questions show one at a time, oldest first, as "1 of 3". Give a `prompt`, so the card says what it asks. Put the answer you suggest first: it is drawn as the suggested one. Give each option a short `note` that says what picking it does.
+A `choices` block is a question. It waits **open** in a card docked on the box the owner writes in, with your name, the `prompt` as its title and each answer with its `note`; your reply carries a small marker under it (the question, and the answer once it has one). The marker opens the chat's Questions panel, which lists every open question with the same answers and, folded, the answered ones. Several open questions show one at a time, oldest first, as "1 of 3". Give a `prompt`, so the card says what it asks. Put the answer you suggest first: it is drawn as the suggested one. Give each option a short `note` that says what picking it does.
 
 A tap sends the option's `send` text (or its `label`) to you **as an answer, not as an owner message**. It reaches you as a plugin delivery that you read directly, at once when you are idle and at your next step when you work:
 

@@ -3,7 +3,8 @@
 // choices, section, steps or image. Text fields that allow markdown go through the same safe renderer as the reply itself.
 // Choices send the picked answer back as the owner; once the owner has answered (picked here or typed), the row is locked.
 // Colour: a card's tone fills its icon tile and tints the card; anything that sends as the owner is the owner's blue.
-import { computed, ref } from "vue";
+import { computed, inject, ref } from "vue";
+import { chatCtx } from "../next/chat/ctx";
 import Icon from "../ui/Icon.vue";
 import CardSurface from "./chat/CardSurface.vue";
 import DraftCard from "./chat/DraftCard.vue";
@@ -22,7 +23,7 @@ import type { KeyMap } from "../chatLinks";
 import { isLocalImage, type Block, type StepState, type Tone } from "../chatBlocks";
 import { url } from "../ui/api";
 
-const props = defineProps<{ block: Block; /** the ticket addresses that make bare keys links (md.ts) */ keys?: KeyMap; /** the owner's next prompt after this reply, if any: locks choices */ answer?: string | null; canSend?: boolean; /** the agent that wrote it: a local picture is asked for in its name */ from?: string; /** a question that takes a tapped answer: its id */ qid?: string; /** the answer tapped for it */ tapped?: string; /** on a waiting question: how many of this reply wait, said by the first one; 0 says nothing */ asks?: number }>();
+const props = defineProps<{ block: Block; /** the ticket addresses that make bare keys links (md.ts) */ keys?: KeyMap; /** the owner's next prompt after this reply, if any: locks choices */ answer?: string | null; canSend?: boolean; /** the agent that wrote it: a local picture is asked for in its name */ from?: string; /** a question that takes a tapped answer: its id */ qid?: string; /** the answer tapped for it */ tapped?: string }>();
 const emit = defineEmits<{ pick: [text: string]; edit: [text: string]; answer: [q: { qid: string; title: string }, send: string] }>();
 const RAIL = { done: "done", active: "cur", todo: "todo", failed: "blocked" } as const;
 const TONE_TINT: Record<Tone, string> = { info: "var(--sel)", ok: "var(--on)", warn: "var(--warn)", bad: "var(--bad)" };
@@ -40,8 +41,14 @@ function pick(send: string) {
   if (props.qid && props.block.type === "choices") return emit("answer", { qid: props.qid, title: props.block.prompt ?? "Question" }, send);
   picked.value = send; emit("pick", send);
 }
+const ctx = inject(chatCtx, null);
+/** A question's words: the chat's own, which also stand in for a missing prompt. */
+const title = computed(() => (props.qid && ctx?.asked.value.get(props.qid)?.title) || (props.block.type === "choices" && props.block.prompt) || "Question");
+const on = computed(() => !!props.qid && ctx?.onQuestion.value === props.qid);
 /** The words of the answer of a locked question: the picked option's label; null when the owner wrote their own. */
 const answered = computed(() => (props.block.type === "choices" ? props.block.options.find((o) => chosen(o.send))?.label ?? null : null));
+/** What the marker of an answered question says: the picked option, the owner's tapped words, or that they wrote. */
+const said = computed(() => answered.value ?? props.tapped ?? "Answered in your own words");
 const done = computed(() => (props.block.type === "steps" ? props.block.items.filter((i) => i.state === "done").length : props.block.type === "checklist" ? props.block.items.filter((i) => i.done).length : 0));
 const broken = ref(false), tries = ref(0);
 function retry() { broken.value = false; tries.value++; }
@@ -86,13 +93,13 @@ const uid = Math.random().toString(36).slice(2, 8);
     </ul>
   </section>
 
-  <!-- a question in a chat waits in the card on the composer (next/chat/QuestionCard.vue); its reply only marks it,
-       and keeps one line once it is answered -->
-  <p v-else-if="block.type === 'choices' && waiting" class="ub ub-mark" :hidden="!asks"><i aria-hidden="true" />{{ (asks ?? 0) > 1 ? `${asks} questions waiting` : "Waiting for your answer" }}</p>
+  <!-- a question in a chat waits in the card on the composer (next/chat/QuestionCard.vue) and in the Questions panel;
+       its reply carries a marker that opens the panel on it, also once it is answered -->
+  <button v-else-if="block.type === 'choices' && qid && waiting" type="button" :class="['ub', 'qp-mk', { on }]" :data-q="qid" :aria-label="`Open this question in the panel: ${title}`" @click="ctx?.openQuestion(qid)"><i aria-hidden="true" /><span>{{ title }}</span></button>
 
-  <p v-else-if="block.type === 'choices' && qid && locked" class="ub ub-ans">
-    <Icon name="check" :size="14" /><span v-if="block.prompt">{{ block.prompt }}</span><b>{{ answered ?? "Answered in your own words" }}</b>
-  </p>
+  <component :is="tapped !== undefined ? 'button' : 'p'" v-else-if="block.type === 'choices' && qid && locked" :type="tapped !== undefined ? 'button' : undefined" :class="['ub', 'qp-mk', 'done', { on }]" :data-q="qid" :aria-label="tapped !== undefined ? `Answered, open it in the panel: ${title}, ${said}` : undefined" @click="tapped !== undefined && ctx?.openQuestion(qid)">
+    <Icon name="check" :size="14" /><span>{{ title }}</span><b>{{ said }}</b>
+  </component>
 
   <section v-else-if="block.type === 'choices'" :class="['ub', 'ub-choices', { locked }]">
     <p v-if="block.prompt">{{ block.prompt }}</p>
@@ -198,14 +205,19 @@ const uid = Math.random().toString(36).slice(2, 8);
 @media (pointer:coarse){.ub-opts button{min-height:44px}}
 .ub-choices.locked .ub-opts button:not(.on){background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)}
 .ub-hint{color:var(--muted);font-size:12px}
-/* questions (design: Questions): a waiting mark in the reply; once answered, one line stays */
-.ub-mark{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px;font-weight:500}
-.ub-mark[hidden]{display:none}
-.ub-mark i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--warn)}
-.ub-ans{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;font-size:13px;overflow-wrap:anywhere}
-.ub-ans svg{flex:none;align-self:center;color:var(--on)}
-.ub-ans span{min-width:0;color:var(--muted)}
-.ub-ans b{min-width:0;font-weight:600}
+/* questions (design: Questions panel): a marker under the reply that asked */
+.qp-mk{justify-self:start;display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:28px;margin:0;padding:0 12px 0 10px;border:0;border-radius:999px;background:color-mix(in srgb,var(--an-pend) 12%,transparent);color:var(--an-pend);font:600 12.5px/1.3 var(--an-sans);text-align:left}
+button.qp-mk{cursor:pointer}
+.qp-mk i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--an-pend);box-shadow:0 0 0 3px color-mix(in srgb,var(--an-pend) 22%,transparent)}
+.qp-mk span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qp-mk.on{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-pend) 60%,transparent)}
+.qp-mk.done{background:var(--an-sx-fill);color:var(--an-sx-soft)}
+.qp-mk.done svg{flex:none;color:var(--an-on)}
+.qp-mk.done b{flex:0 1 auto;min-width:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--an-ink);font-weight:600}
+.qp-mk.done.on{box-shadow:inset 0 0 0 1px var(--an-sx-edge-2)}
+@media (hover:hover) and (pointer:fine){button.qp-mk:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-pend) 45%,transparent)}button.qp-mk.done:hover{box-shadow:inset 0 0 0 1px var(--an-sx-edge-2)}}
+@media (pointer:coarse){button.qp-mk{min-height:44px}}
+
 /* press and hover (canvas Motion): pills .97, rise 1.5 px under a fine pointer */
 [data-lift="pill"]:not(:disabled):active{transform:scale(.97)}
 @media (hover:hover) and (pointer:fine){[data-lift="pill"]:not(:disabled):hover{transform:translateY(-1.5px)}[data-lift="pill"]:not(:disabled):active{transform:scale(.97)}.ub-sh:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}}

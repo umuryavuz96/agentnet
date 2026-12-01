@@ -176,7 +176,7 @@ export function connectorKey(server: string): string {
   return s;
 }
 const ALIASES: Record<string, string> = { claudeinchrome: "chrome", chromedevtools: "chrome", googlechrome: "chrome", googlecloudbigquery: "googlebigquery",
-  jiraconfluence: "atlassian", claudedocs: "claude", claudecoderemote: "claude", asc: "appstore" };
+  jiraconfluence: "atlassian", bestegmail: "gmail", claudedocs: "claude", claudecoderemote: "claude", asc: "appstore" };
 export const logoKey = (server: string): string => { const k = connectorKey(server); return ALIASES[k] ?? k; };
 
 const CLI: Record<string, string> = { gh: "github", git: "git", glab: "gitlab", xcodebuild: "xcode", xcrun: "xcode", supabase: "supabase", "sentry-cli": "sentry", playwright: "playwright" };
@@ -230,6 +230,14 @@ export function commands(script: string): string[] {
     } else { part += c; i++; }
   }
   return [...out, part];
+}
+/** The words of one part of a script (commands()) from the command it runs on, or null when the part is shell plumbing,
+ *  a redirect or a filter a pipe feeds. */
+export function leadCommand(part: string): string[] | null {
+  if (part.startsWith("|")) return null;
+  const w = part.split(/\s+/).filter(Boolean);
+  const at = w.findIndex((x) => !(x.includes("=") && !x.startsWith("-") || SKIP.has(x) || x.startsWith("-") || /^\d+[smhd]?$/.test(x)));
+  return at < 0 || /^\d*[<>]/.test(w[at]!) || PLUMBING.has(w[at]!) ? null : w.slice(at);
 }
 /** A shell step's brand: only when the script is that product. Every command in it is the one CLI, apart from shell
  *  plumbing and from what filters a pipe; anything else keeps the terminal icon (null). */

@@ -45,6 +45,11 @@ export function answersOf(name: string): Record<string, string> {
   const rows = db().query("SELECT qid, answer FROM chat_answers WHERE agent = ? ORDER BY id DESC LIMIT ?").all(name, KEEP) as { qid: string; answer: string }[];
   return Object.fromEntries(rows.map((r) => [r.qid, r.answer]));
 }
+/** The answered questions with their words and time, newest first. `since`: this agent's spawn time. */
+export function answeredOf(name: string, since = 0): (ChatAnswer & { at: number })[] {
+  ensureAnswers();
+  return db().query("SELECT qid, question, answer, at FROM chat_answers WHERE agent = ? AND at >= ? ORDER BY id DESC LIMIT ?").all(name, since, KEEP) as (ChatAnswer & { at: number })[];
+}
 /** The words the model reads. */
 export const answerText = (a: ChatAnswer) =>
   `The owner answered your question in the agentnet chat. This is the owner's own pick: go on with it.\nQuestion (id ${a.qid}): ${JSON.stringify(a.question)}\nAnswer: ${JSON.stringify(a.answer)}`;

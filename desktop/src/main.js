@@ -1,5 +1,5 @@
 // agentnet desktop: one window on an agentnet server's web app, this Mac's own server or a saved remote one.
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell } = require("electron");
+const { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell } = require("electron");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -13,6 +13,7 @@ const windowState = require("./window-state");
 const { createChatWindows } = require("./chat-windows");
 const { CHANGED, LOCAL, createServers, serveServers } = require("./servers");
 const updates = require("./updater");
+const { createUpdateWindow } = require("./update-window");
 
 const OFFLINE = path.join(__dirname, "offline.html");
 const RETRY = "agentnet-retry:";
@@ -31,6 +32,7 @@ let menu = null;
 let notifier = null;
 let badge = () => {};
 let updater = null;
+let renewed = Promise.resolve(); // the service's restart after an update
 const localOrigin = originOf();
 /** The shown server's origin. */
 const origin = () => servers?.activeOrigin() ?? localOrigin;
@@ -67,6 +69,7 @@ const load = async (url) => { if (win && !win.isDestroyed()) { status = ""; awai
 /** Find or start this Mac's server, then load the app. */
 async function toLocal(current) {
   try {
+    await renewed;
     if ((await probe(localOrigin)).state !== "agentnet" && current()) showStatus({ state: "starting" });
     const url = await entryUrl(await service.ensure());
     if (current()) await load(url);
@@ -264,48 +267,42 @@ function openChat(agent) {
   child.loadURL(url).catch(() => {});
 }
 
-/** The app's own updates (updater.js): the menu items and the main window's notice follow them; a ready one is
- *  installed when the app quits. Returns what the menu calls. */
+/** The app's own updates (updater.js): the update window (update-window.js) opens for Check for Updates… and for a
+ *  downloaded update, and follows every state; a downloaded one installs when the app quits; the menu items and the page's Settings card follow the state. Returns what the menu calls. */
 function selfUpdate(quit) {
-  let relaunch = false, shutdown = false;
-  updater = updates.createUpdater({
-    // the downloaded Electron of `npm start` is not an app to replace
-    base: app.isPackaged ? updates.feedBase({ env: process.env, file: path.join(app.getPath("userData"), "update.json"), built: require("../package.json").agentnetUpdateUrl }) : "",
-    version: app.getVersion(), target: path.resolve(process.execPath, "../../.."), dir: path.join(app.getPath("userData"), "updates"), log,
-    changed: (state) => { menu?.build(); win?.webContents.send(updates.CHANNEL, state); },
-  });
+  let offered = ""; // the version the window has shown: the hourly checks do not open it again
+  // the downloaded Electron of `npm start` is not an app to replace
+  const base = app.isPackaged ? updates.feedBase({ env: process.env, file: path.join(app.getPath("userData"), "update.json"), built: require("../package.json").agentnetUpdateUrl }) : "";
   const restart = () => {
     if (updater.state().phase !== "ready") return;
-    relaunch = true;
     quit.silently("stop"); // the new app starts the new server; agents run on in tmux
-    app.quit();
+    updater.restart();
   };
-  async function checkNow() {
-    const s = await updater.check();
-    const ready = s.phase === "ready";
-    const { response } = await dialog.showMessageBox({
-      type: "info", buttons: ready ? ["Restart Now", "Later"] : ["OK"], defaultId: 0, cancelId: ready ? 1 : 0,
-      message: ready ? "Update ready, restart" : s.phase === "failed" ? "Update failed" : "agentnet is up to date",
-      detail: ready ? `Version ${s.version} installs when you quit.` : s.phase === "failed" ? s.why : `Version ${app.getVersion()}.`,
-    });
-    if (ready && response === 0) restart();
+  const prompt = createUpdateWindow({
+    BrowserWindow, install: restart, retry: () => void updater.check(),
+    look: () => ({ backgroundColor: background(), webPreferences: { ...WEB_PREFERENCES, preload: undefined } }),
+  });
+  const offer = (state) => { if (state.phase === "ready") { offered = state.version; prompt.show(state); } };
+  updater = updates.createUpdater({
+    base, engine: base ? require("electron-updater").autoUpdater : null, native: autoUpdater,
+    version: app.getVersion(), dir: path.join(app.getPath("userData"), "updates"), log,
+    changed: (state) => { menu?.build(); win?.webContents.send(updates.CHANNEL, state); prompt.update(state); if (state.version !== offered) offer(state); },
+  });
+  /** A check from Settings shows a ready update again, also after "Later". */
+  const look = () => updater.check().then((s) => { offer(s); return s; });
+  /** Check for Updates…: the window opens at once on what the updater is doing, and follows it (`changed`, above). */
+  function checkNow() {
+    void updater.check(); // a ready update stays ready, else the state is "checking" from this line on
+    prompt.show(updater.state());
   }
-  // the main window's page: the notice and Settings read the state, look again and restart
+  // the main window's page: Settings reads the state, looks again and restarts
   ipcMain.handle(updates.CHANNEL, (e, action) => {
     const url = e.senderFrame?.url ?? "";
     if (e.sender !== win?.webContents || !(url.startsWith("file:") || links.sameOrigin(url, localOrigin) || links.sameOrigin(url, origin()))) return null;
     if (action === "restart") restart();
-    return action === "check" ? updater.check() : updater.state();
+    return action === "check" ? look() : updater.state();
   });
-  powerMonitor.on("shutdown", () => { shutdown = true; }); // a shutdown could cut an install in half
-  app.on("will-quit", () => {
-    if (shutdown) return;
-    updater.install({
-      relaunch, job: `gui/${process.getuid()}/${service.label}`,
-      open: updates.openArgs({ env: process.env, argv: process.argv.slice(1), home: os.userInfo().homedir }),
-    });
-  });
-  return { check: () => void checkNow(), restart, state: () => updater.state() };
+  return { check: checkNow, restart, state: () => updater.state() };
 }
 
 /** The parts outside the page (docs/desktop-next/G-mac-integration.md): servers, service, menus, asks, Dock badge,
@@ -345,7 +342,8 @@ function integrate() {
   menu.start(app);
   badge = createDock(app, log);
   watchAsks();
-  updater.start();
+  // a server this app left running still runs the old app's files
+  if (updater.start().updated) renewed = service.restart().catch((e) => log(`update: the service did not restart: ${e.message}`));
   powerMonitor.on("shutdown", () => quit.silently("leave"));
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { quit.silently("stop"); app.quit(); });
 }

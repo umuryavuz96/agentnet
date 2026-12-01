@@ -1,0 +1,78 @@
+// A Claude Code dialog in a tmux pane: how a choice is pressed (launch.ts and permits share it), and how a permission
+// dialog is read. A pane holds any text the session prints, so a permission dialog counts only as the whole bottom of the
+// screen: a rule, its title, the question, numbered choices with one cursor, and "Esc to cancel" as the last line
+// (only the session's name rule may follow it).
+
+export interface Keys { keys: (keys: string[]) => void; pause: () => void }
+/** Move the cursor from choice `from` to `to`, check on screen that it sits there (`cursor` = where it is on the same
+ *  dialog, null on any other screen), then Enter. False: Enter was not pressed. */
+export function chooseOption(from: number, to: number, cursor: () => number | null, d: Keys): boolean {
+  if (to !== from) { d.keys(Array(Math.abs(to - from)).fill(to > from ? "Down" : "Up")); d.pause(); }
+  if (cursor() !== to) return false;
+  d.keys(["Enter"]);
+  return true;
+}
+
+export interface PaneAsk {
+  /** The dialog's first line: "Bash command", "Tool use", "Create file" … */
+  title: string;
+  /** What it shows between the title and the question: the call, and why it asks. */
+  detail: string;
+  question: string;
+  options: { label: string; selected: boolean }[];
+  /** The same for the same dialog wherever the cursor is. */
+  hash: string;
+}
+const RULE = /^─{10,}\s*$/;
+/** The rule with the session's name that a named session (`claude -n`) draws under its dialog. */
+const NAME_RULE = /^─{10,} .+ ─+$/;
+const OPTION = /^\s*(❯)?\s*(\d+)\.\s+(\S.*?)\s*$/;
+export function parsePermission(text: string): PaneAsk | null {
+  const lines = text.split("\n").map((l) => l.trimEnd());
+  const trim = () => { while (lines.length && !lines.at(-1)) lines.pop(); };
+  trim();
+  if (NAME_RULE.test(lines.at(-1) ?? "")) { lines.pop(); trim(); }
+  if (!/^\s*Esc to cancel\b/.test(lines.at(-1) ?? "")) return null;
+  const asked = lines.findLastIndex((l) => /^\s*Do you want to /.test(l));
+  const rule = asked < 0 ? -1 : lines.slice(0, asked).findLastIndex((l) => RULE.test(l));
+  if (rule < 0) return null;
+  const question: string[] = [], options: PaneAsk["options"] = [];
+  let i = asked;
+  for (; i < lines.length - 1 && !OPTION.test(lines[i]!); i++) if (lines[i]) question.push(lines[i]!.trim());
+  for (; i < lines.length - 1 && lines[i]; i++) {
+    const m = OPTION.exec(lines[i]!);
+    if (m) { if (Number(m[2]) !== options.length + 1) return null; options.push({ label: m[3]!, selected: !!m[1] }); }
+    else { // a long label wraps between words, or inside a word too long for any line (a path): its full line ends mid-word
+      const above = lines[i - 1]!, next = lines[i]!.trim(), width = lines[rule]!.length;
+      const cut = above.length >= width - 1 && `${above.split(" ").at(-1)}${next.split(" ")[0]}`.length > width - lines[i]!.indexOf(next);
+      options.at(-1)!.label += `${cut ? "" : " "}${next}`;
+    }
+  }
+  if (lines.slice(i, -1).some(Boolean) || options.length < 2 || options.filter((o) => o.selected).length !== 1) return null;
+  const body = lines.slice(rule + 1, asked).filter((l) => !/^╌+$/.test(l));
+  const title = body.findIndex(Boolean);
+  if (title < 0) return null;
+  const detail = body.slice(title + 1).map((l) => l.replace(/^ (│ )?/, "")).join("\n")
+    .replace(/^Tip: auto mode [\s\S]*?\bbelow$/m, "") // it points at the mode switch, which the chat does not offer
+    .replace(/\n{3,}/g, "\n\n").trim();
+  const q = question.join(" "), name = body[title]!.trim();
+  return { title: name, detail, question: q, options, hash: Bun.hash(JSON.stringify([name, detail, q, options.map((o) => o.label)])).toString(36) };
+}
+
+/** A prompt still waits at the bottom of the screen, read or not. */
+export const promptUp = (text: string) => text.split("\n").filter((l) => l.trim()).slice(-3).some((l) => /^\s*Esc to cancel\b/.test(l));
+
+/** Choices that switch the permission mode. The chat never offers one (as with the hook's own prompts, permits.ts). */
+export const switchesMode = (label: string) => /auto mode|accept edits|allow all edits|bypass permissions|\(shift\+tab\)/i.test(label);
+
+/** Press choice `n` (from 0) of the dialog `hash` names, if the pane still shows it. "" = pressed; else why not. */
+export function pressPermission(hash: string, n: number, d: Keys & { capture: () => string }): string {
+  const first = parsePermission(d.capture());
+  if (!first) return "The terminal shows no permission dialog. Nothing was pressed.";
+  const option = first.options[n];
+  if (first.hash !== hash || !option || switchesMode(option.label)) return "The terminal screen changed. Nothing was pressed.";
+  const cursor = () => { const now = parsePermission(d.capture()); return now?.hash === hash ? now.options.findIndex((o) => o.selected) : null; };
+  if (!chooseOption(first.options.findIndex((o) => o.selected), n, cursor, d)) return "The cursor did not move to that choice. Nothing was confirmed.";
+  d.pause();
+  return parsePermission(d.capture())?.hash === hash ? "Enter was pressed, but the same dialog is still on screen." : "";
+}

@@ -1,0 +1,106 @@
+name: desktop
+
+# The Mac app for a release tag: signed with a Developer ID, notarized, stapled and put on the GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build, such as v1.2.3 (default: the tag the run starts from)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ inputs.tag || github.ref_name }}
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      AGENTNET_SWEEP: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Check the tag, the versions and the release notes
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          [ "$TAG" = "v$version" ] || { echo "::error::tag $TAG does not match version $version"; exit 1; }
+          [ -f "docs/releases/$version.md" ] || { echo "::error::docs/releases/$version.md is missing"; exit 1; }
+
+      - run: bun install --frozen-lockfile
+      - name: Install the desktop app's packages
+        working-directory: desktop
+        run: |
+          npm ci --include=dev
+          node node_modules/electron/install.js
+      - name: Desktop tests
+        working-directory: desktop
+        run: bun test ./test/
+
+      - name: Import the signing certificate into a temporary keychain
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in MAC_CERT_P12_BASE64 MAC_CERT_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || { echo "::error::the secret $name is not set"; exit 1; }
+          done
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          printf '%s' "$MAC_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application: .*($APPLE_TEAM_ID)" \
+            || { echo "::error::the certificate is not a valid Developer ID Application of this team"; exit 1; }
+
+      - name: Build, sign, notarize and staple
+        working-directory: desktop
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          [ -n "$APPLE_API_KEY_P8_BASE64" ] || { echo "::error::the secret APPLE_API_KEY_P8_BASE64 is not set"; exit 1; }
+          export APPLE_API_KEY="$RUNNER_TEMP/api-key.p8"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$APPLE_API_KEY"
+          unset APPLE_API_KEY_P8_BASE64
+          npm run release -- "../docs/releases/${TAG#v}.md"
+
+      - name: Remove the keys
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/api-key.p8"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+
+      - name: Put the files on the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${TAG#v}
+          files="desktop/dist/agentnet-desktop-$version-arm64"
+          # a new release stays a draft until it has every file, so no app sees it half done
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --draft --title "agentnet $version" --notes-file "docs/releases/$version.md"
+          gh release upload "$TAG" "$files.dmg" "$files.zip" "$files.zip.blockmap" --clobber
+          # the update feed goes last: it never names a file that is not there
+          gh release upload "$TAG" desktop/dist/latest-mac.yml --clobber
+          gh release edit "$TAG" --draft=false

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // A permission prompt of the agent's Claude Code session: what the tool was given, why it asks and the prompt's answers.
 // It is never folded: the owner reads what they say yes to. Nothing answers it but a tap here or in the terminal.
-// A `terminal` prompt can be allowed only in the terminal: here it takes No alone.
-import { ref } from "vue";
+// A `terminal` prompt takes No alone, unless the server read its dialog from the session's tmux pane (`pane`): then a tap
+// presses that choice there. The card follows the pane, so its choices can change under it; why a tap did not go stays.
+import { computed, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import type { Permit } from "./shelf";
 
@@ -13,7 +14,11 @@ async function tap(option: string) {
   sent.value = option; error.value = "";
   const why = await props.answer(option);
   if (why) { error.value = `Not answered: ${why}`; sent.value = ""; }
+  // a pane card leaves once its dialog has; the same dialog asked again straight away keeps the card, so it must take a tap
+  else if (props.permit.pane) setTimeout(() => (sent.value = ""), 3_000);
 }
+const question = computed(() => props.permit.ask || "Do you want to proceed?");
+watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value = ""));
 </script>
 
 <template>
@@ -22,9 +27,10 @@ async function tap(option: string) {
     <pre v-if="permit.detail" class="detail" tabindex="0">{{ permit.detail }}</pre>
     <p v-if="permit.clipped" class="why">Only the start is shown. The terminal has the whole call.</p>
     <p v-if="permit.reason" class="why">{{ permit.reason }}</p>
-    <p v-if="permit.terminal" class="why">Only this session's terminal can allow this. No presses Esc there.</p>
-    <div class="all" role="group" aria-label="Do you want to proceed?">
-      <span class="ask">Do you want to proceed?</span>
+    <p v-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
+    <p v-else-if="permit.terminal" class="why">Only this session's terminal can allow this. No presses Esc there.</p>
+    <div class="all" role="group" :aria-label="question">
+      <span class="ask">{{ question }}</span>
       <button v-for="(o, n) in permit.options" :key="o.id" type="button" class="opt" :class="{ first: n === 0 }" :disabled="!!sent" :aria-busy="sent === o.id" :title="o.label" @click="tap(o.id)">{{ o.label }}</button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>

@@ -81,7 +81,7 @@ export function runHook(rows: Row[], now: Now): RunHook | null {
   let i = rows.length - 1;
   for (let r = rows[i]; r?.type === "owner" && r.state !== "shown"; r = rows[--i]);
   const r = rows[i];
-  return r?.type === "work" && (r.running || now.working) ? { key: r.key, since: a.since, hook: a.hook } : null;
+  return r?.type === "work" && !r.wait && (r.running || now.working) ? { key: r.key, since: a.since, hook: a.hook } : null;
 }
 
 /** The newest tool run has ended its calls and the turn goes on: what the agent does until the next call. A reply (also
@@ -91,7 +91,7 @@ export function runPending(rows: Row[], now: Now): Pending | null {
   let i = rows.length - 1;
   for (let r = rows[i]; r?.type === "owner" && r.state !== "shown"; r = rows[--i]);
   const r = rows[i];
-  if (r?.type !== "work" || r.running) return null;
+  if (r?.type !== "work" || r.wait || r.running) return null; // a wait box has no pending row
   const a = now.activity;
   if (a?.kind === "write" || runHook(rows, now)) return null;
   if (a && BETWEEN.has(a.kind ?? "")) return { key: r.key, kind: a.kind!, text: a.text, since: a.since };
@@ -125,27 +125,56 @@ export function answersAfter(rows: Row[]): Map<string, string | null> {
 }
 
 export interface Question { /** `<feed item id>/<which choices block of that reply>` */ qid: string; title: string; options: Extract<Block, { type: "choices" }>["options"] }
-/** The questions (`choices` blocks) that still wait for the owner, oldest first: no tapped answer, and the owner has not
- *  written since the reply. A block's number within its reply counts as AgentnetChatBody draws them. */
+/** The questions (`choices` blocks) one reply asks. A block's number within its reply counts as AgentnetChatBody draws them. */
+export function questionsIn(it: FeedItem): Question[] {
+  if (it.kind !== "assistant" || !it.text) return [];
+  const out: Question[] = [];
+  let n = 0, said = "";
+  for (const s of splitBlocks(it.text)) {
+    if (s.kind === "md") said = s.text.trim().split("\n").at(-1) ?? "";
+    if (s.kind !== "ui") continue;
+    for (const b of s.blocks) {
+      if (b.type !== "choices") continue;
+      // a question with no prompt of its own is asked by the line over it
+      out.push({ qid: `${it.id}/${n++}`, title: b.prompt ?? (said.replace(/^[#>*\- ]+|[*_`]/g, "") || "Question"), options: b.options });
+    }
+  }
+  return out;
+}
+/** The questions that still wait for the owner, oldest first: no tapped answer, and the owner has not written since the
+ *  reply. */
 export function openQuestions(items: readonly FeedItem[], answers: Readonly<Record<string, string>>): Question[] {
   const out: Question[] = [];
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]!;
     if (it.kind === "owner") break;
-    if (it.kind !== "assistant" || !it.text) continue;
-    const here: Question[] = [];
-    let n = 0, said = "";
-    for (const s of splitBlocks(it.text)) {
-      if (s.kind === "md") said = s.text.trim().split("\n").at(-1) ?? "";
-      if (s.kind !== "ui") continue;
-      for (const b of s.blocks) {
-        if (b.type !== "choices") continue;
-        const qid = `${it.id}/${n++}`;
-        // a question with no prompt of its own is asked by the line over it
-        if (answers[qid] === undefined) here.push({ qid, title: b.prompt ?? (said.replace(/^[#>*\- ]+|[*_`]/g, "") || "Question"), options: b.options });
-      }
-    }
-    out.unshift(...here);
+    out.unshift(...questionsIn(it).filter((q) => answers[q.qid] === undefined));
+  }
+  return out;
+}
+
+/** A question as the loaded chat holds it: the reply that asked it and when. */
+export interface Asked extends Question { item: string; at: number }
+export function askedQuestions(items: readonly FeedItem[]): Map<string, Asked> {
+  return new Map(items.flatMap((it) => questionsIn(it).map((q) => [q.qid, { ...q, item: it.id, at: it.ts }] as const)));
+}
+/** One answered question, as the service keeps it (src/net/chatAnswers.ts). */
+export interface Answered { qid: string; question: string; answer: string; at: number }
+/** The answered questions for the panel, newest first. A review draft's answer shares the store; it is no question. */
+export function answeredList(kept: readonly Answered[], mine: readonly Answered[]): Answered[] {
+  const have = new Set(kept.map((a) => a.qid));
+  return [...kept, ...mine.filter((a) => !have.has(a.qid))].filter((a) => Number(a.qid.split("/").at(-1)) < REVIEW_QID).sort((a, b) => b.at - a.at);
+}
+/** The answers the owner wrote in their own words (no option sends those words): the feed shows each as the owner's
+ *  reply, under the last row that began before it. By row key, oldest first. */
+export function typedReplies(rows: readonly Row[], asked: ReadonlyMap<string, Asked>, answered: readonly Answered[]): Map<string, Answered[]> {
+  const out = new Map<string, Answered[]>();
+  for (const a of [...answered].sort((x, y) => x.at - y.at)) {
+    const q = asked.get(a.qid);
+    if (!q || q.options.some((o) => o.send.trim() === a.answer.trim())) continue;
+    let key: string | undefined;
+    for (const r of rows) { if (r.at > a.at) break; key = r.key; }
+    if (key) out.set(key, [...(out.get(key) ?? []), a]);
   }
   return out;
 }

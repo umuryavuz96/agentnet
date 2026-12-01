@@ -1,6 +1,6 @@
 // One chat's live data: the feed stream, older pages and every send. The rows come from the pure modules in web/src
 // (chatFeed and friends), so every screen reads one agent the same way.
-//   GET  v1/panel/agents/:name/feed (SSE: reset, items, pending, job, activity, permits, answers)   GET  .../history?before=&n=
+//   GET  v1/panel/agents/:name/feed (SSE: reset, items, pending, job, activity, permits, answers, answered)   GET  .../history?before=&n=
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
 import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
 import { buildRows, feedItems, pendingSends, picProblem, promptHistory, resetChat, splitImages, waitingSends, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
@@ -16,7 +16,7 @@ import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
 import type { Permit } from "./shelf";
-import { isGone, openQuestions, reviewViews, rowOf, type Activity, type Question } from "./view";
+import { answeredList, askedQuestions, isGone, openQuestions, reviewViews, rowOf, type Activity, type Answered, type Question } from "./view";
 
 export interface Pic { id: string; src: string; path?: string; error?: string }
 export type OwnerRow = Extract<Row, { type: "owner" }>;
@@ -75,6 +75,9 @@ export function useChat(name: string) {
   /** Questions in replies the owner answered by a tap: question id -> the answer. The service keeps them. */
   const answers = shallowRef<Record<string, string>>({});
   es.addEventListener("answers", (e) => { answers.value = { ...answers.value, ...(JSON.parse((e as MessageEvent).data) as Record<string, string>) }; });
+  /** The same with each question's words and time, and the ones this page just sent. */
+  const kept = shallowRef<Answered[]>([]), mine = shallowRef<Answered[]>([]);
+  es.addEventListener("answered", (e) => { kept.value = JSON.parse((e as MessageEvent).data) as Answered[]; });
   es.addEventListener("error", () => { clearTimeout(early); activity.value = null; permits.value = []; }); // the stream says both again when it is back
   const arm = setTimeout(() => { loaded.value = true; }, 3000);
   onBeforeUnmount(() => { es.close(); clearTimeout(early); clearTimeout(arm); for (const p of pics.value) URL.revokeObjectURL(p.src); });
@@ -190,10 +193,13 @@ export function useChat(name: string) {
   const pick = (answer: string) => { if (!gone.value && answer.trim()) prompt(answer.trim(), cutsTurn({ ...turn.value, mode: "you" }, prefs.busy, false)); };
   const questions = computed(() => (gone.value ? [] : openQuestions(all.value, answers.value)));
   const reviews = computed(() => reviewViews(all.value, answers.value));
+  const asked = computed(() => askedQuestions(all.value));
+  const answered = computed(() => answeredList(kept.value, mine.value));
   /** The owner's tap on a question: it goes to the agent as an answer, with no message of the owner's in the chat. */
   async function answer(q: Pick<Question, "qid" | "title">, send: string) {
     if (gone.value || answers.value[q.qid] !== undefined) return;
     answers.value = { ...answers.value, [q.qid]: send }; // marked and unpinned at once
+    mine.value = [...mine.value, { qid: q.qid, question: q.title, answer: send, at: Date.now() }];
     error.value = "";
     try { await api(base + "/answer", { body: { qid: q.qid, question: q.title, answer: send } }); }
     catch (e) {
@@ -201,6 +207,7 @@ export function useChat(name: string) {
       if (code === "ANSWERED") return; // another screen was first: the stream says what it picked
       const { [q.qid]: _, ...rest } = answers.value;
       answers.value = rest;
+      mine.value = mine.value.filter((a) => a.qid !== q.qid);
       if (code === "NO_ANSWER") pick(send); // an older plugin: the pick goes as a message
       else error.value = `Not answered: ${e instanceof TypeError ? "agentnet did not answer" : (e as Error).message}`;
     }
@@ -246,7 +253,7 @@ export function useChat(name: string) {
   const history = () => promptHistory(rowsOf("terminal")).map((t) => splitImages(t).text).filter(Boolean);
 
   return {
-    name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, reviews, answer, job, jobs, loaded, older, loadOlder, rows, ownerAt, waits,
+    name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, reviews, answer, job, jobs, loaded, older, loadOlder, rows, ownerAt, waits,
     text, mode, kind, error, off, turn, bytes, stopping, stop,
     pics, picsBusy, addPics, dropPic, picUrl,
     send, pick, retry, discard, queued, nowing, nowError, sendNow, history,

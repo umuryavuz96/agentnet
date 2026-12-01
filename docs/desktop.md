@@ -63,10 +63,11 @@ interrupt or terminate signal to the app stops it without asking.
 
 1. `AGENTNET_REPO`, if set: `bun run src/server.ts` in that checkout.
 2. In development: the checkout that holds `desktop/`.
-3. The `agentnet` command on your `PATH` (`agentnet serve`).
-4. A checkout in a folder above the app, which covers the app in `desktop/dist/`.
+3. The server inside the app, which carries its own Bun.
+4. The `agentnet` command on your `PATH` (`agentnet serve`).
+5. A checkout in a folder above the app, which covers the app in `desktop/dist/`.
 
-Bun must be installed. An app opened from Finder gets a short `PATH`, so the app asks your login shell
+A checkout needs Bun. An app opened from Finder gets a short `PATH`, so the app asks your login shell
 for the full one.
 
 ## Run it in development
@@ -105,17 +106,50 @@ npm run build
 ```
 
 The result is `desktop/dist/mac-arm64/agentnet desktop.app` (Apple silicon). The build signs it ad hoc
-(`mac.identity: "-"`, no certificate): macOS refuses every notification from an app without a full
+(`-c.mac.identity=-`, no certificate): macOS refuses every notification from an app without a full
 signature (`UNErrorDomain error 1`), which is also what the downloaded Electron of `npm start` gets. It
-is not signed with a developer certificate and not notarized; a real Developer ID comes at release
-time. It runs on the Mac that built it. A copy that a browser downloads on another Mac is blocked by
-Gatekeeper until you allow it. The build also makes a disk image (`dist/*.dmg`).
+is not signed with a developer certificate and not notarized. It runs on the Mac that built it. A copy
+that a browser downloads on another Mac is blocked by Gatekeeper until you allow it. The build also
+makes a disk image (`dist/*.dmg`).
+
+## Release the app
+
+The releases on GitHub are signed with a Developer ID Application certificate and notarized by Apple.
+`.github/workflows/desktop.yml` builds them: it runs on a `v*` tag, or by hand on a tag (workflow
+dispatch). It runs the desktop tests, builds, and puts the dmg, the zip, its blockmap and
+`latest-mac.yml` on the GitHub Release of that tag. It creates the release when there is none, with
+`docs/releases/<version>.md` as its notes.
+
+Before the tag, set the same version in `package.json`, `plugin/.claude-plugin/plugin.json`,
+`desktop/package.json` and `desktop/package-lock.json`. A test and the workflow refuse a mismatch.
+
+The workflow reads these repository secrets:
+
+| Secret | Value |
+|---|---|
+| `MAC_CERT_P12_BASE64` | the Developer ID Application certificate and key, a `.p12` file in base64 |
+| `MAC_CERT_PASSWORD` | the password of that file |
+| `APPLE_API_KEY_P8_BASE64` | an App Store Connect API key (`.p8`) in base64 |
+| `APPLE_API_KEY_ID` | the key's ID |
+| `APPLE_API_ISSUER` | the issuer ID |
+| `APPLE_TEAM_ID` | the developer team ID: the certificate must belong to it |
+
+The same build on a Mac that has the certificate in its keychain:
+
+```sh
+cd desktop
+APPLE_API_KEY=/path/to/key.p8 APPLE_API_KEY_ID=<id> APPLE_API_ISSUER=<issuer> npm run release
+```
 
 ## Updates
 
-The app can update itself from a **feed folder**: any folder that a web server serves.
+A released app updates itself from the project's **GitHub Releases**. It can use a **feed folder**
+instead: any folder that a web server serves (see The address).
 
-### Publish an update
+An app updates only to a build signed with its own identity. So an app from a feed folder, signed with
+another certificate, moves to the released app once from the disk image.
+
+### Publish an update to a feed folder
 
 Run this from the repository after each deploy. Commit first: the bundled server is the committed `HEAD`.
 
@@ -125,15 +159,50 @@ AGENTNET_UPDATE_URL=https://updates.example/mac/ sh desktop/scripts/publish-upda
 
 - `AGENTNET_UPDATE_URL` is the address of that folder. It goes into the built app, so the script refuses to
   run without it.
+- Every build must be signed with the same identity. The script uses the first Apple Development identity in
+  the keychain, or `SIGN_ID`. Without one it publishes nothing. macOS refuses an update that is signed with
+  another identity than the installed app.
 - The version is `<major>.<minor>.<build>`. The build number is the commit count, and always at least one above
   the build in the folder's feed. So each publish is newer than the one before.
-- The script writes the zip, the dmg and then the feed. It changes no other file in the folder, and it removes
+- Before it writes into the folder, the script starts the built app once (the start check, below). If that start
+  fails, the script stops and the folder stays as it was.
+- The script writes the zip, the dmg and then the two feeds. It changes no other file in the folder, and it removes
   no old zip or dmg.
 - A fresh Mac installs from the dmg once. An app without an update address needs this once too.
 
-### The feed
+### The start check
 
-`agentnet-desktop.json`:
+An app that crashes on start never reaches its updater, so no later update can repair it. So the publish script
+runs `bun scripts/start-check.js "<the app>"` in `desktop/` and publishes only a build that passes.
+
+- The app starts as always: the bundled server, the window, the updater. It quits with exit 0 when the window
+  has loaded the server's page.
+- It exits with 1 and the reason on stderr for an uncaught exception, an unhandled rejection, a preload error, an
+  ended page process, an error page or the "server is down" page. It shows no error dialog.
+- The check fails after 90 seconds without a healthy start.
+- The run uses a temporary home, user data folder, server data folder, service label and free ports. It uses a
+  mock Keychain. The updater looks at an address where nothing listens.
+- The window shows for a moment on the publishing Mac.
+
+`AGENTNET_DESKTOP_START_CHECK=<folder>` turns this mode on in the app (`src/start-check.js`).
+
+Sources for the approach: Electron skips its main-process error dialog when the app has its own
+`uncaughtException` listener
+([`lib/browser/init.ts`](https://github.com/electron/electron/blob/main/lib/browser/init.ts)); the single
+instance lock belongs to the user data folder
+([`app`](https://www.electronjs.org/docs/latest/api/app)); a test driver that starts the app with an environment
+variable and exits with 1 when it is not ready
+([automated testing](https://www.electronjs.org/docs/latest/tutorial/automated-testing)); `--use-mock-keychain`
+as [Playwright](https://github.com/microsoft/playwright/blob/main/packages/playwright-core/src/server/chromium/chromiumSwitches.ts)
+starts Chromium.
+
+### The feeds
+
+`latest-mac.yml` is the feed that `electron-updater` reads. The script writes it as JSON, which is also YAML:
+`version`, the zip's name, `sha512` and `size`, `releaseNotes` and `releaseDate`.
+
+`agentnet-desktop.json` is for apps that still run the app's earlier own updater. They read it once and reach a
+build with `electron-updater`. Keep publishing it while such an app can exist.
 
 ```json
 {
@@ -146,27 +215,30 @@ AGENTNET_UPDATE_URL=https://updates.example/mac/ sh desktop/scripts/publish-upda
 }
 ```
 
-`file` is a plain file name in the same folder. The app does not read `dmg`; it is there for people.
-
 ### What the app does
 
-- It looks at the feed on start, every hour, and on **Check for Updates…** (which also says what it found).
-- A newer version downloads in the background. The app checks the size, the sha256, the bundle id, the
-  version and the signature.
-- Then the app menu shows **Update ready, restart** and the main window shows a small notice with **Restart**
-  and **Later**.
-- The update installs when the app quits. A helper script waits for the app to end, puts the new `.app` in
-  place of the old one, and keeps the old one if that fails. **Restart** also stops the service this app
-  started, and opens the new app, which starts the new server. If you quit and keep the service running, the
-  helper restarts it from the new files. A server the app did not start is never touched. A logout or shutdown
-  installs nothing.
+- It looks at the feed on start, every hour, and on **Check for Updates…**.
+- **Check for Updates…** opens the **Software Update** window at once. The same window shows each state: checking,
+  downloading (with the percent), ready, up to date (the version and its release notes) and failed (the reason in
+  plain words, **Try again**). The app shows no system message box for updates.
+- A newer version downloads in the background. `electron-updater` checks the sha512. Then macOS (Squirrel.Mac)
+  takes the zip and checks that its signature satisfies the installed app's code requirement.
+- Then the **Software Update** window shows the new version, the installed one and the release notes, with
+  **Restart now** and **Later**. The app menu shows **Update ready, restart**. The window opens by itself once for
+  each new version; **Check for Updates…** and **Check now** open it again.
+- **Restart now** stops the service this app started, installs, and opens the new app, which starts the
+  new server. **Later** installs on the next quit. If you quit and keep the service running, it runs the old
+  server until the app starts again; the new app then restarts it. A server the app did not start is never touched.
+- macOS opens the new app without the old one's command line and environment, so settings given that way do not
+  carry over a relaunch. `update.json` does.
 - Settings has an **App update** card in the app (old screens, `web/src/components/AppUpdate.vue`): the app's
   version, the last check, **Check now**, the state with the download percent, **Restart to update**, and the
   reason and **Try again** after a failure. A browser does not show it. The page comes from the shown server, so
   a server with older code has no card.
 - A failure shows as **Update failed: <why>** in the app menu. The old version keeps running.
 - Your data is in the data folder and in the app's own folder, not in the app, so an update does not touch it.
-- The log is `updates/update.log` in the app's own folder.
+- The log is `updates/update.log` in the app's own folder. What macOS did during the install is in
+  `~/Library/Caches/dev.agentnet.desktop.ShipIt/ShipIt_stderr.log`.
 
 ### The address
 
@@ -174,25 +246,24 @@ The first of these that is set wins. An empty value turns updates off.
 
 1. `AGENTNET_UPDATE_URL` in the app's environment.
 2. `url` in `update.json` in the app's own folder: `{"url": "https://updates.example/mac/"}`.
-3. The address built into the app.
+3. The address built into the app (a build of `publish-update.sh`).
 
-Without an address, **Check for Updates…** opens the server's update check in Settings, as before. A
-development start (`npm start`) never updates itself.
+With none of them set, the app reads the GitHub Releases. With updates off, **Check for Updates…** opens the
+server's update check in Settings. A development start (`npm start`) never updates itself, and an ad hoc build
+(`npm run build`) cannot install an update.
 
 ### Trust
 
-The sha256 comes from the same place as the zip. It finds a broken download, not a hostile one. Whoever can
-change the feed folder, or the traffic to it, can run code on your Mac. Use `https`, or a network you trust
-such as a private VPN.
-
-The app does not use `electron-updater`. On macOS it hands the install to Squirrel.Mac, which accepts a new
-app only if it satisfies the running app's code requirement. The requirement of an ad hoc signature is the
-hash of that one build, so no later build can satisfy it.
+The checksum comes from the same place as the zip. It finds a broken download. The signature check refuses a
+build that another identity signed. Use `https`, or a network you trust such as a private VPN: an old build with
+your signature could still be offered as a new one.
 
 ## Files
 
 | File | Job |
 |---|---|
+| `src/start.js` | the app's entry: the start check when asked for, then `main.js` |
+| `src/start-check.js` | the start check inside the app |
 | `src/main.js` | window, single instance, links, sign-in, wiring of the parts below |
 | `src/servers.js` | the server list, pairing, the encrypted token, switching |
 | `src/server.js` | find the local server and the command that starts it |
@@ -203,8 +274,11 @@ hash of that one build, so no later build can satisfy it.
 | `src/preload.js` | styles for a window without a title bar; the page's bridge (`window.agentnetDesktop`) |
 | `src/window-state.js` | remembered size and place |
 | `src/links.js` | which addresses stay in the app |
-| `src/updater.js` | the update feed, the download, the install after quit |
-| `scripts/publish-update.sh` | build the app and write it into a feed folder |
+| `src/updater.js` | the update state around `electron-updater`: check, download, install |
+| `src/update-window.js`, `src/update.html` | the Software Update window and what it shows for each state |
+| `scripts/publish-update.sh` | build the app, check its start and write it into a feed folder |
+| `scripts/release-build.sh` | the signed and notarized build for a GitHub Release |
+| `scripts/start-check.js` | start a built app in an isolated folder and report pass or fail |
 | `src/offline.html` | starting, server-down, unreachable, removed and pairing page |
 
 Tests: `bun test desktop/`.
@@ -213,7 +287,7 @@ Tests: `bun test desktop/`.
 
 `contextIsolation` and `sandbox` are on, `nodeIntegration` is off. The preload exposes one object,
 `window.agentnetDesktop`: menu events, the menu's state, the five service calls (status, start, stop,
-restart, open log) and the server list (state, add, cancel, switch, remove). The preload also draws the update notice; only the main
+restart, open log) and the server list (state, add, cancel, switch, remove). Only the main
 window's page can get the update state or ask for the restart. The app answers the service calls
 only for pages of this Mac's server, and the other calls only for pages of this Mac's server or the shown one. The page may use the
 clipboard, full screen and notifications; other permission requests are refused.

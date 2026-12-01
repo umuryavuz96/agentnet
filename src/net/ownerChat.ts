@@ -4,8 +4,10 @@
 // `activity` = what runs for the agent now ({text, since, now}) or null (activity.ts).
 // `permits` = the permission prompts that wait on the owner (permits.ts); POST .../permission {id, option} answers one.
 // The live line then says "Waiting for your OK: <tool>". Only the owner answers: no agent token, not root's either.
-// `answers` = the questions the owner answered by a tap ({question id: answer}, chatAnswers.ts); POST .../answer {qid, question, answer}.
-// A `terminal` notice takes only No, sent to the session's tmux pane as Escape.
+// `answers` = the questions the owner answered by a tap ({question id: answer}, chatAnswers.ts); `answered` = the same with
+// each question's words and time; POST .../answer {qid, question, answer}.
+// A `terminal` notice shows the permission dialog of the session's tmux pane (paneDialog.ts); a tap presses that choice
+// there, after a look that the pane still shows the same dialog. With no readable dialog it takes only No, sent as Escape.
 // A `reset` names the session its items are from (`chat`, null when none is known).
 // GET /agentnet/agents/:name/history?before=<item id>&n=<1..200> = the feed items before that one (the stream only carries the
 // newest; the page asks for older ones when the owner scrolls up). The whole transcript is read for it, once, and kept a while.
@@ -21,14 +23,17 @@ import { activeAgents, activityOf, mapHookOf, onActivity, onAnyActivity, type Ma
 import { FEED_MAX, FeedParser, sent, transcriptFor, type FeedItem } from "./feed";
 import { linked } from "./linkCards";
 import { JobFeed } from "./jobtail";
-import { answerPermit, onPermits, permitsOf } from "./permits";
-import { addAnswer, answerCapable, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
+import { parsePermission, pressPermission, promptUp } from "./paneDialog";
+import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
+import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, inTree, NAME_RE, wakeByName } from "./routes";
 import { all, live } from "./store";
 import { cutLately, cutTurn, ownerCapable, ownerPush } from "./ownerPlugin";
 import { findRootSession, hasSession, realTmux, rootPid, sessionOf, type Tmux } from "./windows";
 
 export const PROMPT_MAX = 8 * 1024;
+/** The time Claude Code gets to redraw a dialog after a key. */
+const PRESS_PAUSE_MS = 250;
 export const NO_ABORT = "This agent's plugin cannot stop the turn. The message goes when the turn ends.";
 export const NO_PLUGIN = "Waiting: this agent's agentnet plugin is not connected. It gets the message as soon as it connects.";
 
@@ -49,6 +54,17 @@ export function terminalOf(name: string, d: Pick<ChatDeps, "tmux" | "ppid">): st
     return null;
   }
   return `=${s}:`;
+}
+
+const paneText = (pane: string, t: Tmux): string | null => { const r = t.run(["capture-pane", "-p", "-t", pane]); return r.code === 0 ? r.out : null; };
+/** Bring an agent's terminal notices up to what its pane shows now. Without a tmux pane they stay as they are. */
+export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now = Date.now()) {
+  const notices = permitsOf(name).filter((p) => p.terminal);
+  if (!notices.length) return;
+  const pane = terminalOf(name, d), text = pane ? paneText(pane, d.tmux) : null;
+  if (text === null) return;
+  const dialog = parsePermission(text) ?? (promptUp(text) ? "unread" : null);
+  for (const p of notices) showPane(p.id, dialog, now);
 }
 
 export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
@@ -102,9 +118,19 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     const t = bearer(c);
     if (t && (isRootToken(t) || agentByToken(t))) return problem(c, 403, "Forbidden", "only the owner answers a permission prompt");
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    // A terminal notice reaches no hook, so its No is Escape in the session's pane, which can only refuse. Only while the
-    // pane shows a prompt: otherwise the key would stop a running turn.
+    // A terminal notice reaches no hook. A choice read from its pane is pressed there. Without one, its No is Escape in the
+    // pane, which can only refuse; only while the pane shows a prompt, otherwise the key would stop a running turn.
     const ask = permitsOf(name).find((p) => p.id === b.id);
+    if (ask?.pane) {
+      const pane = terminalOf(name, d), option = String(b.option ?? ""), [, hash, n] = /^pane:(\w+):(\d+)$/.exec(option) ?? [];
+      if (!hash) return problem(c, 409, "Not answered", "That choice is not in the dialog. Nothing was pressed.");
+      const why = !pane ? "The agent's terminal is not in tmux any more. Nothing was pressed."
+        : pressPermission(hash, Number(n), { capture: () => paneText(pane, d.tmux) ?? "", keys: (k) => { d.tmux.run(["send-keys", "-t", pane, ...k]); }, pause: () => Bun.sleepSync(PRESS_PAUSE_MS) });
+      lookAtPane(name, d);
+      if (why) return problem(c, 409, "Not answered", why);
+      audit(c.get("actor"), "agentnet.permission-answer", name, "ok", c.get("trace"), { tool: ask.title, option: ask.options.find((o) => o.id === option)?.label ?? option });
+      return c.json({ agent: name, id: ask.id });
+    }
     if (ask?.terminal && b.option === "no") {
       const pane = terminalOf(name, d), shown = pane ? d.tmux.run(["capture-pane", "-p", "-t", pane]) : null;
       if (!pane || shown?.code !== 0 || !/Esc to cancel/.test(shown.out)) return problem(c, 409, "Can't do that", "The terminal shows no prompt to refuse.");
@@ -209,7 +235,11 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
         const r = rowOf(name), before: string | null = path, was: string | null = chat;
         path = r || name === "root" ? transcriptFor({ session: r?.session ?? null, project: r?.project ?? null, pid: r?.pid ?? null, name }) : null;
         const answers = JSON.stringify(answersOf(name)); // ahead of the items: a reload never shows an answered question as open
-        if (answers !== given) { given = answers; await stream.writeSSE({ event: "answers", data: answers }); }
+        if (answers !== given) {
+          given = answers;
+          await stream.writeSSE({ event: "answers", data: answers });
+          await stream.writeSSE({ event: "answered", data: JSON.stringify(answeredOf(name, r?.spawnedAt ?? 0)) });
+        }
         if (path !== watched) { unwatch(); if (path) { try { watcher = watch(path, poke); watched = path; } catch { /* not there yet: the tick finds it */ } } }
         chat = path ? basename(path, ".jsonl") : r?.session ?? null; // a new session is named before its file is written
         if (first || path !== before || chat !== was || (!p && path)) {
@@ -228,6 +258,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
         }
         // what runs for the agent now; `now` lets a page on another clock count from the same start
         // a permission prompt that waits on the owner speaks over whatever else runs
+        lookAtPane(name, d);
         const waits = permitsOf(name), now = JSON.stringify(waits);
         if (now !== asks) { asks = now; await stream.writeSSE({ event: "permits", data: now }); }
         const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : r || name === "root" ? activityOf(name, r?.pid ?? null, r?.project ?? null) : null, said = JSON.stringify(act);

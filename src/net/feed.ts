@@ -70,6 +70,15 @@ export interface StepFile { path: string; content?: string; edits?: { old: strin
 
 export const FEED_MAX = 200, TEXT_MAX = 20_000, OUT_MAX = 2_000, TAIL_BYTES = 2_000_000;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…" : s);
+/** A call that watches CI says how it ended in its last lines: it keeps its end, and more of it. */
+export const WATCH_OUT_MAX = 8_000;
+const WATCHES = /\bgh\s+(?:pr\s+checks\b[^\n;|&]*\s--watch|run\s+watch)\b/;
+export function outText(inp: string | undefined, out: string): string {
+  if (!WATCHES.test(inp ?? "")) return clip(out, OUT_MAX);
+  if (out.length <= WATCH_OUT_MAX) return out;
+  const exit = /^Exit code \d+\n/.exec(out)?.[0] ?? "";
+  return `${exit}…\n${out.slice(-WATCH_OUT_MAX)}`;
+}
 export const IN_MAX = 1_500;
 /** What the call was given, short: the command, the old and new text of an edit, the pattern of a search, the path of a read. "" when it had nothing worth showing. */
 export function inputText(name: string, input: Record<string, unknown>): string {
@@ -296,7 +305,7 @@ export class FeedParser {
     if (!step) return;
     const img = b.is_error || step.img ? null : this.picture(step, b.content);
     const no = b.is_error ? denyOf(strip(contentText(b.content))) : null;
-    this.put({ ...step, status: b.is_error ? "error" : "ok", ms: Math.max(0, ts - (this.stepAt.get(id) ?? ts)), out: redactText(clip(strip(contentText(b.content)).trim(), OUT_MAX)), ...(img ? { img } : {}) });
+    this.put({ ...step, status: b.is_error ? "error" : "ok", ms: Math.max(0, ts - (this.stepAt.get(id) ?? ts)), out: redactText(outText(step.inp, strip(contentText(b.content)).trim())), ...(img ? { img } : {}) });
     if (no) this.addHook(id, { id: `${id}:deny`, event: no.event, name: nameOf(no.command), state: "blocked", command: no.command, said: no.reason, exit: 2 }, ts);
   }
 

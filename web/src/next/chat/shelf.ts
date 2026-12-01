@@ -47,7 +47,7 @@ export function jobPin(job: Job | null, asks: number, working: boolean, ownerAt:
 }
 
 /** A permission prompt of the session, as the server sends it (src/net/permits.ts). */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: { id: string; label: string }[]; terminal?: true; since: number }
+export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: { id: string; label: string }[]; terminal?: true; pane?: true; ask?: string; since: number }
 
 export type Pin =
   | { key: string; kind: "permit"; permit: Permit }
