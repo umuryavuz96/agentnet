@@ -3,7 +3,7 @@
 //   - it is in the process group of something we started, or a child of one of ours (a system binary hides its environment);
 //   - its environment carries this run's id (survives a new session, a new folder and a dead parent);
 //   - its folder is inside the run folder (compared as a real path: the temp folder is a symlink on macOS).
-import { readFileSync, realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 /** The runner itself was told to stop (SIGINT, SIGTERM, SIGHUP): the run is not a result. */
@@ -14,6 +14,10 @@ export type Reaper = ReturnType<typeof reaper>;
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const lines = (cmd: string[]) => Bun.spawnSync(cmd).stdout.toString().split("\n");
+/** Pids whose environment holds `mark`. macOS prints it with `ps -E`; Linux ps refuses that flag, so read /proc there. */
+const marked = (mark: string): number[] => process.platform === "linux"
+  ? readdirSync("/proc").map(Number).filter((pid) => { try { return pid > 0 && readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(mark); } catch { return false; } }) // gone, or another user's
+  : lines(["ps", "-axEww", "-o", "pid=,command="]).filter((l) => l.includes(mark)).map((l) => parseInt(l, 10));
 
 export function reaper(dir: string) {
   const mark = `EVAL_RUN_ID=${crypto.randomUUID()}`, root = realpathSync(dir);
@@ -25,7 +29,7 @@ export function reaper(dir: string) {
     const table = new Map(lines(["ps", "-axo", "pid=,ppid=,pgid=,lstart="]).flatMap((l) => { const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(l); return m ? [[Number(m[1]), { ppid: Number(m[2]), pgid: Number(m[3]), start: m[4]! }] as const] : []; }));
     const ours = new Set([...table].filter(([pid, p]) => seen.get(pid) === p.start || groups.has(p.pgid)).map(([pid]) => pid));
     if (deep) {
-      for (const l of lines(["ps", "-axEww", "-o", "pid=,command="])) if (l.includes(mark)) ours.add(parseInt(l, 10));
+      for (const pid of marked(mark)) ours.add(pid);
       let pid = 0;
       for (const l of lines(["lsof", "-d", "cwd", "-Fpn"])) if (l.startsWith("p")) pid = Number(l.slice(1)); else if (l === `n${root}` || l.startsWith(`n${root}/`)) ours.add(pid);
     }

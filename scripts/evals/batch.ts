@@ -42,7 +42,11 @@ const run = (j: { id: string; arm: string; k: number }) => new Promise<void>((re
   Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]).then(([o, e]) => { finished++; running--; console.log(`done ${finished}/${jobs.length} ${j.id} ${j.arm} #${j.k}: ${summary(o, e)} usage ${usage()}`); res(); });
 });
 // memory pressure (16 GB box): below 25 % free memory drop to 2 parallel runs
-const freePct = () => Number((/free percentage: (\d+)%/.exec(Bun.spawnSync(["memory_pressure"]).stdout.toString()) ?? [])[1] ?? 100);
+const freePct = () => {
+  if (process.platform !== "linux") return Number((/free percentage: (\d+)%/.exec(Bun.spawnSync(["memory_pressure"]).stdout.toString()) ?? [])[1] ?? 100);
+  const m = /MemTotal:\s+(\d+)[\s\S]*MemAvailable:\s+(\d+)/.exec(readFileSync("/proc/meminfo", "utf8")); // Linux has no memory_pressure
+  return m ? (100 * Number(m[2])) / Number(m[1]) : 100;
+};
 const live: Promise<void>[] = [];
 for (const j of jobs) {
   while (running >= (freePct() < 25 ? Math.min(par, 2) : par)) await Promise.race(live);

@@ -47,8 +47,9 @@ export async function checkSignIn(command: string, o: { env?: Record<string, str
   const env = { ...(process.env as Record<string, string>), ...o.env };
   if (!Bun.which("claude", { PATH: env.PATH ?? "" })) return unknown(MISSING);
   try {
-    const p = Bun.spawn(["sh", "-c", command], { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-    const t = setTimeout(() => p.kill(9), o.timeoutMs ?? CHECK_TIMEOUT_MS);
+    // Its own process group, killed as a whole: Linux sh (dash) runs claude as a child, which would outlive the shell and hold the pipe open.
+    const p = Bun.spawn(["sh", "-c", command], { env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const t = setTimeout(() => { try { process.kill(-p.pid, "SIGKILL"); } catch { /* gone */ } }, o.timeoutMs ?? CHECK_TIMEOUT_MS);
     const out = await new Response(p.stdout).text();
     await p.exited; clearTimeout(t);
     return parseAuthStatus(out);
