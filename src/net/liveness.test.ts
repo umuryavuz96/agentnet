@@ -30,7 +30,7 @@ describe("decide", () => {
   });
   test("root with no pid on record: gone after 90 s without a poll (not Idle for hours); a normal agent is not", () => {
     const o = { polling: false, lastPoll: T0, pidAlive: null, recovering: false };
-    const root = snap({ id: "root", name: "root", life: "live", connectedAt: T0 });
+    const root = snap({ id: "root", name: "root", director: true, life: "live", connectedAt: T0 });
     expect(lv.decide(root, o, T0 + 60_000)).toBeNull();
     expect(lv.decide(root, o, T0 + 100_000)).toEqual({ type: "AgentGone", reason: "no_poll" });
     expect(lv.decide(root, { ...o, polling: true }, T0 + 100_000)).toBeNull();
@@ -38,9 +38,9 @@ describe("decide", () => {
   });
 });
 describe("root pid", () => {
-  test("a hand-started director's hello records its pid, so rootPid() (what Open window uses) is not null", async () => {
-    const { rootPid } = await import("./windows");
-    st.emit({ agent: "root", type: "AgentSpawned", data: { id: "root", name: "root" }, source: "spawn", ts: T0 }); st.flush();
+  test("a hand-started director's hello records its pid, so directorPid() (what Open window uses) is not null", async () => {
+    const { directorPid: rootPid } = await import("./paneOf");
+    st.emit({ agent: "root", type: "AgentSpawned", data: { id: "root", name: "root", director: true }, source: "spawn", ts: T0 }); st.flush();
     expect(rootPid()).toBeNull();
     st.emit({ agent: "root", type: "AgentConnected", data: { session: "s1", pid: 4242 }, source: "mod", ts: T0 + 1 }); st.flush();
     expect(rootPid()).toBe(4242);
@@ -133,5 +133,30 @@ describe("sweep and background work", () => {
     bgAgent();
     const s = st.get("w#1")!; s.state = "idle"; delete s.waitingOn; // as an older service stored it
     expect(sweep(T0 + 30_000)).toBe(1); expect(st.get("w#1")).toMatchObject({ state: "working", waitingOn: "Waiting on 1 shell" });
+  });
+});
+
+// R2: the sweep finds a director row's session and a plain agent row's session the same way (paneOf.ts homeSession).
+describe.each([["a director row", "boss", true, "agentnet-root"], ["a plain agent row", "a", false, "agentnet-a"]] as const)("one locator: %s", (_kind, name, director, session) => {
+  test("a window attached to its session shows open; detached shows closed", () => {
+    st.emit({ agent: `${name}#1`, type: "AgentSpawned", data: { id: `${name}#1`, name, ...(director ? { director: true } : {}) }, source: "spawn", ts: T0 });
+    st.emit({ agent: `${name}#1`, type: "AgentConnected", data: { session: "s", pid: 5 }, source: "mod", ts: T0 }); st.flush();
+    let clients = [session];
+    const t = { run: (a: string[]) => (a[0] === "list-clients" ? { code: 0, out: clients.join("\n") } : a[0] === "list-sessions" ? { code: 0, out: session } : { code: 0, out: "" }) };
+    lv.pollOpened(`${name}#1`);
+    lv.sweep(T0 + 5000, () => true, t, () => T0 - 1000);
+    expect(st.get(`${name}#1`)?.window).toEqual({ open: true });
+    clients = [];
+    lv.sweep(T0 + 6000, () => true, t, () => T0 - 1000);
+    expect(st.get(`${name}#1`)?.window).toEqual({ open: false });
+  });
+});
+describe("a terminal session (origin terminal, any name)", () => {
+  test("has no session agentnet could lose: never lost, its window never open", () => {
+    st.emit({ agent: "foo#1", type: "AgentSpawned", data: { id: "foo#1", name: "foo", origin: "terminal" }, source: "spawn", ts: T0 });
+    st.emit({ agent: "foo#1", type: "AgentConnected", data: { session: "s", pid: 5 }, source: "mod", ts: T0 }); st.flush();
+    const t = { run: (a: string[]) => (a[0] === "list-clients" ? { code: 0, out: "agentnet-foo" } : a[0] === "list-sessions" ? { code: 0, out: "agentnet-foo" } : { code: 0, out: "" }) };
+    lv.sweep(T0 + 5000, () => true, t, () => T0 - 1000);
+    expect(st.get("foo#1")?.window).toEqual({ open: false });
   });
 });

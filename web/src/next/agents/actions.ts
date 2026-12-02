@@ -2,34 +2,66 @@
 // window on the server Mac. The routes are the old panel's (pages/Agents.vue, AgentnetPanel.vue).
 import { reactive } from "vue";
 import { windowCall, type AgentRow } from "../../net";
+import { directorName } from "../../director";
 import { api, toast } from "../../ui/api";
 import { shell } from "../shell/state";
 import { openChatWindow } from "../chat/windows";
 import type { MenuItem } from "../ui/menu";
-import { isGone, ROOT } from "./agent";
+import { isGone } from "./agent";
+import { marked, type ChildLink } from "./children";
+import { panelOf } from "../chat/questions";
+import { tab } from "../inspectors/tab";
 
 export const chatBeside = (name: string) => { shell.inspector = null; shell.chat = { agent: name, beside: true }; };
 export const showDetails = (a: Pick<AgentRow, "id">) => { shell.inspector = { kind: "agent", id: a.id }; };
 
+/** A click on a background child of the map: a service job opens in the inspector's Background jobs with its row marked; any other child opens the agent's chat at the call that started it. */
+export function openChild(agent: string, row: Pick<AgentRow, "id"> | undefined, link: ChildLink) {
+  if (link.to === "job") { if (!row) return; marked.job = link.id; tab.value = "now"; showDetails(row); return; }
+  chatBeside(agent);
+  if (link.call) { const p = panelOf(agent); p.tool = { item: link.call, n: (p.tool?.n ?? 0) + 1 }; }
+}
+
 /** askMove: the director's window call said it runs outside tmux, so the page asks to move it. askRestart: the agent
  *  whose restart the confirm sheet asks about. */
-export const director = reactive({ askMove: false, askRestart: null as string | null });
+export const director = reactive({ askMove: false, askRestart: null as string | null, restarting: false });
 
 /** The menu items of a running agent: reload its plugins at once, or restart it (RestartSheet.vue asks first). The
  *  director's restart starts an empty conversation; another agent's resumes its own. */
 export const restartItems = (a: Pick<AgentRow, "name" | "life"> | undefined): MenuItem[] => (a?.life !== "live" ? [] : [
   { label: "Reload Plugins", icon: "refresh-cw", sep: true, run: () => void reloadPlugins(a.name) },
-  { label: a.name === ROOT ? "Restart Fresh…" : "Restart…", icon: "rotate-ccw", danger: true, run: () => { director.askRestart = a.name; } },
+  { label: a.name === directorName() ? "Restart Fresh…" : "Restart…", icon: "rotate-ccw", danger: true, run: () => { director.askRestart = a.name; } },
 ]);
 async function agentPost(path: string, done: string) {
   try { await api(`v1/panel/${path}`, { method: "POST" }); toast(done); }
   catch (e) { toast((e as Error).message || "That did not work"); }
 }
 export const reloadPlugins = (name: string) => agentPost(`agents/${encodeURIComponent(name)}/reload`, `Sent /reload-plugins to ${name}`);
-export function restartAgent(name: string) {
+/** What the director's restart reports: its state and, when it failed, why. */
+interface RestartView { state: "idle" | "handoff" | "stopping" | "starting" | "done" | "failed"; detail?: string }
+/** The director's restart runs for minutes in the background. Watch it and say how it ended, so a stall or failure is
+ *  never silent. Gives up after `limit` polls. */
+export async function watchDirectorRestart(poll = 2000, limit = 120): Promise<RestartView["state"] | "lost"> {
+  director.restarting = true; // the window's banner stack says so until it ends
+  try { return await watchRestart(poll, limit); } finally { director.restarting = false; }
+}
+async function watchRestart(poll: number, limit: number): Promise<RestartView["state"] | "lost"> {
+  for (let i = 0; i < limit; i++) {
+    await new Promise((r) => setTimeout(r, poll));
+    let s: RestartView | undefined;
+    try { s = (await api<{ restart?: RestartView }>("v1/panel/director")).restart; } catch { continue; } // agentnet may be away a moment
+    if (s?.state === "done") { toast("The director restarted fresh"); return "done"; }
+    if (s?.state === "failed") { toast(`The director did not restart: ${s.detail ?? "no reason given"}`); return "failed"; }
+  }
+  toast("The director restart is taking longer than expected. Check its terminal.");
+  return "lost";
+}
+export async function restartAgent(name: string) {
   director.askRestart = null;
-  return name === ROOT ? agentPost("director/restart", "The director writes its handoff, then restarts")
-    : agentPost(`agents/${encodeURIComponent(name)}/restart`, `${name} is restarting`);
+  if (name !== directorName()) return agentPost(`agents/${encodeURIComponent(name)}/restart`, `${name} is restarting`);
+  try { await api("v1/panel/director/restart", { method: "POST" }); toast("The director writes its handoff, then restarts"); }
+  catch (e) { toast((e as Error).message || "That did not work"); return; }
+  void watchDirectorRestart();
 }
 
 async function windowOp(path: string, done: string) {

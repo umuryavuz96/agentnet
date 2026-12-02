@@ -6,9 +6,9 @@ import Icon from "../../ui/Icon.vue";
 import FeedRow from "./FeedRow.vue";
 import QuestionReply from "./QuestionReply.vue";
 import WorkingLine from "./WorkingLine.vue";
-import { openOn, panels } from "./questions";
+import { openOn, panels, questionsOpen } from "./questions";
 import { prefs } from "../../chatPrefs";
-import { answersAfter, dayLabel, emptyWords, latestPill, liveLine, runHook, runLive, runPending, sameDay, typedReplies } from "./view";
+import { answersAfter, dayLabel, emptyWords, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, typedReplies } from "./view";
 import { filter } from "./filter";
 import { glide, reduced, timing } from "./motion";
 import type { KeyMap } from "../../chatLinks";
@@ -35,7 +35,7 @@ const layout = computed(() => {
 const answers = computed(() => answersAfter(rows.value));
 const replies = computed(() => typedReplies(rows.value, props.chat.asked.value, props.chat.answered.value));
 /** The row whose question the open panel is on: marked at its side. */
-const asking = computed(() => { const p = panels[props.chat.name]; const q = p?.open && p.cur ? props.chat.asked.value.get(p.cur) : undefined; return q ? `a:${q.item}` : null; });
+const asking = computed(() => { const p = panels[props.chat.name]; const q = questionsOpen(props.chat.name) && p?.cur ? props.chat.asked.value.get(p.cur) : undefined; return q ? `a:${q.item}` : null; });
 const empty = computed(() => emptyWords(filter.value === "terminal", props.chat.name, props.chat.gone.value));
 // the activity line under the last row; a running tool run shows its own live line, and holds the model's step until
 // the next call (view.ts liveLine, runPending)
@@ -44,6 +44,7 @@ const now = computed(() => ({ activity: props.chat.activity.value, sending: send
 const line = computed(() => liveLine(rows.value, now.value));
 const pending = computed(() => runPending(rows.value, now.value));
 const around = computed(() => runHook(rows.value, now.value));
+const why = computed(() => queuedWhy(props.chat.name, props.chat.activity.value));
 const covered = computed(() => runLive(rows.value) || !!pending.value || !!around.value);
 
 // ---------- a new row ----------
@@ -214,7 +215,7 @@ defineExpose({ latest, reveal, show });
           <div v-else-if="chat.loaded.value && !rows.length" class="note none"><b>{{ empty.title }}</b>{{ empty.line }}</div>
           <div v-else-if="chat.older.value === 'none'" class="note">Start of the chat</div>
           <template v-for="(r, i) in rows" :key="r.key">
-            <FeedRow :class="{ 'qp-hit': asking === r.key }" :row="r" :agent="chat.name" :head="layout[i]!.head" :day="layout[i]!.day" :keys="layout[i]!.keys" :answer="answers.get(r.key)" :tapped="chat.answers.value" @answer="chat.answer" :jobs="chat.jobs.value" :working="chat.working.value" :can-send="!chat.gone.value" :held="r.type === 'owner' && chat.waits.value.has(r.nonce ?? '')" :open="isOpen(r.key, r.type)" :opened="openedRows" :pending="pending?.key === r.key ? pending : null" :hook="around?.key === r.key ? around : null" @toggle="toggle" @retry="r.type === 'owner' && chat.retry(r)" @discard="r.type === 'owner' && chat.discard(r)" @pick="chat.pick" @edit="(t: string) => (chat.text.value = t)" />
+            <FeedRow :class="{ 'qp-hit': asking === r.key }" :row="r" :agent="chat.name" :head="layout[i]!.head" :day="layout[i]!.day" :keys="layout[i]!.keys" :answer="answers.get(r.key)" :tapped="chat.answers.value" @answer="chat.answer" :jobs="chat.jobs.value" :working="chat.working.value" :why="why" :can-send="!chat.gone.value" :held="r.type === 'owner' && chat.waits.value.has(r.nonce ?? '')" :open="isOpen(r.key, r.type)" :opened="openedRows" :pending="pending?.key === r.key ? pending : null" :hook="around?.key === r.key ? around : null" @toggle="toggle" @retry="r.type === 'owner' && chat.retry(r)" @discard="r.type === 'owner' && chat.discard(r)" @pick="chat.pick" @edit="(t: string) => (chat.text.value = t)" />
             <QuestionReply v-for="a in replies.get(r.key)" :key="a.qid" :reply="a" @open="(qid: string) => openOn(chat.name, qid)" />
           </template>
           <WorkingLine :line="line" :covered="covered" />

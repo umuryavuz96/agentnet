@@ -9,7 +9,7 @@ import { linkMetaOf, wantLink } from "../../linkStore";
 import { iconPaths } from "../../chatIcons";
 
 export const SHOW_MS = 400, HIDE_MS = 160;
-export interface Card { kind: LookKind | "step" | "job" | "jira" | "issue" | "link"; id: string; repo?: string; rect: { left: number; top: number; bottom: number }; answer: RefAnswer | null; /** a step or job: read from the plan, nothing to ask */ plan?: PlanCard; /** a ticket, issue or other page: read from the chip and the chat, nothing to ask */ link?: LinkCard }
+export interface Card { kind: LookKind | "step" | "job" | "ticket" | "issue" | "link"; id: string; repo?: string; rect: { left: number; top: number; bottom: number; /** the chip's right edge */ right: number; /** the chip stands in a list: its card goes beside it, not over the rows below */ inList?: boolean }; answer: RefAnswer | null; /** a step or job: read from the plan, nothing to ask */ plan?: PlanCard; /** a ticket, issue or other page: read from the chip and the chat, nothing to ask */ link?: LinkCard }
 export interface RefTargets {
   agent: () => string;
   /** What a message, step or job chip does, or null when there is nothing to open (the chip then stays plain). */
@@ -23,6 +23,23 @@ export interface RefTargets {
 const CHIP = ".cx-ref[data-ref]";
 const isLook = (k: string | undefined): k is LookKind => k === "sha" || k === "pr" || k === "branch" || k === "msg";
 const opensWeb = (k: string | undefined): k is "pr" | "branch" => k === "pr" || k === "branch";
+/** Where the list a chip stands in ends (its widest row), or 0 for a chip outside a list. A row is a full-width block, so
+ *  its children are measured: a chip by its box (its clipped title is not counted), a run of text by its own range. */
+function listRight(el: Element): number {
+  const list = el.closest("li")?.parentElement;
+  if (!list) return 0;
+  let right = 0;
+  for (const li of list.querySelectorAll(":scope > li")) {
+    for (const n of li.childNodes) {
+      if (n instanceof Element) { if (n.tagName !== "UL" && n.tagName !== "OL") right = Math.max(right, n.getBoundingClientRect().right); continue; }
+      const r = document.createRange(); r.selectNodeContents(n); right = Math.max(right, r.getBoundingClientRect().right);
+    }
+  }
+  return right;
+}
+/** The link kinds whose hover card reads the chip and the chat (refLookup.ts linkCard), whatever product they are in. */
+const LINK_CARDS = new Set(["ticket", "issue"]);
+const isLinkCard = (k: string | undefined): k is "ticket" | "issue" => LINK_CARDS.has(k ?? "");
 /** A chip that is a link (pull request, ticket, issue) opens by itself. */
 const isLink = (el: Element) => el.tagName === "A";
 
@@ -35,10 +52,10 @@ export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, 
   const linkOf = (el: HTMLElement) => {
     const { ref: k, id = "", repo } = el.dataset, href = el.getAttribute("href") ?? "";
     if (k === "link") return { ...withCard(pageCard(href, el.querySelector("b")?.textContent ?? ""), linkMetaOf(href), href), icon: el.querySelector("img.cx-fav")?.getAttribute("src") ?? undefined };
-    if (k !== "jira" && k !== "issue") return null;
-    return withCard(linkCard(k, id, el.querySelector(".cx-lt")?.textContent ?? "", href, repo, k === "jira" ? targets.ticket(id) : null), linkMetaOf(href), href);
+    if (!isLinkCard(k)) return null;
+    return withCard(linkCard(k, id, el.querySelector(".cx-lt")?.textContent ?? "", href, repo, k === "ticket" ? targets.ticket(id) : null), linkMetaOf(href), href);
   };
-  const hasCard = (el: HTMLElement) => isLook(el.dataset.ref) || el.dataset.ref === "jira" || el.dataset.ref === "issue" || el.dataset.ref === "link" || !!planOf(el);
+  const hasCard = (el: HTMLElement) => isLook(el.dataset.ref) || isLinkCard(el.dataset.ref) || el.dataset.ref === "link" || !!planOf(el);
   /** A pull request's repository: the chip's own link, else the one this chat links for the same number. */
   function repoOf(el: HTMLElement): string | undefined {
     const { ref: kind, id = "", repo } = el.dataset;
@@ -78,7 +95,7 @@ export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, 
     chip = el; el.setAttribute("aria-describedby", "ref-card");
     const r = el.getBoundingClientRect(), agent = targets.agent();
     const repo = repoOf(el);
-    const at = { kind: kind as Card["kind"], id, repo, rect: { left: r.left, top: r.top, bottom: r.bottom } };
+    const at = { kind: kind as Card["kind"], id, repo, rect: { left: r.left, top: r.top, bottom: r.bottom, right: Math.max(r.right, listRight(el)), inList: !!el.closest("li") } };
     // a page's title and icon went old while the chip stood: read them again (nothing is asked while they are fresh)
     if (el.dataset.fetch === "link") void wantLink(el.getAttribute("href")!, agent);
     if (!isLook(kind)) { card.value = { ...at, answer: null, plan: plan ?? undefined, link: link ?? undefined }; return; }

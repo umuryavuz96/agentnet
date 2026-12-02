@@ -1,6 +1,6 @@
 // The app updates itself from the project's GitHub Releases, or from a feed folder (scripts/publish-update.sh writes
-// it) when an address is set, with electron-updater: look on start
-// and every hour, download in the background, and let Squirrel.Mac check the signature and put the new app in place
+// it) when an address is set, with electron-updater: look on start, every 15 minutes and when the app comes to the
+// front, download in the background as soon as a newer version shows, and let Squirrel.Mac check the signature and put the new app in place
 // when this one quits. Squirrel accepts a new build only if it satisfies the running app's code requirement, so every
 // published build is signed with the same identity.
 // Plain Node (no Electron import: main.js passes both updaters in), so `bun test` can load it.
@@ -10,7 +10,11 @@ const path = require("node:path");
 const CHANNEL = "agentnet:update";
 const FEED = "latest-mac.yml";
 const GITHUB = { provider: "github", owner: "umuryavuz96", repo: "agentnet" };
-const EVERY_MS = 3_600_000;
+const EVERY_MS = 900_000;
+// GitHub serves the release feed from a cache for a few minutes: a look right after a release can still say "up to
+// date", so an "up to date" is looked at once more after RETRY_MS (that second look schedules no third).
+const RETRY_MS = 300_000;
+const FOCUS_GAP_MS = 60_000; // the app coming to the front looks again, at most once per minute
 const STAGE_TIMEOUT_MS = 600_000; // a download or install step that never ends is given up
 
 /** Where updates come from: the feed folder at AGENTNET_UPDATE_URL, then `url` in the app's update.json, then the one
@@ -45,13 +49,14 @@ const text = (notes) => (typeof notes === "string" ? notes : "");
  *  notes?, why?, checkedAt?, installFailed? }: `running` is this app's version, `version` the new one. A downloaded
  *  update stays `ready` whatever a later check meets.
  *  `engine` is electron-updater's `autoUpdater`, `native` Electron's own (Squirrel.Mac). */
-function createUpdater({ base, version, dir, engine, native, log = () => {}, changed = () => {}, every = EVERY_MS, timeout = STAGE_TIMEOUT_MS }) {
+function createUpdater({ base, version, dir, engine, native, log = () => {}, changed = () => {}, every = EVERY_MS, retry = RETRY_MS, focusGap = FOCUS_GAP_MS, timeout = STAGE_TIMEOUT_MS }) {
   const logFile = path.join(dir, "update.log");
   const meantFile = path.join(dir, "installing.txt"), ranFile = path.join(dir, "last-run.txt");
   let state = { phase: base ? "idle" : "off", running: version };
   let ready = null;   // the version that installs on quit
   let running = null;
   let timer = null;
+  let again = null; // the one look after an "up to date"
 
   const say = (line) => {
     log(`update: ${line}`);
@@ -93,12 +98,13 @@ function createUpdater({ base, version, dir, engine, native, log = () => {}, cha
     engine.downloadUpdate().catch(fail);
   });
 
-  async function look() {
+  async function look(isRetry) {
     if (!ready) set({ phase: "checking" });
     try {
       const found = await engine.checkForUpdates();
       if (!found?.isUpdateAvailable) {
-        say(`up to date (running ${version})`);
+        say(`up to date (running ${version})${isRetry ? "" : `, looking again in ${Math.round(retry / 60_000)} min`}`);
+        if (!isRetry) { clearTimeout(again); again = setTimeout(() => void check({ retry: true }), retry); again.unref?.(); }
         // the feed's notes are this app's only when the feed holds this version
         if (!ready) set({ phase: "current", notes: found?.updateInfo?.version === version ? text(found.updateInfo.releaseNotes) : "" });
         return;
@@ -119,10 +125,10 @@ function createUpdater({ base, version, dir, engine, native, log = () => {}, cha
     }
   }
 
-  /** One look at a time; a second caller waits for the running one. */
-  const check = () => {
+  /** One look at a time; a second caller waits for the running one. `retry`: the look after an "up to date". */
+  const check = ({ retry: isRetry = false } = {}) => {
     if (!base) return Promise.resolve(state);
-    running ??= look().then(() => {
+    running ??= look(isRetry).then(() => {
       state = { ...state, checkedAt: Date.now() };
       changed(state);
       return state;
@@ -149,6 +155,13 @@ function createUpdater({ base, version, dir, engine, native, log = () => {}, cha
     return { updated: !!before && before !== version };
   }
 
+  /** The app came to the front: look again unless a look ran within `focusGap`. */
+  function focus() {
+    if (!base || !timer || running || ready || Date.now() - (state.checkedAt ?? 0) < focusGap) return false;
+    void check();
+    return true;
+  }
+
   /** Quit, install the downloaded update and open the new app. */
   function restart() {
     if (!ready) return false;
@@ -157,7 +170,7 @@ function createUpdater({ base, version, dir, engine, native, log = () => {}, cha
     return true;
   }
 
-  return { state: () => state, check, start, restart, close: () => clearInterval(timer) };
+  return { state: () => state, check, start, focus, restart, close: () => { clearInterval(timer); clearTimeout(again); } };
 }
 
-module.exports = { CHANNEL, FEED, GITHUB, createUpdater, feedBase, newer };
+module.exports = { CHANNEL, EVERY_MS, FEED, GITHUB, RETRY_MS, createUpdater, feedBase, newer };

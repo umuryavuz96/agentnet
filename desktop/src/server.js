@@ -6,6 +6,14 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+/** The default address: src/core/defaults.json, the file the server reads. Packaged: <Resources>/server/src/core; from a checkout: the repository above. */
+function defaults(resources = process.resourcesPath) {
+  for (const f of [resources && path.join(resources, "server", "src", "core", "defaults.json"), path.join(__dirname, "..", "..", "src", "core", "defaults.json")]) {
+    try { if (f) return JSON.parse(fs.readFileSync(f, "utf8")); } catch { /* try the next place */ }
+  }
+  throw new Error("src/core/defaults.json not found");
+}
+
 /** `~/.local/share/agentnet` unless AGENTNET_HOME says otherwise (the same rule as src/core/config.ts). */
 const dataHome = (env = process.env) => env.AGENTNET_HOME || path.join(os.homedir(), ".local", "share", "agentnet");
 
@@ -22,7 +30,7 @@ function readConfig(env = process.env) {
 }
 
 function originOf(env = process.env) {
-  const c = readConfig(env), host = c.AGENTNET_HOST || "127.0.0.1", port = Number(c.AGENTNET_PORT || 3096);
+  const c = readConfig(env), d = defaults(), host = c.AGENTNET_HOST || d.host, port = Number(c.AGENTNET_PORT || d.port);
   return `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
 }
 
@@ -32,13 +40,16 @@ function shortHome(root, home = os.homedir()) {
   return root.startsWith(home + "/") ? "~" + root.slice(home.length) : root;
 }
 
+/** The one "is this agentnet?" test for a health body (spec/openapi.yaml; fixture spec/health-identity.fixture.json). */
+const isAgentnetHealth = (body) => !!body && typeof body === "object" && !Array.isArray(body) && body.name === "agentnet";
+
 /** "agentnet" (with its health), "other" (something else holds the port) or "none". */
 async function probe(origin, timeoutMs = 1500) {
   let res;
   try { res = await fetch(`${origin}/v1/health`, { signal: AbortSignal.timeout(timeoutMs) }); }
   catch (e) { return { state: e.name === "TimeoutError" ? "other" : "none" }; }
   const health = await res.json().catch(() => null);
-  return health && health.name === "agentnet" ? { state: "agentnet", health } : { state: "other" };
+  return isAgentnetHealth(health) ? { state: "agentnet", health } : { state: "other" };
 }
 
 /** An app opened from Finder gets a bare PATH. Ask the login shell, then add the usual install folders. */
@@ -91,4 +102,4 @@ function startCommand({ env, appDir, packaged, bundled = packaged ? bundledServe
 /** One-time sign-in codes never reach the error page or a log. */
 const redact = (s) => s.replace(/(login\?code=)[\w-]+/g, "$1…");
 
-module.exports = { bundledServer, dataHome, originOf, probe, readConfig, redact, shellPath, shortHome, startCommand };
+module.exports = { bundledServer, dataHome, defaults, isAgentnetHealth, originOf, probe, readConfig, redact, shellPath, shortHome, startCommand };

@@ -3,15 +3,15 @@
 // asked something; the count is of the questions that wait.
 import { computed } from "vue";
 import Icon from "../../ui/Icon.vue";
-import { panels } from "./questions";
+import { panels, questionsOpen, toggleQuestions } from "./questions";
 
 const props = defineProps<{ agent: string }>();
 const p = computed(() => panels[props.agent]);
-function toggle() { const s = p.value; if (s) s.open = !s.open; }
+const on = computed(() => questionsOpen(props.agent));
 </script>
 
 <template>
-  <button v-if="p?.any" type="button" :class="['qp-tg', 'an-glass', { on: p.open, none: !p.count }]" :aria-pressed="p.open" :aria-label="p.count ? `Questions, ${p.count} open` : 'Questions'" title="Questions" @click="toggle">
+  <button v-if="p?.any" type="button" :class="['qp-tg', 'an-glass', { on, none: !p.count }]" :aria-pressed="on" :aria-label="p.count ? `Questions, ${p.count} open` : 'Questions'" title="Questions" @click="toggleQuestions(agent)">
     <Icon name="circle-question" :size="15" /><span>Questions</span><b v-if="p.count">{{ p.count }}</b>
   </button>
 </template>

@@ -35,7 +35,7 @@ Text is cut at a limit (200 characters for labels and titles, 600 for cells and 
 | `draft` | Something not real until it is sent: a dashed card with Send and Edit | `title`, `body` | `kind`: `message` (default), `commit`, `brief`, `post`. `to`, `actions`: up to two labels. The first sends `body` as the owner's message, the second puts it in the composer |
 | `result` | A deliverable: kind tile, one line, the figure that proves it | `title` | `kind`: `commit`, `shot`, `report`, `pr`, `done` (default). `sub`, `ref` (sha, `PR #12`, `1920 by 1080`), `figures`: `[{value, label}]` (4), `path`, `tags` (4), `checks`: `[text]` or `[{text, state}]` with `state` `done` (default), `todo`, `skip`, `wait`, `foot` (a warning line), `by` (the agent's name), `image` (an absolute picture path) |
 | `review` | A code review that waits for the owner's verdict, and one line once it is posted. See [review](#review) | `pr`, `title` (a posted one needs only `pr`) | see [review](#review) |
-| `jira` | One or more Jira tickets: a draft, the created tickets, or the ones Jira refused | `project`, `tickets`: `[{title}]` (1 to 12) | see [jira](#jira) |
+| `tickets` | One or more tickets in a tracker (`provider`: `jira` default, `linear`, ...): a draft, the created tickets, or the ones the tracker refused | `project`, `tickets`: `[{title}]` (1 to 12) | see [tickets](#tickets) |
 
 ### choices
 
@@ -86,18 +86,18 @@ Once it is posted, send the posted block. The card folds into one line. Fields: 
 { "type": "review", "pr": "https://github.com/acme/api/pull/286", "state": "posted", "verdict": "comment", "note": "Summary and 1 inline comment.", "url": "https://github.com/acme/api/pull/286" }
 ```
 
-### jira
+### tickets
 
-A Jira ticket the agent wants to create, or has created. The chat never calls Jira: the agent does, and the card only shows it. **Create**, **Edit**, **Retry** and **Leave it out** send the owner's choice to the agent as the owner's next message; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
+A ticket the agent wants to create in a tracker, or has created. `provider` names the tracker (an entry of the provider registry, `plugin/hooks/providers.ts`; `jira` when left out); the card wears its logo and name. A block of the old type `jira` still reads as a `tickets` block of Jira. The chat never calls the tracker: the agent does, and the card only shows it. **Create**, **Edit**, **Retry** and **Leave it out** send the owner's choice to the agent as the owner's next message; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
 
-State comes from the tickets when you leave `state` out: any ticket with an `error` makes the card `refused`, all tickets with a `key` make it `created`, otherwise it is a `draft` (dashed, checkboxes, "not in Jira yet"). A `created` or `refused` card needs at least one `key`.
+State comes from the tickets when you leave `state` out: any ticket with an `error` makes the card `refused`, all tickets with a `key` make it `created`, otherwise it is a `draft` (dashed, checkboxes, "not in Jira yet", in the tracker's name). A `created` or `refused` card needs at least one `key`.
 
-Block fields: `project` (key, `AGN`), `tickets`; optional `state`, `board`, `epic` (`{key, title}`: the draft then shows "New stories under this epic"), `note`, `backlog` (the line at the foot), `url` (https only: shows "Open the epic in Jira").
+Block fields: `project` (key, `AGN`), `tickets`; optional `provider`, `state`, `board`, `epic` (`{key, title}`: the draft then shows "New stories under this epic"), `note`, `backlog` (the line at the foot), `url` (https only: shows "Open the epic in Jira", in the tracker's name).
 
-Ticket fields: `title`; optional `kind` (`bug`, `story`, `task` default, `epic`, `subtask`), `key` (`AGN-413`), `status` (`To do`), `priority` (`highest`, `high`, `medium`, `low`, `lowest`), `points`, `description` (markdown, safe), `assignee`, `labels` (6), `component`, `links`: `[{rel, key, title}]` (`rel` as `Child of`, `Relates to`), `error` (Jira's reason; makes the row red), `fix` (the retry button's label, e.g. `Add a component and retry`).
+Ticket fields: `title`; optional `kind` (`bug`, `story`, `task` default, `epic`, `subtask`), `key` (`AGN-413`), `status` (`To do`), `priority` (`highest`, `high`, `medium`, `low`, `lowest`), `points`, `description` (markdown, safe), `assignee`, `labels` (6), `component`, `links`: `[{rel, key, title}]` (`rel` as `Child of`, `Relates to`), `error` (the tracker's reason; makes the row red), `fix` (the retry button's label, e.g. `Add a component and retry`).
 
 ```ui
-{ "type": "jira", "project": "AGN", "board": "agentnet", "epic": { "key": "AGN-400", "title": "Floating chat" },
+{ "type": "tickets", "provider": "jira", "project": "AGN", "board": "agentnet", "epic": { "key": "AGN-400", "title": "Floating chat" },
   "tickets": [
     { "title": "Lift the card surface", "kind": "story", "priority": "medium", "points": 3, "labels": ["chat"], "description": "Cards float on three shadow levels.\n\n**Done when:** all cards share one surface.", "links": [{ "rel": "Child of", "key": "AGN-400", "title": "Floating chat" }] },
     { "title": "Plan line as a floating pill", "kind": "story", "priority": "low", "points": 1 }
@@ -197,7 +197,7 @@ An empty fence, or one over 60 000 characters, stays a code block. So does a fra
 | Where a step, job or ticket stands | `task` |
 | Something to approve before it is sent | `draft` |
 | A code review to approve before it is posted | `review` |
-| Jira tickets | `jira` |
+| Tickets (Jira, Linear, ...) | `tickets` |
 | A file, or a picture | `file`, `image` |
 | Long detail most readers skip | `section` |
 | A control no block has: a slider, a form, a small chart, a preview | `ui-html` |

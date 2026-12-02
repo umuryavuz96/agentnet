@@ -2,6 +2,7 @@
 // the service (src/net/chatRefs.ts) and kept as long as the service says (a pull request, up to ten minutes), else 60 s;
 // a step or job is looked up in the agent's plan. A hover only reads what is kept, and asks when that is missing or old.
 import { knownLink, type LinkKind, type LinkMeta } from "./chatLinks";
+import { providerById } from "../../plugin/hooks/providers";
 import type { Job } from "./net";
 import type { ChipTone } from "./chatMarkers";
 import type { FeedItem } from "./chatFeed";
@@ -77,17 +78,17 @@ export function planCard(jobs: readonly Job[] | undefined, kind: "step" | "job",
   return { head: `job ${job.id}`, state: state(job.outcome ?? "open"), title: job.goal ?? job.brief ?? "No goal written", line: live.length ? `${done} of ${live.length} steps done` : "No steps" };
 }
 
-/** What the chat's `jira` blocks say about a ticket. */
+/** What the chat's `tickets` blocks say about a ticket. */
 export type TicketFacts = Pick<JiraTicket, "title" | "status" | "assignee" | "priority"> & { kind: JiraTicket["kind"] };
-/** Every ticket the `jira` blocks of these texts name, by key; the newest word on a key wins. */
+/** Every ticket the `tickets` blocks (and old `jira` ones) of these texts name, by key; the newest word on a key wins. */
 export function chatTickets(texts: readonly string[]): Map<string, TicketFacts> {
   const out = new Map<string, TicketFacts>();
   for (const text of texts) {
-    if (!text.includes("jira")) continue;
+    if (!/"(tickets|jira)"/.test(text)) continue;
     for (const part of splitBlocks(text)) {
       if (part.kind !== "ui") continue;
       for (const b of part.blocks) {
-        if (b.type !== "jira") continue;
+        if (b.type !== "tickets") continue;
         if (b.epic && !out.has(b.epic.key)) out.set(b.epic.key, { title: b.epic.title, kind: "epic" });
         for (const t of b.tickets) if (t.key) out.set(t.key, t);
       }
@@ -96,22 +97,25 @@ export function chatTickets(texts: readonly string[]): Map<string, TicketFacts> 
   return out;
 }
 
-/** The hover card of a Jira ticket or a GitHub issue chip. Read from the chip and the chat; nothing is asked or made up. */
+/** The hover card of a ticket or an issue chip. Read from the chip and the chat; nothing is asked or made up. */
 export interface LinkCard { head: string; tag: string; state: StateChip | null; title: string | null; rows: [label: string, value: string][]; line: string | null; foot: string; /** the chip's mark: a brand logo or the site's icon */ logo?: string; icon?: string }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const statusTone = (s: string): ChipTone => (/done|closed|resolved|released|merged/i.test(s) ? "ok" : /block|refused|won.t/i.test(s) ? "bad" : /review|test/i.test(s) ? "warn" : "info");
-const TAG: Partial<Record<LinkKind, string>> = { commit: "Commit", repo: "Repository", figma: "Figma", linear: "Linear", notion: "Notion" };
+const TAG: Partial<Record<LinkKind, string>> = { commit: "Commit", repo: "Repository" };
+/** The registry's name of the product that owns a link. */
+const labelOfLink = (link: { provider?: string } | null) => (link?.provider ? providerById(link.provider)?.label : undefined);
 /** A link of any other kind: what it is, its title, and the whole address it opens. `title`: the chip's own words. */
 export function pageCard(href: string, title: string): LinkCard {
   const link = knownLink(href);
   let address = href.replace(/^https?:\/\//i, "");
   try { address = decodeURI(address); } catch { /* as written */ }
-  const head = link?.kind === "commit" || link?.kind === "repo" ? link.name : link?.kind === "linear" ? link.id : link?.hidden ? link.name : address.split(/[/?#]/, 1)[0]!;
-  return { head, tag: (link && TAG[link.kind]) ?? "", state: null, title: title && title !== head ? title : null, rows: [], line: link?.hidden ? "A part of this address looked like a secret and is hidden" : address, foot: "Click to open in a new tab", logo: link?.logo };
+  const head = link?.kind === "commit" || link?.kind === "repo" ? link.name : link?.kind === "ticket" ? link.id : link?.hidden ? link.name : address.split(/[/?#]/, 1)[0]!;
+  return { head, tag: (link && (link.kind === "page" ? labelOfLink(link) : TAG[link.kind])) ?? "", state: null, title: title && title !== head ? title : null, rows: [], line: link?.hidden ? "A part of this address looked like a secret and is hidden" : address, foot: "Click to open in a new tab", logo: link?.logo };
 }
 /** `title`: the words the link had beside the name, empty when none. */
-export function linkCard(kind: "jira" | "issue", id: string, title: string, href: string, repo?: string, facts?: TicketFacts | null): LinkCard {
-  if (kind === "issue") return { head: `#${id}`, tag: "Issue", state: null, title: title || null, rows: [], line: repo ?? null, foot: "Click to open the issue in a new tab" };
+export function linkCard(kind: "ticket" | "issue", id: string, title: string, href: string, repo?: string, facts?: TicketFacts | null): LinkCard {
+  const logo = knownLink(href)?.logo;
+  if (kind === "issue") return { head: `#${id}`, tag: "Issue", state: null, title: title || null, rows: [], line: repo ?? null, foot: "Click to open the issue in a new tab", logo };
   const name = facts?.title ?? (title || null);
   const rows: LinkCard["rows"] = [];
   if (facts?.assignee) rows.push(["Assignee", facts.assignee]);
@@ -119,20 +123,20 @@ export function linkCard(kind: "jira" | "issue", id: string, title: string, href
   return {
     head: id, tag: facts ? cap(facts.kind) : "", state: facts?.status ? { tone: statusTone(facts.status), text: facts.status } : null, title: name, rows,
     // with no words for it anywhere, the card says where it leads
-    line: name ? null : `Opens on ${/^https:\/\/([^/]+)/.exec(href)?.[1] ?? "Jira"}`, foot: "Click to open the ticket in a new tab",
+    line: name ? null : `Opens on ${/^https:\/\/([^/]+)/.exec(href)?.[1] ?? labelOfLink(knownLink(href))}`, foot: "Click to open the ticket in a new tab", logo,
   };
 }
 
 /** The same card with what an agent's MCP server read about the thing: its title, status and owner. */
 export function withCard(card: LinkCard, meta: LinkMeta | undefined, href: string): LinkCard {
   if (!meta?.mcp) return card;
-  const kind = knownLink(href)?.kind, mail = /^https?:\/\/mail\.google\.com\//i.test(href);
-  const label = mail ? "From" : kind === "jira" || kind === "linear" ? "Assignee" : "Owner";
+  const link = knownLink(href), kind = link?.kind;
+  const label = (link?.provider && providerById(link.provider)?.ownerLabel) || "Owner";
   return {
     ...card, title: meta.title ?? card.title, state: meta.status ? { tone: statusTone(meta.status), text: meta.status } : card.state,
     rows: meta.owner ? [...card.rows.filter(([l]) => l !== label), [label, meta.owner]] : card.rows,
     // a ticket's "Opens on" line stood in for the title
-    line: kind === "jira" && meta.title ? null : card.line,
+    line: kind === "ticket" && meta.title ? null : card.line,
   };
 }
 

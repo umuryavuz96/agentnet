@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { route } from "../router";
 import { modelShort } from "../crewTree";
 import { net, teams, layoutKey, teamsKey, placing, loadTeams } from "../net";
+import { isDirectorName } from "../director";
 import { api } from "../ui/api";
 import { trailSteps } from "../trailView";
 import { officeBlur } from "../office3d/prefs";
@@ -24,15 +25,15 @@ let rooms: string[] = [], notes: Notes = {}, notesKey = "";
 const strip = (n: string) => n.replace(/#\d+$/, "");
 const live = () => Object.values(net.agents).filter((a) => a.life === "live" && !placing.has(a.name));
 const stateOf = (a: (typeof net.agents)[string]): PState => (a.state === "blocked" || a.reported?.blockedOn ? "blocked" : a.state === "working" ? "working" : "idle");
-const nameOfId = (id: string | null) => (!id ? "" : id === "root" ? "root" : id.startsWith("team:") ? id : net.agents[id]?.name ?? "");
-const idOfName = (n: string) => (n === "root" ? "root" : Object.values(net.agents).find((a) => a.name === n)?.id ?? "");
+const nameOfId = (id: string | null) => (!id ? "" : isDirectorName(id) ? id : id.startsWith("team:") ? id : net.agents[id]?.name ?? "");
+const idOfName = (n: string) => (isDirectorName(n) ? n : Object.values(net.agents).find((a) => a.name === n)?.id ?? "");
 const dark = () => document.documentElement.dataset.theme !== "light";
 const sim = () => Number(route.value.query.sim) || 0;
 
 function plan(): Plan {
   const el = host.value!;
   const tl = teams.list.filter((t) => t.state === "active").map((t) => ({ id: t.id, name: t.name, lead: t.lead, members: t.members.map(strip), goal: cleanFn(t.goal) }));
-  const agents: { name: string; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), model: modelShort(a.model), state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
+  const agents: { name: string; director?: boolean; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), director: !!a.director, model: modelShort(a.model), state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
   // #/agents?sim=20 pads the office with sample people (measuring only, never in normal use)
   for (let i = 0, n = sim(); agents.length < n; i++) { const t = tl[i % Math.max(1, tl.length)]; const name = `sample-${i + 1}`; t?.members.push(name); agents.push({ name, model: "sonnet", state: (["working", "idle", "blocked"] as const)[i % 3], boss: null, doing: "sample" }); }
   const p = makePlanFn!({ agents, teams: tl, aspect: el.clientWidth / Math.max(1, el.clientHeight) });

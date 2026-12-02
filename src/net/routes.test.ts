@@ -2,6 +2,7 @@ import { describe, expect, test, beforeAll } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withChatOrigin } from "./chatOrigin";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-agentnet-"));
 const { Database } = await import("bun:sqlite");
@@ -42,7 +43,7 @@ describe("agent token check and agentPath", () => {
 describe("chat guide", () => {
   test("an agent token gets the guide text, on both paths; no token does not", async () => {
     const r = await j(await call("backend-1", "GET", "/chat-guide"));
-    expect(r.status).toBe(200); expect(r.body.guide).toStartWith("# Chat UI blocks"); expect(r.body.guide).toContain("# Chat text markers");
+    expect(r.status).toBe(200); expect(r.body.guide).toStartWith("# What the chat draws"); expect(r.body.guide).toContain("# Chat UI blocks"); expect(r.body.guide).toContain("# Chat text markers");
     expect((await call("nope", "GET", "/chat-guide")).status).toBe(401);
     expect(rt.agentPath("/api/v1/agentnet/chat-guide")).toBe(true);
     expect((await import("./mount")).toLegacy("/v1/agent/chat-guide")).toBe("/api/v1/agentnet/chat-guide");
@@ -126,7 +127,7 @@ describe("outbox", () => {
     const waiting = Promise.resolve(call("backend-1", "GET", "/poll", undefined, "?wait=5")).then(j);
     await Bun.sleep(30); op.ownerPush("backend-1", { nonce: "n-1", text: "hi from the page", at: Date.now() });
     const r = await waiting;
-    expect(r.body.owner).toEqual([{ nonce: "n-1", text: "hi from the page" }]);
+    expect(r.body.owner).toEqual([{ nonce: "n-1", text: withChatOrigin("hi from the page") }]);
     expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.owner).toBeUndefined();
     await call("backend-1", "POST", "/hello", { session: "s-own" }); expect(op.ownerCapable("backend-1")).toBe(false); // an old plugin
   });
@@ -140,7 +141,7 @@ describe("outbox", () => {
     const waiting = Promise.resolve(call("backend-1", "GET", "/poll", undefined, "?wait=5")).then(j);
     await Bun.sleep(30); const t0 = Date.now();
     await call("backend-1", "POST", "/hello", { session: "s-own", caps: ["owner-chat"] });
-    expect((await waiting).body.owner).toEqual([{ nonce: "n-w", text: "held" }]);
+    expect((await waiting).body.owner).toEqual([{ nonce: "n-w", text: withChatOrigin("held") }]);
     expect(Date.now() - t0).toBeLessThan(2000);
   });
   test("the MCP switch: the panel's ask and switch ride in `mcp` on the long-poll; the plugin's report shows in the view", async () => {
@@ -194,7 +195,7 @@ describe("outbox", () => {
     const waiting = Promise.resolve(call("backend-1", "GET", "/poll", undefined, "?wait=5")).then(j);
     await Bun.sleep(30); const t0 = Date.now(); op.ownerPush("backend-1", { nonce: "n-2", text: "now", at: t0 });
     const r = await waiting;
-    expect(r.body.owner).toEqual([{ nonce: "n-2", text: "now" }]);
+    expect(r.body.owner).toEqual([{ nonce: "n-2", text: withChatOrigin("now") }]);
     expect(Date.now() - t0).toBeLessThan(rt.BURST_MS / 2);
   });
   test("report goes to the boss and marks the status; a report without a boss is refused", async () => {

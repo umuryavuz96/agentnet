@@ -162,6 +162,13 @@ describe("restartRoot", () => {
     expect(await r.done).toMatchObject({ state: "failed" });
     expect(w.log).not.toContain("kill-session");
   });
+  test("the director's row drops out of the registry while it writes the handoff (pid reads null): the same process still sits in the same session, so the restart goes on", async () => {
+    const w = world({ writes: "h" }); let n = 0;
+    const r = rr.restartRoot("root", { ...w.deps, pid: () => (n++ === 0 ? 501 : null) }); if (!r.ok) throw new Error(r.detail);
+    expect(await r.done).toMatchObject({ state: "done" });
+    expect(w.log).toContain("kill-session");
+    expect(w.log).toContain("new-session");
+  });
   test("tmux refuses the start: failed, and the script with the environment is removed", async () => {
     const w = world({ writes: "h", startCode: 1 });
     const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);

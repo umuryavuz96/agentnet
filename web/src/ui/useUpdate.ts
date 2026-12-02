@@ -2,6 +2,7 @@
 // agentnet restarts, and the one-second clock. The sheet and the header pill both read what this returns.
 import { onBeforeUnmount, ref } from "vue";
 import { api, url } from "./api";
+import { isAgentnetHealth } from "../next/states/connection";
 import { initial, reduce, type Action, type Model, type Status, type UpdateEvent } from "./update";
 
 const STATUS_MS = 10 * 60_000;
@@ -53,7 +54,7 @@ export function useUpdate() {
     if ((p === "restarting" || p === "lost") && ++beats % 2 === 0) {
       try {
         const h = await api<{ name?: string; version?: string }>("v1/health");
-        dispatch({ type: "health", ok: h.name === "agentnet", version: h.version, now: Date.now() });
+        dispatch({ type: "health", ok: isAgentnetHealth(h), version: h.version, now: Date.now() });
       } catch { dispatch({ type: "health", ok: false, now: Date.now() }); }
     }
   }

@@ -2,15 +2,17 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { DEFAULT_HOST, DEFAULT_PORT } from "./core/defaults";
 import { serviceLabel, serviceUnit } from "./update/service";
 
 const HOME = homedir();
 const ROOT = process.env.AGENTNET_HOME ?? join(HOME, ".local", "share", "agentnet");
-const PORT = Number(process.env.AGENTNET_PORT ?? 3096), HOST = process.env.AGENTNET_HOST ?? "127.0.0.1";
+const PORT = Number(process.env.AGENTNET_PORT ?? DEFAULT_PORT), HOST = process.env.AGENTNET_HOST ?? DEFAULT_HOST;
 const REPO = resolve(import.meta.dir, "..");
 
 const HELP = `agentnet: a local network for Claude Code agents
   help | version | home | url | plugin-dir
+  plugin install | uninstall | status [--json]   use agentnet in your own terminal claude sessions: install or remove the plugin in Claude Code (a local marketplace entry, user scope)
   serve                     run the server in the foreground
   spawn | join | pick-model | pick-soul | bg   run the matching script (see scripts/)
   council <project> <team> "<job>" "<name=angle,...>" "<roles>" [--go] [--ask T]   plan a council team (spawn it with --go)
@@ -25,6 +27,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   init [dir] [--start]      first run: check the setup, print the command that starts the director; --start runs it in tmux
   discipline [--day [YYYY-MM-DD]] [--json]   task discipline score per agent and per day; --day also writes the daily snapshot
   metrics [--weeks N] [--tasks] [--json]   closed jobs per kind of work and week: wall time, cost, rework, owner rounds, owner caught it
+  gc [--json]                       remove what finished jobs left on disk when safe (merged clean worktrees, old scratchpads); list the rest
   pick --role <role>        pick a line of the role by Thompson sampling (or the rubric fallback under 5 graded jobs); logged with its probability
   lines import [--apply]                    make a line (lines/<name>, self v1 = its soul) for every agent name; a dry run unless --apply
   doctor                    check bun, tmux, claude, python3, data folder, service
@@ -155,6 +158,19 @@ async function discipline(args: string[]): Promise<number> {
   return 0;
 }
 
+/** agentnet gc [--json]: remove what finished jobs left on disk when it is safe (src/net/owned.ts); unmerged worktrees are only listed. */
+async function gc(args: string[]): Promise<number> {
+  const { ensureSchema } = await import("./net/store"), o = await import("./net/owned");
+  ensureSchema();
+  const r = await o.runOwnedGc();
+  if (args.includes("--json")) { console.log(JSON.stringify(r, null, 1)); return r.failed.length ? 1 : 0; }
+  for (const x of r.removed) console.log(`removed ${x.kind} ${x.path} (${x.agent})`);
+  for (const x of r.listed) console.log(`left    ${x.kind} ${x.path} (${x.agent}): ${x.why}`);
+  for (const x of r.failed) console.log(`failed  ${x.path}: ${x.error}`);
+  console.log(`gc: ${r.removed.length} removed, ${r.listed.length} listed, ${r.kept} kept, ${r.failed.length} failed`);
+  return r.failed.length ? 1 : 0;
+}
+
 /** Is the system improving? Per kind of work and week (src/net/metrics.ts). --tasks reads the old per-task rows instead of jobs. */
 async function metrics(args: string[]): Promise<number> {
   const { ensureSchema } = await import("./net/store"), m = await import("./net/metrics");
@@ -164,6 +180,18 @@ async function metrics(args: string[]): Promise<number> {
   const t = m.metricsReport(args.includes("--tasks") ? "task" : "job", w);
   console.log(args.includes("--json") ? JSON.stringify(t, null, 1) : m.formatTrend(t));
   return 0;
+}
+
+/** agentnet plugin install | uninstall | status [--json]: the agentnet plugin in the owner's own Claude Code (src/net/pluginInstall.ts). Changes nothing but on install or uninstall. */
+async function pluginCmd(args: string[]): Promise<number> {
+  const sub = args[0] ?? "status";
+  if (!["install", "uninstall", "status"].includes(sub) || args.slice(1).some((a) => a !== "--json")) { console.error("usage: agentnet plugin install | uninstall | status [--json]"); return 2; }
+  const m = await import("./net/pluginInstall");
+  try {
+    const st = sub === "install" ? await m.installPlugin() : sub === "uninstall" ? await m.uninstallPlugin() : await m.pluginStatus();
+    console.log(args.includes("--json") ? JSON.stringify(st) : m.statusText(st));
+    return 0;
+  } catch (e) { console.error(`agentnet: ${(e as Error).message}`); return 1; }
 }
 
 /** agentnet lines import [--apply]: one line per agent name (step 8a). A dry run lists what it would create. */
@@ -210,7 +238,7 @@ async function init(args: string[]): Promise<number> {
   if (svc?.level !== "ok") { console.log(`   Not running. In another terminal run: ${join(REPO, "bin", "agentnet")} serve   (or install-service to keep it on)`); }
   else console.log(`   Running at ${origin}`);
   const agents = svc?.level === "ok" ? await getJson(`${url()}/agents`, 3000) : null;
-  const hasRoot = (agents?.agents ?? []).some((x: { name: string; life?: string }) => x.name === "root" && x.life !== "gone");
+  const hasRoot = (agents?.agents ?? []).some((x: { director?: boolean; life?: string }) => x.director && x.life !== "gone");
   console.log("\n3. Start the director in " + d.dir);
   if (hasRoot) { console.log(`   A director is already connected. Open ${origin}`); return 0; }
   if (start) {
@@ -452,6 +480,7 @@ async function main(): Promise<number> {
     case "home": console.log(ROOT); return 0;
     case "url": console.log(url()); return 0;
     case "plugin-dir": console.log(pluginDir()); return 0;
+    case "plugin": return pluginCmd(rest);
     case "serve": {
       const p = Bun.spawn([process.execPath, "run", join(REPO, "src/server.ts")], { stdio: ["inherit", "inherit", "inherit"] });
       for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => p.kill(sig)); // the server must not outlive the CLI
@@ -482,6 +511,7 @@ async function main(): Promise<number> {
     case "doctor": return doctor();
     case "discipline": return discipline(rest);
     case "metrics": return metrics(rest);
+    case "gc": return gc(rest);
     case "lines": return lines(rest);
     case "pick": return pick(rest);
     case "install-service": return installService(rest);

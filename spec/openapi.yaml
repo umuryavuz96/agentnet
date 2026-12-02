@@ -7,9 +7,18 @@ paths:
   /v1/health:
     get:
       summary: health
+      description: Identity of the service. A client treats an answer as agentnet's when the body is an object whose `name` is "agentnet" (spec/health-identity.fixture.json).
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: string, const: agentnet }
+                  version: { type: string }
   /v1/agent/hello:
     post:
       summary: agent hello
@@ -1169,6 +1178,27 @@ paths:
           description: OK
         "400":
           description: Bad value
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/thinking:
+    get:
+      summary: panel "Show thinking in chats" setting (new sessions start with showThinkingSummaries)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  show: {}
+    put:
+      summary: panel switch "Show thinking in chats" (applies to sessions started from now)
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: show must be true or false
         "403":
           description: Forbidden (root only)
   /v1/panel/stop-lines:

@@ -25,3 +25,4 @@ web/public/office/
 desktop/build/server/
 desktop/build/server-src/
 desktop/build/publish/
+scripts/release-private.txt

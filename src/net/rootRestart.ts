@@ -15,7 +15,8 @@ import { markLaunch } from "./launch";
 import { goalsView } from "./ownerAsks";
 import { enqueueMessage, PANEL, resolveTo } from "./routes";
 import { flush, live } from "./store";
-import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, rootPid, type Tmux } from "./windows";
+import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, type Tmux } from "./windows";
+import { directorPid } from "./paneOf";
 
 export const HANDOFF_WAIT_MS = 90_000;
 const POLL_MS = 1_000, STOP_MS = 15_000, FORCED_MS = 3_000, SETTLE_MS = 3_000;
@@ -133,7 +134,7 @@ export interface RestartDeps {
   launcher: () => string | null;
 }
 const real: RestartDeps = {
-  tmux: realTmux, pid: rootPid, ppid: parentOf, proc: readProc, cwd: cwdOf, ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(),
+  tmux: realTmux, pid: directorPid, ppid: parentOf, proc: readProc, cwd: cwdOf, ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(),
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
@@ -183,7 +184,10 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
 
     // 2. stop: only if the same director still sits in the same session
     cur = { ...cur, state: "stopping", wrote };
-    if (d.pid() !== pid || (d.alive(pid) && paneSessionOf(pid, d.tmux, d.ppid) !== session)) return end({ state: "failed", detail: "The director changed while agentnet waited. Nothing was stopped." });
+    // The registry may lose the director's row while it writes (pid reads null): that is not a second director. Only a
+    // different live pid, or the same process in another session, is.
+    const now = d.pid();
+    if ((now != null && now !== pid) || (d.alive(pid) && paneSessionOf(pid, d.tmux, d.ppid) !== session)) return end({ state: "failed", detail: "The director changed while agentnet waited. Nothing was stopped." });
     const gone = async (ms: number) => { for (const until = d.now() + ms; d.alive(pid) && d.now() < until; ) await d.sleep(200); return !d.alive(pid); };
     d.tmux.run(["kill-session", "-t", `=${session}`]);
     if (!(await gone(STOP_MS))) { d.force(pid); if (!(await gone(FORCED_MS))) return end({ state: "failed", detail: "The director did not stop, so no second one was started." }); }

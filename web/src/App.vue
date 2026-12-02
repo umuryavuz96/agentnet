@@ -3,8 +3,10 @@ import { themePref } from "./theme";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import Icon from "./ui/Icon.vue";
 import OfflineBar from "./ui/OfflineBar.vue";
+import BannerStack from "./ui/BannerStack.vue";
 import type { IconName } from "./ui/icons";
 import { api, toastMsg } from "./ui/api";
+import { isAgentnetHealth } from "./next/states/connection";
 import { PAGES, route, toHash, type Page } from "./router";
 import { noteHostHash, noteRoute, postRoute, readEmbed } from "./embed";
 import Agents from "./pages/Agents.vue";
@@ -102,7 +104,7 @@ if (em.embed) {
 // Health dot
 const health = ref<{ ok: boolean; title: string; ver?: string }>({ ok: false, title: "checking" });
 async function checkHealth() {
-  try { const h = await api<{ name?: string; version?: string }>("v1/health"); health.value = { ok: h.name === "agentnet", title: h.version ? `agentnet ${h.version}` : "agentnet", ver: h.version }; }
+  try { const h = await api<{ name?: string; version?: string }>("v1/health"); health.value = { ok: isAgentnetHealth(h), title: h.version ? `agentnet ${h.version}` : "agentnet", ver: h.version }; }
   catch (e) { health.value = { ok: false, title: (e as Error).message }; }
 }
 let timer: ReturnType<typeof setInterval>;
@@ -128,6 +130,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
       <button type="button" class="sbtn" aria-label="Search" @click="palette = true"><Icon name="search" :size="20" /></button>
       <span class="dot" :class="health.ok ? 'ok' : 'bad'" :title="health.title" role="status" :aria-label="health.ok ? 'agentnet is up' : 'agentnet is not answering'" />
     </header>
+    <BannerStack v-if="!em.embed" />
     <div class="body">
       <OfflineBar v-if="!em.embed && page !== 'agents'" />
       <Transition name="pg" mode="out-in" @before-enter="shownPage = page"><component :is="current" :key="page" /></Transition>

@@ -114,11 +114,12 @@ describe("file check, picture paths", () => {
   };
   test("only a path the service has becomes a chip; one probe per agent and path", async () => {
     const asked: string[] = [];
-    const exists = async (p: string) => { asked.push(p); return p === "web/src/md.ts"; };
+    const exists = async (p: string) => { asked.push(p); return p === "web/src/md.ts" ? "/repo/web/src/md.ts" : null; };
     const a = fakeRoot(["web/src/md.ts", "web/src/nope.ts"]);
     checkFileChips(a.root, "t1", exists);
     await new Promise((r) => setTimeout(r, 0));
     expect(a.els[0]!.outerHTML).toContain('data-path="web/src/md.ts"');
+    expect(a.els[0]!.outerHTML).toContain('title="/repo/web/src/md.ts"'); // hover shows the file it matched
     expect(a.els[1]!.outerHTML).toBe("<code>web/src/nope.ts</code>");
     const b = fakeRoot(["web/src/md.ts:12-20"]);
     checkFileChips(b.root, "t1", exists);

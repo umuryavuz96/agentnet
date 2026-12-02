@@ -8,6 +8,7 @@ import Icon from "../../ui/Icon.vue";
 import CardSurface from "./CardSurface.vue";
 import Chip from "./Chip.vue";
 import JiraTicket from "./JiraTicket.vue";
+import { providerById } from "../../../../plugin/hooks/providers";
 import { createMessage, draftSummary, editMessage, leaveOutMessage, madeCount, retryMessage, ticketCount, type JiraBlock } from "../../chatJira";
 
 const props = defineProps<{ block: JiraBlock; /** the owner's next prompt after this reply, if any: locks the buttons */ answer?: string | null; canSend?: boolean }>();
@@ -17,6 +18,10 @@ const root = ref<HTMLElement | null>(null);
 const uid = Math.random().toString(36).slice(2, 8);
 const isDraft = computed(() => props.block.state === "draft");
 const lead = computed(() => props.block.tickets.length === 1 && !props.block.epic);
+/** the tracker's mark (the provider registry); a provider with no entry shows its own name as the logo key */
+const tracker = computed(() => providerById(props.block.provider));
+const logo = computed(() => tracker.value?.logo ?? props.block.provider);
+const name = computed(() => tracker.value?.label ?? props.block.provider);
 const checked = ref(props.block.tickets.map(() => true));
 const open = ref(props.block.tickets.map((_, i) => (lead.value ? isDraft.value : isDraft.value && i === 0)));
 const beam = ref(false), picked = ref(false);
@@ -47,13 +52,13 @@ function create() {
   beam.value = true;
   setTimeout(() => { beam.value = false; send(text); }, 900);
 }
-const label = computed(() => (lead.value ? "Create in Jira" : `Create ${ticketCount(chosen.value.length)}`));
+const label = computed(() => (lead.value ? `Create in ${name.value}` : `Create ${ticketCount(chosen.value.length)}`));
 const refused = computed(() => props.block.tickets.length - made.value);
 const under = computed(() => {
   const n = made.value, r = refused.value, s = (x: number) => (x === 1 ? "1 story" : `${x} stories`);
   return props.block.state === "draft" ? props.block.note ?? "New stories under this epic" : r ? `${s(n)} added, ${r} refused` : `${s(n)} added`;
 });
-const aria = computed(() => (isDraft.value ? `Jira draft, ${ticketCount(props.block.tickets.length)}, not created yet` : `Jira, ${made.value} of ${props.block.tickets.length} created`));
+const aria = computed(() => (isDraft.value ? `${name.value} draft, ${ticketCount(props.block.tickets.length)}, not created yet` : `${name.value}, ${made.value} of ${props.block.tickets.length} created`));
 </script>
 
 <template>
@@ -62,19 +67,19 @@ const aria = computed(() => (isDraft.value ? `Jira draft, ${ticketCount(props.bl
     <i v-if="beam" class="jb-beam" aria-hidden="true" />
     <header class="jb-hd">
       <span class="jb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="m9 12 2 2 4-4" /></svg></span>
-      <b>Jira</b><span>{{ block.project }}{{ block.board ? ", " + block.board : "" }}</span>
+      <b>{{ name }}</b><span>{{ block.project }}{{ block.board ? ", " + block.board : "" }}</span>
       <span class="jb-r">
-        <template v-if="isDraft"><span>not in Jira yet</span><span class="jb-badge draft">Draft</span></template>
+        <template v-if="isDraft"><span>not in {{ name }} yet</span><span class="jb-badge draft">Draft</span></template>
         <span v-else class="jb-badge">{{ made }} of {{ block.tickets.length }} created</span>
       </span>
     </header>
     <div v-if="block.epic" class="jb-epic" data-slide>
       <span class="jb-eic" role="img" aria-label="Epic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.2 4 7 13.2h4.1L10.2 20 17 10.6h-4.2z" fill="#fff" /></svg></span>
-      <Chip tone="jira" :text="block.epic.key" strong /><b>{{ block.epic.title }}</b><span class="jb-under">{{ under }}</span>
+      <Chip tone="ref" :logo="logo" :text="block.epic.key" strong /><b>{{ block.epic.title }}</b><span class="jb-under">{{ under }}</span>
     </div>
     <ul :class="['jb-list', { one: lead }]">
       <li v-for="(t, i) in block.tickets" :key="i" :class="{ 'draft-row': isDraft && !lead }" :data-slide="i ? '' : undefined">
-        <JiraTicket :ticket="t" :uid="uid + i" :open="open[i]!" :lead="lead" :draft="isDraft" :checked="checked[i]" :locked="locked" @toggle="toggle(i)" @check="check(i)" @retry="send(retryMessage(t))" @leave="send(leaveOutMessage(t))" />
+        <JiraTicket :ticket="t" :uid="uid + i" :open="open[i]!" :lead="lead" :logo="logo" :draft="isDraft" :checked="checked[i]" :locked="locked" @toggle="toggle(i)" @check="check(i)" @retry="send(retryMessage(t))" @leave="send(leaveOutMessage(t))" />
       </li>
     </ul>
     <footer class="jb-ft" data-slide>
@@ -84,7 +89,7 @@ const aria = computed(() => (isDraft.value ? `Jira draft, ${ticketCount(props.bl
         <span class="jb-sum">{{ lead ? `Goes to the ${block.project} backlog` : draftSummary(chosen) }}</span>
       </template>
       <template v-else>
-        <a v-if="block.url" class="jb-pill" data-lift="pill" :href="block.url" target="_blank" rel="noopener noreferrer"><Icon name="external-link" :size="13" />Open {{ block.epic ? "the epic" : "it" }} in Jira</a>
+        <a v-if="block.url" class="jb-pill" data-lift="pill" :href="block.url" target="_blank" rel="noopener noreferrer"><Icon name="external-link" :size="13" />Open {{ block.epic ? "the epic" : "it" }} in {{ name }}</a>
         <span v-if="block.backlog" class="jb-sum">{{ block.backlog }}</span>
       </template>
     </footer>

@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { takeLists } from "../../lists";
 import { customBody, customErrors, failedText, failingList, failingText, groupHooks, hookSections, promptWait, tilde, timeText, type HookInfo } from "./hooks";
 
 const h = (o: Partial<HookInfo>): HookInfo => ({ id: "1", source: "agentnet", plugin: null, readOnly: false, event: "Stop", matcher: null, command: "x", script: "x", timeout: 10, enabled: true, name: "a", about: "", log: null, runs: 0, failures: 0, avgMs: null, p95Ms: null, lastAt: null, recent: [], ...o });
+
+// What the server sends as `events` and `matcherEvents` (src/net/hook-templates.ts).
+beforeAll(() => takeLists({ events: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop", "StopFailure", "SubagentStop", "PreCompact", "SessionEnd"], matcherEvents: ["PreToolUse", "PostToolUse", "PermissionRequest"] }));
 
 describe("hooks", () => {
   test("one row per hook across events", () => {
@@ -30,7 +34,7 @@ describe("hooks", () => {
     expect(tilde("/Users/someone/x.sh")).toBe("~/x.sh");
   });
   test("sections by moment, one hook once", () => {
-    const g = groupHooks([h({ name: "all", event: "Stop" }), h({ name: "all", event: "PreToolUse" }), h({ name: "b.py", event: "UserPromptSubmit" }), h({ name: "p (UserPromptSubmit)", source: "plugin", plugin: "p", event: "UserPromptSubmit" }), h({ name: "Zed", event: "UserPromptSubmit" }),
+    const g = groupHooks([h({ name: "all", event: "Stop" }), h({ name: "all", event: "PreToolUse" }), h({ name: "b.py", event: "UserPromptSubmit" }), h({ name: "p", source: "plugin", plugin: "p", event: "UserPromptSubmit" }), h({ name: "Zed", event: "UserPromptSubmit" }),
       h({ name: "after", event: "PostToolUse" }), h({ name: "before", event: "PreToolUse" }), h({ name: "end", event: "Stop" }), h({ name: "note", event: "Notification" })]);
     const s = hookSections(g);
     expect(s.map((x) => x.id)).toEqual(["prompt", "every", "tool", "session", "other"]);

@@ -6,9 +6,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { redactText as redactSecrets } from "./bgsum";
 import type { Card } from "../../plugin/hooks/links";
+import { providersAt } from "../../plugin/hooks/providers";
 import { pictureLink } from "../../plugin/hooks/pictures";
 import { pictures, type ToolPictures } from "./toolImages";
 import { denyOf, hookRecord, nameOf, stopSummary, usualOf, type HookBlock, type HookRow } from "./hookRuns";
+import { spanRunsOf } from "./hookSpans";
+import { callOf, mcpOf, stepTitle, toolKind, type StepMcp, type ToolKind } from "./toolName";
+export { mcpOf, stepTitle, toolKind, type StepMcp, type ToolKind };
 
 // The secret filter also takes a long path or URL for a token (its last rule matches 28+ mixed characters, "/" included), which
 // broke every image a reply pointed at. A path or http(s) URL that ends in an image name and holds no login ("@") and no query
@@ -19,20 +23,17 @@ const IMG_REF = /(?:https?:\/\/|\/)[^\s"'`<>()\[\]@?]+\.(?:png|jpe?g|gif|webp)\b
 // so a token that is a whole segment or value is still caught, but a path is never read as one long token.
 // A GitHub address is often written without "https://", and was eaten the same way.
 const URL_REF = /(?:https?:\/\/|(?<![\w./@-])(?:www\.)?github\.com\/)[^\s"'`<>()\[\]]+/gi;
-// Two ids the filter takes for secrets are the address itself: the commit id of a GitHub address and the page id that ends a
-// Notion address. They are kept only in exactly that place.
-const COMMIT_AT = new Set(["commit", "commits", "blob", "tree", "compare", "blame"]);
+// Some ids the filter takes for secrets are the address itself (a GitHub commit id, the page id that ends a Notion
+// address). The provider registry says which; they are kept only in exactly that place.
 function filterUrl(url: string): string {
   const auth = url.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0]!;
   if (auth.includes("@")) return redactSecrets(url);
   const [base, query] = [url.split("?", 1)[0]!, url.includes("?") ? url.slice(url.indexOf("?") + 1) : null];
   const path = base.replace(/^((?:https?:\/\/)?[^/]+)(.*)$/i, (_, host: string, rest: string) => {
-    const name = host.replace(/^https?:\/\//i, "").replace(/^www\./i, "").toLowerCase();
+    const owners = providersAt(host.replace(/^https?:\/\//i, "").replace(/^www\./i, "").toLowerCase());
     const parts = rest.split("/");
     return host + parts.map((seg, i) => {
-      if (name === "github.com" && COMMIT_AT.has(parts[i - 1] ?? "") && /^[0-9a-f]{7,40}(?:#[\w-]*)?$/.test(seg)) return seg;
-      const page = /^((?:[\w%.-]*-)?)([0-9a-f]{32})((?:#[0-9a-f]{32})?)$/.exec(seg);
-      if (page && (name === "notion.so" || name === "notion.com" || name === "app.notion.com" || name.endsWith(".notion.site"))) return redactSecrets(page[1]!) + page[2]! + page[3]!;
+      for (const p of owners) { const id = p.keepId?.(seg, parts[i - 1] ?? ""); if (id) return redactSecrets(id[0]) + id[1] + id[2]; }
       return redactSecrets(seg);
     }).join("/");
   });
@@ -49,6 +50,7 @@ export function redactText(text: string): string {
 }
 const IMG_FILE = /\.(png|jpe?g|gif|webp)$/i;
 import { configDirOf } from "./agent-config";
+import { withoutChatOrigin } from "./chatOrigin";
 
 export interface FeedItem {
   id: string; ts: number;
@@ -63,8 +65,6 @@ export interface FeedItem {
   /** a step that wrote a file (Write, Edit, MultiEdit, NotebookEdit): the path and what went in, for the page's step panel */ file?: StepFile;
   /** what an MCP server says about the links in `text`, by address (linkCards.ts) */ links?: Record<string, Card>;
 }
-/** The MCP server and tool a call went through. */
-export interface StepMcp { server: string; tool: string }
 /** What a writing call put in a file: the whole `content` of a Write, or the old and new text of each edit. Both clipped, both redacted. */
 export interface StepFile { path: string; content?: string; edits?: { old: string; new: string }[] }
 
@@ -120,7 +120,7 @@ const INTERRUPT_RE = /^\s*\[Request interrupted/;
 const tag = (s: string, t: string) => s.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`))?.[1]?.trim() ?? null;
 
 /** Claude Code stores a long paste as `<pasted_content id="x">\n…\n</pasted_content id="x">`: the text inside is what was typed. */
-const unpaste = (s: string) => s.replace(/<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g, "$2");
+const unpaste = (s: string) => withoutChatOrigin(s).replace(/<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g, "$2");
 
 // ---------- DashSent: a prompt typed on the page, claimed by the transcript line it becomes ----------
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -158,51 +158,6 @@ export class Sent {
 export const sent = new Sent();
 
 // ---------- one tool call in plain words ----------
-export type ToolKind = "read" | "image" | "search" | "web" | "agent" | "edit" | "command" | "browser" | "other";
-/** The kind of work a tool call is: the page colours the step's tile by it (the state shows on the rail node instead). */
-export function toolKind(name: string, input: Record<string, unknown>): ToolKind {
-  if (name === "Read") return typeof input.file_path === "string" && IMG_FILE.test(input.file_path) ? "image" : "read";
-  if (name === "Edit" || name === "MultiEdit" || name === "Write" || name === "NotebookEdit") return "edit";
-  if (name === "Grep" || name === "Glob") return "search";
-  if (name === "WebFetch" || name === "WebSearch") return "web";
-  if (name === "Agent" || name === "Task") return "agent";
-  if (name === "Bash") return "command";
-  if (/^mcp__(claude-in-chrome|playwright|.*browser.*)__/i.test(name)) return "browser";
-  return "other";
-}
-const base = (p: string) => p.split("/").filter(Boolean).pop() ?? p;
-export function stepTitle(name: string, input: Record<string, unknown>): string {
-  const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
-  switch (name) {
-    case "Bash": {
-      const c = s("command");
-      if (/\b(bun|npm|pnpm|yarn) (run )?(test|check)\b|\b(vitest|pytest|jest)\b|\bbun test\b/.test(c)) return "Running tests";
-      if (/\b(build|vite build|web:build)\b/.test(c)) return "Building";
-      // the agent's own words first; "git" is said only of a command that starts as one, not of a word inside it
-      return clip(s("description"), 80) || (/^\s*git (commit|add|diff|status|log)\b/.test(c) ? "Using git" : "Running a command");
-    }
-    case "Read": return `Reading ${base(s("file_path"))}`;
-    case "Edit": case "MultiEdit": return `Editing ${base(s("file_path"))}`;
-    case "Write": return `Writing ${base(s("file_path"))}`;
-    case "Grep": case "Glob": return "Searching the code";
-    case "WebFetch": return "Reading a web page";
-    case "WebSearch": return "Searching the web";
-    case "Agent": case "Task": return `Sub-agent · ${clip(s("description"), 50) || "task"}`;
-    case "Skill": return `Skill · ${s("skill")}`;
-    case "ToolSearch": return "Loading tools";
-    case "TodoWrite": case "TaskCreate": case "TaskUpdate": return "Updating the task list";
-  }
-  const m = mcpOf(name);
-  if (!m) return name;
-  return `${m.server === "claude-in-chrome" ? "Chrome" : m.server} · ${m.tool}`;
-}
-/** `mcp__server__tool` in its parts, the server without its plugin or claude.ai prefix; null for any other tool. */
-export function mcpOf(name: string): StepMcp | null {
-  const m = name.match(/^mcp__(.+?)__(.+)$/);
-  if (!m) return null;
-  return { server: m[1]!.replace(/^plugin_[^_]+_/, "").replace(/^claude_ai_/, ""), tool: m[2]!.replace(/_mcp$/, "") };
-}
-
 const contentText = (c: unknown): string => typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => (b && (b as { type?: string }).type === "text" ? String((b as { text?: unknown }).text ?? "") : "")).join("\n") : "";
 
 export class FeedParser {
@@ -219,10 +174,30 @@ export class FeedParser {
   /** The byte the parser started reading at: 0 = it holds the whole transcript. */
   start = 0;
   get cursor() { return this.seq; }
+  /** The hook spans the plugin timed (hookSpans.ts) become rows of their tool call. A span can end before the transcript has the
+   *  call, so a run with no step yet is tried again at the next update. */
+  private spanRev = -1; private spanWaits = false; private spanDone = new Set<string>();
+  private syncSpans() {
+    const { calls, rev } = spanRunsOf(this.agent);
+    if (rev === this.spanRev && !this.spanWaits) return;
+    this.spanRev = rev; this.spanWaits = false;
+    for (const [use, runs] of calls) for (const run of runs) {
+      if (this.spanDone.has(run.id)) continue;
+      const step = this.get(use);
+      if (step?.kind !== "step") { this.spanWaits = true; continue; }
+      this.spanDone.add(run.id);
+      for (const name of run.names) {
+        // the transcript names a hook that printed something (or said no): that row stands, not a second one
+        if ((this.get(use)?.hooks ?? []).some((h) => h.event === run.event && h.name === name)) continue;
+        this.addHook(use, { id: `${run.id}:${name}`, event: run.event, name, state: "ok", ms: run.ms }, step.ts);
+      }
+    }
+  }
   /** Read what was appended since last time. */
-  update() {
+  update() { this.read(); this.syncSpans(); }
+  private read() {
     let size = 0; try { size = statSync(this.path).size; } catch { return; }
-    if (size < this.offset) { this.offset = 0; this.rest = ""; this.skipPartial = false; this.items = []; this.index.clear(); }
+    if (size < this.offset) { this.offset = 0; this.rest = ""; this.skipPartial = false; this.items = []; this.index.clear(); this.spanDone.clear(); }
     if (size === this.offset) return;
     const fd = openSync(this.path, "r"), buf = Buffer.alloc(size - this.offset);
     try { readSync(fd, buf, 0, buf.length, this.offset); } finally { closeSync(fd); }
@@ -293,8 +268,8 @@ export class FeedParser {
         const file = b.name === "Read" && typeof b.input?.file_path === "string" && IMG_FILE.test(b.input.file_path) ? (b.input.file_path as string) : null;
         const input = (b.input ?? {}) as Record<string, unknown>;
         const inp = inputText(String(b.name), input), wrote = stepFile(String(b.name), input);
-        const mcp = mcpOf(String(b.name));
-        this.put({ id, kind: "step", ts, ...(mcp && mcp.server !== "agentnet" ? { mcp } : {}), title: redactText(stepTitle(String(b.name), input)), status: "running", tool: toolKind(String(b.name), input), ...(inp ? { inp: redactText(inp) } : {}), ...(file ? { img: file } : {}), ...(wrote ? { file: wrote } : {}) });
+        const call = callOf(String(b.name), input);
+        this.put({ id, kind: "step", ts, ...(call.mcp ? { mcp: call.mcp } : {}), title: redactText(call.title), status: "running", tool: call.tool, ...(inp ? { inp: redactText(inp) } : {}), ...(file ? { img: file } : {}), ...(wrote ? { file: wrote } : {}) });
         this.stepAt.set(id, ts); this.toolName.set(id, String(b.name));
       }
     });
@@ -379,10 +354,10 @@ export function transcriptFor(a: { session: string | null; project: string | nul
 /** A message the owner sent through a channel plugin, as Claude Code hands it over:
  *  `<channel source="plugin:telegram:telegram" ... image_path="/x.jpg">text</channel>`. The text, its picture as an
  *  `[image: path]` line (the chat shows it), and the channel's name; null for anything else. */
-export function channelMessage(s: string): { via: string; text: string } | null {
+export function channelMessage(s: string): { via: string; text: string; image?: string } | null {
   const m = /^<channel source="([^"]*)"([^>]*)>([\s\S]*)<\/channel>$/.exec(s.trim());
   if (!m) return null;
   const src = m[1]!.split(":").pop() || m[1]!, via = src.charAt(0).toUpperCase() + src.slice(1);
   const img = /\bimage_path="([^"]+)"/.exec(m[2]!)?.[1];
-  return { via, text: [m[3]!.trim(), img ? `[image: ${img}]` : ""].filter(Boolean).join("\n") };
+  return { via, text: [m[3]!.trim(), img ? `[image: ${img}]` : ""].filter(Boolean).join("\n"), ...(img ? { image: img } : {}) };
 }

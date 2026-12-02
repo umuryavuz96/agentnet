@@ -4,11 +4,12 @@
 // pane for the picked hook. Switching backs up settings.json on the server; Undo switches the same entries back for 10 s.
 import { ref, computed, onMounted, watch } from "vue";
 import { route, toHash } from "../router";
+import { takeLists } from "../lists";
 import { api, ago, toast } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import type { IconName } from "../ui/icons";
 import Switch from "../next/ui/Switch.vue";
-import { failingList, failingText, groupHooks, hookName, hookSections, msText as ms, promptWait, tilde, timeText, type HookGroup, type HooksData as Res, type HookInfo, type MomentId } from "../next/pagekit/hooks";
+import { failingList, failingText, groupHooks, hookSections, msText as ms, promptWait, tilde, timeText, type HookGroup, type HooksData as Res, type HookInfo, type MomentId } from "../next/pagekit/hooks";
 import HookAddSheet from "./HookAddSheet.vue";
 import { vMore } from "../next/pagekit/more";
 
@@ -33,7 +34,7 @@ const waitText = computed(() => {
 });
 const setText = computed(() => `${hooks.value.length} entries across agentnet settings, your settings and plugins${hooks.value.length > groups.value.length ? ": a hook set on several events is one hook" : ""}. ${loggedCount.value} of ${groups.value.length} write a log this page can read.`);
 const picked = computed(() => groups.value.find((g) => g.key === open.value) ?? null);
-const take = (r: Res) => { hooks.value = r.hooks; backups.value = r.backups; err.value = r.error ?? ""; loaded.value = true; };
+const take = (r: Res) => { takeLists(r); hooks.value = r.hooks; backups.value = r.backups; err.value = r.error ?? ""; loaded.value = true; };
 async function load() { try { take(await api<Res>("v1/panel/hooks")); } catch (e) { err.value = (e as Error).message; loaded.value = true; } }
 
 /** Switch every entry of a hook one after the other (the server backs settings up each time), then offer Undo for 10 s. */
@@ -185,7 +186,7 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
 
       <aside v-if="picked" class="sx-det hk-pane" aria-label="Hook detail">
         <header><span class="lbl"><Icon name="webhook" :size="14" />Hook</span><button type="button" class="sx-b ico" aria-label="Close" @click="open = null"><Icon name="x" :size="14" /></button></header>
-        <h3>{{ hookName(picked) }}</h3>
+        <h3>{{ picked.name }}</h3>
         <p class="hk-pa">{{ picked.about || "No description yet" }}</p>
         <dl class="hk-dl">
           <dt>Runs on</dt><dd>{{ picked.events.join(", ") }}<template v-if="picked.entries[0].matcher"> · on {{ picked.entries[0].matcher }}</template></dd>

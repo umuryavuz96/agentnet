@@ -5,7 +5,7 @@
 export type ItemKind = "instruction" | "rule" | "skill" | "agent-def" | "command" | "hook" | "settings-env" | "mcp" | "plugin" | "agent" | "team";
 export interface ItemEdits { name?: string; model?: string | null; boss?: string | null; team?: string | null; director?: boolean; lead?: string | null; members?: string[] }
 export interface ImportItem { id: string; kind: ItemKind; source: string; target: string; summary: string; reason: string; accept: boolean; badges: string[]; edits?: ItemEdits; standing?: 1 }
-export interface Proposal { runId: string; items: ImportItem[] }
+export interface Proposal { runId: string; items: ImportItem[]; /** the models an agent can run on (the server's list) */ models?: string[] }
 export type RunPhase = "idle" | "proposed" | "previewed" | "applying" | "applied" | "failed" | "rolledback" | "cancelled";
 export interface ImportManifest { runId: string; files: { target: string }[]; dirs: string[]; agents: { name: string; id: string }[]; teams: string[]; souls: boolean; complete: boolean }
 export interface ImportState { runId: string | null; phase: RunPhase; project?: string | null; items?: number; planId?: string | null; error?: string | null; errors?: string[]; manifest?: ImportManifest | null; plan?: ImportPlan | null }
@@ -15,7 +15,6 @@ export interface ImportPlan { planId: string; runId: string; ops: PlanOp[]; file
 export interface Progress { type: "import.progress"; runId: string; phase: string; op?: string; opId?: string; target?: string; status?: string; detail?: string; at: number }
 export interface Rollback { ok: boolean; runId: string; removed: string[]; restored: string[]; kept: { file: string; why: string }[]; agents: string[]; teams: string[]; error?: string }
 
-export const MODELS = ["haiku", "sonnet", "opus", "fable"] as const; // src/net/routing.ts MODELS
 export const NAME_RE = /^[a-z0-9-]{1,32}$/;
 
 // ---------- groups ----------

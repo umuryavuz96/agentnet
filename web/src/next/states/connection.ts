@@ -11,11 +11,13 @@ export const GRACE_MS = 1200;
 export const STREAM_MS = 15_000;
 
 /** Read one health answer. status null = nothing answered. A proxy's 502 to 504 = it is there, agentnet behind it is not. */
+/** The one "is this agentnet?" test for a health body (spec/openapi.yaml; fixture spec/health-identity.fixture.json). */
+export const isAgentnetHealth = (body: unknown): boolean => !!body && typeof body === "object" && !Array.isArray(body) && (body as { name?: unknown }).name === "agentnet";
+
 export function readHealth(status: number | null, body: unknown): Health {
   if (status === null) return "down";
   if (status >= 502 && status <= 504) return "stopped";
-  const name = body && typeof body === "object" ? (body as { name?: unknown }).name : undefined;
-  return status >= 200 && status < 300 && name === "agentnet" ? "ok" : "failed";
+  return status >= 200 && status < 300 && isAgentnetHealth(body) ? "ok" : "failed";
 }
 
 /** The state to show over the page, or null when the page can be used. `offMs`: how long the stream has not been live. */

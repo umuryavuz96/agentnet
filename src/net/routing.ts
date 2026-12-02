@@ -23,12 +23,24 @@ export const LINE_MIN = 50, LINE_MAX = 99, LINE_DEFAULT = 95;
 
 type Cfg = Record<string, any>;
 const V = (x: any) => (x && typeof x === "object" && "value" in x ? x.value : x);
+/** The default config that ships with agentnet (config/model-routing.json, the same file pick-model.sh starts from). */
+export function shippedRouting(): Cfg { return (shipped ??= JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "config", "model-routing.json"), "utf8"))) as Cfg; }
+let shipped: Cfg | null = null;
 export function readConfig(): Cfg | null { try { return migrate(JSON.parse(readFileSync(CONFIG_PATH(), "utf8"))); } catch { return null; } }
 const clampLine = (x: unknown) => { const n = Math.round(Number(x)); return Number.isFinite(n) ? Math.min(LINE_MAX, Math.max(LINE_MIN, n)) : LINE_DEFAULT; };
 const lineNode = (value: number, w: WindowKey) => ({ value, type: "int", min: LINE_MIN, max: LINE_MAX,
   description: `Usage % of the ${w === "five_hour" ? "5-hour" : "weekly"} window where heavy work stops` });
 /** Old configs carry one reserve.min_pct for the higher window: copy it to both windows (in memory; a save writes the new shape). */
 export function migrate(cfg: Cfg): Cfg {
+  // Role model floors (the owner's rule: design and creative work on Fable) live in the shipped default. Filled once where missing; a saved value, "" included, stays.
+  const roles = cfg?.roles;
+  if (roles && typeof roles === "object") {
+    for (const [name, def] of Object.entries(shippedRouting().roles as Record<string, Cfg>)) {
+      if (!def.min_model) continue;
+      if (roles[name] === undefined) roles[name] = structuredClone(def);
+      else if (roles[name] && typeof roles[name] === "object" && !("min_model" in roles[name])) roles[name].min_model = def.min_model;
+    }
+  }
   const modes = cfg?.usage?.modes; if (!modes || typeof modes !== "object") return cfg;
   const r = (modes.reserve ??= {}), old = V(r.min_pct);
   for (const w of WINDOW_KEYS) {
@@ -97,6 +109,11 @@ import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
 
 export const MODELS = ["haiku", "sonnet", "opus", "fable"], EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const ecoModel = (key: "light_model" | "builder_max_model", cfg: Cfg | null) => { const v = V(cfg?.usage?.modes?.eco?.[key]); return MODELS.includes(v) ? v as string : V(shippedRouting().usage.modes.eco[key]) as string; };
+/** The model for light work (usage.modes.eco.light_model): background helpers that call a model use it instead of naming one. */
+export const lightModel = (cfg: Cfg | null = readConfig()) => ecoModel("light_model", cfg);
+/** The model that builders run on (usage.modes.eco.builder_max_model): the baseline the Scores page compares costs against. */
+export const builderModel = (cfg: Cfg | null = readConfig()) => ecoModel("builder_max_model", cfg);
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]" | "bands"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 const GROUPS: Record<string, string> = { points: "Scoring", expect: "Expectation points", expect_keywords: "Expectation words", roles: "Roles", bands: "Score bands", floors: "Risk floors", usage: "Usage modes" };
 const LOG = () => process.env.AGENTNET_ROUTING_LOG ?? process.env.MODEL_ROUTING_LOG ?? join(dir("logs"), "model-routing.jsonl");
@@ -111,6 +128,7 @@ export function fieldsOf(cfg: Cfg): Field[] {
       out.push({ path: `roles.${r}.points`, group: GROUPS.roles, label: `${r}: points`, hint: o.description, type: "int", value: o.points, min: -5, max: 5 });
       out.push({ path: `roles.${r}.writes`, group: GROUPS.roles, label: `${r}: writes code`, type: "bool", value: o.writes });
       out.push({ path: `roles.${r}.light`, group: GROUPS.roles, label: `${r}: light role`, type: "bool", value: o.light });
+      out.push({ path: `roles.${r}.min_model`, group: GROUPS.roles, label: `${r}: at least model`, hint: "Always at least this model unless the owner names one; empty = the score decides", type: "enum", value: o.min_model ?? "", options: ["", ...MODELS] });
       return;
     }
     if ("type" in o && "value" in o) {
@@ -149,7 +167,7 @@ export function checkValue(f: Field, v: unknown): string | null {
 const setPath = (cfg: any, path: string, v: unknown) => {
   const parts = path.split("."), last = parts.pop()!; let o = cfg;
   for (const k of parts) { o = o?.[k]; if (!o) return false; }
-  if (path.startsWith("roles.")) { if (!(last in o)) return false; o[last] = v; return true; }
+  if (path.startsWith("roles.")) { if (!(last in o) && last !== "min_model") return false; o[last] = v; return true; }
   const node = o[last];
   if (node && typeof node === "object" && !Array.isArray(node) && "value" in node) { node.value = v; return true; }
   return false;
@@ -196,14 +214,16 @@ function logChange(changes: Record<string, { from: unknown; to: unknown }>, by: 
   try { mkdirSync(dirname(SETTINGS_LOG()), { recursive: true }); appendFileSync(SETTINGS_LOG(), JSON.stringify({ ts: new Date().toISOString(), file: "model-routing.json", by, changes }) + "\n"); } catch { /* logging never blocks a save */ }
 }
 
-export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; effort: string; score: number | null; reason: string; status: string; warnings: string[] }
+/** `routed`: the model routing chose before an explicit one; `override`: "<routed> -> <explicit>" when the explicit model replaced it. */
+export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; routed: string | null; override: string | null; effort: string; score: number | null; reason: string; status: string; warnings: string[] }
+const OVERRIDE_RE = /^explicit model overrode routing: (.+)$/;
 export function decisions(limit = 30): Decision[] {
   try {
-    return readFileSync(LOG(), "utf8").split("\n").filter(Boolean).slice(-limit).reverse().map((l) => { try { const j = JSON.parse(l); return { ts: j.ts, agent: j.agent ?? "", job: j.job ?? "", mode: j.mode ?? "", usage: j.usage ?? null, model: j.model ?? "", effort: j.effort ?? "", score: j.score ?? null, reason: j.reason ?? "", status: j.status ?? "", warnings: j.warnings ?? [] }; } catch { return null; } }).filter((x): x is Decision => !!x);
+    return readFileSync(LOG(), "utf8").split("\n").filter(Boolean).slice(-limit).reverse().map((l) => { try { const j = JSON.parse(l); return { ts: j.ts, agent: j.agent ?? "", job: j.job ?? "", mode: j.mode ?? "", usage: j.usage ?? null, model: j.model ?? "", routed: j.routed ?? null, override: (j.warnings ?? []).map((w: string) => OVERRIDE_RE.exec(w)?.[1]).find(Boolean) ?? null, effort: j.effort ?? "", score: j.score ?? null, reason: j.reason ?? "", status: j.status ?? "", warnings: j.warnings ?? [] }; } catch { return null; } }).filter((x): x is Decision => !!x);
   } catch { return []; }
 }
 
-const payload = () => { const cfg = readConfig(); return { fields: cfg ? fieldsOf(cfg) : [], mode: usageMode(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
+const payload = () => { const cfg = readConfig(); return { models: MODELS, efforts: EFFORTS, fields: cfg ? fieldsOf(cfg) : [], mode: usageMode(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
 export function routingRoutes(api: Hono<Env>) {
   api.get("/agent-routing", (c) => c.json(payload()));
   api.put("/agent-routing", rootOnly, async (c) => {

@@ -14,7 +14,7 @@ test("the chat offers no Move director and never locks the box over a terminal",
 
 test("a waiting answer shows one muted line under the message", () => {
   expect(read("useChat.ts")).toMatch(/if \(j\?\.waiting\) waits\.value/);
-  expect(read("OwnerBubble.vue")).toMatch(/v-(?:else-)?if="held && waiting" class="sub"[^>]*>\{\{ working \? `Queued, \$\{agent\} reads it next` : `Waiting for \$\{agent\} to connect` \}\}<\/p>/);
+  expect(read("OwnerBubble.vue")).toMatch(/v-(?:else-)?if="\(held \|\| queued\) && waiting" class="sub"[^>]*>\{\{ working \? \(why \?\? "Queued"\) : `Waiting for \$\{agent\} to connect` \}\}<\/p>/);
 });
 
 test("one Send now stands for every message that waits for the turn", () => {

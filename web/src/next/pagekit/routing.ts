@@ -1,5 +1,6 @@
 // Routing as data (agentnet-mac Sources/Screens/Admin/RoutingScreen.swift, old pages/Routing.vue): the picks with the
 // band their score asked for, the mode ladder, and the rules form. GET/PUT v1/panel/routing.
+import { lists } from "../../lists";
 import { pickCounts } from "../../pickCounts";
 
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]" | "bands"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
@@ -7,12 +8,11 @@ export interface Band { max_score: number | null; model: string; effort: string 
 export interface Win { key: string; pct: number; resetsAt: number | null; hours: number }
 export type ModeName = "normal" | "careful" | "eco" | "reserve";
 export interface Mode { mode: ModeName; usagePct: number; windows: Win[]; pace: string | null; source: string; override: boolean; thresholds: { careful: number; eco: number; reserve: number }; stop?: { five_hour: number; seven_day: number; source: "config" | "override" } }
-export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; effort: string; score: number | null; reason: string; status: string; warnings: string[] }
-export interface Routing { fields: Field[]; mode: Mode; decisions: Decision[]; backups: string[]; error: string | null }
+/** `override`: "<routed> -> <explicit>" when an explicit model replaced the routed one. */
+export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; routed?: string | null; override?: string | null; effort: string; score: number | null; reason: string; status: string; warnings: string[] }
+export interface Routing { models: string[]; efforts: string[]; fields: Field[]; mode: Mode; decisions: Decision[]; backups: string[]; error: string | null }
 export interface Compact { default: string; roles: Record<string, string>; min: string; max: string }
 
-export const MODELS = ["haiku", "sonnet", "opus", "fable"];
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const MODE_NOTE: Record<string, string> = { normal: "Full rubric: every agent gets the model its score says.", careful: "One effort level lower; Fable falls back to Opus unless asked for.", eco: "Builders max Sonnet, light roles Haiku, one team of at most three agents.", reserve: "No new heavy work. Chat and light checks only." };
 
 const value = (r: Routing, path: string) => r.fields.find((f) => f.path === path)?.value;
@@ -27,17 +27,23 @@ export function picks(r: Routing, limit = 30): Pick[] {
   return r.decisions.slice(0, limit).map((d, i) => {
     const band = bands[bandIndex(bands, d.score)] ?? null, owner = /explicit:/.test(d.reason);
     const changed = !!band && (band.model !== d.model || band.effort !== d.effort);
-    const lower = !!band && MODELS.indexOf(d.model) < MODELS.indexOf(band.model);
-    const tag = owner ? `owner asked ${d.model}` : changed ? `${d.mode} ${lower ? "capped" : "lowered effort"}` : "";
+    const lower = !!band && lists.models.indexOf(d.model) < lists.models.indexOf(band.model);
+    const floor = /role:[\w-]+>=(\w+)/.exec(d.reason)?.[1];
+    const tag = owner ? `owner asked ${d.model}` : changed ? (floor === d.model ? `role floor ${floor}` : `${d.mode} ${lower ? "capped" : "lowered effort"}`) : "";
     return { id: `${d.ts}:${d.agent}:${i}`, d, band, changed, owner, tag };
   });
 }
 export { pickCounts };
+/** "2 picks bypassed routing with an explicit model": root sees when it skips the router. */
+export function bypassText(list: Pick[]) {
+  const n = list.filter((p) => p.d.override).length;
+  return n ? `${n} pick${n === 1 ? "" : "s"} bypassed routing with an explicit model` : "";
+}
 
 /** Ladder rows, top band first: the score range, whether the mode's ceiling strikes it, and how many picks fell in it. */
 export function ladder(r: Routing, list: Pick[]) {
   const bands = bandList(r), c = ceiling(r);
-  const above = (b: Band) => !!c && (MODELS.indexOf(b.model) > MODELS.indexOf(c.model) || (b.model === c.model && EFFORTS.indexOf(b.effort) > EFFORTS.indexOf(c.effort)));
+  const above = (b: Band) => !!c && (lists.models.indexOf(b.model) > lists.models.indexOf(c.model) || (b.model === c.model && lists.efforts.indexOf(b.effort) > lists.efforts.indexOf(c.effort)));
   return bands.map((b, i) => {
     const lo = i === 0 ? null : (bands[i - 1].max_score ?? 0) + 1;
     const range = b.max_score === null ? `${lo ?? 0} +` : lo === null ? `up to ${b.max_score}` : lo === b.max_score ? `${lo}` : `${lo} to ${b.max_score}`;
@@ -95,7 +101,7 @@ export function addBand(bands: Band[]): Band[] {
 export function roleRows(fields: Field[]) {
   const m = new Map<string, Field[]>();
   for (const f of fields) { const r = f.path.split(".")[1] ?? f.path; (m.get(r) ?? m.set(r, []).get(r)!).push(f); }
-  const at = (f: Field) => ["points", "writes", "light"].findIndex((k) => f.path.endsWith(k));
+  const at = (f: Field) => ["points", "writes", "light", "min_model"].findIndex((k) => f.path.endsWith(k));
   return [...m.entries()].map(([role, l]) => ({ role, hint: l.find((f) => f.hint)?.hint, fields: l.sort((a, b) => at(a) - at(b)) }));
 }
 const PLAIN: Record<string, string> = {
@@ -143,7 +149,7 @@ const low = (bands: Band[], i: number) => (i === 0 ? 0 : (bands[i - 1]!.max_scor
 /** The scores that ask for each model: "up to 1", "2 to 6", "13 +". */
 export function modelRanges(bands: Band[]): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of MODELS) {
+  for (const m of lists.models) {
     const at = bands.map((b, i) => (b.model === m ? i : -1)).filter((i) => i >= 0);
     if (!at.length) continue;
     const first = at[0]!, hi = bands[at.at(-1)!]!.max_score;
@@ -174,7 +180,7 @@ export function stepChart(r: Routing, list: Pick[]) {
 /** The last picks oldest to newest in a 621 x 250 box, one row per model. */
 export function dotChart(list: Pick[], count = 20) {
   const shown = list.slice(0, count).reverse(), X0 = 136, X1 = 593;
-  const rowY = (model: string) => 191 - Math.max(0, MODELS.indexOf(model)) * 50;
+  const rowY = (model: string) => 191 - Math.max(0, lists.models.indexOf(model)) * 50;
   const dots = shown.map((p, i) => ({ p, x: Math.round((shown.length < 2 ? (X0 + X1) / 2 : X0 + (i * (X1 - X0)) / (shown.length - 1)) * 10) / 10, y: rowY(p.d.model) }));
   const marks = [...new Set([0, 1, 2, 3].map((k) => Math.round((k * (dots.length - 1)) / 3)))].filter((i) => i >= 0 && i < dots.length);
   return { dots, line: dots.map((d, i) => `${i ? "L" : "M"}${d.x} ${d.y}`).join(" "), marks: marks.map((i, k) => ({ ...dots[i]!, anchor: k === 0 ? "start" : k === marks.length - 1 ? "end" : "middle" })), rowY };

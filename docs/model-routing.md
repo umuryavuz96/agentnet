@@ -28,6 +28,12 @@ Score to model: up to 1 haiku/low, 2-3 sonnet/medium, 4-6 sonnet/high, 7-9 opus/
 
 Floors: writing roles never get Haiku. Risk 2 or more gets at least sonnet/high (not in eco). Risk 3 gets at least Opus (eco caps it and warns).
 
+Role floor: a role's `min_model` (Settings › Routing › Roles, "At least model") is the least model it runs on, whatever its score and in careful mode. `designer` and `creative` (writing, naming, brand) default to `fable`; an empty value lets the score decide. Eco keeps its writer ceiling and warns. The model the owner names still wins.
+
+Brief facts: a spawn with `--brief` and no `--scope`/`--novelty`/`--risk`/`--ask` gets them from the brief. Scope comes from the `## Steps` count and the files it names. Novelty and risk come from words in its title and steps only ("design", "fix", "live", "money", "delete", "irreversible"). The owner's quote (`Owner ...: "..."`) is the ask. The reason line shows the facts used (`brief: steps 2, files 5, words page, owner quote`). An explicit flag wins, field by field.
+
+Explicit model: when `--model` differs from the routed model, the decision carries the warning `explicit model overrode routing: <routed> -> <explicit>` and `routed` in the log; the Routing page marks the pick and counts the bypasses. A full model id (`claude-fable-5-2`) counts as its alias.
+
 Tie-breaks: a score on a band edge takes the lower band. `--expect` beats `--ask` keywords. High keywords beat low ones.
 
 ## Usage modes

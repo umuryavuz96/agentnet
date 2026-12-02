@@ -23,7 +23,7 @@ const THIS_MAC = [{ id: "local", name: "This Mac", active: true }];
 function updateItems(update, act) {
   const failed = (why) => ({ label: `Update failed: ${why}`, enabled: false });
   return [
-    ...(update.phase === "ready" ? [{ label: "Update ready, restart", click: () => act.restartUpdate() }] : []),
+    ...(update.phase === "ready" ? [{ label: "Restart to update", click: () => act.restartUpdate() }] : []),
     ...(update.phase === "downloading" ? [{ label: "Downloading update…", enabled: false }] : []),
     ...(update.phase === "failed" ? [failed(update.why)] : update.installFailed ? [failed(update.installFailed)] : []),
   ];

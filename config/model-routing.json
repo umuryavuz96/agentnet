@@ -1,0 +1,354 @@
+{
+  "version": 1,
+  "description": "Agent model routing. Read by agentnet pick-model; rules in docs/model-routing.md.",
+  "points": {
+    "scope_step": {
+      "value": 1,
+      "description": "Points per scope step above 1 (scope 1 = one file, 5 = many systems)",
+      "type": "int",
+      "min": 0,
+      "max": 5
+    },
+    "novelty_step": {
+      "value": 2,
+      "description": "Points per novelty step above 1 (1 = done before, 3 = new ground/ambiguous)",
+      "type": "int",
+      "min": 0,
+      "max": 5
+    },
+    "risk_step": {
+      "value": 2,
+      "description": "Points per risk level (0 none, 1 live UI, 2 live data/money/security, 3 irreversible)",
+      "type": "int",
+      "min": 0,
+      "max": 5
+    }
+  },
+  "expect": {
+    "low": {
+      "value": -2,
+      "description": "Points when the owner signals quick/cheap",
+      "type": "int",
+      "min": -5,
+      "max": 5
+    },
+    "normal": {
+      "value": 0,
+      "description": "Points with no signal",
+      "type": "int",
+      "min": -5,
+      "max": 5
+    },
+    "high": {
+      "value": 3,
+      "description": "Points when the owner signals quality/importance",
+      "type": "int",
+      "min": -5,
+      "max": 5
+    }
+  },
+  "expect_keywords": {
+    "high": {
+      "value": [
+        "proper job",
+        "properly",
+        "important",
+        "amazing",
+        "quality",
+        "perfect",
+        "polish",
+        "best",
+        "critical",
+        "carefully"
+      ],
+      "description": "Words in the owner's ask (--ask) that set expect=high",
+      "type": "string[]"
+    },
+    "low": {
+      "value": [
+        "quick",
+        "quickly",
+        "cheap",
+        "just",
+        "rough",
+        "draft",
+        "simple",
+        "small",
+        "fast"
+      ],
+      "description": "Words in the owner's ask that set expect=low (high wins if both match)",
+      "type": "string[]"
+    }
+  },
+  "roles": {
+    "lookup": {
+      "points": -3,
+      "writes": false,
+      "light": true,
+      "description": "Greps, file finds, data pulls"
+    },
+    "doc": {
+      "points": -2,
+      "writes": false,
+      "light": true,
+      "description": "Docs, notes, reformatting"
+    },
+    "qa": {
+      "points": -2,
+      "writes": false,
+      "light": true,
+      "description": "Screenshots, test runs, checks against a spec"
+    },
+    "researcher": {
+      "points": -1,
+      "writes": false,
+      "light": true,
+      "description": "Web/market research, comparisons"
+    },
+    "reviewer": {
+      "points": 0,
+      "writes": false,
+      "light": false,
+      "description": "Code/design review"
+    },
+    "web-dev": {
+      "points": 0,
+      "writes": true,
+      "light": false,
+      "description": "Web UI and front-end"
+    },
+    "backend": {
+      "points": 0,
+      "writes": true,
+      "light": false,
+      "description": "Servers, APIs, daemons, scripts"
+    },
+    "devops": {
+      "points": 0,
+      "writes": true,
+      "light": false,
+      "description": "Infra, launchd, Caddy, Docker"
+    },
+    "mobile-dev": {
+      "points": 1,
+      "writes": true,
+      "light": false,
+      "description": "iOS/Android apps (build cycles are slow, mistakes are costly)"
+    },
+    "designer": {
+      "points": 1,
+      "writes": true,
+      "light": false,
+      "description": "Visual/UX design, motion",
+      "min_model": "fable"
+    },
+    "creative": {
+      "points": 1,
+      "writes": true,
+      "light": false,
+      "description": "Writing, naming, brand and other creative work",
+      "min_model": "fable"
+    },
+    "architect": {
+      "points": 2,
+      "writes": true,
+      "light": false,
+      "description": "System design, multi-system plans"
+    }
+  },
+  "bands": {
+    "value": [
+      {
+        "max_score": 1,
+        "model": "haiku",
+        "effort": "low"
+      },
+      {
+        "max_score": 3,
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      {
+        "max_score": 6,
+        "model": "sonnet",
+        "effort": "high"
+      },
+      {
+        "max_score": 9,
+        "model": "opus",
+        "effort": "medium"
+      },
+      {
+        "max_score": 12,
+        "model": "opus",
+        "effort": "high"
+      },
+      {
+        "max_score": null,
+        "model": "fable",
+        "effort": "high"
+      }
+    ],
+    "description": "Score bands, ascending; first band with score <= max_score wins; last band max_score null = no limit",
+    "type": "band[]"
+  },
+  "floors": {
+    "risk_sonnet_high": {
+      "value": 2,
+      "description": "Risk at or above this -> at least sonnet/high (not in eco)",
+      "type": "int",
+      "min": 0,
+      "max": 3
+    },
+    "risk_opus": {
+      "value": 3,
+      "description": "Risk at or above this -> at least opus (eco caps it and warns)",
+      "type": "int",
+      "min": 0,
+      "max": 3
+    }
+  },
+  "usage": {
+    "window": {
+      "value": "max",
+      "description": "Which window drives the mode",
+      "type": "enum",
+      "options": [
+        "max",
+        "five_hour",
+        "seven_day"
+      ]
+    },
+    "stale_hours": {
+      "value": 3,
+      "description": "Ignore usage snapshots older than this (mode falls back to normal)",
+      "type": "int",
+      "min": 1,
+      "max": 24
+    },
+    "pace": {
+      "enabled": {
+        "value": true,
+        "description": "Escalate one mode when the window is burning faster than it refills",
+        "type": "bool"
+      },
+      "projected_pct": {
+        "value": 110,
+        "description": "Escalate when used% / elapsed-fraction projects at or above this by reset",
+        "type": "int",
+        "min": 100,
+        "max": 300
+      },
+      "min_elapsed": {
+        "value": 0.25,
+        "description": "Only judge pace after this fraction of the window has passed",
+        "type": "float",
+        "min": 0.05,
+        "max": 0.9
+      }
+    },
+    "modes": {
+      "careful": {
+        "min_pct": {
+          "value": 60,
+          "description": "Usage % where careful mode starts",
+          "type": "int",
+          "min": 1,
+          "max": 89
+        },
+        "effort_drop": {
+          "value": 1,
+          "description": "Effort levels to drop (never below the risk floor)",
+          "type": "int",
+          "min": 0,
+          "max": 2
+        },
+        "opus_min_score": {
+          "value": 10,
+          "description": "Opus only at or above this score (else sonnet/high)",
+          "type": "int",
+          "min": 0,
+          "max": 30
+        },
+        "allow_fable": {
+          "value": false,
+          "description": "Allow Fable without an explicit ask",
+          "type": "bool"
+        }
+      },
+      "eco": {
+        "min_pct": {
+          "value": 80,
+          "description": "Usage % where eco mode starts",
+          "type": "int",
+          "min": 1,
+          "max": 89
+        },
+        "builder_max_model": {
+          "value": "sonnet",
+          "description": "Highest model for writing roles",
+          "type": "enum",
+          "options": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ]
+        },
+        "light_model": {
+          "value": "haiku",
+          "description": "Model for light roles (qa/research/lookup/doc)",
+          "type": "enum",
+          "options": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ]
+        },
+        "max_effort": {
+          "value": "medium",
+          "description": "Highest effort",
+          "type": "enum",
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "max_active_teams": {
+          "value": 1,
+          "description": "Job teams allowed at once",
+          "type": "int",
+          "min": 1,
+          "max": 5
+        },
+        "max_agents_per_team": {
+          "value": 3,
+          "description": "Agents per team",
+          "type": "int",
+          "min": 1,
+          "max": 10
+        }
+      },
+      "reserve": {
+        "five_hour": {
+          "value": 95,
+          "description": "Usage % of the 5-hour window where heavy work stops",
+          "type": "int",
+          "min": 50,
+          "max": 99
+        },
+        "seven_day": {
+          "value": 95,
+          "description": "Usage % of the weekly window where heavy work stops",
+          "type": "int",
+          "min": 50,
+          "max": 99
+        }
+      }
+    }
+  }
+}

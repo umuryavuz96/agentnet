@@ -5,7 +5,9 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_PORT } from "../core/defaults";
 import { readLaunch, startPlan } from "./launch";
+import { isAgentnetHealth } from "../core/healthIdentity";
 
 export type Mode = "launchd" | "systemd" | "foreground" | "unknown";
 /** Default names `agentnet install-service` writes. */
@@ -49,7 +51,7 @@ export function listenerPid(port: number, run: Sh = sh): number | undefined {
 }
 
 async function healthy(c: ServiceCtx): Promise<boolean> {
-  try { return ((await (await fetch(`http://${c.host}:${c.port}/v1/health`, { signal: AbortSignal.timeout(2000) })).json()) as { name?: string }).name === "agentnet"; } catch { return false; }
+  try { return isAgentnetHealth(await (await fetch(`http://${c.host}:${c.port}/v1/health`, { signal: AbortSignal.timeout(2000) })).json()); } catch { return false; }
 }
 
 const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
@@ -62,11 +64,11 @@ export function unitInfo(mode: "launchd" | "systemd", file: string): { dir: stri
     if (mode === "launchd") {
       const dir = /<key>WorkingDirectory<\/key>\s*<string>([^<]*)<\/string>/.exec(t)?.[1];
       const port = /<key>AGENTNET_PORT<\/key>\s*<string>(\d+)<\/string>/.exec(t)?.[1];
-      return { dir: dir ? unesc(dir) : null, port: port ? Number(port) : 3096 };
+      return { dir: dir ? unesc(dir) : null, port: port ? Number(port) : DEFAULT_PORT };
     }
     const dir = /^WorkingDirectory=(.+)$/m.exec(t)?.[1]?.trim().replace(/^"|"$/g, "");
     const port = /AGENTNET_PORT=(\d+)/.exec(t)?.[1];
-    return { dir: dir ?? null, port: port ? Number(port) : 3096 };
+    return { dir: dir ?? null, port: port ? Number(port) : DEFAULT_PORT };
   } catch { return null; }
 }
 
@@ -108,7 +110,7 @@ export async function waitHealth(c: ServiceCtx, version: string, ms: number, int
   do {
     try {
       const h = (await (await fetch(`http://${c.host}:${c.port}/v1/health`, { signal: AbortSignal.timeout(2000) })).json()) as { name?: string; version?: string };
-      if (h.name === "agentnet" && h.version === version) return true;
+      if (isAgentnetHealth(h) && h.version === version) return true;
     } catch { /* not up yet */ }
     await Bun.sleep(intervalMs);
   } while (Date.now() < end);

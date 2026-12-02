@@ -14,13 +14,15 @@ export function average(d: ScoresData): number | null {
   const m = byModel(d), n = m.reduce((a, x) => a + x.graded, 0);
   return n ? Math.round(m.reduce((a, x) => a + x.score! * x.graded, 0) / n) : null;
 }
-/** "Fable: 5.8× Sonnet per task": the dearest model per task against Sonnet. */
+const family = (key: string) => /(opus|sonnet|haiku|fable)/i.exec(key)?.[1]?.toLowerCase() ?? key;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "Fable: 5.8× Sonnet per task": the dearest model per task against the baseline the server names (the routing builder model). */
 export function costNote(d: ScoresData): string | null {
-  const m = byModel(d).filter((x) => x.costPerTask != null);
-  const base = m.find((x) => x.key.includes("sonnet"))?.costPerTask, top = [...m].sort((a, b) => b.costPerTask! - a.costPerTask!)[0];
-  if (!base || !top || top.key.includes("sonnet")) return null;
-  const f = /(opus|sonnet|haiku|fable)/i.exec(top.key)?.[1] ?? top.key;
-  return `${f.charAt(0).toUpperCase() + f.slice(1)}: ${(top.costPerTask! / base).toFixed(1)}× Sonnet per task`;
+  const m = byModel(d).filter((x) => x.costPerTask != null), b = d.baseline;
+  if (!b) return null;
+  const base = m.find((x) => family(x.key) === b)?.costPerTask, top = [...m].sort((a, c) => c.costPerTask! - a.costPerTask!)[0];
+  if (!base || !top || family(top.key) === b) return null;
+  return `${cap(family(top.key))}: ${(top.costPerTask! / base).toFixed(1)}× ${cap(b)} per task`;
 }
 const WEIGHT: [keyof ScoresData["weights"], string][] = [["quality", "quality"], ["firstTimeRight", "first time right"], ["efficiency", "efficiency"], ["reliability", "reliability"], ["rework", "no rework"]];
 export const weightsText = (d: ScoresData) => WEIGHT.map(([k, n]) => `${n} ${Math.round(d.weights[k])}`).join(", ");

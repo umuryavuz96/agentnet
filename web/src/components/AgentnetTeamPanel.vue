@@ -8,6 +8,7 @@ import Icon from "../ui/Icon.vue";
 import AgentnetCrewRows from "./AgentnetCrewRows.vue";
 import TrailLine from "./TrailLine.vue";
 import { net, humanDoing, type TeamTask, type TeamMsg, type Team } from "../net";
+import { isDirectorName } from "../director";
 import { brk } from "../crewTree";
 import { endedText, openAsks, planLine } from "../plan";
 import { short, trailView } from "../trailView";
@@ -59,7 +60,7 @@ async function send() {
   catch (e) { sendErr.value = (e as Error).message; } finally { busy.value = false; }
 }
 const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } };
-const mine = (m: TeamMsg) => m.from === "root";
+const mine = (m: TeamMsg) => isDirectorName(m.from);
 
 // ---- plans: what every member is on ----
 const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting: "Waiting", blocked: "Blocked", starting: "Starting", off: "Not running" };

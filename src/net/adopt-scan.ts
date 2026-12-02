@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { allowedRead, denyReason, MAX_CLAUDE_JSON_BYTES, redactText, sha256Text } from "./adopt-safe";
 import { scriptOf } from "./hooks";
+import { EVENTS } from "./hook-templates";
 
 /** Behaviour lexicon: plain words, no product names. Whole-word, case-insensitive; `_ - / .` count as separators. */
 export const LEXICON = ["send", "inbox", "outbox", "message", "msg", "mail", "mailbox", "channel", "queue", "poll", "unread", "notify", "deliver", "relay", "broadcast", "handoff", "dispatch", "team", "coordinator", "report to"];
@@ -17,7 +18,6 @@ export const lexHits = (s: string): string[] => { const n = norm(s); return LEX_
 const STEM = /(?:^| )[a-z0-9]{2,}(msg|mail|inbox)(?= |$)/g;
 export const stemHits = (s: string): string[] => [...norm(s).matchAll(STEM)].map((m) => m[1]!);
 
-const HOOK_EVENTS = ["UserPromptSubmit", "SessionStart", "Stop", "PostToolUse", "PreToolUse", "Notification"];
 const MSG_VERB = /\b(send|reply|report|notify|ping|poll|hand[- ]?off|check (?:your |the )?inbox)\b/i;
 const MSG_OBJ = /\b(agents?|teams?|coordinators?|leads?|boss|main|teammates?|inbox|channels?)\b/i;
 const MCP_TOKEN = /\bmcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+/;
@@ -167,7 +167,7 @@ export function collectFacts(workspaceIn: string, opts: CollectOpts = {}): Facts
   for (const s of settingsFiles) {
     const hooks = s.json.hooks as Record<string, unknown> | undefined;
     if (!hooks || typeof hooks !== "object") continue;
-    for (const event of HOOK_EVENTS) {
+    for (const event of EVENTS) {
       const groups = hooks[event]; if (!Array.isArray(groups)) continue;
       for (const g of groups as { matcher?: unknown; hooks?: unknown }[]) {
         if (!Array.isArray(g?.hooks)) continue;

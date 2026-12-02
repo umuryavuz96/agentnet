@@ -3,6 +3,7 @@
 // Live agents take them in name order, so no two of the first seven share one; an agent that is not live takes one from
 // its name's hash.
 import { net } from "../../net";
+import { isDirectorName } from "../../director";
 
 export const AGENT_HUES = [307, 172, 262, 334, 188, 285, 240];
 export const ROOT_HUE = 212;
@@ -14,11 +15,11 @@ export function nameHash(name: string): number {
   return h >>> 0;
 }
 
-/** The agent's place among live agents: root 0, the rest from 1 in name order; the name's hash when it is not live. */
+/** The agent's place among live agents: the director 0, the rest from 1 in name order; the name's hash when it is not live. */
 export function agentSlot(name: string): number {
-  if (name === "root") return 0;
+  if (isDirectorName(name)) return 0;
   const names = Object.values(net.agents)
-    .filter((a) => a.name !== "root" && a.life !== "gone" && a.life !== "failed")
+    .filter((a) => !a.director && a.life !== "gone" && a.life !== "failed")
     .map((a) => a.name)
     .sort();
   const i = names.indexOf(name);

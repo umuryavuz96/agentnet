@@ -99,7 +99,7 @@ describe("spawn-agent.sh", async () => {
     const [out, code] = [await new Response(p.stdout).text(), await p.exited]; void run;
     expect(code).toBe(0);
     expect(f.calls.map((c) => c.path)).toEqual(["/api/v1/agentnet/spawn", "/api/v1/agentnet/agents/t-2/handover"]);
-    expect(out).toContain("export AGENTNET_TOKEN_FILE="); expect(out).toContain("claude --plugin-dir");
+    expect(out).toContain("export AGENTNET_TOKEN_FILE="); expect(out).toContain("--plugin-dir"); expect(out).toContain("showThinkingSummaries"); // Show thinking in chats is on unless the service says false
     expect(out).not.toContain("CLAUDE_CONFIG_DIR"); expect(out).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
   });
   test("handover: fetched on every spawn, without a boot prompt, with TRAIL_INJECT=0, and exactly once with a boot prompt", async () => {

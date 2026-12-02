@@ -4,7 +4,7 @@ import type { ScoresData } from "../../net";
 
 const m = (key: string, score: number | null, graded: number, cost: number | null = null) => ({ key, score, graded, tasks: graded, costPerTask: cost });
 const d = {
-  byModel: [m("claude-sonnet-5-5", 70, 3, 1), m("claude-fable-5-2", 90, 1, 6)], weights: { quality: 40, firstTimeRight: 25, efficiency: 15, reliability: 10, rework: 10 },
+  baseline: "sonnet", byModel: [m("claude-sonnet-5-5", 70, 3, 1), m("claude-fable-5-2", 90, 1, 6)], weights: { quality: 40, firstTimeRight: 25, efficiency: 15, reliability: 10, rework: 10 },
   agents: [{ agent: "b", score: 80, graded: 1 }, { agent: "a", score: 80, graded: 4 }, { agent: "c", score: null, graded: 0 }],
   byRole: [m("x", null, 0), m("y", 50, 2)], byBrain: [m("x", null, 0), m("y", 50, 2)],
   discipline: { days: [{ day: "2026-01-01", score: null }, { day: "2026-01-02", score: 40 }] },

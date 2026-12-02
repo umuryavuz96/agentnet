@@ -2,7 +2,7 @@
 // Usage: bun scripts/evals/run.ts <task-id> --brain <name> [--lessons off|FILE] [--repeat k] [--model sonnet] [--arm A|B] [--home DIR]
 // The live service is never touched: the agent runs with `claude -p`, no MCP, no agentnet env, in a temp folder.
 import { Database } from "bun:sqlite";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,11 +88,27 @@ export function parseResult(out: string): Result {
   return { ok: !j.is_error, cost_usd: Number(j.total_cost_usd ?? 0), tokens_in: sum("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens"), tokens_out: sum("outputTokens"), turns: Number(j.num_turns ?? 0), wall_ms: Number(j.duration_ms ?? 0), text: String(j.result ?? "") };
 }
 
+/** Run folders of eval runs that died before their `finally` (killed, SIGTERM, machine restart): their owner pid is gone. A folder
+ *  without an owner file is from before the file existed and goes once it is an hour old. Returns the folders removed. */
+export function sweepEvalDirs(root = tmpdir(), alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } }, now = Date.now()): string[] {
+  const out: string[] = [];
+  for (const n of (() => { try { return readdirSync(root); } catch { return []; } })()) {
+    if (!n.startsWith("agentnet-eval-")) continue;
+    const d = join(root, n);
+    let pid = 0; try { pid = Number(readFileSync(join(d, "owner.pid"), "utf8").trim()); } catch { /* old run folder */ }
+    const stale = pid > 0 ? !alive(pid) : (() => { try { return now - statSync(d).mtimeMs > 3600_000; } catch { return false; } })();
+    if (stale) { rmSync(d, { recursive: true, force: true }); out.push(d); }
+  }
+  return out;
+}
+
 export async function runOnce(task: Task, brain: string, lessonsPath: string | null, model: string, arm: string, repeat: number, home = HOME) {
   const b = loadBrain(brain), lessons = lessonsPath ? readFileSync(lessonsPath, "utf8") : "";
   const hash = hashOf(lessons);
   const d = openResults(home), exam = checkExam(d, task); // refuses a changed task before any money is spent
+  if (sweepEvalDirs().length && !task.seed) Bun.spawnSync(["git", "-C", task.repo, "worktree", "prune"]); // their worktrees are gone with them
   const dir = mkdtempSync(join(tmpdir(), "agentnet-eval-")), wt = join(dir, "wt"), procs = reaper(dir);
+  writeFileSync(join(dir, "owner.pid"), String(process.pid));
   try {
     if (task.seed) { cpSync(task.seed, wt, { recursive: true }); }
     else { const r = Bun.spawnSync(["git", "-C", task.repo, "worktree", "add", "--detach", wt, task.ref]); if (r.exitCode !== 0) throw new Error(`worktree: ${r.stderr}`); }

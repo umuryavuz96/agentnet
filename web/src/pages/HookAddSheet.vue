@@ -2,6 +2,7 @@
 // Add a hook: a sheet with a gallery of premade templates and a custom form. Nothing is written until "Add hook".
 // The server backs up settings.json first, refuses a duplicate (409) and can roll back; this sheet only shows the change.
 import { ref, computed, watch, nextTick, onBeforeUnmount } from "vue";
+import { lists } from "../lists";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 
@@ -12,8 +13,6 @@ interface Installed { installed: string; backup: string | null; fragment: unknow
 const props = defineProps<{ open: boolean; starter?: boolean; template?: string }>();
 const emit = defineEmits<{ close: []; added: [res: Installed, name: string]; switchOn: [id: string]; show: [id: string] }>();
 
-const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop", "StopFailure", "SubagentStop", "PreCompact", "SessionEnd"];
-const MATCHER_EVENTS = ["PreToolUse", "PostToolUse", "PermissionRequest"];
 const EVENT_ABOUT: Record<string, string> = { SessionStart: "when a session starts", UserPromptSubmit: "on every prompt you send", PreToolUse: "before a tool call", PermissionRequest: "when Claude asks for permission", PostToolUse: "after a tool call", Notification: "when Claude raises a notification", Stop: "when Claude finishes a turn", StopFailure: "when a turn ends in an error", SubagentStop: "when a sub-agent finishes", PreCompact: "before the context is compacted", SessionEnd: "when a session ends" };
 const RISK_COST: Record<Tpl["risk"], string> = { blocks: "Can stop Claude's tool calls or prompts. Cannot change files.", writes: "Writes to files on this machine.", network: "Talks to the network.", "read-only": "Only reads. Changes nothing." };
 const SEVERITY = ["network", "writes", "blocks", "read-only"];
@@ -69,7 +68,7 @@ const idle = (t: Tpl) => t.state === "available" && !t.missing.length;
 
 // ---- custom ----
 const c = ref({ event: "PreToolUse", matcher: "", command: "", timeout: 10 }), evOpen = ref(false), review = ref(""), cErr = ref<Record<string, string>>({});
-const hasMatcher = computed(() => MATCHER_EVENTS.includes(c.value.event));
+const hasMatcher = computed(() => lists.matcherEvents.includes(c.value.event));
 function check(): boolean {
   const e: Record<string, string> = {}, v = c.value;
   if (!v.command.trim()) e.command = "Command is empty."; else if (v.command.length > 4096) e.command = "Command is longer than 4096 characters.";
@@ -203,7 +202,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
                 <div class="hs-dd">
                   <button type="button" class="hs-sel" aria-haspopup="listbox" :aria-expanded="evOpen" aria-labelledby="hs-evl" @click="evOpen = !evOpen">{{ c.event }}<Icon name="chevron-down" :size="14" /></button>
                   <ul v-if="evOpen" class="hs-opts" role="listbox" aria-labelledby="hs-evl">
-                    <li v-for="e in EVENTS" :key="e" role="option" :aria-selected="e === c.event"><button type="button" :class="{ on: e === c.event }" @click="c.event = e; evOpen = false">{{ e }}<small>{{ EVENT_ABOUT[e] }}</small></button></li>
+                    <li v-for="e in lists.events" :key="e" role="option" :aria-selected="e === c.event"><button type="button" :class="{ on: e === c.event }" @click="c.event = e; evOpen = false">{{ e }}<small>{{ EVENT_ABOUT[e] }}</small></button></li>
                   </ul>
                 </div>
               </div>

@@ -72,8 +72,6 @@ function back() { openTabs.value = backFromTabs(openTabs.value); emit("close"); 
 .chat:has(> .tabs) > .stack{margin-top:calc(-1 * var(--an-space-toolbar))}
 .chat:has(> .tabs) :deep(.list){padding-top:var(--an-space-toolbar);mask-image:linear-gradient(var(--an-shade),var(--an-shade) calc(100% - 44px),transparent)}
 .chat:has(> .tabs) :deep(.body > .top){top:var(--an-space-toolbar)}
-.chat:has(> .tabs) :deep(.body > .off){top:calc(var(--an-space-toolbar) + 4px)}
-.chat:has(> .tabs) :deep(.body > .qp-side){top:var(--an-space-toolbar)}
 /* a kept chat stays built, so a switch back shows it at once and where it was */
 .slot.hidden{opacity:0;pointer-events:none;z-index:-1}
 </style>

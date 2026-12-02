@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createUpdater, feedBase, GITHUB, newer } from "../src/updater.js";
+import { createUpdater, EVERY_MS, feedBase, GITHUB, newer, RETRY_MS } from "../src/updater.js";
 import { createUpdateWindow, updateView } from "../src/update-window.js";
 import { template } from "../src/menu.js";
 
@@ -130,6 +130,57 @@ describe("check", () => {
   });
 });
 
+describe("timing", () => {
+  test("by default it looks every 15 minutes and once more 5 minutes after an up to date", () => {
+    expect([EVERY_MS, RETRY_MS]).toEqual([900_000, 300_000]);
+  });
+
+  test("an up to date is looked at once more after `retry`, and that second look schedules no third", async () => {
+    const { updater, engine, logged } = make({ retry: 30 });
+    let looks = 0;
+    engine.checkForUpdates = async () => { looks++; return { isUpdateAvailable: false }; };
+    await updater.check();
+    expect(looks).toBe(1);
+    await Bun.sleep(120);
+    expect(looks).toBe(2);
+    updater.close();
+    expect(logged()).toContain("looking again in");
+  });
+
+  test("a release that shows only on the second look is downloaded then", async () => {
+    const { updater, engine, seen } = make({ retry: 30 });
+    engine.feed = "0.1.4"; // the feed cache still serves the old version
+    await updater.check();
+    engine.feed = "0.1.5";
+    await Bun.sleep(120);
+    updater.close();
+    expect(updater.state()).toMatchObject({ phase: "ready", version: "0.1.5" });
+    expect(seen.some((s) => s.phase === "downloading")).toBe(true);
+  });
+
+  test("coming to the front looks again, but not within the gap, not before start and not once an update is ready", async () => {
+    const { updater, engine } = make({ focusGap: 40, every: 60_000 });
+    let looks = 0;
+    engine.checkForUpdates = async () => { looks++; return { isUpdateAvailable: false }; };
+    expect(updater.focus()).toBe(false); // not started
+    updater.start();
+    await Bun.sleep(5);
+    expect(updater.focus()).toBe(false); // the start's look was just now
+    await Bun.sleep(60);
+    expect(updater.focus()).toBe(true);
+    await Bun.sleep(5);
+    expect(looks).toBe(2);
+    engine.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: "0.1.5", releaseNotes: "" } });
+    await Bun.sleep(60);
+    updater.focus();
+    await Bun.sleep(40);
+    expect(updater.state().phase).toBe("ready");
+    await Bun.sleep(60);
+    expect(updater.focus()).toBe(false);
+    updater.close();
+  });
+});
+
 describe("start", () => {
   const begin = (dir, version) => {
     const made = make({ dir, version });
@@ -178,7 +229,7 @@ describe("the update window's screens", () => {
     expect(view({ phase: "ready", version: "0.1.5", notes: "fixes" })).toMatchObject({ title: "Version 0.1.5 is ready", notes: "fixes", notesTitle: "New in version 0.1.5" });
     expect(view({ phase: "current", notes: "old fixes" })).toMatchObject({ title: "agentnet is up to date", text: "You have version 0.1.4.", notes: "old fixes" });
     expect([{ phase: "checking" }, { phase: "downloading" }, { phase: "ready" }, { phase: "current" }, { phase: "failed" }].map(buttons))
-      .toEqual([["Close"], ["Close"], ["Later", "Restart now"], ["Close"], ["Close", "Try again"]]);
+      .toEqual([["Close"], ["Close"], ["Later", "Restart to update"], ["Close"], ["Close", "Try again"]]);
   });
 
   test("a failure says why in plain words and keeps the updater's line", () => {
@@ -253,7 +304,7 @@ describe("the update window", () => {
     expect(made.length).toBe(1);
   });
 
-  test("Restart now installs; Later and Close only close; Try again keeps the window", () => {
+  test("Restart to update installs; Later and Close only close; Try again keeps the window", () => {
     const { prompt, made, installs, retries, press, load } = windows();
     prompt.show({ phase: "failed", running: "0.1.4", why: "no space" });
     load();
@@ -299,15 +350,15 @@ describe("menu", () => {
   test("shows the state under Check for Updates…", () => {
     expect(labels({ phase: "current" })).toEqual(["Check for Updates…"]);
     expect(labels({ phase: "downloading" })).toEqual(["Check for Updates…", "Downloading update…"]);
-    expect(labels({ phase: "ready", version: "0.1.5" })).toEqual(["Check for Updates…", "Update ready, restart"]);
+    expect(labels({ phase: "ready", version: "0.1.5" })).toEqual(["Check for Updates…", "Restart to update"]);
     expect(labels({ phase: "failed", why: "no space" })).toEqual(["Check for Updates…", "Update failed: no space"]);
-    expect(labels({ phase: "ready", installFailed: "no right" })).toEqual(["Check for Updates…", "Update ready, restart", "Update failed: no right"]);
+    expect(labels({ phase: "ready", installFailed: "no right" })).toEqual(["Check for Updates…", "Restart to update", "Update failed: no right"]);
   });
 
   test("the items call the updater, whatever the page does", () => {
     const called = [];
     const t = items({ phase: "ready" }, { checkUpdate: () => called.push("check"), restartUpdate: () => called.push("restart") });
-    for (const label of ["Check for Updates…", "Update ready, restart"]) { const i = t.find((x) => x.label === label); expect(i.enabled).not.toBe(false); i.click(); }
+    for (const label of ["Check for Updates…", "Restart to update"]) { const i = t.find((x) => x.label === label); expect(i.enabled).not.toBe(false); i.click(); }
     expect(called).toEqual(["check", "restart"]);
   });
 });

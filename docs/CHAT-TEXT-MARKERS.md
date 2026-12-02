@@ -48,7 +48,7 @@ The markdown is parsed first, so a link is never cut apart. Every `http(s)` link
 | Figma file, Notion page | Figma, Notion | The link's words, else the name in the address |
 | Anything else, also other pages of the sites above | The brand logo, else the site's icon, else a globe | The link's words, else the page's title, else the host |
 
-Logos are the files the tool rows use (`web/src/next/chat/Logos`), in the colors of `brands.ts`.
+Logos are the files the tool rows use (`web/src/next/chat/Logos`), in the colors of the provider registry (`plugin/hooks/providers.ts`).
 
 Page titles and site icons are read by the service, once per address and kept ten minutes: `GET /v1/panel/link?url=…` (`src/net/linkMeta.ts`). It connects only to public addresses (checked inside the request's own name lookup, and again after each of at most three redirects), on the default ports, with no cookies. It does not read local or `.home` names, addresses with a login, sign-in, confirm or unsubscribe pages, or addresses with a key or token in the query. It reads at most 512 KB of a page and 48 KB of an icon within 5 s. A page it cannot read keeps the host name.
 

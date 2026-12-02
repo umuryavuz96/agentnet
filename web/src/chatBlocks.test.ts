@@ -38,7 +38,7 @@ describe("parseBlock", () => {
       task: { type: "task", id: "1.2", title: "Build it" },
       draft: { type: "draft", title: "Status", body: "Done." },
       result: { type: "result", title: "Shipped" },
-      jira: { type: "jira", project: "AGN", tickets: [{ title: "Fix it" }] },
+      tickets: { type: "tickets", provider: "linear", project: "AGN", tickets: [{ title: "Fix it" }] },
       review: { type: "review", pr: "https://github.com/acme/api/pull/1", title: "Add it" },
     };
     for (const t of BLOCK_TYPES) expect(parseBlock(min[t])).toMatchObject({ type: t });

@@ -1,0 +1,11 @@
+# Paths of this repository that never go to the public repository (scripts/sync-public.sh).
+# One git pathspec per line, relative to the repository root.
+REQUIREMENTS.md
+docs/internal
+docs/redesign
+docs/shots
+docs/audits
+docs/council
+docs/design-refs
+docs/TEAM-*
+docs/UPDATE-SPEC.md

@@ -3,7 +3,7 @@
 // The pending kill is now written to the DB (agents.pending_kill_at) and this sweep runs once at server start.
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
-import { agentSessions, isAgentSession, killSession, realTmux, sessionOf, type Tmux } from "./windows";
+import { agentSession, agentSessions, isAgentSession, killSession, realTmux, type Tmux } from "./windows";
 
 export const SWEEP_MIN_AGE_MS = 10_000;
 const PREFIX = "agentnet-";
@@ -39,7 +39,7 @@ export function bootSweep(t: Tmux = realTmux, now = Date.now(), later: Later = r
   for (const s of agentSessions(t)) {
     if (!s.startsWith(PREFIX) || !isAgentSession(s)) continue;
     const name = s.slice(PREFIX.length);
-    if (sessionOf(name) !== s) continue;
+    if (agentSession(name) !== s) continue;
     const v = verdict(name, now);
     if (!v) continue;
     if ("kill" in v) { if (kill(s, v.row, t)) killed.push(s); continue; }

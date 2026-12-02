@@ -312,3 +312,27 @@ describe("GET /feed: the activity line", () => {
     await reader.cancel();
   });
 });
+
+// R2 (docs/audits/general-not-patches-2026-12-02.md): the chat routes find a director row and a plain agent row the same way.
+describe.each([["a director row", "boss", true, "agentnet-root"], ["a plain agent row", "oc-2", false, "agentnet-oc-2"]] as const)("one locator: %s", (_kind, name, director, session) => {
+  beforeEach(() => {
+    rt.createAgent({ name, by: "test", project: "/work/twin", ...(director ? { director: true } : {}) });
+    const a = st.live().find((x) => x.name === name)!;
+    st.emit({ agent: a.id, type: "AgentConnected", data: { session: "twin-1", pid: 77 }, source: "mod", ts: Date.now() } as never); st.flush();
+    sessions.add(session);
+  });
+  test("prompt queues for its plugin; its pane is its home session; history reads its transcript", async () => {
+    op.setOwnerCapable(name, true);
+    expect(await (await post(name, { text: "hi", nonce: "t-1" })).json()).toEqual({ agent: name, nonce: "t-1", sent: true, via: "plugin" });
+    expect(oc.terminalOf(name, { tmux })).toBe(`=${session}:`);
+    const pd = projectDir("/work/twin", name); mkdirSync(pd, { recursive: true });
+    writeFileSync(join(pd, "twin-1.jsonl"), ["t1", "t2"].map((u) => JSON.stringify({ type: "assistant", uuid: u, timestamp: "2026-11-10T10:00:00Z", message: { content: [{ type: "text", text: u }] } })).join("\n") + "\n");
+    const h = await (await app.request(`/api/v1/agentnet/agents/${name}/history?before=t2:0&n=5`)).json() as { items: { id: string }[] };
+    expect(h.items.map((i) => i.id)).toEqual(["t1:0"]);
+  });
+  test("gone: the session is no pane any more, and an unknown name is 404 for both", async () => {
+    sessions.delete(session);
+    expect(oc.terminalOf(name, { tmux })).toBeNull();
+    expect((await post(`${name}-x`, { text: "hi" })).status).toBe(404);
+  });
+});

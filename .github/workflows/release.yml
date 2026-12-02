@@ -1,0 +1,231 @@
+name: release
+
+# Every push to main is a release (docs/releasing.md):
+#   build   version (patch; minor or major from a [release:minor] / [release:major] line in a commit since the last tag
+#           or a release:minor / release:major label on the merged pull request), bump every version file, changelog and
+#           release note, commit in the runner (not pushed yet), desktop tests, build + sign + notarize + staple
+#   publish push the release commit to main and the tag together, put the files on the GitHub Release (latest-mac.yml
+#           last, for the app's updater), merge main back into develop
+# A newer push to main cancels a build that is still running; a publish that started always finishes, so a tag never
+# goes out without its release. Nothing is pushed until the signed build exists.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "patch, minor, major or x.y.z (default: from the commits)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    concurrency:
+      group: release-main
+      cancel-in-progress: true
+    env:
+      AGENTNET_SWEEP: "0"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          if tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2> /dev/null); then
+            echo "::notice::HEAD is already $tag, nothing to release"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          if [ -z "$BUMP" ]; then
+            labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" -q '[.[].labels[].name] | join(" ")' 2> /dev/null || true)
+            text="$(git log --format=%B "$last..HEAD") $labels"
+            case "$text" in
+              *"release:major"*) BUMP="major" ;;
+              *"release:minor"*) BUMP="minor" ;;
+              *) BUMP="patch" ;;
+            esac
+          fi
+          version=$(node scripts/release-version.mjs next "$BUMP")
+          git rev-parse -q --verify "refs/tags/v$version" > /dev/null && { echo "::error::v$version is already a tag"; exit 1; }
+          echo "$last -> v$version ($BUMP)"
+          { echo "version=$version"; echo "last=$last"; echo "skip=false"; } >> "$GITHUB_OUTPUT"
+
+      - name: Bump, notes and the release commit (not pushed yet)
+        if: steps.version.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          LAST: ${{ steps.version.outputs.last }}
+        run: |
+          node scripts/release-version.mjs set "$VERSION"
+          node scripts/release-version.mjs
+          node scripts/release-notes.mjs "$VERSION" "$LAST"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "chore(release): $VERSION"
+          git tag -a "v$VERSION" -m "agentnet $VERSION"
+          git bundle create "$RUNNER_TEMP/release.bundle" "$(git rev-parse "$LAST")..HEAD" "v$VERSION"
+          git show --stat --format='%s' HEAD
+
+      - if: steps.version.outputs.skip == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - if: steps.version.outputs.skip == 'false'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - if: steps.version.outputs.skip == 'false'
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      # the Electron download and electron-builder's tools: the same for every build of one lock
+      - if: steps.version.outputs.skip == 'false'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
+
+      - if: steps.version.outputs.skip == 'false'
+        run: bun install --frozen-lockfile
+      - name: Install the desktop app's packages
+        if: steps.version.outputs.skip == 'false'
+        working-directory: desktop
+        run: |
+          npm ci --include=dev
+          node node_modules/electron/install.js
+      - name: Desktop tests
+        if: steps.version.outputs.skip == 'false'
+        working-directory: desktop
+        run: bun test ./test/
+
+      - name: Import the signing certificate into a temporary keychain
+        if: steps.version.outputs.skip == 'false'
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in MAC_CERT_P12_BASE64 MAC_CERT_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || { echo "::error::the secret $name is not set"; exit 1; }
+          done
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          printf '%s' "$MAC_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application: .*($APPLE_TEAM_ID)" \
+            || { echo "::error::the certificate is not a valid Developer ID Application of this team"; exit 1; }
+
+      - name: Build, sign, notarize and staple
+        if: steps.version.outputs.skip == 'false'
+        working-directory: desktop
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          [ -n "$APPLE_API_KEY_P8_BASE64" ] || { echo "::error::the secret APPLE_API_KEY_P8_BASE64 is not set"; exit 1; }
+          export APPLE_API_KEY="$RUNNER_TEMP/api-key.p8"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$APPLE_API_KEY"
+          unset APPLE_API_KEY_P8_BASE64
+          npm run release -- "../docs/releases/$VERSION.md"
+
+      - name: Remove the keys
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/api-key.p8"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+
+      - if: steps.version.outputs.skip == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/release.bundle
+            desktop/dist/agentnet-desktop-${{ steps.version.outputs.version }}-arm64.dmg
+            desktop/dist/agentnet-desktop-${{ steps.version.outputs.version }}-arm64.zip
+            desktop/dist/agentnet-desktop-${{ steps.version.outputs.version }}-arm64.zip.blockmap
+            desktop/dist/latest-mac.yml
+
+  publish:
+    needs: build
+    if: needs.build.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # never cancelled: once it starts, the tag and its release go out together
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Push the release commit to main and the tag
+        run: |
+          dir="$RUNNER_TEMP/release"
+          bundle=$(find "$dir" -name release.bundle | head -1)
+          git fetch -q "$bundle" "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          # --atomic: both or neither; a newer push to main makes this one fail, and the newer run releases instead
+          git push --atomic origin "v$VERSION^{commit}:refs/heads/main" "refs/tags/v$VERSION" \
+            || { echo "::error::main moved on since this build: the newer run releases"; exit 1; }
+      - name: Put the files on the GitHub Release
+        run: |
+          dir="$RUNNER_TEMP/release"
+          files=$(find "$dir" -name "agentnet-desktop-$VERSION-arm64.*" | sort)
+          git show "v$VERSION:docs/releases/$VERSION.md" > "$RUNNER_TEMP/notes.md"
+          # a draft until every file is there, so no app sees it half done
+          gh release view "v$VERSION" > /dev/null 2>&1 \
+            || gh release create "v$VERSION" --verify-tag --draft --title "agentnet $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          # shellcheck disable=SC2086
+          gh release upload "v$VERSION" $files --clobber
+          # the update feed goes last: it never names a file that is not there
+          gh release upload "v$VERSION" "$(find "$dir" -name latest-mac.yml | head -1)" --clobber
+          gh release edit "v$VERSION" --draft=false
+          gh release view "v$VERSION" --json assets -q '.assets[].name'
+      - name: Merge main back into develop
+        run: |
+          git fetch -q origin develop 2> /dev/null || { echo "::notice::no develop branch"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -B develop origin/develop
+          if git merge -q --no-edit "v$VERSION"; then
+            git push origin develop || echo "::warning::develop moved on; merge main into develop by hand"
+          else
+            git merge --abort
+            echo "::warning::main does not merge into develop by itself; merge it by hand"
+          fi

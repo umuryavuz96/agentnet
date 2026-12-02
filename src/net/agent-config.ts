@@ -10,6 +10,7 @@ import { assertInHome } from "../core/paths";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { preAnswerProject } from "./claude-trust";
 import { claudeHome } from "./feed";
+import { showThinking, THINKING_KEY } from "./thinking";
 
 export const baseDir = () => join(ROOT, "claude", "base");
 export const agentConfigDir = (name: string) => join(ROOT, "agents", name, "claude");
@@ -87,6 +88,7 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
   // auto-update off: Claude Code 2.1.x migrates the legacy autoUpdates:false preference into env DISABLE_AUTOUPDATER (checked in the binary)
   s.env = { ...(s.env && typeof s.env === "object" && !Array.isArray(s.env) ? s.env as Record<string, unknown> : {}), DISABLE_AUTOUPDATER: "1" };
   s.statusLine = statusLine(base.statusLine);
+  if (showThinking()) s[THINKING_KEY] = true; // else the base or the agent's own file decides (thinking.ts)
   writeJson(sf, s);
   // .claude.json: trust + project .mcp.json answers (preAnswerProject merges), user-scope servers from the base, autoUpdates false
   const cf = join(dir, ".claude.json");

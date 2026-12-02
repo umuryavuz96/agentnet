@@ -9,6 +9,7 @@ import { putLinks } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
 import { net, type Msg } from "../../net";
+import { directorName, isDirectorName } from "../../director";
 import { api, url } from "../../ui/api";
 import { SHOW_MS } from "./hooks";
 import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX, type Kind, type Mode } from "./compose";
@@ -42,7 +43,7 @@ export function useChat(name: string) {
   const gone = computed(() => net.connected && isGone(agent.value));
   // a turn is open: Stop, Send now and queued bubbles. An agent that only waits on background work takes a message at once.
   const working = computed(() => !isGone(agent.value) && agent.value!.state === "working" && !agent.value!.waitingOn);
-  const isRoot = name === "root";
+  const isRoot = isDirectorName(name) || !!agent.value?.director;
   const job = computed(() => curJob(agent.value ?? {}));
 
   // ---------- the stream ----------
@@ -107,7 +108,7 @@ export function useChat(name: string) {
   const floor = computed(() => (older.value === "none" ? -Infinity : (items.value.values().next().value as FeedItem | undefined)?.ts ?? -Infinity));
   const msgs = computed<Msg[]>(() => {
     const real = net.messages.filter((m) => (m.from === name || m.to === name) && m.at >= floor.value).slice(-60);
-    return [...real, ...localMsgs.value.filter((l) => !real.some((m) => m.from === "root" && m.body === l.body && m.at >= l.at - 5000))];
+    return [...real, ...localMsgs.value.filter((l) => !real.some((m) => m.from === directorName() && m.body === l.body && m.at >= l.at - 5000))];
   });
   const all = computed(() => feedItems(items.value, pendingSends(local.value, serverPending.value, hidden.value)));
   const rowsOf = (f: "all" | "messages" | "terminal") =>
@@ -161,7 +162,7 @@ export function useChat(name: string) {
     await post(nonce, body);
   }
   async function sendMsg(body: string, k: Kind) {
-    const copy: Msg = { id: null, from: "root", to: name, kind: k, body, at: Date.now() };
+    const copy: Msg = { id: null, from: directorName(), to: name, kind: k, body, at: Date.now() };
     localMsgs.value = [...localMsgs.value, copy];
     try { await api(base + "/message", { body: { body, kind: k } }); }
     catch (e) {

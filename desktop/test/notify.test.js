@@ -118,3 +118,56 @@ test("the Dock badge shows the count and clears", () => {
   expect(set).toEqual(["2", ""]);
   expect(() => createDock({})(1)).not.toThrow();
 });
+
+// the notification paths added with the Settings row: finished jobs, a look that failed, the test button
+function bench({ supported = true, outcome = "show", snapshot = { agents: {} }, checksStatus = 200 } = {}) {
+  const logs = [], shown = [], opened = [];
+  class Notification extends EventEmitter {
+    static isSupported() { return supported; }
+    constructor(o) { super(); this.o = o; }
+    show() { shown.push(this); if (outcome === "show") queueMicrotask(() => this.emit("show")); else if (outcome === "failed") queueMicrotask(() => this.emit("failed", {}, "not allowed")); }
+    close() {}
+  }
+  const world = { snapshot, checksStatus };
+  const fetch = async (url) => (String(url).includes("/snapshot") ? Response.json(world.snapshot) : Response.json({ checks: [] }, { status: world.checksStatus }));
+  const notifier = createNotifier({ fetch, origin, Notification, openChat: (a) => opened.push(a), onCount: () => {}, store: { read: () => [], write: () => {} }, log: (l) => logs.push(l), testMs: 20 });
+  return { notifier, world, logs, shown, opened };
+}
+const job = (id, extra = {}) => ({ id, goal: `goal ${id}`, openedAt: 5, closedAt: null, outcome: null, ...extra });
+const agents = (...jobs) => ({ agents: { a1: { name: "builder", jobs } } });
+
+describe("notifications beyond asks", () => {
+  test("a job that closes after the first look shows once: done, failed and blocked say so; a dropped one is silent", async () => {
+    const b = bench({ snapshot: agents(job(1, { closedAt: 9, outcome: "done" })) });
+    await b.notifier.poll();
+    expect(b.shown).toHaveLength(0); // already closed at the first look: not news
+    b.world.snapshot = agents(job(1, { closedAt: 9, outcome: "done" }), job(2, { closedAt: 20, outcome: "failed" }), job(3, { closedAt: 21, outcome: "dropped" }), job(4, { closedAt: 22, outcome: "done" }), job(5));
+    await b.notifier.poll();
+    await b.notifier.poll();
+    expect(b.shown.map((n) => [n.o.title, n.o.body])).toEqual([["builder failed", "goal 2"], ["builder finished", "goal 4"]]);
+    b.shown[0].emit("click");
+    expect(b.opened).toEqual(["builder"]);
+  });
+
+  test("a refused look says so in the log and in the state", async () => {
+    const b = bench({ checksStatus: 403 });
+    await b.notifier.poll();
+    expect(b.logs).toContain("look at checks: HTTP 403");
+    expect(b.notifier.status().lastLook).toMatchObject({ http: 403 });
+  });
+
+  test("the test button: shown, refused by the system, silent, or not supported", async () => {
+    const ok = bench();
+    expect(await ok.notifier.test()).toEqual({ ok: true });
+    expect(ok.shown[0].o.title).toBe("agentnet");
+    const refused = bench({ outcome: "failed" });
+    expect(await refused.notifier.test()).toEqual({ ok: false, error: "not allowed" });
+    expect(refused.notifier.status().lastError).toBe("not allowed");
+    const silent = bench({ outcome: "none" });
+    expect((await silent.notifier.test()).error).toContain("Nothing came back from macOS");
+    const none = bench({ supported: false });
+    expect(await none.notifier.test()).toMatchObject({ ok: false });
+    expect(none.shown).toHaveLength(0);
+    expect(none.notifier.status().supported).toBe(false);
+  });
+});

@@ -15,7 +15,9 @@ import { holdAgent, isHeld, releaseHold } from "./restartHold";
 import { argvHead, keptArgs, readProc, startScript, type Proc } from "./rootRestart";
 import { byName, NAME_RE, wakeByName } from "./routes";
 import { emit, flush, get } from "./store";
-import { cleanOutput, cwdOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, sessionOf, type Tmux } from "./windows";
+import { isDirector } from "./roles";
+import { paneByPid, paneOf } from "./paneOf";
+import { cleanOutput, cwdOf, parentOf, realTmux, type Tmux } from "./windows";
 
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 /** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
@@ -62,24 +64,23 @@ const real: AgentDeps = {
 export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "failed"; detail: string }
 const no = (code: Refusal["code"], detail: string): Refusal => ({ ok: false, code, detail });
 
-/** The live agent, its process and the tmux session that holds that process. */
+/** The live agent, its process and its pane (paneOf.ts), when that pane holds the process. */
 function target(name: string, d: AgentDeps) {
   const row = NAME_RE.test(name) ? byName(name) : null, snap = row ? get(row.id) : null;
   if (!row || !snap || snap.life !== "live") return no("not-found", "No live agent by that name.");
   if (isHeld(row.id)) return no("busy", `${name} is restarting already.`);
   const pid = snap.pid;
   if (!pid || pid <= 1 || !d.alive(pid)) return no("not-running", `${name} has no running process.`);
-  const session = paneSessionOf(pid, d.tmux, d.ppid);
-  const own = name === "root" ? !!session && (!isAgentSession(session) || session === LEGACY_ROOT || session === "agentnet-root") : session === sessionOf(name);
-  if (!session || !own) return no("not-in-tmux", `${name} does not run in a tmux session of its own, so agentnet cannot reach it.`);
-  return { ok: true as const, id: row.id, snap, pid, session };
+  const pane = paneOf(snap, d.tmux, d.ppid);
+  if (!pane || paneByPid(pid, d.tmux, d.ppid)?.session !== pane.session) return no("not-in-tmux", `${name} does not run in a tmux session of its own, so agentnet cannot reach it.`);
+  return { ok: true as const, id: row.id, snap, pid, session: pane.session, pane: pane.target };
 }
 
 /** Type /reload-plugins into the agent's running session. Mid-turn, Claude Code queues it until the turn ends. */
 export async function reloadPlugins(name: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true; session: string } | Refusal> {
   const d: AgentDeps = { ...real, ...deps }, t = target(name, d);
   if (!t.ok) return t;
-  const pane = `=${t.session}:`, screen = d.tmux.run(["capture-pane", "-p", "-e", "-t", pane]);
+  const pane = t.pane, screen = d.tmux.run(["capture-pane", "-p", "-e", "-t", pane]);
   if (screen.code !== 0 || !inputReady(screen.out)) return no("input-busy", `${name}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.`);
   const key = (args: string[]) => d.tmux.run(["send-keys", "-t", pane, ...args]).code === 0;
   const typed = key(["-l", "/reload-plugins"]);
@@ -94,7 +95,7 @@ export type Restarted = { state: "done" } | { state: "failed"; detail: string };
 
 /** Check that the agent can be restarted, then do it in the background. `by` goes into the log. */
 export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
-  if (name === "root") return no("director", "The director has its own restart (Restart fresh).");
+  if (isDirector(byName(name))) return no("director", "The director has its own restart (Restart fresh).");
   const d: AgentDeps = { ...real, ...deps }, t = target(name, d);
   if (!t.ok) return t;
   const { id, pid, session } = t, conversation = t.snap.session, proc = d.proc(pid), cwd = d.cwd(pid);

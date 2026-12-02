@@ -6,6 +6,8 @@ import { globeEngine, type GlobeMsg } from "./globe";
 type Post = (m: GlobeMsg, transfer?: Transferable[]) => void;
 
 export const lightTheme = ref(false);
+/** Reduce Motion is on: the globes hold still and change state by a fade, not by size. */
+export const calmMotion = ref(false);
 let post: Post | null = null, handsOver = false, seen: IntersectionObserver | null = null, ids = 0;
 const watched = new Map<Element, number>();
 
@@ -23,12 +25,20 @@ function start(): Post {
   theme();
   new MutationObserver(theme).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
-  post({ t: "still", on: calm.matches });
-  calm.addEventListener("change", () => post!({ t: "still", on: calm.matches }));
+  const still = () => { calmMotion.value = calm.matches; post!({ t: "still", on: calm.matches }); };
+  still();
+  calm.addEventListener("change", still);
   // off screen (scrolled out of a list, outside the map's view) a globe is not drawn
   seen = new IntersectionObserver((entries) => { for (const e of entries) { const id = watched.get(e.target); if (id) post!({ t: "show", id, on: e.isIntersecting }); } });
   return post;
 }
+
+const births = new Map<Element, (delay: number) => void>();
+/** Globe.vue: the globe in this slot can be born; the call it gets back takes it off the list. */
+export function onBirth(el: Element, born: (delay: number) => void) { births.set(el, born); return () => { births.delete(el); }; }
+/** A card that comes in on the page says so here: every globe in it is born from its centre, `delay` ms from now (when
+ *  the card itself starts to show). */
+export function bearGlobes(under: Element, delay = 0) { for (const [el, born] of births) if (under.contains(el)) born(delay); }
 
 /** Takes over a fresh canvas inside `el`; returns the calls that change and drop its globe. */
 export function mountGlobe(el: Element, canvas: HTMLCanvasElement, look: Extract<GlobeMsg, { t: "add" }>["look"]) {

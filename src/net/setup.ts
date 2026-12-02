@@ -13,6 +13,7 @@ import { problem, type Env } from "../core/http";
 import { audit, logEvent } from "../core/logger";
 import { hasProxyHeader, isLoopbackAddr, peerOf } from "../core/access";
 import { all } from "./store";
+import { isDirector } from "./roles";
 import { cleanOutput } from "./windows";
 import { hasRoot, refreshDirectorAuth } from "./director";
 import { launchView } from "./launch";
@@ -240,7 +241,7 @@ export async function install(id: RowId, d: SetupDeps = setupSeams.deps): Promis
 
 /** A director that never connected: the page shows the checklist for it. One that ran before gets Resume or Start fresh. */
 export function firstRun(): boolean {
-  if (all().some((a) => a.name === "root" && a.connectedAt != null)) return false;
+  if (all().some((a) => isDirector(a) && a.connectedAt != null)) return false;
   const launch = launchView();
   return !hasRoot(() => launch) || launch.state === "starting" || launch.state === "waiting";
 }

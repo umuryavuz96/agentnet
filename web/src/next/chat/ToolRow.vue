@@ -5,8 +5,9 @@ import { computed } from "vue";
 import Icon from "../../ui/Icon.vue";
 import AgentChip from "./AgentChip.vue";
 import Logo from "./Logos/Logo.vue";
+import RowShell from "./RowShell.vue";
 import ToolDetails from "./ToolDetails.vue";
-import { connectorOf, figure, rowName, toolIcon, type ToolIcon, type ToolItem } from "./toolText";
+import { connectorOf, figure, hasDetails, rowName, toolIcon, type ToolIcon, type ToolItem } from "./toolText";
 
 const props = defineProps<{ item: ToolItem; open: boolean; /** where a picture the call read is served */ image?: string | null; /** the pending row: its icon, and the seconds it has run */ icon?: ToolIcon | "brain"; time?: string }>();
 const emit = defineEmits<{ toggle: [box: HTMLElement]; file: [path: string, at: MouseEvent]; picture: [e: MouseEvent] }>();
@@ -14,13 +15,13 @@ const n = computed(() => rowName(props.item));
 const connector = computed(() => connectorOf(props.item));
 const failed = computed(() => props.item.status === "error");
 const running = computed(() => props.item.status === "running");
-const detail = computed(() => !!(props.item.inp || props.item.out || props.item.text || props.item.file));
+const detail = computed(() => hasDetails(props.item));
 const label = computed(() => [n.value.verb, n.value.object, n.value.agent, failed.value ? "failed" : props.item.status ?? "ok"].filter(Boolean).join(" "));
 const toggle = (e: Event) => { if (detail.value) emit("toggle", (e.currentTarget as HTMLElement).parentElement!); };
 </script>
 
 <template>
-  <div class="tr" :class="{ failed, open }" :data-row="item.id" data-flip>
+  <RowShell class="tr" :class="{ failed, open }" :row="item.id">
     <div class="line" :class="{ can: detail }" :role="detail ? 'button' : undefined" :tabindex="detail ? 0 : undefined" :aria-expanded="detail ? open : undefined" :aria-label="detail ? label : undefined" @click="toggle" @keydown.enter.self.prevent="toggle" @keydown.space.self.prevent="toggle">
       <Logo v-if="connector" :server="connector" :size="16" />
       <Icon v-else :name="icon ?? toolIcon(item)" :size="15" class="ic" />
@@ -33,7 +34,7 @@ const toggle = (e: Event) => { if (detail.value) emit("toggle", (e.currentTarget
     </div>
     <a v-if="image" class="pic" :href="image" target="_blank" rel="noopener" @click="emit('picture', $event)"><img :src="image" alt="Picture the agent read" loading="lazy" /></a>
     <div v-if="open && detail" class="det"><ToolDetails :item="item" @file="(p, e) => emit('file', p, e)" /></div>
-  </div>
+  </RowShell>
 </template>
 
 <style scoped>

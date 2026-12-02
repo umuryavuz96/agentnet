@@ -8,6 +8,10 @@ const { useDatabase } = await import("../core/db");
 const st = await import("./store");
 const lv = await import("./liveness");
 const wn = await import("./windows");
+const po = await import("./paneOf");
+/** A row as the locator sees it (paneOf.ts Who). */
+const ag = (name: string, o: Partial<import("./paneOf").Who> = {}) => ({ name, pid: null, session: null, project: null, ...o });
+const dir = (pid: number | null = null) => ag("root", { director: true, pid });
 
 /** A fake tmux: sessions with their attached clients, and a log of every call. */
 const fake = (sessions: Record<string, number>) => {
@@ -23,8 +27,8 @@ const fake = (sessions: Record<string, number>) => {
 };
 beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); lv._reset(); });
 
-test("session names, exact targets, root maps to the root session", () => {
-  expect(wn.sessionOf("web-dev-1")).toBe("agentnet-web-dev-1"); expect(wn.sessionOf("root")).toBe("agentnet-root");
+test("session names, exact targets, the director maps to the root session", () => {
+  expect(wn.agentSession("web-dev-1")).toBe("agentnet-web-dev-1"); expect(po.homeSession(dir())).toBe("agentnet-root");
   const f = fake({ "agentnet-a": 0 });
   expect(wn.hasSession("agentnet-a", f.t)).toBe(true); expect(wn.hasSession("agentnet-a-1", f.t)).toBe(false);
   expect(f.calls.every((c) => c[0] !== "has-session" || c[2]!.startsWith("="))).toBe(true);
@@ -32,30 +36,32 @@ test("session names, exact targets, root maps to the root session", () => {
 });
 test("open: 404 without a session, one window per agent, raise when attached; close and close-all detach only", () => {
   const f = fake({ "agentnet-a1": 0, "agentnet-b1": 1, "main": 1, "other": 1 }), opened: string[][] = [];
-  expect(wn.openWindow("nope", f.t, (a) => opened.push(a))).toMatchObject({ ok: false, status: 404 });
-  expect(wn.openWindow("Bad Name", f.t, (a) => opened.push(a))).toMatchObject({ ok: false, status: 422 });
-  expect(wn.openWindow("a1", f.t, (a) => opened.push(a))).toEqual({ ok: true, opened: true });
+  expect(wn.openWindow(ag("nope"), f.t, (a) => opened.push(a))).toMatchObject({ ok: false, status: 404 });
+  expect(wn.openWindow(ag("Bad Name"), f.t, (a) => opened.push(a))).toMatchObject({ ok: false, status: 422 });
+  expect(wn.openWindow(ag("a1"), f.t, (a) => opened.push(a))).toEqual({ ok: true, opened: true });
   expect(opened.at(-1)![0]).toBe("-a"); expect(opened.at(-1)![2]).toMatch(/open-a1\.command$/);
   expect(readFileSync(opened.at(-1)![2]!, "utf8")).toContain("'=agentnet-a1'");
-  expect(wn.openWindow("b1", f.t, (a) => opened.push(a))).toEqual({ ok: true, opened: false }); // attached already: raise only
+  expect(wn.openWindow(ag("b1"), f.t, (a) => opened.push(a))).toEqual({ ok: true, opened: false }); // attached already: raise only
   expect(opened.at(-1)).toEqual(["-a", "Terminal"]);
   expect(wn.detach("agentnet-b1", f.t)).toBe(true); expect(f.sessions["agentnet-b1"]).toBe(0);
   expect(wn.agentSessions(f.t)).toEqual(["agentnet-a1", "agentnet-b1"]); // never main or other
 });
-test("open root without tmux: raise the hosting app, else a clear message", () => {
+test("open with no pane: one path for every row (the director, a terminal session named foo): raise the hosting app, else a clear message", () => {
   const f = fake({}), opened: string[][] = [], o = (a: string[]) => opened.push(a);
-  if (process.platform === "darwin") {
-    expect(wn.openWindow("root", f.t, o, 42, () => "iTerm", () => true)).toEqual({ ok: true, opened: false, app: "iTerm" });
+  for (const w of [dir(42), ag("foo", { origin: "terminal", pid: 42 })]) {
+    if (process.platform !== "darwin") break;
+    expect(wn.openWindow(w, f.t, o, () => "iTerm", () => true)).toEqual({ ok: true, opened: false, app: "iTerm" });
     expect(opened.at(-1)).toEqual(["-a", "iTerm"]);
   }
-  expect(wn.openWindow("root", f.t, o, 42, () => null, () => true)).toEqual({ ok: false, status: 404, detail: wn.NOT_IN_TMUX, code: "NOT_IN_TMUX" }); // alive pid, no terminal app found
-  expect(wn.openWindow("a1", f.t, o, 42, () => "iTerm")).toMatchObject({ ok: false, detail: "no tmux session agentnet-a1" }); // only root falls back
+  expect(wn.openWindow(dir(42), f.t, o, () => null, () => true)).toEqual({ ok: false, status: 404, detail: wn.NOT_IN_TMUX, code: "NOT_IN_TMUX" }); // alive pid, no terminal app found
+  expect(wn.openWindow(ag("foo", { origin: "terminal", pid: 42 }), f.t, o, () => null, () => true)).toEqual({ ok: false, status: 404, detail: "no tmux session for foo" }); // no Move director offer for it
+  expect(wn.openWindow(ag("a1"), f.t, o, () => "iTerm")).toEqual({ ok: false, status: 404, detail: "no tmux session for a1" }); // no pid: nothing to raise
 });
 test("open root with no live director: NOT_RUNNING (no pid, a dead pid), never NOT_IN_TMUX or an app switch", () => {
   const f = fake({}), opened: string[][] = [], o = (a: string[]) => opened.push(a), app = () => "iTerm";
   const none = { ok: false as const, status: 404 as const, detail: wn.NOT_RUNNING, code: "NOT_RUNNING" as const };
-  expect(wn.openWindow("root", f.t, o, null, app, () => true)).toEqual(none);
-  expect(wn.openWindow("root", f.t, o, 42, app, () => false)).toEqual(none); // pid recorded but dead
+  expect(wn.openWindow(dir(), f.t, o, app, () => true)).toEqual(none);
+  expect(wn.openWindow(dir(42), f.t, o, app, () => false)).toEqual(none); // pid recorded but dead
   expect(wn.NOT_RUNNING).toBe("The director is not running. Start it with Start director.");
   expect(opened).toEqual([]);
 });
@@ -107,7 +113,7 @@ const hasTmux = !!Bun.which("tmux");
   beforeEach(() => { t.run(["kill-server"]); opened.length = 0; });
   test("the root session is found by its normal name", () => {
     mk("agentnet-root"); expect(wn.findRootSession(t, null)).toBe("agentnet-root");
-    expect(wn.openWindow("root", t, o, null)).toEqual({ ok: true, opened: true });
+    expect(wn.openWindow(dir(), t, o)).toEqual({ ok: true, opened: true });
     expect(readFileSync(opened.at(-1)![2]!, "utf8")).toContain("'=agentnet-root'");
     t.run(["kill-server"]);
   });
@@ -116,7 +122,7 @@ const hasTmux = !!Bun.which("tmux");
     expect(wn.healRootSession(t)).toBe(true);
     expect(wn.hasSession("agentnet-root", t)).toBe(true); expect(wn.hasSession("agentnet-director", t)).toBe(false);
     t.run(["kill-server"]); mk("agentnet-director");
-    expect(wn.openWindow("root", t, o, null)).toEqual({ ok: true, opened: true }); // heal happens before Open
+    expect(wn.openWindow(dir(), t, o)).toEqual({ ok: true, opened: true }); // heal happens before Open
     expect(wn.hasSession("agentnet-root", t)).toBe(true);
     t.run(["kill-server"]);
   });
@@ -129,9 +135,9 @@ const hasTmux = !!Bun.which("tmux");
     const pid = panePid("mine");
     expect(wn.findRootSession(t, pid)).toBe("mine");
     expect(wn.findRootSession(t, pid + 100000)).toBeNull();
-    expect(wn.openWindow("root", t, o, pid, () => null, () => true)).toEqual({ ok: true, opened: true });
+    expect(wn.openWindow(dir(pid), t, o, () => null, () => true)).toEqual({ ok: true, opened: true });
     expect(readFileSync(opened.at(-1)![2]!, "utf8")).toContain("'=mine'");
-    expect(wn.openWindow("root", t, o, null)).toMatchObject({ ok: false, code: "NOT_RUNNING" });
+    expect(wn.openWindow(dir(), t, o)).toMatchObject({ ok: false, code: "NOT_RUNNING" });
     t.run(["kill-server"]);
   });
   test("a session name with a space is still matched", () => {

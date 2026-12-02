@@ -4,6 +4,7 @@
 // the last frame applied) closes and reopens the stream, which answers with a fresh `hello`. No polling anywhere.
 import { reactive, computed, watch } from "vue";
 import { api, url } from "./ui/api";
+import { directorState } from "./director";
 
 export type Life = "starting" | "live" | "stopping" | "gone" | "failed";
 export type Activity = "working" | "idle" | "waiting" | "blocked";
@@ -34,7 +35,7 @@ export interface Job {
 export interface Ask { id: number; from: string; subject: string; at: number; closedAt: number | null; closedBy?: "reply" | "report" | "step" | "root"; step?: number }
 /** One live agent: the service's `Snapshot` fold (server/agentnet/store.ts) plus the precomputed `doing` (stream.ts). */
 export interface AgentRow {
-  id: string; name: string; job: string | null; boss: string | null; model: string | null; effort: string | null;
+  id: string; name: string; /** Roles from the service row (src/net/roles.ts): never decide by a name. */ director?: boolean; protected?: boolean; /** Where it runs (src/net/paneOf.ts). */ origin?: "spawned" | "terminal" | "director"; job: string | null; boss: string | null; model: string | null; effort: string | null;
   life: Life; lifeSince: number; state: Activity; stateSince: number;
   /** No turn is open and background work still runs: the service's words for it. `state` is then "working". */
   waitingOn?: string | null;
@@ -49,6 +50,8 @@ export interface AgentRow {
   /** What "done" looks like for this agent (the outcome, not the job); absent on agents spawned before the rule. */
   goal?: string | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
+  /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
+  plugin?: string | null; pluginStale?: boolean;
   turn?: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns?: number;
   lastTool?: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
   weekly?: { pct: number; resetsAt: string | null } | null;
@@ -60,9 +63,9 @@ export interface AgentRow {
   bg?: BgRow[];
   [k: string]: unknown;
 }
-export type BgKind = "subagent" | "shell" | "monitor";
+export type BgKind = "subagent" | "shell" | "monitor" | "fork" | "bgjob";
 export type BgState = "running" | "done" | "failed" | "killed";
-export interface BgRow { id: string; kind: BgKind; label: string; /** the raw command, when `label` is a summary sentence made from it */ cmd?: string; state: BgState; startedAt: number; endedAt: number | null; /** the session that started it ended and no end was heard */ lost?: boolean; /** when the session last said it still runs */ seenAt?: number }
+export interface BgRow { id: string; kind: BgKind; label: string; /** the raw command, when `label` is a summary sentence made from it */ cmd?: string; state: BgState; startedAt: number; endedAt: number | null; /** the session that started it ended and no end was heard */ lost?: boolean; /** when the session last said it still runs */ seenAt?: number; /** the id of the tool call that started it */ call?: string }
 export { BG_KEEP_MS, bgVisible, bgShown } from "./bg";
 export { ctxView } from "./ctx";
 /** A message as the snapshot lists it; `subject` and `reply_to` arrive with M9 and are optional until then. */
@@ -143,6 +146,7 @@ function apply(f: Frame) {
     net.seq = Number(d.seq) || 0;
     cid = String(d.cid ?? ""); for (const t of topics) tell(t, true);
     net.closed = (d.closed ?? []) as string[];
+    directorState.hello = String(d.director ?? ""); directorState.agents = net.agents;
     net.checks = {}; for (const k of (d.checks ?? []) as Check[]) putCheck(k);
     return;
   }
@@ -335,7 +339,7 @@ export interface Discipline { jobs?: number; steps?: number; score: number | nul
 export interface DisciplineDay { day: string; score: number | null; jobs?: number; steps?: number; checks?: DisciplineChecks; agents: Record<string, { score: number | null; jobs?: number }> }
 export interface AgentScoreRow extends ScoreBase { discipline: Discipline; agent: string; role: string; model: string | null; soul: string | null; project: string | null }
 export interface GroupScoreRow extends ScoreBase { key: string }
-export interface ScoresData { discipline: { days: DisciplineDay[]; today: DisciplineDay | null; all: number | null; checks?: DisciplineChecks; jobs?: number; steps?: number }; at: number; minGraded: number; weights: Record<keyof SubScores, number>; agents: AgentScoreRow[]; byRole: GroupScoreRow[]; byModel: GroupScoreRow[]; bySoul: GroupScoreRow[]; byBrain?: (GroupScoreRow & { versions: number[] })[] }
+export interface ScoresData { discipline: { days: DisciplineDay[]; today: DisciplineDay | null; all: number | null; checks?: DisciplineChecks; jobs?: number; steps?: number }; at: number; minGraded: number; weights: Record<keyof SubScores, number>; agents: AgentScoreRow[]; byRole: GroupScoreRow[]; byModel: GroupScoreRow[]; bySoul: GroupScoreRow[]; byBrain?: (GroupScoreRow & { versions: number[] })[]; /** the model the cost comparison starts from: the routing builder model */ baseline?: string }
 /** A grade of a closed job (unit "job": agent_id is name#generation) or of an old task (unit "task", with the raw grade and the old penalty). */
 export interface ScoreGrade { id: number; unit?: "job" | "task"; agent_id?: string; job?: number; task_id?: number; text: string; grade: number | null; grade_raw?: number | null; penalty?: number; note: string | null; rework: boolean; owner_rounds: number | null; done_at: number; graded_at: number | null; cost_usd: number | null }
 export interface AgentScore extends ScoreBase { discipline: Discipline; agent: string; role: string; minGraded: number; weights: Record<keyof SubScores, number>; last: ScoreGrade[]; lastAvgRounds: number | null }

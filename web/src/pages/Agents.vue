@@ -23,6 +23,7 @@ import HookAddSheet from "./HookAddSheet.vue";
 import "../ui/system.css";
 import { openTabs } from "../next/chat/openTabs";
 import { net, placing, useAgentnet, useAgentHooks, useTeams, staleSince, layoutKey, pendingChecks, checkUi, windows, windowCall } from "../net";
+import { directorName } from "../director";
 import { api, toast } from "../ui/api";
 import { route, toHash } from "../router";
 
@@ -44,34 +45,33 @@ watch(() => route.value.query.view, (v) => { if (v === "2d" || v === "3d") dim.v
 const failed3d = ref<string | null>(null);
 const fail3d = (why: string) => { failed3d.value = why; dim.value = "2d"; }; // not remembered: a later load tries 3D again
 
-const ROOT = "root";
 /** Groups by boss, recomputed only on a layoutKey change (status patches never move a card). */
 const groups = shallowRef<{ boss: string; ids: string[] }[]>([]);
 watch(() => layoutKey.value + "|" + [...placing].join(","), () => { // placing too: agents held back while the team list loads must appear when it clears
   const by = new Map<string, string[]>();
-  for (const a of Object.values(net.agents)) { if (a.name === ROOT || placing.has(a.name)) continue; /* root has its own Director card; a new agent waits for its team (net.ts placing) */ const b = a.boss ?? ROOT; (by.get(b) ?? by.set(b, []).get(b)!).push(a.id); }
+  for (const a of Object.values(net.agents)) { if (a.name === directorName() || placing.has(a.name)) continue; /* root has its own Director card; a new agent waits for its team (net.ts placing) */ const b = a.boss ?? directorName(); (by.get(b) ?? by.set(b, []).get(b)!).push(a.id); }
   const name = (id: string) => net.agents[id]?.name ?? id;
   groups.value = [...by.entries()].map(([boss, ids]) => ({ boss, ids: ids.sort((x, y) => name(x).localeCompare(name(y))) }))
-    .sort((x, y) => (x.boss === ROOT ? -1 : y.boss === ROOT ? 1 : x.boss.localeCompare(y.boss)));
+    .sort((x, y) => (x.boss === directorName() ? -1 : y.boss === directorName() ? 1 : x.boss.localeCompare(y.boss)));
 }, { immediate: true });
-const rootRow = computed(() => Object.values(net.agents).find((a) => a.name === ROOT) ?? null);
+const rootRow = computed(() => Object.values(net.agents).find((a) => a.name === directorName()) ?? null);
 const count = computed(() => Object.keys(net.agents).length);
 
 // ---- side panel: kept open while its agent is in the map (also across a reconnect hello), closed otherwise ----
 const sel = ref<string | null>(null);
 // the panel draws the split's held id (ChatDock.vue), which lags `sel` while a slide takes its old picture
-const rowFor = (id: string | null) => (id === ROOT ? rootRow.value : id ? net.agents[id] ?? null : null);
+const rowFor = (id: string | null) => (id === directorName() ? rootRow.value : id ? net.agents[id] ?? null : null);
 const dock = ref<InstanceType<typeof ChatDock> | null>(null);
-watch(() => sel.value && sel.value !== ROOT && !sel.value.startsWith("team:") && !net.agents[sel.value], (missing) => { if (missing) sel.value = null; });
+watch(() => sel.value && sel.value !== directorName() && !sel.value.startsWith("team:") && !net.agents[sel.value], (missing) => { if (missing) sel.value = null; });
 // Deep links: #/agents?agent=<name> opens that agent's panel (waits for the stream's hello if needed); ?team=<id> opens the team panel.
 let applied = ""; // each link applies once, so closing the panel is not undone by the next stream update
 function deepLink() {
   const q = route.value.query, key = q.team ? "t:" + q.team : q.agent ? "a:" + q.agent : "";
   if (!key || key === applied) return;
   if (q.team) { sel.value = "team:" + q.team; applied = key; return; }
-  const name = q.agent, row = name === ROOT ? rootRow.value : Object.values(net.agents).find((a) => a.name === name);
+  const name = q.agent, row = name === directorName() ? rootRow.value : Object.values(net.agents).find((a) => a.name === name);
   if (!row) return;
-  sel.value = name === ROOT ? ROOT : row.id; applied = key;
+  sel.value = name === directorName() ? directorName() : row.id; applied = key;
 }
 deepLink();
 watch(count, deepLink);
@@ -95,7 +95,7 @@ const chatFull = computed(() => route.value.query.mode === "full");
 const chatSel = computed(() => {
   const n = chatName.value ? openTabs.value.open ?? chatName.value : null;
   if (!n) return null;
-  if (n === ROOT) return ROOT;
+  if (n === directorName()) return directorName();
   return Object.keys(net.agents).find((k) => net.agents[k]?.name === n && net.agents[k]?.life !== "gone") ?? null;
 });
 let chatPushed = false, chatReturn: HTMLElement | null = null;
@@ -107,8 +107,8 @@ function showChat(name: string) {
   route.value = r;
 }
 function openChat(id: string) {
-  if (id.startsWith("team:") || (id === ROOT && !rootRow.value)) return pick(id); // a team opens its panel; no director yet opens the set-up
-  const name = id === ROOT ? ROOT : net.agents[id]?.name; if (!name) return;
+  if (id.startsWith("team:") || (id === directorName() && !rootRow.value)) return pick(id); // a team opens its panel; no director yet opens the set-up
+  const name = id === directorName() ? directorName() : net.agents[id]?.name; if (!name) return;
   // the open panel stays right of the chat and moves to its agent, as on a chat tab switch; a window too narrow for
   // both gives the chat the panel's place
   if (!dock.value?.holdsBoth) sel.value = null; else if (sel.value && !sel.value.startsWith("team:")) sel.value = id;
@@ -127,17 +127,17 @@ function setChatFull(full: boolean) {
   history.replaceState(history.state, "", toHash(r)); route.value = r;
 }
 /** The row id of the agent in the side panel, as the chat's Details button knows it. */
-const inspected = computed(() => (sel.value === ROOT ? rootRow.value?.id ?? null : sel.value && !sel.value.startsWith("team:") ? sel.value : null));
+const inspected = computed(() => (sel.value === directorName() ? rootRow.value?.id ?? null : sel.value && !sel.value.startsWith("team:") ? sel.value : null));
 /** The chat's Details button: the side panel right of the chat; in a window too narrow for both, a chat that covers
  *  the page makes way for it. */
 function chatDetails(id: string | null, covering: boolean) {
   if (!id) { sel.value = null; return; }
   if (covering) closeChat();
-  sel.value = net.agents[id]?.name === ROOT ? ROOT : id;
+  sel.value = net.agents[id]?.name === directorName() ? directorName() : id;
 }
 /** The card's Details button: the side panel (Now, Trail, Usage), never the chat. */
 const details = (id: string) => { sel.value = id; };
-const pick = (id: string) => { if (id === ROOT && !rootRow.value) { if (hadRoot.value) void startRoot(true); else void setUp(); return; } sel.value = sel.value === id ? null : id; };
+const pick = (id: string) => { if (id === directorName() && !rootRow.value) { if (hadRoot.value) void startRoot(true); else void setUp(); return; } sel.value = sel.value === id ? null : id; };
 // Hook stream only while something draws hooks (the map lane, or the open panel's Hooks section): Chrome allows
 // 6 HTTP/1.1 connections per host, and this page already holds the main SSE plus the shared agentnet stream.
 let stopHooks: (() => void) | null = null;
@@ -253,7 +253,7 @@ const TIP = "Terminal windows on the server Mac";
         <div class="grp">
           <h2>Director</h2>
           <div class="an-grid">
-            <AgentCard :row="rootRow" :had-root="hadRoot" :last="lastRun" :name="ROOT" dir acts :sel="sel === ROOT" @pick="openChat(ROOT)" @details="details(ROOT)" @resume="startRoot(true)" @fresh="startRoot(false)" @open="openWin(ROOT)" @close="closeWin(ROOT)" />
+            <AgentCard :row="rootRow" :had-root="hadRoot" :last="lastRun" :name="directorName()" dir acts :sel="sel === directorName()" @pick="openChat(directorName())" @details="details(directorName())" @resume="startRoot(true)" @fresh="startRoot(false)" @open="openWin(directorName())" @close="closeWin(directorName())" />
           </div>
         </div>
         <TransitionGroup name="anc">
@@ -291,7 +291,7 @@ const TIP = "Terminal windows on the server Mac";
       <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
       <Transition :name="phone ? 'sheet' : 'side'" :css="!slot.docked">
         <AgentnetTeamPanel v-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
-        <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === ROOT ? ROOT : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
+        <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === directorName() ? directorName() : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
           @close="sel = null" @chat="sel && openChat(sel)" @open="rowFor(sel) && openWin(rowFor(sel)!.name)" @close-win="rowFor(sel) && closeWin(rowFor(sel)!.name)" />
       </Transition>
       </Teleport>

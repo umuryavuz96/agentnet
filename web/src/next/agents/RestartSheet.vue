@@ -4,12 +4,13 @@ import { computed, ref, watch } from "vue";
 import Sheet from "../pagekit/Sheet.vue";
 import AnButton from "../ui/AnButton.vue";
 import { director, restartAgent } from "./actions";
-import { ROOT } from "./agent";
+import { directorName } from "../../director";
+
 
 // the name stays while the sheet leaves
 const name = ref("");
 watch(() => director.askRestart, (n) => { if (n) name.value = n; }, { immediate: true });
-const root = computed(() => name.value === ROOT);
+const root = computed(() => name.value === directorName());
 const title = computed(() => (root.value ? "Restart the director fresh?" : `Restart ${name.value}?`));
 </script>
 

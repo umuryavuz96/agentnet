@@ -18,7 +18,7 @@
 .cx-ref:has(> b.cx-title){padding:0 8px 0 6px;border-radius:999px;font:700 12px/1.25 var(--an-sans)}
 /* the words after a link chip's id: one line of 180 px; the chip's card shows them whole */
 .cx-lt{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 12px/1.25 var(--an-sans)}
-.cx-ref[data-ref="jira"] > b{flex:none}
+.cx-ref[data-ref="ticket"] > b{flex:none}
 /* in a table cell a link chip's name stays whole on one line, and the words after it wrap beside it */
 .ac-md td .cx-ref > b:not(.cx-title){flex:none;white-space:nowrap}
 /* in a table a link chip stays one line like everywhere else: its title ends in an ellipsis (the hover card has it whole) */
@@ -69,24 +69,15 @@ button.agc:hover{background:hsl(var(--h) 70% 55% / .38);box-shadow:inset 0 0 0 1
 button.agc:active{transform:translateY(0) scale(.97)}
 button.agc:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 @media (prefers-reduced-motion:reduce){.cx-ref.cx-act,.cx-ref[data-path],a.cx-ref,button.cx-ref,button.agc{transition:none}.cx-ref.cx-act:hover,.cx-ref.cx-act[aria-describedby],.cx-ref[data-path]:hover,a.cx-ref:hover,button.cx-ref:hover,button.agc:hover{transform:none}}
-/* a link chip's mark: the owner's logo (next/chat/Logos, in the colours of brands.ts; black marks take the text colour),
-   else the site's own icon */
-.cx-logo{flex:none;display:inline-block;width:13px;height:13px;background:var(--ink);-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:contain;mask-size:contain}
-.cx-logo.big{width:16px;height:16px}
-.cx-logo[data-logo="github"]{-webkit-mask-image:url("../../next/chat/Logos/connector-github.svg");mask-image:url("../../next/chat/Logos/connector-github.svg")}
-.cx-logo[data-logo="notion"]{-webkit-mask-image:url("../../next/chat/Logos/connector-notion.svg");mask-image:url("../../next/chat/Logos/connector-notion.svg")}
-.cx-logo[data-logo="jira"]{background:#2684FF;-webkit-mask-image:url("../../next/chat/Logos/connector-jira.svg");mask-image:url("../../next/chat/Logos/connector-jira.svg")}
-.cx-logo[data-logo="atlassian"]{background:#2684FF;-webkit-mask-image:url("../../next/chat/Logos/connector-atlassian.svg");mask-image:url("../../next/chat/Logos/connector-atlassian.svg")}
-.cx-logo[data-logo="figma"]{background:#F24E1E;-webkit-mask-image:url("../../next/chat/Logos/connector-figma.svg");mask-image:url("../../next/chat/Logos/connector-figma.svg")}
-.cx-logo[data-logo="linear"]{background:#5E6AD2;-webkit-mask-image:url("../../next/chat/Logos/connector-linear.svg");mask-image:url("../../next/chat/Logos/connector-linear.svg")}
-.cx-logo[data-logo="gmail"]{background:#EA4335;-webkit-mask-image:url("../../next/chat/Logos/connector-gmail.svg");mask-image:url("../../next/chat/Logos/connector-gmail.svg")}
-/* a ticket's mark is the "J" tile (canvas ".cnl") */
-.cx-ref[data-ref="jira"]{padding-left:4px}
-.cx-chip.cx-jira{padding-left:4px}
-:is(.cx-ref[data-ref="jira"],.cx-jira,.rfc-h) > .cx-logo[data-logo="jira"]{display:grid;place-items:center;width:14px;height:14px;border-radius:4px;background:#3b3b43;-webkit-mask-image:none;mask-image:none}
-:is(.cx-ref[data-ref="jira"],.cx-jira,.rfc-h) > .cx-logo[data-logo="jira"]::after{content:"J";font:700 8.5px/1 var(--an-sans);color:#fff;-webkit-text-fill-color:#fff}
-.rfc-h > .cx-logo[data-logo="jira"]{width:18px;height:18px;border-radius:5px}
-.rfc-h > .cx-logo[data-logo="jira"]::after{font-size:10px}
+/* a link chip's mark: the owner's logo (next/chat/Logos; logoSheet.ts writes one rule per logo from the provider registry,
+   in its brand colour; black marks take the text colour), else the site's own icon. One size per context: 14 px in a
+   chip, 18 px in a hover card (owner 2026-12-02: "jira should get its own jira icon not J"). */
+.cx-logo{flex:none;display:inline-block;width:14px;height:14px;background:var(--ink);-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:contain;mask-size:contain}
+.rfc-h > .cx-logo{width:18px;height:18px}
+.cx-chip:has(> .cx-logo){padding-left:4px}
+/* canvas ".grf" sets the line at 1: a ticket's key and title sit on the same centre line. The title keeps its descenders (it clips at its own box) */
+.cx-ref[data-ref="ticket"]{line-height:1}
+.cx-ref[data-ref="ticket"] > .cx-lt{line-height:1;padding:2px 0;margin:-2px 0}
 .cx-fav{flex:none;width:13px;height:13px;border-radius:3px;object-fit:contain}
 
 /* Highlight: a marker pen over words. The key line is in the speaking agent's hue (darker in light mode, set by --agl). */

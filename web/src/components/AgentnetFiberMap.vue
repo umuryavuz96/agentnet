@@ -8,13 +8,17 @@
 // A change of layout moves the nodes by tweening their positions (transform only); the lines follow every frame.
 // A pan or zoom moves only the pane's transform: no node or line renders, and nothing lays out (REQUIREMENTS.md). Each node
 // (MapNode.vue) reads its own values only, so one agent's change renders that card and its line.
-// Motion: a new card comes in first, then its line draws from the boss to it; a leaving line goes first, then its card.
+// Motion: the layout comes first and the draw second (mapDraw.ts has the times). Nothing is placed before it is measured;
+// cards that are there move to their new places, and only then a new card's line grows from its boss and the card comes in
+// as the line arrives. A leaving line goes first, then its card.
 // Lines stay still otherwise: only a real message runs a beam along them (owner, 2026-11-30).
 import gsap from "gsap";
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { VueFlow, useVueFlow, type Node } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
 import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, type AgentRow } from "../net";
+import { directorName } from "../director";
+import { bearGlobes } from "../next/pagekit/globeHost";
 import { crewState, modelShort } from "../crewTree";
 import { agoWords } from "../trail";
 import MapNode from "./MapNode.vue";
@@ -22,6 +26,7 @@ import MapLines from "./MapLines.vue";
 import TrailPeek from "./TrailPeek.vue";
 import { wheelNotches } from "../mapWheel";
 import { gridLook, linePath } from "../mapGrid";
+import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
 import { clean, layoutMap, lerpPlace, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
@@ -31,7 +36,6 @@ const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: 
 const strip = (n: string) => n.replace(/#\d+$/, "");
 const live = computed(() => Object.values(net.agents).filter((a) => a.life === "live" && !placing.has(a.name)));
 const byName = computed(() => new Map(live.value.map((a) => [strip(a.name), a])));
-const ROOT = "root";
 const people = computed<Person[]>(() => {
   const rows = live.value, names = new Set(rows.map((a) => strip(a.name)));
   const tl = teams.list.filter((t) => t.state === "active");
@@ -39,15 +43,15 @@ const people = computed<Person[]>(() => {
   const kids = new Set(rows.map((a) => bossOf(a)).filter(Boolean) as string[]);
   return rows.map((a) => {
     const n = strip(a.name), b = bossOf(a), mine = tl.filter((t) => t.members.map(strip).includes(n));
-    const t = n === ROOT ? null : mine.find((x) => b && x.members.map(strip).includes(b)) ?? mine[0] ?? null;
+    const t = n === directorName() ? null : mine.find((x) => b && x.members.map(strip).includes(b)) ?? mine[0] ?? null;
     // a team's lead is the one its record names; a team with no lead named has none (its members are peers).
     // Outside any team, a lead is whoever has reports.
-    const lead = n !== ROOT && (t ? !!t.lead && strip(t.lead) === n : kids.has(n));
-    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: b, team: n === ROOT ? "director" : t?.id ?? "open" };
+    const lead = n !== directorName() && (t ? !!t.lead && strip(t.lead) === n : kids.has(n));
+    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: b, team: n === directorName() ? "director" : t?.id ?? "open" };
   });
 });
 const byId = computed(() => new Map(people.value.map((p) => [p.id, p])));
-const root = computed(() => people.value.find((p) => p.name === ROOT) ?? null);
+const root = computed(() => people.value.find((p) => p.name === directorName()) ?? null);
 const regions = computed<Region[]>(() => {
   const tl = teams.list.filter((t) => t.state === "active");
   const rs: Region[] = tl.map((t) => ({ id: t.id, title: t.name && !t.name.includes("/") ? t.name : t.id, goal: t.goal ?? "", list: people.value.filter((p) => p.team === t.id) })).filter((r) => r.list.length);
@@ -154,13 +158,14 @@ const setView = (x: number, y: number, k: number) => void vf.setViewport({ x, y,
 let camTween: gsap.core.Tween | null = null;
 const stopCam = () => { camTween?.kill(); camTween = null; };
 const gctx = gsap.context(() => {});
-function glideTo(to: { x: number; y: number; k: number }, glide: boolean) {
+function glideTo(to: { x: number; y: number; k: number }, glide: boolean, duration = 0.55, delay = 0): boolean {
   // a relayout during a glide (a card measured again as the chat opens) goes on gliding to the new target, never cuts
   if (camTween && !userView) glide = true;
   stopCam(); const v = vf.viewport.value, from = { x: v.x, y: v.y, k: v.zoom };
-  if (!glide || reduce || !booted || (Math.abs(to.x - from.x) <= 1 && Math.abs(to.y - from.y) <= 1 && Math.abs(to.k - from.k) <= 0.005)) { setView(to.x, to.y, to.k); return; }
+  if (!glide || reduce || !booted || (Math.abs(to.x - from.x) <= 1 && Math.abs(to.y - from.y) <= 1 && Math.abs(to.k - from.k) <= 0.005)) { setView(to.x, to.y, to.k); return false; }
   const cam = { ...from };
-  camTween = gsap.to(cam, { ...to, duration: 0.55, ease: "power3.out", onUpdate: () => setView(cam.x, cam.y, cam.k), onComplete: () => { camTween = null; } });
+  camTween = gsap.to(cam, { ...to, duration, delay, ease: "power3.out", onUpdate: () => setView(cam.x, cam.y, cam.k), onComplete: () => { camTween = null; } });
+  return true;
 }
 function zoomAt(f: number, cx: number, cy: number) {
   const v = vf.viewport.value, k = Math.max(KMIN, Math.min(KMAX, v.zoom * f)), r = k / v.zoom;
@@ -210,8 +215,8 @@ function growCard(id: string, h: number) {
 }
 const nodesRef = shallowRef<Node[]>([]);
 const MOVE = 320;
-// enter: the card, then its line; leave: the line, then the card
-const IN = 220, DRAW = 260, UNDRAW = 180, OUT = 200, FADE = 300;
+// leave: the line, then the card (enter: mapDraw.ts)
+const UNDRAW = 180, OUT = 200, FADE = 300;
 const EASE = "cubic-bezier(.22,1,.36,1)", LINE_EASE = "cubic-bezier(.25,1,.5,1)";
 const ease = (t: number) => 1 - (1 - t) ** 3;
 let t0 = 0, mRaf = 0, holdUntil = 0; // the other cards close up only after a leaving line and card have mostly gone
@@ -228,17 +233,26 @@ function tick(t: number) {
   if (moved) frame.value++;
   mRaf = u < 1 ? requestAnimationFrame(tick) : 0;
 }
-/** Starts a move from where everything is drawn now (interruptible). Says how long until the nodes are mostly in place. */
+/** When each node that is coming in starts to show: until then it has no place to move from. */
+const showAt = new Map<string, number>();
+function unseen(id: string, at: number) { const t = showAt.get(id); if (t !== undefined && t <= at) showAt.delete(id); return t !== undefined && t > at; }
+/** Starts a move from where everything is drawn now (interruptible); a node nobody has seen yet is put at its place.
+ *  Says how long until the nodes are in place. */
 function moveTo(next: Map<string, Place>, now: boolean): number {
-  from.clear(); for (const [id, b] of next) { const a = now ? undefined : cur.get(id); from.set(id, !a ? b : guessed.has(id) ? { ...a, h: b.h, bus: b.bus } : a); }
+  const at = performance.now(), hold = now ? 0 : Math.max(0, holdUntil - at);
+  from.clear(); for (const [id, b] of next) { const a = now || unseen(id, at) ? undefined : cur.get(id); from.set(id, !a ? b : guessed.has(id) ? { ...a, h: b.h, bus: b.bus } : a); }
   target.clear(); for (const [id, b] of next) target.set(id, b);
   cancelAnimationFrame(mRaf);
-  const at = performance.now(), hold = now ? 0 : Math.max(0, holdUntil - at);
   now ||= [...next].every(([id, b]) => samePlace(from.get(id)!, b));
   // the first frame is written here, in the frame the change happened, so nothing paints at the new size with the old places
   t0 = now ? at - MOVE : at + hold; tick(at);
-  return now ? Math.max(0, holdUntil - at) : hold + MOVE / 2;
+  return now ? Math.max(0, holdUntil - at) : hold + (reduce ? 0 : MOVE); // reduced motion: the nodes are put in place, no travel
 }
+/** A layout waits for the nodes Vue Flow has not measured yet (a card that joined; every card on the first open) and for
+ *  fonts that are still loading, WAIT ms at most: nothing is placed or drawn at a guessed size, to move a moment later. */
+const WAIT = 300;
+let waitT = 0, waitOver = false, waitGlide = false;
+const unsized = () => document.fonts?.status === "loading" || vf.getNodes.value.some((n) => n.data.k !== "field" && !gone.has(n.id) && !(n.dimensions.height > 0));
 /** Lays the map out from the nodes' measured heights and moves there. */
 function relayout(glide = false) {
   const h = host.value; if (!h || !ready.value) return;
@@ -250,18 +264,27 @@ function relayout(glide = false) {
   const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
   const m = layoutMap(dir, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
   const next = places(m, (id) => ({ w: cw, h: dims(id, nodeKinds.get(id) ?? "card") }), dir?.id ?? null);
+  syncNodes(next); // new nodes mount unseen, so they can be measured
+  if (!waitOver && unsized()) {
+    waitGlide ||= glide;
+    if (!waitT) { waitT = window.setTimeout(() => { waitOver = true; relayout(); }, WAIT); void document.fonts?.ready.then(() => { if (waitT) relayout(); }); }
+    return;
+  }
+  clearTimeout(waitT); waitT = 0; waitOver = false; glide ||= waitGlide; waitGlide = false;
   size.value = { w: m.w, h: m.h };
-  const added = syncNodes(next), first = !booted;
-  const inPlace = moveTo(next, first);
+  const first = !booted, fresh = [...entering];
+  const inPlace = moveTo(next, first), moves = !first && !reduce && inPlace >= MOVE;
   guessed = new Set([...m.at.keys()].filter((id) => !vf.findNode(id)?.dimensions.height));
-  if (!first && added.length) { enterAfter = inPlace; void nextTick(() => enter(added)); }
+  // the draw: after the move, never during it
+  enterAfter = first ? 0 : inPlace;
+  void nextTick(() => { if (fresh.length) enter(fresh, enterAfter, !first); lit.value = true; });
   // camera: fit on open, resize and Fit; a live change keeps the camera, unless the user has not moved it and the map no
   // longer fits (a card grew or an agent joined, so the lowest card would slide off the bottom)
   const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / m.w)) : Math.max(KMIN, Math.min(aw / m.w, ah / m.h, 1.6));
   const fit = narrow.value ? { k: fk, x: L + M + (aw - m.w * fk) / 2, y: TOP + (ctl ? 8 : M) } : { k: fk, x: L + M + Math.max(0, (aw - m.w * fk) / 2), y: TOP + M + Math.max(0, (ah - m.h * fk) / 2) };
   const v = vf.viewport.value, spill = !userView && (v.y + m.h * v.zoom > H.value - BOT - M + 1 || v.zoom > fit.k + 0.01);
   let to = { x: v.x, y: v.y, k: v.zoom };
-  if (!userView && (needFit || spill || performance.now() - bootAt < 1500)) { if (spill && !needFit) glide = true; to = fit; }
+  if (!userView && (needFit || spill)) { if (spill && !needFit) glide = true; to = fit; }
   if (m.at.size) needFit = false;
   // pan the picked card into view, only while the user has not moved the camera
   const sel = props.selected ? next.get(props.selected) : null;
@@ -271,10 +294,12 @@ function relayout(glide = false) {
       to = { ...to, x: to.x + (L + (W.value - L - (props.cover ?? 0)) / 2 - (sx + sw / 2)), y: to.y + ((H.value - BOT) / 2 - (sy + sh / 2)) }; glide = true;
     }
   }
-  glideTo(to, glide);
-  if (first) { booted = true; bootAt = performance.now(); }
+  // a camera that follows a move of the cards travels with them: same time, same curve. A camera that travels to show a
+  // new card is a move too: the card draws once the picture stands still.
+  const hold = moves ? inPlace - MOVE : 0;
+  if (glideTo(to, glide, moves || fresh.length ? MOVE / 1000 : undefined, hold / 1000) && fresh.length) enterAfter = Math.max(enterAfter, hold + MOVE);
+  booted = true;
 }
-let bootAt = 0;
 /** Adds new nodes (returned, to come in), keeps the rest, and lets gone ones leave at their last place before removal. */
 const gone = new Map<string, number>(), entering = new Set<string>();
 let enterAfter = 0;
@@ -284,9 +309,9 @@ function syncNodes(next: Map<string, Place>): string[] {
   for (const [id, b] of next) {
     const k = kindOf2(id); nodeKinds.set(id, k);
     if (gone.has(id)) { clearTimeout(gone.get(id)); gone.delete(id); const n = have.get(id); if (n) n.class = ""; }
-    if (!have.has(id)) add.push({ id, type: "m", position: { x: b.x, y: b.y }, data: { k }, zIndex: k === "field" ? 0 : 2, draggable: false, selectable: false, connectable: false, focusable: false });
+    if (!have.has(id)) add.push({ id, type: "m", position: { x: b.x, y: b.y }, data: { k }, zIndex: k === "field" ? 0 : 2, class: "fm-new", draggable: false, selectable: false, connectable: false, focusable: false });
   }
-  if (add.length) { vf.addNodes(add); if (booted) for (const n of add) entering.add(n.id); }
+  if (add.length) { vf.addNodes(add); for (const n of add) entering.add(n.id); }
   for (const [id, n] of have) {
     if (next.has(id) || gone.has(id)) continue;
     n.class = "fm-gone"; target.delete(id); holdUntil = performance.now() + UNDRAW + OUT / 2;
@@ -297,45 +322,62 @@ function syncNodes(next: Map<string, Place>): string[] {
 }
 const nodeEl = (id: string) => host.value?.querySelector<HTMLElement>(`.vue-flow__node[data-id="${CSS.escape(id)}"]`) ?? null;
 const cardEl = (id: string) => nodeEl(id)?.querySelector<HTMLElement>(".fcard") ?? null;
-/** A node comes in (fade; a card or name card also grows from 0.96), then its line draws from the boss to it. On load it
- *  runs top down: the root card, then the lines from it, then the cards they reach, level by level (a line draws once its
- *  boss card is mostly in, the card comes in as its line arrives). Reduced motion: plain fades, same order. */
-function enter(ids: string[], boot = false) {
+/** The draw (mapDraw.ts): each node's line grows from its boss to it, and the node comes in as the line arrives (fade; a
+ *  card or name card also grows from 0.96). Top down, the nodes under one boss a short step apart, the whole of it inside
+ *  the cap however many there are. `after` is when the move before it ends; `born`: the map was open already. Reduced motion: plain fades, same order. */
+function enter(ids: string[], after = 0, born = false) {
+  void fiberGeo.value; // who hangs under whom, as drawn now
+  const upOf = (id: string) => link.get(id)?.up ?? quietUp.get(id) ?? null, isField = (id: string) => nodeKinds.get(id) === "field";
+  const byPlace = (a: string, b: string) => { const p = target.get(a), q = target.get(b); return (p?.y ?? 0) - (q?.y ?? 0) || (p?.x ?? 0) - (q?.x ?? 0); };
+  const cardMs = reduce ? FADE : PLAN.card;
+  // a line takes time by its length where the layout puts it (its boss may still be on its way there); reduced motion: nothing grows
+  const ends: Links = new Map(), folds = routes((id) => target.get(id) ?? null, ends, new Map());
+  const lenOf = (id: string) => { const pts = ends.get(id)?.pts ?? folds.find((l) => l.key === id)?.pts; return pts && !reduce ? lineLen(pts) : undefined; };
+  const plan = drawPlan(ids.filter((id) => !isField(id)).sort(byPlace).map((id) => ({ id, up: upOf(id), line: upOf(id) != null, len: lenOf(id) })), cardMs);
+  const anims: Animation[] = [], words: (() => void)[] = [], shows: [string, number][] = [];
   for (const id of ids) {
     entering.delete(id);
-    const el = nodeEl(id)?.firstElementChild as HTMLElement | null | undefined; if (!el) continue;
-    const delay = boot ? 80 + depthOf(id) * LEVEL : enterAfter, field = id.startsWith("f:");
-    el.animate([reduce || field ? { opacity: 0, offset: 0 } : { opacity: 0, transform: "scale(.96)", offset: 0 }], { duration: reduce ? FADE : IN, delay, easing: reduce ? "ease" : EASE, fill: "backwards" });
+    const n = vf.findNode(id), el = nodeEl(id)?.firstElementChild as HTMLElement | null | undefined, field = isField(id);
+    // a team's field comes in with its name card
+    const t = plan.at.get(field ? "rg:" + id.slice(2) : id) ?? { line: null, lineMs: 0, card: 0 }, delay = after + t.card;
+    showAt.set(id, Infinity); shows.push([id, delay]);
+    if (el) anims.push(el.animate([reduce || field ? { opacity: 0, offset: 0 } : { opacity: 0, transform: "scale(.96)", offset: 0 }], { duration: cardMs, delay, easing: reduce ? "ease" : EASE, fill: "backwards" }));
+    if (n) n.class = ""; // the animation holds it unseen from here
+    if (!el) continue;
+    // a card that forms while the map is open: its globe is born with it, from its centre, when the card starts to show
+    if (born) words.push(() => bearGlobes(el, delay));
     // team signage comes in word by word (GSAP; the words are aria-hidden copies, the name itself is never split)
-    if (!reduce && id.startsWith("rg:")) gctx.add(() => { const ws = el.querySelectorAll(".fw"); if (ws.length) gsap.from(ws, { yPercent: 70, opacity: 0, duration: 0.4, ease: "power3.out", stagger: 0.04, delay: delay / 1000, clearProps: "transform,opacity" }); });
-    draw(id, boot ? delay - DRAW + ARRIVE : delay + (reduce ? FADE : IN), boot);
+    if (!reduce && id.startsWith("rg:")) words.push(() => { const ws = el.querySelectorAll(".fw"); if (ws.length) gsap.from(ws, { yPercent: 70, opacity: 0, duration: 0.4, ease: "power3.out", stagger: 0.04, delay: delay / 1000, clearProps: "transform,opacity" }); });
+    // reduced motion: a line fades in with its card
+    if (t.line != null) anims.push(...draw(id, after + (reduce ? t.card : t.line), t.lineMs));
   }
+  playTogether(anims, () => { const now = performance.now(); for (const [id, delay] of shows) showAt.set(id, now + delay); gctx.add(() => { for (const w of words) w(); }); }); // `words`: what starts with the clock
 }
-// on load: a level's lines start when its boss card is 60% in; a card starts as its line is 80 ms from arriving
-const ARRIVE = 80, LEVEL = Math.round(IN * 0.6) + DRAW - ARRIVE;
 /** The line to a node draws from its boss to the card; the boss's ring shows with it when it is new. */
-function draw(key: string, delay: number, boot = false) {
-  const path = host.value?.querySelector<SVGPathElement>(`.fb[data-k="${CSS.escape(key)}"]`); if (!path) return;
+function draw(key: string, delay: number, ms: number): Animation[] {
+  const path = host.value?.querySelector<SVGPathElement>(`.fb[data-k="${CSS.escape(key)}"]`), out: Animation[] = []; if (!path) return out;
   // the picked and hovered overlays of this line draw with it, so a chat open on load does not show its chain before the map
   for (const p of [path, ...(host.value?.querySelectorAll<SVGPathElement>(`.fbo[data-o="${CSS.escape(key)}"]`) ?? [])]) {
-    if (reduce) p.animate([{ opacity: 0, offset: 0 }], { duration: FADE, delay, easing: "ease", fill: "backwards" });
+    if (reduce) out.push(p.animate([{ opacity: 0, offset: 0 }], { duration: FADE, delay, easing: "ease", fill: "backwards" }));
     // pathLength is 1: a dash of 1 shifted by a hair over 1 shows nothing, not even a round cap
-    else p.animate([{ strokeDasharray: "1 2", strokeDashoffset: "1.01" }, { strokeDasharray: "1 2", strokeDashoffset: "0" }], { duration: DRAW, delay, easing: LINE_EASE, fill: "backwards" });
+    else out.push(p.animate([{ strokeDasharray: "1 2", strokeDashoffset: "1.01" }, { strokeDasharray: "1 2", strokeDashoffset: "0" }], { duration: ms, delay, easing: LINE_EASE, fill: "backwards" }));
   }
   const port = "a:" + (path.dataset.up || key);
-  if (boot || !seenPorts.has(port)) host.value?.querySelectorAll(`.fport[data-k="${CSS.escape(port)}"], .fpo[data-o="${CSS.escape(port)}"]`).forEach((c) => c.animate([{ opacity: 0, offset: 0 }], { duration: 120, delay, fill: "backwards" }));
+  if (!seenPorts.has(port)) host.value?.querySelectorAll(`.fport[data-k="${CSS.escape(port)}"], .fpo[data-o="${CSS.escape(port)}"]`).forEach((c) => out.push(c.animate([{ opacity: 0, offset: 0 }], { duration: 120, delay, fill: "backwards" })));
+  return out;
 }
-const depthOf = (id: string): number => { if (id === ROOT_ID()) return 0; const qb = quietUp.get(id); if (qb) return depthOf(qb) + 1; let d = 1, k = id; while (link.has(k) && link.get(k)!.up !== ROOT_ID()) { k = link.get(k)!.up; d++; } return d; };
 
 // ---------- lines: from the places drawn this frame ----------
-const link = new Map<string, { up: string; pts: Pt[]; rg: string }>();
+type Links = Map<string, { up: string; pts: Pt[]; rg: string }>;
+const link: Links = new Map();
 // a quiet fold has no link of its own (its line is an extra); its boss sets when it comes in on load
 const quietUp = new Map<string, string>();
 const chainOf = (n: string) => { const c = [n]; while (link.has(c[0])) c.unshift(link.get(c[0])!.up); return c; };
 const box = (id: string): Place | null => cur.get(id) ?? null;
-const fiberGeo = computed(() => {
-  void frame.value; void nodesRef.value;
-  link.clear(); quietUp.clear(); const extra: { key: string; pts: Pt[]; rg: string }[] = [];
+/** The lines between the places `box` gives: into `link` the line to each node from its boss, into `quietUp` the boss of
+ *  each quiet fold, whose lines it returns. */
+function routes(box: (id: string) => Place | null, link: Links, quietUp: Map<string, string>) {
+  const extra: { key: string; pts: Pt[]; rg: string }[] = [];
   const d = showDir.value ? box(ROOT_ID()) : null;
   for (const { r, head } of tree.value) {
     const hb = box(head.id); if (!hb) continue;
@@ -349,6 +391,11 @@ const fiberGeo = computed(() => {
     };
     walk(head, head.id, hb);
   }
+  return extra;
+}
+const fiberGeo = computed(() => {
+  void frame.value; void nodesRef.value;
+  link.clear(); quietUp.clear(); const extra = routes(box, link, quietUp);
   return { links: [...link.entries()].map(([key, l]) => ({ key, pts: l.pts, rg: l.rg })), extra };
 });
 
@@ -444,8 +491,8 @@ watch(paths, (now, was) => {
   if (!booted || !lit.value || !was) return; // until the first draw is lit, lines come in with their cards (enter), never on their own
   const had = new Set(was.map((p) => p.key)), keys = new Set(now.map((p) => p.key));
   // a new line to a card that was already there (the director arrives: the trunks appear) draws too, after its boss is in
-  const late = now.filter((p) => !had.has(p.key) && !entering.has(p.key)).map((p) => [p.key, entering.has(p.up) ? enterAfter + IN : 0] as const);
-  if (late.length) void nextTick(() => { for (const [k, delay] of late) draw(k, delay); });
+  const late = now.filter((p) => !had.has(p.key) && !entering.has(p.key)).map((p) => [p.key, entering.has(p.up) ? enterAfter + PLAN.card : 0] as const);
+  if (late.length) void nextTick(() => { for (const [k, delay] of late) draw(k, delay, PLAN.line); });
   const out = was.filter((p) => !keys.has(p.key)); if (!out.length) return;
   const gs = out.map((p) => ({ key: "g" + ghostN++, d: p.d, th: p.th })), ks = new Set(gs.map((x) => x.key));
   ghosts.value = [...ghosts.value, ...gs];
@@ -476,7 +523,7 @@ const route = computed<Pt[] | null>(() => {
   const f = flight.value; void fiberGeo.value; if (!f) return null;
   const a = byName.value.get(f.from), b = byName.value.get(f.to); if (!a || !b) return null;
   const ca = chainOf(a.id), cb = chainOf(b.id); let i = 0; while (i < ca.length && i < cb.length && ca[i] === cb[i]) i++;
-  if (!ca.every((n, j) => j === 0 || link.has(n)) && ca.length < 2 && a.name !== ROOT) return null;
+  if (!ca.every((n, j) => j === 0 || link.has(n)) && ca.length < 2 && a.name !== directorName()) return null;
   const pts: Pt[] = [];
   for (let j = ca.length - 1; j >= i; j--) { const l = link.get(ca[j]); if (l) pts.push(...[...l.pts].reverse()); }
   for (let j = i; j < cb.length; j++) { const l = link.get(cb[j]); if (l) pts.push(...l.pts); }
@@ -525,40 +572,27 @@ watch([() => live.value.length > 0, () => teams.list.length], ([has, tn]) => {
 // One layout pass per change. The structure (who hangs where) and the measured heights both feed it; a height change is
 // handled in the same frame Vue Flow measured it (its ResizeObserver runs after layout and before paint).
 const structSig = computed(() => [ready.value, CW.value, showDir.value, ROOT_ID(), ...tree.value.map((t) => { const s = (n: TNode): string => n.id + "(" + n.kids.map(s).join(",") + ")"; return s(t.head); })].join("|"));
-const heightSig = computed(() => vf.getNodes.value.map((n) => n.id + ":" + Math.round(n.dimensions.height * 2)).join("|"));
-let booting = false;
-/** First open, and every open after the map was rebuilt (a tab switch, 2D/3D, a route back): place the nodes at estimated
- *  heights, let Vue Flow measure them, then lay out for real and fade everything in, cards first and each line after its card. */
-function boot() {
-  if (booted || booting || !ready.value || !host.value) return;
-  booting = true; relayoutBare();
-  void nextTick(() => requestAnimationFrame(() => { booting = false; relayout(); void nextTick(() => { enter(vf.getNodes.value.map((n) => n.id), true); lit.value = true; }); }));
-}
-watch(structSig, () => {
-  if (!ready.value) return;
-  if (!booted) { boot(); return; } // before the host is mounted this waits for onMounted: placing nodes with no host drew a bare, unmeasured map
-  relayout(!userView);
-}, { immediate: true });
-watch(heightSig, () => { if (booted) relayout(); });
-/** Places the nodes once (no camera, no motion), so Vue Flow can render and measure them. */
-function relayoutBare() {
-  const h = host.value; if (!h) return;
-  const cw = CW.value, ln = (t: TNode): LNode => ({ id: t.id, w: cw, h: EST[t.kind], kids: t.kids.map(ln) });
-  const m = layoutMap(showDir.value ? { id: ROOT_ID(), w: cw, h: EST.dir, kids: [] } : null, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), 1.8, narrow.value);
-  const next = places(m, () => ({ w: cw, h: 0 }), showDir.value ? ROOT_ID() : null);
-  guessed = new Set(m.at.keys()); syncNodes(next); moveTo(next, true);
-}
+// a team's field is left out: its size is what the layout gives it, so it would call for a layout on every frame of a move
+const heightSig = computed(() => vf.getNodes.value.filter((n) => n.data.k !== "field").map((n) => n.id + ":" + Math.round(n.dimensions.height * 2)).join("|"));
+// First open, and every open after the map was rebuilt (a tab switch, 2D/3D, a route back): the same layout as any later
+// change. The nodes mount unseen, Vue Flow measures them, then they are placed and the draw runs.
+watch(structSig, () => relayout(booted && !userView), { immediate: true }); // before the host is mounted this waits for onMounted
+watch(heightSig, () => relayout());
 
 let ro: ResizeObserver | null = null, timer = 0;
 // a sidebar fold (sidebar.ts) re-fits at once, so the new picture the transition shows is already in place. Any other
 // resize, a chat split opening or closing included, glides to the new fit once the size has settled (soon): fitting
 // at once during the split aimed at a size the pane was still passing through and covered most of the way in ~80 ms.
-const resized = () => { needFit = true; if (document.documentElement.dataset.sideAnim) { relayout(); } else soon(); };
+const resized = () => {
+  // the observer's first call, and any call that brings no new size, changes nothing: the first open fits by itself
+  const h = host.value; if (!booted || !h || (h.clientWidth === W.value && h.clientHeight === H.value)) return;
+  needFit = true; if (document.documentElement.dataset.sideAnim) { relayout(); } else soon();
+};
 // glides: a selection that opens the chat lands here 120 ms in, and a plain relayout cut the split's camera glide short
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { relayout(true); }, 120); };
 watch([layoutKey, teamsKey, () => props.selected, () => props.cover], () => { if (booted) soon(); });
-onMounted(() => { applyDots(); boot(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
-onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
+onMounted(() => { applyDots(); relayout(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
+onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(waitT); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
 const pick = (id: string) => { if (!panned) emit("select", id); };
 /** A team is selectable on its name card and its field; cards inside keep their own click. */
 const pickTeam = (id: string) => { if (panned || id === "open") return; emit("select", "team:" + id); };
@@ -612,6 +646,8 @@ provide(MAP, {
    cards carry their own hover and click, so they take the pointer back (a drag on a card still pans: the pane hears it). */
 .fst :deep(.vue-flow__node){pointer-events:all!important}
 .fst :deep(.vue-flow__node.fm-gone){pointer-events:none!important}
+/* a node that is mounted to be measured: unseen until its draw starts */
+.fst :deep(.vue-flow__node.fm-new>*){opacity:0}
 /* a leaving card waits for its line to go, then fades and shrinks a little */
 .fst :deep(.vue-flow__node.fm-gone>*){animation:fm-out .2s cubic-bezier(.22,1,.36,1) .18s forwards}
 @keyframes fm-out{to{opacity:0;transform:scale(.96)}}

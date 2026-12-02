@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- DEV ONLY (not part of the build): the agent globe alone on a page, for scripts/globe-frames.mjs. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="color-scheme" content="dark light" />
+  <link rel="icon" href="data:," />
+  <title>agent globe: state changes</title>
+  <style>
+    html,body{margin:0;height:100%;background:var(--an-bg);color:var(--an-ink);font:13px system-ui}
+    main{display:flex;height:100%;align-items:center;justify-content:center}
+    #card{display:flex;align-items:center;gap:14px;padding:16px 20px;border-radius:var(--an-radius-card);background:var(--an-card);border:1px solid var(--an-line)}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="./globe-scratch.ts"></script>
+</body>
+</html>

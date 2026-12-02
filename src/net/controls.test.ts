@@ -190,6 +190,7 @@ describe("routes", () => {
     expect(getTeam("ctl-team")!.state).toBe("archived"); expect(getTeam("ctl-shared")!.state).toBe("active");
   });
   test("root cannot be stopped or closed from the panel; the message shows as from admin", async () => {
+    rt.createAgent({ name: "root", job: "director", by: "test", kind: "member" }); // its row says director + protected (roles.ts)
     for (const p of ["/stop", "/despawn"]) expect((await app.request(`/api/v1/agentnet/agents/root${p}`, { method: "POST" })).status).toBe(403);
     expect(rt.nameMap().get("@panel")).toBe("admin");
   });
