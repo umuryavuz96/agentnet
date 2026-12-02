@@ -150,5 +150,17 @@ button.agc:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 :is(.ac-md .md-table,.ub-table) .refs .cx-chip{top:0;margin:0}
 :is(.ac-md .md-table,.ub-table) .ttl2{display:block;color:var(--ink)}
 :is(.ac-md .md-table,.ub-table) .sub{display:block;margin-top:6px;color:var(--muted);font-size:12.5px}
+/* line breaks and lists made from a cell's <br> and bullet lines (tableCell.ts) */
+:is(.ac-md .md-table,.ub-table) td ul{margin:4px 0 0;padding-left:18px}
+:is(.ac-md .md-table,.ub-table) td li + li{margin-top:3px}
+:is(.ac-md .md-table,.ub-table) td li::marker{color:var(--muted)}
 /* a narrow chat gives the cells less room, so the words keep their width */
 @media (max-width:600px){:is(.ac-md .md-table,.ub-table) :is(th,td){padding-left:10px;padding-right:10px}:is(.ac-md .md-table,.ub-table) td:first-child:has(> .refs){width:55%}}
+
+/* A chat table may grow past the lane (the feed list is a container, Feed.vue): as wide as its content, at least the
+   body, at most the pane less the row's gutter, centred on the body. Text, cards and other blocks keep the lane. A table
+   wider than that scrolls inside its own box. Tables inside a card keep the card's width. */
+@container (min-width:0px){
+  :is(.words .ac-md > .md-table,.words .ub-table):not(:is(.ub-card,.ub-sec) *){position:relative;left:50%;translate:-50% 0;width:max-content;min-width:100%;max-width:calc(100cqw - 46px)}
+  :is(.words .ac-md > .md-table,.words .ub-table) :is(td){min-width:7ch}
+}

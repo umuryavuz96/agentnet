@@ -15,10 +15,13 @@ afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true 
 const run = (main, options = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "agentnet-start-test-"));
   dirs.push(dir);
-  cpSync(src, join(dir, "src"), { recursive: true });
-  writeFileSync(join(dir, "src", "main.js"), main);
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "start-check-test", main: "src/start.js" }));
-  return startCheck(electron, { args: [dir], seconds: 30, ...options });
+  // laid out like the repository: desktop/src beside src/core/defaults.json, which the server's address is read from
+  const app = join(dir, "desktop");
+  cpSync(src, join(app, "src"), { recursive: true });
+  cpSync(join(import.meta.dir, "..", "..", "src", "core", "defaults.json"), join(dir, "src", "core", "defaults.json"));
+  writeFileSync(join(app, "src", "main.js"), main);
+  writeFileSync(join(app, "package.json"), JSON.stringify({ name: "start-check-test", main: "src/start.js" }));
+  return startCheck(electron, { args: [app], seconds: 30, ...options });
 };
 
 /** A main process that serves one page on the run's port and loads it. */
