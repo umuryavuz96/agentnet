@@ -411,8 +411,6 @@ function upgradeMatch($: $, ev: Json, r: { result?: unknown; deny?: string; isEr
 /** What runs now, for the chat's activity line: the spans open in the main loop (hooks, the model's step, tools, a
  *  compaction). Every post carries the whole set and a rising number, so a late post never brings an ended span back. */
 const ACT = { spans: new Map<string, Json>(), boot: String(Date.now()), seq: 0, n: 0, told: "[]" };
-/** A hook shorter than this is never said: most take a few ms and run around every tool call. */
-const HOOK_SHOW_MS = 300;
 function actSend($: $) {
   const spans = [...ACT.spans.values()], now = JSON.stringify(spans);
   if (!S.token || now === ACT.told) return;
@@ -421,13 +419,13 @@ function actSend($: $) {
 }
 function actStart($: $, id: string, span: Json) { ACT.spans.set(id, { id, since: Date.now(), ...span }); actSend($); }
 function actEnd($: $, id: string) { if (ACT.spans.delete(id)) actSend($); }
-/** Runs the hooks of one classic event and says so if they take longer than HOOK_SHOW_MS. A subagent's are not said. */
+/** Runs the hooks of one classic event and says so at once, whatever their time: the service shows the span only when a hook is configured for the event and tool (activity.ts). A subagent's are not said. */
 async function timed<R>($: $, event: string, e: object, run: () => Promise<R>): Promise<R> {
   const x = e as { agent_id?: unknown; agentId?: unknown };
   if (!S.token || x.agent_id || x.agentId) return run();
   const id = `hook:${++ACT.n}`;
-  ACT.spans.set(id, { id, since: Date.now(), kind: "hook", event });
-  $.clock.after(HOOK_SHOW_MS, () => { if (ACT.spans.has(id)) actSend($); });
+  const tool = (e as { tool_name?: unknown; tool?: unknown }).tool_name ?? (e as { tool?: unknown }).tool; // Claude Code names it tool_name
+  actStart($, id, { kind: "hook", event, ...(typeof tool === "string" && tool ? { tool } : {}) });
   try {
     const r = await run();
     // a hook that said no: the map card says so until the next call or turn (activity.ts, kind "block")

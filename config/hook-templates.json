@@ -297,6 +297,20 @@
     "starter": true
   },
   {
+    "id": "auto-compact",
+    "name": "Compact this session by itself",
+    "about": "Compacts this session by itself when its context passes 300,000 tokens (set AGENTNET_COMPACT_AT to change it), at the end of a turn. It shows a short notice, then types /compact with a keep-list (open tasks, running agents, decisions, pending questions, files changed) into this session's own tmux pane. At most once per session every 20 minutes. Does nothing outside tmux.",
+    "category": "Session",
+    "event": "Stop",
+    "matcher": null,
+    "command": "python3 \"{{AGENTNET_DIR}}/hooks/auto-compact.py\"",
+    "timeout": 10,
+    "risk": "writes",
+    "requirements": ["python3", "tmux"],
+    "source": { "name": "agentnet (ships with agentnet)", "url": "https://code.claude.com/docs/en/hooks" },
+    "starter": false
+  },
+  {
     "id": "git-checkpoint-on-stop",
     "name": "Save a git checkpoint after each turn",
     "about": "When tracked files changed, saves them as a git stash entry after each turn without touching your files, so you can go back with git stash apply.",

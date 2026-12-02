@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -29,7 +29,7 @@ const send = (method: string, body?: unknown) => ({ method, headers: { "Content-
 test("shipped templates load, each declared risk equals the derived one, commands stay under 1 KB", async () => {
   const { templates, deriveRisk } = await import("./hook-templates");
   const t = templates();
-  expect(t.length).toBe(25);
+  expect(t.length).toBe(26);
   for (const e of ["PreCompact", "SessionEnd", "SubagentStop", "UserPromptSubmit"]) expect(t.some((x) => x.event === e)).toBe(true);
   // a script template's risk lives in the script, so only inline commands are checked against the derived risk
   for (const x of t.filter((x) => !x.own)) { expect(deriveRisk(x.command)).toBe(x.risk); expect(x.command.length).toBeLessThanOrEqual(1024); }
@@ -183,6 +183,29 @@ test("context-size warning speaks only above 150k tokens, once per session per 2
   expect(out(c, { transcript_path: tr, session_id: "s1" })).toBe(""); // already warned this session
   expect(out(c, { transcript_path: join(d, "none") })).toBe("");
 });
+test("auto-compact: silent outside tmux and under 300k; over it, a notice and /compact + keep-list to its own pane, once per 20 min", async () => {
+  const { templates } = await import("./hook-templates");
+  const t = templates().find((x) => x.id === "auto-compact")!;
+  expect(t.event).toBe("Stop"); expect(t.own).toBe(true); expect(t.requirements).toContain("tmux");
+  const log = join(d, "fake-tmux.log"), fake = join(d, "fake-tmux.sh"); // a recording stand-in: no real tmux anywhere
+  writeFileSync(fake, `#!/bin/sh\necho "$@" >> "${log}"\n`); chmodSync(fake, 0o755);
+  const tr = join(d, "ac.jsonl"), line = (n: number) => JSON.stringify({ message: { usage: { input_tokens: 10, cache_read_input_tokens: n, cache_creation_input_tokens: 0 } } });
+  const run = (sid: string, env: Record<string, string>) => Bun.spawnSync(["sh", "-c", t.command], { env: { PATH: process.env.PATH!, AGENTNET_HOME: join(d, "home"), AGENTNET_TMUX: fake, AGENTNET_COMPACT_DELAY: "0", ...env }, stdin: new TextEncoder().encode(JSON.stringify({ transcript_path: tr, session_id: sid })) });
+  const sent = async () => { await Bun.sleep(1600); return existsSync(log) ? readFileSync(log, "utf8") : ""; };
+  writeFileSync(tr, [line(1000), line(310000)].join("\n") + "\n");
+  const r0 = run("a1", {}); expect(r0.exitCode).toBe(0); expect(r0.stdout.toString()).toBe(""); // no $TMUX_PANE: nothing
+  expect(await sent()).toBe("");
+  writeFileSync(tr, [line(310000), line(1000)].join("\n") + "\n");
+  expect(run("a2", { TMUX_PANE: "%7" }).stdout.toString()).toBe(""); // under the threshold
+  writeFileSync(tr, [line(1000), line(310000)].join("\n") + "\n");
+  const r1 = run("a3", { TMUX_PANE: "%7" });
+  expect(r1.exitCode).toBe(0); expect(JSON.parse(r1.stdout.toString()).systemMessage).toContain("310k tokens");
+  const got = await sent();
+  expect(got).toContain("send-keys -t %7 -l /compact Keep: open tasks and their next steps, running background agents, decisions made, pending questions to the owner, files changed. Drop finished work details, logs and screenshots.");
+  expect(got).toContain("send-keys -t %7 Enter");
+  expect(run("a3", { TMUX_PANE: "%7" }).stdout.toString()).toBe(""); // already compacted this session in the last 20 min
+  expect(run("a4", { TMUX_PANE: "%7", AGENTNET_COMPACT_AT: "400000" }).stdout.toString()).toBe(""); // threshold from env
+});
 test("git checkpoint stores one stash per change and leaves the files alone", async () => {
   const { templates } = await import("./hook-templates");
   const c = templates().find((t) => t.id === "git-checkpoint-on-stop")!.command, r = join(d, "repo");
@@ -209,7 +232,7 @@ test("{{AGENTNET_DIR}} resolves to the install dir, quoted safely; own templates
   expect(resolveCommand('python3 "{{AGENTNET_DIR}}/hooks/x.py"', "/opt/agent net")).toBe('python3 "/opt/agent net/hooks/x.py"');
   expect(resolveCommand('"{{AGENTNET_DIR}}"', '/a"b$c`d\\e')).toBe('"/a\\"b\\$c\\`d\\\\e"');
   const own = templates().filter((t) => t.own);
-  expect(own.map((t) => t.id).sort()).toEqual(["agentnet-skill-router", "agentnet-task-guard", "agentnet-triage", "agentnet-usage-guard", "context-size-warning"]);
+  expect(own.map((t) => t.id).sort()).toEqual(["agentnet-skill-router", "agentnet-task-guard", "agentnet-triage", "agentnet-usage-guard", "auto-compact", "context-size-warning"]);
   for (const t of own) {
     expect(t.command).not.toContain("{{");
     expect(t.command).toContain(installDir());

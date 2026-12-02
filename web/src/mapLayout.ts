@@ -12,7 +12,9 @@
 import { GRID } from "./mapGrid";
 
 export type Pt = [number, number];
-export interface Box { x: number; y: number; w: number; h: number }
+/** A card's box. A drawn one also carries `bus`, the drop from its bottom to the row its lines turn on, and `mid`, where a
+ *  trunk meets it from its left: both are tweened with the box, so a line never steps along the grid while a size changes. */
+export interface Box { x: number; y: number; w: number; h: number; bus?: number; mid?: number }
 export interface LNode { id: string; w: number; h: number; dock?: number; kids: LNode[] }
 
 export const INDENT = 2 * GRID; // reports sit this far right of their boss
@@ -28,6 +30,9 @@ const up = (v: number) => Math.ceil(v / GRID - 1e-9) * GRID;
 export const colsFor = (n: number) => (n <= 3 ? 1 : Math.ceil(Math.sqrt(n)));
 /** The first grid row under a box whose bottom is at `bottom`, at least half a cell below it. */
 export const busY = (bottom: number) => up(bottom + GRID / 2);
+const busOf = (a: Box) => (a.bus == null ? busY(a.y + a.h) : a.y + a.h + a.bus);
+/** Where a trunk meets a box of width `w`, from its left edge: the grid line at its middle. */
+const midOf = (a: Box) => a.mid ?? up(a.w / 2 - GRID / 2);
 
 interface Sub { w: number; h: number; at: Map<string, Pt> }
 /** A node and every report under it, placed relative to the node's top left. */
@@ -49,12 +54,12 @@ export function subtree(n: LNode): Sub {
 
 /** A tree line from a boss box to a report box, from where both are drawn right now (so it follows them every frame). */
 export function treeRoute(a: Box, b: Box, dock = DOCK): Pt[] {
-  const sx = a.x + SPINE, bus = busY(a.y + a.h), lane = b.x - GRID, dy = b.y + dock;
+  const sx = a.x + SPINE, bus = busOf(a), lane = b.x - GRID, dy = b.y + dock;
   return clean([[sx, a.y + a.h], [sx, bus], [lane, bus], [lane, dy], [b.x, dy]]);
 }
 /** The trunk from the director to a team's name card; `via` is the gutter a lower row comes down, `turn` the row it turns on. */
 export function trunkRoute(d: Box, t: Box, via: number | null, turn: number | null): Pt[] {
-  const cx = d.x + up(d.w / 2 - GRID / 2), dx = t.x + up(t.w / 2 - GRID / 2), bus = busY(d.y + d.h);
+  const cx = d.x + midOf(d), dx = t.x + midOf(t), bus = busOf(d);
   return clean(via == null || turn == null ? [[cx, d.y + d.h], [cx, bus], [dx, bus], [dx, t.y]] : [[cx, d.y + d.h], [cx, bus], [via, bus], [via, turn], [dx, turn], [dx, t.y]]);
 }
 /** Drops repeated points and points in the middle of a straight run. */
@@ -110,4 +115,25 @@ export function layoutMap(dir: LNode | null, teams: Team[], aspect: number, narr
     placed.push(here); y += r.h + BLOCK_GAP;
   });
   return { at, fields, via, w: W, h: up(best.h) };
+}
+
+/** A node as drawn: its box and everything its lines are worked out from. A team's name card also holds the gutter (`vx`)
+ *  and the row (`vy`) its trunk comes down by; with no gutter they are the trunk's own last bend, so a gutter that comes
+ *  or goes slides out of the straight route and back into it. */
+export interface Place extends Required<Box> { vx: number; vy: number }
+export function places(m: MapOut, size: (id: string) => { w: number; h: number }, dir: string | null): Map<string, Place> {
+  const out = new Map<string, Place>();
+  for (const [id, [x, y]] of m.at) { const { w, h } = size(id), b = { x, y, w, h }; out.set(id, { ...b, bus: busY(y + h) - y - h, mid: midOf(b), vx: 0, vy: 0 }); }
+  const d = dir ? out.get(dir) : undefined;
+  for (const [team, v] of m.via) { const t = out.get("rg:" + team); if (t) { t.vx = v?.x ?? t.x + t.mid; t.vy = v?.turn ?? (d ? busOf(d) : 0); } }
+  for (const [id, f] of m.fields) out.set("f:" + id, { ...f, bus: 0, mid: 0, vx: 0, vy: 0 });
+  return out;
+}
+const KEYS = ["x", "y", "w", "h", "bus", "mid", "vx", "vy"] as const;
+export const samePlace = (a: Place, b: Place) => KEYS.every((k) => a[k] === b[k]);
+/** The place `e` (0 to 1) of the way from `a` to `b`. */
+export function lerpPlace(a: Place, b: Place, e: number): Place {
+  const p = { ...b };
+  for (const k of KEYS) p[k] = a[k] + (b[k] - a[k]) * e;
+  return p;
 }

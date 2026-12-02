@@ -20,7 +20,7 @@ export function groupHooks(hooks: readonly HookInfo[]): HookGroup[] {
     return {
       key, source: first.source, plugin: first.plugin, readOnly: first.readOnly, name: first.name, about: first.about, entries: es, timeout: first.timeout,
       events: [...new Set(es.map((h) => h.event))].sort((a, b) => rank(a) - rank(b)),
-      enabled: es.every((h) => h.enabled), logged: es.some((h) => !!h.log),
+      enabled: es.every((h) => h.enabled), logged: es.some((h) => !!h.log || h.runs > 0),
       runs: es.reduce((a, h) => a + h.runs, 0), failures: es.reduce((a, h) => a + h.failures, 0),
       avgMs: w ? timed.reduce((a, h) => a + h.avgMs! * h.runs, 0) / w : null,
       p95Ms: es.some((h) => h.p95Ms != null) ? Math.max(...es.map((h) => h.p95Ms ?? 0)) : null,

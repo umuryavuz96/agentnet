@@ -13,6 +13,7 @@ import { ROOT, dir } from "../core/config";
 import { allowOwnerPath, assertInHome } from "../core/paths";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
+import { seenOf } from "./hookRuns";
 import { HookInputError, templates, validateHook, type HookSpec, type HookTemplate } from "./hook-templates";
 
 export interface RawHook { type?: string; command?: string; timeout?: number; [k: string]: unknown }
@@ -79,10 +80,18 @@ const EVENT_ABOUT: Record<string, string> = {
 export const hookId = (event: string, matcher: string | null, command: string) => createHash("sha1").update(`${event}\0${matcher ?? ""}\0${command}`).digest("hex").slice(0, 10);
 /** Split a shell-ish command on spaces, honouring single and double quotes (quotes are dropped). */
 const tokens = (cmd: string): string[] => [...cmd.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
+const ENV_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const INTERP = /^(node|bun|python3?|bash|sh)$|\/(python3?|node|bun|bash|sh)$/;
 /** The script a hook command runs: the first token after the interpreter that looks like a path or a script file. Args after it never win. */
 export const scriptOf = (cmd: string): string => {
-  const w = tokens(cmd.trim()).filter((x) => x && !INTERP.test(x));
+  // leading `VAR=value` words are the environment of the command, not its script (AGENTNET_BIN="/x/bin/agentnet" python3 triage.py)
+  const all = tokens(cmd.trim()); let i = 0;
+  while (i < all.length - 1 && ENV_WORD.test(all[i]!)) {
+    const q = /=(["'])(?!.*\1$)/.exec(all[i]!)?.[1]; // an open quote: the value has spaces, so it runs to the word that closes it
+    i++;
+    if (q) while (i < all.length - 1 && !all[i - 1]!.endsWith(q)) i++;
+  }
+  const w = all.slice(i).filter((x) => x && !INTERP.test(x));
   return w.find((x) => !x.startsWith("-") && (x.includes("/") || /\.(js|ts|py|sh|mjs|cjs)$/.test(x))) ?? w[w.length - 1] ?? cmd;
 };
 
@@ -99,6 +108,12 @@ function writeParked(p: Parked[], s: Scope = "agentnet") { assertInHome(PARKED(s
 // ---------- logs ----------
 interface LogLine { ts?: string; ms?: number; latency_ms?: number; err?: unknown; error?: unknown; dry?: boolean; test?: boolean; skip?: boolean; reason?: string; p?: string; ack?: string; route?: string; kind?: string; agent?: string }
 export { readLog as readHookLog };
+/** Stats for a hook with no log file of its own, from the runs the chat feed saw in Claude Code's transcripts (hookRuns.ts). A generic name is never pooled. */
+const seenStats = (name: string): { runs: number; failures: number; avgMs: number | null; p95Ms: number | null; lastAt: number | null; recent: HookRun[] } | null => {
+  if (name === "Custom hook") return null;
+  const t = seenOf(name);
+  return t ? { ...t, recent: [] } : null;
+};
 function readLog(file: string): LogLine[] {
   try { return readFileSync(join(LOGS(), file), "utf8").split("\n").filter(Boolean).slice(-400).map((l) => { try { return JSON.parse(l) as LogLine; } catch { return {}; } }); } catch { return []; }
 }
@@ -173,14 +188,20 @@ export function onHookFire(cb: (f: HookFire) => void): () => void {
 }
 
 // ---------- list ----------
+/** The shipped template a command belongs to. An own template also matches by its script's file name, so a hook added by an older
+ *  install (another folder, another app version) still gets its name and log. */
+const templateOf = (command: string) => {
+  const all = templates(), tail = (c: string) => scriptOf(c).split("/").slice(-2).join("/"); // "hooks/triage.py"
+  return all.find((t) => t.command === command) ?? all.find((t) => t.own && tail(t.command) === tail(command));
+};
 export function listHooks(): HookInfo[] {
   const out: HookInfo[] = [];
   const mk = (event: string, matcher: string | null, h: RawHook, enabled: boolean, source: HookInfo["source"] = "agentnet", plugin: string | null = null): HookInfo => {
     const command = String(h.command ?? ""), k = catalog().find((x) => x.match.test(command));
     // an inline shell command (a template or a custom one) has no script file: name it from its template, else call it a custom hook
-    const tpl = k ? undefined : templates().find((t) => t.command === command), inline = /[;|&$<>(\n]/.test(command);
+    const tpl = k ? undefined : templateOf(command), inline = /[;|&$<>(\n]/.test(command);
     const script = tpl ? tpl.id : inline ? "custom-" + hookId(event, matcher, command) : basename(scriptOf(command));
-    const log = k?.log ?? shippedLog(tpl?.id), st = log ? logStats(log) : null;
+    const log = k?.log ?? shippedLog(tpl?.id), nm = k?.name ?? tpl?.name ?? (inline ? (plugin ? `${plugin} (${event})` : "Custom hook") : script), st = log ? logStats(log) : seenStats(nm);
     const hid = hookId(event, source === "plugin" ? plugin + "\0" + (matcher ?? "") : matcher, command), id = source === "user" ? "u" + hid : source === "plugin" ? "p" + hid : hid;
     return {
       id, source, plugin, readOnly: source === "plugin", event, matcher, command, script, timeout: typeof h.timeout === "number" ? h.timeout : null, enabled,

@@ -36,7 +36,7 @@ export function nameOf(command: string): string {
 
 // ---------- usual times ----------
 const SAMPLES = 20, SEEN = 60;
-interface Times { ms: number[]; seen: string[] }
+interface Times { ms: number[]; seen: string[]; runs?: number; fails?: number; last?: number }
 const FILE = () => join(dir("data"), "hook-times.json");
 let times: { file: string; map: Map<string, Times> } | null = null, saving = false;
 function store(): Map<string, Times> {
@@ -57,13 +57,21 @@ function save() {
   }, 1000).unref?.();
 }
 /** One finished run. `id` names it, so a transcript read twice counts once. */
-export function noteRun(name: string, ms: number, id: string) {
+export function noteRun(name: string, ms: number, id: string, state: HookState = "ok") {
   if (!name || !Number.isFinite(ms) || ms < 0) return;
   const m = store(), t = m.get(name) ?? { ms: [], seen: [] };
   if (t.seen.includes(id)) return;
+  t.runs = (t.runs ?? t.ms.length) + 1; if (state === "error" || state === "blocked") t.fails = (t.fails ?? 0) + 1; t.last = Date.now();
   t.ms = [...t.ms, Math.round(ms)].slice(-SAMPLES);
   t.seen = [...t.seen, id].slice(-SEEN);
   m.set(name, t); save();
+}
+/** What the sessions' own records say about a hook: runs seen, failures, mean and slowest-5% time, the last run. For a hook that keeps no log file. */
+export function seenOf(name: string): { runs: number; failures: number; avgMs: number; p95Ms: number; lastAt: number | null } | null {
+  const t = store().get(name);
+  if (!t?.ms.length) return null;
+  const s = [...t.ms].sort((a, b) => a - b);
+  return { runs: t.runs ?? t.ms.length, failures: t.fails ?? 0, avgMs: Math.round(t.ms.reduce((a, b) => a + b, 0) / t.ms.length), p95Ms: s[Math.min(s.length - 1, Math.floor(s.length * 0.95))]!, lastAt: t.last ?? null };
 }
 /** The middle of the last runs, else the average the hook's own log gives; undefined when never seen. */
 export function usualOf(name: string): number | undefined {
@@ -93,7 +101,7 @@ export function hookRecord(a: Record<string, any>, uuid: string): { row: HookRow
   const name = command ? nameOf(command) : String(a.hookName ?? event) || "A hook";
   const ms = typeof a.durationMs === "number" ? a.durationMs : undefined;
   const usualMs = usualOf(name); // before this run counts: "usually" is what came before it
-  if (command && ms !== undefined) noteRun(name, ms, uuid);
+  if (command && ms !== undefined) noteRun(name, ms, uuid, blocked ? "blocked" : state);
   return { use: String(a.toolUseID ?? ""), row: { id: uuid, event, name, state: blocked ? "blocked" : state, ...(command ? { command } : {}), ...(said ? { said } : {}), ...(ms !== undefined ? { ms } : {}), ...(usualMs !== undefined ? { usualMs } : {}), ...(typeof a.exitCode === "number" ? { exit: a.exitCode } : state === "blocked" ? { exit: 2 } : {}) } };
 }
 /** The durations of a turn's Stop hooks (`system` / `stop_hook_summary`). */

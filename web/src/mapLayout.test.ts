@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GRID } from "./mapGrid";
-import { colsFor, layoutMap, subtree, treeRoute, trunkRoute, type Box, type LNode } from "./mapLayout";
+import { busY, colsFor, layoutMap, lerpPlace, places, subtree, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "./mapLayout";
 
 const card = (id: string, kids: LNode[] = [], h = 197): LNode => ({ id, w: 320, h, kids });
 const onGrid = (v: number) => Math.abs(v / GRID - Math.round(v / GRID)) < 1e-9;
@@ -77,5 +77,54 @@ describe("map layout", () => {
     const teams = ["A", "B", "C"].map((id) => ({ id, root: card("h" + id, [card("x" + id)], 80) }));
     const m = layoutMap(null, teams, 0.5, true);
     expect(new Set([...m.fields.values()].map((f) => f.y)).size).toBe(3);
+  });
+});
+
+// Owner, Telegram 10408: "if any sizing changes the arrows are not animating but snapping".
+describe("lines move with a change of size, with no jump", () => {
+  /** How far a drawn line moved: the largest distance from a point of one polyline to the other, both ways. */
+  const walk = (p: Pt[]) => p.slice(1).flatMap((q, i) => { const [x, y] = p[i], n = Math.max(1, Math.ceil(Math.hypot(q[0] - x, q[1] - y) / 2)); return Array.from({ length: n + 1 }, (_, j): Pt => [x + ((q[0] - x) * j) / n, y + ((q[1] - y) * j) / n]); });
+  const moved = (a: Pt[], b: Pt[]) => { const one = (m: Pt[], n: Pt[]) => Math.max(...m.map(([x, y]) => Math.min(...n.map((q) => Math.hypot(q[0] - x, q[1] - y))))); return Math.max(one(walk(a), walk(b)), one(walk(b), walk(a))); };
+  const STEPS = 24;
+  test("the row a line turns on moves evenly while the boss grows (it does not step along the grid)", () => {
+    const b: Box = { x: 400, y: 320, w: 320, h: 200 }, from = 197, to = 261;
+    let was: Pt[] | null = null;
+    for (let i = 0; i <= STEPS; i++) {
+      const e = i / STEPS, h = from + (to - from) * e, bus = (busY(from) - from) * (1 - e) + (busY(to) - to) * e;
+      const pts = treeRoute({ x: 0, y: 0, w: 320, h, bus }, b);
+      expect(pts[0]).toEqual([20, h]);
+      if (was) expect(moved(was, pts)).toBeLessThanOrEqual(4);
+      was = pts;
+    }
+  });
+  test("every line follows from one layout to the next: card heights, a new row of teams and its gutter", () => {
+    const team = (id: string, n: number, h: number): LNode => card("rg:" + id, [card("l" + id, Array.from({ length: n }, (_, i) => card(id + i, [], h)), h)], 80);
+    const teams = (h: number) => [team("A", 5, h), team("B", 3, h), team("C", 2, h)].map((root) => ({ id: root.id.slice(3), root }));
+    const heights = new Map<string, number>(), of = (h: number, aspect: number) => {
+      const dir = card("dir", [], h + 33), t = teams(h), m = layoutMap(dir, t, aspect);
+      for (const n of [dir, ...t.flatMap((x) => all(x.root))]) heights.set(n.id, n.h);
+      return places(m, (id) => ({ w: 320, h: heights.get(id)! }), "dir");
+    };
+    const a = of(197, 3.2), b = of(261, 0.3); // wide: one row, no gutter; tall: rows, trunks come down a gutter
+    expect(a.get("rg:C")!.y).toBe(a.get("rg:A")!.y);
+    expect(b.get("rg:C")!.y).toBeGreaterThan(b.get("rg:A")!.y);
+    const routes = (at: Map<string, Place>) => {
+      const out: [string, Pt[]][] = [];
+      for (const { root } of teams(0)) {
+        const head = at.get(root.id)!, down = (n: LNode) => n.kids.forEach((k) => { out.push([k.id, treeRoute(at.get(n.id)!, at.get(k.id)!)]); down(k); });
+        out.push([root.id, trunkRoute(at.get("dir")!, head, head.vx, head.vy)]); down(root);
+      }
+      return new Map(out);
+    };
+    const step = Math.max(...[...a].map(([id, p]) => { const q = b.get(id)!; return Math.max(...(["x", "y", "w", "h", "vx", "vy"] as const).map((k) => Math.abs(q[k] - p[k]))); })) / STEPS;
+    let was = routes(a);
+    for (let i = 1; i <= STEPS; i++) {
+      const at = new Map([...a].map(([id, p]) => [id, lerpPlace(p, b.get(id)!, i / STEPS)])), now = routes(at);
+      for (const [id, pts] of now) expect(moved(was.get(id)!, pts)).toBeLessThanOrEqual(3 * step + 2);
+      was = now;
+    }
+    // at rest the lines are the ones the layout draws from the final boxes
+    const m = layoutMap(card("dir", [], 294), teams(261), 0.3);
+    for (const { root } of teams(261)) { const v = m.via.get(root.id.slice(3)), h = b.get(root.id)!; expect(was.get(root.id)).toEqual(trunkRoute({ ...b.get("dir")!, bus: undefined, mid: undefined }, { ...h, mid: undefined }, v?.x ?? null, v?.turn ?? null)); }
   });
 });

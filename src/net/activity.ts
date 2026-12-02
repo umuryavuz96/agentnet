@@ -17,7 +17,7 @@ export interface Line { kind: Span["kind"]; text: string; since: number; hook?: 
 /** What the map card says about hooks: one runs, or one said no. */
 export interface MapHook { live?: HookLive & { since: number }; block?: { name: string; reason: string; since: number } }
 /** A hook as it is matched and named. */
-export interface KnownHook { event: string; command: string; name: string; avgMs?: number | null }
+export interface KnownHook { event: string; command: string; name: string; matcher?: string | null; avgMs?: number | null }
 
 const KINDS = new Set(["hook", "tool", "think", "write", "prepare", "compact", "block"]);
 const SPANS_MAX = 40;
@@ -107,15 +107,22 @@ export function runningHooks(event: string, commands: string[], hooks: KnownHook
   const usual = (h: KnownHook) => usualOf(h.name) ?? h.avgMs ?? 0;
   return [...new Set(hit.sort((a, b) => usual(b) - usual(a)).map((h) => h.name))];
 }
+/** The names of the hooks configured for an event; for the tool events only those whose matcher fits the tool (a regex on its name). */
+export function configuredFor(event: string, tool: string | undefined, hooks: KnownHook[]): string[] {
+  const toolEvent = /^(Pre|Post)ToolUse|^PermissionRequest/.test(event);
+  const fits = (m?: string | null) => { if (!toolEvent || !m || m === "*" || !tool) return true; try { return new RegExp(`^(?:${m})$`).test(tool); } catch { return true; } };
+  const usual = (h: KnownHook) => usualOf(h.name) ?? h.avgMs ?? 0;
+  return [...new Set(hooks.filter((h) => h.event === event && fits(h.matcher)).sort((a, b) => usual(b) - usual(a)).map((h) => h.name))];
+}
 /** The hooks of agentnet, the user and the plugins (hooks.ts), and the project's own settings files. */
 function knownHooks(project: string | null): KnownHook[] {
   let list: KnownHook[] = [];
   try { list = listHooks().filter((h) => h.enabled); } catch { /* no settings: nothing to name */ }
-  try { for (const h of externalHooks()?.hooks ?? []) list.push({ event: h.event, command: h.command, name: nameOf(h.command) }); } catch { /* no user file */ }
+  try { for (const h of externalHooks()?.hooks ?? []) list.push({ event: h.event, command: h.command, name: nameOf(h.command), matcher: h.matcher }); } catch { /* no user file */ }
   for (const f of project ? ["settings.json", "settings.local.json"] : []) {
     try {
-      const j = JSON.parse(readFileSync(join(project!, ".claude", f), "utf8")) as { hooks?: Record<string, { hooks?: { command?: string; statusMessage?: string }[] }[]> };
-      for (const [event, groups] of Object.entries(j.hooks ?? {})) for (const g of groups) for (const h of g.hooks ?? []) if (h.command) list.push({ event, command: h.command, name: h.statusMessage ?? scriptOf(h.command).split("/").pop()! });
+      const j = JSON.parse(readFileSync(join(project!, ".claude", f), "utf8")) as { hooks?: Record<string, { matcher?: string; hooks?: { command?: string; statusMessage?: string }[] }[]> };
+      for (const [event, groups] of Object.entries(j.hooks ?? {})) for (const g of groups) for (const h of g.hooks ?? []) if (h.command) list.push({ event, command: h.command, name: h.statusMessage ?? nameOf(h.command), matcher: g.matcher ?? null });
     } catch { /* no such file */ }
   }
   return list;
@@ -124,14 +131,17 @@ const psAll = () => { try { return Bun.spawnSync(["ps", "-axo", "pid=,ppid=,comm
 
 /** The agent's line now, or null when nothing runs. */
 export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks): Line | null {
-  const spans = state.get(agent)?.spans;
-  return spans?.length ? lineOf(spans, (event) => namesNow(agent, event, pid, project, ps, hooks)) : null;
+  const spans = state.get(agent)?.spans.filter((s) => s.kind !== "hook" || namesNow(agent, s, pid, project, ps, hooks).length);
+  return spans?.length ? lineOf(spans, (event) => namesNow(agent, spans.filter((s) => s.kind === "hook" && s.event === event).at(-1)!, pid, project, ps, hooks)) : null;
 }
 /** The hooks of `event` seen running under the agent now, kept with its span for when it ends. */
-function namesNow(agent: string, event: string, pid: number | null, project: string | null, ps: () => string, hooks: (p: string | null) => KnownHook[]): string[] {
-  const names = pid && pid > 1 ? runningHooks(event, under(ps(), pid), hooks(project)) : [];
-  const was = state.get(agent), span = was?.spans.filter((s) => s.kind === "hook" && s.event === event).at(-1);
-  if (!was || !span) return names;
+function namesNow(agent: string, span: Span, pid: number | null, project: string | null, ps: () => string, hooks: (p: string | null) => KnownHook[]): string[] {
+  const event = span.event ?? "", known = hooks(project);
+  // the hook is named from the process it runs; with no process to see (a session the user started, or a hook that ended fast) every hook configured for this event and tool is named, so a hook is shown from its first moment
+  const names = (pid && pid > 1 ? runningHooks(event, under(ps(), pid), known) : []);
+  if (!names.length) names.push(...configuredFor(event, span.tool, known));
+  const was = state.get(agent);
+  if (!was) return names;
   const k = `${agent} ${was.boot} ${span.id}`, before = seen.get(k) ?? [];
   if (!names.length) return before;
   seen.set(k, [...new Set([...before, ...names])]);
@@ -140,9 +150,9 @@ function namesNow(agent: string, event: string, pid: number | null, project: str
 /** The hook part of an agent's card: the newest running hook, else the last "no". null: nothing about hooks to say. */
 export function mapHookOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks): MapHook | null {
   const spans = state.get(agent)?.spans ?? [];
-  const run = spans.filter((s) => s.kind === "hook").at(-1);
+  const run = spans.filter((s) => s.kind === "hook" && namesNow(agent, s, pid, project, ps, hooks).length).at(-1);
   if (run) {
-    const line = lineOf([...spans.filter((s) => s.kind === "tool"), { ...run, since: Number.MAX_SAFE_INTEGER }], (event) => namesNow(agent, event, pid, project, ps, hooks));
+    const line = lineOf([...spans.filter((s) => s.kind === "tool"), { ...run, since: Number.MAX_SAFE_INTEGER }], () => namesNow(agent, run, pid, project, ps, hooks));
     return line?.hook ? { live: { ...line.hook, since: run.since } } : null;
   }
   const no = spans.filter((s) => s.kind === "block").at(-1);

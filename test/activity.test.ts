@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-act-"));
-const { activityOf, clearActivity, lineOf, runningHooks, setActivity, under } = await import("../src/net/activity");
+const { activityOf, clearActivity, configuredFor, lineOf, mapHookOf, runningHooks, setActivity, under } = await import("../src/net/activity");
 type Span = import("../src/net/activity").Span;
 
 const none = () => [] as string[];
@@ -70,5 +70,31 @@ describe("the kept state", () => {
     expect(read()).toBe("Thinking");
     clearActivity("act-1");
     expect(read()).toBeNull();
+  });
+});
+
+describe("a configured hook shows from its first moment, with or without a process to see", () => {
+  const cfg = [
+    ...HOOKS,
+    { event: "PreToolUse", command: "sleep 6; echo slow", name: "Slow probe", matcher: "Bash" },
+    { event: "PreToolUse", command: "/x/other.sh", name: "Edit guard", matcher: "Edit|Write" },
+  ];
+  test("a session the user started (no pid): the configured hook of the event and tool is named", () => {
+    setActivity("act-2", "b1", 1, [{ id: "hook:1", kind: "hook", event: "PreToolUse", tool: "Bash", since: 1 }]);
+    expect(activityOf("act-2", null, null, () => "", () => cfg)?.text).toBe("Hook: Slow probe");
+    expect(mapHookOf("act-2", null, null, () => "", () => cfg)).toMatchObject({ live: { names: ["Slow probe"], event: "PreToolUse" } });
+  });
+  test("no hook configured for the event or the tool: nothing is shown, the tool line stays", () => {
+    setActivity("act-2", "b1", 2, [{ id: "tool:1", kind: "tool", tool: "Read", since: 1 }, { id: "hook:2", kind: "hook", event: "PreToolUse", tool: "Read", since: 2 }]);
+    expect(activityOf("act-2", null, null, () => "", () => cfg)?.text).toBe("Running Read");
+    expect(mapHookOf("act-2", null, null, () => "", () => cfg)).toBeNull();
+    setActivity("act-2", "b1", 3, [{ id: "hook:3", kind: "hook", event: "Stop", since: 3 }]);
+    expect(activityOf("act-2", null, null, () => "", () => HOOKS.filter((h) => h.event !== "Stop"))).toBeNull();
+    clearActivity("act-2");
+  });
+  test("configuredFor: matcher is a whole-name regex on the tool; non-tool events ignore it", () => {
+    expect(configuredFor("PreToolUse", "Write", cfg)).toEqual(["Edit guard"]);
+    expect(configuredFor("PreToolUse", "WriteX", cfg)).toEqual([]);
+    expect(configuredFor("UserPromptSubmit", undefined, cfg)).toEqual(["Triage each prompt", "Quick one"]);
   });
 });

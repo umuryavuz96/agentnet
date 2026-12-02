@@ -222,3 +222,36 @@ test("user settings and plugin hooks are listed; a user hook toggles with a back
     expect(listHooks().find((h) => h.id === u.id)?.enabled).toBe(true);
   } finally { /* afterEach restores HOME */ }
 });
+
+test("scriptOf: leading VAR=value words are not the script (the shipped triage command)", async () => {
+  const { scriptOf } = await import("./hooks");
+  expect(scriptOf('AGENTNET_BIN="/opt/a/bin/agentnet" python3 "/opt/a/hooks/triage.py"')).toBe("/opt/a/hooks/triage.py");
+  expect(scriptOf('AGENTNET_BIN="/opt/a b/bin/agentnet" python3 "/opt/a b/hooks/triage.py"')).toBe("/opt/a b/hooks/triage.py");
+  expect(scriptOf("FOO=1 BAR=/x/y node /a/b.js")).toBe("/a/b.js");
+  expect(scriptOf("FOO=/x/y")).toBe("FOO=/x/y"); // only a env word: nothing else to name
+});
+
+test("a shipped hook added from another install folder still gets its name and log (desktop app moves)", async () => {
+  process.env.AGENTNET_HOOK_CATALOG = join(d, "none.json");
+  const f = process.env.CLAUDE_SETTINGS_FILE!;
+  writeFileSync(f, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: 'AGENTNET_BIN="/old/app/bin/agentnet" python3 "/old/app/hooks/triage.py"', timeout: 10 }] }] } }));
+  mkdirSync(process.env.AGENTNET_HOOK_LOGS!, { recursive: true });
+  writeFileSync(join(process.env.AGENTNET_HOOK_LOGS!, "triage.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ms: 90, p: "hi", route: "inline" }) + "\n");
+  const { listHooks } = await import("./hooks");
+  const h = listHooks().find((x) => x.event === "UserPromptSubmit")!;
+  expect(h).toMatchObject({ name: "Triage each prompt", script: "agentnet-triage", log: "triage.jsonl", runs: 1 });
+});
+
+test("a hook with no log file shows the runs the transcripts reported (silent hooks too)", async () => {
+  process.env.AGENTNET_HOOK_CATALOG = join(d, "none.json");
+  const home0 = process.env.AGENTNET_HOME; process.env.AGENTNET_HOME = d;
+  writeFileSync(process.env.CLAUDE_SETTINGS_FILE!, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/x/quiet-hook.sh", timeout: 5 }] }] } }));
+  const { hookRecord } = await import("./hookRuns");
+  const { listHooks } = await import("./hooks");
+  hookRecord({ type: "hook_success", hookEvent: "SessionStart", command: "/x/quiet-hook.sh", durationMs: 40, stdout: "" }, "u-1");
+  hookRecord({ type: "hook_success", hookEvent: "SessionStart", command: "/x/quiet-hook.sh", durationMs: 60, stdout: "" }, "u-2");
+  const h = listHooks().find((x) => x.script === "quiet-hook.sh")!;
+  expect(h).toMatchObject({ runs: 2, failures: 0, avgMs: 50 });
+  expect(h.lastAt).toBeGreaterThan(0);
+  process.env.AGENTNET_HOME = home0;
+});

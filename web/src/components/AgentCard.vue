@@ -169,7 +169,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard{--bg:#1e1e21;--hair:rgba(255,255,255,.1);--shl:rgba(255,255,255,.55);--she:rgba(255,255,255,.16);--spot:rgba(255,255,255,.04);--trk:rgba(255,255,255,.1);--drop:0 1px 2px rgba(0,0,0,.35),0 4px 10px -6px rgba(0,0,0,.5);--lift:0 14px 28px -14px rgba(0,0,0,.8);--acl:62%;--wash:26%;
   --hd:var(--hv-d,.22s);--he:var(--hv-e,cubic-bezier(.2,.8,.2,1));--sc:var(--off);--ac:hsl(var(--ah,212) 78% var(--acl));
   position:relative;isolation:isolate;box-sizing:border-box;width:100%;min-width:0;display:flex;flex-direction:column;gap:8px;padding:12px 14px 15px;border-radius:16px;
-  background:var(--bg);color:var(--ink);text-align:left;font:inherit;font-size:13px;cursor:pointer;transition:opacity var(--hd) var(--he)}
+  color:var(--ink);text-align:left;font:inherit;font-size:13px;cursor:pointer;transition:opacity var(--hd) var(--he)}
 :root[data-theme="light"] .fcard{--bg:#ffffff;--hair:rgba(0,0,0,.08);--shl:rgba(20,22,40,.5);--she:rgba(20,22,40,.2);--spot:rgba(20,22,40,.025);--trk:rgba(0,0,0,.08);--drop:0 1px 1px -1px rgba(0,0,0,.1),0 1px 3px rgba(0,0,0,.06);--lift:0 12px 24px -12px rgba(20,22,40,.28);--acl:52%;--wash:20%}
 [data-s="working"]{--sc:var(--on)}[data-s="waiting"]{--sc:var(--warn)}[data-s="blocked"]{--sc:var(--bad)}[data-s="setup"]{--sc:var(--on)}
 [data-s="idle"],[data-s="starting"],[data-s="stopping"],[data-s="notrunning"]{--sc:var(--off)}
@@ -185,7 +185,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard.s-waiting::after{opacity:1}
 .fcard[data-glow]::after{box-shadow:0 0 0 1.5px var(--gk),0 0 22px color-mix(in srgb,var(--gk) 45%,transparent)}
 /* depth: a hairline and a small soft shadow; a deeper one fades in on hover */
-.fsh{position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;box-shadow:0 0 0 .75px var(--hair),var(--drop);transition:opacity var(--hd) var(--he)}
+.fsh{position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;background:var(--bg);box-shadow:0 0 0 .75px var(--hair),var(--drop);transition:opacity var(--hd) var(--he)}
 .fsh::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:var(--lift);opacity:0;transition:opacity var(--hd) var(--he)}
 .fcard.hot .fsh::after{opacity:1}
 /* a soft glow of the agent's colour round a working card; it breathes on the line pulse clock (3.2 s), opacity only */
@@ -282,6 +282,11 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .acts button:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .flast{display:grid;gap:2px;min-width:0;color:var(--muted);font-size:12px;line-height:1.35}
 .flast .mono{font-family:var(--mono);overflow-wrap:anywhere}
+/* the 2D map moves the card's drawn bottom edge to a new height (--mgrow, with its lines): every layer ends there, and
+   while the edge is still above the content (data-short) the content is cut just under it */
+.fsh,.ffx,.fsheen,.fbar{bottom:calc(0px - var(--mgrow,0px))}
+.fcard::before,.fcard::after{bottom:calc(-2px - var(--mgrow,0px))}
+.fcard[data-short]{clip-path:inset(-60px -60px calc(0px - var(--mgrow) - 3px) -60px)}
 @media (prefers-reduced-motion:reduce){
   .faura,.bgi.running .bgd,.fx,.frip,.fsh::before{animation:none!important}
   .frip{display:none}

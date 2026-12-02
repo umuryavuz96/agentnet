@@ -58,7 +58,7 @@ describe("map dot grid", () => {
     expect(hw).not.toBeNull();
     expect(hw![1]).not.toMatch(/requestAnimationFrame|setTimeout|soon\(/);
     expect(src).toContain("t0 = now ? at - MOVE : at + hold; tick(at);");
-    expect(src).toMatch(/const box = \(id: string\): Box \| null => \{ const p = cur\.get\(id\)/);
+    expect(src).toContain("const box = (id: string): Place | null => cur.get(id) ?? null;");
   });
   // Owner, 2026-11-30 (root 11250): a line shows a moving light only when a real message travels along it. A line draws
   // once as its card arrives and runs back as it leaves (owner msg 10120): nothing loops.

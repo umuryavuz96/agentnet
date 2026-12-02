@@ -335,18 +335,23 @@ describe("the activity line: what the mod says runs now", () => {
     expect(said(h)[0]!.spans[0]).toMatchObject({ tool: "Read", file: "notes.md" });
     expect(said(h)[1]!.seq).toBeGreaterThan(said(h)[0]!.seq);
   });
-  test("a hook is said only when it outlasts the wait, and its end is said then", async () => {
-    const h = await start(), run = (next: () => Promise<unknown>) => h.handlers["classic.UserPromptSubmit"]![0]!(h.$, { hook_event_name: "UserPromptSubmit" }, next);
+  test("a hook is said at once, however fast it ends, and its end is said then", async () => {
+    const h = await start(), run = (next: () => Promise<unknown>, e: object = { hook_event_name: "UserPromptSubmit" }) => h.handlers["classic.UserPromptSubmit"]![0]!(h.$, e, next);
     await run(async () => ({}));
-    h.afters.splice(0).forEach((f) => f()); await settle();
-    expect(said(h)).toEqual([]); // quick: nothing was posted
+    expect(said(h).map((p) => p.spans.map((s) => s.kind))).toEqual([["hook"], []]); // quick: still said, no wait
+    h.acts.splice(0);
     let end!: () => void;
     const slow = run(() => new Promise<unknown>((r) => { end = () => r({ additionalContext: ["x"] }); }));
-    await settle(); h.afters.splice(0).forEach((f) => f()); await settle();
-    expect(said(h).at(-1)!.spans).toMatchObject([{ kind: "hook", event: "UserPromptSubmit" }]);
+    await settle();
+    expect(said(h).at(-1)!.spans).toMatchObject([{ kind: "hook", event: "UserPromptSubmit" }]); // no timer had to fire
     end();
     expect(await slow).toEqual({ additionalContext: ["x"] }); // the hooks' answer passes untouched
     expect(said(h).at(-1)!.spans).toEqual([]);
+  });
+  test("a tool hook's span names the tool, so the service can match the hook's matcher", async () => {
+    const h = await start();
+    await h.handlers["classic.PreToolUse"]![0]!(h.$, { tool_name: "Bash" }, async () => ({}));
+    expect(said(h)[0]!.spans[0]).toMatchObject({ kind: "hook", event: "PreToolUse", tool: "Bash" });
   });
   test("the model's step: thinking, then the reply as it streams, every chunk passed on", async () => {
     const h = await start();

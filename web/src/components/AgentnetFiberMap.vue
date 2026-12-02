@@ -22,7 +22,7 @@ import MapLines from "./MapLines.vue";
 import TrailPeek from "./TrailPeek.vue";
 import { wheelNotches } from "../mapWheel";
 import { gridLook, linePath } from "../mapGrid";
-import { clean, layoutMap, treeRoute, trunkRoute, type Box, type LNode, type Pt } from "../mapLayout";
+import { clean, layoutMap, lerpPlace, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
 const props = defineProps<{ selected: string | null; cover?: number; hadRoot?: boolean; last?: { dir: string | null; at: number } | null }>();
@@ -191,13 +191,23 @@ const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .
 
 // ---------- layout and motion ----------
 // Places: target (from the layout) and cur (drawn now). A move tweens cur to target; every frame writes the nodes' positions
-// and bumps `frame`, so the lines recompute from the same numbers in the same render.
-interface Place { x: number; y: number; w: number; h: number }
+// and drawn heights and bumps `frame`, so the lines recompute from the same numbers in the same render.
 const cur = new Map<string, Place>(), from = new Map<string, Place>(), target = new Map<string, Place>();
 const frame = ref(0), size = ref({ w: 1, h: 1 });
 const EST: Record<Kind, number> = { dir: 230, team: 81, card: 197, quiet: 80, field: 0 };
 const dims = (id: string, kind: Kind) => { const n = vf.findNode(id); const h = n?.dimensions.height; return h && h > 0 ? h : EST[kind]; };
 const nodeKinds = new Map<string, Kind>();
+// nodes placed at an estimated height: their first measured one is taken at once, not grown into
+let guessed = new Set<string>();
+/** A card's own height changes at once; `--mgrow` is how far its drawn bottom edge is from that, so the edge travels with
+ *  its lines (the card's paint layers end there; `data-short` clips content that is still below it). */
+const grown = new Map<string, number>();
+function growCard(id: string, h: number) {
+  const real = vf.findNode(id)?.dimensions.height; if (!real) return;
+  const g = Math.round((h - real) * 100) / 100; if (g === (grown.get(id) ?? 0)) return;
+  const el = nodeEl(id)?.firstElementChild as HTMLElement | null | undefined; if (!el) return;
+  grown.set(id, g); el.style.setProperty("--mgrow", g + "px"); el.toggleAttribute("data-short", g < 0);
+}
 const nodesRef = shallowRef<Node[]>([]);
 const MOVE = 320;
 // enter: the card, then its line; leave: the line, then the card
@@ -209,21 +219,22 @@ function tick(t: number) {
   const u = t < t0 ? 0 : reduce ? 1 : Math.min(1, (t - t0) / MOVE), e = ease(u);
   let moved = false; // lines and fields are worked out again only when a place really changed
   for (const [id, b] of target) {
-    const a = from.get(id) ?? b, p = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, w: a.w + (b.w - a.w) * e, h: a.h + (b.h - a.h) * e };
-    const o = cur.get(id); if (!o || o.x !== p.x || o.y !== p.y || o.w !== p.w || o.h !== p.h) { cur.set(id, p); moved = true; }
+    const p = lerpPlace(from.get(id) ?? b, b, e);
+    const o = cur.get(id); if (!o || !samePlace(o, p)) { cur.set(id, p); moved = true; }
     const n = vf.findNode(id);
     if (n && (n.position.x !== p.x || n.position.y !== p.y)) n.position = { x: p.x, y: p.y };
+    if (!id.startsWith("f:")) growCard(id, p.h);
   }
   if (moved) frame.value++;
   mRaf = u < 1 ? requestAnimationFrame(tick) : 0;
 }
 /** Starts a move from where everything is drawn now (interruptible). Says how long until the nodes are mostly in place. */
 function moveTo(next: Map<string, Place>, now: boolean): number {
-  from.clear(); for (const [id, b] of next) from.set(id, now ? b : cur.get(id) ?? b);
+  from.clear(); for (const [id, b] of next) { const a = now ? undefined : cur.get(id); from.set(id, !a ? b : guessed.has(id) ? { ...a, h: b.h, bus: b.bus } : a); }
   target.clear(); for (const [id, b] of next) target.set(id, b);
   cancelAnimationFrame(mRaf);
   const at = performance.now(), hold = now ? 0 : Math.max(0, holdUntil - at);
-  now ||= [...next].every(([id, b]) => { const a = from.get(id)!; return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h; });
+  now ||= [...next].every(([id, b]) => samePlace(from.get(id)!, b));
   // the first frame is written here, in the frame the change happened, so nothing paints at the new size with the old places
   t0 = now ? at - MOVE : at + hold; tick(at);
   return now ? Math.max(0, holdUntil - at) : hold + MOVE / 2;
@@ -238,12 +249,11 @@ function relayout(glide = false) {
   const ln = (t: TNode): LNode => ({ id: t.id, w: cw, h: dims(t.id, t.kind), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
   const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
   const m = layoutMap(dir, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
-  const next = new Map<string, Place>();
-  for (const [id, [x, y]] of m.at) next.set(id, { x, y, w: cw, h: dims(id, nodeKinds.get(id) ?? "card") });
-  for (const [id, f] of m.fields) next.set("f:" + id, { x: f.x, y: f.y, w: f.w, h: f.h });
-  vias = m.via; size.value = { w: m.w, h: m.h };
+  const next = places(m, (id) => ({ w: cw, h: dims(id, nodeKinds.get(id) ?? "card") }), dir?.id ?? null);
+  size.value = { w: m.w, h: m.h };
   const added = syncNodes(next), first = !booted;
   const inPlace = moveTo(next, first);
+  guessed = new Set([...m.at.keys()].filter((id) => !vf.findNode(id)?.dimensions.height));
   if (!first && added.length) { enterAfter = inPlace; void nextTick(() => enter(added)); }
   // camera: fit on open, resize and Fit; a live change keeps the camera, unless the user has not moved it and the map no
   // longer fits (a card grew or an agent joined, so the lowest card would slide off the bottom)
@@ -264,7 +274,7 @@ function relayout(glide = false) {
   glideTo(to, glide);
   if (first) { booted = true; bootAt = performance.now(); }
 }
-let vias = new Map<string, { x: number; turn: number } | null>(), bootAt = 0;
+let bootAt = 0;
 /** Adds new nodes (returned, to come in), keeps the rest, and lets gone ones leave at their last place before removal. */
 const gone = new Map<string, number>(), entering = new Set<string>();
 let enterAfter = 0;
@@ -280,7 +290,7 @@ function syncNodes(next: Map<string, Place>): string[] {
   for (const [id, n] of have) {
     if (next.has(id) || gone.has(id)) continue;
     n.class = "fm-gone"; target.delete(id); holdUntil = performance.now() + UNDRAW + OUT / 2;
-    gone.set(id, window.setTimeout(() => { gone.delete(id); vf.removeNodes([id]); cur.delete(id); nodeKinds.delete(id); }, UNDRAW + OUT + 40));
+    gone.set(id, window.setTimeout(() => { gone.delete(id); vf.removeNodes([id]); cur.delete(id); nodeKinds.delete(id); grown.delete(id); }, UNDRAW + OUT + 40));
   }
   nodesRef.value = vf.getNodes.value;
   return add.map((n) => n.id);
@@ -322,14 +332,14 @@ const link = new Map<string, { up: string; pts: Pt[]; rg: string }>();
 // a quiet fold has no link of its own (its line is an extra); its boss sets when it comes in on load
 const quietUp = new Map<string, string>();
 const chainOf = (n: string) => { const c = [n]; while (link.has(c[0])) c.unshift(link.get(c[0])!.up); return c; };
-const box = (id: string): Box | null => { const p = cur.get(id); return p ? { x: p.x, y: p.y, w: p.w, h: dims(id, nodeKinds.get(id) ?? "card") } : null; };
+const box = (id: string): Place | null => cur.get(id) ?? null;
 const fiberGeo = computed(() => {
   void frame.value; void nodesRef.value;
   link.clear(); quietUp.clear(); const extra: { key: string; pts: Pt[]; rg: string }[] = [];
   const d = showDir.value ? box(ROOT_ID()) : null;
   for (const { r, head } of tree.value) {
     const hb = box(head.id); if (!hb) continue;
-    if (d) { const v = vias.get(r.id); link.set(head.id, { up: ROOT_ID(), rg: r.id, pts: trunkRoute(d, hb, v?.x ?? null, v?.turn ?? null) }); }
+    if (d) link.set(head.id, { up: ROOT_ID(), rg: r.id, pts: trunkRoute(d, hb, hb.vx, hb.vy) });
     const walk = (t: TNode, up: string, ub: Box) => {
       for (const k of t.kids) {
         const kb = box(k.id); if (!kb) continue;
@@ -431,7 +441,7 @@ let ghostN = 0;
 const seenPorts = new Set<string>();
 watch(ports, (_now, was) => { seenPorts.clear(); for (const p of was ?? []) seenPorts.add(p.k); });
 watch(paths, (now, was) => {
-  if (!booted || !was) return;
+  if (!booted || !lit.value || !was) return; // until the first draw is lit, lines come in with their cards (enter), never on their own
   const had = new Set(was.map((p) => p.key)), keys = new Set(now.map((p) => p.key));
   // a new line to a card that was already there (the director arrives: the trunks appear) draws too, after its boss is in
   const late = now.filter((p) => !had.has(p.key) && !entering.has(p.key)).map((p) => [p.key, entering.has(p.up) ? enterAfter + IN : 0] as const);
@@ -517,15 +527,17 @@ watch([() => live.value.length > 0, () => teams.list.length], ([has, tn]) => {
 const structSig = computed(() => [ready.value, CW.value, showDir.value, ROOT_ID(), ...tree.value.map((t) => { const s = (n: TNode): string => n.id + "(" + n.kids.map(s).join(",") + ")"; return s(t.head); })].join("|"));
 const heightSig = computed(() => vf.getNodes.value.map((n) => n.id + ":" + Math.round(n.dimensions.height * 2)).join("|"));
 let booting = false;
+/** First open, and every open after the map was rebuilt (a tab switch, 2D/3D, a route back): place the nodes at estimated
+ *  heights, let Vue Flow measure them, then lay out for real and fade everything in, cards first and each line after its card. */
+function boot() {
+  if (booted || booting || !ready.value || !host.value) return;
+  booting = true; relayoutBare();
+  void nextTick(() => requestAnimationFrame(() => { booting = false; relayout(); void nextTick(() => { enter(vf.getNodes.value.map((n) => n.id), true); lit.value = true; }); }));
+}
 watch(structSig, () => {
   if (!ready.value) return;
-  if (!booted && !booting) {
-    // first open: place the nodes at estimated heights, let Vue Flow measure them, then lay out for real and fade everything in
-    booting = true; relayoutBare();
-    void nextTick(() => requestAnimationFrame(() => { booting = false; relayout(); void nextTick(() => { enter(vf.getNodes.value.map((n) => n.id), true); lit.value = true; }); }));
-    return;
-  }
-  if (booted) relayout(!userView);
+  if (!booted) { boot(); return; } // before the host is mounted this waits for onMounted: placing nodes with no host drew a bare, unmeasured map
+  relayout(!userView);
 }, { immediate: true });
 watch(heightSig, () => { if (booted) relayout(); });
 /** Places the nodes once (no camera, no motion), so Vue Flow can render and measure them. */
@@ -533,10 +545,8 @@ function relayoutBare() {
   const h = host.value; if (!h) return;
   const cw = CW.value, ln = (t: TNode): LNode => ({ id: t.id, w: cw, h: EST[t.kind], kids: t.kids.map(ln) });
   const m = layoutMap(showDir.value ? { id: ROOT_ID(), w: cw, h: EST.dir, kids: [] } : null, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), 1.8, narrow.value);
-  const next = new Map<string, Place>();
-  for (const [id, [x, y]] of m.at) next.set(id, { x, y, w: cw, h: 0 });
-  for (const [id, f] of m.fields) next.set("f:" + id, { x: f.x, y: f.y, w: f.w, h: f.h });
-  syncNodes(next); moveTo(next, true);
+  const next = places(m, () => ({ w: cw, h: 0 }), showDir.value ? ROOT_ID() : null);
+  guessed = new Set(m.at.keys()); syncNodes(next); moveTo(next, true);
 }
 
 let ro: ResizeObserver | null = null, timer = 0;
@@ -547,7 +557,7 @@ const resized = () => { needFit = true; if (document.documentElement.dataset.sid
 // glides: a selection that opens the chat lands here 120 ms in, and a plain relayout cut the split's camera glide short
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { relayout(true); }, 120); };
 watch([layoutKey, teamsKey, () => props.selected, () => props.cover], () => { if (booted) soon(); });
-onMounted(() => { applyDots(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
+onMounted(() => { applyDots(); boot(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
 onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
 const pick = (id: string) => { if (!panned) emit("select", id); };
 /** A team is selectable on its name card and its field; cards inside keep their own click. */

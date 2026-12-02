@@ -58,8 +58,11 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 .frg.sel::before{opacity:1;box-shadow:inset 0 0 0 1.5px var(--sel)}
 .frg.open{cursor:default}
 .frg.open::before{display:none}
-.frg-h{--tc:hsl(var(--th,0) var(--ts) var(--tl));display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:3px 8px;margin:0;width:var(--cw);box-sizing:border-box;padding:9px 14px 10px;border:0;border-radius:16px;background:color-mix(in srgb,var(--tc) 12%,var(--cd));box-shadow:0 0 0 .75px color-mix(in srgb,var(--tc) 22%,var(--cdl)),var(--nd);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.frg-h{--tc:hsl(var(--th,0) var(--ts) var(--tl));position:relative;isolation:isolate;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:3px 8px;margin:0;width:var(--cw);box-sizing:border-box;padding:9px 14px 10px;border:0;border-radius:16px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 .frg-h.open{--tc:var(--fiber)}
+/* its surface is a layer that ends where the map draws its bottom edge (--mgrow), as an agent card's does */
+.frg-h::before{content:"";position:absolute;inset:0;bottom:calc(0px - var(--mgrow,0px));z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--tc) 12%,var(--cd));box-shadow:0 0 0 .75px color-mix(in srgb,var(--tc) 22%,var(--cdl)),var(--nd)}
+.frg-h[data-short]{clip-path:inset(-60px -60px calc(0px - var(--mgrow) - 3px) -60px)}
 .frg-h:disabled{cursor:default}
 .frg-h:focus-visible{outline:2px solid var(--sel);outline-offset:3px}
 .fti{color:var(--tc)}
