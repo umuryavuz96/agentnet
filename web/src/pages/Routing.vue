@@ -5,18 +5,18 @@
 // atomically. Each usage window has its own stop line (reserve), 50-99%.
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { route, toHash } from "../router";
+import { lists, takeLists } from "../lists";
 import { api, ago, toast } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
 import Switch from "../next/ui/Switch.vue";
-import { MODE_NOTE, askedText, bandList, ceilingTile, dotChart, modeRule, modeSteps, modelRanges, pickCounts, pickKind, pickWord, picks as pickList, scoreRows, stepChart, windowName, type Decision, type Pick, type Routing as Res } from "../next/pagekit/routing";
+import { MODE_NOTE, askedText, bandList, bypassText, ceilingTile, dotChart, modeRule, modeSteps, modelRanges, pickCounts, pickKind, pickWord, picks as pickList, scoreRows, stepChart, windowName, type Decision, type Pick, type Routing as Res } from "../next/pagekit/routing";
 import { vMore } from "../next/pagekit/more";
 
 interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]" | "bands"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 interface Band { max_score: number | null; model: string; effort: string }
 
 const data = ref<Res | null>(null), draft = ref<Record<string, any>>({}), err = ref(""), saving = ref(false), opened = ref(new Set<string>());
-const MODELS = ["haiku", "sonnet", "opus", "fable"], EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const GORDER = ["Scoring", "Risk floors", "Expectation points", "Expectation words", "Roles", "Score bands", "Usage modes"];
 const groups = computed(() => { const m = new Map<string, Field[]>(); for (const f of data.value?.fields ?? []) (m.get(f.group) ?? m.set(f.group, []).get(f.group)!).push(f); const o = (g: string) => (GORDER.indexOf(g) + 99) % 99; return [...m.entries()].sort((a, b) => o(a[0]) - o(b[0])); });
 const cur = (f: Field) => (f.path in draft.value ? draft.value[f.path] : f.value);
@@ -48,12 +48,12 @@ async function saveCw() {
   try { cwFill(await api<Compact>("v1/panel/compact", { method: "PUT", body: { default: cwDef.value + "k", roles: Object.fromEntries(cwRoles.value.filter((r) => r.role.trim()).map((r) => [r.role.trim().toLowerCase(), r.k + "k"])) } })); toast("Compact window saved"); }
   catch (e) { cwErr.value = (e as Error).message; } finally { cwSaving.value = false; }
 }
-async function load() { try { data.value = await api<Res>("v1/panel/routing"); } catch (e) { err.value = (e as Error).message; } }
+async function load() { try { data.value = await api<Res>("v1/panel/routing"); takeLists(data.value); } catch (e) { err.value = (e as Error).message; } }
 /** One bar saves both: the routing file, then (own endpoint) the compact window. */
 async function save() {
   if ((!dirty.value.length && !cwDirty.value) || saving.value) return; saving.value = true; err.value = "";
   try {
-    if (dirty.value.length) { data.value = await api<Res>("v1/panel/routing", { method: "PUT", body: { changes: Object.fromEntries(dirty.value.map((p) => [p, draft.value[p]])) } }); draft.value = {}; }
+    if (dirty.value.length) { data.value = await api<Res>("v1/panel/routing", { method: "PUT", body: { changes: Object.fromEntries(dirty.value.map((p) => [p, draft.value[p]])) } }); takeLists(data.value); draft.value = {}; }
     if (cwDirty.value) await saveCw();
     if (cwErr.value) err.value = cwErr.value; else toast("Routing saved");
   } catch (e) { err.value = (e as Error).message; } finally { saving.value = false; }
@@ -106,7 +106,7 @@ const summary = (g: string, l: Field[]) => {
 const roleRows = (l: Field[]) => {
   const m = new Map<string, Field[]>();
   for (const f of l) { const r = f.path.split(".")[1] ?? f.path; (m.get(r) ?? m.set(r, []).get(r)!).push(f); }
-  const ord = (f: Field) => ["points", "writes", "light"].findIndex((k) => f.path.includes(k));
+  const ord = (f: Field) => ["points", "writes", "light", "min_model"].findIndex((k) => f.path.endsWith(k));
   return [...m.entries()].map(([role, fields]) => ({ role, hint: fields.find((f) => f.hint)?.hint, fields: fields.sort((a, b) => ord(a) - ord(b)) }));
 };
 /** Six open groups in three columns (board 10, Rules at 1920). */
@@ -131,6 +131,7 @@ const pickedPick = computed(() => picks.value.find((p) => p.id === openPick.valu
 const why = (p: Pick) => { openPick.value = openPick.value === p.id ? null : p.id; };
 const sum = computed(() => (data.value && pickedPick.value ? scoreRows(data.value, pickedPick.value.d) : []));
 const asked = computed(() => askedText(picks.value));
+const bypass = computed(() => bypassText(picks.value));
 /** The mode tile: the window that set the usage figure, and the track's four steps. */
 const steps = computed(() => (data.value ? modeSteps(data.value.mode) : []));
 const trackText = computed(() => steps.value.map((s) => `${s.k} ${s.from}%`).join(", "));
@@ -235,7 +236,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
             </section>
           </div>
           <section class="sx-sec rp-latest" aria-label="Latest picks">
-            <h2 class="sx-h" style="--th:262"><Icon name="menu" :size="14" />Latest picks<b class="cnt2">{{ picks.length }}</b><i class="grow" /><span v-if="asked" class="rp-hint">{{ asked }}</span></h2>
+            <h2 class="sx-h" style="--th:262"><Icon name="menu" :size="14" />Latest picks<b class="cnt2">{{ picks.length }}</b><i class="grow" /><span v-if="bypass" class="stc warn">{{ bypass }}</span><span v-if="asked" class="rp-hint">{{ asked }}</span></h2>
             <p v-if="data && !picks.length" class="sx-foot">Nothing logged yet.</p>
             <p v-else-if="!data" class="sx-foot">Loading.</p>
             <ul v-else v-more class="sx-card sx-fill">
@@ -247,7 +248,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
                     <template v-if="p.changed && p.band"><s class="rt-was">{{ p.band.model }} {{ p.band.effort }}</s><Icon name="arrow-right" :size="13" /></template>
                     <span class="k">{{ p.d.model }}</span><span class="rt-eff">{{ p.d.effort }}</span>
                   </span>
-                  <span class="sx-v"><span class="stc" :class="{ info: p.owner, warn: !p.owner && p.changed }">{{ pickWord(p) }}</span><span class="mono rt-mo">{{ p.d.mode }}<template v-if="p.d.usage != null"> · {{ Math.round(p.d.usage) }}%</template></span><span class="rt-ago">{{ when(p.d.ts) }}</span></span>
+                  <span class="sx-v"><span v-if="p.d.override" class="stc warn" :title="`explicit model overrode routing: ${p.d.override}`">overrode {{ p.d.override.replace(" -> ", " → ") }}</span><span class="stc" :class="{ info: p.owner, warn: !p.owner && p.changed }">{{ pickWord(p) }}</span><span class="mono rt-mo">{{ p.d.mode }}<template v-if="p.d.usage != null"> · {{ Math.round(p.d.usage) }}%</template></span><span class="rt-ago">{{ when(p.d.ts) }}</span></span>
                 </button>
               </li>
             </ul>
@@ -264,7 +265,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
           <ol class="rp-steps">
             <li><i>1</i><span>Score {{ pickedPick.d.score ?? "n/a" }} falls in the band for <code>{{ pickedPick.band ? pickedPick.band.model + " · " + pickedPick.band.effort : "unknown" }}</code>.</span></li>
             <li><i>2</i><span>{{ modeRule(pickedPick.d) }}</span></li>
-            <li class="last"><i>3</i><span>Ran as <code>{{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</code>.</span></li>
+            <li class="last"><i>3</i><span>Ran as <code>{{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</code>.<template v-if="pickedPick.d.override"> Explicit model overrode routing: <code>{{ pickedPick.d.override }}</code>.</template></span></li>
           </ol>
           <div class="rp-acts"><a class="sx-b" :href="'#/agents?agent=' + encodeURIComponent(pickedPick.d.agent)"><Icon name="arrow-right" :size="13" />Open {{ pickedPick.d.agent }}</a><button type="button" class="sx-b" @click="setView('rules')"><Icon name="sliders" :size="13" />See the rules</button></div>
         </aside>
@@ -278,7 +279,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
             <div v-for="[g, list] in sec" :key="g" class="rr-s">
               <h3 v-if="sec.length > 1">{{ g.replace("Expectation ", "") }}</h3>
               <div class="ar-gi">
-            <table v-if="isRoles(g)" class="ar-rt"><thead><tr><th>Role</th><th>Points</th><th>Writes code</th><th>Light role</th></tr></thead>
+            <table v-if="isRoles(g)" class="ar-rt"><thead><tr><th>Role</th><th>Points</th><th>Writes code</th><th>Light role</th><th>At least model</th></tr></thead>
               <tbody><tr v-for="r in roleRows(list)" :key="r.role" :class="{ changed: r.fields.some((f) => dirty.includes(f.path)) }">
                 <th scope="row" :title="r.hint">{{ r.role }}</th>
                 <td v-for="f in r.fields" :key="f.path">
@@ -287,6 +288,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
                     <input :key="cur(f)" class="roll" type="number" inputmode="decimal" :aria-label="`${r.role} points`" :min="f.min" :max="f.max" :value="cur(f)" @change="typed(f, $event)" />
                     <button type="button" :aria-label="`${r.role} points more`" :disabled="f.max !== undefined && cur(f) >= f.max" @click="bump(f, 1)">+</button>
                   </div>
+                  <select v-else-if="f.type === 'enum'" class="ar-sel" :aria-label="`${r.role}: at least model`" :value="cur(f)" @change="set(f, ($event.target as HTMLSelectElement).value)"><option v-for="o in f.options" :key="o" :value="o">{{ o || "by score" }}</option></select>
                   <Switch v-else :model-value="!!cur(f)" :label="`${r.role}: ${f.label.split(':').pop()?.trim()}`" @update:model-value="set(f, $event)" />
                 </td>
               </tr></tbody></table>
@@ -310,8 +312,8 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
                     <span class="ar-bl">{{ b.max_score === null ? "above" : "score ≤" }}</span>
                     <input v-if="b.max_score !== null" type="number" :aria-label="`Band ${i + 1} score limit`" :value="b.max_score" @change="setBand(f, i, 'max_score', Number(($event.target as HTMLInputElement).value))" />
                     <span v-else class="ar-inf num">{{ bands(f)[i - 1]?.max_score ?? 0 }}</span>
-                    <div class="ar-seg sm" role="radiogroup" :aria-label="`Band ${i + 1} model`"><button v-for="m in MODELS" :key="m" type="button" role="radio" :aria-checked="b.model === m" @click="setBand(f, i, 'model', m)">{{ m }}</button></div>
-                    <div class="ar-seg sm" role="radiogroup" :aria-label="`Band ${i + 1} effort`"><button v-for="e in EFFORTS" :key="e" type="button" role="radio" :aria-checked="b.effort === e" @click="setBand(f, i, 'effort', e)">{{ e }}</button></div>
+                    <div class="ar-seg sm" role="radiogroup" :aria-label="`Band ${i + 1} model`"><button v-for="m in lists.models" :key="m" type="button" role="radio" :aria-checked="b.model === m" @click="setBand(f, i, 'model', m)">{{ m }}</button></div>
+                    <div class="ar-seg sm" role="radiogroup" :aria-label="`Band ${i + 1} effort`"><button v-for="e in lists.efforts" :key="e" type="button" role="radio" :aria-checked="b.effort === e" @click="setBand(f, i, 'effort', e)">{{ e }}</button></div>
                     <button type="button" class="ar-x" :disabled="i === bands(f).length - 1 || bands(f).length < 2" :aria-label="`Remove band ${i + 1}`" @click="dropBand(f, i)">×</button>
                   </div>
                   <button type="button" class="ar-add" :disabled="bands(f).length >= 8" @click="addBand(f)">+ Add band</button>
@@ -402,6 +404,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
 .ar-rt th,.ar-rt td{padding:6px 8px;border-top:1px solid var(--an-sx-edge-2);text-align:center}
 .ar-rt thead th{border-top:0;color:var(--an-sx-soft);font:600 11px var(--an-sans)}
 .ar-rt tbody th{text-align:left;font:500 13px var(--an-sans);text-transform:capitalize;white-space:nowrap}
+.ar-sel{font:500 12px var(--an-sans);padding:3px 6px;border-radius:6px;border:1px solid var(--an-sx-edge-2);background:transparent;color:inherit}
 .ar-rt tr.changed th::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--an-pend);margin-left:8px;vertical-align:middle}
 .ar-rt .ar-step{margin:0 auto}
 .ar-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--an-pend);margin-right:6px}

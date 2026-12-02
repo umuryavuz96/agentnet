@@ -1,11 +1,12 @@
 // The only code that runs beside the page: the styles a window without a title bar needs, `window.agentnetDesktop`
 // (menu events, menu state, the service controls, the server list, the app update). Sandboxed, so it cannot
-// require other files; the channel names are menu.js's, service.js's, servers.js's and updater.js's.
+// require other files; the channel names are menu.js's, service.js's, servers.js's, updater.js's and notify.js's.
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
 const service = (action) => () => ipcRenderer.invoke("agentnet:service", action);
 const servers = (action) => (arg) => ipcRenderer.invoke("agentnet:servers", action, arg);
 const update = (action) => () => ipcRenderer.invoke("agentnet:update", action);
+const notify = (action) => () => ipcRenderer.invoke("agentnet:notify", action);
 contextBridge.exposeInMainWorld("agentnetDesktop", {
   onMenu(cb) {
     const listener = (_e, event) => cb(event);
@@ -30,6 +31,7 @@ contextBridge.exposeInMainWorld("agentnetDesktop", {
       return () => ipcRenderer.removeListener("agentnet:update", listener);
     },
   },
+  notify: { state: notify("state"), test: notify("test") },
   platform: process.platform,
 });
 

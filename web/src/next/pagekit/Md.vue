@@ -4,6 +4,7 @@
 import { computed } from "vue";
 import { renderMd } from "../../md";
 import "../../components/chat/chatText.css";
+import "../chat/Logos/logoSheetInstall";
 
 const p = defineProps<{ text: string }>();
 const html = computed(() => renderMd(p.text));

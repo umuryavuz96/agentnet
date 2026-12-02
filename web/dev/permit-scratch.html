@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- DEV ONLY (not part of the build): permission cards beside the tool rows of the same calls, for shots. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="color-scheme" content="dark light" />
+  <link rel="icon" href="data:," />
+  <title>permission cards</title>
+  <style>
+    html,body{margin:0;height:100%;background:var(--an-bg);color:var(--an-ink);font:13px system-ui}
+    main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;box-sizing:border-box;height:100%;padding:24px 32px}
+    section{overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;min-width:0}
+    h2{margin:0 0 8px;font:600 12px system-ui;color:var(--an-muted)}
+    .feed{margin-bottom:24px}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="./permit-scratch.ts"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
-// The `jira` ui block (docs/CHAT-UI-BLOCKS.md, section "jira"): a draft of one or more tickets, the same list once Jira has
-// them, or the list with the ones Jira refused. Pure: no DOM, no Jira call. The page only shows what the agent wrote and sends
+// The `tickets` ui block (docs/CHAT-UI-BLOCKS.md, section "tickets"): a draft of one or more tickets, the same list once the
+// tracker (`provider`, an entry of plugin/hooks/providers.ts; Jira when not given) has them, or the list with the ones it
+// refused. A block written as the old `jira` type reads as a `tickets` block of Jira. Pure: no DOM, no Jira call. The page only shows what the agent wrote and sends
 // the owner's choice back as a message; the agent does the writing to Jira.
 
 export type JiraKind = "bug" | "story" | "task" | "epic" | "subtask";
@@ -11,12 +12,15 @@ export type JiraTicket = {
   assignee?: string; labels: string[]; component?: string; links: JiraLink[]; /** Jira's reason when it refused this one */ error?: string; /** the retry button's label, with the fix the agent offers */ fix?: string;
 };
 export type JiraBlock = {
-  type: "jira"; state: JiraState; project: string; board?: string; epic?: { key: string; title: string }; note?: string;
+  type: "tickets"; /** the tracker's registry id */ provider: string; state: JiraState; project: string; board?: string; epic?: { key: string; title: string }; note?: string;
   tickets: JiraTicket[]; backlog?: string; /** an https address that opens the epic or board in Jira */ url?: string;
 };
 
 export const JIRA_KINDS: JiraKind[] = ["bug", "story", "task", "epic", "subtask"];
 export const JIRA_PRIORITIES: JiraPriority[] = ["highest", "high", "medium", "low", "lowest"];
+/** The block's type, and the one it had when Jira was its only tracker (that name is its provider). */
+const OLD_TYPES = new Set(["tickets", "jira"]);
+const DEFAULT_PROVIDER = "jira";
 const MAX_TICKETS = 12, MAX_LABELS = 6, MAX_LINKS = 6;
 const KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,6}$/;
 
@@ -47,10 +51,10 @@ function ticket(v: unknown): JiraTicket | null {
   };
 }
 
-/** One jira block, checked and trimmed; null when it is not valid. State is read from the data when not given: a ticket with
+/** One tickets block (or an old jira one), checked and trimmed; null when it is not valid. State is read from the data when not given: a ticket with
  *  an error makes it refused, all keyed makes it created, anything else is a draft. */
 export function parseJira(v: unknown): JiraBlock | null {
-  if (!rec(v) || v.type !== "jira" || !Array.isArray(v.tickets)) return null;
+  if (!rec(v) || !OLD_TYPES.has(String(v.type)) || !Array.isArray(v.tickets)) return null;
   const tickets = v.tickets.slice(0, MAX_TICKETS).map(ticket);
   if (!tickets.length || tickets.some((t) => !t)) return null;
   const ts = tickets as JiraTicket[];
@@ -61,7 +65,8 @@ export function parseJira(v: unknown): JiraBlock | null {
     : ts.some((t) => t.error) ? "refused" : ts.every((t) => t.key) ? "created" : "draft";
   if (state !== "draft" && !ts.some((t) => t.key)) return null; // created or refused means Jira has at least one
   const e = rec(v.epic) ? { key: key(v.epic.key), title: str(v.epic.title, 120) } : null;
-  return { type: "jira", state, project, board: str(v.board, 40), epic: e?.key && e.title ? { key: e.key, title: e.title } : undefined, note: str(v.note, 120), tickets: ts, backlog: str(v.backlog, 120), url: typeof v.url === "string" && /^https:\/\/[^\s]{1,300}$/.test(v.url.trim()) ? v.url.trim() : undefined };
+  const provider = typeof v.provider === "string" && /^[a-z0-9]{1,30}$/.test(v.provider) ? v.provider : String(v.type) === "tickets" ? DEFAULT_PROVIDER : String(v.type);
+  return { type: "tickets", provider, state, project, board: str(v.board, 40), epic: e?.key && e.title ? { key: e.key, title: e.title } : undefined, note: str(v.note, 120), tickets: ts, backlog: str(v.backlog, 120), url: typeof v.url === "string" && /^https:\/\/[^\s]{1,300}$/.test(v.url.trim()) ? v.url.trim() : undefined };
 }
 
 export const pointsLabel = (n: number) => (n === 1 ? "1 point" : `${n} points`);

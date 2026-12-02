@@ -20,7 +20,7 @@ import type { AdoptReport } from "./adopt-report";
 import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { MODELS } from "./routing";
 import { emit, flush, get, live } from "./store";
-import { byName, killAgent, retireAgent, type AgentRow } from "./routes";
+import { byName, killAgent, resolveTo, retireAgent, type AgentRow } from "./routes";
 import { archiveTeam, createTeam, getTeam, teamsOf } from "./teams";
 import { registerSouls, removeSouls, wsDir } from "./workspace";
 
@@ -266,7 +266,7 @@ function validateStaff(r: Run): string[] {
     else if (names.indexOf(n) !== k) errors(id, `name ${n} is used twice in the import`);
     else if (liveNames.has(n)) errors(id, `name ${n} is a live agent already`);
     if (e.model && !MODELS.includes(e.model)) errors(id, `model must be one of ${MODELS.join(", ")}`);
-    if (e.boss && e.boss !== "root" && !names.includes(e.boss) && !byName(e.boss)) errors(id, `boss ${e.boss} is neither a live agent nor in the import`);
+    if (e.boss && !names.includes(e.boss) && !resolveTo(e.boss)) errors(id, `boss ${e.boss} is neither a live agent nor in the import`);
     if (e.boss === n) errors(id, "an agent cannot be its own boss");
     if (e.team && !teamNames.has(e.team) && !getTeam(e.team)) errors(id, `team ${e.team} is neither an existing team nor in the import`);
   });
@@ -534,10 +534,10 @@ export function rollbackImport(runId: unknown, root = ROOT): ImportRollback {
 // ---------- standing staff after a server restart ----------
 export const RESTART_MAX = 10;
 /** Every standing agent whose last state was running and whose tmux session is gone is started again through the spawn path (max 10 per boot).
- *  AGENTNET_RESTART_STANDING=0 turns it off. Root and members (channel bots) are not restarted here. */
+ *  AGENTNET_RESTART_STANDING=0 turns it off. The director and members (channel bots) are not restarted here. */
 export async function restartStanding(o: { max?: number } = {}): Promise<string[]> {
   if (process.env.AGENTNET_RESTART_STANDING === "0") return [];
-  const rows = db().query("SELECT * FROM agents WHERE standing = 1 AND archived_at IS NULL AND kind = 'agent' AND name != 'root' ORDER BY spawned_at, rowid").all() as AgentRow[];
+  const rows = db().query("SELECT * FROM agents WHERE standing = 1 AND archived_at IS NULL AND kind = 'agent' AND director = 0 ORDER BY spawned_at, rowid").all() as AgentRow[];
   const started: string[] = [];
   for (const a of rows) {
     if (started.length >= (o.max ?? RESTART_MAX)) { logEvent("warn", "standing restart: limit reached", { limit: o.max ?? RESTART_MAX, left: rows.length - started.length }); break; }
@@ -562,7 +562,7 @@ const body = async (c: { req: { json: () => Promise<unknown> } }): Promise<Obj> 
 const latestReport = async (): Promise<AdoptReport | null> => { try { return (await import("./adopt")).loadStateReport() ?? null; } catch { return null; } };
 export function importRoutes(api: Hono<Env>) {
   api.get("/agent-import", (c) => c.json(view()));
-  api.get("/agent-import/proposal", (c) => { const r = cur; if (!r) return problem(c, 404, "Not Found", "no import run"); return c.json({ runId: r.runId, items: r.items.map((i) => ({ ...i, accept: itemOn(r, i), ...(i.edits || r.decisions[i.id]?.edits ? { edits: edited(r, i) } : {}) })) }); });
+  api.get("/agent-import/proposal", (c) => { const r = cur; if (!r) return problem(c, 404, "Not Found", "no import run"); return c.json({ runId: r.runId, models: MODELS, items: r.items.map((i) => ({ ...i, accept: itemOn(r, i), ...(i.edits || r.decisions[i.id]?.edits ? { edits: edited(r, i) } : {}) })) }); });
   api.post("/agent-import/scan", async (c) => {
     const b = await body(c), llm = b.llm === true;
     const res = startScan({ dir: typeof b.dir === "string" && b.dir ? b.dir : null, llm, report: llm ? await latestReport() : null });

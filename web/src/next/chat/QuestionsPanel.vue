@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The Questions panel (design: Questions panel): every open question of this agent, newest at the top, the current one
 // open with its choices and the field for the owner's own words; under them the answered ones, folded. An answer goes
-// the way the card's does (useChat answer).
+// the way the card's does (useChat answer). It is the Questions section of the agent's side panel.
 import { computed, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import AnswerOptions from "./AnswerOptions.vue";
@@ -34,11 +34,8 @@ function answer(q: Question, send: string) {
 </script>
 
 <template>
-  <aside class="qp-panel" :aria-label="`Questions from ${chat.name}`" @keydown.esc.stop.prevent="state.open = false">
-    <div class="hd">
-      <b>Questions</b><span v-if="open.length" class="n">{{ open.length }} open</span><span class="grow" />
-      <button type="button" class="round" aria-label="Close panel" title="Close panel" @click="state.open = false"><Icon name="x" :size="14" /></button>
-    </div>
+  <section class="qp-panel" :aria-label="`Questions from ${chat.name}`">
+    <div class="hd"><b>Questions</b><span v-if="open.length" class="n">{{ open.length }} open</span></div>
     <div class="scroll">
       <p v-if="!open.length" class="empty">No open questions</p>
       <div v-for="q in open" :key="q.qid" :class="['it', { open: q.qid === cur?.qid }]">
@@ -63,18 +60,18 @@ function answer(q: Question, send: string) {
         </ul>
       </template>
     </div>
-  </aside>
+  </section>
 </template>
 
 <style scoped>
-.qp-panel{display:flex;flex-direction:column;gap:12px;min-height:0;padding:16px 0 0;border-left:1px solid var(--an-sx-rule);background:var(--an-panel)}
-.hd{display:flex;align-items:center;gap:8px;padding:0 16px}
+.qp-panel{display:flex;flex-direction:column;gap:12px;min-height:0}
+.hd{display:flex;align-items:center;gap:8px}
 .hd b{font:var(--an-font-card-title-lg)}
 .n{font:var(--an-font-button-sm);color:var(--an-pend)}
 .grow{flex:1}
 .round{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:none;color:var(--an-sx-soft);cursor:pointer}
 .round:hover{background:var(--an-sx-fill);color:var(--an-ink)}
-.scroll{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding:0 16px 16px;overflow:hidden auto;overscroll-behavior:contain}
+.scroll{display:flex;flex-direction:column;gap:8px}
 .scroll > *{flex:none}
 .empty{margin:0;font:var(--an-font-small);color:var(--an-muted)}
 .it{display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:var(--an-radius-card);background:var(--an-sx-fill)}

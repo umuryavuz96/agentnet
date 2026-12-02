@@ -9,6 +9,7 @@ import type { KeyMap } from "../../chatLinks";
 import Globe from "../pagekit/Globe.vue";
 import HookBlockCard from "./HookBlockCard.vue";
 import OwnerBubble from "./OwnerBubble.vue";
+import RowShell from "./RowShell.vue";
 import ToolRun from "./ToolRun.vue";
 import WaitBox from "./WaitBox.vue";
 import { jobId, waitView } from "./waits";
@@ -16,7 +17,7 @@ import type { ShellJob } from "./tail";
 import { clock, type ToolItem } from "./toolText";
 import type { Pending, RunHook } from "./view";
 
-const props = defineProps<{ /** the background shell jobs, for a wait that runs as one */ jobs?: ReadonlyMap<string, ShellJob>; row: Row; agent: string; head: boolean; day: string | null; answer?: string | null; /** the questions answered by a tap */ tapped?: Record<string, string>; working: boolean; canSend: boolean; held: boolean; opened: ReadonlySet<string>; open: boolean; /** ticket addresses the chat knows up to this row */ keys: KeyMap; /** the step this run holds until its next call */ pending?: Pending | null; /** the hooks that run around a call of this run */ hook?: RunHook | null }>();
+const props = defineProps<{ /** the background shell jobs, for a wait that runs as one */ jobs?: ReadonlyMap<string, ShellJob>; row: Row; agent: string; head: boolean; day: string | null; answer?: string | null; /** the questions answered by a tap */ tapped?: Record<string, string>; working: boolean; /** why a waiting prompt waits */ why?: string; canSend: boolean; held: boolean; opened: ReadonlySet<string>; open: boolean; /** ticket addresses the chat knows up to this row */ keys: KeyMap; /** the step this run holds until its next call */ pending?: Pending | null; /** the hooks that run around a call of this run */ hook?: RunHook | null }>();
 /** A call that waits for CI, read for its box; null: it shows as any other call. */
 const wait = computed(() => {
   const r = props.row;
@@ -34,7 +35,7 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
 </script>
 
 <template>
-  <div class="row" :data-k="row.key" data-flip>
+  <RowShell class="row" :data-k="row.key">
     <div v-if="day" class="day" role="heading" aria-level="3"><span>{{ day }}</span></div>
     <div class="line">
       <div class="gutter">
@@ -46,7 +47,7 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
           <p v-if="head" class="who"><b>{{ agent }}</b><time>{{ clock(row.at) }}</time></p>
           <div class="words"><AgentnetChatBody :text="row.text" :keys="keys" :open="true" blocks :answer="answer" :item="row.key.slice(2)" :tapped="tapped" @answer="(q, s) => emit('answer', q, s)" :can-send="canSend" :from="agent" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" /></div>
         </article>
-        <OwnerBubble v-else-if="row.type === 'owner'" :row="row" :keys="keys" :agent="agent" :open="open" :working="working" :can-send="canSend" :held="held" @toggle="(box) => emit('toggle', row.key, box, 'row')" @retry="emit('retry')" @discard="emit('discard')" />
+        <OwnerBubble v-else-if="row.type === 'owner'" :row="row" :keys="keys" :agent="agent" :open="open" :working="working" :why="why" :can-send="canSend" :held="held" @toggle="(box) => emit('toggle', row.key, box, 'row')" @retry="emit('retry')" @discard="emit('discard')" />
         <WaitBox v-else-if="wait" :view="wait.view" :item="wait.item" :seen="wait.job?.next" :open="opened.has(wait.item.id)" :opened="opened" @toggle="(id, box) => emit('toggle', 'row:' + id, box, 'row')" />
         <ToolRun v-else-if="row.type === 'work'" :items="(row.items as ToolItem[])" :running="row.running" :pending="pending" :hook="hook" :ms="row.ms" :open="open" :opened="opened" @toggle="(box) => emit('toggle', row.key, box, 'spring')" @row="(id, box) => emit('toggle', 'row:' + id, box, 'row')" />
         <HookBlockCard v-else-if="row.type === 'hookblock'" :block="row.block" />
@@ -57,7 +58,7 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
         </div>
       </div>
     </div>
-  </div>
+  </RowShell>
 </template>
 
 <style scoped>

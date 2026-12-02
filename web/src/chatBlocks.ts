@@ -5,6 +5,7 @@
 // (web/src/chatSandbox.ts). An empty one, or one over HTML_MAX, stays as code.
 // Pure: no DOM. Every string is cut to a limit and every list to a count, so a block cannot grow without bound.
 
+import { blockIds } from "../../src/core/chatKinds";
 import { parseJira, type JiraBlock } from "./chatJira";
 
 /** Review drafts count from here in a reply's block ids, apart from its questions, which count from 0. */
@@ -40,7 +41,7 @@ export type Segment = { kind: "md"; text: string } | { kind: "ui"; blocks: Block
 /** The most source one `ui-html` fence may hold, in characters. */
 export const HTML_MAX = 60_000;
 
-export const BLOCK_TYPES = ["card", "stats", "table", "checklist", "choices", "section", "steps", "image", "file", "task", "draft", "result", "jira", "review"] as const;
+export const BLOCK_TYPES = blockIds();
 const MAX_ITEMS = 40, MAX_COLS = 8, MAX_ROWS = 60, SHORT = 200, LONG = 8000;
 const TASK_KINDS: TaskKind[] = ["step", "job", "ticket", "message"], TASK_STATES: TaskState[] = ["todo", "active", "done", "blocked", "wait"], RESULT_KINDS: ResultKind[] = ["commit", "shot", "report", "pr", "done"], CHECK_STATES: CheckState[] = ["done", "todo", "skip", "wait"], DRAFT_KINDS: DraftKind[] = ["message", "commit", "brief", "post"];
 const FINDING_KINDS: FindingKind[] = ["bug", "question", "nit"], VERDICTS: Verdict[] = ["comment", "changes", "approve"];
@@ -81,9 +82,11 @@ function all<T>(v: unknown, f: (x: unknown) => T | null, max = MAX_ITEMS): T[] |
 }
 
 /** One block, checked and trimmed; null when it is not one of ours. */
+/** Old block names that still parse, to the type they became (the parser reads the old name as well). */
+const RENAMED: Record<string, (typeof BLOCK_TYPES)[number]> = { jira: "tickets" };
 export function parseBlock(v: unknown): Block | null {
   if (!rec(v)) return null;
-  switch (v.type) {
+  switch (RENAMED[String(v.type)] ?? v.type) {
     case "card": {
       const title = opt(v.title), body = opt(v.body, LONG);
       return title || body ? { type: "card", title, body, tone: TONES.includes(v.tone as Tone) ? (v.tone as Tone) : "info" } : null;
@@ -138,7 +141,7 @@ export function parseBlock(v: unknown): Block | null {
       const actions = (Array.isArray(v.actions) ? v.actions : []).map((a) => str(a, 24)).filter((a): a is string => !!a).slice(0, 2);
       return { type: "draft", title, body, kind: DRAFT_KINDS.includes(v.kind as DraftKind) ? (v.kind as DraftKind) : "message", to: opt(v.to, 40), actions };
     }
-    case "jira": return parseJira(v);
+    case "tickets": return parseJira(v);
     case "review": {
       const pr = str(v.pr, 300), title = opt(v.title), posted = v.state === "posted";
       if (!pr || (!posted && !title)) return null;

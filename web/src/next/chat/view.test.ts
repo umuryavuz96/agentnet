@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, runPending } from "./view";
+import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, runPending, queuedWhy } from "./view";
+import { directorState } from "../../director";
+directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 
 const agent = (over: Partial<AgentRow> = {}) => ({ id: "web#1", name: "web", life: "live", state: "idle", stateSince: 0, ...over }) as AgentRow;
 const run = (running: boolean): Row => ({ key: "w", at: 10, type: "work", steps: 1, thoughts: 0, failed: 0, running, ms: 0,
@@ -163,5 +165,13 @@ describe("the Questions panel", () => {
     expect(typedReplies(rows, asked, [kept("a/0", "Yes, deploy", 20)]).size).toBe(0);
     expect(typedReplies(rows, asked, [kept("a/0", "After lunch", 20)]).get("a:a")!.map((a) => a.answer)).toEqual(["After lunch"]);
     expect(typedReplies(rows, asked, [kept("a/0", "After lunch", 5), kept("x/0", "Unknown", 20)]).size).toBe(0);
+  });
+});
+
+describe("queuedWhy: why a prompt waits in the queue", () => {
+  test("says what runs, a hook by its name, else only that the agent is in a turn", () => {
+    expect(queuedWhy("root", null)).toBe("Queued");
+    expect(queuedWhy("root", { kind: "tool", text: "Running Bash", since: 1 })).toBe("Queued · Running Bash");
+    expect(queuedWhy("root", { kind: "hook", text: "Hook: triage", since: 1, hook: { event: "UserPromptSubmit", names: ["triage", "knowhow"] } })).toBe("Queued · hook triage +1");
   });
 });

@@ -287,7 +287,7 @@ export function transcriptCalls(file: string | null): Call[] {
 // ---------- upgrades ----------
 export type Scope = "every_step" | "before_report";
 export interface Upgrade { text: string; scope: Scope; check: Check }
-export interface VersionRow { id: number; line: string; version: number; parent_version: number; upgrade_json: string; born_gen: number; status: "pending" | "kept" | "reverted" | "pruned"; reward: number | null; adherence: number | null; baseline: number | null; lesson: string | null; created: number; settled_at: number | null }
+export interface VersionRow { id: number; line: string; version: number; parent_version: number; upgrade_json: string; born_gen: number; status: "pending" | "kept" | "reverted" | "pruned"; reward: number | null; adherence: number | null; baseline: number | null; lesson: string | null; created: number; settled_at: number | null; replaced?: number; gate_refusals?: number; waived_at?: number | null }
 const meaningful = (s: unknown): s is string => typeof s === "string" && s.trim().length >= 4 && /[A-Za-z0-9]/.test(s);
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 /** Dice coefficient over character bigrams of the normalised texts (1 = same). */
@@ -312,6 +312,12 @@ export function parseCheck(x: unknown): Check | { error: string } {
     if (!meaningful(c.command_includes)) return short("command_includes");
     if (/^\s*(?:echo|printf|true|cat\s*<<)\s*$/i.test(c.command_includes)) return { error: "check.command_includes can't be only echo or printf: a command that only prints proves nothing" };
     if (c.output_includes != null && !meaningful(c.output_includes)) return short("output_includes");
+    // matchCheck needs the output to carry text the command does not contain, and (Bash) one simple command to contain command_includes
+    if (typeof c.output_includes === "string" && c.command_includes.includes(c.output_includes)) return { error: `check can never match: output_includes "${c.output_includes}" is part of command_includes, so the command always contains it, and the matcher needs output text the command does not carry. Use a word only the output prints.` };
+    if (c.tool.trim() === "Bash") {
+      const segs = cmdSegments(c.command_includes), one = segs.length === 1 ? segs[0]! : null;
+      if (!one || !one.includes(c.command_includes.trim())) return { error: "check can never match: command_includes must sit inside one simple command (no &&, ||, ;, |, newline, or env prefix): the matcher looks at each command alone" };
+    }
     return { tool: c.tool.trim(), command_includes: c.command_includes, ...(c.output_includes != null ? { output_includes: String(c.output_includes) } : {}) };
   }
   return { error: "check must be one of {tool, command_includes, output_includes?} | {file_glob} | {commit_msg_includes} | {judgment: true}" };
@@ -322,13 +328,22 @@ export const upgradeById = (id: number) => scoreDb().query("SELECT * FROM line_v
 export const bodyOf = (r: VersionRow): Upgrade => JSON.parse(r.upgrade_json) as Upgrade;
 
 export interface Who { id: string; name: string; gen: number; kind?: string; standing?: number | null }
-/** An agent the upgrade gate applies to: lines on, not root or a member or standing, and its line exists. */
-export const eligible = (a: Who) => linesOn() && a.name !== "root" && !a.id.startsWith("@") && a.kind !== "member" && Number(a.standing ?? 0) !== 1 && !!readLine(a.name);
+/** An agent the upgrade gate applies to: lines on, not the director (standing) or a member or standing, and its line exists. */
+export const eligible = (a: Who) => linesOn() && !a.id.startsWith("@") && a.kind !== "member" && Number(a.standing ?? 0) !== 1 && !!readLine(a.name);
 
-/** Validate and accept the generation's one upgrade. `calls` are its tool calls so far (the transcript). */
+/** Why the generation's upgrade cannot be replaced (null = it can, once): a step closed or a proof was posted under it, it is settled, or it was replaced already. */
+function replaceBlock(a: Who, prior: VersionRow): string | null {
+  const one = "agentnet: this generation already has its upgrade: one per generation";
+  if (prior.status !== "pending") return one;
+  if (prior.replaced) return `${one}; you already replaced it once`;
+  const used = allProofsOf(a.name, a.gen).length > 0 || !!db().query("SELECT 1 FROM agent_events WHERE agent_id = ? AND type = 'StepClosed' AND ts >= ? LIMIT 1").get(a.id, prior.created);
+  return used ? `${one}; a step or proof already used it, so it stays` : null;
+}
+/** Validate and accept the generation's one upgrade (replaceable once while no step or proof used it). `calls` are its tool calls so far (the transcript). */
 export function proposeUpgrade(a: Who, b: Record<string, unknown>, calls: Call[] = callsOf(a), now = Date.now()): { row: VersionRow } | { error: string; status: 409 | 422 } {
   const line = readLine(a.name); if (!line) return { error: `agentnet: ${a.name} has no line yet`, status: 409 };
-  if (upgradeOf(a.name, a.gen)) return { error: "agentnet: this generation already has its upgrade: one per generation", status: 409 };
+  const prior = upgradeOf(a.name, a.gen);
+  if (prior) { const why = replaceBlock(a, prior); if (why) return { error: why, status: 409 }; }
   const text = typeof b.text === "string" ? b.text.replace(/\s+/g, " ").trim() : "";
   if (text.length < 20 || text.length > 300) return { error: `agentnet: text must be 20 to 300 characters (it has ${text.length})`, status: 422 };
   const scope = b.scope === "every_step" || b.scope === "before_report" ? b.scope : null;
@@ -338,6 +353,10 @@ export function proposeUpgrade(a: Who, b: Record<string, unknown>, calls: Call[]
   for (const r of versionsOf(a.name).filter((x) => x.status === "reverted")) {
     const u = bodyOf(r);
     if (similarity(u.text, text) >= 0.8 || canon(u.check) === canon(check)) return { error: `agentnet: this is close to an upgrade the line already reverted: "${u.text.slice(0, 120)}". Propose a different one.`, status: 422 };
+  }
+  if (prior) { // the one replace: same row and version, a fresh start
+    scoreDb().run("UPDATE line_versions SET upgrade_json = ?, created = ?, replaced = 1, gate_refusals = 0 WHERE id = ?", [JSON.stringify({ text, scope, check }), now, prior.id]);
+    return { row: upgradeOf(a.name, a.gen)! };
   }
   const version = Math.max(line.current, ...versionsOf(a.name).filter((r) => r.status !== "reverted").map((r) => r.version)) + 1; // current+1; a reverted row leaves no folder, so its number is free again
   scoreDb().run("INSERT INTO line_versions (line, version, parent_version, upgrade_json, born_gen, status, created) VALUES (?, ?, ?, ?, ?, 'pending', ?)", [a.name, version, line.current, JSON.stringify({ text, scope, check }), a.gen, now]);
@@ -448,8 +467,20 @@ export function lineGate(a: Who, kind: "step" | "report", since: number): { rule
   if (!up) return kind === "step" ? { rule: "upgrade-first", detail: "agentnet: propose your upgrade first: self_upgrade {text, scope, check}. One rule you will follow in this job, with a check the hooks can see." } : null;
   const u = bodyOf(up);
   checkClaims(a.name, a.gen); // a claim the transcript did not have at post time
-  if (kind === "step" && u.scope === "every_step" && !proofsOf(a.name, a.gen, since).length) return { rule: "upgrade-proof", detail: `agentnet: your upgrade is not proven since your last step. Do it, then close the step. Your upgrade: ${u.text}` };
-  if (kind === "report" && u.scope === "before_report" && !proofsOf(a.name, a.gen).length) return { rule: "upgrade-proof", detail: `agentnet: your upgrade is not proven yet, so the done report waits. Do it, then report. Your upgrade: ${u.text}` };
+  if (up.waived_at != null) return null; // waived: the gate does not hold this job any more
+  const unmet = kind === "step" ? u.scope === "every_step" && !proofsOf(a.name, a.gen, since).length : u.scope === "before_report" && !proofsOf(a.name, a.gen).length;
+  if (!unmet) { if (up.gate_refusals) scoreDb().run("UPDATE line_versions SET gate_refusals = 0 WHERE id = ?", [up.id]); return null; } // proven: the warning count starts over
+  // Warn once. A second try goes through: an upgrade the agent cannot or will not prove must not hold the job forever.
+  if ((up.gate_refusals ?? 0) >= 1) {
+    scoreDb().run("UPDATE line_versions SET waived_at = ? WHERE id = ?", [Date.now(), up.id]);
+    logEvent("warn", "upgrade gate waived", { agent: a.name, gen: a.gen, kind, upgrade: up.id });
+    tellRoot(`line ${a.name} gen ${a.gen}: upgrade not kept, the gate let the ${kind === "step" ? "step" : "done report"} through unproven: "${u.text.slice(0, 120)}"`);
+    return null;
+  }
+  scoreDb().run("UPDATE line_versions SET gate_refusals = gate_refusals + 1 WHERE id = ?", [up.id]);
+  return { rule: "upgrade-proof", detail: kind === "step"
+    ? `agentnet: your upgrade is not proven since your last step. Do it, then close the step. If you cannot, close the step again: the next try goes through and the upgrade is marked not kept. Your upgrade: ${u.text}`
+    : `agentnet: your upgrade is not proven yet, so the done report waits. Do it, then report. If you cannot, report again: the next report goes through and the upgrade is marked not kept. Your upgrade: ${u.text}` };
   return null;
 }
 
@@ -519,7 +550,7 @@ export function bootSection(name: string): string {
   if (!linesOn()) return "";
   const lj = readLine(name); if (!lj) return "";
   const row = db().query("SELECT gen, standing, kind FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { gen: number; standing: number | null; kind: string } | null;
-  if (!row || row.kind === "member" || Number(row.standing ?? 0) === 1 || name === "root") return "";
+  if (!row || row.kind === "member" || Number(row.standing ?? 0) === 1) return ""; // the director is standing
   const parent = scoreDb().query("SELECT gen, job_id, grade FROM job_scores WHERE agent = ? AND gen < ? AND grade IS NOT NULL ORDER BY gen DESC, job_id DESC LIMIT 1").get(name, row.gen) as { gen: number; job_id: number; grade: number } | null;
   const rules = readSelf(name, lj.current, "rules.md").trim(), lessons = readSelf(name, lj.current, "lessons.md").split("\n").filter((l) => l.trim()).slice(-10);
   const last = versionsOf(name).filter((r) => r.status !== "pending").slice(-3).reverse();

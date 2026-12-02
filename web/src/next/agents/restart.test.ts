@@ -6,7 +6,9 @@ const g = globalThis as unknown as Record<string, unknown>;
 const added = Object.entries({ location: { href: "http://agentnet.test/", hash: "", pathname: "/" }, document: { hidden: false, addEventListener() {} } })
   .filter(([key]) => !(key in g));
 for (const [key, value] of added) g[key] = value;
-const { agentMenu, director, restartAgent, restartItems } = await import("./actions");
+const { agentMenu, director, restartAgent, restartItems, watchDirectorRestart } = await import("./actions");
+import { directorState } from "../../director";
+directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 for (const [key] of added) delete g[key];
 
 const row = (name: string, life: string) => ({ id: name, name, life }) as Parameters<typeof agentMenu>[0];
@@ -50,5 +52,16 @@ describe("reload and restart menu items", () => {
     expect(await calls(() => restartAgent("reef"), 202)).toEqual(["POST /v1/panel/agents/reef/restart"]);
     expect(director.askRestart as string | null).toBeNull();
     expect(await calls(() => restartAgent("root"), 202)).toEqual(["POST /v1/panel/director/restart"]);
+  });
+  test("the director's restart is watched to its end: a failure says why, never silent", async () => {
+    const real = globalThis.fetch; let n = 0;
+    const states = [{ state: "handoff" }, { state: "stopping" }, { state: "failed", detail: "The director changed while agentnet waited. Nothing was stopped." }];
+    globalThis.fetch = (async () => new Response(JSON.stringify({ restart: states[Math.min(n++, 2)] }), { status: 200 })) as unknown as typeof fetch;
+    try { expect(await watchDirectorRestart(1, 10)).toBe("failed"); expect(n).toBe(3); } finally { globalThis.fetch = real; }
+  });
+  test("the watch ends on done", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ restart: { state: "done" } }), { status: 200 })) as unknown as typeof fetch;
+    try { expect(await watchDirectorRestart(1, 5)).toBe("done"); } finally { globalThis.fetch = real; }
   });
 });

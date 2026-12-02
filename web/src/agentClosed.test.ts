@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { agentClosed, serviceDown } from "./agentClosed";
 import type { AgentRow } from "./net";
+import { directorState } from "./director";
+directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 
 const row = (life: AgentRow["life"], extra: Partial<AgentRow> = {}) => ({ id: "a1", name: "builder-x", life, lifeSince: 1700, state: "idle", ...extra }) as AgentRow;
 const up = { connected: true, lastFrameAt: 1000 };
@@ -25,6 +27,12 @@ describe("agentClosed: gone vs idle", () => {
   test("root is never closed", () => {
     expect(agentClosed("root", null, up).closed).toBe(false);
     expect(agentClosed("root", row("gone"), up).closed).toBe(false);
+  });
+  test("a protected row is never closed, whatever its name; the director is found by its row, not by the name root", () => {
+    expect(agentClosed("boss-x", row("gone", { name: "boss-x", protected: true }), up).closed).toBe(false);
+    directorState.agents = { "boss-x#1": row("live", { id: "boss-x#1", name: "boss-x", director: true }) };
+    try { expect(agentClosed("boss-x", null, up).closed).toBe(false); expect(agentClosed("root", null, up).closed).toBe(true); }
+    finally { directorState.agents = {}; }
   });
 });
 

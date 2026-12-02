@@ -36,7 +36,9 @@ describe("parseJira", () => {
   });
 });
 describe("through the fence", () => {
-  test("a jira fence is a block once registered", () => {
-    expect(parseFence(JSON.stringify(base))?.[0]?.type).toBe("jira");
+  test("a tickets fence is a block; an old jira fence reads as a tickets block of Jira", () => {
+    expect(parseFence(JSON.stringify(base))?.[0]).toMatchObject({ type: "tickets", provider: "jira" });
+    expect(parseFence(JSON.stringify({ ...base, type: "tickets", provider: "linear" }))?.[0]).toMatchObject({ type: "tickets", provider: "linear" });
+    expect(parseFence(JSON.stringify({ ...base, type: "tickets" }))?.[0]).toMatchObject({ type: "tickets", provider: "jira" });
   });
 });

@@ -53,6 +53,13 @@ describe("reduce", () => {
 describe("bg rows", () => {
   const base = () => st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "a", name: "a" }, source: "spawn" })!;
   const bg = (s: ReturnType<typeof base>, ts: number, d: Record<string, unknown>) => st.reduce(s, { type: "BgUpdated", ts, data: d, source: "hook" })!;
+  test("a row keeps the call that started it, and a subagent row turns fork when a later say names it so", () => {
+    let s = bg(base(), T0 + 10, { id: "sa:1", kind: "subagent", label: "side thread", state: "running" });
+    s = bg(s, T0 + 20, { id: "sa:1", kind: "fork", state: "running", call: "toolu_1" });
+    expect(s.bg![0]).toMatchObject({ kind: "fork", call: "toolu_1", startedAt: T0 + 10 });
+    s = bg(s, T0 + 30, { id: "sa:1", kind: "subagent", state: "done" });
+    expect(s.bg![0]).toMatchObject({ kind: "fork", call: "toolu_1", state: "done" });
+  });
   test("running -> done keeps startedAt, sets endedAt; a late running never revives", () => {
     let s = bg(base(), T0 + 10, { id: "b1", kind: "shell", label: "sleep 60", state: "running" });
     expect(s.bg).toEqual([{ id: "b1", kind: "shell", label: "sleep 60", state: "running", startedAt: T0 + 10, endedAt: null }]);

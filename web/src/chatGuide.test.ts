@@ -3,8 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatGuide, CHAT_GUIDE_FILES } from "../../src/net/chatGuide";
-import { BLOCK_TYPES, splitBlocks, type Block } from "./chatBlocks";
+import { BLOCK_TYPES, extractMarkers, splitBlocks, type Block } from "./chatBlocks";
 import { mdParse } from "./md";
+import { CHAT_BRIEF_MAX, CHAT_KINDS, blockIds, chatBrief, markerIds } from "../../src/core/chatKinds";
 
 const guide = chatGuide();
 /** Every `ui` and `ui-html` example in the guide, also those shown inside a ````markdown wrapper. */
@@ -55,5 +56,25 @@ describe("the chat guide", () => {
       expect(text.split("<!-- guide:skip -->").length).toBe(text.split("<!-- guide:end -->").length);
       expect(readFileSync(join(import.meta.dir, "../../desktop/scripts/bundle-server.sh"), "utf8")).toContain(`"$STAGE/${f}"`);
     }
+  });
+  test("the registry and the renderer name the same kinds: block types and marker words", () => {
+    const src = readFileSync(join(import.meta.dir, "chatBlocks.ts"), "utf8");
+    const body = src.slice(src.indexOf("export function parseBlock"), src.indexOf("export function parseFence"));
+    expect([...body.matchAll(/case "([a-z-]+)":/g)].map((x) => x[1]!).sort()).toEqual(blockIds().sort());
+    const tones = /const TONES = "([^"]+)"/.exec(readFileSync(join(import.meta.dir, "chatMarkers.ts"), "utf8"))![1]!.split("|");
+    const marks = new Set([...markerIds(), ":warn", ":bad", ":info", ":skip"].map((x) => x.replace(/^:/, "")));
+    expect(tones.sort()).toEqual([...new Set([...markerIds(), "warn", "bad", "info", "skip"])].sort());
+    expect(marks.size).toBeGreaterThan(0);
+  });
+  test("every marker and text kind in the registry is drawn by the renderer", () => {
+    for (const k of CHAT_KINDS.filter((x) => x.probe)) expect({ id: k.id, html: mdParse(k.probe!).includes(k.drawn!) }).toEqual({ id: k.id, html: true });
+  });
+  test("a picture or file path alone on a line becomes a file card", () => {
+    expect(extractMarkers("![alt](/abs/a.png)")).toEqual([{ kind: "ui", blocks: [{ type: "file", path: "/abs/a.png", lines: undefined }] }]);
+  });
+  test("every registry kind is in the guide and in the one-line brief; the brief stays under its budget", () => {
+    const brief = chatBrief();
+    for (const k of CHAT_KINDS) { expect(guide).toContain(k.syntax); expect(brief).toContain(k.syntax); }
+    expect(brief.length).toBeLessThanOrEqual(CHAT_BRIEF_MAX);
   });
 });

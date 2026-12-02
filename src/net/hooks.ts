@@ -14,7 +14,7 @@ import { allowOwnerPath, assertInHome } from "../core/paths";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
 import { seenOf } from "./hookRuns";
-import { HookInputError, templates, validateHook, type HookSpec, type HookTemplate } from "./hook-templates";
+import { EVENTS, HookInputError, MATCHER_EVENTS, templates, validateHook, type HookSpec, type HookTemplate } from "./hook-templates";
 
 export interface RawHook { type?: string; command?: string; timeout?: number; [k: string]: unknown }
 interface Group { matcher?: string; hooks: RawHook[]; [k: string]: unknown }
@@ -194,18 +194,26 @@ const templateOf = (command: string) => {
   const all = templates(), tail = (c: string) => scriptOf(c).split("/").slice(-2).join("/"); // "hooks/triage.py"
   return all.find((t) => t.command === command) ?? all.find((t) => t.own && tail(t.command) === tail(command));
 };
+/** The one name every surface shows for a hook: its catalogue entry, else its shipped template, else a plugin's own name, else its script's file name. A one-line shell command is a custom hook. */
+export function hookName(command: string, plugin: string | null = null): string {
+  const hit = catalog().find((x) => x.match.test(command))?.name ?? templateOf(command)?.name;
+  if (hit) return hit;
+  if (/[;|&$<>(\n]/.test(command)) return plugin ?? "Custom hook";
+  const file = basename(scriptOf(command)).replace(/["']/g, "");
+  return !file || file.length > 48 ? plugin ?? "Custom hook" : file;
+}
 export function listHooks(): HookInfo[] {
   const out: HookInfo[] = [];
   const mk = (event: string, matcher: string | null, h: RawHook, enabled: boolean, source: HookInfo["source"] = "agentnet", plugin: string | null = null): HookInfo => {
     const command = String(h.command ?? ""), k = catalog().find((x) => x.match.test(command));
-    // an inline shell command (a template or a custom one) has no script file: name it from its template, else call it a custom hook
+    // an inline shell command (a template or a custom one) has no script file: its template names it
     const tpl = k ? undefined : templateOf(command), inline = /[;|&$<>(\n]/.test(command);
     const script = tpl ? tpl.id : inline ? "custom-" + hookId(event, matcher, command) : basename(scriptOf(command));
-    const log = k?.log ?? shippedLog(tpl?.id), nm = k?.name ?? tpl?.name ?? (inline ? (plugin ? `${plugin} (${event})` : "Custom hook") : script), st = log ? logStats(log) : seenStats(nm);
+    const log = k?.log ?? shippedLog(tpl?.id), nm = hookName(command, plugin), st = log ? logStats(log) : seenStats(nm);
     const hid = hookId(event, source === "plugin" ? plugin + "\0" + (matcher ?? "") : matcher, command), id = source === "user" ? "u" + hid : source === "plugin" ? "p" + hid : hid;
     return {
       id, source, plugin, readOnly: source === "plugin", event, matcher, command, script, timeout: typeof h.timeout === "number" ? h.timeout : null, enabled,
-      name: k?.name ?? tpl?.name ?? (inline ? (plugin ? `${plugin} (${event})` : "Custom hook") : script), about: k?.about ?? tpl?.about ?? (plugin ? `From the ${plugin} plugin. ` : "") + (EVENT_ABOUT[event] ?? "A custom hook."), log: log ?? null,
+      name: nm, about: k?.about ?? tpl?.about ?? (plugin ? `From the ${plugin} plugin. ` : "") + (EVENT_ABOUT[event] ?? "A custom hook."), log: log ?? null,
       runs: st?.runs ?? 0, failures: st?.failures ?? 0, avgMs: st?.avgMs ?? null, p95Ms: st?.p95Ms ?? null, lastAt: st?.lastAt ?? null, recent: st?.recent ?? [],
     };
   };
@@ -464,7 +472,7 @@ export function hooksRoutes(api: Hono<Env>) {
     try { const r = installSet(body); return c.json({ ...r, dryRun: body.dryRun === true, hooks: listHooks(), backups: allBackups().map((b) => basename(b.file)) }); } catch (e) { return bad(c, e); }
   });
   api.delete("/agent-hooks/:id", rootOnly, (c) => { try { const r = uninstallHook(c.req.param("id")); return c.json({ backup: r.backup, hooks: listHooks(), backups: allBackups().map((b) => basename(b.file)) }); } catch (e) { return bad(c, e); } });
-  api.get("/agent-hooks", (c) => { try { return c.json({ hooks: listHooks(), backups: allBackups().map((b) => basename(b.file)), external: externalHooks() }); } catch (e) { return c.json({ hooks: [], backups: [], external: externalHooks(), error: String((e as Error).message) }); } });
+  api.get("/agent-hooks", (c) => { try { return c.json({ events: EVENTS, matcherEvents: MATCHER_EVENTS, hooks: listHooks(), backups: allBackups().map((b) => basename(b.file)), external: externalHooks() }); } catch (e) { return c.json({ events: EVENTS, matcherEvents: MATCHER_EVENTS, hooks: [], backups: [], external: externalHooks(), error: String((e as Error).message) }); } });
   api.post("/agent-hooks/:id/enabled", rootOnly, async (c) => {
     const body = await c.req.json().catch(() => ({})) as { enabled?: unknown };
     if (typeof body.enabled !== "boolean") return problem(c, 400, "Bad Request", "enabled must be true or false");

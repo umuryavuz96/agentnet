@@ -3,13 +3,13 @@
 // clear ground, else the server's first letter on a small tile. 16 in a row, 17 side by side, 18 alone in a capsule.
 import { computed } from "vue";
 import { connectorName, logoKey } from "../toolText";
-import { BRAND } from "./brands";
+import { brandOf } from "../../../../../plugin/hooks/providers";
 
 const FILES = import.meta.glob<string>("./*.svg", { query: "?url", import: "default", eager: true });
 const props = withDefaults(defineProps<{ server: string; size?: number }>(), { size: 18 });
 const key = computed(() => logoKey(props.server));
 const src = computed(() => FILES[`./connector-${key.value}.svg`] ?? null);
-const mask = computed(() => ({ maskImage: `url("${src.value}")`, WebkitMaskImage: `url("${src.value}")`, background: BRAND[key.value] ?? "var(--an-ink)" }));
+const mask = computed(() => ({ maskImage: `url("${src.value}")`, WebkitMaskImage: `url("${src.value}")`, background: brandOf(key.value) ?? "var(--an-ink)" }));
 </script>
 
 <template>

@@ -22,6 +22,7 @@ import { phrase } from "../trail";
 import { short, trailView } from "../trailView";
 import { earlierJobs, openAsks, planCount, type PlanCount } from "../plan";
 import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, type AgentRow, type HookFire, type Job } from "../net";
+import { isDirectorName } from "../director";
 import { api, toast } from "../ui/api";
 
 const props = defineProps<{ row: AgentRow | null; name: string; sheet: boolean; startTab?: "trail" }>();
@@ -52,19 +53,19 @@ const openEarlier = ref(false), openJob = ref(0), seenJobs = ref(new Set<number>
 const toggleJob = (id: number) => { seenJobs.value.add(id); openJob.value = openJob.value === id ? 0 : id; };
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const TH_C = 2 * Math.PI * 18;
-const isRoot = computed(() => props.name === "root");
+const isRoot = computed(() => !!r.value?.director || isDirectorName(props.name));
 const gone = computed(() => !!r.value && (r.value.life === "gone" || r.value.life === "failed"));
 const dot = computed(() => {
   const x = r.value; if (!x) return "root";
   if (x.life === "starting") return "starting";
-  if (x.name === "root" && gone.value) return "notrunning";
+  if (x.director && gone.value) return "notrunning";
   if (x.life === "stopping" || gone.value) return "stopping";
   return x.state;
 });
 const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
 const model = computed(() => r.value?.model?.replace(/^claude-/, "").replace(/-\d+(-\d+)*$/, "") ?? null);
 const modelChip = computed(() => (model.value ? model.value + (r.value?.effort ? " · " + r.value.effort : "") : null));
-const stateText = computed(() => (r.value?.name === "root" && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? r.value.waitingOn ?? r.value.state : r.value.life) : ""));
+const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? r.value.waitingOn ?? r.value.state : r.value.life) : ""));
 const stateFor = computed(() => (r.value ? since(r.value.life === "live" ? r.value.stateSince : r.value.lifeSince) : null));
 const ctx = computed(() => ctxView(r.value));
 const ctxPct = computed(() => (ctx.value ? Math.min(100, Math.round(ctx.value.pct)) : 0));

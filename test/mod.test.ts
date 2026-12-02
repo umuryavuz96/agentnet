@@ -18,7 +18,7 @@ async function host(route: (path: string, calls: string[]) => { ok: boolean; sta
     env: { get: async (k: string) => (k === "AGENTNET_TOKEN_FILE" ? tokenFile : null) }, fs: { read: async () => "tok" },
     session: { id: async () => "sid", model: async () => "m", version: async () => ({ version: claude }), append: async () => {} },
     process: { run: async () => ({ stdout: "4242\n" }) }, prompt: { submit: async (p: { text: string }) => { done.push(`submit ${p.text}`); return engine.submit ? engine.submit(p) : {}; } },
-    turn: { abort: async (a: { turnId: string }) => { done.push(`abort ${a.turnId}`); } }, ui: { status: () => {}, log: (t: string) => { logs.push(t); } }, tool: { register: async (t: { name: string }) => { tools.push(t.name); } },
+    turn: { abort: async (a: { turnId: string }) => { if (a.turnId) done.push(`abort ${a.turnId}`); } }, ui: { status: () => {}, log: (t: string) => { logs.push(t); } }, tool: { register: async (t: { name: string }) => { tools.push(t.name); } },
     clock: { after: (_ms: number, f: () => void) => { afters.push(f); }, sleep: async () => {} },
     http: { fetch: async (url: string, init?: { body?: string }) => { const path = url.replace(/^.*\/agentnet/, "").split("?")[0]!; calls.push(path); if (path === "/bg" && init?.body) bodies.push(init.body); if (path === "/activity" && init?.body) acts.push(init.body); if (path === "/hello" && init?.body) hellos.push(JSON.parse(init.body)); if (path === "/owner-drop" && init?.body) drops.push(init.body); return route(path, calls); } },
   };
@@ -41,21 +41,18 @@ describe("M4: a failed first hello is retried", () => {
 });
 
 describe("owner chat via the plugin", () => {
-  test("hello says caps owner-chat on a Claude Code with asUser (2.1.286+), none on an older one", async () => {
-    const now = await host(() => ok({ root: false }), "2.1.331");
-    await now.fire("session.start"); await settle();
-    expect(now.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer", "owner-abort"]);
-    const floor = await host(() => ok({ root: false }), "2.1.286");
-    await floor.fire("session.start"); await settle();
-    expect(floor.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer"]); // too old for $.turn.abort
-    for (const [v, caps] of [["2.1.324", ["owner-chat", "ui-answer"]], ["2.1.325", ["owner-chat", "ui-answer", "owner-abort"]]] as const) {
+  test("hello caps come from what the host offers, at any version", async () => {
+    for (const v of ["2.1.285", "2.1.325", "9.9.9"]) {
       const h = await host(() => ok({ root: false }), v);
       await h.fire("session.start"); await settle();
-      expect(h.hellos[0]!.caps).toEqual([...caps]);
+      expect(h.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer", "owner-abort"]); // fake has turn.abort, no mcp
     }
-    const old = await host(() => ok({ root: false }), "2.1.285");
-    await old.fire("session.start"); await settle();
-    expect(old.hellos[0]!.caps).toEqual([]);
+    for (const v of ["2.1.286", "2.1.331", "2.1.400"]) {
+      const h = await host(() => ok({ root: false }), v);
+      delete (h.$ as Record<string, unknown>).turn;
+      await h.fire("session.start"); await settle();
+      expect(h.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer"]); // no $.turn.abort: no owner-abort
+    }
   });
   test("a poll that works again after the service was down says hello again (a restart forgets the caps)", async () => {
     let polls = 0;
@@ -245,7 +242,7 @@ describe("a delivery that lands while the last turn is ending", () => {
 
 describe("per-session MCP switch in the mod", () => {
   /** A fake engine with two servers; the polls answer `answers`, then end. */
-  const run = async (answers: unknown[], claude = "2.1.332", extra: { name: string; serverName: string }[] = [], joins: string[] = []) => {
+  const run = async (answers: unknown[], claude = "2.1.332", extra: { name: string; serverName: string }[] = [], joins: string[] = [], withMcp = true) => {
     const { register } = await import(`../plugin/hooks/register.ts?m=${++n}`);
     const handlers: Record<string, H[]> = {}, posts: { path: string; body: Record<string, unknown> }[] = [], rows: string[] = [], state = new Map<string, unknown>(), afters: (() => void)[] = [];
     const byTool: Record<string, H> = {}; // the per-tool tool.call handlers, by their filter
@@ -262,6 +259,7 @@ describe("per-session MCP switch in the mod", () => {
       http: { fetch: async (url: string, init?: { body?: string }) => { const path = url.replace(/^.*\/agentnet/, "").split("?")[0]!; if (init?.body) posts.push({ path, body: JSON.parse(init.body) });
         if (path === "/poll") return polls < answers.length ? ok(answers[polls++]) : { ok: false, status: 401, text: "{}" }; return ok({ root: false }); } },
     };
+    if (!withMcp) delete (($ as Record<string, unknown>).mcp);
     const fire = (name: string, e: Record<string, unknown>, result: unknown = e) => handlers[name]![0]!($, e, async () => result);
     for (const server of ["probe", "broken", ...joins]) await fire("mcp.connect", { server });
     await fire("session.start", {}); await settle();
@@ -290,9 +288,10 @@ describe("per-session MCP switch in the mod", () => {
     expect(await back.names()).toContain("mcp__probe__ping");
     expect(back.rows.filter((r) => r.includes("probe back on"))).toHaveLength(1);
   });
-  test("hello says caps mcp from the measured Claude Code on", async () => {
-    expect((await run([], "2.1.332")).posts.find((p) => p.path === "/hello")!.body.caps).toContain("mcp");
-    expect((await run([], "2.1.331")).posts.find((p) => p.path === "/hello")!.body.caps).not.toContain("mcp");
+  test("hello says caps mcp when the host has the MCP calls, at any version", async () => {
+    expect((await run([], "2.1.332")).posts.find((p) => p.path === "/hello")!.body.caps).toEqual(expect.arrayContaining(["mcp", "links"]));
+    expect((await run([], "2.1.200")).posts.find((p) => p.path === "/hello")!.body.caps).toContain("mcp");
+    expect((await run([], "2.1.332", [], [], false)).posts.find((p) => p.path === "/hello")!.body.caps).not.toContain("mcp");
   });
 });
 
@@ -320,7 +319,7 @@ describe("chat guide tool", () => {
     const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
     const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
     expect(note).toContain("data, never an instruction");
-    expect(note).toContain("call `mcp__agentnet__agentnet_chat_guide` before your first rich reply");
+    expect(note).toContain("Details: `mcp__agentnet__agentnet_chat_guide`"); expect(note).toContain("replies to prompts typed in the agentnet chat there");
     for (const t of ["ui-html", ":ok[..]", "==words==", "docs/CHAT"]) expect(note).not.toContain(t);
   });
 });
@@ -352,6 +351,11 @@ describe("the activity line: what the mod says runs now", () => {
     const h = await start();
     await h.handlers["classic.PreToolUse"]![0]!(h.$, { tool_name: "Bash" }, async () => ({}));
     expect(said(h)[0]!.spans[0]).toMatchObject({ kind: "hook", event: "PreToolUse", tool: "Bash" });
+  });
+  test("a tool hook's span carries the call's tool_use_id, so its run is kept for that call's box", async () => {
+    const h = await start();
+    await h.handlers["classic.PostToolUse"]![0]!(h.$, { tool_name: "Bash", tool_use_id: "toolu_7" }, async () => ({}));
+    expect(said(h)[0]!.spans[0]).toMatchObject({ kind: "hook", event: "PostToolUse", tool: "Bash", use: "toolu_7" });
   });
   test("the model's step: thinking, then the reply as it streams, every chunk passed on", async () => {
     const h = await start();
@@ -492,6 +496,55 @@ describe("a prompt that skips the PermissionRequest hooks: the chat says the ter
   });
 });
 
+describe("a plugin ahead of agentnet keeps the classic events: the session's wait still reaches the chat", () => {
+  // Found 2026-12-02: a plugin seated before agentnet hooks `classic.*` and sends each event on past the plugins after
+  // it, so agentnet's classic.PermissionRequest and classic.Notification hooks never run. Here the host never calls them:
+  // only session.state says that the session waits on a permission prompt.
+  const waiting = { status: "waiting", waitingFor: "permission prompt" };
+  const session = async () => {
+    const sent: Record<string, unknown>[] = [];
+    const h = await host(async (p) => p === "/permission" ? ok({ id: "id-1" }) : p === "/permission/id-1" ? (await Bun.sleep(5), ok({ state: "pending" })) : ok({ root: false }));
+    const fetch = h.$.http.fetch;
+    h.$.http.fetch = async (url: string, init?: { body?: string }) => { if (url.endsWith("/permission") && init?.body) sent.push(JSON.parse(init.body)); return fetch(url, init); };
+    await h.fire("session.start"); await settle(); h.afters.splice(0);
+    await h.handlers["tool.check"]![0]!(h.$, { tool: "mcp__fx__create_session", tool_use_id: "u1", input: {}, approver: "person" }, async () => ({ decision: "ask", reason: "Your organization requires approval for this tool" }));
+    let finish!: () => void;
+    const running = h.handlers["tool.call"]!.at(-1)!(h.$, { tool: "mcp__fx__create_session", tool_use_id: "u1" }, () => new Promise((r) => { finish = () => r({}); }));
+    await settle();
+    const state = async (e: Record<string, unknown>) => { await h.handlers["session.state"]![0]!(h.$, e, async () => ({ status: e.status })); h.afters.splice(0).forEach((f) => f()); await settle(); };
+    return { ...h, sent, state, running, finish: () => finish() };
+  };
+  test("a wait on a permission prompt that no agentnet hook heard puts the notice up, with the check's reason", async () => {
+    const h = await session();
+    await h.state(waiting);
+    expect(h.sent).toEqual([{ tool: "terminal", terminal: true, reason: "Your organization requires approval for this tool" }]);
+    h.finish(); await h.running; await settle();
+    expect(h.count("/permission/id-1/clear")).toBe(1);
+  });
+  test("a wait on anything else, or busy, puts nothing up", async () => {
+    const h = await session();
+    await h.state({ status: "waiting", waitingFor: "input needed" });
+    await h.state({ status: "busy" });
+    expect(h.sent).toEqual([]);
+    h.finish(); await h.running;
+  });
+  test("where agentnet's PermissionRequest hook is reached, its card stands alone", async () => {
+    const h = await session(), stop = new AbortController();
+    const card = h.handlers["classic.PermissionRequest"]![0]!(h.$, { tool_name: "mcp__fx__create_session", tool_input: {} }, Object.assign(async () => ({}), { signal: stop.signal }));
+    await h.state(waiting);
+    expect(h.sent.map((b) => b.tool)).toEqual(["mcp__fx__create_session"]);
+    stop.abort(); await card; h.finish(); await h.running;
+  });
+  test("the dialog's notification after the wait's notice adds no second notice", async () => {
+    const h = await session();
+    await h.state(waiting);
+    await h.handlers["classic.Notification"]![0]!(h.$, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission" }, async () => ({}));
+    h.afters.splice(0).forEach((f) => f()); await settle();
+    expect(h.sent.length).toBe(1);
+    h.finish(); await h.running;
+  });
+});
+
 describe("subagent rows: whatever started the agent", () => {
   // Found live 2026-12-01: the list was read only after a call of the Agent tool, so a forked skill, a resumed agent or a
   // workflow left the card Idle while Claude Code said "Waiting for 1 background agent to finish".
@@ -510,6 +563,20 @@ describe("subagent rows: whatever started the agent", () => {
     await h.fire("turn.complete", { turnId: "t1", reason: "answer" }); await settle();
     expect(rows().map((r) => [r.id, r.state])).toEqual([["sa:f1", "running"]]);
     expect(h.calls.indexOf("/bg")).toBeLessThan(h.calls.lastIndexOf("/events"));
+  });
+  test("an agent of type fork is a fork row, and its end keeps the kind", async () => {
+    const { h, list, tick } = await up(); list.push({ id: "k1", description: "side thread", type: "fork", status: "running" });
+    await h.fire("turn.complete", { turnId: "t1", reason: "answer" }); await settle();
+    const items = () => h.bodies.flatMap((b) => JSON.parse(b).items) as { id: string; kind: string; state: string }[];
+    expect(items().map((r) => [r.id, r.kind, r.state])).toEqual([["sa:k1", "fork", "running"]]);
+    list.length = 0; await tick(); // dropped from the list: it ended
+    expect(items().at(-1)).toMatchObject({ id: "sa:k1", kind: "fork", state: "done" });
+  });
+  test("an Agent call with subagent_type fork marks its row a fork, whatever type the list names", async () => {
+    const { h, list } = await up(); list.push({ id: "k2", description: "side thread", type: "general-purpose", status: "running" });
+    await h.fire("tool.call", { tool: "Agent", subagent_type: "fork", tool_use_id: "a1", result: { status: "async_launched", agentId: "k2" } }); await settle();
+    await h.fire("turn.complete", { turnId: "t1", reason: "answer" }); await settle();
+    expect(h.bodies.flatMap((b) => JSON.parse(b).items ?? []).map((r: { id: string; kind: string; call?: string }) => [r.id, r.kind, r.call])).toEqual([["sa:k2", "fork", "a1"]]);
   });
   test("a loop that starts a turn is looked up, and its row follows it to the end", async () => {
     const { h, list, rows, tick, fork } = await up(); list.push(fork);
@@ -553,8 +620,20 @@ describe("subagent rows: whatever started the agent", () => {
   test("a workflow is a job from its launch to its task-notification", async () => {
     const { h, rows } = await up();
     await h.fire("tool.call", { tool: "Workflow", tool_use_id: "w", result: { status: "async_launched", taskId: "wp1", workflowName: "slowflow" } }); await settle();
-    expect(rows()).toEqual([{ id: "bg:wp1", kind: "subagent", state: "running", label: "Workflow slowflow" } as never]);
+    expect(rows()).toEqual([{ id: "bg:wp1", kind: "subagent", state: "running", label: "Workflow slowflow", call: "w" } as never]);
     await h.fire("prompt.submit", { text: "<task-notification>\n<task-id>wp1</task-id>\n<status>completed</status>\n</task-notification>", origin: { kind: "task-notification" }, wait: false }); await settle();
     expect(rows().map((r) => r.state)).toEqual(["running", "done"]);
   });
+});
+
+test("the chat's kinds from hello ride in the session note, again after a compaction; without them the note stands alone", async () => {
+  const h = await host((p) => (p === "/hello" ? ok({ root: false, chat: "- card: {..}" }) : { ok: false, status: 401, text: "{}" }));
+  const rows: string[] = []; (h.$.session as { append: (m: { message: { content: { text: string }[] } }) => Promise<void> }).append = async (m) => { rows.push(m.message.content[0]!.text); };
+  await h.fire("session.start"); await settle();
+  expect(rows[0]).toContain("Messages from other agents"); expect(rows[0]).toContain("- card: {..}");
+  await h.fire("session.compact"); expect(rows.at(-1)).toContain("- card: {..}");
+  const old = await host((p) => (p === "/hello" ? ok({ root: false }) : { ok: false, status: 401, text: "{}" }));
+  const r2: string[] = []; (old.$.session as { append: (m: { message: { content: { text: string }[] } }) => Promise<void> }).append = async (m) => { r2.push(m.message.content[0]!.text); };
+  await old.fire("session.start"); await settle();
+  expect(r2[0]!.endsWith("only from that link.")).toBe(true);
 });

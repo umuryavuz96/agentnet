@@ -5,7 +5,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dir } from "../core/config";
-import { catalog, externalHooks, listHooks, scriptOf } from "./hooks";
+import { externalHooks, hookName, listHooks } from "./hooks";
 
 export type HookState = "ok" | "blocked" | "error" | "cancelled";
 /** A finished hook of one tool call. */
@@ -17,22 +17,16 @@ export interface HookBlock { name: string; event: string; reason: string; tool?:
 interface Named { command: string; name: string; avgMs?: number | null }
 let known: { at: number; list: Named[] } | null = null;
 const KNOWN_MS = 30_000;
-const fileName = (command: string) => scriptOf(command).split("/").pop()!.replace(/["']/g, "");
 function configured(): Named[] {
   if (known && Date.now() - known.at < KNOWN_MS) return known.list;
   const list: Named[] = [];
   try { list.push(...listHooks()); } catch { /* no settings: names come from the command */ }
-  try { for (const h of externalHooks()?.hooks ?? []) list.push({ command: h.command, name: catalog().find((k) => k.match.test(h.command))?.name ?? fileName(h.command) }); } catch { /* no user file */ }
+  try { for (const h of externalHooks()?.hooks ?? []) list.push({ command: h.command, name: hookName(h.command) }); } catch { /* no user file */ }
   known = { at: Date.now(), list };
   return list;
 }
-/** The hook's name for its command: the configured or catalogue name, else its script's file name. */
-export function nameOf(command: string): string {
-  const hit = configured().find((h) => h.command === command)?.name ?? catalog().find((k) => k.match.test(command))?.name;
-  if (hit) return hit;
-  const f = fileName(command);
-  return /[;|<>\n$(]/.test(f) || f.length > 48 || !f ? "Custom hook" : f;
-}
+/** The hook's name for its command: the configured one (a plugin's own name included), else hookName. */
+export const nameOf = (command: string): string => configured().find((h) => h.command === command)?.name ?? hookName(command);
 
 // ---------- usual times ----------
 const SAMPLES = 20, SEEN = 60;

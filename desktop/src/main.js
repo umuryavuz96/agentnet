@@ -6,7 +6,8 @@ const path = require("node:path");
 const { dataHome, originOf, probe, readConfig, shortHome } = require("./server");
 const { createService, quitHook, serveBridge } = require("./service");
 const { createMenu } = require("./menu");
-const { createNotifier, fileStore } = require("./notify");
+const notify = require("./notify");
+const { createNotifier, fileStore } = notify;
 const { createDock } = require("./dock");
 const links = require("./links");
 const windowState = require("./window-state");
@@ -108,6 +109,7 @@ function connect() {
 
 /** The shown server's asks: notifications and the Dock badge. */
 function watchAsks() {
+  notifier?.close(); // one notifier at a time: a second start must not leave the first one polling
   notifier = createNotifier({
     fetch: (url, init) => session.defaultSession.fetch(url, init), origin: origin(), Notification, openChat, log,
     onCount: badge, store: fileStore(path.join(app.getPath("userData"), fileFor("notified-asks"))), onUnauthorized: () => void recheck(),
@@ -295,6 +297,13 @@ function selfUpdate(quit) {
     void updater.check(); // a ready update stays ready, else the state is "checking" from this line on
     prompt.show(updater.state());
   }
+  // the main window's page: Settings reads the notification state and sends a test notification
+  ipcMain.handle(notify.CHANNEL, async (e, action) => {
+    const url = e.senderFrame?.url ?? "";
+    if (e.sender !== win?.webContents || !(url.startsWith("file:") || links.sameOrigin(url, localOrigin) || links.sameOrigin(url, origin()))) return null;
+    if (!notifier) return { supported: Notification.isSupported(), lastLook: null, shown: 0, lastShownAt: null, lastError: null, running: false, closed: true };
+    return action === "test" ? { ...(await notifier.test()), state: notifier.status() } : notifier.status();
+  });
   // the main window's page: Settings reads the state, looks again and restarts
   ipcMain.handle(updates.CHANNEL, (e, action) => {
     const url = e.senderFrame?.url ?? "";
@@ -343,6 +352,7 @@ function integrate() {
   badge = createDock(app, log);
   watchAsks();
   // a server this app left running still runs the old app's files
+  app.on("browser-window-focus", () => updater.focus());
   if (updater.start().updated) renewed = service.restart().catch((e) => log(`update: the service did not restart: ${e.message}`));
   powerMonitor.on("shutdown", () => quit.silently("leave"));
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { quit.silently("stop"); app.quit(); });

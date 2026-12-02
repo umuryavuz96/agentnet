@@ -111,6 +111,20 @@ export function jobList() {
   return files.map((f) => jobDetail(f.slice(0, -5))).filter((j): j is NonNullable<typeof j> => !!j).map(({ log: _l, outputs: _o, ...rest }) => rest).sort((a, b) => b.started - a.started).slice(0, 40);
 }
 
+/** Cheap read of every job card (no output walk): id, owner, text, start and state. The map's children come from this. */
+export function bgCards(now = Date.now()): { id: string; owner: string | null; desc: string; started: number; state: "running" | "done" | "failed" | "stopped"; ended: number | null }[] {
+  let files: string[] = []; try { files = readdirSync(bgDirOf()).filter((f) => f.endsWith(".json")); } catch { return []; }
+  const out = [];
+  for (const f of files) {
+    const id = f.slice(0, -5), c = readCard(id); if (!c) continue;
+    const exit = exitOf(id), up = alive(c.pid);
+    let ended: number | null = null;
+    if (exit !== null || !up) { try { ended = statSync(join(bgDirOf(), exit !== null ? `${id}.exit` : `${id}.json`)).mtimeMs; } catch { ended = now; } }
+    out.push({ id: c.id, owner: c.owner, desc: String(c.desc ?? "").slice(0, 120), started: Number(c.started) || now, state: (exit === null ? (up ? "running" : "stopped") : exit === 0 ? "done" : "failed") as "running" | "done" | "failed" | "stopped", ended });
+  }
+  return out;
+}
+
 /** The running jobs a finished agent owns (finish.ts): card owner = its name, no exit file, pid alive. */
 export function ownedRunning(owner: string, isAlive: (pid: number) => boolean = alive): { id: string; pid: number; desc: string }[] {
   let files: string[] = []; try { files = readdirSync(bgDirOf()).filter((f) => f.endsWith(".json")); } catch { return []; }

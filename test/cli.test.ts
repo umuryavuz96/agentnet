@@ -230,6 +230,24 @@ describe("bg and misc", () => {
   });
 });
 
+describe("plugin install", () => {
+  /** A claude that logs its arguments and lists nothing, first on PATH, so no real Claude Code is touched. */
+  const fakeClaude = () => { const d = tmp("an-fakeclaude-"), log = join(d, "calls.log"); writeFileSync(join(d, "claude"), `#!/bin/sh\necho "$@" >> '${log}'\necho '[]'\n`, { mode: 0o755 }); return { d, log }; };
+  test("status is read only; install runs marketplace add and install in user scope; usage errors exit 2", async () => {
+    const f = fakeClaude(), env = { PATH: `${f.d}:${process.env.PATH}` };
+    const st = await cli(["plugin", "status", "--json"], env);
+    expect(st.code).toBe(0); expect(JSON.parse(st.out)).toMatchObject({ state: "not-installed", claude: true, appPath: REPO });
+    expect(readFileSync(f.log, "utf8")).not.toContain("install ");
+    const ins = await cli(["plugin", "install"], env);
+    expect(ins.code).toBe(0);
+    const calls = readFileSync(f.log, "utf8");
+    expect(calls).toContain(`plugin marketplace add ${REPO} --scope user`);
+    expect(calls).toContain("plugin install agentnet@agentnet --scope user");
+    expect((await cli(["plugin", "frob"], env)).code).toBe(2);
+    expect((await cli(["plugin", "status", "--x"], env)).code).toBe(2);
+  });
+});
+
 describe("adopt", () => {
   test("usage errors exit 2", async () => {
     expect((await cli(["adopt"])).code).toBe(2);

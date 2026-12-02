@@ -102,6 +102,8 @@ OWN_CONFIG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(
 CONFIRMED_MODE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("permissionMode") or "")' 2>/dev/null || true)"
 [ -z "$PERM_MODE" ] || [ "$CONFIRMED_MODE" = "$PERM_MODE" ] || die "the service did not confirm --permission-mode $PERM_MODE for '$NAME' (an older agentnet service? restart it, then despawn '$NAME' and spawn again)"
 PERM_MODE="$CONFIRMED_MODE"
+# "Show thinking in chats" (Settings): without showThinkingSummaries Claude Code keeps no thinking text (src/net/thinking.ts). An older service sends no field: on.
+THINK_ARG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("" if json.load(sys.stdin).get("show_thinking") is False else "1")' 2>/dev/null || echo 1)"
 [ -z "$PERM_MODE" ] || echo "spawn-agent: permission mode $PERM_MODE" >&2
 echo "spawn-agent: name=$NAME brain=${BRAIN:-none}" >&2
 BRAIN_TEXT="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("brain_text") or "")' 2>/dev/null || true)"
@@ -220,6 +222,7 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
   [ -n "$MODEL_ID" ] && printf ' --model %q' "$MODEL_ID"
   [ -n "$EFFORT" ] && printf ' --effort %q' "$EFFORT"
   [ -n "$PERM_MODE" ] && printf ' --permission-mode %q' "$PERM_MODE"
+  [ -n "$THINK_ARG" ] && printf ' --settings %q' '{"showThinkingSummaries":true}'
   printf ' --plugin-dir %q --append-system-prompt-file %q -n %q %q\n' "$MOD" "$SOUL_FILE" "$NAME" "$FIRST"
   echo 'rm -f "$0" 2>/dev/null'
   echo 'exec "${SHELL:-/bin/bash}" -i'

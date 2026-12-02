@@ -4,6 +4,10 @@ process.env.AGENTNET_TASK_STRICT = "0"; // strict task rules (docs/task-discipli
 // Auth house flags (src/core/auth.ts) are off by default; a test that turns one on gets it cleared after itself.
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { assertNotLive, isolateHome } from "./home-guard";
+// Every temp folder a test makes (mkdtemp under tmpdir(): an-home-*, an-data-*, ...) goes into one folder per run, removed when the
+// run exits, so a suite leaves nothing in /tmp (69 test prefixes left ~1000 folders there before, BRIEF-disk-gc 2026-12-02).
+import { runTempDir } from "./run-tmp";
+runTempDir();
 // No test resolves a live data home: every run gets a fresh temp one before any file can import the config (the shell's own
 // AGENTNET_HOME is replaced), and the run fails at its end if the config was resolved to a live one anyway.
 const LIVE_HOMES = isolateHome();

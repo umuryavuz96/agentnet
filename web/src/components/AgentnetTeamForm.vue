@@ -9,7 +9,7 @@ import { api } from "../ui/api";
 const emit = defineEmits<{ close: []; created: [id: string] }>();
 const name = ref(""), goal = ref(""), project = ref(""), lead = ref(""), picked = ref(new Set<string>()), busy = ref(false), err = ref("");
 const el = ref<HTMLElement | null>(null);
-const agents = computed(() => Object.values(net.agents).filter((a) => a.name !== "root" && a.life !== "gone" && a.life !== "failed").map((a) => a.name).sort());
+const agents = computed(() => Object.values(net.agents).filter((a) => !a.director && a.life !== "gone" && a.life !== "failed").map((a) => a.name).sort());
 const toggle = (n: string) => { const s = new Set(picked.value); s.has(n) ? s.delete(n) : s.add(n); picked.value = s; };
 const setLead = (n: string) => { lead.value = lead.value === n ? "" : n; if (lead.value) picked.value = new Set(picked.value).add(n); };
 const can = computed(() => name.value.trim().length > 1 && goal.value.trim().length >= 8 && !busy.value);

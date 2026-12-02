@@ -5,8 +5,9 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import Select from "../ui/Select.vue";
+import { lists } from "../lists";
 import { api } from "../ui/api";
-import { badgeLabels, bossOptions, errorsFor, footerCount, footerLabel, groupAllOn, groupCount, groupItems, KIND_ICON, kindTitle, MODELS, nameError, toggleable, type Group, type ImportItem, type ItemEdits } from "../importView";
+import { badgeLabels, bossOptions, errorsFor, footerCount, footerLabel, groupAllOn, groupCount, groupItems, KIND_ICON, kindTitle, nameError, toggleable, type Group, type ImportItem, type ItemEdits } from "../importView";
 
 const props = defineProps<{ items: ImportItem[]; home?: string | null; liveNames: string[]; busy?: boolean; error?: string }>();
 const emit = defineEmits<{ back: []; preview: [] }>();
@@ -56,7 +57,7 @@ const itemErrs = (i: ImportItem) => [...new Set([...errorsFor(errs.value, i.id),
 const loose = computed(() => errs.value.filter((e) => !props.items.some((i) => itemErrs(i).some((x) => e.endsWith(": " + x)))));
 const hasErr = computed(() => errs.value.length > 0 || props.items.some((i) => i.kind === "agent" && on(i) && !!nameErr(i)));
 const canPreview = computed(() => !props.busy && pending.value === 0 && !hasErr.value && count.value > 0);
-const modelOpts = [{ value: "", label: "Default", hint: "the routing picks one" }, ...MODELS.map((m) => ({ value: m, label: m }))];
+const modelOpts = computed(() => [{ value: "", label: "Default", hint: "the routing picks one" }, ...lists.models.map((m) => ({ value: m, label: m }))]);
 const bossOpts = (i: ImportItem) => bossOptions(dec[i.id]?.edits?.name ?? "", agentNames.value, props.liveNames).map((n) => ({ value: n, label: n }));
 const title = (i: ImportItem) => (i.kind === "agent" ? `Agent ${dec[i.id]?.edits?.name ?? ""}` : i.kind === "team" ? `Team ${i.edits?.name ?? ""}` : i.summary);
 const sub = (i: ImportItem) => (i.kind === "agent" || i.kind === "team" ? i.summary : kindTitle(i.kind) + (i.target ? ` → ${i.target}` : ""));

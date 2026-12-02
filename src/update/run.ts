@@ -2,6 +2,7 @@
 // preflight, checkout, install, build, swap, restart, health, doctor; any failure after the checkout rolls back.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DEFAULT_HOST, DEFAULT_PORT } from "../core/defaults";
 import { sections } from "./changelog";
 import { doctorLines } from "./doctor";
 import * as g from "./git";
@@ -71,7 +72,7 @@ function pruneLogs(runDir: string) {
 
 export async function runUpdate(o: RunOpts): Promise<JobResult> {
   const id = o.jobId ?? `upd-${Date.now()}`;
-  const host = o.host ?? process.env.AGENTNET_HOST ?? "127.0.0.1", port = o.port ?? Number(process.env.AGENTNET_PORT ?? 3096);
+  const host = o.host ?? process.env.AGENTNET_HOST ?? DEFAULT_HOST, port = o.port ?? Number(process.env.AGENTNET_PORT ?? DEFAULT_PORT);
   const exec = o.deps?.exec ?? defaultExec;
   const svc = o.deps?.service ?? makeService({ repo: o.repo, host, port, data: o.home });
   const reset = o.deps?.resetTo ?? g.resetTo;

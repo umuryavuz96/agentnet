@@ -64,7 +64,7 @@ function close() {
     <form v-if="!code" id="add-server" class="body" @submit.prevent="add">
       <label for="server-address">Address</label>
       <input id="server-address" ref="field" v-model="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="host name or URL" :disabled="busy" :aria-invalid="!!error || undefined" aria-describedby="server-hint" />
-      <p id="server-hint" class="muted">A host name gets port 3096. A URL keeps its own port.</p>
+      <p id="server-hint" class="muted">A host name gets the default port. A URL keeps its own port.</p>
       <p v-if="busy" class="muted busy" role="status"><Loading inline />Asking for a code…</p>
       <p v-else-if="error" class="why" role="alert">{{ error }}</p>
     </form>

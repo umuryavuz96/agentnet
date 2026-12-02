@@ -19,17 +19,19 @@ import { streamSSE } from "hono/streaming";
 import { audit } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
-import { activeAgents, activityOf, mapHookOf, onActivity, onAnyActivity, type MapHook } from "./activity";
-import { FEED_MAX, FeedParser, sent, transcriptFor, type FeedItem } from "./feed";
+import { activeAgents, mapHookOf, onActivity, onAnyActivity, type MapHook } from "./activity";
+import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { linked } from "./linkCards";
 import { JobFeed } from "./jobtail";
 import { parsePermission, pressPermission, promptUp } from "./paneDialog";
 import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
-import { ADMIN, agentByToken, inTree, NAME_RE, wakeByName } from "./routes";
-import { all, live } from "./store";
+import { ADMIN, agentByToken, NAME_RE, wakeByName } from "./routes";
+import { all, live, type Snapshot } from "./store";
 import { cutLately, cutTurn, ownerCapable, ownerPush } from "./ownerPlugin";
-import { findRootSession, hasSession, realTmux, rootPid, sessionOf, type Tmux } from "./windows";
+import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
+import { isDirector } from "./roles";
+import { realTmux, type Tmux } from "./windows";
 
 export const PROMPT_MAX = 8 * 1024;
 /** The time Claude Code gets to redraw a dialog after a key. */
@@ -40,21 +42,16 @@ export const NO_PLUGIN = "Waiting: this agent's agentnet plugin is not connected
 export interface ChatDeps { tmux: Tmux; sleep: (ms: number) => Promise<void>; ppid?: (p: number) => number | null; tickMs: number }
 const defaults: ChatDeps = { tmux: realTmux, sleep: (ms) => Bun.sleep(ms), tickMs: 1000 };
 
-/** The tmux target for chatRefs: the agent's session (`=name:` = its active pane), or for the director the pane whose process tree holds its pid. Null = not in tmux. */
+/** The tmux target of the agent's pane (paneOf.ts), for chatRefs and the terminal notices. Null = no pane agentnet may use. */
 export function terminalOf(name: string, d: Pick<ChatDeps, "tmux" | "ppid">): string | null {
-  if (name !== "root") { const s = sessionOf(name); return hasSession(s, d.tmux) ? `=${s}:` : null; }
-  const pid = rootPid(), s = findRootSession(d.tmux, pid, d.ppid);
-  if (!s || !hasSession(s, d.tmux)) return null;
-  if (pid && pid > 1 && !s.startsWith("agentnet-")) { // the user's own tmux session: only the pane that holds the director
-    const ppid = d.ppid ?? (() => null);
-    for (const l of d.tmux.run(["list-panes", "-a", "-F", "#{session_name} #{pane_id} #{pane_pid}"]).out.split("\n")) {
-      const [sn, pane, pp] = l.trim().split(" ");
-      if (sn === s && pane && inTree(pid, [Number(pp)], ppid)) return pane;
-    }
-    return null;
-  }
-  return `=${s}:`;
+  const w = whoIs(name);
+  return w ? paneOf(w.who, d.tmux, d.ppid ?? (() => null))?.target ?? null : null;
 }
+/** The agent a chat route may talk to: known, and not ended (the director is always reachable). Null = 404. */
+const reachable = (name: string): { row: Snapshot | null; who: Who } | null => {
+  const w = whoIs(name);
+  return w && (isDirector(w.who) || (w.row && w.row.life !== "gone" && w.row.life !== "failed")) ? w : null;
+};
 
 const paneText = (pane: string, t: Tmux): string | null => { const r = t.run(["capture-pane", "-p", "-t", pane]); return r.code === 0 ? r.out : null; };
 /** Bring an agent's terminal notices up to what its pane shows now. Without a tmux pane they stay as they are. */
@@ -74,9 +71,9 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
   api.post("/agentnet/agents/:name/prompt", async (c) => {
     const name = String(c.req.param("name"));
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
-    const row = rowOf(name);
-    if (name !== "root" && !row) return problem(c, 404, "Not Found", "no live agent by that name");
-    if (row && (row.life === "gone" || row.life === "failed") && name !== "root") return problem(c, 410, "Gone", `${name} is gone`);
+    const w = whoIs(name), row = w?.row ?? null;
+    if (!w) return problem(c, 404, "Not Found", "no live agent by that name");
+    if (!reachable(name)) return problem(c, 410, "Gone", `${name} is gone`);
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const text = typeof b.text === "string" ? b.text.replace(/\r\n?/g, "\n").trim() : "";
     if (!text) return problem(c, 422, "Can't do that", "text is empty");
@@ -97,8 +94,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
   api.post("/agentnet/agents/:name/send-now", async (c) => {
     const name = String(c.req.param("name"));
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
-    const row = rowOf(name);
-    if (name !== "root" && (!row || row.life === "gone" || row.life === "failed")) return problem(c, 404, "Not Found", "no live agent by that name");
+    const w = reachable(name), row = w?.row ?? null;
+    if (!w) return problem(c, 404, "Not Found", "no live agent by that name");
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const nonce = typeof b.nonce === "string" && /^[\w-]{1,64}$/.test(b.nonce) ? b.nonce : null;
     if (!nonce) return problem(c, 422, "Can't do that", "nonce is missing");
@@ -149,8 +146,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
     const t = bearer(c);
     if (t && (isRootToken(t) || agentByToken(t))) return problem(c, 403, "Forbidden", "only the owner answers a question");
-    const row = rowOf(name);
-    if (name !== "root" && (!row || row.life === "gone" || row.life === "failed")) return problem(c, 404, "Not Found", "no live agent by that name");
+    if (!reachable(name)) return problem(c, 404, "Not Found", "no live agent by that name");
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
     const qid = str(b.qid), answer = str(b.answer), question = str(b.question).slice(0, QUESTION_MAX);
@@ -196,8 +192,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
   api.get("/agentnet/agents/:name/history", async (c) => {
     const name = String(c.req.param("name"));
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
-    const r = rowOf(name), before = c.req.query("before") ?? "", n = Math.min(FEED_MAX, Math.max(1, Number(c.req.query("n")) || 100));
-    const path = r || name === "root" ? transcriptFor({ session: r?.session ?? null, project: r?.project ?? null, pid: r?.pid ?? null, name }) : null;
+    const w = whoIs(name), before = c.req.query("before") ?? "", n = Math.min(FEED_MAX, Math.max(1, Number(c.req.query("n")) || 100));
+    const path = w ? transcriptOf(w.who) : null;
     if (!path) return c.json({ items: [], more: false });
     const page = historyPage(hists, path, name, before, n);
     return c.json({ ...page, items: c.get("auth") === "agent" ? page.items : await linked(page.items, name, 0) });
@@ -232,8 +228,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       });
       const pend = () => sent.pending(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true } : { sending: true }) }) as FeedItem);
       while (!stream.aborted) {
-        const r = rowOf(name), before: string | null = path, was: string | null = chat;
-        path = r || name === "root" ? transcriptFor({ session: r?.session ?? null, project: r?.project ?? null, pid: r?.pid ?? null, name }) : null;
+        const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
+        path = w ? transcriptOf(w.who) : null;
         const answers = JSON.stringify(answersOf(name)); // ahead of the items: a reload never shows an answered question as open
         if (answers !== given) {
           given = answers;
@@ -261,7 +257,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
         lookAtPane(name, d);
         const waits = permitsOf(name), now = JSON.stringify(waits);
         if (now !== asks) { asks = now; await stream.writeSSE({ event: "permits", data: now }); }
-        const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : r || name === "root" ? activityOf(name, r?.pid ?? null, r?.project ?? null) : null, said = JSON.stringify(act);
+        const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
         if (said !== line) { line = said; await stream.writeSSE({ event: "activity", data: JSON.stringify(act ? { ...act, now: Date.now() } : null) }); }
         for (const j of (await jobs?.look()) ?? []) await stream.writeSSE({ event: "job", data: JSON.stringify(j) });
         if (Date.now() - beat > 15_000) { beat = Date.now(); await stream.writeSSE({ event: "ping", data: "" }); }

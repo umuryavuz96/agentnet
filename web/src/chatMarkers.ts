@@ -48,26 +48,27 @@ export function codespanKind(s: string): "sha" | "branch" | "file" | null {
   if (s.length <= 120 && !/\s/.test(s) && PATH.test(s)) return "file";
   return null;
 }
-export function fileChip(path: string) {
+/** `full` is the path the service found it at: the hover shows it, so a match in another folder is visible. */
+export function fileChip(path: string, full?: string) {
   const [, dir = "", name = path, line = ""] = /^(.*\/)?([^/]+?)(:\d+(?:-\d+)?)?$/.exec(path) ?? [];
   const part = (s: string) => (s ? `<i>${esc(s)}</i>` : "");
-  return `<span class="cx-chip cx-ref" data-path="${esc(path)}">${iconSvg(REFS.file)}<b>${part(dir)}${esc(name)}${part(line)}</b></span>`;
+  return `<span class="cx-chip cx-ref" data-path="${esc(path)}"${full ? ` title="${esc(full)}"` : ""}>${iconSvg(REFS.file)}<b>${part(dir)}${esc(name)}${part(line)}</b></span>`;
 }
 /** A path the page has not checked yet: plain code (canvas Files: "No chip, no card, no error") until checkFileChips finds it. */
 export const pathCode = (path: string, label = path) => `<code class="cx-pq" data-pq="${esc(path)}">${esc(label)}</code>`;
 
-// The file check: a path becomes a chip only when the service has the file under the agent's folder. One probe per agent and
+// The file check: a path becomes a chip only when the service finds the file (its recent working folders, project, home). One probe per agent and
 // path; the answer is kept, so a feed frame that re-renders the text swaps the chip back in at once, with no second request.
-const probed = new Map<string, boolean | Promise<boolean>>();
-/** Turn every unchecked path code under `root` into a file chip when `exists` says the file is there. Each element once. */
-export function checkFileChips(root: ParentNode, agent: string, exists: (path: string) => Promise<boolean>): void {
+const probed = new Map<string, string | null | Promise<string | null>>();
+/** Turn every unchecked path code under `root` into a file chip when `find` answers the full path it found. Each element once. */
+export function checkFileChips(root: ParentNode, agent: string, find: (path: string) => Promise<string | null>): void {
   for (const el of root.querySelectorAll<HTMLElement>("code.cx-pq[data-pq]:not([data-pc])")) {
     const path = el.dataset.pq!, file = path.replace(/:\d+(?:-\d+)?$/, ""), key = agent + "\n" + file;
     el.dataset.pc = "";
-    const swap = (ok: boolean) => { if (ok && el.isConnected) el.outerHTML = fileChip(path); };
+    const swap = (full: string | null) => { if (full && el.isConnected) el.outerHTML = fileChip(path, full); };
     let hit = probed.get(key);
-    if (typeof hit === "boolean") { swap(hit); continue; }
-    if (!hit) { hit = exists(file).catch(() => false).then((ok) => (probed.set(key, ok), ok)); probed.set(key, hit); }
+    if (hit === null || typeof hit === "string") { swap(hit); continue; }
+    if (!hit) { hit = find(file).catch(() => null).then((full) => (probed.set(key, full), full)); probed.set(key, hit); }
     void hit.then(swap);
   }
 }

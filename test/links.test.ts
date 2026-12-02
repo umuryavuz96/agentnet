@@ -72,7 +72,7 @@ describe("the allowlist", () => {
     for (const n of Object.values(names).flat()) expect(n).not.toMatch(/create|send|update|delete|add|remove|edit|post|write|move|label|trash/i);
   });
   test("the arguments name the item and nothing else", () => {
-    const of = (u: string) => { const ref = itemOf(u)!; return TOOLS[ref.provider].flatMap((t) => { const a = t.args(ref); return a ? [[t.name, a]] : []; }); };
+    const of = (u: string) => { const ref = itemOf(u)!; return TOOLS[ref.provider].flatMap((t) => { const a = t.args(ref.id); return a ? [[t.name, a]] : []; }); };
     expect(of(`https://mail.google.com/mail/u/0/#inbox/${THREAD}`)).toEqual([["get_thread", { threadId: THREAD, messageFormat: "MINIMAL" }]]);
     expect(of("https://example.atlassian.net/browse/ABC-12")).toEqual([["getJiraIssue", { cloudId: "example.atlassian.net", issueIdOrKey: "ABC-12" }]]);
     expect(of("https://github.com/acme/app/pull/12")).toEqual([["pull_request_read", { method: "get", owner: "acme", repo: "app", pullNumber: 12 }], ["get_pull_request", { owner: "acme", repo: "app", pull_number: 12 }]]);

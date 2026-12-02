@@ -7,7 +7,7 @@ import { nextTick } from "vue";
 export const reduced = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** "pin" is the shelf's own spring, set in Shelf.vue. */
-export function timing(el: Element, name: "row" | "spring" | "fold" | "slide" | "pin"): KeyframeAnimationOptions {
+export function timing(el: Element, name: "row" | "spring" | "fold" | "slide" | "pin" | "pop" | "page"): KeyframeAnimationOptions {
   const s = getComputedStyle(el), d = s.getPropertyValue(`--an-dur-${name}`).trim(), e = s.getPropertyValue(`--an-ease-${name}`).trim();
   // an engine without linear() refuses the whole animation, so it gets the nearest bezier
   const easing = e.startsWith("linear(") && !CSS.supports("animation-timing-function", "linear(0, 1)") ? "cubic-bezier(.3,1.15,.5,1)" : e;
@@ -64,7 +64,7 @@ export async function glide(root: HTMLElement | null | undefined, box: HTMLEleme
   rows.forEach((r, i) => { if (r.isConnected) { const now = r.getBoundingClientRect(); rect.set(r, now); moved.set(r, was[i]! - now.top); } });
   for (const r of rows) {
     const now = rect.get(r);
-    if (!now || (box && box !== r && box.contains(r))) continue;
+    if (!now || cards.includes(r) || (box && box !== r && box.contains(r))) continue; // a growing card moves as its own copy
     const up = r.parentElement?.closest<HTMLElement>("[data-flip]"), all = moved.get(r)!, d = all - ((up && moved.get(up)) || 0);
     if (Math.abs(d) < 1 || now.bottom < view.top - Math.abs(all) || now.top > view.bottom + Math.abs(all)) continue;
     track(r.animate([{ transform: `translateY(${d}px)` }, { transform: "none" }], opts));

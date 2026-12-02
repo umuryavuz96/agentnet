@@ -17,7 +17,7 @@ git -C "$REPO" archive --format=tar HEAD -o "$STAGE.tar"
 tar -xf "$STAGE.tar" -C "$STAGE"; rm -f "$STAGE.tar"
 (cd "$STAGE" && "$BUN" install --frozen-lockfile >/dev/null && "$BUN" run web:build >/dev/null)
 
-for f in bin src scripts plugin hooks config assets arsenal install package.json CHANGELOG.md LICENSE ATTRIBUTION.md; do
+for f in bin src scripts plugin .claude-plugin hooks config assets arsenal install package.json CHANGELOG.md LICENSE ATTRIBUTION.md; do
   [ -e "$STAGE/$f" ] && cp -R "$STAGE/$f" "$DEST/"
 done
 find "$DEST/src" "$DEST/plugin" -name '*.test.ts' -delete

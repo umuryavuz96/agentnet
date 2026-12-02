@@ -1,10 +1,17 @@
 // Running hooks as the chat and the map say them. Pure. Violet means a hook runs, not the agent; amber: slower than
 // usual; red: over ten times its usual time.
-import type { HookBlock } from "../../chatFeed";
-import { duration } from "./toolText";
+import type { HookBlock, HookRow } from "../../chatFeed";
+import { duration, type ToolItem } from "./toolText";
 
 /** The hooks that run now: their names (the usually slowest first), that one's usual time, the event and the tool around it. */
-export interface HookLive { event: string; names: string[]; usualMs?: number; tool?: string }
+export interface HookLive { event: string; names: string[]; usualMs?: number; tool?: string; /** the call it runs around (tool_use_id) */ use?: string }
+/** Where a running hook stands in the opened run box: beside the call it runs around (before it for a Pre hook), else under the last row. */
+export function hookSlot(ids: readonly string[], hook: HookLive | null | undefined): { id: string; before: boolean } | null {
+  if (!hook) return null;
+  if (hook.use && ids.includes(hook.use)) return { id: hook.use, before: hook.event === "PreToolUse" || hook.event === "PermissionRequest" };
+  const last = ids.at(-1);
+  return last === undefined ? null : { id: last, before: false };
+}
 /** A hook shorter than this is never shown. */
 export const SHOW_MS = 300;
 /** A hook that usually takes a few ms is not slow a few ms later. */
@@ -66,4 +73,46 @@ export function hookCard(h: MapHook | undefined, now: number): HookCard | null {
   if (!no) return null;
   const why = no.reason.split("\n")[0] ?? "";
   return { word: "Blocked by a hook", tone: "bad", alert: false, line: why ? `${no.name}: ${why}` : no.name, lineTone: "bad", bar: 1 };
+}
+
+// ---------- the run box: hooks between calls fold into one row ----------
+/** What the run box lists, in order: a call, a finished hook, or the hook that runs now (its `since` is when it started). */
+export type BoxEntry =
+  | { kind: "call"; key: string; item: ToolItem }
+  | { kind: "hook"; key: string; hook: HookRow }
+  | { kind: "live"; key: string; live: { key: string; since: number; hook: HookLive } };
+/** The entries of a run box: a call's Pre hooks above it, its Post hooks under it, the running hook where `hookSlot` puts it. */
+export function boxEntries(items: readonly ToolItem[], live: { key: string; since: number; hook: HookLive } | null | undefined): BoxEntry[] {
+  const slot = hookSlot(items.map((i) => i.id), live?.hook);
+  const hooks = (i: ToolItem, before: boolean): BoxEntry[] =>
+    (i.hooks ?? []).filter((h) => (h.event === "PreToolUse" || h.event === "PermissionRequest") === before).map((hook) => ({ kind: "hook", key: hook.id, hook }));
+  const runs = (i: ToolItem, before: boolean): BoxEntry[] => (live && slot?.id === i.id && slot.before === before ? [{ kind: "live", key: `live:${live.key}`, live }] : []);
+  return items.flatMap((item) => [...hooks(item, true), ...runs(item, true), { kind: "call", key: item.id, item } as BoxEntry, ...hooks(item, false), ...runs(item, false)]);
+}
+/** A folded run of hooks: what its one row says. `held`: a hook in it said no or failed, so the group never hides it. */
+export interface HookGroup { kind: "group"; key: string; entries: Extract<BoxEntry, { kind: "hook" | "live" }>[]; count: number; ms: number; slowest: string; running: string | null; held: boolean }
+export type BoxSlot = Extract<BoxEntry, { kind: "call" }> | HookGroup;
+/** Two or more hooks in a row with no call between them become one group; a lone hook, or a call, stays as it is. */
+export function foldHooks(entries: readonly BoxEntry[]): (BoxSlot | Extract<BoxEntry, { kind: "hook" | "live" }>)[] {
+  const out: (BoxSlot | Extract<BoxEntry, { kind: "hook" | "live" }>)[] = [];
+  let run: Extract<BoxEntry, { kind: "hook" | "live" }>[] = [];
+  const flush = () => {
+    if (run.length < 2) out.push(...run);
+    else {
+      const done = run.flatMap((e) => (e.kind === "hook" ? [e.hook] : []));
+      const live = run.find((e) => e.kind === "live");
+      const top = done.reduce<HookRow | null>((a, h) => (!a || (h.ms ?? 0) > (a.ms ?? 0) ? h : a), null);
+      out.push({ kind: "group", key: `g:${run[0]!.key}`, entries: run, count: run.length, ms: done.reduce((n, h) => n + (h.ms ?? 0), 0),
+        slowest: top?.name ?? "", running: live?.kind === "live" ? hookNames(live.live.hook.names) : null, held: done.some((h) => h.state === "blocked" || h.state === "error") });
+    }
+    run = [];
+  };
+  for (const e of entries) { if (e.kind === "call") { flush(); out.push(e); } else run.push(e); }
+  flush();
+  return out;
+}
+/** The words of a folded row: "3 hooks, slowest guard-bash.py", or "3 hooks, running guard-bash.py". */
+export function groupLine(g: HookGroup): string {
+  const n = `${g.count} hooks`;
+  return g.running ? `${n}, running ${g.running}` : g.slowest ? `${n}, slowest ${g.slowest}` : n;
 }

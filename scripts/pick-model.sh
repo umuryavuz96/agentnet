@@ -8,6 +8,7 @@
 #        pick-model.sh --write-default-config     (writes the defaults file if it does not exist)
 # Prints: mode=<m> model=<alias> effort=<level> score=<n> usage=<pct> reason=<short>   (warnings on stderr)
 # Exit: 0 ok, 1 bad input, 2 blocked (reserve mode, no override file).
+PICK_MODEL_DIR=$(cd "$(dirname "$0")" && pwd) && export PICK_MODEL_DIR
 exec /usr/bin/env python3 - "$@" <<'PY'
 import argparse, copy, json, os, re, sys, time, datetime
 
@@ -22,84 +23,8 @@ LINE_MIN, LINE_MAX, LINE_DEFAULT = 50, 99, 95
 MODELS = ["haiku", "sonnet", "opus", "fable"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
-def f(value, description, **kw): return {"value": value, "description": description, **kw}
-def role(points, writes, light, d): return {"points": points, "writes": writes, "light": light, "description": d}
-
-DEFAULTS = {
-  "version": 1,
-  "description": "Agent model routing. Read by agentnet pick-model; rules in docs/model-routing.md.",
-  "points": {
-    "scope_step":   f(1, "Points per scope step above 1 (scope 1 = one file, 5 = many systems)", type="int", min=0, max=5),
-    "novelty_step": f(2, "Points per novelty step above 1 (1 = done before, 3 = new ground/ambiguous)", type="int", min=0, max=5),
-    "risk_step":    f(2, "Points per risk level (0 none, 1 live UI, 2 live data/money/security, 3 irreversible)", type="int", min=0, max=5),
-  },
-  "expect": {
-    "low":    f(-2, "Points when the owner signals quick/cheap", type="int", min=-5, max=5),
-    "normal": f(0,  "Points with no signal", type="int", min=-5, max=5),
-    "high":   f(3,  "Points when the owner signals quality/importance", type="int", min=-5, max=5),
-  },
-  "expect_keywords": {
-    "high": f(["proper job", "properly", "important", "amazing", "quality", "perfect", "polish", "best", "critical", "carefully"],
-              "Words in the owner's ask (--ask) that set expect=high", type="string[]"),
-    "low":  f(["quick", "quickly", "cheap", "just", "rough", "draft", "simple", "small", "fast"],
-              "Words in the owner's ask that set expect=low (high wins if both match)", type="string[]"),
-  },
-  "roles": {
-    "lookup":     role(-3, False, True,  "Greps, file finds, data pulls"),
-    "doc":        role(-2, False, True,  "Docs, notes, reformatting"),
-    "qa":         role(-2, False, True,  "Screenshots, test runs, checks against a spec"),
-    "researcher": role(-1, False, True,  "Web/market research, comparisons"),
-    "reviewer":   role(0,  False, False, "Code/design review"),
-    "web-dev":    role(0,  True,  False, "Web UI and front-end"),
-    "backend":    role(0,  True,  False, "Servers, APIs, daemons, scripts"),
-    "devops":     role(0,  True,  False, "Infra, launchd, Caddy, Docker"),
-    "mobile-dev": role(1,  True,  False, "iOS/Android apps (build cycles are slow, mistakes are costly)"),
-    "designer":   role(1,  True,  False, "Visual/UX design, motion"),
-    "architect":  role(2,  True,  False, "System design, multi-system plans"),
-  },
-  "bands": f([
-      {"max_score": 1,    "model": "haiku",  "effort": "low"},
-      {"max_score": 3,    "model": "sonnet", "effort": "medium"},
-      {"max_score": 6,    "model": "sonnet", "effort": "high"},
-      {"max_score": 9,    "model": "opus",   "effort": "medium"},
-      {"max_score": 12,   "model": "opus",   "effort": "high"},
-      {"max_score": None, "model": "fable",  "effort": "high"}],
-    "Score bands, ascending; first band with score <= max_score wins; last band max_score null = no limit",
-    type="band[]"),
-  "floors": {
-    "risk_sonnet_high": f(2, "Risk at or above this -> at least sonnet/high (not in eco)", type="int", min=0, max=3),
-    "risk_opus":        f(3, "Risk at or above this -> at least opus (eco caps it and warns)", type="int", min=0, max=3),
-  },
-  "usage": {
-    "window":      f("max", "Which window drives the mode", type="enum", options=["max", "five_hour", "seven_day"]),
-    "stale_hours": f(3, "Ignore usage snapshots older than this (mode falls back to normal)", type="int", min=1, max=24),
-    "pace": {
-      "enabled":       f(True, "Escalate one mode when the window is burning faster than it refills", type="bool"),
-      "projected_pct": f(110, "Escalate when used% / elapsed-fraction projects at or above this by reset", type="int", min=100, max=300),
-      "min_elapsed":   f(0.25, "Only judge pace after this fraction of the window has passed", type="float", min=0.05, max=0.9),
-    },
-    "modes": {
-      "careful": {
-        "min_pct":        f(60, "Usage % where careful mode starts", type="int", min=1, max=89),
-        "effort_drop":    f(1, "Effort levels to drop (never below the risk floor)", type="int", min=0, max=2),
-        "opus_min_score": f(10, "Opus only at or above this score (else sonnet/high)", type="int", min=0, max=30),
-        "allow_fable":    f(False, "Allow Fable without an explicit ask", type="bool"),
-      },
-      "eco": {
-        "min_pct":             f(80, "Usage % where eco mode starts", type="int", min=1, max=89),
-        "builder_max_model":   f("sonnet", "Highest model for writing roles", type="enum", options=MODELS),
-        "light_model":         f("haiku", "Model for light roles (qa/research/lookup/doc)", type="enum", options=MODELS),
-        "max_effort":          f("medium", "Highest effort", type="enum", options=EFFORTS),
-        "max_active_teams":    f(1, "Job teams allowed at once", type="int", min=1, max=5),
-        "max_agents_per_team": f(3, "Agents per team", type="int", min=1, max=10),
-      },
-      "reserve": {
-        "five_hour": f(95, "Usage % of the 5-hour window where heavy work stops", type="int", min=50, max=99),
-        "seven_day": f(95, "Usage % of the weekly window where heavy work stops", type="int", min=50, max=99),
-      },
-    },
-  },
-}
+# The defaults are config/model-routing.json next to this script's folder: the one shipped file the service also reads.
+DEFAULTS = json.load(open(os.path.join(os.environ["PICK_MODEL_DIR"], "..", "config", "model-routing.json")))
 
 def V(x): return x["value"] if isinstance(x, dict) and "value" in x else x
 
@@ -118,7 +43,7 @@ def validate(c):
     mo = c["usage"]["modes"]
     assert V(mo["careful"]["min_pct"]) < V(mo["eco"]["min_pct"])
     for w in WINDOWS: assert isinstance(V(mo["reserve"][w]), int) and LINE_MIN <= V(mo["reserve"][w]) <= LINE_MAX
-    for r in c["roles"].values(): assert isinstance(r["points"], int)
+    for r in c["roles"].values(): assert isinstance(r["points"], int) and r.get("min_model", "") in MODELS + [""]
 
 warns = []
 def clamp_line(x):
@@ -173,6 +98,7 @@ p.add_argument("--expect", choices=["low", "normal", "high"]); p.add_argument("-
 p.add_argument("--explicit", choices=MODELS); p.add_argument("--usage", type=float)
 p.add_argument("--windows", default="", help="five_hour=<pct>,seven_day=<pct>: per-window usage, each checked against its own stop line")
 p.add_argument("--job", default=""); p.add_argument("--no-log", action="store_true")
+p.add_argument("--facts", default="", help="where scope/novelty/risk/ask came from (the service's brief reading), shown in the reason")
 try: a = p.parse_args(sys.argv[1:])
 except SystemExit as e: sys.exit(1 if e.code else 0)
 
@@ -239,6 +165,7 @@ score = ((a.scope - 1) * V(P["scope_step"]) + (a.novelty - 1) * V(P["novelty_ste
 band = next(b for b in V(cfg["bands"]) if b["max_score"] is None or score <= b["max_score"])
 model, effort = band["model"], band["effort"]
 notes = [f"scope{a.scope} nov{a.novelty} risk{a.risk} {rname}{R['points']:+d} expect:{expect}"]
+if a.facts: notes.append(a.facts)
 if pace_note: notes.append(pace_note)
 lower = lambda e, n: EFFORTS[max(0, EFFORTS.index(e) - n)]
 idx = MODELS.index
@@ -264,8 +191,19 @@ if a.risk >= V(F["risk_opus"]) and idx(model) < idx("opus"):
     if eco: warns.append("WARNING: risk-3 job in eco mode capped below opus; defer it or get the owner's explicit ok")
     else: model, effort = "opus", ("medium" if EFFORTS.index(effort) < 1 else effort); notes.append("floor:risk3>=opus")
 
+# the role's model floor (designer and creative -> fable): it beats the score and careful mode; eco keeps its ceiling
+mm = R.get("min_model") or ""
+if mm in MODELS and idx(model) < idx(mm):
+    cap = V(MO["eco"]["builder_max_model"]) if R["writes"] else V(MO["eco"]["light_model"])
+    if eco and idx(mm) > idx(cap):
+        if idx(model) < idx(cap): model = cap
+        warns.append(f"WARNING: role floor {mm} for {rname} capped at {model} in eco mode; name the model to override")
+    else: model = mm; notes.append(f"role:{rname}>={mm}")
+
+routed = model
 if explicit:
     if explicit != model:
+        warns.append(f"explicit model overrode routing: {model} -> {explicit}")
         effort = "high" if expect == "high" or score >= V(MO["careful"]["opus_min_score"]) else "medium"
         if eco and EFFORTS.index(effort) > EFFORTS.index(V(MO["eco"]["max_effort"])): effort = V(MO["eco"]["max_effort"])
     model = explicit; notes.append(f"explicit:{explicit} (the owner wins)")
@@ -295,8 +233,8 @@ if not a.no_log:
         fh.write(json.dumps({"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "agent": a.role, "job": a.job, "mode": mode, "usage": usage, "usage_src": usrc,
             "inputs": {"role": rname, "scope": a.scope, "novelty": a.novelty, "risk": a.risk, "expect": expect,
-                       "explicit": explicit, "ask": a.ask},
-            "model": model, "effort": effort, "score": score, "status": status,
+                       "explicit": explicit, "ask": a.ask, "facts": a.facts},
+            "routed": routed, "model": model, "effort": effort, "score": score, "status": status,
             "reason": reason, "warnings": warns}) + "\n")
 sys.exit(code)
 PY

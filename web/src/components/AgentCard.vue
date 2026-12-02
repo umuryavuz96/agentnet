@@ -29,7 +29,7 @@ const emit = defineEmits<{ pick: []; details: []; hover: [on: boolean, el: HTMLE
 
 const now = () => net.now || Date.now();
 const gone = computed(() => !!props.row && (props.row.life === "gone" || props.row.life === "failed"));
-const isRoot = computed(() => props.dir || props.row?.name === "root");
+const isRoot = computed(() => props.dir || !!props.row?.director);
 type St = "setup" | "notrunning" | "starting" | "stopping" | "working" | "idle" | "waiting" | "blocked";
 const st = computed<St>(() => {
   const r = props.row;

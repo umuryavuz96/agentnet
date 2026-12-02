@@ -46,24 +46,42 @@ export function ensureSchema() {
   try { db().run("ALTER TABLE agents ADD COLUMN keep_list TEXT"); } catch { /* fresh or already added */ } // the agent's keep tool: [{pid?, port?, reason}]
   try { db().run("ALTER TABLE agents ADD COLUMN pending_kill_at INTEGER"); } catch { /* fresh or already added */ } // finish.ts: session kill due (sweep.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN permission_mode TEXT"); } catch { /* fresh or already added */ } // claude --permission-mode it was spawned with; kept by a respawn
+  // Roles are row properties (roles.ts). Added once; the first add backfills the rows that held a role by their start name until then.
+  for (const col of ["protected", "singleton", "scan"]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* fresh or already added */ }
+  try {
+    db().run("ALTER TABLE agents ADD COLUMN director INTEGER NOT NULL DEFAULT 0");
+    db().run("UPDATE agents SET director = 1, protected = 1, singleton = 1, standing = 1 WHERE name = 'root'");
+    db().run("UPDATE agents SET singleton = 1, standing = 1, scan = 1 WHERE name = 'setup-scan'");
+  } catch { /* fresh or already added */ }
+  // Where a row runs (paneOf.ts): spawned by agentnet, a terminal session the owner started, or the director. Added once; the first
+  // add backfills the rows that said it by their job and name until then (the plugin's joinHere sent name terminal-<id>, job "terminal session").
+  try {
+    db().run("ALTER TABLE agents ADD COLUMN origin TEXT NOT NULL DEFAULT 'spawned'");
+    db().run("UPDATE agents SET origin = 'director' WHERE director = 1");
+    db().run("UPDATE agents SET origin = 'terminal' WHERE kind = 'member' AND job = 'terminal session' AND name GLOB 'terminal-*'");
+  } catch { /* fresh or already added */ }
   for (const col of ["options", "answer", "answer_tone"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE messages ADD COLUMN subject TEXT"); } catch { /* fresh table has it; the live table from 2026-11-07 did not */ }
 }
 
 // ---------- events ----------
+/** Where a row runs (paneOf.ts reads it): spawned by agentnet, a terminal session the owner started, or the director. */
+export const AGENT_ORIGINS = ["spawned", "terminal", "director"] as const;
+export type AgentOrigin = (typeof AGENT_ORIGINS)[number];
+export const isOrigin = (x: unknown): x is AgentOrigin => typeof x === "string" && (AGENT_ORIGINS as readonly string[]).includes(x);
 export type Life = "starting" | "live" | "stopping" | "gone" | "failed";
 export type Activity = "working" | "idle" | "waiting" | "blocked";
 export type Source = "spawn" | "mod" | "hook" | "mcp" | "service" | "reconcile";
 /** startedAt/doneAt: event time of the first TaskStarted and of TaskDone (absent on tasks folded before they were recorded). */
 export interface Task { id: number; text: string; status: "pending" | "in_progress" | "done"; startedAt?: number; doneAt?: number }
 /** Background work an agent runs (in-process subagent, background shell, monitor), posted by the plugin hooks. */
-export type BgKind = "subagent" | "shell" | "monitor";
+export type BgKind = "subagent" | "shell" | "monitor" | "fork" | "bgjob";
 export type BgState = "running" | "done" | "failed" | "killed";
 /** `cmd` is set when the label began as a raw command (no description): the label may later become a plain-English sentence. */
 /** `session` is the session that started it; `lost`: that session ended and no end of the job was heard (jobtail.ts). */
 /** `seenAt`: when the session last said a running row is still running. */
-export interface BgRow { id: string; kind: BgKind; label: string; cmd?: string; state: BgState; startedAt: number; endedAt: number | null; session?: string; lost?: boolean; seenAt?: number }
-export const BG_KINDS: BgKind[] = ["subagent", "shell", "monitor"], BG_STATES: BgState[] = ["running", "done", "failed", "killed"];
+export interface BgRow { id: string; kind: BgKind; label: string; cmd?: string; state: BgState; startedAt: number; endedAt: number | null; session?: string; lost?: boolean; seenAt?: number; /** the id of the tool call that started it, for the chat to scroll to */ call?: string }
+export const BG_KINDS: BgKind[] = ["subagent", "shell", "monitor", "fork", "bgjob"], BG_STATES: BgState[] = ["running", "done", "failed", "killed"];
 export const BG_KEEP_MS = 2 * 60_000, BG_MAX = 12;
 /** A row still "running" this long after it was last said to run has most likely lost its end signal (the web dims it as stale at the same age): it no
  *  longer keeps its agent busy. */
@@ -78,8 +96,10 @@ const endSession = (rows: BgRow[] | undefined, at: number): BgRow[] =>
     .map((b) => (b.state === "running" ? { ...b, state: "killed", lost: true, endedAt: at } : b));
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
 export interface Snapshot {
-  id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
-  spawnedAt: number; session: string | null; pid: number | null; version: string | null; connectedAt: number | null;
+  id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
+  /** Where it runs (paneOf.ts): from the agents row; absent on folds from before it existed (originOf reads the roles). */ origin?: AgentOrigin;
+  /** The tmux target recorded at spawn and at hello (`=<session>:` or a pane id); null = none known. paneOf.ts reads it. */ pane?: string | null;
+  spawnedAt: number; session: string | null; pid: number | null; version: string | null; /** The agentnet plugin version this session loaded (hello); null = it predates the report, so it is old. */ plugin?: string | null; connectedAt: number | null;
   life: Life; lifeSince: number; goneReason: string | null;
   state: Activity; stateSince: number;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
@@ -127,7 +147,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   const d = e.data, at = e.ts;
   if (!s) {
     if (e.type !== "AgentSpawned") return null;
-    return { id: String(d.id), name: String(d.name), gen: num(d.gen) ?? 1, job: str(d.job), boss: str(d.boss), model: str(d.model), effort: str(d.effort), soul: str(d.soul), goal: str(d.goal), audit: str(d.audit), compactWindow: num(d.compactWindow), project: str(d.project), permissionMode: str(d.permissionMode),
+    return { id: String(d.id), name: String(d.name), gen: num(d.gen) ?? 1, ...(d.director ? { director: true } : {}), ...(d.protected ? { protected: true } : {}), ...(d.scan ? { scan: true } : {}), ...(isOrigin(d.origin) ? { origin: d.origin } : {}), ...(str(d.pane) ? { pane: str(d.pane) } : {}), job: str(d.job), boss: str(d.boss), model: str(d.model), effort: str(d.effort), soul: str(d.soul), goal: str(d.goal), audit: str(d.audit), compactWindow: num(d.compactWindow), project: str(d.project), permissionMode: str(d.permissionMode),
       spawnedAt: at, session: null, pid: null, version: null, connectedAt: null, life: "starting", lifeSince: at, goneReason: null, state: "idle", stateSince: at,
       turn: null, turns: 0, action: null, lastTool: null, reported: null, tasks: [], context: null, cost: null, weekly: null, lastMsg: null, lastReport: null, window: null, lastEventAt: at, seq: 0, v: 0 };
   }
@@ -150,7 +170,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       const pid = num(d.pid);
       if (s.pid && pid && pid !== s.pid) n.bg = endSession(n.bg, at); // a new process: what the old one ran is not watched any more
       else if (pid && pid === s.pid) n.bg = n.bg?.map(({ lost, ...b }) => (lost ? { ...b, state: "running", endedAt: null } : b)); // gone in error: the same process is back
-      n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; n.version = str(d.version) ?? n.version; n.connectedAt = at; n.model = str(d.model) ?? n.model; life("live"); break;
+      n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; if (str(d.pane)) n.pane = str(d.pane); n.version = str(d.version) ?? n.version; n.plugin = str(d.plugin) ?? n.plugin ?? null; n.connectedAt = at; n.model = str(d.model) ?? n.model; life("live"); break;
     }
     case "AgentStopping": life("stopping"); break;
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
@@ -180,7 +200,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       const resumed = d.resumed === true && state === "running" && !!prevRow && prevRow.state !== "running"; // a message woke an ended agent
       if (prevRow && prevRow.state !== "running" && state === "running" && !resumed) break; // a late "running" never revives a finished row
       const seenAt = resumed ? undefined : state === "running" && prevRow ? at : prevRow?.seenAt;
-      const row: BgRow = { id, kind: prevRow?.kind ?? kind, label: label.slice(0, 120), ...(cmd ? { cmd } : {}), ...(session ? { session } : {}), state, startedAt: resumed ? at : prevRow?.startedAt ?? num(d.startedAt) ?? at, endedAt: state === "running" ? null : prevRow?.endedAt ?? num(d.endedAt) ?? at, ...(seenAt ? { seenAt } : {}) };
+      const row: BgRow = { id, kind: prevRow && !(prevRow.kind === "subagent" && kind === "fork") ? prevRow.kind : kind, label: label.slice(0, 120), ...(cmd ? { cmd } : {}), ...(session ? { session } : {}), state, startedAt: resumed ? at : prevRow?.startedAt ?? num(d.startedAt) ?? at, endedAt: state === "running" ? null : prevRow?.endedAt ?? num(d.endedAt) ?? at, ...(seenAt ? { seenAt } : {}), ...(str(d.call) ?? prevRow?.call ? { call: (str(d.call) ?? prevRow?.call)!.slice(0, 80) } : {}) };
       const rest = (n.bg ?? []).filter((b) => b.id !== id && (b.state === "running" || at - (b.endedAt ?? at) < BG_KEEP_MS));
       n.bg = [...rest, row].sort((a, b) => a.startedAt - b.startedAt).slice(-BG_MAX);
       break;
@@ -223,6 +243,13 @@ export const DRAIN_MS = 50;
 function load() {
   if (loaded) return; loaded = true; ensureSchema();
   for (const r of db().query("SELECT agent_id, json FROM agent_status").all() as { agent_id: string; json: string }[]) status.set(r.agent_id, JSON.parse(r.json));
+  // a fold stored before the role columns has no roles: the row is their one source
+  for (const r of db().query("SELECT id, director, protected, scan FROM agents WHERE director = 1 OR protected = 1 OR scan = 1").all() as { id: string; director: number; protected: number; scan: number }[]) {
+    const s = status.get(r.id); if (s) Object.assign(s, r.director ? { director: true } : {}, r.protected ? { protected: true } : {}, r.scan ? { scan: true } : {});
+  }
+  for (const r of db().query("SELECT id, origin FROM agents WHERE origin != 'spawned'").all() as { id: string; origin: string }[]) {
+    const s = status.get(r.id); if (s && !s.origin && isOrigin(r.origin)) s.origin = r.origin;
+  }
 }
 /** Queue one event; the writer commits it within DRAIN_MS. `transient` applies to the fold in memory only (ToolStarted). */
 export function emit(p: Pending) { queue.push(p); timer ??= setTimeout(() => { timer = null; flush(); }, DRAIN_MS); }

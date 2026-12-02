@@ -1,25 +1,56 @@
 name: ci
 
+# Work lands on develop through pull requests; main is the release branch (release.yml), so a pull request into main
+# from develop is tested here before the merge releases it. A commit that already passed (the same commit pushed to
+# develop and opened as a pull request) is not tested twice.
 on:
   push:
-    branches: [main]
+    branches: [develop]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       AGENTNET_SWEEP: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - name: Skip a commit that already passed
+        id: seen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" -q '.total_count' || echo 0)
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+          [ "$passed" = 0 ] || echo "::notice::$GITHUB_SHA already passed ci, not tested again"
+      - if: steps.seen.outputs.passed == '0'
+        uses: actions/checkout@v4
+      - if: steps.seen.outputs.passed == '0'
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun test
-      - run: bun run web:check
-      - run: bun run web:build
+      - if: steps.seen.outputs.passed == '0'
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - if: steps.seen.outputs.passed == '0'
+        run: bun install --frozen-lockfile
+      - if: steps.seen.outputs.passed == '0'
+        run: bun run typecheck
+      - if: steps.seen.outputs.passed == '0'
+        run: bun test
+      - if: steps.seen.outputs.passed == '0'
+        run: bun run web:check
+      - if: steps.seen.outputs.passed == '0'
+        run: bun run web:build

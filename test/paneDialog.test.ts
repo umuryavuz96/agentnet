@@ -2,7 +2,8 @@
 // Fixtures in fixtures/dialogs are `tmux capture-pane -p` of a real Claude Code 2.1.333 session, 80 columns, with the
 // user name in the paths replaced by one of the same length. mcp-tool-named.txt and bash-path-after-words.txt are 80x24, a session
 // started with -n. org-approval-synthetic.txt is SYNTHETIC: the real MCP dialog with the organization's reason line
-// added by hand.
+// added by hand. org-approval-mcp-input.txt is a real Claude Code 2.1.334 MCP dialog with input fields (an ask rule, a plugin
+// ahead of agentnet that keeps the classic events), its rule lines and choices replaced by hand with the organization's.
 import { describe, expect, test } from "bun:test";
 import { parsePermission, pressPermission } from "../src/net/paneDialog";
 import { fakePane, screen } from "./fixtures/dialogs/fake";
@@ -40,6 +41,11 @@ describe("what the pane shows", () => {
     expect(parsePermission(screen("mcp-tool"))!.detail).toStartWith("figma — Create New File Tool: (MCP)");
     expect(parsePermission(screen("org-approval-synthetic"))!.detail).toContain("Your organization requires approval for this tool");
     expect(labels("org-approval-synthetic")).toEqual(["Yes", "No"]);
+    const org = parsePermission(screen("org-approval-mcp-input"))!;
+    expect(org).toMatchObject({ title: "Tool use", question: "Do you want to proceed?" });
+    expect(org.detail).toStartWith("fx — Create Session Tool: (MCP)\nfileKey: \"AB12cd\"");
+    expect(org.detail).toContain("Your organization requires approval for this tool");
+    expect(labels("org-approval-mcp-input")).toEqual(["Yes", "No"]);
   });
   test("a session with a name (claude -n, as every agent has) draws its name rule under the dialog", () => {
     expect(screen("mcp-tool-named").trimEnd()).toEndWith(" termdemo ─");

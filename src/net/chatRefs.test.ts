@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -212,6 +212,11 @@ describe("other repositories", () => {
 });
 
 describe("known folders", () => {
+  beforeAll(async () => { // a live row for ada: the terminal is found from the row (paneOf.ts), in an in-memory store
+    const { Database } = await import("bun:sqlite"), { useDatabase } = await import("../core/db"), st = await import("./store");
+    useDatabase(new Database(":memory:")); st._reset();
+    st.emit({ agent: "ada#1", type: "AgentSpawned", data: { id: "ada#1", name: "ada", gen: 1 }, source: "spawn", ts: 1 }); st.flush();
+  });
   const agents = () => [{ spawnedAt: 1, project: "/old" }, { spawnedAt: 3, project: "/new" }, { spawnedAt: 2, project: null }] as unknown as ReturnType<typeof import("./store").all>;
   test("the folder the agent's terminal stands in comes first, then the agents' project folders, newest first", () => {
     const asked: string[][] = [];

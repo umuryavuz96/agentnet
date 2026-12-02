@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { keysOf, mdParse } from "./md";
 import { knownLink, learnKeys, linkTitle, splitKeys } from "./chatLinks";
 import { chatTickets, linkCard, pageCard } from "./refLookup";
-import { BRAND } from "./next/chat/Logos/brands";
+import { logoRules } from "./next/chat/Logos/logoSheet";
+import { brandOf } from "../../plugin/hooks/providers";
 
 const SITE = "https://example.atlassian.net/browse/";
 const t = (key: string, words = key) => `[${words}](${SITE}${key})`;
@@ -15,7 +16,7 @@ describe("known links", () => {
   const kinds = (hrefs: string[]) => hrefs.map((h) => { const l = knownLink(h)!; return [l.kind, l.id, l.logo ?? "", l.part ?? ""]; });
   test("GitHub: a pull request or issue in every shape, a commit, a repository", () => {
     const pr = "https://github.com/Acme-Corp/Acme-iOS/pull/12";
-    expect(knownLink(pr)).toEqual({ kind: "pr", id: "12", repo: "Acme-Corp/Acme-iOS", name: "Acme-Corp/Acme-iOS#12", logo: "github" });
+    expect(knownLink(pr)).toEqual({ kind: "pr", id: "12", repo: "Acme-Corp/Acme-iOS", name: "Acme-Corp/Acme-iOS#12", provider: "github", logo: "github" });
     expect(kinds([pr + "/", pr + "?w=1", pr.replace("https://", "http://www."), pr + "/files", pr + "#discussion_r123", pr + "#issuecomment-1", pr + "/commits"])).toEqual(
       ["", "", "", "files", "comment", "comment", "commits"].map((part) => ["pr", "12", "github", part]));
     const sha = "0123456789abcdef0123456789abcdef01234567";
@@ -25,12 +26,12 @@ describe("known links", () => {
       expect(knownLink(href)).toMatchObject({ kind: "web", logo: "github", name: "github.com" });
   });
   test("Jira, Figma, Linear and Notion by their address", () => {
-    expect(knownLink(SITE + "ABC-12")).toEqual({ kind: "jira", id: "ABC-12", name: "ABC-12", logo: "jira" });
+    expect(knownLink(SITE + "ABC-12")).toEqual({ kind: "ticket", id: "ABC-12", name: "ABC-12", provider: "jira", logo: "jira" });
     expect(kinds([SITE + "ABC-12?focusedCommentId=1", "https://example.atlassian.net/jira/software/projects/ABC/boards/1?selectedIssue=ABC-3", "https://example.atlassian.net/wiki/spaces/A/pages/1"])).toEqual(
-      [["jira", "ABC-12", "jira", "comment"], ["jira", "ABC-3", "jira", ""], ["web", "https://example.atlassian.net/wiki/spaces/A/pages/1", "atlassian", ""]]);
-    expect(knownLink("https://www.figma.com/design/AbC123/Chat-Link-Chips?node-id=1-2")).toMatchObject({ kind: "figma", id: "AbC123", name: "Chat Link Chips", logo: "figma" });
-    expect(knownLink("https://linear.app/acme/issue/ENG-42/fix-the-chips")).toMatchObject({ kind: "linear", id: "ENG-42", slug: "fix the chips", logo: "linear" });
-    expect(knownLink("https://acme.notion.site/Quarterly-Plan-0123456789abcdef0123456789abcdef")).toMatchObject({ kind: "notion", name: "Quarterly Plan", logo: "notion" });
+      [["ticket", "ABC-12", "jira", "comment"], ["ticket", "ABC-3", "jira", ""], ["web", "https://example.atlassian.net/wiki/spaces/A/pages/1", "atlassian", ""]]);
+    expect(knownLink("https://www.figma.com/design/AbC123/Chat-Link-Chips?node-id=1-2")).toMatchObject({ kind: "page", id: "AbC123", name: "Chat Link Chips", logo: "figma" });
+    expect(knownLink("https://linear.app/acme/issue/ENG-42/fix-the-chips")).toMatchObject({ kind: "ticket", id: "ENG-42", slug: "fix the chips", logo: "linear" });
+    expect(knownLink("https://acme.notion.site/Quarterly-Plan-0123456789abcdef0123456789abcdef")).toMatchObject({ kind: "page", name: "Quarterly Plan", logo: "notion" });
     for (const [href, logo] of [["https://figma.com/files", "figma"], ["https://linear.app/acme/team", "linear"], ["https://notion.so/product", "notion"]]) expect(knownLink(href!)).toMatchObject({ kind: "web", logo: logo! });
   });
   test("any other page is its host; a lookalike host gets no logo; other schemes are not known", () => {
@@ -44,7 +45,7 @@ describe("known links", () => {
     expect(chips(mdParse("see https://hooks.example.com/services/••• now"))).toEqual([["link", "hooks.example.com", "part of the address is hidden"]]);
   });
   test("the title is the link's words without the name the chip shows", () => {
-    const jira = { kind: "jira", id: "ABC-1" } as const, pr = { kind: "pr", id: "12", repo: "o/r" } as const;
+    const jira = { kind: "ticket", id: "ABC-1" } as const, pr = { kind: "pr", id: "12", repo: "o/r" } as const;
     for (const [words, title] of [["ABC-1 Report export", "Report export"], ["ABC-1: Report export", "Report export"], ["[ABC-1] Report export", "Report export"],
       ["Report export (ABC-1)", "Report export"], ["ABC-1", ""], [SITE + "ABC-1", ""], ["the epic", "the epic"], ["ABC-12 is another", "ABC-12 is another"]]) expect(linkTitle(words!, jira)).toBe(title!);
     for (const [words, title] of [["PR #12", ""], ["#12", ""], ["o/r#12", ""], ["PR #12: Chips", "Chips"], ["Chips (#12)", "Chips"]]) expect(linkTitle(words!, pr)).toBe(title!);
@@ -54,13 +55,13 @@ describe("known links", () => {
 describe("ticket and GitHub links in a message", () => {
   test("a link whose words start with the key is one chip: key, title, the address inside", () => {
     const h = mdParse(`Epic ${t("ABC-100", "ABC-100 Export a report")} is in progress.`);
-    expect(chips(h)).toEqual([["jira", "ABC-100", "Export a report"]]);
-    expect(h).toContain(`href="${SITE}ABC-100" target="_blank" rel="noopener noreferrer" data-ref="jira" data-id="ABC-100"`);
+    expect(chips(h)).toEqual([["ticket", "ABC-100", "Export a report"]]);
+    expect(h).toContain(`href="${SITE}ABC-100" target="_blank" rel="noopener noreferrer" data-ref="ticket" data-id="ABC-100"`);
     expect(read(h)).toBe("Epic ABC-100Export a report is in progress.\n");
     expect(h).toContain('<span class="cx-logo" data-logo="jira" aria-hidden="true"></span>');
   });
   test("words that are only the key, or only the address, give a chip without a title", () => {
-    for (const text of [t("ABC-1"), SITE + "ABC-1", `<${SITE}ABC-1>`, t("ABC-1", SITE + "ABC-1")]) expect(chips(mdParse(`see ${text} now`))).toEqual([["jira", "ABC-1", ""]]);
+    for (const text of [t("ABC-1"), SITE + "ABC-1", `<${SITE}ABC-1>`, t("ABC-1", SITE + "ABC-1")]) expect(chips(mdParse(`see ${text} now`))).toEqual([["ticket", "ABC-1", ""]]);
   });
   test("a message full of links: one chip each, no bracket or address left to read", () => {
     const text = `Epic ${t("ABC-100", "ABC-100 Export a report")} is in progress.\n\n- **Web:** ${t("ABC-101", "ABC-101 Add a filter")}, in review. API (${t("ABC-102")} and ${t("ABC-103")})\n- other tickets ${t("ABC-104")} and ${t("ABC-105")}`;
@@ -69,7 +70,7 @@ describe("ticket and GitHub links in a message", () => {
     expect(read(h)).not.toMatch(/https?:|\]\(|\[/);
   });
   test("formatting, entities and markers inside the words end up as plain title text", () => {
-    expect(chips(mdParse(t("ABC-1", "ABC-1 Save **and** `close` &amp; <go> #4")))).toEqual([["jira", "ABC-1", "Save and close &amp; &lt;go&gt; #4"]]);
+    expect(chips(mdParse(t("ABC-1", "ABC-1 Save **and** `close` &amp; <go> #4")))).toEqual([["ticket", "ABC-1", "Save and close &amp; &lt;go&gt; #4"]]);
   });
   test("a pasted address is never left to read: one chip in every shape", () => {
     const pr = "https://github.com/Acme-Corp/Acme-iOS/pull/12";
@@ -102,7 +103,7 @@ describe("ticket and GitHub links in a message", () => {
   });
   test("any other web link is a chip too, and a key in its words stays words; a mail link stays a link", () => {
     const h = mdParse(`${t("ABC-1")} and [notes on ABC-2](https://example.com/n)`);
-    expect(chips(h)).toEqual([["jira", "ABC-1", ""], ["link", "notes on ABC-2", ""]]);
+    expect(chips(h)).toEqual([["ticket", "ABC-1", ""], ["link", "notes on ABC-2", ""]]);
     expect(mdParse("write a@example.com")).toContain('<a href="mailto:a@example.com" target="_blank" rel="noopener noreferrer">a@example.com</a>');
     expect(mdParse("[ABC-1](javascript:alert(1))")).not.toContain("<a");
   });
@@ -146,14 +147,14 @@ describe("ticket and issue cards", () => {
   const block = (status: string) => "```ui\n" + JSON.stringify({ type: "jira", project: "ABC", state: "created", epic: { key: "ABC-1", title: "Export" }, tickets: [{ key: "ABC-2", title: "Filter", kind: "story", status, priority: "high", assignee: "Sam" }] }) + "\n```";
   test("the chat's jira blocks say what a ticket is; the newest word wins", () => {
     const all = chatTickets(["jira later", block("To Do"), block("In Review")]);
-    expect(linkCard("jira", "ABC-2", "old words", SITE + "ABC-2", undefined, all.get("ABC-2"))).toEqual({
-      head: "ABC-2", tag: "Story", state: { tone: "warn", text: "In Review" }, title: "Filter", rows: [["Assignee", "Sam"], ["Priority", "High"]], line: null, foot: "Click to open the ticket in a new tab",
+    expect(linkCard("ticket", "ABC-2", "old words", SITE + "ABC-2", undefined, all.get("ABC-2"))).toEqual({
+      head: "ABC-2", tag: "Story", state: { tone: "warn", text: "In Review" }, title: "Filter", rows: [["Assignee", "Sam"], ["Priority", "High"]], line: null, foot: "Click to open the ticket in a new tab", logo: "jira",
     });
     expect(all.get("ABC-1")).toEqual({ title: "Export", kind: "epic" });
   });
   test("a ticket the chat holds no data on shows its key and the link's words; with none, where it leads", () => {
-    expect(linkCard("jira", "ABC-3", "Daily run", SITE + "ABC-3", undefined, null)).toMatchObject({ head: "ABC-3", title: "Daily run", rows: [], state: null, line: null });
-    expect(linkCard("jira", "ABC-3", "", SITE + "ABC-3")).toMatchObject({ title: null, line: "Opens on example.atlassian.net" });
+    expect(linkCard("ticket", "ABC-3", "Daily run", SITE + "ABC-3", undefined, null)).toMatchObject({ head: "ABC-3", title: "Daily run", rows: [], state: null, line: null });
+    expect(linkCard("ticket", "ABC-3", "", SITE + "ABC-3")).toMatchObject({ title: null, line: "Opens on example.atlassian.net" });
   });
   test("an issue shows repository, number and title", () => {
     expect(linkCard("issue", "7", "Chips break", "https://github.com/o/r/issues/7", "o/r")).toMatchObject({ head: "#7", tag: "Issue", title: "Chips break", line: "o/r" });
@@ -171,12 +172,13 @@ describe("cards of other links", () => {
 
 describe("the logos are the tool rows' own", () => {
   test("every logo a chip can wear has its file and its brand colour", async () => {
-    const css = await Bun.file(new URL("./components/chat/chatText.css", import.meta.url)).text();
+    const files = Object.fromEntries(["github", "jira", "atlassian", "figma", "linear", "notion", "gmail"].map((k) => [`./connector-${k}.svg`, `/${k}.svg`]));
+    const css = logoRules(files);
     for (const key of ["github", "jira", "atlassian", "figma", "linear", "notion", "gmail"]) {
       expect(await Bun.file(new URL(`./next/chat/Logos/connector-${key}.svg`, import.meta.url)).exists()).toBe(true);
       const rule = css.split("\n").find((l) => l.startsWith(`.cx-logo[data-logo="${key}"]{`))!;
-      expect(rule).toContain(`connector-${key}.svg`);
-      expect(/background:(#[0-9A-Fa-f]{6})/.exec(rule)?.[1]).toBe(BRAND[key]);
+      expect(rule).toContain(`/${key}.svg`);
+      expect(/background:(#[0-9A-Fa-f]{6})/.exec(rule)?.[1]).toBe(brandOf(key));
     }
   });
 });

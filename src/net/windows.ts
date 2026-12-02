@@ -9,14 +9,18 @@ import type { Hono } from "hono";
 import { ROOT } from "../core/config";
 import { audit, logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
-import { byName, inTree, NAME_RE } from "./routes";
-import { live, onPatch } from "./store";
+import { inTree, NAME_RE } from "./routes";
+import { onPatch } from "./store";
+import { isDirector, SCAN_AGENT } from "./roles";
+import { homeSession, paneOf, whoIs, type Who } from "./paneOf";
 
 export const rootSession = () => process.env.AGENTNET_ROOT_SESSION ?? "agentnet-root";
-export const sessionOf = (name: string) => (name === "root" ? rootSession() : `agentnet-${name}`);
-/** The read-only setup scan (adopt) is its own agent, never "root": the real director's name stays free for it. */
-export const SCAN_AGENT = "setup-scan", SCAN_JOB = "Setup scan";
-export const scanSession = () => sessionOf(SCAN_AGENT);
+/** The session agentnet starts an agent in (paneOf.ts homeSession picks it for a row). */
+export const agentSession = (name: string) => `agentnet-${name}`;
+/** The read-only setup scan (adopt) is its own agent, never the director: its name and roles live in roles.ts. */
+export { SCAN_AGENT };
+export const SCAN_JOB = "Setup scan";
+export const scanSession = () => agentSession(SCAN_AGENT);
 export const isAgentSession = (s: string) => s.startsWith("agentnet-") && s !== rootSession();
 /** The .command Terminal.app runs: attach, and when the attach ends (detach or session gone) close its own window. */
 export const commandFile = (session: string) => `#!/bin/bash
@@ -125,23 +129,24 @@ function psRow(p: number): { ppid: number; comm: string } | null {
 }
 /** Is the process there? EPERM means it exists but belongs to someone else: still alive. */
 const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } };
-/** The director's recorded pid (from its hello), or null when root is not connected. */
-export const rootPid = (): number | null => live().find((a) => a.name === "root")?.pid ?? null;
 export const NOT_IN_TMUX = "The director runs in your own terminal, not in tmux. Switch to that terminal window.";
 export const NOT_RUNNING = "The director is not running. Start it with Start director.";
-/** Open: raise Terminal when a client is already attached, else start one window on the session. No tmux session but a known
- *  pid (a director started by hand): bring the app that hosts that pid to the front, else say where it runs. */
-export function openWindow(name: string, t: Tmux = realTmux, open: (args: string[]) => void = (a) => { Bun.spawn(["/usr/bin/open", ...a], { stdout: "ignore", stderr: "ignore" }); }, pid: number | null = null, appOf: (pid: number) => string | null = appOfPid, isAlive: (pid: number) => boolean = pidAlive, ppid?: (p: number) => number | null): { ok: true; opened: boolean; app?: string } | { ok: false; status: 404 | 422; detail: string; code?: "NOT_RUNNING" | "NOT_IN_TMUX" } {
+/** Open: raise Terminal when a client is already attached, else start one window on the agent's pane (paneOf). No pane but a
+ *  live pid (a director or a terminal session started by hand): bring the app that hosts that pid to the front, else say where it runs.
+ *  The director's replies carry a code: the page offers Start director or Move director for them. */
+export function openWindow(who: Who, t: Tmux = realTmux, open: (args: string[]) => void = (a) => { Bun.spawn(["/usr/bin/open", ...a], { stdout: "ignore", stderr: "ignore" }); }, appOf: (pid: number) => string | null = appOfPid, isAlive: (pid: number) => boolean = pidAlive, ppid?: (p: number) => number | null): { ok: true; opened: boolean; app?: string } | { ok: false; status: 404 | 422; detail: string; code?: "NOT_RUNNING" | "NOT_IN_TMUX" } {
+  const name = who.name;
   if (!NAME_RE.test(name)) return { ok: false, status: 422, detail: "bad agent name" };
-  const s = name === "root" ? findRootSession(t, pid && isAlive(pid) ? pid : null, ppid) : sessionOf(name);
-  if (!s || !hasSession(s, t)) {
-    if (name !== "root") return { ok: false, status: 404, detail: `no tmux session ${sessionOf(name)}` };
-    if (!pid || pid <= 1 || !isAlive(pid)) return { ok: false, status: 404, detail: NOT_RUNNING, code: "NOT_RUNNING" }; // no pid on record, or it is dead: nothing to switch to
-    const app = process.platform === "darwin" ? appOf(pid) : null;
+  const p = paneOf(who, t, ppid);
+  if (!p) {
+    const pid = who.pid, alive = !!pid && pid > 1 && isAlive(pid);
+    const app = alive && process.platform === "darwin" ? appOf(pid!) : null;
     if (app) { open(["-a", app]); return { ok: true, opened: false, app }; }
-    logEvent("info", "agentnet: open window found no terminal app", { pid, chain: appChain(pid).chain.join(" < ") }); // which processes were walked, to extend the list
-    return { ok: false, status: 404, detail: NOT_IN_TMUX, code: "NOT_IN_TMUX" };
+    if (alive) logEvent("info", "agentnet: open window found no terminal app", { pid, chain: appChain(pid!).chain.join(" < ") }); // which processes were walked, to extend the list
+    if (!isDirector(who)) return { ok: false, status: 404, detail: `no tmux session for ${name}` };
+    return alive ? { ok: false, status: 404, detail: NOT_IN_TMUX, code: "NOT_IN_TMUX" } : { ok: false, status: 404, detail: NOT_RUNNING, code: "NOT_RUNNING" }; // no pid on record, or it is dead: nothing to switch to
   }
+  const s = p.session;
   if (attachedSessions(t).has(s)) { open(["-a", "Terminal"]); return { ok: true, opened: false }; }
   if (!existsSync(DIR())) mkdirSync(DIR(), { recursive: true, mode: 0o700 });
   const f = join(DIR(), `open-${name}.command`);
@@ -154,24 +159,26 @@ export function openWindow(name: string, t: Tmux = realTmux, open: (args: string
  *  name, a moment after the gone frame, and only if it is still the session that existed at the gone frame. Never a session that is not agentnet-<name> (root's own session stays). */
 export function startSessionReaper(t: Tmux = realTmux, delayMs = 2000) {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: reaper off (AGENTNET_SWEEP=0)"); return; }
-  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = sessionOf(p.snapshot.name); if (isAgentSession(s)) { const created = createdOf(s, t); setTimeout(() => { if (createdOf(s, t) === created) killSession(s, t); }, delayMs); } } });
+  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = homeSession(p.snapshot); if (s && isAgentSession(s)) { const created = createdOf(s, t); setTimeout(() => { if (createdOf(s, t) === created) killSession(s, t); }, delayMs); } } });
 }
 
 export function agentnetWindowRoutes(api: Hono<Env>) { // panel auth (not the agent token): the page's Open / Close buttons
   api.post("/agentnet/agents/:name/open", (c) => {
     const name = String(c.req.param("name"));
-    if (name !== "root" && !byName(name)) return problem(c, 404, "Not Found", "no live agent by that name");
-    const r = openWindow(name, realTmux, undefined, name === "root" ? rootPid() : null);
+    if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
+    const w = whoIs(name);
+    if (!w) return problem(c, 404, "Not Found", "no live agent by that name");
+    const r = openWindow(w.who);
     if (!r.ok) return problem(c, r.status, r.status === 404 ? "Not Found" : "Can't do that", r.detail, r.code ? { code: r.code } : undefined);
     audit(c.get("actor"), "agentnet.open", name, "ok", c.get("trace"), { opened: r.opened });
-    return c.json({ agent: name, session: name === "root" ? findRootSession(realTmux, rootPid()) ?? rootSession() : sessionOf(name), opened: r.opened, raised: !r.opened, ...(r.app ? { app: r.app } : {}) });
+    return c.json({ agent: name, session: paneOf(w.who)?.session ?? homeSession(w.who), opened: r.opened, raised: !r.opened, ...(r.app ? { app: r.app } : {}) });
   });
   api.post("/agentnet/agents/:name/close", (c) => {
     const name = String(c.req.param("name"));
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
-    const s = name === "root" ? findRootSession(realTmux, rootPid()) ?? rootSession() : sessionOf(name);
-    if (!hasSession(s) || (name === "root" && !s.startsWith("agentnet-"))) return problem(c, 404, "Not Found", `no tmux session ${s}`); // never detach the user's own tmux session
-    detach(s);
+    const w = whoIs(name), p = w ? paneOf(w.who) : null;
+    if (!p?.own) return problem(c, 404, "Not Found", `no tmux session ${p?.session ?? (w && homeSession(w.who)) ?? name}`); // never detach the user's own tmux session
+    detach(p.session);
     return c.json({ agent: name, closed: true });
   });
   api.post("/agentnet/windows/close-all", (c) => { // windows only: every agent keeps running

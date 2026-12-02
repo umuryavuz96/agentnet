@@ -39,6 +39,11 @@ function readBrain(name: string) {
   return { fm, version, body: m[2]!, reads: list(fm.reads), skills: list(fm.skills) };
 }
 
+/** The routing role a brain names in its frontmatter (`role: designer`), for a brain whose own name is not a role in model-routing.json. Null when it names none or cannot be read. */
+export function brainRole(name: string): string | null {
+  try { const r = readBrain(name).fm.role; return typeof r === "string" && r.trim() ? r.trim() : null; } catch { return null; }
+}
+
 /** Lessons kept in the brain file (candidates and kept ones load alike; the batched eval decides). Off unless AGENTNET_BRAIN_LESSONS=1. */
 function lessonsText(x: unknown): string {
   if (process.env.AGENTNET_BRAIN_LESSONS !== "1" || !Array.isArray(x)) return "";

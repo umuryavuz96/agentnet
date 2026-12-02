@@ -1,12 +1,11 @@
-// The new screens' start: the old tokens stay loaded for the old parts the new screens reuse, then the new tokens on
-// top (docs/desktop-next/A-foundation.md).
+// A chat window's start: the old tokens, then the chat's own tokens on top.
 import { createApp } from "vue";
 import "../ui/tokens.css";
 import "./tokens.css";
 import "./pagekit/sx.css";
-import NextApp from "./NextApp.vue";
+import ChatWindow from "./ChatWindow.vue";
 
 export function start() {
   document.documentElement.classList.add("an-next");
-  createApp(NextApp).mount("#app");
+  createApp(ChatWindow).mount("#app");
 }

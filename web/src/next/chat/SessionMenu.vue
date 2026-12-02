@@ -2,16 +2,17 @@
 // The session menu in a chat header: reload plugins, restart. An agent that is not running shows nothing.
 import { computed, ref } from "vue";
 import { net } from "../../net";
+import { directorName } from "../../director";
 import Menu from "../ui/Menu.vue";
 import HeaderRound from "./HeaderRound.vue";
 import { restartItems } from "../agents/actions";
-import { ROOT } from "../agents/agent";
+
 import { rowOf } from "./view";
 
 const p = defineProps<{ agent: string; small?: boolean }>();
 // a menu of its own: no separator above the first item
 const items = computed(() => restartItems(rowOf(net.agents, p.agent)).map((i) => ({ ...i, sep: false })));
-const label = computed(() => (p.agent === ROOT ? "Director actions" : "Agent actions"));
+const label = computed(() => (p.agent === directorName() ? "Director actions" : "Agent actions"));
 const at = ref<HTMLElement | null>(null), open = ref(false);
 </script>
 

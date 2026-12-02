@@ -4,11 +4,12 @@
 // still listed (idle, starting, stopping, not connected) is not closed. Until the stream has sent its first frame and is
 // up, a missing row says nothing: the window must not claim an agent is closed while the map is still loading or offline.
 import type { AgentRow } from "./net";
+import { isDirectorName } from "./director";
 
 export interface Closed { closed: boolean; at: number | null }
 
 export function agentClosed(name: string, row: AgentRow | null | undefined, stream: { connected: boolean; lastFrameAt: number }): Closed {
-  if (name === "root") return { closed: false, at: null }; // root is never despawned; it is only not running
+  if (row?.protected || isDirectorName(name)) return { closed: false, at: null }; // the director is never despawned; it is only not running
   if (row && (row.life === "gone" || row.life === "failed")) return { closed: true, at: row.lifeSince || null };
   if (row) return { closed: false, at: null };
   if (!stream.connected || stream.lastFrameAt <= 0) return { closed: false, at: null };

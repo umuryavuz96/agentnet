@@ -4,8 +4,12 @@
 import { logEvent } from "../core/logger";
 import { db } from "../core/db";
 import { isHeld } from "./restartHold";
-import { emit, flush, live, goneKey, waitingOn, type Snapshot } from "./store";
-import { attachedSessions, sessionOf, realTmux, type Tmux } from "./windows";
+import { emit, flush, live, goneKey, waitingOn, BG_KEEP_MS, type Snapshot } from "./store";
+import { bgCards } from "./bgjobs";
+import { bgjobUpdates } from "./bgchildren";
+import { isDirector } from "./roles";
+import { homeSession } from "./paneOf";
+import { attachedSessions, realTmux, type Tmux } from "./windows";
 
 /** A director with no pid on record (hello gave none) that has not polled for this long is not running: without it the card would say Idle for hours. */
 export const NO_PID_GONE_MS = 90_000;
@@ -36,7 +40,7 @@ export function decide(s: Snapshot, o: { polling: boolean; lastPoll: number | nu
   const silentFor = now - Math.max(o.lastPoll ?? 0, s.connectedAt ?? 0);
   if (silentFor < SILENT_MS) return null;
   if (o.pidAlive === false) return { type: "AgentGone", reason: s.connectedAt && listenedAt > s.connectedAt ? "during_restart" : "killed" };
-  if (o.pidAlive === null && s.name === "root" && silentFor > NO_PID_GONE_MS) return { type: "AgentGone", reason: "no_poll" }; // pid unknown, nothing polling for 90 s
+  if (o.pidAlive === null && isDirector(s) && silentFor > NO_PID_GONE_MS) return { type: "AgentGone", reason: "no_poll" }; // pid unknown, nothing polling for 90 s
   return null; // pid alive, mod silent: still live (it reconnects by itself); never `unreachable` for a mod agent
 }
 
@@ -52,8 +56,10 @@ export const sameProcess = (pid: number, connectedAt: number | null, check: (pid
   const st = start(pid); return st === null || connectedAt === null || st <= connectedAt + 2000;
 };
 export function lostCheck(s: Snapshot, sessions: Set<string> | null, o: { polling: boolean; same: () => boolean }): boolean {
-  if (!sessions || s.name === "root" || s.life !== "live") { missing.delete(s.id); return false; }
-  if (sessions.has(sessionOf(s.name))) { seenInTmux.add(s.id); missing.delete(s.id); return false; }
+  if (!sessions || isDirector(s) || s.life !== "live") { missing.delete(s.id); return false; }
+  const home = homeSession(s);
+  if (!home) { missing.delete(s.id); return false; } // a terminal session: agentnet started no session to lose
+  if (sessions.has(home)) { seenInTmux.add(s.id); missing.delete(s.id); return false; }
   if (!seenInTmux.has(s.id)) return false;
   const n = (missing.get(s.id) ?? 0) + 1; missing.set(s.id, n);
   return n >= LOST_SWEEPS && !o.polling && !o.same();
@@ -70,7 +76,7 @@ export function sweep(now = Date.now(), check: (pid: number) => boolean = alive,
   const sessions = ls && ls.code === 0 ? new Set(ls.out.split("\n").map((l) => l.trim()).filter(Boolean)) : ls && ls.code !== 127 ? new Set<string>() : null; // no tmux server = no sessions; no tmux binary = unknown
   for (const s of live()) {
     if (isHeld(s.id)) continue; // agentnet is restarting it: no process for a moment is expected
-    if (attached && s.life === "live") { const open = attached.has(sessionOf(s.name)); if (open !== (s.window?.open ?? false) || s.window === null) { emit({ agent: s.id, type: "WindowChanged", data: { open }, source: "service", ts: now }); n++; } }
+    if (attached && s.life === "live") { const home = homeSession(s), open = !!home && attached.has(home); if (open !== (s.window?.open ?? false) || s.window === null) { emit({ agent: s.id, type: "WindowChanged", data: { open }, source: "service", ts: now }); n++; } }
     if (lostCheck(s, sessions, { polling: isPolling(s.id), same: () => (s.pid ? sameProcess(s.pid, s.connectedAt, check, start) : false) })) {
       holdUnread(s.id, now);
       emit({ agent: s.id, type: "AgentGone", data: { reason: "lost" }, source: "service", ts: now, dedup: goneKey(s, s.id) }); n++; continue;
@@ -82,10 +88,22 @@ export function sweep(now = Date.now(), check: (pid: number) => boolean = alive,
       continue;
     }
     // its pid died and its tmux session is gone too: that is "lost" (senders get 409), not a plain exit. Unread messages wait for the respawn either way.
-    if (d.type === "AgentGone") { if (sessions && s.name !== "root" && !sessions.has(sessionOf(s.name)) && seenInTmux.has(s.id)) d.reason = "lost"; holdUnread(s.id, now); }
+    if (d.type === "AgentGone") { const home = homeSession(s); if (sessions && !isDirector(s) && home && !sessions.has(home) && seenInTmux.has(s.id)) d.reason = "lost"; holdUnread(s.id, now); }
     emit({ agent: s.id, type: d.type, data: { reason: d.reason }, source: "service", ts: now, dedup: d.type === "AgentFailed" ? `failed:${s.id}:${s.spawnedAt}` : goneKey(s, s.id) }); n++;
   }
+  n += bgjobSync(now);
   if (n) flush();
+  return n;
+}
+let bgAt = 0;
+/** Job cards in the bgjobs folder become `bgjob` child rows of their owner (bgchildren.ts); read every 3 s, not every sweep. */
+function bgjobSync(now: number): number {
+  if (now - bgAt < 3000) return 0;
+  bgAt = now;
+  let n = 0;
+  const cards = bgCards(now);
+  if (!cards.length) return 0;
+  for (const s of live()) for (const d of bgjobUpdates(s, cards, now, BG_KEEP_MS)) { emit({ agent: s.id, type: "BgUpdated", data: d as unknown as Record<string, unknown>, source: "service", ts: now }); n++; }
   return n;
 }
 /** Called once when the server listens: starts the 10 s grace and the 2 s sweep. */
@@ -94,4 +112,4 @@ export function startLiveness(now = Date.now()) {
   listenedAt = now;
   if (!timer) timer = setInterval(() => { try { sweep(); } catch { /* next sweep */ } }, SWEEP_MS);
 }
-export const _reset = () => { seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };
+export const _reset = () => { bgAt = 0; seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };

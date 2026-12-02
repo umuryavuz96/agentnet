@@ -135,9 +135,9 @@ export function foldJob(n: Snapshot, e: Event): void {
       if (j && j.closedAt == null && isWork(d.tool) && j.steps.some((x) => x.status === "active")) n.jobs = [...n.jobs!.slice(0, -1), { ...j, steps: j.steps.map((x) => (x.status === "active" ? { ...x, workCalls: (x.workCalls ?? 0) + 1 } : x)) }];
       return;
     }
-    case "MessageReceived": { // an ask: a task message from the boss or root
+    case "MessageReceived": { // an ask: a task message from the boss or the director (canAssign in roles.ts; `director` is set by the sender's row)
       const id = num(d.msg_id), peer = str(d.peer);
-      if (id == null || d.kind !== "task" || !peer || n.name === "root" || (peer !== n.boss && peer !== "root") || n.asks?.some((a) => a.id === id)) return;
+      if (id == null || d.kind !== "task" || !peer || n.director || (peer !== n.boss && !d.director) || n.asks?.some((a) => a.id === id)) return;
       const all = [...(n.asks ?? []), { id, from: peer, subject: String(d.subject ?? d.snippet ?? "").slice(0, 60), at, closedAt: null }];
       n.asks = all.length > ASKS_KEEP ? [...all.filter((a) => a.closedAt == null), ...all.filter((a) => a.closedAt != null).slice(-10)].sort((a, b) => a.id - b.id).slice(-ASKS_KEEP) : all;
       return;
