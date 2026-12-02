@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { LIMIT, byteCount, cutsTurn, keyAction, offLine, placeholder, recall, sendTitle, showsQueueHint, type Turn } from "./compose";
 
 const box = { sendKey: "enter" as const, caretAtStart: true, caretAtEnd: true, empty: true, browsing: false };
-const busy: Turn = { working: true, isRoot: false, mode: "you" };
+const busy: Turn = { working: true, isRoot: false };
 
 describe("keys", () => {
   test("Return sends, Shift Return adds a line, ⌘Return sends now", () => {
@@ -37,20 +37,17 @@ describe("sending", () => {
     expect(cutsTurn(busy, "queue", true)).toBe(true);
     expect(cutsTurn(busy, "interrupt", false)).toBe(true);
   });
-  test("never for root, a message or an idle agent", () => {
+  test("never for root or an idle agent", () => {
     expect(cutsTurn({ ...busy, isRoot: true }, "interrupt", true)).toBe(false);
-    expect(cutsTurn({ ...busy, mode: "message" }, "interrupt", true)).toBe(false);
     expect(cutsTurn({ ...busy, working: false }, "interrupt", true)).toBe(false);
   });
   test("words", () => {
-    expect(placeholder(null, "you", "web", busy, "queue")).toBe("Message web as you");
-    expect(placeholder(null, "you", "web", busy, "interrupt")).toBe("Message web (stops the turn first)");
-    expect(placeholder(null, "message", "web", busy, "queue")).toBe("Message web as root");
+    expect(placeholder(null, "web", busy, "queue")).toBe("Message web as you");
+    expect(placeholder(null, "web", busy, "interrupt")).toBe("Message web (stops the turn first)");
     expect(offLine("web", true)).toBe("web is closed");
     expect(offLine("web", false)).toBeNull();
-    expect(sendTitle("you", "info", "enter", false)).toBe("Send it as you (Return)");
-    expect(sendTitle("message", "task", "mod", false)).toBe("Send as a task message from root (⌘Return)");
-    expect(sendTitle("you", "info", "enter", true)).toBe("Saving the picture");
+    expect(sendTitle("enter", false)).toBe("Send it as you (Return)");
+    expect(sendTitle("enter", true)).toBe("Saving the picture");
   });
   test("queue hint", () => {
     expect(showsQueueHint(busy, "enter", "queue")).toBe(true);

@@ -9,7 +9,26 @@ const REFS = new RegExp(`^\\s*(?:${REF}${GAP})+`);
 const TITLE = /<span class="cx-lt">([\s\S]*?)<\/span>/;
 const STATE = /^\s*(<span class="cx-chip cx-(?:ok|warn|bad|info|skip)">(?:(?!<\/?span)[\s\S])*<\/span>)(?:\s|·|,|:|—|<br>)*/;
 
+const BR = /<br\s*\/?>/gi;
+const BULLET = /^\s*(?:•|-|\*)\s+/;
+
+/** Lines of a cell (cut at its line breaks) that start with "• ", "- " or "* " become a real list; the other lines keep
+ *  their breaks. A cell without such a line is returned as it is. */
+export function cellLines(html: string): string {
+  const lines = html.split(BR);
+  if (!lines.some((l) => BULLET.test(l))) return html;
+  let out = "", open = false, text = false;
+  for (const l of lines) {
+    if (BULLET.test(l)) { out += (open ? "" : "<ul>") + `<li>${l.replace(BULLET, "").trim()}</li>`; open = true; text = false; continue; }
+    if (open) { out += "</ul>"; open = false; }
+    out += (text ? "<br>" : "") + l;
+    text = true;
+  }
+  return out + (open ? "</ul>" : "");
+}
+
 export function splitCell(html: string): string {
+  html = cellLines(html);
   const refs = REFS.exec(html);
   if (refs) {
     const chips = refs[0].match(new RegExp(REF, "g"))!;

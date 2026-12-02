@@ -9,10 +9,10 @@ import { putLinks } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
 import { net, type Msg } from "../../net";
-import { directorName, isDirectorName } from "../../director";
+import { isDirectorName } from "../../director";
 import { api, url } from "../../ui/api";
 import { SHOW_MS } from "./hooks";
-import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX, type Kind, type Mode } from "./compose";
+import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX } from "./compose";
 import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
@@ -31,7 +31,6 @@ export function useChat(name: string) {
   const items = shallowRef(new Map<string, FeedItem>());
   const serverPending = shallowRef<FeedItem[]>([]);
   const local = shallowRef<FeedItem[]>([]);
-  const localMsgs = shallowRef<Msg[]>([]);
   const hidden = shallowRef(new Set<string>()); // failed sends the owner discarded
   const waits = shallowRef(new Set<string>()); // sends held until the agent's plugin connects
   const loaded = ref(false);
@@ -107,8 +106,7 @@ export function useChat(name: string) {
   // While older pages are still to come, a message from before the oldest loaded item waits for its page.
   const floor = computed(() => (older.value === "none" ? -Infinity : (items.value.values().next().value as FeedItem | undefined)?.ts ?? -Infinity));
   const msgs = computed<Msg[]>(() => {
-    const real = net.messages.filter((m) => (m.from === name || m.to === name) && m.at >= floor.value).slice(-60);
-    return [...real, ...localMsgs.value.filter((l) => !real.some((m) => m.from === directorName() && m.body === l.body && m.at >= l.at - 5000))];
+    return net.messages.filter((m) => (m.from === name || m.to === name) && m.at >= floor.value).slice(-60);
   });
   const all = computed(() => feedItems(items.value, pendingSends(local.value, serverPending.value, hidden.value)));
   const rowsOf = (f: "all" | "messages" | "terminal") =>
@@ -121,10 +119,9 @@ export function useChat(name: string) {
 
   // ---------- the box ----------
   const text = draftOf(name);
-  const mode = ref<Mode>("you"), kind = ref<Kind>("info");
   const error = ref(""), stopping = ref(false);
   const off = computed(() => offLine(name, gone.value));
-  const turn = computed(() => ({ working: working.value, isRoot, mode: mode.value }));
+  const turn = computed(() => ({ working: working.value, isRoot }));
   const bytes = computed(() => byteCount(text.value));
 
   // pictures: the box shows one at once; the upload runs beside it, so by Send its path is known
@@ -133,7 +130,7 @@ export function useChat(name: string) {
   const setPic = (id: string, p: Partial<Pic>) => { pics.value = pics.value.map((x) => (x.id === id ? { ...x, ...p } : x)); };
   function dropPic(id: string) { const p = pics.value.find((x) => x.id === id); if (p) URL.revokeObjectURL(p.src); pics.value = pics.value.filter((x) => x.id !== id); }
   function addPics(files: Iterable<File>) {
-    if (off.value || mode.value !== "you") return;
+    if (off.value) return;
     for (const f of files) {
       if (!f.type.startsWith("image/")) continue;
       const id = newNonce(), bad = picProblem(f.type, f.size, pics.value.length, PICS_MAX, PIC_MAX);
@@ -161,16 +158,6 @@ export function useChat(name: string) {
     try { await api(base + "/stop", { method: "POST" }); await new Promise((r) => setTimeout(r, STOP_WAIT)); } catch { /* queued instead */ }
     await post(nonce, body);
   }
-  async function sendMsg(body: string, k: Kind) {
-    const copy: Msg = { id: null, from: directorName(), to: name, kind: k, body, at: Date.now() };
-    localMsgs.value = [...localMsgs.value, copy];
-    try { await api(base + "/message", { body: { body, kind: k } }); }
-    catch (e) {
-      localMsgs.value = localMsgs.value.filter((m) => m !== copy);
-      error.value = `Not sent: ${(e as Error).message}`;
-      if (!text.value) text.value = body;
-    }
-  }
   /** As the owner. The bubble is in the list before this returns. */
   function prompt(body: string, cut: boolean) {
     const nonce = newNonce();
@@ -187,11 +174,11 @@ export function useChat(name: string) {
     error.value = ""; text.value = "";
     for (const p of pics.value) URL.revokeObjectURL(p.src);
     pics.value = [];
-    if (mode.value === "message") void sendMsg(body, kind.value); else prompt(body, cut);
+    prompt(body, cut);
     return true;
   }
   /** A choice the owner picked in a reply: always as the owner. */
-  const pick = (answer: string) => { if (!gone.value && answer.trim()) prompt(answer.trim(), cutsTurn({ ...turn.value, mode: "you" }, prefs.busy, false)); };
+  const pick = (answer: string) => { if (!gone.value && answer.trim()) prompt(answer.trim(), cutsTurn(turn.value, prefs.busy, false)); };
   const questions = computed(() => (gone.value ? [] : openQuestions(all.value, answers.value)));
   const reviews = computed(() => reviewViews(all.value, answers.value));
   const asked = computed(() => askedQuestions(all.value));
@@ -255,7 +242,7 @@ export function useChat(name: string) {
 
   return {
     name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, reviews, answer, job, jobs, loaded, older, loadOlder, rows, ownerAt, waits,
-    text, mode, kind, error, off, turn, bytes, stopping, stop,
+    text, error, off, turn, bytes, stopping, stop,
     pics, picsBusy, addPics, dropPic, picUrl,
     send, pick, retry, discard, queued, nowing, nowError, sendNow, history,
   };

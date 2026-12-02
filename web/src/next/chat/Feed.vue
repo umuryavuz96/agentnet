@@ -235,7 +235,7 @@ defineExpose({ latest, reveal, show });
 <style scoped>
 .feed{position:relative;flex:1;min-height:96px;display:flex;flex-direction:column}
 /* the rows fade out under the header's edge and above the composer (24 and 44, the Mac edge fades) */
-.list{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;padding:0 var(--chat-side);mask-image:linear-gradient(transparent,var(--an-shade) 24px,var(--an-shade) calc(100% - 44px),transparent)}
+.list{container-type:inline-size;position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;padding:0 var(--chat-side);mask-image:linear-gradient(transparent,var(--an-shade) 24px,var(--an-shade) calc(100% - 44px),transparent)}
 /* Nothing lies behind a row, so its glass has nothing to blur. A live backdrop filter in this masked scroller is
    repainted in part when a neighbour changes, which left a lighter rectangle on a message bubble. */
 .list :deep(.an-glass){-webkit-backdrop-filter:none;backdrop-filter:none}
