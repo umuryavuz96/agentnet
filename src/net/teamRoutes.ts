@@ -5,7 +5,8 @@ import { db } from "../core/db";
 import { problem, type Env } from "../core/http";
 import { audit } from "../core/logger";
 import { flush, ensureSchema } from "./store";
-import { ADMIN, BODY_MAX, body, bad, enqueueMessage, isRoot, kindOf, nameMap, releaseBoss, resolveTo, subjectOf, syncBosses, type Ctx } from "./routes";
+import { ADMIN, BODY_MAX, body, bad, enqueueMessage, kindOf, nameMap, releaseBoss, resolveTo, subjectOf, syncBosses, type Ctx } from "./routes";
+import { isDirector } from "./roles";
 import { addMember, addTeamTask, archiveTeam, createTeam, getTeam, getTeamTask, isMember, listTeams, memberBosses, removeMember, setTeamTask, teamTasks, updateTeam, goalError, NAME_RE, type Team } from "./teams";
 
 type A = Parameters<typeof enqueueMessage>[0];
@@ -16,7 +17,7 @@ export function sendTeam(from: A, teamId: string, text: string, kind: Parameters
   { id?: number; team?: string; delivered?: number; held?: number; gone?: string[]; error?: string; status: 403 | 404 | 422 | 200 } {
   ensureSchema();
   const t = getTeam(teamId); if (!t || t.state !== "active") return { error: `no active team ${teamId}`, status: 404 };
-  if (!isRoot(from) && !isMember(t.id, from.name)) return { error: "only team members may post in the channel", status: 403 };
+  if (!isDirector(from) && !isMember(t.id, from.name)) return { error: "only team members may post in the channel", status: 403 };
   if (!text.trim()) return { error: "body is empty", status: 422 };
   const r = db().run("INSERT INTO messages (from_agent, to_agent, body, kind, subject, created_at, state) VALUES (?, ?, ?, ?, ?, ?, 'channel')", [from.id, "team:" + t.id, text, kind, subject, now]);
   const id = Number(r.lastInsertRowid); let delivered = 0, held = 0; const gone: string[] = [];
@@ -42,7 +43,7 @@ const detail = (t: Team) => ({ team: t, tasks: teamTasks(t.id), channel: channel
 const names = (x: unknown): string[] => (Array.isArray(x) ? x : []).map((n) => String(n)).filter((n) => NAME_RE.test(n)).slice(0, 40);
 
 export function teamRoutes(r: Hono<Env>, actorOf: (c: Context) => A, base = "/teams") {
-  const guardRoot = (c: Context) => (isRoot(actorOf(c)) ? null : problem(c, 403, "Forbidden", "root only"));
+  const guardRoot = (c: Context) => (isDirector(actorOf(c)) ? null : problem(c, 403, "Forbidden", "root only"));
   r.get(base, (c) => c.json({ teams: listTeams(c.req.query("all") === "1").map(view) }));
   r.post(base, async (c) => {
     const no = guardRoot(c); if (no) return no;
@@ -80,7 +81,7 @@ export function teamRoutes(r: Hono<Env>, actorOf: (c: Context) => A, base = "/te
     return out.error ? problem(c, out.status, "Can't do that", out.error) : c.json(out);
   });
   // ----- board: team-level tasks with an owner -----
-  const canBoard = (a: A, t: Team) => isRoot(a) || isMember(t.id, a.name);
+  const canBoard = (a: A, t: Team) => isDirector(a) || isMember(t.id, a.name);
   r.post(`${base}/:id/tasks`, async (c) => {
     const a = actorOf(c), t = getTeam(c.req.param("id")), b = await body(c);
     if (!t) return problem(c, 404, "Not Found", "no such team");
@@ -97,9 +98,9 @@ export function teamRoutes(r: Hono<Env>, actorOf: (c: Context) => A, base = "/te
     if (!t || !task || task.team !== t.id) return problem(c, 404, "Not Found", "no such team task");
     if (!["start", "done", "claim"].includes(op)) return bad(c, "op must be start, done or claim");
     if (!canBoard(a, t)) return problem(c, 403, "Forbidden", "team members only");
-    const mine = task.owner === a.name || t.lead === a.name || isRoot(a);
+    const mine = task.owner === a.name || t.lead === a.name || isDirector(a);
     if (op === "claim") { if (task.owner && !mine) return problem(c, 403, "Forbidden", `owned by ${task.owner}`); setTeamTask(task.id, { owner: a.name, status: task.status === "pending" ? "in_progress" : task.status }); }
-    else { if (task.owner && !mine) return problem(c, 403, "Forbidden", `owned by ${task.owner}`); setTeamTask(task.id, { status: op === "start" ? "in_progress" : "done", owner: task.owner ?? (isRoot(a) ? null : a.name) }); }
+    else { if (task.owner && !mine) return problem(c, 403, "Forbidden", `owned by ${task.owner}`); setTeamTask(task.id, { status: op === "start" ? "in_progress" : "done", owner: task.owner ?? (isDirector(a) ? null : a.name) }); }
     return c.json({ tasks: teamTasks(t.id) });
   });
 }

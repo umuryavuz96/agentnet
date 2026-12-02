@@ -1,5 +1,5 @@
-// Two apps behind one page; landing.ts says which one an address opens. The app is fixed for the life of the page: an
-// address that crosses to the other one reloads, so each app starts clean with its own styles.
+// Two starts behind one page; landing.ts says which one an address opens: the web app, or a chat's own window. The start
+// is fixed for the life of the page: an address that crosses to the other one reloads, so each starts clean.
 import { landing, startMode } from "./landing";
 
 const mode = startMode(location.hash);
@@ -11,6 +11,7 @@ function settle(e?: Event) {
   else if (to.hash !== location.hash) history.replaceState(history.state, "", to.hash);
 }
 addEventListener("hashchange", settle, true); // capture: the routers' own listeners then read the rewritten address
+settle(); // an old "#/next/<page>" link is rewritten before anything reads it
 
-if (mode === "next") void import("./next/main").then((m) => m.start());
+if (mode === "chat") void import("./next/main").then((m) => m.start());
 else void import("./oldMain").then((m) => m.start());

@@ -1,6 +1,8 @@
 // What a tool call reads as in the capsule, in a row and in its details (agentnet-mac Sources/Chat/Feed/ToolText.swift
 // and Connectors.swift). Pure.
 import type { FeedItem } from "../../chatFeed";
+import { cliBrand as brandOfCli, labelOf, logoOf } from "../../../../plugin/hooks/providers";
+import { callOf } from "../../../../src/net/toolName";
 
 /** The server adds the MCP server and tool of a connector call (src/net/feed.ts StepMcp). */
 export type ToolItem = FeedItem & { mcp?: { server: string; tool: string } };
@@ -157,13 +159,13 @@ export function filePath(i: ToolItem): string | null {
 }
 
 // ---------- connectors ----------
-const KNOWN: Record<string, string> = { "claude-in-chrome": "Chrome", github: "GitHub", posthog: "PostHog", launchdarkly: "LaunchDarkly", gitlab: "GitLab" };
 function words(s: string, all: boolean): string {
   let parts = s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[_\- ]+/).filter(Boolean);
   if (!all) parts = parts.map((p) => p.toLowerCase());
   return parts.map((p, i) => (all || i === 0 ? p[0]!.toUpperCase() + p.slice(1) : p)).join(" ") || s;
 }
-export const connectorName = (server: string): string => KNOWN[server.toLowerCase()] ?? words(server, true);
+/** A server's display name: the provider registry's label for exactly that name, else its words. */
+export const connectorName = (server: string): string => labelOf(server) ?? words(server, true);
 /** The call in plain words: "create_issue" and "createIssue" read "Create issue". */
 export function connectorAction(server: string, tool: string): string {
   const t = tool.toLowerCase().startsWith(server.toLowerCase() + "_") ? tool.slice(server.length + 1) : tool;
@@ -175,11 +177,9 @@ export function connectorKey(server: string): string {
   for (const tail of ["mcpserver", "server", "mcp"]) if (s.endsWith(tail) && s.length > tail.length) { s = s.slice(0, -tail.length); break; }
   return s;
 }
-const ALIASES: Record<string, string> = { claudeinchrome: "chrome", chromedevtools: "chrome", googlechrome: "chrome", googlecloudbigquery: "googlebigquery",
-  jiraconfluence: "atlassian", bestegmail: "gmail", claudedocs: "claude", claudecoderemote: "claude", asc: "appstore" };
-export const logoKey = (server: string): string => { const k = connectorKey(server); return ALIASES[k] ?? k; };
+/** The logo a server shows: its key, or the provider whose `aliases` hold it. */
+export const logoKey = (server: string): string => logoOf(connectorKey(server));
 
-const CLI: Record<string, string> = { gh: "github", git: "git", glab: "gitlab", xcodebuild: "xcode", xcrun: "xcode", supabase: "supabase", "sentry-cli": "sentry", playwright: "playwright" };
 /** Words that run the command after them. */
 const SKIP = new Set(["sudo", "env", "npx", "bunx", "time", "nice", "exec", "timeout", "nohup", "command", "xargs", "if", "then", "elif", "else", "while", "until", "do", "!", "{"]);
 /** Shell plumbing: it moves, prints or waits, so it says nothing about what the script is. */
@@ -250,7 +250,7 @@ export function cliBrand(i: ToolItem): string | null {
     const cmd = w.find((x) => !(x.includes("=") || SKIP.has(x) || x.startsWith("-") || /^\d+[smhd]?$/.test(x)));
     if (!cmd || /^\d*[<>]/.test(cmd) || PLUMBING.has(cmd)) continue;
     if (/(^|\/)(ba|z)?sh$/.test(cmd) && w.some((x) => /^-[a-z]*c$/.test(x))) continue; // the string it runs is listed itself
-    const brand = CLI[cmd.slice(cmd.lastIndexOf("/") + 1)];
+    const brand = brandOfCli(cmd.slice(cmd.lastIndexOf("/") + 1));
     if (!brand) { if (fed) continue; return null; }
     if (found && found !== brand) return null;
     found = brand;
@@ -262,4 +262,38 @@ export const connectorOf = (i: ToolItem): string | null => i.mcp?.server ?? cliB
 /** A run's connectors, each once, in the order first used; three at most. */
 export function runConnectors(items: ToolItem[]): string[] {
   return [...new Set(items.flatMap((i) => (i.mcp ? [i.mcp.server] : [])))].slice(0, 3);
+}
+
+/** A row opens when it has something to show. A thought with no text (a transcript written with thinking off) has nothing: it is no button. */
+export const hasDetails = (i: ToolItem): boolean => !!(i.inp || i.out || i.text || i.file);
+
+// ---------- a permission prompt's tool ----------
+/** What a permission prompt says about its call (src/net/permits.ts Permit). */
+export interface PermitCall { tool: string; title: string; detail: string; reason?: string }
+/** The tool a prompt asks about. A prompt read from the terminal has no tool name of its own: the dialog's reason names an
+ *  MCP tool, and a Bash dialog says so in its title. "" when nothing names it. */
+export function permitTool(p: PermitCall): string {
+  if (p.tool !== "terminal") return p.tool;
+  const named = /\buse (mcp__[\w.:-]+?__[\w-]+)(?=[,.\s]|$)/.exec(p.reason ?? "");
+  return named?.[1] ?? (/^Bash command\b/i.test(p.title) ? "Bash" : "");
+}
+/** The call a prompt asks about, as the feed's row of that same call would hold it: the same reading of the tool's name
+ *  (callOf), so the card and the row can never name one call two ways. */
+export function permitCall(p: PermitCall): ToolItem {
+  const name = permitTool(p), first = firstLine(p.detail);
+  const input: Record<string, unknown> = name === "Bash" ? { command: p.detail } : name === "Edit" || name === "Write" || name === "MultiEdit" ? { file_path: first } : {};
+  const c = callOf(name, input);
+  return { id: "permit", ts: 0, kind: "step", status: "running", ...c, ...(name === "Bash" || c.mcp ? { inp: p.detail } : {}) };
+}
+/** A short form of what the call was given, as the row would show it: a command's first line, an MCP call's fields. "" when there is none. */
+export function permitSummary(i: ToolItem): string {
+  if (i.tool === "command") return firstLine(i.inp);
+  if (!i.mcp) return "";
+  const fields: string[] = [];
+  for (const l of (i.inp ?? "").split("\n")) {
+    if (/^About the /i.test(l)) break; // the pane's dialog goes on with the tool's own description
+    const m = /^([\w.-]+): ?(.*)$/.exec(l.trim());
+    if (m && !/\(MCP\)/.test(l)) fields.push(`${m[1]}: ${m[2]}`);
+  }
+  return fields.join(" · ");
 }

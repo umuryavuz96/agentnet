@@ -65,3 +65,12 @@ describe("command brands", () => {
     expect(cliBrand(call({ tool: "command", inp: "A=1 sudo /usr/bin/xcrun simctl list" }))).toBe("xcode");
   });
 });
+
+describe("a thought row", () => {
+  test("opens only when the transcript kept its text; with none it is not a button", async () => {
+    const { hasDetails } = await import("./toolText");
+    expect(hasDetails(call({ kind: "thinking" }))).toBe(false);
+    expect(hasDetails(call({ kind: "thinking", text: "hm" }))).toBe(true);
+    expect(hasDetails(call({ tool: "command" }))).toBe(false);
+  });
+});

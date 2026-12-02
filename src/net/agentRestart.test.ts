@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tmux } from "./windows";
+import { withChatOrigin } from "./chatOrigin";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "ar-agentnet-"));
 const { Database } = await import("bun:sqlite");
@@ -93,7 +94,9 @@ function world(o: { session?: string; screen?: string; paneDead?: boolean; dies?
   const sessions = new Map<string, number>([[o.session ?? "agentnet-builder-one", 500]]);
   const w = { calls: [] as string[][], started: [] as string[], scriptText: "", scriptMode: 0, sessions, alive: true, now: 1_000_000, ticks: 0 };
   const tmux: Tmux = { run: (args) => {
-    if (args[0] === "list-panes") return { code: 0, out: [...sessions].map(([n, p]) => `${n} ${p}`).join("\n") };
+    if (args[0] === "list-panes") return { code: 0, out: [...sessions].map(([n, p], i) => `${n} %${i} ${p}`).join("\n") };
+    if (args[0] === "has-session") return { code: sessions.has(args[2]!.replace(/^=/, "")) ? 0 : 1, out: "" };
+    if (args[0] === "display-message" && args.at(-1) === "#{session_name}") { const i = Number(args[3]!.slice(1)); const n = [...sessions.keys()][i]; return n ? { code: 0, out: `${n}\n` } : { code: 1, out: "" }; }
     w.calls.push(args);
     const s = (args[args.indexOf("-t") + 1] ?? "").replace(/^=|:$/g, "");
     if (args[0] === "capture-pane") return { code: 0, out: args.includes("-e") ? (o.screen ?? IDLE) : "No conversation found\n" };
@@ -188,7 +191,7 @@ describe("restart", () => {
     expect(state(during)).toBe("queued");
     const got = await (await call(ids.token, "GET", "/poll?wait=0")).json() as { messages: { id: number }[]; owner?: { text: string }[] };
     expect(got.messages.map((m) => m.id)).toEqual([before, during]);
-    expect(got.owner?.map((o) => o.text)).toEqual(["owner words"]);
+    expect(got.owner?.map((o) => o.text)).toEqual([withChatOrigin("owner words")]);
   });
 
   test("the running turn and its session schedules end with the old process", async () => {
@@ -280,5 +283,18 @@ describe("panel routes", () => {
       expect(isPanelWrite("POST", `/api/v1/agentnet/agents/builder-one/${act}`)).toBe(true);
       expect(toLegacy(`/v1/panel/agents/builder-one/${act}`)).toBe(`/api/v1/agentnet/agents/builder-one/${act}`);
     }
+  });
+});
+
+// R2: Reload plugins finds a director row's pane and a plain agent row's pane the same way (paneOf.ts).
+describe.each([["a director row", "root", true, "agentnet-root", 600], ["a plain agent row", "builder-one", false, "agentnet-builder-one", 500]] as const)("one locator: %s", (_kind, name, director, session, pid) => {
+  test("types /reload-plugins into the pane that holds its process; refused when its process sits in another agent's session", async () => {
+    if (director) { store.emit({ agent: rootId, type: "AgentConnected", data: { session: "sid-r", pid }, source: "mod" }); store.flush(); }
+    const { w, deps } = world({ session });
+    w.sessions.set(session, pid);
+    expect(await ar.reloadPlugins(name, deps)).toEqual({ ok: true, session });
+    expect(w.calls.filter((c) => c[0] === "send-keys").map((c) => c[2])).toEqual([`=${session}:`, `=${session}:`]);
+    const other = world({ session: "agentnet-someone-else" }); other.w.sessions.set("agentnet-someone-else", pid);
+    expect(await ar.reloadPlugins(name, other.deps)).toMatchObject({ ok: false, code: "not-in-tmux" });
   });
 });

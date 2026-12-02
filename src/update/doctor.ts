@@ -1,6 +1,7 @@
 // `agentnet doctor` checks. Returns lines and prints nothing, so the update path can compare before and after.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isAgentnetHealth } from "../core/healthIdentity";
 import { MIN_CLAUDE, RECOMMENDED_CLAUDE, olderThan } from "../core/claudeMin";
 
 export interface DoctorLine { level: "ok" | "warn" | "FAIL"; check: string; hint: string }
@@ -30,7 +31,7 @@ export async function doctorLines(ctx: { root: string; host: string; port: numbe
     out("ok", "data folder", ctx.root);
   } catch (e) { out("FAIL", "data folder", `${ctx.root} not writable (${(e as Error).message})`); }
   const h = await getJson(`http://${ctx.host}:${ctx.port}/v1/health`, 2000);
-  if (h?.name === "agentnet") out("ok", "service", h.version);
+  if (isAgentnetHealth(h)) out("ok", "service", h.version);
   else {
     try {
       const l = Bun.listen({ hostname: ctx.host, port: ctx.port, socket: { data() {} } });

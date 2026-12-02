@@ -2,6 +2,7 @@
 // An answer the owner wrote in their own words, in the feed: their bubble, headed by the question it answers.
 import Icon from "../../ui/Icon.vue";
 import { clock } from "./toolText";
+import RowShell from "./RowShell.vue";
 import type { Answered } from "./view";
 
 defineProps<{ reply: Answered }>();
@@ -9,13 +10,13 @@ defineEmits<{ open: [qid: string] }>();
 </script>
 
 <template>
-  <div class="own" data-flip>
+  <RowShell class="own">
     <article class="qp-you" aria-label="Your answer">
       <button type="button" class="qp-re" :aria-label="`Open the question in the panel: ${reply.question}`" @click="$emit('open', reply.qid)"><Icon name="circle-question" :size="13" /><span>{{ reply.question }}</span></button>
       <p>{{ reply.answer }}</p>
     </article>
     <time>{{ clock(reply.at) }}</time>
-  </div>
+  </RowShell>
 </template>
 
 <style scoped>

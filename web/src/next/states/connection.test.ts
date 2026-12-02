@@ -33,3 +33,9 @@ test("a stream that went stale counts as not live", () => {
   expect(at({ connected: true, stale: true, health: "down" })).toBe("unreachable");
   expect(at({ connected: true, stale: true, health: "ok" })).toBe("connecting");
 });
+
+import fixture from "../../../../spec/health-identity.fixture.json";
+import { isAgentnetHealth } from "./connection";
+test("isAgentnetHealth agrees with the shared health fixture", () => {
+  for (const c of fixture.cases) expect(isAgentnetHealth(c.body)).toBe(c.agentnet);
+});

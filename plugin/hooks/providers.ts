@@ -1,0 +1,229 @@
+// The provider registry: every product the chat knows by name lives here once. Its hosts, how its addresses read, the
+// ids redaction keeps, its label, logo and colour, the server-name spellings and CLIs that are it, its picture hosts, and
+// the one read-only MCP tool that fills a card. The plugin (links.ts), the service (src/net) and the page (web/src)
+// import it; nothing else names a product. Adding one is one entry here plus one SVG in web/src/next/chat/Logos.
+// Pure, no imports: the plugin ships this folder alone.
+
+/** What a link names, independent of who hosts it. */
+export type LinkKind = "ticket" | "pr" | "issue" | "commit" | "repo" | "page" | "web";
+/** An address cut into the parts a parser reads. `hash` is decoded and without its `#`. */
+export interface UrlParts { href: string; host: string; seg: string[]; param: (name: string) => string; has: (name: string) => boolean; hash: string }
+/** What a provider reads in an address. `read`: the arguments its MCP tool needs, with `key` the one name of the item
+ *  (absent: an MCP cannot read it). */
+export interface Parsed {
+  kind: LinkKind;
+  /** a ticket's key, a pull request or issue number, a short commit id, a page id; the address for kind web */ id: string;
+  /** "owner/repo" on a code host */ repo?: string;
+  /** what the chip calls the thing when the address carries no key */ name?: string;
+  /** a title the address itself carries */ slug?: string;
+  /** which part of the thing the link goes to, when not the thing itself */ part?: string;
+  key?: string; read?: Record<string, string>;
+}
+export interface Card { title: string; status?: string; owner?: string }
+type Json = Record<string, unknown>;
+/** `args`: what the tool is called with for an item (null: not this tool for this item). `own`: the item key of a call the
+ *  agent made itself, from its arguments and its answer (null: unknown). */
+export interface ToolDef { name: string; args: (read: Record<string, string>) => Json | null; own: (args: Json, data: unknown) => string | null }
+
+export interface ProviderDef {
+  id: string;
+  /** the name people use; also a server's display name when the server is called exactly `id` or one of `names` */ label?: string;
+  names?: string[];
+  /** the brand colour of the mark; none: a black mark that takes the text colour */ brand?: string;
+  /** the SVG `connector-<logo>.svg`; default `id` */ logo?: string;
+  /** server keys (connectorKey spelling) that show this logo */ aliases?: string[];
+  /** command names that are this product's CLI */ cli?: string[];
+  /** exact hosts; `*.x` is every subdomain of x */ hosts?: string[];
+  parse?: (u: UrlParts) => Parsed | null;
+  /** one path segment that is an id, not a secret: [before (still filtered), id, after]; `prev` is the segment before */
+  keepId?: (seg: string, prev: string) => [string, string, string] | null;
+  /** hosts its MCP pictures may come from, their subdomains too */ assetHosts?: string[];
+  /** words that name its MCP server */ servers?: string[];
+  /** another provider's server reads this one */ servedBy?: string;
+  /** the claude.ai connector name, asked for before the session has met it */ connector?: string;
+  tools?: ToolDef[];
+  /** the card of an MCP answer's data */ card?: (data: unknown) => Card | null;
+  /** what the card calls the person on it; default "Owner" */ ownerLabel?: string;
+}
+
+// ---------- helpers the entries share ----------
+export const KEY = /^[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}$/;
+const HEX16 = /^[0-9a-f]{16}$/, NUM = /^[1-9]\d{0,6}$/, SHA = /^[0-9a-f]{7,40}$/;
+const OWNER = /^[A-Za-z0-9][\w-]{0,38}$/, REPO = /^(?!\.\.?$)[A-Za-z0-9._][\w.-]{0,99}$/;
+/** First path parts of github.com that are not an owner. */
+const NOT_OWNER = new Set(["about", "apps", "collections", "enterprises", "events", "explore", "features", "login", "marketplace", "notifications", "orgs", "search", "settings", "sponsors", "topics", "trending", "users"]);
+const COMMIT_AT = new Set(["commit", "commits", "blob", "tree", "compare", "blame"]);
+export const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+const spaced = (s: string) => decode(s).replace(/[-_+]+/g, " ").trim();
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
+const clean = (v: unknown, max: number) => str(v).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const who = (v: unknown) => (typeof v === "string" ? v : str(obj(v).displayName) || str(obj(v).name) || str(obj(v).login));
+const card = (title: unknown, status?: unknown, owner?: unknown): Card | null => {
+  const t = clean(title, 200), s = clean(status, 40), o = clean(owner, 80);
+  return t ? { title: t, ...(s ? { status: s } : {}), ...(o ? { owner: o } : {}) } : null;
+};
+/** The site of an Atlassian call: its cloudId when that is a site address, else the one the answer links to. */
+function site(args: Json, data: unknown): string | null {
+  const given = str(args.cloudId).replace(/^https?:\/\//i, "").split("/")[0]!.toLowerCase();
+  if (given.endsWith(".atlassian.net")) return given;
+  return /https:\/\/([a-z0-9-]+\.atlassian\.net)\//i.exec(typeof data === "string" ? data : JSON.stringify(data) ?? "")?.[1]?.toLowerCase() ?? null;
+}
+const gh = (name: string, what: "pull" | "issues", numberKey: string, method: boolean): ToolDef => ({
+  name,
+  args: (r) => (r.what === what ? { ...(method ? { method: "get" } : {}), owner: r.owner, repo: r.repo, [numberKey]: Number(r.number) } : null),
+  own: (a) => ((!method || a.method === "get") && str(a.owner) && str(a.repo) && Number(a[numberKey]) > 0 ? `github:${str(a.owner)}/${str(a.repo)}#${Number(a[numberKey])}`.toLowerCase() : null),
+});
+
+// ---------- the entries (order: the first entry for a host is its fallback logo) ----------
+export const PROVIDERS: ProviderDef[] = [
+  {
+    id: "gmail", label: "Gmail", brand: "#EA4335", aliases: ["bestegmail"], hosts: ["mail.google.com"], servers: ["gmail"], connector: "claude.ai Gmail", ownerLabel: "From",
+    parse: (u) => {
+      const last = u.hash.split("/").pop() ?? "", dec = /^thread-f:(\d{1,20})(?:\|.*)?$/.exec(last)?.[1];
+      const thread = dec ? BigInt(dec).toString(16) : u.hash.includes("/") && HEX16.test(last) ? last : u.param("th");
+      return { kind: "web", id: u.href, ...(HEX16.test(thread) ? { key: thread, read: { thread } } : {}) };
+    },
+    tools: [{ name: "get_thread", args: (r) => ({ threadId: r.thread, messageFormat: "MINIMAL" }), own: (a) => (HEX16.test(str(a.threadId)) ? `gmail:${str(a.threadId)}` : null) }],
+    card: (data) => {
+      const messages = (Array.isArray(obj(data).messages) ? (obj(data).messages as unknown[]) : []).map(obj);
+      return card(messages[0]?.subject, messages.some((m) => Array.isArray(m.labelIds) && m.labelIds.includes("UNREAD")) ? "Unread" : "", messages[0]?.sender);
+    },
+  },
+  {
+    id: "confluence", label: "Confluence", logo: "atlassian", hosts: ["*.atlassian.net"], servedBy: "jira",
+    parse: (u) => {
+      if (u.seg[0] !== "wiki") return null;
+      const i = u.seg.indexOf("pages"), page = i < 0 ? "" : u.seg[i + 1] ?? "";
+      return { kind: "web", id: u.href, ...(/^\d{1,20}$/.test(page) ? { key: `${u.host}/${page}`, read: { host: u.host, page } } : {}) };
+    },
+    tools: [{ name: "getConfluencePage", args: (r) => ({ cloudId: r.host, pageId: r.page }), own: (a, d) => { const host = site(a, d), page = String(a.pageId ?? ""); return host && /^\d+$/.test(page) ? `confluence:${host}/${page}` : null; } }],
+    card: (data) => card(obj(data).title),
+  },
+  {
+    id: "jira", label: "Jira", brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
+    parse: (u) => {
+      const key = u.seg[0] === "browse" && u.seg.length === 2 ? u.seg[1]! : u.param("selectedIssue") || (u.seg.at(-2) === "issues" ? u.seg.at(-1)! : "");
+      if (!KEY.test(key)) return null;
+      return { kind: "ticket", id: key, key: `${u.host}/${key}`, read: { host: u.host, key }, ...(u.has("focusedCommentId") ? { part: "comment" } : {}) };
+    },
+    tools: [{ name: "getJiraIssue", args: (r) => ({ cloudId: r.host, issueIdOrKey: r.key }), own: (a, d) => { const host = site(a, d), key = str(a.issueIdOrKey).toUpperCase(); return host && KEY.test(key) ? `jira:${host}/${key}` : null; } }],
+    card: (data) => { const f = obj(obj(data).fields); return card(f.summary, obj(f.status).name, who(f.assignee)); },
+  },
+  { id: "atlassian", brand: "#2684FF", aliases: ["jiraconfluence"] },
+  {
+    id: "figma", label: "Figma", brand: "#F24E1E", hosts: ["figma.com"], assetHosts: ["figma.com"], servers: ["figma"], connector: "claude.ai Figma",
+    parse: (u) => {
+      const [what = "", file = "", slugSeg] = u.seg;
+      if (!/^(design|file|proto|board|slides|make|site|deck)$/.test(what) || !file) return null;
+      const slug = slugSeg ? spaced(slugSeg) : "";
+      const node = /^(\d+)[-:](\d+)$/.exec(u.param("node-id")), at = node ? `${node[1]}:${node[2]}` : "0:1";
+      const readable = /^(design|file|proto|board|slides)$/.test(what) && /^[A-Za-z0-9]{1,64}$/.test(file);
+      return { kind: "page", id: file, name: slug || "Figma file", ...(slug ? { slug } : {}), ...(readable ? { key: `${file}/${at}`, read: { file, node: at } } : {}) };
+    },
+    tools: [{ name: "get_metadata", args: (r) => ({ fileKey: r.file, nodeId: r.node }), own: (a) => (str(a.fileKey) && str(a.nodeId) ? `figma:${str(a.fileKey)}/${str(a.nodeId).replace("-", ":")}` : null) }],
+    card: (data) => card(typeof data === "string" ? /\bname="([^"]*)"/.exec(data)?.[1]?.replace(/&(amp|lt|gt|quot|apos);/g, (_, e: string) => NAMED[e]!) : obj(data).name),
+  },
+  {
+    id: "notion", label: "Notion", hosts: ["notion.so", "notion.com", "app.notion.com", "*.notion.site"], servers: ["notion"], connector: "claude.ai Notion",
+    parse: (u) => {
+      const m = /^(?:(.*)-)?([0-9a-f]{32})$/.exec(u.seg.at(-1) ?? "");
+      if (!m) return null;
+      const slug = m[1] ? spaced(m[1]) : "";
+      return { kind: "page", id: m[2]!, name: slug || "Notion page", ...(slug ? { slug } : {}), key: m[2]!, read: { page: m[2]! } };
+    },
+    keepId: (seg) => { const page = /^((?:[\w%.-]*-)?)([0-9a-f]{32})((?:#[0-9a-f]{32})?)$/.exec(seg); return page ? [page[1]!, page[2]!, page[3]!] : null; },
+    tools: [{ name: "notion-fetch", args: (r) => ({ id: r.page }), own: (a) => { const id = str(a.id), page = /([0-9a-f]{32})(?:[?#].*)?$/.exec(/^https?:/i.test(id) ? id : id.replace(/-/g, ""))?.[1]; return page ? `notion:${page}` : null; } }],
+    card: (data) => card(obj(data).title), // a page's status says nothing a reader needs
+  },
+  {
+    id: "linear", label: "Linear", brand: "#5E6AD2", hosts: ["linear.app"], servers: ["linear"], connector: "claude.ai Linear", ownerLabel: "Assignee",
+    parse: (u) => {
+      const key = (u.seg[2] ?? "").toUpperCase();
+      if (u.seg[1] !== "issue" || !KEY.test(key)) return null;
+      return { kind: "ticket", id: key, key, read: { key }, ...(u.seg[3] ? { slug: spaced(u.seg[3]) } : {}) };
+    },
+    tools: [{ name: "get_issue", args: (r) => ({ id: r.key }), own: (a) => { const key = str(a.id).toUpperCase(); return KEY.test(key) ? `linear:${key}` : null; } }],
+    card: (data) => { const d = obj(data); return card(d.title, str(d.status) || str(obj(d.state).name) || str(d.state), who(d.assignee)); },
+  },
+  {
+    id: "github", label: "GitHub", cli: ["gh"], hosts: ["github.com"], servers: ["github"],
+    parse: (u) => {
+      const [owner, name, what, n, sub, sha] = u.seg;
+      if (!owner || !name || NOT_OWNER.has(owner) || !OWNER.test(owner) || !REPO.test(name)) return null;
+      const repo = `${owner}/${name}`;
+      const commit = (id: string): Parsed => ({ kind: "commit", id: id.slice(0, 7), repo, name: `${repo}@${id.slice(0, 7)}` });
+      if (what === "commit" && SHA.test(n ?? "")) return commit(n!);
+      if ((what === "pull" || what === "issues") && NUM.test(n ?? "")) {
+        if (what === "pull" && sub === "commits" && SHA.test(sha ?? "")) return commit(sha!);
+        const part = /^(discussion_r|issuecomment-|pullrequestreview-|diff-.*R\d)/.test(u.hash) ? "comment" : sub;
+        return { kind: what === "pull" ? "pr" : "issue", id: n!, repo, name: `${repo}#${n}`, ...(part ? { part } : {}), key: `${repo}#${n}`.toLowerCase(), read: { owner, repo: name, number: n!, what } };
+      }
+      return { kind: "repo", id: repo, repo, name: repo, ...(what ? { slug: decode(u.seg.at(-1)!) } : {}) };
+    },
+    keepId: (seg, prev) => (COMMIT_AT.has(prev) && /^[0-9a-f]{7,40}(?:#[\w-]*)?$/.test(seg) ? ["", seg, ""] : null),
+    // two spellings of the GitHub server's tools: the current one first
+    tools: [gh("pull_request_read", "pull", "pullNumber", true), gh("issue_read", "issues", "issue_number", true), gh("get_pull_request", "pull", "pull_number", false), gh("get_issue", "issues", "issue_number", false)],
+    card: (data) => {
+      const d = obj(data), status = d.merged === true ? "Merged" : d.draft === true && d.state === "open" ? "Draft" : str(d.state).replace(/^./, (c) => c.toUpperCase());
+      return card(d.title, status, who(d.user));
+    },
+  },
+  // marks only: a tool row's logo, name and colour
+  { id: "gitlab", label: "GitLab", brand: "#FC6D26", cli: ["glab"] },
+  { id: "git", brand: "#F05032", cli: ["git"] },
+  { id: "chrome", label: "Chrome", names: ["claude-in-chrome"], brand: "#4285F4", aliases: ["claudeinchrome", "chromedevtools", "googlechrome"] },
+  { id: "posthog", label: "PostHog", brand: "#F9BD2B" },
+  { id: "launchdarkly", label: "LaunchDarkly", brand: "#405BFF" },
+  { id: "slack", brand: "#E01E5A" },
+  { id: "google", brand: "#4285F4" },
+  { id: "supabase", brand: "#3FCF8E", cli: ["supabase"] },
+  { id: "sentry", brand: "#8D5494", cli: ["sentry-cli"] },
+  { id: "playwright", brand: "#2EAD33", cli: ["playwright"] },
+  { id: "xcode", brand: "#147EFB", cli: ["xcodebuild", "xcrun"] },
+  { id: "telegram", brand: "#26A5E4" },
+  { id: "claude", brand: "#D97757", aliases: ["claudedocs", "claudecoderemote"] },
+  { id: "googlecalendar", brand: "#4285F4" },
+  { id: "googledrive", brand: "#4285F4" },
+  { id: "googlebigquery", brand: "#669DF6", aliases: ["googlecloudbigquery"] },
+  { id: "homeassistant", brand: "#18BCF2" },
+  { id: "turkishairlines", brand: "#C70A0C" },
+  { id: "appstore", brand: "#0D96F6", aliases: ["asc"] },
+];
+
+// ---------- lookups ----------
+const at = (pattern: string, host: string) => (pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) : host === pattern);
+/** Every entry that owns this host (lower case, no `www.`), in registry order. */
+export const providersAt = (host: string): ProviderDef[] => PROVIDERS.filter((p) => p.hosts?.some((h) => at(h, host)));
+export const providerAt = (host: string): ProviderDef | null => providersAt(host)[0] ?? null;
+export const providerById = (id: string): ProviderDef | undefined => PROVIDERS.find((p) => p.id === id);
+
+/** An http(s) address in parts, or null. */
+export function urlParts(href: string): UrlParts | null {
+  const m = /^https?:\/\/([^/?#]+)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(href.trim());
+  if (!m) return null;
+  const host = m[1]!.toLowerCase().replace(/^.*@/, "").replace(/:\d+$/, "").replace(/^www\./, ""), query = m[3] ?? "";
+  const pair = (name: string) => query.split("&").find((kv) => kv === name || kv.startsWith(name + "="));
+  return {
+    href, host, seg: m[2]!.split("/").filter(Boolean), hash: decode(m[4] ?? ""),
+    param: (name) => { const p = pair(name); return p && p.length > name.length ? decode(p.slice(name.length + 1)) : ""; },
+    has: (name) => pair(name) !== undefined,
+  };
+}
+/** The first provider of the address's host that reads it, with what it read; else the host's first provider (its logo). */
+export function parseLink(href: string): { provider: ProviderDef | null; parsed: Parsed | null } {
+  const u = urlParts(href);
+  if (!u) return { provider: null, parsed: null };
+  const owners = providersAt(u.host);
+  for (const p of owners) { const parsed = p.parse?.(u) ?? null; if (parsed) return { provider: p, parsed }; }
+  return { provider: owners[0] ?? null, parsed: null };
+}
+
+export const brandOf = (logo: string): string | undefined => PROVIDERS.find((p) => (p.logo ?? p.id) === logo)?.brand;
+/** The logo file key a server key (connectorKey spelling) shows. */
+export const logoOf = (key: string): string => { const p = PROVIDERS.find((e) => e.aliases?.includes(key)); return p ? p.logo ?? p.id : key; };
+/** A server's display name when the registry has one for exactly this name. */
+export const labelOf = (server: string): string | undefined => { const s = server.toLowerCase(); return PROVIDERS.find((p) => p.label && (p.id === s || p.names?.includes(s)))?.label; };
+export const cliBrand = (command: string): string | undefined => { const p = PROVIDERS.find((e) => e.cli?.includes(command)); return p ? p.logo ?? p.id : undefined; };
+export const assetHosts = (): string[] => PROVIDERS.flatMap((p) => p.assetHosts ?? []);

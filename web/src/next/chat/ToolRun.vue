@@ -8,8 +8,12 @@ import Icon from "../../ui/Icon.vue";
 import { useNow } from "./useNow";
 import AgentChip from "./AgentChip.vue";
 import HookChip from "./HookChip.vue";
+import HookGroup from "./HookGroup.vue";
 import HookRow from "./HookRow.vue";
+import HookRunRow from "./HookRunRow.vue";
+import { boxEntries, foldHooks } from "./hooks";
 import NetMark from "./NetMark.vue";
+import RowShell from "./RowShell.vue";
 import ToolRow from "./ToolRow.vue";
 import Logo from "./Logos/Logo.vue";
 import { counts, duration, filePath, jobName, latestCall, runConnectors, toolIcon, type ToolItem, type ToolName } from "./toolText";
@@ -42,19 +46,20 @@ const spoken = computed(() => "Tool calls: " + [[name.value.verb, name.value.age
 const PENDING = "pending";
 const shown = computed<ToolItem[]>(() => (props.pending ? [...props.items, { id: PENDING, ts: props.pending.since, kind: "step", status: "running", title: props.pending.text }] : props.items));
 
-const card = ref<HTMLElement | null>(null);
-const toggle = () => emit("toggle", card.value!);
+const card = ref<InstanceType<typeof RowShell> | null>(null);
+const toggle = () => emit("toggle", card.value!.$el);
 // a failed call opens by itself; a click turns it the other way
 const isOpen = (i: ToolItem) => (i.status === "error") !== props.opened.has(i.id);
-// a call's finished hooks stand around it: the ones before it above, the rest under it
-const hooksOf = (i: ToolItem, before: boolean) => (i.hooks ?? []).filter((h) => (h.event === "PreToolUse" || h.event === "PermissionRequest") === before);
+// the hooks between calls fold into one row (hooks.ts foldHooks); a group that holds a hook that said no opens by itself
+const slots = computed(() => foldHooks(boxEntries(shown.value, props.hook)));
+const groupOpen = (g: { key: string; held: boolean }) => g.held !== props.opened.has(g.key);
 const picture = (i: ToolItem) => { const p = i.img ?? (i.tool === "read" && /\.(png|jpe?g|gif|webp)$/i.test(filePath(i) ?? "") ? filePath(i) : undefined); return p ? ctx.picUrl(p) : null; };
 </script>
 
 <template>
   <div class="run">
     <span v-if="live" class="gut" aria-hidden="true"><NetMark /></span>
-    <div ref="card" class="runbox" data-grow :class="{ open, bare, capsule: !open && !bare, 'an-glass': !bare }">
+    <RowShell ref="card" class="runbox" grow :class="{ open, bare, capsule: !open && !bare, 'an-glass': !bare }">
       <div class="head" role="button" tabindex="0" :aria-expanded="open" :aria-label="`${spoken}, ${open ? 'open' : 'folded'}`" @click="toggle" @keydown.enter.self.prevent="toggle" @keydown.space.self.prevent="toggle">
         <span class="what" :class="{ shimmer: bare }">
           <span v-if="marks.length" class="marks"><Logo v-for="s in marks" :key="s" :server="s" :size="marks.length === 1 ? 18 : 17" /></span>
@@ -66,19 +71,20 @@ const picture = (i: ToolItem) => { const p = i.img ?? (i.tool === "read" && /\.(
             <b v-if="tally.ok" class="ok">{{ tally.ok }}</b><b v-if="tally.running" class="going">{{ tally.running }}</b><b v-if="tally.failed" class="no">{{ tally.failed }}</b>
           </span>
           <span v-if="time" class="time">{{ time }}</span>
-          <HookChip v-if="hook" :hook="hook.hook" :since="hook.since" />
+          <HookChip v-if="hook && !open" :hook="hook.hook" :since="hook.since" />
         </span>
         <Icon v-if="!bare" name="chevron-down" :size="14" class="cv" />
       </div>
       <div v-if="open" class="rows">
-        <!-- keyed by place: the call that starts takes the pending row's element, so it does not rise a second time -->
-        <template v-for="(i, n) in shown" :key="n">
-          <HookRow v-for="h in hooksOf(i, true)" :key="h.id" :hook="h" :open="opened.has(h.id)" @toggle="(box) => emit('row', h.id, box)" />
-          <ToolRow :item="i" :open="isOpen(i)" :image="picture(i)" :icon="i.id === PENDING ? pendingIcon : undefined" :time="i.id === PENDING ? time : undefined" @toggle="(box) => emit('row', i.id, box)" @file="ctx.openFile" @picture="(e) => ctx.openPicture(e, picture(i)!, i.img ?? filePath(i)!)" />
-          <HookRow v-for="h in hooksOf(i, false)" :key="h.id" :hook="h" :open="opened.has(h.id)" @toggle="(box) => emit('row', h.id, box)" />
+        <!-- calls keyed by place: the call that starts takes the pending row's element, so it does not rise a second time -->
+        <template v-for="e in slots" :key="e.kind === 'call' ? shown.indexOf(e.item) : e.key">
+          <HookGroup v-if="e.kind === 'group'" :group="e" :open="groupOpen(e)" :opened="opened" @toggle="(box) => emit('row', e.key, box)" @row="(id, box) => emit('row', id, box)" />
+          <HookRow v-else-if="e.kind === 'hook'" :hook="e.hook" :open="opened.has(e.hook.id)" @toggle="(box) => emit('row', e.hook.id, box)" />
+          <HookRunRow v-else-if="e.kind === 'live'" :hook="e.live.hook" :since="e.live.since" />
+          <ToolRow v-else :item="e.item" :open="isOpen(e.item)" :image="picture(e.item)" :icon="e.item.id === PENDING ? pendingIcon : undefined" :time="e.item.id === PENDING ? time : undefined" @toggle="(box) => emit('row', e.item.id, box)" @file="ctx.openFile" @picture="(ev) => ctx.openPicture(ev, picture(e.item)!, e.item.img ?? filePath(e.item)!)" />
         </template>
       </div>
-    </div>
+    </RowShell>
   </div>
 </template>
 

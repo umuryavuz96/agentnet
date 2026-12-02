@@ -115,10 +115,10 @@ makes a disk image (`dist/*.dmg`).
 ## Release the app
 
 The releases on GitHub are signed with a Developer ID Application certificate and notarized by Apple.
-`.github/workflows/desktop.yml` builds them: it runs on a `v*` tag, or by hand on a tag (workflow
-dispatch). It runs the desktop tests, builds, and puts the dmg, the zip, its blockmap and
-`latest-mac.yml` on the GitHub Release of that tag. It creates the release when there is none, with
-`docs/releases/<version>.md` as its notes.
+`.github/workflows/release.yml` builds them on every merge into `main` (see `docs/releasing.md`): it sets the
+version, runs the desktop tests, builds, and puts the dmg, the zip, its blockmap and `latest-mac.yml` on the GitHub
+Release of the new tag, with `docs/releases/<version>.md` as its notes. A failed build is run again from the Actions
+page (Re-run jobs).
 
 Before the tag, set the same version in `package.json`, `plugin/.claude-plugin/plugin.json`,
 `desktop/package.json` and `desktop/package-lock.json`. A test and the workflow refuse a mismatch.

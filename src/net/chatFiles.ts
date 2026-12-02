@@ -1,7 +1,7 @@
 // Files and pictures named in an agent's chat reply.
 // GET /agentnet/agents/:name/file?path=<path>&lines=<n or a-b>  reads one file for the chat's file card and focus view;
 //   with &probe=1 it answers only { found } (200 either way), for the file check that turns a path in a reply into a chip.
-//   A relative path is read from the agent's project folder; an absolute one must be inside it. The real path (symlinks
+//   A relative path is read from the first folder that has it (workFolders.ts: recent working folders, project folder, home); an absolute one must be inside it. The real path (symlinks
 //   resolved) must stay inside the folder, a `..` segment is refused, and so are secrets: any `.env*`, `.git`, `.ssh`, `.aws`
 //   segment, key and certificate files. Only known text and code extensions and PNG, JPEG, GIF and WebP are served; text must
 //   have no NUL byte, and at most TEXT_MAX bytes are read (the answer says `truncated`). Pictures are streamed with the type their
@@ -14,6 +14,8 @@ import { inHome, realOf } from "../core/paths";
 import { sniff } from "./chatImages";
 import { NAME_RE } from "./routes";
 import { live } from "./store";
+import { transcriptFor } from "./feed";
+import { resolveChatFile, workFolders } from "./workFolders";
 
 export const TEXT_MAX = 200 * 1024;
 const TEXT_EXT = new Set("ts tsx js jsx mjs cjs vue json jsonl md mdx txt css scss html yaml yml toml sh zsh py rs go swift kt java rb sql ini lock csv log conf plist svg".split(" "));
@@ -55,9 +57,12 @@ export function chatFileRoutes(api: Hono<Env>) {
     const name = String(c.req.param("name"));
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
     const r = live().find((a) => a.name === name);
-    const f = readChatFile(r?.project ?? null, c.req.query("path") ?? "", c.req.query("lines") ?? undefined);
-    // probe=1: the chat only asks whether the file is there (a path becomes a chip), so a miss is an answer, not a 404.
-    if (c.req.query("probe") === "1") return c.json({ found: !!f }, 200, { "Cache-Control": "private, no-cache" });
+    // A path is looked up in the folders the agent's turn worked in, then its project, then the home (workFolders.ts); the first hit wins.
+    let transcript: string | null = null;
+    try { transcript = r ? transcriptFor({ session: r.session, project: r.project, pid: r.pid, name }) : null; } catch { /* no transcript: project and home only */ }
+    const hit = resolveChatFile(workFolders(transcript, r?.project ?? null), c.req.query("path") ?? "", c.req.query("lines") ?? undefined), f = hit?.file ?? null;
+    // probe=1: the chat only asks whether the file is there (a path becomes a chip), so a miss is an answer, not a 404. `path` is the full path found, for the chip's hover.
+    if (c.req.query("probe") === "1") return c.json({ found: !!f, ...(hit ? { path: hit.full } : {}) }, 200, { "Cache-Control": "private, no-cache" });
     if (!f) return problem(c, 404, "Not Found", "no such file for this agent");
     if (f.kind === "image") return new Response(f.bytes, { headers: { "Content-Type": f.type, "Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" } });
     return c.json(f, 200, { "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff" });

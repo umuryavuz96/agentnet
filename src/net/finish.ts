@@ -1,6 +1,6 @@
 // Step 7b: the server finishes an agent on its accepted done report (docs/internal/one-folder/SPEC-step7b-despawn.md).
 // In the same request: a provisional auto grade with notes and the cost record, the handover file, cleanup of the agent's processes and
-// bg jobs (a keep-list is honoured, worktrees are only listed), unfinished-work warnings, one message per dependent, despawn through
+// bg jobs (a keep-list is honoured, worktrees are only listed here; owned.ts removes them later), unfinished-work warnings, one message per dependent, despawn through
 // retireAgent, the onDespawn handlers and one AgentFinished event. Root reviews afterwards: the review bucket (auto grades not yet
 // confirmed) pings root's session every review_ping_min minutes while it is not empty, and never when it is empty.
 // Every process listing and signal goes through `Procs`, so tests never touch real processes.
@@ -18,8 +18,10 @@ import { clearAutoGrade, reviewBucket, setAutoGrade, windowCost } from "./scores
 export { onRegrade, type Regrade } from "./scores";
 import { all, emit, flush, get } from "./store";
 import { clearPendingKill, markPendingKill } from "./sweep";
+import { gitRun, worktreesAfter } from "./owned";
 import { trailsDir } from "./trails";
-import { realTmux, sessionOf, underTest } from "./windows";
+import { realTmux, underTest } from "./windows";
+import { directorPid, homeSession } from "./paneOf";
 
 // ---------- the grade ----------
 export interface Signals { steps: number; verified: number; refusals: number; failedChecks: number; /** Failed checks left out: an `expected:` line of the same step names them. */ expected?: number }
@@ -90,7 +92,7 @@ export function realProcs(): Procs {
     killSession: (session) => { if (!inert()) realTmux.run(["kill-session", "-t", `=${session}`]); },
   };
 }
-export const realGit = (args: string[], cwd: string): string | null => { try { const p = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "ignore" }); return p.exitCode === 0 ? new TextDecoder().decode(p.stdout) : null; } catch { return null; } };
+export const realGit = gitRun;
 
 export interface Keep { pid?: number; port?: number; reason: string }
 export const keepsOf = (a: Pick<AgentRow, "keep_list">): Keep[] => { try { const l = JSON.parse(a.keep_list ?? "[]"); return Array.isArray(l) ? l : []; } catch { return []; } };
@@ -101,9 +103,10 @@ export const STOP_GRACE_MS = 5000;
  *  (the server, root, pid 1, other agents' pane trees), split into kept and to-stop. Pure over `d`: nothing is signalled here. */
 export function collect(a: AgentRow, d: Procs, serverPid = process.pid): { stop: Stopped[]; kept: Kept[] } {
   const rows = d.table(), byPid = new Map(rows.map((r) => [r.pid, r])), ppid = (p: number) => byPid.get(p)?.ppid ?? null;
-  const own = d.panePids(sessionOf(a.name));
-  const others = all().filter((s) => s.id !== a.id && s.life !== "gone" && s.life !== "failed").flatMap((s) => d.panePids(sessionOf(s.name)));
-  const rootPid = (() => { const r = byName("root"); return r ? get(r.id)?.pid ?? null : null; })();
+  const home = (s: Parameters<typeof homeSession>[0]) => { const h = homeSession(s); return h ? d.panePids(h) : []; };
+  const own = home(a);
+  const others = all().filter((s) => s.id !== a.id && s.life !== "gone" && s.life !== "failed").flatMap(home);
+  const rootPid = directorPid();
   const never = new Set<number>([1, serverPid, ...(rootPid ? [rootPid] : [])]);
   const keepPid = new Map<number, Keep>();
   for (const k of keepsOf(a)) { if (k.pid) keepPid.set(k.pid, k); if (k.port) for (const p of d.portPids(k.port)) keepPid.set(p, k); }
@@ -130,14 +133,8 @@ export function cleanup(a: AgentRow, d: Procs, serverPid: number) {
     if (stopJob(j.id, d, STOP_GRACE_MS)) stop.push({ pid: j.pid, command: j.desc, signal: "SIGTERM", bgjob: j.id });
   }
   markPendingKill(a.id, Date.now() + STOP_GRACE_MS + 500); // a restart before the timer fires: the boot sweep does the kill (sweep.ts)
-  d.later(() => { d.killSession(sessionOf(a.name)); clearPendingKill(a.id); }, STOP_GRACE_MS + 500);
+  d.later(() => { { const h = homeSession(a); if (h) d.killSession(h); } clearPendingKill(a.id); }, STOP_GRACE_MS + 500);
   return { stopped: stop, kept };
-}
-/** Git worktrees of the project made after the spawn: listed, never removed. */
-function worktreesAfter(a: AgentRow, git: typeof realGit): string[] {
-  if (!a.project) return [];
-  const paths = (git(["worktree", "list", "--porcelain"], a.project) ?? "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).slice(1);
-  return paths.filter((p) => { try { const st = statSync(p); return (st.birthtimeMs || st.ctimeMs) >= a.spawned_at; } catch { return false; } });
 }
 /** Unfinished work, never blocking: one line per dirty repo in the project (the project itself, or the repos one level down), and open steps. */
 function warningsOf(a: AgentRow, job: Job | null, git: typeof realGit): string[] {
@@ -258,7 +255,7 @@ export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: 
     const c = windowCost(a.id, a.spawned_at, now);
     graded = setAutoGrade(a.id, job.id, { grade, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "", tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd,
       wallMs: now - a.spawned_at, model: s.model ?? a.model, effort: s.effort ?? a.effort }, now);
-    const warnings = warningsOf(a, job, d.git), left = worktreesAfter(a, d.git);
+    const warnings = warningsOf(a, job, d.git), left = worktreesAfter(a.project, a.spawned_at, d.git);
     if (left.length) warnings.push(`worktrees left in place: ${left.join(", ")}`);
     const handover = writeHandover(a, ctx.report, ctx.gotchas, warnings);
     const { stopped, kept } = cleanup(a, d.procs, d.serverPid);

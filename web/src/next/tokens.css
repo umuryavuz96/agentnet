@@ -80,6 +80,7 @@
   --an-font-pill:600 11.5px/1 var(--an-sans);
   --an-font-chip:500 11.5px/1 var(--an-mono);
   --an-font-meta:500 11.5px/1.3 var(--an-mono);
+  --an-font-kid:400 12px/20px var(--an-sans); --an-font-kid-time:500 11px/20px var(--an-mono); /* a background child pill on the map (MapTray.vue) */
   --an-font-badge:700 11px/1 var(--an-mono);
   --an-font-table-head:600 12.5px/1.2 var(--an-sans);
   --an-font-cell:400 13.5px/1.3 var(--an-sans);

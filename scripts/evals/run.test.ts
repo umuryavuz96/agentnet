@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { capMs, checkExam, examHash, openResults, parseResult, runOnce, type Task } from "./run";
+import { capMs, checkExam, examHash, openResults, parseResult, runOnce, sweepEvalDirs, type Task } from "./run";
 
 const home = () => { const h = mkdtempSync(join(tmpdir(), "evals-run-")); mkdirSync(join(h, "evals")); return h; };
 const task: Task = { id: "t1", brain: "b", kind: "hard", repo: "/r", ref: "abc", prompt: "do it", checks: [{ type: "cmd", cmd: "true" }], budget_usd: 2, max_turns: 60 };
@@ -156,4 +156,12 @@ test("a run waits for another run's database write instead of losing its row", a
   await holder.stdout.getReader().read();
   expect(() => openResults(h).close()).not.toThrow();
   await holder.exited;
+});
+
+test("run folders of dead eval runs are swept; a live run's and a fresh unowned one stay", () => {
+  const root = mkdtempSync(join(tmpdir(), "an-evsweep-")), mk = (n: string, pid?: number) => { const d = join(root, `agentnet-eval-${n}`); mkdirSync(join(d, "wt"), { recursive: true }); if (pid) writeFileSync(join(d, "owner.pid"), String(pid)); return d; };
+  const dead = mk("dead", 999_001), live = mk("live", 999_002), oldNoPid = mk("old"), freshNoPid = mk("fresh"), other = join(root, "keep-me"); mkdirSync(other);
+  const t = (Date.now() - 2 * 3600_000) / 1000; utimesSync(oldNoPid, t, t);
+  expect(sweepEvalDirs(root, (pid) => pid === 999_002).sort()).toEqual([dead, oldNoPid].sort());
+  expect([live, freshNoPid, other].map(existsSync)).toEqual([true, true, true]);
 });

@@ -8,10 +8,14 @@ import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
-import { hasSession, interrupt, realTmux, sessionOf, type Tmux } from "./windows";
+import { hasSession, interrupt, realTmux, type Tmux } from "./windows";
+import { homeSession } from "./paneOf";
 import { sent } from "./feed";
+import { guardProtected } from "./roles";
 import { cutTurn } from "./ownerPlugin";
 import { mcpSwitch, mcpView } from "./mcpControl";
+import { pluginStaleRoutes } from "./pluginStale";
+import { pluginInstallRoutes } from "./pluginInstall";
 import { reloadPlugins, restartAgent, type AgentDeps, type Refusal } from "./agentRestart";
 
 export interface Schedule {
@@ -122,7 +126,7 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
   });
 }
 export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
-  agentRestartRoutes(api);
+  agentRestartRoutes(api); pluginStaleRoutes(api); pluginInstallRoutes(api);
   const find = (name: string) => (NAME_RE.test(name) ? byName(name) : null);
   api.get("/agentnet/agents/:name/schedules", (c) => {
     const t = find(String(c.req.param("name"))), s = t && get(t.id);
@@ -171,15 +175,15 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     return c.json({ agent: t.name, ...mcpView(t.name, t.id) });
   });
   api.post("/agentnet/agents/:name/stop", (c) => {
-    const name = String(c.req.param("name")), t = find(name);
-    if (name === "root") return problem(c, 403, "Forbidden", "root cannot be stopped from the panel");
+    const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "stopped from the panel");
+    if (no) return problem(c, 403, "Forbidden", no);
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
     const now = get(t.id), wasWorking = now?.state === "working" && !now.waitingOn; // waiting on background work: no turn to stop
     // Through the plugin when it can: the turn ends and queued owner messages still run. Only an older plugin gets the Escape
     // key, and that drops what Claude Code holds for it, so those sends are marked as not sent.
     if (!cutTurn(t.name, t.id, now?.turn?.id ?? "")) {
-      const session = sessionOf(t.name);
-      if (!hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
+      const session = homeSession(t);
+      if (!session || !hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
       if (!interrupt(session, deps.tmux)) return problem(c, 500, "Stop failed", "tmux refused the keys");
       if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
     }
@@ -188,8 +192,8 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     return c.json({ agent: t.name, stopped: true, wasWorking, told });
   });
   api.post("/agentnet/agents/:name/despawn", (c) => {
-    const name = String(c.req.param("name")), t = find(name);
-    if (name === "root") return problem(c, 403, "Forbidden", "root cannot be despawned");
+    const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "despawned");
+    if (no) return problem(c, 403, "Forbidden", no);
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
     const told = adminAction(t, "close", ""); // before the retire: the boss hears about it even when the agent is gone a moment later
     const closed = retireAgent(t, "despawn", Date.now(), deps.kill);

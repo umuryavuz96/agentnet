@@ -31,7 +31,7 @@ function updateView({ phase, running, version, percent = 0, notes = "", why = ""
     case "ready":
       return {
         phase, key: version, title: `Version ${version} is ready`, text: `${have} If you choose Later, it installs when you quit.`,
-        notesTitle: `New in version ${version}`, notes, warning, actions: [{ id: "later", label: "Later" }, { id: "install", label: "Restart now" }],
+        notesTitle: `New in version ${version}`, notes, warning, actions: [{ id: "later", label: "Later" }, { id: "install", label: "Restart to update" }],
       };
     case "current":
       return { phase, title: "agentnet is up to date", text: have, notesTitle: `New in version ${running}`, notes, warning, actions: [CLOSE] };
@@ -42,7 +42,7 @@ function updateView({ phase, running, version, percent = 0, notes = "", why = ""
   }
 }
 
-/** `look()` gives the window's colour and page settings; `install()` runs "Restart now", `retry()` "Try again". */
+/** `look()` gives the window's colour and page settings; `install()` runs "Restart to update", `retry()` "Try again". */
 function createUpdateWindow({ BrowserWindow, look, install, retry }) {
   let win = null, view = null, loaded = false;
   const push = () => { if (loaded) win?.webContents.executeJavaScript(`render(${JSON.stringify(view)})`).catch(() => {}); };

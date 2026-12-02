@@ -128,6 +128,7 @@ test("upgrade: second self_upgrade in one generation is 409", async () => {
   on();
   await spawn("eps-1");
   expect((await upgrade("eps-1")).status).toBe(201);
+  expect((await call("eps-1", "POST", "/steps/done", { evidence: ["check: bun test 1 pass 0 fail"] })).status).toBe(200); // a step used it: no replace (test/upgrade-gate.test.ts has the replace)
   const r = await upgrade("eps-1", "A different rule that I would like to follow this time.", "before_report", { file_glob: "src/**/*.ts" });
   expect(r.status).toBe(409); expect(r.body.detail).toContain("one per generation");
   expect((await j(call("eps-1", "GET", "/agent/upgrade"))).body.upgrade.text).toContain("Run ui-check");

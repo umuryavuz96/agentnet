@@ -4,6 +4,7 @@
 import { realpathSync } from "node:fs";
 import { chooseOption } from "./paneDialog";
 import { all } from "./store";
+import { isDirector, isScan } from "./roles";
 import { deathOf, hasSession as tmuxHas, realTmux, type Tmux } from "./windows";
 
 export type LaunchState = "idle" | "starting" | "waiting" | "connected" | "failed";
@@ -194,9 +195,9 @@ const realPluginLoaded = (s: string, t: Tmux = realTmux): boolean | null => {
   return ps.exitCode === 0 ? pluginInPs(new TextDecoder().decode(ps.stdout), pid) : null;
 };
 const capturePane = (s: string, t: Tmux = realTmux): string => { const r = t.run(["capture-pane", "-p", "-t", `=${s}:`]); return r.code === 0 ? r.out : ""; };
-/** Latest connectedAt of a live root agent or of the setup scan. */
-const rootHelloAt = (): number | null => { const r = all().filter((a) => (a.name === "root" || a.name === "setup-scan") && a.life === "live").map((a) => a.connectedAt ?? 0); return r.length ? Math.max(...r) : null; };
-const rootRan = (since: number): boolean => all().some((a) => (a.name === "root" || a.name === "setup-scan") && (a.connectedAt ?? 0) >= since);
+/** Latest connectedAt of a live director or of the setup scan. */
+const rootHelloAt = (): number | null => { const r = all().filter((a) => (isDirector(a) || isScan(a)) && a.life === "live").map((a) => a.connectedAt ?? 0); return r.length ? Math.max(...r) : null; };
+const rootRan = (since: number): boolean => all().some((a) => (isDirector(a) || isScan(a)) && (a.connectedAt ?? 0) >= since);
 const real: LaunchDeps = { now: Date.now, hasSession: (s) => tmuxHas(s), capture: (s) => capturePane(s), helloAt: rootHelloAt, ran: rootRan, pluginLoaded: (s) => realPluginLoaded(s) };
 
 /** What to do about the output of a director that died. */

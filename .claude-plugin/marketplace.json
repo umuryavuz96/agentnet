@@ -1,0 +1,7 @@
+{
+  "name": "agentnet",
+  "owner": { "name": "agentnet" },
+  "plugins": [
+    { "name": "agentnet", "source": "./plugin", "description": "agentnet: identity, messaging, tasks and live status for a Claude Code agent." }
+  ]
+}

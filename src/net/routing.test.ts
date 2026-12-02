@@ -128,3 +128,32 @@ test("stop-lines API: root only, validates 50-99, backs up, writes the new shape
   expect([g.saved.five_hour, g.lines.five_hour, g.lines.source]).toEqual([70, 99, "override"]);
   delete process.env.AGENTNET_PANEL_LOGIN;
 });
+
+test("migration: designer gets the Fable floor and a creative role appears; the user's own role values stay; the floor is a setting", async () => {
+  const c0 = structuredClone(cfg) as any;
+  c0.roles = { designer: { points: 4, writes: true, light: false, description: "mine" }, backend: { points: 0, writes: true, light: false, description: "b" } };
+  writeFileSync(process.env.AGENTNET_ROUTING_FILE!, JSON.stringify(c0));
+  const { readConfig, fieldsOf, saveChanges } = await import("./routing");
+  const c = readConfig()!;
+  expect(c.roles.designer).toMatchObject({ points: 4, description: "mine", min_model: "fable" });
+  expect(c.roles.creative).toMatchObject({ writes: true, light: false, min_model: "fable" });
+  expect(c.roles.backend.min_model).toBeUndefined();
+  const f = fieldsOf(c).filter((x) => x.path.endsWith(".min_model"));
+  expect(f.map((x) => [x.path, x.value])).toEqual([["roles.designer.min_model", "fable"], ["roles.backend.min_model", ""], ["roles.creative.min_model", "fable"]]);
+  expect(f[0]!.options).toEqual(["", "haiku", "sonnet", "opus", "fable"]);
+  saveChanges({ "roles.backend.min_model": "opus", "roles.designer.min_model": "" });
+  const saved = JSON.parse(readFileSync(process.env.AGENTNET_ROUTING_FILE!, "utf8"));
+  expect(saved.roles.backend.min_model).toBe("opus"); expect(saved.roles.designer.min_model).toBe(""); expect(saved.roles.creative.min_model).toBe("fable");
+  expect(() => saveChanges({ "roles.backend.min_model": "gpt" })).toThrow(/one of/);
+});
+
+test("decisions carry the routed model and flag an explicit override", async () => {
+  writeFileSync(process.env.AGENTNET_ROUTING_LOG!, [
+    { ts: "t1", agent: "designer-1", model: "sonnet", routed: "fable", warnings: ["explicit model overrode routing: fable -> sonnet"], reason: "x" },
+    { ts: "t2", agent: "backend-1", model: "sonnet", routed: "sonnet", warnings: [], reason: "y" },
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  const { decisions } = await import("./routing");
+  const [b, a] = decisions();
+  expect(a).toMatchObject({ routed: "fable", override: "fable -> sonnet" });
+  expect(b).toMatchObject({ routed: "sonnet", override: null });
+});

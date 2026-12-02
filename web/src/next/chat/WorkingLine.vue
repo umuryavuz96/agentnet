@@ -5,6 +5,7 @@
 import { computed, ref, watch } from "vue";
 import HookLine from "./HookLine.vue";
 import NetMark from "./NetMark.vue";
+import RowShell from "./RowShell.vue";
 import { duration } from "./toolText";
 import { useNow } from "./useNow";
 import type { LiveLine } from "./view";
@@ -25,7 +26,7 @@ const time = computed(() => {
 </script>
 
 <template>
-  <div class="wk" data-flip :class="{ off: !show, taken: !show && covered && doing.mark, under: !doing.mark }" role="status" :aria-label="show ? `Working: ${doing.text}` : undefined" :aria-hidden="!show">
+  <RowShell class="wk" :class="{ off: !show, taken: !show && covered && doing.mark, under: !doing.mark }" role="status" :aria-label="show ? `Working: ${doing.text}` : undefined" :aria-hidden="!show">
     <span class="gut"><NetMark /></span>
     <span :key="doing.text" class="txt">
       <HookLine v-if="doing.hook" :hook="doing.hook" :ms="ms" />
@@ -34,7 +35,7 @@ const time = computed(() => {
         <span v-if="time" class="time" aria-hidden="true">{{ time }}</span>
       </template>
     </span>
-  </div>
+  </RowShell>
 </template>
 
 <style scoped>

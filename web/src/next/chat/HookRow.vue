@@ -3,6 +3,7 @@
 import type { HookRow } from "../../chatFeed";
 import Icon from "../../ui/Icon.vue";
 import HookBolt from "./HookBolt.vue";
+import RowShell from "./RowShell.vue";
 import { hookWhen, tookText } from "./hooks";
 
 defineProps<{ hook: HookRow; open: boolean }>();
@@ -11,7 +12,7 @@ const WORD = { ok: "", blocked: "said no", error: "failed", cancelled: "cancelle
 </script>
 
 <template>
-  <div class="hr" :class="hook.state" data-grow>
+  <RowShell class="hr" :class="hook.state" grow>
     <button type="button" class="br" :aria-expanded="open" @click="emit('toggle', ($event.currentTarget as HTMLElement).parentElement!)">
       <span class="bi"><HookBolt /></span>
       <b :title="hook.name">{{ hook.name }}</b>
@@ -31,7 +32,7 @@ const WORD = { ok: "", blocked: "said no", error: "failed", cancelled: "cancelle
         <span v-if="hook.exit !== undefined" class="exit" :class="{ no: hook.exit !== 0 }">exit {{ hook.exit }}</span>
       </p>
     </div>
-  </div>
+  </RowShell>
 </template>
 
 <style scoped>

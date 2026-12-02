@@ -3,7 +3,7 @@
 // One block = a strip of rooms side by side with a corridor in front of it. Wide offices wrap into more blocks, front to back.
 export type PState = "working" | "idle" | "blocked";
 export interface PSeat { x: number; z: number; row: number; up: boolean; alt: boolean }
-export interface PAgent { name: string; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; /** words for an agent that waits on background work */ wait?: string | null; room: string; isLead: boolean; drawn: boolean; desk: PSeat }
+export interface PAgent { name: string; /** the director row (net.ts AgentRow.director) */ director?: boolean; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; /** words for an agent that waits on background work */ wait?: string | null; room: string; isLead: boolean; drawn: boolean; desk: PSeat }
 export interface PTeam { id: string; name: string; lead: string | null; members: string[]; goal: string }
 export interface PRoom {
   id: string; title: string; director: boolean; t?: PTeam; block: number;
@@ -22,7 +22,7 @@ export const BACK = 1.8, STRIP = 0.62, DOORW = 0.9;
 export const clean = (s: string | null | undefined) => String(s || "").replace(/\s*\(task\)\s*$/, "");
 // shirt colour by role: never the only signal (the label names the agent)
 export const TINT: Record<string, number> = { director: 0x3a3a44, lead: 0xb8642e, dev: 0x2f7fa8, design: 0xa84e8e, craft: 0x6f9a44, other: 0x7a7a86 };
-export const roleOf = (n: string) => n === "root" ? "director" : /lead|architect/.test(n) ? "lead" : /dev|backend|devops/.test(n) ? "dev" : /design|art|logo|lab/.test(n) ? "design" : /qa|critic|research|writer|social/.test(n) ? "craft" : "other";
+export const roleOf = (a: { name: string; director?: boolean }, n = a.name) => a.director ? "director" : /lead|architect/.test(n) ? "lead" : /dev|backend|devops/.test(n) ? "dev" : /design|art|logo|lab/.test(n) ? "design" : /qa|critic|research|writer|social/.test(n) ? "craft" : "other";
 
 /** Who the office draws: the live, placed agents. The office re-plans when this changes. `layoutKey` (boss, job) misses an agent
  *  that was already in the table as "starting" and turns live later, and one that stops being live: the 3D page needs this key too. */
@@ -40,9 +40,9 @@ export function makePlan(inp: PlanInput) {
   const teams = inp.teams;
   const agents = inp.agents.map((a) => ({ ...a, room: "open", isLead: false, drawn: true, desk: { x: 0, z: 0, row: 0, up: false, alt: false } })) as PAgent[];
   const byName: Record<string, PAgent> = Object.fromEntries(agents.map((a) => [a.name, a]));
-  for (const a of agents) a.isLead = a.name !== "root" && (agents.some((b) => b.boss === a.name && b.name !== a.name) || /^lead|^architect/.test(a.name) || teams.some((t) => t.lead === a.name));
+  for (const a of agents) a.isLead = !a.director && (agents.some((b) => b.boss === a.name && b.name !== a.name) || /^lead|^architect/.test(a.name) || teams.some((t) => t.lead === a.name));
   for (const a of agents) {
-    if (a.name === "root") { a.room = "director"; continue; }
+    if (a.director) { a.room = "director"; continue; }
     const viaBoss = teams.find((t) => t.members.includes(a.name) && a.boss && t.members.includes(a.boss));
     a.room = (viaBoss || teams.find((t) => t.members.includes(a.name)) || { id: "open" }).id;
   }

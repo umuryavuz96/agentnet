@@ -1,0 +1,67 @@
+# Releasing agentnet
+
+Every merge into `main` is a release. Nobody builds, tags or notarizes by hand.
+
+| Branch | What lands there | Workflow |
+|---|---|---|
+| `develop` | all work, through pull requests | `ci.yml`: typecheck, tests, web check and build, on every pull request and every push to `develop` |
+| `main` | a merge of `develop` (a pull request from `develop` into `main`) | `release.yml`: the release |
+
+## What a merge into main does (`.github/workflows/release.yml`)
+
+Two jobs. Nothing is pushed until the signed build exists, so a cancelled or failed build leaves no tag and no release.
+
+**build** (macOS, `concurrency: release-main`, `cancel-in-progress: true`: a newer merge cancels a build that is still running)
+
+1. *Version.* If `HEAD` already carries a release tag, stop (nothing to release). Otherwise the last tag `vX.Y.Z` plus a bump:
+   `patch` by default; `minor` or `major` when a commit since the last tag has a `[release:minor]` / `[release:major]`
+   line or the merged pull request has the label `release:minor` / `release:major`. A manual run (Actions, Run workflow)
+   can give `patch`, `minor`, `major` or an exact `x.y.z`. `scripts/release-version.mjs next` refuses a version that is
+   not after the current one.
+2. *Bump, notes, commit.* `scripts/release-version.mjs set` writes the version into `package.json`,
+   `desktop/package.json`, `desktop/package-lock.json` (both places), `plugin/.claude-plugin/plugin.json` and
+   `PLUGIN_VERSION` in `plugin/hooks/register.ts` (`test/release.test.ts` keeps them equal).
+   `scripts/release-notes.mjs` turns a hand-written `## Unreleased` section of `CHANGELOG.md` into `## X.Y.Z`, or,
+   without one, writes the section from the `feat:` and `fix:` commit subjects since the last tag (plain lines, no
+   hashes, reverted commits left out), and writes `docs/releases/X.Y.Z.md`. The runner commits
+   `chore(release): X.Y.Z` as `github-actions[bot]`, makes the annotated tag, and keeps both in a git bundle.
+3. *Packages.* bun, npm and the Electron downloads come from the Actions cache (keys: `bun.lock`,
+   `desktop/package-lock.json`); desktop tests run.
+4. *Sign, notarize, staple.* The certificate goes into a temporary keychain; `desktop/scripts/release-build.sh` builds,
+   signs, notarizes and staples the app and the dmg and checks them with `codesign`, `stapler` and `spctl`. The keys are
+   removed whatever happens.
+5. *Hand over.* The dmg, zip, blockmap, `latest-mac.yml` and the bundle are uploaded as the run's `release` artifact.
+
+**publish** (Ubuntu, `concurrency: release-publish`, never cancelled: once it starts, the tag and its release go out
+together)
+
+6. *Push.* The release commit goes to `main` and the tag to the repository in one `git push --atomic`. If `main`
+   moved on since the build (a newer merge), the push fails and the newer run releases instead.
+7. *GitHub Release.* A draft with the release note, then the dmg, zip and blockmap, then `latest-mac.yml` last (the
+   app's updater never sees a feed that names a missing file), then the draft is published.
+8. *Back to develop.* `main` is merged into `develop` so the next release starts from the bumped versions. If that
+   merge conflicts, the run warns and someone merges by hand.
+
+The desktop app then sees the release within 15 minutes, or at once when it comes to the front
+(`desktop/src/updater.js`), downloads it in the background and shows **Restart to update**.
+
+## Secrets
+
+All six exist on the public repository (`gh secret list`, 2026-12-02): `MAC_CERT_P12_BASE64`, `MAC_CERT_PASSWORD`,
+`APPLE_TEAM_ID`, `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`. The workflow pushes with the
+built-in `GITHUB_TOKEN` (`contents: write`); a push made with it starts no other workflow, so the release commit does
+not release again. If `main` gets branch protection, allow GitHub Actions to push to it.
+
+## The private repository
+
+The private repository has no remote. `scripts/sync-public.sh` copies its committed `HEAD`, minus the paths in
+`scripts/release-exclude.txt`, onto a `sync/<date>-<sha>` branch of the public clone (`~/projects/agentnet-public`,
+cloned on first use), deletions included. It stops at the first failure: gitleaks, a grep for the private names in
+`scripts/release-private.txt` (git-ignored, one regex per line), typecheck, tests or web check in the public tree.
+Without `--push` nothing leaves the machine; with `--push` it pushes the branch and opens a pull request into `develop`.
+
+## One-time setup (not done yet)
+
+1. Create `develop` from `main` on the public repository.
+2. Set `develop` as the default branch, so pull requests go there.
+3. Optional: protect `main` (pull requests only, ci must pass) and allow GitHub Actions to push to it.

@@ -6,11 +6,12 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const { sameOrigin } = require("./links");
+const { defaults, isAgentnetHealth } = require("./server");
 
 const LOCAL = "local";
 const CHANNEL = "agentnet:servers";
 const CHANGED = "agentnet:servers-changed";
-const PORT = 3096;
+const PORT = defaults().port;
 const PROBE_MS = 2_500;
 const ASK_MS = 8_000;
 
@@ -112,7 +113,7 @@ function createServers({
   async function isAgentnet(origin) {
     try {
       const res = await fetch(`${origin}/v1/health`, { signal: AbortSignal.timeout(PROBE_MS), redirect: "error" });
-      return (await res.json())?.name === "agentnet";
+      return isAgentnetHealth(await res.json());
     } catch { return false; }
   }
 

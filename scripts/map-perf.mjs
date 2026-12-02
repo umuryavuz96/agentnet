@@ -10,9 +10,8 @@
 // Inputs go one per drawn frame, so a machine whose display is off (headless Chrome then draws 7 to 30 frames a second)
 // gives the same work per frame; msPerFrame is main-thread time over the frames the main thread committed.
 // Playwright: set PLAYWRIGHT to the package's folder when it is not installed here.
-import { createRequire } from "node:module";
-import { readFileSync, existsSync } from "node:fs";
-import { resolve, extname } from "node:path";
+import { resolve } from "node:path";
+import { snapshot, openContext } from "./map-page.mjs";
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i < 0 ? d : args[i + 1]; };
@@ -23,48 +22,12 @@ if (args[0] === "build") {
   process.exit(0);
 }
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT ?? "playwright");
 const BASE = opt("--url", "http://127.0.0.1:3096"), DIST = opt("--dist", null), N = Number(opt("--agents", 0)), COUNTS = args.includes("--counts");
 
-// ---------- data: the real snapshot and teams, cloned up to N agents ----------
-const stream = (await fetch(`${BASE}/v1/panel/stream`, { signal: AbortSignal.timeout(5000) })).body.getReader();
-let head = "";
-while (!/event: hello\ndata: .*\n/.test(head)) { const { value, done } = await stream.read(); if (done) break; head += new TextDecoder().decode(value); }
-await stream.cancel();
-const hello = JSON.parse(/event: hello\ndata: (.*)\n/.exec(head)[1]);
-let teams = (await (await fetch(`${BASE}/v1/panel/teams`)).json()).teams;
-const real = Object.values(hello.agents).filter((a) => a.life === "live");
-if (N > real.length) {
-  const root = real.find((a) => a.name === "root"), pool = real.filter((a) => a !== root);
-  const agents = root ? { [root.id]: root } : {}, made = [];
-  const total = N - (root ? 1 : 0), per = 20;
-  for (let i = 0; i < total; i++) {
-    const src = structuredClone(pool[i % pool.length] ?? root), g = Math.floor(i / per), name = `agent-${g + 1}-${(i % per) + 1}`;
-    const state = ["working", "idle", "working", "waiting", "idle"][i % 5];
-    Object.assign(src, { id: "perf" + i, name, life: "live", state, boss: i % per === 0 ? "root" : `agent-${g + 1}-1`, bg: [] });
-    agents[src.id] = src; made.push({ g, name });
-  }
-  hello.agents = agents;
-  teams = [...new Set(made.map((m) => m.g))].map((g) => ({ id: "team-" + g, name: `Team ${g + 1}`, goal: "Measured copy of a real team.", lead: `agent-${g + 1}-1`, project: null, created: 0, state: "active", members: made.filter((m) => m.g === g).map((m) => m.name) }));
-}
-
-const browser = await chromium.launch({ headless: true, channel: "chrome" });
-const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, colorScheme: "dark" });
-await ctx.addInitScript((snap) => {
-  localStorage.setItem("anv-mode", "map"); localStorage.setItem("anv-dim", "2d");
-  const Real = window.EventSource;
-  window.EventSource = class extends EventTarget {
-    static CLOSED = 2;
-    constructor(u) {
-      if (!String(u).includes("panel/stream")) return new Real(u);
-      super(); this.readyState = 1; window.__es = this;
-      setTimeout(() => { this.dispatchEvent(new Event("open")); this.send("hello", snap); }, 20);
-      this.ping = setInterval(() => this.send("ping", {}), 10000);
-    }
-    send(ev, data) { this.dispatchEvent(new MessageEvent(ev, { data: JSON.stringify(data) })); }
-    close() { clearInterval(this.ping); }
-  };
+// the real snapshot and teams, cloned up to N agents; the page and its driven stream: map-page.mjs
+const data = await snapshot(BASE, N), hello = data.hello;
+const { browser, ctx } = await openContext({ data, dist: DIST });
+await ctx.addInitScript(() => {
   window.__renders = {};
   // Vue also reports "updated" for a component each time one of its slot functions is called, so an update counts only when
   // the instance holds a new rendered tree.
@@ -77,16 +40,6 @@ await ctx.addInitScript((snap) => {
     const k = ev === "component:added" ? "+" + name : name;
     window.__renders[k] = (window.__renders[k] || 0) + 1;
   } };
-}, hello);
-await ctx.route("**/*", async (route) => {
-  const r = route.request(), u = new URL(r.url());
-  if (r.method() !== "GET") return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
-  if (u.pathname.endsWith("/v1/panel/teams")) return route.fulfill({ contentType: "application/json", body: JSON.stringify({ teams }) });
-  if (DIST && (u.pathname === "/" || u.pathname.startsWith("/assets/"))) {
-    const f = resolve(DIST, "." + (u.pathname === "/" ? "/index.html" : u.pathname));
-    if (existsSync(f)) return route.fulfill({ body: readFileSync(f), contentType: { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" }[extname(f)] ?? "application/octet-stream" });
-  }
-  return route.continue();
 });
 const page = await ctx.newPage(), errors = [];
 page.on("pageerror", (e) => errors.push(String(e))); page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

@@ -8,7 +8,7 @@ import { chatCtx } from "../next/chat/ctx";
 import Icon from "../ui/Icon.vue";
 import CardSurface from "./chat/CardSurface.vue";
 import DraftCard from "./chat/DraftCard.vue";
-import JiraCard from "./chat/JiraBlock.vue";
+import TicketsCard from "./chat/JiraBlock.vue";
 import FileCard from "./chat/FileCard.vue";
 import FocusView from "./chat/FocusView.vue";
 import { usePicFocus } from "./chat/picFocus";
@@ -139,7 +139,7 @@ const uid = Math.random().toString(36).slice(2, 8);
 
   <DraftCard v-else-if="block.type === 'draft'" :block="block" :can-send="canSend" :answer="answer" @send="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" />
 
-  <JiraCard v-else-if="block.type === 'jira'" :block="block" :answer="answer" :can-send="canSend" @pick="(t) => emit('pick', t)" />
+  <TicketsCard v-else-if="block.type === 'tickets'" :block="block" :answer="answer" :can-send="canSend" @pick="(t) => emit('pick', t)" />
 
   <ResultCard v-else-if="block.type === 'result'" :block="block" :from="from" />
 

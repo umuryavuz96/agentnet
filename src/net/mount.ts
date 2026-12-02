@@ -11,7 +11,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/admin\/(agents\/[a-z0-9-]+\/(?:placement|grade|asks\/\d+\/close))$/, (m) => A + m[1]],
   [/^\/v1\/admin\/(agent-lines(?:\/[a-z0-9-]+)?)$/, (m) => A + m[1]],
   [/^\/v1\/panel\/lines((?:\/[a-z0-9-]+(?:\/[a-z0-9-]+\/[a-z]+|\/[a-z]+)?)?)$/, (m) => "/api/v1/agentnet-panel/lines" + m[1]],
-  [/^\/v1\/panel\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|hooks-live|windows\/close-all)$/, (m) => A + m[1]],
+  [/^\/v1\/panel\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|hooks-live|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/, (m) => A + m[1]],
   [/^\/v1\/panel\/(agents\/[a-z0-9-]+\/(?:score|tasks|message|open|close|schedules|stop|despawn|run-schedule|prompt|send-now|feed|image|file|ref|history|mcp|permission|answer|reload|restart))$/, (m) => A + m[1]],
   [/^\/v1\/panel\/teams((?:\/[a-z0-9-]+(?:\/(?:archive|members|messages|tasks(?:\/\d+\/(?:start|done|claim))?))?)?)$/, (m) => "/api/v1/agentnet-panel/teams" + m[1]],
   [/^\/v1\/panel\/checks((?:\/\d+\/resolve)?)$/, (m) => "/api/v1/agentnet-panel/checks" + m[1]],
@@ -23,6 +23,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/evals$/, () => "/api/v1/evals/summary"],
   [/^\/v1\/panel\/routing$/, () => "/api/v1/agent-routing"],
   [/^\/v1\/panel\/compact$/, () => "/api/v1/agent-compact"],
+  [/^\/v1\/panel\/thinking$/, () => "/api/v1/agent-thinking"],
   [/^\/v1\/panel\/stop-lines$/, () => "/api/v1/usage/stop-lines"],
   [/^\/v1\/panel\/hooks((?:\/(?:nodes|stream|fires|rollback|templates|install-set|install|[A-Za-z0-9._:-]+\/enabled|[A-Za-z0-9._:-]+))?)$/, (m) => "/api/v1/agent-hooks" + m[1]],
   [/^\/v1\/panel\/update$/, () => "/api/v1/agent-update"],
@@ -64,7 +65,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/checks", "/v1/panel/checks/{id}/resolve", "/v1/panel/goals", "/v1/panel/goals/usage", "/v1/panel/goals/{id}/missing", "/v1/panel/goals/{id}/heart", "/v1/panel/items/{id}/mark",
   "/v1/panel/trails/search", "/v1/panel/trails/stats",
   "/v1/panel/summary", "/v1/panel/bgjobs", "/v1/panel/bgjobs/{id}", "/v1/panel/bgjobs/{id}/file",
-  "/v1/panel/arsenal", "/v1/panel/arsenal/agent", "/v1/panel/arsenal/roles", "/v1/panel/brains", "/v1/panel/brains/import", "/v1/panel/evals", "/v1/panel/routing", "/v1/panel/compact", "/v1/panel/stop-lines", "/v1/panel/hooks",
+  "/v1/panel/arsenal", "/v1/panel/arsenal/agent", "/v1/panel/arsenal/roles", "/v1/panel/brains", "/v1/panel/brains/import", "/v1/panel/evals", "/v1/panel/routing", "/v1/panel/compact", "/v1/panel/thinking", "/v1/panel/stop-lines", "/v1/panel/hooks",
   "/v1/panel/hooks/nodes", "/v1/panel/hooks/stream", "/v1/panel/hooks/fires", "/v1/panel/hooks/{id}/enabled", "/v1/panel/hooks/rollback", "/v1/panel/hooks/templates", "/v1/panel/hooks/install", "/v1/panel/hooks/install-set", "/v1/panel/hooks/{id}",
   "/v1/panel/update", "/v1/panel/update/check", "/v1/panel/update/run", "/v1/panel/update/stream",
   "/v1/panel/adopt", "/v1/panel/adopt/scan", "/v1/panel/adopt/cancel", "/v1/panel/adopt/plan", "/v1/panel/adopt/apply", "/v1/panel/adopt/rollback", "/v1/panel/adopt/clean",
@@ -78,6 +79,6 @@ export const V1_PATHS: string[] = [
 /** Legacy panel paths that change state. They are open to the page, so the server makes them root only (access.ts rootOnly). */
 export const isPanelWrite = (method: string, path: string): boolean =>
   (method === "POST" || method === "PUT") && (
-    /^\/api\/v1\/agentnet\/(agents\/[a-z0-9-]+\/(message|open|close|stop|despawn|run-schedule|prompt|send-now|image|mcp|permission|answer|reload|restart)|windows\/close-all)$/.test(path) ||
+    /^\/api\/v1\/agentnet\/(agents\/[a-z0-9-]+\/(message|open|close|stop|despawn|run-schedule|prompt|send-now|image|mcp|permission|answer|reload|restart)|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/.test(path) ||
     path.startsWith("/api/v1/agentnet-panel/") ||
-    path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));
+    path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path === "/api/v1/agent-thinking" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));

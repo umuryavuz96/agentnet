@@ -12,7 +12,7 @@ export function parseTag(tag: string): Ver | null {
   return m ? make(m) : null;
 }
 
-/** "0.3.0" (package.json) to the same Ver as v0.3.0. */
+/** A package.json version (x.y.z) to the same Ver as its v-tag. */
 export function fromPackage(version: string): Ver | null {
   const m = PLAIN.exec(version);
   return m ? make(m) : null;

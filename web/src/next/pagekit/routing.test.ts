@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { takeLists } from "../../lists";
 import { addBand, askedText, ceilingTile, dotChart, modelRanges, pickWord, stepChart, changes, clamp, compactBody, compactDirty, compactDraft, groups, ladder, modeSteps, picks, roleRows, scoreRows, type Routing } from "./routing";
+
+// What the server sends as `models` and `efforts` (src/net/routing.ts).
+takeLists({ models: ["haiku", "sonnet", "opus", "fable"], efforts: ["low", "medium", "high", "xhigh", "max"] });
 
 const r = {
   fields: [
@@ -59,4 +63,20 @@ describe("routing", () => {
     expect(d.dots.map((x) => x.y)).toEqual([191, 91, 141]);
     expect(d.marks.at(-1)!.anchor).toBe("end");
   });
+});
+
+describe("explicit overrides", () => {
+  test("bypassText counts the picks where an explicit model replaced the routed one", async () => {
+    const { bypassText } = await import("./routing");
+    const d = (override: string | null) => ({ ts: "t", agent: "a", mode: "normal", model: "sonnet", effort: "high", score: 6, reason: "", override });
+    const mk = (...o: (string | null)[]) => picks({ ...r, decisions: o.map(d) } as unknown as Routing);
+    expect(bypassText(mk(null, null))).toBe("");
+    expect(bypassText(mk("fable -> sonnet", null))).toBe("1 pick bypassed routing with an explicit model");
+    expect(bypassText(mk("fable -> sonnet", "opus -> sonnet"))).toBe("2 picks bypassed routing with an explicit model");
+  });
+});
+
+test("a pick raised by the role floor says so, not that the mode changed it", () => {
+  const d = { ts: "t", agent: "designer-1", mode: "normal", model: "fable", effort: "high", score: 1, reason: "scope1 nov1 risk0 designer+1 expect:normal; role:designer>=fable" };
+  expect(picks({ ...r, decisions: [d] } as unknown as Routing)[0]!.tag).toBe("role floor fable");
 });

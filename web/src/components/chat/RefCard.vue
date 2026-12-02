@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The hover card of a reference chip (canvas "Reference chips: hover"): commit, pull request, branch, message, step, job,
 // ticket or page. It is read only (the one action is the click on the chip), lies over the page (nothing moves under it),
-// is placed once from the chip's box, below it or above when there is no room, and keeps the edge next to the chip when its
+// is placed once from the chip's box (cardSpot.ts): below it or above when there is no room, beside the list for a chip in one, and keeps the edge next to the chip when its
 // text arrives.
 import { computed } from "vue";
 import Icon from "../../ui/Icon.vue";
@@ -9,20 +9,17 @@ import Skel from "../../ui/Skel.vue";
 import Chip from "./Chip.vue";
 import AgentChip from "../../next/chat/AgentChip.vue";
 import "./chatText.css";
+import "../../next/chat/Logos/logoSheetInstall";
 import { agoWords } from "../../trail";
 import { net } from "../../net";
 import { checksLine, stateChips } from "../../refLookup";
 import { iconPaths } from "../../chatIcons";
 import type { Card } from "./useRefChips";
+import { cardSpot } from "./cardSpot";
 
 const props = defineProps<{ card: Card | null }>();
 const emit = defineEmits<{ enter: []; leave: [] }>();
-const W = 340, ROOM = 260, GAP = 6;
-const place = computed(() => {
-  const r = props.card?.rect; if (!r) return {};
-  const left = Math.max(8, Math.min(r.left, innerWidth - W - 8)) + "px";
-  return r.bottom + GAP + ROOM <= innerHeight || r.top < ROOM ? { left, top: r.bottom + GAP + "px" } : { left, bottom: innerHeight - r.top + GAP + "px" };
-});
+const place = computed(() => (props.card?.rect ? cardSpot(props.card.rect, innerWidth, innerHeight) : {}));
 const a = computed(() => props.card?.answer ?? null);
 const commit = computed(() => (a.value?.available && a.value.kind === "sha" ? a.value.commit : null));
 const pr = computed(() => (a.value?.available && a.value.kind === "pr" ? a.value.pr : null));
@@ -30,15 +27,15 @@ const branch = computed(() => (a.value?.available && a.value.kind === "branch" ?
 const msg = computed(() => (a.value?.available && a.value.kind === "msg" ? a.value.msg : null));
 const when = (at: string | number) => { const t = new Date(at).getTime(); return Number.isNaN(t) ? String(at) : agoWords(Date.now() - t); };
 const isAgent = (name: string) => Object.values(net.agents).some((x) => x.name === name);
-const ICON = { sha: "git-commit-horizontal", pr: "git-pull-request", branch: "git-branch", msg: "message-circle", step: "circle-dot", job: "clipboard-list", jira: "circle-dot", issue: "circle-dot", link: "globe" } as const;
+const ICON = { sha: "git-commit-horizontal", pr: "git-pull-request", branch: "git-branch", msg: "message-circle", step: "circle-dot", job: "clipboard-list", ticket: "circle-dot", issue: "circle-dot", link: "globe" } as const;
 const head = computed(() => {
   const c = props.card; if (!c) return "";
   if (c.plan) return c.plan.head;
   if (c.link) return c.link.head;
   return c.kind === "sha" ? commit.value?.short ?? c.id : c.kind === "pr" ? "PR #" + c.id : c.kind === "msg" ? "#" + c.id : c.id;
 });
-/** The brand logo of the card's thing; a ticket is Jira's, a pull request or issue GitHub's. */
-const logo = computed(() => { const c = props.card; return c?.link?.logo ?? (c?.kind === "jira" ? "jira" : c?.kind === "pr" || c?.kind === "issue" ? "github" : null); });
+/** The brand logo of the card's thing: the product that owns its address (the provider registry). */
+const logo = computed(() => props.card?.link?.logo ?? null);
 const states = computed(() => {
   const c = props.card;
   if (c?.link) return c.link.state ? [c.link.state] : [];
@@ -59,9 +56,8 @@ const paths = (name: "git-branch" | "git-commit-horizontal") => iconPaths(name);
     <Transition name="rfc">
       <div v-if="card" id="ref-card" :key="card.kind + card.id + (card.repo ?? '')" :class="['rfc', { low: card.kind === 'msg' || card.plan || card.link }]" role="tooltip" :style="place" :aria-busy="!a && !card.plan && !card.link" @pointerenter="emit('enter')" @pointerleave="emit('leave')">
         <p class="rfc-h">
-          <span v-if="logo === 'jira'" class="cx-logo" data-logo="jira" aria-hidden="true" />
-          <Icon v-else-if="card.kind === 'pr' || card.kind === 'sha' || card.kind === 'branch'" :name="ICON[card.kind]" :size="14" :class="pr && 'rfc-' + pr.state" />
-          <span v-else-if="logo" class="cx-logo big" :data-logo="logo" aria-hidden="true" />
+          <Icon v-if="card.kind === 'pr' || card.kind === 'sha' || card.kind === 'branch'" :name="ICON[card.kind]" :size="14" :class="pr && 'rfc-' + pr.state" />
+          <span v-else-if="logo" class="cx-logo" :data-logo="logo" aria-hidden="true" />
           <img v-else-if="card.link?.icon" class="cx-fav" :src="card.link.icon" alt="" />
           <Icon v-else :name="ICON[card.kind]" :size="14" />
           <b>{{ head }}</b>

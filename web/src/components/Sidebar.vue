@@ -114,7 +114,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
     </a>
     <div class="cfoot" :style="{ '--i': 4 + rail.length }">
       <UpdatePill />
-      <span class="cdot" role="status" :title="`${status}${health.ok && health.ver ? ' ' + health.ver : ''}`" :aria-label="status"><i class="dot" :class="health.ok ? 'ok' : 'bad'" /></span>
+      <span class="cdot" role="status" :title="`${status}${health.ok && health.ver ? ' ' + health.ver : ''}`" :aria-label="status"><i class="dot" :class="health.ok ? 'ok' : 'bad'" /><small v-if="health.ok && health.ver" class="cver">{{ health.ver }}</small></span>
     </div>
   </nav>
 
@@ -211,6 +211,8 @@ h6{margin:0;padding:12px 10px 5px;font:600 12px/1.2 var(--body);color:var(--mute
 @media (max-height:560px){.crail{width:260px;overflow-y:auto;scrollbar-width:none}}
 @media (max-width:760px){.side,.crail,.amenu{display:none}}
 @media (prefers-reduced-motion:reduce){.lbl,.lbl .mono,.ring .vl{transition:none}.am-enter-active,.am-leave-active{transition:opacity .12s}.am-enter-from,.am-leave-to{transform:none}}
+.cdot{position:relative}
+.cver{position:absolute;left:calc(100% + 6px);top:50%;transform:translateY(-50%);font:500 11px/1 var(--mono);color:var(--muted);white-space:nowrap;pointer-events:none}
 </style>
 
 <style>

@@ -17,9 +17,10 @@ import { IMAGE_MAX, sniff, storeDir } from "./chatImages";
 import { netGet, type Get } from "./linkMeta";
 import { claudeHome, mcpOf } from "./feed";
 import { live } from "./store";
+import { assetHosts } from "../../plugin/hooks/providers";
 
-/** Known MCP asset hosts; their subdomains too. */
-const HOSTS = ["figma.com"];
+/** Known MCP asset hosts (the provider registry's `assetHosts`); their subdomains too. */
+const HOSTS = assetHosts();
 const TIMEOUT_MS = 5_000, HOPS = 3, URL_MAX = 2_000, FAILED_MAX = 500;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const EXTS = ["png", "jpg", "gif", "webp"];

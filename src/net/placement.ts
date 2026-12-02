@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { db } from "../core/db";
 import { dir } from "../core/config";
 import { ensureSchema, live } from "./store";
+import { directorName, isDirector } from "./roles";
 import { listTeams, getTeam, TEAM_ID, NAME_RE } from "./teams";
 import { compactFor, windowTokens } from "./compact";
 import { routeSpawn, type RouteInput, type Routed } from "./autoroute";
@@ -94,7 +95,7 @@ function placeTeam(name: string, project: string | null, cfg: PlacementConfig, r
     reasons.push(joined.lead ? `joins team ${joined.id} (same project); boss is its lead ${joined.lead}` : `joins team ${joined.id} (same project); it has no lead, boss root`);
     return { boss: joined.lead ?? "root", team: { id: joined.id, action: "join", lead: joined.lead, members: [...joined.members, name] } };
   }
-  const other = live().find((s) => s.name !== name && s.name !== "root" && !led.has(s.name) && s.project && normPath(s.project) === project);
+  const other = live().find((s) => s.name !== name && !isDirector(s) && !led.has(s.name) && s.project && normPath(s.project) === project);
   if (other) {
     const base = (basename(project).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") + cfg.team_suffix).slice(0, 40);
     let id = base, k = 2; while (!TEAM_ID.test(id) || getTeam(id)) id = `${base.slice(0, 36)}-${k++}`;
@@ -137,7 +138,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
     else if (TEAM_ID.test(i.team)) {
       // An explicit team that does not exist yet is created by this spawn (council and job teams are named at spawn time). A boss that is not
       // root leads it; with root as boss it stays lead-less. An id that cannot be a team id (an old agmsg team name) is still ignored.
-      const bossName = i.boss && i.boss !== "root" && NAME_RE.test(i.boss) ? i.boss : null;
+      const bossName = i.boss && i.boss !== directorName() && NAME_RE.test(i.boss) ? i.boss : null;
       team = { id: i.team, action: "create", lead: bossName, members: [...(bossName ? [bossName] : []), name] };
     } else team = null;
     boss = i.boss ?? lead ?? "root";

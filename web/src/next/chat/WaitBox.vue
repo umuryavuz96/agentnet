@@ -5,6 +5,7 @@ import { computed, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { refChip, esc } from "../../chatMarkers";
 import HookRow from "./HookRow.vue";
+import RowShell from "./RowShell.vue";
 import { useNow } from "./useNow";
 import { duration, type ToolItem } from "./toolText";
 import { rowsFirstBad, segments, subject, subline, tallies, type WaitView } from "./waits";
@@ -37,15 +38,15 @@ const parts = computed(() => segments(props.view.checks));
 const rows = computed(() => rowsFirstBad(props.view.checks));
 const github = (url: string) => url.startsWith("https://github.com/");
 const raw = ref(false);
-const box = ref<HTMLElement | null>(null);
-const toggle = () => emit("toggle", props.item.id, box.value!);
+const box = ref<InstanceType<typeof RowShell> | null>(null);
+const toggle = () => emit("toggle", props.item.id, box.value!.$el);
 /** The chip opens its pull request; it does not fold the line. */
 const line = (e: Event) => { if (!(e.target as Element).closest(".cx-ref")) toggle(); };
 </script>
 
 <template>
   <div class="waitbox">
-    <div ref="box" class="grow-box" data-grow>
+    <RowShell ref="box" class="grow-box" grow>
       <div v-if="folds && !open" :class="['wtc', 'an-glass', view.phase]" role="button" tabindex="0" aria-expanded="false" @click="line" @keydown.enter.self.prevent="toggle" @keydown.space.self.prevent="toggle">
         <span class="wtc-i" aria-hidden="true"><Icon name="hourglass" :size="12" /></span>
         <b>{{ lead }}</b>
@@ -93,7 +94,7 @@ const line = (e: Event) => { if (!(e.target as Element).closest(".cx-ref")) togg
           <HookRow v-for="h in item.hooks ?? []" :key="h.id" :hook="h" :open="opened.has(h.id)" @toggle="(el) => emit('toggle', h.id, el)" />
         </template>
       </section>
-    </div>
+    </RowShell>
   </div>
 </template>
 

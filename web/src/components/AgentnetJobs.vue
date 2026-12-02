@@ -6,6 +6,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, jobFocus, bgVisible, bgShown, type Task } from "../net";
+import { isDirectorName } from "../director";
 import { api } from "../ui/api";
 
 interface Prog { done: number; total: number | null; label: string | null }
@@ -14,8 +15,8 @@ interface Job { id: string; owner: string | null; desc: string; status: "running
 const props = defineProps<{ name: string; tasks: Task[]; mode: "tasks" | "jobs" }>();
 const jobs = ref<Job[]>([]), detail = ref<Record<string, Job>>({}), open = ref<string | null>(null), loaded = ref(false), err = ref("");
 const known = (o: string | null) => !!o && Object.values(net.agents).some((a) => a.name === o);
-// root also lists jobs whose owner is gone: the map hangs those under root with a "retired owner" tag
-const mine = computed(() => jobs.value.filter((j) => j.owner === props.name || (props.name === "root" && !known(j.owner))).sort((a, b) => b.started - a.started));
+// the director also lists jobs whose owner is gone: the map hangs those under root with a "retired owner" tag
+const mine = computed(() => jobs.value.filter((j) => j.owner === props.name || (isDirectorName(props.name) && !known(j.owner))).sort((a, b) => b.started - a.started));
 const runningJobs = computed(() => mine.value.filter((j) => j.status === "running"));
 const finishedJobs = computed(() => mine.value.filter((j) => j.status !== "running"));
 // The agent's own background work (shells, subagents, monitors started in its session), posted by the plugin hooks. The map

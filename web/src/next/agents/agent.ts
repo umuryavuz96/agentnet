@@ -1,9 +1,8 @@
 // What a card, the map popover and the inspector read from one agent row, with the Mac app's words (agentnet-mac
 // Screens/Agents/AgentTiles.swift:45-70, Screens/Support/Format.swift). Pure, so it is unit tested.
-import type { AgentRow, BgRow, Job, Step } from "../../net";
+import type { AgentRow, BgKind, BgRow, Job, Step } from "../../net";
 import { ctxView } from "../../ctx";
 
-export const ROOT = "root";
 export const isGone = (a: Pick<AgentRow, "life">) => a.life === "gone" || a.life === "failed";
 
 /** The state word of a card. */
@@ -66,7 +65,9 @@ export function elapsed(since: number, now: number): string {
 }
 /** The first background shell or subagent still running. */
 export const runningBg = (a: Pick<AgentRow, "bg">): BgRow | null => a.bg?.find((b) => b.state === "running") ?? null;
-export const bgKind = (b: Pick<BgRow, "kind">) => (b.kind === "subagent" ? "Agent" : b.kind === "monitor" ? "Monitor" : "Shell");
+/** The word of a background child: its kind. */
+export const CHILD_WORD: Record<BgKind, string> = { shell: "Shell", monitor: "Monitor", subagent: "Agent", fork: "Fork", bgjob: "Job" };
+export const bgKind = (b: Pick<BgRow, "kind">) => CHILD_WORD[b.kind] ?? "Shell";
 
 /** The popover's part of the plan: the active step (else the last) with one before and one after, dropped ones left out. */
 export function stepWindow(a: Pick<AgentRow, "jobs">): { job: number; before: number; steps: Step[]; after: number } | null {

@@ -10,7 +10,7 @@ import DotTile from "./DotTile.vue";
 import { pointsLabel, type JiraKind, type JiraTicket } from "../../chatJira";
 
 const props = defineProps<{
-  ticket: JiraTicket; open: boolean; /** the one ticket of a card: bigger title, no checkbox, no points pill */ lead?: boolean;
+  ticket: JiraTicket; /** the tracker's logo key */ logo?: string; open: boolean; /** the one ticket of a card: bigger title, no checkbox, no points pill */ lead?: boolean;
   draft?: boolean; checked?: boolean; /** nothing can be sent any more */ locked?: boolean; uid: string;
 }>();
 const emit = defineEmits<{ toggle: [e: Event]; check: []; retry: []; leave: [] }>();
@@ -49,7 +49,7 @@ const statusTone = (s: string) => (/done|closed|resolved/i.test(s) ? "done" : /p
         <span class="jt-k" role="img" :aria-label="k.label" :style="{ background: k.bg }"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="k.path" :fill="ticket.kind === 'task' || ticket.kind === 'subtask' ? 'none' : '#fff'" stroke="#fff" :stroke-width="ticket.kind === 'task' || ticket.kind === 'subtask' ? 2.2 : 0" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
         <span class="jt-t"><b>{{ ticket.title }}</b><span v-if="failed" class="jt-err">{{ ticket.error }}</span></span>
         <span v-if="!lead && ticket.priority" class="jt-p" :style="{ color: prioTone }"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PRIO[ticket.priority]" /></svg>{{ cap(ticket.priority) }}</span>
-        <span v-if="ticket.key && !failed" class="jt-key"><Chip tone="jira" :text="ticket.key" strong /></span>
+        <span v-if="ticket.key && !failed" class="jt-key"><Chip tone="ref" :logo="logo" :text="ticket.key" strong /></span>
         <span v-if="ticket.status && !failed" :class="['jt-st', statusTone(ticket.status)]">{{ ticket.status }}</span>
         <span v-if="failed" class="jt-st bad">Not created</span>
         <span v-if="!lead && ticket.points !== undefined" class="jt-pts" role="img" :aria-label="pointsLabel(ticket.points)">{{ ticket.points }}</span>
@@ -78,7 +78,7 @@ const statusTone = (s: string) => (/done|closed|resolved/i.test(s) ? "done" : /p
         </dl>
         <dl v-if="ticket.links.length" class="jt-l">
           <dt>Linked issues</dt>
-          <dd><span v-for="l in ticket.links" :key="l.rel + l.key">{{ l.rel }} <Chip tone="jira" :text="l.title ? l.key + ' ' + l.title : l.key" /></span></dd>
+          <dd><span v-for="l in ticket.links" :key="l.rel + l.key">{{ l.rel }} <Chip tone="ref" :logo="logo" :text="l.title ? l.key + ' ' + l.title : l.key" /></span></dd>
         </dl>
       </div></div>
     </div>

@@ -109,7 +109,8 @@ describe("old task events", () => {
 });
 
 describe("asks", () => {
-  const msg = (s: S, id: number, peer: string, kind = "task", ts = T0 + id) => ev(s, "MessageReceived", { msg_id: id, peer, kind, subject: `ask ${id}`, snippet: "body" }, ts);
+  // the service marks a message from the director with `director: true` (routes.ts); the fold never reads the name
+  const msg = (s: S, id: number, peer: string, kind = "task", ts = T0 + id) => ev(s, "MessageReceived", { msg_id: id, peer, kind, subject: `ask ${id}`, snippet: "body", ...(peer === "root" ? { director: true } : {}) }, ts);
   test("a task message from the boss or root is an ask; a reply with reply_to closes it", () => {
     let s = msg(msg(msg(msg(base(), 5, "lead-1"), 6, "root"), 7, "peer-1"), 8, "lead-1", "info");
     expect(s.asks!.map((a) => a.id)).toEqual([5, 6]);

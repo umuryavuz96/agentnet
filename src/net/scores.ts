@@ -13,6 +13,7 @@ import { costUsd, loadPrices, priceFor, type Tok } from "../core/prices";
 import { all, emit, flush } from "./store";
 import { jobCounts, type Job } from "./jobs";
 import { dailyRows, dayOf, disciplineOf, readSnapshots as readSnaps, type DayRow, type JobFacts, writeSnapshot } from "./discipline";
+import { builderModel } from "./routing";
 import { computeScore, roleMedians, roleOf, scoreConfig, type TaskRecord } from "./score";
 
 let handle: Database | null = null;
@@ -37,6 +38,9 @@ function init(d: Database) {
   // step 8a (lines.ts): one row per upgrade a generation proposed, the proofs the hooks or the agent posted, and one row per spawn pick
   d.run(`CREATE TABLE IF NOT EXISTS line_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL, version INTEGER NOT NULL, parent_version INTEGER NOT NULL, upgrade_json TEXT NOT NULL,
     born_gen INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', reward REAL, adherence INTEGER, baseline REAL, lesson TEXT, created INTEGER NOT NULL, settled_at INTEGER, UNIQUE (line, born_gen))`);
+  // gate fix: one replace of the generation's upgrade while nothing used it; the gate warns once, then waives an unmet upgrade (waived_at)
+  for (const col of ["replaced INTEGER NOT NULL DEFAULT 0", "gate_refusals INTEGER NOT NULL DEFAULT 0", "waived_at INTEGER"])
+    try { d.run(`ALTER TABLE line_versions ADD COLUMN ${col}`); } catch { /* there already */ }
   d.run(`CREATE TABLE IF NOT EXISTS upgrade_proofs (id INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL, gen INTEGER NOT NULL, upgrade_id INTEGER NOT NULL, source TEXT NOT NULL, evidence TEXT NOT NULL, at INTEGER NOT NULL)`);
   d.run("CREATE INDEX IF NOT EXISTS upgrade_proofs_gen ON upgrade_proofs (line, gen)");
   // step 8 proof fix: a hook proof is a claim (tool_use_id) the server verifies against the agent's own transcript; agent rows stay verified
@@ -235,7 +239,7 @@ export function allScores(now = Date.now()) {
   const vers = new Map<string, Set<number>>();
   for (const r of recs) { const m = brainOf(r.soul); if (m) (vers.get(m[1]!) ?? vers.set(m[1]!, new Set()).get(m[1]!)!).add(Number(m[2])); }
   const byBrain = group((r) => brainOf(r.soul)?.[1] ?? null).map((g) => ({ ...g, versions: [...(vers.get(g.key) ?? [])].sort((a, b) => a - b) }));
-  return { at: now, minGraded: cfg.minGraded, weights: cfg.weights, agents, byRole: group((r) => r.role), byModel: group((r) => r.model ?? "unknown"), bySoul: group((r) => r.soul ?? "none"), byBrain, discipline: disciplineSummary(now) };
+  return { at: now, baseline: builderModel(), minGraded: cfg.minGraded, weights: cfg.weights, agents, byRole: group((r) => r.role), byModel: group((r) => r.model ?? "unknown"), bySoul: group((r) => r.soul ?? "none"), byBrain, discipline: disciplineSummary(now) };
 }
 
 /** Panel-auth reads (same auth as /agentnet/usage). The grade POST is root-only and lives in routes.ts with the other admin routes. */

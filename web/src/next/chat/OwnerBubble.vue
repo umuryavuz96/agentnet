@@ -2,7 +2,7 @@
 // The owner's prompt (agentnet-mac Sources/Chat/Feed/FeedRowView.swift OwnerBubble): glass with one tight corner on the
 // right, dashed and muted while it waits for the turn to end, a long one folded to 12 lines under a 44 fade, its time
 // under it.
-import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentnetChatBody from "../../components/AgentnetChatBody.vue";
 import Icon from "../../ui/Icon.vue";
 import { splitImages } from "../../chatFeed";
@@ -10,11 +10,24 @@ import type { KeyMap } from "../../chatLinks";
 import type { OwnerRow } from "./useChat";
 import { clock } from "./toolText";
 import { chatCtx } from "./ctx";
+import RowShell from "./RowShell.vue";
+import { retryDelay, retrySrc } from "./picRetry";
 
-const props = defineProps<{ row: OwnerRow; open: boolean; working: boolean; canSend: boolean; held: boolean; agent: string; keys: KeyMap }>();
+const props = defineProps<{ row: OwnerRow; open: boolean; working: boolean; canSend: boolean; held: boolean; /** why a waiting prompt waits */ why?: string; agent: string; keys: KeyMap }>();
 const emit = defineEmits<{ toggle: [box: HTMLElement]; retry: []; discard: [] }>();
 const ctx = inject(chatCtx)!;
 const parts = computed(() => splitImages(props.row.text));
+// a picture of a still queued channel message answers 404 until the turn takes it: ask again, and again when the message changes state
+const tries = ref<Record<string, number>>({}), timers = new Set<ReturnType<typeof setTimeout>>();
+const picSrc = (p: string) => retrySrc(ctx.picUrl(p), tries.value[p] ?? 0);
+function picFailed(p: string) {
+  const n = tries.value[p] ?? 0, wait = retryDelay(n);
+  if (wait === null) return;
+  const t = setTimeout(() => { timers.delete(t); tries.value = { ...tries.value, [p]: n + 1 }; }, wait);
+  timers.add(t);
+}
+watch(() => props.row.state, () => { tries.value = {}; });
+onBeforeUnmount(() => { for (const t of timers) clearTimeout(t); });
 const waiting = computed(() => props.row.state === "sending" || props.row.state === "sent");
 const queued = computed(() => props.working && waiting.value);
 
@@ -34,10 +47,10 @@ const cut = computed(() => long.value && !props.open);
 </script>
 
 <template>
-  <div class="own">
+  <RowShell class="own">
     <article ref="bubble" class="bub" :class="{ queued, failed: row.state === 'failed', 'an-glass': !queued, sending: row.state === 'sending' && !queued }" :aria-label="queued ? 'Your message, queued' : row.state === 'sending' ? 'Your message, sending' : 'Your message'">
       <p v-if="parts.images.length" class="pics">
-        <a v-for="p in parts.images" :key="p" :href="ctx.picUrl(p)" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :title="p" @click="ctx.openPicture($event, ctx.picUrl(p), p)"><img :src="ctx.picUrl(p)" alt="Picture sent with this prompt" loading="lazy" /></a>
+        <a v-for="p in parts.images" :key="p" :href="ctx.picUrl(p)" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :title="p" @click="ctx.openPicture($event, ctx.picUrl(p), p)"><img :src="picSrc(p)" alt="Picture sent with this prompt" loading="lazy" @error="picFailed(p)" /></a>
       </p>
       <div v-if="parts.text" class="clip" :class="{ cut }" :style="cut ? { maxHeight: FOLD * line + 'px' } : undefined">
         <div ref="body" class="words"><AgentnetChatBody :text="parts.text" :keys="keys" :open="true" /></div>
@@ -45,13 +58,13 @@ const cut = computed(() => long.value && !props.open);
       <button v-if="long" type="button" class="more" :aria-expanded="open" @click="emit('toggle', bubble!)">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="12" /></button>
     </article>
     <p v-if="row.via" class="sub">via {{ row.via }}</p>
-    <p v-else-if="held && waiting" class="sub" aria-live="polite">{{ working ? `Queued, ${agent} reads it next` : `Waiting for ${agent} to connect` }}</p>
+    <p v-else-if="(held || queued) && waiting" class="sub" aria-live="polite">{{ working ? (why ?? "Queued") : `Waiting for ${agent} to connect` }}</p>
     <p v-else-if="row.state === 'failed'" class="sub fail" role="alert">
       <span><Icon name="triangle-alert" :size="13" />Not sent{{ row.error ? `: ${row.error}` : "" }}</span>
       <template v-if="row.nonce"><button type="button" :disabled="!canSend" @click="emit('retry')"><Icon name="rotate-ccw" :size="12" />Retry</button><button type="button" class="drop" @click="emit('discard')">Discard</button></template>
     </p>
     <time class="at">{{ clock(row.at) }}</time>
-  </div>
+  </RowShell>
 </template>
 
 <style scoped>

@@ -3,17 +3,18 @@
 // each link it found, so a link is always whole. A bare ticket key becomes a link only when the chat knows where its
 // project lives, like a GitHub autolink: prefix to address.
 import { itemOf } from "../../plugin/hooks/links";
+import { decode, parseLink, type LinkKind } from "../../plugin/hooks/providers";
 import { iconSvg } from "./chatIcons";
 import { esc } from "./chatMarkers";
+import { logoHtml } from "./next/chat/Logos/logoSheet";
 
-export type LinkKind = "jira" | "pr" | "issue" | "commit" | "repo" | "figma" | "linear" | "notion" | "web";
-/** The brand marks a chip can wear (next/chat/Logos, the same files the tool rows use). */
-export type LinkLogo = "github" | "jira" | "atlassian" | "figma" | "linear" | "notion" | "gmail";
+export type { LinkKind } from "../../plugin/hooks/providers";
 export interface KnownLink {
   kind: LinkKind;
   /** a ticket's key, a pull request or issue number, a short commit id; else the address */ id: string;
   /** "owner/repo" on GitHub */ repo?: string;
-  logo?: LinkLogo;
+  /** the registry entry that owns the address (plugin/hooks/providers.ts) */ provider?: string;
+  /** the brand mark the chip wears (next/chat/Logos, the same files the tool rows use) */ logo?: string;
   /** what the chip calls the thing; for a page of no known kind, its host */ name: string;
   /** a title the address itself carries */ slug?: string;
   /** which part of the thing the link goes to, when not the thing itself */ part?: string;
@@ -24,29 +25,8 @@ export interface KnownLink {
 export interface LinkMeta { title?: string; icon?: string; status?: string; owner?: string; mcp?: boolean }
 
 const HIDDEN = "•••";
-const KEY = /^[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}$/;
-const NUM = /^[1-9]\d{0,5}$/, SHA = /^[0-9a-f]{7,40}$/;
-const OWNER = /^[A-Za-z0-9][\w-]{0,38}$/, REPO = /^(?!\.\.?$)[A-Za-z0-9._][\w.-]{0,99}$/;
-/** First path parts of github.com that are not an owner. */
-const NOT_OWNER = new Set(["about", "apps", "collections", "enterprises", "events", "explore", "features", "login", "marketplace", "notifications", "orgs", "search", "settings", "sponsors", "topics", "trending", "users"]);
-const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
-const spaced = (s: string) => decode(s).replace(/[-_+]+/g, " ").trim();
 
-function github(u: URL, seg: string[]): Omit<KnownLink, "logo"> | null {
-  const [owner, name, what, n, sub, sha] = seg;
-  if (!owner || !name || NOT_OWNER.has(owner) || !OWNER.test(owner) || !REPO.test(name)) return null;
-  const repo = `${owner}/${name}`;
-  const commit = (id: string) => ({ kind: "commit" as const, id: id.slice(0, 7), repo, name: `${repo}@${id.slice(0, 7)}` });
-  if (what === "commit" && SHA.test(n ?? "")) return commit(n!);
-  if ((what === "pull" || what === "issues") && NUM.test(n ?? "")) {
-    if (what === "pull" && sub === "commits" && SHA.test(sha ?? "")) return commit(sha!);
-    const part = /^#(discussion_r|issuecomment-|pullrequestreview-|diff-.*R\d)/.test(u.hash) ? "comment" : sub;
-    return { kind: what === "pull" ? "pr" : "issue", id: n!, repo, name: `${repo}#${n}`, ...(part ? { part } : {}) };
-  }
-  return { kind: "repo", id: repo, repo, name: repo, ...(what ? { slug: decode(seg.at(-1)!) } : {}) };
-}
-
-/** What an address is; null when it is not http(s). */
+/** What an address is; null when it is not http(s). Every product reads its own addresses (the provider registry). */
 export function knownLink(href: string): KnownLink | null {
   if (!/^https?:\/\//i.test(href)) return null;
   let u: URL;
@@ -55,31 +35,11 @@ export function knownLink(href: string): KnownLink | null {
   // the address as written, so a hidden part is not read as a strange host or path
   const written = href.replace(/^https?:\/\/(www\.)?/i, "").split(/[/?#]/, 1)[0]!;
   if (written.includes(HIDDEN) || decode(u.pathname).includes(HIDDEN)) return { kind: "web", id: href, name: written.includes(HIDDEN) ? "Hidden address" : host, hidden: true };
-  const seg = u.pathname.split("/").filter(Boolean);
-  const web = (logo?: LinkLogo): KnownLink => ({ kind: "web", id: href, name: host, ...(logo ? { logo } : {}) });
-  if (host === "github.com") { const g = github(u, seg); return g ? { ...g, logo: "github" } : web("github"); }
-  if (host.endsWith(".atlassian.net")) {
-    const key = seg[0] === "browse" && seg.length === 2 ? seg[1]! : u.searchParams.get("selectedIssue") ?? (seg.at(-2) === "issues" ? seg.at(-1)! : "");
-    if (!KEY.test(key)) return web("atlassian");
-    return { kind: "jira", id: key, name: key, logo: "jira", ...(u.searchParams.has("focusedCommentId") ? { part: "comment" } : {}) };
-  }
-  if (host === "figma.com") {
-    if (!/^(design|file|proto|board|slides|make|site|deck)$/.test(seg[0] ?? "") || !seg[1]) return web("figma");
-    const slug = seg[2] ? spaced(seg[2]) : "";
-    return { kind: "figma", id: seg[1], logo: "figma", name: slug || "Figma file", ...(slug ? { slug } : {}) };
-  }
-  if (host === "linear.app") {
-    const key = (seg[2] ?? "").toUpperCase();
-    if (seg[1] !== "issue" || !KEY.test(key)) return web("linear");
-    return { kind: "linear", id: key, name: key, logo: "linear", ...(seg[3] ? { slug: spaced(seg[3]) } : {}) };
-  }
-  if (host === "notion.so" || host === "notion.com" || host === "app.notion.com" || host.endsWith(".notion.site")) {
-    const m = /^(?:(.*)-)?([0-9a-f]{32})$/.exec(seg.at(-1) ?? "");
-    if (!m) return web("notion");
-    const slug = m[1] ? spaced(m[1]) : "";
-    return { kind: "notion", id: m[2]!, logo: "notion", name: slug || "Notion page", ...(slug ? { slug } : {}) };
-  }
-  return web(host === "mail.google.com" ? "gmail" : undefined);
+  const { provider, parsed } = parseLink(href);
+  const owner = provider ? { provider: provider.id, logo: provider.logo ?? provider.id } : {};
+  if (!parsed || parsed.kind === "web") return { kind: "web", id: href, name: host, ...owner };
+  const { kind, id, repo, slug, part } = parsed;
+  return { kind, id, name: parsed.name ?? id, ...owner, ...(repo ? { repo } : {}), ...(slug ? { slug } : {}), ...(part ? { part } : {}) };
 }
 
 /** Words that only spell an address: they are no title. */
@@ -89,14 +49,14 @@ const isAddress = (t: string) => /^(https?:\/\/|www\.)\S*$/i.test(t) || /^[\w-]+
 export function linkTitle(words: string, link: Pick<KnownLink, "kind" | "id">): string {
   const t = words.replace(/\s+/g, " ").trim();
   if (isAddress(t)) return "";
-  if (link.kind !== "jira" && link.kind !== "linear" && link.kind !== "pr" && link.kind !== "issue") return t;
-  const name = link.kind === "jira" || link.kind === "linear" ? link.id : `(?:(?:PR|pull request|issue)\\s*#?|(?:[\\w.-]+/[\\w.-]+)?#)${link.id}`;
+  if (link.kind !== "ticket" && link.kind !== "pr" && link.kind !== "issue") return t;
+  const name = link.kind === "ticket" ? link.id : `(?:(?:PR|pull request|issue)\\s*#?|(?:[\\w.-]+/[\\w.-]+)?#)${link.id}`;
   return t.replace(new RegExp(`^[(\\[]?${name}(?!\\w)[)\\]]?\\s*[:,|\\u2013\\u2014-]?\\s*`, "i"), "").replace(new RegExp(`\\s*[(\\[]${name}[)\\]]$`, "i"), "");
 }
 
 /** The kinds the chat's reference cards already know by this name; every other link is a plain "link" card. */
-const REF: Partial<Record<LinkKind, string>> = { jira: "jira", pr: "pr", issue: "issue" };
-const SAME_NAMED = new Set<LinkKind>(["web", "figma", "notion"]);
+const REF: Partial<Record<LinkKind, string>> = { ticket: "ticket", pr: "pr", issue: "issue" };
+const SAME_NAMED = new Set<LinkKind>(["web", "page"]);
 
 /** A link as one chip (mark, name and title, the address inside it), or null when it is not http(s). It is a real link, so
  *  it opens also where no chips are wired; `data-ref` gets it a hover card (useRefChips.ts). `data-fetch` asks the page to
@@ -120,7 +80,7 @@ export function linkChip(href: string, words: string, meta?: LinkMeta): string |
   if (!link.hidden && (kind === "pr" || kind === "web" || (kind === "issue" && !said) || itemOf(href))) fetch = kind === "pr" ? "pr" : "link";
   const icon = kind === "web" && !logo && /^data:image\//.test(meta?.icon ?? "") ? meta!.icon! : null;
   // a pull request wears its own glyph, which takes the colour of its state (useRefChips.ts)
-  const mark = kind === "pr" ? iconSvg("git-pull-request") : logo ? `<span class="cx-logo" data-logo="${logo}" aria-hidden="true"></span>` : icon ? `<img class="cx-fav" src="${esc(icon)}" alt="">` : iconSvg("globe");
+  const mark = kind === "pr" ? iconSvg("git-pull-request") : logo ? logoHtml(logo) : icon ? `<img class="cx-fav" src="${esc(icon)}" alt="">` : iconSvg("globe");
   return `<a class="cx-chip cx-ref" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-ref="${REF[kind] ?? "link"}" data-id="${esc(id)}"${repo ? ` data-repo="${esc(repo)}"` : ""}${fetch ? ` data-fetch="${fetch}"` : ""}>${mark}<b${SAME_NAMED.has(kind) ? ' class="cx-title"' : ""}>${esc(name)}</b>${title ? `<span class="cx-lt">${esc(title)}</span>` : ""}${card?.status ? `<span class="cx-st">${esc(card.status)}</span>` : ""}${card?.owner ? `<span class="cx-own">${esc(card.owner)}</span>` : ""}</a>`;
 }
 

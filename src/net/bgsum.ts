@@ -3,6 +3,7 @@
 // so it uses the subscription and never an API key. The command is redacted first: anything that looks like a secret
 // never leaves this process. The raw command stays on the row as the fallback and the tooltip. Opt-in: AGENTNET_BG_SUMMARY=1.
 import { tmpdir } from "node:os";
+import { lightModel } from "./routing";
 
 const MAX_CMD = 400, MAX_WORDS = 12, MAX_CHARS = 70, TIMEOUT_MS = 40_000, PARALLEL = 2, CACHE_MAX = 300;
 
@@ -40,7 +41,7 @@ const PROMPT = (cmd: string) => `Describe in plain English what this shell comma
 /** Run Claude Code on the redacted command. Resolves to the sentence, or null on any failure. */
 export async function askClaude(cmd: string, bin = process.env.AGENTNET_CLAUDE_BIN || "claude"): Promise<string | null> {
   try {
-    const p = Bun.spawn([bin, "-p", "--no-session-persistence", "--model", "haiku", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"], { stdin: new TextEncoder().encode(PROMPT(cmd)), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: { ...process.env, AGENTNET_AGENT: "", AGENTNET_URL: "", AGENTNET_TOKEN_FILE: "" } });
+    const p = Bun.spawn([bin, "-p", "--no-session-persistence", "--model", lightModel(), "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"], { stdin: new TextEncoder().encode(PROMPT(cmd)), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: { ...process.env, AGENTNET_AGENT: "", AGENTNET_URL: "", AGENTNET_TOKEN_FILE: "" } });
     const timer = setTimeout(() => p.kill(), TIMEOUT_MS);
     const out = await new Response(p.stdout).text();
     await p.exited; clearTimeout(timer);

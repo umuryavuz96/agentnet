@@ -8,6 +8,7 @@ process.env.AGENTNET_CLAUDE_HOME = home;
 const { FeedParser, Sent, stepTitle, toolKind, transcriptFor, projectDir, mcpOf } = await import("./feed");
 const fx = join(import.meta.dir, "fixtures", "feed-session.jsonl");
 const none = () => null;
+import { withChatOrigin } from "./chatOrigin";
 
 describe("parser", () => {
   const p = new FeedParser(fx, "a", none, 0); p.update();
@@ -262,4 +263,13 @@ test("GitHub and Notion links arrive whole in every shape; the same ids elsewher
   for (const text of [`https://example.com/commit/${sha}`, `https://example.com/x/Plan-${sha.slice(0, 32)}`, `token ${sha}`, `https://${repo}/settings/${"aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY"}`])
     expect(redactText(text)).toContain("•••");
   expect(redactText(`https://user:hunter2pass@github.com/o/r/commit/${sha}`)).not.toContain(sha);
+});
+
+test("a chat prompt shows the owner's words only; a terminal prompt is read as typed", () => {
+  const f = join(home, "origin.jsonl"); writeFileSync(f, "");
+  const line = (uuid: string, text: string) => JSON.stringify({ type: "user", uuid, timestamp: "2026-11-10T10:00:00Z", message: { role: "user", content: text } }) + "\n";
+  appendFileSync(f, line("c1", withChatOrigin("show me x.png")) + line("t1", "typed in the terminal"));
+  const p = new FeedParser(f, "a", none, 0); p.update();
+  expect(p.get("c1")).toMatchObject({ kind: "owner", text: "show me x.png" });
+  expect(p.get("t1")).toMatchObject({ kind: "owner", text: "typed in the terminal" });
 });

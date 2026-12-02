@@ -238,7 +238,7 @@ function track(pts) {
 const JK = ['hip', 'lean', 'twist', 'roll', 'hp', 'hy', 'aL', 'aR', 'aLz', 'aRz', 'aLy', 'aRy', 'eL', 'eR', 'lL', 'lR', 'kL', 'kR', 'brow', 'squash'];
 const chars = {}, couriers = [], trayEnvs = new Set(), breakers = {}; // breakers: room id -> who is at the coffee point (one at a time)
 const endBreak = (c) => { for (const k in breakers) if (breakers[k] === c) delete breakers[k]; }; let fx = [], queue = [], seedN = 0;
-const defOf = (a) => { const h = hash(a.name), boss = a.name === 'root'; return { name: a.name, skin: SKIN[boss ? 1 : h % 4], hair: HAIR[boss ? 3 : (h >>> 8) % 6], acc: boss ? 'shades' : ACCS[(h >>> 16) % ACCS.length], shirt: TINT[roleOf(a.name)], role: roleOf(a.name), sleeve: boss || roleOf(a.name) === 'lead', pants: [0x2d3142, 0x3b3f52, 0x4a3f38][(h >>> 22) % 3], seed: ++seedN }; };
+const defOf = (a) => { const h = hash(a.name), boss = !!a.director; return { name: a.name, skin: SKIN[boss ? 1 : h % 4], hair: HAIR[boss ? 3 : (h >>> 8) % 6], acc: boss ? 'shades' : ACCS[(h >>> 16) % ACCS.length], shirt: TINT[roleOf(a)], role: roleOf(a), sleeve: boss || roleOf(a) === 'lead', pants: [0x2d3142, 0x3b3f52, 0x4a3f38][(h >>> 22) % 3], seed: ++seedN }; };
 
 class Char {
   constructor(a, desk) {
@@ -323,9 +323,9 @@ class Char {
     show(this.bubble, this.bs, this.talk && this.speaking, top + 0.42); show(this.sign, this.ss, seat && this.state === 'blocked', top + 0.44 + 0.03 * LP * Math.sin(tt * 2.2));
     const lb = this.label; lb.el.style.opacity = this.alpha < 1 ? this.alpha.toFixed(2) : ''; lb.up = this.talk && this.speaking ? [0.42, 0.26] : seat && this.state === 'blocked' ? [0.47, 0.32] : null; // the bubble or the sign above the head: how far up it starts and how tall it is. The label goes above it
     const st = this.talk ? 'talk' : this.arriving ? 'in' : !seat || this.onBreak ? 'away' : this.state, me = this.a.name === sel, key = st + (this.a.wait || '') + (me ? '|' + (this.a.model || '') : '') + (this.a.desk.alt ? 'a' : '');
-    if (key !== this.key) { this.key = key; lb.w = 0; const boss = this.a.name === 'root';
+    if (key !== this.key) { this.key = key; lb.w = 0; const boss = !!this.a.director;
       lb.el.className = 'lbl fig' + (this.a.desk.alt ? ' alt' : '') + (me ? ' sel' : '') + (boss ? ' dir' : ''); lb.el.dataset.s = st;
-      lb.el.innerHTML = `<span><i class="g g-${st === 'in' ? 'away' : st}"></i><b>${boss ? 'Director' : esc(this.a.name)}</b></span><em>${boss ? 'root · ' : ''}${st === 'working' && this.a.wait ? esc(this.a.wait) : STATE_TEXT[st]}${me && this.a.model ? ' · ' + esc(this.a.model) : ''}</em>`; }
+      lb.el.innerHTML = `<span><i class="g g-${st === 'in' ? 'away' : st}"></i><b>${boss ? 'Director' : esc(this.a.name)}</b></span><em>${boss ? esc(this.a.name) + ' · ' : ''}${st === 'working' && this.a.wait ? esc(this.a.wait) : STATE_TEXT[st]}${me && this.a.model ? ' · ' + esc(this.a.model) : ''}</em>`; }
   }
   *appear() { const dur = RM ? 0.15 : 0.3; let u = 0; while (u < 1) { u = Math.min(1, u + DT / dur); this.alpha = u; this.rise = RM ? 0 : (sstep(0, 1, u) - 1) * 0.35; yield; } this.rise = 0; }
   *vanish() { const dur = RM ? 0.15 : 0.25; let u = 0; while (u < 1) { u = Math.min(1, u + DT / dur); this.alpha = 1 - u; this.rise = RM ? 0 : -sstep(0, 1, u) * 0.35; yield; } }

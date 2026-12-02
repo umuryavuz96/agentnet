@@ -9,6 +9,7 @@ import Icon from "../ui/Icon.vue";
 import AgentnetImportAccount from "./AgentnetImportAccount.vue";
 import AgentnetImportReview from "./AgentnetImportReview.vue";
 import AgentnetImportRun from "./AgentnetImportRun.vue";
+import { takeLists } from "../lists";
 import { net } from "../net";
 import { api } from "../ui/api";
 import type { Launch, Precheck } from "../adopt";
@@ -41,7 +42,7 @@ const state = (k: G): "done" | "on" | "todo" => (idx(k) < idx(gcur.value) ? "don
 const stepNo = computed(() => idx(gcur.value) + 1);
 const pct = computed(() => Math.round((idx(gcur.value) / (steps.value.length - 1)) * 100));
 
-const root = computed(() => Object.values(net.agents).find((a) => a.name === "root" && a.life === "live"));
+const root = computed(() => Object.values(net.agents).find((a) => a.director && a.life === "live"));
 const rootLive = computed(() => !!root.value);
 const liveNames = computed(() => Object.values(net.agents).filter((a) => a.life === "live").map((a) => a.name));
 const launch = computed<Launch | null>(() => { const l = info.value?.launch ?? null; return l && l.state !== "idle" ? l : null; }); // idle = the server tracks no start: the page falls back to its own clock
@@ -189,7 +190,7 @@ function typeNext() { go(isImport.value ? "account" : "start"); }
 const TOOLS = computed(() => (info.value ? (["bun", "claude", "tmux", "python3"] as const).map((k) => ({ k, ok: info.value!.tools[k] })) : []));
 
 // ---- import ----
-async function loadProposal() { const p = await api<Proposal>("api/v1/agent-import/proposal"); items.value = p.items; }
+async function loadProposal() { const p = await api<Proposal>("api/v1/agent-import/proposal"); takeLists(p); items.value = p.items; }
 /** Scan the folder (read-only, static: llm off) and show the proposal. An open run from before is cancelled first. */
 async function scan() {
   scanErr.value = ""; reviewErr.value = ""; working.value = true; items.value = null; plan.value = null; importedDir.value = null; go("review");

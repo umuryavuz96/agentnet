@@ -9,12 +9,13 @@ import "./chatText.css";
 import { agentHue } from "./agentHue";
 import { crewState, modelShort } from "../../crewTree";
 import { net } from "../../net";
+import { isDirectorName } from "../../director";
 import { openAgentChat } from "../../mentionNames";
 
 const props = defineProps<{ name: string }>();
 const row = computed(() => Object.values(net.agents).find((a) => a.name === props.name) ?? null);
 const st = computed(() => crewState(row.value));
-const gone = computed(() => props.name !== "root" && (st.value === "done" || st.value === "off"));
+const gone = computed(() => !row.value?.protected && !isDirectorName(props.name) && (st.value === "done" || st.value === "off"));
 const WORD: Record<string, string> = { working: "Working", waiting: "Needs you", blocked: "Blocked", idle: "Idle", starting: "Starting", done: "Gone", off: "Not running" };
 const word = computed(() => (gone.value ? "Gone" : (st.value === "working" && row.value?.waitingOn) || WORD[st.value] || st.value));
 const tip = computed(() => [props.name, modelShort(row.value?.model ?? null), word.value].filter(Boolean).join(" · "));

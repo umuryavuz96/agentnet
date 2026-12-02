@@ -22,6 +22,8 @@ import { api, toast, writeRefused } from "../ui/api";
 import { useUpdate } from "../ui/useUpdate";
 import { useAppUpdate } from "../ui/useAppUpdate";
 import { vMore } from "../next/pagekit/more";
+import { hint as pluginHint, load as loadPlugin, mainButton, pill as pluginPill, run as runPlugin, tp } from "../next/pagekit/terminalPlugin";
+const pluginTone = computed(() => ({ ok: "", warn: "warn", neutral: "off" } as const)[pluginPill(tp.status).tone]);
 
 const app = bridge(); // the desktop app only
 const u = useUpdate();
@@ -31,7 +33,7 @@ const appBusy = computed(() => !!au?.busy.value);
 
 const health = ref<(Health & { deprecations?: string[] }) | null>(null), dir = ref<Director | null>(null);
 const loadDir = () => api<Director>("v1/panel/director").then((d) => { dir.value = d; }, () => { /* the rows show unknown */ });
-onMounted(() => { void api<Health>("v1/health").then((h) => { health.value = h; }, () => {}); void loadDir(); });
+onMounted(() => { void api<Health>("v1/health").then((h) => { health.value = h; }, () => {}); void loadDir(); void loadPlugin(); });
 const host = location.host;
 const clock = ref(Date.now());
 const tick = setInterval(() => { clock.value = Date.now(); if (!document.hidden) void loadDir(); }, 15_000);
@@ -238,6 +240,19 @@ async function copyDiagnostics() {
               <div class="sx-r">
                 <button type="button" class="sx-b" @click="servers.adding = true"><Icon name="plus" :size="14" />Add account</button>
                 <span class="sx-v"><button v-if="remote && remote.id !== LOCAL" type="button" class="sx-b dng" @click="removeServer(remote)" @blur="removing = ''">{{ removing === remote.id ? `Remove ${remote.name} now` : "Remove" }}</button></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="sx-sec" aria-labelledby="st-term">
+            <h2 id="st-term" class="sx-h" style="--th:160"><Icon name="terminal" :size="14" />Terminal sessions</h2>
+            <div class="sx-card">
+              <div class="sx-r"><span class="st-k"><span class="k">agentnet in claude sessions you start yourself</span><span class="s">{{ pluginHint(tp.status) }}</span></span>
+                <span class="sx-v"><span class="sx-st" :class="pluginTone" role="status">{{ pluginPill(tp.status).text }}</span></span></div>
+              <div v-if="tp.error" class="sx-r"><span class="s" role="alert">{{ tp.error }}</span></div>
+              <div class="sx-r">
+                <button v-if="tp.status?.state !== 'current'" type="button" class="sx-b" :disabled="tp.busy || mainButton(tp.status).disabled" @click="runPlugin('install')">{{ tp.busy ? "Working…" : mainButton(tp.status).label }}</button>
+                <span class="sx-v"><button v-if="tp.status?.installed" type="button" class="sx-b" :disabled="tp.busy" @click="runPlugin('uninstall')">Remove</button></span>
               </div>
             </div>
           </section>

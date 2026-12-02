@@ -7,7 +7,7 @@ import type { Env } from "../core/http";
 import { LAN, LOOP, asRoot } from "../../test/helpers";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-bgjobs-"));
-const { safeFile, tailLines, listOutputs, progressOf, kindOf, jobDetail, bgjobRoutes } = await import("./bgjobs");
+const { bgCards, safeFile, tailLines, listOutputs, progressOf, kindOf, jobDetail, bgjobRoutes } = await import("./bgjobs");
 const tmp = () => mkdtempSync(join(tmpdir(), "bgw-"));
 function fixture() {
   const root = tmp(), outside = tmp(), out = join(root, "out");
@@ -82,4 +82,15 @@ test("output file route is root only: forwarded or LAN peers get 403, loopback r
   const ok = await a.request(u, {}, LOOP);
   expect(ok.status).toBe(200); expect(await ok.text()).toBe("png");
   delete process.env.AGENTNET_BGJOBS;
+});
+
+test("bgCards: cheap card list with state and end time", () => {
+  const folder = tmp(); process.env.AGENTNET_BGJOBS = folder;
+  writeFileSync(join(folder, "a.json"), JSON.stringify({ id: "a", owner: "alpha", pid: 999999, desc: "d".repeat(300), started: 5 }));
+  writeFileSync(join(folder, "b.json"), JSON.stringify({ id: "b", owner: null, pid: process.pid, desc: "live", started: 6 }));
+  writeFileSync(join(folder, "c.json"), JSON.stringify({ id: "c", owner: "alpha", pid: process.pid, desc: "ok", started: 7 })); writeFileSync(join(folder, "c.exit"), "0");
+  const by = Object.fromEntries(bgCards(10_000).map((c) => [c.id, c]));
+  expect(by.a).toMatchObject({ owner: "alpha", state: "stopped", started: 5 }); expect(by.a!.desc).toHaveLength(120); expect(by.a!.ended).not.toBeNull();
+  expect(by.b).toMatchObject({ owner: null, state: "running", ended: null });
+  expect(by.c).toMatchObject({ state: "done" }); expect(by.c!.ended).toBeGreaterThan(0);
 });

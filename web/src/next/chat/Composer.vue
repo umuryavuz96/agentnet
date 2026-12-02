@@ -6,7 +6,7 @@ import Icon from "../../ui/Icon.vue";
 import Popover from "../ui/Popover.vue";
 import ComposerSettings from "./ComposerSettings.vue";
 import QuestionCard from "./QuestionCard.vue";
-import { panels } from "./questions";
+import { questionsOpen } from "./questions";
 import Shelf from "./Shelf.vue";
 import { prefs } from "../../chatPrefs";
 import { LIMIT, keyAction, placeholder, recall, sendTitle, showsQueueHint } from "./compose";
@@ -80,7 +80,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
 <template>
   <div class="composer">
     <p v-if="c.error.value" class="oops" role="alert"><Icon name="info" :size="14" />{{ c.error.value }}</p>
-    <QuestionCard v-if="!panels[c.name]?.open" :chat="c" @gone="box?.focus({ preventScroll: true })" />
+    <QuestionCard v-if="!questionsOpen(c.name)" :chat="c" @gone="box?.focus({ preventScroll: true })" />
     <div class="stack" @dragover="over" @dragenter="over" @dragleave="leave" @drop="drop">
       <Shelf ref="shelf" :chat="c" />
       <div class="box" :class="{ dropping }" @click.self="box?.focus()">

@@ -54,9 +54,7 @@ describe("map dot grid", () => {
     // Vue Flow measures a node in its ResizeObserver (after layout, before paint); the relayout runs from that change with no
     // timer, writes the first frame of the move at once, and the lines read the same places the nodes are written from.
     const src = readFileSync(new URL("./components/AgentnetFiberMap.vue", import.meta.url), "utf8");
-    const hw = /watch\(heightSig, \(\) => \{([^\n]*)\}\);/.exec(src);
-    expect(hw).not.toBeNull();
-    expect(hw![1]).not.toMatch(/requestAnimationFrame|setTimeout|soon\(/);
+    expect(src).toContain("watch(heightSig, () => relayout());");
     expect(src).toContain("t0 = now ? at - MOVE : at + hold; tick(at);");
     expect(src).toContain("const box = (id: string): Place | null => cur.get(id) ?? null;");
   });
@@ -77,10 +75,16 @@ describe("map dot grid", () => {
     expect(src).toContain("if (dragging) { movingT = window.setTimeout(settle, 180); return; }");
   });
   // Owner, msg 10120: lines appeared before their cards. The card comes in first and leaves last.
-  test("a card comes in before its line draws, and a leaving line goes before its card", () => {
+  test("a card comes in as its line arrives (one draw for every case), and a leaving line goes before its card", () => {
     const src = readFileSync(new URL("./components/AgentnetFiberMap.vue", import.meta.url), "utf8");
-    // after load the line waits for its card; on load (7cd5db0) the map builds top down, the card arriving with its line
-    expect(src).toContain("draw(id, boot ? delay - DRAW + ARRIVE : delay + (reduce ? FADE : IN), boot);");
+    // the times are mapDraw.ts's for the first open and for a card that joins alike; all of a draw runs on one clock
+    expect(src).toContain("draw(id, after + (reduce ? t.card : t.line), t.lineMs)"); // each line its own time, by its length
+    expect(src).toContain("return pts && !reduce ? lineLen(pts) : undefined;"); // reduced motion: no line grows, so no length sets a time
+    expect(src).toContain("playTogether(anims,");
+    expect(src).not.toMatch(/depthOf|LEVEL|bootAt/);
+    // the layout first: a move ends before a new card draws, and a team's field never calls for a layout
+    expect(src).toContain("hold + (reduce ? 0 : MOVE)");
+    expect(src).toContain('vf.getNodes.value.filter((n) => n.data.k !== "field").map((n) => n.id + ":" + Math.round(n.dimensions.height * 2))');
     expect(src).toContain("UNDRAW = 180");
     expect(src).toMatch(/fm-gone>\*\)\{animation:fm-out \.2s [^}]* \.18s forwards\}/);
   });

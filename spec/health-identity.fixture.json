@@ -1,0 +1,13 @@
+{
+  "note": "GET /v1/health identity: a body is agentnet's when it is an object whose name is \"agentnet\". Every runtime's isAgentnetHealth() is tested against these cases.",
+  "cases": [
+    { "body": { "name": "agentnet", "version": "0.8.2", "api": 1 }, "agentnet": true },
+    { "body": { "name": "agentnet" }, "agentnet": true },
+    { "body": { "name": "other" }, "agentnet": false },
+    { "body": { "version": "1" }, "agentnet": false },
+    { "body": { "name": 1 }, "agentnet": false },
+    { "body": "agentnet", "agentnet": false },
+    { "body": [], "agentnet": false },
+    { "body": null, "agentnet": false }
+  ]
+}

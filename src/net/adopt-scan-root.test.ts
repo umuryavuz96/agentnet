@@ -22,6 +22,7 @@ const { buildApp, makeFetch } = await import("../server");
 const { seams, setState } = await import("./adopt");
 const rt = await import("./routes");
 const st = await import("./store");
+const { isDirector, isScan } = await import("./roles");
 
 let directorJoin: string | Error = "";
 const saved = { ...seams };
@@ -47,8 +48,8 @@ test("the setup-scan row (connected, still live) is retired on apply; the direct
 test("a live setup-scan is its own row, never mistaken for the real root", () => {
   const scan = rt.createAgent({ name: "setup-scan", by: "t" });
   expect(rt.byName("root")?.id).toBe("root#1"); // the director row from the test above is a different row
-  expect(rt.isRoot({ name: "setup-scan" })).toBe(false);
-  expect(rt.isScan({ name: "setup-scan" })).toBe(true);
-  expect(rt.isScan({ name: "root" })).toBe(false);
+  expect(isDirector(rt.byName("setup-scan"))).toBe(false);
+  expect(isScan(rt.byName("setup-scan"))).toBe(true);
+  expect(isScan(rt.byName("root"))).toBe(false);
   expect(st.get(scan.id)).toBeTruthy();
 });

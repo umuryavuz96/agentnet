@@ -3,6 +3,7 @@ import { REVIEW_QID, splitBlocks, type Block, type ReviewBlock, type Verdict } f
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
 import { aroundTool, type HookLive } from "./hooks";
+import { isDirectorName } from "../../director";
 
 export type Tone = "muted" | "pend" | "on" | "bad";
 export interface StateWord { text: string; tone: Tone; /** how long it has been working: "23 s" */ for?: string }
@@ -32,10 +33,10 @@ export function rowOf(agents: Record<string, AgentRow>, name: string): AgentRow 
   return all.find((a) => a.life !== "gone") ?? all[0];
 }
 
-/** The words of an empty chat (agentnet-mac ChatEmpty.words). Root never retires. */
+/** The words of an empty chat (agentnet-mac ChatEmpty.words). The director never retires. */
 export function emptyWords(terminal: boolean, agent: string, gone: boolean): { title: string; line: string } {
   if (terminal) return { title: "No terminal activity yet", line: `What ${agent} types and runs shows here, live.` };
-  return { title: "No messages yet", line: gone && agent !== "root" ? `${agent} is retired and left no messages.` : `Write below to message ${agent}.` };
+  return { title: "No messages yet", line: gone && !isDirectorName(agent) ? `${agent} is retired and left no messages.` : `Write below to message ${agent}.` };
 }
 
 /** A chat window covers itself when its agent has ended: the stream is on, knows some agents, and this one is gone. */
@@ -111,6 +112,13 @@ export function liveLine(rows: Row[], now: Now): LiveLine | null {
   if (live || !now.working || last?.type === "assistant") return null;
   if (!last) return { text: "Working", since: 0, mark };
   return { text: "Thinking", since: last.type === "work" ? last.items.at(-1)?.ts ?? last.at : last.at, mark };
+}
+
+/** Why a prompt waits in the queue (Send now), in the owner's words: what the agent runs now, else only that it is in a turn. */
+export function queuedWhy(_agent: string, a: Activity | null): string {
+  if (!a) return "Queued";
+  const what = a.hook ? `hook ${a.hook.names[0] ?? a.hook.event}${a.hook.names.length > 1 ? ` +${a.hook.names.length - 1}` : ""}` : a.text;
+  return `Queued · ${what}`;
 }
 
 /** What the owner said after each agent reply (null: nothing yet): a reply's choice buttons lock once it is answered. */

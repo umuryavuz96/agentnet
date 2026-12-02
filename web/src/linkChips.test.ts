@@ -70,7 +70,7 @@ describe("the hover card", () => {
     expect(withCard(pageCard(MAIL, "the mail"), { title: "Quarterly plan", status: "Unread", owner: "sam@example.com", mcp: true }, MAIL))
       .toMatchObject({ title: "Quarterly plan", state: { tone: "info", text: "Unread" }, rows: [["From", "sam@example.com"]] });
     const jira = "https://example.atlassian.net/browse/ABC-5";
-    const known = linkCard("jira", "ABC-5", "", jira, undefined, { title: "Old", status: "To Do", assignee: "Kim", priority: "high", kind: "story" });
+    const known = linkCard("ticket", "ABC-5", "", jira, undefined, { title: "Old", status: "To Do", assignee: "Kim", priority: "high", kind: "story" });
     expect(withCard(known, { title: "Fix it", status: "Done", owner: "Sam Doe", mcp: true }, jira))
       .toMatchObject({ head: "ABC-5", tag: "Story", title: "Fix it", state: { tone: "ok", text: "Done" }, rows: [["Priority", "High"], ["Assignee", "Sam Doe"]], line: null });
     expect(withCard(known, { title: "A page" }, jira)).toBe(known); // a page preview adds nothing

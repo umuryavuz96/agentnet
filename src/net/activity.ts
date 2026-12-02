@@ -8,11 +8,12 @@ import { join } from "node:path";
 import { redactText, stepTitle } from "./feed";
 import { externalHooks, listHooks, scriptOf } from "./hooks";
 import { nameOf, noteRun, usualOf } from "./hookRuns";
+import { noteSpanRun } from "./hookSpans";
 
 /** `block`: not a running thing, the last "no" of a hook (the map shows it until the next call or turn). */
-export interface Span { id: string; kind: "hook" | "tool" | "think" | "write" | "prepare" | "compact" | "block"; since: number; event?: string; tool?: string; file?: string; reason?: string }
+export interface Span { id: string; kind: "hook" | "tool" | "think" | "write" | "prepare" | "compact" | "block"; since: number; event?: string; tool?: string; use?: string; file?: string; reason?: string }
 /** The hooks that run: their names (the usually slowest first), that one's usual time, the event and the tool around it. */
-export interface HookLive { event: string; names: string[]; usualMs?: number; tool?: string }
+export interface HookLive { event: string; names: string[]; usualMs?: number; tool?: string; /** the tool call it runs around (tool_use_id), when the plugin said */ use?: string }
 export interface Line { kind: Span["kind"]; text: string; since: number; hook?: HookLive }
 /** What the map card says about hooks: one runs, or one said no. */
 export interface MapHook { live?: HookLive & { since: number }; block?: { name: string; reason: string; since: number } }
@@ -37,12 +38,15 @@ export function setActivity(agent: string, boot: string, seq: number, raw: unkno
   for (const s of (Array.isArray(raw) ? raw : []).slice(-SPANS_MAX) as Record<string, unknown>[]) {
     const id = str(s?.id, 120), since = Number(s?.since);
     if (!id || !KINDS.has(String(s.kind)) || !Number.isFinite(since)) continue;
-    spans.push({ id, kind: s.kind as Span["kind"], since, event: str(s.event, 40), tool: str(s.tool, 120), file: str(s.file, 80), ...(s.kind === "block" ? { reason: str(s.reason, 600) } : {}) });
+    spans.push({ id, kind: s.kind as Span["kind"], since, event: str(s.event, 40), tool: str(s.tool, 120), use: str(s.use, 120), file: str(s.file, 80), ...(s.kind === "block" ? { reason: str(s.reason, 600) } : {}) });
   }
   // a hook span that left has ended: with one name seen for it, that is one more run of that hook
   for (const o of was?.boot === boot ? was.spans : []) if (o.kind === "hook" && !spans.some((s) => s.id === o.id)) {
     const k = `${agent} ${boot} ${o.id}`, names = seen.get(k);
     if (names?.length === 1) noteRun(names[0]!, Date.now() - o.since, k);
+    // nobody looked while it ran: the hooks configured for the event and tool are the ones that ran
+    const ran = names?.length ? names : configuredFor(o.event ?? "", o.tool, knownHooks(null));
+    if (ran.length && o.use) noteSpanRun(agent, o.use, { id: k, event: o.event ?? "", names: ran, ...(o.tool ? { tool: o.tool } : {}), ms: Date.now() - o.since });
     seen.delete(k);
   }
   state.set(agent, { boot, seq, spans });
@@ -77,7 +81,7 @@ export function lineOf(spans: Span[], hookNames: (event: string) => string[]): L
     text = names.length ? `Hook: ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}` : `Running ${event} hooks`;
     const times = names.map(usualOf).filter((x): x is number => x !== undefined);
     const tool = /ToolUse/.test(event) ? spans.filter((x) => x.kind === "tool").at(-1)?.tool : undefined;
-    return { kind: s.kind, text, since: s.since, hook: { event, names, ...(times.length ? { usualMs: Math.max(...times) } : {}), ...(tool ? { tool } : {}) } };
+    return { kind: s.kind, text, since: s.since, hook: { event, names, ...(times.length ? { usualMs: Math.max(...times) } : {}), ...(tool ? { tool } : {}), ...(s.use ? { use: s.use } : {}) } };
   } else if (s.kind === "tool") text = toolWords(s, spans.filter((x) => x.kind === "tool"));
   else if (s.kind === "write") text = "Writing the reply";
   else if (s.kind === "prepare") text = `Preparing ${s.tool?.startsWith("mcp__") ? stepTitle(s.tool, {}) : s.tool}`;

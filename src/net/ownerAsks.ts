@@ -12,6 +12,7 @@ import { db, schema } from "../core/db";
 import { logEvent } from "../core/logger";
 import { redactText } from "./bgsum";
 import { jobsOf, type Evidence, type Job } from "./jobs";
+import { lightModel } from "./routing";
 import { ADMIN, byName, enqueueMessage, resolveTo, type AgentRow } from "./routes";
 import { ensureSchema as storeSchema, get } from "./store";
 
@@ -68,12 +69,14 @@ const ACK_RE = /^(ok|okay|oke|yes|yep|no|nope|evet|hay[ıi]r|tamam|thanks|thank 
 export const isChat = (text: string) => { const t = text.trim(); return t.length < 12 || ACK_RE.test(t) || !/[\p{L}]{2,}/u.test(t); };
 
 // ---------- config ----------
-export interface SourceCfg { name: string; glob: string; format: "telegram-channel" | "voice-prefix" }
+/** Channel names read from `<channel source="...">` tags unless a source lists its own (owner-sources.json `channels`). */
+export const DEFAULT_CHANNELS = ["telegram"];
+export interface SourceCfg { name: string; glob: string; format: "telegram-channel" | "voice-prefix"; /** a `<channel source>` must contain one of these */ channels?: string[] }
 export interface OwnerCfg { owner_user_id: string | null; sources: SourceCfg[]; daily_token_cap: number }
 export function ownerConfig(): OwnerCfg | null {
   let j: Record<string, unknown>; try { j = JSON.parse(readFileSync(join(dir("config"), "owner-sources.json"), "utf8")) as Record<string, unknown>; } catch { return null; }
   const sources = (Array.isArray(j.sources) ? j.sources : []).flatMap((s) => { const r = (s ?? {}) as Record<string, unknown>;
-    return typeof r.name === "string" && typeof r.glob === "string" && (r.format === "telegram-channel" || r.format === "voice-prefix") ? [{ name: r.name, glob: r.glob.replace(/^~(?=\/)/, homedir()), format: r.format } as SourceCfg] : []; });
+    return typeof r.name === "string" && typeof r.glob === "string" && (r.format === "telegram-channel" || r.format === "voice-prefix") ? [{ name: r.name, glob: r.glob.replace(/^~(?=\/)/, homedir()), format: r.format, channels: Array.isArray(r.channels) && r.channels.length && r.channels.every((c) => typeof c === "string" && c) ? r.channels as string[] : DEFAULT_CHANNELS } as SourceCfg] : []; });
   const cap = Number(j.daily_token_cap);
   return { owner_user_id: typeof j.owner_user_id === "string" ? j.owner_user_id : null, sources, daily_token_cap: Number.isFinite(cap) && cap > 0 ? cap : DEFAULT_CAP };
 }
@@ -88,14 +91,15 @@ const attr = (tag: string, k: string) => new RegExp(`\\b${k}="([^"]*)"`).exec(ta
 const textOf = (c: unknown): string | null => typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => (b as { type?: string; text?: string })?.type === "text" ? (b as { text: string }).text : "").join("\n") : null;
 export function parseLine(line: string, src: SourceCfg, owner: string | null): OwnerMsg[] {
   if (src.format === "telegram-channel") {
-    if (!line.includes("<channel") || !line.includes("telegram")) return [];
+    const channels = src.channels ?? DEFAULT_CHANNELS;
+    if (!line.includes("<channel") || !channels.some((c) => line.includes(c))) return [];
     let o: Record<string, unknown>; try { o = JSON.parse(line) as Record<string, unknown>; } catch { return []; }
     const content = o.type === "queue-operation" && o.operation === "enqueue" ? textOf(o.content) : o.type === "user" ? textOf((o.message as { content?: unknown } | undefined)?.content) : null;
     if (!content) return [];
     const out: OwnerMsg[] = [];
     for (const m of content.matchAll(/<channel\b([^>]*)>([\s\S]*?)<\/channel>/g)) {
       const tag = m[1]!, source = attr(tag, "source") ?? "";
-      if (!/telegram/.test(source)) continue;
+      if (!channels.some((c) => source.includes(c))) continue;
       const id = attr(tag, "message_id"), uid = attr(tag, "user_id"), ts = Date.parse(attr(tag, "ts") ?? "");
       if (!id || (owner && uid !== owner)) continue;
       out.push({ source: src.name, msgId: id, ts: Number.isFinite(ts) ? ts : Date.parse(String(o.timestamp)) || 0, text: unesc(m[2]!.trim()) });
@@ -155,7 +159,7 @@ List each concrete thing he asked for that no item covers. Ignore greetings, ton
 export const claudeModel: Model = async (system, input) => {
   const bin = process.env.AGENTNET_CLAUDE_BIN || "claude";
   try {
-    const p = Bun.spawn([bin, "-p", "--no-session-persistence", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--system-prompt", system, "--output-format", "json"],
+    const p = Bun.spawn([bin, "-p", "--no-session-persistence", "--model", lightModel(), "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--system-prompt", system, "--output-format", "json"],
       { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: { ...process.env, AGENTNET_AGENT: "", AGENTNET_URL: "", AGENTNET_TOKEN_FILE: "" } });
     const t = setTimeout(() => p.kill(), 40_000);
     const out = await new Response(p.stdout).text(); clearTimeout(t); await p.exited;

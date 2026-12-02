@@ -12,6 +12,7 @@ import ChatBlock from "./ChatBlock.vue";
 import FocusView from "./chat/FocusView.vue";
 import ChatSandbox from "./ChatSandbox.vue";
 import "./chat/chatText.css";
+import "../next/chat/Logos/logoSheetInstall";
 import { keysOf, renderMd } from "../md";
 import type { KeyMap } from "../chatLinks";
 import AgentMention from "./chat/AgentMention.vue";
@@ -59,8 +60,8 @@ const inner = ref<HTMLElement | null>(null);
 const full = ref(0);
 const long = computed(() => !!props.fold && full.value > FOLD + SLACK);
 let ro: ResizeObserver | null = null;
-// A path in the text is plain code until the service has the file under the agent's folder (chatMarkers.ts checkFileChips).
-const probe = (path: string) => fetch(fileUrl(props.from!, path) + "&lines=1&probe=1").then((r) => (r.ok ? r.json() : null)).then((j) => !!j?.found);
+// A path in the text is plain code until the service finds the file (recent working folders, project, home) (chatMarkers.ts checkFileChips).
+const probe = (path: string) => fetch(fileUrl(props.from!, path) + "&lines=1&probe=1").then((r) => (r.ok ? r.json() : null)).then((j) => (j?.found && typeof j.path === "string" ? (j.path as string) : null));
 const checkPaths = () => { if (props.from && inner.value) checkFileChips(inner.value, props.from, probe); };
 // Agent names in the text (agentMention.ts placeholders) get the live chip mounted in place. The v-html re-render on a feed
 // frame drops a placeholder: its chip is unmounted on the next update, so no watcher outlives its text.

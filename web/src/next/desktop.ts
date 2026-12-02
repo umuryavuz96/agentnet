@@ -34,6 +34,11 @@ export interface UpdateBridge {
   restart(): Promise<unknown>;
   onChange(cb: (s: AppUpdateState) => void): () => void;
 }
+/** The app's notifications, as desktop/src/notify.js reports them; a page that is not the main window's gets null. */
+export interface NotifyBridge {
+  state(): Promise<import("./pages/settings/notify").NotifyState | null>;
+  test(): Promise<(import("./pages/settings/notify").TestResult & { state?: import("./pages/settings/notify").NotifyState }) | null>;
+}
 /** `window.agentnetDesktop`, as desktop/src/preload.js makes it. */
 export interface Bridge {
   onMenu(cb: (e: MenuEvent) => void): () => void;
@@ -43,6 +48,8 @@ export interface Bridge {
   servers?: ServersBridge;
   /** an older app has none */
   update?: UpdateBridge;
+  /** an older app has none */
+  notify?: NotifyBridge;
   platform: string;
 }
 

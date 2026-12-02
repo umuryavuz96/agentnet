@@ -40,10 +40,10 @@ describe("root session name", () => {
     const w = await import("./windows");
     expect(w.isAgentSession("agentnet-root")).toBe(false);
     expect(w.isAgentSession("agentnet-a-1")).toBe(true);
-    expect(w.sessionOf("root")).toBe("agentnet-root");
+    expect(w.rootSession()).toBe("agentnet-root");
     process.env.AGENTNET_ROOT_SESSION = "main";
     const w2 = await import(`./windows?x=${1}` as string) as typeof w;
-    expect(w2.sessionOf("root")).toBe("main");
+    expect(w2.rootSession()).toBe("main");
     expect(w2.isAgentSession("main")).toBe(false);
     delete process.env.AGENTNET_ROOT_SESSION;
   });

@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const EVENTS = ["SessionStart", "SessionEnd", "Stop", "StopFailure", "SubagentStop", "PreCompact", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "PermissionRequest"] as const;
+/** Every hook event, in the order the pages list them. The only copy: the API sends it as `events`. */
+export const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop", "StopFailure", "SubagentStop", "PreCompact", "SessionEnd"] as const;
 /** Events whose matcher means something (a tool name regex). Every other event runs for every occurrence. */
 export const MATCHER_EVENTS: readonly string[] = ["PreToolUse", "PostToolUse", "PermissionRequest"];
 export type Risk = "blocks" | "writes" | "network" | "read-only";

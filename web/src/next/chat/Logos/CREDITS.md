@@ -1,7 +1,7 @@
 # Connector logos: source and licence per file
 
 Copied from the Mac app (`Sources/Chat/Logos`). Monochrome marks, drawn plain with no tile, tinted in each brand's
-colour (`brands.ts`); black marks use the text colour.
+colour (`brand` of its entry in `plugin/hooks/providers.ts`); black marks use the text colour.
 The marks are trademarks of their owners. They name the connector a tool call goes through, nothing else.
 Add one: put `connector-<key>.svg` here and list its source below.
 
