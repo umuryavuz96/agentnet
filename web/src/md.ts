@@ -31,13 +31,15 @@ function linkKeys(token: Tokens.Generic) {
   if (parts) token.tokens = parts.map((p) => (typeof p === "string" ? text(p) : { type: "link", raw: p.key, href: p.href, title: null, text: p.key, tokens: [text(p.key)] }));
 }
 
+let inCell = false;
 const marked = new Marked({ gfm: true, breaks: true });
 marked.use(markers);
 marked.use({ extensions: [mentionExt] });
 marked.use({
   walkTokens: (token) => linkKeys(token as Tokens.Generic),
   renderer: {
-    html({ text }: Tokens.HTML | Tokens.Tag) { return esc(text); },
+    // a literal <br> is a line break inside a table cell only; every other raw HTML stays text
+    html({ text }: Tokens.HTML | Tokens.Tag) { return inCell && /^<br\s*\/?>$/i.test(text) ? "<br>" : esc(text); },
     blockquote(this: Renderer, token: Tokens.Blockquote) {
       const c = parseCallout(token.text);
       if (!c) return Renderer.prototype.blockquote.call(this, token);
@@ -45,7 +47,9 @@ marked.use({
     },
     table(this: Renderer, token: Tokens.Table) { return `<div class="md-table">${Renderer.prototype.table.call(this, token)}</div>\n`; },
     tablecell(this: Renderer, token: Tokens.TableCell) {
-      const html = Renderer.prototype.tablecell.call(this, token);
+      inCell = true;
+      let html: string;
+      try { html = Renderer.prototype.tablecell.call(this, token); } finally { inCell = false; }
       return token.header ? html : html.replace(/^(<td[^>]*>)([\s\S]*)(<\/td>\n?)$/, (_: string, a: string, inner: string, z: string) => a + splitCell(inner) + z);
     },
     link(this: Renderer, { href, title, tokens }: Tokens.Link) {
@@ -95,7 +99,8 @@ export function mdCell(src: string, known: KeyMap = {}, links?: LinkLookup): str
   setMentionNames([]);
   keys = known;
   metaOf = links?.of ?? (() => undefined);
-  try { return splitCell(marked.parseInline(src, { async: false }) as string); } catch { return esc(src); }
+  inCell = true;
+  try { return splitCell(marked.parseInline(src, { async: false }) as string); } catch { return esc(src); } finally { inCell = false; }
 }
 
 const PURIFY = {

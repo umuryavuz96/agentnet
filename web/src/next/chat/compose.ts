@@ -2,11 +2,7 @@
 // what a key does, when a send stops the turn first, and the words in the box and on Send. Pure.
 import type { ChatPrefs } from "../../chatPrefs";
 
-export type Mode = "you" | "message";
-export const KINDS = ["info", "task", "question"] as const;
-export type Kind = (typeof KINDS)[number];
-
-export interface Turn { working: boolean; isRoot: boolean; mode: Mode }
+export interface Turn { working: boolean; isRoot: boolean }
 
 /** Return, Up and Down in the box. `browsing`: the box shows an earlier prompt. "send-now" stops the turn first. */
 export function keyAction(
@@ -25,9 +21,9 @@ export function keyAction(
 }
 
 /** Whether this send stops the running turn first: the owner's "Interrupt" setting, or ⌘Return while Return queues.
- *  Never for root, never for a message. */
+ *  Never for root. */
 export const cutsTurn = (t: Turn, busy: ChatPrefs["busy"], now: boolean): boolean =>
-  t.working && !t.isRoot && t.mode === "you" && (busy === "interrupt" || now);
+  t.working && !t.isRoot && (busy === "interrupt" || now);
 
 /** Walk the earlier prompts: `at` -1 is the draft. null: nothing further that way. */
 export function recall(history: readonly string[], at: number, draft: string, older: boolean): { at: number; text: string } | null {
@@ -36,24 +32,23 @@ export function recall(history: readonly string[], at: number, draft: string, ol
   return { at: next, text: next < 0 ? draft : history[next]! };
 }
 
-export function placeholder(off: string | null, mode: Mode, agent: string, t: Turn, busy: ChatPrefs["busy"]): string {
+export function placeholder(off: string | null, agent: string, t: Turn, busy: ChatPrefs["busy"]): string {
   if (off) return off;
-  if (mode === "message") return `Message ${agent} as root`;
   return cutsTurn(t, busy, false) ? `Message ${agent} (stops the turn first)` : `Message ${agent} as you`;
 }
 
 /** Why the box cannot send, or null (ComposerView.swift offLine). */
 export const offLine = (agent: string, gone: boolean): string | null => (gone ? `${agent} is closed` : null);
 
-export function sendTitle(mode: Mode, kind: Kind, sendKey: ChatPrefs["sendKey"], saving: boolean): string {
+export function sendTitle(sendKey: ChatPrefs["sendKey"], saving: boolean): string {
   if (saving) return "Saving the picture";
   const key = sendKey === "enter" ? "Return" : "⌘Return";
-  return mode === "you" ? `Send it as you (${key})` : `Send as a ${kind} message from root (${key})`;
+  return `Send it as you (${key})`;
 }
 
 /** Whether the hint "Return queues, ⌘Return sends now" applies. */
 export const showsQueueHint = (t: Turn, sendKey: ChatPrefs["sendKey"], busy: ChatPrefs["busy"]): boolean =>
-  t.working && !t.isRoot && t.mode === "you" && sendKey === "enter" && busy !== "interrupt";
+  t.working && !t.isRoot && sendKey === "enter" && busy !== "interrupt";
 
 /** The route takes 8 kB of text. */
 export const LIMIT = 8 * 1024;

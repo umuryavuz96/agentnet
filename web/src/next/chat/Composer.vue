@@ -20,7 +20,7 @@ const box = ref<HTMLTextAreaElement | null>(null), picker = ref<HTMLInputElement
 const settings = ref(false), dropping = ref(false);
 const canSend = computed(() => !c.off.value && !c.picsBusy.value && (!!c.text.value.trim() || c.pics.value.some((p) => !!p.path)));
 // with a question on the card, the box is the way to answer in other words
-const words = computed(() => (c.questions.value.length && !c.off.value && c.mode.value === "you" ? "Or type another answer" : placeholder(c.off.value, c.mode.value, c.name, c.turn.value, prefs.busy)));
+const words = computed(() => (c.questions.value.length && !c.off.value ? "Or type another answer" : placeholder(c.off.value, c.name, c.turn.value, prefs.busy)));
 const hint = computed(() => showsQueueHint(c.turn.value, prefs.sendKey, prefs.busy));
 
 // the box grows with its text up to 200, then scrolls
@@ -69,7 +69,7 @@ function paste(e: ClipboardEvent) {
   if (!files.length) return;
   e.preventDefault(); c.addPics(files);
 }
-const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files") && c.mode.value === "you" && !c.off.value;
+const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files") && !c.off.value;
 function over(e: DragEvent) { if (!hasFiles(e)) return; e.preventDefault(); dropping.value = true; }
 function leave(e: DragEvent) { if (!(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) dropping.value = false; }
 function drop(e: DragEvent) { if (!hasFiles(e)) return; e.preventDefault(); dropping.value = false; c.addPics([...e.dataTransfer!.files]); }
@@ -97,19 +97,19 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
         </ul>
         <textarea ref="box" v-model="c.text.value" rows="1" :disabled="!!c.off.value" :placeholder="words" :aria-label="`Message ${c.name}`" @keydown="onKey" @paste="paste" />
         <div class="bar">
-          <button type="button" class="ic pick" aria-label="Attach a picture" title="Attach a picture" :disabled="c.mode.value !== 'you' || !!c.off.value" @click="picker?.click()"><Icon name="image" :size="16" /></button>
+          <button type="button" class="ic pick" aria-label="Attach a picture" title="Attach a picture" :disabled="!!c.off.value" @click="picker?.click()"><Icon name="image" :size="16" /></button>
           <button ref="gear" type="button" class="ic" :class="{ on: settings }" aria-label="Composer settings" title="Composer settings" :aria-expanded="settings" aria-haspopup="dialog" @click="settings = !settings"><Icon name="sliders" :size="16" /></button>
           <input ref="picker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden @change="picked" />
           <span v-if="c.bytes.value" class="bytes" :class="{ bad: c.bytes.value > LIMIT }">{{ c.bytes.value }} of {{ LIMIT }} bytes</span>
           <span class="space" />
           <span v-if="hint" class="hint" title="Return queues, ⌘Return sends now">Return queues, ⌘Return sends now</span>
           <button v-if="canStop" type="button" class="round stop" :disabled="c.stopping.value" aria-label="Stop the current turn" title="Stop the current turn (⌘.)" @click="c.stop()"><i /></button>
-          <button type="button" class="round send" :class="{ ready: canSend }" :disabled="!canSend" :aria-label="sendTitle(c.mode.value, c.kind.value, prefs.sendKey, c.picsBusy.value)" :title="sendTitle(c.mode.value, c.kind.value, prefs.sendKey, c.picsBusy.value)" @click="send(false)"><Icon name="arrow-up" :size="16" /></button>
+          <button type="button" class="round send" :class="{ ready: canSend }" :disabled="!canSend" :aria-label="sendTitle(prefs.sendKey, c.picsBusy.value)" :title="sendTitle(prefs.sendKey, c.picsBusy.value)" @click="send(false)"><Icon name="arrow-up" :size="16" /></button>
         </div>
       </div>
     </div>
     <Popover :open="settings" :anchor="gear" :width="360" label="Composer settings" @close="settings = false">
-      <ComposerSettings v-model:mode="c.mode.value" v-model:kind="c.kind.value" :agent="c.name" :is-root="c.isRoot" />
+      <ComposerSettings :agent="c.name" :is-root="c.isRoot" />
     </Popover>
   </div>
 </template>
