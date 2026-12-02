@@ -16,7 +16,7 @@ const BACKOFF_MIN = 250, BACKOFF_MAX = 2000, POLL_WAIT = 25, LOOP_GRACE_MS = 150
 const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 // Caps come from what the host offers (capsOf), never from a version number: versions only drive the "older than recommended" line.
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */
-const PLUGIN_VERSION = "0.8.2";
+const PLUGIN_VERSION = "0.8.3";
 const olderThan = (v: string, min: string) => { const a = (/\d+(?:\.\d+){0,2}/.exec(v)?.[0] ?? "").split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) { const x = a[i] ?? 0; if (x !== b[i]) return x < b[i]!; } return false; };
 /** Does this host offer an event? Call it once with an argument that names nothing: a host without it throws a TypeError, and any other answer or error means it is there. (The engine only lets $ be spelled $.noun.event(...) at a call site, so a typeof read is refused.) */
 const offered = async (call: () => unknown) => { try { await call(); return true; } catch (e) { return !(e instanceof TypeError); } };
