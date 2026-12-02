@@ -2,6 +2,7 @@
 // whole map (first frame and every reconnect), `agent` is an RFC 7386 merge patch of one row, `gone` drops the row at
 // once, `msg` appends to the thread list, `ping` keeps the "stale" badge away. A real gap (data.prev is not the seq of
 // the last frame applied) closes and reopens the stream, which answers with a fresh `hello`. No polling anywhere.
+import { frames, onNewFrame } from "./frames";
 import { reactive, computed, watch } from "vue";
 import { api, url } from "./ui/api";
 import { directorState } from "./director";
@@ -137,6 +138,8 @@ let raf = 0;
 let users = 0;
 let tick: ReturnType<typeof setInterval> | undefined;
 
+onNewFrame((event) => es?.addEventListener(event, (e) => { try { enqueue({ event, data: JSON.parse((e as MessageEvent).data) }); } catch { /* malformed frame: ignored */ } }));
+
 function apply(f: Frame) {
   const d = f.data;
   net.lastFrameAt = Date.now();
@@ -163,6 +166,8 @@ function apply(f: Frame) {
     net.trailsReady++;
   } else if (f.event === "check") {
     putCheck(d as unknown as Check);
+  } else if (frames.has(f.event)) {
+    frames.get(f.event)!(d);
   } else if (f.event === "msg") {
     net.messages.push({ id: typeof d.id === "number" ? d.id : null, from: String(d.from), to: String(d.to), kind: String(d.kind ?? "info"), body: String(d.body ?? d.snippet ?? ""), at: Number(d.at) || Date.now(),
       subject: (d.subject as string | undefined) ?? null, reply_to: (d.reply_to as number | undefined) ?? null });
@@ -181,7 +186,7 @@ function enqueue(f: Frame) {
 
 function open() {
   es = new EventSource(url("v1/panel/stream"));
-  for (const ev of ["hello", "agent", "gone", "msg", "check", "trails-stats-ready", "ping"]) {
+  for (const ev of ["hello", "agent", "gone", "msg", "check", "trails-stats-ready", "ping", ...frames.keys()]) {
     es.addEventListener(ev, (e) => { try { enqueue({ event: ev, data: JSON.parse((e as MessageEvent).data) }); } catch { /* malformed frame: ignored */ } });
   }
   es.addEventListener("open", () => { net.connected = true; });

@@ -11,6 +11,8 @@ import Shelf from "./Shelf.vue";
 import { prefs } from "../../chatPrefs";
 import { LIMIT, keyAction, placeholder, recall, sendTitle, showsQueueHint } from "./compose";
 import type { ChatData } from "./useChat";
+import Chip from "../../components/chat/Chip.vue";
+import { drop as dropRef, held, referTarget } from "../../works/refer";
 
 const props = defineProps<{ chat: ChatData; /** the chat on screen: it takes ⌘. */ active: boolean }>();
 const c = props.chat;
@@ -18,7 +20,10 @@ const c = props.chat;
 const shelf = ref<InstanceType<typeof Shelf> | null>(null);
 const box = ref<HTMLTextAreaElement | null>(null), picker = ref<HTMLInputElement | null>(null), gear = ref<HTMLElement | null>(null);
 const settings = ref(false), dropping = ref(false);
-const canSend = computed(() => !c.off.value && !c.picsBusy.value && (!!c.text.value.trim() || c.pics.value.some((p) => !!p.path)));
+const refs = computed(() => held[c.name] ?? []);
+const canSend = computed(() => !c.off.value && !c.picsBusy.value && (!!c.text.value.trim() || c.pics.value.some((p) => !!p.path) || refs.value.length > 0));
+// the chat on screen is where "Refer in chat" puts its chip
+watch(() => props.active, (on) => { if (on) referTarget.agent = c.name; else if (referTarget.agent === c.name) referTarget.agent = null; }, { immediate: true });
 // with a question on the card, the box is the way to answer in other words
 const words = computed(() => (c.questions.value.length && !c.off.value ? "Or type another answer" : placeholder(c.off.value, c.name, c.turn.value, prefs.busy)));
 const hint = computed(() => showsQueueHint(c.turn.value, prefs.sendKey, prefs.busy));
@@ -88,6 +93,9 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
           <span v-if="c.nowError.value" class="bad" role="alert">{{ c.nowError.value }}</span>
           <button type="button" :disabled="c.nowing.value" title="Stop the current step and send the waiting messages" @click="c.sendNow()"><Icon name="arrow-up" :size="13" />Send now</button>
         </p>
+        <ul v-if="refs.length" class="refs" aria-label="References to send">
+          <li v-for="h in refs" :key="h.id"><Chip tone="ref" icon="clipboard-list" :text="h.label" /><button type="button" :aria-label="`Remove reference ${h.label}`" title="Remove" @click="dropRef(c.name, h.id)"><Icon name="x" :size="11" /></button></li>
+        </ul>
         <ul v-if="c.pics.value.length" class="pics" aria-label="Pictures to send">
           <li v-for="(p, n) in c.pics.value" :key="p.id" :class="{ up: !p.path && !p.error, no: p.error }" :title="p.error">
             <img :src="p.src" :alt="p.error ?? `Picture ${n + 1}`" />
@@ -125,6 +133,11 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
 .now button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-9);color:var(--an-ink);font:var(--an-font-button-sm);cursor:pointer}
 .now button:disabled{opacity:.5;cursor:default}
 .bad{color:var(--an-bad);font:var(--an-font-small)}
+.refs{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.refs li{display:inline-flex;align-items:center;gap:2px;max-width:100%;min-width:0}
+.refs li :deep(.cx-chip){min-width:0;max-width:100%}
+.refs button{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--an-muted);cursor:pointer}
+.refs button:hover{background:var(--an-ink-9);color:var(--an-ink)}
 .pics{display:flex;gap:8px;margin:0;padding:0;overflow-x:auto;list-style:none}
 .pics li{position:relative;flex:none;width:64px;height:64px;border-radius:var(--an-radius-field);overflow:hidden;box-shadow:inset 0 0 0 1px var(--an-ink-14)}
 .pics img{width:100%;height:100%;object-fit:cover}

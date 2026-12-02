@@ -2,6 +2,7 @@
 // /agentnet/stream: `hello` (full), `agent` (merge patch of one row), `gone` ({id, seq, prev, reason}), `msg`, `check` (an owner check created or resolved, whole row), `trails-stats-ready` (a trail stats recompute finished: reload GET /trails/stats), `ping`.
 // Every frame carries `id: <seq>` and `data.prev` (EventSource drops unknown fields). Phase 1 floor: `hello` on every
 // reconnect, no ring buffer. Panel auth (requireAuth on the api app), not the agent token.
+import { onWorksEvent, type WorksEvent } from "./works/events";
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { db } from "../core/db";
@@ -75,11 +76,13 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
     const pushMsg = (id: number) => { const row = messageRow(id); if (row) { queue.push({ event: "msg", data: row as unknown as Record<string, unknown>, seq: lastSeq() }); wake?.(); } };
     const pushCheck = (k: Check) => { queue.push({ event: "check", data: k as unknown as Record<string, unknown>, seq: lastSeq() }); wake?.(); };
     const pushReady = () => { queue.push({ event: "trails-stats-ready", data: {}, seq: lastSeq() }); wake?.(); };
-    const off = onPatch(push), offMsg = onMessage(pushMsg), offCheck = onCheck(pushCheck), offReady = onStatsReady(pushReady);
+    // Sidekick's two events (works/events.ts): emitted only while AGENTNET_WORKS is 1, so nothing changes otherwise
+    const pushWork = (e: WorksEvent) => { queue.push({ event: e.type, data: e as unknown as Record<string, unknown>, seq: lastSeq() }); wake?.(); };
+    const off = onPatch(push), offMsg = onMessage(pushMsg), offCheck = onCheck(pushCheck), offReady = onStatsReady(pushReady), offWorks = onWorksEvent(pushWork);
     // a paired device's stream ends when the owner revokes it: the app reconnects, gets 401 and pairs again
     let revoked = false; const device = deviceIdOf(bearer(c) ?? "");
     const offRevoke = device ? onRevoke((id) => { if (id === device) { revoked = true; wake?.(); } }) : () => {};
-    stream.onAbort(() => { off(); offMsg(); offCheck(); offReady(); offRevoke(); conns.delete(cid); trailsWatch.remove(cid); wake?.(); });
+    stream.onAbort(() => { off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); conns.delete(cid); trailsWatch.remove(cid); wake?.(); });
     const hello = snapshot(); prev = hello.seq;
     for (const [id, s] of Object.entries(hello.agents)) last.set(id, s as unknown as Record<string, unknown>);
     await stream.writeSSE({ id: String(hello.seq), event: "hello", data: JSON.stringify({ ...hello, prev: 0, cid }) });
@@ -91,6 +94,6 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
       while (queue.length) { const f = queue.shift()!; await stream.writeSSE({ id: String(f.seq), event: f.event, data: JSON.stringify({ ...f.data, seq: f.seq, prev }) }); prev = f.seq; }
       if (Date.now() - beat > 15_000) { await stream.writeSSE({ event: "ping", data: JSON.stringify({ at: Date.now(), prev }) }); beat = Date.now(); }
     }
-    off(); offMsg(); offCheck(); offReady(); offRevoke(); conns.delete(cid); trailsWatch.remove(cid);
+    off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); conns.delete(cid); trailsWatch.remove(cid);
   }));
 }

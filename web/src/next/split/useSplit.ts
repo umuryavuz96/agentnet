@@ -1,11 +1,11 @@
-// What the split shows now. It follows the shell's chat, but opening and closing beside a page, and switching to the
-// full chat and back, happen inside a view transition (Shell.vue names the page and the pane), so the pane moves and the
-// page box follows in the same frame. While the old picture is taken, the old state stays on screen: that is why this
-// holds its own copy. It also owns the full chat's keys (⌘⇧F, Esc).
-import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from "vue";
+// What the split shows now. It follows the shell's chat and the details panel, but a pane that goes stays on screen,
+// as it was, until its way out has run: that is why this holds its own copy. A pane that comes is on screen at once
+// and comes in by itself; both ways are one rule in split.css. Switching to the full chat and back happens inside a
+// view transition, and the old state stays while its old picture is taken. It also owns the full chat's keys (⌘⇧F, Esc).
+import { computed, nextTick, onBeforeUnmount, shallowRef, watch, type Ref } from "vue";
 import { toggleFull } from "../chat/windows";
 import { shell } from "../shell/state";
-import { fullKey, fullOf, fullSlides, paneWidth, slides, splitMode, type SplitMode } from "./split";
+import { fullKey, fullOf, fullSlides, leaves, paneWidth, splitMode, type SplitMode } from "./split";
 
 type Shown = { mode: SplitMode; agent: string; full: boolean | undefined; details: string | null; docked: boolean };
 
@@ -14,10 +14,12 @@ type Shown = { mode: SplitMode; agent: string; full: boolean | undefined; detail
  *  `holdsBoth` whether a chat and the panel fit together, so opening the chat keeps the panel. */
 type Input = { onAgents: boolean; room: number; details?: string | null; docked?: boolean; taken?: number; holdsBoth?: boolean };
 
-/** Marks the document while a split transition runs, so only then do the page and the pane move on their own. */
-const MARK = "an-vt-split", FULL_MARK = "an-vt-full";
+/** Marks the document while the full chat's transition runs, so only then does the pane move as a picture. */
+const FULL_MARK = "an-vt-full";
+const NONE = { pane: false, panel: false };
 
-export function useSplit(input: () => Input) {
+/** `root`: the split's own box. Its panes that go carry `data-leaving` there (`leaving` says which). */
+export function useSplit(input: () => Input, root: Ref<HTMLElement | null>) {
   /** the room the chat and the page share: a docked panel in `s` takes its width first */
   const chatRoom = (s: Pick<Shown, "details" | "docked">) => input().room - (s.docked && s.details ? input().taken ?? 0 : 0);
   const target = computed<Shown>(() => {
@@ -25,14 +27,13 @@ export function useSplit(input: () => Input) {
     const room = chatRoom({ details, docked });
     return { mode: splitMode(shell.chat, onAgents, room), agent: shell.chat?.agent ?? "", full: fullOf(shell.chat, onAgents, room), details, docked };
   });
-  const shown = shallowRef<Shown>(target.value);
-  let latest = 0, pending = false;
+  const shown = shallowRef<Shown>(target.value), leaving = shallowRef(NONE);
+  let latest = 0, pending = false, round = 0;
 
   function slide(mark: string, apply: () => void) {
     const doc = document as Document & { startViewTransition?: (cb: () => Promise<void>) => { finished: Promise<void>; ready: Promise<void> } };
     if (!doc.startViewTransition) { apply(); return; }
     const mine = ++latest;
-    doc.documentElement.classList.remove(MARK, FULL_MARK);
     doc.documentElement.classList.add(mark);
     pending = true;
     const t = doc.startViewTransition(async () => { pending = false; apply(); await nextTick(); });
@@ -60,10 +61,20 @@ export function useSplit(input: () => Input) {
       slide(FULL_MARK, apply);
       return;
     }
-    // a docked panel opening or closing slides like the chat; another agent in it changes in place
-    const panel = was.docked && next.docked && !was.details !== !next.details;
-    // while a transition still waits for its old picture, it applies the latest state itself
-    if ((slides(was.mode, next.mode) || panel) && input().onAgents) slide(MARK, apply); else if (!pending) apply();
+    // What is on screen and goes keeps its place and its contents; everything else is as asked, at once. A pane asked
+    // back on its way out is no longer marked, and turns round from where it is.
+    const now = shown.value, out = input().onAgents ? leaves(now, next) : NONE, mine = ++round;
+    if (!out.pane && !out.panel) {
+      leaving.value = NONE;
+      // while a transition still waits for its old picture, it applies the latest state itself
+      if (!pending) apply();
+      return;
+    }
+    shown.value = { ...next, ...(out.pane && { mode: now.mode, agent: now.agent, full: now.full }), ...(out.panel && { details: now.details, docked: now.docked }) };
+    leaving.value = out;
+    // the way out is whatever runs on the marked panes: nothing (no such motion in this browser) ends at once
+    void nextTick().then(() => Promise.allSettled([...(root.value?.querySelectorAll(":scope > [data-leaving]") ?? [])].flatMap((el) => el.getAnimations().map((a) => a.finished))))
+      .then(() => { if (mine === round) { leaving.value = NONE; apply(); } });
   });
 
   function key(e: KeyboardEvent) {
@@ -79,5 +90,5 @@ export function useSplit(input: () => Input) {
   /** the pane's width beside the page; a full chat keeps it, so the page under it does not resize */
   const room = computed(() => chatRoom(shown.value));
   const width = computed(() => (shown.value.mode === "both" || shown.value.full ? paneWidth(shell.splitWidth, room.value) : 0));
-  return { shown, width, room };
+  return { shown, leaving, width, room };
 }

@@ -6,6 +6,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/agent\/(tasks(?:\/\d+\/(?:start|done))?)$/, (m) => A + m[1]],
   [/^\/v1\/agent\/(plan|jobs|steps(?:\/done|\/\d+\/drop)?)$/, (m) => A + m[1]],
   [/^\/v1\/agent\/(agents(?:\/[a-z0-9-]+)?)$/, (m) => A + m[1]],
+  [/^\/v1\/agent\/(refs\/[A-Za-z0-9]{12}|works\/(?:capture|graph|draft)|source-read)$/, (m) => A + m[1]],
   [new RegExp(`^/v1/agent/(${TEAM})$`), (m) => A + m[1]],
   [/^\/v1\/admin\/(spawn|plan-spawn|despawn|trail\/inject|adopt\/(?:facts|report|apply))$/, (m) => A + m[1]],
   [/^\/v1\/admin\/(agents\/[a-z0-9-]+\/(?:placement|grade|asks\/\d+\/close))$/, (m) => A + m[1]],
@@ -16,6 +17,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/teams((?:\/[a-z0-9-]+(?:\/(?:archive|members|messages|tasks(?:\/\d+\/(?:start|done|claim))?))?)?)$/, (m) => "/api/v1/agentnet-panel/teams" + m[1]],
   [/^\/v1\/panel\/checks((?:\/\d+\/resolve)?)$/, (m) => "/api/v1/agentnet-panel/checks" + m[1]],
   [/^\/v1\/panel\/(goals(?:\/usage|\/\d+\/(?:missing|heart))?|items\/\d+\/mark)$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
+  [/^\/v1\/panel\/(works(?:\/usage|\/drafts|\/suggestions\/\d+\/(?:yes|no|undo)|\/\d+(?:\/(?:items|merge|split|draft(?:\/(?:action|close))?|graph(?:\/approve)?|pictures(?:\/\d+(?:\/(?:image|compare|mark|boxes(?:\/[^/]{1,200}(?:\/match)?)?))?)?))?)?|refs(?:\/[A-Za-z0-9]{12}(?:\/crop)?)?|projects\/sources)$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
   [/^\/v1\/panel\/trails\/(search|stats)$/, (m) => "/api/v1/trails/" + m[1]],
   [/^\/v1\/panel\/(bgjobs(?:\/[A-Za-z0-9._-]+(?:\/file)?)?)$/, (m) => "/api/v1/" + m[1]],
   [/^\/v1\/panel\/(arsenal(?:\/(?:agent|roles))?)$/, (m) => "/api/v1/" + m[1]],
@@ -64,6 +66,11 @@ export const V1_PATHS: string[] = [
   "/v1/panel/teams/{id}/tasks/{tid}/{op}",
   "/v1/panel/checks", "/v1/panel/checks/{id}/resolve", "/v1/panel/goals", "/v1/panel/goals/usage", "/v1/panel/goals/{id}/missing", "/v1/panel/goals/{id}/heart", "/v1/panel/items/{id}/mark",
   "/v1/panel/trails/search", "/v1/panel/trails/stats",
+  "/v1/panel/works", "/v1/panel/works/usage", "/v1/panel/works/{id}", "/v1/panel/works/{id}/{op}", "/v1/panel/works/{id}/items", "/v1/panel/works/suggestions/{id}/{op}",
+  "/v1/panel/works/{id}/pictures", "/v1/panel/works/{id}/pictures/{pid}", "/v1/panel/works/{id}/pictures/{pid}/image", "/v1/panel/works/{id}/pictures/{pid}/compare", "/v1/panel/works/{id}/pictures/{pid}/mark",
+  "/v1/panel/works/{id}/pictures/{pid}/boxes", "/v1/panel/works/{id}/pictures/{pid}/boxes/{key}", "/v1/panel/works/{id}/pictures/{pid}/boxes/{key}/match",
+  "/v1/panel/works/{id}/graph", "/v1/panel/works/{id}/graph/approve", "/v1/panel/works/drafts", "/v1/panel/works/{id}/draft", "/v1/panel/works/{id}/draft/action", "/v1/panel/works/{id}/draft/close", "/v1/panel/refs", "/v1/panel/refs/{id}", "/v1/panel/refs/{id}/crop", "/v1/panel/projects/sources",
+  "/v1/agent/refs/{id}", "/v1/agent/works/capture", "/v1/agent/works/graph", "/v1/agent/works/draft", "/v1/agent/source-read",
   "/v1/panel/summary", "/v1/panel/bgjobs", "/v1/panel/bgjobs/{id}", "/v1/panel/bgjobs/{id}/file",
   "/v1/panel/arsenal", "/v1/panel/arsenal/agent", "/v1/panel/arsenal/roles", "/v1/panel/brains", "/v1/panel/brains/import", "/v1/panel/evals", "/v1/panel/routing", "/v1/panel/compact", "/v1/panel/thinking", "/v1/panel/stop-lines", "/v1/panel/hooks",
   "/v1/panel/hooks/nodes", "/v1/panel/hooks/stream", "/v1/panel/hooks/fires", "/v1/panel/hooks/{id}/enabled", "/v1/panel/hooks/rollback", "/v1/panel/hooks/templates", "/v1/panel/hooks/install", "/v1/panel/hooks/install-set", "/v1/panel/hooks/{id}",
@@ -78,7 +85,7 @@ export const V1_PATHS: string[] = [
 
 /** Legacy panel paths that change state. They are open to the page, so the server makes them root only (access.ts rootOnly). */
 export const isPanelWrite = (method: string, path: string): boolean =>
-  (method === "POST" || method === "PUT") && (
+  (method === "POST" || method === "PUT" || method === "PATCH") && (
     /^\/api\/v1\/agentnet\/(agents\/[a-z0-9-]+\/(message|open|close|stop|despawn|run-schedule|prompt|send-now|image|mcp|permission|answer|reload|restart)|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/.test(path) ||
     path.startsWith("/api/v1/agentnet-panel/") ||
     path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path === "/api/v1/agent-thinking" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));

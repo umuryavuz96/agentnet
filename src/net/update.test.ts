@@ -226,6 +226,11 @@ describe("mount (T22)", () => {
     expect(toLegacy("/v1/panel/update/other")).toBeNull();
     expect(V1_PATHS.filter((p) => p.startsWith("/v1/panel/update"))).toHaveLength(4);
   });
+  test("a Sidekick reference and its crop map to the panel refs routes", () => {
+    expect(toLegacy("/v1/panel/refs/AbCdEfGhIjKl")).toBe("/api/v1/agentnet-panel/refs/AbCdEfGhIjKl");
+    expect(toLegacy("/v1/panel/refs/AbCdEfGhIjKl/crop")).toBe("/api/v1/agentnet-panel/refs/AbCdEfGhIjKl/crop");
+    expect(V1_PATHS).toContain("/v1/panel/refs/{id}/crop");
+  });
   test("isPanelWrite: the two POSTs, not the reads", () => {
     expect(isPanelWrite("POST", "/api/v1/agent-update/run")).toBe(true);
     expect(isPanelWrite("POST", "/api/v1/agent-update/check")).toBe(true);

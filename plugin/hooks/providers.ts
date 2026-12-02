@@ -42,6 +42,7 @@ export interface ProviderDef {
   /** another provider's server reads this one */ servedBy?: string;
   /** the claude.ai connector name, asked for before the session has met it */ connector?: string;
   tools?: ToolDef[];
+  /** more read-only MCP tools a Sidekick source may call through SourceIO.read; `tools` names are allowed too */ reads?: string[];
   /** the card of an MCP answer's data */ card?: (data: unknown) => Card | null;
   /** what the card calls the person on it; default "Owner" */ ownerLabel?: string;
 }
@@ -113,7 +114,7 @@ export const PROVIDERS: ProviderDef[] = [
   },
   { id: "atlassian", brand: "#2684FF", aliases: ["jiraconfluence"] },
   {
-    id: "figma", label: "Figma", brand: "#F24E1E", hosts: ["figma.com"], assetHosts: ["figma.com"], servers: ["figma"], connector: "claude.ai Figma",
+    id: "figma", label: "Figma", brand: "#F24E1E", hosts: ["figma.com"], assetHosts: ["figma.com"], servers: ["figma"], connector: "claude.ai Figma", reads: ["get_screenshot"],
     parse: (u) => {
       const [what = "", file = "", slugSeg] = u.seg;
       if (!/^(design|file|proto|board|slides|make|site|deck)$/.test(what) || !file) return null;

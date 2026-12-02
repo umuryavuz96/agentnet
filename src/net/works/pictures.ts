@@ -1,0 +1,276 @@
+// Pictures of a work and their boxes, with versions (docs/plans/sidekick-plan.md 2 and 3). A picture is one frame of a work, kept
+// under one id for every version; a version is a hash of its node tree (or of its bytes when there is no tree). Old versions and
+// their boxes stay, so an old reference still resolves. Job 3 has no compare: every box is unchecked and no per cent exists.
+// Names no product: a source hands a tree and a picture; the vision path hands rectangles.
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { dir } from "../../core/config";
+import { db } from "../../core/db";
+import { sniff } from "../imageType";
+import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
+import type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
+export type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
+import { addWorksDdl } from "./schema";
+import type { Ref } from "./model";
+import { cropPng, decodePng, encodePng, resizePng } from "./png";
+import type { RefKindDef } from "./refs";
+import { addItem, ensureSchema, itemsOf } from "./store";
+
+export const PICTURE_DDL = [
+  `CREATE TABLE IF NOT EXISTS work_pictures (id INTEGER PRIMARY KEY AUTOINCREMENT, work_id INTEGER NOT NULL, source TEXT NOT NULL, source_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'design',
+     name TEXT NOT NULL, page_json TEXT, ord INTEGER NOT NULL DEFAULT 0, links_json TEXT, at INTEGER NOT NULL, UNIQUE (work_id, source, source_id, role))`,
+  `CREATE TABLE IF NOT EXISTS work_picture_versions (picture_id INTEGER NOT NULL, version_id TEXT NOT NULL, at INTEGER NOT NULL, source_version TEXT, w INTEGER NOT NULL, h INTEGER NOT NULL,
+     file TEXT, tree_file TEXT, box_origin TEXT NOT NULL, PRIMARY KEY (picture_id, version_id))`,
+  `CREATE TABLE IF NOT EXISTS work_boxes (picture_id INTEGER NOT NULL, version_id TEXT NOT NULL, key TEXT NOT NULL, node_id TEXT, parent_key TEXT, x INTEGER NOT NULL, y INTEGER NOT NULL,
+     w INTEGER NOT NULL, h INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 1,
+     ignored INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (picture_id, version_id, key))`,
+];
+addWorksDdl(...PICTURE_DDL);
+
+/** The two widths made once per version: the grid print and the strip / flow node. The overview never loads a full picture. */
+export const THUMB_WIDTHS = [168, 528] as const;
+export const FRAME_KIND = "design-frame";
+
+
+interface PicRow { id: number; work_id: number; source: string; source_id: string; role: string; name: string; page_json: string | null; ord: number; at: number }
+interface VerRow { picture_id: number; version_id: string; at: number; source_version: string | null; w: number; h: number; file: string | null; tree_file: string | null; box_origin: Version["boxOrigin"] }
+interface BoxRow { key: string; node_id: string | null; parent_key: string | null; x: number; y: number; w: number; h: number; kind: string; name: string; text: string; origin: Box["origin"]; confidence: number; ignored: number }
+const picOf = (r: PicRow): Picture => ({ id: r.id, workId: r.work_id, source: r.source, sourceId: r.source_id, role: r.role, name: r.name, page: r.page_json ? JSON.parse(r.page_json) : null, order: r.ord, at: r.at });
+const verOf = (r: VerRow): Version => ({ id: r.version_id, pictureId: r.picture_id, at: r.at, sourceVersion: r.source_version, w: r.w, h: r.h, file: r.file, treeFile: r.tree_file, boxOrigin: r.box_origin });
+const boxOf = (r: BoxRow): Box => ({ key: r.key, nodeId: r.node_id, parentKey: r.parent_key, x: r.x, y: r.y, w: r.w, h: r.h, kind: r.kind as BoxKind, name: r.name, text: r.text, origin: r.origin, confidence: r.confidence, ignored: !!r.ignored });
+
+let root: string | null = null;
+/** Tests keep pictures in a temp folder; null puts the data folder back. */
+export const setPicturesRoot = (r: string | null) => { root = r; };
+const folder = (pid: number) => join(root ?? dir("data"), "work-pictures", String(pid));
+const overlapShare = (a: Rect, b: Rect) => {
+  const iw = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), ih = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return iw > 0 && ih > 0 ? (iw * ih) / Math.min(a.w * a.h, b.w * b.h) : 0;
+};
+
+export const pictureById = (pid: number): Picture | null => { ensureSchema(); const r = db().query("SELECT * FROM work_pictures WHERE id = ?").get(pid) as PicRow | null; return r ? picOf(r) : null; };
+export const versionsOf = (pid: number): Version[] => (ensureSchema(), (db().query("SELECT * FROM work_picture_versions WHERE picture_id = ? ORDER BY at, rowid").all(pid) as VerRow[]).map(verOf));
+export const versionOf = (pid: number, vid: string): Version | null => { ensureSchema(); const r = db().query("SELECT * FROM work_picture_versions WHERE picture_id = ? AND version_id = ?").get(pid, vid) as VerRow | null; return r ? verOf(r) : null; };
+export const latestVersion = (pid: number): Version | null => versionsOf(pid).at(-1) ?? null;
+export const boxesOf = (pid: number, vid: string): Box[] => (ensureSchema(), (db().query("SELECT * FROM work_boxes WHERE picture_id = ? AND version_id = ? ORDER BY ord, rowid").all(pid, vid) as BoxRow[]).map(boxOf));
+
+function writeBoxes(pid: number, vid: string, boxes: Box[]) {
+  db().run("DELETE FROM work_boxes WHERE picture_id = ? AND version_id = ?", [pid, vid]);
+  const q = db().query("INSERT INTO work_boxes (picture_id, version_id, key, node_id, parent_key, x, y, w, h, kind, name, text, origin, confidence, ignored, ord) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  boxes.forEach((b, i) => q.run(pid, vid, b.key, b.nodeId, b.parentKey, b.x, b.y, b.w, b.h, b.kind, b.name, b.text ?? "", b.origin, b.confidence ?? 1, b.ignored ? 1 : 0, i));
+}
+
+const newKey = (pid: number) => `${pid}:b${randomBytes(4).toString("hex")}`;
+/** Vision boxes for a picture: a box that overlaps an earlier vision box by more than half keeps that box's key; one that lies on an
+ *  owner box is dropped (the owner's box wins). */
+function visionBoxes(pid: number, vision: VisionBox[], before: Box[]): Box[] {
+  const owner = before.filter((b) => b.origin === "owner"), old = before.filter((b) => b.origin === "vision"), used = new Set<string>();
+  const out: Box[] = [];
+  for (const v of vision) {
+    if (owner.some((o) => overlapShare(o, v) > 0.5)) continue;
+    const prev = old.find((o) => !used.has(o.key) && overlapShare(o, v) > 0.5);
+    const key = prev?.key ?? newKey(pid);
+    used.add(key);
+    out.push({ key, nodeId: null, parentKey: null, x: v.x, y: v.y, w: v.w, h: v.h, kind: v.kind, name: v.name, text: "", origin: "vision", confidence: v.confidence, ignored: false });
+  }
+  return [...owner, ...out];
+}
+
+export interface FrameIn { workId: number; source: string; sourceId: string; role?: string; name: string; page?: Page; order?: number }
+export interface FrameContent { tree: DesignNode | null; image: Uint8Array | null; sourceVersion?: string; vision?: VisionBox[] }
+
+/** Stores what a source read for one frame. A version that is already the latest changes nothing; a new one writes the picture,
+ *  its thumbnails, the tree and the boxes, and keeps the owner's boxes of the version before. */
+export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } = {}): { picture: Picture; version: Version; isNew: boolean } {
+  ensureSchema();
+  const now = opts.now ?? Date.now(), role = f.role ?? "design";
+  db().run(`INSERT INTO work_pictures (work_id, source, source_id, role, name, page_json, ord, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (work_id, source, source_id, role) DO UPDATE SET name = excluded.name, page_json = excluded.page_json, ord = excluded.ord`,
+    [f.workId, f.source, f.sourceId, role, f.name, f.page ? JSON.stringify(f.page) : null, f.order ?? 0, now]);
+  const picture = picOf(db().query("SELECT * FROM work_pictures WHERE work_id = ? AND source = ? AND source_id = ? AND role = ?").get(f.workId, f.source, f.sourceId, role) as PicRow);
+  const vid = c.tree ? treeHash(c.tree) : createHash("sha256").update(c.image ?? new Uint8Array()).digest("hex").slice(0, 16);
+  const prev = latestVersion(picture.id);
+  if (prev?.id === vid) return { picture, version: prev, isNew: false };
+  const old = versionOf(picture.id, vid);
+  if (old) { // back to a version seen before: make it the latest again
+    db().run("UPDATE work_picture_versions SET at = ? WHERE picture_id = ? AND version_id = ?", [now, picture.id, vid]);
+    return { picture, version: versionOf(picture.id, vid)!, isNew: true };
+  }
+  const d = folder(picture.id);
+  mkdirSync(d, { recursive: true });
+  const raster = c.image ? decodePng(c.image) : null;
+  const w = raster?.w ?? c.tree?.w ?? 0, h = raster?.h ?? c.tree?.h ?? 0;
+  let file: string | null = null;
+  const kind = c.image ? sniff(c.image) : null;
+  if (c.image && kind) {
+    file = join(d, `${vid}.${kind}`);
+    writeFileSync(file, c.image, { mode: 0o600 });
+    if (raster) for (const tw of THUMB_WIDTHS) writeFileSync(join(d, `${vid}.w${tw}.png`), encodePng(resizePng(raster, tw)), { mode: 0o600 });
+  }
+  let treeFile: string | null = null;
+  if (c.tree) { treeFile = join(d, `${vid}.tree.json`); writeFileSync(treeFile, JSON.stringify(c.tree), { mode: 0o600 }); }
+  const before = prev ? boxesOf(picture.id, prev.id) : [];
+  const origin: Version["boxOrigin"] = c.tree ? "tree" : c.vision ? "vision" : "owner";
+  const boxes = c.tree ? treeToBoxes(c.tree, { w, h }, String(picture.id)) : c.vision ? visionBoxes(picture.id, c.vision, before) : before.filter((b) => b.origin === "owner");
+  db().run("INSERT INTO work_picture_versions (picture_id, version_id, at, source_version, w, h, file, tree_file, box_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [picture.id, vid, now, c.sourceVersion ?? null, w, h, file, treeFile, origin]);
+  writeBoxes(picture.id, vid, boxes);
+  return { picture, version: versionOf(picture.id, vid)!, isNew: true };
+}
+
+/** "Mark again" on a picture marked from a picture: new vision boxes for the latest version; the owner's boxes stay as they are. */
+export function markAgain(pid: number, vision: VisionBox[]): Box[] | null {
+  const v = latestVersion(pid);
+  if (!v) return null;
+  const boxes = visionBoxes(pid, vision, boxesOf(pid, v.id));
+  writeBoxes(pid, v.id, boxes);
+  db().run("UPDATE work_picture_versions SET box_origin = 'vision' WHERE picture_id = ? AND version_id = ? AND box_origin = 'owner'", [pid, v.id]);
+  return boxes;
+}
+
+/** The owner moves, resizes, renames, confirms or leaves out a box of the latest version. A tree box is exact: it can only be left
+ *  out or confirmed, never moved. Null when there is no such box or the edit is not allowed. */
+export function editBox(pid: number, key: string, patch: OwnerPatch): Box | null {
+  const v = latestVersion(pid);
+  if (!v) return null;
+  const boxes = boxesOf(pid, v.id), i = boxes.findIndex((b) => b.key === key);
+  if (i < 0) return null;
+  const b = boxes[i]!;
+  const moves = (["x", "y", "w", "h", "name"] as const).some((k) => patch[k] !== undefined);
+  if (b.origin === "tree") {
+    if (moves) return null;
+    if (patch.ignored !== undefined) b.ignored = patch.ignored;
+    boxes[i] = b;
+  } else boxes[i] = applyOwnerEdit(b, patch, { w: v.w, h: v.h });
+  writeBoxes(pid, v.id, boxes);
+  return boxes[i]!;
+}
+export function addOwnerBox(pid: number, r: Rect, meta: { name?: string; kind?: BoxKind } = {}): Box | null {
+  const v = latestVersion(pid);
+  if (!v || !(r.w > 0 && r.h > 0)) return null;
+  const box = applyOwnerEdit({ key: newKey(pid), nodeId: null, parentKey: null, x: 0, y: 0, w: 1, h: 1, kind: meta.kind ?? "group", name: meta.name ?? "", text: "", origin: "owner", confidence: 1, ignored: false },
+    { x: r.x, y: r.y, w: r.w, h: r.h, ...(meta.name !== undefined ? { name: meta.name } : {}) }, { w: v.w, h: v.h });
+  writeBoxes(pid, v.id, [...boxesOf(pid, v.id), box]);
+  return box;
+}
+
+/** The stored picture of a version, or one of its thumbnails. */
+export function imageFile(pid: number, vid: string, width?: number): string | null {
+  const v = versionOf(pid, vid);
+  if (!v?.file) return null;
+  if (!width) return v.file;
+  const tw = THUMB_WIDTHS.find((t) => t >= width) ?? THUMB_WIDTHS.at(-1)!, p = join(folder(pid), `${vid}.w${tw}.png`);
+  return existsSync(p) ? p : v.file;
+}
+/** Cuts a rectangle out of a version's picture and keeps it; the path, or null when the picture is not a PNG or the rect misses it. */
+export function cropFile(pid: number, vid: string, r: Rect): string | null {
+  const v = versionOf(pid, vid);
+  if (!v?.file) return null;
+  const raster = decodePng(readFileSync(v.file)), cut = raster && cropPng(raster, r);
+  if (!cut) return null;
+  const d = join(folder(pid), "crops");
+  mkdirSync(d, { recursive: true });
+  const p = join(d, `${vid}-${Math.round(r.x)}-${Math.round(r.y)}-${Math.round(r.w)}-${Math.round(r.h)}.png`);
+  if (!existsSync(p)) writeFileSync(p, encodePng(cut), { mode: 0o600 });
+  return p;
+}
+
+// ---------- source reads: the last failure of a work's design reads, for the footer line ----------
+const reads = new Map<number, { note: string | null; at: number; okAt: number | null }>();
+/** A read of a work's source ended: null when it worked, else why not (the frames keep their last picture and boxes). */
+export function noteRead(workId: number, failure: string | null, now = Date.now()) {
+  const was = reads.get(workId);
+  reads.set(workId, failure ? { note: failure, at: now, okAt: was?.okAt ?? null } : { note: null, at: now, okAt: now });
+}
+/** One footer line when the design source could not be read, with the time of the last good read; else null. */
+export function pictureNote(workId: number): string | null {
+  const r = reads.get(workId);
+  if (!r?.note) return null;
+  const t = r.okAt ? ` Pictures are from ${new Date(r.okAt).toTimeString().slice(0, 5)}.` : "";
+  const why = r.note.startsWith("source not reachable: ") ? `Design source not reachable: ${r.note.slice(22)}` : r.note.charAt(0).toUpperCase() + r.note.slice(1);
+  return `${why}.${t}`;
+}
+
+// ---------- membership (items of kind design-frame, append-only) ----------
+export function setMembership(workId: number, pid: number, state: Membership, by: "owner" | "source" | "agent", ref?: Ref, reason?: string) {
+  const p = pictureById(pid);
+  if (!p) return;
+  addItem(workId, { kind: FRAME_KIND, text: p.name, state, by: by === "source" ? "source" : by, data: { picture: pid, ...(reason ? { reason } : {}) },
+    ref: ref ?? { kind: "design-node", source: p.source, target: { work: String(workId), picture: String(pid) }, label: p.name } });
+}
+/** The last membership line per picture. */
+export function membershipOf(workId: number): Map<number, { state: Membership; by: string; reason: string | null; at: number }> {
+  const m = new Map<number, { state: Membership; by: string; reason: string | null; at: number }>();
+  for (const i of itemsOf(workId)) if (i.kind === FRAME_KIND && typeof i.data.picture === "number")
+    m.set(i.data.picture, { state: i.state as Membership, by: i.by, reason: typeof i.data.reason === "string" ? i.data.reason : null, at: i.at });
+  return m;
+}
+
+// ---------- what the panel reads ----------
+const countsOf = (boxes: Box[]): Counts => ({ match: 0, differ: 0, missing: 0, unchecked: boxes.filter((b) => !b.ignored).length, extra: 0, ignored: boxes.filter((b) => b.ignored).length });
+/** match / (match + differ + missing + unchecked); null while nothing was compared (job 3: always). */
+export const percentOf = (c: Counts): number | null => (c.match + c.differ + c.missing === 0 ? null : Math.round((100 * c.match) / (c.match + c.differ + c.missing + c.unchecked)));
+const base = (workId: number, pid: number) => `/v1/panel/works/${workId}/pictures/${pid}`;
+
+
+function changeOf(pid: number) {
+  const vs = versionsOf(pid);
+  if (vs.length < 2) return null;
+  const now = vs.at(-1)!, was = vs.at(-2)!, d = diffBoxes(boxesOf(pid, was.id), boxesOf(pid, now.id));
+  return { changed: d.changed.length, gone: d.gone.length, added: d.added.length, noticedAt: now.at, sinceAt: was.at, keys: new Set(d.changed.map((b) => b.key)), goneBoxes: d.gone };
+}
+
+/** The Frames level: every tracked and suggested frame of a work, with its counts; no boxes. */
+export function overview(workId: number): Overview {
+  ensureSchema();
+  const member = membershipOf(workId), frames: FrameSummary[] = [];
+  const pics = (db().query("SELECT * FROM work_pictures WHERE work_id = ? AND role = 'design' ORDER BY ord, id").all(workId) as PicRow[]).map(picOf);
+  for (const p of pics) {
+    const m = member.get(p.id), v = latestVersion(p.id);
+    if (!m || m.state === "removed" || !v) continue;
+    const counts = countsOf(boxesOf(p.id, v.id)), ch = changeOf(p.id), u = `${base(workId, p.id)}/image?version=${v.id}`;
+    frames.push({
+      id: p.id, sourceId: p.sourceId, name: p.name, page: p.page, order: p.order, size: { w: v.w, h: v.h }, thumbUrl: `${u}&width=168`, stripUrl: `${u}&width=528`, imageUrl: u,
+      version: { id: v.id, at: v.at }, compared: null, stale: false, changedCount: ch ? ch.changed + ch.gone + ch.added : 0, counts, percent: percentOf(counts),
+      membership: { state: m.state, by: m.by, reason: m.reason }, appScreen: null, boxOrigin: v.boxOrigin, links: [],
+    });
+  }
+  frames.sort((a, b) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id);
+  const tracked = frames.filter((f) => f.membership.state === "tracked");
+  const counts = tracked.reduce<Counts>((s, f) => ({ match: s.match + f.counts.match, differ: s.differ + f.counts.differ, missing: s.missing + f.counts.missing, unchecked: s.unchecked + f.counts.unchecked, extra: s.extra + f.counts.extra, ignored: s.ignored + f.counts.ignored }),
+    { match: 0, differ: 0, missing: 0, unchecked: 0, extra: 0, ignored: 0 });
+  const pages = [...new Map(frames.filter((f) => f.page).map((f) => [f.page!.id, f.page!])).values()].sort((a, b) => a.order - b.order);
+  return { frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length };
+}
+
+/** The Frame level: one frame's latest version with its boxes, what changed since the version before, and how many are uncertain. */
+export function frameView(workId: number, pid: number): FrameView | null {
+  const p = pictureById(pid), v = p && p.workId === workId ? latestVersion(pid) : null;
+  if (!p || !v) return null;
+  const ch = changeOf(pid), boxes = boxesOf(pid, v.id);
+  const views: BoxView[] = boxes.map((b) => ({ ...b, changed: !!ch?.keys.has(b.key), state: b.ignored ? "ignored" : "unchecked", uncertain: b.origin === "vision" && b.confidence < UNCERTAIN && !b.ignored }));
+  const counts = countsOf(boxes), { file: _f, treeFile: _t, ...version } = v;
+  return {
+    picture: p, version, imageUrl: `${base(workId, pid)}/image?version=${v.id}`, boxes: views, gone: ch?.goneBoxes ?? [], counts, percent: percentOf(counts), boxOrigin: v.boxOrigin,
+    uncertain: views.filter((b) => b.uncertain).length, change: ch ? { changed: ch.changed, gone: ch.gone, added: ch.added, noticedAt: ch.noticedAt, sinceAt: ch.sinceAt } : null,
+  };
+}
+
+// ---------- references: design-node (a box) and crop (a dragged rectangle) ----------
+const rectOfRef = (ref: Ref): Rect | null => (ref.selector?.type === "rect" ? { x: ref.selector.x, y: ref.selector.y, w: ref.selector.w, h: ref.selector.h } : null);
+async function resolvePictureRef(ref: Ref) {
+  const pid = Number(ref.target.picture), vid = ref.version?.id, p = pictureById(pid), v = vid ? versionOf(pid, vid) : null;
+  if (!p || !v) return { available: false, reason: "the picture is gone" };
+  const rect = rectOfRef(ref), crop = rect ? cropFile(pid, v.id, rect) : null, now = latestVersion(pid)!;
+  let current: { versionId: string; rect: Rect | null; changed: boolean };
+  if (ref.kind === "design-node" && ref.target.key) {
+    const was = boxesOf(pid, v.id).find((b) => b.key === ref.target.key), is = boxesOf(pid, now.id).find((b) => b.key === ref.target.key);
+    current = { versionId: now.id, rect: is ? { x: is.x, y: is.y, w: is.w, h: is.h } : null, changed: now.id !== v.id && (!is || !was || is.x !== was.x || is.y !== was.y || is.w !== was.w || is.h !== was.h || is.text !== was.text) };
+  } else current = { versionId: now.id, rect, changed: now.id !== v.id };
+  return { available: true, title: ref.label, picture: crop ?? undefined, status: current.changed ? (current.rect ? "from an older version" : "removed from the design") : undefined, current };
+}
+export const PICTURE_REF_KINDS: RefKindDef[] = [
+  { id: "design-node", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: async (r) => { const x = rectOfRef(r); return x && r.version ? cropFile(Number(r.target.picture), r.version.id, x) : null; } },
+  { id: "crop", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: async (r) => { const x = rectOfRef(r); return x && r.version ? cropFile(Number(r.target.picture), r.version.id, x) : null; } },
+];

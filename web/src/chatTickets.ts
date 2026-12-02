@@ -3,20 +3,21 @@
 // refused. A block written as the old `jira` type reads as a `tickets` block of Jira. Pure: no DOM, no Jira call. The page only shows what the agent wrote and sends
 // the owner's choice back as a message; the agent does the writing to Jira.
 
-export type JiraKind = "bug" | "story" | "task" | "epic" | "subtask";
+export type TicketKind = "bug" | "story" | "task" | "epic" | "subtask";
 export type JiraPriority = "highest" | "high" | "medium" | "low" | "lowest";
 export type JiraState = "draft" | "created" | "refused";
 export type JiraLink = { rel: string; key: string; title?: string };
-export type JiraTicket = {
-  title: string; kind: JiraKind; key?: string; status?: string; priority?: JiraPriority; points?: number; description?: string;
+export type Ticket = {
+  /** a stable id (a Sidekick draft's item id): rows are keyed by it so an update moves rows instead of redrawing the list */ id?: string;
+  title: string; kind: TicketKind; key?: string; status?: string; priority?: JiraPriority; points?: number; description?: string;
   assignee?: string; labels: string[]; component?: string; links: JiraLink[]; /** Jira's reason when it refused this one */ error?: string; /** the retry button's label, with the fix the agent offers */ fix?: string;
 };
-export type JiraBlock = {
+export type TicketsBlock = {
   type: "tickets"; /** the tracker's registry id */ provider: string; state: JiraState; project: string; board?: string; epic?: { key: string; title: string }; note?: string;
-  tickets: JiraTicket[]; backlog?: string; /** an https address that opens the epic or board in Jira */ url?: string;
+  tickets: Ticket[]; backlog?: string; /** an https address that opens the epic or board in Jira */ url?: string;
 };
 
-export const JIRA_KINDS: JiraKind[] = ["bug", "story", "task", "epic", "subtask"];
+export const JIRA_KINDS: TicketKind[] = ["bug", "story", "task", "epic", "subtask"];
 export const JIRA_PRIORITIES: JiraPriority[] = ["highest", "high", "medium", "low", "lowest"];
 /** The block's type, and the one it had when Jira was its only tracker (that name is its provider). */
 const OLD_TYPES = new Set(["tickets", "jira"]);
@@ -32,11 +33,11 @@ const str = (v: unknown, max = 200): string | undefined => {
 };
 const key = (v: unknown) => { const s = typeof v === "string" ? v.trim().toUpperCase() : ""; return KEY.test(s) ? s : undefined; };
 
-function ticket(v: unknown): JiraTicket | null {
+function ticket(v: unknown): Ticket | null {
   if (!rec(v)) return null;
   const title = str(v.title, 200);
   if (!title) return null;
-  const kind = JIRA_KINDS.includes(String(v.kind).toLowerCase() as JiraKind) ? (String(v.kind).toLowerCase() as JiraKind) : "task";
+  const kind = JIRA_KINDS.includes(String(v.kind).toLowerCase() as TicketKind) ? (String(v.kind).toLowerCase() as TicketKind) : "task";
   const pr = String(v.priority ?? "").toLowerCase() as JiraPriority;
   const pts = typeof v.points === "number" && Number.isFinite(v.points) && v.points >= 0 && v.points <= 100 ? v.points : undefined;
   const labels = (Array.isArray(v.labels) ? v.labels : []).map((l) => str(l, 30)).filter((l): l is string => !!l).slice(0, MAX_LABELS);
@@ -46,18 +47,18 @@ function ticket(v: unknown): JiraTicket | null {
     return k && rel ? [{ rel, key: k, title: str(l.title, 80) }] : [];
   }).slice(0, MAX_LINKS);
   return {
-    title, kind, key: key(v.key), status: str(v.status, 24), priority: JIRA_PRIORITIES.includes(pr) ? pr : undefined, points: pts,
+    ...(typeof v.id === "string" && /^[\w.-]{1,40}$/.test(v.id) ? { id: v.id } : {}), title, kind, key: key(v.key), status: str(v.status, 24), priority: JIRA_PRIORITIES.includes(pr) ? pr : undefined, points: pts,
     description: str(v.description, 2000), assignee: str(v.assignee, 40), labels, component: str(v.component, 40), links, error: str(v.error, 300), fix: str(v.fix, 60),
   };
 }
 
 /** One tickets block (or an old jira one), checked and trimmed; null when it is not valid. State is read from the data when not given: a ticket with
  *  an error makes it refused, all keyed makes it created, anything else is a draft. */
-export function parseJira(v: unknown): JiraBlock | null {
+export function parseTickets(v: unknown, max = MAX_TICKETS): TicketsBlock | null {
   if (!rec(v) || !OLD_TYPES.has(String(v.type)) || !Array.isArray(v.tickets)) return null;
-  const tickets = v.tickets.slice(0, MAX_TICKETS).map(ticket);
+  const tickets = v.tickets.slice(0, max).map(ticket);
   if (!tickets.length || tickets.some((t) => !t)) return null;
-  const ts = tickets as JiraTicket[];
+  const ts = tickets as Ticket[];
   const project = str(v.project, 10);
   if (!project) return null;
   const given = String(v.state ?? "").toLowerCase();
@@ -72,14 +73,14 @@ export function parseJira(v: unknown): JiraBlock | null {
 export const pointsLabel = (n: number) => (n === 1 ? "1 point" : `${n} points`);
 export const ticketCount = (n: number) => (n === 1 ? "1 ticket" : `${n} tickets`);
 /** "3 stories, 6 points" for the draft footer. */
-export function draftSummary(ts: JiraTicket[]): string {
+export function draftSummary(ts: Ticket[]): string {
   const stories = ts.length, pts = ts.reduce((a, t) => a + (t.points ?? 0), 0);
   return `${stories === 1 ? "1 story" : `${stories} stories`}${pts ? `, ${pointsLabel(pts)}` : ""}`;
 }
 /** The message Create sends as the owner: the picked drafts, by title. */
-export const createMessage = (ts: JiraTicket[]) => `Create ${ticketCount(ts.length)} in Jira: ${ts.map((t) => t.title).join("; ")}`;
-export const retryMessage = (t: JiraTicket) => `Retry in Jira: ${t.title}`;
-export const leaveOutMessage = (t: JiraTicket) => `Leave out of Jira: ${t.title}`;
-export const editMessage = (ts: JiraTicket[]) => `Change the Jira draft: ${ts.map((t) => t.title).join("; ")}`;
+export const createMessage = (ts: Ticket[]) => `Create ${ticketCount(ts.length)} in Jira: ${ts.map((t) => t.title).join("; ")}`;
+export const retryMessage = (t: Ticket) => `Retry in Jira: ${t.title}`;
+export const leaveOutMessage = (t: Ticket) => `Leave out of Jira: ${t.title}`;
+export const editMessage = (ts: Ticket[]) => `Change the Jira draft: ${ts.map((t) => t.title).join("; ")}`;
 /** Counts for the created and refused header badges. */
-export const madeCount = (ts: JiraTicket[]) => ts.filter((t) => t.key && !t.error).length;
+export const madeCount = (ts: Ticket[]) => ts.filter((t) => t.key && !t.error).length;

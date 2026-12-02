@@ -115,3 +115,15 @@ describe("plan cards", () => {
     expect(planCard(undefined, "job", "7")).toBeNull();
   });
 });
+
+describe("a Sidekick reference's status", () => {
+  test("unknown until read; then the status its kind resolved, or null when it has none", async () => {
+    const { loadPanelRef, panelRefStatus } = await import("./refLookup");
+    const ref = { id: "AbCdEfGhIjKl", kind: "design-node", source: "design", target: {}, label: "Login" };
+    expect(panelRefStatus("AbCdEfGhIjKl")).toBeUndefined();
+    await loadPanelRef("AbCdEfGhIjKl", async () => ({ ref, label: "Login", resolved: { available: true, status: "from an older version" } }));
+    expect(panelRefStatus("AbCdEfGhIjKl")).toBe("from an older version");
+    await loadPanelRef("MnOpQrStUvWx", async () => ({ ref: { ...ref, id: "MnOpQrStUvWx" }, label: "Login" }));
+    expect(panelRefStatus("MnOpQrStUvWx")).toBeNull();
+  });
+});

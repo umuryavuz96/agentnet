@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { EVENT, PAGES, STATE, createMenu, readState, template } from "../src/menu.js";
 import { GROUPS, TITLE } from "../../web/src/next/shell/nav";
 import { NUMBERED } from "../../web/src/next/shell/keys";
-import { PAGES as ROUTES } from "../../web/src/router";
+import { GATED_PAGES, PAGES as ROUTES } from "../../web/src/router";
 
 const main = { kind: "main", page: "usage", sidebar: true, canFold: true, inspector: false, canInspect: true, agent: "lighthouse" };
 const sent = [];
@@ -33,7 +33,8 @@ describe("template", () => {
 
   test("Go holds every page in the sidebar's order, its keys as the page's own", () => {
     expect(PAGES.map(([id]) => id)).toEqual([...GROUPS.flatMap((g) => g.pages), "settings"]);
-    expect(new Set(PAGES.map(([id]) => id))).toEqual(new Set(ROUTES));
+    // a gated page shows only while the service offers it; the Go menu cannot ask, so it leaves those out
+    expect(new Set(PAGES.map(([id]) => id))).toEqual(new Set(ROUTES.filter((p) => !GATED_PAGES.includes(p))));
     for (const [id, title] of PAGES) expect(title).toBe(TITLE[id]);
     expect(PAGES.slice(0, 9).map(([id]) => id)).toEqual([...NUMBERED]);
   });

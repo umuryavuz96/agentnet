@@ -1,0 +1,110 @@
+// Pure rules of the Design tab (web side): which level opens, how prints group by page, which box is under the pointer, the
+// tab order of boxes, the list by kind and the words of the notices. No Vue and no requests. Wire shapes are the server's
+// (src/net/works/pictureTypes.ts), imported as types, never retyped.
+import type { BoxView, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
+import type { RefMake } from "../../../src/net/works/api";
+
+export type { BoxView, FrameSummary, FrameView, Overview, Page };
+export type OverviewAnswer = Overview & { note: string | null };
+export type FrameAnswer = FrameView & { note: string | null };
+export interface Rect { x: number; y: number; w: number; h: number }
+
+/** The level a work opens on: one tracked frame opens that frame, more open the grid; none is the empty state. */
+export function openLevel(o: Pick<Overview, "tracked" | "frames">): { level: "frames" | "frame" | "empty"; frame: number | null } {
+  const tracked = o.frames.filter((f) => f.membership.state === "tracked");
+  if (tracked.length === 1 && o.frames.length === 1) return { level: "frame", frame: tracked[0]!.id };
+  return o.frames.length ? { level: "frames", frame: null } : { level: "empty", frame: null };
+}
+
+export interface PageGroup { page: Page | null; frames: FrameSummary[]; number: Map<number, number> }
+/** Prints grouped by the design file's page, in page order; a two-digit number per frame across the whole work. */
+export function groupFrames(frames: readonly FrameSummary[]): PageGroup[] {
+  const groups = new Map<string, PageGroup>(), number = new Map<number, number>();
+  frames.forEach((f, i) => number.set(f.id, i + 1));
+  for (const f of frames) {
+    const k = f.page?.id ?? "";
+    (groups.get(k) ?? groups.set(k, { page: f.page, frames: [], number }).get(k)!).frames.push(f);
+  }
+  return [...groups.values()];
+}
+export const two = (n: number) => String(n).padStart(2, "0");
+
+/** The frames suggested by one page link, waiting for "Track all / Pick". */
+export function pendingSuggestion(frames: readonly FrameSummary[]): { count: number; reason: string; ids: number[] } | null {
+  const s = frames.filter((f) => f.membership.state === "suggested");
+  return s.length ? { count: s.length, reason: s[0]!.membership.reason ?? `${s.length} frames suggested`, ids: s.map((f) => f.id) } : null;
+}
+
+const inside = (b: Rect, x: number, y: number) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+/** The smallest box under a point (picture pixels); with `out` steps, its parents outward (the modifier key). Left-out boxes are not hit. */
+export function boxAt<T extends Rect & { key: string; parentKey: string | null; ignored: boolean }>(boxes: readonly T[], x: number, y: number, out = 0): T | null {
+  const hits = boxes.filter((b) => !b.ignored && inside(b, x, y)).sort((a, b) => a.w * a.h - b.w * b.h);
+  let b = hits[0] ?? null;
+  for (let i = 0; i < out && b?.parentKey; i++) b = boxes.find((p) => p.key === b!.parentKey) ?? b;
+  return b;
+}
+/** Tab order: top to bottom, then left to right, rows within a few pixels counting as one. */
+export function readingOrder<T extends Rect>(boxes: readonly T[], tolerance = 4): T[] {
+  return [...boxes].sort((a, b) => (Math.abs(a.y - b.y) <= tolerance ? a.x - b.x : a.y - b.y));
+}
+
+const KINDS = ["text", "button", "field", "image", "group"] as const;
+const KIND_LABEL: Record<string, string> = { text: "Text", button: "Buttons", field: "Fields", image: "Images", group: "Groups" };
+/** The list of a frame that was not compared: by kind, a fixed order, empty kinds left out; left-out boxes last, apart. */
+export function byKind(boxes: readonly BoxView[]): { kind: string; label: string; boxes: BoxView[]; uncertain: number }[] {
+  const live = boxes.filter((b) => !b.ignored);
+  const kinds = [...KINDS, ...new Set(live.map((b) => b.kind).filter((k) => !(KINDS as readonly string[]).includes(k)))];
+  return kinds.map((kind) => {
+    const list = readingOrder(live.filter((b) => b.kind === kind));
+    return { kind, label: KIND_LABEL[kind] ?? kind, boxes: list, uncertain: list.filter((b) => b.uncertain).length };
+  }).filter((g) => g.boxes.length);
+}
+
+/** What a screen reader says for a box: name, kind, state. */
+export const spoken = (b: Pick<BoxView, "name" | "text" | "kind" | "ignored" | "uncertain" | "changed">) =>
+  `${b.name || b.text || "Element"}, ${b.kind}: ${b.ignored ? "left out" : "not checked"}${b.uncertain ? ", uncertain" : ""}${b.changed ? ", changed" : ""}`;
+
+const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
+const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+/** The line above a picture marked from a picture: how many boxes and how many are uncertain. Null for a tree. */
+export function markedLine(f: Pick<FrameView, "boxOrigin" | "boxes" | "uncertain">): string | null {
+  if (f.boxOrigin === "tree") return null;
+  const live = f.boxes.filter((b) => !b.ignored).length;
+  return `No design file. ${n(live, "box", "boxes")} ${live === 1 ? "was" : "were"} marked from the picture${f.uncertain ? `, ${f.uncertain} ${f.uncertain === 1 ? "is" : "are"} uncertain` : ""}.`;
+}
+/** The block that says the design changed since the read before; nothing is redrawn silently. */
+export function changeLine(c: FrameView["change"]): string | null {
+  if (!c || c.changed + c.gone + c.added === 0) return null;
+  const parts = [c.changed ? `${n(c.changed, "element")} changed` : "", c.gone ? `${c.gone} removed` : "", c.added ? `${c.added} added` : ""].filter(Boolean);
+  return `The design changed. Noticed ${hm(c.noticedAt)}: ${parts.join(", ")}. The marks before are from the read of ${hm(c.sinceAt)}.`;
+}
+/** The count under a frame that was not compared: elements, never a per cent. */
+export const elementsLine = (count: number) => n(count, "element");
+/** The elements of a frame: every box that is not left out. */
+export const elementsOf = (c: FrameSummary["counts"]) => c.match + c.differ + c.missing + c.unchecked;
+
+/** Picture pixels of a client point over an element showing the picture at its own aspect. */
+export function toPicture(el: { left: number; top: number; width: number; height: number }, pic: { w: number; h: number }, cx: number, cy: number) {
+  return { x: ((cx - el.left) / el.width) * pic.w, y: ((cy - el.top) / el.height) * pic.h };
+}
+/** A rectangle from two corners, clamped into the picture and rounded. */
+export function rectFrom(a: { x: number; y: number }, b: { x: number; y: number }, pic: { w: number; h: number }): Rect {
+  const x0 = Math.max(0, Math.min(a.x, b.x)), y0 = Math.max(0, Math.min(a.y, b.y)), x1 = Math.min(pic.w, Math.max(a.x, b.x)), y1 = Math.min(pic.h, Math.max(a.y, b.y));
+  return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
+}
+/** Percent placement of a box over its picture, so the overlay scales with the picture and never needs a resize listener. */
+export const place = (b: Rect, pic: { w: number; h: number }) => ({ left: `${(100 * b.x) / pic.w}%`, top: `${(100 * b.y) / pic.h}%`, width: `${(100 * b.w) / pic.w}%`, height: `${(100 * b.h) / pic.h}%` });
+
+const clip = (s: string, k = 48) => (s.length > k ? s.slice(0, k - 1).trimEnd() + "…" : s);
+type FrameRef = Pick<FrameView, "picture" | "version">;
+/** Refer in chat to one box: its key and node, the rect on its own version, so the crop is cut at make time (job 3, 3.4). */
+export function boxRef(workId: number, f: FrameRef, b: Pick<BoxView, "key" | "nodeId" | "name" | "text" | "kind" | "x" | "y" | "w" | "h">): RefMake {
+  const target: Record<string, string> = { work: String(workId), picture: String(f.picture.id), key: b.key, ...(b.nodeId ? { node: b.nodeId } : {}), ...(f.picture.sourceId ? { file: f.picture.sourceId } : {}) };
+  return { kind: "design-node", source: "design", workId, target, selector: { type: "rect", x: b.x, y: b.y, w: b.w, h: b.h, of: { w: f.version.w, h: f.version.h } },
+    version: { id: f.version.id, at: f.version.at }, label: clip(`${f.picture.name} › ${b.name || b.text || b.kind}`) };
+}
+/** Refer in chat to a dragged area of the picture. */
+export function cropRef(workId: number, f: FrameRef, r: Rect): RefMake {
+  return { kind: "crop", source: "design", workId, target: { work: String(workId), picture: String(f.picture.id) }, selector: { type: "rect", ...r, of: { w: f.version.w, h: f.version.h } },
+    version: { id: f.version.id, at: f.version.at }, label: clip(`${f.picture.name} › area ${r.w}×${r.h}`) };
+}
