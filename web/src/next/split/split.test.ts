@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SPLIT } from "../shell/layout";
-import { DETAILS_ROOM, detailsDock, detailsMax, dragWidth, fullKey, fullOf, fullSlides, inspectorBesideSplit, keyWidth, paneWidth, slides, splitMode, splitRoom } from "./split";
+import { DETAILS_ROOM, detailsDock, detailsMax, dragWidth, fullKey, fullOf, fullSlides, inspectorBesideSplit, keyWidth, leaves, paneWidth, splitMode, splitRoom } from "./split";
 
 const beside = { beside: true };
 
@@ -37,9 +37,24 @@ test("keys move 16, Home resets to 640", () => {
   expect(keyWidth("Home", 900, 1596)).toBe(640);
   expect(keyWidth("Tab", 640, 1596)).toBeNull();
 });
-test("only open and close beside a page slide", () => {
-  expect(slides("page", "both")).toBe(true); expect(slides("both", "page")).toBe(true);
-  expect(slides("page", "pane")).toBe(false); expect(slides("pane", "page")).toBe(false); expect(slides("both", "pane")).toBe(false);
+test("a pane that goes stays for its way out: the chat beside a page, and a docked panel", () => {
+  const at = (mode: "page" | "both" | "pane", details: string | null = null, docked = true) => ({ mode, details, docked });
+  expect(leaves(at("both"), at("page"))).toEqual({ pane: true, panel: false });
+  expect(leaves(at("both", "a"), at("both"))).toEqual({ pane: false, panel: true });
+  expect(leaves(at("page", "a"), at("page"))).toEqual({ pane: false, panel: true });
+  // a chat that closes with its panel: both go, on the one clock
+  expect(leaves(at("both", "a"), at("page"))).toEqual({ pane: true, panel: true });
+});
+test("what comes in, changes in place or covers the page is at once", () => {
+  const at = (mode: "page" | "both" | "pane", details: string | null = null, docked = true) => ({ mode, details, docked });
+  const none = { pane: false, panel: false };
+  expect(leaves(at("page"), at("both"))).toEqual(none); // the pane comes in by itself (split.css)
+  expect(leaves(at("page"), at("page", "a"))).toEqual(none);
+  expect(leaves(at("both", "a"), at("both", "b"))).toEqual(none); // another agent in the panel
+  expect(leaves(at("pane"), at("page"))).toEqual(none); expect(leaves(at("both"), at("pane"))).toEqual(none);
+  // a panel that floats over the page (no room to dock) has its own motion
+  expect(leaves(at("page", "a", false), at("page", null, false))).toEqual(none);
+  expect(leaves(at("page", "a"), at("page", null, false))).toEqual(none);
 });
 test("the inspector stays beside a split only when both still fit (AccountScreen.swift:33)", () => {
   expect(inspectorBesideSplit(1596, 1596)).toBe(true); // 1920 wide

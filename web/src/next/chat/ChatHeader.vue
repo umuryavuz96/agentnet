@@ -11,6 +11,8 @@ import { modelFamily, stateWord, toneColor } from "./view";
 import { agentHue } from "../../components/chat/agentHue";
 import QuestionsToggle from "./QuestionsToggle.vue";
 import SessionMenu from "./SessionMenu.vue";
+import WorkChip from "../../components/works/WorkChip.vue";
+import { headerChips } from "../../works/draft";
 
 const props = defineProps<{ agent: string; row: AgentRow | undefined; place: "pane" | "window" }>();
 defineEmits<{ detach: []; close: [] }>();
@@ -32,6 +34,7 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
       <span class="bar" role="img" :aria-label="ctx" :title="ctx"><i :style="{ transform: `scaleX(${pct / 100})`, background: hue }" /></span>
     </div>
     <span class="space" />
+    <WorkChip v-for="w in headerChips(agent)" :key="w.id" :work="w" />
     <span v-if="place === 'window' && model" class="model an-glass full">{{ model }}</span>
     <QuestionsToggle :agent="agent" />
     <SessionMenu :agent="agent" small />

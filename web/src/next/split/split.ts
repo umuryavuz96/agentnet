@@ -39,8 +39,11 @@ export function splitMode(chat: { beside: boolean } | null, onAgents: boolean, r
   return chat.beside && onAgents && canSplit(room) ? "both" : "pane";
 }
 
-/** Only opening and closing the pane beside a page slides; every other change is at once. */
-export const slides = (from: SplitMode, to: SplitMode) => (from === "page" && to === "both") || (from === "both" && to === "page");
+/** What a change sends away, from what is on screen (`shown`) to what is asked (`next`): the chat's pane, when it
+ *  closes beside the page, and a docked details panel. Each stays as it is until its way out has run (split.css);
+ *  what comes in is on screen at once and comes in by itself. Every other change is at once. */
+export const leaves = (shown: { mode: SplitMode; details: string | null; docked: boolean }, next: { mode: SplitMode; details: string | null; docked: boolean }) =>
+  ({ pane: shown.mode === "both" && next.mode === "page", panel: shown.docked && next.docked && !!shown.details && !next.details });
 
 /** Full chat (true) or beside the page (false), where both are possible; else undefined and there is no switch. */
 export const fullOf = (chat: { beside: boolean } | null, onAgents: boolean, room: number): boolean | undefined =>

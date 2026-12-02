@@ -10,6 +10,10 @@ import { isAgentnetHealth } from "./next/states/connection";
 import { PAGES, route, toHash, type Page } from "./router";
 import { noteHostHash, noteRoute, postRoute, readEmbed } from "./embed";
 import Agents from "./pages/Agents.vue";
+import Works from "./pages/Works.vue";
+import { loadWorks } from "./works/store";
+import { loadDrafts } from "./works/draft";
+import { pageOn } from "./pageGates";
 import { waitingItems } from "./waiting";
 import { useAgentnet, useUsage, usage } from "./net";
 import Asks from "./pages/Asks.vue";
@@ -31,19 +35,21 @@ import CommandPalette from "./components/CommandPalette.vue";
 import { useOldDesktop } from "./oldDesktop";
 
 const em = readEmbed(location.search);
-const COMPONENTS: Record<Page, Component> = { agents: Agents, asks: Asks, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, evals: Evals, settings: Settings };
+const COMPONENTS: Record<Page, Component> = { agents: Agents, works: Works, asks: Asks, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, evals: Evals, settings: Settings };
 const NAV: Record<Page, [string, IconName]> = {
-  agents: ["Agents", "network"], asks: ["Asks", "circle-check"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
+  agents: ["Agents", "network"], works: ["Works", "clipboard-list"], asks: ["Asks", "circle-check"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
   search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"],
 };
 /** Sidebar groups, in the Mac app's order (Evals is web only). */
-const GROUPS: { title: string; pages: Page[] }[] = [
-  { title: "Network", pages: ["asks", "agents", "activity", "search"] },
+const ALL_GROUPS: { title: string; pages: Page[] }[] = [
+  { title: "Network", pages: ["asks", "agents", "works", "activity", "search"] },
   { title: "Insights", pages: ["usage", "scores", "evals", "trails", "lines"] },
   { title: "Setup", pages: ["hooks", "routing", "brains"] },
 ];
+/** The menus show a gated page (pageGates.ts) only while its gate says yes. */
+const GROUPS = computed(() => ALL_GROUPS.map((g) => ({ ...g, pages: g.pages.filter(pageOn) })));
 const TABS: Page[] = ["agents", "asks", "activity", "usage"];
-const MORE: Page[] = ["search", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "settings"];
+const MORE: Page[] = ["works", "search", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "settings"];
 const palette = ref(false);
 let stopNet: (() => void) | null = null, stopUsage: (() => void) | null = null; // the rail counts need the live stream and the usage poll on every page
 // Setup counts: hooks switched off or failing, and the routing mode when it is not normal. One light GET each, every 60 s.
@@ -58,7 +64,7 @@ async function loadRail() {
   try { routeMode.value = (await api<{ mode: { mode: string } }>("v1/panel/routing")).mode.mode; } catch { /* keep */ }
 }
 let railTimer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); void loadRail(); railTimer = setInterval(loadRail, 60_000); });
+onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); void loadRail(); void loadWorks(); void loadDrafts(); railTimer = setInterval(loadRail, 60_000); });
 onBeforeUnmount(() => { stopNet?.(); stopUsage?.(); clearInterval(railTimer); });
 const weekPct = computed(() => usage.data?.windows.weekly.accountPct ?? null);
 const count = (p: Page): string | number =>
@@ -122,7 +128,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 </script>
 
 <template>
-  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: shownPage === 'agents' || shownPage === 'asks' || shownPage === 'usage' || shownPage === 'scores' || shownPage === 'trails' || shownPage === 'lines' || shownPage === 'search' || shownPage === 'activity' || shownPage === 'hooks' || shownPage === 'brains' || shownPage === 'evals' || shownPage === 'routing' || shownPage === 'settings' }">
+  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: shownPage === 'agents' || shownPage === 'works' || shownPage === 'asks' || shownPage === 'usage' || shownPage === 'scores' || shownPage === 'trails' || shownPage === 'lines' || shownPage === 'search' || shownPage === 'activity' || shownPage === 'hooks' || shownPage === 'brains' || shownPage === 'evals' || shownPage === 'routing' || shownPage === 'settings' }">
     <Sidebar v-if="!em.embed" :page="page" :folded="folded" :compact="compact" :nav="NAV" :groups="GROUPS" :counts="counts" :usage-pct="weekPct" :health="health" @find="palette = true" @toggle="toggleSide" />
     <header v-if="!em.embed" class="bar">
       <h1 class="ptitle">{{ NAV[page][0] }}</h1>
@@ -165,8 +171,9 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 .body{grid-column:1;grid-row:2;min-width:0;min-height:0;display:flex;flex-direction:column;width:100%;padding:16px 20px 16px 16px}
 .embed .body{grid-row:1;padding:12px}
 .body > :deep(*){min-height:0}
-.fixed .body{overflow:hidden}
-.fixed .body > :deep(.cd),.fixed .body > :deep(.anv),.fixed .body > :deep(.wt),.fixed .body > :deep(.fp),.fixed .body > :deep(.hk),.fixed .body > :deep(.rp),.fixed .body > :deep(.st){flex:1}
+/* clip, not hidden: a hidden box still scrolls when focus lands on something past its edge (a split pane on its way in) */
+.fixed .body{overflow:clip}
+.fixed .body > :deep(.cd),.fixed .body > :deep(.wk),.fixed .body > :deep(.anv),.fixed .body > :deep(.wt),.fixed .body > :deep(.fp),.fixed .body > :deep(.hk),.fixed .body > :deep(.rp),.fixed .body > :deep(.st){flex:1}
 .pg-enter-active,.pg-leave-active{transition:opacity .14s var(--ease)}
 .pg-enter-from,.pg-leave-to{opacity:0}
 .sh-enter-active,.sh-leave-active{transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .2s var(--ease)}

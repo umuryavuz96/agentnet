@@ -3,6 +3,7 @@
 //   GET  v1/panel/agents/:name/feed (SSE: reset, items, pending, job, activity, permits, answers, answered)   GET  .../history?before=&n=
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
 import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
+import { held as heldRefs, takeRefs } from "../../works/refer";
 import { buildRows, feedItems, pendingSends, picProblem, promptHistory, resetChat, splitImages, waitingSends, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
 import { putLinks } from "../../linkStore";
@@ -146,9 +147,12 @@ export function useChat(name: string) {
 
   // ---------- sends ----------
   const patch = (nonce: string, p: Partial<FeedItem>) => { local.value = local.value.map((i) => (i.nonce === nonce ? { ...i, ...p } : i)); };
+  /** Sidekick references sent with a prompt (`refs` on the prompt route), by the prompt's nonce. */
+  const sentRefs = new Map<string, string[]>();
   async function post(nonce: string, body: string) {
     try {
-      const j = await api<{ waiting?: string } | undefined>(base + "/prompt", { body: { text: body, nonce } });
+      const refs = sentRefs.get(nonce);
+      const j = await api<{ waiting?: string } | undefined>(base + "/prompt", { body: { text: body, nonce, ...(refs?.length ? { refs } : {}) } });
       if (j?.waiting) waits.value = new Set(waits.value).add(nonce);
       patch(nonce, { sending: false });
     } catch (e) { patch(nonce, { sending: false, failed: true, error: e instanceof TypeError ? "agentnet did not answer" : (e as Error).message }); }
@@ -159,22 +163,24 @@ export function useChat(name: string) {
     await post(nonce, body);
   }
   /** As the owner. The bubble is in the list before this returns. */
-  function prompt(body: string, cut: boolean) {
+  function prompt(body: string, cut: boolean, refs: string[] = []) {
     const nonce = newNonce();
+    if (refs.length) sentRefs.set(nonce, refs);
     local.value = [...local.value, { id: `sending:${nonce}`, ts: Date.now(), kind: "owner", text: body, nonce, sending: true }];
     void (cut ? stopThen(nonce, body) : post(nonce, body));
   }
   /** Send the box. `now` stops the running turn first. True when something went out. */
   function send(now = false): boolean {
     if (picsBusy.value || off.value) return false;
-    const body = withImages(text.value.trim(), pics.value.filter((p) => p.path).map((p) => p.path!));
-    if (!body) return false;
+    const typed = withImages(text.value.trim(), pics.value.filter((p) => p.path).map((p) => p.path!));
+    if (!typed && !heldRefs[name]?.length) return false;
+    const { text: body, refs } = takeRefs(name, typed);
     if (new TextEncoder().encode(body).length > LIMIT) { error.value = "This is longer than 8 kB. Shorten it to send."; return false; }
     const cut = cutsTurn(turn.value, prefs.busy, now);
     error.value = ""; text.value = "";
     for (const p of pics.value) URL.revokeObjectURL(p.src);
     pics.value = [];
-    prompt(body, cut);
+    prompt(body, cut, refs);
     return true;
   }
   /** A choice the owner picked in a reply: always as the owner. */

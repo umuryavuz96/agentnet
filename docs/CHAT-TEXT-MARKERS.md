@@ -12,6 +12,7 @@ Code: `web/src/chatMarkers.ts` (markers), `web/src/chatLinks.ts` (links and tick
 | `:val[142 of 142]`, `:val[+3 −1]` | Value chip; a number with `+` or `−` reads as a rise or a fall |
 | `:tag[swift]` | Tag chip |
 | `:key[⌘ K]` | Keys to press, one cap each |
+| `:ref[abc123def456 Use port 4100]` | Sidekick reference chip: the 12-letter id of a reference the owner made in the work panel, then its words. The page writes it on send; a click opens the work's panel at the line. Needs `AGENTNET_WORKS=1` |
 | `==the build is clean==` inside a sentence | Highlighted words |
 | `:mark[the sidebar needs a look]` | Highlighted words in blue: something to look at |
 | `==One thing needs you.==` alone on a line | Key line with a dot (use one per reply) |

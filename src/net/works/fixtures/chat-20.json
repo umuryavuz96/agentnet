@@ -1,0 +1,122 @@
+[
+ {
+  "id": "m01",
+  "kind": "owner",
+  "text": "Let's start on ABC-123, the sign-in screen rework.",
+  "ts": 1800000000000
+ },
+ {
+  "id": "m02",
+  "kind": "assistant",
+  "text": "Read the ticket. It asks for a new sign-in layout with email and a one-time code.",
+  "ts": 1800000001000
+ },
+ {
+  "id": "m03",
+  "kind": "owner",
+  "text": "I am not sure we need the password field.",
+  "ts": 1800000002000
+ },
+ {
+  "id": "m04",
+  "kind": "assistant",
+  "text": "I suggest dropping it; the ticket only mentions the one-time code.",
+  "ts": 1800000003000
+ },
+ {
+  "id": "m05",
+  "kind": "owner",
+  "text": "Agreed, drop the password field. We go with one-time codes only.",
+  "ts": 1800000004000
+ },
+ {
+  "id": "m06",
+  "kind": "assistant",
+  "text": "Noted. I will remove the password field and its validation.",
+  "ts": 1800000005000
+ },
+ {
+  "id": "m07",
+  "kind": "owner",
+  "text": "What colour should the primary button be?",
+  "ts": 1800000006000
+ },
+ {
+  "id": "m08",
+  "kind": "assistant",
+  "text": "The design uses the brand blue; I will check the tokens file.",
+  "ts": 1800000007000
+ },
+ {
+  "id": "m09",
+  "kind": "owner",
+  "text": "Fine.",
+  "ts": 1800000008000
+ },
+ {
+  "id": "m10",
+  "kind": "assistant",
+  "text": "Tokens file has primary-500 as the brand blue.",
+  "ts": 1800000009000
+ },
+ {
+  "id": "m11",
+  "kind": "owner",
+  "text": "Also, the error text must sit under the field, not in a toast.",
+  "ts": 1800000010000
+ },
+ {
+  "id": "m12",
+  "kind": "assistant",
+  "text": "Understood: inline error text under the field, no toast.",
+  "ts": 1800000011000
+ },
+ {
+  "id": "m13",
+  "kind": "owner",
+  "text": "How long should the code stay valid?",
+  "ts": 1800000012000
+ },
+ {
+  "id": "m14",
+  "kind": "assistant",
+  "text": "I will ask the backend team; the ticket does not say.",
+  "ts": 1800000013000
+ },
+ {
+  "id": "m15",
+  "kind": "owner",
+  "text": "Ok.",
+  "ts": 1800000014000
+ },
+ {
+  "id": "m16",
+  "kind": "assistant",
+  "text": "Built the layout; tests pass locally.",
+  "ts": 1800000015000
+ },
+ {
+  "id": "m17",
+  "kind": "owner",
+  "text": "Use primary-500 for the button, that settles the colour.",
+  "ts": 1800000016000
+ },
+ {
+  "id": "m18",
+  "kind": "assistant",
+  "text": "Switched the button to primary-500.",
+  "ts": 1800000017000
+ },
+ {
+  "id": "m19",
+  "kind": "owner",
+  "text": "Looks good so far.",
+  "ts": 1800000018000
+ },
+ {
+  "id": "m20",
+  "kind": "assistant",
+  "text": "Next I will wire the code request call.",
+  "ts": 1800000019000
+ }
+]

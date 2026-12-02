@@ -3,30 +3,35 @@
 // Create), created (solid, keys and status, the beam runs along the top edge once on Create) and refused (a red row with Jira's
 // reason and the retry). Every ticket opens in place to its details and closes on a second press; what sits below slides 200 ms.
 // No Jira call here: Create, Retry, Leave it out and Edit send the owner's choice as a message, like a choices pick.
+// `editable` is the Sidekick draft panel: the same rows, keyed by ticket id so an update adds, removes, moves and cross-fades
+// rows in place (transform and opacity only), each row editable; the panel puts the draft's own buttons in the `footer` slot.
 import { computed, nextTick, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
 import CardSurface from "./CardSurface.vue";
 import Chip from "./Chip.vue";
-import JiraTicket from "./JiraTicket.vue";
+import TicketRow from "./TicketRow.vue";
 import { providerById } from "../../../../plugin/hooks/providers";
-import { createMessage, draftSummary, editMessage, leaveOutMessage, madeCount, retryMessage, ticketCount, type JiraBlock } from "../../chatJira";
+import { createMessage, draftSummary, editMessage, leaveOutMessage, madeCount, retryMessage, ticketCount, type TicketsBlock, type Ticket as TicketT } from "../../chatTickets";
 
-const props = defineProps<{ block: JiraBlock; /** the owner's next prompt after this reply, if any: locks the buttons */ answer?: string | null; canSend?: boolean }>();
-const emit = defineEmits<{ pick: [text: string] }>();
+const props = defineProps<{ block: TicketsBlock; /** the owner's next prompt after this reply, if any: locks the buttons */ answer?: string | null; canSend?: boolean; /** the draft panel: rows edit in place */ editable?: boolean;
+  /** the draft panel's buttons in place of Create and Edit; `running` spins, `busy` holds them all */ actions?: { id: string; label: string; primary?: boolean; running?: boolean }[]; busy?: boolean }>();
+const emit = defineEmits<{ pick: [text: string]; edit: [id: string, fields: Partial<TicketT>]; remove: [id: string]; action: [id: string] }>();
 
 const root = ref<HTMLElement | null>(null);
 const uid = Math.random().toString(36).slice(2, 8);
 const isDraft = computed(() => props.block.state === "draft");
-const lead = computed(() => props.block.tickets.length === 1 && !props.block.epic);
+const lead = computed(() => !props.editable && props.block.tickets.length === 1 && !props.block.epic);
 /** the tracker's mark (the provider registry); a provider with no entry shows its own name as the logo key */
 const tracker = computed(() => providerById(props.block.provider));
 const logo = computed(() => tracker.value?.logo ?? props.block.provider);
 const name = computed(() => tracker.value?.label ?? props.block.provider);
-const checked = ref(props.block.tickets.map(() => true));
-const open = ref(props.block.tickets.map((_, i) => (lead.value ? isDraft.value : isDraft.value && i === 0)));
+/** A row's identity: the ticket's id when it has one (a draft), else its place. Open and checked follow the row, not the place. */
+const rowKey = (t: TicketT, i: number) => t.id ?? String(i);
+const unchecked = ref(new Set<string>());
+const open = ref(new Set<string>(props.block.tickets.flatMap((t, i) => ((lead.value ? isDraft.value : isDraft.value && i === 0 && !props.editable) ? [rowKey(t, i)] : []))));
 const beam = ref(false), picked = ref(false);
 const locked = computed(() => picked.value || props.answer != null || !props.canSend);
-const chosen = computed(() => props.block.tickets.filter((_, i) => checked.value[i]));
+const chosen = computed(() => props.block.tickets.filter((t, i) => !unchecked.value.has(rowKey(t, i))));
 const made = computed(() => madeCount(props.block.tickets));
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -42,8 +47,9 @@ function slide(change: () => void) {
     if (d) n.animate([{ transform: `translateY(${d}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.23,1,.32,1)" });
   })));
 }
-const toggle = (i: number) => slide(() => { open.value = open.value.map((o, j) => (j === i ? !o : o)); });
-const check = (i: number) => { checked.value = checked.value.map((c, j) => (j === i ? !c : c)); };
+const flip = (set: Set<string>, k: string) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); return n; };
+const toggle = (k: string) => slide(() => { open.value = flip(open.value, k); });
+const check = (k: string) => { unchecked.value = flip(unchecked.value, k); };
 function send(text: string) { if (locked.value) return; picked.value = true; emit("pick", text); }
 function create() {
   if (locked.value || beam.value || !chosen.value.length) return;
@@ -77,12 +83,17 @@ const aria = computed(() => (isDraft.value ? `${name.value} draft, ${ticketCount
       <span class="jb-eic" role="img" aria-label="Epic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.2 4 7 13.2h4.1L10.2 20 17 10.6h-4.2z" fill="#fff" /></svg></span>
       <Chip tone="ref" :logo="logo" :text="block.epic.key" strong /><b>{{ block.epic.title }}</b><span class="jb-under">{{ under }}</span>
     </div>
-    <ul :class="['jb-list', { one: lead }]">
-      <li v-for="(t, i) in block.tickets" :key="i" :class="{ 'draft-row': isDraft && !lead }" :data-slide="i ? '' : undefined">
-        <JiraTicket :ticket="t" :uid="uid + i" :open="open[i]!" :lead="lead" :logo="logo" :draft="isDraft" :checked="checked[i]" :locked="locked" @toggle="toggle(i)" @check="check(i)" @retry="send(retryMessage(t))" @leave="send(leaveOutMessage(t))" />
+    <TransitionGroup tag="ul" name="jb-row" :class="['jb-list', { one: lead }]">
+      <li v-for="(t, i) in block.tickets" :key="rowKey(t, i)" :class="{ 'draft-row': isDraft && !lead }" :data-slide="i ? '' : undefined" :data-row="rowKey(t, i)">
+        <TicketRow :ticket="t" :uid="uid + rowKey(t, i)" :open="open.has(rowKey(t, i))" :lead="lead" :logo="logo" :draft="isDraft && !editable" :checked="!unchecked.has(rowKey(t, i))" :locked="locked" :editable="editable && !!t.id"
+          @toggle="toggle(rowKey(t, i))" @check="check(rowKey(t, i))" @retry="send(retryMessage(t))" @leave="send(leaveOutMessage(t))" @edit="(f) => emit('edit', t.id!, f)" @remove="emit('remove', t.id!)" />
       </li>
-    </ul>
-    <footer class="jb-ft" data-slide>
+    </TransitionGroup>
+    <footer v-if="actions" class="jb-ft" data-slide>
+      <button v-for="a in actions" :key="a.id" type="button" :class="['jb-pill', { primary: a.primary }]" data-lift="pill" :data-action="a.id" :disabled="busy" @click="emit('action', a.id)"><Icon v-if="a.running" name="refresh-cw" :size="13" class="jb-spin" />{{ a.label }}</button>
+      <span class="jb-sum">{{ ticketCount(block.tickets.length) }}</span>
+    </footer>
+    <footer v-else class="jb-ft" data-slide>
       <template v-if="isDraft">
         <button type="button" class="jb-pill primary" data-lift="pill" :disabled="locked || !chosen.length || beam" @click="create"><Icon name="plus" :size="13" />{{ label }}</button>
         <button type="button" class="jb-pill" data-lift="pill" :disabled="locked || beam" @click="send(editMessage(block.tickets))"><Icon name="pen-line" :size="13" />Edit</button>
@@ -112,7 +123,13 @@ const aria = computed(() => (isDraft.value ? `${name.value} draft, ${ticketCount
 .jb-eic svg{width:18px;height:18px}
 .jb-epic b{font-weight:600;font-size:14px}
 .jb-under{margin-left:auto;font-size:12.5px;color:var(--muted)}
-.jb-list{list-style:none;margin:0;padding:0}
+.jb-list{position:relative;list-style:none;margin:0;padding:0}
+/* draft rows: enter from above, leave to the side, the rest glide to their new place (transform and opacity only) */
+.jb-row-enter-active,.jb-row-leave-active{transition:opacity .24s cubic-bezier(.23,1,.32,1),transform .24s cubic-bezier(.23,1,.32,1)}
+.jb-row-enter-from{opacity:0;transform:translateY(-8px)}
+.jb-row-leave-to{opacity:0;transform:translateX(16px)}
+.jb-row-leave-active{position:absolute;left:0;right:0}
+.jb-row-move{transition:transform .28s cubic-bezier(.23,1,.32,1)}
 .jb-list>li{border-top:1px solid color-mix(in srgb,var(--ink) 10%,transparent)}
 .jb-list.one>li{border-top:0}
 .jb-ft{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -127,6 +144,8 @@ const aria = computed(() => (isDraft.value ? `${name.value} draft, ${ticketCount
 .jb-pill:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .jb-beam{position:absolute;top:0;left:-170px;width:170px;height:2px;z-index:1;background:linear-gradient(90deg,transparent,var(--sel),transparent);box-shadow:0 0 12px var(--sel);animation:jb-beam 900ms cubic-bezier(.65,0,.35,1) both;pointer-events:none}
 @keyframes jb-beam{0%{left:-170px;opacity:0}15%{opacity:1}80%{opacity:1}100%{left:100%;opacity:0}}
-@media (prefers-reduced-motion:reduce){.jb-beam{animation:none;display:none}.jb-pill{transition:none}.jb-pill:hover,.jb-pill:active{transform:none}}
+@keyframes jb-spin{to{transform:rotate(360deg)}}
+.jb-spin{animation:jb-spin 1s linear infinite}
+@media (prefers-reduced-motion:reduce){.jb-spin{animation:none}.jb-row-enter-from,.jb-row-leave-to{transform:none}.jb-row-move{transition:none}.jb-beam{animation:none;display:none}.jb-pill{transition:none}.jb-pill:hover,.jb-pill:active{transform:none}}
 @media (max-width:560px){.jb-sum,.jb-under{margin-left:0}}
 </style>

@@ -1,0 +1,165 @@
+// Sidekick routes (docs/plans/sidekick-plan.md 1.4). Panel routes live under /agentnet-panel/ so mount.ts treats writes as panel
+// writes; agent routes under /agentnet/. Everything answers 404 while AGENTNET_WORKS is not "1".
+import { existsSync, readFileSync } from "node:fs";
+import type { Context, Hono } from "hono";
+import { db } from "../../core/db";
+import { IMAGE_TYPES, sniff } from "../imageType";
+import { bearer, problem, type Env } from "../../core/http";
+import { activeStep, openJob, type Job } from "../jobs";
+import { usageToday } from "../lightModel";
+import { agentByToken, body, byName } from "../routes";
+import { SOURCES, sourcesFor } from "../sources/index";
+import { get } from "../store";
+import { answerSuggestion } from "./anchors";
+import type { Source } from "../sources/types";
+import type { Footer, ItemView, ItemsAnswer, ProjectSource, RefAnswer, RefMake, SectionInfo, StepLine, WorkSuggestEvent } from "./api";
+import { graphRoutes } from "./graph";
+import type { Item, Selector, WorkState } from "./model";
+import { picturesRoutes } from "./picturesRoutes";
+import { draftIds, draftRoutes } from "./drafts";
+import { refKinds } from "./refs";
+import { ensureWorksSchema } from "./schema";
+import { chatsOf, currentItems, listWorks, makeRef, mayReadRef, mergeWork, openSuggestions, patchWork, refById, splitWork, workById, workFolder, workView, type StoredRef } from "./store";
+import { startWorksTick } from "./tick";
+
+/** A reference as the page gets it: without the crop's file path (the page reads the crop from GET refs/{id}/crop). */
+const pageRef = ({ cropPath: _file, ...r }: StoredRef) => r;
+export const worksOn = () => process.env.AGENTNET_WORKS === "1";
+const off = (c: Context) => problem(c, 404, "Not Found", "Sidekick is off (AGENTNET_WORKS is not 1)");
+const notFound = (c: Context) => problem(c, 404, "Not Found", "no such work");
+const bad = (c: Context, why: string) => problem(c, 400, "Bad Request", why);
+const STATES: WorkState[] = ["active", "paused", "done"];
+
+/** Now is the active step of the agent's open job, Next the first pending one. Read live: no model call. */
+export function nowNext(job: Job | null, agent: string): { now: StepLine | null; next: StepLine | null } {
+  if (!job) return { now: null, next: null };
+  const line = (s: { text: string; n: number } | null | undefined): StepLine | null => (s ? { text: s.text, agent, job: job.id, n: s.n } : null);
+  return { now: line(activeStep(job)), next: line(job.steps.find((s) => s.status === "pending")) };
+}
+
+const HM = (t: number) => new Date(t).toTimeString().slice(0, 5);
+/** Today's tokens of every Sidekick model call; the note is a failed read, else the first source note for the work. */
+export function footer(workId?: number, sources: Source[] = []): Footer {
+  const u = usageToday("works-");
+  let note = u.lastFailAt ? `Last read failed ${HM(u.lastFailAt)}, retry at the next tick` : null;
+  if (!note && workId !== undefined) for (const s of sources) { try { note = s.note?.(workId) ?? null; } catch { note = null; } if (note) break; }
+  return { todayTokens: u.tokens, calls: u.calls, note, cap: null };
+}
+const itemView = (i: Item): ItemView => ({ id: i.id, kind: i.kind, text: i.text, state: i.state, by: i.by, at: i.at, replaces: i.replaces, data: i.data, ref: { id: i.ref.id, kind: i.ref.kind, source: i.ref.source, label: i.ref.label, target: i.ref.target } });
+const suggestEvent = (s: { id: number; agent: string; item: string; label: string; state: "open" | "yes" | "no" }): WorkSuggestEvent => ({ type: "work-suggest", id: s.id, agent: s.agent, item: s.item, label: s.label, state: s.state });
+
+export function worksRoutes(api: Hono<Env>) {
+  ensureWorksSchema();
+  if (worksOn()) startWorksTick();
+  const P = "/agentnet-panel";
+  api.use(`${P}/works/*`, async (c, next) => (worksOn() ? next() : off(c)));
+  api.use(`${P}/works`, async (c, next) => (worksOn() ? next() : off(c)));
+  api.use(`${P}/refs/*`, async (c, next) => (worksOn() ? next() : off(c)));
+  api.use(`${P}/refs`, async (c, next) => (worksOn() ? next() : off(c)));
+  api.use(`${P}/projects/sources`, async (c, next) => (worksOn() ? next() : off(c)));
+  api.use("/agentnet/refs/*", async (c, next) => (worksOn() ? next() : off(c)));
+
+  api.get(`${P}/works`, (c) => { const drafts = draftIds(); return c.json({ works: listWorks().filter((w) => !drafts.has(w.id)).map((w) => workView(w, sourcesFor(workFolder(w.id)))), suggestions: openSuggestions().map(suggestEvent) }); });
+  api.get(`${P}/works/usage`, (c) => c.json(footer()));
+  api.post(`${P}/works/suggestions/:id{[0-9]+}/:op{yes|no|undo}`, (c) => {
+    const op = c.req.param("op") as "yes" | "no" | "undo";
+    const id = Number(c.req.param("id"));
+    const s = db().query("SELECT agent FROM work_suggestions WHERE id = ?").get(id) as { agent: string } | null;
+    if (!s) return problem(c, 404, "Not Found", "no such suggestion");
+    const a = answerSuggestion(id, op, SOURCES, byName(s.agent)?.id);
+    return a ? c.json(a) : problem(c, 404, "Not Found", "no such suggestion");
+  });
+  api.get(`${P}/works/:id{[0-9]+}`, (c) => { const w = workById(Number(c.req.param("id"))); return w ? c.json({ work: workView(w, sourcesFor(workFolder(w.id))) }) : notFound(c); });
+  api.patch(`${P}/works/:id{[0-9]+}`, async (c) => {
+    const b = await body(c);
+    if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 200)) return bad(c, "title: 1 to 200 characters");
+    if (b.pinned !== undefined && typeof b.pinned !== "boolean") return bad(c, "pinned: true or false");
+    if (b.state !== undefined && !STATES.includes(b.state as WorkState)) return bad(c, "state: active, paused or done");
+    const w = patchWork(Number(c.req.param("id")), { title: (b.title as string | undefined)?.trim(), pinned: b.pinned as boolean | undefined, state: b.state as WorkState | undefined });
+    return w ? c.json({ work: workView(w, sourcesFor(workFolder(w.id))) }) : notFound(c);
+  });
+  api.post(`${P}/works/:id{[0-9]+}/:op{merge|split}`, async (c) => {
+    const id = Number(c.req.param("id")), b = await body(c);
+    if (!workById(id)) return notFound(c);
+    if (c.req.param("op") === "merge") {
+      const into = Number(b.into);
+      if (!mergeWork(id, into)) return bad(c, "into: another work's id");
+      const w = workById(into)!; return c.json({ work: workView(w, sourcesFor(workFolder(w.id))) });
+    }
+    const items = Array.isArray(b.items) ? b.items.map(Number).filter(Number.isInteger) : [];
+    const n = splitWork(id, items);
+    return n ? c.json({ work: workView(n, sourcesFor(workFolder(n.id))) }) : bad(c, "items: the ids of lines to move");
+  });
+  api.get(`${P}/works/:id{[0-9]+}/items`, (c) => {
+    const w = workById(Number(c.req.param("id")));
+    if (!w) return notFound(c);
+    const sources = sourcesFor(workFolder(w.id)), seen = new Set<string>(), kinds = sources.flatMap((s) => s.kinds);
+    const tabOnly = new Set(kinds.filter((k) => k.section === false).map((k) => k.id));
+    const sections: SectionInfo[] = kinds.filter((k) => !tabOnly.has(k.id) && !seen.has(k.id) && seen.add(k.id))
+      .map((k) => ({ kind: k.id, label: k.label, order: k.order ?? 100, open: k.open ?? [] })).sort((a, b) => a.order - b.order);
+    let nn: { now: StepLine | null; next: StepLine | null } = { now: null, next: null };
+    for (const ch of chatsOf(w.id).reverse()) { const s = get(ch.agentId); if (!s) continue; const r = nowNext(openJob(s), s.name); if (r.now || r.next) { nn = r; break; } }
+    const answer: ItemsAnswer = { work: workView(w, sources), sections, items: currentItems(w.id).filter((i) => !tabOnly.has(i.kind)).map(itemView), now: nn.now, next: nn.next, footer: footer(w.id, sources) };
+    return c.json(answer);
+  });
+
+  // ---------- which sources are on for a project ----------
+  api.get(`${P}/projects/sources`, (c) => {
+    const project = c.req.query("project") ?? "", on = new Set(sourcesFor(project || null).map((s) => s.id));
+    const rows = new Set((db().query("SELECT source FROM project_sources WHERE project = ?").all(project) as { source: string }[]).map((r) => r.source));
+    const list: ProjectSource[] = SOURCES.map((s) => ({ project, source: s.id, on: on.has(s.id), byDetect: !rows.has(s.id) }));
+    return c.json({ sources: list });
+  });
+  api.put(`${P}/projects/sources`, async (c) => {
+    const b = await body(c);
+    if (typeof b.project !== "string" || typeof b.source !== "string" || typeof b.on !== "boolean" || !SOURCES.some((s) => s.id === b.source)) return bad(c, "body: {project, source, on}");
+    db().run("INSERT OR REPLACE INTO project_sources (project, source, enabled) VALUES (?, ?, ?)", [b.project, b.source, b.on ? 1 : 0]);
+    return c.json({ ok: true });
+  });
+
+  // ---------- references (job 2 server side) ----------
+  api.post(`${P}/refs`, async (c) => {
+    const b = await body(c) as Partial<RefMake>;
+    const kinds = refKinds(SOURCES);
+    if (typeof b.kind !== "string" || !kinds.has(b.kind) || typeof b.source !== "string" || !b.target || typeof b.target !== "object") return bad(c, "body: {kind (a registered ref kind), source, target, selector?, label?}");
+    const target = Object.fromEntries(Object.entries(b.target).map(([k, v]) => [k, String(v).slice(0, 300)]));
+    if (b.workId !== undefined && !workById(Number(b.workId))) return notFound(c);
+    const label = String(b.label ?? kinds.get(b.kind)!.fallbackLabel?.({ kind: b.kind, source: b.source, target, label: "" }) ?? b.kind).slice(0, 120);
+    const draft = { kind: b.kind, source: b.source, target, selector: b.selector as Selector | undefined, version: b.version, label };
+    // a picture kind keeps the crop it showed when the reference was made, so an old chip still shows the old pixels
+    let cropPath: string | null = null;
+    try { cropPath = (await kinds.get(b.kind)!.makeCrop?.(draft)) ?? null; } catch { cropPath = null; }
+    const r = makeRef({ ...draft, workId: b.workId ?? null, cropPath }, "owner");
+    return c.json({ ref: pageRef(r), label: r.label });
+  });
+  // a kind with resolve says how the thing looks now (an older version, removed); its crop goes out as a page address, never a file path
+  api.get(`${P}/refs/:id{[A-Za-z0-9]{12}}`, async (c) => {
+    const r = refById(c.req.param("id"));
+    if (!r) return problem(c, 404, "Not Found", "no such reference");
+    const kind = refKinds(SOURCES).get(r.kind);
+    if (!kind?.resolve) return c.json({ ref: pageRef(r), label: r.label });
+    let resolved: RefAnswer["resolved"];
+    try { const { picture: _file, ...rest } = await kind.resolve(r); resolved = { ...rest, ...(r.cropPath ? { picture: `v1/panel/refs/${r.id}/crop` } : {}) }; }
+    catch (e) { resolved = { available: false, reason: (e as Error).message }; }
+    return c.json({ ref: pageRef(r), label: r.label, resolved });
+  });
+  api.get(`${P}/refs/:id{[A-Za-z0-9]{12}}/crop`, (c) => {
+    const r = refById(c.req.param("id"));
+    const bytes = r?.cropPath && existsSync(r.cropPath) ? readFileSync(r.cropPath) : null, type = bytes ? sniff(bytes) : null;
+    if (!bytes || !type) return problem(c, 404, "Not Found", "this reference has no crop");
+    // a reference never changes: its crop is the pixels it showed when it was made
+    return c.body(bytes, 200, { "Content-Type": IMAGE_TYPES[type], "Cache-Control": "private, max-age=31536000, immutable" });
+  });
+  api.get("/agentnet/refs/:id{[A-Za-z0-9]{12}}", (c) => {
+    const a = agentByToken(bearer(c) ?? "");
+    if (!a) return problem(c, 401, "Unauthorized", "agentnet: unknown or revoked agent token");
+    const r = refById(c.req.param("id"));
+    if (!r) return problem(c, 404, "Not Found", "no such reference");
+    if (!mayReadRef(r, a.id)) return problem(c, 403, "Forbidden", "this reference was not sent to you and your chat is not in its work");
+    return c.json({ ref: r, label: r.label });
+  });
+
+  draftRoutes(api, worksOn);
+  picturesRoutes(api);
+  graphRoutes(api);
+}

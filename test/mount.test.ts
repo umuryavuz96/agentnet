@@ -7,16 +7,27 @@ process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-mount-"));
 const { V1_PATHS, toLegacy } = await import("../src/net/mount");
 const { agentPath } = await import("../src/net/routes");
 
-const sample = (p: string) => p.replace("{id}", p.startsWith("/v1/agent/tasks") || p.includes("/checks/") || p.includes("/goals/") || p.includes("/items/") ? "3" : "t-1").replace("{name}", "a-1").replace("{tid}", "3").replace("{n}", "3").replace("{msg}", "3").replace("{op}", "start").replace("{line}", "a-1");
+const sample = (p: string) => p.replace("{id}", /^\/v1\/panel\/works|^\/v1\/panel\/refs\/|^\/v1\/agent\/refs\//.test(p) ? (p.includes("/refs/") ? "abcdefABC123" : "3") : p.startsWith("/v1/agent/tasks") || p.includes("/checks/") || p.includes("/goals/") || p.includes("/items/") ? "3" : "t-1").replace("{name}", "a-1").replace("{tid}", "3").replace("{n}", "3").replace("{msg}", "3").replace("{op}", p.includes("/suggestions/") ? "yes" : p.startsWith("/v1/panel/works") ? "merge" : "start").replace("{pid}", "4").replace("{key}", "4:12").replace("{line}", "a-1");
 describe("toLegacy", () => {
   test("every v1 path maps to an agent or panel route", () => {
     for (const p of V1_PATHS.filter((x) => x !== "/v1/health" && !x.startsWith("/v1/pair/"))) {
       const l = toLegacy(sample(p));
       expect(l, p).not.toBeNull();
       const bare = l!.replace(/^\/api\/v1/, "");
-      const panel = /^\/(agentnet\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|hooks-live|summary|windows\/close-all|agents\/[a-z0-9-]+\/(score|tasks|message|open|close|schedules|stop|despawn|run-schedule|prompt|send-now|feed|image|file|ref|history|mcp|permission|answer|reload|restart))|agentnet-panel\/(teams.*|checks(\/\d+\/resolve)?|goals(\/usage|\/\d+\/(missing|heart))?|items\/\d+\/mark|lines(\/.*)?)|trails\/(search|stats)|bgjobs(\/[A-Za-z0-9._-]+(\/file)?)?|arsenal(\/(agent|roles))?|brains(\/import)?|agent-routing|usage\/stop-lines|agent-compact|agent-thinking|evals\/summary|agent-hooks(\/.*)?|agent-update(\/.*)?|agent-director(\/(start|move|restart|pick-folder|reset|answer))?|agent-setup(\/install)?|agent-adopt(\/(scan|cancel|plan|apply|rollback|clean))?|agent-import(\/(proposal|scan|cancel|decide|preview|apply|rollback|stream))?|accounts(\/[a-z0-9-]+)?|pair\/(requests|approve|deny|devices(\/[A-Za-z0-9_-]+)?))$/.test(bare);
+      const panel = /^\/(agentnet\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|hooks-live|summary|windows\/close-all|agents\/[a-z0-9-]+\/(score|tasks|message|open|close|schedules|stop|despawn|run-schedule|prompt|send-now|feed|image|file|ref|history|mcp|permission|answer|reload|restart))|agentnet-panel\/(works.*|refs.*|projects\/sources|teams.*|checks(\/\d+\/resolve)?|goals(\/usage|\/\d+\/(missing|heart))?|items\/\d+\/mark|lines(\/.*)?)|trails\/(search|stats)|bgjobs(\/[A-Za-z0-9._-]+(\/file)?)?|arsenal(\/(agent|roles))?|brains(\/import)?|agent-routing|usage\/stop-lines|agent-compact|agent-thinking|evals\/summary|agent-hooks(\/.*)?|agent-update(\/.*)?|agent-director(\/(start|move|restart|pick-folder|reset|answer))?|agent-setup(\/install)?|agent-adopt(\/(scan|cancel|plan|apply|rollback|clean))?|agent-import(\/(proposal|scan|cancel|decide|preview|apply|rollback|stream))?|accounts(\/[a-z0-9-]+)?|pair\/(requests|approve|deny|devices(\/[A-Za-z0-9_-]+)?))$/.test(bare);
       expect(agentPath(l!) || panel, `${p} -> ${l}`).toBe(true);
     }
+  });
+  test("sidekick routes map to the panel and agent prefixes", async () => {
+    const { isPanelWrite } = await import("../src/net/mount");
+    expect(toLegacy("/v1/panel/works")).toBe("/api/v1/agentnet-panel/works");
+    expect(toLegacy("/v1/panel/works/12/pictures/3/boxes/3:4/match")).toBe("/api/v1/agentnet-panel/works/12/pictures/3/boxes/3:4/match");
+    expect(toLegacy("/v1/panel/works/suggestions/5/undo")).toBe("/api/v1/agentnet-panel/works/suggestions/5/undo");
+    expect(toLegacy("/v1/panel/works/12/../x")).toBeNull();
+    expect(toLegacy("/v1/agent/works/capture")).toBe("/api/v1/agentnet/works/capture");
+    expect(toLegacy("/v1/agent/source-read")).toBe("/api/v1/agentnet/source-read");
+    expect(isPanelWrite("PATCH", "/api/v1/agentnet-panel/works/3")).toBe(true);
+    expect(isPanelWrite("GET", "/api/v1/agentnet-panel/works/3")).toBe(false);
   });
   test("spawn lives only under admin", () => { expect(toLegacy("/v1/agent/spawn")).toBeNull(); });
   test("health is served directly", () => { expect(toLegacy("/v1/health")).toBeNull(); });

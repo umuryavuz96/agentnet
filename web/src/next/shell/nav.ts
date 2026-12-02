@@ -9,12 +9,12 @@ export const GROUPS: readonly { title: string; pages: readonly Page[] }[] = [
 ];
 
 export const TITLE: Record<Page, string> = {
-  agents: "Agents", asks: "Asks", usage: "Usage", scores: "Scores", trails: "Trails", lines: "Lines", search: "Search",
+  agents: "Agents", works: "Works", asks: "Asks", usage: "Usage", scores: "Scores", trails: "Trails", lines: "Lines", search: "Search",
   activity: "Activity", hooks: "Hooks", routing: "Routing", brains: "Brains", evals: "Evals", settings: "Settings",
 };
 
 export const ICON: Record<Page, IconName> = {
-  agents: "network", asks: "circle-check", usage: "chart-line", scores: "gauge", trails: "history", lines: "layers", search: "search",
+  agents: "network", works: "clipboard-list", asks: "circle-check", usage: "chart-line", scores: "gauge", trails: "history", lines: "layers", search: "search",
   activity: "activity", hooks: "zap", routing: "sliders", brains: "cpu", evals: "flask", settings: "settings-2",
 };
 

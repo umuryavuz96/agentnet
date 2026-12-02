@@ -19,6 +19,8 @@ import { chats, openOn, panelOf, questionsOpen } from "./questions";
 import { chatCtx } from "./ctx";
 import { useChat } from "./useChat";
 import { closedCover, rowOf } from "./view";
+import { works as sidekick } from "../../works/store";
+import { openRef } from "../../works/refer";
 
 const props = defineProps<{ agent: string; place: "main" | "pane" | "window"; /** the chat on screen */ active: boolean }>();
 const chat = useChat(props.agent);
@@ -35,6 +37,13 @@ watchEffect(() => {
 });
 /** Show the reply that asked, when the section's jump button is pressed. */
 watch(() => asks.jump?.n, async () => { if (!asks.jump) return; await nextTick(); feed.value?.show(`a:${asks.jump.item}`); });
+
+/** A Sidekick line was clicked: this chat shows that message once its rows have it. */
+watch([() => sidekick.cite?.n, () => chat.loaded.value], async () => {
+  const c = sidekick.cite; if (!c || c.agent !== props.agent || !chat.loaded.value) return;
+  await nextTick();
+  if (await feed.value?.cite(c.item)) sidekick.cite = null;
+}, { immediate: true });
 
 // ---------- what opens over the chat ----------
 const pf = usePicFocus();
@@ -65,6 +74,7 @@ const refs = useRefChips(root, {
   plan: (kind, id) => planCard(chat.agent.value?.jobs, kind, id),
   ticket: (key) => tickets.value.get(key) ?? null,
   local(kind, id) {
+    if (kind === "ref") return sidekick.enabled ? () => void openRef(id) : null;
     if (kind === "msg") { const at = messageTarget(works.value, Number(id)); return at ? () => feed.value?.reveal(at.key, at.item) : null; }
     // a step or job of the plan on the shelf opens the shelf's plan
     const at = planTarget(chat.agent.value?.jobs, kind, id);

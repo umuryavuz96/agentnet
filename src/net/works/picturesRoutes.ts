@@ -1,0 +1,165 @@
+// The picture routes of a work (docs/plans/sidekick-plan.md 1.4, job 3). Panel auth; writes are panel writes (mount.ts).
+// GET    /agentnet-panel/works/:id/pictures                 the Frames level: frames with counts, no boxes
+// POST   /agentnet-panel/works/:id/pictures                 an image body: a pasted screenshot, marked by the vision call;
+//                                                           JSON {track: [pid], state}: the owner tracks, suggests back or removes frames
+// GET    /agentnet-panel/works/:id/pictures/:pid            the Frame level: one frame with its boxes and what changed
+// GET    /agentnet-panel/works/:id/pictures/:pid/image      ?version (required) &width (168 or 528) or the full picture
+// POST   /agentnet-panel/works/:id/pictures/:pid/compare    job 3: read the frame again from its source; answers the frame
+// POST   /agentnet-panel/works/:id/pictures/:pid/mark       "Mark again": a new vision marking; the owner's boxes stay
+// POST   /agentnet-panel/works/:id/pictures/:pid/boxes      the owner adds a box {x, y, w, h, name?, kind?}
+// PATCH  /agentnet-panel/works/:id/pictures/:pid/boxes/:key the owner moves, resizes, confirms ("right") or leaves out a box
+// PUT    .../boxes/:key/match                               job 4
+import type { Hono } from "hono";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { problem, type Env } from "../../core/http";
+import { IMAGE_MAX, sniff } from "../chatImages";
+import { SOURCES, sourceIO, sourcesFor } from "../sources/index";
+import type { BoxKind, DesignNode, OwnerPatch } from "./boxes";
+import { BOX_KINDS } from "./boxes";
+import { emitWorks, nextRev } from "./events";
+import {
+  addOwnerBox, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
+} from "./pictures";
+import { worksOn } from "./routes";
+import { workById, workView } from "./store";
+import { markPicture } from "./vision";
+
+/** A frame opened after this long is read from its source again (plan 3.3). */
+export const RECHECK_MS = 10 * 60_000;
+const checked = new Map<number, number>(); // picture id -> last source read
+
+type Vision = typeof markPicture;
+let mark: Vision = markPicture;
+/** Tests swap the vision call. */
+export const setMarker = (f: Vision | null) => { mark = f ?? markPicture; };
+
+function changed(workId: number) {
+  const w = workById(workId);
+  if (w) emitWorks({ type: "work", id: workId, rev: nextRev(), changed: ["pictures"], chip: workView(w, sourcesFor(w.project)).chip });
+}
+
+/** Reads a frame from its source again; a new version is stored when the tree changed. False when the source cannot be read. */
+export async function recheck(workId: number, pid: number, now = Date.now()): Promise<boolean> {
+  const p = pictureById(pid), src = p && SOURCES.find((s) => s.id === p.source);
+  if (!p || !src?.frame) return false;
+  checked.set(pid, now);
+  try {
+    const c = await src.frame({ sourceId: p.sourceId, name: p.name, order: p.order, w: 0, h: 0, ...(p.page ? { page: p.page } : {}) }, sourceIO(src));
+    const r = putVersion({ workId, source: p.source, sourceId: p.sourceId, role: p.role, name: p.name, ...(p.page ? { page: p.page } : {}), order: p.order },
+      { tree: c.tree as DesignNode | null, image: c.image, ...(c.sourceVersion ? { sourceVersion: c.sourceVersion } : {}) }, { now });
+    noteRead(workId, null, now);
+    if (r.isNew) changed(workId);
+    return true;
+  } catch (e) { noteRead(workId, e instanceof Error ? e.message : String(e), now); return false; }
+}
+
+/** Marks a picture from its pixels (no tree) and stores the boxes; the owner's boxes stay. */
+export async function markVision(workId: number, pid: number): Promise<boolean> {
+  const v = latestVersion(pid);
+  if (!v?.file) return false;
+  const boxes = await mark(v.file, workId);
+  if (!boxes) { noteRead(workId, "marking the picture failed, try Mark again"); changed(workId); return false; }
+  markAgain(pid, boxes);
+  changed(workId);
+  return true;
+}
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+export function picturesRoutes(api: Hono<Env>) {
+  const P = "/agentnet-panel/works/:id{[0-9]+}/pictures";
+  api.use(`${P}`, async (c, next) => (worksOn() ? next() : problem(c, 404, "Not Found", "agentnet: Sidekick is off")));
+  api.use(`${P}/*`, async (c, next) => (worksOn() ? next() : problem(c, 404, "Not Found", "agentnet: Sidekick is off")));
+  const work = (c: { req: { param(k: string): string } }) => workById(Number(c.req.param("id")));
+  const pic = (c: { req: { param(k: string): string } }) => { const p = pictureById(Number(c.req.param("pid"))); return p && p.workId === Number(c.req.param("id")) ? p : null; };
+
+  api.get(P, (c) => {
+    const w = work(c);
+    if (!w) return problem(c, 404, "Not Found", "agentnet: no such work");
+    return c.json({ ...overview(w.id), note: pictureNote(w.id) });
+  });
+
+  api.post(P, async (c) => {
+    const w = work(c);
+    if (!w) return problem(c, 404, "Not Found", "agentnet: no such work");
+    const type = c.req.header("content-type") ?? "";
+    if (type.startsWith("image/")) {
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      if (!bytes.length || bytes.length > IMAGE_MAX || !sniff(bytes)) return problem(c, 400, "Bad Request", "agentnet: a PNG, JPEG, GIF or WebP picture of at most 10 MB");
+      const n = overview(w.id).frames.length;
+      const { picture } = putVersion({ workId: w.id, source: "screen", sourceId: `paste-${randomBytes(6).toString("hex")}`, name: `Screenshot ${n + 1}`, order: n }, { tree: null, image: bytes });
+      setMembership(w.id, picture.id, "tracked", "owner");
+      changed(w.id);
+      void markVision(w.id, picture.id);
+      return c.json(frameView(w.id, picture.id));
+    }
+    const b = (await c.req.json().catch(() => ({}))) as { track?: unknown; state?: unknown };
+    const state = (["tracked", "suggested", "removed"] as const).find((s) => s === b.state) ?? "tracked";
+    const ids = Array.isArray(b.track) ? b.track.filter((x): x is number => typeof x === "number") : [];
+    for (const pid of ids) if (pictureById(pid)?.workId === w.id) setMembership(w.id, pid, state as Membership, "owner");
+    changed(w.id);
+    return c.json(overview(w.id));
+  });
+
+  api.get(`${P}/:pid{[0-9]+}`, async (c) => {
+    const p = pic(c);
+    if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
+    if (Date.now() - (checked.get(p.id) ?? 0) > RECHECK_MS) await recheck(p.workId, p.id);
+    return c.json({ ...frameView(p.workId, p.id), note: pictureNote(p.workId) });
+  });
+
+  api.get(`${P}/:pid{[0-9]+}/image`, (c) => {
+    const p = pic(c), vid = c.req.query("version") ?? "", width = Number(c.req.query("width") ?? 0) || undefined;
+    if (!p || !versionOf(p.id, vid)) return problem(c, 404, "Not Found", "agentnet: no such picture version");
+    const file = imageFile(p.id, vid, width);
+    if (!file) return problem(c, 404, "Not Found", "agentnet: this version has no picture");
+    const bytes = readFileSync(file), kind = sniff(bytes);
+    if (!kind) return problem(c, 404, "Not Found", "agentnet: not a picture");
+    // a version never changes: the browser keeps it
+    return c.body(bytes, 200, { "Content-Type": kind === "jpg" ? "image/jpeg" : `image/${kind}`, "Cache-Control": "private, max-age=31536000, immutable" });
+  });
+
+  api.post(`${P}/:pid{[0-9]+}/compare`, async (c) => {
+    const p = pic(c);
+    if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
+    await recheck(p.workId, p.id);
+    return c.json({ ...frameView(p.workId, p.id), note: pictureNote(p.workId) });
+  });
+
+  api.post(`${P}/:pid{[0-9]+}/mark`, async (c) => {
+    const p = pic(c);
+    if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
+    if (latestVersion(p.id)?.treeFile) return problem(c, 409, "Conflict", "agentnet: this frame has a node tree; its boxes are exact");
+    await markVision(p.workId, p.id);
+    return c.json({ ...frameView(p.workId, p.id), note: pictureNote(p.workId) });
+  });
+
+  api.post(`${P}/:pid{[0-9]+}/boxes`, async (c) => {
+    const p = pic(c), b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
+    const r = { x: num(b.x), y: num(b.y), w: num(b.w), h: num(b.h) };
+    if (r.x === undefined || r.y === undefined || r.w === undefined || r.h === undefined) return problem(c, 400, "Bad Request", "agentnet: x, y, w and h are numbers");
+    const kind = BOX_KINDS.find((k) => k === b.kind) as BoxKind | undefined;
+    const box = addOwnerBox(p.id, r as { x: number; y: number; w: number; h: number }, { ...(typeof b.name === "string" ? { name: b.name } : {}), ...(kind ? { kind } : {}) });
+    if (!box) return problem(c, 400, "Bad Request", "agentnet: the box is empty");
+    changed(p.workId);
+    return c.json(box);
+  });
+
+  api.patch(`${P}/:pid{[0-9]+}/boxes/:key`, async (c) => {
+    const p = pic(c), b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
+    const patch: OwnerPatch = {};
+    for (const k of ["x", "y", "w", "h"] as const) { const v = num(b[k]); if (v !== undefined) patch[k] = v; }
+    if (typeof b.name === "string") patch.name = b.name;
+    if (typeof b.ignored === "boolean") patch.ignored = b.ignored;
+    if (b.right === true) patch.right = true;
+    const box = editBox(p.id, c.req.param("key"), patch);
+    if (!box) return problem(c, 409, "Conflict", "agentnet: no such box, or a box from the node tree cannot be moved");
+    changed(p.workId);
+    return c.json(box);
+  });
+
+  api.put(`${P}/:pid{[0-9]+}/boxes/:key/match`, (c) => problem(c, 501, "Not Implemented", "agentnet: matching comes with the app compare (job 4)"));
+}

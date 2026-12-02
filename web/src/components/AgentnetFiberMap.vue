@@ -580,13 +580,16 @@ watch(structSig, () => relayout(booted && !userView), { immediate: true }); // b
 watch(heightSig, () => relayout());
 
 let ro: ResizeObserver | null = null, timer = 0;
-// a sidebar fold (sidebar.ts) re-fits at once, so the new picture the transition shows is already in place. Any other
-// resize, a chat split opening or closing included, glides to the new fit once the size has settled (soon): fitting
-// at once during the split aimed at a size the pane was still passing through and covered most of the way in ~80 ms.
+// a sidebar fold (sidebar.ts) re-fits at once, so the new picture the transition shows is already in place. A size that
+// changes frame after frame (a split pane on its way in or out, a window being dragged) is followed the same way: the
+// map keeps its fit at every size it passes through, so it moves in step with its box and is in place when the box is.
+// A single resize glides to the new fit once the size has settled (soon).
+let sizedAt = 0;
 const resized = () => {
   // the observer's first call, and any call that brings no new size, changes nothing: the first open fits by itself
   const h = host.value; if (!booted || !h || (h.clientWidth === W.value && h.clientHeight === H.value)) return;
-  needFit = true; if (document.documentElement.dataset.sideAnim) { relayout(); } else soon();
+  const at = performance.now(), running = at - sizedAt < 120; sizedAt = at;
+  needFit = true; if (running || document.documentElement.dataset.sideAnim) { clearTimeout(timer); relayout(); } else soon();
 };
 // glides: a selection that opens the chat lands here 120 ms in, and a plain relayout cut the split's camera glide short
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { relayout(true); }, 120); };

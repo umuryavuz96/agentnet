@@ -198,6 +198,12 @@ describe("B2: the work gate in the mod", () => {
     const d = await gateHost("down"); await d.fire("session.start"); await settle();
     expect((await call(d, "Bash")).deny).toBeUndefined();
   });
+  test("a kill by name is refused in an agent session, for the agent and its sub-agents; a kill of a pid passes", async () => {
+    const h = await gateHost(true); await h.fire("session.start"); await settle();
+    expect((await call(h, "Bash", { command: `pkill -f "src/server.ts" -n` })).deny).toContain("by name");
+    expect((await call(h, "Bash", { command: "killall bun", agentId: "sub" })).deny).toContain("by name");
+    expect((await call(h, "Bash", { command: "kill 4242" })).deny).toBeUndefined();
+  });
 });
 
 describe("background shell rows", () => {

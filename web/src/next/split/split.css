@@ -1,29 +1,25 @@
-/* The split's view transition (split/useSplit.ts), shared by the new screens' shell and the old Agents page
-   (components/ChatDock.vue). Each names its page box an-split-page and its chat box an-split-pane while it runs. */
-::view-transition-group(an-split-page),::view-transition-group(an-split-pane),::view-transition-group(an-split-insp){animation-duration:var(--an-dur-slide);animation-timing-function:var(--an-ease-slide)}
-::view-transition-group(an-split-page){overflow:clip}
-/* the Agents page's details panel (components/ChatDock.vue) is the split's right pane: it slides like the chat, over a
-   chat that comes or goes beside it. A pane that stays and changes width is drawn once, at its own size. */
-::view-transition-group(an-split-insp){z-index:2}
-::view-transition-group(an-split-pane){overflow:clip}
-::view-transition-old(an-split-pane):not(:only-child),::view-transition-old(an-split-insp):not(:only-child){display:none}
-::view-transition-new(an-split-pane):not(:only-child),::view-transition-new(an-split-insp):not(:only-child){animation:none;mix-blend-mode:normal;height:100%;width:auto;object-fit:none;object-position:left top}
-::view-transition-new(an-split-insp):only-child{animation:an-pane-in var(--an-dur-slide) var(--an-ease-slide) both}
-::view-transition-old(an-split-insp):only-child{animation:an-pane-out var(--an-dur-slide) var(--an-ease-slide) both}
-/* only the new page is drawn, at its own size: two layouts cross-fading over each other showed every line twice */
-::view-transition-old(an-split-page){display:none}
-::view-transition-new(an-split-page){animation:none;mix-blend-mode:normal;height:100%;width:auto;object-fit:none;object-position:left top}
-::view-transition-new(an-split-pane):only-child{animation:an-pane-in var(--an-dur-slide) var(--an-ease-slide) both}
-::view-transition-old(an-split-pane):only-child{animation:an-pane-out var(--an-dur-slide) var(--an-ease-slide) both}
-@keyframes an-pane-in{from{transform:translateX(calc(100% + var(--an-space-page-sides)))}to{transform:none}}
-@keyframes an-pane-out{from{transform:none}to{transform:translateX(calc(100% + var(--an-space-page-sides)))}}
-/* Reduce Motion: no travel. The sides take their places at once and the pane fades (ChatSplit.swift crossfade). */
+/* The split's panes (components/ChatDock.vue): the chat's, the details panel's and any later one. A pane comes in from
+   the right with what stands in it, and goes the same way. It keeps its own width the whole way and gives up its room
+   through its right margin: --an-slot-out runs from 1 (no room: the pane starts at its neighbour's edge) to 0 (its
+   place). So the page beside it ends where the pane begins in every frame, by layout, and the contents ride along.
+   A pane says how far it travels (--an-slot) and its margin at rest (--an-slot-rest); useSplit.ts marks one that goes
+   with data-leaving and keeps it until this has run. One clock for every pane, and a pane turned back mid-way goes on
+   from where it is. */
+@property --an-slot-out{syntax:"<number>";inherits:false;initial-value:0}
+.an-slot{margin-right:calc(var(--an-slot-rest,0px) - var(--an-slot-out) * var(--an-slot,0px));transition:--an-slot-out var(--an-dur-slide) var(--an-ease-slide)}
+.an-slot[data-leaving]{--an-slot-out:1}
+@starting-style{.an-slot{--an-slot-out:1}}
+/* Reduce Motion: no travel. A pane takes and leaves its place at once and fades (ChatSplit.swift crossfade). */
 @media (prefers-reduced-motion:reduce){
-  ::view-transition-group(an-split-page),::view-transition-group(an-split-pane),::view-transition-group(an-split-insp){animation:none}
-  ::view-transition-new(an-split-pane):only-child,::view-transition-new(an-split-insp):only-child{animation:an-pane-show .2s ease-in-out both}
-  ::view-transition-old(an-split-pane):only-child,::view-transition-old(an-split-insp):only-child{animation:an-pane-show .2s ease-in-out reverse both}
+  .an-slot{transition:opacity .2s ease-in-out}
+  .an-slot[data-leaving]{--an-slot-out:0;opacity:0}
+  @starting-style{.an-slot{--an-slot-out:0;opacity:0}}
 }
-@keyframes an-pane-show{from{opacity:0}to{opacity:1}}
+/* While the full chat comes or goes (below), the details panel right of it is drawn once, at its own size. */
+::view-transition-group(an-split-insp){animation-duration:var(--an-dur-slide);animation-timing-function:var(--an-ease-slide);z-index:2}
+::view-transition-old(an-split-insp):not(:only-child){display:none}
+::view-transition-new(an-split-insp):not(:only-child){animation:none;mix-blend-mode:normal;height:100%;width:auto;object-fit:none;object-position:left top}
+@media (prefers-reduced-motion:reduce){::view-transition-group(an-split-insp){animation:none}}
 /* Full chat (useSplit.ts, owner 9858): it grows from the divider over the page and goes back to it. Each state's pane
    has its own name, so neither is stretched into the other; only transform and opacity move. Reduce Motion runs no
    transition at all. */

@@ -3,7 +3,7 @@
 // card; Esc closes it). A click opens the commit, pull request, branch, message or plan; a step or job chip the plan does
 // not have stays plain.
 import { nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type Ref } from "vue";
-import { knownRef, linkCard, loadRef, pageCard, webPage, withCard, type LinkCard, type LookKind, type PlanCard, type RefAnswer, type TicketFacts } from "../../refLookup";
+import { knownRef, linkCard, loadPanelRef, loadRef, pageCard, panelRefStatus, webPage, withCard, type LinkCard, type LookKind, type PlanCard, type RefAnswer, type TicketFacts } from "../../refLookup";
 import { api } from "../../ui/api";
 import { linkMetaOf, wantLink } from "../../linkStore";
 import { iconPaths } from "../../chatIcons";
@@ -12,8 +12,8 @@ export const SHOW_MS = 400, HIDE_MS = 160;
 export interface Card { kind: LookKind | "step" | "job" | "ticket" | "issue" | "link"; id: string; repo?: string; rect: { left: number; top: number; bottom: number; /** the chip's right edge */ right: number; /** the chip stands in a list: its card goes beside it, not over the rows below */ inList?: boolean }; answer: RefAnswer | null; /** a step or job: read from the plan, nothing to ask */ plan?: PlanCard; /** a ticket, issue or other page: read from the chip and the chat, nothing to ask */ link?: LinkCard }
 export interface RefTargets {
   agent: () => string;
-  /** What a message, step or job chip does, or null when there is nothing to open (the chip then stays plain). */
-  local: (kind: "msg" | "step" | "job", id: string) => (() => void) | null;
+  /** What a message, step, job or Sidekick reference chip does, or null when there is nothing to open (the chip then stays plain). */
+  local: (kind: "msg" | "step" | "job" | "ref", id: string) => (() => void) | null;
   openCommit: (id: string) => void;
   /** What the plan says about a step or job chip, or null when it has no such one. */
   plan: (kind: "step" | "job", id: string) => PlanCard | null;
@@ -76,7 +76,17 @@ export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, 
         const glyph = el.querySelector(":scope > svg");
         if (glyph) glyph.innerHTML = iconPaths(known.pr.state === "merged" ? "git-merge" : known.pr.state === "closed" ? "git-pull-request-closed" : "git-pull-request");
       }
-      const on = !el.parentElement?.closest("a,button") && (hasCard(el) || ((kind === "step" || kind === "job") && !!targets.local(kind, id)));
+      // a Sidekick reference whose kind resolves says how its thing changed since ("from an older version") beside its label
+      if (kind === "ref" && targets.local(kind, id)) {
+        const st = panelRefStatus(id);
+        if (st === undefined) void loadPanelRef(id, api as never).then((a) => { if (a) later(); });
+        else if ((el.dataset.st ?? "") !== (st ?? "")) {
+          el.dataset.st = st ?? "";
+          el.querySelector(":scope > .cx-st")?.remove();
+          if (st) { const b = document.createElement("span"); b.className = "cx-st"; b.textContent = st; el.append(b); }
+        }
+      }
+      const on = !el.parentElement?.closest("a,button") && (hasCard(el) || ((kind === "step" || kind === "job" || kind === "ref") && !!targets.local(kind, id)));
       if (on === el.classList.contains("cx-act")) continue;
       el.classList.toggle("cx-act", on);
       if (isLink(el)) continue;
@@ -122,7 +132,7 @@ export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, 
   function act(el: HTMLElement) {
     const kind = el.dataset.ref, id = el.dataset.id ?? "";
     if (opensWeb(kind)) { void openWeb(el, kind); return; }
-    const go = kind === "sha" ? () => targets.openCommit(id) : targets.local(kind as "msg" | "step" | "job", id);
+    const go = kind === "sha" ? () => targets.openCommit(id) : targets.local(kind as "msg" | "step" | "job" | "ref", id);
     // nothing to open (a message or step outside this chat): the card is the answer, also on touch
     if (go) { hide(); go(); } else show(el);
   }
