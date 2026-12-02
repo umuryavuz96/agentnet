@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.4
+
+- Maintenance release.
+
 ## 0.8.3
 
 **Desktop app updates**
