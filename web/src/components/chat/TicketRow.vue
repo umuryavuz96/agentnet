@@ -2,20 +2,36 @@
 // One Jira ticket (canvas: Jira): a row in a list, or the lead of a one-ticket card. The header is a button that opens the
 // details in place (fields, description, linked issues) and closes on a second press. In a draft the row has a checkbox;
 // a refused row is red with Jira's reason and the retry. Draws only: the block owns what is picked and what is sent.
-import { computed } from "vue";
+// `editable` (the Sidekick draft panel): Edit opens the title, points and description in place; Remove drops the row. A changed
+// title or points cross-fades (opacity only), so an update reads as a change and not as a redraw.
+import { computed, nextTick, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { renderMd } from "../../md";
 import Chip from "./Chip.vue";
 import DotTile from "./DotTile.vue";
-import { pointsLabel, type JiraKind, type JiraTicket } from "../../chatJira";
+import { pointsLabel, type TicketKind, type Ticket } from "../../chatTickets";
 
 const props = defineProps<{
-  ticket: JiraTicket; /** the tracker's logo key */ logo?: string; open: boolean; /** the one ticket of a card: bigger title, no checkbox, no points pill */ lead?: boolean;
-  draft?: boolean; checked?: boolean; /** nothing can be sent any more */ locked?: boolean; uid: string;
+  ticket: Ticket; /** the tracker's logo key */ logo?: string; open: boolean; /** the one ticket of a card: bigger title, no checkbox, no points pill */ lead?: boolean;
+  draft?: boolean; checked?: boolean; /** nothing can be sent any more */ locked?: boolean; uid: string; editable?: boolean;
 }>();
-const emit = defineEmits<{ toggle: [e: Event]; check: []; retry: []; leave: [] }>();
+const emit = defineEmits<{ toggle: [e: Event]; check: []; retry: []; leave: []; edit: [fields: Partial<Ticket>]; remove: [] }>();
+const editing = ref(false), form = ref({ title: "", points: "", description: "" }), titleIn = ref<HTMLInputElement | null>(null);
+function startEdit() {
+  form.value = { title: props.ticket.title, points: props.ticket.points === undefined ? "" : String(props.ticket.points), description: props.ticket.description ?? "" };
+  editing.value = true; void nextTick(() => titleIn.value?.focus());
+}
+function saveEdit() {
+  const f = form.value, t = props.ticket, out: Partial<Ticket> = {};
+  const pts = f.points.trim() === "" ? undefined : Number(f.points);
+  if (f.title.trim() && f.title.trim() !== t.title) out.title = f.title.trim();
+  if (pts !== t.points && (pts === undefined || (Number.isFinite(pts) && pts >= 0 && pts <= 100))) out.points = pts;
+  if (f.description.trim() !== (t.description ?? "")) out.description = f.description.trim();
+  editing.value = false;
+  if (Object.keys(out).length) emit("edit", out);
+}
 
-const KIND: Record<JiraKind, { label: string; bg: string; path: string }> = {
+const KIND: Record<TicketKind, { label: string; bg: string; path: string }> = {
   bug: { label: "Bug", bg: "#e5484d", path: "M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z" },
   story: { label: "Story", bg: "#3f9f52", path: "M8 5.5h8V19l-4-3.4L8 19z" },
   task: { label: "Task", bg: "#4a8fe0", path: "m8 12.4 2.7 2.7L16 9.6" },
@@ -28,7 +44,7 @@ const failed = computed(() => !!props.ticket.error);
 const prioTone = computed(() => (props.ticket.priority === "highest" || props.ticket.priority === "high" ? "var(--bad)" : props.ticket.priority === "low" || props.ticket.priority === "lowest" ? "var(--sel)" : "var(--muted)"));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const fields = computed(() => {
-  const t = props.ticket, f: { label: string; kind?: JiraKind; text?: string; tag?: boolean; who?: boolean; labels?: string[] }[] = [{ label: "Type", kind: t.kind, text: k.value.label }];
+  const t = props.ticket, f: { label: string; kind?: TicketKind; text?: string; tag?: boolean; who?: boolean; labels?: string[] }[] = [{ label: "Type", kind: t.kind, text: k.value.label }];
   if (props.lead || t.priority) f.push({ label: "Priority", text: t.priority ? cap(t.priority) : undefined });
   if (t.points !== undefined) f.push({ label: "Estimate", text: pointsLabel(t.points) });
   f.push({ label: "Assignee", who: true, text: t.assignee });
@@ -47,15 +63,25 @@ const statusTone = (s: string) => (/done|closed|resolved/i.test(s) ? "done" : /p
       <label v-if="draft && !lead" class="jt-ck"><input type="checkbox" :checked="checked" :disabled="locked" :aria-label="'Create this ticket: ' + ticket.title" @change="emit('check')" /></label>
       <button type="button" class="jt-btn" data-tk :aria-expanded="open" :aria-controls="'jt-' + uid" @click="emit('toggle', $event)">
         <span class="jt-k" role="img" :aria-label="k.label" :style="{ background: k.bg }"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="k.path" :fill="ticket.kind === 'task' || ticket.kind === 'subtask' ? 'none' : '#fff'" stroke="#fff" :stroke-width="ticket.kind === 'task' || ticket.kind === 'subtask' ? 2.2 : 0" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
-        <span class="jt-t"><b>{{ ticket.title }}</b><span v-if="failed" class="jt-err">{{ ticket.error }}</span></span>
+        <span class="jt-t"><Transition name="jt-xf" mode="out-in"><b :key="ticket.title">{{ ticket.title }}</b></Transition><span v-if="failed" class="jt-err">{{ ticket.error }}</span></span>
         <span v-if="!lead && ticket.priority" class="jt-p" :style="{ color: prioTone }"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PRIO[ticket.priority]" /></svg>{{ cap(ticket.priority) }}</span>
         <span v-if="ticket.key && !failed" class="jt-key"><Chip tone="ref" :logo="logo" :text="ticket.key" strong /></span>
         <span v-if="ticket.status && !failed" :class="['jt-st', statusTone(ticket.status)]">{{ ticket.status }}</span>
         <span v-if="failed" class="jt-st bad">Not created</span>
-        <span v-if="!lead && ticket.points !== undefined" class="jt-pts" role="img" :aria-label="pointsLabel(ticket.points)">{{ ticket.points }}</span>
+        <Transition name="jt-xf" mode="out-in"><span v-if="!lead && ticket.points !== undefined" :key="ticket.points" class="jt-pts" role="img" :aria-label="pointsLabel(ticket.points)">{{ ticket.points }}</span></Transition>
         <Icon name="chevron-down" :size="14" class="jt-cv" />
       </button>
+      <span v-if="editable" class="jt-ed">
+        <button type="button" class="jt-ib" :aria-label="'Edit ' + ticket.title" title="Edit" @click="startEdit"><Icon name="pen-line" :size="14" /></button>
+        <button type="button" class="jt-ib" :aria-label="'Remove ' + ticket.title" title="Remove" @click="emit('remove')"><Icon name="x" :size="14" /></button>
+      </span>
     </div>
+    <form v-if="editing" class="jt-form" @submit.prevent="saveEdit" @keydown.esc.stop="editing = false">
+      <label><span>Title</span><input ref="titleIn" v-model="form.title" maxlength="200" required /></label>
+      <label class="jt-fp"><span>Points</span><input v-model="form.points" inputmode="numeric" maxlength="3" /></label>
+      <label class="jt-fd"><span>Description</span><textarea v-model="form.description" rows="3" maxlength="2000" /></label>
+      <span class="jt-fa"><button type="submit" class="jb-pill primary">Save</button><button type="button" class="jb-pill" @click="editing = false">Cancel</button></span>
+    </form>
     <div v-if="failed && !locked" class="jt-fix">
       <button type="button" class="jb-pill primary" data-lift="pill" @click="emit('retry')"><Icon name="rotate-ccw" :size="13" />{{ ticket.fix ?? "Retry" }}</button>
       <button type="button" class="jb-pill" data-lift="pill" @click="emit('leave')">Leave it out</button>
@@ -92,6 +118,20 @@ const statusTone = (s: string) => (/done|closed|resolved/i.test(s) ? "done" : /p
 .jt-ck input{width:16px;height:16px;margin:0;accent-color:var(--sel)}
 .jt-btn{grid-column:-2/-1;display:grid;grid-template-columns:18px minmax(0,1fr) auto auto auto auto 16px;align-items:center;column-gap:10px;width:100%;min-height:44px;padding:6px 0;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
 .jt-head:not(:has(.jt-ck)) .jt-btn{grid-column:1/-1}
+.jt-head:has(.jt-ed){grid-template-columns:minmax(0,1fr) auto}
+.jt-head:has(.jt-ed) .jt-btn{grid-column:1/2}
+.jt-ed{display:flex;gap:2px;margin-left:6px}
+.jt-ib{display:grid;place-items:center;width:36px;height:44px;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer;transition:background-color .15s,color .15s}
+.jt-ib:hover{background:color-mix(in srgb,currentColor 8%,transparent);color:var(--ink)}
+.jt-ib:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+.jt-form{display:grid;grid-template-columns:minmax(0,1fr) 80px;gap:8px 10px;margin:2px 0 12px 28px;animation:jt-in .2s cubic-bezier(.23,1,.32,1) both}
+.jt-form label{display:grid;gap:4px;min-width:0;font-size:12px;color:var(--muted)}
+.jt-form input,.jt-form textarea{width:100%;box-sizing:border-box;min-height:36px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--ink) 4%,transparent);color:var(--ink);font:500 13.5px/1.4 var(--body);resize:vertical}
+.jt-form input:focus-visible,.jt-form textarea:focus-visible{outline:2px solid var(--sel);outline-offset:0}
+.jt-fd{grid-column:1/-1}
+.jt-fa{grid-column:1/-1;display:flex;gap:8px}
+.jt-xf-enter-active,.jt-xf-leave-active{transition:opacity .14s ease}
+.jt-xf-enter-from,.jt-xf-leave-to{opacity:0}
 .jt-btn:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
 .jt-btn:active{transform:scale(.99)}
 .jt-btn:focus-visible{outline:2px solid var(--sel);outline-offset:2px}

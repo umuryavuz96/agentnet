@@ -66,6 +66,21 @@ describe("POST /prompt: the agentnet plugin is the only way in", () => {
     }
     noTmux();
   });
+  test("refs: the block of the sent references rides after the text and the agent gets a grant (only while Sidekick is on)", async () => {
+    const ws = await import("./works/store");
+    op.setOwnerCapable("oc-1", true); ev("oc-1", "AgentConnected");
+    const r1 = ws.makeRef({ kind: "text", source: "chat", target: { agent: "oc-1", item: "m1" }, selector: { type: "quote", exact: "drop it" }, label: "drop it" }, "owner");
+    process.env.AGENTNET_WORKS = "1";
+    try {
+      expect((await post("oc-1", { text: "see :ref[" + r1.id + " drop it]", nonce: "f-1", refs: [r1.id] })).status).toBe(200);
+      const t = op.ownerTake("oc-1")[0]!.text;
+      expect(t.startsWith("see :ref[" + r1.id + " drop it]\n\n<agentnet-refs>\n")).toBe(true);
+      expect(t).toContain('"quote":"drop it"');
+      expect(ws.mayReadRef(ws.refById(r1.id)!, st.live().find((x) => x.name === "oc-1")!.id)).toBe(true);
+    } finally { delete process.env.AGENTNET_WORKS; }
+    expect((await post("oc-1", { text: "plain", nonce: "f-2", refs: [r1.id] })).status).toBe(200);
+    expect(op.ownerTake("oc-1")[0]!.text).toBe("plain");
+  });
   test("plugin not connected: 200 with a `waiting` sentence, held until a plugin that can take it connects", async () => {
     const r = await post("oc-1", { text: "are you there", nonce: "w-1" });
     expect(r.status).toBe(200);

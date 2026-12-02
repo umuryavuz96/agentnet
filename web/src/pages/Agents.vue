@@ -12,6 +12,9 @@ import AgentnetPanel from "../components/AgentnetPanel.vue";
 import ChatDock from "../components/ChatDock.vue";
 import { shell } from "../next/shell/state";
 import AgentnetTeamPanel from "../components/AgentnetTeamPanel.vue";
+import WorkPanel from "../components/works/WorkPanel.vue";
+import { works } from "../works/store";
+import { workId, workKey } from "../works/detail";
 import AgentnetTeamForm from "../components/AgentnetTeamForm.vue";
 import AgentnetDirectorSetup from "../components/AgentnetDirectorSetup.vue";
 import SetupModal from "../next/setup/SetupModal.vue";
@@ -62,13 +65,16 @@ const sel = ref<string | null>(null);
 // the panel draws the split's held id (ChatDock.vue), which lags `sel` while a slide takes its old picture
 const rowFor = (id: string | null) => (id === directorName() ? rootRow.value : id ? net.agents[id] ?? null : null);
 const dock = ref<InstanceType<typeof ChatDock> | null>(null);
-watch(() => sel.value && sel.value !== directorName() && !sel.value.startsWith("team:") && !net.agents[sel.value], (missing) => { if (missing) sel.value = null; });
+/** A panel that is not an agent's: a team ("team:<id>") or a Sidekick work ("work:<id>"). */
+const notAgent = (id: string) => id.startsWith("team:") || workId(id) !== null;
+watch(() => sel.value && sel.value !== directorName() && !notAgent(sel.value) && !net.agents[sel.value], (missing) => { if (missing) sel.value = null; });
 // Deep links: #/agents?agent=<name> opens that agent's panel (waits for the stream's hello if needed); ?team=<id> opens the team panel.
 let applied = ""; // each link applies once, so closing the panel is not undone by the next stream update
 function deepLink() {
-  const q = route.value.query, key = q.team ? "t:" + q.team : q.agent ? "a:" + q.agent : "";
+  const q = route.value.query, key = q.team ? "t:" + q.team : q.work ? "w:" + q.work : q.agent ? "a:" + q.agent : "";
   if (!key || key === applied) return;
   if (q.team) { sel.value = "team:" + q.team; applied = key; return; }
+  if (q.work && /^\d+$/.test(q.work)) { sel.value = workKey(Number(q.work)); applied = key; return; }
   const name = q.agent, row = name === directorName() ? rootRow.value : Object.values(net.agents).find((a) => a.name === name);
   if (!row) return;
   sel.value = name === directorName() ? directorName() : row.id; applied = key;
@@ -111,7 +117,7 @@ function openChat(id: string) {
   const name = id === directorName() ? directorName() : net.agents[id]?.name; if (!name) return;
   // the open panel stays right of the chat and moves to its agent, as on a chat tab switch; a window too narrow for
   // both gives the chat the panel's place
-  if (!dock.value?.holdsBoth) sel.value = null; else if (sel.value && !sel.value.startsWith("team:")) sel.value = id;
+  if (!dock.value?.holdsBoth) sel.value = null; else if (sel.value && !notAgent(sel.value)) sel.value = id;
   chatReturn = document.activeElement as HTMLElement | null;
   showChat(name);
 }
@@ -127,7 +133,11 @@ function setChatFull(full: boolean) {
   history.replaceState(history.state, "", toHash(r)); route.value = r;
 }
 /** The row id of the agent in the side panel, as the chat's Details button knows it. */
-const inspected = computed(() => (sel.value === directorName() ? rootRow.value?.id ?? null : sel.value && !sel.value.startsWith("team:") ? sel.value : null));
+const inspected = computed(() => (sel.value === directorName() ? rootRow.value?.id ?? null : sel.value && !notAgent(sel.value) ? sel.value : null));
+// Sidekick: a chip, a suggestion's Yes or a link opens the work's panel; a Status line opens the chat it cites beside it
+watch(() => works.open?.n, () => { if (works.open?.shut) { if (workId(sel.value) !== null) sel.value = null; } else if (works.open) sel.value = workKey(works.open.id); });
+watch(sel, (k) => { works.shown = workId(k); }, { immediate: true });
+watch(() => works.cite?.n, () => { const c = works.cite; if (c && (openTabs.value.open ?? chatName.value) !== c.agent) showChat(c.agent); });
 /** The chat's Details button: the side panel right of the chat; in a window too narrow for both, a chat that covers
  *  the page makes way for it. */
 function chatDetails(id: string | null, covering: boolean) {
@@ -290,7 +300,8 @@ const TIP = "Terminal windows on the server Mac";
       <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
       <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
       <Transition :name="phone ? 'sheet' : 'side'" :css="!slot.docked">
-        <AgentnetTeamPanel v-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
+        <WorkPanel v-if="workId(slot.held) !== null" ref="panel" :key="'w' + (phone ? 'sheet' : 'side')" :id="workId(slot.held)!" :sheet="phone" @close="sel = null" />
+        <AgentnetTeamPanel v-else-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
         <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === directorName() ? directorName() : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
           @close="sel = null" @chat="sel && openChat(sel)" @open="rowFor(sel) && openWin(rowFor(sel)!.name)" @close-win="rowFor(sel) && closeWin(rowFor(sel)!.name)" />
       </Transition>

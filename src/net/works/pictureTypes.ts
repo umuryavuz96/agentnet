@@ -1,0 +1,32 @@
+// Wire shapes of pictures and boxes (plan 1.3, 2.4, 3.2). Types only, no imports with runtime: the web page imports them,
+// so this file must never reach node modules or the database (web/tsconfig has no node types).
+
+export type BoxKind = "text" | "button" | "field" | "image" | "group";
+export type BoxOrigin = "tree" | "vision" | "owner";
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface Box {
+  /** `<picture>:<node id>` for a tree box; stable across versions. A vision or owner box has a generated key. */ key: string;
+  nodeId: string | null; parentKey: string | null;
+  /** picture pixels */ x: number; y: number; w: number; h: number;
+  kind: BoxKind; name: string; text: string; origin: BoxOrigin; confidence: number; ignored: boolean;
+}
+
+export type Membership = "tracked" | "suggested" | "removed";
+export interface Page { id: string; name: string; order: number }
+export interface Picture { id: number; workId: number; source: string; sourceId: string; role: string; name: string; page: Page | null; order: number; at: number }
+export interface Version { id: string; pictureId: number; at: number; sourceVersion: string | null; w: number; h: number; file: string | null; treeFile: string | null; boxOrigin: BoxOrigin }
+export interface Counts { match: number; differ: number; missing: number; unchecked: number; extra: number; ignored: number }
+
+export interface FrameSummary {
+  id: number; sourceId: string; name: string; page: Page | null; order: number; size: { w: number; h: number }; thumbUrl: string; stripUrl: string; imageUrl: string;
+  version: { id: string; at: number }; compared: null; stale: boolean; changedCount: number; counts: Counts; percent: number | null;
+  membership: { state: Membership; by: string; reason: string | null }; appScreen: null; boxOrigin: Version["boxOrigin"]; links: never[];
+}
+export interface Overview { frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number }
+
+export interface BoxView extends Box { changed: boolean; state: "unchecked" | "ignored"; uncertain: boolean }
+export interface FrameView {
+  /** the version without its file paths: the wire never carries a path of this machine */
+  picture: Picture; version: Omit<Version, "file" | "treeFile">; imageUrl: string; boxes: BoxView[]; gone: Box[]; counts: Counts; percent: number | null; boxOrigin: Version["boxOrigin"]; uncertain: number;
+  change: { changed: number; gone: number; added: number; noticedAt: number; sinceAt: number } | null;
+}

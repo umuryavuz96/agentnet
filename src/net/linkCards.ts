@@ -98,6 +98,8 @@ export function keptCard(url: string, now = Date.now()): Card | undefined {
 export const keptFor = (url: string, now = Date.now()) => { const ref = itemOf(url); return Math.max(0, ((ref && fresh(ref.key, now)?.until) || now) - now); };
 
 const can = (name: string, provider: Provider) => capable.has(name) && !!servers.get(name)?.some((s) => serves(s, provider));
+/** The live agents (name and id) whose plugin reported a server of this provider: who can do a source read (works/sourceRead.ts). */
+export const readersOf = (provider: Provider) => [...capable].filter(([n, id]) => can(n, provider) && polledLately(id)).map(([name, id]) => ({ name, id }));
 /** Waits for the card of one link of an item. */
 async function settled(ref: ItemRef, item: FeedItem, agent: string, end: number) {
   const now = Date.now();

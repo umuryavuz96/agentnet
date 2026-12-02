@@ -7,6 +7,7 @@ import StateMark from "../ui/StateMark.vue";
 import { net, teams, useAgentnet, windowCall } from "../net";
 import { modelShort } from "../crewTree";
 import { PAGES } from "../router";
+import { pageOn } from "../pageGates";
 import { toast } from "../ui/api";
 
 const props = defineProps<{ open: boolean; nav: Record<string, [string, IconName]> }>();
@@ -29,7 +30,7 @@ const sections = computed(() => {
   if (ar.length) out.push({ title: "Agents", rows: ar });
   const tr = teams.list.filter((t) => t.state === "active" && match(t.name + " " + t.id)).slice(0, 4).map<Row>((t) => ({ key: "t:" + t.id, icon: "users", label: t.name || t.id, sub: `lead ${t.lead ?? "none"} · ${t.members.length} members`, run: () => go(`#/agents?team=${encodeURIComponent(t.id)}`) }));
   if (tr.length) out.push({ title: "Teams", rows: tr });
-  const pr = PAGES.filter((p) => match(props.nav[p][0])).map<Row>((p) => ({ key: "p:" + p, icon: props.nav[p][1], label: props.nav[p][0], run: () => go("#/" + p) }));
+  const pr = PAGES.filter((p) => pageOn(p) && match(props.nav[p][0])).map<Row>((p) => ({ key: "p:" + p, icon: props.nav[p][1], label: props.nav[p][0], run: () => go("#/" + p) }));
   if (pr.length) out.push({ title: "Pages", rows: pr });
   const top = agents.value[0];
   if (top && q.value.trim()) out.push({ title: `Actions on ${top.name}`, rows: [{ key: "x:win", icon: "app-window", label: "Open window", run: async () => { emit("close"); const r = await windowCall(`/agents/${encodeURIComponent(top.name)}/open`); toast(r.ok ? `Opening ${top.name} in Terminal on the server Mac` : r.detail ?? "Failed"); } }] });

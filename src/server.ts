@@ -22,6 +22,7 @@ import { isDirector } from "./net/roles";
 import { closeStaleTeams } from "./net/teams";
 import { trailStatsRoute } from "./net/trailStats";
 import { agentnetStreamRoutes } from "./net/stream";
+import { worksRoutes } from "./net/works/routes";
 import { agentnetUsageRoutes } from "./net/usage";
 import { startLiveness } from "./net/liveness";
 import { summaryRoute } from "./net/summary";
@@ -63,7 +64,7 @@ export function buildApp(): Hono<Env> {
   api.use("*", requireAuth(agentPath));
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.
-  agentnetStreamRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
+  agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
   trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); linkRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api);
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); adoptRoutes(api); importRoutes(api);
   loginApiRoutes(api); accountRoutes(api); pairPanelRoutes(api);

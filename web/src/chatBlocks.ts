@@ -6,7 +6,7 @@
 // Pure: no DOM. Every string is cut to a limit and every list to a count, so a block cannot grow without bound.
 
 import { blockIds } from "../../src/core/chatKinds";
-import { parseJira, type JiraBlock } from "./chatJira";
+import { parseTickets, type TicketsBlock } from "./chatTickets";
 
 /** Review drafts count from here in a reply's block ids, apart from its questions, which count from 0. */
 export const REVIEW_QID = 50;
@@ -25,7 +25,7 @@ export type Block =
   | { type: "file"; path: string; lines?: string; note?: string; content?: string }
   | { type: "task"; kind: TaskKind; id: string; title: string; state: TaskState; owner?: string; progress?: string; sub?: string; note?: string }
   | { type: "draft"; kind: DraftKind; title: string; body: string; to?: string; actions: string[] }
-  | JiraBlock
+  | TicketsBlock
   | { type: "result"; kind: ResultKind; title: string; sub?: string; ref?: string; figures: { value: string; label: string }[]; path?: string; tags: string[]; checks: { text: string; state: CheckState }[]; foot?: string; by?: string; image?: string };
 export type FindingKind = "bug" | "question" | "nit";
 export type Verdict = "comment" | "changes" | "approve";
@@ -141,7 +141,7 @@ export function parseBlock(v: unknown): Block | null {
       const actions = (Array.isArray(v.actions) ? v.actions : []).map((a) => str(a, 24)).filter((a): a is string => !!a).slice(0, 2);
       return { type: "draft", title, body, kind: DRAFT_KINDS.includes(v.kind as DraftKind) ? (v.kind as DraftKind) : "message", to: opt(v.to, 40), actions };
     }
-    case "tickets": return parseJira(v);
+    case "tickets": return parseTickets(v);
     case "review": {
       const pr = str(v.pr, 300), title = opt(v.title), posted = v.state === "posted";
       if (!pr || (!posted && !title)) return null;

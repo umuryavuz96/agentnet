@@ -7,7 +7,7 @@ import type { Job } from "./net";
 import type { ChipTone } from "./chatMarkers";
 import type { FeedItem } from "./chatFeed";
 import { splitBlocks } from "./chatBlocks";
-import type { JiraTicket } from "./chatJira";
+import type { Ticket } from "./chatTickets";
 
 export type LookKind = "sha" | "pr" | "branch" | "msg";
 export interface RefFile { path: string; add: number | null; del: number | null }
@@ -46,6 +46,29 @@ export function loadRef(agent: string, kind: LookKind, id: string, get: (path: s
   return entry.ask;
 }
 
+// ---------- a reference the owner made in the Sidekick panel (`:ref[<id> words]`, GET /v1/panel/refs/{id}) ----------
+type PanelRef = import("../../src/net/works/api").RefAnswer;
+const panelRefs = new Map<string, Promise<PanelRef | null>>(), panelRead = new Map<string, PanelRef>();
+/** A reference never changes once made, so it is read once per page; a failed read is asked again next time. */
+export function loadPanelRef(id: string, get: (path: string) => Promise<PanelRef>): Promise<PanelRef | null> {
+  let ask = panelRefs.get(id);
+  if (!ask) {
+    ask = get(`v1/panel/refs/${encodeURIComponent(id)}`).then((a) => { panelRead.set(id, a); return a; }).catch(() => { panelRefs.delete(id); return null; });
+    panelRefs.set(id, ask);
+  }
+  return ask;
+}
+/** What the chip says beside its label: the status its kind resolved ("from an older version"), null for none, undefined while not read. */
+export function panelRefStatus(id: string): string | null | undefined {
+  const a = panelRead.get(id);
+  return a ? a.resolved?.status ?? null : undefined;
+}
+/** Where a click on the chip goes: the work and, when the reference is a Status line, that line. null: not a work's. */
+export function panelRefPlace(a: PanelRef): { work: number; line: number | null } | null {
+  const work = Number(a.ref.target.work ?? (a.ref as { workId?: number }).workId), line = Number(a.ref.target.line);
+  return Number.isInteger(work) && work > 0 ? { work, line: Number.isInteger(line) && line > 0 ? line : null } : null;
+}
+
 export interface StateChip { tone: ChipTone; text: string }
 /** The state chips of a card, in the tone chip colours. */
 export function stateChips(a: RefAnswer): StateChip[] {
@@ -79,7 +102,7 @@ export function planCard(jobs: readonly Job[] | undefined, kind: "step" | "job",
 }
 
 /** What the chat's `tickets` blocks say about a ticket. */
-export type TicketFacts = Pick<JiraTicket, "title" | "status" | "assignee" | "priority"> & { kind: JiraTicket["kind"] };
+export type TicketFacts = Pick<Ticket, "title" | "status" | "assignee" | "priority"> & { kind: Ticket["kind"] };
 /** Every ticket the `tickets` blocks (and old `jira` ones) of these texts name, by key; the newest word on a key wins. */
 export function chatTickets(texts: readonly string[]): Map<string, TicketFacts> {
   const out = new Map<string, TicketFacts>();

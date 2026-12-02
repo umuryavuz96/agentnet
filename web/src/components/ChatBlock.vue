@@ -8,7 +8,7 @@ import { chatCtx } from "../next/chat/ctx";
 import Icon from "../ui/Icon.vue";
 import CardSurface from "./chat/CardSurface.vue";
 import DraftCard from "./chat/DraftCard.vue";
-import TicketsCard from "./chat/JiraBlock.vue";
+import TicketsCard from "./chat/TicketsBlock.vue";
 import FileCard from "./chat/FileCard.vue";
 import FocusView from "./chat/FocusView.vue";
 import { usePicFocus } from "./chat/picFocus";

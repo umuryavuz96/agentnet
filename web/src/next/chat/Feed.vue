@@ -6,6 +6,9 @@ import Icon from "../../ui/Icon.vue";
 import FeedRow from "./FeedRow.vue";
 import QuestionReply from "./QuestionReply.vue";
 import WorkingLine from "./WorkingLine.vue";
+import SuggestRow from "../../components/works/SuggestRow.vue";
+import { suggestionsOf } from "../../works/store";
+import { placeAfter, rowOfItem } from "../../works/feedLink";
 import { openOn, panels, questionsOpen } from "./questions";
 import { prefs } from "../../chatPrefs";
 import { answersAfter, dayLabel, emptyWords, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, typedReplies } from "./view";
@@ -33,6 +36,8 @@ const layout = computed(() => {
   return out;
 });
 const answers = computed(() => answersAfter(rows.value));
+/** Sidekick's "Track as a work?" rows, each after the row of the message that named the key (none while Sidekick is off). */
+const suggest = computed(() => placeAfter(rows.value, suggestionsOf(props.chat.name)));
 const replies = computed(() => typedReplies(rows.value, props.chat.asked.value, props.chat.answered.value));
 /** The row whose question the open panel is on: marked at its side. */
 const asking = computed(() => { const p = panels[props.chat.name]; const q = questionsOpen(props.chat.name) && p?.cur ? props.chat.asked.value.get(p.cur) : undefined; return q ? `a:${q.item}` : null; });
@@ -202,7 +207,17 @@ function show(key: string) {
   stuck.value = false;
   list.value?.querySelector<HTMLElement>(`[data-k="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
 }
-defineExpose({ latest, reveal, show });
+/** A Sidekick line cites a message: bring its row into view (opening the run it is in) and light it once. */
+async function cite(item: string): Promise<boolean> {
+  const at = rowOfItem(rows.value, item);
+  if (!at) return false;
+  if (at.inRun) await reveal(at.key, item); else show(at.key);
+  await nextTick();
+  const el = at.inRun ? list.value?.querySelector<HTMLElement>(`[data-row="${CSS.escape(item)}"]`) : inner.value?.querySelector<HTMLElement>(`:scope > [data-k="${CSS.escape(at.key)}"]`);
+  el?.animate([{ boxShadow: "0 0 0 2px var(--an-on)", borderRadius: "12px" }, { boxShadow: "0 0 0 2px transparent", borderRadius: "12px" }], { duration: reduced() ? 1 : 1600, easing: "ease-out" });
+  return true;
+}
+defineExpose({ latest, reveal, show, cite });
 </script>
 
 <template>
@@ -217,6 +232,7 @@ defineExpose({ latest, reveal, show });
           <template v-for="(r, i) in rows" :key="r.key">
             <FeedRow :class="{ 'qp-hit': asking === r.key }" :row="r" :agent="chat.name" :head="layout[i]!.head" :day="layout[i]!.day" :keys="layout[i]!.keys" :answer="answers.get(r.key)" :tapped="chat.answers.value" @answer="chat.answer" :jobs="chat.jobs.value" :working="chat.working.value" :why="why" :can-send="!chat.gone.value" :held="r.type === 'owner' && chat.waits.value.has(r.nonce ?? '')" :open="isOpen(r.key, r.type)" :opened="openedRows" :pending="pending?.key === r.key ? pending : null" :hook="around?.key === r.key ? around : null" @toggle="toggle" @retry="r.type === 'owner' && chat.retry(r)" @discard="r.type === 'owner' && chat.discard(r)" @pick="chat.pick" @edit="(t: string) => (chat.text.value = t)" />
             <QuestionReply v-for="a in replies.get(r.key)" :key="a.qid" :reply="a" @open="(qid: string) => openOn(chat.name, qid)" />
+            <SuggestRow v-for="s in suggest.get(r.key)" :key="'sg' + s.id" :s="s" />
           </template>
           <WorkingLine :line="line" :covered="covered" />
         </div>

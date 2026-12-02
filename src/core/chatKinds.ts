@@ -39,6 +39,7 @@ export const CHAT_KINDS: ChatKind[] = [
   m("tag", ":tag[swift] tag chip", ":tag[swift]", "cx-tag"),
   m("key", ":key[⌘ K] key caps", ":key[⌘ K]", "cx-kbd"),
   m("mark", ":mark[..] blue highlight: something to look at; ==words== highlights; ==One thing needs you.== alone on a line is the key line", ":mark[look here]", "cx-hl look"),
+  m("ref", ":ref[<id> words] a reference the owner made in the Sidekick panel (12-letter id): a chip that opens it", ":ref[abc123def456 Use port 4100]", 'data-ref="ref"'),
   t("callout", "> [!OK] Title, then quoted lines: a callout (also NOTE, WARN, BAD)", "> [!OK] Title\n> body", "cx-callout"),
   t("refs", "`839475a` (commit), `src/a.ts:47` (file), #8931, step 1.2, job 14, PR #12: chips the owner hovers for a card", "#8931, step 1.2, job 14, PR #12, `839475a`", "cx-ref"),
   { id: "agent", group: "text", syntax: "@name with an agent's exact name: an agent chip" },
@@ -48,6 +49,9 @@ export const CHAT_KINDS: ChatKind[] = [
 export const blockIds = () => CHAT_KINDS.filter((k) => k.group === "block").map((k) => k.id);
 export const markerIds = () => CHAT_KINDS.filter((k) => k.group === "marker").map((k) => k.id);
 
+/** The draft rule (Sidekick draft mode): a list the owner shapes with you lives in one draft beside the chat, not in each reply. */
+export const DRAFT_RULE = "Drafts: when the owner shapes a list with you (tickets, a checklist, a table), open it once with `work_draft` and, while it is open, change it in place by item id; reply with one line and the draft's `chip` (the :ref marker work_draft answers), never the list again. A [draft-action] prompt is the owner's button: do it, then report the result with work_draft.";
+
 /** The block every session gets at start: the chat's place, then one line per kind. Measured by a test against CHAT_BRIEF_MAX. */
 export const CHAT_BRIEF_MAX = 3600;
 export function chatBrief(): string {
@@ -56,6 +60,7 @@ export function chatBrief(): string {
     "The owner may read your replies in the agentnet chat; a prompt that starts with the agentnet-chat mark was typed there, and is read there. A reply is markdown. Put a block in a fence with the language `ui` (JSON, one block or a list). An unknown or broken block shows as plain code. Details and examples: `mcp__agentnet__agentnet_chat_guide`.",
     "Blocks:", ...blocks.map((k) => `- ${k.id}: ${k.syntax}`),
     "Text:", ...rest.map((k) => `- ${k.syntax}`),
+    DRAFT_RULE,
   ].join("\n");
 }
 /** The same list as a guide section, for the top of the guide tool's answer. */

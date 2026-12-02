@@ -12,6 +12,8 @@
 // GET /agentnet/agents/:name/history?before=<item id>&n=<1..200> = the feed items before that one (the stream only carries the
 // newest; the page asks for older ones when the owner scrolls up). The whole transcript is read for it, once, and kept a while.
 // Panel auth; the POST is a panel write (mount.ts isPanelWrite). Nothing here ever touches a session that is not agentnet-<name> / the director's.
+import { refsBlock } from "./works/refs";
+import { worksOn } from "./works/routes";
 import { statSync, watch, type FSWatcher } from "node:fs";
 import { basename } from "node:path";
 import type { Hono } from "hono";
@@ -26,7 +28,7 @@ import { JobFeed } from "./jobtail";
 import { parsePermission, pressPermission, promptUp } from "./paneDialog";
 import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
-import { ADMIN, agentByToken, NAME_RE, wakeByName } from "./routes";
+import { ADMIN, agentByToken, byName, NAME_RE, wakeByName } from "./routes";
 import { all, live, type Snapshot } from "./store";
 import { cutLately, cutTurn, ownerCapable, ownerPush } from "./ownerPlugin";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
@@ -75,10 +77,14 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     if (!w) return problem(c, 404, "Not Found", "no live agent by that name");
     if (!reachable(name)) return problem(c, 410, "Gone", `${name} is gone`);
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    const text = typeof b.text === "string" ? b.text.replace(/\r\n?/g, "\n").trim() : "";
+    let text = typeof b.text === "string" ? b.text.replace(/\r\n?/g, "\n").trim() : "";
     if (!text) return problem(c, 422, "Can't do that", "text is empty");
     if (Buffer.byteLength(text) > PROMPT_MAX) return problem(c, 422, "Can't do that", "text over 8 kB");
     const nonce = typeof b.nonce === "string" && /^[\w-]{1,64}$/.test(b.nonce) ? b.nonce : null;
+    // Sidekick references: the page wrote one :ref[..] marker per chip; the server adds one block the agent reads and the grants
+    const refIds = worksOn() && Array.isArray(b.refs) ? b.refs.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9]{12}$/.test(x)).slice(0, 20) : [];
+    const block = refIds.length ? refsBlock(refIds, byName(name)?.id ?? name) : null;
+    if (block) text = `${text}\n\n${block}`;
     // The agentnet plugin is the only way in (the owner's rule, 2026-11-26): no tmux typing, no Move director. The plugin takes
     // the text and Claude Code submits it when the agent's turn ends; without a connected plugin it stays queued, and the answer says so.
     sent.drop(name, nonce); sent.add(name, text, nonce); // a retry of the same nonce replaces the entry

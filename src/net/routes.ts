@@ -25,6 +25,7 @@ import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatA
 import { ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
 import { mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
 import { linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } from "./linkCards";
+import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePosted, sourceReady, sourceTake } from "./works/sourceRead";
 import { toolImagePosted } from "./toolImages";
 import { realTmux, createdOf, hasSession, type Tmux } from "./windows";
 import { homeSession, isTerminal, paneAtHello, paneAtSpawn } from "./paneOf";
@@ -96,7 +97,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|keep|review|pick|self-upgrade|upgrade-proof(\/agent)?|propose-(skill|rule)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|agent\/upgrade|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|self-upgrade|upgrade-proof(\/agent)?|propose-(skill|rule)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|agent\/upgrade|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -125,6 +126,7 @@ setOwnerWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // owne
 export const wakeByName = (name: string) => { const a = byName(name); if (a) wake(a.id); };
 setMcpWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // the per-session MCP switch (mcpControl.ts)
 setLinkWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // a link another agent's chat cannot read (linkCards.ts)
+setSourceWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // a Sidekick source read (works/sourceRead.ts)
 const snippet = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 120);
 /** Queue one message; `state` tells the sender what happened. Gone by despawn/failed = refused; other gone = held 24 h (cap 100). */
 export function enqueueMessage(from: AgentRow, to: AgentRow, body: string, kind: Kind, replyTo: number | null, subject = subjectOf(undefined, body), now = Date.now()): { id: number | null; state: "queued" | "held" | "gone"; lost?: true } {
@@ -366,6 +368,7 @@ export function trailsPanelRoute(api: Hono<Env>) {
 }
 
 export function agentnetRoutes(api: Hono<Env>) {
+  installReadDoor(); // Sidekick source reads ride on these routes' polls
   ensureSchema();
   const r = api.basePath("/agentnet") as unknown as Hono<Env & { Variables: { agent: AgentRow } }>;
   // Every call carries a token (Bearer): an agent's own, or run/root.token for root. Unknown or revoked = 401.
@@ -390,7 +393,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     emit({ agent: a.id, type: "AgentConnected", data: { session, pid: goodPid(b.pid), ...(pane ? { pane } : {}), version: b.version ?? null, plugin: typeof b.plugin === "string" ? b.plugin.slice(0, 40) : null, model: b.model ?? null, client: b.client ?? "claude-code" }, source: "mod", ts: now, dedup: session ? `hello:${a.id}:${session}:${b.pid ?? ""}:${prev?.life === "gone" ? prev.lifeSince : 0}` : undefined });
     releaseHeld(a.id, now); flush();
     const caps: unknown[] = Array.isArray(b.caps) ? b.caps : [];
-    setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setAnswerCapable(a.name, caps.includes("ui-answer"));
+    setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
     return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: chatBrief() });
@@ -398,7 +401,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     if (isHeld(a.id)) return c.body(null, 204); // the process being restarted says goodbye: the agent stays
-    clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false);
+    clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false); setSourceCapable(a.name, false);
     emit({ agent: a.id, type: "AgentGone", data: { reason: typeof b.reason === "string" ? b.reason.slice(0, 40) : "exit" }, source: "mod", dedup: goneKey(get(a.id), a.id) }); flush();
     if (isTerminal(a)) retireAgent(a, "exit"); // a terminal session that quit leaves no row behind
     return c.body(null, 204);
@@ -410,7 +413,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     pollOpened(a.id);
     try {
       const answered = () => answersDue(a.name, a.spawned_at).length > 0; // the owner's tap on a question (chatAnswers.ts)
-      const urgent = () => ownerReady(a.name) || mcpReady(a.name) || linkReady(a.name) || answered(); // nothing of these waits for agent mail
+      const urgent = () => ownerReady(a.name) || mcpReady(a.name) || linkReady(a.name) || sourceReady(a.name) || answered(); // nothing of these waits for agent mail
       if (wait > 0 && (isHeld(a.id) || (!msgs.length && !urgent()))) {
         await new Promise<void>((res) => { const set = waiters.get(a.id) ?? waiters.set(a.id, new Set()).get(a.id)!; const w = () => { set.delete(w); clearTimeout(t); res(); }; set.add(w); const t = setTimeout(w, wait * 1000); c.req.raw.signal.addEventListener("abort", w); });
         if (!c.req.raw.signal.aborted && !urgent()) await new Promise((res) => setTimeout(res, BURST_MS)); // gather the rest of a burst; the owner's words never wait for agent mail
@@ -419,9 +422,9 @@ export function agentnetRoutes(api: Hono<Env>) {
     } finally { pollClosed(a.id); }
     if (c.req.raw.signal.aborted) return c.body(null, 499 as 400); // the client went away mid-poll (killed, or reconnecting): the sweep decides
     if (isHeld(a.id)) return c.json({ messages: [], text: null }); // being restarted: the old process is handed nothing
-    const own = ownerTake(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), answers = answersDue(a.name, a.spawned_at);
+    const own = ownerTake(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
     const names = nameMap(), out = msgs.map((m) => pub(m, names));
-    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text) })) } : {}), ...(cut === null ? {} : { abort: cut }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(answers.length ? { answers } : {}) });
+    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text) })) } : {}), ...(cut === null ? {} : { abort: cut }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
   });
   // The session's MCP servers as the plugin reads them (after hello, a switch, or the panel asking).
   r.post("/mcp", async (c: Ctx) => {
@@ -434,6 +437,8 @@ export function agentnetRoutes(api: Hono<Env>) {
     linkPosted(c.get("agent").name, await body(c));
     return c.body(null, 204);
   });
+  // A Sidekick source read this session made for the service (works/sourceRead.ts): only the asked agent's answer counts.
+  r.post("/source-read", async (c: Ctx) => (sourcePosted(c.get("agent").name, await readAnswer(c)) ? c.body(null, 204) : problem(c, 404, "Not Found", "agentnet: no such read for this agent")));
   // A picture link an MCP tool of the agent just returned: read and kept now, while it lives (toolImages.ts). Not awaited.
   r.post("/tool-image", async (c: Ctx) => {
     void toolImagePosted(c.get("agent").name, await body(c));

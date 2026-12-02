@@ -28,7 +28,7 @@ export const FILTERS: { id: Filter; label: string }[] = [{ id: "all", label: "Al
 export type SendState = "sending" | "sent" | "shown" | "failed";
 export type Row =
   | { key: string; at: number; type: "msg"; m: Msg }
-  | { key: string; at: number; type: "owner"; text: string; state: SendState; nonce?: string; error?: string; via?: string }
+  | { key: string; at: number; type: "owner"; text: string; state: SendState; nonce?: string; error?: string; via?: string; /** the feed item id, also when the key is the nonce */ id?: string }
   | { key: string; at: number; type: "assistant"; text: string }
   | { key: string; at: number; type: "work"; items: FeedItem[]; steps: number; thoughts: number; failed: number; running: boolean; ms: number; /** one call that waits for CI: it stands alone, as its own box */ wait?: boolean }
   | { key: string; at: number; type: "note"; text: string; body?: string }
@@ -52,7 +52,10 @@ export function feedItems(items: Map<string, FeedItem>, pending: FeedItem[]): Fe
   return [...all, ...pending.filter((p) => p.nonce && !seen.has(p.nonce) && !landed(p))];
 }
 const SEND_SKEW = 5_000;
-const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+const flat = (s: string) => ownerText(s).replace(/\s+/g, " ").trim();
+/** The owner's own words: the block the service appends for the agent's references (src/net/works/refs.ts REFS_OPEN) is
+ *  for the agent only; the bubble shows the `:ref` chips the page wrote instead. */
+export const ownerText = (s: string) => s.replace(/\s*<agentnet-refs>\n[\s\S]*?\n<\/agentnet-refs>\s*$/, "");
 
 export interface ChatView { chat: string | null; items: Map<string, FeedItem>; local: FeedItem[] }
 /** What a chat shows after the stream's `reset`; `chat` names the session its items are from. The same session again is a
@@ -105,7 +108,7 @@ export function buildRows(msgs: Msg[], items: FeedItem[], filter: Filter): Row[]
     flush();
     const sys = i.kind === "owner" ? harnessNote(i.text ?? "") : null;
     if (sys) out.push({ key: `e:${i.id}`, at: i.ts, type: "note", text: sys, body: i.text });
-    else if (i.kind === "owner") out.push({ key: ownerKey(i), at: i.ts, type: "owner", text: i.text ?? "", state: sendState(i), nonce: i.nonce, error: i.error, ...(i.via ? { via: i.via } : {}) });
+    else if (i.kind === "owner") out.push({ key: ownerKey(i), at: i.ts, type: "owner", text: ownerText(i.text ?? ""), state: sendState(i), nonce: i.nonce, error: i.error, ...(i.via ? { via: i.via } : {}), id: i.id });
     else if (i.kind === "assistant") out.push({ key: `a:${i.id}`, at: i.ts, type: "assistant", text: i.text ?? "" });
     else if (i.kind === "hookblock") { if (i.block) out.push({ key: `h:${i.id}`, at: i.ts, type: "hookblock", block: i.block }); }
     else if (i.kind === "delivery") out.push({ key: `d:${i.id}`, at: i.ts, type: "note", text: `message #${i.msg} delivered` });

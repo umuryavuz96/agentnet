@@ -27,7 +27,7 @@ function valueChip(text: string) {
 /** `:key[⌘ K]` keys to press, one cap each. */
 const keyCaps = (text: string) => text.split(/\s+/).map((k) => chip("cx-kbd", "", k)).join("");
 const REFS = {
-  msg: "message-circle", step: "circle-dot", job: "clipboard-list", sha: "git-commit-horizontal", pr: "git-pull-request", branch: "git-branch", file: "file-text",
+  msg: "message-circle", ref: "clipboard-list", step: "circle-dot", job: "clipboard-list", sha: "git-commit-horizontal", pr: "git-pull-request", branch: "git-branch", file: "file-text",
 } as const satisfies Record<string, ChatIcon>;
 /** `data-ref` and `data-id` name what a chip points at; the chat reads them to make it work (components/chat/useRefChips.ts). */
 export const refChip = (kind: keyof typeof REFS, text: string, extra = "") =>
@@ -74,16 +74,20 @@ export function checkFileChips(root: ParentNode, agent: string, find: (path: str
 }
 
 // ---- inline extensions
-const TONES = "ok|warn|bad|info|skip|val|tag|key|mark";
+const TONES = "ok|warn|bad|info|skip|val|tag|key|mark|ref";
+/** `:ref[<id> words]`: a reference the owner made in the Sidekick panel (web/src/works/refer.ts writes it on send). */
+const REF_MARK = /^:ref\[([A-Za-z0-9]{12}) ([^\]\n]{1,80})\]/;
 const chipExt: TokenizerAndRendererExtension = {
   name: "cxChip", level: "inline",
   start: (s) => s.match(new RegExp(`:(?:${TONES})\\[`))?.index,
   tokenizer(src) {
+    if (src.startsWith(":ref[")) { const r = REF_MARK.exec(src); return r && r[2]!.trim() ? { type: "cxChip", raw: r[0], tone: "ref", id: r[1], text: r[2]!.trim() } : undefined; }
     const m = new RegExp(`^:(${TONES})\\[([^\\]\\n]{1,${CHIP_MAX}})\\]`).exec(src);
     if (m && m[2]!.trim()) return { type: "cxChip", raw: m[0], tone: m[1], text: m[2]!.trim() };
   },
   renderer(t) {
     const kind = t.tone as string, text = t.text as string;
+    if (kind === "ref") return chip("cx-ref", iconSvg(REFS.ref), text, ` data-ref="ref" data-id="${esc(t.id as string)}"`);
     if (kind === "val") return valueChip(text);
     if (kind === "key") return keyCaps(text);
     if (kind === "mark") return `<span class="cx-hl look">${esc(text)}</span>`;
