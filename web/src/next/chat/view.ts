@@ -1,5 +1,5 @@
 // The words the chat shows about an agent and its turn (agentnet-mac Sources/Chat/Header and Feed). Pure.
-import { REVIEW_QID, splitBlocks, type Block, type ReviewBlock, type Verdict } from "../../chatBlocks";
+import { REVIEW_QID, splitBlocks, type Block } from "../../chatBlocks";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
 import { aroundTool, type HookLive } from "./hooks";
@@ -185,72 +185,6 @@ export function typedReplies(rows: readonly Row[], asked: ReadonlyMap<string, As
     if (key) out.set(key, [...(out.get(key) ?? []), a]);
   }
   return out;
-}
-
-/** One review draft block's place in the chat. A draft updates in place: the first block of a pull request is the card
- *  and shows the newest version; each later one is a line that points to it. A posted block ends the draft. */
-export interface ReviewView {
-  /** this block is the card; false: the line that points to it */ card: boolean;
-  /** the block id of the card */ home: string;
-  /** the version this place shows (the card: the newest) and its block id */ block: ReviewBlock; qid: string; v: number;
-  /** how many findings the version before it had */ was: number | null;
-  /** the owner's tapped answer to that version */ tapped?: string;
-}
-export function reviewViews(items: readonly FeedItem[], answers: Readonly<Record<string, string>>): Map<string, ReviewView> {
-  type Version = { block: ReviewBlock; qid: string };
-  const drafts: Version[][] = [], open = new Map<string, Version[]>();
-  for (const it of items) {
-    if (it.kind !== "assistant" || !it.text?.includes("```ui")) continue;
-    let n = REVIEW_QID;
-    for (const s of splitBlocks(it.text)) {
-      if (s.kind !== "ui") continue;
-      for (const block of s.blocks) {
-        if (block.type !== "review") continue;
-        const key = block.id ?? block.pr;
-        let d = open.get(key);
-        if (!d) { drafts.push((d = [])); open.set(key, d); }
-        d.push({ block, qid: `${it.id}/${n++}` });
-        if (block.state === "posted") open.delete(key);
-      }
-    }
-  }
-  const out = new Map<string, ReviewView>();
-  for (const d of drafts) {
-    const home = d[0]!.qid;
-    d.forEach((x, i) => {
-      const card = i === 0, k = card ? d.length - 1 : i, shown = d[k]!, before = d[k - 1];
-      out.set(x.qid, { card, home, ...shown, v: shown.block.version ?? k + 1, was: before ? before.block.findings?.length ?? 0 : null, tapped: answers[shown.qid] });
-    });
-  }
-  return out;
-}
-
-export const VERDICT_WORD: Record<Verdict, string> = { comment: "Comment", changes: "Request changes", approve: "Approve" };
-const SKIP = "Skip this review: post nothing.", CHANGE = "Change the draft and send it again, post nothing yet: ";
-const ANSWER_MAX = 2000; // what the service takes (src/net/chatAnswers.ts)
-/** A finding as a reply names it: "2 (a.ts:31)"; `short`: its number alone. */
-const named = (b: ReviewBlock, i: number, short: boolean) => { const f = b.findings![i]!; return f.file && !short ? `${i + 1} (${f.file}${f.line ? ":" + f.line : ""})` : `${i + 1}`; };
-/** The words a review draft sends back. `off`: the findings the owner unticked, by their place. */
-export function reviewReply(b: ReviewBlock, off: ReadonlySet<number>, act: Verdict | "skip" | { change: string }, short = false): string {
-  if (act === "skip") return SKIP;
-  const all = (b.findings ?? []).map((_, i) => i), on = all.filter((i) => !off.has(i)), out = all.filter((i) => off.has(i));
-  const left = out.length ? ` Leave out: ${out.map((i) => named(b, i, short)).join(", ")}.` : "";
-  const post = !all.length ? "" : on.length ? ` Post these findings: ${on.map((i) => named(b, i, short)).join(", ")}.` : " Post no findings.";
-  const words = typeof act === "object" ? CHANGE + act.change.trim() + (left ? `\nUnticked findings.${left}` : "") : `Post the review as "${VERDICT_WORD[act]}".${post}${left}`;
-  return words.length > ANSWER_MAX && !short ? reviewReply(b, off, act, true) : words;
-}
-/** What a sent reply was: skip, the owner's change in their words, or the verdict. */
-export function reviewSent(answer: string): { kind: "skip" } | { kind: "change"; text: string } | { kind: "verdict"; word: string } {
-  if (answer === SKIP) return { kind: "skip" };
-  if (answer.startsWith(CHANGE)) return { kind: "change", text: answer.slice(CHANGE.length).split("\nUnticked findings.")[0]! };
-  return { kind: "verdict", word: /^Post the review as "([^"]+)"/.exec(answer)?.[1] ?? answer };
-}
-/** "1 bug, 2 questions, 1 nit · 3 will be posted" */
-export function reviewCount(b: ReviewBlock, off: ReadonlySet<number>): string {
-  const f = b.findings ?? [];
-  if (!f.length) return "No findings";
-  const parts = (["bug", "question", "nit"] as const).map((k) => { const n = f.filter((x) => x.kind === k).length; return n ? `${n} ${k}${n > 1 ? "s" : ""}` : ""; }).filter(Boolean);
-  return `${parts.join(", ")} · ${f.filter((_, i) => !off.has(i)).length} will be posted`;
 }
 
 /** The pill that takes the reader back to the end. */

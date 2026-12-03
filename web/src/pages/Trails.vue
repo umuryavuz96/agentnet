@@ -133,7 +133,7 @@ const per = (n: number | undefined) => (n ? Math.round(n / 14) : 0);
                 </div>
               </div>
               <div class="days" aria-hidden="true"><span v-for="(x, i) in d.days" :key="x.day" :class="{ today: i === d.days.length - 1 }"><em v-if="labelAt(i, d.days.length)">{{ i === d.days.length - 1 ? "Today" : day(x.day) }}</em></span></div>
-              <div class="rt-lg"><span><i class="in" />Shown at new work <b>{{ nf(T.injects) }}</b></span><span><i class="se" />Agent searches <b>{{ nf(T.searches) }}</b></span></div>
+              <div class="rt-lg"><span><i class="in" data-own-radius />Shown at new work <b>{{ nf(T.injects) }}</b></span><span><i class="se" />Agent searches <b>{{ nf(T.searches) }}</b></span></div>
             </div>
           </section>
 

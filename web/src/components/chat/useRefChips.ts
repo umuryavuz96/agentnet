@@ -3,10 +3,12 @@
 // card; Esc closes it). A click opens the commit, pull request, branch, message or plan; a step or job chip the plan does
 // not have stays plain.
 import { nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type Ref } from "vue";
-import { knownRef, linkCard, loadPanelRef, loadRef, pageCard, panelRefStatus, webPage, withCard, type LinkCard, type LookKind, type PlanCard, type RefAnswer, type TicketFacts } from "../../refLookup";
+import { knownRef, linkCard, loadPanelRef, loadRef, pageCard, panelRefStatus, panelRefWork, webPage, withCard, type LinkCard, type LookKind, type PlanCard, type RefAnswer, type TicketFacts } from "../../refLookup";
 import { api } from "../../ui/api";
 import { linkMetaOf, wantLink } from "../../linkStore";
 import { iconPaths } from "../../chatIcons";
+import { workHead } from "../../works/store";
+import { paintWorkChip } from "./workChip";
 
 export const SHOW_MS = 400, HIDE_MS = 160;
 export interface Card { kind: LookKind | "step" | "job" | "ticket" | "issue" | "link"; id: string; repo?: string; rect: { left: number; top: number; bottom: number; /** the chip's right edge */ right: number; /** the chip stands in a list: its card goes beside it, not over the rows below */ inList?: boolean }; answer: RefAnswer | null; /** a step or job: read from the plan, nothing to ask */ plan?: PlanCard; /** a ticket, issue or other page: read from the chip and the chat, nothing to ask */ link?: LinkCard }
@@ -77,7 +79,10 @@ export function useRefChips(root: Ref<HTMLElement | null>, targets: RefTargets, 
         if (glyph) glyph.innerHTML = iconPaths(known.pr.state === "merged" ? "git-merge" : known.pr.state === "closed" ? "git-pull-request-closed" : "git-pull-request");
       }
       // a Sidekick reference whose kind resolves says how its thing changed since ("from an older version") beside its label
-      if (kind === "ref" && targets.local(kind, id)) {
+      // a reference to a work (a draft's chip) says the work's live status from the page's one works store instead
+      const work = kind === "ref" ? panelRefWork(id) : null, head = work ? workHead(work) : null;
+      if (head) paintWorkChip(el, work!, head);
+      else if (kind === "ref" && targets.local(kind, id)) {
         const st = panelRefStatus(id);
         if (st === undefined) void loadPanelRef(id, api as never).then((a) => { if (a) later(); });
         else if ((el.dataset.st ?? "") !== (st ?? "")) {

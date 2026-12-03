@@ -9,10 +9,3 @@ export type { ItemsAnswer };
 export async function readItems(id: number, get: Api = api): Promise<ItemsAnswer | null> {
   try { return await get<ItemsAnswer>(`v1/panel/works/${id}/items`); } catch { return null; }
 }
-
-/** The details target's address for a work ("work:<id>", as a team is "team:<id>"), and back. */
-export const workKey = (id: number): string => `work:${id}`;
-export const workId = (key: string | null | undefined): number | null => {
-  const m = /^work:(\d+)$/.exec(key ?? "");
-  return m ? Number(m[1]) : null;
-};

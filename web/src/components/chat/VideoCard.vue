@@ -39,8 +39,9 @@ function show() { const r = card.value?.getBoundingClientRect(); origin.value = 
 </template>
 
 <style scoped>
-.vc{--cd:#1e1e21;--hair:rgba(255,255,255,.1);position:relative;isolation:isolate;display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px 14px;border-radius:16px;background:var(--cd,var(--panel));font-size:13.5px;line-height:1.45}
+.vc{--cd:#1e1e21;--hair:rgba(255,255,255,.1);position:relative;isolation:isolate;display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px 14px;--an-r:16px;--an-inset:14px;border-radius:var(--an-r);background:var(--cd,var(--panel));font-size:13.5px;line-height:1.45}
 .vc :deep(.cs){z-index:-1}
+.vc-head :deep(.tt.lg){border-radius:var(--an-r-in)}
 .vc-head{display:flex;align-items:flex-start;gap:10px;min-width:0}
 .vc-t{flex:1;min-width:0;display:grid;gap:1px}
 .vc-t b{font-weight:600;font-size:14px;line-height:1.35;overflow-wrap:anywhere}

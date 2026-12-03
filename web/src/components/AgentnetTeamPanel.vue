@@ -87,7 +87,7 @@ defineExpose({ el });
 </script>
 
 <template>
-  <aside ref="el" :class="['tp', 'side-panel', 'glass-strong', { sheet }]" :role="sheet ? 'dialog' : 'complementary'" :aria-modal="sheet || undefined" :aria-label="`${title} team`" tabindex="-1" @keydown="trap">
+  <aside ref="el" :class="['tp', 'side-panel', 'glass-strong', { sheet }]" data-resize="tp" :role="sheet ? 'dialog' : 'complementary'" :aria-modal="sheet || undefined" :aria-label="`${title} team`" tabindex="-1" @keydown="trap">
     <header class="tp-hd" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
       <span v-if="sheet" class="tp-grab" aria-hidden="true" />
       <div class="tp-t1">

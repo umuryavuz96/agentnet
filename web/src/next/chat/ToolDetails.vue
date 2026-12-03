@@ -84,7 +84,7 @@ const headCopy = computed(() => props.item.inp || head.value);
 </template>
 
 <style scoped>
-.dt{display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px 12px;border-radius:var(--an-radius-card);background:var(--an-ink-5);box-shadow:inset 0 0 0 1px var(--an-ink-8)}
+.dt{display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px 12px;border-radius:var(--an-r-in,var(--an-radius-card));background:var(--an-ink-5);box-shadow:inset 0 0 0 1px var(--an-ink-8)}
 .head{display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px solid var(--an-ink-8)}
 .head > :first-child{margin-top:2px}
 .what{flex:1;min-width:0;margin:0;font:var(--an-font-code);line-height:1.4;color:var(--an-ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}

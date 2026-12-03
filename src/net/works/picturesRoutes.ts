@@ -17,11 +17,11 @@ import { IMAGE_MAX, sniff } from "../chatImages";
 import { SOURCES, sourceIO, sourcesFor } from "../sources/index";
 import type { BoxKind, DesignNode, OwnerPatch } from "./boxes";
 import { BOX_KINDS } from "./boxes";
-import { emitWorks, nextRev } from "./events";
+import { emitWork } from "./status";
 import {
   addOwnerBox, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
 } from "./pictures";
-import { workById, workView } from "./store";
+import { workById } from "./store";
 import { markPicture } from "./vision";
 
 /** A frame opened after this long is read from its source again (plan 3.3). */
@@ -35,7 +35,7 @@ export const setMarker = (f: Vision | null) => { mark = f ?? markPicture; };
 
 function changed(workId: number) {
   const w = workById(workId);
-  if (w) emitWorks({ type: "work", id: workId, rev: nextRev(), changed: ["pictures"], chip: workView(w, sourcesFor(w.project)).chip });
+  if (w) emitWork(workId, ["pictures"], sourcesFor(w.project));
 }
 
 /** Reads a frame from its source again; a new version is stored when the tree changed. False when the source cannot be read. */

@@ -386,8 +386,9 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
 .ar-step button:disabled{opacity:.3;cursor:default}
 .ar-step input,.ar-band input{width:58px;height:36px;border:0;background:none;color:var(--an-ink);text-align:center;font:600 14px var(--an-sans);-moz-appearance:textfield;appearance:textfield}
 .ar-step input::-webkit-outer-spin-button,.ar-step input::-webkit-inner-spin-button,.ar-band input::-webkit-outer-spin-button,.ar-band input::-webkit-inner-spin-button{-webkit-appearance:none}
-.ar-seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:10px;background:var(--an-sx-fill)}
-.ar-seg button{min-height:32px;padding:0 11px;border:0;border-radius:8px;background:none;color:var(--an-sx-soft);font:600 12.5px var(--an-sans);cursor:pointer;transition:background .15s,color .15s}
+.rr-g :is(.ar-step,.ar-chip,.ar-add,.ar-seg){border-radius:var(--an-r-in)}
+.ar-seg{--an-inset2:2px;display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:10px;background:var(--an-sx-fill)}
+.ar-seg button{min-height:32px;padding:0 11px;border:0;border-radius:var(--an-r-in2,8px);background:none;color:var(--an-sx-soft);font:600 12.5px var(--an-sans);cursor:pointer;transition:background .15s,color .15s}
 .ar-seg button[aria-checked="true"]{background:color-mix(in srgb,var(--an-ink) 16%,transparent);color:var(--an-ink)}
 .ar-seg.sm button{min-height:28px;padding:0 8px;font-size:11.5px}
 .ar-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -497,7 +498,7 @@ button:focus-visible,a:focus-visible,.dot:focus-visible{outline:2px solid var(--
 
 .rr{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .rr-col{min-height:0;overflow-y:auto;display:grid;gap:12px;align-content:start}
-.rr-g{padding:14px 16px;border-radius:16px;background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge);min-width:0}
+.rr-g{--an-r:16px;--an-inset:14px;padding:14px 16px;border-radius:var(--an-r);background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge);min-width:0}
 .rr-g h2{margin:0 0 6px;display:flex;align-items:center;justify-content:space-between;gap:8px;font:650 14px var(--an-sans)}
 .rr-s h3{margin:10px 0 0;color:var(--an-sx-soft);font:600 11.5px var(--an-sans);text-transform:capitalize}
 .rr .ar-gi{overflow:visible}
@@ -527,9 +528,9 @@ button:focus-visible,a:focus-visible,.dot:focus-visible{outline:2px solid var(--
 @media (max-width:1100px){.rr{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;overflow-y:auto}.rr-col{overflow:visible}}
 @media (prefers-reduced-motion:reduce){.ar-step input.roll{animation:none}.ar-bar-enter-active,.ar-bar-leave-active{transition:opacity .2s}.ar-bar-enter-from,.ar-bar-leave-to{transform:none}}
 .rr-g h2{font:var(--an-font-sx-h);color:var(--an-ink)}
-.rr .ar-step,.rr .ar-seg{border:0;border-radius:18px;background:var(--an-sx-fill-2)}
-.rr .ar-seg button{border-radius:999px}
-.rr .ar-x,.rr .ar-add{border:0;border-radius:999px;background:var(--an-sx-fill-2)}
+.rr .ar-step,.rr .ar-seg{border:0;border-radius:var(--an-r-in,18px);background:var(--an-sx-fill-2)}
+.rr .ar-seg button{border-radius:var(--an-r-in2,999px)}
+.rr .ar-x,.rr .ar-add{border:0;border-radius:var(--an-r-in,999px);background:var(--an-sx-fill-2)}
 .ar-save{border:0;border-radius:999px;background:var(--an-sx-pop);box-shadow:inset 0 0 0 1px var(--an-sx-edge-2),0 -10px 30px color-mix(in srgb,var(--an-shade) 25%,transparent)}
 .ar-save .sx-b{height:32px}
 @media (max-width:760px){.rr{flex:none;overflow:visible}.ar.rp-rules{overflow:visible;flex:none}.ar-save .sx-b{height:44px}.ar-save{border-radius:16px;flex-wrap:wrap;bottom:0}}

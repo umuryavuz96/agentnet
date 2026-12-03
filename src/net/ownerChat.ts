@@ -29,7 +29,7 @@ import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName } from "./routes";
 import { all, live, type Snapshot } from "./store";
-import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake } from "./ownerPlugin";
+import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
 import { isDirector } from "./roles";
@@ -57,6 +57,7 @@ const reachable = (name: string): { row: Snapshot | null; who: Who } | null => {
 
 /** A turn runs (the page's `working`): the owner's prompts are held in the service until it ends. An agent that only waits on background work takes a message at once. */
 setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "working" && !r.waitingOn; });
+setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
 setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } });
 /** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). */
@@ -122,7 +123,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     const mine = pendingOf(name).find((x) => x.nonce === nonce);
     if (mine?.failed || (!mine && (ownerTook(name, nonce) || sent.had(name, nonce)))) return problem(c, 409, "Already taken", "the agent has this message already", { code: "TAKEN" });
     if (!mine) return problem(c, 409, "Not here", UNKNOWN, { code: "UNKNOWN" });
-    if (row?.state === "idle" || row?.waitingOn) return c.json({ agent: name, nonce, interrupted: false }); // no turn to end: the message is going in
+    // no turn to end: the message is going in (held only in the moment after an earlier Send now's cut: it goes now)
+    if (row?.state === "idle" || row?.waitingOn) { ownerRelease(name, nonce); return c.json({ agent: name, nonce, interrupted: false }); }
     if (cutLately(name)) { ownerRelease(name, nonce); return c.json({ agent: name, nonce, interrupted: false, already: true }); }
     if (!cutTurn(name, row?.id ?? ADMIN.id, row?.turn?.id ?? "")) return problem(c, 409, "Can't do that", NO_ABORT, { code: "NO_ABORT" });
     ownerRelease(name, nonce); // after the cut is accepted: a refused cut leaves the message in the queue

@@ -20,6 +20,8 @@ import { chatCtx } from "./ctx";
 import { useChat } from "./useChat";
 import { closedCover, rowOf } from "./view";
 import { works as sidekick } from "../../works/store";
+/** Moves when any work's head changes: the chat's work chips paint their status again. */
+const workRevs = () => Object.values(sidekick.byId).map((h) => `${h.id}:${h.rev}:${h.status}`).join(",");
 import { openRef } from "../../works/refer";
 
 const props = defineProps<{ agent: string; place: "main" | "pane" | "window"; /** the chat on screen */ active: boolean }>();
@@ -51,7 +53,6 @@ const file = ref<{ path: string; origin: Origin | null } | null>(null), commit =
 provide(chatCtx, {
   picUrl: chat.picUrl,
   openPicture: pf.open,
-  reviews: chat.reviews,
   asked: chat.asked,
   onQuestion: computed(() => (questionsOpen(props.agent) ? asks.cur : null)),
   openQuestion: (qid) => openOn(props.agent, qid),
@@ -80,7 +81,7 @@ const refs = useRefChips(root, {
     const at = planTarget(chat.agent.value?.jobs, kind, id);
     return at && at.job === chat.job.value?.id ? () => composer.value?.openPlan() : null;
   },
-}, () => [chat.rows.value, chat.agent.value?.jobs]);
+}, () => [chat.rows.value, chat.agent.value?.jobs, workRevs()]);
 const refCard = refs.card;
 
 // --ag: the speaking agent's hue, for the working mark and the other speaker colour in the chat

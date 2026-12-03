@@ -87,7 +87,7 @@ function key(e: KeyboardEvent) {
 .two:not(.three) .under{top:0}
 .three .under{top:6px}
 .three .under.far{left:20px;right:20px;top:0}
-.card{position:relative;display:flex;flex-direction:column;gap:10px;min-height:0;max-height:min(360px,42vh);overflow:hidden auto;overscroll-behavior:contain;padding:12px;border-radius:var(--an-radius-map-card);background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge),0 8px 24px color-mix(in srgb,var(--an-shade) 18%,transparent)}
+.card{position:relative;display:flex;flex-direction:column;gap:10px;min-height:0;max-height:min(360px,42vh);overflow:hidden auto;overscroll-behavior:contain;padding:12px;--an-r:var(--an-radius-map-card);--an-inset:12px;border-radius:var(--an-r);background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge),0 8px 24px color-mix(in srgb,var(--an-shade) 18%,transparent)}
 .card:focus-visible{outline:2px solid var(--an-sel);outline-offset:1px}
 .hd{display:flex;align-items:center;gap:8px;min-width:0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
 .dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--an-pend)}

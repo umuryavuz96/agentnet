@@ -11,6 +11,8 @@ export interface ChatKind {
   syntax: string;
   /** Text markers and text forms: the text the renderer must draw, and what it must put out for it. */
   probe?: string; drawn?: string;
+  /** Still read in old chats (drawn flat, read-only) but no longer offered: agents open a Sidekick work instead. */
+  legacy?: true;
 }
 const b = (id: string, syntax: string): ChatKind => ({ id, group: "block", syntax });
 const m = (id: string, syntax: string, probe: string, drawn: string): ChatKind => ({ id, group: "marker", syntax, probe, drawn });
@@ -29,10 +31,10 @@ export const CHAT_KINDS: ChatKind[] = [
   b("video", '{"type":"video","src":"/abs/path.mp4","caption":".."} a video on this machine (mp4, webm, mov), played in the chat; a video path alone on a line is one too'),
   b("file", '{"type":"file","path":"src/a.ts","lines":"40-58"} a file card; a path alone on a line is one too'),
   b("task", '{"type":"task","id":"1.2","title":"..","state":"todo|active|done|blocked|wait"} a step, job, ticket or message'),
-  b("draft", '{"type":"draft","title":"..","body":".."} not real until sent: dashed card with Send and Edit'),
+  { ...b("draft", '{"type":"draft","title":"..","body":".."} an old chat\'s draft, read-only now: open a text work with work_draft'), legacy: true },
   b("result", '{"type":"result","kind":"commit|shot|report|pr|done","title":"..","figures":[{"value":"..","label":".."}]} a deliverable with its proof'),
-  b("tickets", '{"type":"tickets","project":"ABC","tickets":[{"title":".."}]} tickets to create or created in a tracker'),
-  b("review", '{"type":"review","pr":"https://github.com/o/r/pull/1","title":"..","findings":[..]} a review waiting for the owner\'s verdict; post nothing before it'),
+  b("tickets", '{"type":"tickets","project":"ABC","tickets":[{"title":"..","key":"ABC-1"}]} tickets already created in a tracker, read-only; tickets to create are a work (work_draft)'),
+  { ...b("review", '{"type":"review","pr":"https://github.com/o/r/pull/1","title":".."} an old chat\'s review draft, read-only now: open a review work with work_draft'), legacy: true },
   { id: "ui-html", group: "text", syntax: "a fence with the language ui-html: your own HTML, CSS and script, run in a sandboxed frame" },
   { id: "image-md", group: "text", syntax: "![alt](/abs/path.png) alone on a line, or a file path alone on a line: a file card (a picture shows as the picture)" },
   m("ok", ":ok[4/4 pass] :warn[..] :bad[..] :info[..] :skip[..] state chip, up to 40 characters", ":ok[4/4 pass]", "cx-ok"),
@@ -47,16 +49,20 @@ export const CHAT_KINDS: ChatKind[] = [
   t("links", "full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [ABC-123 Title](https://example.atlassian.net/browse/ABC-123) for a Jira ticket", "https://github.com/o/r/pull/12", 'data-repo="o/r"'),
   t("code", "```ts title=src/a.ts:30 a code block with a file header; ```diff washes added and removed lines", "```diff\n+a\n-b\n```", "cx-add"),
 ];
+/** Every block the renderer reads, old ones included. */
 export const blockIds = () => CHAT_KINDS.filter((k) => k.group === "block").map((k) => k.id);
+/** The kinds an agent is told about: the old draft blocks are left out. */
+export const offeredKinds = () => CHAT_KINDS.filter((k) => !k.legacy);
 export const markerIds = () => CHAT_KINDS.filter((k) => k.group === "marker").map((k) => k.id);
 
-/** The draft rule (Sidekick draft mode): a list the owner shapes with you lives in one draft beside the chat, not in each reply. */
-export const DRAFT_RULE = "Drafts: when the owner shapes a list with you (tickets, a checklist, a table), open it once with `work_draft` and, while it is open, change it in place by item id; reply with one line and the draft's `chip` (the :ref marker work_draft answers), never the list again. A [draft-action] prompt is the owner's button: do it, then report the result with work_draft.";
+/** The draft rule (docs/plans/sidekick-architecture.md 8.1): what the owner edits or approves before you act is a work in Sidekick,
+ *  never a chat block. Sent at session start; the work_draft tool's description says the same. */
+export const DRAFT_RULE = "Sidekick works: the chat draws no drafts. When the owner is to edit or approve something before you act (tickets to create; a message, commit, brief or post: kind text; a checklist or table; a PR review: kind review, actions comment, changes, approve, skip), open it with `work_draft` in the same turn, before the reply about it; reply with one line and its `chip`, never the list again. Change it in place by item id; ready: true when you want the owner's decision. A [draft-action] prompt is the owner's button: do it, then work_draft result.";
 
 /** The block every session gets at start: the chat's place, then one line per kind. Measured by a test against CHAT_BRIEF_MAX. */
 export const CHAT_BRIEF_MAX = 3600;
 export function chatBrief(): string {
-  const blocks = CHAT_KINDS.filter((k) => k.group === "block"), rest = CHAT_KINDS.filter((k) => k.group !== "block");
+  const blocks = offeredKinds().filter((k) => k.group === "block"), rest = offeredKinds().filter((k) => k.group !== "block");
   return [
     "The owner may read your replies in the agentnet chat; a prompt that starts with the agentnet-chat mark was typed there, and is read there. A reply is markdown. Put a block in a fence with the language `ui` (JSON, one block or a list). An unknown or broken block shows as plain code. Details and examples: `mcp__agentnet__agentnet_chat_guide`.",
     "Blocks:", ...blocks.map((k) => `- ${k.id}: ${k.syntax}`),

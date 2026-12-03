@@ -15,7 +15,8 @@ import { rowOf, stateWord, toneColor } from "./view";
 import QuestionsToggle from "./QuestionsToggle.vue";
 import SessionMenu from "./SessionMenu.vue";
 import WorkChip from "../../components/works/WorkChip.vue";
-import { headerChips } from "../../works/draft";
+import { headerChips } from "../../works/store";
+import { turnStart } from "../../works/turn";
 
 const props = withDefaults(defineProps<{ tabs: string[]; current: string; others: string[]; details: boolean; full?: boolean; backTitle: string }>(), { full: undefined });
 const emit = defineEmits<{ back: []; show: [name: string]; close: [name: string]; detach: [name: string]; details: []; full: [] }>();
@@ -65,7 +66,7 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
       <button ref="plus" type="button" class="plus" aria-label="Open another chat" title="Open another chat" aria-haspopup="menu" :aria-expanded="adding" @click="adding = !adding"><Icon name="plus" :size="14" /></button>
     </div>
     <span class="space" />
-    <WorkChip v-for="w in headerChips(current)" :key="w.id" :work="w" />
+    <WorkChip v-for="w in headerChips(current, turnStart(current))" :key="w.id" :work="w" />
     <QuestionsToggle :agent="current" />
     <HeaderRound v-if="full !== undefined" class="fullb" :icon="full ? 'minimize' : 'maximize'" :name="full ? 'Show the page beside the chat (⌘⇧F or Esc)' : 'Full chat (⌘⇧F)'" @click="emit('full')" />
     <SessionMenu :agent="current" />

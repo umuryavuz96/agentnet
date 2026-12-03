@@ -30,10 +30,11 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
 <style scoped>
 /* a flat dim, not a blur: the history stays readable behind */
 .cover{position:absolute;inset:0;z-index:30;display:grid;place-items:center;padding:20px;background:color-mix(in srgb,var(--an-bg) 60%,transparent)}
-.sheet{display:flex;flex-direction:column;gap:10px;width:400px;max-width:100%;padding:22px;border-radius:var(--an-radius-sheet)}
-.power{display:grid;place-items:center;width:30px;height:30px;border-radius:var(--an-radius-button);background:var(--an-ink-8);color:var(--an-muted)}
+.sheet{--an-r:var(--an-radius-sheet);--an-inset:22px;display:flex;flex-direction:column;gap:10px;width:400px;max-width:100%;padding:22px;border-radius:var(--an-radius-sheet)}
+.power{display:grid;place-items:center;width:30px;height:30px;border-radius:var(--an-r-in);background:var(--an-ink-8);color:var(--an-muted)}
 /* 18 bold and 13.5 (ChatScreen.swift:324-327) */
 h2{margin:6px 0 0;font:var(--an-font-cover-title)}
 p{margin:0;font:var(--an-font-cover-text);color:var(--an-muted)}
 .acts{display:flex;gap:10px;margin-top:6px}
+.acts :deep(.an-btn){border-radius:var(--an-r-in)}
 </style>
