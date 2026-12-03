@@ -49,12 +49,17 @@ describe("POST /prompt: the agentnet plugin is the only way in", () => {
     expect(sent.pending("oc-1").map((e) => e.nonce)).toContain("n-1");
     expect(op.ownerTake("oc-1")).toMatchObject([{ nonce: "n-1", text: "line one\nline two" }]);
   });
-  test("mid-turn: queued for the plugin too, never typed into the running turn", async () => {
+  test("mid-turn: held in the service, not handed to the plugin; it goes when the turn ends, in order", async () => {
     op.setOwnerCapable("oc-1", true); ev("oc-1", "AgentConnected"); ev("oc-1", "TurnStarted");
     const r = await post("oc-1", { text: "while you work", nonce: "b-1", via: "tmux" }); // an old page's `via` changes nothing
-    expect(await r.json()).toEqual({ agent: "oc-1", nonce: "b-1", ...queued() });
+    expect(await r.json()).toEqual({ agent: "oc-1", nonce: "b-1", ...queued(), held: true });
+    await post("oc-1", { text: "and then", nonce: "b-2" });
     noTmux();
-    expect(op.ownerTake("oc-1")).toMatchObject([{ nonce: "b-1", text: "while you work" }]);
+    expect(op.ownerTake("oc-1")).toEqual([]); // the poll gets nothing: Claude Code holds nothing it could not give back
+    expect(op.ownerReady("oc-1")).toBe(false);
+    ev("oc-1", "TurnEnded");
+    expect(op.ownerReady("oc-1")).toBe(true);
+    expect(op.ownerTake("oc-1").map((i) => i.nonce)).toEqual(["b-1", "b-2"]);
   });
   test("the director, with an agentnet-root session or without one: through its plugin", async () => {
     op.setOwnerCapable("root", true);
@@ -66,20 +71,15 @@ describe("POST /prompt: the agentnet plugin is the only way in", () => {
     }
     noTmux();
   });
-  test("refs: the block of the sent references rides after the text and the agent gets a grant (only while Sidekick is on)", async () => {
+  test("refs: the block of the sent references rides after the text and the agent gets a grant", async () => {
     const ws = await import("./works/store");
     op.setOwnerCapable("oc-1", true); ev("oc-1", "AgentConnected");
     const r1 = ws.makeRef({ kind: "text", source: "chat", target: { agent: "oc-1", item: "m1" }, selector: { type: "quote", exact: "drop it" }, label: "drop it" }, "owner");
-    process.env.AGENTNET_WORKS = "1";
-    try {
-      expect((await post("oc-1", { text: "see :ref[" + r1.id + " drop it]", nonce: "f-1", refs: [r1.id] })).status).toBe(200);
-      const t = op.ownerTake("oc-1")[0]!.text;
-      expect(t.startsWith("see :ref[" + r1.id + " drop it]\n\n<agentnet-refs>\n")).toBe(true);
-      expect(t).toContain('"quote":"drop it"');
-      expect(ws.mayReadRef(ws.refById(r1.id)!, st.live().find((x) => x.name === "oc-1")!.id)).toBe(true);
-    } finally { delete process.env.AGENTNET_WORKS; }
-    expect((await post("oc-1", { text: "plain", nonce: "f-2", refs: [r1.id] })).status).toBe(200);
-    expect(op.ownerTake("oc-1")[0]!.text).toBe("plain");
+    expect((await post("oc-1", { text: "see :ref[" + r1.id + " drop it]", nonce: "f-1", refs: [r1.id] })).status).toBe(200);
+    const t = op.ownerTake("oc-1")[0]!.text;
+    expect(t.startsWith("see :ref[" + r1.id + " drop it]\n\n<agentnet-refs>\n")).toBe(true);
+    expect(t).toContain('"quote":"drop it"');
+    expect(ws.mayReadRef(ws.refById(r1.id)!, st.live().find((x) => x.name === "oc-1")!.id)).toBe(true);
   });
   test("plugin not connected: 200 with a `waiting` sentence, held until a plugin that can take it connects", async () => {
     const r = await post("oc-1", { text: "are you there", nonce: "w-1" });
@@ -153,6 +153,52 @@ describe("GET /feed", () => {
     expect(await until(/event: items[\s\S]*second line/, 500)).toBe(true);
     console.log(`new transcript line reached the stream in ${(performance.now() - t0).toFixed(1)} ms (tick 60 s)`);
     await reader.cancel();
+  });
+});
+
+describe("the queue above the composer: cancel and send now take one held message", () => {
+  const ev = (type: string, name = "oc-1") => { const a = st.live().find((x) => x.name === name)!; st.emit({ agent: a.id, type, data: { session: "s", pid: 1, turn: "t1" }, source: "mod", ts: Date.now() } as never); st.flush(); return a.id; };
+  const to = (name: string, route: string, body: unknown) => app.request(`/api/v1/agentnet/agents/${name}/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const busy = async () => { op.setOwnerCapable("oc-1", true); op.setOwnerAbortable("oc-1", true); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted")); await post("oc-1", { text: "first", nonce: "q-1" }); await post("oc-1", { text: "second", nonce: "q-2" }); };
+
+  test("the feed lists held sends as held, not sending", async () => {
+    await busy();
+    const r = await app.request("/api/v1/agentnet/agents/oc-1/feed"); const reader = r.body!.getReader(); const dec = new TextDecoder(); let text = "";
+    while (!/event: reset[\s\S]*\n\n/.test(text)) { const { value, done } = await reader.read(); if (done) break; text += dec.decode(value); }
+    await reader.cancel();
+    const d = JSON.parse(/event: reset\ndata: (.*)/.exec(text)![1]!) as { pending: { nonce: string; held?: boolean; sending?: boolean }[] };
+    expect(d.pending.filter((p) => p.nonce.startsWith("q-")).map((p) => [p.nonce, p.held, p.sending])).toEqual([["q-1", true, undefined], ["q-2", true, undefined]]);
+  });
+  test("cancel: the message is gone for good, the other stays, the agent never gets the text", async () => {
+    await busy();
+    const r = await to("oc-1", "cancel", { nonce: "q-1" });
+    expect(r.status).toBe(200); expect(await r.json()).toEqual({ agent: "oc-1", nonce: "q-1", cancelled: true });
+    expect(sent.pending("oc-1").map((e) => e.nonce).filter((n) => n?.startsWith("q-"))).toEqual(["q-2"]);
+    ev("TurnEnded");
+    expect(op.ownerTake("oc-1").map((i) => i.text)).toEqual(["second"]);
+  });
+  test("cancel after the plugin took it: 409 TAKEN, nothing removed", async () => {
+    op.setOwnerCapable("oc-1", true); ev("AgentConnected"); await post("oc-1", { text: "idle send", nonce: "q-3" }); // idle: not held
+    const r = await to("oc-1", "cancel", { nonce: "q-3" });
+    expect(r.status).toBe(409); expect((await r.json() as { code: string }).code).toBe("TAKEN");
+    expect(op.ownerTake("oc-1")).toHaveLength(1);
+  });
+  test("send now on one row: the turn is cut and only that message is released; the other keeps waiting", async () => {
+    await busy();
+    const r = await to("oc-1", "send-now", { nonce: "q-2" });
+    expect(await r.json()).toMatchObject({ interrupted: true });
+    expect(op.ownerTakeCut("oc-1")).toBe("t1");
+    expect(op.ownerTake("oc-1").map((i) => i.nonce)).toEqual(["q-2"]);
+    expect(op.ownerHeld("oc-1").map((i) => i.nonce)).toEqual(["q-1"]);
+  });
+  test("send now refused by an older plugin: the message stays queued", async () => {
+    op.setOwnerCapable("oc-1", true); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted")); await post("oc-1", { text: "x", nonce: "q-4" });
+    expect((await to("oc-1", "send-now", { nonce: "q-4" })).status).toBe(409);
+    expect(op.ownerHeld("oc-1").map((i) => i.nonce)).toEqual(["q-4"]);
+  });
+  test("bad nonce 422, unknown agent 404", async () => {
+    expect((await to("oc-1", "cancel", {})).status).toBe(422);
+    expect((await to("nobody-9", "cancel", { nonce: "z" })).status).toBe(404);
   });
 });
 
@@ -349,5 +395,95 @@ describe.each([["a director row", "boss", true, "agentnet-root"], ["a plain agen
     sessions.delete(session);
     expect(oc.terminalOf(name, { tmux })).toBeNull();
     expect((await post(`${name}-x`, { text: "hi" })).status).toBe(404);
+  });
+});
+
+// BRIEF-queue-lost-message-2026-12-03: a held prompt to root vanished. The service restarted 2 s after it was held (both lists
+// lived in memory), the page still showed its own copy, Send now answered TAKEN and the page dropped the row.
+describe("no owner message is lost: every path of the queue", () => {
+  const ev = (type: string, name = "oc-1") => { const a = st.live().find((x) => x.name === name)!; st.emit({ agent: a.id, type, data: { session: "s", pid: 1, turn: "t1" }, source: "mod", ts: Date.now() } as never); st.flush(); return a.id; };
+  const to = (name: string, route: string, body: unknown) => app.request(`/api/v1/agentnet/agents/${name}/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const hello = (name = "oc-1") => { op.setOwnerCapable(name, true); op.setOwnerAbortable(name, true); };
+  const busy = async (name = "oc-1") => { hello(name); ev("AgentConnected", name); lv.pollOpened(ev("TurnStarted", name)); await post(name, { text: "first", nonce: "L-1" }); await post(name, { text: "second", nonce: "L-2" }); };
+  /** The service process ends and starts again: memory is gone, the database stays, the plugin has not said hello yet. */
+  const restart = () => { op.ownerForget(); for (const n of ["L-1", "L-2", "L-3"]) sent.drop("oc-1", n); };
+  beforeEach(() => { for (const a of ["oc-1", "boss"]) for (const n of ["L-1", "L-2", "L-3"]) sent.drop(a, n); });
+  const resetPending = async (name = "oc-1") => {
+    const r = await app.request(`/api/v1/agentnet/agents/${name}/feed`); const reader = r.body!.getReader(); const dec = new TextDecoder(); let text = "";
+    while (!/event: reset[\s\S]*\n\n/.test(text)) { const { value, done } = await reader.read(); if (done) break; text += dec.decode(value); }
+    await reader.cancel();
+    return (JSON.parse(/event: reset\ndata: (.*)/.exec(text)![1]!) as { pending: { nonce: string; held?: boolean; text: string }[] }).pending.filter((p) => p.nonce.startsWith("L-"));
+  };
+
+  test("service restart while held: the rows are still shown as held and go when the turn ends, in order", async () => {
+    await busy(); restart();
+    expect((await resetPending()).map((p) => [p.nonce, p.held, p.text])).toEqual([["L-1", true, "first"], ["L-2", true, "second"]]);
+    hello(); ev("TurnEnded");
+    expect(op.ownerTake("oc-1").map((i) => i.text)).toEqual(["first", "second"]);
+    expect(op.ownerTake("oc-1")).toEqual([]); // exactly once
+  });
+  test("service restart, then Send now on a held row: the turn is cut and that one goes", async () => {
+    await busy(); restart(); hello();
+    const r = await to("oc-1", "send-now", { nonce: "L-2" });
+    expect(r.status).toBe(200); expect(await r.json()).toMatchObject({ interrupted: true });
+    expect(op.ownerTake("oc-1").map((i) => i.nonce)).toEqual(["L-2"]);
+    expect(op.ownerHeld("oc-1").map((i) => i.nonce)).toEqual(["L-1"]);
+  });
+  test("service restart, then Cancel: removed for good, the agent never gets it", async () => {
+    await busy(); restart(); hello();
+    expect((await to("oc-1", "cancel", { nonce: "L-1" })).status).toBe(200);
+    restart(); hello(); ev("TurnEnded");
+    expect(op.ownerTake("oc-1").map((i) => i.text)).toEqual(["second"]);
+  });
+  test("a message the service does not have: Send now says UNKNOWN (the page sends it again), never TAKEN", async () => {
+    hello(); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted"));
+    const r = await to("oc-1", "send-now", { nonce: "never-seen" });
+    expect(r.status).toBe(409); expect((await r.json() as { code: string }).code).toBe("UNKNOWN");
+    expect(op.ownerTakeCut("oc-1")).toBeNull();
+  });
+  test("a message the plugin took before a restart: Send now still says TAKEN, it is not sent twice", async () => {
+    hello(); ev("AgentConnected"); await post("oc-1", { text: "idle one", nonce: "L-3" });
+    expect(op.ownerTake("oc-1")).toHaveLength(1);
+    restart(); hello(); lv.pollOpened(ev("TurnStarted"));
+    const r = await to("oc-1", "send-now", { nonce: "L-3" });
+    expect(r.status).toBe(409); expect((await r.json() as { code: string }).code).toBe("TAKEN");
+  });
+  test("held longer than the page-send list keeps an entry (30 min): still held, Send now still works", async () => {
+    await busy();
+    const old = Date.now() - 31 * 60_000; for (const [n, t] of [["L-1", "first"], ["L-2", "second"]] as const) { sent.drop("oc-1", n); sent.add("oc-1", t, n, old); }
+    expect((await resetPending()).map((p) => [p.nonce, p.held])).toEqual([["L-1", true], ["L-2", true]]);
+    const r = await to("oc-1", "send-now", { nonce: "L-1" });
+    expect(r.status).toBe(200); expect(await r.json()).toMatchObject({ interrupted: true });
+    expect(op.ownerTake("oc-1").map((i) => i.nonce)).toEqual(["L-1"]);
+  });
+  test("a long hold, then the turn ends: the transcript line still claims the send, so the page does not keep a ghost row", async () => {
+    hello(); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted")); await post("oc-1", { text: "held for a long turn", nonce: "L-1" });
+    const old = Date.now() - 31 * 60_000; sent.drop("oc-1", "L-1"); sent.add("oc-1", "held for a long turn", "L-1", old);
+    ev("TurnEnded"); expect(op.ownerTake("oc-1").map((i) => i.nonce)).toEqual(["L-1"]);
+    expect(sent.claim("oc-1", "held for a long turn", Date.now())).toEqual({ nonce: "L-1" });
+  });
+  test("Send now refused (a plugin that cannot end a turn): the row stays held and the answer says why", async () => {
+    op.setOwnerCapable("oc-1", true); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted")); await post("oc-1", { text: "x", nonce: "L-1" });
+    const r = await to("oc-1", "send-now", { nonce: "L-1" });
+    expect(r.status).toBe(409); expect(await r.json()).toMatchObject({ code: "NO_ABORT", detail: oc.NO_ABORT });
+    expect((await resetPending()).map((p) => [p.nonce, p.held])).toEqual([["L-1", true]]);
+  });
+  test("Send now with no turn to cut: the message goes in, nothing is cut", async () => {
+    hello(); lv.pollOpened(ev("AgentConnected")); await post("oc-1", { text: "x", nonce: "L-1" });
+    expect(await (await to("oc-1", "send-now", { nonce: "L-1" })).json()).toMatchObject({ interrupted: false });
+    expect(op.ownerTakeCut("oc-1")).toBeNull(); expect(op.ownerTake("oc-1").map((i) => i.nonce)).toEqual(["L-1"]);
+  });
+  test("the director while it works: held, Send now cuts its turn and releases only that row", async () => {
+    rt.createAgent({ name: "boss", by: "test", project: "/work/dir", director: true });
+    await busy("boss");
+    expect(op.ownerHeld("boss").map((i) => i.nonce)).toEqual(["L-1", "L-2"]);
+    expect(await (await to("boss", "send-now", { nonce: "L-1" })).json()).toMatchObject({ interrupted: true });
+    expect(op.ownerTakeCut("boss")).toBe("t1"); expect(op.ownerTake("boss").map((i) => i.nonce)).toEqual(["L-1"]);
+  });
+  test("agent gone while a row is held: Send now is 404 and the message stays queued for its return", async () => {
+    await busy();
+    ev("AgentGone");
+    expect((await to("oc-1", "send-now", { nonce: "L-1" })).status).toBe(404);
+    expect(op.ownerHas("oc-1")).toBe(true);
   });
 });

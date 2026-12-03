@@ -23,6 +23,10 @@ const IMG_REF = /(?:https?:\/\/|\/)[^\s"'`<>()\[\]@?]+\.(?:png|jpe?g|gif|webp)\b
 // so a token that is a whole segment or value is still caught, but a path is never read as one long token.
 // A GitHub address is often written without "https://", and was eaten the same way.
 const URL_REF = /(?:https?:\/\/|(?<![\w./@-])(?:www\.)?github\.com\/)[^\s"'`<>()\[\]]+/gi;
+// Any other absolute file path (a video, a pdf, a log) is filtered one segment at a time, as a URL is: a token that is a whole segment is
+// still caught, but a long path is never read as one token ("/Users/me/out/v3/draft5.mp4" became "/•••.mp4", a chip with no file name).
+const FILE_REF = /(?<![\w./:@~-])\/(?:[^\s"'`<>()\[\]@?:\/]+\/)+[^\s"'`<>()\[\]@?:\/]+\.[A-Za-z0-9]{1,8}\b/g;
+const filterPath = (p: string) => p.split("/").map((seg) => redactSecrets(seg)).join("/");
 // Some ids the filter takes for secrets are the address itself (a GitHub commit id, the page id that ends a Notion
 // address). The provider registry says which; they are kept only in exactly that place.
 function filterUrl(url: string): string {
@@ -45,7 +49,7 @@ function filterUrl(url: string): string {
 export function redactText(text: string): string {
   const kept: string[] = [];
   const keep = (m: string) => { kept.push(m); return `\u0000${kept.length - 1}\u0000`; };
-  const out = redactSecrets(text.replace(IMG_REF, keep).replace(URL_REF, (m) => keep(filterUrl(m))));
+  const out = redactSecrets(text.replace(IMG_REF, keep).replace(URL_REF, (m) => keep(filterUrl(m))).replace(FILE_REF, (m) => keep(filterPath(m))));
   return kept.length ? out.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)] ?? "") : out;
 }
 const IMG_FILE = /\.(png|jpe?g|gif|webp)$/i;
@@ -58,7 +62,7 @@ export interface FeedItem {
   kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event" | "hookblock";
   /** the finished hooks of a step (hookRuns.ts) */ hooks?: HookRow[]; /** kind hookblock: who said no, and why */ block?: HookBlock;
   /** an owner message that came in through a channel plugin (Telegram), not the terminal or the page: its name */ via?: string;
-  text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean;
+  text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean; /** held by the service until the agent's turn ends: the queue above the composer */ held?: boolean;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; /** a short form of what the call was given (the command, the old and new text, the pattern), for the page's In box */ inp?: string; /** what kind of tool a step ran */ tool?: ToolKind; /** the picture of a step: the image file it read, or the kept copy of one its result returned (toolImages.ts); chatImages.ts serves both */ img?: string; /** agentnet message id of a delivery */ msg?: number;
   /** a step through an MCP connector: the chat shows the connector's tile and name (agentnet's own tools are not one) */
   mcp?: StepMcp;
@@ -143,11 +147,15 @@ export class Sent {
     const t = norm(text), i = l.findIndex((e) => norm(e.text) === t && ts + SKEW >= e.at && ts - e.at < TTL);
     if (i < 0) return null;
     const nonce = l.splice(i, 1)[0]!.nonce;
+    if (nonce) { this.got.add(`${agent}\n${nonce}`); if (this.got.size > CLAIMED_MAX) this.got.delete(this.got.values().next().value!); }
     if (k) { this.claimed.set(k, nonce); if (this.claimed.size > CLAIMED_MAX) this.claimed.delete(this.claimed.keys().next().value!); }
     return { nonce };
   }
   /** The nonce a line already claimed, without claiming anything (the history route reads lines the stream owns). */
   seen(agent: string, id: string): { nonce: string | null } | null { const k = `${agent}\n${id}`; return this.claimed.has(k) ? { nonce: this.claimed.get(k)! } : null; }
+  /** Has a transcript line claimed this nonce (the agent has the send)? */
+  had(agent: string, nonce: string) { return this.got.has(`${agent}\n${nonce}`); }
+  private got = new Set<string>(); // agent + nonce of every claimed send
   /** Claude Code dropped this send before the agent read it: the page shows a retry. */
   fail(agent: string, nonce: string) { const e = this.list.get(agent)?.find((x) => x.nonce === nonce); if (e) e.failed = true; }
   /** A retry of the same nonce replaces the failed entry. */

@@ -13,6 +13,7 @@ import "../../next/chat/Logos/logoSheetInstall";
 import { agoWords } from "../../trail";
 import { net } from "../../net";
 import { checksLine, stateChips } from "../../refLookup";
+import { avatarSrc, initials } from "../../chatLinks";
 import { iconPaths } from "../../chatIcons";
 import type { Card } from "./useRefChips";
 import { cardSpot } from "./cardSpot";
@@ -57,6 +58,7 @@ const paths = (name: "git-branch" | "git-commit-horizontal") => iconPaths(name);
       <div v-if="card" id="ref-card" :key="card.kind + card.id + (card.repo ?? '')" :class="['rfc', { low: card.kind === 'msg' || card.plan || card.link }]" role="tooltip" :style="place" :aria-busy="!a && !card.plan && !card.link" @pointerenter="emit('enter')" @pointerleave="emit('leave')">
         <p class="rfc-h">
           <Icon v-if="card.kind === 'pr' || card.kind === 'sha' || card.kind === 'branch'" :name="ICON[card.kind]" :size="14" :class="pr && 'rfc-' + pr.state" />
+          <span v-else-if="card.link?.type" class="cx-ty" :style="{ '--ty': card.link.type.hue }" :title="card.link.type.name"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path :d="card.link.type.mark" /></svg></span>
           <span v-else-if="logo" class="cx-logo" :data-logo="logo" aria-hidden="true" />
           <img v-else-if="card.link?.icon" class="cx-fav" :src="card.link.icon" alt="" />
           <Icon v-else :name="ICON[card.kind]" :size="14" />
@@ -67,7 +69,7 @@ const paths = (name: "git-branch" | "git-commit-horizontal") => iconPaths(name);
         <template v-if="card.link">
           <p v-if="card.link.title" class="rfc-t">{{ card.link.title }}</p>
           <div v-if="card.link.rows.length" class="rfc-k">
-            <template v-for="[label, value] in card.link.rows" :key="label"><span>{{ label }}</span><span><AgentChip v-if="isAgent(value)" :name="value" flat /><template v-else>{{ value }}</template></span></template>
+            <template v-for="[label, value, who] in card.link.rows" :key="label"><span>{{ label }}</span><span><span v-if="who" class="cx-av" role="img" :aria-label="value" :title="value"><img v-if="who.picture" :src="avatarSrc(who.picture)" alt="" decoding="async" /><template v-else>{{ initials(value) }}</template></span><AgentChip v-if="isAgent(value)" :name="value" flat /><template v-else>{{ value }}</template></span></template>
           </div>
           <p v-if="card.link.line" class="rfc-m">{{ card.link.line }}</p>
         </template>

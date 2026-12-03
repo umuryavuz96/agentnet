@@ -6,6 +6,7 @@
 // the bodies that hold links draw again.
 import { shallowRef } from "vue";
 import { itemOf, KEEP_MS as CARD_MS, type Card } from "../../plugin/hooks/links";
+import { CARD_EXTRAS } from "../../plugin/hooks/providers";
 import { knownLink, type LinkMeta } from "./chatLinks";
 import { loadRef } from "./refLookup";
 import { api } from "./ui/api";
@@ -24,7 +25,7 @@ export function linkId(href: string): string {
   return itemOf(href)?.key ?? href.split("#", 1)[0]!;
 }
 export const linkMetaOf = (href: string): LinkMeta | undefined => kept.get(linkId(href))?.meta;
-const changed = (a: LinkMeta, b?: LinkMeta) => (["title", "icon", "status", "owner"] as const).some((k) => a[k] !== b?.[k]);
+const changed = (a: LinkMeta, b?: LinkMeta) => (["title", "icon", "status", "owner", ...CARD_EXTRAS] as const).some((k) => a[k] !== b?.[k]);
 
 /** Keep the cards that came on feed items; call it before the items are shown. A pull request has its own read. */
 export function putLinks(items: readonly { links?: Record<string, Card> }[], now: () => number = Date.now): void {

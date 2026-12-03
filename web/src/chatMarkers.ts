@@ -8,6 +8,7 @@
 // A marker that does not parse stays the text the agent typed. Every string that reaches HTML goes through esc().
 import type { MarkedExtension, Tokens, TokenizerAndRendererExtension } from "marked";
 import { iconSvg, type ChatIcon } from "./chatIcons";
+import { VIDEO_EXT_RE } from "../../src/net/videoType";
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
@@ -36,7 +37,7 @@ export const refChip = (kind: keyof typeof REFS, text: string, extra = "") =>
 const SHA = /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,10}$/;
 // the Mac app's list (Markers.branch): other slashed words are paths
 const BRANCH = /^(?:main|master|(?:feat|feature|fix|chore|refactor|perf|build|ci|release|hotfix|bugfix|agentnet)\/[A-Za-z0-9](?:[\w./-]{0,100}[\w-])?)$/;
-const EXTS = "ts|tsx|js|mjs|cjs|jsx|vue|json|md|css|scss|html|py|sh|zsh|yml|yaml|toml|rs|go|sql|txt|lock|png|jpg|jpeg|gif|svg|webp|swift|kt|rb|php|c|h|cpp|java|env|conf";
+const EXTS = "ts|tsx|js|mjs|cjs|jsx|vue|json|md|css|scss|html|py|sh|zsh|yml|yaml|toml|rs|go|sql|txt|lock|png|jpg|jpeg|gif|svg|webp|swift|kt|rb|php|c|h|cpp|java|env|conf|" + VIDEO_EXT_RE;
 const EXT_END = new RegExp(`\\.(?:${EXTS})$`, "i");
 const PATH = new RegExp(`^(?:[\\w@~.+-]+/)*[\\w@.+-]+\\.(?:${EXTS})(?::\\d+(?:-\\d+)?)?$|^(?:~|\\.{1,2})?(?:/?[\\w@.+-]+/)+[\\w@.+-]*(?::\\d+(?:-\\d+)?)?$`, "i");
 

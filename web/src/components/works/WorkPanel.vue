@@ -75,7 +75,7 @@ defineExpose({ el });
         <button v-for="v in cur.views" :key="v.id" type="button" :class="{ on: view?.id === v.id }" :aria-pressed="view?.id === v.id" @click="pick = { ...pick, [cur.id]: v.id }"><Icon :name="v.icon" :size="14" />{{ v.label }}</button>
       </div>
       <DraftView v-if="draft" :draft="draft" />
-      <p v-else-if="!work" class="wp-none">{{ works.enabled === false ? "Sidekick is off." : "Loading this work…" }}</p>
+      <p v-else-if="!work" class="wp-none">{{ works.enabled === false ? "Works are not available from this service." : "Loading this work…" }}</p>
       <component :is="view.component" v-else-if="view" :key="view.id" :work-id="id" :rev="rev" @refer="refer" />
     </div>
     <footer class="wp-ft" role="status">

@@ -1,5 +1,5 @@
 // Sidekick routes (docs/plans/sidekick-plan.md 1.4). Panel routes live under /agentnet-panel/ so mount.ts treats writes as panel
-// writes; agent routes under /agentnet/. Everything answers 404 while AGENTNET_WORKS is not "1".
+// writes; agent routes under /agentnet/.
 import { existsSync, readFileSync } from "node:fs";
 import type { Context, Hono } from "hono";
 import { db } from "../../core/db";
@@ -24,8 +24,6 @@ import { startWorksTick } from "./tick";
 
 /** A reference as the page gets it: without the crop's file path (the page reads the crop from GET refs/{id}/crop). */
 const pageRef = ({ cropPath: _file, ...r }: StoredRef) => r;
-export const worksOn = () => process.env.AGENTNET_WORKS === "1";
-const off = (c: Context) => problem(c, 404, "Not Found", "Sidekick is off (AGENTNET_WORKS is not 1)");
 const notFound = (c: Context) => problem(c, 404, "Not Found", "no such work");
 const bad = (c: Context, why: string) => problem(c, 400, "Bad Request", why);
 const STATES: WorkState[] = ["active", "paused", "done"];
@@ -50,14 +48,8 @@ const suggestEvent = (s: { id: number; agent: string; item: string; label: strin
 
 export function worksRoutes(api: Hono<Env>) {
   ensureWorksSchema();
-  if (worksOn()) startWorksTick();
+  startWorksTick();
   const P = "/agentnet-panel";
-  api.use(`${P}/works/*`, async (c, next) => (worksOn() ? next() : off(c)));
-  api.use(`${P}/works`, async (c, next) => (worksOn() ? next() : off(c)));
-  api.use(`${P}/refs/*`, async (c, next) => (worksOn() ? next() : off(c)));
-  api.use(`${P}/refs`, async (c, next) => (worksOn() ? next() : off(c)));
-  api.use(`${P}/projects/sources`, async (c, next) => (worksOn() ? next() : off(c)));
-  api.use("/agentnet/refs/*", async (c, next) => (worksOn() ? next() : off(c)));
 
   api.get(`${P}/works`, (c) => { const drafts = draftIds(); return c.json({ works: listWorks().filter((w) => !drafts.has(w.id)).map((w) => workView(w, sourcesFor(workFolder(w.id)))), suggestions: openSuggestions().map(suggestEvent) }); });
   api.get(`${P}/works/usage`, (c) => c.json(footer()));
@@ -159,7 +151,7 @@ export function worksRoutes(api: Hono<Env>) {
     return c.json({ ref: r, label: r.label });
   });
 
-  draftRoutes(api, worksOn);
+  draftRoutes(api);
   picturesRoutes(api);
   graphRoutes(api);
 }

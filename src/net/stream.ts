@@ -76,7 +76,7 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
     const pushMsg = (id: number) => { const row = messageRow(id); if (row) { queue.push({ event: "msg", data: row as unknown as Record<string, unknown>, seq: lastSeq() }); wake?.(); } };
     const pushCheck = (k: Check) => { queue.push({ event: "check", data: k as unknown as Record<string, unknown>, seq: lastSeq() }); wake?.(); };
     const pushReady = () => { queue.push({ event: "trails-stats-ready", data: {}, seq: lastSeq() }); wake?.(); };
-    // Sidekick's two events (works/events.ts): emitted only while AGENTNET_WORKS is 1, so nothing changes otherwise
+    // Sidekick's two events (works/events.ts)
     const pushWork = (e: WorksEvent) => { queue.push({ event: e.type, data: e as unknown as Record<string, unknown>, seq: lastSeq() }); wake?.(); };
     const off = onPatch(push), offMsg = onMessage(pushMsg), offCheck = onCheck(pushCheck), offReady = onStatsReady(pushReady), offWorks = onWorksEvent(pushWork);
     // a paired device's stream ends when the owner revokes it: the app reconnects, gets 401 and pairs again

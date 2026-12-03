@@ -26,6 +26,7 @@ export const CHAT_KINDS: ChatKind[] = [
   b("section", '{"type":"section","title":"..","body":".."} folded detail'),
   b("steps", '{"type":"steps","items":[{"text":"..","state":"done|active|todo|failed"}]} progress'),
   b("image", '{"type":"image","src":"/abs/path.png"} a picture on this machine; an https URL shows as a link only'),
+  b("video", '{"type":"video","src":"/abs/path.mp4","caption":".."} a video on this machine (mp4, webm, mov), played in the chat; a video path alone on a line is one too'),
   b("file", '{"type":"file","path":"src/a.ts","lines":"40-58"} a file card; a path alone on a line is one too'),
   b("task", '{"type":"task","id":"1.2","title":"..","state":"todo|active|done|blocked|wait"} a step, job, ticket or message'),
   b("draft", '{"type":"draft","title":"..","body":".."} not real until sent: dashed card with Send and Edit'),

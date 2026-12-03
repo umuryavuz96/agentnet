@@ -14,12 +14,12 @@ test("the chat offers no Move director and never locks the box over a terminal",
 
 test("a waiting answer shows one muted line under the message", () => {
   expect(read("useChat.ts")).toMatch(/if \(j\?\.waiting\) waits\.value/);
-  expect(read("OwnerBubble.vue")).toMatch(/v-(?:else-)?if="\(held \|\| queued\) && waiting" class="sub"[^>]*>\{\{ working \? \(why \?\? "Queued"\) : `Waiting for \$\{agent\} to connect` \}\}<\/p>/);
+  expect(read("OwnerBubble.vue")).toMatch(/v-(?:else-)?if="held && waiting" class="sub"[^>]*>\{\{ working \? \(why \?\? "Queued"\) : `Waiting for \$\{agent\} to connect` \}\}<\/p>/);
 });
 
-test("one Send now stands for every message that waits for the turn", () => {
-  expect(all.match(/>Send now<\/button>/g)).toHaveLength(1);
-  expect(read("Composer.vue")).toMatch(/v-if="c\.queued\.value\.length && !c\.gone\.value" class="now"/);
+test("no Send now text button on the composer: Send now and Cancel are icon buttons on each queued row", () => {
+  expect(all.match(/>Send now<\/button>/g)).toBeNull();
+  expect(read("QueuePin.vue")).toMatch(/title="Send now"[\s\S]*title="Cancel"/);
 });
 
 test("no wording says the message is typed into a terminal", () => {

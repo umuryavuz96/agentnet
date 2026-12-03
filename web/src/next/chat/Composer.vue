@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// The message box (agentnet-mac Sources/Chat/Composer/ComposerView.swift): the shelf attached to its top, then Send now
-// while messages wait, pasted pictures, the text, and the buttons: picture, settings, stop and send.
+// The message box (agentnet-mac Sources/Chat/Composer/ComposerView.swift): the shelf attached to its top, then pasted pictures, the text, and the buttons: picture, settings, stop and send.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Popover from "../ui/Popover.vue";
@@ -89,10 +88,6 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
     <div class="stack" @dragover="over" @dragenter="over" @dragleave="leave" @drop="drop">
       <Shelf ref="shelf" :chat="c" />
       <div class="box" :class="{ dropping }" @click.self="box?.focus()">
-        <p v-if="c.queued.value.length && !c.gone.value" class="now">
-          <span v-if="c.nowError.value" class="bad" role="alert">{{ c.nowError.value }}</span>
-          <button type="button" :disabled="c.nowing.value" title="Stop the current step and send the waiting messages" @click="c.sendNow()"><Icon name="arrow-up" :size="13" />Send now</button>
-        </p>
         <ul v-if="refs.length" class="refs" aria-label="References to send">
           <li v-for="h in refs" :key="h.id"><Chip tone="ref" icon="clipboard-list" :text="h.label" /><button type="button" :aria-label="`Remove reference ${h.label}`" title="Remove" @click="dropRef(c.name, h.id)"><Icon name="x" :size="11" /></button></li>
         </ul>
@@ -129,9 +124,6 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
 /* solid, never see-through: card with a 6 % white top sheen, ink edge, soft drop (ComposerView.swift:104-120) */
 .box{flex:none;position:relative;z-index:10;display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 10px 10px 16px;border-radius:var(--an-radius-composer);background:linear-gradient(color-mix(in srgb,var(--an-sheen) 6%,transparent),transparent 80px),var(--an-card);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 6px 14px color-mix(in srgb,var(--an-shade) 30%,transparent)}
 .box.dropping{outline:2px dashed var(--an-sel);outline-offset:-1px}
-.now{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:0}
-.now button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-9);color:var(--an-ink);font:var(--an-font-button-sm);cursor:pointer}
-.now button:disabled{opacity:.5;cursor:default}
 .bad{color:var(--an-bad);font:var(--an-font-small)}
 .refs{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
 .refs li{display:inline-flex;align-items:center;gap:2px;max-width:100%;min-width:0}

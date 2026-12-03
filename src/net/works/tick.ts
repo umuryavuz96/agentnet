@@ -63,7 +63,7 @@ export const liveReader: ChatReader = (agentId) => {
 
 const DEBOUNCE_MS = 5_000, TICK_MS = 60_000;
 let started = false;
-/** Starts the triggers once. Called by the routes module only while AGENTNET_WORKS is 1. */
+/** Starts the triggers once. Called once by the routes module. */
 export function startWorksTick(now = Date.now()) {
   if (started) return;
   started = true;

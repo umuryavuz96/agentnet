@@ -2,9 +2,9 @@
 // (chatFeed and friends), so every screen reads one agent the same way.
 //   GET  v1/panel/agents/:name/feed (SSE: reset, items, pending, job, activity, permits, answers, answered)   GET  .../history?before=&n=
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
-import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { held as heldRefs, takeRefs } from "../../works/refer";
-import { buildRows, feedItems, pendingSends, picProblem, promptHistory, resetChat, splitImages, waitingSends, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
+import { buildRows, feedItems, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
 import { putLinks } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
@@ -109,7 +109,14 @@ export function useChat(name: string) {
   const msgs = computed<Msg[]>(() => {
     return net.messages.filter((m) => (m.from === name || m.to === name) && m.at >= floor.value).slice(-60);
   });
-  const all = computed(() => feedItems(items.value, pendingSends(local.value, serverPending.value, hidden.value)));
+  const optimistic = shallowRef<ReadonlySet<string>>(new Set<string>()); // sends made mid-turn: queued before the server says so
+  const pend = computed(() => pendingSends(local.value, serverPending.value, hidden.value));
+  const seen = computed(() => new Set([...items.value.values()].flatMap((i) => (i.nonce ? [i.nonce] : []))));
+  /** The queue above the composer: the service holds these until the turn ends; they are not in the chat yet. */
+  // once the server lists a send (or the transcript has it) the server alone says whether it is queued (settleQueued)
+  watch([serverPending, seen], () => { optimistic.value = settleQueued(optimistic.value, serverPending.value, seen.value); });
+  const queue = computed(() => queueOf(pend.value, serverPending.value, optimistic.value, seen.value));
+  const all = computed(() => { const q = new Set(queue.value.map((i) => i.nonce)); return feedItems(items.value, pend.value.filter((p) => !q.has(p.nonce))); });
   const rowsOf = (f: "all" | "messages" | "terminal") =>
     buildRows([], agentnetFeed(msgs.value, all.value, f, name, plan.value), "all")
       // a run that holds only thoughts whose text the transcript did not keep says nothing
@@ -149,13 +156,15 @@ export function useChat(name: string) {
   const patch = (nonce: string, p: Partial<FeedItem>) => { local.value = local.value.map((i) => (i.nonce === nonce ? { ...i, ...p } : i)); };
   /** Sidekick references sent with a prompt (`refs` on the prompt route), by the prompt's nonce. */
   const sentRefs = new Map<string, string[]>();
+  const unqueue = (nonce: string) => { if (!optimistic.value.has(nonce)) return; const o = new Set(optimistic.value); o.delete(nonce); optimistic.value = o; };
   async function post(nonce: string, body: string) {
     try {
       const refs = sentRefs.get(nonce);
-      const j = await api<{ waiting?: string } | undefined>(base + "/prompt", { body: { text: body, nonce, ...(refs?.length ? { refs } : {}) } });
+      const j = await api<{ waiting?: string; held?: boolean } | undefined>(base + "/prompt", { body: { text: body, nonce, ...(refs?.length ? { refs } : {}) } });
       if (j?.waiting) waits.value = new Set(waits.value).add(nonce);
+      if (!j?.held) unqueue(nonce); // the turn ended meanwhile: it went in
       patch(nonce, { sending: false });
-    } catch (e) { patch(nonce, { sending: false, failed: true, error: e instanceof TypeError ? "agentnet did not answer" : (e as Error).message }); }
+    } catch (e) { unqueue(nonce); patch(nonce, { sending: false, failed: true, error: e instanceof TypeError ? "agentnet did not answer" : (e as Error).message }); }
   }
   /** A stop that fails still sends: the prompt then waits for the turn to end. */
   async function stopThen(nonce: string, body: string) {
@@ -167,6 +176,7 @@ export function useChat(name: string) {
     const nonce = newNonce();
     if (refs.length) sentRefs.set(nonce, refs);
     local.value = [...local.value, { id: `sending:${nonce}`, ts: Date.now(), kind: "owner", text: body, nonce, sending: true }];
+    if (!cut && working.value) optimistic.value = new Set(optimistic.value).add(nonce); // the turn holds it: it joins the queue at once
     void (cut ? stopThen(nonce, body) : post(nonce, body));
   }
   /** Send the box. `now` stops the running turn first. True when something went out. */
@@ -226,17 +236,23 @@ export function useChat(name: string) {
     catch (e) { return e instanceof TypeError ? "agentnet did not answer" : (e as Error).message; }
   }
 
-  // Send now: prompts wait in the agent's queue while it works; the plugin ends the turn and all of them go in.
-  const queued = computed(() => (working.value ? waitingSends(rowsOf("terminal"), waits.value) : []));
-  const nowing = ref(false), nowError = ref("");
-  async function sendNow() {
-    const nonce = queued.value.at(-1);
-    if (!nonce || nowing.value) return;
-    nowing.value = true; nowError.value = "";
-    try { await api(base + "/send-now", { body: { nonce } }); }
-    catch (e) { if (!/already/i.test((e as Error).message)) nowError.value = `Not sent now: ${(e as Error).message}`; }
-    finally { nowing.value = false; }
+  // The queue above the composer: Send now ends the turn so this message goes in next; Cancel takes it out for good.
+  const queueBusy = shallowRef(new Set<string>()), queueError = ref("");
+  async function onQueued(nonce: string, route: "send-now" | "cancel") {
+    if (queueBusy.value.has(nonce)) return;
+    queueBusy.value = new Set(queueBusy.value).add(nonce); queueError.value = "";
+    try {
+      await api(base + "/" + route, { body: { nonce } });
+      if (route === "cancel") { local.value = local.value.filter((i) => i.nonce !== nonce); hidden.value = new Set(hidden.value).add(nonce); unqueue(nonce); }
+    } catch (e) {
+      const m = e instanceof TypeError ? "agentnet did not answer" : (e as Error).message, out = queuedOutcome(route, (e as { code?: string }).code);
+      const mine = local.value.find((i) => i.nonce === nonce);
+      if (out === "taken") unqueue(nonce); // the agent has it already: the chat shows it
+      else if (out === "resend" && mine?.text) { await post(nonce, mine.text); try { await api(base + "/send-now", { body: { nonce } }); } catch (e2) { queueError.value = `Sent again, it goes when the turn ends: ${(e2 as Error).message}`; } }
+      else queueError.value = `${route === "cancel" ? "Not cancelled" : "Not sent now"}: ${m}`;
+    } finally { const b = new Set(queueBusy.value); b.delete(nonce); queueBusy.value = b; }
   }
+  const sendNow = (nonce: string) => onQueued(nonce, "send-now"), cancel = (nonce: string) => onQueued(nonce, "cancel");
   async function stop() {
     if (stopping.value) return;
     stopping.value = true; error.value = "";
@@ -250,7 +266,7 @@ export function useChat(name: string) {
     name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, reviews, answer, job, jobs, loaded, older, loadOlder, rows, ownerAt, waits,
     text, error, off, turn, bytes, stopping, stop,
     pics, picsBusy, addPics, dropPic, picUrl,
-    send, pick, retry, discard, queued, nowing, nowError, sendNow, history,
+    send, pick, retry, discard, queue, queueBusy, queueError, sendNow, cancel, history,
   };
 }
 export type ChatData = ReturnType<typeof useChat>;

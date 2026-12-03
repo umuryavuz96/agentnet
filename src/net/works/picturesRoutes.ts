@@ -21,7 +21,6 @@ import { emitWorks, nextRev } from "./events";
 import {
   addOwnerBox, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
 } from "./pictures";
-import { worksOn } from "./routes";
 import { workById, workView } from "./store";
 import { markPicture } from "./vision";
 
@@ -69,8 +68,6 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
 
 export function picturesRoutes(api: Hono<Env>) {
   const P = "/agentnet-panel/works/:id{[0-9]+}/pictures";
-  api.use(`${P}`, async (c, next) => (worksOn() ? next() : problem(c, 404, "Not Found", "agentnet: Sidekick is off")));
-  api.use(`${P}/*`, async (c, next) => (worksOn() ? next() : problem(c, 404, "Not Found", "agentnet: Sidekick is off")));
   const work = (c: { req: { param(k: string): string } }) => workById(Number(c.req.param("id")));
   const pic = (c: { req: { param(k: string): string } }) => { const p = pictureById(Number(c.req.param("pid"))); return p && p.workId === Number(c.req.param("id")) ? p : null; };
 

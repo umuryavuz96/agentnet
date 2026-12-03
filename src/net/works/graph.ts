@@ -13,7 +13,6 @@ import { addWorksDdl } from "./schema";
 export type * from "./graphTypes";
 import { emitWorks, nextRev } from "./events";
 import { ensureSchema, workById, workFolder, workView } from "./store";
-import { worksOn } from "./routes";
 
 // ---------- plan check ----------
 const NAME = /^[A-Za-z_$][\w$.]{0,79}$/;
@@ -197,13 +196,11 @@ const workOf = (c: Context) => { const id = Number(c.req.param("id")); return Nu
 
 export function graphRoutes(api: Hono<Env>) {
   api.get("/agentnet-panel/works/:id/graph", async (c) => {
-    if (!worksOn()) return problem(c, 404, "Not Found");
     const w = workOf(c);
     if (!w) return problem(c, 404, "Not Found", "no such work");
     return c.json(await graphAnswer(w.id, c.req.query("entry") || null));
   });
   api.post("/agentnet-panel/works/:id/graph/approve", (c) => {
-    if (!worksOn()) return problem(c, 404, "Not Found");
     const w = workOf(c);
     if (!w) return problem(c, 404, "Not Found", "no such work");
     if (!latestPlan(w.id)) return problem(c, 409, "Conflict", "this work has no plan to approve");
@@ -213,7 +210,6 @@ export function graphRoutes(api: Hono<Env>) {
   });
   // work_plan: the agent's plan before coding. Only an agent whose chat is attached to the work may write it.
   api.post("/agentnet/works/graph", async (c) => {
-    if (!worksOn()) return problem(c, 404, "Not Found");
     // the caller from its own token, as core's agent routes do: this route may be mounted before the agentnet middleware
     const a = agentByToken(bearer(c) ?? "");
     if (!a) return problem(c, 401, "Unauthorized", "agentnet: unknown or revoked agent token");

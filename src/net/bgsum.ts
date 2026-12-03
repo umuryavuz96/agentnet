@@ -19,7 +19,8 @@ export function redactText(cmd: string): string {
     .replace(/\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|glpat|xox[baprs]|AKIA|AIza|ya29|npm|hf)[-_][A-Za-z0-9_-]{8,}/g, "•••")
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?/g, "•••")
     .replace(/\b[A-Fa-f0-9]{32,}\b/g, "•••")
-    .replace(/\b(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*\d)[A-Za-z0-9+/_-]{28,}\b/g, "•••")
+    // a long file name ("BRIEF-queue-above-composer-2026-12-03.md") is not a token: a run that ends in a file extension is kept
+    .replace(/\b(?![A-Za-z0-9+/_-]*\.[A-Za-z0-9]{1,8}\b)(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*\d)[A-Za-z0-9+/_-]{28,}\b/g, "•••")
     ;
 }
 /** `redactText` flattened to one line and cut to MAX_CMD, for a shell command. */
