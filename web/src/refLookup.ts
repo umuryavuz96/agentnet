@@ -2,7 +2,8 @@
 // the service (src/net/chatRefs.ts) and kept as long as the service says (a pull request, up to ten minutes), else 60 s;
 // a step or job is looked up in the agent's plan. A hover only reads what is kept, and asks when that is missing or old.
 import { knownLink, type LinkKind, type LinkMeta } from "./chatLinks";
-import { providerById } from "../../plugin/hooks/providers";
+import { providerById, typeLook } from "../../plugin/hooks/providers";
+import { agoWords } from "./trail";
 import type { Job } from "./net";
 import type { ChipTone } from "./chatMarkers";
 import type { FeedItem } from "./chatFeed";
@@ -121,7 +122,7 @@ export function chatTickets(texts: readonly string[]): Map<string, TicketFacts> 
 }
 
 /** The hover card of a ticket or an issue chip. Read from the chip and the chat; nothing is asked or made up. */
-export interface LinkCard { head: string; tag: string; state: StateChip | null; title: string | null; rows: [label: string, value: string][]; line: string | null; foot: string; /** the chip's mark: a brand logo or the site's icon */ logo?: string; icon?: string }
+export interface LinkCard { head: string; tag: string; state: StateChip | null; title: string | null; rows: [label: string, value: string, avatar?: { picture?: string }][]; /** the card's kind of item (a ticket's type): its tile in the header */ type?: { name: string; hue: string; mark: string }; line: string | null; foot: string; /** the chip's mark: a brand logo or the site's icon */ logo?: string; icon?: string }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const statusTone = (s: string): ChipTone => (/done|closed|resolved|released|merged/i.test(s) ? "ok" : /block|refused|won.t/i.test(s) ? "bad" : /review|test/i.test(s) ? "warn" : "info");
 const TAG: Partial<Record<LinkKind, string>> = { commit: "Commit", repo: "Repository" };
@@ -155,9 +156,16 @@ export function withCard(card: LinkCard, meta: LinkMeta | undefined, href: strin
   if (!meta?.mcp) return card;
   const link = knownLink(href), kind = link?.kind;
   const label = (link?.provider && providerById(link.provider)?.ownerLabel) || "Owner";
+  // the words a richer card adds, in the order a reader looks for them; a row the card has no word for is left out
+  const when = meta.updated ? Date.parse(meta.updated) : NaN;
+  const extra: [string, string | undefined][] = [["Priority", meta.priority], ["Reporter", meta.reporter], ["Parent", meta.parent], ["Updated", Number.isNaN(when) ? undefined : agoWords(Date.now() - when)]];
+  const given = extra.filter((e): e is [string, string] => !!e[1]);
+  const own = new Set([...(meta.owner ? [label] : []), ...given.map(([l]) => l)]);
+  const look = meta.type ? typeLook(link?.provider, meta.type) : null;
   return {
     ...card, title: meta.title ?? card.title, state: meta.status ? { tone: statusTone(meta.status), text: meta.status } : card.state,
-    rows: meta.owner ? [...card.rows.filter(([l]) => l !== label), [label, meta.owner]] : card.rows,
+    ...(meta.type ? { tag: meta.type, ...(look ? { type: { name: meta.type, ...look } } : {}) } : {}),
+    rows: [...card.rows.filter(([l]) => !own.has(l)), ...(meta.owner ? [(meta.type || meta.avatar ? [label, meta.owner, { picture: meta.avatar }] : [label, meta.owner]) as LinkCard["rows"][number]] : []), ...given],
     // a ticket's "Opens on" line stood in for the title
     line: kind === "ticket" && meta.title ? null : card.line,
   };

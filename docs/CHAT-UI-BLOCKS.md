@@ -30,6 +30,7 @@ Text is cut at a limit (200 characters for labels and titles, 600 for cells and 
 | `section` | Detail that starts folded | `title`, `body` | `open`: `true` to start open |
 | `steps` | Progress through a list of steps | `items`: `[text]` or `[{text, state}]` | `title`, `note` per item. `state`: `done`, `active`, `todo` (default), `failed` |
 | `image` | A picture | `src`: the absolute path of a PNG, JPEG, GIF or WebP file on this machine. An `http` or `https` URL shows as a link only: the chat loads no picture from another site | `alt`, `caption` |
+| `video` | A video, played in the chat with its controls (seeking works); the expand button opens it large. A video path alone on a line becomes one too | `src`: the absolute path of an MP4, WebM or MOV file on this machine (inside a folder the agent works in; 2 GiB at most; the file's first bytes must say it is a video) | `caption` |
 | `file` | A file the agent names: a card with its first lines; tap opens the focus view. A path alone on a line becomes one too | `path` (inside the agent's project folder, with `:40` or `:40-58` for lines) | `lines`, `note`, `content` (the first lines, when the page cannot read the file) |
 | `task` | A step, job, ticket or message and where it stands | `id`, `title` | `kind`: `step` (default), `job`, `ticket`, `message`. `state`: `todo` (default), `active`, `done`, `blocked`, `wait`. `owner`, `progress` as `1/3`, `sub` (the line under the title), `note` (replaces the state word, e.g. "Blocked: no login") |
 | `draft` | Something not real until it is sent: a dashed card with Send and Edit | `title`, `body` | `kind`: `message` (default), `commit`, `brief`, `post`. `to`, `actions`: up to two labels. The first sends `body` as the owner's message, the second puts it in the composer |
@@ -131,7 +132,8 @@ Ticket fields: `title`; optional `kind` (`bug`, `story`, `task` default, `epic`,
   { "type": "table", "columns": ["File", "Lines"], "align": ["left", "right"], "rows": [["a.ts", "30"], ["b.ts", "9"]] },
   { "type": "checklist", "title": "Before it ships", "items": [{ "text": "Typecheck", "done": true }, "Screenshots"] },
   { "type": "section", "title": "Why", "body": "The long reason, in **markdown**." },
-  { "type": "image", "src": "/home/you/project/shots/after.png", "alt": "The new screen", "caption": "After the change" }
+  { "type": "image", "src": "/home/you/project/shots/after.png", "alt": "The new screen", "caption": "After the change" },
+  { "type": "video", "src": "/home/you/project/out/demo.mp4", "caption": "The new flow" }
 ]
 ```
 
@@ -198,7 +200,7 @@ An empty fence, or one over 60 000 characters, stays a code block. So does a fra
 | Something to approve before it is sent | `draft` |
 | A code review to approve before it is posted | `review` |
 | Tickets (Jira, Linear, ...) | `tickets` |
-| A file, or a picture | `file`, `image` |
+| A file, a picture, or a video | `file`, `image`, `video` |
 | Long detail most readers skip | `section` |
 | A control no block has: a slider, a form, a small chart, a preview | `ui-html` |
 

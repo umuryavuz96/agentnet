@@ -548,8 +548,8 @@ Behaviour:
 
 ## 4. Milestones
 
-Five build jobs, and one small optional one (3b). Each ships alone behind the same switch (`AGENTNET_WORKS=1` until
-job 2 passes its verifier, then on by default) and each closes only after a verifier job, on another model than the
+Five build jobs, and one small optional one (3b). Each ships alone (the `AGENTNET_WORKS=1` switch is gone: Sidekick has been
+on by default since 3 Dec 2026) and each closes only after a verifier job, on another model than the
 builder, passes the acceptance list
 on the live page with a copy of real data. Builders run on Sonnet; design changes go back to the design owner. The
 verifier gets the acceptance list, the address and the data copy, never the builder's proof.

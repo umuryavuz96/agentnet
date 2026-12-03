@@ -19,7 +19,13 @@ export interface Parsed {
   /** which part of the thing the link goes to, when not the thing itself */ part?: string;
   key?: string; read?: Record<string, string>;
 }
-export interface Card { title: string; status?: string; owner?: string }
+/** What an MCP server said about an item. The first four are every provider's; the rest are what a richer card (a ticket) adds:
+ *  `type` the item's own kind name ("Story"), `avatar` an https picture address of the owner (shown through the service). */
+export interface Card { title: string; status?: string; owner?: string; type?: string; priority?: string; reporter?: string; parent?: string; updated?: string; avatar?: string }
+/** The extra card words, in order; the service and the page keep exactly these. */
+export const CARD_EXTRAS = ["type", "priority", "reporter", "parent", "updated", "avatar"] as const;
+/** How a kind of item looks: a hue and a mark (path data of a 24 px stroke icon). */
+export interface TypeLook { hue: string; mark: string }
 type Json = Record<string, unknown>;
 /** `args`: what the tool is called with for an item (null: not this tool for this item). `own`: the item key of a call the
  *  agent made itself, from its arguments and its answer (null: unknown). */
@@ -52,6 +58,8 @@ export interface ProviderDef {
    *  field equals a value of the requested item, wherever it sits in the answer */ idFields?: string[];
   /** the card of the item node `itemIn` found (the whole answer when it is text) */ card?: (node: unknown) => Card | null;
   /** what the card calls the person on it; default "Owner" */ ownerLabel?: string;
+  /** hosts the pictures of its people may come from (https only; their subdomains too); the service keeps a copy */ avatarHosts?: string[];
+  /** how each kind of item looks, by `typeKey` of the kind's name; `typeFallback` for any other name */ types?: Record<string, TypeLook>; typeFallback?: TypeLook;
 }
 
 // ---------- helpers the entries share ----------
@@ -68,9 +76,9 @@ const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(
 const clean = (v: unknown, max: number) => str(v).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 const who = (v: unknown) => (typeof v === "string" ? v : str(obj(v).displayName) || str(obj(v).name) || str(obj(v).login));
-const card = (title: unknown, status?: unknown, owner?: unknown): Card | null => {
+const card = (title: unknown, status?: unknown, owner?: unknown, more: Partial<Pick<Card, typeof CARD_EXTRAS[number]>> = {}): Card | null => {
   const t = clean(title, 200), s = clean(status, 40), o = clean(owner, 80);
-  return t ? { title: t, ...(s ? { status: s } : {}), ...(o ? { owner: o } : {}) } : null;
+  return t ? { title: t, ...(s ? { status: s } : {}), ...(o ? { owner: o } : {}), ...Object.fromEntries(Object.entries(more).filter(([, v]) => v)) } : null;
 };
 /** The general reader. Finds the node of an answer that is the requested item: the first object, anywhere in the tree (any
  *  wrapper, list or `nodes`), one of whose `idFields` equals a value of `want` (the item's read arguments); else the first
@@ -89,7 +97,17 @@ export function itemIn(data: unknown, idFields: string[] | undefined, want: Reco
   };
   return walk(data, 0) ?? first ?? data;
 }
-const JIRA_FIELDS = ["summary", "status", "assignee"];
+const JIRA_FIELDS = ["summary", "status", "assignee", "issuetype", "priority", "reporter", "parent", "updated"];
+/** A kind name as a table key: lower case letters only, a leading `[System]` tag dropped ("Sub-task" is "subtask"). */
+export const typeKey = (name: string) => name.replace(/\[[^\]]*\]/g, "").toLowerCase().replace(/[^a-z]+/g, "");
+/** The look of a kind of item for a provider: its table entry, else the neutral fallback; null when it has no table. */
+export function typeLook(provider: string | undefined, name: string): TypeLook | null {
+  const p = provider ? PROVIDERS.find((e) => e.id === provider) : undefined;
+  return p?.types ? p.types[typeKey(name)] ?? p.typeFallback ?? null : null;
+}
+const iso = (v: unknown) => { const t = Date.parse(str(v)); return Number.isNaN(t) ? "" : new Date(t).toISOString(); };
+/** The picture address of a person on a REST answer: the largest size it lists, https only. */
+const avatarOf = (v: unknown) => { const u = obj(obj(v).avatarUrls); const a = str(u["48x48"]) || str(u["32x32"]) || str(Object.values(u)[0]); return /^https:\/\//i.test(a) && a.length <= 500 ? a : ""; };
 /** The sites in an answer of getAccessibleAtlassianResources: objects with a `url` and an `id` or `cloudId`, wherever they sit
  *  (real answers: a bare list `[{id, url}]` and `{data: {resources: [{cloudId, url}]}}`). */
 const sites = (data: unknown): Json[] => {
@@ -143,6 +161,19 @@ export const PROVIDERS: ProviderDef[] = [
   },
   {
     id: "jira", label: "Jira", brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
+    avatarHosts: ["atl-paas.net", "atlassian.net", "atlassian.com", "gravatar.com"],
+    // Jira's own colours are the guide; the mark is the stroke path of a 24 px icon
+    types: {
+      story: { hue: "#36B37E", mark: "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" },
+      epic: { hue: "#904EE2", mark: "M13 2L3 14h9l-1 8 10-12h-9z" },
+      task: { hue: "#4C9AFF", mark: "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" },
+      spike: { hue: "#F59E0B", mark: "M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM21 21l-4.3-4.3" },
+      bug: { hue: "#E5493A", mark: "M12 8a4 4 0 0 0-4 4v3a4 4 0 0 0 8 0v-3a4 4 0 0 0-4-4zM9 5l1.5 2M15 5l-1.5 2M4 13h4M16 13h4M5 19l3-2M19 19l-3-2" },
+      improvement: { hue: "#14B8A6", mark: "M12 19V5M5 12l7-7 7 7" },
+      subtask: { hue: "#6B9AC4", mark: "M4 4v7a4 4 0 0 0 4 4h12M16 11l4 4-4 4" },
+      incident: { hue: "#F97316", mark: "M12 3L2 20h20zM12 10v4M12 17h.01" },
+    },
+    typeFallback: { hue: "#8896A8", mark: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z" },
     parse: (u) => {
       const key = u.seg[0] === "browse" && u.seg.length === 2 ? u.seg[1]! : u.param("selectedIssue") || (u.seg.at(-2) === "issues" ? u.seg.at(-1)! : "");
       if (!KEY.test(key)) return null;
@@ -160,7 +191,11 @@ export const PROVIDERS: ProviderDef[] = [
     // the item node `itemIn` found: the REST issue, `{key, fields: {summary, status: {name}, assignee: {displayName}}}`, or the same fields flat
     card: (node) => {
       const top = obj(node), f = obj(top.fields ?? top), st = f.status;
-      return card(f.summary, typeof st === "string" ? st : obj(st).name, who(f.assignee));
+      const parent = obj(obj(f.parent).fields), pk = str(obj(f.parent).key);
+      return card(f.summary, typeof st === "string" ? st : obj(st).name, who(f.assignee), {
+        type: clean(typeof f.issuetype === "string" ? f.issuetype : obj(f.issuetype).name, 40), priority: clean(typeof f.priority === "string" ? f.priority : obj(f.priority).name, 40), reporter: clean(who(f.reporter), 80),
+        parent: pk ? clean(`${pk} ${str(parent.summary)}`, 120) : "", updated: iso(f.updated), avatar: avatarOf(f.assignee),
+      });
     },
   },
   { id: "atlassian", brand: "#2684FF", aliases: ["jiraconfluence"] },
@@ -282,3 +317,5 @@ export const logoOf = (key: string): string => { const p = PROVIDERS.find((e) =>
 export const labelOf = (server: string): string | undefined => { const s = server.toLowerCase(); return PROVIDERS.find((p) => p.label && (p.id === s || p.names?.includes(s)))?.label; };
 export const cliBrand = (command: string): string | undefined => { const p = PROVIDERS.find((e) => e.cli?.includes(command)); return p ? p.logo ?? p.id : undefined; };
 export const assetHosts = (): string[] => PROVIDERS.flatMap((p) => p.assetHosts ?? []);
+/** The hosts a person's picture may be kept from (the registry's `avatarHosts`). */
+export const avatarHosts = (): string[] => PROVIDERS.flatMap((p) => p.avatarHosts ?? []);

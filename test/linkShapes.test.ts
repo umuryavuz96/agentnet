@@ -4,7 +4,7 @@
 // then the vendor's documented one (docs/mcp-contracts.md) and a real answer may differ.
 import { describe, expect, test } from "bun:test";
 import { cardOf } from "../plugin/hooks/links";
-import { PROVIDERS } from "../plugin/hooks/providers";
+import { PROVIDERS, typeKey, typeLook } from "../plugin/hooks/providers";
 
 const text = (o: unknown) => ({ content: [{ type: "text", text: typeof o === "string" ? o : JSON.stringify(o) }], isError: false });
 const user = (n: string) => ({ accountId: "u1", emailAddress: "sam@example.com", displayName: n, active: true, avatarUrls: { "48x48": "https://example.com/a.png" } });
@@ -16,8 +16,17 @@ describe("Jira getJiraIssue — real shape, scrubbed (claude.ai Atlassian Rovo a
     fields: { summary: "Fix it", status: status("In Progress"), assignee: user("Sam Doe"), parent: { id: "9", key: "ABC-9", fields: { summary: "Epic title", status: status("To Do") } } } };
   test("issues.nodes[0] with a parent that has its own key and summary: the requested issue wins", () => {
     const answer = { issues: { nodes: [issue] }, context: { cloudId: "c1", toolName: "getJiraIssue", featureFlags: { a: true } } };
-    expect(cardOf("jira", text(answer), { host: "example.atlassian.net", key: "ABC-1" })).toEqual({ title: "Fix it", status: "In Progress", owner: "Sam Doe" });
-    expect(cardOf("jira", text(answer))).toEqual({ title: "Fix it", status: "In Progress", owner: "Sam Doe" });
+    const want = { title: "Fix it", status: "In Progress", owner: "Sam Doe", parent: "ABC-9 Epic title", avatar: "https://example.com/a.png" };
+    expect(cardOf("jira", text(answer), { host: "example.atlassian.net", key: "ABC-1" })).toEqual(want);
+    expect(cardOf("jira", text(answer))).toEqual(want);
+  });
+  test("type, priority, reporter, parent, updated and the assignee's picture ride on the card", () => {
+    const rich = { ...issue, fields: { ...issue.fields, issuetype: { name: "Story", iconUrl: "https://example.atlassian.net/i.png" }, priority: { name: "High" }, reporter: user("Alex Roe"), updated: "2026-12-01T10:00:00.000+0100" } };
+    expect(cardOf("jira", text({ issues: { nodes: [rich] } }), { key: "ABC-1" })).toEqual({ title: "Fix it", status: "In Progress", owner: "Sam Doe", type: "Story", priority: "High", reporter: "Alex Roe", parent: "ABC-9 Epic title", updated: "2026-12-01T09:00:00.000Z", avatar: "https://example.com/a.png" });
+  });
+  test("a picture that is not https, or no date that reads, is left off", () => {
+    const f = { summary: "x", assignee: { displayName: "A", avatarUrls: { "48x48": "http://example.com/a.png" } }, updated: "soon" };
+    expect(cardOf("jira", text({ key: "ABC-1", fields: f }))).toEqual({ title: "x", owner: "A" });
   });
   test("the node matching the requested key is read, not the first", () => {
     const other = { ...issue, key: "ABC-2", fields: { summary: "Other", status: status("Done"), assignee: null } };
@@ -95,5 +104,26 @@ describe("GitHub pull_request_read / issue_read — NOT VERIFIED. Docs: https://
     expect(cardOf("github", text(pr), { owner: "acme", repo: "app", number: "12", what: "pull" })).toEqual({ title: "Add x", status: "Merged", owner: "sam" });
     expect(cardOf("github", text({ pull_request: { ...pr, merged: false, state: "open", draft: true } }), { number: "12" })).toEqual({ title: "Add x", status: "Draft", owner: "sam" });
     expect(cardOf("github", text({ number: 3, title: "Bug", state: "open", user: { login: "kim" } }), { number: "3" })).toEqual({ title: "Bug", status: "Open", owner: "kim" });
+  });
+});
+
+describe("the type table of the Jira entry", () => {
+  const names = ["Story", "Epic", "Task", "Spike", "Bug", "Improvement", "Sub-task", "[System] Incident"];
+  test("each named type has its own hue and its own mark", () => {
+    const looks = names.map((n) => typeLook("jira", n)!);
+    expect(new Set(looks.map((l) => l.hue)).size).toBe(names.length);
+    expect(new Set(looks.map((l) => l.mark)).size).toBe(names.length);
+  });
+  test("a name is matched without case, tags, spaces or dashes", () => {
+    expect(typeKey("[System] Incident")).toBe("incident");
+    expect(typeLook("jira", "SUB-TASK")).toBe(typeLook("jira", "Subtask"));
+    expect(typeLook("jira", "bug")).toBe(typeLook("jira", "Bug"));
+  });
+  test("any other name gets the one neutral look; a provider without a table gets none", () => {
+    const jira = PROVIDERS.find((p) => p.id === "jira")!;
+    for (const n of ["Initiative", "Change request", "", "Ünknown"]) expect(typeLook("jira", n)).toBe(jira.typeFallback!);
+    expect(Object.values(jira.types!)).not.toContain(jira.typeFallback!);
+    expect(typeLook("linear", "Bug")).toBeNull();
+    expect(typeLook(undefined, "Bug")).toBeNull();
   });
 });

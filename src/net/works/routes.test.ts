@@ -23,15 +23,13 @@ const json = (method: string, body: unknown) => ({ method, headers: { "content-t
 const KEY = /\b[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}\b/g;
 const ref = { kind: "msg", source: "chat", target: { agent: "a", item: "m1" }, label: "m1" };
 
-beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); process.env.AGENTNET_WORKS = "1"; });
-afterEach(() => { delete process.env.AGENTNET_WORKS; setLightCall(null); });
+beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); });
+afterEach(() => { setLightCall(null); });
 
 describe("works routes", () => {
-  test("every route answers 404 while AGENTNET_WORKS is not 1", async () => {
-    delete process.env.AGENTNET_WORKS;
-    expect((await req("/agentnet-panel/works")).status).toBe(404);
-    expect((await req("/agentnet-panel/works/usage")).status).toBe(404);
-    expect((await req("/agentnet-panel/refs", json("POST", {}))).status).toBe(404);
+  test("the routes answer with no setting", async () => {
+    expect((await req("/agentnet-panel/works")).status).toBe(200);
+    expect((await req("/agentnet-panel/works/usage")).status).toBe(200);
   });
   test("the list carries works and the open suggestion rows; Yes answers the new work", async () => {
     scanAnchors({ id: "id-a", name: "a", project: null, branch: null }, [{ id: "m1", kind: "owner", text: "ABC-123", ts: 1 }], SOURCES);

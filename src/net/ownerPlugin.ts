@@ -6,27 +6,87 @@
 // At most once: an item leaves the queue when a poll answer carries it (an aborted poll takes nothing).
 // Stop and Send now go the same way: a plugin that said "owner-abort" gets `abort` in the /poll answer and ends the turn with
 // $.turn.abort. Claude Code then runs the prompts it holds. An Escape would drop them, and every later one until someone types.
+// While the agent's turn runs the service holds the owner's items itself (the chat's queue above the composer): a prompt the
+// plugin has submitted waits in Claude Code's own queue and cannot be taken back, a held one can (ownerCancel). A held item
+// leaves when the turn ends, in the order sent, or at once by Send now (ownerRelease).
+// The queue outlives a service restart (ownerPersist): every change is written to the owner_queue table, and the first use after
+// a start reads it back. A held prompt lost to a restart vanished from the page on Send now (BRIEF-queue-lost-message-2026-12-03).
+// The nonces the plugin took are kept a day (owner_taken), so after a restart "taken" and "never had it" still differ.
 import { polledLately } from "./liveness";
 
-export interface OwnerItem { nonce: string | null; text: string; at: number }
+export interface OwnerItem { nonce: string | null; text: string; at: number; /** Send now: leave the hold at once, whatever the turn does */ go?: boolean }
 const queue = new Map<string, OwnerItem[]>(); // agent name -> items
 const capable = new Set<string>();             // agent names whose plugin said hello with caps "owner-chat"
 const abortable = new Set<string>();           // agent names whose plugin said hello with caps "owner-abort"
 const cuts = new Map<string, { turn: string; at: number }>(); // agent name -> a turn to end, not yet fetched
 const lastCut = new Map<string, number>();
+const taken = new Map<string, Map<string, number>>(); // agent name -> nonce -> when the plugin took it
+/** How long a taken nonce is remembered. */
+export const TAKEN_TTL = 24 * 3600_000;
+
+// ---------- persistence: off until the routes mount (importing this module never touches a database) ----------
+/** Where the queue is kept between starts (ownerQueueStore.ts). This module stays free of the database. */
+export interface OwnerStore { load(): { queue: { agent: string; item: OwnerItem }[]; taken: { agent: string; nonce: string; at: number }[] }; save(name: string, items: OwnerItem[]): void; took(name: string, nonce: string, at: number): void }
+let store: OwnerStore | null = null, loaded = false;
+/** Keep the queue in a store. The chat routes set one; tests of the pure queue run without. */
+export function ownerPersist(s: OwnerStore | null) { store = s; loaded = false; }
+function ensure() {
+  if (!store || loaded) return;
+  loaded = true;
+  const got = store.load();
+  for (const r of got.queue) queue.set(r.agent, [...(queue.get(r.agent) ?? []), r.item]);
+  for (const r of got.taken) (taken.get(r.agent) ?? taken.set(r.agent, new Map()).get(r.agent)!).set(r.nonce, r.at);
+}
+const save = (name: string) => store?.save(name, queue.get(name) ?? []);
+function tookAll(name: string, items: OwnerItem[], now = Date.now()) {
+  const m = taken.get(name) ?? taken.set(name, new Map()).get(name)!;
+  for (const i of items) if (i.nonce) { m.set(i.nonce, now); store?.took(name, i.nonce, now); }
+}
+/** Did the plugin take this nonce (within TAKEN_TTL)? */
+export const ownerTook = (name: string, nonce: string, now = Date.now()) => { ensure(); const at = taken.get(name)?.get(nonce); return at !== undefined && now - at < TAKEN_TTL; };
+/** Is this nonce in the queue at all (held, released, or waiting for a plugin)? */
+export const ownerQueued = (name: string, nonce: string) => { ensure(); return (queue.get(name) ?? []).some((i) => i.nonce === nonce); };
+/** Every agent with something in the queue, oldest first per agent (a page re-reads them after a restart). */
+export const ownerItems = (name: string): OwnerItem[] => { ensure(); return [...(queue.get(name) ?? [])]; };
 /** A cut not fetched this long is dropped: it must not end a later turn. */
 export const CUT_TTL = 10_000;
 /** Send now twice within this is one click: the second would end the turn that answers the message. */
 export const CUT_GAP = 3_000;
 let waker: (name: string) => void = () => {};
+let onTake: (name: string, items: OwnerItem[]) => void = () => {};
+/** Told of every item handed to the plugin (the chat's send list dates it again, so a long hold is still matched to its line). */
+export const setOwnerOnTake = (fn: (name: string, items: OwnerItem[]) => void) => { const was = onTake; onTake = fn; return was; };
+let busyOf: (name: string) => boolean = () => false;
+/** Does this agent's turn run now? Set by the chat routes, which know the agent's row. */
+export const setOwnerBusy = (fn: (name: string) => boolean) => { const was = busyOf; busyOf = fn; return was; };
 
 export const setOwnerWaker = (fn: (name: string) => void) => { const was = waker; waker = fn; return was; };
 /** A hello that can take owner chat wakes the poll for what waited. */
-export const setOwnerCapable = (name: string, on: boolean) => { if (!on) { capable.delete(name); return; } capable.add(name); if (ownerHas(name)) waker(name); };
+export const setOwnerCapable = (name: string, on: boolean) => { ensure(); if (!on) { capable.delete(name); return; } capable.add(name); if (ownerHas(name)) waker(name); };
 export const ownerCapable = (name: string) => capable.has(name);
 /** A retry (same nonce) replaces the item that still waits, so it arrives once. */
-export function ownerPush(name: string, item: OwnerItem) { queue.set(name, [...(queue.get(name) ?? []).filter((i) => !item.nonce || i.nonce !== item.nonce), item]); waker(name); }
-export const ownerHas = (name: string) => (queue.get(name)?.length ?? 0) > 0;
+export function ownerPush(name: string, item: OwnerItem) { ensure(); queue.set(name, [...(queue.get(name) ?? []).filter((i) => !item.nonce || i.nonce !== item.nonce), item]); save(name); waker(name); }
+/** The items the plugin may take now: all of them between turns, only Send now's during one. */
+const open = (name: string) => { ensure(); const l = queue.get(name) ?? []; return busyOf(name) ? l.filter((i) => i.go) : l; };
+export const ownerHas = (name: string) => open(name).length > 0;
+/** Items held back for the running turn: the queue above the composer. */
+export const ownerHeld = (name: string): OwnerItem[] => (ensure(), busyOf(name) ? (queue.get(name) ?? []).filter((i) => !i.go) : []);
+/** Is this nonce held back (not yet handed to the plugin)? */
+export const ownerIsHeld = (name: string, nonce: string) => ownerHeld(name).some((i) => i.nonce === nonce);
+/** Take a held item out for good: the agent never gets it. False = it is not held (gone to the plugin already). */
+export function ownerCancel(name: string, nonce: string): boolean {
+  const l = queue.get(name) ?? [];
+  if (!ownerIsHeld(name, nonce)) return false;
+  queue.set(name, l.filter((i) => i.nonce !== nonce)); save(name);
+  return true;
+}
+/** Send now for one held item: it goes to the plugin on the next poll, ahead of the turn's end. False = not held. */
+export function ownerRelease(name: string, nonce: string): boolean {
+  if (!ownerIsHeld(name, nonce)) return false;
+  queue.set(name, (queue.get(name) ?? []).map((i) => (i.nonce === nonce ? { ...i, go: true } : i))); save(name);
+  waker(name);
+  return true;
+}
 /** Is there something the agent's plugin can take now? */
 export const ownerReady = (name: string) => capable.has(name) && (ownerHas(name) || cuts.has(name));
 export const setOwnerAbortable = (name: string, on: boolean) => { if (on) abortable.add(name); else abortable.delete(name); };
@@ -40,6 +100,15 @@ export function cutTurn(name: string, id: string, turn: string, now = Date.now()
 }
 export const cutLately = (name: string, now = Date.now()) => now - (lastCut.get(name) ?? -Infinity) < CUT_GAP;
 export function ownerTakeCut(name: string, now = Date.now()): string | null { const c = cuts.get(name); cuts.delete(name); return c && now - c.at < CUT_TTL ? c.turn : null; }
-export function ownerTake(name: string): OwnerItem[] { if (!capable.has(name)) return []; const l = queue.get(name) ?? []; queue.delete(name); return l; }
+export function ownerTake(name: string): OwnerItem[] {
+  if (!capable.has(name)) return [];
+  const take = open(name), l = queue.get(name) ?? [];
+  if (!take.length) return take;
+  if (take.length === l.length) queue.delete(name); else queue.set(name, l.filter((i) => !take.includes(i)));
+  save(name); tookAll(name, take); onTake(name, take);
+  return take;
+}
 /** Tests only. */
-export function ownerReset() { queue.clear(); capable.clear(); abortable.clear(); cuts.clear(); lastCut.clear(); }
+export function ownerReset() { ownerForget(); }
+/** A service restart, as far as memory goes: everything above is forgotten, the database keeps the queue. Tests only. */
+export function ownerForget() { queue.clear(); capable.clear(); abortable.clear(); cuts.clear(); lastCut.clear(); taken.clear(); loaded = false; }

@@ -76,3 +76,37 @@ describe("the hover card", () => {
     expect(withCard(known, { title: "A page" }, jira)).toBe(known); // a page preview adds nothing
   });
 });
+
+describe("a ticket chip by its kind", () => {
+  const JIRA = "https://example.atlassian.net/browse/ABC-7", PIC = "https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/u1/a.png";
+  const meta = (type: string, extra = {}) => ({ title: "Fix it", status: "In Progress", owner: "Sam Doe", type, mcp: true, ...extra });
+  const drawn = (m: object) => mdParse(JIRA, [], undefined, { of: () => m, version: 1 });
+  test("Story, Epic, Task, Spike and Bug each wear their own tile; an unknown kind a neutral one", () => {
+    const tile = (type: string) => /class="cx-ty" style="--ty:([^"]+)" data-type="([^"]+)"[^>]*><svg[^>]*><path d="([^"]+)"/.exec(drawn(meta(type)))!.slice(1).join("|");
+    const kinds = ["Story", "Epic", "Task", "Spike", "Bug"].map(tile);
+    expect(new Set(kinds).size).toBe(5);
+    expect(tile("Initiative")).not.toBe(kinds.find((k) => k.includes("|story|")));
+    expect(tile("Initiative")).toBe(tile("Change request").replace("changerequest", "initiative"));
+    expect(drawn(meta("Story"))).not.toContain('data-logo="jira"'); // the type mark stands in for the logo
+    expect(drawn({ title: "Fix it", mcp: true })).toContain('data-logo="jira"'); // no kind known: the logo stays
+  });
+  test("the assignee is a round photo from the service's own address, named in its tooltip", () => {
+    const html = drawn(meta("Task", { avatar: PIC }));
+    expect(html).toContain(`<span class="cx-av" role="img" aria-label="Sam Doe" title="Sam Doe"><img src="/v1/panel/avatar?url=${encodeURIComponent(PIC)}"`);
+    expect(html).not.toContain("atl-paas.net/u1"); // the third-party address is only ever inside the service's query
+    expect(html.replace(/\/v1\/panel\/avatar\?url=[^"]+/g, "")).not.toContain("atl-paas.net");
+    expect(html).not.toContain('class="cx-own"'); // the name no longer sits in the chip
+  });
+  test("without a photo the initials stand in; without an assignee nothing does", () => {
+    expect(drawn(meta("Task"))).toContain('title="Sam Doe">SD</span>');
+    expect(drawn(meta("Task", { owner: undefined }))).not.toContain("cx-av");
+  });
+  test("the hover card lists type, status, priority, assignee with photo, reporter, parent and updated", () => {
+    const known = linkCard("ticket", "ABC-7", "", JIRA);
+    const at = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    const c = withCard(known, meta("Bug", { priority: "High", reporter: "Alex Roe", parent: "ABC-1 Big thing", updated: at, avatar: PIC }), JIRA);
+    expect(c).toMatchObject({ tag: "Bug", state: { text: "In Progress" }, type: { name: "Bug" } });
+    expect(c.rows).toEqual([["Assignee", "Sam Doe", { picture: PIC }], ["Priority", "High"], ["Reporter", "Alex Roe"], ["Parent", "ABC-1 Big thing"], ["Updated", "3 h ago"]]);
+    expect(withCard(known, meta("Bug"), JIRA).rows).toEqual([["Assignee", "Sam Doe", { picture: undefined }]]);
+  });
+});

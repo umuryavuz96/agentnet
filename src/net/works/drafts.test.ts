@@ -23,8 +23,7 @@ const tickets = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i 
 const ACTIONS = [{ id: "create", label: "Create tickets", primary: true }, { id: "copy", label: "Copy as markdown" }];
 
 let agent: { id: string; token: string };
-beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); ownerReset(); process.env.AGENTNET_WORKS = "1"; agent = createAgent({ name: "writer", by: "t" }); });
-afterEach(() => { delete process.env.AGENTNET_WORKS; });
+beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); ownerReset(); agent = createAgent({ name: "writer", by: "t" }); });
 
 async function open(n = 8): Promise<DraftState> {
   const r = await req("/agentnet/works/draft", json("POST", { op: "open", kind: "tickets", title: "Sign-in tickets", meta: { project: "ABC" }, items: tickets(n), actions: ACTIONS }, agent.token));
@@ -60,11 +59,6 @@ describe("draft ops (pure)", () => {
 });
 
 describe("draft routes", () => {
-  test("off: 404 while AGENTNET_WORKS is not 1", async () => {
-    delete process.env.AGENTNET_WORKS;
-    expect((await req("/agentnet/works/draft", json("POST", { op: "get", id: 1 }, agent.token))).status).toBe(404);
-    expect((await req("/agentnet-panel/works/drafts")).status).toBe(404);
-  });
   test("an agent opens a draft: not a project work, listed under drafts, chat attached, event sent", async () => {
     const seen: unknown[] = []; const off = onWorksEvent((e) => seen.push(e));
     const d = await open();

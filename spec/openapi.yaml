@@ -282,7 +282,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
         "403":
           description: Not sent to this agent
   /v1/agent/works/capture:
@@ -292,7 +292,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/agent/works/graph:
     post:
       summary: 'agent work_plan: the plan graph before coding (job 5)'
@@ -300,7 +300,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/agent/works/draft:
     post:
       summary: 'agent work_draft: open, update (set/remove/order by item id), get, result of a draft action. A draft is a temporary work shown beside the chat'
@@ -308,7 +308,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/drafts:
     get:
       summary: 'open drafts {drafts: DraftState[]}'
@@ -316,7 +316,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/draft:
     parameters:
       - name: id
@@ -330,14 +330,14 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
     patch:
       summary: 'owner edit {op: set|remove|move, key, fields?, to?}; the agent gets a short [draft-edit] note'
       responses:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/draft/action:
     parameters:
       - name: id
@@ -351,7 +351,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/draft/close:
     parameters:
       - name: id
@@ -365,7 +365,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/agent/source-read:
     post:
       summary: 'agent source-read: the plugin''s answer to a source read, no model'
@@ -373,7 +373,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/admin/spawn:
     post:
       summary: admin spawn (body field `goal`, 8+ characters, is required for new agents; members are exempt)
@@ -614,7 +614,7 @@ paths:
     get:
       summary: panel stream
       description: |
-        Server-sent events. Sidekick adds two, only while AGENTNET_WORKS is 1 (shapes in src/net/works/api.ts):
+        Server-sent events. Sidekick adds two (shapes in src/net/works/api.ts):
         work {type: "work", id, rev, changed: ("items"|"pictures"|"graph"|"chip"|"meta")[], chip: {label, questions, percent|null}}:
         a work changed; the page fetches only the named parts.
         work-suggest {type: "work-suggest", id, agent, item, label, state: open|yes|no}: the "Track as a work?" row
@@ -642,6 +642,22 @@ paths:
           description: "OK: { title?, icon?, freshMs? }; no title or icon when the page cannot be read; freshMs is how long the cached answer stays good"
         "422":
           description: not an http or https address
+  /v1/panel/avatar:
+    get:
+      summary: "the picture of a person on a ticket card, read once by the service from a host the provider registry names and kept on disk (https only, PNG/JPEG/GIF/WebP by its bytes, 256 KB at most)"
+      parameters:
+        - name: url
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: the picture
+        "404":
+          description: the source is not a picture, or cannot be read
+        "422":
+          description: not an https address of a known avatar host
   /v1/panel/usage:
     get:
       summary: panel usage
@@ -880,6 +896,18 @@ paths:
           type: string
     post:
       summary: panel agents {name} send-now
+      responses:
+        "200":
+          description: OK
+  /v1/panel/agents/{name}/cancel:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: panel agents {name} cancel
       responses:
         "200":
           description: OK
@@ -1138,12 +1166,12 @@ paths:
           description: OK
   /v1/panel/works:
     get:
-      summary: 'panel works: every work with its chip, chats and enabled tabs. {works: WorkView[]} (src/net/works/api.ts). 404 while AGENTNET_WORKS is not 1'
+      summary: 'panel works: every work with its chip, chats and enabled tabs. {works: WorkView[]} (src/net/works/api.ts)'
       responses:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/usage:
     get:
       summary: 'panel works usage: today''s light model tokens and calls, no cap in v1. {todayTokens, calls, note, cap}'
@@ -1151,7 +1179,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}:
     parameters:
       - name: id
@@ -1165,14 +1193,14 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
     patch:
       summary: 'panel work patch: body {title?, pinned?, state?: active|paused|done}. A done work is a separate page in the side menu'
       responses:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/{op}:
     parameters:
       - name: id
@@ -1191,7 +1219,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
         "409":
           description: Not allowed now
   /v1/panel/works/{id}/items:
@@ -1207,7 +1235,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/suggestions/{id}/{op}:
     parameters:
       - name: id
@@ -1226,7 +1254,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures:
     parameters:
       - name: id
@@ -1240,7 +1268,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}:
     parameters:
       - name: id
@@ -1259,7 +1287,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}/image:
     parameters:
       - name: id
@@ -1278,7 +1306,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}/compare:
     parameters:
       - name: id
@@ -1297,7 +1325,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}/mark:
     parameters:
       - name: id
@@ -1316,7 +1344,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}/boxes:
     parameters:
       - name: id
@@ -1335,7 +1363,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}/boxes/{key}:
     parameters:
       - name: id
@@ -1359,7 +1387,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}/boxes/{key}/match:
     parameters:
       - name: id
@@ -1383,7 +1411,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/graph:
     parameters:
       - name: id
@@ -1397,7 +1425,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/works/{id}/graph/approve:
     parameters:
       - name: id
@@ -1411,7 +1439,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/refs:
     post:
       summary: 'panel ref make: body RefMake {kind, source, workId?, target, selector?, version?, label?}. {ref, label}. The ref carries a 12 character id'
@@ -1419,7 +1447,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/refs/{id}:
     parameters:
       - name: id
@@ -1433,7 +1461,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/refs/{id}/crop:
     parameters:
       - name: id
@@ -1447,7 +1475,7 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off, no such reference, or it has no crop
+          description: no such reference, or it has no crop
   /v1/panel/projects/sources:
     get:
       summary: 'panel project sources: which sources are on per project. ProjectSource[]'
@@ -1455,14 +1483,14 @@ paths:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
     put:
       summary: 'panel project sources set: body {project, source, on}'
       responses:
         "200":
           description: OK
         "404":
-          description: Sidekick is off (AGENTNET_WORKS is not 1) or no such work
+          description: no such work
   /v1/panel/summary:
     get:
       summary: panel summary: counts for a host badge

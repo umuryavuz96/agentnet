@@ -4,6 +4,7 @@
 // or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
 // In memory only: cards hold what one sign-in can see, and a restart reads them again. Only links that appear in a chat
 // are ever asked about.
+import { CARD_EXTRAS } from "../../plugin/hooks/providers";
 import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
 import { db } from "../core/db";
 import { redactText } from "./bgsum";
@@ -65,7 +66,9 @@ function cleanCard(raw: unknown): Card | null {
   const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const word = (v: unknown, max: number) => (typeof v === "string" ? redactText(v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max) : "");
   const title = word(c.title, 200), status = word(c.status, 40), owner = word(c.owner, 80);
-  return title ? { title, ...(status ? { status } : {}), ...(owner ? { owner } : {}) } : null;
+  // the extra words (a ticket's type, priority, ...); a picture address must be https, the page only ever asks the service for it
+  const more = Object.fromEntries(CARD_EXTRAS.map((k) => [k, k === "avatar" ? (typeof c[k] === "string" && /^https:\/\/[^\s]{1,480}$/.test(c[k] as string) ? c[k] : "") : word(c[k], k === "parent" ? 120 : 80)]).filter(([, v]) => v));
+  return title ? { title, ...(status ? { status } : {}), ...(owner ? { owner } : {}), ...more } : null;
 }
 const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, LIST_MAX) : []);
 

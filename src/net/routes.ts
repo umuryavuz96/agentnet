@@ -22,7 +22,7 @@ import { clearActivity, setActivity } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
-import { ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
+import { ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
 import { mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
 import { linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } from "./linkCards";
 import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePosted, sourceReady, sourceTake } from "./works/sourceRead";
@@ -61,7 +61,7 @@ export const NAME_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const NAME = NAME_RE;
 export const BODY_MAX = 16_000, INBOX_BYTES = 40_000, POLL_MAX_S = 25, HOLD_MS = 24 * 3600_000, HOLD_CAP = 100;
 /** After a wake, wait this long before answering the poll so a burst of sends lands as one delivery (one turn, one list). */
-export const BURST_MS = 200;
+export const BURST_MS = 200, TURN_CHECK_MS = 400;
 export const KINDS = ["task", "question", "answer", "report", "info"] as const;
 export type Kind = (typeof KINDS)[number];
 export const kindOf = (k: unknown): Kind => (KINDS as readonly string[]).includes(String(k)) ? (k as Kind) : "info";
@@ -419,7 +419,9 @@ export function agentnetRoutes(api: Hono<Env>) {
       const answered = () => answersDue(a.name, a.spawned_at).length > 0; // the owner's tap on a question (chatAnswers.ts)
       const urgent = () => ownerReady(a.name) || mcpReady(a.name) || linkReady(a.name) || sourceReady(a.name) || answered(); // nothing of these waits for agent mail
       if (wait > 0 && (isHeld(a.id) || (!msgs.length && !urgent()))) {
-        await new Promise<void>((res) => { const set = waiters.get(a.id) ?? waiters.set(a.id, new Set()).get(a.id)!; const w = () => { set.delete(w); clearTimeout(t); res(); }; set.add(w); const t = setTimeout(w, wait * 1000); c.req.raw.signal.addEventListener("abort", w); });
+        await new Promise<void>((res) => { const set = waiters.get(a.id) ?? waiters.set(a.id, new Set()).get(a.id)!; const w = () => { set.delete(w); clearTimeout(t); clearInterval(turnEnd); res(); }; set.add(w); const t = setTimeout(w, wait * 1000);
+          // held owner prompts leave when the turn ends: nothing else wakes this poll then (ownerPlugin.ts)
+          const turnEnd = ownerHeld(a.name).length ? setInterval(() => { if (ownerReady(a.name)) w(); }, TURN_CHECK_MS) : undefined; c.req.raw.signal.addEventListener("abort", w); });
         if (!c.req.raw.signal.aborted && !urgent()) await new Promise((res) => setTimeout(res, BURST_MS)); // gather the rest of a burst; the owner's words never wait for agent mail
         msgs = pending(a);
       }

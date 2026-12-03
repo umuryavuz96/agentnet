@@ -32,6 +32,15 @@
 /* words a chip carries beside its name (state, owner): the chip is light in both themes, so they take its own ink */
 .cx-ref .cx-st{color:var(--chip-ink);background:rgba(0,0,0,.1);font-family:var(--an-sans)}
 .cx-ref .cx-own{color:var(--chip-dim);font-family:var(--an-sans)}
+/* a ticket's kind: a tile of its hue holding a white stroke icon. In a 21 px chip with 6 px corners and 3 px above and below,
+   the tile's corners are 6 - 3 = 3 px (concentric); the hover card's tile sits in 16 px corners with 4 px, so 7 would be 12: it keeps 5, half its 10 px edge */
+.cx-ty{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:15px;height:15px;border-radius:3px;color:#fff;background:var(--ty,#8896A8)}
+.cx-chip .cx-ty svg{width:11px;height:11px;stroke-width:2.6}
+.rfc-h > .cx-ty{width:18px;height:18px;border-radius:5px}.rfc-h > .cx-ty svg{width:13px;height:13px}
+/* the person on a ticket: a round photo in place of the name (the tooltip has the name), or their initials in a circle */
+.cx-av{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:18px;height:18px;overflow:hidden;border-radius:50%;font:700 8.5px/1 var(--an-sans);letter-spacing:.02em;color:var(--chip-ink);background:rgba(0,0,0,.14);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.cx-av > img{display:block;width:100%;height:100%;object-fit:cover}
+.rfc-k .cx-av{margin-right:2px}
 /* a pull request's glyph says its state, once the chat knows it */
 .cx-ref[data-state="open"] > svg{color:var(--chip-up)}
 .cx-ref[data-state="merged"] > svg{color:var(--chip-merged)}

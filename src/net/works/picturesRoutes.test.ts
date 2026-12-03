@@ -19,19 +19,16 @@ const FIX = join(import.meta.dir, "../../../test/fixtures/design");
 const root = mkdtempSync(join(tmpdir(), "sk-routes-"));
 const app = new Hono<Env>();
 picturesRoutes(app);
-const was = process.env.AGENTNET_WORKS;
-beforeAll(() => { process.env.AGENTNET_WORKS = "1"; setPicturesRoot(root); });
-afterAll(() => { process.env.AGENTNET_WORKS = was; setPicturesRoot(null); setReadDoor(null); setMarker(null); rmSync(root, { recursive: true, force: true }); });
+beforeAll(() => { setPicturesRoot(root); });
+afterAll(() => { setPicturesRoot(null); setReadDoor(null); setMarker(null); rmSync(root, { recursive: true, force: true }); });
 beforeEach(() => { useDatabase(new Database(":memory:")); setReadDoor(fixtureDoor(FIX)); });
 
 const get = (p: string) => app.request(p);
 const send = (p: string, method: string, body: unknown) => app.request(p, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 describe("picture routes", () => {
-  test("off: 404", async () => {
-    process.env.AGENTNET_WORKS = "";
-    expect((await get("/agentnet-panel/works/1/pictures")).status).toBe(404);
-    process.env.AGENTNET_WORKS = "1";
+  test("unknown work: 404", async () => {
+    expect((await get("/agentnet-panel/works/999999/pictures")).status).toBe(404);
   });
   test("page link: suggested frames, Track all, thumbnails of 168, one frame with boxes", async () => {
     const w = createWork("Auth", null);
