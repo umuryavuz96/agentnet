@@ -183,3 +183,19 @@ test("the secret filter keeps the thread of a Gmail address whose account it hid
     .toBe("https://mail.google.com/mail/?authuser=•••#all/thread-f:1782000000000000001");
   expect(redactText("https://example.com/cb?x=1#access_token=abcdef123456&y=2")).toBe("https://example.com/cb?x=1#access_token=•••&y=2");
 });
+
+describe("misses are logged", () => {
+  test("a plugin's reason lands in the service log, redacted, and a link nobody can read says which servers exist", async () => {
+    const lines: string[] = [], was = lc.setMissSink((l) => lines.push(l));
+    try {
+      lc.linkPosted("lc-m", { misses: [{ url: ISSUE, why: ["claude.ai Atlassian getJiraIssue: Forbidden token=abcdef123456"] }] });
+      expect(lines[0]).toContain(`no card for ${ISSUE} (agent lc-m): claude.ai Atlassian getJiraIssue: Forbidden`);
+      expect(lines[0]).not.toContain("abcdef123456");
+      expect(lc.linkMisses().length).toBe(1);
+      agent("lc-1");
+      await lc.linked([item(ISSUE)], "lc-1", 0);
+      expect(await lc.linkCardFor(ISSUE, "lc-1", 10)).toBeNull();
+      expect(lines.at(-1)).toContain("no live agent has a jira server");
+    } finally { lc.setMissSink(was); }
+  });
+});

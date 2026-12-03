@@ -66,17 +66,17 @@ describe("the allowlist", () => {
   test("only these tools, each of them a read", () => {
     const names = Object.fromEntries(Object.entries(TOOLS).map(([p, list]) => [p, list.map((t) => t.name)]));
     expect(names).toEqual({
-      gmail: ["get_thread"], jira: ["getJiraIssue"], confluence: ["getConfluencePage"], figma: ["get_metadata"], notion: ["notion-fetch"], linear: ["get_issue"],
-      github: ["pull_request_read", "issue_read", "get_pull_request", "get_issue"],
+      gmail: ["get_thread"], jira: ["getJiraIssue"], confluence: ["getConfluenceContent"], figma: ["get_metadata"], notion: ["notion-fetch"], linear: ["get_issue"],
+      github: ["pull_request_read", "issue_read"],
     });
     for (const n of Object.values(names).flat()) expect(n).not.toMatch(/create|send|update|delete|add|remove|edit|post|write|move|label|trash/i);
   });
   test("the arguments name the item and nothing else", () => {
     const of = (u: string) => { const ref = itemOf(u)!; return TOOLS[ref.provider].flatMap((t) => { const a = t.args(ref.id); return a ? [[t.name, a]] : []; }); };
     expect(of(`https://mail.google.com/mail/u/0/#inbox/${THREAD}`)).toEqual([["get_thread", { threadId: THREAD, messageFormat: "MINIMAL" }]]);
-    expect(of("https://example.atlassian.net/browse/ABC-12")).toEqual([["getJiraIssue", { cloudId: "example.atlassian.net", issueIdOrKey: "ABC-12" }]]);
-    expect(of("https://github.com/acme/app/pull/12")).toEqual([["pull_request_read", { method: "get", owner: "acme", repo: "app", pullNumber: 12 }], ["get_pull_request", { owner: "acme", repo: "app", pull_number: 12 }]]);
-    expect(of("https://github.com/acme/app/issues/3")).toEqual([["issue_read", { method: "get", owner: "acme", repo: "app", issue_number: 3 }], ["get_issue", { owner: "acme", repo: "app", issue_number: 3 }]]);
+    expect(of("https://example.atlassian.net/browse/ABC-12")).toEqual([["getJiraIssue", { cloudId: "example.atlassian.net", issueIdOrKey: "ABC-12", fields: ["summary", "status", "assignee"] }]]);
+    expect(of("https://github.com/acme/app/pull/12")).toEqual([["pull_request_read", { method: "get", owner: "acme", repo: "app", pullNumber: 12 }]]);
+    expect(of("https://github.com/acme/app/issues/3")).toEqual([["issue_read", { method: "get", owner: "acme", repo: "app", issue_number: 3 }]]);
   });
   test("a server is known by its name, under any of its spellings", () => {
     const cases: [string, Provider | null][] = [["claude.ai Gmail", "gmail"], ["claude_ai_Gmail", "gmail"], ["claude.ai Atlassian", "jira"], ["plugin:figma:figma", "figma"], ["Notion", "notion"], ["linear-server", "linear"], ["github", "github"],
@@ -90,6 +90,16 @@ describe("cardOf: title, status and owner of an answer", () => {
   test("Gmail: the subject, who sent it, unread", () => {
     expect(cardOf("gmail", text({ id: THREAD, messages: [{ subject: "Quarterly  plan", sender: "sam@example.com", snippet: "secret body", labelIds: ["INBOX"] }, { subject: "Re: Quarterly plan", sender: "kim@example.com", labelIds: ["UNREAD"] }] })))
       .toEqual({ title: "Quarterly plan", status: "Unread", owner: "sam@example.com" });
+  });
+  test("Jira: the REST issue, wrapped or flat, status as a name or a word", () => {
+    const f = { summary: "Fix it", status: { name: "In Progress" }, assignee: { displayName: "Sam Doe" } }, want = { title: "Fix it", status: "In Progress", owner: "Sam Doe" };
+    expect(cardOf("jira", text({ issue: { key: "ABC-1", fields: f } }))).toEqual(want);
+    expect(cardOf("jira", text({ issues: [{ key: "ABC-1", fields: f }] }))).toEqual(want);
+    // the claude.ai Atlassian connector's real answer (shape read from a live call)
+    expect(cardOf("jira", text({ issues: { nodes: [{ expand: "renderedFields", id: "67724", key: "ABC-1", fields: { ...f, issuetype: { name: "Story" }, components: [] } }] } }))).toEqual(want);
+    expect(cardOf("jira", text({ key: "ABC-1", ...f }))).toEqual(want);
+    expect(cardOf("jira", text({ key: "ABC-1", fields: { summary: "Fix it", status: "Done", assignee: null } }))).toEqual({ title: "Fix it", status: "Done" });
+    expect(cardOf("jira", { structuredContent: { key: "ABC-1", fields: f }, content: [] })).toEqual(want);
   });
   test("Jira, Confluence, Linear, Notion, Figma, GitHub", () => {
     expect(cardOf("jira", text({ key: "ABC-12", fields: { summary: "Fix it", status: { name: "In Progress" }, assignee: { displayName: "Sam Doe" } } }))).toEqual({ title: "Fix it", status: "In Progress", owner: "Sam Doe" });
