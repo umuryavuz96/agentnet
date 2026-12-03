@@ -36,7 +36,7 @@ function run(i: MenuItem) { if (i.disabled) return; emit("close"); i.run(); }
 
 <style scoped>
 .an-menu{display:flex;flex-direction:column;gap:1px}
-button{display:flex;align-items:center;gap:8px;min-height:28px;padding:0 10px;border:0;border-radius:7px;background:none;color:var(--an-ink);font:var(--an-font-small);text-align:left;cursor:pointer;outline:none}
+button{display:flex;align-items:center;gap:8px;min-height:28px;padding:0 10px;border:0;border-radius:var(--an-r-in,7px);background:none;color:var(--an-ink);font:var(--an-font-small);text-align:left;cursor:pointer;outline:none}
 button.on:not(:disabled){background:var(--an-sel);color:var(--an-on-accent)}
 button.danger{color:var(--an-bad)}
 button.danger.on{background:var(--an-bad);color:var(--an-on-accent)}

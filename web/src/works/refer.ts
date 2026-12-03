@@ -6,7 +6,7 @@ import { api, toast } from "../ui/api";
 import type { RefAnswer, RefMake } from "../../../src/net/works/api";
 import type { ItemView } from "./view";
 import { loadPanelRef, panelRefPlace } from "../refLookup";
-import { openWork } from "./store";
+import { openWork } from "./panel";
 
 type Api = typeof api;
 export interface Held { id: string; label: string; kind: string }
@@ -51,6 +51,6 @@ export async function openRef(id: string, get: Api = api): Promise<boolean> {
   const a = await loadPanelRef(id, get as never);
   const at = a ? panelRefPlace(a) : null;
   if (!at) { toast(a ? "This reference is not part of a work." : "Could not read this reference."); return false; }
-  openWork(at.work, at.line ?? undefined);
+  openWork(at.work, { line: at.line ?? undefined });
   return true;
 }

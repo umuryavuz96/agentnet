@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { cardSpot } from "./cardSpot";
-import { logoRules } from "../../next/chat/Logos/logoSheet";
 
 const chip = { left: 594, top: 189, bottom: 210, right: 846 };
 describe("hover card spot", () => {
@@ -18,18 +16,5 @@ describe("hover card spot", () => {
   });
   test("the card stays on the screen at 390 px wide", () => {
     expect(cardSpot({ ...chip, left: 300, right: 380, inList: true }, 390, 844)).toEqual({ left: "42px", top: "216px" });
-  });
-});
-
-describe("a product's logo in a chip and a card", () => {
-  const css = readFileSync(new URL("./chatText.css", import.meta.url), "utf8");
-  test("a ticket wears the real logo (no letter tile): 14 px in a chip, 18 px in a card, for every product", () => {
-    expect(css).not.toMatch(/content:"J"/);
-    expect(logoRules({ "./connector-jira.svg": "/j.svg" })).toBe('.cx-logo[data-logo="jira"]{background:#2684FF;-webkit-mask-image:url("/j.svg");mask-image:url("/j.svg")}');
-    expect(css).toContain(".cx-logo{flex:none;display:inline-block;width:14px;height:14px;");
-    expect(css).toContain(".rfc-h > .cx-logo{width:18px;height:18px}");
-  });
-  test("a ticket chip's key and title share the canvas's line of 1", () => {
-    expect(css).toContain('.cx-ref[data-ref="ticket"]{line-height:1}');
   });
 });

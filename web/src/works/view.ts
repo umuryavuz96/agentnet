@@ -73,3 +73,18 @@ export function lineTarget(i: Pick<ItemView, "ref">): { agent: string; item: str
   const t = i.ref.target ?? {};
   return t.agent && t.item ? { agent: t.agent, item: t.item } : null;
 }
+
+/** A status as every surface says it (docs/plans/sidekick-architecture.md 4.2): the header, the panel and the chat chip read
+ *  these, so a label is made in one place. A tracked work says Active, Paused or Done. */
+export type StatusTone = "neutral" | "amber" | "blue" | "green" | "red" | "grey";
+const WORDS: Record<string, [string, StatusTone]> = {
+  open: ["Draft", "neutral"], waiting: ["Needs you", "amber"], edited: ["Edited", "blue"], acting: ["Working", "blue"],
+  done: ["Done", "green"], failed: ["Failed", "red"], closed: ["Discarded", "grey"],
+};
+const TRACKED: Record<string, [string, StatusTone]> = { open: ["Active", "blue"], closed: ["Paused", "grey"], done: ["Done", "green"] };
+export function statusWord(h: { kind: string; status: string }): { label: string; tone: StatusTone } {
+  const [label, tone] = (h.kind === "tracked" ? TRACKED[h.status] : undefined) ?? WORDS[h.status] ?? [h.status, "neutral"];
+  return { label, tone };
+}
+/** Every label a status pill can show: the pill reserves the widest, so a status change never resizes it. */
+export const STATUS_LABELS = [...new Set([...Object.values(WORDS), ...Object.values(TRACKED)].map(([l]) => l))];

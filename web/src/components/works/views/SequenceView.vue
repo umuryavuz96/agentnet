@@ -7,7 +7,7 @@ import Icon from "../../../ui/Icon.vue";
 import Select from "../../../ui/Select.vue";
 import Skel from "../../../ui/Skel.vue";
 import { ago as agoS } from "../../../ui/api";
-import { refer } from "../../../works/refer";
+import { REFER_LABEL, referFrom, vRefer } from "../../../works/referMenu";
 import { codeNodeRef, readGraph, sequenceModel, type GraphAnswer } from "./graphApi";
 import type { ViewProps } from "./registry";
 
@@ -59,9 +59,9 @@ const LABEL_GAP = 30, MONO_CH = 6.6; // MONO_CH: width of one 11 px mono charact
 /** Shortens an SVG label to about `chars` characters; the full text is in the step detail and the lane title. */
 const fit = (t: string, chars: number) => (t.length > chars ? t.slice(0, Math.max(3, Math.floor(chars) - 1)) + "…" : t);
 const sha = (v?: string | null) => (v ? v.slice(0, 7) : "");
-const referStep = (id: string, line: number | null) => {
+const stepRef = (id: string, line: number | null) => () => {
   const n = nodes.value.get(id);
-  void refer(codeNodeRef(props.workId, { name: nameOf(id), file: n?.file, line: line ?? n?.line, endLine: line ?? n?.endLine }, data.value?.diff?.version ?? null, data.value?.at ?? Date.now()));
+  return (codeNodeRef(props.workId, { name: nameOf(id), file: n?.file, line: line ?? n?.line, endLine: line ?? n?.endLine }, data.value?.diff?.version ?? null, data.value?.at ?? Date.now()));
 };
 defineExpose({ reload: load });
 </script>
@@ -87,8 +87,8 @@ defineExpose({ reload: load });
             <rect :x="cx(i) - LANE / 2 + 6" y="4" :width="LANE - 12" height="28" rx="7" />
             <text :x="cx(i)" y="23">{{ fit(l.name, (LANE - 20) / 7) }}<title>{{ l.name }}</title></text>
           </g>
-          <g v-for="r in seq.rows" :key="r.n" :class="['sv-step', r.diff, { on: sel === r.n }]" role="button" tabindex="0" :aria-label="`Step ${r.n}: ${nameOf(r.from)} to ${nameOf(r.to)}, ${r.label}`"
-             @click="sel = sel === r.n ? null : r.n" @keydown.enter.prevent="sel = r.n" @contextmenu.prevent="referStep(r.from, r.line)">
+          <g v-for="r in seq.rows" :key="r.n" v-refer="stepRef(r.from, r.line)" :class="['sv-step', r.diff, { on: sel === r.n }]" role="button" tabindex="0" :aria-label="`Step ${r.n}: ${nameOf(r.from)} to ${nameOf(r.to)}, ${r.label}`"
+             @click="sel = sel === r.n ? null : r.n" @keydown.enter.prevent="sel = r.n" @contextmenu="sel = r.n">
             <rect class="sv-hit" :x="Math.min(cx(r.fromLane), cx(r.toLane)) - 14" :y="TOP + (r.n - 1) * ROW" :width="Math.abs(cx(r.toLane) - cx(r.fromLane)) + 28" :height="ROW" />
             <line :x1="cx(r.fromLane)" :x2="cx(r.toLane) + (r.toLane > r.fromLane ? -3 : 3)" :y1="TOP + (r.n - 1) * ROW + 30" :y2="TOP + (r.n - 1) * ROW + 30" :marker-end="r.diff === 'unplanned' ? 'url(#sv-arrow-bad)' : 'url(#sv-arrow)'" />
             <circle :cx="cx(r.fromLane) + (r.toLane > r.fromLane ? 12 : -12)" :cy="TOP + (r.n - 1) * ROW + 16" r="9" />
@@ -99,8 +99,8 @@ defineExpose({ reload: load });
       </div>
 
       <section v-if="step" class="sv-detail" :aria-label="`Step ${step.n}`">
-        <header class="sv-dh"><span class="sv-n num">{{ step.n }}</span><b>{{ nameOf(step.from) }} → {{ nameOf(step.to) }}</b>
-          <button type="button" class="sv-btn" @click="referStep(step.from, step.line)"><Icon name="message" :size="14" />Refer in chat</button></header>
+        <header v-refer="stepRef(step.from, step.line)" class="sv-dh"><span class="sv-n num">{{ step.n }}</span><b>{{ nameOf(step.from) }} → {{ nameOf(step.to) }}</b>
+          <button type="button" class="sv-btn" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="14" />{{ REFER_LABEL }}</button></header>
         <p><span class="sv-k">Uses</span>{{ step.names.join(", ") || nameOf(step.to) }}</p>
         <p class="num"><span class="sv-k">Where</span>{{ nodes.get(step.from)?.file }}:{{ step.line }}</p>
         <p><span class="sv-k">Plan</span>{{ step.diff === "unplanned" ? "Not in the plan you approved." : data.approved ? "In the plan, and built as planned." : "No approved plan yet." }}</p>

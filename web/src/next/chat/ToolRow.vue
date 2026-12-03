@@ -39,7 +39,7 @@ const toggle = (e: Event) => { if (detail.value) emit("toggle", (e.currentTarget
 
 <style scoped>
 .tr{display:flex;flex-direction:column;min-width:0}
-.line{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:var(--an-radius-tool);font:var(--an-font-tool)}
+.line{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:var(--an-r-in,var(--an-radius-tool));font:var(--an-font-tool)}
 .line.can{cursor:pointer}
 .line.can:hover,.open > .line{background:var(--an-ink-6)}
 .failed > .line{background:color-mix(in srgb,var(--an-bad) 8%,transparent)}

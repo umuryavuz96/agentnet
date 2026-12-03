@@ -64,6 +64,11 @@ export function panelRefStatus(id: string): string | null | undefined {
   const a = panelRead.get(id);
   return a ? a.resolved?.status ?? null : undefined;
 }
+/** The work a read reference points at (a draft's chip or a work's line); null: not a work's; undefined: not read yet. */
+export function panelRefWork(id: string): number | null | undefined {
+  const a = panelRead.get(id);
+  return a ? panelRefPlace(a)?.work ?? null : undefined;
+}
 /** Where a click on the chip goes: the work and, when the reference is a Status line, that line. null: not a work's. */
 export function panelRefPlace(a: PanelRef): { work: number; line: number | null } | null {
   const work = Number(a.ref.target.work ?? (a.ref as { workId?: number }).workId), line = Number(a.ref.target.line);

@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidekick design board</title>
+<style>
+/* One visual world: the agentnet dark app (tokens copied by name from web/src/next/tokens.css). Single theme by choice.
+   Layout idea: a board of 1920x1080 frames, each scaled to the page width, with the rules beside the frame they explain. */
+:root{
+  color-scheme:dark;
+  --an-bg:#0d0d0f; --an-panel2:#111113; --an-panel:#151517; --an-card:#1e1e21; --an-track:#1f1f23; --an-line:#26262a;
+  --an-ink:#f2f2f3; --an-muted:#9a9aa1; --an-on:#2fd38a; --an-pend:#ffb21e; --an-bad:#ff3b45; --an-sel:#5aa9ff;
+  --an-ink-8:color-mix(in srgb,var(--an-ink) 8%,transparent); --an-ink-12:color-mix(in srgb,var(--an-ink) 12%,transparent);
+  --an-ink-5:color-mix(in srgb,var(--an-ink) 5%,transparent);
+  --soft-on:color-mix(in srgb,var(--an-on) 13%,transparent); --soft-pend:color-mix(in srgb,var(--an-pend) 13%,transparent);
+  --soft-bad:color-mix(in srgb,var(--an-bad) 12%,transparent); --soft-sel:color-mix(in srgb,var(--an-sel) 12%,transparent);
+  --soft-muted:color-mix(in srgb,var(--an-muted) 13%,transparent);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace;
+  --r-small:8px; --r-button:9px; --r-tool:12px; --r-card:14px; --r-composer:22px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#08080a;color:var(--an-ink);font:400 15px/1.5 var(--sans)}
+body{padding:40px clamp(16px,3vw,56px) 96px}
+h1{font:700 34px/1.1 var(--sans);letter-spacing:-.4px;margin:0 0 8px;text-wrap:balance}
+h2{font:700 22px/1.2 var(--sans);letter-spacing:-.2px;margin:0;text-wrap:balance}
+h3{font:600 13px/1.3 var(--sans);margin:0 0 8px;color:var(--an-muted);text-transform:uppercase;letter-spacing:.6px}
+p{margin:0;max-width:68ch}
+.lede{color:var(--an-muted);max-width:76ch}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+section.pg{margin-top:72px;display:grid;gap:20px}
+.pg-hd{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.pg-n{font:600 13px/1 var(--mono);color:var(--an-muted)}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px 28px}
+.notes li{margin:0 0 6px}.notes ol,.notes ul{margin:0;padding-left:20px;color:#d6d6da}
+.notes b{color:var(--an-ink)}
+.src{color:var(--an-muted);font-size:13px}
+.sample{font:500 11.5px/1 var(--mono);color:var(--an-muted);border:1px dashed var(--an-line);border-radius:999px;padding:5px 9px}
+table.t{border-collapse:collapse;width:100%;font-size:13.5px}
+.t th,.t td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--an-line);vertical-align:top}
+.t th{font:600 12px/1.2 var(--sans);color:var(--an-muted)}
+.tw{overflow-x:auto;border:1px solid var(--an-line);border-radius:14px;background:var(--an-panel2)}
+/* frame */
+.fw{position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--an-line);border-radius:10px;overflow:hidden;background:var(--an-bg)}
+.fr{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;display:flex;font:400 15px/1.45 var(--sans)}
+.strip{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.crop{border:1px solid var(--an-line);border-radius:10px;overflow:hidden;background:var(--an-bg);display:flex;flex-direction:column}
+.crop>figcaption{padding:10px 14px;border-top:1px solid var(--an-line);font-size:13px;color:var(--an-muted);background:var(--an-panel2)}
+.crop>figcaption b{color:var(--an-ink)}
+figure{margin:0}
+/* app parts */
+.rail{flex:none;width:76px;background:var(--an-panel2);border-right:1px solid var(--an-ink-8);display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px 0}
+.rail i{width:40px;height:40px;border-radius:12px;background:var(--an-ink-5);display:block}
+.rail i.on{background:var(--an-ink-12)}
+.page{flex:1;min-width:0;padding:20px;display:flex;flex-direction:column;gap:16px}
+.page h4{margin:0;font:700 26px/1.15 var(--sans);letter-spacing:-.26px}
+.map{flex:1;border-radius:18px;background:radial-gradient(circle at 30% 20%,#17171b,#0f0f12 70%);border:1px solid var(--an-ink-8);position:relative;overflow:hidden}
+.acard{position:absolute;width:200px;padding:12px 14px;border-radius:16px;background:var(--an-card);border:1px solid var(--an-ink-8);display:grid;gap:6px}
+.acard b{font:600 13px/1.3 var(--sans)}.acard span{font:400 12.5px/1.35 var(--sans);color:var(--an-muted)}
+.acard.sel{box-shadow:0 0 0 2px var(--an-sel)}
+.need{display:inline-flex;align-items:center;gap:6px;justify-self:start;height:22px;padding:0 8px;border-radius:999px;background:var(--soft-pend);color:var(--an-pend);font:600 11.5px/1 var(--sans)}
+.need::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--an-pend)}
+.chat{flex:none;width:640px;display:flex;flex-direction:column;border-left:1px solid var(--an-ink-8);background:var(--an-bg);min-width:0}
+.chat.wide{flex:1;width:auto}
+.bar{flex:none;height:60px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--an-ink-8);min-width:0}
+.globe{flex:none;width:28px;height:28px;border-radius:50%;background:conic-gradient(from 40deg,hsl(200 78% 66%),hsl(260 78% 66%),hsl(200 78% 66%));opacity:.9}
+.bar .nm{font:600 14px/1.3 var(--sans);margin-right:auto;white-space:nowrap}
+.round{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--an-ink-8);color:var(--an-ink);border:0}
+.round svg,.ic svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.round.focus{outline:2px solid var(--an-sel);outline-offset:2px}
+.feed{flex:1;min-height:0;padding:20px 24px;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+.own{align-self:flex-end;max-width:78%;padding:10px 14px;border-radius:18px;background:var(--an-card);font-size:15px}
+.who{font:600 14.5px/1.3 var(--sans);display:flex;align-items:center;gap:8px}
+.who .globe{width:20px;height:20px}
+.msg{line-height:1.75;color:#e6e6e9}
+.tool{font:400 12.5px/1.35 var(--sans);color:var(--an-muted);display:flex;gap:8px;align-items:center}
+.tool::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--an-muted)}
+.comp{flex:none;margin:0 20px 16px;min-height:52px;border-radius:var(--r-composer);background:var(--an-panel);border:1px solid var(--an-ink-8);display:flex;align-items:center;padding:0 10px 0 18px;color:var(--an-muted);gap:8px}
+.comp .send{margin-left:auto;width:32px;height:32px;border-radius:50%;background:var(--an-ink);opacity:.9}
+/* the chip: one component, every place */
+.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 4px 0 8px;border-radius:13px;background:var(--an-ink-8);color:var(--an-ink);font:500 12.5px/1 var(--sans);vertical-align:middle;white-space:nowrap;max-width:100%}
+.chip .ic{display:grid;place-items:center;color:var(--an-muted)}.chip .ic svg{width:14px;height:14px}
+.chip .tt{overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.st{flex:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:18px;min-width:84px;padding:0 7px;border-radius:9px;font:600 11px/1 var(--sans)}
+.st svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.st.open{background:var(--soft-muted);color:#c9c9d2}.st.waiting{background:var(--soft-pend);color:var(--an-pend)}
+.st.edited,.st.acting{background:var(--soft-sel);color:var(--an-sel)}.st.done{background:var(--soft-on);color:var(--an-on)}
+.st.failed{background:var(--soft-bad);color:var(--an-bad)}.st.closed{background:transparent;color:var(--an-muted);box-shadow:inset 0 0 0 1px var(--an-line)}
+.chip.hd{height:32px;border-radius:16px;padding:0 6px 0 12px}.chip.hd.on{background:var(--an-ink-12);box-shadow:inset 0 0 0 1px var(--an-ink-12)}
+.chip.hd .st{min-width:0;width:18px;padding:0}.chip.hd .st span{display:none}
+.newdot{width:7px;height:7px;border-radius:50%;background:var(--an-sel)}
+/* sidekick: windowless, flush with the chat */
+.sk{flex:none;width:560px;display:flex;flex-direction:column;background:var(--an-bg);border-left:1px solid var(--an-ink-8);position:relative;min-width:0}
+.sk .edge{position:absolute;left:-4px;top:0;bottom:0;width:8px}
+.sk.drag .edge::after{content:"";position:absolute;left:3px;top:0;bottom:0;width:2px;background:var(--an-sel)}
+.sk.drag .grip{position:absolute;left:-13px;top:50%;width:26px;height:44px;margin-top:-22px;border-radius:13px;background:var(--an-sel);display:grid;place-items:center;color:#07172b}
+.sw{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 10px 0 8px;border-radius:var(--r-button);background:transparent;color:var(--an-ink);font:600 14px/1.3 var(--sans);min-width:0;margin-right:auto}
+.sw.open{background:var(--an-ink-8)}
+.sw .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{flex:none;padding:10px 20px;display:flex;gap:8px;align-items:center;color:var(--an-muted);font:500 11.5px/1.3 var(--mono);border-bottom:1px solid var(--an-ink-8)}
+.ban{flex:none;margin:14px 16px 0;padding:10px 12px;border-radius:var(--r-tool);display:flex;align-items:center;gap:10px;font-size:13px;min-height:44px}
+.ban b{font-weight:600}.ban .btn{margin-left:auto}
+.ban.waiting{background:var(--soft-pend)}.ban.edited,.ban.acting{background:var(--soft-sel)}.ban.done{background:var(--soft-on)}.ban.failed{background:var(--soft-bad)}.ban.closed{background:var(--soft-muted)}
+.body{flex:1;min-height:0;padding:14px 16px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.row{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--r-tool);background:var(--an-panel);border:1px solid var(--an-ink-8);min-width:0}
+.row.sel{border-color:var(--an-sel);background:var(--soft-sel)}
+.row .k{flex:none;font:500 11.5px/20px var(--mono);color:var(--an-muted);width:26px}
+.row .tx{flex:1;min-width:0}.row .tx b{display:block;font:600 13.5px/1.4 var(--sans)}.row .tx span{display:block;font:400 12.5px/1.4 var(--sans);color:var(--an-muted)}
+.row .pt{flex:none;font:500 11.5px/20px var(--mono);color:var(--an-muted)}
+.row.lock{opacity:.6}
+.box{flex:none;width:18px;height:18px;border-radius:6px;border:1.5px solid var(--an-muted);margin-top:1px;display:grid;place-items:center}
+.box.y{background:var(--an-on);border-color:var(--an-on);color:#06130c}.box svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:3}
+.grid{border:1px solid var(--an-ink-8);border-radius:var(--r-tool);overflow:hidden;font-size:13px}
+.grid div{display:grid;grid-template-columns:1.4fr 1fr 1fr;border-bottom:1px solid var(--an-ink-8)}.grid div:last-child{border:0}
+.grid span{padding:9px 12px}.grid div:first-child span{font:600 12px/1.3 var(--sans);color:var(--an-muted);background:var(--an-panel)}
+.text{padding:14px 16px;border-radius:var(--r-tool);background:var(--an-panel);border:1px solid var(--an-ink-8);font:400 13.5px/1.6 var(--sans);white-space:pre-line}
+.acts{flex:none;margin:0 16px 16px;padding:5px;border-radius:var(--r-card);border:1px solid var(--an-ink-8);background:var(--an-panel);display:flex;gap:6px;align-items:center}
+.acts .hint{margin-left:8px;margin-right:auto;font-size:12.5px;color:var(--an-muted)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 13px;border-radius:var(--r-small);border:0;background:var(--an-ink-8);color:var(--an-ink);font:600 13px/1 var(--sans);white-space:nowrap}
+.btn.pri{background:var(--an-ink);color:var(--an-bg)}.btn.off{opacity:.4}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.menu{position:absolute;z-index:5;min-width:280px;padding:5px;border-radius:var(--r-card);background:#333334;box-shadow:0 12px 32px rgba(0,0,0,.4),inset 0 0 0 .75px var(--an-ink-12);display:grid;gap:1px}
+.menu .mi{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:var(--r-small);font-size:13px;white-space:nowrap}
+.menu .mi.hot{background:var(--an-sel);color:#fff}.menu .mi .st{margin-left:auto}.menu hr{border:0;border-top:1px solid var(--an-ink-12);margin:4px 6px}
+.menu .lab{padding:6px 10px 2px;font:600 11px/1.2 var(--sans);color:var(--an-muted)}
+.toast{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);display:flex;gap:14px;align-items:center;height:44px;padding:0 6px 0 16px;border-radius:22px;background:rgba(51,51,52,.96);box-shadow:0 12px 32px rgba(0,0,0,.4);font-size:13.5px;white-space:nowrap}
+.toast .btn{height:32px;border-radius:16px}
+.ghost{height:14px;border-radius:7px;background:var(--an-ink-8)}
+.center{flex:1;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;color:var(--an-muted);padding:0 60px}
+.center b{color:var(--an-ink);font:600 16px/1.35 var(--sans)}
+.legacy{padding:12px 14px;border-radius:var(--r-card);background:var(--an-panel);border:1px solid var(--an-ink-8);display:grid;gap:6px}
+.legacy small{font:500 11.5px/1.3 var(--mono);color:var(--an-muted)}
+.call{position:absolute;z-index:6;display:flex;align-items:center;gap:8px;font:600 13px/1.2 var(--sans);color:#07172b;background:var(--an-sel);padding:6px 10px;border-radius:8px;white-space:nowrap}
+.tool-err{font:500 12.5px/1.5 var(--mono);background:var(--an-panel);border:1px solid var(--an-ink-8);border-radius:var(--r-tool);padding:12px 14px;color:#d6d6da;white-space:pre-wrap}
+.tool-err em{color:var(--an-bad);font-style:normal}
+kbd{font:600 11.5px/1 var(--mono);padding:3px 6px;border-radius:6px;background:var(--an-ink-8);box-shadow:inset 0 -1px 0 var(--an-ink-12)}
+.dir{display:grid;gap:10px;padding:16px;border:1px solid var(--an-line);border-radius:14px;background:var(--an-panel2)}
+.dir.pick{border-color:var(--an-sel)}
+.dir .demo{padding:14px;border-radius:10px;background:var(--an-bg);min-height:86px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+</style>
+</head>
+<body>
+<header>
+  <p class="pg-n">agentnet · Sidekick · design board · 3 Dec 2026 · goes with docs/plans/sidekick-architecture.md</p>
+  <h1>Sidekick: one work, one status, shown the same everywhere</h1>
+  <p class="lede">The chat draws no draft. It holds one chip per work, and the chip carries the live status. The panel is the chat grown to the right: no window, no card. It can be dismissed, resized and switched without touching the work. Every frame below is 1920 by 1080, dark. <span class="sample">all names and rows are sample text</span></p>
+</header>
+
+<section class="pg" id="concept">
+  <div class="pg-hd"><span class="pg-n">00</span><h2>Concept, three directions, and the parts</h2></div>
+  <p class="lede">Concept: the margin of a ledger. The chat is the running text. Sidekick is the ruled margin beside it where each entry is kept, with one stamp that says where it stands. A stamp has a shape and a word, never colour alone.</p>
+  <div class="strip" id="dirs"></div>
+  <div class="notes">
+    <div><h3>Status stamps (one component)</h3><div id="stamps" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+      <p class="src" style="margin-top:10px">Every stamp has the same reserved width (84 px), so a status change never moves the text beside it.</p></div>
+    <div><h3>Concentric corners</h3><div class="tw"><table class="t">
+      <tr><th>Outer</th><th>Radius</th><th>Border</th><th>Padding</th><th>Inner</th><th>Rule</th></tr>
+      <tr><td>Action bar and its buttons</td><td class="num">14</td><td class="num">1</td><td class="num">5</td><td class="num">8</td><td class="num">14 − 1 − 5 = 8</td></tr>
+      <tr><td>Chat chip and its stamp</td><td class="num">13</td><td class="num">0</td><td class="num">4</td><td class="num">9</td><td class="num">13 − 0 − 4 = 9</td></tr>
+      <tr><td>Menu and its rows</td><td class="num">14</td><td class="num">1</td><td class="num">5</td><td class="num">8</td><td class="num">14 − 1 − 5 = 8</td></tr>
+      <tr><td>Row and its checkbox</td><td class="num">12</td><td class="num">1</td><td class="num">10</td><td class="num">6</td><td class="num">12 − 1 − 10 = 1, under the floor; half of 12 = 6</td></tr>
+      <tr><td>Sidekick surface</td><td class="num">0</td><td class="num">0</td><td>n/a</td><td>n/a</td><td>flush with the chat; no radius to nest</td></tr>
+    </table></div></div>
+  </div>
+</section>
+
+<section class="pg" id="open"><div class="pg-hd"><span class="pg-n">01</span><h2>Panel open: a tickets draft that waits for the owner</h2></div>
+  <div class="fw"><div class="fr" data-screen="open"></div></div>
+  <div class="notes"><div><h3>What changes and why</h3><ol>
+    <li><b>The chat shows a chip, not the list.</b> One renderer, one status. Spec D3. Others do the same: Claude, ChatGPT, VS Code keep one pointer in the chat.</li>
+    <li><b>A collapse button sits in Sidekick's top row</b>, the same round button as the chat header's. The surface stays windowless. Fixes "no option to dismiss".</li>
+    <li><b>The title is the switcher.</b> One click lists this chat's works and Questions.</li>
+    <li><b>The banner says who has the next move.</b> Amber "Needs you" here; the same word is on both chips and on the agent's map card.</li>
+    <li><b>Buttons live in one bar at the bottom</b>, drawn by the shell, the same for every kind.</li></ol></div>
+  <div><h3>Today</h3><p class="src">Fixed 560 px panel, no close control when docked, a "Close draft" button in the facts row, header chip without status, chat chip without status. Spec section 1.3.</p>
+  <h3 style="margin-top:14px">Motion</h3><p class="src">Opens with the slot slide that exists (margin, 0.45 s, in step with the chat). Reduce Motion: 0.2 s fade. Nothing in the split changes.</p></div></div>
+</section>
+
+<section class="pg" id="dismissed"><div class="pg-hd"><span class="pg-n">02</span><h2>Dismissed: the panel is gone, the work is not</h2></div>
+  <div class="fw"><div class="fr" data-screen="dismissed"></div></div>
+  <div class="notes"><div><h3>Rules</h3><ol>
+    <li>Dismiss by the collapse button, <kbd>Esc</kbd>, a click on the lit header chip, or <kbd>⌘⇧K</kbd>.</li>
+    <li>The work's status and content do not change. Both chips still say "Needs you".</li>
+    <li>Focus returns to what opened the panel.</li>
+    <li>The page address loses <span class="num">work=12</span>, so a reload keeps it dismissed and Back brings it back.</li></ol></div>
+  <div><h3>Esc order</h3><p class="src">One press each: an open menu, then a field being edited (the edit is dropped), then the panel. Esc in the composer never dismisses. Taken from Claude's documented keyboard model.</p></div></div>
+</section>
+
+<section class="pg" id="resized"><div class="pg-hd"><span class="pg-n">03</span><h2>Resized: drag the edge, the width is kept</h2></div>
+  <div class="fw"><div class="fr" data-screen="resized"></div></div>
+  <div class="notes"><div><h3>Rules</h3><ol>
+    <li>Drag the left edge. From 360 px to the limit the dock gives (the chat keeps its 440 px minimum).</li>
+    <li>Keyboard on the edge: <kbd>←</kbd> <kbd>→</kbd> 16 px, <kbd>Home</kbd> smallest, <kbd>End</kbd> largest, <kbd>Enter</kbd> or a double click back to 560.</li>
+    <li>Kept per device on pointer-up; a reload opens at the same width.</li>
+    <li>The edge is a <span class="num">role="separator"</span> with its value in px (WAI-ARIA window splitter).</li>
+    <li>No transition while dragging. The map gives the room; the chat does not move.</li></ol></div>
+  <div><h3>Today</h3><p class="src">The resize module knows two panel kinds by class name; Sidekick is not one. The build makes the panel name its resize key, so every panel resizes through the one module.</p></div></div>
+</section>
+
+<section class="pg" id="states"><div class="pg-hd"><span class="pg-n">04</span><h2>One work in each status</h2></div>
+  <p class="lede">The same tickets draft, seven statuses. The shell draws the stamp, the banner and the bar; the rows are the kind's.</p>
+  <div class="strip" id="states-strip"></div>
+  <div class="tw"><table class="t" id="states-table"></table></div>
+</section>
+
+<section class="pg" id="chips"><div class="pg-hd"><span class="pg-n">05</span><h2>The chat chip and the header chip in each status</h2></div>
+  <div class="tw"><table class="t" id="chips-table"></table></div>
+  <div class="notes"><div><h3>Rules</h3><ol>
+    <li>Both chips read the same value from the page's one works store. No chip keeps its own copy.</li>
+    <li>The chat chip: kind icon, title, stamp. The header chip: title and the stamp's glyph only, to fit a narrow header.</li>
+    <li>A chip in an old message shows today's status, not the status when it was written.</li>
+    <li>An ended draft keeps its header chip until the chat's next turn, then leaves the header. The chat chip stays for good.</li></ol></div>
+  <div><h3>On the map</h3><p class="src">An agent with a work in "Needs you" or "Failed" shows the amber "needs you" mark on its card (frame 01, card ios-builder). Read from the same value.</p></div></div>
+</section>
+
+<section class="pg" id="kinds"><div class="pg-hd"><span class="pg-n">06</span><h2>One renderer per kind</h2></div>
+  <div class="strip" id="kinds-strip"></div>
+  <p class="src">A renderer draws rows only and imports nothing from the chat. A fifth entry, the tracked work with its Status, Design and Code tabs, exists today and keeps its views.</p>
+</section>
+
+<section class="pg" id="switch"><div class="pg-hd"><span class="pg-n">07</span><h2>Switch works, Questions inside, refer anything</h2></div>
+  <div class="fw"><div class="fr" data-screen="switch"></div></div>
+  <div class="notes"><div><h3>Rules</h3><ol>
+    <li><b>Switcher:</b> Questions first with its count, then live works, then the last five ended, then "All works". The body swaps in place; the panel's box does not move.</li>
+    <li><b>Questions live inside Sidekick</b>, not in a panel of their own. The header's toggle opens Sidekick there.</li>
+    <li><b>Refer anything:</b> right-click a row, or select words, and one popover offers "Refer in chat". The chip lands above the composer. One popover for every kind and view.</li>
+    <li><b>A new draft from the agent</b> never replaces the work on screen. Its header chip gets a blue dot.</li></ol></div></div>
+</section>
+
+<section class="pg" id="discard"><div class="pg-hd"><span class="pg-n">08</span><h2>Discard: the status changes and the panel goes</h2></div>
+  <div class="fw"><div class="fr" data-screen="discard"></div></div>
+  <div class="notes"><div><h3>Rules</h3><ol>
+    <li>"Close" names only the panel. Ending a draft is "Discard draft", in the "…" menu.</li>
+    <li>When the owner ends a work, the panel dismisses and one toast offers Undo for 6 s.</li>
+    <li>When the agent or the service ends it (Done, Failed), the panel stays: the owner is reading the result.</li>
+    <li>Both chips say "Discarded" within one second. The agent gets one line.</li></ol></div>
+  <div><h3>Today</h3><p class="src">"Close draft" set the state to closed; the panel stayed, the header chip vanished, the chat chip showed nothing.</p></div></div>
+</section>
+
+<section class="pg" id="empty"><div class="pg-hd"><span class="pg-n">09</span><h2>Loading, gone, refused, and old chats</h2></div>
+  <div class="strip" id="empty-strip"></div>
+  <div class="tw"><table class="t">
+    <tr><th>State</th><th>When</th><th>What shows</th><th>Way out</th></tr>
+    <tr><td>Loading</td><td>The head is known, the content is being read</td><td>Grey rows in the final slots; title and stamp are real</td><td>None needed; rows replace in place</td></tr>
+    <tr><td>Gone</td><td>The address names a work that does not exist</td><td>"This work is gone"</td><td>Dismiss</td></tr>
+    <tr><td>Read failed</td><td>The content read failed</td><td>"Could not read this work" and the reason</td><td>Retry, Dismiss</td></tr>
+    <tr><td>Refused</td><td>The agent sent a draft that cannot draw</td><td>Nothing for the owner: no panel, no chip. The agent gets the failing paths.</td><td>The agent fixes its call</td></tr>
+    <tr><td>Empty panel</td><td>Never beside a chat. On the Works page with no work picked.</td><td>"Pick a work"</td><td>Pick one</td></tr>
+    <tr><td>Old draft in a chat</td><td>A draft block stored before this change</td><td>A flat card with its text, no buttons, no "Sent" flip</td><td>None; it is history</td></tr>
+  </table></div>
+</section>
+
+<section class="pg" id="critique"><div class="pg-hd"><span class="pg-n">10</span><h2>Critique, limits and open questions</h2></div>
+  <div class="notes">
+    <div><h3>Checked against the usual tells</h3><ul>
+      <li>Generic cards: partly. Rows are cards; they are the product's existing row, kept on purpose.</li>
+      <li>Colour-only status: pass. Each stamp has its own glyph and word.</li>
+      <li>Soft gradients: pass. One, the map's backdrop, as in the app.</li>
+      <li>Layout jump on change: pass by rule. Reserved stamp width, fixed top row and action bar.</li>
+      <li>Invented controls: pass. Round buttons, chips, menus and the toast are the app's own.</li></ul></div>
+    <div><h3>Not covered or not verified</h3><ul>
+      <li>Light theme and the 390 px sheet are not drawn; the brief asked for 1920 dark. The sheet keeps today's behaviour.</li>
+      <li>The tracked work's Status, Design and Code tabs are not redrawn; they do not change.</li>
+      <li>Frames are drawn from the tokens by hand, not shot from the running app.</li>
+      <li>The map card is a sketch of where the mark goes, not the real card.</li></ul></div>
+    <div><h3>Open questions, each with a proposal</h3><ol>
+      <li>May the panel switch when an agent opens a new draft while you look at another work? <b>Proposal: no.</b> A blue dot on the chip.</li>
+      <li>Does the PR review block move into Sidekick? <b>Proposal: yes, in a second build.</b></li>
+      <li>After you discard, should the panel go at once? <b>Proposal: yes, with Undo for 6 s.</b></li>
+      <li>May an agent start a tracked work by itself? <b>Proposal: yes when your prompt names the key</b>; a key only mentioned keeps the "Track as a work?" row.</li></ol></div>
+  </div>
+  <p class="src">Rules and sources this board used: agentnet tokens (web/src/next/tokens.css), the concentric corner rule, the design board standard (concept first, three directions, states, critique last), WAI-ARIA window splitter, Material side sheets, Claude artifacts keyboard help, VS Code agent review docs. Full list with links: spec section 2.</p>
+</section>
+
+<script>
+const I={
+  collapse:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M8 9l3 3-3 3"/></svg>',
+  more:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
+  down:'<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  q:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg>',
+  tickets:'<svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/></svg>',
+  checklist:'<svg viewBox="0 0 24 24"><path d="M4 7l2 2 3-3M4 16l2 2 3-3M13 7h7M13 17h7"/></svg>',
+  table:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M10 5v14"/></svg>',
+  text:'<svg viewBox="0 0 24 24"><path d="M5 6h14M5 11h14M5 16h9"/></svg>',
+  grip:'<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2.4"><path d="M9 6v12M15 6v12"/></svg>',
+  ok:'<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
+  ref:'<svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg>'};
+const G={open:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" stroke-dasharray="3 3.4"/></svg>',
+  waiting:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>',
+  edited:'<svg viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg>',
+  acting:'<svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 1-8 8"/></svg>',
+  done:'<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
+  failed:'<svg viewBox="0 0 24 24"><path d="M12 6v8M12 18h.01"/></svg>',
+  closed:'<svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>'};
+const L={open:"Draft",waiting:"Needs you",edited:"Edited",acting:"Working",done:"Done",failed:"Failed",closed:"Discarded"};
+const st=s=>`<span class="st ${s}">${G[s]}<span>${L[s]}</span></span>`;
+const chip=(s,title="Sprint 14 tickets",kind="tickets")=>`<span class="chip"><span class="ic">${I[kind]}</span><span class="tt">${title}</span>${st(s)}</span>`;
+const hchip=(s,title="Sprint 14 tickets",on=false,dot=false)=>`<span class="chip hd${on?" on":""}"><span class="tt">${title}</span>${dot?'<span class="newdot"></span>':""}${st(s)}</span>`;
+const T=[["i1","Add offline banner to the booking screen","Shows when the device has no network. Uses the shared banner.",3],["i2","Retry failed bookings when the network returns","Queue kept on device, sent once.",5],["i3","Translate the offline texts (4 keys)","Keys under booking.offline.*",1],["i4","Empty state for the queue list","As in frame 12 of the design.",2],["i5","Analytics event for an offline booking","Name: booking_offline_queued",1]];
+const rows=(lock,sel)=>T.map((t,i)=>`<div class="row${lock?" lock":""}${sel===i?" sel":""}"><span class="k">${t[0]}</span><span class="tx"><b>${t[1]}</b><span>${t[2]}</span></span><span class="pt">${t[3]} pt</span></div>`).join("");
+const BAN={open:"",waiting:`<div class="ban waiting">${st("waiting")}<span><b>ios-builder is ready.</b> Check the five tickets, then create them.</span></div>`,
+  edited:`<div class="ban edited">${st("edited")}<span>You changed <b>i2</b>. ios-builder has not read it yet.</span></div>`,
+  acting:`<div class="ban acting">${st("acting")}<span><b>Create tickets:</b> ios-builder is on it. Rows are locked.</span></div>`,
+  done:`<div class="ban done">${st("done")}<span><b>Create tickets: done.</b> 5 tickets made in the tracker.</span></div>`,
+  failed:`<div class="ban failed">${st("failed")}<span><b>Create tickets failed:</b> no result reported.</span><span class="btn">Retry</span></div>`,
+  closed:`<div class="ban closed">${st("closed")}<span>You discarded this draft at 14:02.</span><span class="btn">Reopen</span></div>`};
+const ACT={open:`<span class="hint">ios-builder is still shaping this.</span><span class="btn">Edit in chat</span><span class="btn pri">Create tickets</span>`,
+  waiting:`<span class="hint">5 tickets · 12 points</span><span class="btn">Edit in chat</span><span class="btn pri">Create tickets</span>`,
+  edited:`<span class="hint">5 tickets · 14 points</span><span class="btn">Edit in chat</span><span class="btn pri">Create tickets</span>`,
+  acting:`<span class="hint">Started 14:05</span><span class="btn off">Edit in chat</span><span class="btn pri off"><span class="spin"></span>Creating</span>`,
+  done:null,failed:null,closed:null};
+function sk(s,o={}){const kind=o.kind||"tickets",title=o.title||"Sprint 14 tickets";
+  return `<aside class="sk${o.drag?" drag":""}" style="${o.w?`width:${o.w}px`:""}${o.fill?";flex:1;width:auto":""}">
+  <div class="edge"></div>${o.drag?`<div class="grip">${I.grip}</div>`:""}
+  <div class="bar"><span class="sw${o.menu?" open":""}"><span class="ic" style="color:var(--an-muted)">${I[kind]}</span><span class="tt">${title}</span><span class="ic" style="color:var(--an-muted)">${I.down}</span></span>${o.nostamp?"":st(s)}<span class="round">${I.more}</span><span class="round${o.focus?" focus":""}">${I.collapse}</span></div>
+  <div class="sub"><span>ios-builder</span><span>·</span><span>${kind}</span><span>·</span><span>${o.meta||"5 items"}</span></div>
+  ${o.body!==undefined?o.body:`${BAN[s]}<div class="body">${rows(s==="acting"||s==="done"||s==="closed",o.sel)}</div>${ACT[s]?`<div class="acts">${ACT[s]}</div>`:""}`}
+  ${o.extra||""}</aside>`;}
+function chat(s,o={}){return `<section class="chat${o.wide?" wide":""}">
+  <div class="bar"><span class="globe"></span><span class="nm">ios-builder</span>${hchip(s,"Sprint 14 tickets",o.on!==false&&!o.off)}${o.second?hchip("open","Release note",false,true):""}<span class="round" title="Questions">${I.q}</span></div>
+  <div class="feed">
+    <div class="own">Split the offline booking work into tickets for sprint 14. Keep them small.</div>
+    <div><div class="who"><span class="globe"></span>ios-builder</div>
+      <div class="tool">work_draft · opened a tickets draft</div>
+      <div class="msg">Five tickets, 12 points. Open it to edit or create them: ${chip(s)}</div></div>
+    <div class="own">Make the retry one 5 points, it touches the queue.</div>
+    <div><div class="who"><span class="globe"></span>ios-builder</div>
+      <div class="tool">work_draft · changed i2</div>
+      <div class="msg">Done, i2 is 5 points now. ${chip(s)}</div></div>
+    ${o.feed||""}
+  </div>${o.toast||""}
+  <div class="comp">${o.held?`<span class="chip"><span class="ic">${I.ref}</span><span class="tt">i2 Retry failed bookings…</span></span>`:""}<span>Message ios-builder</span><span class="send"></span></div></section>`;}
+const page=(o={})=>`<nav class="rail"><i></i><i class="on"></i><i></i><i></i><i></i></nav><main class="page"><h4>Agents</h4><div class="map">
+  <div class="acard" style="left:40px;top:40px"><b>director</b><span>Planning sprint 14</span></div>
+  <div class="acard sel" style="left:${o.narrow?40:300}px;top:${o.narrow?170:190}px"><b>ios-builder</b><span>Booking offline mode</span>${o.need!==false?'<span class="need">needs you</span>':""}</div>
+  <div class="acard" style="left:${o.narrow?40:90}px;top:${o.narrow?330:380}px"><b>verifier</b><span>Idle</span></div></div></main>`;
+const SCREENS={
+  open:()=>page()+chat("waiting")+sk("waiting"),
+  dismissed:()=>page()+chat("waiting",{wide:false,off:true}).replace('class="chat"','class="chat" style="width:880px"'),
+  resized:()=>page({narrow:true})+chat("waiting")+sk("waiting",{w:800,drag:true,extra:`<span class="call" style="left:24px;top:500px">800 px · kept on release</span>`}),
+  switch:()=>page()+chat("waiting",{second:true,held:true})+sk("waiting",{menu:true,sel:1,extra:`
+    <div class="menu" style="left:14px;top:54px"><div class="mi"><span class="ic">${I.q}</span>Questions<span class="st waiting" style="min-width:0">2 open</span></div><hr><div class="lab">This chat</div>
+      <div class="mi hot"><span class="ic">${I.tickets}</span>Sprint 14 tickets${st("waiting")}</div><div class="mi"><span class="ic">${I.text}</span>Release note${st("open")}</div>
+      <div class="lab">Ended</div><div class="mi"><span class="ic">${I.checklist}</span>QA checklist 2.8${st("done")}</div><div class="mi"><span class="ic">${I.table}</span>Device matrix${st("closed")}</div><hr><div class="mi">All works</div></div>
+    <div class="menu" style="left:300px;top:300px;min-width:200px"><div class="mi hot"><span class="ic">${I.ref}</span>Refer in chat</div><div class="mi">Edit</div><div class="mi">Remove</div></div>`}),
+  discard:()=>page({need:false})+chat("closed",{off:true,toast:`<div class="toast">Draft discarded<span class="btn">Undo</span></div>`}).replace('class="chat"','class="chat" style="width:880px;position:relative"'),
+};
+document.querySelectorAll("[data-screen]").forEach(el=>{el.innerHTML=SCREENS[el.dataset.screen]();});
+function fit(){document.querySelectorAll(".fw").forEach(w=>{w.firstElementChild.style.transform=`scale(${w.clientWidth/1920})`;});}
+addEventListener("resize",fit);fit();
+// 00
+document.getElementById("stamps").innerHTML=Object.keys(L).map(st).join("");
+document.getElementById("dirs").innerHTML=[
+ ["A. Stamp on the chip","pick","The chip carries a stamp with glyph and word. Chosen: it reads in a line of text, in the header and in a menu with one component.",`<div class="msg">Five tickets, 12 points. ${chip("waiting")}</div>`],
+ ["B. Margin rail","","A coloured rule in the chat's right margin beside each message that opened a work. Rejected: colour only, and nothing to click in a narrow chat.",`<div style="display:flex;gap:10px"><div class="msg" style="flex:1">Five tickets, 12 points. Open Sidekick to edit.</div><i style="width:4px;border-radius:2px;background:var(--an-pend)"></i></div>`],
+ ["C. Inline card, collapsed","","A one-row card with title and status in the feed. Rejected: it is a second renderer in the chat, which is what the owner asked to end.",`<div class="row"><span class="ic" style="color:var(--an-muted)">${I.tickets}</span><span class="tx"><b>Sprint 14 tickets</b><span>5 items · needs you</span></span></div>`]
+].map(d=>`<div class="dir ${d[1]}"><b>${d[0]}</b><div class="demo">${d[3]}</div><p class="src">${d[2]}</p></div>`).join("");
+// 04
+const crop=(html,cap,h=640)=>`<figure class="crop"><div style="height:${h}px;display:flex;zoom:.72">${html}</div><figcaption>${cap}</figcaption></figure>`;
+const WHO={open:["Agent","The agent is shaping it"],waiting:["Agent","The agent set ready"],edited:["Owner","An edit in the panel"],acting:["Owner","An action button or Retry"],done:["Agent","Result: done"],failed:["Agent or service","Result: failed, agent gone, or no result 60 s after the turn"],closed:["Owner, agent or service","Discard, withdraw, or the agent is gone"]};
+const NEXT={open:"Edit, act, discard",waiting:"Edit, act, discard",edited:"Act, discard; the agent reads it",acting:"Nothing; rows locked for both",done:"Nothing; final",failed:"Retry, edit, discard",closed:"Reopen while the agent lives"};
+document.getElementById("states-strip").innerHTML=Object.keys(L).map(s=>crop(sk(s,{fill:true}),`<b>${L[s]}</b> · ${WHO[s][1]}`,720)).join("");
+document.getElementById("states-table").innerHTML=`<tr><th>Status</th><th>Stamp</th><th>Who moves a work here</th><th>When</th><th>What the owner can do</th></tr>`+Object.keys(L).map(s=>`<tr><td class="num">${s}</td><td>${st(s)}</td><td>${WHO[s][0]}</td><td>${WHO[s][1]}</td><td>${NEXT[s]}</td></tr>`).join("");
+// 05
+document.getElementById("chips-table").innerHTML=`<tr><th>Status</th><th>Chip in a chat message</th><th>Chip in the chat header</th><th>Header chip, panel shown</th></tr>`+Object.keys(L).map(s=>`<tr><td class="num">${s}</td><td>${chip(s)}</td><td>${hchip(s)}</td><td>${hchip(s,"Sprint 14 tickets",true)}</td></tr>`).join("");
+// 06
+const ck=(y,t)=>`<div class="row"><span class="box${y?" y":""}">${y?I.ok:""}</span><span class="tx"><b>${t}</b></span></div>`;
+const KB={checklist:`<div class="body">${ck(1,"Booking works with airplane mode on")}${ck(1,"Queued booking is sent after reconnect")}${ck(0,"Banner text is translated in 4 languages")}${ck(0,"VoiceOver reads the banner")}</div><div class="acts"><span class="hint">2 of 4 done</span><span class="btn pri">Looks good</span></div>`,
+ table:`<div class="body"><div class="grid"><div><span>Device</span><span>iOS</span><span>Result</span></div><div><span>iPhone 15</span><span class="num">18.1</span><span>Pass</span></div><div><span>iPhone SE</span><span class="num">17.6</span><span>Pass</span></div><div><span>iPad mini</span><span class="num">18.0</span><span>Not run</span></div></div></div><div class="acts"><span class="hint">3 rows</span><span class="btn pri">Run the missing one</span></div>`,
+ text:`<div class="body"><div class="text">Booking now works without a network.
+
+A booking made offline is kept on the device and sent once the phone is back online. A banner on the booking screen says so.</div></div><div class="acts"><span class="hint">Message to #ios-release</span><span class="btn">Edit in chat</span><span class="btn pri">Send</span></div>`};
+document.getElementById("kinds-strip").innerHTML=crop(sk("waiting",{fill:true}),"<b>tickets</b> · rows with id, title, text, points",720)+
+ crop(sk("open",{fill:true,kind:"checklist",title:"QA checklist 2.8",meta:"4 items",body:KB.checklist}),"<b>checklist</b> · rows with a box and a text",720)+
+ crop(sk("edited",{fill:true,kind:"table",title:"Device matrix",meta:"3 rows · 3 columns",body:KB.table}),"<b>table</b> · columns from meta, one row per item",720)+
+ crop(sk("waiting",{fill:true,kind:"text",title:"Release note",meta:"message · 212 characters",body:KB.text}),"<b>text</b> · one body; was kind \"draft\"",720);
+// 09
+const gh=`<div class="body">${[70,90,60,80,50].map(w=>`<div class="row"><span class="tx" style="display:grid;gap:8px"><i class="ghost" style="width:${w}%"></i><i class="ghost" style="width:${w-25}%;height:10px"></i></span></div>`).join("")}</div>`;
+document.getElementById("empty-strip").innerHTML=
+ crop(sk("waiting",{fill:true,body:gh}),"<b>Loading</b> · grey rows in the final slots",560)+
+ crop(sk("open",{fill:true,title:"Work 999999",nostamp:true,meta:"not found",body:`<div class="center"><b>This work is gone</b><span>It was removed, or the link is wrong.</span><span class="btn">Dismiss</span></div>`}),"<b>Gone</b> · never an empty body",560)+
+ `<figure class="crop"><div style="padding:18px;display:grid;gap:10px;min-height:403px;align-content:start"><div class="tool">work_draft · refused</div><div class="tool-err">400 Bad Request
+<em>text: body is required</em>
+errors: [{ path: "body", rule: "required",
+  message: "body: 1 to 16000 characters" }]
+example: { op: "open", kind: "text",
+  title: "Release note", body: "..." }</div><p class="src">The owner sees no panel and no chip. Nothing was stored.</p></div><figcaption><b>Refused</b> · what the agent gets instead of an empty panel</figcaption></figure>`+
+ `<figure class="crop"><div style="padding:18px;display:grid;gap:12px;min-height:403px;align-content:start"><div class="who"><span class="globe"></span>ios-builder <span class="src">· 28 Nov</span></div><div class="legacy"><small>Draft from before Sidekick</small><b>Release note 2.7</b><span style="color:#d6d6da;font-size:13.5px">Fixes the crash when a booking is opened from a notification.</span></div><p class="src">No buttons. No "Sent" label. It is history.</p></div><figcaption><b>Old chat</b> · a stored draft block draws flat</figcaption></figure>`;
+</script>
+</body>
+</html>

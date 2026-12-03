@@ -5,14 +5,13 @@ import Icon from "./ui/Icon.vue";
 import OfflineBar from "./ui/OfflineBar.vue";
 import BannerStack from "./ui/BannerStack.vue";
 import type { IconName } from "./ui/icons";
-import { api, toastMsg } from "./ui/api";
+import { api, runToastAction, toastMsg } from "./ui/api";
 import { isAgentnetHealth } from "./next/states/connection";
 import { PAGES, route, toHash, type Page } from "./router";
 import { noteHostHash, noteRoute, postRoute, readEmbed } from "./embed";
 import Agents from "./pages/Agents.vue";
 import Works from "./pages/Works.vue";
 import { loadWorks } from "./works/store";
-import { loadDrafts } from "./works/draft";
 import { pageOn } from "./pageGates";
 import { waitingItems } from "./waiting";
 import { useAgentnet, useUsage, usage } from "./net";
@@ -64,7 +63,7 @@ async function loadRail() {
   try { routeMode.value = (await api<{ mode: { mode: string } }>("v1/panel/routing")).mode.mode; } catch { /* keep */ }
 }
 let railTimer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); void loadRail(); void loadWorks(); void loadDrafts(); railTimer = setInterval(loadRail, 60_000); });
+onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); void loadRail(); void loadWorks(); railTimer = setInterval(loadRail, 60_000); });
 onBeforeUnmount(() => { stopNet?.(); stopUsage?.(); clearInterval(railTimer); });
 const weekPct = computed(() => usage.data?.windows.weekly.accountPct ?? null);
 const count = (p: Page): string | number =>
@@ -156,7 +155,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
       <button type="button" :class="{ on: menu || MORE.includes(page) }" :aria-expanded="menu" @click="menu = !menu"><Icon name="ellipsis" :size="20" /><span>More</span></button>
     </nav>
     <CommandPalette v-if="!em.embed" :open="palette" :nav="NAV" @close="palette = false" />
-    <Transition name="toast"><div v-if="toastMsg.text" class="toast" role="status">{{ toastMsg.text }}</div></Transition>
+    <Transition name="toast"><div v-if="toastMsg.text" class="toast" role="status">{{ toastMsg.text }}<button v-if="toastMsg.action" type="button" class="toast-act" @click="runToastAction">{{ toastMsg.action.label }}</button></div></Transition>
   </div>
 </template>
 

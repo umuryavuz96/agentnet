@@ -55,3 +55,26 @@ test("a page is kept as long as the service says, under its address without the 
   t += 2_000; await wantLink("https://example.com/doc", "pm-1", get, () => t);
   expect(asked).toHaveLength(2);
 });
+
+test("a ticket read that found no card is asked again when it goes stale, and the card then fills the chip", async () => {
+  const at = "https://example.atlassian.net/browse/ABC-901", v = linkVersion.value;
+  let t = 5_000, calls = 0;
+  const get = (async () => (++calls < 3 ? { freshMs: 60_000 } : { title: "Late", status: "To Do", owner: "Sam", type: "Epic", mcp: true, freshMs: 60_000 })) as never;
+  const timers: { fn: () => void; ms: number }[] = [], later = (fn: () => void, ms: number) => { timers.push({ fn, ms }); };
+  await wantLink(at, "pm-1", get, () => t, later);
+  expect([calls, linkMetaOf(at)?.mcp, timers.length]).toEqual([1, undefined, 1]);
+  expect(timers[0]!.ms).toBeGreaterThanOrEqual(60_000);
+  t += 61_000; timers.shift()!.fn(); await Bun.sleep(5);
+  t += 61_000; timers.shift()!.fn(); await Bun.sleep(5);
+  expect([calls, linkMetaOf(at)?.type, timers.length, linkVersion.value]).toEqual([3, "Epic", 0, v + 1]);
+});
+
+test("a ticket that never answers is asked at most three more times", async () => {
+  const at = "https://example.atlassian.net/browse/ABC-902";
+  let t = 9_000, calls = 0;
+  const timers: (() => void)[] = [];
+  const get = (async () => { calls++; return { freshMs: 60_000 }; }) as never;
+  await wantLink(at, "pm-1", get, () => t, (fn) => { timers.push(fn); });
+  for (let i = 0; i < 6 && timers.length; i++) { t += 61_000; timers.shift()!(); await Bun.sleep(5); }
+  expect(calls).toBe(4);
+});

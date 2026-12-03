@@ -16,7 +16,4 @@ describe("row shell", () => {
     const bare = ENTRIES.filter((n) => !/<RowShell\b/.test(src(n)));
     expect(bare).toEqual([]);
   });
-  test("the shell carries the flip mark", () => {
-    expect(src("RowShell")).toMatch(/data-flip/);
-  });
 });

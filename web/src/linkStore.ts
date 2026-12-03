@@ -15,6 +15,8 @@ export const KEEP_MS = 10 * 60_000;
 type Get = typeof api;
 const kept = new Map<string, { until: number; meta: LinkMeta }>();
 const asking = new Set<string>();
+const tries = new Map<string, number>(); // reads that found no card, by item
+const RETRIES = 3;
 export const linkVersion = shallowRef(0);
 
 /** The id a link's data is kept under. */
@@ -56,7 +58,7 @@ async function read(href: string, agent: string, get: Get, now: () => number): P
 
 /** Fetch a chip's data unless it is here and fresh, or on its way. A failed read keeps what the chip shows and is asked
  *  again after ten minutes. */
-export async function wantLink(href: string, agent: string, get: Get = api, now: () => number = Date.now): Promise<void> {
+export async function wantLink(href: string, agent: string, get: Get = api, now: () => number = Date.now, later: (fn: () => void, ms: number) => unknown = setTimeout): Promise<void> {
   const id = linkId(href), hit = kept.get(id);
   if ((hit && now() < hit.until) || asking.has(id)) return;
   asking.add(id);
@@ -67,4 +69,10 @@ export async function wantLink(href: string, agent: string, get: Get = api, now:
   if (have?.mcp && !entry.meta.mcp) entry = { ...entry, meta: have };
   kept.set(id, entry);
   if (changed(entry.meta, hit?.meta)) linkVersion.value++;
+  // A thing an MCP server reads can miss while the server is slow (the plugin gives up after 3 s): nothing redraws the chip
+  // then, so it would stay plain. Ask again when the miss has gone stale, a few times at most; the card then fills it in place.
+  if (itemOf(href) && !entry.meta.mcp && (tries.get(id) ?? 0) < RETRIES) {
+    tries.set(id, (tries.get(id) ?? 0) + 1);
+    later(() => { void wantLink(href, agent, get, now, later); }, Math.max(0, entry.until - now()) + 50);
+  } else if (entry.meta.mcp) tries.delete(id);
 }

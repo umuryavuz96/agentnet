@@ -36,7 +36,7 @@ defineExpose({ focusOwn: () => field.value?.focus() });
 
 <style scoped>
 .os{display:flex;flex-direction:column;gap:6px}
-.o{display:flex;align-items:center;gap:12px;width:100%;min-height:38px;padding:7px 12px;border:0;border-radius:var(--an-radius-tool);background:var(--an-sx-fill);color:var(--an-ink);text-align:left;cursor:pointer;transition:transform var(--an-dur-hover) var(--an-ease-hover)}
+.o{display:flex;align-items:center;gap:12px;width:100%;min-height:38px;padding:7px 12px;border:0;border-radius:var(--an-r-in,var(--an-radius-tool));background:var(--an-sx-fill);color:var(--an-ink);text-align:left;cursor:pointer;transition:transform var(--an-dur-hover) var(--an-ease-hover)}
 .o:active{transform:scale(.985)}
 .o.sug{background:var(--an-sx-fill-hover);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 45%,transparent)}
 @media (hover:hover) and (pointer:fine){.o:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 55%,transparent);transform:translateY(-1px)}.o:active{transform:scale(.985)}}
@@ -46,7 +46,7 @@ defineExpose({ focusOwn: () => field.value?.focus() });
 .own input::placeholder{color:var(--an-sx-soft);font-weight:400}
 .o.own:hover{transform:none}
 .own:focus-within{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 55%,transparent);transform:none}
-.o.own.round-in{padding:3px 4px 3px 14px;border-radius:999px;background:var(--an-bg);box-shadow:inset 0 0 0 1px var(--an-sx-edge-2)}
+.o.own.round-in{padding:3px 4px 3px 14px;border-radius:var(--an-r-in,999px);background:var(--an-bg);box-shadow:inset 0 0 0 1px var(--an-sx-edge-2)}
 .o.own.round-in:focus-within{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 55%,transparent)}
 .go{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:none;color:var(--an-sx-soft);font:var(--an-font-meta);cursor:pointer}
 .round-in .go{width:30px;height:30px;background:var(--an-sx-fill)}

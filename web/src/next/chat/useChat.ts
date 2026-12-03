@@ -18,7 +18,7 @@ import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
 import type { Permit } from "./shelf";
-import { answeredList, askedQuestions, isGone, openQuestions, reviewViews, rowOf, type Activity, type Answered, type Question } from "./view";
+import { answeredList, askedQuestions, isGone, openQuestions, rowOf, type Activity, type Answered, type Question } from "./view";
 
 export interface Pic { id: string; src: string; path?: string; error?: string }
 export type OwnerRow = Extract<Row, { type: "owner" }>;
@@ -196,7 +196,6 @@ export function useChat(name: string) {
   /** A choice the owner picked in a reply: always as the owner. */
   const pick = (answer: string) => { if (!gone.value && answer.trim()) prompt(answer.trim(), cutsTurn(turn.value, prefs.busy, false)); };
   const questions = computed(() => (gone.value ? [] : openQuestions(all.value, answers.value)));
-  const reviews = computed(() => reviewViews(all.value, answers.value));
   const asked = computed(() => askedQuestions(all.value));
   const answered = computed(() => answeredList(kept.value, mine.value));
   /** The owner's tap on a question: it goes to the agent as an answer, with no message of the owner's in the chat. */
@@ -263,7 +262,7 @@ export function useChat(name: string) {
   const history = () => promptHistory(rowsOf("terminal")).map((t) => splitImages(t).text).filter(Boolean);
 
   return {
-    name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, reviews, answer, job, jobs, loaded, older, loadOlder, rows, ownerAt, waits,
+    name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, answer, job, jobs, loaded, older, loadOlder, rows, ownerAt, waits,
     text, error, off, turn, bytes, stopping, stop,
     pics, picsBusy, addPics, dropPic, picUrl,
     send, pick, retry, discard, queue, queueBusy, queueError, sendNow, cancel, history,

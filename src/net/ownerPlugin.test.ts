@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { CUT_TTL, cutLately, cutTurn, ownerCancel, ownerCapable, ownerHas, ownerHeld, ownerRelease, ownerPush, ownerReady, ownerReset, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerBusy, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
+import { CUT_TTL, GO_TURN_WAIT, cutLately, cutTurn, ownerCancel, ownerCapable, ownerHas, ownerHeld, ownerRelease, ownerPush, ownerReady, ownerReset, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerBusy, setOwnerCapable, setOwnerTurns, setOwnerWaker } from "./ownerPlugin";
 import { pollOpened } from "./liveness";
 
 const routesWaker = setOwnerWaker(() => {}); afterAll(() => { setOwnerWaker(routesWaker); }); // the routes tests run in this process too
@@ -40,6 +40,33 @@ describe("held while the turn runs", () => {
     expect(ownerTake("h-2").map((i) => i.nonce)).toEqual(["c"]); // only the released one
     expect(ownerCancel("h-2", "c")).toBe(false); // handed over: it cannot be taken back
     expect(ownerHeld("h-2").map((i) => i.nonce)).toEqual(["b"]);
+    setOwnerBusy(was);
+  });
+  test("Send now lets only its row go: the others stay held through the gap after the cut and the turn that answers it", () => {
+    // Live 2026-12-03: B taken 12:40:36.693, cut turn ended 36.766, A taken 37.101 while idle, B's turn began 37.305.
+    ownerReset(); setOwnerWaker(() => {}); setOwnerCapable("h-3", true); let busy = true, turns = 1; const was = setOwnerBusy(() => busy), wasT = setOwnerTurns(() => turns);
+    ownerPush("h-3", { nonce: "a", text: "A", at: 1 }); ownerPush("h-3", { nonce: "b", text: "B", at: 2 });
+    expect(ownerRelease("h-3", "b")).toBe(true);
+    expect(ownerTake("h-3").map((i) => i.nonce)).toEqual(["b"]);
+    busy = false; // the cut turn ended; B's turn has not begun
+    expect(ownerTake("h-3")).toEqual([]); expect(ownerReady("h-3")).toBe(false);
+    expect(ownerHeld("h-3").map((i) => i.nonce)).toEqual(["a"]); // still above the composer, with its buttons
+    busy = true; turns = 2; // B's turn runs
+    expect(ownerTake("h-3")).toEqual([]); expect(ownerHeld("h-3").map((i) => i.nonce)).toEqual(["a"]);
+    busy = false; // B answered: A goes now
+    expect(ownerHeld("h-3")).toEqual([]); expect(ownerTake("h-3").map((i) => i.nonce)).toEqual(["a"]);
+    setOwnerBusy(was); setOwnerTurns(wasT);
+  });
+  test("in the gap a held row can still be cancelled or sent now; a Send now whose turn never starts frees the rest", () => {
+    ownerReset(); setOwnerWaker(() => {}); setOwnerCapable("h-4", true); let busy = true; const was = setOwnerBusy(() => busy);
+    for (const n of ["a", "b", "c"]) ownerPush("h-4", { nonce: n, text: n, at: 1 });
+    ownerRelease("h-4", "c"); expect(ownerTake("h-4").map((i) => i.nonce)).toEqual(["c"]);
+    busy = false;
+    expect(ownerCancel("h-4", "a")).toBe(true);
+    expect(ownerRelease("h-4", "b")).toBe(true); expect(ownerTake("h-4").map((i) => i.nonce)).toEqual(["b"]);
+    ownerPush("h-4", { nonce: "d", text: "d", at: 2 }); // typed in the gap: held too
+    expect(ownerTake("h-4")).toEqual([]);
+    expect(ownerTake("h-4", Date.now() + GO_TURN_WAIT + 1).map((i) => i.nonce)).toEqual(["d"]); // no turn came: nothing waits forever
     setOwnerBusy(was);
   });
 });
