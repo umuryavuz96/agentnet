@@ -390,7 +390,11 @@ export function agentnetRoutes(api: Hono<Env>) {
     const session = typeof b.session === "string" ? b.session : null;
     helloFrom(a.id, goodPid(b.pid)); // a restarted agent is back: its mail flows again
     const pane = prev ? paneAtHello(prev, goodPid(b.pid)) : null; // where it runs now (paneOf.ts); kept when none is found
-    emit({ agent: a.id, type: "AgentConnected", data: { session, pid: goodPid(b.pid), ...(pane ? { pane } : {}), version: b.version ?? null, plugin: typeof b.plugin === "string" ? b.plugin.slice(0, 40) : null, model: b.model ?? null, client: b.client ?? "claude-code" }, source: "mod", ts: now, dedup: session ? `hello:${a.id}:${session}:${b.pid ?? ""}:${prev?.life === "gone" ? prev.lifeSince : 0}` : undefined });
+    const plugin = typeof b.plugin === "string" ? b.plugin.slice(0, 40) : null;
+    // A hello that reports another plugin than the row holds is never a duplicate: a session that reloads its plugin says
+    // hello again with the same session and pid, and the row must take the version, or the old-plugin banner (pluginStale.ts) never clears.
+    const same = (prev?.plugin ?? null) === plugin;
+    emit({ agent: a.id, type: "AgentConnected", data: { session, pid: goodPid(b.pid), ...(pane ? { pane } : {}), version: b.version ?? null, plugin, model: b.model ?? null, client: b.client ?? "claude-code" }, source: "mod", ts: now, dedup: session && same ? `hello:${a.id}:${session}:${b.pid ?? ""}:${prev?.life === "gone" ? prev.lifeSince : 0}` : undefined });
     releaseHeld(a.id, now); flush();
     const caps: unknown[] = Array.isArray(b.caps) ? b.caps : [];
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));

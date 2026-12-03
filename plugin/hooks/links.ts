@@ -1,7 +1,7 @@
 // Links a chat shows that an MCP of a session can fill: which item an address names, the one read-only tool that fetches
 // it, and the card (title, status, owner) in the answer. Pure: each provider is an entry of providers.ts. The plugin calls the tools, and the service
 // reads the same rules to pick an agent for an address.
-import { PROVIDERS, parseLink, providerById, type Card, type ToolDef } from "./providers";
+import { PROVIDERS, itemIn, parseLink, providerById, type Card, type ToolDef } from "./providers";
 export type { Card, ToolDef } from "./providers";
 /** A provider's id in the registry (providers.ts). */
 export type Provider = string;
@@ -72,8 +72,12 @@ function dataOf(result: unknown): unknown {
   if (r.structuredContent && typeof r.structuredContent === "object") return r.structuredContent;
   return Array.isArray(r.content) ? dataOf(r.content) : r;
 }
-export function cardOf(provider: Provider, result: unknown): Card | null {
-  return providerById(provider)?.card?.(dataOf(result)) ?? null;
+/** The data of an answer, for a tool's `lookup.patch`. */
+export const cardData = dataOf;
+/** The card of an answer: the general reader finds the item node (`want`: the item's read arguments), the provider reads its fields. */
+export function cardOf(provider: Provider, result: unknown, want?: Record<string, string>): Card | null {
+  const p = providerById(provider), data = dataOf(result);
+  return data === null ? null : p?.card?.(itemIn(data, p.idFields, want)) ?? null;
 }
 
 /** The item and card of a read the agent made itself: only an allowlisted tool on a server of its kind. */
@@ -87,4 +91,13 @@ export function ownCall(tool: string, args: Json, result: unknown): { key: strin
     return key && found ? { key, card: found } : null;
   }
   return null;
+}
+
+/** Why a read gave no card, in a few words for a log line: the server's error text, or what the answer held. */
+export function whyNot(result: unknown): string {
+  const r = obj(result), text = Array.isArray(r.content) ? r.content.map((b) => str(obj(b).text)).join(" ") : typeof result === "string" ? result : "";
+  const short = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 160);
+  if (r.isError === true) return `error: ${short(text) || "no text"}`;
+  const data = dataOf(result);
+  return `no card in answer (${Array.isArray(data) ? "list" : typeof data === "object" && data ? `keys ${Object.keys(data).slice(0, 8).join(",")}` : typeof data}${text ? `: ${short(text)}` : ""})`;
 }

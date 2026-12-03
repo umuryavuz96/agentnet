@@ -7,6 +7,8 @@ import Icon from "../../ui/Icon.vue";
 import ToolTile from "./ToolTile.vue";
 import { loadFile } from "./fileApi";
 import { hlLine } from "../../chatMarkers";
+import { renderMd } from "../../md";
+import "./chatText.css";
 
 const props = defineProps<{ path: string; lines?: string; content?: string; from?: string; imageSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null }>();
 const emit = defineEmits<{ close: [] }>();
@@ -19,6 +21,20 @@ const rows = computed(() => (text.value ?? "").replace(/\n$/, "").split("\n"));
 const mark = computed<[number, number] | null>(() => { const m = /^(\d+)(?:-(\d+))?$/.exec(props.lines ?? ""); return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null; });
 const marked = (n: number) => !!mark.value && n >= mark.value[0] && n <= mark.value[1];
 // The same three syntax colours as the code block in the reply (chatMarkers hlLine: keyword, string, comment).
+// Renderable files open rendered; Raw is today's line view. md is sanitised by renderMd; html and svg go in a frame with sandbox="" (no script, no same-origin).
+const kind = computed<"md" | "frame" | null>(() => (["md", "mdx"].includes(ext.value) ? "md" : ["html", "htm", "svg"].includes(ext.value) ? "frame" : null));
+const showRaw = ref(false);
+const rendered = computed(() => !!kind.value && !showRaw.value && text.value !== undefined && !props.imageSrc);
+const mdHtml = computed(() => (kind.value === "md" && text.value !== undefined ? renderMd(text.value) : ""));
+// svg: a neutral mid-grey checker behind it (not a glaring white page); an svg with no width or height fits the frame instead of its 300 px default.
+const SVG_CSS = "html,body{margin:0;min-height:100%}body{display:grid;place-items:center;min-height:100vh;background:conic-gradient(#8f8f96 25%,#85858c 0 50%,#8f8f96 0 75%,#85858c 0) 0 0/20px 20px}svg:not([width]):not([height]){width:min(100%,960px);height:auto;max-height:100vh}svg{max-width:100%}";
+const frameDoc = computed(() => (kind.value === "frame" ? (ext.value === "svg" ? `<!doctype html><style>${SVG_CSS}</style>${text.value ?? ""}` : (text.value ?? "")) : ""));
+// html with nothing to see (no text, no picture, no form control) gets a hint, not an empty panel.
+const emptyFrame = computed(() => {
+  if (kind.value !== "frame" || ext.value === "svg" || text.value === undefined) return false;
+  const d = new DOMParser().parseFromString(text.value, "text/html");
+  return !(d.body.textContent ?? "").trim() && !d.body.querySelector("img,svg,video,canvas,picture,iframe,input,button,select,textarea,object,embed,hr,table");
+});
 const hl = computed(() => rows.value.map((l) => hlLine(l, ext.value)));
 const gutter = computed(() => String(rows.value.length).length);
 
@@ -73,30 +89,51 @@ onMounted(async () => {
   closeBtn.value?.focus({ preventScroll: true });
   jump();
 });
+// Code blocks in the rendered view copy and unfold as in the chat.
+async function mdClick(e: MouseEvent) {
+  const t = e.target as HTMLElement, box = t.closest(".md-code");
+  if (!box) return;
+  const more = t.closest(".md-more");
+  if (more) { const l = more.querySelector("span"); if (l) l.textContent = box.classList.toggle("open") ? "Show less" : `Show all ${box.querySelectorAll(".cx-ln").length} lines`; return; }
+  const l = t.closest(".md-copy")?.querySelector("span");
+  if (!l) return;
+  try { await navigator.clipboard.writeText(box.querySelector("code")?.textContent ?? ""); l.textContent = "Copied"; } catch { l.textContent = "Copy failed"; }
+  setTimeout(() => { l.textContent = "Copy"; }, 2000);
+}
 function jump() {
   const first = body.value?.querySelector<HTMLElement>("[data-mark]");
   if (first && body.value) body.value.scrollTop = Math.max(0, first.offsetTop - 60);
 }
-onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
+// A sandboxed frame keeps the key events once it is clicked. When focus moves into it, take focus back to the dialog so Esc and Tab still work.
+function reclaim() {
+  setTimeout(() => { if (document.activeElement?.tagName === "IFRAME" && dlg.value?.contains(document.activeElement)) body.value?.focus({ preventScroll: true }); }, 0);
+}
+onMounted(() => window.addEventListener("blur", reclaim));
+onBeforeUnmount(() => { document.documentElement.style.overflow = ""; window.removeEventListener("blur", reclaim); });
 </script>
 
 <template>
   <Teleport to="body">
     <div ref="root" :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
-      <div ref="dlg" :class="['fv-dlg', { pic: imageSrc }]" role="dialog" aria-modal="true" :aria-label="path">
+      <div ref="dlg" :class="['fv-dlg', { pic: imageSrc, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="path">
         <div class="fv-head">
           <ToolTile :kind="imageSrc ? 'image' : 'read'" :icon="imageSrc ? 'image' : 'file-code'" />
           <span class="fv-path" :title="imageSrc ? path : undefined">{{ imageSrc ? path.slice(path.lastIndexOf("/") + 1) : path }}</span>
           <span v-if="lines" class="fv-lines">{{ lines.includes("-") ? "lines " + lines.replace("-", " to ") : "line " + lines }}</span>
+          <div v-if="kind && text !== undefined && !imageSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
           <button ref="closeBtn" type="button" class="fv-x" aria-label="Close" @click="close"><Icon name="x" :size="14" /><span>Close</span></button>
         </div>
         <div ref="body" class="fv-body" tabindex="0">
           <img v-if="imageSrc" ref="img" :src="imageSrc" :alt="path" class="fv-img">
+          <!-- eslint-disable-next-line vue/no-v-html -- sanitised by renderMd (DOMPurify) -->
+          <div v-else-if="rendered && kind === 'md'" class="fv-md ac-md" @click="mdClick" v-html="mdHtml" />
+          <p v-else-if="rendered && emptyFrame" class="fv-none">This html has nothing to show: no text, picture or control. Switch to Raw to read it.</p>
+          <iframe v-else-if="rendered" class="fv-frame" sandbox="" referrerpolicy="no-referrer" :srcdoc="frameDoc" title="Rendered file" />
           <pre v-else-if="text !== undefined"><span v-for="(l, i) in rows" :key="i" :class="['fv-l', { hit: marked(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span></pre>
           <p v-else-if="miss || !from" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
         </div>
-        <div class="fv-foot"><span>{{ LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span>Esc closes</span></div>
+        <div class="fv-foot"><span>{{ LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span>Esc closes</span></div>
       </div>
     </div>
   </Teleport>
@@ -120,6 +157,27 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-l{display:block;white-space:pre;padding:0 14px 0 0}
 .fv-n{display:inline-block;box-sizing:content-box;padding-right:12px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;user-select:none}
 .fv-l.hit{background:color-mix(in srgb,var(--lock) 22%,transparent);box-shadow:inset 3px 0 0 var(--lock)}
+.fv-dlg.rv{height:min(860px,100%)}
+.fv-sw{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.fv-sw button{min-height:30px;padding:0 12px;border:0;border-radius:7px;background:none;color:var(--muted);font:600 12px var(--body);cursor:pointer}
+.fv-sw button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.fv-sw button:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+.fv-md{padding:18px 24px 28px;font:400 14px/1.65 var(--body);overflow-wrap:anywhere}
+.fv-md :deep(:where(p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,hr)){margin:0}
+.fv-md :deep(> * + *){margin-top:12px}
+.fv-md :deep(h1){font-size:22px}.fv-md :deep(h2){font-size:18px}.fv-md :deep(h3){font-size:15px}
+.fv-md :deep(:where(ul,ol)){padding-left:1.4em}
+.fv-md :deep(blockquote){padding-left:12px;border-left:2px solid var(--hair);color:var(--muted)}
+.fv-md :deep(a){color:var(--sel);text-decoration:underline}
+.fv-md :deep(:where(th,td)){padding:5px 10px;border:1px solid var(--hair);text-align:left}
+.fv-md :deep(table){border-collapse:collapse}.fv-md :deep(.md-table){overflow-x:auto}
+.fv-md :deep(.md-ch){display:flex;align-items:center;justify-content:space-between}
+.fv-md :deep(.md-copy){display:inline-flex;align-items:center;gap:5px;min-height:26px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--muted);font:600 12px var(--body);cursor:pointer}
+.fv-md :deep(.md-copy:hover){color:var(--ink)}
+.fv-frame{display:block;width:100%;height:100%;border:0;background:var(--panel-2,var(--panel));color-scheme:dark}
+:root[data-theme="light"] .fv-frame{color-scheme:light}
+.fv-body{color-scheme:dark}:root[data-theme="light"] .fv-body{color-scheme:light}
+.fv-body::-webkit-scrollbar-corner{background:transparent}
 .fv-img{display:block;max-width:100%;max-height:calc(100vh - 160px);margin:0 auto;object-fit:contain}
 /* A picture: the view is as wide as the picture, at most about 90 % of the window each way, never past its natural size. */
 .fv-dlg.pic{width:min-content;min-width:min(320px,100%);max-width:90vw;max-height:90vh}

@@ -23,7 +23,12 @@ export interface Card { title: string; status?: string; owner?: string }
 type Json = Record<string, unknown>;
 /** `args`: what the tool is called with for an item (null: not this tool for this item). `own`: the item key of a call the
  *  agent made itself, from its arguments and its answer (null: unknown). */
-export interface ToolDef { name: string; args: (read: Record<string, string>) => Json | null; own: (args: Json, data: unknown) => string | null }
+export interface ToolDef {
+  name: string; args: (read: Record<string, string>) => Json | null; own: (args: Json, data: unknown) => string | null;
+  /** other argument sets tried when `args` got no card (a server that wants the site spelled another way) */ alt?: (read: Record<string, string>) => Json[];
+  /** a read-only tool whose answer gives arguments `args` cannot know (the site's id); tried last, `patch` merges into `args` */
+  lookup?: { name: string; args: Json; patch: (read: Record<string, string>, data: unknown) => Json | null };
+}
 
 export interface ProviderDef {
   id: string;
@@ -43,7 +48,9 @@ export interface ProviderDef {
   /** the claude.ai connector name, asked for before the session has met it */ connector?: string;
   tools?: ToolDef[];
   /** more read-only MCP tools a Sidekick source may call through SourceIO.read; `tools` names are allowed too */ reads?: string[];
-  /** the card of an MCP answer's data */ card?: (data: unknown) => Card | null;
+  /** the fields that name an item inside an answer (`key`, `number`, ...): the general reader (`itemIn`) finds the node whose
+   *  field equals a value of the requested item, wherever it sits in the answer */ idFields?: string[];
+  /** the card of the item node `itemIn` found (the whole answer when it is text) */ card?: (node: unknown) => Card | null;
   /** what the card calls the person on it; default "Owner" */ ownerLabel?: string;
 }
 
@@ -65,16 +72,46 @@ const card = (title: unknown, status?: unknown, owner?: unknown): Card | null =>
   const t = clean(title, 200), s = clean(status, 40), o = clean(owner, 80);
   return t ? { title: t, ...(s ? { status: s } : {}), ...(o ? { owner: o } : {}) } : null;
 };
+/** The general reader. Finds the node of an answer that is the requested item: the first object, anywhere in the tree (any
+ *  wrapper, list or `nodes`), one of whose `idFields` equals a value of `want` (the item's read arguments); else the first
+ *  object that has an id field at all; else the answer itself. Text answers are returned as they are. */
+export function itemIn(data: unknown, idFields: string[] | undefined, want: Record<string, string> = {}): unknown {
+  if (typeof data !== "object" || data === null || !idFields?.length) return data;
+  const norm = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).toLowerCase().replace(/-/g, "") : "");
+  const wanted = Object.values(want).map(norm).filter(Boolean);
+  const hit = (n: Json, exact: boolean) => idFields.some((f) => { const v = norm(n[f]); return v !== "" && (!exact || wanted.some((w) => v === w || (/^https?:/.test(String(n[f])) && v.endsWith(w)))); });
+  let first: Json | null = null, seen = 0;
+  const walk = (v: unknown, depth: number): Json | null => {
+    if (!v || typeof v !== "object" || depth > 8 || ++seen > 5000) return null;
+    if (!Array.isArray(v)) { if (wanted.length && hit(v as Json, true)) return v as Json; if (!first && hit(v as Json, false)) first = v as Json; }
+    for (const c of Array.isArray(v) ? v : Object.values(v)) { const f = walk(c, depth + 1); if (f) return f; }
+    return null;
+  };
+  return walk(data, 0) ?? first ?? data;
+}
+const JIRA_FIELDS = ["summary", "status", "assignee"];
+/** The sites in an answer of getAccessibleAtlassianResources: objects with a `url` and an `id` or `cloudId`, wherever they sit
+ *  (real answers: a bare list `[{id, url}]` and `{data: {resources: [{cloudId, url}]}}`). */
+const sites = (data: unknown): Json[] => {
+  const out: Json[] = []; let seen = 0;
+  const walk = (v: unknown, d: number) => {
+    if (!v || typeof v !== "object" || d > 5 || ++seen > 500) return;
+    if (!Array.isArray(v) && typeof (v as Json).url === "string" && (typeof (v as Json).id === "string" || typeof (v as Json).cloudId === "string")) { out.push(v as Json); return; }
+    for (const c of Array.isArray(v) ? v : Object.values(v)) walk(c, d + 1);
+  };
+  walk(data, 0);
+  return out;
+};
 /** The site of an Atlassian call: its cloudId when that is a site address, else the one the answer links to. */
 function site(args: Json, data: unknown): string | null {
   const given = str(args.cloudId).replace(/^https?:\/\//i, "").split("/")[0]!.toLowerCase();
   if (given.endsWith(".atlassian.net")) return given;
   return /https:\/\/([a-z0-9-]+\.atlassian\.net)\//i.exec(typeof data === "string" ? data : JSON.stringify(data) ?? "")?.[1]?.toLowerCase() ?? null;
 }
-const gh = (name: string, what: "pull" | "issues", numberKey: string, method: boolean): ToolDef => ({
+const gh = (name: string, what: "pull" | "issues", numberKey: string): ToolDef => ({
   name,
-  args: (r) => (r.what === what ? { ...(method ? { method: "get" } : {}), owner: r.owner, repo: r.repo, [numberKey]: Number(r.number) } : null),
-  own: (a) => ((!method || a.method === "get") && str(a.owner) && str(a.repo) && Number(a[numberKey]) > 0 ? `github:${str(a.owner)}/${str(a.repo)}#${Number(a[numberKey])}`.toLowerCase() : null),
+  args: (r) => (r.what === what ? { method: "get", owner: r.owner, repo: r.repo, [numberKey]: Number(r.number) } : null),
+  own: (a) => (a.method === "get" && str(a.owner) && str(a.repo) && Number(a[numberKey]) > 0 ? `github:${str(a.owner)}/${str(a.repo)}#${Number(a[numberKey])}`.toLowerCase() : null),
 });
 
 // ---------- the entries (order: the first entry for a host is its fallback logo) ----------
@@ -87,6 +124,7 @@ export const PROVIDERS: ProviderDef[] = [
       return { kind: "web", id: u.href, ...(HEX16.test(thread) ? { key: thread, read: { thread } } : {}) };
     },
     tools: [{ name: "get_thread", args: (r) => ({ threadId: r.thread, messageFormat: "MINIMAL" }), own: (a) => (HEX16.test(str(a.threadId)) ? `gmail:${str(a.threadId)}` : null) }],
+    idFields: ["id"],
     card: (data) => {
       const messages = (Array.isArray(obj(data).messages) ? (obj(data).messages as unknown[]) : []).map(obj);
       return card(messages[0]?.subject, messages.some((m) => Array.isArray(m.labelIds) && m.labelIds.includes("UNREAD")) ? "Unread" : "", messages[0]?.sender);
@@ -99,7 +137,8 @@ export const PROVIDERS: ProviderDef[] = [
       const i = u.seg.indexOf("pages"), page = i < 0 ? "" : u.seg[i + 1] ?? "";
       return { kind: "web", id: u.href, ...(/^\d{1,20}$/.test(page) ? { key: `${u.host}/${page}`, read: { host: u.host, page } } : {}) };
     },
-    tools: [{ name: "getConfluencePage", args: (r) => ({ cloudId: r.host, pageId: r.page }), own: (a, d) => { const host = site(a, d), page = String(a.pageId ?? ""); return host && /^\d+$/.test(page) ? `confluence:${host}/${page}` : null; } }],
+    tools: [{ name: "getConfluenceContent", args: (r) => ({ cloudId: r.host, contentId: r.page }), own: (a, d) => { const host = site(a, d), page = String(a.contentId ?? a.pageId ?? a.id ?? ""); return host && /^\d+$/.test(page) ? `confluence:${host}/${page}` : null; } }],
+    idFields: ["id"],
     card: (data) => card(obj(data).title),
   },
   {
@@ -109,8 +148,20 @@ export const PROVIDERS: ProviderDef[] = [
       if (!KEY.test(key)) return null;
       return { kind: "ticket", id: key, key: `${u.host}/${key}`, read: { host: u.host, key }, ...(u.has("focusedCommentId") ? { part: "comment" } : {}) };
     },
-    tools: [{ name: "getJiraIssue", args: (r) => ({ cloudId: r.host, issueIdOrKey: r.key }), own: (a, d) => { const host = site(a, d), key = str(a.issueIdOrKey).toUpperCase(); return host && KEY.test(key) ? `jira:${host}/${key}` : null; } }],
-    card: (data) => { const f = obj(obj(data).fields); return card(f.summary, obj(f.status).name, who(f.assignee)); },
+    tools: [{
+      name: "getJiraIssue",
+      // explicit fields: the default answer can hold every custom field of a large site
+      args: (r) => ({ cloudId: r.host, issueIdOrKey: r.key, fields: JIRA_FIELDS }),
+      alt: (r) => [{ cloudId: `https://${r.host}`, issueIdOrKey: r.key, fields: JIRA_FIELDS }],
+      lookup: { name: "getAccessibleAtlassianResources", args: {}, patch: (r, data) => { const s = sites(data).find((x) => str(x.url).toLowerCase().replace(/^https?:\/\//, "").split("/")[0] === r.host), id = s?.id ?? s?.cloudId; return typeof id === "string" && id ? { cloudId: id } : null; } },
+      own: (a, d) => { const host = site(a, d), key = str(a.issueIdOrKey).toUpperCase(); return host && KEY.test(key) ? `jira:${host}/${key}` : null; },
+    }],
+    idFields: ["key"],
+    // the item node `itemIn` found: the REST issue, `{key, fields: {summary, status: {name}, assignee: {displayName}}}`, or the same fields flat
+    card: (node) => {
+      const top = obj(node), f = obj(top.fields ?? top), st = f.status;
+      return card(f.summary, typeof st === "string" ? st : obj(st).name, who(f.assignee));
+    },
   },
   { id: "atlassian", brand: "#2684FF", aliases: ["jiraconfluence"] },
   {
@@ -136,6 +187,7 @@ export const PROVIDERS: ProviderDef[] = [
     },
     keepId: (seg) => { const page = /^((?:[\w%.-]*-)?)([0-9a-f]{32})((?:#[0-9a-f]{32})?)$/.exec(seg); return page ? [page[1]!, page[2]!, page[3]!] : null; },
     tools: [{ name: "notion-fetch", args: (r) => ({ id: r.page }), own: (a) => { const id = str(a.id), page = /([0-9a-f]{32})(?:[?#].*)?$/.exec(/^https?:/i.test(id) ? id : id.replace(/-/g, ""))?.[1]; return page ? `notion:${page}` : null; } }],
+    idFields: ["id", "url"],
     card: (data) => card(obj(data).title), // a page's status says nothing a reader needs
   },
   {
@@ -146,6 +198,7 @@ export const PROVIDERS: ProviderDef[] = [
       return { kind: "ticket", id: key, key, read: { key }, ...(u.seg[3] ? { slug: spaced(u.seg[3]) } : {}) };
     },
     tools: [{ name: "get_issue", args: (r) => ({ id: r.key }), own: (a) => { const key = str(a.id).toUpperCase(); return KEY.test(key) ? `linear:${key}` : null; } }],
+    idFields: ["identifier", "id"],
     card: (data) => { const d = obj(data); return card(d.title, str(d.status) || str(obj(d.state).name) || str(d.state), who(d.assignee)); },
   },
   {
@@ -164,8 +217,9 @@ export const PROVIDERS: ProviderDef[] = [
       return { kind: "repo", id: repo, repo, name: repo, ...(what ? { slug: decode(u.seg.at(-1)!) } : {}) };
     },
     keepId: (seg, prev) => (COMMIT_AT.has(prev) && /^[0-9a-f]{7,40}(?:#[\w-]*)?$/.test(seg) ? ["", seg, ""] : null),
-    // two spellings of the GitHub server's tools: the current one first
-    tools: [gh("pull_request_read", "pull", "pullNumber", true), gh("issue_read", "issues", "issue_number", true), gh("get_pull_request", "pull", "pull_number", false), gh("get_issue", "issues", "issue_number", false)],
+    // github-mcp-server README: pull_request_read / issue_read with method "get"; the older get_pull_request / get_issue are not listed
+    tools: [gh("pull_request_read", "pull", "pullNumber"), gh("issue_read", "issues", "issue_number")],
+    idFields: ["number"],
     card: (data) => {
       const d = obj(data), status = d.merged === true ? "Merged" : d.draft === true && d.state === "open" ? "Draft" : str(d.state).replace(/^./, (c) => c.toUpperCase());
       return card(d.title, status, who(d.user));

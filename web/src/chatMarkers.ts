@@ -182,7 +182,7 @@ export const markers: MarkedExtension = {
       const k = codespanKind(raw);
       if (k === "sha" || k === "branch") return refChip(k, raw);
       if (k === "file") return pathCode(raw);
-      return `<code>${tok.text}</code>`;
+      return `<code>${esc(raw)}</code>`;
     },
     paragraph(this: { parser: { parseInline(t: Tokens.Generic[]): string } }, { tokens }: Tokens.Paragraph) {
       const one = tokens.length === 1 && tokens[0]!.type === "cxHl";

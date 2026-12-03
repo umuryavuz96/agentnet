@@ -96,10 +96,10 @@ describe("a link in the reply", () => {
     await h.reply(textChunks(LINK + " ")); await settle();
     expect(h.cards()).toEqual([{ url: LINK, card: null }]);
   });
-  test("a server the session met is found by its name, and the other spelling of a GitHub tool is tried", async () => {
-    const h = await host({ connected: ["github"], seen: ["github"], call: async (_s, tool) => (tool === "pull_request_read" ? { content: [], isError: true } : answer({ title: "Add x", state: "open" })) });
+  test("a server the session met is found by its name and called with the tool the README lists", async () => {
+    const h = await host({ connected: ["github"], seen: ["github"], call: async () => answer({ title: "Add x", state: "open" }) });
     await h.reply(textChunks("https://github.com/acme/app/pull/1 ")); await settle();
-    expect(h.mcp.map((c) => [c[0], c[1]])).toEqual([["github", "pull_request_read"], ["github", "get_pull_request"]]);
+    expect(h.mcp.map((c) => [c[0], c[1]])).toEqual([["github", "pull_request_read"]]);
     expect(h.cards()).toEqual([{ url: "https://github.com/acme/app/pull/1", card: { title: "Add x", status: "Open" } }]);
   });
 });
@@ -155,5 +155,37 @@ describe("what the service is told and asks", () => {
     expect(h.mcp.map((c) => c[1])).toEqual(["get_thread"]);
     expect(h.cards()).toContainEqual({ url: LINK, card: CARD });
     expect(h.cards()).toContainEqual({ url: "https://linear.app/acme/issue/ENG-1/x", card: null });
+  });
+});
+
+describe("a Jira link: the real Atlassian server's spellings", () => {
+  const JIRA = "https://example.atlassian.net/browse/ABC-12", SITE = "example.atlassian.net", UUID = "0b1c2d3e-aaaa-bbbb-cccc-1234567890ab";
+  const issue = { key: "ABC-12", fields: { summary: "Fix it", status: { name: "In Progress" }, assignee: { displayName: "Sam Doe" } } };
+  const bad = (text: string) => ({ content: [{ type: "text", text }], isError: true });
+  test("a server that wants the site as a URL gets it second", async () => {
+    const h = await host({ connected: ["claude.ai Atlassian"], call: async (_s, tool, a) => (a.cloudId === `https://${SITE}` ? answer(issue) : bad("Invalid cloudId")) });
+    await h.reply(textChunks(JIRA)); await settle();
+    expect(h.mcp.map((m) => (m[2] as any).cloudId)).toEqual([SITE, `https://${SITE}`]);
+    expect(h.cards()).toEqual([{ url: JIRA, card: { title: "Fix it", status: "In Progress", owner: "Sam Doe" } }]);
+  });
+  test("a server that wants the id: asked for its sites, then read with the id of the matching one", async () => {
+    const h = await host({ connected: ["claude.ai Atlassian"], call: async (_s, tool, a) => tool === "getAccessibleAtlassianResources" ? answer([{ id: "other", url: "https://x.atlassian.net" }, { id: UUID, url: `https://${SITE}`, name: "T" }]) : a.cloudId === UUID ? answer(issue) : bad("Invalid cloudId") });
+    await h.reply(textChunks(JIRA)); await settle();
+    expect(h.mcp.map((m) => m[1])).toEqual(["getJiraIssue", "getJiraIssue", "getAccessibleAtlassianResources", "getJiraIssue"]);
+    expect(h.cards()[0].card.title).toBe("Fix it");
+  });
+  test("a miss says why: the error text of every try goes to the service", async () => {
+    const h = await host({ connected: ["claude.ai Atlassian"], call: async () => bad("Forbidden: scope read:jira:agent-interface missing") });
+    await h.reply(textChunks(JIRA)); await settle();
+    const miss = h.posts.find((p) => p.misses)!.misses[0];
+    expect(miss.url).toBe(JIRA);
+    expect(miss.why.join("\n")).toContain("Forbidden: scope read:jira:agent-interface missing");
+    expect(miss.why.join("\n")).toContain("getJiraIssue(cloudId=example.atlassian.net)");
+    expect(h.cards()).toEqual([{ url: JIRA, card: null }]);
+  });
+  test("an answer with no summary is told by its keys", async () => {
+    const h = await host({ connected: ["claude.ai Atlassian"], call: async () => answer({ unexpected: 1, other: 2 }) });
+    await h.reply(textChunks(JIRA)); await settle();
+    expect(h.posts.find((p) => p.misses)!.misses[0].why.join("\n")).toContain("keys unexpected,other");
   });
 });
