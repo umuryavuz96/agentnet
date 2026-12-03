@@ -69,6 +69,17 @@ function cleanCard(raw: unknown): Card | null {
 }
 const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, LIST_MAX) : []);
 
+/** Why a plugin's read of a link found no card: one warning line in the service log, and the latest few kept for the debug route. */
+const noReader = new Set<string>(); // items already logged as unreadable
+const misses: { at: number; agent: string; url: string; why: string[] }[] = [];
+export const linkMisses = () => misses.slice();
+let missSink: (line: string) => void = (l) => console.warn(l);
+export const setMissSink = (fn: (line: string) => void) => { const was = missSink; missSink = fn; return was; };
+function linkMiss(agent: string, url: string, why: string[]) {
+  misses.push({ at: Date.now(), agent, url, why }); if (misses.length > 50) misses.shift();
+  missSink(`[link-card] no card for ${url} (agent ${agent}): ${why.join(" | ")}`);
+}
+
 /** POST /agentnet/links: the plugin's servers, the reads it started, the cards it got. */
 export function linkPosted(name: string, raw: unknown, now = Date.now()) {
   const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -78,6 +89,10 @@ export function linkPosted(name: string, raw: unknown, now = Date.now()) {
     if (!ref) continue;
     saw(ref.key);
     if (!fresh(ref.key, now)?.card) { cards.delete(ref.key); expect(ref.key); }
+  }
+  for (const m of list(b.misses) as { url?: unknown; why?: unknown }[]) {
+    const url = typeof m?.url === "string" ? m.url.slice(0, 300) : "", why = list(m?.why).filter((w): w is string => typeof w === "string").map((w) => redactText(w).slice(0, 300));
+    if (url && why.length) linkMiss(name, url, why);
   }
   for (const c of list(b.cards) as { url?: unknown; card?: unknown }[]) {
     const ref = typeof c?.url === "string" ? itemOf(c.url) : null;
@@ -138,7 +153,11 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
   let r = reading.get(ref.key);
   if (!r) {
     const who = [agent, ...capable.keys()].find((n) => can(n, ref.provider) && polledLately(capable.get(n)!));
-    if (!who) return null;
+    if (!who) {
+      const known = [...servers].map(([n, l]) => `${n}: ${l.join(", ") || "none"}`).join("; ") || "no agent reported";
+      if (!noReader.has(ref.key)) { noReader.add(ref.key); if (noReader.size > SEEN_MAX) noReader.delete(noReader.keys().next().value!); missSink(`[link-card] no card for ${url}: no live agent has a ${ref.provider} server (servers reported: ${known}; capable: ${[...capable.keys()].join(", ") || "none"})`); }
+      return null;
+    }
     (asks.get(who) ?? asks.set(who, new Set()).get(who)!).add(url);
     r = expect(ref.key);
     waker(who);
@@ -149,4 +168,4 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
 }
 
 /** Tests only. */
-export function linksReset() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); }
+export function linksReset() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); }

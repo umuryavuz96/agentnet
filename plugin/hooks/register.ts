@@ -6,7 +6,7 @@
 import type { Register, EngineInterface, ToolSpec } from "claude-code";
 import { pictureLink } from "./pictures";
 import { providerById } from "./providers";
-import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardOf, itemOf, linkScan, ownCall, providerOfServer, serves, type Card, type ItemRef, type Provider } from "./links";
+import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
 
 type $ = EngineInterface;
 type Json = Record<string, unknown>;
@@ -372,14 +372,30 @@ async function linkServers($: $, provider?: Provider) {
   }
   return out;
 }
-/** The card of an item from the allowlisted read tool of a server, or null after LOOKUP_MS. */
-function linkRead($: $, ref: ItemRef, servers: string[]) {
-  const late = new Promise<null>((res) => { $.clock.after(LOOKUP_MS, () => res(null)); });
+/** The card of an item from the allowlisted read tool of a server, or null after LOOKUP_MS. A miss says why: `why` collects
+ *  one line per try, and linkLook posts it to the service log. */
+function linkRead($: $, ref: ItemRef, servers: string[], why: string[] = []) {
+  const late = new Promise<null>((res) => { $.clock.after(LOOKUP_MS, () => { why.push(`gave up after ${LOOKUP_MS} ms`); res(null); }); });
   const read = async () => {
     for (const server of servers) for (const def of TOOLS[ref.provider] ?? []) {
-      const args = def.args(ref.id);
-      const card = args ? cardOf(ref.provider, await $.mcp.call(server, def.name, args).catch(() => null)) : null;
-      if (card) return card;
+      const first = def.args(ref.id);
+      if (!first) continue;
+      const attempts: Json[] = [first, ...(def.alt?.(ref.id) ?? [])];
+      for (let i = 0; i <= attempts.length; i++) {
+        let args = attempts[i];
+        if (!args && def.lookup) { // last: the lookup tool names what the server could not guess
+          const found = await $.mcp.call(server, def.lookup.name, def.lookup.args).catch((e: unknown) => { why.push(`${server} ${def.lookup!.name}: ${(e as Error)?.message ?? e}`); return null; });
+          const patch = found ? def.lookup.patch(ref.id, cardData(found)) : null;
+          if (found && !patch) why.push(`${server} ${def.lookup.name}: no site for this host`);
+          args = patch ? { ...first, ...patch } : undefined;
+        }
+        if (!args) break;
+        const got = await $.mcp.call(server, def.name, args).catch((e: unknown) => { why.push(`${server} ${def.name}(${Object.keys(args!).map((k) => k === "cloudId" ? `cloudId=${String(args!.cloudId).slice(0, 40)}` : k).join(",")}): ${(e as Error)?.message ?? e}`); return undefined; });
+        if (got === undefined) continue;
+        const card = cardOf(ref.provider, got, ref.id);
+        if (card) return card;
+        why.push(`${server} ${def.name}(cloudId=${String(args.cloudId ?? "").slice(0, 40)}): ${whyNot(got)}`);
+      }
     }
     return null;
   };
@@ -392,7 +408,7 @@ async function linkLook($: $, url: string, asked = false) {
   const servers = ref ? await linkServers($, ref.provider) : [];
   if (!ref || !servers.length) return asked ? linkSay($, { cards: [{ url, card: null }] }) : undefined;
   let run = LINKS.busy.get(ref.key);
-  if (!run) { run = linkRead($, ref, servers).then((card) => { linkKeep(ref.key, card); return card; }).finally(() => LINKS.busy.delete(ref.key)); LINKS.busy.set(ref.key, run); }
+  if (!run) { const why: string[] = []; run = linkRead($, ref, servers, why).then((card) => { linkKeep(ref.key, card); if (!card && why.length) void linkSay($, { misses: [{ url, why: why.slice(0, 6) }] }); return card; }).finally(() => LINKS.busy.delete(ref.key)); LINKS.busy.set(ref.key, run); }
   await linkSay($, { pending: [url] });
   await linkSay($, { cards: [{ url, card: await run }] });
 }

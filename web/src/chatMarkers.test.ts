@@ -140,4 +140,11 @@ describe("file check, picture paths", () => {
     expect(mdParse("**Build passed** Typecheck is clean.")).toBe('<p><strong class="cx-lead">Build passed</strong> Typecheck is clean.</p>\n');
     expect(mdParse("The **build** passed")).toBe("<p>The <strong>build</strong> passed</p>\n");
   });
+  test("inline code holding a tag is visible text and the text after it stays", () => {
+    const a = mdParse("a `<style>` b");
+    expect(a).toContain("<code>&lt;style&gt;</code>");
+    expect(a).toContain(" b");
+    expect(a).not.toContain("<style>");
+    expect(mdParse("`<b>` after")).toBe("<p><code>&lt;b&gt;</code> after</p>\n");
+  });
 });

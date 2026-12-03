@@ -118,6 +118,17 @@ describe("outbox", () => {
     expect(r.body.messages).toHaveLength(2); expect(r.body.text).toMatch(/^agentnet: 2 messages\n/); expect(Date.now() - t0).toBeLessThan(2000);
     await call("sre-1", "POST", "/ack", { ids: [r.body.messages[1].id] }); // leave "wake up" queued for the held test below
   });
+  test("a second hello from the same session with a newer plugin updates the row (the old-plugin banner clears)", async () => {
+    await call("web-dev-1", "POST", "/hello", { session: "s-plug", pid: 4242 }); // a plugin that predates the version report
+    const row = () => st.live().find((s) => s.name === "web-dev-1")!;
+    expect(row().plugin ?? null).toBeNull();
+    await call("web-dev-1", "POST", "/hello", { session: "s-plug", pid: 4242, plugin: cfg.VERSION }); // after /reload-plugins or a re-hello
+    expect(row().plugin).toBe(cfg.VERSION);
+    await call("web-dev-1", "POST", "/hello", { session: "s-plug", pid: 4242, plugin: "0.0.1" }); // a reload onto another copy
+    expect(row().plugin).toBe("0.0.1");
+    await call("web-dev-1", "POST", "/hello", { session: "s-plug", pid: 4242, plugin: cfg.VERSION }); // and back: a version this session reported before
+    expect(row().plugin).toBe(cfg.VERSION);
+  });
   test("owner chat via the plugin: hello caps marks it able; a push wakes the long-poll and rides in `owner` once", async () => {
     const op = await import("./ownerPlugin"); op.ownerReset();
     await call("backend-1", "POST", "/hello", { session: "s-own", caps: ["owner-chat"] });

@@ -116,6 +116,7 @@ button.agc:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .ac-md .md-ch .cx-lang{margin-left:auto}
 .ac-md .md-copy{display:inline-flex;align-items:center;gap:5px;min-height:26px;border-radius:7px}
 .ac-md .md-copy.ok{color:var(--on)}
+.ac-md .md-code pre::-webkit-scrollbar-corner{background:transparent}
 .ac-md .md-code pre{max-height:none;padding:10px 0;overflow-x:auto;overflow-y:hidden;tab-size:2}
 .ac-md .md-code pre code{display:block;width:max-content;min-width:100%;font:500 12.5px/1.6 var(--mono)}
 .ac-md .md-code .cx-ln{display:block;padding:0 14px;white-space:pre}
