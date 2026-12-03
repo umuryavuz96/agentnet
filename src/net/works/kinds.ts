@@ -1,0 +1,134 @@
+// The one list of work kinds (docs/plans/sidekick-architecture.md 4.1). The tool schema (plugin/hooks/register.ts, written by
+// scripts/sync-kinds.ts), the validation, the route answers and the web renderers read it. No kind name is typed anywhere else.
+// Types and pure functions only: the web may import this file.
+import type { Status } from "./model";
+
+/** The subset of JSON Schema the kinds use. `validate` reads exactly these keys. */
+export interface JsonSchema {
+  type?: "object" | "array" | "string" | "number" | "integer" | "boolean";
+  properties?: Record<string, JsonSchema>; required?: string[];
+  items?: JsonSchema; minItems?: number; maxItems?: number;
+  minLength?: number; maxLength?: number; enum?: string[]; description?: string;
+}
+/** One failing path of a refused payload: the agent can fix its call from it. */
+export interface FieldError { path: string; rule: string; message: string }
+export type DraftItem = { id: string } & Record<string, unknown>;
+/** What a draft holds. `body` is used by the text kind only. */
+export interface Content { items: DraftItem[]; meta: Record<string, unknown>; body: string | null }
+
+export interface KindDef {
+  id: string;
+  label: string;
+  /** an icon name of web/src/ui/icons */
+  icon: string;
+  /** who creates one: the agent with work_draft open, or the owner (a suggestion's Yes) and work_draft track */
+  opens: "agent" | "owner";
+  /** the shape work_draft must send ({items, meta, body}); null for tracked */
+  content: JsonSchema | null;
+  states: Status[];
+  labels?: Partial<Record<Status, string>>;
+  /** a rule the schema cannot say (a table row's cell count) */
+  check?: (c: Content) => FieldError[];
+  /** a minimal valid open call, sent back with every refusal */
+  example: Record<string, unknown> | null;
+}
+
+export const MAX_ITEMS = 60, MAX_ITEM_BYTES = 4096, MAX_ACTIONS = 4, MAX_BODY = 16000;
+const DRAFT_STATES: Status[] = ["open", "waiting", "edited", "acting", "done", "failed", "closed"];
+const s = (description?: string, extra: JsonSchema = {}): JsonSchema => ({ type: "string", ...(description ? { description } : {}), ...extra });
+const text1 = (description: string, max = 2000): JsonSchema => s(description, { minLength: 1, maxLength: max });
+const list = (item: JsonSchema, min = 1, max = MAX_ITEMS): JsonSchema => ({ type: "array", minItems: min, maxItems: max, items: item });
+const obj = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({ type: "object", properties, ...(required.length ? { required } : {}) });
+const id = s("stable item id: 1 to 40 letters, digits, - _ .");
+
+export const KINDS: KindDef[] = [
+  { id: "tracked", label: "Work", icon: "target", opens: "owner", content: null, states: ["open", "done", "closed"], labels: { closed: "Paused" }, example: null },
+  { id: "tickets", label: "Tickets", icon: "ticket", opens: "agent", states: DRAFT_STATES,
+    content: obj({ items: list(obj({ id, title: text1("ticket title", 200), description: s("ticket text"), type: s("story, bug, task, ..."), points: { type: "number" }, parent: s("parent key") }, ["title"])),
+      meta: obj({ project: s("tracker project key") }) }, ["items"]),
+    example: { op: "open", kind: "tickets", title: "Sign-in tickets", items: [{ id: "t1", title: "Add the sign-in page" }] } },
+  { id: "checklist", label: "Checklist", icon: "check", opens: "agent", states: DRAFT_STATES,
+    content: obj({ items: list(obj({ id, text: text1("the line", 500), done: { type: "boolean" } }, ["text"])) }, ["items"]),
+    example: { op: "open", kind: "checklist", title: "Release checks", items: [{ id: "c1", text: "Tests pass" }] } },
+  { id: "table", label: "Table", icon: "table", opens: "agent", states: DRAFT_STATES,
+    content: obj({ meta: obj({ columns: { type: "array", minItems: 1, maxItems: 8, items: text1("column name", 60) } }, ["columns"]),
+      items: list(obj({ id, cells: { type: "array", items: s() } }, ["cells"])) }, ["meta", "items"]),
+    check: (c) => {
+      const n = Array.isArray(c.meta.columns) ? c.meta.columns.length : 0;
+      return c.items.flatMap((r, k) => (Array.isArray(r.cells) && r.cells.length !== n ? [{ path: `items[${k}].cells`, rule: "columns", message: `items[${k}].cells: ${n} cells, one per column` }] : []));
+    },
+    example: { op: "open", kind: "table", title: "Ports", meta: { columns: ["Service", "Port"] }, items: [{ id: "r1", cells: ["web", "4100"] }] } },
+  { id: "text", label: "Text", icon: "text", opens: "agent", states: DRAFT_STATES,
+    content: obj({ body: text1("the text", MAX_BODY), meta: obj({ format: s("what it is", { enum: ["message", "commit", "brief", "post"] }), to: s("who it goes to") }) }, ["body"]),
+    example: { op: "open", kind: "text", title: "Release note", body: "..." } },
+  { id: "review", label: "Review", icon: "review", opens: "agent", states: DRAFT_STATES,
+    content: obj({ meta: obj({ pr: text1("the pull request's full address", 300), what: s("what the change does"), why: s("why"), suggested: s("your verdict", { enum: ["comment", "changes", "approve"] }) }, ["pr"]),
+      items: list(obj({ id, kind: s("finding kind", { enum: ["bug", "question", "nit"] }), text: text1("the finding"), file: s("path"), line: { type: "integer" } }, ["kind", "text"]), 0, 20) }, ["meta"]),
+    example: { op: "open", kind: "review", title: "Review of the sign-in change", meta: { pr: "https://github.com/o/r/pull/1" }, items: [{ id: "f1", kind: "bug", text: "..." }] } },
+];
+/** Old kind names the tool still takes. */
+export const KIND_ALIASES: Record<string, string> = { draft: "text" };
+export const kindById = (k: string): KindDef | null => KINDS.find((x) => x.id === (KIND_ALIASES[k] ?? k)) ?? null;
+/** The kinds an agent opens with work_draft open, then the aliases: the tool's enum. */
+export const openKinds = () => [...KINDS.filter((k) => k.opens === "agent").map((k) => k.id), ...Object.keys(KIND_ALIASES)];
+export const isDraftKind = (k: string) => kindById(k)?.opens === "agent";
+
+const typeOk = (t: JsonSchema["type"], v: unknown) =>
+  t === "object" ? !!v && typeof v === "object" && !Array.isArray(v) : t === "array" ? Array.isArray(v) : t === "integer" ? Number.isInteger(v) : t === "number" ? typeof v === "number" && Number.isFinite(v) : !t || typeof v === t;
+
+/** Checks a value against the subset of JSON Schema above. One error per failing path. Pure. */
+export function validate(sc: JsonSchema, v: unknown, path = ""): FieldError[] {
+  const at = (p: string) => (path ? `${path}.${p}` : p), here = path || "(root)";
+  if (!typeOk(sc.type, v)) return [{ path: here, rule: "type", message: `${here}: a${sc.type === "array" || sc.type === "object" || sc.type === "integer" ? "n" : ""} ${sc.type}` }];
+  const out: FieldError[] = [];
+  if (typeof v === "string") {
+    if (sc.minLength !== undefined && v.trim().length < sc.minLength) out.push({ path: here, rule: "required", message: `${here}: ${sc.minLength} to ${sc.maxLength ?? "any"} characters` });
+    if (sc.maxLength !== undefined && v.length > sc.maxLength) out.push({ path: here, rule: "maxLength", message: `${here}: at most ${sc.maxLength} characters` });
+    if (sc.enum && !sc.enum.includes(v)) out.push({ path: here, rule: "enum", message: `${here}: one of ${sc.enum.join(", ")}` });
+  }
+  if (Array.isArray(v)) {
+    if (sc.minItems !== undefined && v.length < sc.minItems) out.push({ path: here, rule: "minItems", message: `${here}: at least ${sc.minItems}` });
+    if (sc.maxItems !== undefined && v.length > sc.maxItems) out.push({ path: here, rule: "maxItems", message: `${here}: at most ${sc.maxItems}` });
+    if (sc.items) v.forEach((x, k) => out.push(...validate(sc.items!, x, `${path}[${k}]`)));
+  }
+  if (sc.type === "object" && v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    for (const r of sc.required ?? []) {
+      const x = o[r];
+      if (x === undefined || x === null || (typeof x === "string" && !x.trim())) {
+        const p = sc.properties?.[r], range = p?.minLength !== undefined ? `: ${p.minLength} to ${p.maxLength} characters` : p?.minItems ? `: at least ${p.minItems}` : " is required";
+        out.push({ path: at(r), rule: "required", message: `${at(r)}${range}` });
+      }
+    }
+    for (const [k, p] of Object.entries(sc.properties ?? {})) if (o[k] !== undefined && o[k] !== null && !(sc.required?.includes(k) && typeof o[k] === "string" && !(o[k] as string).trim())) out.push(...validate(p, o[k], at(k)));
+  }
+  return out;
+}
+
+/** The failing paths of a kind's content; empty when it passes. */
+export function checkContent(kind: KindDef, c: Content): FieldError[] {
+  if (!kind.content) return [{ path: "kind", rule: "opens", message: `kind ${kind.id} is not opened with work_draft open (use op track)` }];
+  const errs = validate(kind.content, { items: c.items, meta: c.meta, ...(c.body !== null ? { body: c.body } : {}) });
+  return errs.length ? errs : kind.check?.(c) ?? [];
+}
+
+/** The content an open call carries. The old kind `draft` is read as `text`: its body is `body`, else `meta.body`, else the
+ *  items' text joined. That is the call root made the day the panel stayed empty, and it now draws. */
+export function contentOf(kind: KindDef, b: Record<string, unknown>, items: DraftItem[]): Content {
+  const meta = b.meta && typeof b.meta === "object" && !Array.isArray(b.meta) ? { ...(b.meta as Record<string, unknown>) } : {};
+  if (kind.id !== "text") return { items, meta, body: null };
+  const body = typeof b.body === "string" ? b.body : typeof meta.body === "string" ? meta.body : items.length ? items.map((i) => String(i.text ?? "")).join("\n\n") : null;
+  delete meta.body;
+  return { items: [], meta, body };
+}
+
+/** One line per field of a schema, `*` for required: what the tool's description shows for a kind. Pure. */
+export function shapeOf(sc: JsonSchema): string {
+  if (sc.type === "array") return `[${sc.items ? shapeOf(sc.items) : ""}]`;
+  if (sc.type !== "object") return sc.enum ? sc.enum.join("|") : (sc.type ?? "");
+  const req = new Set(sc.required ?? []);
+  return `{${Object.entries(sc.properties ?? {}).map(([k, p]) => `${k}${req.has(k) ? "*" : ""}${p.type === "object" || p.type === "array" || p.enum ? `: ${shapeOf(p)}` : ""}`).join(", ")}}`;
+}
+/** The kinds the agent tool offers and the content each takes. plugin/hooks/register.ts holds a copy (scripts/sync-kinds.ts writes
+ *  it; the plugin cannot import server files at run time); kinds.test.ts keeps them equal. */
+export const toolKinds = (): Record<string, string> => Object.fromEntries(KINDS.filter((k) => k.content).map((k) => [k.id, shapeOf(k.content!)]));

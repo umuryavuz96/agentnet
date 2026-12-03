@@ -52,6 +52,8 @@ export const ownerItems = (name: string): OwnerItem[] => { ensure(); return [...
 export const CUT_TTL = 10_000;
 /** Send now twice within this is one click: the second would end the turn that answers the message. */
 export const CUT_GAP = 3_000;
+/** After Send now's row is taken the rest stay held until the turn that answers it has run; this long at most if none starts. */
+export const GO_TURN_WAIT = 60_000;
 let waker: (name: string) => void = () => {};
 let onTake: (name: string, items: OwnerItem[]) => void = () => {};
 /** Told of every item handed to the plugin (the chat's send list dates it again, so a long hold is still matched to its line). */
@@ -59,6 +61,20 @@ export const setOwnerOnTake = (fn: (name: string, items: OwnerItem[]) => void) =
 let busyOf: (name: string) => boolean = () => false;
 /** Does this agent's turn run now? Set by the chat routes, which know the agent's row. */
 export const setOwnerBusy = (fn: (name: string) => boolean) => { const was = busyOf; busyOf = fn; return was; };
+let turnsOf: (name: string) => number = () => 0;
+/** How many turns this agent has begun. Set by the chat routes, which know the agent's row. */
+export const setOwnerTurns = (fn: (name: string) => number) => { const was = turnsOf; turnsOf = fn; return was; };
+// Send now ends the turn, and the agent is idle for a moment before the turn that answers the sent row begins. The other held rows
+// must not leave in that moment (live 2026-12-03: they went to Claude Code's own queue, out of the page and past Cancel).
+const goTook = new Map<string, { turns: number; at: number }>(); // agent name -> turn count and time when a Send now row was taken
+/** Does a turn run, or is the turn that answers a Send now still to come? */
+function busy(name: string, now = Date.now()) {
+  if (busyOf(name)) return true;
+  const g = goTook.get(name);
+  if (g && turnsOf(name) === g.turns && now - g.at < GO_TURN_WAIT) return true;
+  goTook.delete(name);
+  return false;
+}
 
 export const setOwnerWaker = (fn: (name: string) => void) => { const was = waker; waker = fn; return was; };
 /** A hello that can take owner chat wakes the poll for what waited. */
@@ -67,10 +83,10 @@ export const ownerCapable = (name: string) => capable.has(name);
 /** A retry (same nonce) replaces the item that still waits, so it arrives once. */
 export function ownerPush(name: string, item: OwnerItem) { ensure(); queue.set(name, [...(queue.get(name) ?? []).filter((i) => !item.nonce || i.nonce !== item.nonce), item]); save(name); waker(name); }
 /** The items the plugin may take now: all of them between turns, only Send now's during one. */
-const open = (name: string) => { ensure(); const l = queue.get(name) ?? []; return busyOf(name) ? l.filter((i) => i.go) : l; };
+const open = (name: string, now = Date.now()) => { ensure(); const l = queue.get(name) ?? []; return busy(name, now) ? l.filter((i) => i.go) : l; };
 export const ownerHas = (name: string) => open(name).length > 0;
 /** Items held back for the running turn: the queue above the composer. */
-export const ownerHeld = (name: string): OwnerItem[] => (ensure(), busyOf(name) ? (queue.get(name) ?? []).filter((i) => !i.go) : []);
+export const ownerHeld = (name: string): OwnerItem[] => (ensure(), busy(name) ? (queue.get(name) ?? []).filter((i) => !i.go) : []);
 /** Is this nonce held back (not yet handed to the plugin)? */
 export const ownerIsHeld = (name: string, nonce: string) => ownerHeld(name).some((i) => i.nonce === nonce);
 /** Take a held item out for good: the agent never gets it. False = it is not held (gone to the plugin already). */
@@ -100,10 +116,11 @@ export function cutTurn(name: string, id: string, turn: string, now = Date.now()
 }
 export const cutLately = (name: string, now = Date.now()) => now - (lastCut.get(name) ?? -Infinity) < CUT_GAP;
 export function ownerTakeCut(name: string, now = Date.now()): string | null { const c = cuts.get(name); cuts.delete(name); return c && now - c.at < CUT_TTL ? c.turn : null; }
-export function ownerTake(name: string): OwnerItem[] {
+export function ownerTake(name: string, now = Date.now()): OwnerItem[] {
   if (!capable.has(name)) return [];
-  const take = open(name), l = queue.get(name) ?? [];
+  const take = open(name, now), l = queue.get(name) ?? [];
   if (!take.length) return take;
+  if (take.length < l.length) goTook.set(name, { turns: turnsOf(name), at: now }); // Send now's rows: the rest wait for the answer
   if (take.length === l.length) queue.delete(name); else queue.set(name, l.filter((i) => !take.includes(i)));
   save(name); tookAll(name, take); onTake(name, take);
   return take;
@@ -111,4 +128,4 @@ export function ownerTake(name: string): OwnerItem[] {
 /** Tests only. */
 export function ownerReset() { ownerForget(); }
 /** A service restart, as far as memory goes: everything above is forgotten, the database keeps the queue. Tests only. */
-export function ownerForget() { queue.clear(); capable.clear(); abortable.clear(); cuts.clear(); lastCut.clear(); taken.clear(); loaded = false; }
+export function ownerForget() { goTook.clear(); queue.clear(); capable.clear(); abortable.clear(); cuts.clear(); lastCut.clear(); taken.clear(); loaded = false; }

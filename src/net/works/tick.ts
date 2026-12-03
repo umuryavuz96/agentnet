@@ -6,6 +6,7 @@ import { live, onPatch } from "../store";
 import { sourcesFor } from "../sources/index";
 import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
 import { scanAnchors } from "./anchors";
+import { draftNeeded, sweepDrafts } from "./drafts";
 import { extractChat } from "./extract";
 import { chatsOf, getCursor, setCursor, worksOfChat, type Cursor } from "./store";
 
@@ -26,7 +27,7 @@ export function processChat(agentId: string, read: ChatReader, sources: Source[]
     const chat = read(agentId);
     if (!chat) return;
     const fresh = after(chat.items, getCursor(agentId, "anchors"), since);
-    if (fresh.length) { scanAnchors(chat.agent, fresh, sources); mark(agentId, "anchors", fresh); }
+    if (fresh.length) { scanAnchors(chat.agent, fresh, sources); draftNeeded(chat.agent.name, fresh); mark(agentId, "anchors", fresh); }
     for (const wid of worksOfChat(agentId)) {
       const what = `extract:${wid}`, cur = getCursor(agentId, what);
       let todo: AnchorItem[];
@@ -61,7 +62,7 @@ export const liveReader: ChatReader = (agentId) => {
   return { agent: { id: s.id, name: s.name, project: s.project, branch: null }, items: h.p.items.map(asItem).filter((x): x is AnchorItem => x !== null) };
 };
 
-const DEBOUNCE_MS = 5_000, TICK_MS = 60_000;
+const DEBOUNCE_MS = 5_000, TICK_MS = 60_000, SWEEP_MS = 10_000;
 let started = false;
 /** Starts the triggers once. Called once by the routes module. */
 export function startWorksTick(now = Date.now()) {
@@ -77,4 +78,6 @@ export function startWorksTick(now = Date.now()) {
     }
   });
   setInterval(() => { for (const s of live()) go(s.id); }, TICK_MS).unref?.();
+  // the 60 s rule and gone agents (docs/plans/sidekick-architecture.md 4.2): checked every 10 s
+  setInterval(() => { try { sweepDrafts(); } catch { /* the next sweep tries again */ } }, SWEEP_MS).unref?.();
 }

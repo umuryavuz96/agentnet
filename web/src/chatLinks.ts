@@ -25,6 +25,8 @@ export interface KnownLink {
 export interface LinkMeta extends Partial<Omit<Card, "title">> { title?: string; icon?: string; mcp?: boolean }
 
 /** The address the page asks for a person's picture: the service's own copy, never the third-party host (src/net/avatars.ts). */
+/** True for the address `avatarSrc` makes: the service's own picture route and nothing else (md.ts lets only this src through). */
+export const isAvatarSrc = (src: string) => /^(?:\/[\w./-]*)?v1\/panel\/avatar\?url=[\w%.~!*'()-]+$/.test(src);
 export const avatarSrc = (picture: string) => `${typeof location === "undefined" ? "/" : new URL("./", location.href).pathname}v1/panel/avatar?url=${encodeURIComponent(picture)}`;
 /** Up to two capitals of a name: "Sam Doe" is "SD", "sam" is "S". */
 export const initials = (name: string) => [...name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]!)].join("").toUpperCase();

@@ -127,6 +127,7 @@ describe("export-legacy (rollback)", () => {
     store._reset(); // drop the queued events: this test writes no events
     d.run("UPDATE messages SET state = 'read' WHERE id = 1");
     d.close();
+    useDatabase(new Database(":memory:")); store._reset(); // never leave the closed handle as the active DB: later files in the same process would hit it
     writeFileSync(join(to2, "trails", "c.md"), "# c\n");
     const sc = new Database(join(to2, "data", "agent-scores.db"));
     sc.run("UPDATE agent_scores SET owner_rounds = 7 WHERE id = 1");

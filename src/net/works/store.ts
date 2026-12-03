@@ -2,20 +2,24 @@
 import { db } from "../../core/db";
 import { ensureSchema as storeSchema } from "../store";
 import { ensureWorksSchema } from "./schema";
-import { type Anchor, type Item, type ItemBy, type Ref, type Suggestion, type SuggestionState, type Work, type WorkState, type WorkView } from "./model";
+import { type Anchor, type Item, type ItemBy, type Ref, type Status, type Suggestion, type SuggestionState, type Work, type WorkState, type WorkView } from "./model";
 import type { Source } from "../sources/types";
 import { tabsFor } from "./views";
 
 export function ensureSchema() { storeSchema(); ensureWorksSchema(); }
 
-interface WorkRow { id: number; title: string; state: WorkState; project: string | null; pinned: number; created_at: number; updated_at: number; done_at: number | null; merged_into: number | null }
-const workOf = (r: WorkRow): Work => ({ id: r.id, title: r.title, state: r.state, project: r.project, pinned: !!r.pinned, createdAt: r.created_at, updatedAt: r.updated_at, doneAt: r.done_at, mergedInto: r.merged_into });
+interface WorkRow { id: number; title: string; status: Status; project: string | null; pinned: number; created_at: number; updated_at: number; done_at: number | null; merged_into: number | null }
+/** The old three-word state the page still reads, from the one status (works.state is no longer read). */
+const STATE_OF: Record<Status, WorkState> = { open: "active", waiting: "active", edited: "active", acting: "active", failed: "active", closed: "paused", done: "done" };
+const workOf = (r: WorkRow): Work => ({ id: r.id, title: r.title, state: STATE_OF[r.status] ?? "active", project: r.project, pinned: !!r.pinned, createdAt: r.created_at, updatedAt: r.updated_at, doneAt: r.done_at, mergedInto: r.merged_into });
 interface ItemRow { id: number; work_id: number; kind: string; text: string; data_json: string; state: string | null; ref_json: string; replaces: number | null; by: ItemBy; at: number }
 const itemOf = (r: ItemRow): Item => ({ id: r.id, workId: r.work_id, kind: r.kind, text: r.text, data: JSON.parse(r.data_json), state: r.state, ref: JSON.parse(r.ref_json), replaces: r.replaces, by: r.by, at: r.at });
 
-export function createWork(title: string, project: string | null, now = Date.now()): Work {
+/** Inserts a work row with the column's default status; status.ts `created` sets its first status. `kind` and `agent`: a draft's. */
+export function createWork(title: string, project: string | null, now = Date.now(), o: { kind?: string; agent?: string | null; parent?: number | null } = {}): Work {
   ensureSchema();
-  const r = db().query("INSERT INTO works (title, state, project, created_at, updated_at) VALUES (?, 'active', ?, ?, ?) RETURNING *").get(title, project, now, now) as WorkRow;
+  const r = db().query("INSERT INTO works (title, state, project, created_at, updated_at, kind, agent, parent) VALUES (?, 'active', ?, ?, ?, ?, ?, ?) RETURNING *")
+    .get(title, project, now, now, o.kind ?? "tracked", o.agent ?? null, o.parent ?? null) as WorkRow;
   return workOf(r);
 }
 export const workById = (id: number): Work | null => { ensureSchema(); const r = db().query("SELECT * FROM works WHERE id = ?").get(id) as WorkRow | null; return r ? workOf(r) : null; };
@@ -28,7 +32,8 @@ export function workFolder(workId: number): string | null {
      WHERE w.work_id = ? AND a.project IS NOT NULL ORDER BY w.at DESC LIMIT 1`).get(workId) as { project: string } | null;
   return r?.project ?? null;
 }
-export const listWorks = (): Work[] => { ensureSchema(); return (db().query("SELECT * FROM works WHERE merged_into IS NULL ORDER BY pinned DESC, updated_at DESC").all() as WorkRow[]).map(workOf); };
+/** The works of the list. `kind`: only that kind (the Works page reads tracked works until the web reads heads of every kind). */
+export const listWorks = (kind?: string): Work[] => { ensureSchema(); return (db().query(`SELECT * FROM works WHERE merged_into IS NULL ${kind ? "AND kind = ?" : ""} ORDER BY pinned DESC, updated_at DESC`).all(...(kind ? [kind] : [])) as WorkRow[]).map(workOf); };
 
 export interface NewItem { kind: string; text: string; ref: Ref; by: ItemBy; data?: Record<string, unknown>; state?: string | null; replaces?: number | null; at?: number }
 /** Appends one line. `ref` is required: no line without a source. Touches the work's updated time. */
@@ -104,12 +109,12 @@ export const getCursor = (agentId: string, what: string): Cursor | null => {
 };
 export const setCursor = (agentId: string, what: string, c: Cursor) => { ensureSchema(); db().run("INSERT OR REPLACE INTO work_cursors (agent_id, what, item_id, at) VALUES (?, ?, ?, ?)", [agentId, what, c.item, c.at]); };
 
-export function patchWork(id: number, p: { title?: string; pinned?: boolean; state?: WorkState }, now = Date.now()): Work | null {
+/** Title and pin. A status move goes through status.ts setStatus. */
+export function patchWork(id: number, p: { title?: string; pinned?: boolean }, now = Date.now()): Work | null {
   ensureSchema();
   const w = workById(id);
   if (!w) return null;
-  const state = p.state ?? w.state, doneAt = state === "done" ? (w.state === "done" ? w.doneAt : now) : null;
-  db().run("UPDATE works SET title = ?, pinned = ?, state = ?, done_at = ?, updated_at = ? WHERE id = ?", [p.title ?? w.title, (p.pinned ?? w.pinned) ? 1 : 0, state, doneAt, now, id]);
+  db().run("UPDATE works SET title = ?, pinned = ?, updated_at = ? WHERE id = ?", [p.title ?? w.title, (p.pinned ?? w.pinned) ? 1 : 0, now, id]);
   return workById(id);
 }
 /** Moves every line, chat and key of `from` into `into`; `from` stays as a record with merged_into set. */

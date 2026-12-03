@@ -14,9 +14,10 @@ import { answerSuggestion } from "./anchors";
 import type { Source } from "../sources/types";
 import type { Footer, ItemView, ItemsAnswer, ProjectSource, RefAnswer, RefMake, SectionInfo, StepLine, WorkSuggestEvent } from "./api";
 import { graphRoutes } from "./graph";
-import type { Item, Selector, WorkState } from "./model";
+import type { Item, Selector, Status, WorkState } from "./model";
 import { picturesRoutes } from "./picturesRoutes";
-import { draftIds, draftRoutes } from "./drafts";
+import { draftRoutes } from "./drafts";
+import { Refused, setStatus, workHead } from "./status";
 import { refKinds } from "./refs";
 import { ensureWorksSchema } from "./schema";
 import { chatsOf, currentItems, listWorks, makeRef, mayReadRef, mergeWork, openSuggestions, patchWork, refById, splitWork, workById, workFolder, workView, type StoredRef } from "./store";
@@ -27,6 +28,7 @@ const pageRef = ({ cropPath: _file, ...r }: StoredRef) => r;
 const notFound = (c: Context) => problem(c, 404, "Not Found", "no such work");
 const bad = (c: Context, why: string) => problem(c, 400, "Bad Request", why);
 const STATES: WorkState[] = ["active", "paused", "done"];
+const STATUS_OF: Record<WorkState, Status> = { active: "open", paused: "closed", done: "done" };
 
 /** Now is the active step of the agent's open job, Next the first pending one. Read live: no model call. */
 export function nowNext(job: Job | null, agent: string): { now: StepLine | null; next: StepLine | null } {
@@ -51,7 +53,9 @@ export function worksRoutes(api: Hono<Env>) {
   startWorksTick();
   const P = "/agentnet-panel";
 
-  api.get(`${P}/works`, (c) => { const drafts = draftIds(); return c.json({ works: listWorks().filter((w) => !drafts.has(w.id)).map((w) => workView(w, sourcesFor(workFolder(w.id)))), suggestions: openSuggestions().map(suggestEvent) }); });
+  // `works`: the tracked works as the Works page lists them; `heads`: the head of every work of every kind (drafts too), the one
+  // store the page's chips, header and Sidekick panel read (docs/plans/sidekick-architecture.md 5)
+  api.get(`${P}/works`, (c) => c.json({ works: listWorks("tracked").map((w) => workView(w, sourcesFor(workFolder(w.id)))), heads: listWorks().map((w) => workHead(w.id)).filter((h) => h !== null), suggestions: openSuggestions().map(suggestEvent) }));
   api.get(`${P}/works/usage`, (c) => c.json(footer()));
   api.post(`${P}/works/suggestions/:id{[0-9]+}/:op{yes|no|undo}`, (c) => {
     const op = c.req.param("op") as "yes" | "no" | "undo";
@@ -67,7 +71,14 @@ export function worksRoutes(api: Hono<Env>) {
     if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 200)) return bad(c, "title: 1 to 200 characters");
     if (b.pinned !== undefined && typeof b.pinned !== "boolean") return bad(c, "pinned: true or false");
     if (b.state !== undefined && !STATES.includes(b.state as WorkState)) return bad(c, "state: active, paused or done");
-    const w = patchWork(Number(c.req.param("id")), { title: (b.title as string | undefined)?.trim(), pinned: b.pinned as boolean | undefined, state: b.state as WorkState | undefined });
+    const id = Number(c.req.param("id"));
+    if (!workById(id)) return notFound(c);
+    // Mark done, Pause, Reopen: the old state words name a status move, checked by the transition table
+    if (b.state !== undefined && b.state !== workById(id)!.state) {
+      try { setStatus(id, STATUS_OF[b.state as WorkState], "owner", `marked ${b.state}`); }
+      catch (e) { if (e instanceof Refused) return problem(c, e.status, "Conflict", e.message, e.extra); throw e; }
+    }
+    const w = patchWork(id, { title: (b.title as string | undefined)?.trim(), pinned: b.pinned as boolean | undefined });
     return w ? c.json({ work: workView(w, sourcesFor(workFolder(w.id))) }) : notFound(c);
   });
   api.post(`${P}/works/:id{[0-9]+}/:op{merge|split}`, async (c) => {
@@ -91,7 +102,8 @@ export function worksRoutes(api: Hono<Env>) {
       .map((k) => ({ kind: k.id, label: k.label, order: k.order ?? 100, open: k.open ?? [] })).sort((a, b) => a.order - b.order);
     let nn: { now: StepLine | null; next: StepLine | null } = { now: null, next: null };
     for (const ch of chatsOf(w.id).reverse()) { const s = get(ch.agentId); if (!s) continue; const r = nowNext(openJob(s), s.name); if (r.now || r.next) { nn = r; break; } }
-    const answer: ItemsAnswer = { work: workView(w, sources), sections, items: currentItems(w.id).filter((i) => !tabOnly.has(i.kind)).map(itemView), now: nn.now, next: nn.next, footer: footer(w.id, sources) };
+    const drafts = (db().query("SELECT id FROM works WHERE parent = ? ORDER BY id").all(w.id) as { id: number }[]).map((r) => workHead(r.id, sources)!).filter(Boolean);
+    const answer: ItemsAnswer = { work: workView(w, sources), drafts, sections, items: currentItems(w.id).filter((i) => !tabOnly.has(i.kind)).map(itemView), now: nn.now, next: nn.next, footer: footer(w.id, sources) };
     return c.json(answer);
   });
 

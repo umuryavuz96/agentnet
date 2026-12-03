@@ -3,6 +3,10 @@
 // Types only, no runtime import: the web imports this file. The tables are in schema.ts.
 
 export type WorkState = "active" | "paused" | "done";
+/** The one lifecycle state of a work (docs/plans/sidekick-architecture.md 4.2). Only status.ts writes it. */
+export type Status = "open" | "waiting" | "edited" | "acting" | "done" | "failed" | "closed";
+/** Who moved a status. */
+export type By = "owner" | "agent" | "service";
 export interface Work { id: number; title: string; state: WorkState; project: string | null; pinned: boolean; createdAt: number; updatedAt: number; doneAt: number | null; mergedInto: number | null }
 /** A known key that joins a chat to a work. Unique on (source, kind, key). */
 export interface Anchor { workId: number; source: string; kind: string; key: string; ref: Ref; at: number }

@@ -7,7 +7,7 @@ import Icon from "../../../ui/Icon.vue";
 import Skel from "../../../ui/Skel.vue";
 import { ago as agoS } from "../../../ui/api";
 import { readItems } from "../../../works/detail";
-import { refer } from "../../../works/refer";
+import { REFER_LABEL, referFrom, vRefer } from "../../../works/referMenu";
 import type { ItemView } from "../../../works/view";
 import { approvePlan, codeNodeRef, decisionsFor, readGraph, type GraphAnswer } from "./graphApi";
 import { focusOf, graphModel, loadElk, place, type LNode, type Placed } from "./graphLayout";
@@ -71,7 +71,7 @@ function pickItem(n: number) {
   const nodeId = i.on === "node" ? i.ref : model.value?.edges.find((e) => e.id === i.ref)?.from ?? null;
   sel.value = nodeId;
 }
-const referNode = (n: Pick<LNode, "name" | "file" | "line" | "endLine">) => void refer(codeNodeRef(props.workId, n, version.value, data.value?.at ?? Date.now()));
+const nodeRef = (n: Pick<LNode, "name" | "file" | "line" | "endLine">) => () => codeNodeRef(props.workId, n, version.value, data.value?.at ?? Date.now());
 async function approve() {
   busy.value = true;
   const p = await approvePlan(props.workId);
@@ -130,8 +130,8 @@ defineExpose({ reload: load });
           <g v-for="e in placed.edges" :key="e.id" :class="['gv-edge', e.look]">
             <path :d="path(e.points)" :marker-end="e.look === 'plain' ? 'url(#gv-arrow)' : 'url(#gv-arrow-bad)'" />
           </g>
-          <g v-for="n in placed.nodes" :key="n.id" :class="['gv-node', n.look, { on: sel === n.id }]" :transform="`translate(${n.x},${n.y})`" role="button" tabindex="0"
-             :aria-label="`${n.name}, ${n.sub}${n.n ? `, difference ${n.n}` : ''}`" @click="sel = sel === n.id ? null : n.id" @keydown.enter.prevent="sel = n.id" @contextmenu.prevent="referNode(n)">
+          <g v-for="n in placed.nodes" :key="n.id" v-refer="nodeRef(n)" :class="['gv-node', n.look, { on: sel === n.id }]" :transform="`translate(${n.x},${n.y})`" role="button" tabindex="0"
+             :aria-label="`${n.name}, ${n.sub}${n.n ? `, difference ${n.n}` : ''}`" @click="sel = sel === n.id ? null : n.id" @keydown.enter.prevent="sel = n.id" @contextmenu="sel = n.id">
             <rect :width="n.w" :height="n.h" rx="8" />
             <text class="gv-nm" x="12" y="19">{{ n.name }}</text>
             <text class="gv-sub" x="12" y="35">{{ n.sub }}</text>
@@ -149,11 +149,11 @@ defineExpose({ reload: load });
       </div>
 
       <section v-if="selNode" class="gv-detail" :aria-label="`${selNode.name} detail`">
-        <header class="gv-dh">
+        <header v-refer="nodeRef(selNode)" class="gv-dh">
           <span v-if="selNode.n" class="gv-n num" :data-d="selNode.look === 'missing' ? 'missing' : 'unplanned'">{{ selNode.n }}</span>
           <h3 class="gv-dn">{{ selNode.name }}</h3>
           <span :class="['gv-tag', selNode.look]">{{ selNode.sub }}</span>
-          <button type="button" class="gv-btn" @click="referNode(selNode)"><Icon name="message" :size="14" />Refer in chat</button>
+          <button type="button" class="gv-btn" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="14" />{{ REFER_LABEL }}</button>
         </header>
         <p v-if="selItem" class="gv-dline">{{ selItem.diff === "missing" ? `${selItem.label}: in the plan you approved, not in the code yet.` : `${selItem.label}: the code has it, the plan does not.` }}</p>
         <div v-if="selNode.file" class="gv-dsec">

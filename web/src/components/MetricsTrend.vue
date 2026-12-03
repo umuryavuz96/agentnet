@@ -86,8 +86,8 @@ const KEYS = Object.keys(M) as Key[];
 .mt-wrap{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;padding:12px 20px 16px;align-content:start}
 .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
 .bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;min-width:0}
-.seg{display:inline-grid;grid-auto-flow:column;gap:2px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--track);max-width:100%;overflow-x:auto}
-.seg button{min-height:44px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:600 12px/1 var(--body);cursor:pointer;white-space:nowrap}
+.seg{--an-inset2:3px;display:inline-grid;grid-auto-flow:column;gap:2px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--track);max-width:100%;overflow-x:auto}
+.seg button{min-height:44px;padding:0 12px;border:0;border-radius:var(--an-r-in2,8px);background:transparent;color:var(--muted);font:600 12px/1 var(--body);cursor:pointer;white-space:nowrap}
 .seg button.on{background:color-mix(in srgb,var(--ink) 13%,transparent);color:var(--ink)}.seg button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
 .note{margin:0;color:var(--muted);font-size:12px;line-height:1.45}.warn{color:var(--pend)}.sent{font-size:14px;color:var(--ink)}
 .tw{overflow-x:auto;min-width:0}

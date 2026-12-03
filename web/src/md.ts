@@ -5,7 +5,7 @@
 import DOMPurify from "dompurify";
 import { Marked, Renderer, type Tokens } from "marked";
 import { markers, parseCallout, calloutHtml, codespanKind, esc, pathCode } from "./chatMarkers";
-import { learnKeys, linkChip, splitKeys, type KeyMap, type LinkMeta } from "./chatLinks";
+import { isAvatarSrc, learnKeys, linkChip, splitKeys, type KeyMap, type LinkMeta } from "./chatLinks";
 import { mentionExt, setMentionNames, unmention } from "./agentMention";
 import { splitCell } from "./tableCell";
 export { esc };
@@ -111,16 +111,26 @@ const PURIFY = {
   ADD_URI_SAFE_ATTR: ["alt", "data-logo", "data-fetch", "start", "align", "type", "target", "rel", "data-n", "data-path", "data-pq", "data-ag", "data-ref", "data-id", "data-repo", "viewBox", "width", "height", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx", "ry", "aria-hidden"],
   ALLOW_DATA_ATTR: false,
 };
+/** The two attributes the allow-lists cannot say, kept in their exact shape only: a ticket type's hue (`--ty:#rrggbb` on its
+ *  tile) and a person's photo (the service's own avatar route, a relative address SAFE_URL refuses; its parent is the avatar). */
+export const keepsAttr = (attr: string, value: string, tag: string, cls: string, parentCls: string) =>
+  (attr === "style" && /(?:^|\s)cx-ty(?:\s|$)/.test(cls) && /^--ty:#[0-9a-f]{6}$/i.test(value))
+  || (attr === "src" && tag === "IMG" && /(?:^|\s)cx-av(?:\s|$)/.test(parentCls) && isAvatarSrc(value));
 let hooked = false;
 const cache = new Map<string, string>();
 
 function purify(html: string): string {
   if (!hooked) {
     hooked = true;
+    // two things the allow-lists above cannot say: a ticket type's hue (`--ty:#rrggbb` on its tile) and a person's photo from the
+    // service's own avatar route (a relative address, which SAFE_URL refuses). Each is kept only in its exact shape.
+    DOMPurify.addHook("uponSanitizeAttribute", (n, d) => {
+      if (keepsAttr(d.attrName, d.attrValue, n.tagName, n.className?.toString() ?? "", n.parentElement?.className?.toString() ?? "")) { d.forceKeepAttr = true; d.keepAttr = true; }
+    });
     DOMPurify.addHook("afterSanitizeAttributes", (n) => {
       if (n.tagName === "A") { n.setAttribute("target", "_blank"); n.setAttribute("rel", "noopener noreferrer"); }
-      // the only picture is a link chip's site icon, which the service hands over as data: nothing loads from outside
-      if (n.tagName === "IMG" && !/^data:image\//.test(n.getAttribute("src") ?? "")) n.remove();
+      // pictures: a link chip's site icon (handed over as data) and a person's photo from the service's own avatar route; nothing loads from outside
+      if (n.tagName === "IMG" && !/^data:image\//.test(n.getAttribute("src") ?? "") && !isAvatarSrc(n.getAttribute("src") ?? "")) n.remove();
     });
   }
   return DOMPurify.sanitize(html, PURIFY);

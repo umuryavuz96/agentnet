@@ -1,49 +1,54 @@
-// Draft mode: a temporary work that holds one thing the owner and an agent shape together (a ticket list, a checklist, a
-// table, a text), shown beside the chat with the chat's own renderer for that block kind. The agent opens it with one call
-// and changes it in place by item id; the owner edits items in the panel; a CTA sends the agent one structured prompt and the
-// agent reports the result. A draft is never a project work: it is not under Current and never gets a "Track as a work?" row.
-// Nothing here names a product: the agent performs every action (agentnet never writes to a tracker).
+// Drafts: a work the owner and an agent shape together (tickets, a checklist, a table, a text, a review), shown in Sidekick
+// beside the chat. docs/plans/sidekick-architecture.md 4 and 8. The kinds and their schemas are kinds.ts; the status is the
+// work's one status, moved only by status.ts. work_drafts keeps the content. Nothing here names a product: the agent performs
+// every action (agentnet never writes to a tracker).
 import type { Context, Hono } from "hono";
 import { db } from "../../core/db";
 import { bearer, problem, type Env } from "../../core/http";
 import { ADMIN, agentByToken, body, byName, enqueueMessage } from "../routes";
-import { flush } from "../store";
+import { all as snapshots, flush, get as snapshot } from "../store";
 import { sent } from "../feed";
 import { ownerPush } from "../ownerPlugin";
+import { sourcesFor } from "../sources/index";
+import type { AnchorItem } from "../sources/types";
 import { emitWorks, nextRev } from "./events";
+import { checkContent, contentOf, isDraftKind, kindById, MAX_ACTIONS, MAX_ITEM_BYTES, MAX_ITEMS, openKinds, type Content, type DraftItem, type FieldError, type KindDef } from "./kinds";
+import type { Status } from "./model";
 import { addWorksDdl } from "./schema";
-import { attachChat, createWork, ensureSchema, makeRef, patchWork, workById } from "./store";
+import { Refused, created, emitWork, setStatus, sweep, workHead, type AgentLook } from "./status";
+import { addAnchor, anchorWork, attachChat, createWork, ensureSchema, makeRef, patchWork, setSuggestion, workById } from "./store";
+import type { WorkHead } from "./api";
 
 export const DRAFT_DDL = [
   `CREATE TABLE IF NOT EXISTS work_drafts (work_id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}',
-     items_json TEXT NOT NULL, actions_json TEXT NOT NULL, run_json TEXT, state TEXT NOT NULL DEFAULT 'open', rev INTEGER NOT NULL, edits INTEGER NOT NULL DEFAULT 0, ref_id TEXT, at INTEGER NOT NULL)`,
+     items_json TEXT NOT NULL, actions_json TEXT NOT NULL, run_json TEXT, state TEXT NOT NULL DEFAULT 'open', rev INTEGER NOT NULL, edits INTEGER NOT NULL DEFAULT 0, ref_id TEXT, at INTEGER NOT NULL,
+     body TEXT, owner_edits_json TEXT)`,
 ];
 addWorksDdl(...DRAFT_DDL);
 
-/** The chat block kinds a draft can hold, and the field of that block that carries the list. One entry per kind. */
-export const DRAFT_KINDS: Record<string, { list: string }> = { tickets: { list: "tickets" }, checklist: { list: "items" }, table: { list: "rows" }, draft: { list: "parts" } };
-const MAX_ITEMS = 60, MAX_ITEM_BYTES = 4096, MAX_ACTIONS = 4;
-
-export type DraftItem = { id: string } & Record<string, unknown>;
+export type { DraftItem };
 export interface DraftAction { id: string; label: string; primary?: boolean }
+/** The last action. `state` is derived from the work's status for the page that still reads it; it is never stored. */
 export interface DraftRun { action: string; label: string; state: "running" | "done" | "failed"; note: string | null; at: number }
+/** A draft as the panel reads it: the head's status plus the content. `state` (open or closed) is derived for the page of today. */
 export interface DraftState {
-  id: number; agent: string; kind: string; title: string; meta: Record<string, unknown>; items: DraftItem[]; actions: DraftAction[];
-  run: DraftRun | null; state: "open" | "closed"; rev: number; /** owner edits so far */ edits: number; at: number;
+  id: number; agent: string; kind: string; title: string; meta: Record<string, unknown>; items: DraftItem[]; body: string | null; actions: DraftAction[];
+  run: DraftRun | null; status: Status; state: "open" | "closed"; rev: number; /** owner edits so far */ edits: number; at: number; parent: number | null;
   /** the :ref marker the agent writes in its reply instead of the list; a click opens the draft */ chip: string | null;
 }
-/** The stream event for a draft that opened, changed or closed: the panel reads the draft again when `rev` moved. */
+/** The old stream event: the page of today reads a draft again on it. B2 (one works store) removes it; the `work` event is the source. */
 export interface WorkDraftEvent { type: "work-draft"; id: number; agent: string; state: "open" | "closed"; rev: number }
 
-class Refused extends Error {}
+const bad = (errors: FieldError[], kind?: KindDef | null) => new Refused(errors.map((e) => e.message).join("; "), 400, { errors, ...(kind?.example ? { example: kind.example } : {}) });
+const one = (path: string, rule: string, message: string) => bad([{ path, rule, message }]);
 const rec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 const ID = /^[\w.-]{1,40}$/;
 
-function cleanItem(v: unknown): Record<string, unknown> {
-  if (!rec(v)) throw new Refused("an item is an object");
-  if (JSON.stringify(v).length > MAX_ITEM_BYTES) throw new Refused(`an item is too big (over ${MAX_ITEM_BYTES} bytes)`);
-  if (v.id !== undefined && !(typeof v.id === "string" && ID.test(v.id))) throw new Refused("item id: 1 to 40 letters, digits, - _ .");
+function cleanItem(v: unknown, path: string): Record<string, unknown> {
+  if (!rec(v)) throw one(path, "type", `${path}: an object`);
+  if (JSON.stringify(v).length > MAX_ITEM_BYTES) throw one(path, "maxBytes", `${path}: too big (over ${MAX_ITEM_BYTES} bytes)`);
+  if (v.id !== undefined && !(typeof v.id === "string" && ID.test(v.id))) throw one(`${path}.id`, "pattern", `${path}.id: 1 to 40 letters, digits, - _ .`);
   return v;
 }
 const nextId = (items: DraftItem[]) => { let n = items.length + 1; const have = new Set(items.map((i) => i.id)); while (have.has(`i${n}`)) n++; return `i${n}`; };
@@ -51,17 +56,17 @@ const nextId = (items: DraftItem[]) => { let n = items.length + 1; const have = 
 /** The agent's change: `set` upserts by id (fields merge), `remove` drops ids, `order` puts the named ids first in that order. Pure. */
 export function applyDraftOp(d: { items: DraftItem[]; title: string }, op: { set?: unknown[]; remove?: unknown[]; order?: unknown[]; title?: unknown }): { items: DraftItem[]; title: string } {
   let items = d.items.map((i) => ({ ...i }));
-  for (const raw of op.set ?? []) {
-    const v = cleanItem(raw), id = (v.id as string | undefined) ?? nextId(items), at = items.findIndex((i) => i.id === id);
+  (op.set ?? []).forEach((raw, k) => {
+    const v = cleanItem(raw, `set[${k}]`), id = (v.id as string | undefined) ?? nextId(items), at = items.findIndex((i) => i.id === id);
     if (at >= 0) items[at] = { ...items[at]!, ...v, id }; else items.push({ ...v, id });
-  }
+  });
   const gone = new Set((op.remove ?? []).map(String));
   items = items.filter((i) => !gone.has(i.id));
   if (op.order?.length) {
     const pos = new Map(op.order.map((x, n) => [String(x), n]));
     items = items.map((i, n) => ({ i, k: pos.get(i.id) ?? op.order!.length + n })).sort((a, b) => a.k - b.k).map((x) => x.i);
   }
-  if (items.length > MAX_ITEMS) throw new Refused(`a draft holds at most ${MAX_ITEMS} items`);
+  if (items.length > MAX_ITEMS) throw one("items", "maxItems", `items: a draft holds at most ${MAX_ITEMS} items`);
   return { items, title: str(op.title, 200) ?? d.title };
 }
 
@@ -69,35 +74,52 @@ export type OwnerPatch = { op: "set"; key: string; fields: Record<string, unknow
 /** One owner edit in the panel. Pure. */
 export function draftPatch(items: DraftItem[], p: OwnerPatch): DraftItem[] {
   const at = items.findIndex((i) => i.id === p.key);
-  if (at < 0) throw new Refused(`no item ${p.key}`);
+  if (at < 0) throw one("key", "exists", `no item ${p.key}`);
   if (p.op === "remove") return items.filter((i) => i.id !== p.key);
   if (p.op === "move") { const out = items.filter((i) => i.id !== p.key); out.splice(Math.max(0, Math.min(out.length, Math.trunc(p.to))), 0, items[at]!); return out; }
-  const fields = cleanItem({ ...p.fields, id: undefined });
+  const fields = cleanItem({ ...p.fields, id: undefined }, "fields");
   return items.map((i) => (i.id === p.key ? { ...i, ...fields, id: i.id } : i));
 }
 
 // ---------- store ----------
-interface Row { work_id: number; agent_id: string; agent: string; kind: string; meta_json: string; items_json: string; actions_json: string; run_json: string | null; state: "open" | "closed"; rev: number; edits: number; ref_id: string | null; at: number }
+interface Row { work_id: number; agent_id: string; agent: string; kind: string; meta_json: string; items_json: string; actions_json: string; run_json: string | null; edits: number; ref_id: string | null; at: number; body: string | null; owner_edits_json: string | null }
 const rowOf = (id: number) => { ensureSchema(); return db().query("SELECT * FROM work_drafts WHERE work_id = ?").get(id) as Row | null; };
-const stateOf = (r: Row): DraftState => ({ id: r.work_id, agent: r.agent, kind: r.kind, title: workById(r.work_id)?.title ?? "", meta: JSON.parse(r.meta_json), items: JSON.parse(r.items_json),
-  actions: JSON.parse(r.actions_json), run: r.run_json ? JSON.parse(r.run_json) : null, state: r.state, rev: r.rev, edits: r.edits, at: r.at,
-  chip: r.ref_id ? `:ref[${r.ref_id} ${(workById(r.work_id)?.title ?? "draft").replace(/[[\]\s]+/g, " ").trim()}]` : null });
-export const draftById = (id: number): DraftState | null => { const r = rowOf(id); return r ? stateOf(r) : null; };
+const ENDED: Status[] = ["done", "closed"];
+const LIVE: Status[] = ["open", "waiting", "edited", "failed"];
+const runOf = (r: Row, status: Status): DraftRun | null => {
+  const run = r.run_json ? JSON.parse(r.run_json) as Omit<DraftRun, "state"> : null;
+  const state = status === "acting" ? "running" : status === "done" ? "done" : status === "failed" ? "failed" : null;
+  return run && state ? { action: run.action, label: run.label, note: run.note ?? null, at: run.at, state } : null;
+};
+const chipOf = (refId: string | null, title: string) => (refId ? `:ref[${refId} ${title.replace(/[[\]\s]+/g, " ").trim() || "draft"}]` : null);
+function stateOf(r: Row, h: WorkHead): DraftState {
+  return { id: r.work_id, agent: r.agent, kind: r.kind, title: h.title, meta: JSON.parse(r.meta_json), items: JSON.parse(r.items_json), body: r.body, actions: JSON.parse(r.actions_json),
+    run: runOf(r, h.status), status: h.status, state: ENDED.includes(h.status) ? "closed" : "open", rev: h.rev, edits: r.edits, at: r.at, parent: h.parent, chip: chipOf(r.ref_id, h.title) };
+}
+export const draftById = (id: number): DraftState | null => { const r = rowOf(id), h = r ? workHead(id) : null; return r && h ? stateOf(r, h) : null; };
 export const isDraft = (workId: number) => !!rowOf(workId);
-/** Every draft's work id: the project lists leave them out. */
-export const draftIds = (): Set<number> => { ensureSchema(); return new Set((db().query("SELECT work_id FROM work_drafts").all() as { work_id: number }[]).map((r) => r.work_id)); };
-export const openDrafts = (): DraftState[] => { ensureSchema(); return (db().query("SELECT * FROM work_drafts WHERE state = 'open' ORDER BY at").all() as Row[]).map(stateOf); };
+/** Drafts that have not ended, oldest first: the page of today draws a header chip for each. */
+export const openDrafts = (): DraftState[] => {
+  ensureSchema();
+  return (db().query("SELECT d.work_id FROM work_drafts d JOIN works w ON w.id = d.work_id WHERE w.status NOT IN ('done', 'closed') ORDER BY d.at").all() as { work_id: number }[])
+    .map((r) => draftById(r.work_id)).filter((d): d is DraftState => !!d);
+};
+const contentOfRow = (r: Row): Content => ({ items: JSON.parse(r.items_json), meta: JSON.parse(r.meta_json), body: r.body });
 
-function save(id: number, p: { items?: DraftItem[]; title?: string; meta?: Record<string, unknown>; run?: DraftRun | null; state?: "open" | "closed"; edit?: boolean }, now = Date.now()): DraftState {
-  const r = rowOf(id)!;
-  db().run("UPDATE work_drafts SET items_json = ?, meta_json = ?, run_json = ?, state = ?, rev = rev + 1, edits = edits + ?, at = ? WHERE work_id = ?",
-    [JSON.stringify(p.items ?? JSON.parse(r.items_json)), JSON.stringify(p.meta ?? JSON.parse(r.meta_json)), p.run === undefined ? r.run_json : p.run ? JSON.stringify(p.run) : null,
-      p.state ?? r.state, p.edit ? 1 : 0, now, id]);
-  const w = workById(id)!;
-  if (p.title && p.title !== w.title) patchWork(id, { title: p.title }, now);
-  if (p.state === "closed") patchWork(id, { state: "done" }, now);
+/** Writes content without an event: the caller sends one (setStatus, or emitWork) so one op is one event. */
+function writeContent(id: number, p: { content?: Content; title?: string; run?: Omit<DraftRun, "state"> | null; edit?: { key: string; fields: unknown } }, now = Date.now()) {
+  const r = rowOf(id)!, c = p.content ?? contentOfRow(r);
+  const edits = p.edit ? [...(r.owner_edits_json ? JSON.parse(r.owner_edits_json) as unknown[] : []), p.edit] : null;
+  db().run("UPDATE work_drafts SET items_json = ?, meta_json = ?, body = ?, run_json = ?, edits = edits + ?, owner_edits_json = COALESCE(?, owner_edits_json), at = ? WHERE work_id = ?",
+    [JSON.stringify(c.items), JSON.stringify(c.meta), c.body, p.run === undefined ? r.run_json : p.run ? JSON.stringify(p.run) : null, p.edit ? 1 : 0, edits ? JSON.stringify(edits) : null, now, id]);
+  if (p.title && p.title !== workById(id)?.title) patchWork(id, { title: p.title }, now);
+}
+const oldEvent = (d: DraftState) => emitWorks({ type: "work-draft", id: d.id, agent: d.agent, state: d.state, rev: nextRev() });
+/** One op ends here: a status move (one event) or a content event, then the old page's event. */
+function finish(id: number, to: Status | null, by: "owner" | "agent", reason: string | null, changed: string[], now = Date.now()): DraftState {
+  if (to) setStatus(id, to, by, reason, now, changed); else emitWork(id, changed, undefined, now);
   const d = draftById(id)!;
-  emitWorks({ type: "work-draft", id, agent: d.agent, state: d.state, rev: nextRev() });
+  oldEvent(d);
   return d;
 }
 
@@ -107,93 +129,267 @@ function actionsOf(v: unknown): DraftAction[] {
   return out.length ? out : [{ id: "done", label: "Looks good", primary: true }];
 }
 
-export function openDraft(agent: { id: string; name: string; project?: string | null }, b: Record<string, unknown>, now = Date.now()): DraftState {
-  const kind = String(b.kind ?? "");
-  if (!DRAFT_KINDS[kind]) throw new Refused(`kind: one of ${Object.keys(DRAFT_KINDS).join(", ")}`);
+/** The tracked work a new draft belongs to: the one tracked work of its chat, else none. */
+const parentOf = (agentId: string): number | null => {
+  const ws = db().query("SELECT DISTINCT w.id FROM work_chats c JOIN works w ON w.id = c.work_id WHERE c.agent_id = ? AND w.kind = 'tracked' AND w.merged_into IS NULL").all(agentId) as { id: number }[];
+  return ws.length === 1 ? ws[0]!.id : null;
+};
+
+interface AgentRef { id: string; name: string; project?: string | null }
+export function openDraft(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): DraftState {
+  ensureSchema();
+  const kind = kindById(String(b.kind ?? ""));
+  if (!kind || !isDraftKind(kind.id)) throw one("kind", "enum", `kind: one of ${openKinds().join(", ")}`);
   const title = str(b.title, 200);
-  if (!title) throw new Refused("title: 1 to 200 characters");
-  const { items } = applyDraftOp({ items: [], title }, { set: Array.isArray(b.items) ? b.items : [] });
-  const meta = rec(b.meta) ? b.meta : {};
-  if (JSON.stringify(meta).length > MAX_ITEM_BYTES) throw new Refused("meta is too big");
-  const w = createWork(title, agent.project ?? null, now);
-  db().run("INSERT INTO work_drafts (work_id, agent_id, agent, kind, meta_json, items_json, actions_json, state, rev, at) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 1, ?)",
-    [w.id, agent.id, agent.name, kind, JSON.stringify(meta), JSON.stringify(items), JSON.stringify(actionsOf(b.actions)), now]);
-  attachChat(w.id, agent.id, agent.name, null, now);
-  const ref = makeRef({ kind: "text", source: "draft", target: { draft: String(w.id) }, label: title, workId: w.id }, agent.name, now);
-  db().run("UPDATE work_drafts SET ref_id = ? WHERE work_id = ?", [ref.id, w.id]);
-  const d = draftById(w.id)!;
-  emitWorks({ type: "work-draft", id: d.id, agent: d.agent, state: "open", rev: nextRev() });
+  const items = applyDraftOp({ items: [], title: "" }, { set: Array.isArray(b.items) ? b.items : [] }).items;
+  const c = contentOf(kind, b, items);
+  const errs = [...checkContent(kind, c), ...(title ? [] : [{ path: "title", rule: "required", message: "title: 1 to 200 characters" }])];
+  if (JSON.stringify(c.meta).length > MAX_ITEM_BYTES) errs.push({ path: "meta", rule: "maxBytes", message: `meta: at most ${MAX_ITEM_BYTES} bytes` });
+  if (errs.length) throw bad(errs, kind);   // nothing is stored on a refusal
+  let id = 0;
+  db().transaction(() => {
+    const w = createWork(title!, agent.project ?? null, now, { kind: kind.id, agent: agent.name, parent: parentOf(agent.id) });
+    id = w.id;
+    db().run("INSERT INTO work_drafts (work_id, agent_id, agent, kind, meta_json, items_json, body, actions_json, state, rev, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?)",
+      [w.id, agent.id, agent.name, kind.id, JSON.stringify(c.meta), JSON.stringify(c.items), c.body, JSON.stringify(actionsOf(b.actions)), now]);
+    attachChat(w.id, agent.id, agent.name, null, now);
+    const ref = makeRef({ kind: "text", source: "draft", target: { draft: String(w.id) }, label: title!, workId: w.id }, agent.name, now);
+    db().run("UPDATE work_drafts SET ref_id = ? WHERE work_id = ?", [ref.id, w.id]);
+  })();
+  created(id, b.ready === true ? "waiting" : "open", "agent", null, now);
+  const d = draftById(id)!;
+  oldEvent(d);
   return d;
 }
 
-/** The line the agent gets when the owner changed the draft by hand: short, the changed item and fields only. */
-const editNote = (d: DraftState, p: OwnerPatch) => `[draft-edit] The owner changed draft ${d.id} (${d.title}): ${p.op === "set" ? `${p.key} ${JSON.stringify(p.fields)}` : p.op === "remove" ? `removed ${p.key}` : `moved ${p.key} to place ${p.to + 1}`}. Its current state is what work_draft get returns; do not repost the list.`;
+/** work_draft track: the owner's prompt asked for the work ("build ABC-123"). A key an enabled source knows joins its work, or
+ *  makes one with that key; an open "Track it?" row for the key in this chat is answered yes. */
+export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): { id: number; chip: string | null; status: Status; rev: number } {
+  ensureSchema();
+  const title = str(b.title, 200), key = str(b.key, 80);
+  if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
+  const who = { id: agent.id, name: agent.name, project: agent.project ?? null, branch: null };
+  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key ?? "", ts: now };
+  let hit: { source: string; kind: string; key: string; label: string } | null = null;
+  if (key) for (const src of sourcesFor(agent.project ?? null)) for (const rule of src.anchors) {
+    if (hit) break;
+    try { const h = rule.find(item, who).find((x) => x.key.toLowerCase() === key.toLowerCase()); if (h) hit = { source: src.id, kind: rule.kind, key: h.key, label: h.label }; } catch { /* a rule that throws finds nothing */ }
+  }
+  let wid = hit ? anchorWork(hit.source, hit.kind, hit.key) : null;
+  if (wid === null) {
+    wid = createWork(title, agent.project ?? null, now).id;
+    if (hit) addAnchor({ workId: wid, source: hit.source, kind: hit.kind, key: hit.key, ref: { kind: hit.kind, source: hit.source, target: { key: hit.key }, label: hit.label }, at: now });
+    attachChat(wid, agent.id, agent.name, null, now);
+    created(wid, "open", "agent", "the owner's prompt asked for it", now);
+  } else if (attachChat(wid, agent.id, agent.name, null, now)) emitWork(wid, ["meta"], undefined, now);
+  if (key) for (const s of db().query("SELECT id, item, label FROM work_suggestions WHERE agent = ? AND key = ? AND state = 'open'").all(agent.name, hit?.key ?? key) as { id: number; item: string; label: string }[]) {
+    setSuggestion(s.id, "yes", wid);
+    emitWorks({ type: "work-suggest", id: s.id, agent: agent.name, item: s.item, label: s.label, state: "yes" });
+  }
+  const ref = makeRef({ kind: "text", source: "draft", target: { draft: String(wid) }, label: workById(wid)!.title, workId: wid }, agent.name, now);
+  const h = workHead(wid)!;
+  return { id: wid, chip: chipOf(ref.id, h.title), status: h.status, rev: h.rev };
+}
+
+// ---------- what the agent is told ----------
+let EDIT_MS = 3000;
+/** Tests shorten the burst window. */
+export const _setEditWindow = (ms: number) => { EDIT_MS = ms; };
+const pendingEdits = new Map<number, { n: number; keys: Set<string>; timer: ReturnType<typeof setTimeout> }>();
+const tell = (agent: string, text: string, subject: string) => { const to = byName(agent); if (to) { enqueueMessage(ADMIN, to, text, "info", null, subject); flush(); } };
+const dropEdits = (id: number) => { const p = pendingEdits.get(id); if (p) { clearTimeout(p.timer); pendingEdits.delete(id); } };
+/** Sends the pending edit line of one draft now (the burst timer calls it; an action calls it first). */
+export function flushEdits(id: number) {
+  const p = pendingEdits.get(id);
+  if (!p) return;
+  dropEdits(id);
+  const d = draftById(id);
+  if (!d || d.status === "acting") return;   // none while acting
+  tell(d.agent, `[draft-edit] ${JSON.stringify({ draft: d.id, rev: d.rev, edits: p.n })}\nThe owner changed ${[...p.keys].join(", ")} in draft ${d.id} (${d.title}). Read it with work_draft {op:"get", id:${d.id}}; do not repost the list.`, `draft ${d.id}: owner edit`);
+}
+/** Owner edits within the burst window go to the agent as one line. */
+function noteEdit(id: number, key: string) {
+  const p = pendingEdits.get(id);
+  if (p) { p.n++; p.keys.add(key); return; }
+  pendingEdits.set(id, { n: 1, keys: new Set([key]), timer: setTimeout(() => flushEdits(id), EDIT_MS) });
+}
 /** The prompt a CTA sends as the owner. One header line the agent parses, then what to do. The list itself is never pasted. */
 export const actionPrompt = (d: DraftState, a: DraftAction) =>
   `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length })}\n${a.label} for draft ${d.id} (${d.title}). Read its final state with work_draft {op:"get", id:${d.id}}, do it, then report with work_draft {op:"result", id:${d.id}, action:"${a.id}", state:"done"|"failed", note}.`;
 
+// ---------- [draft-needed]: a draft posted in the chat ----------
+const FENCE = /```ui[ \t]*\n([\s\S]*?)```/g;
+/** Does this reply post a draft as a chat block (a `draft` block, or a `tickets` block still in draft state)? Same reading as the chat's parser. */
+export function postsDraft(text: string): boolean {
+  for (const m of text.matchAll(FENCE)) {
+    let v: unknown; try { v = JSON.parse(m[1]!); } catch { continue; }
+    for (const b of Array.isArray(v) ? v : [v]) {
+      if (!rec(b)) continue;
+      if (b.type === "draft") return true;
+      if (b.type !== "tickets") continue;
+      const given = String(b.state ?? "").toLowerCase(), ts = Array.isArray(b.tickets) ? b.tickets.filter(rec) : [];
+      if (given === "draft" || (!given && !ts.some((t) => t.error) && !ts.every((t) => t.key))) return true;
+    }
+  }
+  return false;
+}
+export const DRAFT_NEEDED = "[draft-needed] You posted a draft in the chat. The chat does not draw drafts. Open it with work_draft.";
+/** The reader saw these new items of one chat: one line per reply that posted a draft. Each item is read once (its cursor). */
+export function draftNeeded(agent: string, items: AnchorItem[]): number {
+  let n = 0;
+  for (const i of items) if (i.kind === "assistant" && postsDraft(i.text)) { tell(agent, DRAFT_NEEDED, "draft-needed"); n++; }
+  return n;
+}
+
+// ---------- the service: gone agents and the 60 s rule ----------
+/** What the store knows of an agent, for the sweep. A name no row has (despawned) is gone; one with no snapshot is left alone. */
+export const liveLook: AgentLook = (name) => {
+  const row = byName(name);
+  if (!row) return { gone: true, turnOpen: false, idleSince: null };
+  const s = snapshot(row.id) ?? snapshots().find((x) => x.name === name) ?? null;
+  if (!s) return null;
+  return { gone: s.life === "gone", turnOpen: !!s.turn, idleSince: !s.turn && s.state === "idle" ? s.stateSince : null };
+};
+export function sweepDrafts(now = Date.now(), look: AgentLook = liveLook) {
+  const moved = sweep(look, now);
+  for (const m of moved) { const d = draftById(m.id); if (d) oldEvent(d); }
+  return moved;
+}
+
 // ---------- routes ----------
-const fail = (c: Context, e: unknown) => (e instanceof Refused ? problem(c, 400, "Bad Request", e.message) : Promise.reject(e));
+const TITLES = { 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict" } as const;
+const fail = (c: Context, e: unknown) => (e instanceof Refused ? problem(c, e.status, TITLES[e.status], e.message, e.extra) : Promise.reject(e));
+/** The agent ops each status allows (8.1), for a 409's `allowed`. */
+const OPS: Record<string, Status[]> = { update: LIVE, close: LIVE, result: ["acting"], get: ["open", "waiting", "edited", "acting", "done", "failed", "closed"] };
+const opsIn = (s: Status) => Object.keys(OPS).filter((k) => OPS[k]!.includes(s));
+const guard = (d: DraftState, op: string) => { if (!OPS[op]!.includes(d.status)) throw new Refused(`draft ${d.id} is ${d.status}: ${op} is not allowed`, 409, { current: d.status, allowed: opsIn(d.status) }); };
+const editable = (d: DraftState) => { if (!LIVE.includes(d.status)) throw new Refused(`this draft is ${d.status}`, 409, { current: d.status }); };
+/** A row and no snapshot: alive as far as the store knows. A despawned agent has no row. */
+const alive = (agent: string) => { const l = liveLook(agent); return !l || !l.gone; };
+const agentAnswer = (d: DraftState) => ({ id: d.id, status: d.status, rev: d.rev });
+
+/** One owner edit (an item, or the text's body): checked against the kind's schema, stored, the status moves to edited. */
+function ownerEdit(d: DraftState, content: Content, key: string, fields: unknown): DraftState {
+  editable(d);
+  const kind = kindById(d.kind)!, errs = checkContent(kind, content);
+  if (errs.length) throw bad(errs, kind);
+  writeContent(d.id, { content, edit: { key, fields } });
+  const n = finish(d.id, d.status === "edited" ? null : "edited", "owner", "an edit in the panel", ["content"]);
+  noteEdit(d.id, key);
+  return n;
+}
 
 export function draftRoutes(api: Hono<Env>) {
   const P = "/agentnet-panel";
+  const draftOr404 = (c: Context) => draftById(Number(c.req.param("id")));
   api.get(`${P}/works/drafts`, (c) => c.json({ drafts: openDrafts() }));
-  api.get(`${P}/works/:id{[0-9]+}/draft`, (c) => { const d = draftById(Number(c.req.param("id"))); return d ? c.json({ draft: d }) : problem(c, 404, "Not Found", "no such draft"); });
+  api.get(`${P}/works/:id{[0-9]+}/draft`, (c) => { const d = draftOr404(c); return d ? c.json({ draft: d }) : problem(c, 404, "Not Found", "no such draft"); });
   api.patch(`${P}/works/:id{[0-9]+}/draft`, async (c) => {
-    const d = draftById(Number(c.req.param("id")));
+    const d = draftOr404(c);
     if (!d) return problem(c, 404, "Not Found", "no such draft");
-    if (d.state !== "open") return problem(c, 409, "Conflict", "this draft is closed");
     const b = await body(c);
-    const p = { op: b.op, key: String(b.key ?? ""), fields: rec(b.fields) ? b.fields : {}, to: Number(b.to) || 0 } as OwnerPatch;
     if (!["set", "remove", "move"].includes(String(b.op))) return problem(c, 400, "Bad Request", "op: set, remove or move");
+    const p = { op: b.op, key: String(b.key ?? ""), fields: rec(b.fields) ? b.fields : {}, to: Number(b.to) || 0 } as OwnerPatch;
     try {
-      const n = save(d.id, { items: draftPatch(d.items, p), edit: true });
-      const to = byName(d.agent);
-      if (to) { enqueueMessage(ADMIN, to, editNote(n, p), "info", null, `draft ${d.id}: owner edit`); flush(); }
+      editable(d);
+      return c.json({ draft: ownerEdit(d, { items: draftPatch(d.items, p), meta: d.meta, body: d.body }, p.key, p.op === "set" ? p.fields : p.op) });
+    } catch (e) { return fail(c, e); }
+  });
+  // the text kind's body, edited by the owner
+  api.put(`${P}/works/:id{[0-9]+}/draft/body`, async (c) => {
+    const d = draftOr404(c);
+    if (!d) return problem(c, 404, "Not Found", "no such draft");
+    const b = await body(c);
+    try { return c.json({ draft: ownerEdit(d, { items: d.items, meta: d.meta, body: typeof b.body === "string" ? b.body : "" }, "body", "body") }); } catch (e) { return fail(c, e); }
+  });
+  api.post(`${P}/works/:id{[0-9]+}/draft/action`, async (c) => {
+    const d = draftOr404(c);
+    if (!d) return problem(c, 404, "Not Found", "no such draft");
+    const want = (await body(c)).action, a = d.actions.find((x) => x.id === want);
+    if (!a) return problem(c, 400, "Bad Request", `action: one of ${d.actions.map((x) => x.id).join(", ")}`);
+    try {
+      if (d.status === "acting") throw new Refused(`${d.run?.label ?? "an action"} is still running`, 409, { current: d.status });
+      editable(d);
+      flushEdits(d.id);   // the agent gets the edit line before the action, not after
+      const now = Date.now();
+      writeContent(d.id, { run: { action: a.id, label: a.label, note: null, at: now } });
+      const n = finish(d.id, "acting", "owner", a.label, ["content"], now);
+      const text = actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
+      sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
+      ownerPush(d.agent, { nonce, text, at: now });
       return c.json({ draft: n });
     } catch (e) { return fail(c, e); }
   });
-  api.post(`${P}/works/:id{[0-9]+}/draft/action`, async (c) => {
-    const d = draftById(Number(c.req.param("id")));
-    if (!d) return problem(c, 404, "Not Found", "no such draft");
-    if (d.state !== "open") return problem(c, 409, "Conflict", "this draft is closed");
-    const want = (await body(c)).action, a = d.actions.find((x) => x.id === want);
-    if (!a) return problem(c, 400, "Bad Request", `action: one of ${d.actions.map((x) => x.id).join(", ")}`);
-    if (d.run?.state === "running") return problem(c, 409, "Conflict", `${d.run.label} is still running`);
-    const text = actionPrompt(d, a), nonce = `draft-${d.id}-${d.rev}`;
-    sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
-    ownerPush(d.agent, { nonce, text, at: Date.now() });
-    return c.json({ draft: save(d.id, { run: { action: a.id, label: a.label, state: "running", note: null, at: Date.now() } }) });
-  });
+  // Discard. Ending an ended draft answers it as it is.
   api.post(`${P}/works/:id{[0-9]+}/draft/close`, (c) => {
-    const d = draftById(Number(c.req.param("id")));
-    return d ? c.json({ draft: d.state === "closed" ? d : save(d.id, { state: "closed" }) }) : problem(c, 404, "Not Found", "no such draft");
+    const d = draftOr404(c);
+    if (!d) return problem(c, 404, "Not Found", "no such draft");
+    if (ENDED.includes(d.status)) return c.json({ draft: d });
+    try {
+      const n = finish(d.id, "closed", "owner", "discarded", []);
+      dropEdits(d.id);
+      tell(d.agent, `[draft-closed] ${JSON.stringify({ draft: d.id, by: "owner" })}`, `draft ${d.id}: discarded`);
+      return c.json({ draft: n });
+    } catch (e) { return fail(c, e); }
+  });
+  // Undo of a Discard, or Reopen: only while the agent is alive
+  api.post(`${P}/works/:id{[0-9]+}/draft/reopen`, (c) => {
+    const d = draftOr404(c);
+    if (!d) return problem(c, 404, "Not Found", "no such draft");
+    try {
+      if (!alive(d.agent)) throw new Refused(`${d.agent} is gone: the draft cannot reopen`, 409, { current: d.status });
+      const n = finish(d.id, "open", "owner", "reopened", []);
+      tell(d.agent, `[draft-reopened] ${JSON.stringify({ draft: d.id, rev: n.rev })}`, `draft ${d.id}: reopened`);
+      return c.json({ draft: n });
+    } catch (e) { return fail(c, e); }
   });
 
-  // the agent tool work_draft: open | update | get | result
+  // the agent tool work_draft: open | update | get | result | close | track
   api.post("/agentnet/works/draft", async (c) => {
     const a = agentByToken(bearer(c) ?? "");
     if (!a) return problem(c, 401, "Unauthorized", "agentnet: unknown or revoked agent token");
-    const b = await body(c);
+    const b = await body(c), who = { id: a.id, name: a.name, project: a.project };
     try {
-      if (b.op === "open") return c.json({ draft: openDraft({ id: a.id, name: a.name, project: a.project }, b) });
+      if (b.op === "open") {
+        const d = openDraft(who, b);
+        return c.json({ id: d.id, chip: d.chip, status: d.status, rev: d.rev, next: "Reply with one line and this chip. Do not paste the list." });
+      }
+      if (b.op === "track") return c.json({ ...trackWork(who, b), next: "Reply with one line and this chip." });
+      if (!["update", "get", "result", "close"].includes(String(b.op))) throw one("op", "enum", "op: open, update, get, result, close or track");
       const d = draftById(Number(b.id));
-      if (!d) return problem(c, 404, "Not Found", "no such draft");
-      if (rowOf(d.id)!.agent_id !== a.id) return problem(c, 403, "Forbidden", "another agent's draft");
-      if (b.op === "get") return c.json({ draft: d });
-      if (d.state !== "open") return problem(c, 409, "Conflict", "this draft is closed; open a new one");
-      if (b.op === "update") {
+      if (!d) throw new Refused("no such draft", 404);
+      if (rowOf(d.id)!.agent_id !== a.id) throw new Refused("another agent's draft", 403);
+      const op = String(b.op);
+      guard(d, op);
+      if (op === "get") {
+        const r = rowOf(d.id)!, ownerEdits = r.owner_edits_json ? JSON.parse(r.owner_edits_json) as unknown[] : [];
+        db().run("UPDATE work_drafts SET owner_edits_json = NULL WHERE work_id = ?", [d.id]);
+        const now = d.status === "edited" ? finish(d.id, "open", "agent", "read the owner's edits", []) : d;
+        return c.json({ head: workHead(d.id), content: { items: now.items, meta: now.meta, body: now.body }, actions: now.actions, chip: now.chip, ownerEdits });
+      }
+      const kind = kindById(d.kind)!;
+      if (op === "update") {
         const n = applyDraftOp(d, b as Parameters<typeof applyDraftOp>[1]);
-        return c.json({ draft: save(d.id, { ...n, meta: rec(b.meta) ? { ...d.meta, ...b.meta } : undefined }) });
+        const content: Content = { items: n.items, meta: rec(b.meta) ? { ...d.meta, ...b.meta } : d.meta, body: typeof b.body === "string" ? b.body : d.body };
+        const errs = checkContent(kind, content);
+        if (errs.length) throw bad(errs, kind);
+        writeContent(d.id, { content, title: n.title });
+        const ready = b.ready === true;
+        // failed has no row to waiting: it goes open first, then waiting (two moves, two events)
+        const to: Status | null = ready ? (d.status === "waiting" ? null : d.status === "failed" ? "open" : "waiting") : d.status === "open" ? null : "open";
+        let out = finish(d.id, to, "agent", ready ? "ready" : null, ["content"]);
+        if (ready && out.status === "open") out = finish(d.id, "waiting", "agent", "ready", []);
+        return c.json(agentAnswer(out));
       }
-      if (b.op === "result") {
-        const st = b.state === "done" || b.state === "failed" ? b.state : null;
-        const act = d.actions.find((x) => x.id === b.action);
-        if (!st || !act) return problem(c, 400, "Bad Request", "result: {action (one of the draft's), state: done | failed, note?}");
+      if (op === "result") {
+        const st = b.state === "done" || b.state === "failed" ? b.state : null, act = d.actions.find((x) => x.id === b.action);
+        if (!st || !act) throw bad([...(!act ? [{ path: "action", rule: "enum", message: `action: one of ${d.actions.map((x) => x.id).join(", ")}` }] : []), ...(!st ? [{ path: "state", rule: "enum", message: "state: done or failed" }] : [])]);
         const n = applyDraftOp(d, { set: Array.isArray(b.set) ? b.set : [] });
-        return c.json({ draft: save(d.id, { items: n.items, run: { action: act.id, label: act.label, state: st, note: str(b.note, 300), at: Date.now() }, ...(st === "done" ? { state: "closed" as const } : {}) }) });
+        writeContent(d.id, { content: { items: n.items, meta: d.meta, body: d.body }, run: { action: act.id, label: act.label, note: str(b.note, 300), at: Date.now() } });
+        return c.json(agentAnswer(finish(d.id, st, "agent", str(b.note, 300), ["content"])));
       }
-      return problem(c, 400, "Bad Request", "op: open, update, get or result");
+      dropEdits(d.id);   // close: the agent withdraws its draft
+      return c.json(agentAnswer(finish(d.id, "closed", "agent", str(b.note, 300) ?? "withdrawn", [])));
     } catch (e) { return fail(c, e); }
   });
 }

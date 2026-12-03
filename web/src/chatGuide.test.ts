@@ -74,7 +74,11 @@ describe("the chat guide", () => {
   });
   test("every registry kind is in the guide and in the one-line brief; the brief stays under its budget", () => {
     const brief = chatBrief();
-    for (const k of CHAT_KINDS) { expect(guide).toContain(k.syntax); expect(brief).toContain(k.syntax); }
+    for (const k of CHAT_KINDS.filter((x) => !x.legacy)) expect(guide).toContain(k.syntax);
+    // the old draft blocks are still read in old chats but no longer offered: agents open a Sidekick work (work_draft)
+    for (const k of CHAT_KINDS) expect({ id: k.id, inBrief: brief.includes(k.syntax) }).toEqual({ id: k.id, inBrief: !k.legacy });
+    expect(CHAT_KINDS.filter((k) => k.legacy).map((k) => k.id).sort()).toEqual(["draft", "review"]);
+    expect(brief).toContain("work_draft"); expect(brief).toContain("the chat draws no drafts");
     expect(brief.length).toBeLessThanOrEqual(CHAT_BRIEF_MAX);
   });
 });

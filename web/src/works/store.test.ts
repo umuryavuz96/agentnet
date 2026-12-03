@@ -70,18 +70,29 @@ test("usage is read from the usage route and a failed read keeps the last number
   expect(S.works.usage?.todayTokens).toBe(5);
 });
 
-test("asking for a panel or a line twice counts twice, so the same ask works again", () => {
-  S.openWork(4); const a = S.works.open!.n; S.openWork(4);
-  expect([S.works.open!.id, S.works.open!.n - a]).toEqual([4, 1]);
+const head = (id: number, agent: string, extra: Record<string, unknown> = {}) => ({ id, kind: "tickets", title: "D" + id, agent, chats: [{ agent }], status: "open", statusBy: "agent", statusReason: null, statusAt: 10, rev: 1, parent: null, needsOwner: false, chip: { label: "D" + id, questions: 0, percent: null }, run: null, ...extra }) as never;
+
+test("lighting a line twice counts twice, so the same ask works again; a cited line is kept", () => {
+  S.lightLine(4, 9); const a = S.works.line!.n; S.lightLine(4, 9);
+  expect([S.works.line!.id, S.works.line!.line, S.works.line!.n - a]).toEqual([4, 9, 1]);
   S.citeLine("alpha", "x2");
   expect(S.works.cite).toMatchObject({ agent: "alpha", item: "x2" });
 });
 
-test("a chip opens a work's panel, and closes it when that panel is the one on screen", () => {
-  S.works.shown = null; S.toggleWork(4);
-  expect(S.works.open).toMatchObject({ id: 4 }); expect(S.works.open?.shut).toBeUndefined();
-  S.works.shown = 4; const n = S.works.open!.n; S.toggleWork(4);
-  expect(S.works.open).toMatchObject({ id: 4, shut: true }); expect(S.works.open!.n).toBe(n + 1);
-  S.works.shown = 4; S.toggleWork(5); expect(S.works.open).toMatchObject({ id: 5 }); expect(S.works.open?.shut).toBeUndefined();
-  S.works.shown = null;
+test("a work event drops a rev it already has; a new head fires the created listeners once", async () => {
+  await S.loadWorks((async () => ({ works: [], heads: [] })) as never);
+  const seen: number[] = [];
+  const off = S.onCreated((h) => seen.push(h.id));
+  S.applyWorkEvent({ id: 8, rev: 2, changed: ["created"], chip: { label: "D8", questions: 0, percent: null }, head: head(8, "alpha", { rev: 2 }) });
+  S.applyWorkEvent({ id: 8, rev: 2, changed: ["created"], chip: { label: "D8", questions: 0, percent: null }, head: head(8, "alpha", { rev: 2, title: "again" }) });
+  S.applyWorkEvent({ id: 8, rev: 1, changed: ["status"], chip: { label: "D8", questions: 0, percent: null }, head: head(8, "alpha", { rev: 1, status: "closed" }) });
+  off();
+  expect(seen).toEqual([8]);
+  expect([S.workHead(8)?.title, S.workHead(8)?.status]).toEqual(["D8", "open"]);
+});
+
+test("the header chips are the chat's live works, plus drafts that ended since the chat's last turn started", async () => {
+  await S.loadWorks((async () => ({ works: [], heads: [head(1, "alpha"), head(2, "alpha", { status: "done", statusAt: 50 }), head(3, "alpha", { status: "closed", statusAt: 5 }), head(4, "beta")] })) as never);
+  expect(S.headerChips("alpha", 20).map((c) => c.id)).toEqual([1, 2]);
+  expect(S.headerChips("alpha", 60).map((c) => c.id)).toEqual([1]);
 });

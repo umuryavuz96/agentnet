@@ -7,7 +7,7 @@ import { computed, inject, ref } from "vue";
 import { chatCtx } from "../next/chat/ctx";
 import Icon from "../ui/Icon.vue";
 import CardSurface from "./chat/CardSurface.vue";
-import DraftCard from "./chat/DraftCard.vue";
+import LegacyDraft from "./chat/LegacyDraft.vue";
 import TicketsCard from "./chat/TicketsBlock.vue";
 import FileCard from "./chat/FileCard.vue";
 import VideoCard from "./chat/VideoCard.vue";
@@ -17,7 +17,6 @@ import RailNode from "./chat/RailNode.vue";
 import ResultCard from "./chat/ResultCard.vue";
 import TaskCard from "./chat/TaskCard.vue";
 import ToolTile from "./chat/ToolTile.vue";
-import ReviewCard from "../next/chat/ReviewCard.vue";
 import { renderCell, renderMd } from "../md";
 import { linkMetaOf, linkVersion } from "../linkStore";
 import type { KeyMap } from "../chatLinks";
@@ -138,13 +137,12 @@ const uid = Math.random().toString(36).slice(2, 8);
 
   <TaskCard v-else-if="block.type === 'task'" :block="block" />
 
-  <DraftCard v-else-if="block.type === 'draft'" :block="block" :can-send="canSend" :answer="answer" @send="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" />
+  <!-- a draft lives in Sidekick now (a work); one stored in an old chat draws flat and read-only -->
+  <LegacyDraft v-else-if="block.type === 'draft' || block.type === 'review' || (block.type === 'tickets' && block.state === 'draft')" :block="block" />
 
   <TicketsCard v-else-if="block.type === 'tickets'" :block="block" :answer="answer" :can-send="canSend" @pick="(t) => emit('pick', t)" />
 
   <ResultCard v-else-if="block.type === 'result'" :block="block" :from="from" />
-
-  <ReviewCard v-else-if="block.type === 'review'" :block="block" :qid="qid" :tapped="tapped" :can-send="canSend" :from="from" @answer="(q, s) => emit('answer', q, s)" @pick="(t) => emit('pick', t)" />
 
   <VideoCard v-else-if="block.type === 'video'" :src="block.src" :caption="block.caption" :from="from" />
 

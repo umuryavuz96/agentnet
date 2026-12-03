@@ -204,3 +204,14 @@
 .an-plated{background:none!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 /* the folded rail's icons keep their own tint and thin ring (Sidebar.swift:576-590) */
 .rail .an-glass{--an-panel-glass:var(--an-glass-fill);--an-glass-edge:inset 0 0 0 .75px var(--an-ink-12)}
+
+/* Concentric corners (owner rule, HARD): an inner rounded box has radius = outer radius - border - padding, never under half
+   the outer radius. A box that holds rounded boxes sets --an-r (its own radius) and --an-inset (border + padding, the gap
+   to the inner box); the inner box takes `border-radius:var(--an-r-in)`. Three levels: --an-r-in (inset --an-inset),
+   --an-r-in2 (inset --an-inset2), --an-r-in3 (inset --an-inset3). Once the gap reaches 2x the outer radius the inner box
+   keeps its own radius and does not use these. The same rule in code: radiusRule.ts; scripts/radius-audit.ts finds breaks. */
+:where(*){
+  --an-r-in:max(calc(var(--an-r) - var(--an-inset,0px)),calc(var(--an-r) / 2));
+  --an-r-in2:max(calc(var(--an-r-in) - var(--an-inset2,0px)),calc(var(--an-r-in) / 2));
+  --an-r-in3:max(calc(var(--an-r-in2) - var(--an-inset3,0px)),calc(var(--an-r-in2) / 2));
+}

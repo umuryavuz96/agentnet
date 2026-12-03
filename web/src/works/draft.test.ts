@@ -3,44 +3,48 @@ import { beforeEach, expect, test } from "bun:test";
 const D = await import("./draft");
 const S = await import("./store");
 
-const draft = (id: number, n: number, extra: Record<string, unknown> = {}) => ({ id, agent: "writer", kind: "tickets", title: "Sign-in", meta: { project: "ABC" },
-  items: Array.from({ length: n }, (_, i) => ({ id: `t${i + 1}`, title: `Ticket ${i + 1}`, kind: "story" })), actions: [{ id: "create", label: "Create tickets", primary: true }],
-  run: null, state: "open", rev: 1, edits: 0, at: 1, chip: null, ...extra }) as never;
-beforeEach(() => { D.resetDrafts(); S.resetWorks(); });
+const head = (id: number, extra: Record<string, unknown> = {}) => ({ id, kind: "tickets", title: "Sign-in", agent: "writer", chats: [{ agent: "writer" }], status: "open", statusBy: "agent", statusReason: null, statusAt: 1, rev: 1, parent: null, needsOwner: false, chip: { label: "Sign-in", questions: 0, percent: null }, run: null, ...extra }) as never;
+const state = (id: number, extra: Record<string, unknown> = {}) => ({ id, agent: "writer", kind: "tickets", title: "Sign-in", status: "open", rev: 1, items: [], actions: [], run: null, ...extra }) as never;
+beforeEach(() => S.resetWorks());
 
-test("a ticket draft draws as the chat's tickets block, keeps item ids and holds more than a chat reply's 12", () => {
-  const b = D.draftBlock(draft(1, 20)) as { type: string; state: string; tickets: { id?: string }[] };
-  expect(b.type).toBe("tickets"); expect(b.state).toBe("draft");
-  expect(b.tickets.length).toBe(20); expect(b.tickets[3]!.id).toBe("t4");
+test("a read keeps the content by id; a newer rev in the answer moves the one status (the head)", async () => {
+  S.putHead(head(1));
+  const d = await D.loadContent(1, (async (p: string) => { expect(p).toBe("v1/panel/works/1/draft"); return { draft: state(1, { rev: 3, status: "waiting" }) }; }) as never);
+  expect(d?.rev).toBe(3);
+  expect(D.contentOf(1)?.rev).toBe(3);
+  expect([S.workHead(1)?.status, S.workHead(1)?.rev]).toEqual(["waiting", 3]);
 });
-test("other kinds draw with their own chat block", () => {
-  const c = D.draftBlock({ ...(draft(2, 0) as object), kind: "checklist", items: [{ id: "a", text: "one", done: true }] } as never) as { type: string; items: unknown[] };
-  expect(c.type).toBe("checklist"); expect(c.items.length).toBe(1);
+test("a failed read answers null and keeps the head", async () => {
+  S.putHead(head(2));
+  expect(await D.loadContent(2, (async () => { throw new Error("HTTP 500"); }) as never)).toBeNull();
+  expect(S.workHead(2)?.status).toBe("open");
 });
-test("an open event reads the draft and opens its panel once; an older rev is not read again", async () => {
-  let reads = 0; const get = (async () => { reads++; return { draft: draft(5, 8, { rev: 2 }) }; }) as never;
-  await D.applyDraftEvent({ id: 5, agent: "writer", state: "open", rev: 2 }, get);
-  expect(S.works.open?.id).toBe(5); const n = S.works.open!.n;
-  await D.applyDraftEvent({ id: 5, agent: "writer", state: "open", rev: 2 }, get);
-  expect(reads).toBe(1); expect(S.works.open!.n).toBe(n);
+test("owner writes go to the draft routes: patch, body, action, close (Discard) and reopen (Undo)", async () => {
+  S.putHead(head(3));
+  const calls: string[] = [];
+  const send = (async (p: string, o: { method?: string }) => { calls.push(`${o?.method ?? "GET"} ${p}`); return { draft: state(3, { rev: calls.length + 1 }) }; }) as never;
+  await D.editContent(3, { op: "remove", key: "t1" } as never, send);
+  await D.editBody(3, "hi", send);
+  await D.runAction(3, "create", send);
+  await D.discardDraft(3, send);
+  await D.reopenDraft(3, send);
+  expect(calls).toEqual(["PATCH v1/panel/works/3/draft", "PUT v1/panel/works/3/draft/body", "POST v1/panel/works/3/draft/action", "POST v1/panel/works/3/draft/close", "POST v1/panel/works/3/draft/reopen"]);
+});
+test("Discard: the guessed head is dated now, so the ended draft keeps its header chip this turn; the service's head of that rev replaces the guess", async () => {
+  S.works.enabled = true; S.putHead(head(4, { statusAt: 1 }));
+  const t = Date.now();
+  await D.discardDraft(4, (async () => ({ draft: state(4, { rev: 2, status: "closed" }) })) as never);
+  expect(S.workHead(4)?.status).toBe("closed");
+  expect(S.workHead(4)!.statusAt).toBeGreaterThanOrEqual(t);
+  expect(S.chatHeads("writer", t).map((h) => h.id)).toEqual([4]);
+  expect(S.putHead(head(4, { rev: 2, status: "closed", statusAt: t + 5, statusBy: "owner" }))).toBe(true);
+  expect(S.workHead(4)?.statusBy).toBe("owner");
+  expect(S.putHead(head(4, { rev: 2, status: "open" }))).toBe(false);
 });
 test("the run line says running, done or failed", () => {
-  expect(D.runLine(draft(1, 1))).toBeNull();
-  expect(D.runLine(draft(1, 1, { run: { action: "create", label: "Create tickets", state: "running", note: null, at: 1 } }))!.tone).toBe("run");
-  expect(D.runLine(draft(1, 1, { run: { action: "create", label: "Create tickets", state: "done", note: "8 created", at: 1 } }))!.text).toBe("Create tickets: done · 8 created");
-  expect(D.runLine(draft(1, 1, { run: { action: "create", label: "Create tickets", state: "failed", note: "no access", at: 1 } }))!.tone).toBe("bad");
-});
-test("a closed ticket draft whose items have keys draws as created, like the agent's result in the chat", () => {
-  const items = Array.from({ length: 3 }, (_, i) => ({ id: `t${i + 1}`, title: `T${i + 1}`, kind: "task", key: `ABC-${i + 1}` }));
-  expect((D.draftBlock(draft(1, 0, { state: "closed", items })) as { state: string }).state).toBe("created");
-  expect((D.draftBlock(draft(1, 0, { items })) as { state: string }).state).toBe("draft");
-});
-test("a panel asks for a draft only once the works list is read and the id is neither a work nor a known draft", () => {
-  expect(D.needsDraftRead(1)).toBe(false); // the list is not read yet: id 1 may be a work
-  S.works.enabled = true; S.works.list = [{ id: 1 } as never];
-  expect(D.needsDraftRead(1)).toBe(false);
-  expect(D.needsDraftRead(2)).toBe(true);
-  D.drafts.byId[2] = draft(2, 1);
-  expect(D.needsDraftRead(2)).toBe(false);
-  S.works.enabled = false; expect(D.needsDraftRead(3)).toBe(false); // Sidekick off: no draft routes
+  const run = { action: "create", label: "Create tickets", note: null };
+  expect(D.runLine({ status: "acting", run } as never)?.tone).toBe("run");
+  expect(D.runLine({ status: "done", run: { ...run, note: "4 made" } } as never)?.text).toBe("Create tickets: done · 4 made");
+  expect(D.runLine({ status: "failed", run } as never)?.tone).toBe("bad");
+  expect(D.runLine({ status: "open", run } as never)).toBeNull();
 });

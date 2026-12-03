@@ -5,9 +5,9 @@
 import { redactText } from "../feed";
 import { askLight } from "../lightModel";
 import type { AnchorItem, KindDef, Source } from "../sources/types";
-import { emitWorks, nextRev } from "./events";
+import { emitWork } from "./status";
 import type { Item, Ref } from "./model";
-import { addItem, currentItems, workById, workView } from "./store";
+import { addItem, currentItems, workById } from "./store";
 
 export const BATCH_ITEMS = 8, BATCH_CHARS = 8_000, ITEM_CHARS = 2_000;
 export const FEATURE = "works-extract";
@@ -110,6 +110,6 @@ export async function extractChat(workId: number, agent: string, items: AnchorIt
   }
   await flush();
   const w = workById(workId);
-  if (w && sum.calls) emitWorks({ type: "work", id: workId, rev: nextRev(), changed: ["items", "chip"], chip: workView(w, sources).chip });
+  if (w && sum.calls) emitWork(workId, ["items", "chip"], sources);
   return sum;
 }

@@ -92,9 +92,10 @@ const picture = (i: ToolItem) => { const p = i.img ?? (i.tool === "read" && /\.(
 .run{position:relative;padding:10px 0;min-width:0}
 .gut{position:absolute;left:-46px;top:15px;width:26px;height:26px}
 .runbox{position:relative;width:fit-content;max-width:100%;min-width:0}
-.runbox.capsule{border-radius:18px;overflow:hidden}
+.runbox.capsule{--an-r:18px;--an-inset:12px;border-radius:var(--an-r);overflow:hidden}
+.runbox :deep(.letter){border-radius:var(--an-r-in)}
 /* the line keeps its place and height when the card opens around it, so a click moves nothing under the pointer */
-.runbox.open{width:auto;padding:0 6px 6px;border-radius:var(--an-radius-side)}
+.runbox.open{--an-r:var(--an-radius-side);--an-inset:14px;width:auto;padding:0 6px 6px;border-radius:var(--an-r)}
 .head{display:flex;align-items:center;gap:8px;min-width:0;height:36px;cursor:pointer}
 .capsule > .head{padding:0 12px}
 .capsule > .head:hover{background:var(--an-ink-6)}

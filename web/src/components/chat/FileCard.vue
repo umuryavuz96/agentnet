@@ -72,11 +72,12 @@ function show() { const r = card.value?.getBoundingClientRect(); origin.value = 
 </template>
 
 <style scoped>
-.fc{--cd:#1e1e21;--hair:rgba(255,255,255,.1);position:relative;isolation:isolate;display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px 14px;border-radius:16px;background:var(--cd,var(--panel));font-size:13.5px;line-height:1.45;cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
+.fc{--cd:#1e1e21;--hair:rgba(255,255,255,.1);position:relative;isolation:isolate;display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px 14px;--an-r:16px;--an-inset:14px;border-radius:var(--an-r);background:var(--cd,var(--panel));font-size:13.5px;line-height:1.45;cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
 .fc :deep(.cs){z-index:-1}
 .fc:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .fc:active{transform:scale(.985)}
 @media (hover:hover) and (pointer:fine){.fc:hover{transform:translateY(-1.5px)}.fc:active{transform:scale(.985)}}
+.fc-head :deep(.tt.lg){border-radius:var(--an-r-in)}
 .fc-head{display:flex;align-items:flex-start;gap:10px;min-width:0}
 .fc-t{flex:1;min-width:0;display:grid;gap:1px}
 .fc-t b{font-weight:600;font-size:14px;line-height:1.35;overflow-wrap:anywhere}

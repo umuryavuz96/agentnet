@@ -56,7 +56,7 @@ onBeforeUnmount(() => bind(false));
 </template>
 
 <style scoped>
-.an-pop{position:fixed;z-index:1000;min-width:180px;max-height:calc(100vh - 16px);overflow:auto;padding:6px;border-radius:var(--an-radius-card);background:var(--an-glass-sheen),var(--an-pop-fill);box-shadow:var(--an-glass-edge),var(--an-shadow-pop)}
+.an-pop{position:fixed;z-index:1000;min-width:180px;max-height:calc(100vh - 16px);overflow:auto;padding:6px;--an-r:var(--an-radius-card);--an-inset:6px;border-radius:var(--an-r);background:var(--an-glass-sheen),var(--an-pop-fill);box-shadow:var(--an-glass-edge),var(--an-shadow-pop)}
 .an-pop-enter-active{transition:transform var(--an-dur-pop) var(--an-ease-pop),opacity var(--an-dur-pop) var(--an-ease-pop)}
 .an-pop-leave-active{transition:opacity calc(var(--an-dur-pop) * .6) var(--an-ease-hover)}
 .an-pop-enter-from{transform:scale(.96);opacity:0}

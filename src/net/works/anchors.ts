@@ -2,7 +2,8 @@
 // owner, assistant and step items. A known key joins the chat to its work; a new key writes one "Track as a work?" row per
 // chat and key, and nothing else happens until the owner answers. Nothing here reads a source's id.
 import type { SuggestionAnswer } from "./api";
-import { emitWorks, nextRev } from "./events";
+import { emitWorks } from "./events";
+import { created, emitWork } from "./status";
 import type { Ref, Suggestion } from "./model";
 import { addAnchor, addSuggestion, anchorWork, attachChat, createWork, setSuggestion, suggestionById, workById, workView } from "./store";
 import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
@@ -23,8 +24,7 @@ export function scanAnchors(agent: AnchorAgent, items: AnchorItem[], sources: So
       if (wid !== null) {
         if (attachChat(wid, agent.id, agent.name, item.id, now) && !attached.has(wid)) {
           attached.add(wid);
-          const w = workById(wid);
-          if (w) emitWorks({ type: "work", id: wid, rev: nextRev(), changed: ["meta"], chip: workView(w, sources).chip });
+          emitWork(wid, ["meta"], sources, now);
         }
         continue;
       }
@@ -49,6 +49,7 @@ export function answerSuggestion(id: number, op: "yes" | "no" | "undo", sources:
     let wid = anchorWork(s.source, s.kind, s.key);
     if (wid === null) {
       wid = createWork(s.label, null, now).id;
+      created(wid, "open", "owner", "Yes on a suggestion", now);
       addAnchor({ workId: wid, source: s.source, kind: s.kind, key: s.key, ref, at: now });
       if (src?.attached) src.attached(wid, ref, sourceIO(src)).catch(() => { /* the footer shows a source that is not reachable */ });
     }
@@ -56,7 +57,7 @@ export function answerSuggestion(id: number, op: "yes" | "no" | "undo", sources:
     setSuggestion(id, "yes", wid);
     const w = view(wid)!;
     emitWorks({ type: "work-suggest", id, agent: s.agent, item: s.item, label: s.label, state: "yes" });
-    emitWorks({ type: "work", id: wid, rev: nextRev(), changed: ["meta", "chip"], chip: w.chip });
+    emitWork(wid, ["meta", "chip"], sources, now);
     return { state: "yes", work: w };
   }
   const next = op === "no" ? (s.state === "open" ? "no" : s.state) : (s.state === "no" ? "open" : s.state);

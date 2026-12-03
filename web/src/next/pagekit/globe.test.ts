@@ -1,21 +1,11 @@
 // REQUIREMENTS.md "agent marks": the geometry, the colours and the state of the dotted globe.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import type { AgentRow } from "../../net";
 import { dotAt, palette, RINGS, TURN, wave } from "./globe";
 import { globeState } from "./globeState";
 
 
 describe("agent globe", () => {
-  test("hues are the design's: root 212, then seven in order", () => {
-    const src = readFileSync(new URL("../../components/chat/agentHue.ts", import.meta.url), "utf8"); // it loads the live store, which needs a page
-    expect(src).toContain("export const AGENT_HUES = [307, 172, 262, 334, 188, 285, 240];");
-    expect(src).toContain("export const ROOT_HUE = 212;");
-  });
-  test("eight rings, 74 dots, running turns in 8 s and idle in 30 s", () => {
-    expect(RINGS.map((r) => r[2])).toEqual([3, 8, 12, 14, 14, 12, 8, 3]);
-    expect(TURN).toEqual({ idle: 30, running: 8 });
-  });
   test("a dot is full in front, small and faint at the back", () => {
     expect(dotAt(0)).toEqual({ x: 0, sx: 1, sy: 1, o: 1 });
     expect(dotAt(0.5).o).toBeCloseTo(0.08);

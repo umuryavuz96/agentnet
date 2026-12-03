@@ -7,6 +7,7 @@ import { buildRows, feedItems, type FeedItem } from "../chatFeed";
 import { REFS_CLOSE, REFS_OPEN } from "../../../src/net/works/refs";
 const R = await import("../refLookup");
 const S = await import("./store");
+const P = await import("./panel");
 
 beforeEach(() => S.resetWorks());
 
@@ -40,7 +41,8 @@ test("a reference is read once by id; a click opens its work at its line", async
   const a = await R.loadPanelRef("abc123def456", get), b = await R.loadPanelRef("abc123def456", get);
   expect([asked, a?.label, b?.label]).toEqual([1, "Use B", "Use B"]);
   expect(R.panelRefPlace(a!)).toEqual({ work: 4, line: 9 });
-  S.openWork(4, 9);
-  expect(S.works.open).toMatchObject({ id: 4, line: 9 });
+  P.openWork(4, { line: 9 });
+  expect([P.shownWork.value, S.works.line]).toEqual([4, { id: 4, line: 9, n: 1 }]);
+  P.dismiss();
   expect(R.panelRefPlace({ ref: { id: "x", kind: "msg", source: "chat", target: { agent: "a" } }, label: "" } as never)).toBeNull();
 });

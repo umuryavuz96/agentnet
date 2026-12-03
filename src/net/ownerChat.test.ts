@@ -435,6 +435,20 @@ describe("no owner message is lost: every path of the queue", () => {
     restart(); hello(); ev("TurnEnded");
     expect(op.ownerTake("oc-1").map((i) => i.text)).toEqual(["second"]);
   });
+  test("pictures ride with a held message through a restart, Send now and the turn's end; a cancelled one's never reach the agent (BRIEF-queue-images-2026-12-03)", async () => {
+    const pic = (n: number) => `[image: /home/x/.local/share/agentnet/data/chat-images/oc-1/p${n}.png]`;
+    const withPics = `look at these\n${pic(1)}\n${pic(2)}`, onlyPic = pic(3), dropped = `not this one\n${pic(4)}`;
+    hello(); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted"));
+    for (const [text, nonce] of [[withPics, "L-1"], [onlyPic, "L-2"], [dropped, "L-3"]]) expect((await (await post("oc-1", { text, nonce })).json() as { held?: boolean }).held).toBe(true);
+    restart(); hello();
+    expect((await resetPending()).map((p) => [p.nonce, p.held, p.text])).toEqual([["L-1", true, withPics], ["L-2", true, onlyPic], ["L-3", true, dropped]]);
+    expect((await to("oc-1", "cancel", { nonce: "L-3" })).status).toBe(200);
+    expect((await to("oc-1", "send-now", { nonce: "L-2" })).status).toBe(200);
+    expect(op.ownerTake("oc-1").map((i) => i.text)).toEqual([onlyPic]);
+    restart(); hello(); ev("TurnEnded");
+    expect(op.ownerTake("oc-1").map((i) => i.text)).toEqual([withPics]);
+    expect(op.ownerTake("oc-1")).toEqual([]);
+  });
   test("a message the service does not have: Send now says UNKNOWN (the page sends it again), never TAKEN", async () => {
     hello(); ev("AgentConnected"); lv.pollOpened(ev("TurnStarted"));
     const r = await to("oc-1", "send-now", { nonce: "never-seen" });

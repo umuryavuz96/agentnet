@@ -8,7 +8,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import Skel from "../../../ui/Skel.vue";
 import { api, toast, url } from "../../../ui/api";
-import { refer } from "../../../works/refer";
+import { REFER_LABEL, closeRefer, referFrom, referMenu, showRefer, vRefer, type ReferMark } from "../../../works/referMenu";
 import {
   boxAt, boxRef, byKind, changeLine, cropRef, elementsLine, markedLine, place, readingOrder, rectFrom, spoken, toPicture, two,
   type BoxView, type FrameAnswer, type FrameSummary, type Rect,
@@ -61,7 +61,7 @@ function down(e: PointerEvent) {
   const mode: Mode = h && editable(s) ? h : inSel && editable(s) ? "move" : "new";
   drag.value = { mode, a: p, b: p, key: mode === "new" ? null : s!.key, base: mode === "new" ? null : { x: s!.x, y: s!.y, w: s!.w, h: s!.h }, moved: false, cx: e.clientX, cy: e.clientY };
   fig.value!.setPointerCapture(e.pointerId);
-  menu.value = null;
+  closeRefer(false);
 }
 function move(e: PointerEvent) {
   if (!pic.value) return;
@@ -77,7 +77,7 @@ async function up(e: PointerEvent) {
   if (!d) return;
   if (!d.moved) { const b = boxAt(f.value!.boxes, ...xy(at(e)), e.altKey ? 1 : 0); sel.value = b?.key ?? null; if (b) rowInView(b.key); return; }
   if (!r || r.w < 4 || r.h < 4) return;
-  if (d.mode === "new") { menu.value = { kind: "area", rect: r, x: e.clientX, y: e.clientY }; return; }
+  if (d.mode === "new") { area.value = r; showRefer(areaMark(r), e.clientX, e.clientY, null, fig.value); return; }
   await patch(byKey(d.key)!, r);
 }
 function context(e: MouseEvent) {
@@ -85,24 +85,21 @@ function context(e: MouseEvent) {
   const b = boxAt(f.value!.boxes, ...xy(at(e)), e.altKey ? 1 : 0);
   if (!b) return;
   sel.value = b.key;
-  menu.value = { kind: "box", key: b.key, x: e.clientX, y: e.clientY };
+  showRefer(boxMark(b), e.clientX, e.clientY, null, null);
 }
 
-// the menu: over everything (teleported), closes on Escape or a click elsewhere
-type Menu = { kind: "box"; key: string; x: number; y: number } | { kind: "area"; rect: Rect; x: number; y: number };
-const menu = ref<Menu | null>(null), menuEl = ref<HTMLElement | null>(null);
-const menuAt = computed(() => (menu.value ? { left: `${Math.min(menu.value.x, innerWidth - 220)}px`, top: `${Math.min(menu.value.y, innerHeight - 180)}px` } : {}));
-/** the dragged area stays outlined while its menu is open */
-const outline = computed<Rect | null>(() => preview.value ?? (menu.value?.kind === "area" ? menu.value.rect : null));
-const menuBox = computed(() => (menu.value?.kind === "box" ? byKey(menu.value.key) : null));
-function away(e: PointerEvent) { if (menu.value && !menuEl.value?.contains(e.target as Node)) menu.value = null; }
-function esc(e: KeyboardEvent) { if (e.key === "Escape" && menu.value) { menu.value = null; e.stopPropagation(); } }
-watch(menu, (m) => {
-  if (m) { addEventListener("pointerdown", away, true); addEventListener("keydown", esc, true); void nextTick(() => menuEl.value?.querySelector<HTMLElement>("button")?.focus()); }
-  else { removeEventListener("pointerdown", away, true); removeEventListener("keydown", esc, true); }
-});
-onBeforeUnmount(() => { removeEventListener("pointerdown", away, true); removeEventListener("keydown", esc, true); });
-function menuFor(b: BoxView, el: HTMLElement) { const r = el.getBoundingClientRect(); sel.value = b.key; menu.value = { kind: "box", key: b.key, x: r.left + 8, y: r.bottom + 4 }; }
+// right-click, Shift+F10 or a dragged area open the panel's one refer popover (works/referMenu.ts), with this view's own entries
+/** the dragged area stays outlined while the popover is open for it */
+const area = ref<Rect | null>(null);
+const outline = computed<Rect | null>(() => preview.value ?? (referMenu.open ? area.value : null));
+function boxMark(b: BoxView): ReferMark {
+  return {
+    make: () => (f.value ? boxRef(props.workId, f.value, b) : null),
+    extra: () => [...(editable(b) ? [{ label: "Box is right", icon: "check" as const, run: () => void patch(b, { right: true }) }] : []), { label: "Not an element", icon: "x" as const, run: () => void patch(b, { ignored: true }) }],
+  };
+}
+const areaMark = (r: Rect): ReferMark => ({ make: () => (f.value ? cropRef(props.workId, f.value, r) : null), extra: () => [{ label: "Add as element", icon: "plus", run: () => void post("boxes", r) }] });
+function menuFor(b: BoxView, el: HTMLElement) { const r = el.getBoundingClientRect(); sel.value = b.key; showRefer(boxMark(b), r.left + 8, r.bottom + 4, null, el); }
 
 // actions
 async function patch(b: BoxView, body: object) {
@@ -115,19 +112,6 @@ async function post(path: string, body: unknown = {}) {
 }
 const busy = ref<"" | "mark" | "read">("");
 async function again(kind: "mark" | "read") { busy.value = kind; await post(kind === "mark" ? "mark" : "compare"); busy.value = ""; }
-function act(what: "refer" | "right" | "ignore" | "add") {
-  const m = menu.value, frame = f.value;
-  menu.value = null;
-  if (!m || !frame) return;
-  if (m.kind === "area") { if (what === "refer") void refer(cropRef(props.workId, frame, m.rect)); else void post("boxes", m.rect); return; }
-  const b = byKey(m.key);
-  if (!b) return;
-  if (what === "refer") void refer(boxRef(props.workId, frame, b));
-  else if (what === "right") void patch(b, { right: true });
-  else void patch(b, { ignored: true });
-}
-const referBox = (b: BoxView) => { if (f.value) void refer(boxRef(props.workId, f.value, b)); };
-
 // keyboard: boxes are buttons in reading order; Enter opens the row; Review steps through the uncertain ones
 const list = ref<HTMLElement | null>(null), ov = ref<HTMLElement | null>(null);
 function rowInView(key: string) { void nextTick(() => list.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] .pf-row`)?.scrollIntoView({ block: "nearest" })); }
@@ -144,7 +128,7 @@ function review() {
   sel.value = b.key; rowInView(b.key);
   void nextTick(() => ov.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(b.key)}"]`)?.focus());
 }
-watch(() => props.pid, () => { f.value = null; hot.value = sel.value = null; menu.value = null; void load(); }, { immediate: true });
+watch(() => props.pid, () => { f.value = null; hot.value = sel.value = null; closeRefer(false); void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 const stateOf = (b: BoxView) => (b.uncertain ? "uncertain" : b.changed ? "changed" : b.origin === "owner" ? "by you" : "");
 const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text || b.kind;
@@ -209,14 +193,14 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
         <section v-for="g in groups" :key="g.kind" class="pf-sec">
           <h4 class="pf-h4">{{ g.label }}<span class="num">{{ g.boxes.length }}</span><span v-if="g.uncertain" class="pf-unc"><i>?</i>{{ g.uncertain }} uncertain</span></h4>
           <ul class="pf-rows">
-            <li v-for="b in g.boxes" :key="b.key" :data-key="b.key" :class="{ hot: hot === b.key, sel: sel === b.key }">
-              <button type="button" class="pf-row" :aria-label="spoken(b)" @pointerenter="hot = b.key" @pointerleave="hot = null" @focus="hot = b.key" @blur="hot = null" @click="sel = sel === b.key ? null : b.key" @contextmenu.prevent="menu = { kind: 'box', key: b.key, x: $event.clientX, y: $event.clientY }; sel = b.key">
+            <li v-for="b in g.boxes" :key="b.key" v-refer="boxMark(b)" :data-key="b.key" :class="{ hot: hot === b.key, sel: sel === b.key }">
+              <button type="button" class="pf-row" :aria-label="spoken(b)" @pointerenter="hot = b.key" @pointerleave="hot = null" @focus="hot = b.key" @blur="hot = null" @click="sel = sel === b.key ? null : b.key" @contextmenu="sel = b.key">
                 <i :class="['pf-sq', b.origin, { unc: b.uncertain }]" aria-hidden="true" />
                 <span class="pf-nm">{{ nameOf(b) }}</span>
                 <span class="pf-kd">{{ b.kind }}</span>
                 <span :class="['pf-st', { warn: b.uncertain || b.changed }]">{{ stateOf(b) }}</span>
               </button>
-              <button type="button" class="pf-ref" :aria-label="`Refer in chat: ${nameOf(b)}`" title="Refer in chat" @click="referBox(b)"><Icon name="message" :size="14" /></button>
+              <button type="button" class="pf-ref" :aria-label="`${REFER_LABEL}: ${nameOf(b)}`" :title="REFER_LABEL" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="14" /></button>
               <div v-if="sel === b.key && b.uncertain" class="pf-fix">
                 <button type="button" class="pf-btn" @click="patch(b, { right: true })"><Icon name="check" :size="14" />Box is right</button>
                 <button type="button" class="pf-btn" @click="patch(b, { ignored: true })"><Icon name="x" :size="14" />Not an element</button>
@@ -238,21 +222,6 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
       </div>
     </div>
 
-    <Teleport to="body">
-      <Transition name="pf-pop">
-        <div v-if="menu" ref="menuEl" class="pf-menu" role="menu" :style="menuAt" @keydown.down.prevent="($event.target as HTMLElement).parentElement?.nextElementSibling?.querySelector('button')?.focus()" @keydown.up.prevent="($event.target as HTMLElement).parentElement?.previousElementSibling?.querySelector('button')?.focus()">
-          <template v-if="menu.kind === 'box'">
-            <div><button type="button" role="menuitem" @click="act('refer')"><Icon name="message" :size="14" />Refer in chat</button></div>
-            <div v-if="editable(menuBox)"><button type="button" role="menuitem" @click="act('right')"><Icon name="check" :size="14" />Box is right</button></div>
-            <div><button type="button" role="menuitem" @click="act('ignore')"><Icon name="x" :size="14" />Not an element</button></div>
-          </template>
-          <template v-else>
-            <div><button type="button" role="menuitem" @click="act('refer')"><Icon name="message" :size="14" />Refer in chat</button></div>
-            <div><button type="button" role="menuitem" @click="act('add')"><Icon name="plus" :size="14" />Add as element</button></div>
-          </template>
-        </div>
-      </Transition>
-    </Teleport>
   </div>
 </template>
 
@@ -340,15 +309,8 @@ span.pf-row{cursor:default}
 @media (hover:none){.pf-ref{opacity:1}}
 .pf-fix{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;padding:2px 8px 8px 27px}
 
-.pf-menu{position:fixed;z-index:1000;min-width:200px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 12px 32px rgb(0 0 0 / .45);transform-origin:top left}
-.pf-menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:7px;background:transparent;color:var(--ink);font:500 13px/1 var(--body);text-align:left;cursor:pointer}
-.pf-menu button:hover,.pf-menu button:focus-visible{background:var(--track);outline:none}
-.pf-pop-enter-active,.pf-pop-leave-active{transition:opacity .12s var(--ease),transform .12s var(--ease)}
-.pf-pop-enter-from,.pf-pop-leave-to{opacity:0;transform:scale(.96)}
 @media (prefers-reduced-motion:reduce){
-  .pf-pop-enter-active,.pf-pop-leave-active{transition:opacity .12s linear}
-  .pf-pop-enter-from,.pf-pop-leave-to{transform:none}
-  .pf-spin,.pf-sk{animation:none}
+      .pf-spin,.pf-sk{animation:none}
   .pf-box,.pf-rows li{transition:none}
 }
 </style>
