@@ -33,10 +33,10 @@ Text is cut at a limit (200 characters for labels and titles, 600 for cells and 
 | `video` | A video, played in the chat with its controls (seeking works); the expand button opens it large. A video path alone on a line becomes one too | `src`: the absolute path of an MP4, WebM or MOV file on this machine (inside a folder the agent works in; 2 GiB at most; the file's first bytes must say it is a video) | `caption` |
 | `file` | A file the agent names: a card with its first lines; tap opens the focus view. A path alone on a line becomes one too | `path` (inside the agent's project folder, with `:40` or `:40-58` for lines) | `lines`, `note`, `content` (the first lines, when the page cannot read the file) |
 | `task` | A step, job, ticket or message and where it stands | `id`, `title` | `kind`: `step` (default), `job`, `ticket`, `message`. `state`: `todo` (default), `active`, `done`, `blocked`, `wait`. `owner`, `progress` as `1/3`, `sub` (the line under the title), `note` (replaces the state word, e.g. "Blocked: no login") |
-| `draft` | Something not real until it is sent: a dashed card with Send and Edit | `title`, `body` | `kind`: `message` (default), `commit`, `brief`, `post`. `to`, `actions`: up to two labels. The first sends `body` as the owner's message, the second puts it in the composer |
+| `draft` | Old chats only: a draft from before Sidekick, drawn flat and read-only. Do not write it: open a `text` work with `work_draft`. See [old drafts](#old-drafts) | `title`, `body` | `kind`, `to` |
 | `result` | A deliverable: kind tile, one line, the figure that proves it | `title` | `kind`: `commit`, `shot`, `report`, `pr`, `done` (default). `sub`, `ref` (sha, `PR #12`, `1920 by 1080`), `figures`: `[{value, label}]` (4), `path`, `tags` (4), `checks`: `[text]` or `[{text, state}]` with `state` `done` (default), `todo`, `skip`, `wait`, `foot` (a warning line), `by` (the agent's name), `image` (an absolute picture path) |
-| `review` | A code review that waits for the owner's verdict, and one line once it is posted. See [review](#review) | `pr`, `title` (a posted one needs only `pr`) | see [review](#review) |
-| `tickets` | One or more tickets in a tracker (`provider`: `jira` default, `linear`, ...): a draft, the created tickets, or the ones the tracker refused | `project`, `tickets`: `[{title}]` (1 to 12) | see [tickets](#tickets) |
+| `review` | Old chats only: a review draft from before Sidekick, drawn flat and read-only. Do not write it: open a `review` work with `work_draft`. See [old drafts](#old-drafts) | `pr`, `title` | `state`, `verdict`, `findings` |
+| `tickets` | Tickets already in a tracker (`provider`: `jira` default, `linear`, ...): the created tickets, or the ones the tracker refused. Tickets still to create are a `tickets` work (`work_draft`), not this block | `project`, `tickets`: `[{title, key}]` (1 to 12) | see [tickets](#tickets) |
 
 ### choices
 
@@ -65,33 +65,27 @@ A table (markdown, or a `table` block) draws a cell by how it starts:
 
 Keep titles short and plain: drop the `feat:` prefix and the ticket key the chip already shows.
 
-### review
+### Drafts live in Sidekick
 
-A code review you wrote and have not posted. **Post nothing until the owner picks a verdict.** The card shows your name, the pull request, `what`, `why` and `who`, then the findings with a tick each, four verdict buttons (1 Comment, 2 Request changes, 3 Approve, 4 Skip) and a line where the owner tells you what to change.
+What the owner edits or approves before you act on it is a work in the Sidekick panel beside the chat, never a chat block: tickets to create, a message, commit, brief or post to send, a checklist or a table to agree on, a pull request review waiting for the verdict. Open it with the `work_draft` tool in the same turn, then reply with one line and the chip it answers (`:ref[...]`). The chip shows the work's live status. For a review, pass the verdicts as actions: `[{"id":"comment","label":"Comment"},{"id":"changes","label":"Request changes"},{"id":"approve","label":"Approve"},{"id":"skip","label":"Skip"}]`, the suggested one `primary`. The owner's ticks on findings arrive as edits (`post: false`); `work_draft get` reads them.
 
-Fields: `pr` (the full `https://github.com/<owner>/<repo>/pull/<n>` link), `title`; optional `what`, `why` (one or two sentences, inline markdown), `who`: `[{name, note}]` (as `wrote it`, `is also reviewing`), `findings` (up to 20): `[{kind, text}]` with `kind` `bug`, `question` or `nit`, optional `file`, `line` and `post`: `false` to start unticked, `suggested` (`comment` default, `changes`, `approve`), `version`, `id` (only when one pull request has two drafts at once).
+### Old drafts
+
+A `draft` block, a `tickets` block with no `key` yet, and a `review` block were how drafts were sent before Sidekick. Old chats still hold them; they draw flat and read-only, with the caption "Draft from before Sidekick" and no buttons. Do not write them.
 
 ```ui
-{ "type": "review", "pr": "https://github.com/acme/api/pull/286", "title": "Add `GET /me/vat-overview`", "what": "A new endpoint that returns the VAT owed per quarter.", "why": "Nobody can see what to declare without adding it up by hand.", "who": [{ "name": "Sam", "note": "wrote it" }], "suggested": "comment", "findings": [{ "kind": "bug", "file": "src/VatService.kt", "line": 84, "text": "Totals are rounded per line, then summed. Round once on the sum." }, { "kind": "nit", "file": "src/VatService.kt", "line": 40, "text": "`calc` could be `calculateTotals`.", "post": false }] }
+{ "type": "draft", "kind": "message", "to": "Sam", "title": "Release note", "body": "Version 2 is out." }
 ```
 
-The owner's tap reaches you like a question's answer (a plugin delivery, question `Review draft v1 of <pr>`). The answer is one of:
-
-- `Post the review as "Comment". Post these findings: 1 (src/VatService.kt:84). Leave out: 2 (src/VatService.kt:40).` Post exactly that, then send the posted block.
-- `Change the draft and send it again, post nothing yet: <the owner's words>` Send the whole `review` block again with the same `pr` and `version` raised by one. It replaces the card in place.
-- `Skip this review: post nothing.`
-
-Once it is posted, send the posted block. The card folds into one line. Fields: `pr`, `state`: `posted`, `verdict` (`comment`, `changes`, `approve`); optional `note`, `url` (https, the review on GitHub), `time`.
-
 ```ui
-{ "type": "review", "pr": "https://github.com/acme/api/pull/286", "state": "posted", "verdict": "comment", "note": "Summary and 1 inline comment.", "url": "https://github.com/acme/api/pull/286" }
+{ "type": "review", "pr": "https://github.com/acme/api/pull/286", "title": "Add the VAT overview" }
 ```
 
 ### tickets
 
-A ticket the agent wants to create in a tracker, or has created. `provider` names the tracker (an entry of the provider registry, `plugin/hooks/providers.ts`; `jira` when left out); the card wears its logo and name. A block of the old type `jira` still reads as a `tickets` block of Jira. The chat never calls the tracker: the agent does, and the card only shows it. **Create**, **Edit**, **Retry** and **Leave it out** send the owner's choice to the agent as the owner's next message; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
+Tickets the agent has created in a tracker (tickets still to create are a Sidekick work: see above). `provider` names the tracker (an entry of the provider registry, `plugin/hooks/providers.ts`; `jira` when left out); the card wears its logo and name. A block of the old type `jira` still reads as a `tickets` block of Jira. The chat never calls the tracker: the agent does, and the card only shows it. **Retry** and **Leave it out** on a refused ticket send the owner's choice to the agent as the owner's next message; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
 
-State comes from the tickets when you leave `state` out: any ticket with an `error` makes the card `refused`, all tickets with a `key` make it `created`, otherwise it is a `draft` (dashed, checkboxes, "not in Jira yet", in the tracker's name). A `created` or `refused` card needs at least one `key`.
+State comes from the tickets when you leave `state` out: any ticket with an `error` makes the card `refused`, all tickets with a `key` make it `created`, otherwise it is a draft from before Sidekick and draws as an [old draft](#old-drafts). A `created` or `refused` card needs at least one `key`.
 
 Block fields: `project` (key, `AGN`), `tickets`; optional `provider`, `state`, `board`, `epic` (`{key, title}`: the draft then shows "New stories under this epic"), `note`, `backlog` (the line at the foot), `url` (https only: shows "Open the epic in Jira", in the tracker's name).
 
@@ -100,12 +94,12 @@ Ticket fields: `title`; optional `kind` (`bug`, `story`, `task` default, `epic`,
 ```ui
 { "type": "tickets", "provider": "jira", "project": "AGN", "board": "agentnet", "epic": { "key": "AGN-400", "title": "Floating chat" },
   "tickets": [
-    { "title": "Lift the card surface", "kind": "story", "priority": "medium", "points": 3, "labels": ["chat"], "description": "Cards float on three shadow levels.\n\n**Done when:** all cards share one surface.", "links": [{ "rel": "Child of", "key": "AGN-400", "title": "Floating chat" }] },
-    { "title": "Plan line as a floating pill", "kind": "story", "priority": "low", "points": 1 }
+    { "title": "Lift the card surface", "key": "AGN-401", "kind": "story", "priority": "medium", "points": 3, "labels": ["chat"], "description": "Cards float on three shadow levels.\n\n**Done when:** all cards share one surface.", "links": [{ "rel": "Child of", "key": "AGN-400", "title": "Floating chat" }] },
+    { "title": "Plan line as a floating pill", "key": "AGN-402", "kind": "story", "priority": "low", "points": 1 }
   ] }
 ```
 
-### file, task, draft, result
+### file, task, result
 
 ```ui
 { "type": "file", "path": "web/src/a.ts", "lines": "40-58", "note": "The new check" }
@@ -113,10 +107,6 @@ Ticket fields: `title`; optional `kind` (`bug`, `story`, `task` default, `epic`,
 
 ```ui
 { "type": "task", "kind": "step", "id": "1.2", "title": "Add the parser test", "state": "active", "owner": "web-dev-1", "progress": "1/3" }
-```
-
-```ui
-{ "type": "draft", "kind": "message", "to": "Sam", "title": "Release note", "body": "Version 2 is out. It starts **twice** as fast.", "actions": ["Send", "Edit"] }
 ```
 
 ```ui
@@ -197,9 +187,8 @@ An empty fence, or one over 60 000 characters, stays a code block. So does a fra
 | One warning, result line or note | `card`, or a `> [!WARN] Title` callout |
 | A deliverable with its proof | `result` |
 | Where a step, job or ticket stands | `task` |
-| Something to approve before it is sent | `draft` |
-| A code review to approve before it is posted | `review` |
-| Tickets (Jira, Linear, ...) | `tickets` |
+| Something to approve before it is sent, a code review, tickets to create | a work: the `work_draft` tool, then its chip |
+| Tickets already in a tracker (Jira, Linear, ...) | `tickets` |
 | A file, a picture, or a video | `file`, `image`, `video` |
 | Long detail most readers skip | `section` |
 | A control no block has: a slider, a form, a small chart, a preview | `ui-html` |
@@ -210,7 +199,7 @@ Use a block when the content has a shape. Keep prose as prose. A reply made only
 ## Where it lives
 
 - The parser: `web/src/chatBlocks.ts` (pure, tested in `web/src/chatBlocks.test.ts`).
-- The drawing: `web/src/components/ChatBlock.vue`; the question card and the review draft are `web/src/next/chat/QuestionCard.vue` and `ReviewCard.vue`; a table cell's layout is `web/src/tableCell.ts`.
+- The drawing: `web/src/components/ChatBlock.vue`; the question card is `web/src/next/chat/QuestionCard.vue`; an old draft is `web/src/components/chat/LegacyDraft.vue`; a live draft is a Sidekick kind renderer (`web/src/components/works/kinds/`); a table cell's layout is `web/src/tableCell.ts`.
 - A new block type is one case in the parser, one branch in the component, one row in the table above and one example (`web/src/chatGuide.test.ts` checks both).
 - This file and `CHAT-TEXT-MARKERS.md` are what the `agentnet_chat_guide` tool gives an agent (`src/net/chatGuide.ts`); the parts between the `guide:skip` comments are left out.
 - Live UI: the fence is found by the same parser; the frame is `web/src/components/ChatSandbox.vue`; the send rule, the document it writes and the bridge are `web/src/chatSandbox.ts` (pure, tested in `web/src/chatSandbox.test.ts`); the shell page and its policy are in `src/net/web.ts` (`/sandbox.html`).

@@ -31,5 +31,12 @@ export function ago(t: number | null | undefined) {
   return `${pre}${Math.round(a / 86400)} d${suf}`;
 }
 
-export const toastMsg = reactive({ text: "", n: 0 });
-export function toast(text: string) { toastMsg.text = text; const n = ++toastMsg.n; setTimeout(() => { if (toastMsg.n === n) toastMsg.text = ""; }, 3500); }
+export interface ToastAction { label: string; run: () => void }
+export const toastMsg = reactive({ text: "", n: 0, action: null as ToastAction | null });
+/** The one confirming line. `action` adds one button (an Undo); `ms` how long it stays. */
+export function toast(text: string, action: ToastAction | null = null, ms = 3500) {
+  toastMsg.text = text; toastMsg.action = action; const n = ++toastMsg.n;
+  setTimeout(() => { if (toastMsg.n === n) { toastMsg.text = ""; toastMsg.action = null; } }, ms);
+}
+/** The toast's button was pressed: it runs once and the toast goes. */
+export function runToastAction() { const a = toastMsg.action; toastMsg.text = ""; toastMsg.action = null; toastMsg.n++; a?.run(); }

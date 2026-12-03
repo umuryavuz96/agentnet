@@ -11,8 +11,8 @@ import type { DiffEdge, DiffItem, DiffNode, DiffState, FullGraph, GEdge, GNode, 
 import { addWorksDdl } from "./schema";
 
 export type * from "./graphTypes";
-import { emitWorks, nextRev } from "./events";
-import { ensureSchema, workById, workFolder, workView } from "./store";
+import { emitWork } from "./status";
+import { ensureSchema, workById, workFolder } from "./store";
 
 // ---------- plan check ----------
 const NAME = /^[A-Za-z_$][\w$.]{0,79}$/;
@@ -191,7 +191,7 @@ export async function graphAnswer(workId: number, entry: string | null, now = Da
   return { plan, approved, diff, at: now, flows, sequence, note };
 }
 
-const told = (workId: number) => { const w = workById(workId); if (w) emitWorks({ type: "work", id: w.id, rev: nextRev(), changed: ["graph"], chip: workView(w, sources()).chip }); };
+const told = (workId: number) => emitWork(workId, ["graph"], sources());
 const workOf = (c: Context) => { const id = Number(c.req.param("id")); return Number.isInteger(id) && id > 0 ? workById(id) : null; };
 
 export function graphRoutes(api: Hono<Env>) {

@@ -1,0 +1,38 @@
+/* The rows every kind renderer draws (web/src/components/works/kinds). One list box, rows keyed by id; an update adds, removes
+   and moves rows in place with transform and opacity only, so the panel never jumps. Fields look like text until hovered or
+   focused. Concentric corners: the list box is --an-r (14), border 1, row padding 10, so a field inside is --an-r-in (7). */
+.kr{display:flex;flex-direction:column;gap:12px;min-width:0;font:var(--an-font-reading);color:var(--an-ink)}
+.kr-list{--an-r:var(--an-radius-card);--an-inset:11px;position:relative;margin:0;padding:0;list-style:none;border-radius:var(--an-r);box-shadow:inset 0 0 0 1px var(--an-sx-edge)}
+.kr-row{position:relative;display:flex;align-items:flex-start;gap:10px;min-width:0;padding:10px 12px}
+.kr-row + .kr-row{border-top:1px solid var(--an-sx-rule)}
+.kr-n{flex:none;min-width:18px;padding-top:7px;font:var(--an-font-meta);color:var(--an-sx-soft);text-align:right}
+.kr-main{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
+.kr-line{display:flex;align-items:center;gap:8px;min-width:0}
+.kr-in{flex:1;min-width:0;min-height:32px;margin:0;padding:5px 8px;border:0;border-radius:var(--an-r-in);background:transparent;color:var(--an-ink);font:inherit;resize:none;field-sizing:content;transition:background-color var(--an-dur-hover) var(--an-ease-hover)}
+.kr-in.kr-strong{font:var(--an-font-sx-kb)}
+.kr-in.kr-soft{min-height:28px;color:var(--an-sx-soft)}
+.kr-in:not([readonly]):hover{background:var(--an-sx-fill)}
+.kr-in:focus{outline:none;background:var(--an-sx-fill);box-shadow:inset 0 0 0 1px var(--an-sel)}
+.kr-in[readonly]{cursor:default}
+.kr-tag{flex:none;padding:2px 8px;border-radius:var(--an-r-in);background:var(--an-sx-fill);font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
+.kr-x{position:relative;display:grid;flex:none;place-items:center;width:28px;height:28px;margin-top:2px;padding:0;border:0;border-radius:var(--an-r-in);background:none;color:var(--an-sx-soft);cursor:pointer;opacity:0;transition:opacity var(--an-dur-hover) var(--an-ease-hover),background-color var(--an-dur-hover) var(--an-ease-hover)}
+.kr-x::after{content:"";position:absolute;inset:-8px} /* a finger's room: 44 px */
+.kr-row:hover .kr-x,.kr-row:focus-within .kr-x,.kr-x:focus-visible{opacity:1}
+.kr-x:hover{background:var(--an-sx-fill);color:var(--an-ink)}
+.kr-x:focus-visible{outline:2px solid var(--an-sel);outline-offset:1px}
+@media (hover:none){.kr-x{opacity:1}}
+.kr-ck{position:relative;display:grid;flex:none;place-items:center;width:18px;height:18px;margin-top:7px;padding:0;border:1.5px solid color-mix(in srgb,var(--an-ink) 35%,transparent);border-radius:5px;background:none;color:var(--an-bg);cursor:pointer;transition:background-color var(--an-dur-hover) var(--an-ease-hover),border-color var(--an-dur-hover) var(--an-ease-hover)}
+.kr-ck::after{content:"";position:absolute;inset:-13px} /* 44 px */
+.kr-ck[aria-checked="true"]{border-color:var(--an-on);background:var(--an-on)}
+.kr-ck:disabled{cursor:default}
+.kr-ck:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
+.kr-off .kr-main{opacity:.5}
+.kr-off .kr-in{text-decoration:line-through}
+.kr-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.kr-meta b{font:var(--an-font-sx-lbl);color:var(--an-ink)}
+.kr-hint{margin:0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+/* rows in and out, and a move: transform and opacity only */
+.kr-move,.kr-enter-active,.kr-leave-active{transition:transform var(--an-dur-row) var(--an-ease-row),opacity var(--an-dur-row) var(--an-ease-row)}
+.kr-enter-from,.kr-leave-to{opacity:0;transform:translateY(-4px)}
+.kr-leave-active{position:absolute;left:0;right:0}
+@media (prefers-reduced-motion:reduce){.kr-move,.kr-enter-active,.kr-leave-active,.kr-in,.kr-x,.kr-ck{transition:none}}

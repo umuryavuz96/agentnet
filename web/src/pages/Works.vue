@@ -2,12 +2,12 @@
 // Sidekick's Works page (side menu, Network, after Agents): every work, current ones first, then older (done) ones, with
 // last activity and open questions. Search finds a work by name, key or project. A click opens the same panel as the chat
 // beside the list; another click swaps its content in place, with no close, open or resize. #/works?work=<id> keeps it.
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import WorkPanel from "../components/works/WorkPanel.vue";
 import { works, loadWorks } from "../works/store";
 import { chipText, currentWorks, matchWork, olderWorks, type WorkView } from "../works/view";
-import { route, toHash } from "../router";
+import { dismiss, openWork, shownKey, shownWork } from "../works/panel";
 
 const q = ref("");
 const shown = computed(() => works.list.filter((w) => matchWork(w, q.value)));
@@ -15,12 +15,13 @@ const groups = computed(() => [
   { id: "current", label: "Current", list: currentWorks(shown.value) },
   { id: "older", label: "Older", list: olderWorks(shown.value) },
 ]);
-const open = computed(() => { const n = Number(route.value.query.work); return Number.isInteger(n) && n > 0 ? n : null; });
-function pick(w: WorkView) {
-  const r = { page: route.value.page, query: { ...route.value.query, work: String(w.id) } };
-  history.replaceState(history.state, "", toHash(r)); route.value = r;
-}
-function close() { const query = { ...route.value.query }; delete query.work; const r = { page: route.value.page, query }; history.replaceState(history.state, "", toHash(r)); route.value = r; }
+// the panel's state is the address (works/panel.ts): a row opens its work, the panel's collapse button or Esc dismisses it
+const open = shownWork;
+const pick = (w: WorkView) => openWork(w.id);
+const close = () => dismiss();
+const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && shownKey.value !== null && !(e.target as Element | null)?.closest?.("input, textarea")) { e.preventDefault(); dismiss(); } };
+addEventListener("keydown", onKey);
+onUnmounted(() => removeEventListener("keydown", onKey));
 const mq = matchMedia("(max-width:760px)"), phone = ref(mq.matches);
 mq.addEventListener("change", () => { phone.value = mq.matches; });
 const ago = (t: number) => {
@@ -31,7 +32,7 @@ onMounted(() => { void loadWorks(); });
 </script>
 
 <template>
-  <div class="wk" :data-open="open !== null || undefined">
+  <div class="wk" :data-open="shownKey !== null || undefined">
     <section class="wk-l" aria-label="Works">
       <header class="wk-hd">
         <h1>Works</h1>
@@ -63,8 +64,8 @@ onMounted(() => { void loadWorks(); });
       </div>
     </section>
     <Transition :name="phone ? 'wk-sheet' : 'wk-side'">
-      <div v-if="open !== null" class="wk-p">
-        <WorkPanel :id="open" :sheet="phone" @close="close" />
+      <div v-if="shownKey !== null" class="wk-p">
+        <WorkPanel :target="shownKey" :sheet="phone" @close="close" />
       </div>
     </Transition>
   </div>

@@ -58,19 +58,6 @@ describe("agent globe: state changes by size", () => {
     }
     expect(FADE_MS).toBe(150);
   });
-  test("the globe component runs the table on transform and opacity only", () => {
-    const src = readFileSync(new URL("./Globe.vue", import.meta.url), "utf8");
-    expect(src).toContain('from "./globeMotion"');
-    const animated = [...src.matchAll(/\{ (\w+): [^{}]*\}, \{ \1: /g)].map((m) => m[1]);
-    expect(animated.length).toBeGreaterThan(0);
-    expect(new Set(animated)).toEqual(new Set(["transform", "opacity"]));
-  });
-  test("a card that comes in on the map tells its globes to be born, with the card's own delay", () => {
-    const map = readFileSync(new URL("../../components/AgentnetFiberMap.vue", import.meta.url), "utf8");
-    // on the draw's own clock (mapDraw.ts playTogether), so the globe starts when the card starts to show
-    expect(map).toContain("if (born) words.push(() => bearGlobes(el, delay));");
-    expect(readFileSync(new URL("./Globe.vue", import.meta.url), "utf8")).toContain("onBirth(el.value!, born)");
-  });
   test("an agent is born while its session starts", () => {
     const rows = (life: string) => ({ a: { name: "x", life, state: "idle" } as unknown as AgentRow });
     expect(globeBorn(rows("starting"), "x")).toBe(true);

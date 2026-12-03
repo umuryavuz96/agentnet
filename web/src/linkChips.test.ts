@@ -1,6 +1,6 @@
 // Chips filled from an agent's MCP: the card that rides on a feed item names the chip the first time it is drawn.
 import { describe, expect, test } from "bun:test";
-import { mdParse } from "./md";
+import { keepsAttr, mdParse } from "./md";
 import { linkCard, pageCard, withCard } from "./refLookup";
 
 // the page's request helper reads its own address when it is loaded
@@ -108,5 +108,27 @@ describe("a ticket chip by its kind", () => {
     expect(c).toMatchObject({ tag: "Bug", state: { text: "In Progress" }, type: { name: "Bug" } });
     expect(c.rows).toEqual([["Assignee", "Sam Doe", { picture: PIC }], ["Priority", "High"], ["Reporter", "Alex Roe"], ["Parent", "ABC-1 Big thing"], ["Updated", "3 h ago"]]);
     expect(withCard(known, meta("Bug"), JIRA).rows).toEqual([["Assignee", "Sam Doe", { picture: undefined }]]);
+  });
+});
+
+describe("what the sanitiser keeps of a ticket chip", () => {
+  const ava = `/v1/panel/avatar?url=${encodeURIComponent("https://avatar.atl-paas.net/u/a.png")}`;
+  test("the type tile keeps its hue and nothing else in style", () => {
+    expect(keepsAttr("style", "--ty:#36B37E", "SPAN", "cx-ty", "cx-chip")).toBe(true);
+    expect(keepsAttr("style", "--ty:#36B37E;position:fixed", "SPAN", "cx-ty", "")).toBe(false);
+    expect(keepsAttr("style", "--ty:#36B37E", "SPAN", "other", "")).toBe(false);
+  });
+  test("the photo keeps the service's own avatar address inside the avatar circle only", () => {
+    expect(keepsAttr("src", ava, "IMG", "", "cx-av")).toBe(true);
+    expect(keepsAttr("src", `/agentnet/${ava.slice(1)}`, "IMG", "", "cx-av")).toBe(true);
+    expect(keepsAttr("src", "https://evil.test/a.png", "IMG", "", "cx-av")).toBe(false);
+    expect(keepsAttr("src", "/v1/panel/avatar?url=x&y=<", "IMG", "", "cx-av")).toBe(false);
+    expect(keepsAttr("src", ava, "IMG", "", "elsewhere")).toBe(false);
+  });
+  test("the chip's own drawing uses exactly those two shapes", () => {
+    const html = mdParse("https://example.atlassian.net/browse/ABC-7", [], undefined, { of: () => ({ title: "T", status: "To Do", owner: "Sam", type: "Epic", avatar: "https://x.atl-paas.net/a.png", mcp: true }), version: 1 });
+    const hue = /class="cx-ty" style="([^"]+)"/.exec(html)?.[1], src = /<img src="([^"]+)"/.exec(html)?.[1];
+    expect(keepsAttr("style", hue!, "SPAN", "cx-ty", "")).toBe(true);
+    expect(keepsAttr("src", src!, "IMG", "", "cx-av")).toBe(true);
   });
 });

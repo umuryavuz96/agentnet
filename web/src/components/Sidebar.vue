@@ -194,9 +194,9 @@ h6{margin:0;padding:12px 10px 5px;font:600 12px/1.2 var(--body);color:var(--mute
 .cfoot :deep(.up span){display:none}
 .cdot{display:grid;place-items:center;width:var(--d);height:14px}
 
-.amenu{position:fixed;z-index:60;min-width:230px;padding:6px;border-radius:14px;background-color:var(--panel)}
+.amenu{position:fixed;z-index:60;min-width:230px;padding:6px;--an-r:14px;--an-inset:14px;border-radius:var(--an-r);background-color:var(--panel)}
 .arow{display:flex;align-items:center;gap:10px;padding:6px 8px;color:var(--ink)}
-.arow .acct{width:30px;height:30px;border-radius:9px;font-size:13px}
+.arow .acct{width:30px;height:30px;border-radius:var(--an-r-in);font-size:13px}
 .arow span{display:flex;flex-direction:column;flex:1;min-width:0}
 .arow strong{font:600 13px var(--body)}
 .arow small{color:var(--muted);font:500 11.5px var(--mono)}

@@ -3,7 +3,8 @@
 // that key in this chat and leaves an Undo in the same place, so the feed does not move.
 import { ref } from "vue";
 import Icon from "../../ui/Icon.vue";
-import { answerSuggestion, openWork } from "../../works/store";
+import { answerSuggestion } from "../../works/store";
+import { openWork } from "../../works/panel";
 import { suggestText, type Suggestion } from "../../works/view";
 import { toast } from "../../ui/api";
 

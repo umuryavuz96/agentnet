@@ -160,11 +160,11 @@ const line = (e: Event) => { if (!(e.target as Element).closest(".cx-ref")) togg
 .raw[aria-expanded="true"] :deep(svg){transform:none}
 .cmd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--an-font-code);color:var(--an-muted)}
 .out{max-height:200px;margin:0;padding:10px 12px;overflow:auto;border-radius:var(--an-radius-field);background:var(--an-sx-det);font:var(--an-font-code);white-space:pre-wrap;overflow-wrap:anywhere}
-.wtc{display:flex;width:fit-content;align-items:center;gap:8px;max-width:100%;min-height:36px;padding:0 12px 0 8px;border-radius:999px;color:var(--an-sx-soft2);font:var(--an-font-tool);white-space:nowrap;cursor:pointer}
+.wtc{--an-r:18px;--an-inset:8px;display:flex;width:fit-content;align-items:center;gap:8px;max-width:100%;min-height:36px;padding:0 12px 0 8px;border-radius:999px;color:var(--an-sx-soft2);font:var(--an-font-tool);white-space:nowrap;cursor:pointer}
 .wtc:hover{--an-panel-glass:var(--an-ink-14)}
 .wtc b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--an-ink)}
 .wtc > :deep(svg){flex:none}
-.wtc-i{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--an-on);color:var(--an-bg)}
+.wtc-i{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:var(--an-r-in);background:var(--an-on);color:var(--an-bg)}
 .wtc.gaveup .wtc-i{background:var(--an-pend);color:var(--an-need-ink)}
 .wtc-n{display:inline-flex;gap:4px}
 .wtc-n i{padding:2px 7px;border-radius:999px;font:var(--an-font-badge);font-style:normal}
@@ -172,7 +172,7 @@ const line = (e: Event) => { if (!(e.target as Element).closest(".cx-ref")) togg
 .wtc-n .s{color:var(--an-sx-soft2);background:var(--an-sx-fill)}
 .wtc-n .r{color:var(--an-sel);background:color-mix(in srgb,var(--an-sel) 18%,transparent)}
 /* a narrow chat wraps the folded line and drops the row's time column */
-@media (max-width:600px){.wtc{flex-wrap:wrap;padding-block:6px;border-radius:var(--an-radius-side)}.tm{width:auto}}
+@media (max-width:600px){.wtc{flex-wrap:wrap;padding-block:6px;border-radius:var(--an-radius-side);--an-r:var(--an-radius-side)}.tm{width:auto}}
 @media (pointer:coarse){.raw,.fold,.open-run{min-height:40px}}
 @media (prefers-reduced-motion:reduce){.waiting .wt-ic :deep(svg),.state.go i,.seg i.run::after,.si.run .arc{animation:none}.seg i.run::after{display:none}}
 </style>

@@ -8,10 +8,11 @@ import Icon from "../../../ui/Icon.vue";
 import { readItems, type ItemsAnswer } from "../../../works/detail";
 import { groupItems, lineTarget, type ItemView } from "../../../works/view";
 import { citeLine, works } from "../../../works/store";
+import { makeForItem } from "../../../works/refer";
+import { REFER_LABEL, referFrom, vRefer } from "../../../works/referMenu";
 import type { ViewProps } from "./registry";
 
 const props = defineProps<ViewProps>();
-const emit = defineEmits<{ refer: [item: ItemView, quote: string | null] }>();
 const data = ref<ItemsAnswer | null>(null), loaded = ref(false), failed = ref(false);
 let asked = 0;
 async function load() {
@@ -26,12 +27,10 @@ watch(() => props.rev, () => void load());
 
 const groups = computed(() => (data.value ? groupItems(data.value.items, data.value.sections) : []));
 const open = (i: ItemView) => { const t = lineTarget(i); if (t) citeLine(t.agent, t.item); };
-/** A selection inside one line is the quote; else the whole line. */
-function selected(): string | null { const s = getSelection()?.toString().trim(); return s ? s : null; }
 // a reference chip opened this work at one of its lines: bring the line into view and light it once (after the first read)
 const root = ref<HTMLElement | null>(null);
-watch([() => works.open?.n, loaded], async () => {
-  const o = works.open;
+watch([() => works.line?.n, loaded], async () => {
+  const o = works.line;
   if (!o?.line || o.id !== props.workId || !loaded.value) return;
   await nextTick();
   const el = root.value?.querySelector<HTMLElement>(`[data-item="${o.line}"]`);
@@ -57,13 +56,13 @@ defineExpose({ reload: load });
       <h3 class="lv-h">{{ g.label }}<span class="lv-n num">{{ g.items.length - g.closed.size }}<template v-if="g.closed.size"> open · {{ g.closed.size }} closed</template></span></h3>
       <p v-if="!g.items.length" class="lv-empty">None yet</p>
       <ul v-else class="lv-list">
-        <li v-for="i in g.items" :key="i.id" :class="['lv-row', { closed: g.closed.has(i.id) }]" :data-item="i.id">
-          <button type="button" class="lv-line" :title="lineTarget(i) ? 'Show this message in the chat' : undefined" :disabled="!lineTarget(i)" @click="open(i)" @contextmenu.prevent="emit('refer', i, selected())">
+        <li v-for="i in g.items" :key="i.id" v-refer="(q: string | null) => makeForItem(workId, i, q)" :class="['lv-row', { closed: g.closed.has(i.id) }]" :data-item="i.id">
+          <button type="button" class="lv-line" :title="lineTarget(i) ? 'Show this message in the chat' : undefined" :disabled="!lineTarget(i)" @click="open(i)">
             <Icon v-if="g.closed.has(i.id)" name="check" :size="14" class="lv-ic" />
             <span class="lv-text">{{ i.text }}</span>
             <span class="lv-src">{{ i.state && g.closed.has(i.id) ? i.state + " · " : "" }}{{ i.ref.label }}</span>
           </button>
-          <button type="button" class="lv-ref" :aria-label="`Refer in chat: ${i.text}`" title="Refer in chat" @click="emit('refer', i, selected())"><Icon name="message" :size="14" /></button>
+          <button type="button" class="lv-ref" :aria-label="`${REFER_LABEL}: ${i.text}`" :title="REFER_LABEL" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="14" /></button>
         </li>
       </ul>
     </section>

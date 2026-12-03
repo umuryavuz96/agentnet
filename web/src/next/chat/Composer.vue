@@ -106,7 +106,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
           <span v-if="c.bytes.value" class="bytes" :class="{ bad: c.bytes.value > LIMIT }">{{ c.bytes.value }} of {{ LIMIT }} bytes</span>
           <span class="space" />
           <span v-if="hint" class="hint" title="Return queues, ⌘Return sends now">Return queues, ⌘Return sends now</span>
-          <button v-if="canStop" type="button" class="round stop" :disabled="c.stopping.value" aria-label="Stop the current turn" title="Stop the current turn (⌘.)" @click="c.stop()"><i /></button>
+          <button v-if="canStop" type="button" class="round stop" :disabled="c.stopping.value" aria-label="Stop the current turn" title="Stop the current turn (⌘.)" @click="c.stop()"><i data-own-radius /></button>
           <button type="button" class="round send" :class="{ ready: canSend }" :disabled="!canSend" :aria-label="sendTitle(prefs.sendKey, c.picsBusy.value)" :title="sendTitle(prefs.sendKey, c.picsBusy.value)" @click="send(false)"><Icon name="arrow-up" :size="16" /></button>
         </div>
       </div>
@@ -122,7 +122,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
 .oops{display:flex;align-items:center;gap:6px;margin:0;padding:0 4px;font:var(--an-font-small);color:var(--an-bad)}
 .stack{display:flex;flex-direction:column;min-width:0;min-height:0}
 /* solid, never see-through: card with a 6 % white top sheen, ink edge, soft drop (ComposerView.swift:104-120) */
-.box{flex:none;position:relative;z-index:10;display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 10px 10px 16px;border-radius:var(--an-radius-composer);background:linear-gradient(color-mix(in srgb,var(--an-sheen) 6%,transparent),transparent 80px),var(--an-card);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 6px 14px color-mix(in srgb,var(--an-shade) 30%,transparent)}
+.box{--an-r:var(--an-radius-composer);--an-inset:10px;flex:none;position:relative;z-index:10;display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 10px 10px 16px;border-radius:var(--an-radius-composer);background:linear-gradient(color-mix(in srgb,var(--an-sheen) 6%,transparent),transparent 80px),var(--an-card);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 6px 14px color-mix(in srgb,var(--an-shade) 30%,transparent)}
 .box.dropping{outline:2px dashed var(--an-sel);outline-offset:-1px}
 .bad{color:var(--an-bad);font:var(--an-font-small)}
 .refs{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
@@ -153,7 +153,7 @@ textarea:disabled{opacity:.6}
 .bytes{font:var(--an-font-meta);color:var(--an-muted);font-variant-numeric:tabular-nums}
 .space{flex:1}
 .hint{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:var(--an-font-foot);color:var(--an-muted);margin-right:4px}
-.round{border-radius:50%}
+.round{--an-inset2:10px;border-radius:var(--an-r-in)}
 .round:active:not(:disabled){transform:scale(var(--an-press))}
 .stop{background:var(--an-bad)}
 .stop i{width:10px;height:10px;border-radius:2px;background:var(--an-on-accent)}

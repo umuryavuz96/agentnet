@@ -1,8 +1,8 @@
 name: ci
 
 # Work lands on develop through pull requests; main is the release branch (release.yml), so a pull request into main
-# from develop is tested here before the merge releases it. A commit that already passed (the same commit pushed to
-# develop and opened as a pull request) is not tested twice.
+# from develop is tested here before the merge releases it. Code that already passed (the same git tree, even under a new
+# merge commit sha: sync PR, push to develop, PR into main) is not tested twice.
 on:
   push:
     branches: [develop]
@@ -24,16 +24,15 @@ jobs:
     env:
       AGENTNET_SWEEP: "0"
     steps:
-      - name: Skip a commit that already passed
+      - uses: actions/checkout@v4
+      - name: Skip code that already passed
         id: seen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" -q '.total_count' || echo 0)
+          passed=$(.github/scripts/ci-seen.sh "$GITHUB_SHA")
           echo "passed=$passed" >> "$GITHUB_OUTPUT"
-          [ "$passed" = 0 ] || echo "::notice::$GITHUB_SHA already passed ci, not tested again"
-      - if: steps.seen.outputs.passed == '0'
-        uses: actions/checkout@v4
+          [ "$passed" = 0 ] || echo "::notice::the tree of $GITHUB_SHA already passed ci, not tested again"
       - if: steps.seen.outputs.passed == '0'
         uses: oven-sh/setup-bun@v2
         with:
