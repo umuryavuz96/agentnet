@@ -74,7 +74,7 @@ describe("the allowlist", () => {
   test("the arguments name the item and nothing else", () => {
     const of = (u: string) => { const ref = itemOf(u)!; return TOOLS[ref.provider].flatMap((t) => { const a = t.args(ref.id); return a ? [[t.name, a]] : []; }); };
     expect(of(`https://mail.google.com/mail/u/0/#inbox/${THREAD}`)).toEqual([["get_thread", { threadId: THREAD, messageFormat: "MINIMAL" }]]);
-    expect(of("https://example.atlassian.net/browse/ABC-12")).toEqual([["getJiraIssue", { cloudId: "example.atlassian.net", issueIdOrKey: "ABC-12", fields: ["summary", "status", "assignee"] }]]);
+    expect(of("https://example.atlassian.net/browse/ABC-12")).toEqual([["getJiraIssue", { cloudId: "example.atlassian.net", issueIdOrKey: "ABC-12", fields: ["summary", "status", "assignee", "issuetype", "priority", "reporter", "parent", "updated"] }]]);
     expect(of("https://github.com/acme/app/pull/12")).toEqual([["pull_request_read", { method: "get", owner: "acme", repo: "app", pullNumber: 12 }]]);
     expect(of("https://github.com/acme/app/issues/3")).toEqual([["issue_read", { method: "get", owner: "acme", repo: "app", issue_number: 3 }]]);
   });
@@ -96,7 +96,7 @@ describe("cardOf: title, status and owner of an answer", () => {
     expect(cardOf("jira", text({ issue: { key: "ABC-1", fields: f } }))).toEqual(want);
     expect(cardOf("jira", text({ issues: [{ key: "ABC-1", fields: f }] }))).toEqual(want);
     // the claude.ai Atlassian connector's real answer (shape read from a live call)
-    expect(cardOf("jira", text({ issues: { nodes: [{ expand: "renderedFields", id: "67724", key: "ABC-1", fields: { ...f, issuetype: { name: "Story" }, components: [] } }] } }))).toEqual(want);
+    expect(cardOf("jira", text({ issues: { nodes: [{ expand: "renderedFields", id: "67724", key: "ABC-1", fields: { ...f, issuetype: { name: "Story" }, components: [] } }] } }))).toEqual({ ...want, type: "Story" });
     expect(cardOf("jira", text({ key: "ABC-1", ...f }))).toEqual(want);
     expect(cardOf("jira", text({ key: "ABC-1", fields: { summary: "Fix it", status: "Done", assignee: null } }))).toEqual({ title: "Fix it", status: "Done" });
     expect(cardOf("jira", { structuredContent: { key: "ABC-1", fields: f }, content: [] })).toEqual(want);

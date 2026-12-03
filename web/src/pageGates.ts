@@ -5,7 +5,7 @@ import type { GATED_PAGES, Page } from "./router";
 import { works } from "./works/store";
 
 const GATES: Record<(typeof GATED_PAGES)[number], () => boolean> = {
-  /** Sidekick's works: only while GET /v1/panel/works answers (AGENTNET_WORKS=1) */
+  /** Sidekick's works: only while GET /v1/panel/works answers */
   works: () => works.enabled === true,
 };
 export const pageOn = (p: Page): boolean => (GATES as Partial<Record<Page, () => boolean>>)[p]?.() ?? true;

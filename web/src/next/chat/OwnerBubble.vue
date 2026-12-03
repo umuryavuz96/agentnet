@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The owner's prompt (agentnet-mac Sources/Chat/Feed/FeedRowView.swift OwnerBubble): glass with one tight corner on the
-// right, dashed and muted while it waits for the turn to end, a long one folded to 12 lines under a 44 fade, its time
+// right, a long one folded to 12 lines under a 44 fade, its time
 // under it.
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentnetChatBody from "../../components/AgentnetChatBody.vue";
@@ -29,7 +29,6 @@ function picFailed(p: string) {
 watch(() => props.row.state, () => { tries.value = {}; });
 onBeforeUnmount(() => { for (const t of timers) clearTimeout(t); });
 const waiting = computed(() => props.row.state === "sending" || props.row.state === "sent");
-const queued = computed(() => props.working && waiting.value);
 
 // folds past 16 lines, down to 12 (OwnerFold)
 const FOLD = 12, LIMIT = 16;
@@ -48,7 +47,7 @@ const cut = computed(() => long.value && !props.open);
 
 <template>
   <RowShell class="own">
-    <article ref="bubble" class="bub" :class="{ queued, failed: row.state === 'failed', 'an-glass': !queued, sending: row.state === 'sending' && !queued }" :aria-label="queued ? 'Your message, queued' : row.state === 'sending' ? 'Your message, sending' : 'Your message'">
+    <article ref="bubble" class="bub an-glass" :class="{ failed: row.state === 'failed', sending: row.state === 'sending' }" :aria-label="row.state === 'sending' ? 'Your message, sending' : 'Your message'">
       <p v-if="parts.images.length" class="pics">
         <a v-for="p in parts.images" :key="p" :href="ctx.picUrl(p)" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :title="p" @click="ctx.openPicture($event, ctx.picUrl(p), p)"><img :src="picSrc(p)" alt="Picture sent with this prompt" loading="lazy" @error="picFailed(p)" /></a>
       </p>
@@ -58,7 +57,7 @@ const cut = computed(() => long.value && !props.open);
       <button v-if="long" type="button" class="more" :aria-expanded="open" @click="emit('toggle', bubble!)">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="12" /></button>
     </article>
     <p v-if="row.via" class="sub">via {{ row.via }}</p>
-    <p v-else-if="(held || queued) && waiting" class="sub" aria-live="polite">{{ working ? (why ?? "Queued") : `Waiting for ${agent} to connect` }}</p>
+    <p v-else-if="held && waiting" class="sub" aria-live="polite">{{ working ? (why ?? "Queued") : `Waiting for ${agent} to connect` }}</p>
     <p v-else-if="row.state === 'failed'" class="sub fail" role="alert">
       <span><Icon name="triangle-alert" :size="13" />Not sent{{ row.error ? `: ${row.error}` : "" }}</span>
       <template v-if="row.nonce"><button type="button" :disabled="!canSend" @click="emit('retry')"><Icon name="rotate-ccw" :size="12" />Retry</button><button type="button" class="drop" @click="emit('discard')">Discard</button></template>
@@ -72,9 +71,6 @@ const cut = computed(() => long.value && !props.open);
 .bub{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:680px;padding:9px 12px 10px;border-radius:var(--an-radius-card) var(--an-radius-card) 4px var(--an-radius-card)}
 .bub.sending{opacity:.7}
 .bub.failed{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-bad) 60%,transparent)}
-.bub.queued{color:var(--an-muted)}
-/* ink 26 % is the Mac outline's own (FeedRowView.swift:262); the browser picks the dash length */
-.bub.queued{border:1.5px dashed color-mix(in srgb,var(--an-ink) 26%,transparent)}
 .pics{display:flex;flex-wrap:wrap;gap:6px;margin:0}
 .pics img{display:block;max-width:260px;max-height:180px;border-radius:var(--an-radius-field)}
 /* the clip reaches into the bubble's 12 left padding: the numbers of a long list hang there, and the fold must not cut them */

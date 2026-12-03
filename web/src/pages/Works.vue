@@ -38,7 +38,7 @@ onMounted(() => { void loadWorks(); });
         <label class="wk-q"><Icon name="search" :size="16" /><input v-model="q" type="search" placeholder="Find by name, key or project" aria-label="Find a work" /></label>
       </header>
       <div class="wk-list">
-        <p v-if="works.enabled === false" class="wk-none"><b>Sidekick is off.</b> Start the service with AGENTNET_WORKS=1 to track works.</p>
+        <p v-if="works.enabled === false" class="wk-none"><b>Works are not available.</b> This service does not answer the works routes: update it.</p>
         <p v-else-if="works.enabled && !works.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: when a message names a ticket key, the chat asks "Track ABC-123 as a work?". Answer Yes and it shows here.</p>
         <template v-else>
           <section v-for="g in groups" :key="g.id" class="wk-g">

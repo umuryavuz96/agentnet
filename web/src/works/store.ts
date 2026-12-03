@@ -1,6 +1,6 @@
 // Sidekick state of the page: the works, the suggestion rows and today's spend. One reactive object, filled by one list
 // read and patched by the stream's `work` and `work-suggest` events (registered through frames.ts). Everything is drawn only
-// while `enabled` is true: a service without the routes (AGENTNET_WORKS off, older build) answers 404 and the page stays as it was.
+// while `enabled` is true: a service without the routes (an older build) answers 404 and the page stays as it was.
 import { reactive } from "vue";
 import { api } from "../ui/api";
 import { registerFrame } from "../frames";

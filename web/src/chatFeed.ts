@@ -14,7 +14,7 @@ export interface FeedItem {
   id: string; ts: number; kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event" | "hookblock";
   /** the finished hooks of a step */ hooks?: HookRow[]; /** kind hookblock */ block?: HookBlock;
   /** an owner message that came in through a channel (Telegram) */ via?: string;
-  text?: string; nonce?: string; sending?: boolean; failed?: boolean; /** why a send failed, set by the page */ error?: string;
+  text?: string; nonce?: string; sending?: boolean; failed?: boolean; /** held by the service until the agent's turn ends: it shows in the queue above the composer, not in the chat */ held?: boolean; /** why a send failed, set by the page */ error?: string;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; msg?: number; /** what the call was given, short */ inp?: string;
   /** on a step that read an image file: the file's path, for a preview */ img?: string;
   /** on a step that wrote a file (Write, Edit, MultiEdit): the path and what went in (src/net/feed.ts stepFile) */ file?: { path: string; content?: string; edits?: { old: string; new: string }[] };
@@ -76,9 +76,30 @@ export function pendingSends(local: FeedItem[], server: FeedItem[], hidden: Read
   return [...local.map((l) => (!l.sending && lost.has(l.nonce) ? { ...l, failed: true } : l)), ...server.map((p) => ({ ...p, sending: false }))]
     .filter((p) => p.nonce && !hidden.has(p.nonce) && !s.has(p.nonce) && s.add(p.nonce));
 }
-/** The sends that wait for the running turn to end: one Send now button stands for all of them. `held` wait for a plugin instead. */
-export const waitingSends = (rows: Row[], held: ReadonlySet<string>): string[] =>
-  rows.flatMap((r) => (r.type === "owner" && r.state === "sent" && r.nonce && !held.has(r.nonce) ? [r.nonce] : []));
+/** The queue above the composer: sends the service holds until the agent's turn ends, oldest first. A send is queued when the
+ *  server lists it as held, or the page just sent it mid-turn (`optimistic`) and neither the server lists it otherwise nor the
+ *  transcript has it yet. */
+export function queueOf(pend: FeedItem[], server: FeedItem[], optimistic: ReadonlySet<string>, seen: ReadonlySet<string>): FeedItem[] {
+  const held = new Set(server.filter((p) => p.held).map((p) => p.nonce)), known = new Set(server.map((p) => p.nonce));
+  return pend.filter((p) => !!p.nonce && !p.failed && (held.has(p.nonce) || (optimistic.has(p.nonce) && !known.has(p.nonce) && !seen.has(p.nonce)))).sort((x, y) => x.ts - y.ts);
+}
+
+/** The page marks a send made mid-turn as queued (`optimistic`) only until the server lists it or the transcript has it; from then
+ *  on the server's `held` alone decides. A mark that outlived the server's answer brought a delivered send back as queued after a
+ *  restart, when the server's send list and the transcript's nonces were gone (BRIEF-queue-ghost-row-2026-12-03). */
+export function settleQueued(optimistic: ReadonlySet<string>, server: FeedItem[], seen: ReadonlySet<string>): ReadonlySet<string> {
+  const known = new Set(server.map((p) => p.nonce));
+  const left = [...optimistic].filter((n) => !known.has(n) && !seen.has(n));
+  return left.length === optimistic.size ? optimistic : new Set(left);
+}
+
+/** What a refused Send now or Cancel does to its queued row. `resend`: the service does not have the message (it restarted before
+ *  keeping it), so the page sends it again with the same nonce and the row stays. `taken`: the agent has it, the row moves to the
+ *  chat. `error`: the row stays and says why. A row never leaves without the agent getting the text (BRIEF-queue-lost-message-2026-12-03). */
+export function queuedOutcome(route: "send-now" | "cancel", code: string | undefined): "resend" | "taken" | "error" {
+  if (code === "TAKEN") return "taken";
+  return route === "send-now" && code === "UNKNOWN" ? "resend" : "error";
+}
 
 /** One key for an owner prompt from the first keystroke to the transcript line, so its bubble is never rebuilt. */
 export const ownerKey = (i: FeedItem) => (i.nonce ? `o:n:${i.nonce}` : `o:${i.id}`);

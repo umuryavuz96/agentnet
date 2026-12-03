@@ -36,7 +36,7 @@ const layout = computed(() => {
   return out;
 });
 const answers = computed(() => answersAfter(rows.value));
-/** Sidekick's "Track as a work?" rows, each after the row of the message that named the key (none while Sidekick is off). */
+/** Sidekick's "Track as a work?" rows, each after the row of the message that named the key (none while the service has no works routes). */
 const suggest = computed(() => placeAfter(rows.value, suggestionsOf(props.chat.name)));
 const replies = computed(() => typedReplies(rows.value, props.chat.asked.value, props.chat.answered.value));
 /** The row whose question the open panel is on: marked at its side. */

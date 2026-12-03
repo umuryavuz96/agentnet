@@ -1,5 +1,5 @@
 // The wire shapes of the Sidekick routes and stream events (spec/openapi.yaml, docs/plans/sidekick-plan.md 1.4). Types only: the
-// web page imports them, the server returns them. Panel routes answer 404 while AGENTNET_WORKS is not "1".
+// web page imports them, the server returns them.
 import type { Chip, Ref, Selector, WorkView } from "./model";
 import type { Resolved } from "../sources/types";
 

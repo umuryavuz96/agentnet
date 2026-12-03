@@ -3,7 +3,7 @@
 // each link it found, so a link is always whole. A bare ticket key becomes a link only when the chat knows where its
 // project lives, like a GitHub autolink: prefix to address.
 import { itemOf } from "../../plugin/hooks/links";
-import { decode, parseLink, type LinkKind } from "../../plugin/hooks/providers";
+import { decode, parseLink, typeLook, type Card, type LinkKind } from "../../plugin/hooks/providers";
 import { iconSvg } from "./chatIcons";
 import { esc } from "./chatMarkers";
 import { logoHtml } from "./next/chat/Logos/logoSheet";
@@ -22,7 +22,20 @@ export interface KnownLink {
 }
 /** What the service read about a link: a page's title and icon, or a pull request's title. `mcp`: a card an agent's MCP
  *  server read, which names the thing itself and may say its status and owner. */
-export interface LinkMeta { title?: string; icon?: string; status?: string; owner?: string; mcp?: boolean }
+export interface LinkMeta extends Partial<Omit<Card, "title">> { title?: string; icon?: string; mcp?: boolean }
+
+/** The address the page asks for a person's picture: the service's own copy, never the third-party host (src/net/avatars.ts). */
+export const avatarSrc = (picture: string) => `${typeof location === "undefined" ? "/" : new URL("./", location.href).pathname}v1/panel/avatar?url=${encodeURIComponent(picture)}`;
+/** Up to two capitals of a name: "Sam Doe" is "SD", "sam" is "S". */
+export const initials = (name: string) => [...name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]!)].join("").toUpperCase();
+/** A person as a round photo (their own words in the tooltip), or their initials in a circle when there is no photo. */
+export const avatarHtml = (name: string, picture?: string) =>
+  `<span class="cx-av" role="img" aria-label="${esc(name)}" title="${esc(name)}">${picture ? `<img src="${esc(avatarSrc(picture))}" alt="" loading="lazy" decoding="async">` : esc(initials(name))}</span>`;
+/** The mark of a kind of item: a tile of its hue holding its stroke icon. Null when the provider has no table. */
+export function typeMarkHtml(provider: string | undefined, name: string): string | null {
+  const look = typeLook(provider, name);
+  return look ? `<span class="cx-ty" style="--ty:${esc(look.hue)}" data-type="${esc(name.toLowerCase().replace(/[^a-z]+/g, ""))}" title="${esc(name)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${esc(look.mark)}"/></svg></span>` : null;
+}
 
 const HIDDEN = "•••";
 
@@ -80,8 +93,9 @@ export function linkChip(href: string, words: string, meta?: LinkMeta): string |
   if (!link.hidden && (kind === "pr" || kind === "web" || (kind === "issue" && !said) || itemOf(href))) fetch = kind === "pr" ? "pr" : "link";
   const icon = kind === "web" && !logo && /^data:image\//.test(meta?.icon ?? "") ? meta!.icon! : null;
   // a pull request wears its own glyph, which takes the colour of its state (useRefChips.ts)
-  const mark = kind === "pr" ? iconSvg("git-pull-request") : logo ? logoHtml(logo) : icon ? `<img class="cx-fav" src="${esc(icon)}" alt="">` : iconSvg("globe");
-  return `<a class="cx-chip cx-ref" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-ref="${REF[kind] ?? "link"}" data-id="${esc(id)}"${repo ? ` data-repo="${esc(repo)}"` : ""}${fetch ? ` data-fetch="${fetch}"` : ""}>${mark}<b${SAME_NAMED.has(kind) ? ' class="cx-title"' : ""}>${esc(name)}</b>${title ? `<span class="cx-lt">${esc(title)}</span>` : ""}${card?.status ? `<span class="cx-st">${esc(card.status)}</span>` : ""}${card?.owner ? `<span class="cx-own">${esc(card.owner)}</span>` : ""}</a>`;
+  const kindMark = card?.type ? typeMarkHtml(link.provider, card.type) : null;
+  const mark = kindMark ?? (kind === "pr" ? iconSvg("git-pull-request") : logo ? logoHtml(logo) : icon ? `<img class="cx-fav" src="${esc(icon)}" alt="">` : iconSvg("globe"));
+  return `<a class="cx-chip cx-ref" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-ref="${REF[kind] ?? "link"}" data-id="${esc(id)}"${repo ? ` data-repo="${esc(repo)}"` : ""}${fetch ? ` data-fetch="${fetch}"` : ""}>${mark}<b${SAME_NAMED.has(kind) ? ' class="cx-title"' : ""}>${esc(name)}</b>${title ? `<span class="cx-lt">${esc(title)}</span>` : ""}${card?.status ? `<span class="cx-st">${esc(card.status)}</span>` : ""}${card?.owner ? (card.type ? avatarHtml(card.owner, card.avatar) : `<span class="cx-own">${esc(card.owner)}</span>`) : ""}</a>`;
 }
 
 /** Where each ticket project lives: "ABC" to "https://example.atlassian.net/browse/". */

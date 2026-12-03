@@ -103,7 +103,6 @@ describe("store and routes", () => {
   const plan = { nodes: [{ name: "Store", change: "change" }, { name: "Cache", change: "keep" }, { name: "Logger", change: "add" }], edges: [{ from: "Store", to: "Cache" }, { from: "Store", to: "Logger" }], flows: [{ name: "Run", entry: "Store" }] };
 
   beforeAll(() => {
-    process.env.AGENTNET_WORKS = "1";
     useDatabase(new Database(":memory:")); st._reset();
     for (const name of ["builder", "other"]) { const a = rt.createAgent({ name, boss: undefined, job: "t", by: "test" }); tok[name] = a.token; ids[name] = a.id; }
     dir = mkdtempSync(join(tmpdir(), "graph-route-"));
@@ -117,7 +116,7 @@ describe("store and routes", () => {
     ws.attachChat(work, ids.builder!, "builder", null);
     g.setGraphSources(() => [codeSource]);
   });
-  afterAll(() => { rmSync(dir, { recursive: true, force: true }); g.setGraphSources(null); delete process.env.AGENTNET_WORKS; });
+  afterAll(() => { rmSync(dir, { recursive: true, force: true }); g.setGraphSources(null); });
 
   test("work_plan: only an agent whose chat is attached; a bad plan is refused with the reason", async () => {
     expect((await call("nobody", "POST", "/agentnet/works/graph", { work, graph: plan })).status).toBe(401);
@@ -188,10 +187,7 @@ describe("store and routes", () => {
     expect(n()).toBe(2);
   });
 
-  test("off switch and unknown work answer 404", async () => {
+  test("unknown work answers 404", async () => {
     expect((await call("panel", "GET", "/agentnet-panel/works/999/graph")).status).toBe(404);
-    delete process.env.AGENTNET_WORKS;
-    expect((await call("panel", "GET", `/agentnet-panel/works/${work}/graph`)).status).toBe(404);
-    process.env.AGENTNET_WORKS = "1";
   });
 });

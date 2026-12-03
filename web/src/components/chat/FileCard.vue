@@ -1,3 +1,8 @@
+<script lang="ts">
+// width / height of each picture seen, shared by every card so a chat opened again needs no reflow
+const shapes = new Map<string, number>();
+</script>
+
 <script setup lang="ts">
 // A file on its own line in a reply (canvas Files, "Alone on a line: a card with the first lines"; a picture file shows the
 // picture instead). The card never scrolls: the first lines are cut with a fade. Tap, Enter or Space opens the focus view.
@@ -29,6 +34,14 @@ const imgSrc = computed(() => (isImg.value && props.from ? fileUrl(props.from, p
 const broken = ref(false), loaded = ref(false), tries = ref(0);
 const src = computed(() => (imgSrc.value ? imgSrc.value + (tries.value ? `&r=${tries.value}` : "") : null));
 function retry() { broken.value = false; loaded.value = false; tries.value++; }
+// The picture box takes the picture's own shape (a 590x45 strip was cut from a 16:9 box and zoomed 13x). The shape is
+// remembered per picture, so a chat opened again lays out at once; a picture is never drawn larger than it is.
+const ratio = ref(imgSrc.value ? shapes.get(imgSrc.value) : undefined);
+function onLoad(e: Event) {
+  const i = e.target as HTMLImageElement;
+  if (i.naturalWidth && i.naturalHeight && imgSrc.value) { ratio.value = i.naturalWidth / i.naturalHeight; shapes.set(imgSrc.value, ratio.value); }
+  loaded.value = true;
+}
 
 const card = ref<HTMLElement | null>(null);
 const open = ref(false), origin = ref<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -47,8 +60,8 @@ function show() { const r = card.value?.getBoundingClientRect(); origin.value = 
     </div>
     <p v-if="note" class="fc-note">{{ note }}</p>
     <template v-if="isImg">
-      <div v-if="src" class="fc-pic">
-        <img v-if="!broken" :src="src" :alt="name" loading="lazy" decoding="async" :class="{ on: loaded }" @load="loaded = true" @error="broken = true">
+      <div v-if="src" class="fc-pic" :style="ratio ? { aspectRatio: String(ratio) } : undefined">
+        <img v-if="!broken" :src="src" :alt="name" loading="lazy" decoding="async" :class="{ on: loaded }" @load="onLoad" @error="broken = true">
         <div v-else class="fc-miss"><Icon name="image" :size="20" /><span>This picture did not load.<br><code>{{ path }}</code></span><button type="button" data-lift="pill" @click.stop="retry"><Icon name="rotate-ccw" :size="14" />Try again</button></div>
       </div>
     </template>
@@ -79,8 +92,8 @@ function show() { const r = card.value?.getBoundingClientRect(); origin.value = 
 .fc-ln{display:inline-block;width:40px;padding-right:10px;text-align:right;color:var(--muted)}
 .fc-load{display:grid;gap:8px;padding:12px 14px}.fc-load i{display:block;height:8px;border-radius:4px;background:color-mix(in srgb,var(--ink) 10%,transparent);animation:fc-pulse 1.4s cubic-bezier(.65,0,.35,1) infinite}.fc-load i:nth-child(2){width:80%;animation-delay:.15s}.fc-load i:nth-child(3){width:60%;animation-delay:.3s}
 @keyframes fc-pulse{50%{opacity:.45}}
-.fc-pic{position:relative;margin:0 -14px -14px;aspect-ratio:16/9;border-radius:0 0 16px 16px;overflow:hidden;background:var(--panel-2,var(--panel))}
-.fc-pic img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s var(--ease)}
+.fc-pic{position:relative;display:grid;place-items:center;margin:0 -14px -14px;aspect-ratio:16/9;max-height:420px;border-radius:0 0 16px 16px;overflow:hidden;background:var(--panel-2,var(--panel))}
+.fc-pic img{display:block;width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;opacity:0;transition:opacity .2s var(--ease)}
 .fc-pic img.on{opacity:1}
 .fc-miss{position:absolute;inset:0;display:grid;gap:8px;justify-items:center;align-content:center;padding:12px;color:var(--muted);font-size:13px;text-align:center}
 .fc-miss code{font-size:.9em}

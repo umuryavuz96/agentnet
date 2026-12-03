@@ -8,6 +8,7 @@ import AskPin from "./AskPin.vue";
 import PermitPin from "./PermitPin.vue";
 import PinSheet from "./PinSheet.vue";
 import ProgressPin from "./ProgressPin.vue";
+import QueuePin from "./QueuePin.vue";
 import RunningPin from "./RunningPin.vue";
 import { depth, foldPins, jobPin, moreLine, shelfPins } from "./shelf";
 import { reduced, timing } from "./motion";
@@ -25,7 +26,8 @@ const pins = computed(() => {
 });
 const open = shallowRef(new Set<string>()), all = ref(false);
 const split = computed(() => foldPins(pins.value, all.value));
-const count = computed(() => split.value.shown.length + (split.value.more.length ? 1 : 0));
+const queued = computed(() => c.queue.value.length > 0);
+const count = computed(() => split.value.shown.length + (split.value.more.length ? 1 : 0) + (queued.value ? 1 : 0));
 function toggle(key: string) { const s = new Set(open.value); if (!s.delete(key)) s.add(key); open.value = s; }
 // A pin comes out from behind the sheet in front (or the message box) and goes back under it (ShelfView.swift:78-85):
 // its bottom margin takes it from no height of its own to its place, so the chat above travels with it.
@@ -42,7 +44,7 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
 </script>
 
 <template>
-  <div class="roll" :class="{ empty: !pins.length }">
+  <div class="roll" :class="{ empty: !pins.length && !queued }">
   <div class="shelf">
     <TransitionGroup name="pin" :css="false" @enter="(el: Element, done: () => void) => travel(el, done, true)" @leave="(el: Element, done: () => void) => travel(el, done, false)">
       <PinSheet v-for="(p, i) in split.shown" :key="p.key" :depth="depth(i, count, open.has(p.key))" :tint="p.kind === 'ask' || p.kind === 'permit'" :last="i === count - 1" :data-pin="p.key">
@@ -51,10 +53,13 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
         <RunningPin v-else-if="p.kind === 'run'" :row="p.row" :job="p.job" :open="open.has(p.key)" @toggle="toggle(p.key)" />
         <ProgressPin v-else :job="p.job" :open="open.has(p.key)" :last="i === count - 1" @toggle="toggle(p.key)" />
       </PinSheet>
-      <PinSheet v-if="split.more.length" key="more" :depth="depth(count - 1, count, false)" last>
+      <PinSheet v-if="split.more.length" key="more" :depth="depth(split.shown.length, count, false)" :last="!queued">
         <button type="button" class="more" :title="moreLine(split.more)" @click="all = true">
           <Icon name="layers" :size="13" /><span>{{ moreLine(split.more) }}</span><Icon name="chevron-down" :size="14" class="cv" />
         </button>
+      </PinSheet>
+      <PinSheet v-if="queued" key="queue" :depth="depth(count - 1, count, false)" last data-pin="queue">
+        <QueuePin :items="c.queue.value" :busy="c.queueBusy.value" :error="c.queueError.value" @now="c.sendNow" @cancel="c.cancel" />
       </PinSheet>
     </TransitionGroup>
   </div>

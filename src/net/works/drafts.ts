@@ -133,13 +133,10 @@ export const actionPrompt = (d: DraftState, a: DraftAction) =>
   `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length })}\n${a.label} for draft ${d.id} (${d.title}). Read its final state with work_draft {op:"get", id:${d.id}}, do it, then report with work_draft {op:"result", id:${d.id}, action:"${a.id}", state:"done"|"failed", note}.`;
 
 // ---------- routes ----------
-const off = (c: Context) => problem(c, 404, "Not Found", "Sidekick is off (AGENTNET_WORKS is not 1)");
 const fail = (c: Context, e: unknown) => (e instanceof Refused ? problem(c, 400, "Bad Request", e.message) : Promise.reject(e));
 
-export function draftRoutes(api: Hono<Env>, on: () => boolean) {
+export function draftRoutes(api: Hono<Env>) {
   const P = "/agentnet-panel";
-  api.use("/agentnet/works/draft", async (c, next) => (on() ? next() : off(c)));
-
   api.get(`${P}/works/drafts`, (c) => c.json({ drafts: openDrafts() }));
   api.get(`${P}/works/:id{[0-9]+}/draft`, (c) => { const d = draftById(Number(c.req.param("id"))); return d ? c.json({ draft: d }) : problem(c, 404, "Not Found", "no such draft"); });
   api.patch(`${P}/works/:id{[0-9]+}/draft`, async (c) => {

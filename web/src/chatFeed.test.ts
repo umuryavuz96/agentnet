@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, waitingSends, harnessNote, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
+import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, queueOf, queuedOutcome, settleQueued, harnessNote, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
 import type { Msg } from "./net";
 
 const step = (n: number, status: FeedItem["status"] = "ok"): FeedItem => ({ id: `t${n}`, ts: 1000 + n, kind: "step", title: `Step ${n}`, status });
@@ -89,17 +89,18 @@ describe("pendingSends", () => {
   });
 });
 
-describe("waitingSends", () => {
-  test("the sends that wait for the turn to end: sent, not held for a plugin, not failed or shown", () => {
-    const items: FeedItem[] = [
-      { id: "u1", ts: 1, kind: "owner", text: "shown" },
-      { id: "sending:a", ts: 2, kind: "owner", text: "a", nonce: "a", sending: false },
-      { id: "sending:b", ts: 3, kind: "owner", text: "b", nonce: "b", sending: false },
-      { id: "sending:c", ts: 4, kind: "owner", text: "c", nonce: "c", sending: true },
-      { id: "sending:d", ts: 5, kind: "owner", text: "d", nonce: "d", failed: true },
-      { id: "sending:e", ts: 6, kind: "owner", text: "e", nonce: "e", sending: false },
-    ];
-    expect(waitingSends(buildRows([], items, "all"), new Set(["b"]))).toEqual(["a", "e"]);
+describe("queueOf", () => {
+  const it = (nonce: string, ts: number, x: Partial<FeedItem> = {}): FeedItem => ({ id: `sending:${nonce}`, ts, kind: "owner", text: nonce, nonce, ...x });
+  test("what the server holds, oldest first; sends it lists otherwise, failed ones and shown ones are not queued", () => {
+    const server = [it("b", 3, { held: true }), it("a", 2, { held: true }), it("c", 4, { sending: false }), it("d", 5, { failed: true, held: true })];
+    expect(queueOf(server, server, new Set(), new Set()).map((i) => i.nonce)).toEqual(["a", "b"]);
+  });
+  test("a send made mid-turn is queued at once, until the server or the transcript says otherwise", () => {
+    const local = [it("x", 1, { sending: true })];
+    expect(queueOf(local, [], new Set(["x"]), new Set()).map((i) => i.nonce)).toEqual(["x"]);
+    expect(queueOf(local, [it("x", 1)], new Set(["x"]), new Set())).toEqual([]); // the server lists it as on its way: released
+    expect(queueOf(local, [], new Set(["x"]), new Set(["x"]))).toEqual([]); // the transcript has it
+    expect(queueOf(local, [], new Set(), new Set())).toEqual([]); // not sent mid-turn
   });
 });
 
@@ -269,3 +270,44 @@ describe("resetChat: what the chat shows after the stream's reset", () => {
   });
 });
 
+
+// BRIEF-queue-lost-message-2026-12-03: a queued row must never leave the page without the agent getting the text.
+describe("queuedOutcome: what a refused Send now or Cancel does to the row", () => {
+  test("the service does not have the message (it restarted before it kept it): send it again, keep the row", () => {
+    expect(queuedOutcome("send-now", "UNKNOWN")).toBe("resend");
+  });
+  test("the agent has it: the row leaves the queue for the chat", () => {
+    expect(queuedOutcome("send-now", "TAKEN")).toBe("taken");
+    expect(queuedOutcome("cancel", "TAKEN")).toBe("taken");
+  });
+  test("any other refusal keeps the row and says why", () => {
+    for (const code of ["NO_ABORT", undefined, "X"]) expect(queuedOutcome("send-now", code)).toBe("error");
+    expect(queuedOutcome("cancel", undefined)).toBe("error");
+  });
+});
+
+// BRIEF-queue-ghost-row-2026-12-03: after a service restart the page listed a delivered message as still queued.
+// The page's own mid-turn mark (`optimistic`) outlived the server's answer; once the server lists a send, it alone decides.
+describe("settleQueued: the page's mid-turn mark ends when the server lists the send", () => {
+  const own = (nonce: string, ts: number): FeedItem => ({ id: `sending:${nonce}`, ts, kind: "owner", text: nonce, nonce });
+  const srv = (nonce: string, ts: number, held: boolean): FeedItem => ({ ...own(nonce, ts), ...(held ? { held: true } : { sending: true }) });
+  test("A held, then delivered, then the service restarts with only B held: the queue shows B alone", () => {
+    const local = [own("A", 1), own("B", 2)];
+    let optimistic: ReadonlySet<string> = new Set(["A", "B"]);
+    let server = [srv("A", 1, true), srv("B", 2, true)]; // both held
+    optimistic = settleQueued(optimistic, server, new Set());
+    expect(queueOf(pendingSends(local, server, new Set()), server, optimistic, new Set()).map((i) => i.nonce)).toEqual(["A", "B"]);
+    server = [srv("A", 1, false), srv("B", 2, true)]; // Send now: A went to the agent
+    optimistic = settleQueued(optimistic, server, new Set(["A"]));
+    // restart: the send list is gone, the transcript line of A comes back without its nonce, B is still held
+    server = [srv("B", 2, true)];
+    optimistic = settleQueued(optimistic, server, new Set());
+    expect(queueOf(pendingSends(local, server, new Set()), server, optimistic, new Set()).map((i) => i.nonce)).toEqual(["B"]);
+  });
+  test("a send the server has not listed yet stays queued on the page", () => {
+    expect([...settleQueued(new Set(["C"]), [], new Set())]).toEqual(["C"]);
+  });
+  test("the transcript has the send: the mark ends", () => {
+    expect([...settleQueued(new Set(["C"]), [], new Set(["C"]))]).toEqual([]);
+  });
+});

@@ -13,7 +13,6 @@
 // newest; the page asks for older ones when the owner scrolls up). The whole transcript is read for it, once, and kept a while.
 // Panel auth; the POST is a panel write (mount.ts isPanelWrite). Nothing here ever touches a session that is not agentnet-<name> / the director's.
 import { refsBlock } from "./works/refs";
-import { worksOn } from "./works/routes";
 import { statSync, watch, type FSWatcher } from "node:fs";
 import { basename } from "node:path";
 import type { Hono } from "hono";
@@ -30,7 +29,8 @@ import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName } from "./routes";
 import { all, live, type Snapshot } from "./store";
-import { cutLately, cutTurn, ownerCapable, ownerPush } from "./ownerPlugin";
+import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake } from "./ownerPlugin";
+import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
 import { isDirector } from "./roles";
 import { realTmux, type Tmux } from "./windows";
@@ -55,6 +55,17 @@ const reachable = (name: string): { row: Snapshot | null; who: Who } | null => {
   return w && (isDirector(w.who) || (w.row && w.row.life !== "gone" && w.row.life !== "failed")) ? w : null;
 };
 
+/** A turn runs (the page's `working`): the owner's prompts are held in the service until it ends. An agent that only waits on background work takes a message at once. */
+setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "working" && !r.waitingOn; });
+/** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
+setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } });
+/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). */
+export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean }[] {
+  const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
+  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].sort((a, b) => a.at - b.at);
+}
+export const UNKNOWN = "agentnet does not have this message (it restarted before keeping it). The page sends it again.";
+
 const paneText = (pane: string, t: Tmux): string | null => { const r = t.run(["capture-pane", "-p", "-t", pane]); return r.code === 0 ? r.out : null; };
 /** Bring an agent's terminal notices up to what its pane shows now. Without a tmux pane they stay as they are. */
 export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now = Date.now()) {
@@ -68,6 +79,7 @@ export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now
 
 export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
   const d: ChatDeps = { ...defaults, ...deps };
+  ownerPersist(ownerQueueStore); // held prompts outlive a restart
   const rowOf = (name: string) => live().find((a) => a.name === name);
 
   api.post("/agentnet/agents/:name/prompt", async (c) => {
@@ -82,7 +94,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     if (Buffer.byteLength(text) > PROMPT_MAX) return problem(c, 422, "Can't do that", "text over 8 kB");
     const nonce = typeof b.nonce === "string" && /^[\w-]{1,64}$/.test(b.nonce) ? b.nonce : null;
     // Sidekick references: the page wrote one :ref[..] marker per chip; the server adds one block the agent reads and the grants
-    const refIds = worksOn() && Array.isArray(b.refs) ? b.refs.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9]{12}$/.test(x)).slice(0, 20) : [];
+    const refIds = Array.isArray(b.refs) ? b.refs.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9]{12}$/.test(x)).slice(0, 20) : [];
     const block = refIds.length ? refsBlock(refIds, byName(name)?.id ?? name) : null;
     if (block) text = `${text}\n\n${block}`;
     // The agentnet plugin is the only way in (the owner's rule, 2026-11-26): no tmux typing, no Move director. The plugin takes
@@ -92,11 +104,11 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     // A director that went away still counts as able (its hello is remembered): its card says it is gone. A root.token director has no card.
     const connected = ownerCapable(name) && (!!row || !all().some((a) => a.name === name));
     audit(c.get("actor"), "agentnet.owner-prompt", name, "ok", c.get("trace"), { length: text.length, connected }); // length only, never the text
-    return c.json({ agent: name, sent: true, nonce, via: "plugin", ...(connected ? {} : { waiting: NO_PLUGIN }) });
+    return c.json({ agent: name, sent: true, nonce, via: "plugin", ...(nonce && ownerIsHeld(name, nonce) ? { held: true } : {}), ...(connected ? {} : { waiting: NO_PLUGIN }) });
   });
 
-  // Send now: the owner's prompts wait in Claude Code's queue while the agent works. The plugin ends the turn and Claude Code
-  // runs all of them. Nothing is pressed: an Escape drops queued plugin prompts (ownerPlugin.ts).
+  // Queue above the composer: while the agent's turn runs the service holds the owner's prompts (ownerPlugin.ts). Send now
+  // lets ONE of them go and ends the turn, so it is answered next; Cancel takes one out, the agent never gets it.
   api.post("/agentnet/agents/:name/send-now", async (c) => {
     const name = String(c.req.param("name"));
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
@@ -105,12 +117,34 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const nonce = typeof b.nonce === "string" && /^[\w-]{1,64}$/.test(b.nonce) ? b.nonce : null;
     if (!nonce) return problem(c, 422, "Can't do that", "nonce is missing");
-    if (!sent.pending(name).some((x) => x.nonce === nonce && !x.failed)) return problem(c, 409, "Already taken", "the agent has this message already", { code: "TAKEN" });
+    // Where is it? Held or queued here, handed to the plugin, or unknown (lost before the service kept its queue): unknown is never
+    // answered as taken, or the page drops the row and the text is lost (BRIEF-queue-lost-message-2026-12-03).
+    const mine = pendingOf(name).find((x) => x.nonce === nonce);
+    if (mine?.failed || (!mine && (ownerTook(name, nonce) || sent.had(name, nonce)))) return problem(c, 409, "Already taken", "the agent has this message already", { code: "TAKEN" });
+    if (!mine) return problem(c, 409, "Not here", UNKNOWN, { code: "UNKNOWN" });
     if (row?.state === "idle" || row?.waitingOn) return c.json({ agent: name, nonce, interrupted: false }); // no turn to end: the message is going in
-    if (cutLately(name)) return c.json({ agent: name, nonce, interrupted: false, already: true });
+    if (cutLately(name)) { ownerRelease(name, nonce); return c.json({ agent: name, nonce, interrupted: false, already: true }); }
     if (!cutTurn(name, row?.id ?? ADMIN.id, row?.turn?.id ?? "")) return problem(c, 409, "Can't do that", NO_ABORT, { code: "NO_ABORT" });
+    ownerRelease(name, nonce); // after the cut is accepted: a refused cut leaves the message in the queue
     audit(c.get("actor"), "agentnet.send-now", name, "ok", c.get("trace"));
     return c.json({ agent: name, nonce, interrupted: true });
+  });
+
+  api.post("/agentnet/agents/:name/cancel", async (c) => {
+    const name = String(c.req.param("name"));
+    if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
+    if (!reachable(name)) return problem(c, 404, "Not Found", "no live agent by that name");
+    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const nonce = typeof b.nonce === "string" && /^[\w-]{1,64}$/.test(b.nonce) ? b.nonce : null;
+    if (!nonce) return problem(c, 422, "Can't do that", "nonce is missing");
+    if (!ownerCancel(name, nonce)) {
+      // not held: on its way to the agent, or taken; a nonce the service never had is gone already, so the cancel holds
+      if (ownerQueued(name, nonce) || ownerTook(name, nonce) || sent.had(name, nonce) || sent.pending(name).some((x) => x.nonce === nonce)) return problem(c, 409, "Already taken", "the agent has this message already", { code: "TAKEN" });
+      return c.json({ agent: name, nonce, cancelled: true, unknown: true });
+    }
+    sent.drop(name, nonce);
+    audit(c.get("actor"), "agentnet.owner-cancel", name, "ok", c.get("trace"));
+    return c.json({ agent: name, nonce, cancelled: true });
   });
 
   // The owner's tap on a permission prompt. It is the only thing that settles one, so no agent may call it: an agent's
@@ -232,7 +266,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
         function done() { clearTimeout(t); wake = null; dirty = false; res(); }
         wake = done;
       });
-      const pend = () => sent.pending(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true } : { sending: true }) }) as FeedItem);
+      const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
       while (!stream.aborted) {
         const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
         path = w ? transcriptOf(w.who) : null;

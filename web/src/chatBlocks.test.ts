@@ -35,6 +35,7 @@ describe("parseBlock", () => {
       steps: { type: "steps", items: ["one"] },
       image: { type: "image", src: "https://example.com/a.png" },
       file: { type: "file", path: "web/src/a.ts" },
+      video: { type: "video", src: "/a/b.mp4" },
       task: { type: "task", id: "1.2", title: "Build it" },
       draft: { type: "draft", title: "Status", body: "Done." },
       result: { type: "result", title: "Shipped" },
@@ -174,4 +175,21 @@ describe("a task card's live state", () => {
     expect(liveTaskState(task({ kind: "ticket", id: "AGN-1" }), agents)).toBeNull();
     expect(liveTaskState(task({ owner: undefined }), agents)).toBeNull();
   });
+});
+
+describe("video blocks", () => {
+  const P = "/Users/me/out/v3/draft5.mp4";
+  test("a video block holds an absolute local video path, nothing else", () => {
+    expect(parseBlock({ type: "video", src: P, caption: "draft 5" })).toEqual({ type: "video", src: P, caption: "draft 5" });
+    expect(parseBlock({ type: "video", src: "/a/b.webm" })).toMatchObject({ type: "video" });
+    for (const src of ["https://x.com/a.mp4", "//x/a.mp4", "a/b.mp4", "/a/b.png", "/a/b.mp4.txt", ""]) expect(parseBlock({ type: "video", src })).toBeNull();
+  });
+  test("a video path alone on a line, plain, in backticks or as a markdown picture, is a video block", () => {
+    for (const line of [P, "`" + P + "`", `![draft](${P})`]) expect(splitBlocks(`Here:\n\n${line}\n\nDone`).flatMap((x) => (x.kind === "ui" ? x.blocks : []))).toEqual([{ type: "video", src: P }]);
+  });
+  test("a file block that names a video is a video block; a video path inside a sentence stays text", () => {
+    expect(parseBlock({ type: "file", path: P })).toEqual({ type: "video", src: P });
+    expect(splitBlocks(`see ${P} now`)).toEqual([{ kind: "md", text: `see ${P} now` }]);
+  });
+  test("the block list names video", () => expect(BLOCK_TYPES).toContain("video"));
 });

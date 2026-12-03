@@ -6,6 +6,7 @@
 // Pure: no DOM. Every string is cut to a limit and every list to a count, so a block cannot grow without bound.
 
 import { blockIds } from "../../src/core/chatKinds";
+import { VIDEO_EXT_RE } from "../../src/net/videoType";
 import { parseTickets, type TicketsBlock } from "./chatTickets";
 
 /** Review drafts count from here in a reply's block ids, apart from its questions, which count from 0. */
@@ -22,6 +23,7 @@ export type Block =
   | { type: "section"; title: string; body: string; open: boolean }
   | { type: "steps"; title?: string; items: { text: string; state: StepState; note?: string }[] }
   | { type: "image"; src: string; alt: string; caption?: string }
+  | { type: "video"; src: string; caption?: string }
   | { type: "file"; path: string; lines?: string; note?: string; content?: string }
   | { type: "task"; kind: TaskKind; id: string; title: string; state: TaskState; owner?: string; progress?: string; sub?: string; note?: string }
   | { type: "draft"; kind: DraftKind; title: string; body: string; to?: string; actions: string[] }
@@ -54,7 +56,10 @@ export const isLocalImage = (src: string) => src.startsWith("/");
 
 // A file reference: a path with a known text or code extension, no spaces, no address scheme, an optional `:42` or `:40-58`.
 // Shape only: the page cannot know the file exists; the focus view asks the service and says so when it is not there.
-const FILE_EXT = "ts|tsx|js|jsx|mjs|cjs|vue|json|jsonl|md|mdx|txt|css|scss|html|yaml|yml|toml|sh|zsh|py|rs|go|swift|kt|java|rb|sql|ini|env|lock|csv|log|conf|plist|svg|png|jpe?g|gif|webp";
+const FILE_EXT = "ts|tsx|js|jsx|mjs|cjs|vue|json|jsonl|md|mdx|txt|css|scss|html|yaml|yml|toml|sh|zsh|py|rs|go|swift|kt|java|rb|sql|ini|env|lock|csv|log|conf|plist|svg|png|jpe?g|gif|webp|" + VIDEO_EXT_RE;
+export const isVideoPath = (p: string) => new RegExp(`\\.(?:${VIDEO_EXT_RE})$`, "i").test(p);
+/** The block a path names: a video card for a video file, else a file card. */
+const refBlock = (path: string, lines?: string): Block => (isVideoPath(path) ? { type: "video", src: path } : { type: "file", path, lines });
 const PATH_REF = new RegExp(`^((?:[\\w.~@+-]+/)*[\\w.@+-]+\\.(?:${FILE_EXT}))(?::(\\d{1,6})(?:-(\\d{1,6}))?)?$`, "i");
 /** `web/src/a.ts:40-58` as { path, lines }, or null when the text is not a file reference. */
 export function parsePathRef(s: string): { path: string; lines?: string } | null {
@@ -123,10 +128,15 @@ export function parseBlock(v: unknown): Block | null {
       const src = str(v.src, 2000);
       return src && IMG_URL.test(src) ? { type: "image", src, alt: str(v.alt, 600) ?? "", caption: opt(v.caption, 600) } : null;
     }
+    case "video": {
+      const src = str(v.src, 2000);
+      return src && src.startsWith("/") && !src.startsWith("//") && isVideoPath(src) ? { type: "video", src, caption: opt(v.caption, 600) } : null;
+    }
     case "file": {
       const ref = typeof v.path === "string" ? parsePathRef(v.path.trim()) : null;
       if (!ref) return null;
       const lines = typeof v.lines === "string" && /^\d{1,6}(-\d{1,6})?$/.test(v.lines.trim()) ? v.lines.trim() : ref.lines;
+      if (isVideoPath(ref.path)) return { type: "video", src: ref.path };
       return { type: "file", path: ref.path, lines, note: opt(v.note, 300), content: opt(v.content, LONG) };
     }
     case "task": {
@@ -203,9 +213,9 @@ export function extractMarkers(text: string): Segment[] {
       if (b) { flush(); out.push({ kind: "ui", blocks: [b] }); i = j - 1; hit = true; continue; }
     }
     const img = /^\s*!\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)\s*$/.exec(line), ip = img ? parsePathRef(img[1]!) : null;
-    if (ip) { flush(); out.push({ kind: "ui", blocks: [{ type: "file", path: ip.path, lines: ip.lines }] }); hit = true; continue; }
+    if (ip) { flush(); out.push({ kind: "ui", blocks: [refBlock(ip.path, ip.lines)] }); hit = true; continue; }
     const ref = /^\s*`?([^`\s]+)`?\s*$/.exec(line), p = ref ? parsePathRef(ref[1]!) : null;
-    if (p) { flush(); out.push({ kind: "ui", blocks: [{ type: "file", path: p.path, lines: p.lines }] }); hit = true; continue; }
+    if (p) { flush(); out.push({ kind: "ui", blocks: [refBlock(p.path, p.lines)] }); hit = true; continue; }
     md.push(line);
   }
   if (!hit) return [{ kind: "md", text }];

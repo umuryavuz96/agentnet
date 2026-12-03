@@ -10,6 +10,7 @@ import CardSurface from "./chat/CardSurface.vue";
 import DraftCard from "./chat/DraftCard.vue";
 import TicketsCard from "./chat/TicketsBlock.vue";
 import FileCard from "./chat/FileCard.vue";
+import VideoCard from "./chat/VideoCard.vue";
 import FocusView from "./chat/FocusView.vue";
 import { usePicFocus } from "./chat/picFocus";
 import RailNode from "./chat/RailNode.vue";
@@ -144,6 +145,8 @@ const uid = Math.random().toString(36).slice(2, 8);
   <ResultCard v-else-if="block.type === 'result'" :block="block" :from="from" />
 
   <ReviewCard v-else-if="block.type === 'review'" :block="block" :qid="qid" :tapped="tapped" :can-send="canSend" :from="from" @answer="(q, s) => emit('answer', q, s)" @pick="(t) => emit('pick', t)" />
+
+  <VideoCard v-else-if="block.type === 'video'" :src="block.src" :caption="block.caption" :from="from" />
 
   <figure v-else-if="block.type === 'image'" class="ub ub-img">
     <a v-if="imgSrc && !broken" :href="imgSrc + (tries ? `&r=${tries}` : '')" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :aria-label="`Open image: ${block.alt || block.src}`" @click="openPic" @keydown.space.prevent="openPic"><img :src="imgSrc + (tries ? `&r=${tries}` : '')" :alt="block.alt" loading="lazy" decoding="async" @error="broken = true"></a>

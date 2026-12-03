@@ -19,6 +19,10 @@ describe("redact", () => {
     expect(redact("until  grep -q F6GRID_DONE ~/projects/x/log.txt; do sleep 30; done")).toBe("until grep -q F6GRID_DONE ~/projects/x/log.txt; do sleep 30; done");
     expect(redact("x".repeat(1000)).length).toBeLessThanOrEqual(400);
   });
+  test("a long file name is not a token, a token is still caught", () => {
+    expect(redact("Brief: BRIEF-queue-above-composer-2026-12-03.md")).toBe("Brief: BRIEF-queue-above-composer-2026-12-03.md");
+    expect(redact("echo AbCdEf0123456789AbCdEf0123456789AbCd done")).not.toContain("AbCdEf0123456789AbCdEf0123456789AbCd");
+  });
   test("private key blocks are cut", () => { expect(redact("echo '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----'")).not.toContain("MIIabc"); });
 });
 

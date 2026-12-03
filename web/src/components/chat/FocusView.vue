@@ -10,7 +10,7 @@ import { hlLine } from "../../chatMarkers";
 import { renderMd } from "../../md";
 import "./chatText.css";
 
-const props = defineProps<{ path: string; lines?: string; content?: string; from?: string; imageSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null }>();
+const props = defineProps<{ path: string; lines?: string; content?: string; from?: string; imageSrc?: string | null; /** a video: the player replaces the picture */ videoSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null }>();
 const emit = defineEmits<{ close: [] }>();
 
 const LANG: Record<string, string> = { ts: "TypeScript", tsx: "TypeScript", js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", cjs: "JavaScript", vue: "Vue", json: "JSON", jsonl: "JSON lines", md: "Markdown", mdx: "Markdown", css: "CSS", scss: "SCSS", html: "HTML", yaml: "YAML", yml: "YAML", toml: "TOML", sh: "Shell", zsh: "Shell", py: "Python", rs: "Rust", go: "Go", swift: "Swift", sql: "SQL" };
@@ -24,7 +24,7 @@ const marked = (n: number) => !!mark.value && n >= mark.value[0] && n <= mark.va
 // Renderable files open rendered; Raw is today's line view. md is sanitised by renderMd; html and svg go in a frame with sandbox="" (no script, no same-origin).
 const kind = computed<"md" | "frame" | null>(() => (["md", "mdx"].includes(ext.value) ? "md" : ["html", "htm", "svg"].includes(ext.value) ? "frame" : null));
 const showRaw = ref(false);
-const rendered = computed(() => !!kind.value && !showRaw.value && text.value !== undefined && !props.imageSrc);
+const rendered = computed(() => !!kind.value && !showRaw.value && text.value !== undefined && !props.imageSrc && !props.videoSrc);
 const mdHtml = computed(() => (kind.value === "md" && text.value !== undefined ? renderMd(text.value) : ""));
 // svg: a neutral mid-grey checker behind it (not a glaring white page); an svg with no width or height fits the frame instead of its 300 px default.
 const SVG_CSS = "html,body{margin:0;min-height:100%}body{display:grid;place-items:center;min-height:100vh;background:conic-gradient(#8f8f96 25%,#85858c 0 50%,#8f8f96 0 75%,#85858c 0) 0 0/20px 20px}svg:not([width]):not([height]){width:min(100%,960px);height:auto;max-height:100vh}svg{max-width:100%}";
@@ -76,7 +76,7 @@ function key(e: KeyboardEvent) {
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
 onMounted(async () => {
-  if (text.value === undefined && !props.imageSrc && props.from) loadFile(props.from, props.path).then((r) => { text.value = r.text; nextTick(jump); }, () => { miss.value = true; });
+  if (text.value === undefined && !props.imageSrc && !props.videoSrc && props.from) loadFile(props.from, props.path).then((r) => { text.value = r.text; nextTick(jump); }, () => { miss.value = true; });
   opener = document.activeElement;
   document.documentElement.style.overflow = "hidden";
   await nextTick();
@@ -116,16 +116,17 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; window.rem
   <Teleport to="body">
     <div ref="root" :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
-      <div ref="dlg" :class="['fv-dlg', { pic: imageSrc, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="path">
+      <div ref="dlg" :class="['fv-dlg', { pic: imageSrc, vid: videoSrc, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="path">
         <div class="fv-head">
-          <ToolTile :kind="imageSrc ? 'image' : 'read'" :icon="imageSrc ? 'image' : 'file-code'" />
-          <span class="fv-path" :title="imageSrc ? path : undefined">{{ imageSrc ? path.slice(path.lastIndexOf("/") + 1) : path }}</span>
+          <ToolTile :kind="imageSrc || videoSrc ? 'image' : 'read'" :icon="videoSrc ? 'play' : imageSrc ? 'image' : 'file-code'" />
+          <span class="fv-path" :title="imageSrc || videoSrc ? path : undefined">{{ imageSrc || videoSrc ? path.slice(path.lastIndexOf("/") + 1) : path }}</span>
           <span v-if="lines" class="fv-lines">{{ lines.includes("-") ? "lines " + lines.replace("-", " to ") : "line " + lines }}</span>
           <div v-if="kind && text !== undefined && !imageSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
           <button ref="closeBtn" type="button" class="fv-x" aria-label="Close" @click="close"><Icon name="x" :size="14" /><span>Close</span></button>
         </div>
         <div ref="body" class="fv-body" tabindex="0">
-          <img v-if="imageSrc" ref="img" :src="imageSrc" :alt="path" class="fv-img">
+          <video v-if="videoSrc" :src="videoSrc" class="fv-vid" controls playsinline preload="metadata" />
+          <img v-else-if="imageSrc" ref="img" :src="imageSrc" :alt="path" class="fv-img">
           <!-- eslint-disable-next-line vue/no-v-html -- sanitised by renderMd (DOMPurify) -->
           <div v-else-if="rendered && kind === 'md'" class="fv-md ac-md" @click="mdClick" v-html="mdHtml" />
           <p v-else-if="rendered && emptyFrame" class="fv-none">This html has nothing to show: no text, picture or control. Switch to Raw to read it.</p>
@@ -183,6 +184,10 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-dlg.pic{width:min-content;min-width:min(320px,100%);max-width:90vw;max-height:90vh}
 .fv-dlg.pic .fv-body{display:grid;place-items:center;overflow:hidden}
 .fv-dlg.pic .fv-img{max-width:calc(90vw - 2px);max-height:calc(90vh - 90px)}
+/* A video: a 16:9 stage up to 1280 wide (about 90 % of the window); the player letterboxes any other shape. */
+.fv-dlg.vid{width:min(1280px,90vw);max-height:90vh}
+.fv-dlg.vid .fv-body{overflow:hidden;background:#000}
+.fv-vid{display:block;width:100%;aspect-ratio:16/9;max-height:calc(90vh - 90px);background:#000;object-fit:contain}
 .fv.wait .fv-dlg{opacity:0}
 .fv-none{margin:0;padding:24px 16px;color:var(--muted);font-size:13px}
 .fv-foot{display:flex;gap:12px;padding:8px 14px;border-top:1px solid var(--hair);color:var(--muted);font:500 11.5px/1.3 var(--mono)}
