@@ -67,3 +67,13 @@ test("a box ref carries picture, key, node, rect on its own version; a crop ref 
     selector: { type: "rect", x: 24, y: 700, w: 342, h: 52, of: { w: 390, h: 844 } }, version: { id: "v1", at: 5 }, label: "Login › Continue" });
   expect(cropRef(3, f, { x: 1, y: 2, w: 30, h: 40 })).toMatchObject({ kind: "crop", target: { picture: "7" }, selector: { type: "rect", x: 1, w: 30 }, label: "Login › area 30×40" });
 });
+
+test("tiles: the mix keeps its order and drops empty parts; the hero shows a per cent only after a compare", async () => {
+  const { mixOf, heroOf, printLine } = await import("./pictures");
+  expect(mixOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }).map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not compared"]);
+  expect(mixOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }).map((p) => p.key)).toEqual(["unchecked"]);
+  expect(heroOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }, null)).toEqual({ big: "14", line: "elements, not compared yet", tone: null });
+  expect(heroOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }, 52)).toEqual({ big: "52%", line: "26 of 50 elements", tone: "green" });
+  expect(printLine({ percent: null, membership: { state: "suggested", by: "source", reason: null }, changedCount: 0 })).toBe("suggested");
+  expect(printLine({ percent: 64, membership: { state: "tracked", by: "agent", reason: null }, changedCount: 0 })).toBe("64%");
+});

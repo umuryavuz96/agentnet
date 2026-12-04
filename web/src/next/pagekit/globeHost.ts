@@ -1,6 +1,7 @@
 // The page's side of the globes: one canvas worker for all of them (the page's own thread where a canvas cannot be handed
 // over), told which are on screen, the theme and Reduce Motion.
 import { ref } from "vue";
+import { ambient, onAmbient } from "../../ambient";
 import { globeEngine, type GlobeMsg } from "./globe";
 
 type Post = (m: GlobeMsg, transfer?: Transferable[]) => void;
@@ -28,6 +29,9 @@ function start(): Post {
   const still = () => { calmMotion.value = calm.matches; post!({ t: "still", on: calm.matches }); };
   still();
   calm.addEventListener("change", still);
+  // hidden or not focused: no globe asks for a frame (ambient.ts)
+  post({ t: "pause", on: !ambient.value });
+  onAmbient((on) => post!({ t: "pause", on: !on }));
   // off screen (scrolled out of a list, outside the map's view) a globe is not drawn
   seen = new IntersectionObserver((entries) => { for (const e of entries) { const id = watched.get(e.target); if (id) post!({ t: "show", id, on: e.isIntersecting }); } });
   return post;

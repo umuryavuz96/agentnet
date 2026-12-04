@@ -8,19 +8,21 @@ import type { TabInfo } from "../../../works/view";
 
 /** What the panel passes every view. `rev` moves when a `work` event names the view's part: read it again then. */
 export interface ViewProps { workId: number; rev: number }
+/** What a view may tell the panel with its `say` event: the footer line, and the meta word while it is open. */
+export interface ViewSay { foot?: string | null; meta?: { label: string; tone: "green" | "amber" | "grey" | "red" } | null }
 export interface ViewDef { id: string; label: string; icon: IconName; component: Component; /** the `changed` part of a work event this view reads */ part?: string }
 const views = new Map<string, ViewDef>();
 export function registerView(v: ViewDef) { views.set(v.id, v); }
 export const viewOf = (id: string): ViewDef | undefined => views.get(id);
 export function resetViews() { views.clear(); }
 
-export interface Tab { id: string; label: string; views: ViewDef[] }
+export interface Tab { id: string; label: string; views: ViewDef[]; /** beside the label: "64%", "2" */ count?: string | null; tone?: "bad" | null }
 /** The tabs a work shows: its server tabs in their order, each with the views that are registered; a tab with none is left out. */
 export function tabsFor(tabs: readonly TabInfo[]): Tab[] {
   const out: Tab[] = [];
   for (const t of tabs) {
     const vs = t.views.map((id) => views.get(id)).filter((v): v is ViewDef => !!v);
-    if (vs.length) out.push({ id: t.id, label: t.label, views: vs });
+    if (vs.length) out.push({ id: t.id, label: t.label, views: vs, count: t.count ?? null, tone: t.tone ?? null });
   }
   return out;
 }

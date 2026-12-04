@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The main window's chat header (agentnet-mac Sources/Chat/Header/ChatTabsHeader.swift): no bar, only glass pills over
-// the chat: Back (⌘[), the tab strip with "+", the view switcher and the details toggle. The strip hugs its tabs. When
+// the chat: Back (⌘[), the tab strip with "+", the view switcher and the details toggle. The current chat's own-window action is in the ... menu. The strip hugs its tabs. When
 // they do not fit, the names shrink with a fade down to a few letters; only then does the strip scroll inside itself.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
@@ -12,11 +12,8 @@ import HeaderRound from "./HeaderRound.vue";
 import Globe from "../pagekit/Globe.vue";
 import { askLabel } from "./tabs";
 import { rowOf, stateWord, toneColor } from "./view";
-import QuestionsToggle from "./QuestionsToggle.vue";
+import SidekickButton from "./SidekickButton.vue";
 import SessionMenu from "./SessionMenu.vue";
-import WorkChip from "../../components/works/WorkChip.vue";
-import { headerChips } from "../../works/store";
-import { turnStart } from "../../works/turn";
 
 const props = withDefaults(defineProps<{ tabs: string[]; current: string; others: string[]; details: boolean; full?: boolean; backTitle: string }>(), { full: undefined });
 const emit = defineEmits<{ back: []; show: [name: string]; close: [name: string]; detach: [name: string]; details: []; full: [] }>();
@@ -58,7 +55,6 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
             <span v-if="t.name === current" class="bar" :title="t.ctx"><i :style="{ transform: `scaleX(${t.pct / 100})`, background: t.hue }" /></span>
           </button>
           <span class="act">
-            <button type="button" :aria-label="`Detach ${t.name}'s chat into its own window`" title="Detach into its own window" @click="emit('detach', t.name)"><Icon name="external-link" :size="11" /></button>
             <button type="button" :aria-label="`Close ${t.name}'s tab`" title="Close tab" @click="emit('close', t.name)"><Icon name="x" :size="11" /></button>
           </span>
         </div>
@@ -66,10 +62,9 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
       <button ref="plus" type="button" class="plus" aria-label="Open another chat" title="Open another chat" aria-haspopup="menu" :aria-expanded="adding" @click="adding = !adding"><Icon name="plus" :size="14" /></button>
     </div>
     <span class="space" />
-    <WorkChip v-for="w in headerChips(current, turnStart(current))" :key="w.id" :work="w" />
-    <QuestionsToggle :agent="current" />
+    <SidekickButton :agent="current" />
     <HeaderRound v-if="full !== undefined" class="fullb" :icon="full ? 'minimize' : 'maximize'" :name="full ? 'Show the page beside the chat (⌘⇧F or Esc)' : 'Full chat (⌘⇧F)'" @click="emit('full')" />
-    <SessionMenu :agent="current" />
+    <SessionMenu :agent="current" detachable @detach="emit('detach', current)" />
     <HeaderRound icon="panel-right" name="Details" :current="details" @click="emit('details')" />
     <Menu :open="adding" :anchor="plus" :items="items" label="Open another chat" @close="adding = false" />
   </header>
@@ -92,7 +87,7 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
 .dot{width:7px;height:7px;border-radius:50%}
 .bar{position:relative;width:28px;height:3px;border-radius:999px;overflow:hidden;background:var(--an-ink-12)}
 .bar i{position:absolute;inset:0;transform-origin:left;transition:transform var(--an-dur-bar) var(--an-ease-bar)}
-/* detach and close show on the current tab and on hover or focus */
+/* close shows on the current tab and on hover or focus */
 .act{display:none;align-items:center;gap:1px}
 .tab:hover .act,.tab:focus-within .act,.tab.current .act{display:flex}
 .act button{display:grid;place-items:center;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;color:var(--an-muted);cursor:pointer}

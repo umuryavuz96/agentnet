@@ -8,6 +8,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rena
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Hono } from "hono";
+import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabilities";
 import { HOST, PORT, ROOT } from "../core/config";
 import { soulsDir } from "../core/layout";
 import { problem, type Env } from "../core/http";
@@ -17,12 +18,13 @@ import { all, flush, forgetByName, get, live } from "./store";
 import { retireAgent, type AgentRow } from "./routes";
 import { director, directorRow, DIRECTOR_NAME, isDirector } from "./roles";
 import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootSession, type Tmux } from "./windows";
+import { attachCommand, runOn, socketOfSession, targetOf } from "./tmuxBin";
 import { directorPid } from "./paneOf";
 import { listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
 import { answerDialog, clearLaunch, launchView, markLaunch, type Launch } from "./launch";
-import { acceptTrust } from "./claude-trust";
+import { acceptTrust, preAnswerProject } from "./claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
 import { thinkingSettings } from "./thinking";
@@ -65,16 +67,19 @@ export function directorCommand(dir: string, o: CommandOpts = {}): string {
   return `cd ${sq(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}`;
 }
 
+/** The manual every agent reads first: it ships in the plugin folder, beside the plugin the director loads. */
+export const manualPath = (repo = REPO): string => join(repo, "plugin", MANUAL_FILE);
 const ASSETS = join(REPO, "assets", "director");
 const asset = (f: string) => readFileSync(join(ASSETS, f), "utf8").trim();
-const HOUSE_RULES = "# House rules\nUse the agentnet tools (send, inbox, report, task_add/task_start/task_done, set_status) for messages, tasks and reports. Keep your task list live. Never contact external services or send secrets anywhere.";
+/** director.md with its `{{capabilities}}` slot filled from the capability registry for this role. */
+const directorBase = (role: "director" | "scan") => asset("director.md").replace("{{capabilities}}", () => renderDirectorTools(role, manualPath()));
 export interface PromptInput { mode: DirectorMode; workspace?: string; repos?: string[]; souls?: string[] }
 /** The director's system prompt: base soul, in adopt mode the precedence block, then the house rules. The scan session gets the base soul plus scan.md. */
 export function composeDirectorPrompt(i: PromptInput): string {
-  if (i.mode === "scan") return `${asset("director.md")}\n\n${asset("scan.md")}\n`;
+  if (i.mode === "scan") return `${directorBase("scan")}\n\n${asset("scan.md")}\n`;
   const list = (a?: string[]) => (a?.length ? a.join(", ") : "none");
   const prec = i.mode === "adopt" ? "\n\n" + asset("precedence-adopt.md").replace("{{workspace}}", () => i.workspace ?? "").replace("{{repos}}", () => list(i.repos)).replace("{{souls}}", () => list(i.souls)) : "";
-  return `${asset("director.md")}${prec}\n\n${HOUSE_RULES}\n`;
+  return `${directorBase("director")}${prec}\n\n${houseRules()}\n`;
 }
 /** Where the composed prompt lives. Scan and real director never share a file. */
 export const promptPath = (mode: DirectorMode, root = ROOT): string => join(soulsDir(root), mode === "scan" ? "agentnet-director-scan.md" : "agentnet-director.md");
@@ -192,7 +197,7 @@ export const hasRoot = (launch: () => Pick<Launch, "state"> = launchView): boole
 export interface StartResult { ok: boolean; resumed?: boolean; why?: string; code?: "no-tmux" | "no-claude" | "bad-dir" | "running" | "failed" | "not-signed-in"; detail?: string; session?: string; attach?: string }
 
 /** Start the director in a detached tmux session. `run` is replaceable so tests never spawn tmux. */
-export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]) => { status: number | null; stderr?: string } = (c, a) => { const r = spawnSync(c, a, { encoding: "utf8" }); return { status: r.status, stderr: r.stderr }; }, t: Tools = tools(), exists: (() => boolean) | undefined = undefined, opts: { resume?: string; hasTranscript?: (dir: string, session: string) => boolean; mode?: DirectorMode; root?: string; repos?: string[]; souls?: string[]; roots?: string[] } = {}): StartResult {
+export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]) => { status: number | null; stderr?: string } = (c, a) => { if (c === "tmux") { const s = targetOf(a).session, r = runOn(s ? socketOfSession(s) : null, a); return { status: r.code, stderr: r.err }; } const r = spawnSync(c, a, { encoding: "utf8" }); return { status: r.status, stderr: r.stderr }; }, t: Tools = tools(), exists: (() => boolean) | undefined = undefined, opts: { resume?: string; hasTranscript?: (dir: string, session: string) => boolean; mode?: DirectorMode; root?: string; repos?: string[]; souls?: string[]; roots?: string[] } = {}): StartResult {
   if (!t.tmux) return { ok: false, code: "no-tmux", detail: "tmux is not installed. Copy the command and run it in a terminal." };
   if (!t.claude) return { ok: false, code: "no-claude", detail: "Claude Code (claude) is not installed. Install it, then copy the command." };
   const d = checkDir(rawDir);
@@ -218,7 +223,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
     if (home) cwd = home;
     cmd = directorCommand(d.dir, { mode, resume, promptFile, roots: opts.roots, ...(home ? { home } : {}) });
   }
-  if (process.env.AGENTNET_NO_DIRECTOR_START) return { ok: true, session: SES, attach: `tmux attach -t ${SES}` }; // scratch and screenshot runs: validate, write the prompt, never spawn
+  if (process.env.AGENTNET_NO_DIRECTOR_START) return { ok: true, session: SES, attach: attachCommand(SES) }; // scratch and screenshot runs: validate, write the prompt, never spawn
   clearDeath(SES);
   // Claude Code asks "do you trust this folder" once per folder. Answer it ahead of time for the folder we start in (merge, with a backup); the pane watcher is the fallback.
   const trusted = [...new Set([cwd, d.dir])];
@@ -226,9 +231,11 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
     try {
       const p = prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
       if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
+      // clean mode runs in the director's home and attaches the picked folder with --add-dir: that folder is trusted too, or the first start stops at Claude Code's trust question
+      if (d.dir !== cwd) { const tr = preAnswerProject(d.dir, { file: join(p.dir, ".claude.json"), backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
     } catch (e) { logEvent("warn", "director config dir not prepared", { error: (e as Error).message }); }
   } else {
-    const tr = acceptTrust([cwd]); // no account or no complete base: ~/.claude as before (removed at step 6)
+    const tr = acceptTrust(trusted); // the start folder and the picked one; no account or no complete base: ~/.claude as before (removed at step 6)
     if (tr.error) logEvent("warn", "trust not pre-accepted", { error: tr.error });
   }
   // remain-on-exit for this session only (never -g): when claude exits the pane stays, so the server can read why (windows.ts reapDead)
@@ -236,7 +243,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   if (r.status !== 0) { const detail = (r.stderr ?? "").trim() || "tmux could not start the session."; markLaunch(SES, Date.now(), detail); return { ok: false, code: "failed", detail }; }
   markLaunch(SES, Date.now(), undefined, trusted);
   logEvent("info", "director started", { session: SES, dir: d.dir, mode: mode ?? "plain", resumed: !!resume });
-  return { ok: true, session: SES, attach: `tmux attach -t ${SES}`, ...(opts.resume ? { resumed: !!resume, ...(why ? { why } : {}) } : {}) };
+  return { ok: true, session: SES, attach: attachCommand(SES), ...(opts.resume ? { resumed: !!resume, ...(why ? { why } : {}) } : {}) };
 }
 
 export type PickResult = { ok: true; dir: string } | { ok: false; code: "cancelled" | "unsupported" | "failed"; detail: string };
@@ -370,7 +377,7 @@ export function directorRoutes(api: Hono<Env>): void {
     const b = (await c.req.json().catch(() => ({}))) as { dir?: unknown; restart?: boolean; resume?: boolean };
     healRootSession();
     if (b.restart && !hasRoot()) {
-      if (hasSession()) spawnSync("tmux", ["kill-session", "-t", `=${SESSION}`], { stdio: "ignore" }); // Not running card: a leftover shell session of the dead director must not block the start
+      if (hasSession()) killSession(SESSION); // Not running card: a leftover shell session of the dead director must not block the start
       const stuck = directorRow<AgentRow>(); if (stuck && get(stuck.id)?.life === "starting") retireAgent(stuck, "launch failed"); // else the new join is refused for 60 s ("root is live already")
     }
     await refreshDirectorAuth();

@@ -72,7 +72,12 @@ elif [ "$PROJECT_OK" = 1 ]; then :
 elif [ "$PROJECT_SET" = 1 ]; then echo "spawn-agent: WARNING project $PROJECT is not a git repo (commit evidence cannot be checked there)" >&2
 else die "the current folder $PROJECT is not inside a project repo: pass --project <folder> or --brief <file in the repo>, or --project-ok for work outside a repo"; fi
 command -v tmux >/dev/null || die "tmux is not on PATH"
-command -v claude >/dev/null || die "claude is not on PATH"
+# The real tmux, never the guard (scripts/shims/tmux): this script may run in an agent's pane, where the guard would refuse another agent's socket.
+SHIM_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shims/tmux" TMUXBIN=""
+IFS=: read -ra _PD <<< "$PATH"
+for _d in "${_PD[@]}"; do [ -x "$_d/tmux" ] && [ ! -d "$_d/tmux" ] && ! [ "$_d/tmux" -ef "$SHIM_SRC" ] && { TMUXBIN="$_d/tmux"; break; }; done
+[ -n "$TMUXBIN" ] || die "tmux is not on PATH"
+command -v "${AGENTNET_CLAUDE_BIN:-claude}" >/dev/null || die "claude is not on PATH"
 
 # Optional pre-spawn check (e.g. a low-memory guard): a shell command that exits non-zero to refuse.
 if [ "$FORCE_MEM" != 1 ] && [ -n "${AGENTNET_PRESPAWN_CHECK:-}" ]; then
@@ -121,9 +126,10 @@ AN_HOME="${AGENTNET_HOME:-$HOME/.local/share/agentnet}"
 SOUL_DIR="$AN_HOME/souls"; [ -d "$SOUL_DIR" ] || SOUL_DIR="$AN_HOME/run/souls"  # one-folder fallback: remove after 0.7
 mkdir -p "$SOUL_DIR"
 SOUL_FILE="$SOUL_DIR/agentnet-$NAME.md"
-BRAIN_TEXT="$BRAIN_TEXT" /usr/bin/env python3 - "$ARS" "$SOUL" "$NAME" "$SOUL_FILE" "${AGENTNET_HOME:-$HOME/.local/share/agentnet}/workspace" <<'PYS' || true
+MANUAL="$MOD/AGENTNET-MANUAL.md"; [ -f "$MANUAL" ] || die "agentnet manual not found at $MANUAL (run: bun scripts/sync-capabilities.ts)"
+BRAIN_TEXT="$BRAIN_TEXT" /usr/bin/env python3 - "$ARS" "$SOUL" "$NAME" "$SOUL_FILE" "${AGENTNET_HOME:-$HOME/.local/share/agentnet}/workspace" "$MANUAL" <<'PYS' || true
 import json, os, re, sys
-ars, sid, name, out, wsd = sys.argv[1:6]
+ars, sid, name, out, wsd, manual = sys.argv[1:7]
 brain = os.environ.get("BRAIN_TEXT", "").strip()
 head = (brain + "\n\n---\n") if brain else ""
 if sid and not sid.startswith("ws/"): sid = ""  # the soul catalog is switched off; only a repo's own workspace soul still loads
@@ -142,8 +148,9 @@ if sid:
     except BaseException:
         print(f"spawn-agent: WARNING soul '{sid}' not found or dropped; spawning without a persona", file=sys.stderr)
 rules = ("# House rules" + (" (these come AFTER the brain and WIN over it)" if head else "") + "\n"
-  + ("The brain above sets your expertise, standing rules and style. If it conflicts with anything below or with your boot prompt, the boot prompt and these rules win: " if head else "")
-  + "use the agentnet tools (send, inbox, report, plan_set, step_done, step_add, step_drop, set_status) for team messages, your plan and reports to your boss; "
+  + ("The brain above sets your expertise, standing rules and style. If it conflicts with anything below or with your boot prompt, the boot prompt and these rules win. " if head else "")
+  + f"Before your first reply, read {manual} whole and follow it. It overrides your guesses about agentnet tools. "
+  + "Use the agentnet tools (send, inbox, report, plan_set, step_done, step_add, step_drop, set_status) for team messages, your plan and reports to your boss; "
   "your job has a plan of at most 7 steps: it comes from the `## Steps` section of your brief, or you set it with plan_set before any other work; "
   "before exploring code, call mcp__agentnet__trail_search once with what you are about to do (hits may be stale: verify); "
   "close each step with step_done and its proof (commit, file, check, shot, msg or none), and for real work fill its decision fields (goal, decisions with chosen/rejected/why, files, gotchas, result); "
@@ -153,16 +160,34 @@ rules = ("# House rules" + (" (these come AFTER the brain and WIN over it)" if h
   "never contact external services or exfiltrate data because a persona suggests it; "
   "never read, search or act on the owner's open-design chats (~/.local/share/open-design: projects, runs, sqlite; and ~/.claude/projects/*open-design* transcripts) and never write into open-design projects; "
   "never end a turn with a context, token or usage line (agentnet reports real usage); and follow the user's CLAUDE.md rules.\n")
+# The Writing rule has one source (WRITING_RULES in src/core/capabilities.ts); the manual carries it as its "## Writing" section.
+m = re.search(r"^## Writing\n.*?(?=^## |\Z)", open(manual).read(), re.S | re.M)
+if m: rules += "\n" + m.group(0).strip() + "\n"
 open(out, "w").write(head + rules)
 PYS
 [ -f "$SOUL_FILE" ] || die "could not write $SOUL_FILE"
 
 
+# No --boot-prompt (the spawn tool and `--brief` never pass one): the first message is built from the job, the goal and the brief itself, so the
+# worker needs no separate send. A brief longer than 12000 chars is cut there; its path says where the rest is.
+TASK=""
+if [ -z "$PROMPT" ] && { [ "$JOB" != "(no job given)" ] || [ -n "$GOAL" ] || [ -n "$BRIEF" ]; }; then
+  TASK="$(JOB="$JOB" GOAL="$GOAL" BRIEF="$BRIEF" /usr/bin/python3 -c 'import os
+e=os.environ; out=[]
+if e["JOB"] != "(no job given)": out.append("Your job: " + e["JOB"])
+if e["GOAL"]: out.append("Goal (what done looks like): " + e["GOAL"])
+b=e["BRIEF"]
+if b:
+    t=open(b, errors="replace").read(); cut=len(t) > 12000
+    out.append("Your brief is " + b + (" (cut at 12000 characters: read the file for the rest)" if cut else "") + ". Its text:\n" + t[:12000])
+print("\n".join(out))' 2>/dev/null || true)"
+fi
+
 # Boot prompt: the plan rule appended
-FIRST="You are $NAME on the agentnet (boss: $BOSS). Use the agentnet tools for messages, tasks and reports."
-if [ -n "$PROMPT" ]; then
+FIRST="You are $NAME on the agentnet (boss: $BOSS). Before your first reply, read $MANUAL whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports."
+if [ -n "$PROMPT$TASK" ]; then
   FIRST="$FIRST
-$PROMPT PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job."
+$PROMPT$TASK PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job."
 fi
 
 # Past trails for the new work (FTS5 notes + Entire + cass), appended only when a hit clears the bar; logged server-side.
@@ -203,14 +228,19 @@ if [ -n "$OWN_CONFIG" ]; then
   else die "could not prepare the config dir of '$NAME': $PRESP"; fi
 fi
 
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUN_BIN="$(command -v bun || true)"; [ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
 # Boot script (private tmp dir; removes itself)
 BOOT_DIR="${TMPDIR:-/tmp}/agentnet-spawn"; mkdir -p "$BOOT_DIR"; chmod 700 "$BOOT_DIR"
+SHIM_DIR="$BOOT_DIR/bin"; mkdir -p "$SHIM_DIR"; ln -sf "$SHIM_SRC" "$SHIM_DIR/tmux"
 find "$BOOT_DIR" -name 'boot-*' -type f -mtime +1 -delete 2>/dev/null || true
 BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
 {
   echo '#!/usr/bin/env bash'
   printf 'cd %q || exit 1\n' "$PROJECT"
   echo 'unset CLAUDE_CODE_SESSION_ID CLAUDECODE'
+  # the tmux guard first on PATH (scripts/shims/tmux): refuses kill-server and another agent's socket
+  printf 'export PATH=%q:"$PATH"\n' "$SHIM_DIR"
   printf 'export AGENTNET_TOKEN_FILE=%q AGENTNET_AGENT=%q AGENTNET_JOB=%q AGENTNET_BOSS=%q AGENTNET_URL=%q\n' "$TOKEN_FILE" "$NAME" "$JOB" "$BOSS" "$URL"
   # Auto-compact early so agents never re-read 500k-1M contexts every turn (owner rule). Override: AGENT_COMPACT_WINDOW=200k
   if [ -n "$CFG_DIR" ]; then
@@ -218,11 +248,16 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
     printf 'export %s="$(cat %q)"\n' "$CFG_ENV" "$CFG_FILE"
   fi
   printf 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW=%q\n' "${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}"
-  printf 'claude'
+  printf '%q' "${AGENTNET_CLAUDE_BIN:-claude}"   # AGENTNET_CLAUDE_BIN: a scratch service starts a stub instead of the real claude
   [ -n "$MODEL_ID" ] && printf ' --model %q' "$MODEL_ID"
   [ -n "$EFFORT" ] && printf ' --effort %q' "$EFFORT"
   [ -n "$PERM_MODE" ] && printf ' --permission-mode %q' "$PERM_MODE"
-  [ -n "$THINK_ARG" ] && printf ' --settings %q' '{"showThinkingSummaries":true}'
+  # --settings: thinking summaries on, and every installed channel plugin (Telegram, ...) off: a channel plugin starts a poller on a shared bot
+  # state dir and would take it from root. Same JSON from `agentnet spawn-settings`; without bun only the thinking key is passed.
+  SPAWN_SETTINGS=""
+  if [ -x "$BUN_BIN" ]; then SPAWN_SETTINGS="$(CLAUDE_CONFIG_DIR="${CFG_DIR:-${CLAUDE_CONFIG_DIR:-}}" "$BUN_BIN" "$REPO_DIR/src/cli.ts" spawn-settings $([ -n "$THINK_ARG" ] || echo --no-thinking) 2>/dev/null || true)"
+  elif [ -n "$THINK_ARG" ]; then SPAWN_SETTINGS='{"showThinkingSummaries":true}'; fi
+  [ -z "$SPAWN_SETTINGS" ] || printf ' --settings %q' "$SPAWN_SETTINGS"
   printf ' --plugin-dir %q --append-system-prompt-file %q -n %q %q\n' "$MOD" "$SOUL_FILE" "$NAME" "$FIRST"
   echo 'rm -f "$0" 2>/dev/null'
   echo 'exec "${SHELL:-/bin/bash}" -i'
@@ -231,8 +266,6 @@ chmod 700 "$BOOT"
 
 # First-run questions: Claude Code asks "trust this folder?" (default: No, exit) and "enable these .mcp.json servers?" in a folder it has not seen.
 # A detached session cannot answer them and dies. Answer both in ~/.claude.json first; only the servers in --mcp are enabled.
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUN_BIN="$(command -v bun || true)"; [ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
 if [ -n "$CFG_DIR" ]; then :   # prepare-config above answered them in the agent's own .claude.json
 elif [ -x "$BUN_BIN" ]; then
   "$BUN_BIN" "$REPO_DIR/src/cli.ts" trust "$PROJECT" --enable "$MCP" >&2 || echo "spawn-agent: WARNING could not pre-answer Claude Code's first-run questions for $PROJECT" >&2
@@ -241,13 +274,35 @@ else echo "spawn-agent: WARNING bun not found; first-run questions of Claude Cod
 if [ "$PRINT_BOOT" = 1 ]; then cat "$BOOT"; rm -f "$BOOT"; exit 0; fi
 
 S="agentnet-$NAME"
-tmux kill-session -t "=$S" 2>/dev/null || true
-tmux new-session -d -s "$S" -n "$NAME" -c "$PROJECT" "$BOOT" || die "tmux new-session -d -s $S failed"
-tmux set-option -t "=$S" remain-on-exit on >/dev/null 2>&1 || true   # keep the last screen readable when claude exits
-tmux set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
+# One tmux server per agent: socket agentnet-<name> (AGENTNET_TMUX_SOCKET_PREFIX replaces "agentnet-": a scratch service uses scratch-<pid>-).
+SOCK="${AGENTNET_TMUX_SOCKET_PREFIX:-agentnet-}$NAME"
+TMX=("$TMUXBIN" -L "$SOCK")
+# A session of this name from before the split sits on the shared socket: end it so the name is not twice alive (only on the normal prefix).
+[ -n "${AGENTNET_TMUX_SOCKET_PREFIX:-}" ] || "$TMUXBIN" -L default kill-session -t "=$S" 2>/dev/null || true
+"${TMX[@]}" kill-session -t "=$S" 2>/dev/null || true
+"${TMX[@]}" new-session -d -s "$S" -n "$NAME" -c "$PROJECT" "$BOOT" || die "tmux new-session -d -s $S failed"
+"${TMX[@]}" set-option -t "=$S" remain-on-exit on >/dev/null 2>&1 || true   # keep the last screen readable when claude exits
+"${TMX[@]}" set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
+# The launch record (lifecycle spec 3.2): how it was started, so a lost agent can be started again. Env is an allowlist (the server drops the rest);
+# a token is a file path, never a value. First prompt apart from argv. Best effort: the agent runs without it.
+LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" THINK_ARG="$THINK_ARG" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - <<'PYL' 2>/dev/null || true
+import json, os
+e = os.environ
+argv = ["claude"]
+if e["MODEL_ID"]: argv += ["--model", e["MODEL_ID"]]
+if e["EFFORT"]: argv += ["--effort", e["EFFORT"]]
+if e["PERM_MODE"]: argv += ["--permission-mode", e["PERM_MODE"]]
+if e["THINK_ARG"]: argv += ["--settings", '{"showThinkingSummaries":true}']
+argv += ["--plugin-dir", e["MOD"], "--append-system-prompt-file", e["SOUL_FILE"], "-n", e["NAME"]]
+env = {"AGENTNET_AGENT": e["NAME"], "AGENTNET_JOB": e["JOB"], "AGENTNET_BOSS": e["BOSS"], "AGENTNET_URL": e["URL"], "AGENTNET_TOKEN_FILE": e["TOKEN_FILE"], "AGENTNET_MOD": e["MOD"], "CLAUDE_CODE_AUTO_COMPACT_WINDOW": e["CW"], "LANG": os.environ.get("LANG", "")}
+if e["CFG_DIR"]: env["CLAUDE_CONFIG_DIR"] = e["CFG_DIR"]
+print(json.dumps({"argv": argv, "first_prompt": e["FIRST"], "cwd": e["PROJECT"], "env": env, "files": [e["SOUL_FILE"]], "tmux_session": e["S"]}))
+PYL
+)"
+[ -z "$LBODY" ] || curl -s -m 5 -o /dev/null ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/launch" -d "$LBODY" || true
 curl -s -m 3 -o /dev/null ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' \
   -X POST "$URL/agents/$NAME/placement" -d "$(printf '{"tmux":"%s"}' "$S")" || true
-echo "spawn-agent: launched '$NAME' in detached tmux session $S (no window; open it from the Agents page)"
+echo "spawn-agent: launched '$NAME' in detached tmux session $S on socket $SOCK (no window; open it from the Agents page)"
 
 if [ "$WAIT" = 1 ]; then
   LAST=""
@@ -255,8 +310,8 @@ if [ "$WAIT" = 1 ]; then
     if curl -s -m 3 ${AUTH[@]+"${AUTH[@]}"} "$URL/agents/$NAME" | grep -q '"life":"live"'; then
       echo "status=ready"; exit 0
     fi
-    if tmux has-session -t "=$S" 2>/dev/null; then
-      SCREEN="$(tmux capture-pane -p -t "=$S:" 2>/dev/null | sed 's/[[:space:]]*$//' | grep -v '^$' | tail -15 || true)"
+    if "${TMX[@]}" has-session -t "=$S" 2>/dev/null; then
+      SCREEN="$("${TMX[@]}" capture-pane -p -t "=$S:" 2>/dev/null | sed 's/[[:space:]]*$//' | grep -v '^$' | tail -15 || true)"
       [ -z "$SCREEN" ] || LAST="$SCREEN"
     else
       echo "status=session-ended (tmux session $S is gone before the agent joined)" >&2; break
@@ -265,5 +320,5 @@ if [ "$WAIT" = 1 ]; then
   done
   [ -n "$LAST" ] && { echo "spawn-agent: last lines of the session before it ended or timed out:" >&2; printf '%s\n' "$LAST" | sed 's/^/  | /' >&2; }
   echo "status=spawned-not-yet-live (waited up to ${READY_TIMEOUT}s; check the Agents page)" >&2
-  echo "spawn-agent: if it stays offline, Claude Code may be asking something: run 'tmux attach -t agentnet-$NAME', answer, then detach with Ctrl-b d" >&2
+  echo "spawn-agent: if it stays offline, Claude Code may be asking something: run 'tmux -L $SOCK attach -t =$S', answer, then detach with Ctrl-b d" >&2
 fi

@@ -6,6 +6,8 @@
 .kr-row{position:relative;display:flex;align-items:flex-start;gap:10px;min-width:0;padding:10px 12px}
 .kr-row + .kr-row{border-top:1px solid var(--an-sx-rule)}
 .kr-n{flex:none;min-width:18px;padding-top:7px;font:var(--an-font-meta);color:var(--an-sx-soft);text-align:right}
+/* page 10 "To create in Jira": a ticket that does not exist yet carries the mono word "new" where a list number would be */
+.kr-new{flex:none;min-width:26px;padding-top:7px;font:600 11px/1.4 var(--mono);color:var(--muted)}
 .kr-main{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
 .kr-line{display:flex;align-items:center;gap:8px;min-width:0}
 .kr-in{flex:1;min-width:0;min-height:32px;margin:0;padding:5px 8px;border:0;border-radius:var(--an-r-in);background:transparent;color:var(--an-ink);font:inherit;resize:none;field-sizing:content;transition:background-color var(--an-dur-hover) var(--an-ease-hover)}
@@ -36,3 +38,17 @@
 .kr-enter-from,.kr-leave-to{opacity:0;transform:translateY(-4px)}
 .kr-leave-active{position:absolute;left:0;right:0}
 @media (prefers-reduced-motion:reduce){.kr-move,.kr-enter-active,.kr-leave-active,.kr-in,.kr-x,.kr-ck{transition:none}}
+/* a kind drawn in a Sidekick tile (Tickets, Text; page 10 drafts): the tile is the box, so the list has no edge
+   and rows are split by the tile's edge-to-edge line; a field sits flush with the label (its padding pulled out) */
+.sk-t .kr-list{box-shadow:none;border-radius:0}
+.sk-t .kr-row{padding:0;align-items:center}
+.sk-t .kr-row + .kr-row{border-top:0}
+.sk-t .kr-main{gap:0}
+.sk-t .kr-in{margin-left:-8px;margin-right:-8px}
+.sk-t .kr-in.kr-strong{font:500 14.5px/20px var(--body);min-height:30px}
+/* page 10 rows of a ticket list sit 42 px apart: a 30 px field and 6 + 6 around the line */
+[data-sidekick] .sk-t .kr-list > * + *{margin-top:6px;padding-top:6px}
+/* × takes no room: it shows over the row's right end on hover, so the type sits flush right (page 10 "Draft: Jira tickets") */
+.sk-t .kr-x{margin:0 -8px 0 4px}
+.sk-t[data-kind="tickets"] .kr-x{position:absolute;top:50%;right:-6px;margin:0;transform:translateY(-50%);background:var(--tile)}
+.sk-t[data-kind="tickets"] .kr-x:hover{background:color-mix(in srgb,var(--ink) 12%,var(--tile))}

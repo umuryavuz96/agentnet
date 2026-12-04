@@ -37,3 +37,9 @@ describe("sequenceModel", () => {
     expect(m.rows.map((r) => [r.n, r.fromLane, r.toLane, r.label])).toEqual([[1, 0, 1, "requestCode"], [2, 1, 2, "Service"], [3, 2, 0, "open"]]);
   });
 });
+
+test("layersOf: parts by group in first-seen order, untouched left out, no group is Other", async () => {
+  const { layersOf } = await import("./graphApi");
+  const ns = [{ name: "SignInView", group: "Screens", look: "unplanned" }, { name: "AuthAPI", group: "Data", look: "keep" }, { name: "CodeView", group: "Screens", look: "changed" }, { name: "Old", group: "Data", look: "untouched" }, { name: "X", group: "", look: "new" }];
+  expect(layersOf(ns).map((l) => `${l.label}: ${l.nodes.map((n) => n.name).join(",")}`)).toEqual(["Screens: SignInView,CodeView", "Data: AuthAPI", "Other: X"]);
+});

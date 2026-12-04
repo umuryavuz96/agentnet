@@ -5,6 +5,9 @@ import { reactive } from "vue";
 import type { BgKind, BgRow } from "../../net";
 import { bgShown, bgVisible, type BgShown } from "../../bg";
 import { CHILD_WORD, elapsed } from "./agent";
+import { GRID } from "../../mapGrid";
+import { DOCK } from "../../mapLayout";
+export { GRID };
 export { CHILD_WORD };
 
 export const CHILD_ICON = { shell: "terminal", monitor: "eye", subagent: "bot", fork: "git-fork", bgjob: "server" } as const;
@@ -59,10 +62,14 @@ export const marked = reactive({ child: null as MarkedChild | null, job: null as
 export const markStays = (m: MarkedChild, open: { chat: string | null; details: string | null }): boolean => (m.to === "chat" ? open.chat === m.agent : m.owner != null && open.details === m.owner);
 export const toggleTray = (agent: string) => { folded[agent] = !folded[agent]; };
 
-// ----- geometry, in px from the card's top-left (the board's numbers, grid step 24) -----
-export const CARD_W = 300, GRID = 24, PILL_W = 228, PILL_H = 20, SPINE = 12, RESERVE = 24 + PILL_W;
-export const rowY = (i: number) => GRID + GRID * i;
-/** The link of row `i` to the card: row 0 straight out of the card's grid row, the others down the spine one grid line right of the card, corners radius 12. */
-export const linkOf = (i: number): string => (i === 0 ? `M${CARD_W} ${rowY(0)}H${CARD_W + GRID}` : `M${CARD_W + SPINE} ${rowY(0)}V${rowY(i) - 12}Q${CARD_W + SPINE} ${rowY(i)} ${CARD_W + GRID} ${rowY(i)}`);
+// ----- geometry, in px from the card's top-left, on the map's dot grid (board MapWorkCard: grid step 24 there, GRID here) -----
+// The link leaves the card's right edge on the row a boss's line enters it (DOCK), so it never starts on the card's own controls;
+// the spine runs half a step right of the card, as on the board, and every row sits on a grid row.
+export const PILL_W = 228, PILL_H = 18, SPINE = GRID / 2, RESERVE = GRID + PILL_W;
+export const rowY = (i: number) => DOCK + GRID * i;
+/** The width a node keeps free to the right of its card: the tray, while it has a child to draw (the card never resizes). */
+export const reserveOf = (bg: BgRow[] | undefined, now: number): number => (bgVisible(bg, now).length ? RESERVE : 0);
+/** The link of row `i` to a card `cw` wide: row 0 straight out of the card's right edge, the others down the spine, corners radius SPINE. */
+export const linkOf = (i: number, cw: number): string => (i === 0 ? `M${cw} ${rowY(0)}H${cw + GRID}` : `M${cw + SPINE} ${rowY(0)}V${rowY(i) - SPINE}Q${cw + SPINE} ${rowY(i)} ${cw + GRID} ${rowY(i)}`);
 /** The whole way from the card to row `i`, for the lit link of a marked child. */
-export const routeOf = (i: number): string => (i === 0 ? linkOf(0) : `M${CARD_W} ${rowY(0)}H${CARD_W + SPINE}` + linkOf(i).replace(/^M[^V]*/, ""));
+export const routeOf = (i: number, cw: number): string => (i === 0 ? linkOf(0, cw) : `M${cw} ${rowY(0)}H${cw + SPINE}` + linkOf(i, cw).replace(/^M[^V]*/, ""));

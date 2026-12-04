@@ -22,11 +22,14 @@ import { closeSetup, openSetup } from "../next/setup/useSetup";
 import CheckSheet from "../components/CheckSheet.vue";
 import TriageTip from "../components/TriageTip.vue";
 import RestartSheet from "../next/agents/RestartSheet.vue";
+import StopSheet from "../next/agents/StopSheet.vue";
 import HookAddSheet from "./HookAddSheet.vue";
 import "../ui/system.css";
 import { openTabs } from "../next/chat/openTabs";
 import { net, placing, useAgentnet, useAgentHooks, useTeams, staleSince, layoutKey, pendingChecks, checkUi, windows, windowCall } from "../net";
-import { directorName } from "../director";
+import { directorName, rootOpenAction } from "../director";
+import { foldClosed, liveCount as countLive } from "../next/agents/agent";
+import { ringedId } from "../mapSelect";
 import { api, toast } from "../ui/api";
 import { route, toHash } from "../router";
 
@@ -59,6 +62,10 @@ watch(() => layoutKey.value + "|" + [...placing].join(","), () => { // placing t
 }, { immediate: true });
 const rootRow = computed(() => Object.values(net.agents).find((a) => a.name === directorName()) ?? null);
 const count = computed(() => Object.keys(net.agents).length);
+const liveCount = computed(() => countLive(net.agents)); // the chip says live: a closed or failed row is on the board but does not run
+/** Cards: live rows stay in their groups; closed and failed rows sit in one folded row at the bottom. Reads `life`, so a patch moves a card without a layout change. */
+const folded = computed(() => foldClosed(groups.value, net.agents));
+const closedOpen = ref(false);
 
 // ---- side panel: kept open while its agent is in the map (also across a reconnect hello), closed otherwise ----
 const sel = ref<string | null>(null);
@@ -106,6 +113,8 @@ const chatSel = computed(() => {
   if (n === directorName()) return directorName();
   return Object.keys(net.agents).find((k) => net.agents[k]?.name === n && net.agents[k]?.life !== "gone") ?? null;
 });
+/** The card ringed in either view: the open panel's agent, else the agent whose chat is open (Sidekick is no agent's panel). */
+const ringed = computed(() => ringedId(sel.value, chatSel.value, (id) => skTarget(id) !== null));
 let chatPushed = false, chatReturn: HTMLElement | null = null;
 watch(chatName, (n) => { if (!n) { chatPushed = false; const t = chatReturn; chatReturn = null; if (t?.isConnected) nextTick(() => t.focus({ preventScroll: true })); } });
 function showChat(name: string) {
@@ -150,7 +159,7 @@ function chatDetails(id: string | null, covering: boolean) {
 }
 /** The card's Details button: the side panel (Now, Trail, Usage), never the chat. */
 const details = (id: string) => { sel.value = id; };
-const pick = (id: string) => { if (id === directorName() && !rootRow.value) { if (hadRoot.value) void startRoot(true); else void setUp(); return; } sel.value = sel.value === id ? null : id; };
+const pick = (id: string) => { if (id === directorName() && !rootRow.value) { if (!hadRoot.value) void setUp(); return; } /* a stopped director: its card offers Resume and Start fresh; a click on the card starts nothing */ sel.value = sel.value === id ? null : id; };
 // Hook stream only while something draws hooks (the map lane, or the open panel's Hooks section): Chrome allows
 // 6 HTTP/1.1 connections per host, and this page already holds the main SSE plus the shared agentnet stream.
 let stopHooks: (() => void) | null = null;
@@ -212,11 +221,13 @@ const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit"
 // ---- Terminal windows (M8) ----
 async function win(path: string, what: string) {
   const r = await windowCall(path);
-  if (r.code === "NOT_RUNNING" && path.startsWith("/agents/root/")) return startRoot(); // the director is not running: Start director, then open it
-  if (r.code === "NOT_IN_TMUX") { moveAsk.value = true; return; } // runs outside tmux and no terminal app found: offer to move it into an agentnet window
+  const act = path.startsWith("/agents/root/") ? rootOpenAction(r.code) : "none";
+  if (act === "offer") { rootStopped.value = true; toast("The director is not running. Resume it or start fresh."); return; } // never resumed silently: the card offers both
+  if (act === "move" || r.code === "NOT_IN_TMUX") { moveAsk.value = true; return; } // runs outside tmux and no terminal app found: offer to move it into an agentnet window
   toast(r.ok ? what : r.detail ?? "Failed");
 }
-const moveAsk = ref(false), moving = ref(false), hadRoot = ref(false), lastRun = ref<{ session: string | null; dir: string | null; at: number } | null>(null);
+watch(() => rootRow.value?.life, (l) => { if (l === "live") rootStopped.value = false; }); // a director that comes back (started in a terminal) is not stopped
+const moveAsk = ref(false), moving = ref(false), hadRoot = ref(false), rootStopped = ref(false), lastRun = ref<{ session: string | null; dir: string | null; at: number } | null>(null);
 // A director that ran before and is gone shows "Not running" + Start director; a first run shows the setup card.
 const loadHad = async () => { try { const d = await api<{ hadRoot?: boolean; last?: typeof lastRun.value }>("v1/panel/director"); hadRoot.value = d.hadRoot === true; lastRun.value = d.last ?? null; } catch { /* keep */ } };
 watch(() => !!rootRow.value, () => void loadHad(), { immediate: true });
@@ -225,6 +236,7 @@ watch(() => !!rootRow.value, () => void loadHad(), { immediate: true });
 async function startRoot(resume = true) {
   try {
     const r = await api<{ resumed?: boolean }>("v1/panel/director/start", { method: "POST", body: { restart: true, resume } });
+    rootStopped.value = false;
     toast(!resume ? "Started a new conversation" : r.resumed ? "Resumed the last conversation" : "Started a new conversation (the old one was not found)"); await win("/agents/root/open", "Opening the director in Terminal on the server Mac");
   } catch (e) { setup.value = true; toast((e as Error).message || "Could not start the director"); } // no tmux or claude: the setup sheet explains and gives the command
 }
@@ -246,7 +258,7 @@ const TIP = "Terminal windows on the server Mac";
   <main class="anv" aria-label="Agents">
     <header :class="['ph', 'anv-h', { ov: mode === 'map' && !phone }]" :style="{ '--cover': cover + 'px' }">
       <span v-if="net.lastFrameAt > 0" class="pill anv-pill num" :class="net.connected && !staleSince ? 'ok' : 'warn'" role="status">
-        {{ !net.connected ? "Reconnecting…" : staleSince ? `Stale since ${time(staleSince)}` : `${count} live` }}
+        {{ !net.connected ? "Reconnecting…" : staleSince ? `Stale since ${time(staleSince)}` : `${liveCount} live` }}
       </span>
       <button v-if="pendingChecks.length" type="button" class="pill anv-wait" aria-haspopup="dialog" @click="checkUi.id = 0; checkUi.list = true">{{ pendingChecks.length }} waiting for you</button>
       <div class="seg" role="tablist" aria-label="View">
@@ -269,25 +281,34 @@ const TIP = "Terminal windows on the server Mac";
 
     <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
       <Transition name="mode" mode="out-in">
-      <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="sel ?? chatSel" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
-      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="sel ?? chatSel" :cover="cover" :had-root="hadRoot" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
+      <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="ringed" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
+      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
       <section v-else key="cards" class="grid-wrap" aria-label="Live agents">
         <div class="grp">
           <h2>Director</h2>
           <div class="an-grid">
-            <AgentCard :row="rootRow" :had-root="hadRoot" :last="lastRun" :name="directorName()" dir acts :sel="sel === directorName()" @pick="openChat(directorName())" @details="details(directorName())" @resume="startRoot(true)" @fresh="startRoot(false)" @open="openWin(directorName())" @close="closeWin(directorName())" />
+            <AgentCard :row="rootRow" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" :name="directorName()" dir acts :sel="ringed === directorName()" @pick="openChat(directorName())" @details="details(directorName())" @resume="startRoot(true)" @fresh="startRoot(false)" @open="openWin(directorName())" @close="closeWin(directorName())" />
           </div>
         </div>
         <TransitionGroup name="anc">
-        <div v-for="g in groups" :key="g.boss" class="grp">
+        <div v-for="g in folded.live" :key="g.boss" class="grp">
           <h2>Reports to {{ g.boss }} <span>{{ g.ids.length }}</span></h2>
           <TransitionGroup tag="div" name="anc" class="an-grid">
             <!-- keyed children only (no v-if inside): a gone id leaves the list, so the card gets its 200 ms leave fade -->
-            <AgentCard v-for="id in g.ids.filter((x) => net.agents[x])" :key="id" :id="id" :row="net.agents[id]" :name="net.agents[id].name" acts :sel="sel === id"
+            <AgentCard v-for="id in g.ids.filter((x) => net.agents[x])" :key="id" :id="id" :row="net.agents[id]" :name="net.agents[id].name" acts :sel="ringed === id"
               @pick="openChat(id)" @details="details(id)" @open="openWin(net.agents[id].name)" @close="closeWin(net.agents[id].name)" />
           </TransitionGroup>
         </div>
         </TransitionGroup>
+        <div v-if="folded.closed.length" class="grp cls" :data-open="closedOpen">
+          <h2><button type="button" class="cls-h" :aria-expanded="closedOpen" aria-controls="cls-body" @click="closedOpen = !closedOpen"><Icon name="chevron-right" :size="14" class="cls-chev" />Closed <span>{{ folded.closed.length }}</span></button></h2>
+          <div id="cls-body" class="cls-body" :inert="!closedOpen"><div class="cls-in">
+            <TransitionGroup tag="div" name="anc" class="an-grid">
+              <AgentCard v-for="id in folded.closed" :key="id" :id="id" :row="net.agents[id]" :name="net.agents[id].name" acts :sel="ringed === id"
+                @pick="openChat(id)" @details="details(id)" @open="openWin(net.agents[id].name)" @close="closeWin(net.agents[id].name)" />
+            </TransitionGroup>
+          </div></div>
+        </div>
         <div v-if="net.connected && !count" class="empty">
           <p>No live agents. Start one and it shows here within seconds.</p>
           <div class="cmd"><code>{{ SPAWN_CMD }}</code>
@@ -308,6 +329,7 @@ const TIP = "Terminal windows on the server Mac";
       <Teleport to="body"><AgentnetDirectorSetup v-if="setup" @close="setup = false" /></Teleport>
       <SetupModal :root-live="rootLive" @started="mode = 'map'" />
       <RestartSheet />
+      <StopSheet />
       <Teleport to="body"><AgentnetTeamForm v-if="newTeam" @close="newTeam = false" @created="(id) => (sel = 'team:' + id)" /></Teleport>
       <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
       <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
@@ -372,6 +394,17 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 .grp{margin-bottom:24px}
 .grp h2{margin:0 0 8px;color:var(--muted);font:600 13px/1.2 var(--body)}
 .grp h2 span{margin-left:4px;opacity:.7}
+/* the folded Closed row: one header button, the cards open under it (rows 0fr to 1fr; nothing sits below it to jump) */
+.cls-h{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0 8px;margin:0 -8px;border:0;border-radius:9px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.cls-h:hover{background:var(--panel-2)}
+.cls-h:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.cls-chev{transition:transform .2s var(--ease)}
+.cls[data-open="true"] .cls-chev{transform:rotate(90deg)}
+.cls-body{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .25s var(--ease),opacity .2s var(--ease)}
+.cls[data-open="true"] .cls-body{grid-template-rows:1fr;opacity:1}
+.cls-in{min-height:0;overflow:hidden}
+.cls-in .an-grid{padding-top:8px}
+@media (prefers-reduced-motion:reduce){.cls-chev,.cls-body{transition:none}}
 .an-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:1fr;gap:16px;padding:2px}
 .empty{color:var(--muted)}
 .empty p{margin:0 0 10px}

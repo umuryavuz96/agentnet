@@ -7,7 +7,9 @@ export interface Field { path: string; group: string; label: string; hint?: stri
 export interface Band { max_score: number | null; model: string; effort: string }
 export interface Win { key: string; pct: number; resetsAt: number | null; hours: number }
 export type ModeName = "normal" | "careful" | "eco" | "reserve";
-export interface Mode { mode: ModeName; usagePct: number; windows: Win[]; pace: string | null; source: string; override: boolean; thresholds: { careful: number; eco: number; reserve: number }; stop?: { five_hour: number; seven_day: number; source: "config" | "override" } }
+/** One window's pace ratio H = (stop - used%) / (stop x hours left / window hours); 1 = exactly on pace to reach the stop line at the reset. null: no reset time to judge. */
+export interface Pace { key: string; pct: number; hoursLeft: number | null; stop: number; h: number | null; mode: ModeName; carefulAt: number | null; ecoAt: number | null }
+export interface Mode { mode: ModeName; usagePct: number; windows: Win[]; paces: Pace[]; cuts: { careful: number; eco: number }; source: string; override: boolean; thresholds: { careful: number; eco: number; reserve: number }; stop?: { five_hour: number; seven_day: number; source: "config" | "override" } }
 /** `override`: "<routed> -> <explicit>" when an explicit model replaced the routed one. */
 export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; routed?: string | null; override?: string | null; effort: string; score: number | null; reason: string; status: string; warnings: string[] }
 export interface Routing { models: string[]; efforts: string[]; fields: Field[]; mode: Mode; decisions: Decision[]; backups: string[]; error: string | null }
@@ -50,11 +52,18 @@ export function ladder(r: Routing, list: Pick[]) {
     return { range, model: b.model, effort: b.effort, struck: above(b), n: list.filter((p) => bandIndex(bands, p.d.score) === i).length };
   }).reverse();
 }
-/** The four steps of the mode track: where each starts and how wide it is. */
+/** The four steps of the mode track for the week: where each starts now (they move up as the week runs out) and how wide it is. */
 export function modeSteps(m: Mode) {
-  const t = m.thresholds, edge = [0, t.careful, t.eco, t.reserve, 100];
-  return (["normal", "careful", "eco", "reserve"] as const).map((k, i) => ({ k, from: edge[i], w: Math.max(1, edge[i + 1] - edge[i]), fill: Math.min(1, Math.max(0, (m.usagePct - edge[i]) / Math.max(1, edge[i + 1] - edge[i]))) }));
+  const t = m.thresholds, edge = [0, t.careful, t.eco, t.reserve, 100], used = m.paces?.find((p) => p.key === "seven_day")?.pct ?? m.usagePct;
+  return (["normal", "careful", "eco", "reserve"] as const).map((k, i) => ({ k, from: edge[i], w: Math.max(1, edge[i + 1] - edge[i]), fill: Math.min(1, Math.max(0, (used - edge[i]) / Math.max(1, edge[i + 1] - edge[i]))) }));
 }
+/** H as the page writes it: two decimals, "n/a" without a reset time, "10+" when there is room to spare. */
+export const hText = (h: number | null) => (h == null ? "n/a" : h >= 10 ? "10+" : h.toFixed(2));
+const hoursText = (h: number | null) => (h == null ? "no reset time" : h >= 48 ? `${(h / 24).toFixed(1)} days left` : `${h.toFixed(1)} h left`);
+/** One row per window for the pace line: H, how much is used, the time left, and the mode that window asks for. */
+export const paceRows = (m: Mode) => (m.paces ?? []).map((p) => ({ key: p.key, name: windowName(p.key), h: hText(p.h), used: `${Math.round(p.pct)}% used`, left: hoursText(p.hoursLeft), mode: p.mode }));
+/** "careful below 1.0, eco below 0.8" */
+export const cutText = (m: Mode) => `careful below ${m.cuts?.careful ?? 1}, eco below ${m.cuts?.eco ?? 0.8}`;
 export const windowName = (k: string) => (k === "seven_day" ? "Week" : k === "five_hour" ? "5 hours" : k);
 
 /** Score sum rebuilt from the log line ("scope4 nov2 risk1 mobile-dev+1 expect:normal") and the saved point steps. */
@@ -109,10 +118,9 @@ const PLAIN: Record<string, string> = {
   "expect.low": "Quick or cheap ask", "expect.normal": "No signal", "expect.high": "Quality or important ask",
   "expect_keywords.high": "Words that mean high", "expect_keywords.low": "Words that mean low", bands: "Bands",
   "floors.risk_sonnet_high": "Sonnet/high from risk level", "floors.risk_opus": "Opus from risk level",
-  "usage.window": "Window that drives the mode", "usage.stale_hours": "Ignore readings older than (hours)", "usage.pace.enabled": "Pace escalation",
-  "usage.pace.projected_pct": "Escalate at projected usage (%)", "usage.pace.min_elapsed": "Judge pace after (share of window)",
-  "usage.modes.careful.min_pct": "Careful starts at (%)", "usage.modes.careful.effort_drop": "Careful: effort levels dropped", "usage.modes.careful.opus_min_score": "Careful: Opus from score", "usage.modes.careful.allow_fable": "Careful: allow Fable",
-  "usage.modes.eco.min_pct": "Eco starts at (%)", "usage.modes.eco.builder_max_model": "Eco: max model for writers", "usage.modes.eco.light_model": "Eco: model for light roles", "usage.modes.eco.max_effort": "Eco: max effort", "usage.modes.eco.max_active_teams": "Eco: max active teams", "usage.modes.eco.max_agents_per_team": "Eco: max agents per team",
+  "usage.window": "Window that drives the mode", "usage.stale_hours": "Ignore readings older than (hours)",
+  "usage.modes.careful.below_h": "Careful when H is under (pace ratio H)", "usage.modes.careful.effort_drop": "Careful: effort levels dropped", "usage.modes.careful.opus_min_score": "Careful: Opus from score", "usage.modes.careful.allow_fable": "Careful: allow Fable",
+  "usage.modes.eco.below_h": "Eco when H is under (pace ratio H)", "usage.modes.eco.builder_max_model": "Eco: max model for writers", "usage.modes.eco.light_model": "Eco: model for light roles", "usage.modes.eco.max_effort": "Eco: max effort", "usage.modes.eco.max_active_teams": "Eco: max active teams", "usage.modes.eco.max_agents_per_team": "Eco: max agents per team",
   "usage.modes.reserve.five_hour": "5-hour window stops at (%)", "usage.modes.reserve.seven_day": "Weekly window stops at (%)",
 };
 export const fieldLabel = (f: { path: string; label: string }) => PLAIN[f.path] ?? f.label;

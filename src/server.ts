@@ -25,6 +25,7 @@ import { agentnetStreamRoutes } from "./net/stream";
 import { worksRoutes } from "./net/works/routes";
 import { agentnetUsageRoutes } from "./net/usage";
 import { startLiveness } from "./net/liveness";
+import { startAgeOut } from "./net/ageout";
 import { summaryRoute } from "./net/summary";
 import { bgjobRoutes } from "./net/bgjobs";
 import { arsenalRoutes } from "./net/arsenal";
@@ -42,6 +43,7 @@ import { chatRefRoutes } from "./net/chatRefs";
 import { linkRoutes } from "./net/linkMeta";
 import { avatarRoutes } from "./net/avatars";
 import { agentnetWindowRoutes, healRootSession, startSessionReaper } from "./net/windows";
+import { sweepStaleSockets } from "./net/tmuxBin";
 import { agentControlRoutes } from "./net/controls";
 import { startUpdateTimers, updateRoutes } from "./net/update";
 import { checksPanelRoutes } from "./net/checksPanel";
@@ -54,6 +56,7 @@ import { importRoutes, restartStanding } from "./net/agent-import";
 import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
 import { bootSweep } from "./net/sweep";
+import { backfillLaunch } from "./net/launchBackfill";
 
 export function buildApp(): Hono<Env> {
   ensureSecrets(); // run/ 0700, root.token + panel.token 0600
@@ -97,8 +100,9 @@ if (import.meta.main) {
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
+  try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
-  startLiveness(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
+  startLiveness(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { snapshotDiscipline(); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

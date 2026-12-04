@@ -84,10 +84,12 @@ const headCopy = computed(() => props.item.inp || head.value);
 </template>
 
 <style scoped>
-.dt{display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px 12px;border-radius:var(--an-r-in,var(--an-radius-card));background:var(--an-ink-5);box-shadow:inset 0 0 0 1px var(--an-ink-8)}
-.head{display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px solid var(--an-ink-8)}
+.dt{display:flex;flex-direction:column;gap:4px;min-width:0;padding:0 12px var(--an-space-tool-pad);border-radius:var(--an-r-in,var(--an-radius-card));background:var(--an-ink-5);box-shadow:inset 0 0 0 1px var(--an-ink-8)}
+/* the header: the same space above its first line as below it (the 20px line holds a 16px mark 2px down, a 12px icon 4px) */
+.head{display:flex;align-items:flex-start;gap:8px;padding:var(--an-space-tool-pad) 0;border-bottom:1px solid var(--an-ink-8)}
 .head > :first-child{margin-top:2px}
-.what{flex:1;min-width:0;margin:0;font:var(--an-font-code);line-height:1.4;color:var(--an-ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.head > svg:first-child{margin-top:4px}
+.what{flex:1;min-width:0;margin:0;font:var(--an-font-code);color:var(--an-ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 span.what{display:flex;align-items:center;gap:6px}
 .quiet{display:inline-grid;place-items:center;flex:none;width:18px;height:18px;padding:0;border:0;border-radius:5px;background:none;color:var(--an-muted);cursor:pointer}
 .quiet:hover{background:var(--an-ink-9);color:var(--an-ink)}

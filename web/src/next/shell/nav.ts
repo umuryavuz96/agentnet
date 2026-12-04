@@ -3,28 +3,27 @@ import type { Page } from "../../router";
 import type { IconName } from "../../ui/icons";
 
 export const GROUPS: readonly { title: string; pages: readonly Page[] }[] = [
-  { title: "Network", pages: ["asks", "agents", "activity", "search"] },
+  { title: "Network", pages: ["agents", "activity", "search"] },
   { title: "Insights", pages: ["usage", "scores", "trails", "lines", "evals"] },
   { title: "Setup", pages: ["hooks", "routing", "brains"] },
 ];
 
 export const TITLE: Record<Page, string> = {
-  agents: "Agents", works: "Works", asks: "Asks", usage: "Usage", scores: "Scores", trails: "Trails", lines: "Lines", search: "Search",
+  agents: "Agents", works: "Works", usage: "Usage", scores: "Scores", trails: "Trails", lines: "Lines", search: "Search",
   activity: "Activity", hooks: "Hooks", routing: "Routing", brains: "Brains", evals: "Evals", settings: "Settings",
 };
 
 export const ICON: Record<Page, IconName> = {
-  agents: "network", works: "clipboard-list", asks: "circle-check", usage: "chart-line", scores: "gauge", trails: "history", lines: "layers", search: "search",
+  agents: "network", works: "clipboard-list", usage: "chart-line", scores: "gauge", trails: "history", lines: "layers", search: "search",
   activity: "activity", hooks: "zap", routing: "sliders", brains: "cpu", evals: "flask", settings: "settings-2",
 };
 
 /** The figures the sidebar shows (Sidebar.swift SideFigures). null = not known yet. */
-export interface Figures { asks: number; usagePct: number | null; failingHooks: number; mode: string | null; version: string | null }
+export interface Figures { usagePct: number | null; failingHooks: number; mode: string | null; version: string | null }
 
 /** A page's count in the sidebar: text and hot (hot = an amber badge, it waits for the owner). Sidebar.swift navCount. */
 export function navCount(p: Page, f: Figures): { text: string; hot: boolean } | null {
   switch (p) {
-    case "asks": return f.asks > 0 ? { text: String(f.asks), hot: true } : null;
     case "usage": return f.usagePct == null ? null : { text: Math.round(f.usagePct) + "%", hot: false };
     case "hooks": return f.failingHooks > 0 ? { text: String(f.failingHooks), hot: true } : null;
     case "routing": return f.mode && f.mode !== "normal" ? { text: f.mode, hot: false } : null;

@@ -5,10 +5,20 @@ import { ctxView } from "../../ctx";
 
 export const isGone = (a: Pick<AgentRow, "life">) => a.life === "gone" || a.life === "failed";
 
+/** Cards: live rows keep their groups; closed and failed rows leave them for one list, by name. A group with no live row is dropped. */
+export function foldClosed(groups: { boss: string; ids: string[] }[], rows: Record<string, Pick<AgentRow, "name" | "life"> | undefined>): { live: { boss: string; ids: string[] }[]; closed: string[] } {
+  const closed: string[] = [];
+  const live = groups.map((g) => ({ boss: g.boss, ids: g.ids.filter((id) => { const r = rows[id]; if (!r) return false; if (isGone(r)) { closed.push(id); return false; } return true; }) })).filter((g) => g.ids.length);
+  return { live, closed: closed.sort((x, y) => (rows[x]?.name ?? x).localeCompare(rows[y]?.name ?? y)) };
+}
+/** The live chip: rows that run. A closed or failed row is on the board but does not count. */
+export const liveCount = (rows: Record<string, Pick<AgentRow, "life">>) => Object.values(rows).filter((a) => !isGone(a)).length;
+
 /** The state word of a card. */
 export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn">): string {
   if (a.life === "starting") return "Starting";
-  if (a.life === "stopping" || isGone(a)) return "Stopping";
+  if (a.life === "stopping") return "Stopping";
+  if (isGone(a)) return a.life === "failed" ? "Failed" : "Closed"; // an ended session is not stopping
   return a.state === "working" ? a.waitingOn ?? "Working" : a.state === "waiting" ? "Needs you" : a.state === "blocked" ? "Blocked" : "Idle";
 }
 /** The token colour of that word. */

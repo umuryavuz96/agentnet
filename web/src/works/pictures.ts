@@ -81,7 +81,7 @@ export function changeLine(c: FrameView["change"]): string | null {
 /** The count under a frame that was not compared: elements, never a per cent. */
 export const elementsLine = (count: number) => n(count, "element");
 /** The elements of a frame: every box that is not left out. */
-export const elementsOf = (c: FrameSummary["counts"]) => c.match + c.differ + c.missing + c.unchecked;
+export const elementsOf = (c: Pick<FrameSummary["counts"], "match" | "differ" | "missing" | "unchecked">) => c.match + c.differ + c.missing + c.unchecked;
 
 /** Picture pixels of a client point over an element showing the picture at its own aspect. */
 export function toPicture(el: { left: number; top: number; width: number; height: number }, pic: { w: number; h: number }, cx: number, cy: number) {
@@ -108,3 +108,21 @@ export function cropRef(workId: number, f: FrameRef, r: Rect): RefMake {
   return { kind: "crop", source: "design", workId, target: { work: String(workId), picture: String(f.picture.id) }, selector: { type: "rect", ...r, of: { w: f.version.w, h: f.version.h } },
     version: { id: f.version.id, at: f.version.at }, label: clip(`${f.picture.name} › area ${r.w}×${r.h}`) };
 }
+
+// ---------- the tiles of the Design tab (design page 10, S15-S17) ----------
+export type MixCounts = Pick<FrameSummary["counts"], "match" | "differ" | "missing" | "unchecked">;
+const MIX = [["match", "match"], ["differ", "differ"], ["missing", "not built"], ["unchecked", "not compared"]] as const;
+/** The parts of a compare bar in their order, with the legend's words; a part with none is left out. */
+export function mixOf(c: MixCounts): { key: (typeof MIX)[number][0]; label: string; n: number }[] {
+  return MIX.map(([key, label]) => ({ key, label, n: c[key] })).filter((p) => p.n > 0);
+}
+/** The big figure of a hero tile: the per cent and "26 of 50 elements" once something was compared, else the element count.
+ *  Green from half matching, amber below; no wash before a compare. */
+export function heroOf(c: MixCounts, percent: number | null): { big: string; line: string; tone: "green" | "amber" | null } {
+  const all = elementsOf(c);
+  if (percent === null) return { big: String(all), line: `${all === 1 ? "element" : "elements"}, not compared yet`, tone: null };
+  return { big: `${percent}%`, line: `${c.match} of ${all} elements`, tone: percent >= 50 ? "green" : "amber" };
+}
+/** The line under a print: its per cent, "not compared", or "suggested". */
+export const printLine = (f: Pick<FrameSummary, "percent" | "membership" | "changedCount">) =>
+  f.membership.state === "suggested" ? "suggested" : f.changedCount ? "design changed" : f.percent === null ? "not compared" : `${f.percent}%`;

@@ -19,3 +19,14 @@ test.skipIf(!up || !browser)("no nested rounded pair on the live pages breaks th
   await p.exited;
   expect(out).toContain("PASS radius-audit");
 }, 240000);
+
+test("work chip pill (cx-ws) takes its corner from the mechanism, chip 6 / gap 7 gives 3", async () => {
+  const css = readFileSync(new URL("./components/chat/chatText.css", import.meta.url), "utf8");
+  expect(css).toContain(".cx-ref:has(> .cx-ws){--an-r:6px;--an-inset:7px}");
+  expect(css).toMatch(/\.cx-ref \.cx-ws\{[^}]*border-radius:var\(--an-r-in\)/);
+  const { expectedInner, violates } = await import("./radiusRule");
+  const c = { outer: 6, gx: 7, gy: 0, inner: 3, innerMin: 15 };
+  expect(expectedInner(c)).toBe(3);
+  expect(violates(c)).toBe(false);
+  expect(violates({ ...c, inner: 6 })).toBe(true);
+});

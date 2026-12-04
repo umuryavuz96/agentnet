@@ -121,6 +121,13 @@ describe("edge snap", () => {
 
 describe("owner edits", () => {
   const base: Box = { key: "v:1", nodeId: null, parentKey: null, x: 10, y: 10, w: 50, h: 20, kind: "text", name: "A", text: "", origin: "vision", confidence: 0.4, ignored: false };
+  test("renaming a vision box keeps its text, which is its name, in step; a tree box text stays", () => {
+    const v: Box = { ...base, name: "Sign in", text: "Sign in" };
+    expect(applyOwnerEdit(v, { name: "Log in" })).toMatchObject({ name: "Log in", text: "Log in" });
+    const t: Box = { ...v, origin: "tree", text: "Sign in", name: "Sign in" };
+    expect(applyOwnerEdit(t, { name: "Title" }).text).toBe("Sign in");
+    expect(applyOwnerEdit({ ...base, name: "Logo", text: "" }, { name: "Mark" }).text).toBe("");
+  });
   test("move or resize makes the box the owner's and certain", () => {
     const e = applyOwnerEdit(base, { x: 12, w: 60 });
     expect(e).toMatchObject({ x: 12, w: 60, origin: "owner", confidence: 1 });

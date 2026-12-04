@@ -1,5 +1,5 @@
 // Drag the left edge of a side panel to change its width. One listener for every panel: a panel names its resize key in
-// `data-resize` (agent "ap", team "tp", Sidekick "sidekick") and may name its default width in `data-resize-default`. A
+// `data-resize` (agent "ap", team "tp", Sidekick "sidekick") and may name its default width in `data-resize-default` and its widest in `data-resize-max`. A
 // pointer within EDGE px of the left edge shows the resize cursor; a drag sets --sp-w on the panel (side-panel.css reads it).
 // The width is kept per key in localStorage and applied to the next panel with that key. Double-click the edge to go back to
 // the default. A panel that draws its own splitter (role="separator", Sidekick) drives the same width with the keys through
@@ -11,8 +11,9 @@ export const DEFAULT_W = 440;
 const keyOf = (el: Element): string | null => (el as HTMLElement).dataset?.resize || null;
 const live = (el: Element | null): el is HTMLElement => !!el && el.classList.contains("side-panel") && !el.classList.contains("sheet") && !el.classList.contains("wide") && !!keyOf(el);
 export const defaultOf = (el: HTMLElement): number => Number(el.dataset.resizeDefault) || DEFAULT_W;
-// a docked panel's box is only as wide as the panel, so that box names the widest it may be (data-max, ChatDock.vue)
-export const maxOf = (el: HTMLElement) => Math.max(MIN, Number(el.parentElement?.dataset.max) || (el.parentElement?.clientWidth ?? innerWidth) - 24);
+// a docked panel's box is only as wide as the panel, so that box names the widest it may be (data-max, ChatDock.vue); a panel
+// may also name its own cap in `data-resize-max` (Sidekick). The stored width and every drag are clamped to the smaller of the two.
+export const maxOf = (el: HTMLElement) => Math.max(MIN, Math.min(Number(el.dataset.resizeMax) || Infinity, Number(el.parentElement?.dataset.max) || (el.parentElement?.clientWidth ?? innerWidth) - 24));
 const read = (k: string) => { try { const v = Number(localStorage.getItem(KEY + k)); return v >= MIN ? v : null; } catch { return null; } };
 const write = (k: string, v: number | null) => { try { v == null ? localStorage.removeItem(KEY + k) : localStorage.setItem(KEY + k, String(Math.round(v))); } catch { /* private mode */ } };
 const clamp = (el: HTMLElement, w: number) => Math.round(Math.min(maxOf(el), Math.max(MIN, w)));

@@ -15,7 +15,8 @@ export type Pt = [number, number];
 /** A card's box. A drawn one also carries `bus`, the drop from its bottom to the row its lines turn on, and `mid`, where a
  *  trunk meets it from its left: both are tweened with the box, so a line never steps along the grid while a size changes. */
 export interface Box { x: number; y: number; w: number; h: number; bus?: number; mid?: number }
-export interface LNode { id: string; w: number; h: number; dock?: number; kids: LNode[] }
+/** `w` is the whole node; with a tray beside the card it is wider than the card, whose own width is `card`. */
+export interface LNode { id: string; w: number; h: number; card?: number; dock?: number; kids: LNode[] }
 
 export const INDENT = 2 * GRID; // reports sit this far right of their boss
 export const SPINE = GRID; // a boss's line leaves this far in from its left edge
@@ -121,9 +122,9 @@ export function layoutMap(dir: LNode | null, teams: Team[], aspect: number, narr
  *  and the row (`vy`) its trunk comes down by; with no gutter they are the trunk's own last bend, so a gutter that comes
  *  or goes slides out of the straight route and back into it. */
 export interface Place extends Required<Box> { vx: number; vy: number }
-export function places(m: MapOut, size: (id: string) => { w: number; h: number }, dir: string | null): Map<string, Place> {
+export function places(m: MapOut, size: (id: string) => { w: number; h: number; card?: number }, dir: string | null): Map<string, Place> {
   const out = new Map<string, Place>();
-  for (const [id, [x, y]] of m.at) { const { w, h } = size(id), b = { x, y, w, h }; out.set(id, { ...b, bus: busY(y + h) - y - h, mid: midOf(b), vx: 0, vy: 0 }); }
+  for (const [id, [x, y]] of m.at) { const { w, h, card } = size(id), b = { x, y, w, h }; out.set(id, { ...b, bus: busY(y + h) - y - h, mid: midOf({ ...b, w: card ?? w }), vx: 0, vy: 0 }); }
   const d = dir ? out.get(dir) : undefined;
   for (const [team, v] of m.via) { const t = out.get("rg:" + team); if (t) { t.vx = v?.x ?? t.x + t.mid; t.vy = v?.turn ?? (d ? busOf(d) : 0); } }
   for (const [id, f] of m.fields) out.set("f:" + id, { ...f, bus: 0, mid: 0, vx: 0, vy: 0 });

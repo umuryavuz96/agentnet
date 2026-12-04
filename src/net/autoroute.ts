@@ -2,16 +2,16 @@
 // there and in model-routing.json; no second copy), which logs each pick itself. Personas come from brains (brains.ts), not from here:
 // the soul catalog picker (pick-soul.sh) is switched off.
 import { join } from "node:path";
-import { MODELS, usageMode } from "./routing";
-import { brainRole } from "./brains";
+import { MODELS, SCRIPTS, usageMode } from "./routing";
+import { brainRole, isDefaultBrain } from "./brains";
 import { briefFacts, readBrief } from "./briefFacts";
+import { inferRole, placementConfig } from "./placement";
 
 export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; ask?: string; need?: string; scope?: number; novelty?: number; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string }
 export interface Routed { model?: string; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation. */
 export class RouteBlocked extends Error {}
 
-const SCRIPTS = () => process.env.AGENTNET_SCRIPTS_DIR ?? join(import.meta.dir, "..", "..", "scripts");
 const field = (line: string, k: string) => new RegExp(`(?:^|\\s)${k}=(\\S+)`).exec(line)?.[1];
 const clamp = (n: unknown, lo: number, hi: number, dflt: number) => (typeof n === "number" && Number.isInteger(n) && n >= lo && n <= hi ? n : dflt);
 
@@ -21,16 +21,17 @@ async function run(script: string, args: string[]): Promise<{ code: number; out:
   return { code, out: out.trim().split("\n").pop() ?? "", err: err.trim() };
 }
 
-const DEFAULT_ROLE = "researcher"; // the generalist brain's role: last resort, so a spawn is never left on the default model
-
 /** Roles to try in order: the name, the name with trailing dash parts dropped (web-dev-brains-1 → web-dev → web; the name itself already covers web-dev-brains),
- *  the brain's role, then the default. pick-model.sh itself drops a trailing -N. */
-export function roleCandidates(name: string, brain?: string): string[] {
+ *  the brain's role (not the default brain's: it names no job), the role the job words name, then placement's default role (a writer). Never a light role: a light fallback let eco cap a code job to haiku.
+ *  pick-model.sh itself drops a trailing -N. */
+export function roleCandidates(name: string, brain?: string, job?: string): string[] {
   const out = [name];
   const parts = name.replace(/-\d+$/, "").split("-");
   for (let n = parts.length - 1; n >= 1; n--) out.push(parts.slice(0, n).join("-"));
-  if (brain) out.push(brainRole(brain) ?? brain);
-  out.push(DEFAULT_ROLE);
+  if (brain && !isDefaultBrain(brain)) out.push(brainRole(brain) ?? brain);
+  const cfg = placementConfig();
+  if (job) out.push(inferRole(job, cfg).role);
+  out.push(cfg.default_role);
   return [...new Set(out)];
 }
 
@@ -45,11 +46,11 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
   const explicit = MODELS.find((m) => i.model === m || (i.model ?? "").includes(m));
   const lines: string[] = [];
   // Usage comes from the service's own reading (the same one the Routing page shows), so the picker never depends on the service's env.
-  // Per window, so each one meets its own stop line in the picker.
-  const u = (() => { try { const m = usageMode(); return m.windows.length ? m.windows.map((w) => `${w.key}=${w.pct}`).join(",") : null; } catch { return null; } })();
+  // Per window with the hours left, so each one meets its own stop line and its own pace in the picker.
+  const u = (() => { try { const m = usageMode(); return m.paces.length ? m.paces.map((w) => `${w.key}=${w.pct}${w.hoursLeft == null ? "" : `/${w.hoursLeft}`}`).join(",") : null; } catch { return null; } })();
   // The name is tried as the role first; an unknown one falls back to roleCandidates (pick-model.sh exits 1 "unknown role" before it logs).
   let m = { code: 1, out: "", err: "" };
-  for (const role of roleCandidates(i.name, i.brainName)) {
+  for (const role of roleCandidates(i.name, i.brainName, i.job)) {
     m = await pick(role);
     if (!(m.code === 1 && m.err.includes("unknown role"))) break;
   }

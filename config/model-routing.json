@@ -226,35 +226,14 @@
       "min": 1,
       "max": 24
     },
-    "pace": {
-      "enabled": {
-        "value": true,
-        "description": "Escalate one mode when the window is burning faster than it refills",
-        "type": "bool"
-      },
-      "projected_pct": {
-        "value": 110,
-        "description": "Escalate when used% / elapsed-fraction projects at or above this by reset",
-        "type": "int",
-        "min": 100,
-        "max": 300
-      },
-      "min_elapsed": {
-        "value": 0.25,
-        "description": "Only judge pace after this fraction of the window has passed",
-        "type": "float",
-        "min": 0.05,
-        "max": 0.9
-      }
-    },
     "modes": {
       "careful": {
-        "min_pct": {
-          "value": 60,
-          "description": "Usage % where careful mode starts",
-          "type": "int",
-          "min": 1,
-          "max": 89
+        "below_h": {
+          "value": 1.0,
+          "description": "Careful when a window's pace ratio H is under this. H = (stop - used%) / (stop x hours left / window hours); 1 = exactly on pace to reach the stop line at the reset",
+          "type": "float",
+          "min": 0.1,
+          "max": 5
         },
         "effort_drop": {
           "value": 1,
@@ -277,12 +256,12 @@
         }
       },
       "eco": {
-        "min_pct": {
-          "value": 80,
-          "description": "Usage % where eco mode starts",
-          "type": "int",
-          "min": 1,
-          "max": 89
+        "below_h": {
+          "value": 0.8,
+          "description": "Eco when a window's pace ratio H is under this (must be under the careful cut)",
+          "type": "float",
+          "min": 0.1,
+          "max": 5
         },
         "builder_max_model": {
           "value": "sonnet",

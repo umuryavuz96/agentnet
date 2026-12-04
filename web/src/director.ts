@@ -12,3 +12,9 @@ export function directorName(): string {
 }
 /** Is this name the director's? For places that hold only a name (a message's from or to, a chat window). */
 export const isDirectorName = (n: string | null | undefined): boolean => !!n && n === directorName();
+
+/** Rows the 2D map draws: the live ones, plus the director's row in any life, the same row the Cards view shows. */
+export const mapShows = (a: { life?: string; name: string }, dir: string = directorName()): boolean => a.life === "live" || a.name === dir;
+
+/** What the director card does when Open gets a reply code. A stopped director is never resumed by Open: the card offers Resume or Start fresh. */
+export const rootOpenAction = (code: string | undefined): "offer" | "move" | "none" => code === "NOT_RUNNING" ? "offer" : code === "NOT_IN_TMUX" ? "move" : "none";

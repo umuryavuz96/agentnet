@@ -16,6 +16,7 @@ import https from "node:https";
 import { BlockList, isIP } from "node:net";
 import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
 import { itemOf } from "../../plugin/hooks/links";
+import { placeholderTitle } from "../../plugin/hooks/providers";
 import { problem, type Env } from "../core/http";
 import { keptFor, linkCardFor } from "./linkCards";
 
@@ -134,7 +135,7 @@ async function readLink(url: URL, get: Get): Promise<LinkMeta> {
   // a page behind a sign-in (a Miro board, a Google doc) answers with the site's own front page title: that names the site,
   // not the thing linked, so the chip keeps its address instead (owner 10313)
   const generic = !!title && url.pathname.length > 1 && await siteTitle(url, get, signal) === title;
-  const out: LinkMeta = title && !generic ? { title } : {};
+  const out: LinkMeta = title && !generic && !placeholderTitle(url.href, title) ? { title } : {};
   for (const href of [...icons.slice(0, 2), "/favicon.ico"]) {
     let at: URL | null = null;
     try { at = readable(new URL(href, base).href); } catch { /* not an address */ }

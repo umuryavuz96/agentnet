@@ -1,6 +1,7 @@
 // When to read (docs/plans/sidekick-plan.md 1.6 step 1). An agent's status patch (a turn started or ended) schedules a read
 // of its chat 5 seconds later; a 60 second tick catches what the events missed. Each chat keeps a cursor per reader, so no
 // message is read twice. Messages from before the server started are never read: no backfill (owner answer Q3).
+import { db } from "../../core/db";
 import { FeedParser, sent, transcriptFor, type FeedItem } from "../feed";
 import { live, onPatch } from "../store";
 import { sourcesFor } from "../sources/index";
@@ -8,7 +9,9 @@ import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
 import { scanAnchors } from "./anchors";
 import { draftNeeded, sweepDrafts } from "./drafts";
 import { extractChat } from "./extract";
-import { chatsOf, getCursor, setCursor, worksOfChat, type Cursor } from "./store";
+import { aboutWork } from "./scope";
+import { settleAll, settleWork } from "./settle";
+import { chatsOf, getCursor, setCursor, workFolder, worksOfChat, type Cursor } from "./store";
 
 export type ChatReader = (agentId: string) => { agent: AnchorAgent; items: AnchorItem[] } | null;
 
@@ -19,6 +22,11 @@ const after = (items: AnchorItem[], cur: Cursor | null, since: number) => {
 };
 const mark = (agentId: string, what: string, read: AnchorItem[]) => { const last = read.at(-1); if (last) setCursor(agentId, what, { item: last.id, at: last.ts }); };
 
+/** When a done or closed work ended, else null. */
+const endedAt = (wid: number): number | null => {
+  const r = db().query("SELECT status, status_at FROM works WHERE id = ?").get(wid) as { status: string; status_at: number | null } | null;
+  return r && (r.status === "done" || r.status === "closed") ? r.status_at ?? 0 : null;
+};
 const busy = new Map<string, Promise<void>>();
 /** Reads what is new in one chat: anchors over every new item, then extraction for each work the chat belongs to. */
 export function processChat(agentId: string, read: ChatReader, sources: Source[], since: number): Promise<void> {
@@ -33,13 +41,24 @@ export function processChat(agentId: string, read: ChatReader, sources: Source[]
       let todo: AnchorItem[];
       if (cur) todo = after(chat.items, cur, since);
       else {
-        const first = chatsOf(wid).find((c) => c.agentId === agentId)?.firstItem, k = first ? chat.items.findIndex((i) => i.id === first) : -1;
-        todo = k >= 0 ? chat.items.slice(k) : chat.items.filter((i) => i.ts >= since);
+        // a chat is read from when it joined the work (docs/plans/sidekick-architecture.md 15.3): its first item, else the
+        // owner's message that asked to track (the last owner item at or before the attach time), else what came after it.
+        // Never from the server's start: that read every message since boot into the work.
+        const c = chatsOf(wid).find((x) => x.agentId === agentId), first = c?.firstItem;
+        let k = first ? chat.items.findIndex((i) => i.id === first) : -1;
+        if (k < 0 && c) k = chat.items.findLastIndex((i) => i.kind === "owner" && i.ts <= c.at);
+        todo = k >= 0 ? chat.items.slice(k) : chat.items.filter((i) => i.ts >= (c?.at ?? since));
       }
-      if (!todo.length) continue;
+      const end = endedAt(wid);
+      if (end != null) todo = todo.filter((i) => i.ts <= end); // an ended work is read up to its end, then never again
+      const seen = todo;
+      todo = aboutWork(wid, agentId, chat.agent.name, chat.items, todo, sources); // only what is linked to the work (scope.ts)
+      if (!todo.length) { mark(agentId, what, seen); continue; } // what is not about the work is never read again
       const r = await extractChat(wid, chat.agent.name, todo, sources);
-      if (r.ok) mark(agentId, what, todo);   // a failed call is tried again at the next tick
+      if (r.ok) mark(agentId, what, seen);   // a failed call is tried again at the next tick
     }
+    // after the reading, so a model's "answered" wins; then what the owner's later message or a gone asker leaves open closes
+    for (const wid of worksOfChat(agentId)) settleWork(wid, read, sources);
   }).catch(() => { /* one bad chat never stops the tick */ });
   busy.set(agentId, run);
   return run.finally(() => { if (busy.get(agentId) === run) busy.delete(agentId); });
@@ -70,6 +89,9 @@ export function startWorksTick(now = Date.now()) {
   started = true;
   const since = now, timers = new Map<string, ReturnType<typeof setTimeout>>();
   const go = (id: string) => { const s = live().find((x) => x.id === id); void processChat(id, liveReader, sourcesFor(s?.project ?? null), since); };
+  // lines that no longer need the owner close at the start and every minute: a gone agent's chat has no event of its own
+  const settle = () => { try { settleAll(liveReader, (id) => sourcesFor(workFolder(id))); } catch { /* the next pass tries again */ } };
+  setTimeout(settle, 3_000).unref?.();
   onPatch((ps) => {
     for (const p of ps) {
       if (p.removed) continue;
@@ -77,7 +99,7 @@ export function startWorksTick(now = Date.now()) {
       timers.set(p.id, setTimeout(() => { timers.delete(p.id); go(p.id); }, DEBOUNCE_MS));
     }
   });
-  setInterval(() => { for (const s of live()) go(s.id); }, TICK_MS).unref?.();
+  setInterval(() => { for (const s of live()) go(s.id); settle(); }, TICK_MS).unref?.();
   // the 60 s rule and gone agents (docs/plans/sidekick-architecture.md 4.2): checked every 10 s
   setInterval(() => { try { sweepDrafts(); } catch { /* the next sweep tries again */ } }, SWEEP_MS).unref?.();
 }

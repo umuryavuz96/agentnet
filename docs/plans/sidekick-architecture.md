@@ -562,3 +562,311 @@ of `CLAUDE.md` asks. No kind name and no product name goes into a branch.
 | Q2 | The `review` block moves into Sidekick **in this build**, not later: a fifth kind with its own renderer, added to B1 (kind, schema) and B3 (renderer); the chat keeps only its chip. |
 | Q3 | Discard closes the panel at once, with "Draft discarded · Undo" for 6 s. As proposed. |
 | Q4 | An agent starts a tracked work by itself when the owner's prompt asks for the work ("build ABC-123"); a key only mentioned keeps the "Track it?" row. `work_draft track` is in B1. |
+
+## 15. Addendum: a tracked work's Status (3 Dec, after the owner's report on work 42)
+
+The owner, on work 42 ("Benchmark: does a fresh install's director use agentnet fully"): "status design is bad, everything
+mixed up, the titles are indistinguisable than sections, and also the contents inside are not related to the sidekick work".
+Sections 1 to 14 designed drafts in depth. This section designs what a tracked work's Status tab holds and where each line
+comes from. It changes nothing in the draft kinds.
+
+### 15.1 Root cause (read at `691f7d2e`)
+
+| What the owner saw | Cause | Where |
+|---|---|---|
+| 19 decisions, most not about the benchmark (release 0.8.7, an X reply, tmux, timer replies) | A tracked work is joined to a whole chat, never to the messages or jobs that belong to it. `work_draft track` attaches the tracker's chat with no first message, so the first read takes every message since the server started; after that every new message of that chat goes to every work the chat holds. The prompt never names the work, so the model files any decision it sees. Decision 593 (15:42:01) is older than work 42 (15:48:24). | `src/net/works/drafts.ts:182`, `src/net/works/tick.ts:31`, `src/net/works/tick.ts:37`, `src/net/works/tick.ts:71`, `src/net/works/extract.ts:23` |
+| Now "No step running", Next "Nothing planned" while bench-lead, bench-harness and bench-scorer work on it | Now and Next read only the open job of the chats in `work_chats`. Work 42 has one: root, which has no job with steps. Nothing links the bench agents' jobs to the work: no field on a job, a spawn or a brief names a work. | `src/net/works/routes.ts:104`, `src/net/routes.ts:266` |
+| Every decision twice, sans then mono | The extractor sets the citation's label to the line's own text; the list draws the text, then the label. | `src/net/works/extract.ts:89`, `web/src/components/works/views/ListView.vue:62` |
+| The "Decisions" heading looks like its items | The heading is 13 px/700 in ink, the items 13.5 px in ink; no section surface, no divider. | `web/src/components/works/views/ListView.vue:81` |
+
+One cause above the first two: a work knows chats, not jobs. A director's chat holds many works, so "the chat" is the wrong
+unit; "the job" is the unit agentnet already has for "this agent works on this thing".
+
+Proof query: `sqlite3 ~/.local/share/agentnet/data/agentnet.db "select id, datetime(at/1000,'unixepoch','localtime'), substr(text,1,60) from work_items where work_id = 42 and kind = 'decision' order by at"`.
+
+### 15.2 Research: how three trackers show one project's status
+
+| Tracker | What ties an item to the project | Who and what now | Sections | Source |
+|---|---|---|---|---|
+| Linear project | Explicit: an issue is assigned to the project and to a milestone. Nothing is inferred. | The lead posts an update with health (On track, At risk, Off track); milestones show a percent, the next open one is marked. "Update missing" shows when an update is late. | Overview: properties (lead, members, dates), latest update, description, milestones; history in the Updates tab. | https://linear.app/docs/projects, https://linear.app/docs/initiative-and-project-updates, https://linear.app/docs/project-milestones |
+| GitHub issue and Projects | Explicit: a sub-issue is created or linked from its parent; `#` references link issues. | Assignees in the sidebar; the parent shows sub-issue progress as done of total. | Description, sub-issues, then the timeline of comments and events. Project status update: On track or At risk, dates, a message. | https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/adding-sub-issues, https://docs.github.com/en/issues/planning-and-tracking-with-projects/understanding-fields/about-parent-issue-and-sub-issue-progress-fields, https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects |
+| Asana project status | The project's own tasks. | A status update embeds the tasks in progress and the overdue ones, live. | Status (On track, At risk, Off track, On hold, Complete), then sections; history by date. | https://asana.com/features/project-management/status-updates |
+
+What we take: (1) all three tie work to a project by an explicit link, never by "it was said in the same room"; (2) "who is
+on it now" comes from the linked tasks' assignees and their in-progress items, never from a free-text field; (3) the
+header carries a status and a done-of-total figure; sections have their own headings, and history is apart from "now".
+What we do not take: a health value the lead types (Linear, Asana). Our agents already report every step; a second
+"health" field is one more thing to forget. Health is derived (15.5).
+
+### 15.3 What ties a thing to a work
+
+New table, same pattern as owner goals (`owner_links`, `src/net/ownerAsks.ts:272`):
+
+```sql
+CREATE TABLE work_jobs (work_id INTEGER NOT NULL, agent_id TEXT NOT NULL, agent TEXT NOT NULL, job_id INTEGER NOT NULL,
+  how TEXT NOT NULL,            -- 'cited' | 'inherited' | 'tracker'
+  at INTEGER NOT NULL, PRIMARY KEY (work_id, agent_id, job_id));
+```
+
+A job joins a work in `startJob` (`src/net/routes.ts:266`), by the first rule that matches:
+
+1. **cited**: the spawn or `job_open` call has `work: <id>`, or the brief has a line `Work: W<id>` (same parser shape as
+   `Goal: G<n>`, `src/net/ownerAsks.ts:260`). The id must be a `tracked` work that is not done.
+2. **inherited**: the caller (the boss opening the job) has an open job joined to a work: the new job joins the same work.
+   bench-lead's job cites W42; bench-harness and bench-scorer, opened by bench-lead, inherit it.
+3. **tracker**: `work_draft track` joins the caller's own open job, if it has one.
+
+A job never joins by words matching. Rejected: matching brief words to work titles like `goalFor`'s auto mode: a wrong join
+is the bug we are fixing.
+
+What belongs to a work, and nothing else:
+
+| Thing | Belongs when |
+|---|---|
+| A job and its steps | the job is in `work_jobs` |
+| An agent (the team) | it has a job in `work_jobs`; shown while that job is open, then under "Was on it" |
+| A decision | (a) a decision note on a step or report of a joined job (`decisions` of `step_done` and `report`, stored as trail notes with `agent_id`, `job_id`: `src/net/trails.ts:53`); or (b) a line the extractor finds in a message that is in the work's span (below) |
+| A question | an open question item from the span; or an `ask_owner_check` an agent of a joined job sent |
+| A draft | `works.parent` is the work (exists, 4.3) |
+| A message (the span) | in the tracker's chat: from the `work_draft track` call onward, and only lines the extractor keeps as about this work; in a joined agent's chat: from its job's open to its close |
+
+Extraction changes (`src/net/works/extract.ts`, `src/net/works/tick.ts`):
+
+- `trackWork` stores the chat's current last item as `first_item` (no more null). `tick.ts:37` never falls back to
+  "everything since boot" for a tracked work: no `first_item` means nothing is read before the attach time.
+- `buildSystem` gets the work's title and the goals of its joined jobs, and one more rule: "Only list lines about this
+  work. A message about another task gives no line." For the tracker's chat each line must also quote words of its
+  message (the quote check exists, `extract.ts:88`); a line without a matching quote is dropped there.
+- A joined agent's chat is read only inside its job's span; after the job closes its cursor stops.
+- `ref.label` is the speaker and time (`root · 16:22`), never the line's text.
+
+### 15.4 What the Status tab holds, top to bottom
+
+| Part | Holds | Source | Empty state |
+|---|---|---|---|
+| Header | Title; status chip (Open, Paused, Done); "tracked by root · 15:48"; figure "4 of 11 steps done" over the open joined jobs; derived health dot | `works`, `work_jobs` + jobs | n/a: the header is always there |
+| Now | One line per agent with an active step: agent chip, step text, `job.step`, time since it started | active steps of open joined jobs | "No agent is on this work yet. Name it in a brief with `Work: W42`, or spawn with `work: 42`." |
+| Next | The first pending step of each joined open job, one per agent, at most 3, "+2 more" | same | "Nothing planned after the current steps." |
+| Team | Agent chips with live state (working, idle, waiting), model, boss line (lead → members) | `work_jobs` + live status | folded into the Now empty state |
+| Needs you | Open questions and owner checks, newest first, each with an Answer button that opens the chat at it | question items, `ask_owner_check` of joined agents | section hidden when empty (the header chip already says 0) |
+| Decisions | Each decision once: the text, then a source chip (`bench-lead · 1.2` for a step note, `root · 16:22` for a message); newest first; at most 8, "Show all" | 15.3 | "No decisions yet." |
+| Drafts | Existing (4.3) | `works.parent` | hidden when empty |
+| Done | Steps closed with proof, newest first, 5 shown, each with its proof chip (commit, shot, check) | joined jobs' done steps | "No step done yet." |
+
+Hierarchy, so headings never read as items:
+
+- Work header: title 18/600, status chip, figure; a 1 px divider under it.
+- Section: its own surface (`--panel-2`, 1 px `--line`, radius 12, padding 12), heading row 12/600 uppercase-free
+  label in `--muted` with the count as a chip at the right; items 13.5/400 in ink. Inner radius = 12 − 1 − 12 → at least
+  6, rows use 8 (concentric rule, half the outer at minimum).
+- 16 px between sections, 2 px between rows.
+- Now and Next share one surface (as today) but each line leads with the agent chip, so a running team reads as rows of people.
+
+Health (derived, no typing): green "On track" when every open joined job had a step event in the last 30 min; amber
+"Quiet" when one had none for 30 min; red "Stuck" when a joined agent is waiting on the owner or blocked. Text label
+beside the dot, never colour alone.
+
+### 15.5 Server answer
+
+`GET /v1/panel/works/{id}/items` (`src/net/works/routes.ts:96`) answers, in place of `now` and `next`:
+
+```ts
+interface WorkStatus {
+  header: { tracker: string | null; trackedAt: number; stepsDone: number; stepsTotal: number; health: "on-track" | "quiet" | "stuck" | null };
+  now: StepLine[];               // one per agent with an active step (StepLine gains `since`)
+  next: StepLine[];              // first pending step per open joined job
+  team: { agent: string; state: string; model: string | null; boss: string | null; open: boolean }[];
+  done: (StepLine & { proof: { kind: string; value: string } | null; at: number })[];
+}
+```
+
+`now` and `next` stay as fields for one release (the first entry of each) so an older page still draws.
+
+### 15.6 Acceptance
+
+| # | Must hold | Check |
+|---|---|---|
+| T1 | `Work: W42` in a brief joins the job (`how = cited`); a job opened by that agent joins as `inherited` | `bun test src/net/works/workJobs.test.ts -t "cited and inherited"` |
+| T2 | `work_draft track` stores the chat's last item as `first_item`; messages before it are never extracted | `bun test src/net/works/tick.test.ts -t "no backfill on track"` |
+| T3 | The extract prompt names the work's title and the "only this work" rule | `bun test src/net/works/extract.test.ts -t "work scoped prompt"` |
+| T4 | A stored item's `ref.label` never equals its text | `bun test src/net/works/extract.test.ts -t "label is speaker"` |
+| T5 | Now lists one line per joined agent with an active step; root without a job adds none | `bun test src/net/works/routes.test.ts -t "now from joined jobs"` |
+| T6 | Decision notes of joined jobs appear under Decisions with their step chip | `bun test src/net/works/routes.test.ts -t "decision notes"` |
+| T7 | The list draws each item's text once | `bun test web/src/components/works/views/ListView.test.ts -t "text once"` |
+| T8 | Live, work 42: Now shows bench-lead, bench-harness or bench-scorer; no decision older than 15:48:24; no decision about release 0.8.7, X or tmux | `curl -s localhost:3096/v1/panel/works/42/items \| jq '.now[].agent, ([.items[] \| select(.kind=="decision" and .at < 1796309304121)] \| length)'` prints bench agents and `0` |
+| T9 | Live 1920x1080 shot of the Status tab on work 42; section headings differ from items; no body scroll | `node ~/scripts/lib/ui-check/ui-check.mjs <url>` PASS + shot |
+| T10 | Every tracked work purged and re-read; no item older than its work | 15.7 check: `bun test src/net/works/schema.test.ts -t "purge and re-read tracked works"` and the sqlite count |
+
+### 15.7 Migration: purge and re-read every tracked work (owner decision 15.9 row 2)
+
+Every `extract` item of a tracked work was read with the unscoped prompt, so all of them go, not only those older than
+the work. Measured on the live DB before the fix (`~/.local/share/agentnet/data/agentnet.db`, 3 Dec 16:52):
+
+| Work | Status | Items (all `by = 'extract'`) | Older than the work |
+|---|---|---|---|
+| W2 VRFY-1 | done | 392 | 0 |
+| W42 Benchmark | open | 56 | 10 |
+
+One migration in `src/net/works/schema.ts` (`migrations`), run once, in one transaction:
+1. Log `work_id, count` per tracked work, then `DELETE FROM work_items WHERE by = 'extract' AND work_id IN (SELECT id FROM
+   works WHERE kind = 'tracked')`. Drafts' items are not touched.
+2. For each `work_chats` row of a tracked work with `first_item IS NULL`, set `first_item` to the chat's first item at or
+   after the work's `created_at` (W42's root#5 row). Rows that have one keep it (W2).
+3. Reset the read position of those chats for these works to `first_item` (`work_cursors` key `extract:<work_id>`), so
+   the next tick re-reads them with the scoped prompt (15.3). An ended work (status done or closed) is read once from
+   `first_item` to `last_item`, then never again.
+4. Join the bench jobs to W42: one root call `POST /agentnet/works/42/jobs {agent}` per bench agent (a cited join for a
+   job that is already open; the same call a later "Add agent" button uses).
+
+Check (T10): the migration test and a live count before and after.
+- `bun test src/net/works/schema.test.ts -t "purge and re-read tracked works"`: a fixture with a tracked and a draft work;
+  after the migration the tracked work has 0 `extract` items and a cursor at `first_item`, the draft keeps its items.
+- Live, before the deploy and 2 minutes after it:
+  `sqlite3 -readonly ~/.local/share/agentnet/data/agentnet.db "select w.id, count(i.id), sum(i.at < w.created_at) from works w left join work_items i on i.work_id = w.id where w.kind = 'tracked' group by w.id"`
+  Before: `2|392|0` and `42|56|10`. After: the third column is `0` for every work, W42's count is the re-read count
+  (logged), and T8 holds.
+
+### 15.8 Rejected
+
+- Keep chats as the join and only sharpen the prompt: the director's chat still holds every work; a prompt cannot see
+  that bench-scorer works on W42.
+- A lead-typed health field (Linear, Asana): one more thing agents forget; we have step events.
+- Teams as the join (`team_members`): a team outlives a work and a work can span two teams; a job is exact.
+
+### 15.9 Owner decisions
+
+| # | Question | Decision (3 Dec) |
+|---|---|---|
+| 1 | Which of the owner's messages in the tracker's chat can give a work a decision? | Only messages sent at or after the track moment (`work_chats.first_item`), and only lines the extraction model ties to this work (prompt in 15.3 names the title and job goals and says "Only list lines about this work"). Messages carrying the work's chip are not required. Checks: T2, T3 and T8 in 15.6. |
+| 2 | Purge items read wrongly, and re-read? | Yes: every tracked work whose items predate the fix, W42 included, is purged and re-read with the scoped prompt (15.7). Check: T10. |
+| 3 | An "Add agent" button in the panel to join a running agent by hand? | Later. Briefs (`Work: W<id>`) and spawns (`work: <id>`) are enough now. The route `POST /agentnet/works/:id/jobs` exists for root and the migration (15.7 step 4); no button in this build. |
+
+### 15.10 Navigation: one Sidekick button, a home, back and switch (owner ask, 3 Dec)
+
+Owner ask: replace the row of work capsules in the chat header with one Sidekick button. A tap opens a Sidekick home for that
+chat with its works as cards; a card opens the work; inside a work, a back button returns to the home and the title opens a
+dropdown to switch. Frames: design artifact page 10, row "Sidekick navigation" (nav 01 home, nav 02 empty, nav 03 work with
+the switcher open).
+
+**What exists today and where it goes**
+
+| Today | File | After |
+|---|---|---|
+| One `WorkChip` capsule per live work or open draft (title, dot, open count, new dot) | `web/src/next/chat/ChatHeader.vue:38`, `web/src/components/works/WorkChip.vue` | One round Sidekick button. Badge: count of `headerChips(agent, turnStart(agent))`. A new dot when any of them is in `works.fresh`. Each work becomes a home card. |
+| `QuestionsToggle` ("? Questions n") | `web/src/next/chat/ChatHeader.vue:40` | A Questions card on the home, shown when the chat has open questions; the count is on the card. |
+| Identity pill, model chip, `SessionMenu`, detach, close | `ChatHeader.vue:30-45` | Unchanged. |
+| Title switch menu (Questions, live works, last 5 ended, All works) | `web/src/components/works/WorkPanel.vue:82` `switchItems` | Kept as the title dropdown, with "Sidekick home" as its first item. |
+| More menu, close, facts, tabs, view switch, footer, resize edge | `WorkPanel.vue` | Unchanged, except a Back button before the title. |
+| "Track it?" suggestion row | `web/src/components/works/SuggestRow.vue` (in the feed) | Unchanged. |
+
+**Address.** `work=home` is a third panel value next to `work=<id>` and `work=questions` (`web/src/works/panel.ts:11`): add
+`export const HOME = "home"` and `toggleHome()`: dismiss when the panel is open at any value, else `openWork(HOME)` (pushes
+one history step, so browser Back dismisses as today). A card calls `openWork(id)` / `openWork(QUESTIONS)`, which replaces
+the step. The in-panel Back button calls `openWork(HOME)`. `toggleWork` and `toggleQuestionsPanel` go when nothing calls them.
+
+**Home view.** New `web/src/components/works/views/HomeView.vue`, rendered by `WorkPanel.vue` when `shownKey === HOME`. Data
+from the store only (`ofChat(agent)`, `ended`, the questions count already read by `QuestionsToggle`); no new route.
+- Bento grid, 2 columns. A tracked work is a wide card: key and kind, health, title, the steps bar, the first Now line with
+  "+n more", agent globes, "n needs you", "n decisions". A draft is a half card: kind, status, title, one line.
+  The Questions card is a half card.
+- "Earlier": the last 5 ended works of the chat as rows (status and date), then "All works".
+- Empty (no work, no draft, no question): onboarding card with 3 numbered lines (track a work, `Work: W<id>` in a brief,
+  drafts wait for your OK) and two dashed placeholders.
+
+**Acceptance (each runs as written)**
+
+| # | Check | Command |
+|---|---|---|
+| N1 | Header has one Sidekick button, no `.wc` capsule, no Questions toggle; badge = live works + drafts | `bun test web/src/next/chat/SidekickButton.test.ts -t "one button"` |
+| N2 | `toggleHome` opens `work=home` from closed and dismisses from any open value | `bun test web/src/works/panel.test.ts -t "home address"` |
+| N3 | Home renders a wide card per tracked work, half cards per draft, a Questions card only when questions > 0, at most 5 Earlier rows | `bun test web/src/components/works/views/HomeView.test.ts -t "bento"` |
+| N4 | A chat with nothing renders the onboarding card and no Earlier list | `bun test web/src/components/works/views/HomeView.test.ts -t "onboarding"` |
+| N5 | In a work, Back is shown and sets `work=home`; the switch menu's first item is "Sidekick home" | `bun test web/src/components/works/WorkPanel.test.ts -t "back and switch"` |
+| N6 | No body scroll, no cut text at 390 and 1920 | `node ~/scripts/lib/ui-check/ui-check.mjs "http://localhost:3096/#/agents?chat=root&work=home" "http://localhost:3096/#/agents?chat=root&work=42"` |
+
+Rejected: a tab strip of works in the panel (the owner asked for a home and a dropdown); keeping the capsules beside the
+button (the ask is to stop stacking them); a separate Sidekick page (standing ask: no separate page).
+
+### 15.11 Restyle: the page 10 look, windowless (owner ask, 3 Dec)
+
+The live panel takes the frames' type scale, surfaces and chips while staying flush to the chat. Gaps, live against
+frame "Tracked work 02" and "Sidekick nav 01":
+
+| # | Live | Where | Frame |
+|---|---|---|---|
+| G1 | Now/Next is one bordered box with mono "NOW"/"NEXT" keys and one line each | `web/src/components/works/views/ListView.vue:47-49`, `:74-79` | Now is a section: heading "Now" with a count chip, one row per agent led by the agent chip (globe, name, state dot), step and age at the right; "Next" sub-list under it |
+| G2 | Section heading 13 px, bold, no rule, plain count | `ListView.vue:81-82` `.lv-h`, `.lv-n` | Heading 14/650 with a rule under it and a count chip (22x20, radius 6, track fill; amber for Needs you) |
+| G3 | Sections are bare lists on the panel | `ListView.vue:80` `.lv-sec` | Each section is a surface: radius 8, 4 % ink fill, hairline border, 6 px padding |
+| G4 | Each line twice: sans text, then the same text in mono | `ListView.vue:62-63` (label is the text, cause in 15.1) | Text once; source as a right-hand chip (`bench-lead · 1.2`, `you · 16:27`), radius 6, mono 11.5 |
+| G5 | Rows 44 px tall, radius 10 | `ListView.vue:86` `.lv-line` | Rows 7/8 px padding, line 20 px, radius 6 (concentric inside the radius 8 surface) |
+| G6 | Header: title 15 px one line cut, status pill, mono facts line repeating the title | `WorkPanel.vue:285`, `:288`, `:297` | Title 16/650 wraps to 2 lines; meta row: status pill, health dot, "Tracked by root · 15:48", agent count; steps bar with "4 of 11 steps done" |
+| G7 | Tabs 13 px, padding 0 10px, full-width rule | `WorkPanel.vue:299-301` | Tabs 13.5 px, 20 px gap, text-width underline, inset 16 px |
+| G8 | Footer: tokens and reads in mono | `WorkPanel.vue` footer | Footer says what it reads: "Reads the jobs of 3 agents and your messages since 15:48" |
+| G9 | Header capsules and "? Questions" | `ChatHeader.vue:38-40` | One round button with badge (15.10) |
+
+Not taken from the frames: their outer radius and gap (the frames on page 10 before row "Tracked work" were drawn as a
+floating window; the live panel stays windowless).
+Check: N6's ui-check, plus a 1920 shot of `#/agents?chat=root&work=42` next to the frame, read by the verifier.
+
+### 15.12 Tool logos and fixed home sections (owner ask, 3 Dec)
+
+**Logos.** Wherever a work or draft is drawn (home card, switcher row, the work's own header), it shows the logo of the tool
+it goes to. There is one lookup, `toolOf(work)`, in `web/src/works/tool.ts`. It returns a provider id or null, read in this order:
+1. `content.meta.tool`: a new optional field on the tickets, text and review kinds (`src/net/works/kinds.ts:46-66`). It
+   holds a provider id from `plugin/hooks/providers.ts`, for example `jira`, `x`, `github` or `linear`. `work_draft` lists
+   the ids in the field's description and refuses an id it does not know.
+2. A review's `meta.pr`, or any `meta` address, read with `parseLink(href).provider` (`plugin/hooks/providers.ts:306`).
+3. For a tracked work, the provider of its first anchor (`work_anchors.source`).
+4. Otherwise null: the kind's own icon (`KINDS[].icon`) is drawn.
+
+The mark is drawn by `web/src/next/chat/Logos/Logo.vue` (the brand colour comes from `brandOf`). That file and the
+`logoKey` lookup are being fixed for claude-* names by another job; reuse them, do not copy them. X has no provider and no
+file today. Add a provider `{ id: "x", label: "X", hosts: ["x.com", "twitter.com"] }` and add
+`web/src/next/chat/Logos/connector-x.svg` (Simple Icons, CC0; add the credit line to `CREDITS.md`).
+
+**Sections.** The home is not one mixed grid. It has fixed sections in a fixed order, each with its own surface (radius 12,
+3 % ink fill, hairline border), a 14/650 heading with a count chip, and items at radius 8 inside it:
+1. Tracked works: wide cards, at most 3.
+2. Drafts: half cards, 2 per row, at most 4.
+3. Questions: rows, at most 3.
+4. Your asks: director's chat only (15.13), at most 5.
+5. Earlier: rows, at most 5.
+
+A section over its cap shows "Show all". On Earlier that link is "All works". "Show all" opens the switcher filtered to
+that section. An empty section is not drawn. The title switcher groups its rows the same way and in the same order.
+Frames: page 10, row "Sidekick navigation" (nav 01 home, nav 03 a Jira draft with the switcher open).
+
+| # | Check | Command |
+|---|---|---|
+| L1 | `toolOf` reads meta.tool, then a meta address, then an anchor, else null | `bun test web/src/works/tool.test.ts -t "tool of a work"` |
+| L2 | `work_draft` refuses an unknown `meta.tool` and lists the known ids | `bun test src/net/works/kinds.test.ts -t "meta tool"` |
+| L3 | Home sections render in order, with caps and "Show all"; an empty section is not drawn | `bun test web/src/components/works/views/HomeView.test.ts -t "sections"` |
+| L4 | A Jira draft shows the Jira mark on its card, its switcher row and its header | `bun test web/src/components/works/WorkPanel.test.ts -t "tool logo"` |
+
+### 15.13 Retire the Asks page (owner ask, 3 Dec)
+
+The Asks page (`web/src/pages/Asks.vue`, `web/src/next/pagekit/asks.ts`) goes. Each part moves:
+
+| Part today | Where | After |
+|---|---|---|
+| 1. Agent questions (checks) waiting on the owner | `asks.ts` rows from `check` | The Questions section of each chat's Sidekick home (15.12). |
+| 2. Agent reports root has not answered | `asks.ts` rows from `msg` | The director's chat, where they already arrive. No page. |
+| 3. Pairing requests; `#/pair?code=X` lands on Asks | `Asks.vue:36-37`, `:133-137` | A pairing sheet (`web/src/next/pagekit/Sheet.vue`) opens over the current page for `?pair=<code>`, from the shell, on any page. It uses the same `decidePair` (`web/src/pairs.ts`). Settings > Devices lists pending requests next to the paired devices (`Settings.vue:77-96`). Frame: page 07 "Pairing code sheet". |
+| 4. Owner-goals ledger (stuck, in work, not started, dropped, done) | `GET /agentnet-panel/goals` (`src/net/asksPanel.ts:15`) | The "Your asks" section of the director's chat home only. Goals come from telegram (408 rows) and voice (18 rows), never from a chat, so no other chat has them. That count is from `sqlite3 -readonly ~/.local/share/agentnet/data/agentnet.db "SELECT source, COUNT(*) FROM owner_goals GROUP BY source"`. Open, doing and stuck goals are listed; done goals go under Earlier. The server's nudges to root do not change. |
+| 5. Nav badge count | `web/src/next/shell/nav.ts:27` (`Figures.asks`) | The director's Sidekick button badge adds open questions. The nav entry is removed. |
+| Aliases `#/waiting`, `#/pair` | `web/src/router.ts:27` | `#/asks` and `#/waiting` redirect to `#/agents?chat=<director>&work=home`. `#/pair?code=X` redirects to the current page with `pair=X`. |
+
+Remove `"asks"` from `PAGES` (`web/src/router.ts:3`), from the nav group (`nav.ts:6`) and from the labels and icons
+(`nav.ts:12`, `:17`). The director is the row with `director` set (CLAUDE.md rule 1), never the name "root".
+
+| # | Check | Command |
+|---|---|---|
+| A1 | `#/asks` and `#/waiting` resolve to the director's chat with `work=home`; `#/pair?code=AB12` keeps the page and adds `pair=AB12` | `bun test web/src/router.test.ts -t "asks retired"` |
+| A2 | No nav entry and no page "asks" | `bun test web/src/next/shell/layout.test.ts -t "no asks page"` |
+| A3 | The pairing sheet opens on any page for `pair=<code>` and Approve calls `decidePair` | `bun test web/src/next/pagekit/PairSheet.test.ts -t "pair sheet"` |
+| A4 | Your asks is drawn on the director's home and on no other chat's home | `bun test web/src/components/works/views/HomeView.test.ts -t "your asks"` |
+| A5 | Pairing still works end to end on a scratch service | `curl -s -X POST localhost:<scratch>/v1/pair/start` and then open `#/pair?code=<user_code>`, approve, and check that `GET v1/panel/devices` lists the device |
+
+Before and after, as a feature list: questions (page, then the Sidekick home); reports (page, then the director's chat);
+pairing (page, then a sheet on any page and Settings > Devices); goals ledger (page, then the director's Sidekick "Your
+asks"); badge (nav, then the Sidekick button); `#/asks`, `#/waiting` and `#/pair` (page, then redirects). Nothing is dropped.

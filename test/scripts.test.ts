@@ -16,6 +16,7 @@ function setup() {
   const f = fakeServer({
     "POST /api/v1/agentnet/spawn": () => json({ token_file: join(t, "t-2.token"), agent: "t-2#1", state: "starting" }, 201),
     "POST /api/v1/agentnet/agents/t-2/placement": () => json({}),
+    "POST /api/v1/agentnet/agents/t-2/launch": () => json({}),
   });
   servers.push(f);
   const run = async (extra: Record<string, string> = {}, args: string[] = [], cwd = REPO) => {
@@ -33,10 +34,15 @@ describe("spawn-agent.sh", async () => {
     const { t, log, f, run } = setup();
     const r = await run();
     expect(r.exitCode).toBe(0);
-    expect(f.calls.map((c) => c.path)).toEqual(["/api/v1/agentnet/spawn", "/api/v1/agentnet/agents/t-2/handover", "/api/v1/agentnet/agents/t-2/placement"]);
+    expect(f.calls.map((c) => c.path)).toEqual(["/api/v1/agentnet/spawn", "/api/v1/agentnet/agents/t-2/handover", "/api/v1/agentnet/agents/t-2/launch", "/api/v1/agentnet/agents/t-2/placement"]);
     expect(f.calls[0]!.headers.authorization).toBeUndefined();
-    expect(f.calls[2]!.body).toEqual({ tmux: "agentnet-t-2" });
-    expect(readFileSync(log, "utf8")).toContain("tmux new-session -d -s agentnet-t-2");
+    expect(f.calls[3]!.body).toEqual({ tmux: "agentnet-t-2" });
+    // the launch record (lifecycle spec 3.2): argv without the first prompt, the prompt apart, an env allowlist whose token is a file path
+    const rec = f.calls[2]!.body as { argv: string[]; first_prompt: string; cwd: string; env: Record<string, string>; files: string[]; tmux_session: string };
+    expect(rec.argv[0]).toBe("claude"); expect(rec.argv).toContain("--append-system-prompt-file"); expect(rec.argv).not.toContain(rec.first_prompt);
+    expect(rec.first_prompt).toContain("You are t-2"); expect(rec.tmux_session).toBe("agentnet-t-2"); expect(rec.files).toEqual([rec.argv[rec.argv.indexOf("--append-system-prompt-file") + 1]!]);
+    expect(rec.env).toMatchObject({ AGENTNET_AGENT: "t-2", AGENTNET_TOKEN_FILE: join(t, "t-2.token") }); expect(Object.keys(rec.env).every((k) => /^(AGENTNET_(AGENT|JOB|BOSS|URL|TOKEN_FILE|MOD)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_AUTO_COMPACT_WINDOW|LANG)$/.test(k))).toBe(true);
+    expect(readFileSync(log, "utf8")).toContain("tmux -L agentnet-t-2 new-session -d -s agentnet-t-2"); // its own socket (one tmux server per agent)
     const soul = readFileSync(join(t, "data", "run", "souls", "agentnet-t-2.md"), "utf8");
     expect(soul).toContain("background Bash call (run_in_background)");
     // Literal on purpose: the spawner must not leak the old Server OS tool path into the house rules.
@@ -52,7 +58,7 @@ describe("spawn-agent.sh", async () => {
     expect(f.calls[0]!.body).toMatchObject({ project: repo, project_default: false, brief, max_steps: 9 }); // README.md is named first and is not the brief
     expect(r.stderr).toContain("no plan set from " + brief); // the fake service sets no plan
     const far = await run({}, ["--brief", brief], t); // started outside any repo: the brief decides
-    expect(far.exitCode).toBe(0); expect(f.calls.at(-3)!.body).toMatchObject({ project: repo, brief });
+    expect(far.exitCode).toBe(0); expect(f.calls.at(-4)!.body).toMatchObject({ project: repo, brief });
   });
   test("a current folder outside any repo is refused, unless --project-ok or --project names it", async () => {
     const { t, f, run } = setup();
@@ -61,7 +67,7 @@ describe("spawn-agent.sh", async () => {
     const ok = await run({}, ["--project-ok"], t);
     expect(ok.exitCode).toBe(0); expect(f.calls[0]!.body).toMatchObject({ brief: null, project_default: true });
     const named = await run({}, ["--project", t], REPO);
-    expect(named.exitCode).toBe(0); expect(named.stderr).toContain("is not a git repo"); expect(f.calls.at(-3)!.body).toMatchObject({ project_default: false }); expect(realpathSync(String((f.calls.at(-3)!.body as { project: string }).project))).toBe(realpathSync(t));
+    expect(named.exitCode).toBe(0); expect(named.stderr).toContain("is not a git repo"); expect(f.calls.at(-4)!.body).toMatchObject({ project_default: false }); expect(realpathSync(String((f.calls.at(-4)!.body as { project: string }).project))).toBe(realpathSync(t));
   });
   test("pre-spawn check refuses", async () => {
     const { f, run } = setup();

@@ -34,7 +34,7 @@ describe("pick-model", () => {
   });
   test("AGENTNET_USAGE_FILE drives the mode", async () => {
     const f = join(tmp("an-usage-"), "usage.json");
-    const win = [{ key: "seven_day", pct: 85, resetsAt: Date.now() / 1000 + 3600, hours: 168 }];
+    const win = [{ key: "seven_day", pct: 85, resetsAt: Date.now() / 1000 + 100 * 3600, hours: 168 }]; // 100 h left: H 0.18 -> eco
     writeFileSync(f, JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: win } }));
     const r = await cli(["pick-model", "--role", "backend-1", "--scope", "3", "--novelty", "2", "--risk", "1"], { AGENTNET_USAGE_FILE: f });
     expect(r.out).toContain("mode=eco");
@@ -53,6 +53,40 @@ describe("pick-model", () => {
     expect(readFileSync(join(t, "x.jsonl"), "utf8").trim().split("\n")).toHaveLength(1);
     await cli(a, { AGENTNET_HOME: home, MODEL_ROUTING_LOG: join(t, "y.jsonl") });
     expect(existsSync(join(t, "y.jsonl"))).toBe(true);
+  });
+  describe("pace ratio modes", () => {
+    const base = ["pick-model", "--role", "backend-1", "--scope", "2", "--novelty", "1", "--risk", "0", "--no-log"];
+    // --windows key=<used %>/<hours left>: the same H = (stop - used) / (stop x hours_left / window_hours) the service shows
+    const CHECKS: [string, number, number, string, string][] = [
+      ["67% with 20.15 h left", 67, 20.15, "2.46", "normal"], ["day 1, 10%", 10, 144, "1.04", "normal"], ["day 3, 60%", 60, 96, "0.64", "eco"],
+      ["day 5, 60%", 60, 48, "1.29", "normal"], ["day 6, 80%", 80, 24, "1.11", "normal"], ["day 6.5, 92%", 92, 12, "0.44", "eco"],
+    ];
+    for (const [name, pct, left, h, mode] of CHECKS) test(`week, stop 95: ${name} -> H ${h} ${mode}`, async () => {
+      const r = await cli([...base, "--windows", `seven_day=${pct}/${left}`]);
+      expect(r.code).toBe(0); expect(r.out).toContain(`mode=${mode} `); expect(r.out).toContain(`pace=seven_day:${h}`);
+    });
+    test("careful sits between the cuts; the strictest window wins; both windows show in the audit line", async () => {
+      expect((await cli([...base, "--windows", "seven_day=50/84"])).out).toContain("mode=careful ");
+      const r = await cli([...base, "--windows", "five_hour=80/1,seven_day=10/120"]);
+      expect(r.out).toContain("mode=eco "); expect(r.out).toContain("pace=five_hour:0.79,seven_day:1.25"); // week: 85 / (95 x 120 / 168)
+    });
+    test("no hours left given: no pace to judge (normal, pace n/a); the stop line still blocks", async () => {
+      const r = await cli([...base, "--windows", "seven_day=80"]);
+      expect(r.out).toContain("mode=normal "); expect(r.out).toContain("pace=seven_day:n/a");
+      expect((await cli([...base, "--windows", "seven_day=96"])).code).toBe(2);
+      expect((await cli([...base, "--windows", "seven_day=94/0"])).out).toContain("mode=normal "); // reset now: no divide by zero
+    });
+    test("the cuts come from the config; the old fixed % lines are ignored and migrated", async () => {
+      const home = tmp("an-data-"); mkdirSync(join(home, "config"));
+      writeFileSync(join(home, "config", "model-routing.json"), JSON.stringify({ usage: { modes: { careful: { min_pct: { value: 5 } }, eco: { below_h: { value: 0.5 } } } } }));
+      expect((await cli([...base, "--windows", "seven_day=60/96"], { AGENTNET_HOME: home })).out).toContain("mode=careful "); // H 0.64: under 1.0, over the eco cut 0.5
+    });
+    test("--mode-json prints the mode, the cuts and each window's H for the service", async () => {
+      const r = await cli(["pick-model", "--mode-json", "--windows", "five_hour=10/2.5,seven_day=60/96"]);
+      const j = JSON.parse(r.out);
+      expect(j).toMatchObject({ mode: "eco", cuts: { careful: 1, eco: 0.8 }, stoppedBy: null });
+      expect(j.windows.map((w: any) => [w.key, w.mode, Math.round(w.h * 100) / 100])).toEqual([["five_hour", "normal", 1.79], ["seven_day", "eco", 0.64]]);
+    });
   });
   describe("per-window stop lines", () => {
     const base = ["pick-model", "--role", "backend-1", "--scope", "2", "--novelty", "1", "--risk", "0", "--no-log"];

@@ -24,6 +24,8 @@ export interface KindDef {
   /** JSON Schema of `data` for this kind; an answer that fails it is dropped */ schema: Record<string, unknown>;
   /** allowed values of the item's `state`; the first is the state a new line gets */ states?: string[];
   /** states that still need the owner (counted in the chip's questions) */ open?: string[];
+  /** the state the service gives an open line that no longer needs the owner (works/settle.ts); the model never gives it */ stale?: string;
+  /** "agent": an open line comes from an agent's message, never from the owner's own (a question the owner asks is no question for the owner) */ askedBy?: "agent";
   /** false: lines of this kind are written by the source itself, never by the model; default true */ extract?: boolean;
   /** sort order of the section in the panel; lower first */ order?: number;
   /** false: lines of this kind live in the source's own tab, not as a Status section or in the items list; default true */ section?: boolean;
@@ -53,8 +55,9 @@ export interface Source {
   frame?(frame: PictureInfo, io: SourceIO): Promise<{ tree: unknown | null; image: Bytes | null; sourceVersion?: string }>;
   boxes?(picture: PictureVersion, io: SourceIO): Promise<Box[]>;
   /** called once when an anchor of this source joins a chat to a work (also on the owner's Yes): read what the link holds
-   *  and add items or suggestions (a design link adds its frames). Any source may have it. */
-  attached?(workId: number, ref: Ref, io: SourceIO): Promise<void>;
+   *  and add items or suggestions (a design link adds its frames). Any source may have it. `track`: an agent named this link
+   *  for the work (work_draft link), so everything under it is tracked, not suggested. Answers the picture ids it stored. */
+  attached?(workId: number, ref: Ref, io: SourceIO, opts?: { track?: boolean }): Promise<{ pictures: number[]; error: string | null } | void>;
   /** one footer line about this work when something needs the owner's eye (source not reachable), else null */
   note?(workId: number): string | null;
   /** an app screen's element tree as boxes */ elements?(capture: Capture): Box[];

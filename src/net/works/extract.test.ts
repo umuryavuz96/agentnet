@@ -18,9 +18,9 @@ const chat = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/chat-20.jso
 /** The recorded answer for the fixture chat: what a good model returns for each message, given the batch it sees. */
 const RECORDED: Record<string, { kind: string; text: string; quote: string; state?: string; answers?: string }> = {
   m05: { kind: "decision", text: "Drop the password field; one-time codes only", quote: "drop the password field" },
-  m07: { kind: "question", text: "What colour should the primary button be?", quote: "What colour should the primary button be?", state: "open" },
+  m08: { kind: "question", text: "What colour should the primary button be?", quote: "What colour should the primary button be?", state: "open" },
   m11: { kind: "decision", text: "Error text sits inline under the field, no toast", quote: "the error text must sit under the field" },
-  m13: { kind: "question", text: "How long should the code stay valid?", quote: "How long should the code stay valid?", state: "open" },
+  m14: { kind: "question", text: "How long should the code stay valid?", quote: "How long should the code stay valid?", state: "open" },
   m17: { kind: "question", text: "Button colour: primary-500", quote: "Use primary-500 for the button", state: "answered", answers: "What colour" },
 };
 const RECORDED_DECISION_M17 = { kind: "decision", text: "The primary button uses primary-500", quote: "Use primary-500 for the button" };
@@ -110,11 +110,48 @@ describe("extract", () => {
     await extractChat(w.id, agent, chat.slice(0, 1), [chatSource, toy]);
     expect(currentItems(w.id).map((i) => [i.kind, i.data])).toEqual([["copy-change", { from: "Sign in", to: "Log in" }]]);
   });
+  test("an open question from the owner's own message is dropped; the owner's message may still answer one", async () => {
+    setLightCall(async () => ({ text: JSON.stringify({ items: [
+      { kind: "question", text: "owner asks the agent", from: "m01", state: "open" },
+      { kind: "question", text: "agent asks the owner", from: "m02", state: "open" },
+    ] }), tokens: 10 }));
+    const w = createWork("ABC-123", null);
+    const r = await extractChat(w.id, agent, chat.slice(0, 2), sources);
+    expect(currentItems(w.id).map((i) => i.text)).toEqual(["agent asks the owner"]);
+    expect(r.reasons).toEqual(["an open question comes from the agent, not the owner"]);
+    const open = currentItems(w.id)[0]!;
+    setLightCall(async () => ({ text: JSON.stringify({ items: [{ kind: "question", text: "answered", from: "m03", state: "answered", replaces: open.id }] }), tokens: 10 }));
+    await extractChat(w.id, agent, chat.slice(2, 3), sources);
+    expect(currentItems(w.id).map((i) => [i.text, i.state])).toEqual([["answered", "answered"]]);
+  });
   test("a failed model call stores nothing and is counted in the ledger as failed", async () => {
     setLightCall(async () => null);
     const w = createWork("ABC-123", null);
     const r = await extractChat(w.id, agent, chat.slice(0, 3), sources);
     expect(r.ok).toBe(false);
     expect(usageToday("works-").lastFailAt).not.toBeNull();
+  });
+});
+
+describe("work scope", () => {
+  test("work scoped prompt", async () => {
+    let sys = "";
+    setLightCall(async (a) => { sys = a.system; return { text: '{"items":[]}', tokens: 1 }; });
+    const w = createWork("Benchmark of the light models", null);
+    await extractChat(w.id, agent, chat.slice(0, 3), sources);
+    expect(sys).toContain("Benchmark of the light models");
+    expect(sys).toContain("Only list lines about this work");
+  });
+  test("label is speaker", async () => {
+    setLightCall(recorded);
+    const w = createWork("Login", null);
+    await extractChat(w.id, agent, chat, sources);
+    const items = currentItems(w.id);
+    expect(items.length).toBeGreaterThan(0);
+    for (const i of items) {
+      expect(i.ref.label).not.toBe(i.text);
+      const m = chat.find((x) => x.id === (i.ref.target as { item: string }).item)!;
+      expect(i.ref.label).toMatch(m.kind === "owner" ? /^you · \d\d:\d\d$/ : new RegExp(`^${agent} · \\d\\d:\\d\\d$`));
+    }
   });
 });

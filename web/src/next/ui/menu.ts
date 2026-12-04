@@ -8,6 +8,14 @@ export interface MenuItem {
   checked?: boolean;
   /** a hairline above this item */
   sep?: boolean;
+  /** a small label above this item (a group's name) */
+  group?: string;
+  /** a muted word at the right (a status) */
+  hint?: string;
+  /** the row of what is on screen: a quiet fill, no tick */
+  current?: boolean;
+  /** the tool's logo at the left */
+  tool?: string | null;
   run: () => void;
 }
 /** The next enabled item from i in direction d (wraps); -1 when none is enabled. */

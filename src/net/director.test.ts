@@ -194,6 +194,17 @@ describe("director modes", () => {
     startDirector(w, run, all, () => false, { mode: "adopt", root });
     expect(calls[0]![5]).toBe(w);
   });
+  test("clean mode trusts the folder the owner picked, not only the director's home", () => {
+    const root = mkdtempSync(join(tmpdir(), "dirtrust-")), w = mkdtempSync(join(tmpdir(), "picked-")), cfgDir = mkdtempSync(join(tmpdir(), "cc-"));
+    const was = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = cfgDir;
+    try {
+      writeFileSync(join(cfgDir, ".claude.json"), "{}");
+      expect(startDirector(w, () => ({ status: 0 }), all, () => false, { mode: "clean", root }).ok).toBe(true);
+      const j = JSON.parse(readFileSync(join(cfgDir, ".claude.json"), "utf8")) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> };
+      expect(j.projects?.[w]?.hasTrustDialogAccepted).toBe(true);
+      expect(j.projects?.[join(root, "director")]?.hasTrustDialogAccepted).toBe(true);
+    } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
+  });
   test("killScanSession kills only when the marker matches tmux session_created", () => {
     const root = mkdtempSync(join(tmpdir(), "scanm-"));
     const mk = (created: string, log: string[]) => ({ run: (a: string[]) => { log.push(a[0]!); return { code: 0, out: a[0] === "display-message" ? created : "" }; } });

@@ -4,9 +4,12 @@
 # (missing/invalid -> built-in defaults + warning).
 # Usage: pick-model.sh --role <web-dev-1|backend|qa|...> --scope 1-5 --novelty 1-3 --risk 0-3
 #          [--expect low|normal|high] [--ask "<the owner's words>"] [--explicit haiku|sonnet|opus|fable]
-#          [--usage <pct>] [--windows five_hour=<pct>,seven_day=<pct>] [--job "<text>"] [--no-log]
+#          [--usage <pct>] [--windows five_hour=<pct>[/<hours left>],seven_day=<pct>[/<hours left>]] [--job "<text>"] [--no-log]
 #        pick-model.sh --write-default-config     (writes the defaults file if it does not exist)
-# Prints: mode=<m> model=<alias> effort=<level> score=<n> usage=<pct> reason=<short>   (warnings on stderr)
+#        pick-model.sh --mode-json [--windows ...] (prints the usage mode and each window's pace ratio H as JSON; the service reads it)
+# Usage mode: per window H = (stop - used%) / (stop x hours_left / window_hours); H = 1 is exactly on pace to reach the stop line at the reset.
+#   used >= stop -> reserve; H < usage.modes.eco.below_h (0.8) -> eco; H < usage.modes.careful.below_h (1.0) -> careful; else normal. The strictest window wins.
+# Prints: mode=<m> model=<alias> effort=<level> score=<n> usage=<pct> pace=<window>:<H>,... reason=<short>   (warnings on stderr)
 # Exit: 0 ok, 1 bad input, 2 blocked (reserve mode, no override file).
 PICK_MODEL_DIR=$(cd "$(dirname "$0")" && pwd) && export PICK_MODEL_DIR
 exec /usr/bin/env python3 - "$@" <<'PY'
@@ -41,7 +44,7 @@ def validate(c):
     m = [b["max_score"] for b in V(c["bands"])]
     assert m[-1] is None and all(isinstance(x, int) for x in m[:-1]) and m[:-1] == sorted(m[:-1])
     mo = c["usage"]["modes"]
-    assert V(mo["careful"]["min_pct"]) < V(mo["eco"]["min_pct"])
+    assert 0 < V(mo["eco"]["below_h"]) < V(mo["careful"]["below_h"])
     for w in WINDOWS: assert isinstance(V(mo["reserve"][w]), int) and LINE_MIN <= V(mo["reserve"][w]) <= LINE_MAX
     for r in c["roles"].values(): assert isinstance(r["points"], int) and r.get("min_model", "") in MODELS + [""]
 
@@ -51,8 +54,13 @@ def clamp_line(x):
     except (TypeError, ValueError): return LINE_DEFAULT
 
 def migrate(raw):
-    """An old config has one reserve.min_pct: it becomes the line of both windows."""
-    r = ((raw.get("usage") or {}).get("modes") or {}).get("reserve")
+    """An old config has one reserve.min_pct: it becomes the line of both windows. The old careful/eco min_pct lines and the pace block are dropped: the H cuts replace them."""
+    u = raw.get("usage") or {}
+    u.pop("pace", None)
+    for m in ("careful", "eco"):
+        c = (u.get("modes") or {}).get(m)
+        if isinstance(c, dict): c.pop("min_pct", None)
+    r = (u.get("modes") or {}).get("reserve")
     if isinstance(r, dict) and "min_pct" in r:
         old = clamp_line(V(r.pop("min_pct")))
         for w in WINDOWS: r.setdefault(w, old)
@@ -77,7 +85,7 @@ def stop_lines(cfg):
     return {w: V(cfg["usage"]["modes"]["reserve"][w]) for w in WINDOWS}, "config"
 
 def live_windows(cfg):
-    """{key: (pct, resets_at, hours)} from the file in AGENTNET_USAGE_FILE. Off (empty) when the variable is unset."""
+    """{key: (pct, hours_left or None, window_hours)} from the file in AGENTNET_USAGE_FILE. Off (empty) when the variable is unset."""
     f = os.environ.get("AGENTNET_USAGE_FILE")
     if not f: return {}, "none"
     now = time.time()
@@ -85,10 +93,41 @@ def live_windows(cfg):
     try:
         l = json.load(open(H(f)))["last"]
         if now - l["fetchedAt"] >= V(cfg["usage"]["stale_hours"]) * 3600: return {}, "none(stale)"
-        ws = {w["key"]: (w["pct"], w.get("resetsAt"), w.get("hours") or hours(w["key"])) for w in l.get("windows", [])}
+        ws = {w["key"]: (w["pct"], (float(w["resetsAt"]) - now) / 3600 if w.get("resetsAt") else None, w.get("hours") or hours(w["key"])) for w in l.get("windows", [])}
     except Exception: return {}, "none(unreadable)"
-    ws = {k: v for k, v in ws.items() if k in ("five_hour", "seven_day") and not (v[1] and float(v[1]) < now)}
+    ws = {k: v for k, v in ws.items() if k in ("five_hour", "seven_day") and not (v[1] is not None and v[1] < 0)}
     return ws, "file"
+
+H_MAX = 99.0  # H when no time is left: the window is about to reset, so any room under the stop line is fine
+def pace_mode(ws, lines, cuts, drive="max"):
+    """The one place the usage mode is worked out (the service calls this script with --mode-json).
+    ws {key: (pct, hours_left or None, window_hours)}; lines {key: stop %}; cuts (careful_below_h, eco_below_h).
+    Per window H = (stop - used) / (stop x hours_left / window_hours). Edge cases:
+      used >= stop          -> reserve, whatever the time left (every window, also one `drive` leaves out)
+      no hours left (None)  -> no pace to judge: H is None and the window is normal; only its stop line applies
+      hours left <= 0       -> H = H_MAX (normal); hours left above the window length count as the whole window
+    Only the windows `drive` names (max = both) set careful and eco; the strictest of them wins."""
+    order = ["normal", "careful", "eco", "reserve"]
+    out = []
+    for k in WINDOWS:
+        if k not in ws: continue
+        pct, left, hrs = ws[k]; stop = lines[k]
+        h = None; at_c = at_e = None; m = "normal"
+        if left is not None:
+            left = max(0.0, min(float(left), float(hrs)))
+            share = left / hrs
+            h = H_MAX if stop * share <= 0 else min(H_MAX, (stop - pct) / (stop * share))
+            at_c, at_e = (max(0.0, stop * (1 - c * share)) for c in cuts)
+        if pct >= stop: m = "reserve"
+        elif h is not None and (drive == "max" or drive == k): m = "eco" if h < cuts[1] else "careful" if h < cuts[0] else "normal"
+        out.append({"key": k, "pct": pct, "hoursLeft": left, "stop": stop, "h": h, "mode": m, "carefulAt": at_c, "ecoAt": at_e})
+    mode = max((w["mode"] for w in out), key=order.index, default="normal")
+    return {"mode": mode, "windows": out, "cuts": {"careful": cuts[0], "eco": cuts[1]},
+            "stoppedBy": next((w["key"] for w in out if w["mode"] == "reserve"), None)}
+
+def pace_text(res):
+    """pace=five_hour:1.79,seven_day:0.64 (n/a where the window has no time left to judge)."""
+    return ",".join(w["key"] + ":" + ("n/a" if w["h"] is None else f"{w['h']:.2f}") for w in res["windows"]) or "none"
 
 p = argparse.ArgumentParser(prog="pick-model.sh")
 p.add_argument("--write-default-config", action="store_true")
@@ -96,7 +135,8 @@ p.add_argument("--role"); p.add_argument("--scope", type=int, choices=range(1, 6
 p.add_argument("--novelty", type=int, choices=range(1, 4)); p.add_argument("--risk", type=int, choices=range(0, 4))
 p.add_argument("--expect", choices=["low", "normal", "high"]); p.add_argument("--ask", default="")
 p.add_argument("--explicit", choices=MODELS); p.add_argument("--usage", type=float)
-p.add_argument("--windows", default="", help="five_hour=<pct>,seven_day=<pct>: per-window usage, each checked against its own stop line")
+p.add_argument("--windows", default="", help="five_hour=<pct>[/<hours left>],seven_day=<pct>[/<hours left>]: per-window usage and time left, each checked against its own stop line and pace")
+p.add_argument("--mode-json", action="store_true", help="print the usage mode and each window's pace ratio H as JSON, then exit")
 p.add_argument("--job", default=""); p.add_argument("--no-log", action="store_true")
 p.add_argument("--facts", default="", help="where scope/novelty/risk/ask came from (the service's brief reading), shown in the reason")
 try: a = p.parse_args(sys.argv[1:])
@@ -106,6 +146,31 @@ if a.write_default_config:
     if os.path.exists(CFG): print(f"exists: {CFG}"); sys.exit(0)
     os.makedirs(os.path.dirname(CFG), exist_ok=True)
     json.dump(DEFAULTS, open(CFG, "w"), indent=2); print(f"wrote {CFG}"); sys.exit(0)
+def gather(cfg):
+    """(windows, source, usage %) from --windows / --usage, else the live usage file. A window is (pct, hours_left or None, window_hours)."""
+    flag_ws = {}
+    for part in filter(None, a.windows.split(",")):
+        k, _, v = part.partition("=")
+        if k.strip() not in WINDOWS:
+            print(f"--windows: unknown window '{k}', known: {', '.join(WINDOWS)}", file=sys.stderr); sys.exit(1)
+        pct, _, left = v.partition("/")
+        try: flag_ws[k.strip()] = (float(pct), float(left) if left else None, 5 if k.strip() == "five_hour" else 168)
+        except ValueError: print(f"--windows: bad percent '{v}'", file=sys.stderr); sys.exit(1)
+    if flag_ws: return flag_ws, "flag", (max(v[0] for v in flag_ws.values()) if a.usage is None else a.usage)
+    if a.usage is not None: return {}, "flag", a.usage
+    ws, usrc = live_windows(cfg)
+    pick = V(cfg["usage"]["window"])
+    sel = ws if pick == "max" else {k: v for k, v in ws.items() if k == pick}
+    return ws, usrc, max((v[0] for v in sel.values()), default=0.0)
+
+def cuts_of(cfg): return (float(V(cfg["usage"]["modes"]["careful"]["below_h"])), float(V(cfg["usage"]["modes"]["eco"]["below_h"])))
+
+if a.mode_json:
+    cfg = load_cfg(); lines, lsrc = stop_lines(cfg); ws, usrc, usage = gather(cfg)
+    res = pace_mode(ws, lines, cuts_of(cfg), V(cfg["usage"]["window"]))
+    print(json.dumps({**res, "usage": usage, "source": usrc, "stop": lines, "stopSource": lsrc, "pace": pace_text(res)}))
+    for w in warns: print(w, file=sys.stderr)
+    sys.exit(0)
 if None in (a.role, a.scope, a.novelty, a.risk):
     print("need --role --scope --novelty --risk", file=sys.stderr); sys.exit(1)
 
@@ -121,41 +186,17 @@ ask = a.ask.lower()
 has = lambda words: any(re.search(r"\b" + re.escape(w) + r"\b", ask) for w in words)
 expect = a.expect or ("high" if has(V(cfg["expect_keywords"]["high"])) else "low" if has(V(cfg["expect_keywords"]["low"])) else "normal")
 # a model counts only when asked for ("use opus", "on fable", "with sonnet"), never in "other model than the opus builder"
-explicit = a.explicit or next((m for m in MODELS if re.search(r"\b(?:use|using|on|with|in)\s+" + m + r"\b", ask)
-                               and not re.search(r"\b(?:than|not|except)\s+(?:the\s+)?" + m + r"\b", ask)), None)
+# a sentence that ends in "?" is a question or a complaint ("you run it with haiku ?really"), not a request: it names no model
+req_ask = " ".join(x for x in re.findall(r"[^.!?\n]*[.!?\n]|[^.!?\n]+$", ask) if not x.endswith("?"))
+explicit = a.explicit or next((m for m in MODELS if re.search(r"\b(?:use|using|on|with|in)\s+" + m + r"\b", req_ask)
+                               and not re.search(r"\b(?:than|not|except)\s+(?:the\s+)?" + m + r"\b", req_ask)), None)
 
-# usage -> mode
-pace_note = ""
+# usage -> mode: the pace ratio H per window (pace_mode above); a bare --usage number has no window and no time, so only the stop line applies
 lines, lsrc = stop_lines(cfg)
-flag_ws = {}
-for part in filter(None, a.windows.split(",")):
-    k, _, v = part.partition("=")
-    if k.strip() not in WINDOWS:
-        print(f"--windows: unknown window '{k}', known: {', '.join(WINDOWS)}", file=sys.stderr); sys.exit(1)
-    try: flag_ws[k.strip()] = (float(v), None, 5 if k.strip() == "five_hour" else 168)
-    except ValueError: print(f"--windows: bad percent '{v}'", file=sys.stderr); sys.exit(1)
-if flag_ws: ws, usrc = flag_ws, "flag"; usage = max(v[0] for v in ws.values()) if a.usage is None else a.usage
-elif a.usage is not None: usage, usrc, ws = a.usage, "flag", {}
-else:
-    ws, usrc = live_windows(cfg)
-    pick = V(cfg["usage"]["window"])
-    sel = ws if pick == "max" else {k: v for k, v in ws.items() if k == pick}
-    usage = max((v[0] for v in sel.values()), default=0.0)
-order = ["normal", "careful", "eco", "reserve"]
-# each window stops at its own line; a bare --usage number has no window, so it meets the lower line
-stopped = next((k for k in WINDOWS if k in ws and ws[k][0] >= lines[k]), None)
-if stopped is None and not ws and a.usage is not None and usage >= min(lines.values()): stopped = "usage"
-mode = ("reserve" if stopped else "eco" if usage >= V(MO["eco"]["min_pct"])
-        else "careful" if usage >= V(MO["careful"]["min_pct"]) else "normal")
-pc = cfg["usage"]["pace"]
-if V(pc["enabled"]) and mode in ("normal", "careful", "eco") and usrc != "flag":
-    for k, (pct, resets, hrs) in ws.items():
-        if not resets: continue
-        elapsed = 1 - (float(resets) - time.time()) / (hrs * 3600)
-        if elapsed >= V(pc["min_elapsed"]) and pct / elapsed >= V(pc["projected_pct"]):
-            new = order[min(order.index(mode) + 1, 2)]  # pace never triggers reserve
-            if new != mode: pace_note = f"pace:{k} {pct:g}% at {elapsed:.0%} of window -> {pct/elapsed:.0f}% projected"; mode = new
-            break
+ws, usrc, usage = gather(cfg)
+res = pace_mode(ws, lines, cuts_of(cfg), V(cfg["usage"]["window"]))
+mode, stopped, pace = res["mode"], res["stoppedBy"], pace_text(res)
+if stopped is None and not ws and a.usage is not None and usage >= min(lines.values()): mode, stopped = "reserve", "usage"
 override = bool(os.environ.get("AGENTNET_USAGE_OVERRIDE")) and os.path.exists(OVERRIDE) and time.time() - os.path.getmtime(OVERRIDE) < 7200
 eco = mode == "eco" or (mode == "reserve" and override)
 
@@ -166,7 +207,6 @@ band = next(b for b in V(cfg["bands"]) if b["max_score"] is None or score <= b["
 model, effort = band["model"], band["effort"]
 notes = [f"scope{a.scope} nov{a.novelty} risk{a.risk} {rname}{R['points']:+d} expect:{expect}"]
 if a.facts: notes.append(a.facts)
-if pace_note: notes.append(pace_note)
 lower = lambda e, n: EFFORTS[max(0, EFFORTS.index(e) - n)]
 idx = MODELS.index
 F = cfg["floors"]
@@ -225,13 +265,13 @@ if eco:
                  "for checkable work run low first and re-run only failures higher")
 
 reason = "; ".join(notes)
-print(f"mode={mode} model={model} effort={effort} score={score} usage={usage:g} reason={reason}")
+print(f"mode={mode} model={model} effort={effort} score={score} usage={usage:g} pace={pace} reason={reason}")
 for w in warns: print(w, file=sys.stderr)
 if not a.no_log:
     log = H(os.environ.get("MODEL_ROUTING_LOG") or os.path.join(AGH, "logs", "model-routing.jsonl")); os.makedirs(os.path.dirname(log), exist_ok=True)
     with open(log, "a") as fh:
         fh.write(json.dumps({"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-            "agent": a.role, "job": a.job, "mode": mode, "usage": usage, "usage_src": usrc,
+            "agent": a.role, "job": a.job, "mode": mode, "usage": usage, "pace": pace, "usage_src": usrc,
             "inputs": {"role": rname, "scope": a.scope, "novelty": a.novelty, "risk": a.risk, "expect": expect,
                        "explicit": explicit, "ask": a.ask, "facts": a.facts},
             "routed": routed, "model": model, "effort": effort, "score": score, "status": status,

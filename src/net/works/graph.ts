@@ -13,6 +13,7 @@ import { addWorksDdl } from "./schema";
 export type * from "./graphTypes";
 import { emitWork } from "./status";
 import { ensureSchema, workById, workFolder } from "./store";
+import { registerTabCount } from "./views";
 
 // ---------- plan check ----------
 const NAME = /^[A-Za-z_$][\w$.]{0,79}$/;
@@ -162,6 +163,13 @@ const lastActual = (workId: number): FullGraph | null => {
   const r = db().query("SELECT json FROM work_graphs WHERE work_id = ? AND role = 'actual' ORDER BY id DESC LIMIT 1").get(workId) as { json: string } | null;
   return r ? JSON.parse(r.json) : null;
 };
+
+// the Code tab shows how many differences the last read code has from the approved plan, red when there are any
+registerTabCount("graph", (workId) => {
+  const plan = approvedPlan(workId), actual = plan ? lastActual(workId) : null;
+  const n = plan && actual ? diffGraph(plan.graph, actual).items.length : 0;
+  return n ? { count: String(n), tone: "bad" } : null;
+});
 
 const attached = (workId: number, agentId: string) =>
   !!db().query("SELECT 1 FROM work_chats WHERE work_id = ? AND agent_id = ?").get(workId, agentId);

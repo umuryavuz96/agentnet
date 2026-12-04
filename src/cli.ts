@@ -18,6 +18,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   council <project> <team> "<job>" "<name=angle,...>" "<roles>" [--go] [--ask T]   plan a council team (spawn it with --go)
   install-hooks [--write] [--target <file>]   print the triage hook snippet; --write merges it into $AGENTNET_HOME/claude/base/settings.json (backup first)
   plan-spawn --job TEXT [--project DIR] [--role R] ...   where a new agent would land (name, boss, team, model, soul); changes nothing
+  spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
@@ -503,6 +504,12 @@ async function main(): Promise<number> {
       const r = preAnswerProject(dir, i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
       if (r.error) { console.error(`agentnet: trust: ${r.error}`); return 1; }
       console.log(r.changed.length ? `trusted ${dir}; mcp enabled: ${r.enabled.join(",") || "-"}; disabled: ${r.disabled.join(",") || "-"}` : `${dir}: nothing to change`);
+      return 0;
+    }
+    case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
+      const { spawnSettings } = await import("./net/channelPlugins");
+      const j = spawnSettings(undefined, !rest.includes("--no-thinking"));
+      if (j) console.log(j);
       return 0;
     }
     case "status": return status();

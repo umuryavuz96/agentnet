@@ -60,6 +60,10 @@ describe("title and icon", () => {
     expect(await read("https://example.org/in")).toEqual({ freshMs: KEEP_MS });
     expect(w.read.some((u) => u.includes("192.168"))).toBe(false);
   });
+  test("a known host's placeholder title is no title", async () => {
+    const w = web({ "https://claude.ai/artifact/9uDZriEog5pMuDSUNgGcFB": page("<title>Claude Artifact</title>"), "https://claude.ai/": page("<title>Claude</title>") });
+    expect(await linkReader(w.get, () => 0)("https://claude.ai/artifact/9uDZriEog5pMuDSUNgGcFB")).toEqual({ freshMs: KEEP_MS });
+  });
   test("no title from a file that is not a page, no icon from a page that is not a picture", async () => {
     const w = web({ "https://example.com/f.txt": page("<title>x</title>", "text/plain"), "https://example.com/favicon.ico": page("<html>not found</html>", "image/x-icon") });
     expect(await linkReader(w.get, () => 0)("https://example.com/f.txt")).toEqual({ freshMs: KEEP_MS });

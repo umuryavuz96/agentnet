@@ -15,7 +15,7 @@ test("old bookmarks and deep links stay old: asks codes, pairing, the 3D office,
     expect(startMode(h)).toBe("old");
     expect(landing(h, "old")).toEqual(old(h));
   }
-  expect(parseHash("#/pair?code=BCDF-GHJK")).toEqual({ page: "asks", query: { code: "BCDF-GHJK" } });
+  expect(parseHash("#/pair?code=BCDF-GHJK")).toEqual({ page: "agents", query: { pair: "BCDF-GHJK" } });
 });
 test("old-prefixed addresses open the old page", () => {
   for (const h of ["#/old", "#/old/office", "#/old/asks/pairing", "#/old/settings/devices", ...PAGES.map((p) => `#/old/${p}`)]) {
@@ -23,7 +23,7 @@ test("old-prefixed addresses open the old page", () => {
     expect(landing(h, "next")).toEqual(old(h));
   }
   expect(parseHash("#/old/office")).toEqual({ page: "agents", query: { view: "3d" } });
-  expect(parseHash("#/old/asks/pairing?code=X")).toEqual({ page: "asks", query: { code: "X" } });
+  expect(parseHash("#/old/asks/pairing?code=X")).toEqual({ page: "agents", query: { pair: "X" } });
 });
 test("a chat's own window opens under #/next/chat", () => {
   for (const h of ["#/next/chat/a%20b", "#/next/chat/a%20b?tab=terminal", "#/next/chat/root"]) {

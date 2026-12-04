@@ -4,6 +4,7 @@
 // `Source.refKinds` (design-node and crop from the design source, code-node from the code source). No `if (kind === ...)` chain.
 import type { Ref } from "./model";
 import type { Resolved, Source } from "../sources/types";
+import { SOURCES } from "../sources/index";
 import { grantRef, refById } from "./store";
 
 export interface RefKindDef {
@@ -14,6 +15,7 @@ export interface RefKindDef {
   resolve?(ref: Ref): Promise<Resolved & { current?: { versionId: string; rect: { x: number; y: number; w: number; h: number } | null; changed: boolean } }>;
   /** the label when the ref cannot be resolved */ fallbackLabel?(ref: Ref): string;
   /** makes the crop file of a picture ref when it is made; returns the stored path */ makeCrop?(ref: Ref): Promise<string | null>;
+  /** what the agent needs beside the ids in the prompt block (a frame's name and picture path, a box's name and kind) */ details?(ref: Ref): Record<string, unknown>;
 }
 
 export const CORE_REF_KINDS: RefKindDef[] = [
@@ -33,14 +35,14 @@ export function refKinds(sources: Source[]): Map<string, RefKindDef> {
 
 export const REFS_OPEN = "<agentnet-refs>\n", REFS_CLOSE = "\n</agentnet-refs>";
 /** One structured block for the agent: per reference its kind, work, source ids, quote or rectangle, node, version and crop file.
- *  Writes a grant per reference, so `ref_get` answers this agent. Unknown ids are skipped; none known gives null. */
-export function refsBlock(ids: string[], agentId: string): string | null {
+ *  A kind's `details` adds its own fields (a box's name and kind). Writes a grant per reference, so `ref_get` answers this agent. Unknown ids are skipped; none known gives null. */
+export function refsBlock(ids: string[], agentId: string, kinds = refKinds(SOURCES)): string | null {
   const list = ids.map(refById).filter((r) => r !== null).map((r) => {
     grantRef(r.id, agentId);
     const s = r.selector;
     return { id: r.id, kind: r.kind, work: r.workId, source: r.source, target: r.target,
       ...(s?.type === "quote" ? { quote: s.exact } : s?.type === "rect" ? { rect: { x: s.x, y: s.y, w: s.w, h: s.h, of: s.of } } : s?.type === "node" ? { node: s.nodeId } : s?.type === "lines" ? { lines: { from: s.from, to: s.to } } : {}),
-      ...(r.version ? { version: r.version.id } : {}), ...(r.cropPath ? { crop: r.cropPath } : {}), label: r.label };
+      ...(r.version ? { version: r.version.id } : {}), ...(r.cropPath ? { crop: r.cropPath } : {}), ...kinds.get(r.kind)?.details?.(r), label: r.label };
   });
   return list.length ? REFS_OPEN + JSON.stringify(list) + REFS_CLOSE : null;
 }

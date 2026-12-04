@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+**Sidekick: design and code**
+
+- A work has a Design tab and a Code tab. An agent can link design frames (a Figma link or a screenshot) and a code plan to a work. You see the frames and the plan in the panel, and you can mark a part of a frame to refer to it.
+- The agent on a work reads the design back: the frames with their pictures, the marked boxes and the plan. A box you refer to reaches the agent with a crop of the picture. The agent gets one message when you change a frame and one more when the boxes of a screenshot are marked.
+- A frame shows whether its boxes are marked yet. A link that fails changes nothing on the work. Closing a work marks it done.
+- The Sidekick home, a work, a draft and the Questions page have a new look: tiles, dates such as "3 Dec", and clear states for a message that waits, one you pick up and one you refer to. Tickets show their type. Needs you lists only the asks that are still open.
+
+**Works page**
+
+- The Works page has filters, Open, Built and Last columns, groups, and the work panel beside the list.
+
+**Map**
+
+- Background work (shells, monitors and subagents) shows on the map tray for every agent, including the director. The tray links leave the card from the right place, and the green pulsing line is gone.
+- Agents that are gone leave the cards and the live chip after a while. Closed and failed agents fold into one Closed row.
+
+**Battery**
+
+- Endless animation runs only while the window is visible and has focus, so a background window no longer uses power.
+
+**Chat**
+
+- A work chip stays on one line in a narrow chat.
+
+**Agents and routing**
+
+- Every agent reads one agentnet manual before its first reply. It is made from the list of tools, so it always matches what agents can do. A new `capabilities` tool tells an agent which tools it has and when to use each.
+- Agents write in plain, short sentences (Simplified Technical English).
+- Routing picks how much to spend from your usage pace in each window, not from fixed lines. An unmatched code job no longer gets a wrong role.
+- Spawn fixes: a new agent gets its job, goal and brief text in its first prompt, and the spawn tool starts agents the same way the command line does. The director opens fresh and says which folder it uses on first start.
+
 ## 0.8.7
 
 **Sidekick panel**

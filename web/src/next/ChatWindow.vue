@@ -12,6 +12,7 @@ import { openChatWindow } from "./chat/windows";
 import { useDesktop } from "./desktop";
 import StopKey from "./agents/StopKey.vue";
 import RestartSheet from "./agents/RestartSheet.vue";
+import StopSheet from "./agents/StopSheet.vue";
 import BannerStack from "../ui/BannerStack.vue";
 
 let stopNet: (() => void) | undefined, stopUsage: (() => void) | undefined;
@@ -38,6 +39,7 @@ watch(() => shell.chat, (c) => { if (c) { shell.chat = null; if (agent.value !==
     <div v-if="agent" class="win"><ChatPane :key="agent" :agent="agent" place="window" @close="closeWindow" /></div>
     <StopKey :window-agent="agent || null" />
     <RestartSheet />
+    <StopSheet />
   </div>
 </template>
 

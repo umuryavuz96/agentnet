@@ -131,3 +131,17 @@ describe("tool schema", () => {
     expect(reg.match(/const WORK_KINDS: /g)?.length).toBe(1);
   });
 });
+
+describe("tool", () => {
+  test("meta tool", async () => {
+    const ok = await tool({ op: "open", kind: "tickets", title: "Release tickets", items: [{ id: "t1", title: "Cut 0.8.8" }], meta: { project: "ABC", tool: "jira" } });
+    expect(ok.status).toBe(200);
+    const bad = await tool({ op: "open", kind: "text", title: "Reply", body: "Thanks", meta: { tool: "myspace" } });
+    expect(bad.status).toBe(400);
+    const e = await bad.json() as { errors: { path: string; message: string }[] };
+    expect(e.errors[0]!.path).toBe("meta.tool");
+    expect(e.errors[0]!.message).toContain("jira");
+    expect(e.errors[0]!.message).toContain("x");
+    expect(count()).toBe(1);
+  });
+});

@@ -3,11 +3,14 @@
 // enabled sources' kinds plus the work's open items. Each answered item must pass its kind's schema and name a message of
 // the batch; anything else is dropped and counted. A bad answer is never half-stored. No cap (owner answer Q5).
 import { redactText } from "../feed";
+import { jobsOf } from "../jobs";
 import { askLight } from "../lightModel";
+import { get } from "../store";
 import type { AnchorItem, KindDef, Source } from "../sources/types";
 import { emitWork } from "./status";
 import type { Item, Ref } from "./model";
 import { addItem, currentItems, workById } from "./store";
+import { jobsOfWork } from "./workJobs";
 
 export const BATCH_ITEMS = 8, BATCH_CHARS = 8_000, ITEM_CHARS = 2_000;
 export const FEATURE = "works-extract";
@@ -18,9 +21,12 @@ const kindsOf = (sources: Source[]): KindDef[] => {
 };
 
 /** The system prompt: the kinds of every enabled source (id, meaning, schema of `data`, states). */
-export function buildSystem(sources: Source[]): string {
-  const kinds = kindsOf(sources).map((k) => `- ${k.id}: ${k.meaning}${k.states ? ` States: ${k.states.join(", ")}.` : ""} data schema: ${JSON.stringify(k.schema)}`);
-  return `You read a slice of a work chat between the owner and an agent and list what the work tracks.
+export function buildSystem(sources: Source[], scope?: { title: string; goals: string[] }): string {
+  const kinds = kindsOf(sources).map((k) => `- ${k.id}: ${k.meaning}${k.states ? ` States: ${k.states.filter((s) => s !== k.stale).join(", ")}.` : ""} data schema: ${JSON.stringify(k.schema)}`);
+  // the work this read is for (docs/plans/sidekick-architecture.md 15.3): a chat talks about many tasks, the work is one
+  const about = scope ? `\nThe work: "${redactText(scope.title)}".${scope.goals.length ? ` Its jobs: ${scope.goals.map((g) => `"${redactText(g).slice(0, 200)}"`).join("; ")}.` : ""}
+Only list lines about this work. A message about another task gives no line.` : "";
+  return `You read a slice of a work chat between the owner and an agent and list what the work tracks.${about}
 Reply with JSON only: {"items":[{"kind":"<kind>","text":"<one short line>","from":"<message id>","quote":"<exact words from that message>","data":{},"state":"<state>","replaces":<open item number>}]}
 Kinds:
 ${kinds.join("\n")}
@@ -29,6 +35,8 @@ A line already in the open list is not listed again. When a message answers or c
 Give "state" only for kinds that have states. Reply {"items":[]} when nothing counts.`;
 }
 
+/** A line's source chip names who said it and when, never the line again (its text is drawn once: 15.4). */
+const HM = (t: number) => new Date(t).toTimeString().slice(0, 5);
 const line = (i: AnchorItem) => `[${i.id}] ${i.kind}: ${redactText(i.text).slice(0, ITEM_CHARS)}`;
 function buildInput(batch: AnchorItem[], open: Item[]): string {
   const o = open.length ? open.map((i) => `#${i.id} ${i.kind} ${i.state ?? ""}: ${i.text}`.replace("  ", " ")).join("\n") : "(none)";
@@ -65,7 +73,8 @@ export interface ExtractResult { stored: Item[]; dropped: number; /** why each d
 async function extractBatch(workId: number, agent: string, batch: AnchorItem[], sources: Source[]): Promise<ExtractResult> {
   const kinds = new Map(kindsOf(sources).map((k) => [k.id, k]));
   const open = currentItems(workId).filter((i) => i.state !== null && (kinds.get(i.kind)?.open ?? []).includes(i.state));
-  const ans = await askLight({ feature: FEATURE, system: buildSystem(sources), input: buildInput(batch, open), workId });
+  const w = workById(workId), goals = jobsOfWork(workId).map((j) => { const s = get(j.agentId); return s ? jobsOf(s).find((x) => x.id === j.jobId)?.goal ?? null : null; }).filter((g): g is string => !!g);
+  const ans = await askLight({ feature: FEATURE, system: buildSystem(sources, w ? { title: w.title, goals } : undefined), input: buildInput(batch, open), workId });
   if (!ans) return { stored: [], dropped: 0, reasons: [], calls: 1, tokens: 0, ok: false };
   const p = parse(ans.text);
   if (!p) return { stored: [], dropped: 1, reasons: ["answer is not JSON with items"], calls: 1, tokens: ans.tokens, ok: true };
@@ -78,7 +87,8 @@ async function extractBatch(workId: number, agent: string, batch: AnchorItem[], 
     const data = a?.data ?? {};
     const why = !k ? `unknown kind ${String(a?.kind)}` : typeof a.text !== "string" || !a.text.trim() ? "no text"
       : typeof a.from !== "string" || !ids.has(a.from) ? `message ${String(a.from)} not in the batch` : !fits(data, k.schema) ? "data fails the schema"
-      : a.state != null && !(k.states ?? []).includes(a.state) && k.states ? `state ${a.state}` : a.replaces != null && current.get(a.replaces)?.kind !== a.kind ? `replaces ${a.replaces}` : null;
+      : a.state != null && k.states && (!k.states.includes(a.state) || a.state === k.stale) ? `state ${a.state}`
+      : k.askedBy === "agent" && ids.get(a.from)!.kind === "owner" && (k.open ?? []).includes(a.state ?? k.states?.[0] ?? "") ? `an open ${k.id} comes from the agent, not the owner` : a.replaces != null && current.get(a.replaces)?.kind !== a.kind ? `replaces ${a.replaces}` : null;
     if (why) { dropped++; reasons.push(why); continue; }
     // a state on a kind that has none, or an explicit null, is noise, not a reason to drop the line
     good.push({ ...a, state: k!.states && a.state != null ? a.state : undefined, replaces: a.replaces ?? undefined });
@@ -86,7 +96,7 @@ async function extractBatch(workId: number, agent: string, batch: AnchorItem[], 
   const stored = good.map((a) => {
     const k = kinds.get(a.kind)!, msg = ids.get(a.from)!;
     const quote = typeof a.quote === "string" && a.quote && redactText(msg.text).includes(a.quote) ? a.quote : null;
-    const ref: Ref = { kind: "msg", source: "chat", target: { agent, item: a.from }, ...(quote ? { selector: { type: "quote" as const, exact: quote } } : {}), label: a.text.slice(0, 80) };
+    const ref: Ref = { kind: "msg", source: "chat", target: { agent, item: a.from }, ...(quote ? { selector: { type: "quote" as const, exact: quote } } : {}), label: `${msg.kind === "owner" ? "you" : agent} · ${HM(msg.ts)}` };
     return addItem(workId, { kind: a.kind, text: redactText(a.text.trim()).slice(0, 500), ref, by: "extract", data: a.data ?? {}, state: a.state ?? k.states?.[0] ?? null, replaces: a.replaces ?? null, at: msg.ts });
   });
   return { stored, dropped, reasons, calls: 1, tokens: ans.tokens, ok: true };

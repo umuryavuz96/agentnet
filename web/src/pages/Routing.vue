@@ -10,7 +10,7 @@ import { api, ago, toast } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
 import Switch from "../next/ui/Switch.vue";
-import { MODE_NOTE, askedText, bandList, bypassText, ceilingTile, dotChart, modeRule, modeSteps, modelRanges, pickCounts, pickKind, pickWord, picks as pickList, scoreRows, stepChart, windowName, type Decision, type Pick, type Routing as Res } from "../next/pagekit/routing";
+import { MODE_NOTE, askedText, bandList, bypassText, ceilingTile, cutText, dotChart, hText, modeRule, modeSteps, paceRows, modelRanges, pickCounts, pickKind, pickWord, picks as pickList, scoreRows, stepChart, windowName, type Decision, type Pick, type Routing as Res } from "../next/pagekit/routing";
 import { vMore } from "../next/pagekit/more";
 
 interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]" | "bands"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
@@ -70,10 +70,9 @@ const PLAIN: Record<string, string> = {
   "expect.low": "Quick or cheap ask", "expect.normal": "No signal", "expect.high": "Quality or important ask",
   "expect_keywords.high": "Words that mean high", "expect_keywords.low": "Words that mean low", bands: "Bands",
   "floors.risk_sonnet_high": "Sonnet/high from risk level", "floors.risk_opus": "Opus from risk level",
-  "usage.window": "Window that drives the mode", "usage.stale_hours": "Ignore readings older than (hours)", "usage.pace.enabled": "Pace escalation",
-  "usage.pace.projected_pct": "Escalate at projected usage (%)", "usage.pace.min_elapsed": "Judge pace after (share of window)",
-  "usage.modes.careful.min_pct": "Starts at (%)", "usage.modes.careful.effort_drop": "Effort levels dropped", "usage.modes.careful.opus_min_score": "Opus from score", "usage.modes.careful.allow_fable": "Allow Fable",
-  "usage.modes.eco.min_pct": "Starts at (%)", "usage.modes.eco.builder_max_model": "Max model for writers", "usage.modes.eco.light_model": "Model for light roles", "usage.modes.eco.max_effort": "Max effort", "usage.modes.eco.max_active_teams": "Max active teams", "usage.modes.eco.max_agents_per_team": "Max agents per team",
+  "usage.window": "Window that drives the mode", "usage.stale_hours": "Ignore readings older than (hours)", 
+  "usage.modes.careful.below_h": "Starts when H is under", "usage.modes.careful.effort_drop": "Effort levels dropped", "usage.modes.careful.opus_min_score": "Opus from score", "usage.modes.careful.allow_fable": "Allow Fable",
+  "usage.modes.eco.below_h": "Starts when H is under", "usage.modes.eco.builder_max_model": "Max model for writers", "usage.modes.eco.light_model": "Model for light roles", "usage.modes.eco.max_effort": "Max effort", "usage.modes.eco.max_active_teams": "Max active teams", "usage.modes.eco.max_agents_per_team": "Max agents per team",
   "usage.modes.reserve.five_hour": "5-hour window stops at (%)",
   "usage.modes.reserve.seven_day": "Weekly window stops at (%)",
 };
@@ -98,7 +97,7 @@ const summary = (g: string, l: Field[]) => {
     case "Risk floors": return `Sonnet/high from risk ${val("floors.risk_sonnet_high")} · Opus from ${val("floors.risk_opus")}`;
     case "Roles": { const r = roleRows(l); return `${r.length} roles · ${r.filter((x) => x.fields.some((f) => f.path.endsWith(".writes") && cur(f))).length} write code`; }
     case "Score bands": { const b = bands(l[0]); const t = b[b.length - 1]; return `${b.length} bands, top ${t?.model}/${t?.effort}`; }
-    case "Usage modes": return `Window ${String(val("usage.window")).replace("_", " ")} · careful ${val("usage.modes.careful.min_pct")}% · eco ${val("usage.modes.eco.min_pct")}% · stop 5 h ${val("usage.modes.reserve.five_hour")}%, week ${val("usage.modes.reserve.seven_day")}%`;
+    case "Usage modes": return `Window ${String(val("usage.window")).replace("_", " ")} · careful H under ${val("usage.modes.careful.below_h")} · eco H under ${val("usage.modes.eco.below_h")} · stop 5 h ${val("usage.modes.reserve.five_hour")}%, week ${val("usage.modes.reserve.seven_day")}%`;
     default: return "";
   }
 };
@@ -134,8 +133,12 @@ const asked = computed(() => askedText(picks.value));
 const bypass = computed(() => bypassText(picks.value));
 /** The mode tile: the window that set the usage figure, and the track's four steps. */
 const steps = computed(() => (data.value ? modeSteps(data.value.mode) : []));
-const trackText = computed(() => steps.value.map((s) => `${s.k} ${s.from}%`).join(", "));
-const driving = computed(() => { const m = data.value?.mode, w = m?.windows.find((x) => Math.round(x.pct) === Math.round(m.usagePct)); return m ? `${w ? windowName(w.key).toLowerCase() + " " : ""}${Math.round(m.usagePct)}% used${w?.resetsAt ? ", resets " + resets(w.resetsAt) : ""}` : ""; });
+const trackText = computed(() => steps.value.map((s) => `${s.k} ${Math.round(s.from)}%`).join(", "));
+/** The window with the lowest H sets the mode: say its H and how much of it is used. */
+const driving = computed(() => { const m = data.value?.mode, p = m?.paces.filter((x) => x.h != null).sort((a, b) => a.h! - b.h!)[0]; return m ? (p ? `${windowName(p.key).toLowerCase()} H ${hText(p.h)}, ${Math.round(p.pct)}% used` : m.paces.length ? "no reset time, no pace" : "No fresh usage reading") : ""; });
+/** The track is the week: its own used %. */
+const weekPct = computed(() => data.value?.mode.paces.find((p) => p.key === "seven_day")?.pct ?? data.value?.mode.usagePct ?? 0);
+const paceLine = computed(() => (data.value ? paceRows(data.value.mode) : []));
 const top = computed(() => (data.value ? ceilingTile(data.value) : null));
 const lowered = computed(() => { const by = picks.value.filter((p) => !p.owner && p.changed); return `${cnt.value.mode} ${by.every((p) => p.d.mode === "eco") && by.length ? "lowered by eco" : "changed by the mode"}`; });
 // ---- charts ----
@@ -166,9 +169,9 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
           <span class="t"><Icon name="sliders" :size="14" />Mode now</span>
           <span class="n">{{ data ? upper(data.mode.mode) : "–" }}<small>{{ data ? driving : "Loading." }}</small></span>
           <div class="f">
-            <div v-if="data" class="rt-mode" role="meter" aria-label="Usage and routing mode" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(data.mode.usagePct)" :aria-valuetext="`${Math.round(data.mode.usagePct)} percent used, mode ${data.mode.mode}; ${trackText}`" :style="{ gridTemplateColumns: steps.map((s) => s.w + 'fr').join(' ') }">
+            <div v-if="data" class="rt-mode" role="meter" aria-label="Usage and routing mode" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(weekPct)" :aria-valuetext="`${Math.round(weekPct)} percent used, mode ${data.mode.mode}; ${trackText}`" :style="{ gridTemplateColumns: steps.map((s) => s.w + 'fr').join(' ') }">
               <span v-for="s in steps" :key="s.k" :class="{ cur: s.k === data.mode.mode }" :title="`${upper(s.k)} from ${s.from}%`" />
-              <b :style="{ left: Math.min(100, data.mode.usagePct) + '%' }" />
+              <b :style="{ left: Math.min(100, weekPct) + '%' }" />
             </div>
           </div>
         </section>
@@ -185,9 +188,10 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
       </div>
       <p v-if="data" class="sx-foot">
         <span>{{ winLine }}</span>
-        <span>{{ MODE_NOTE[data.mode.mode] }}<template v-if="data.mode.pace"> Raised one step because {{ data.mode.pace }}.</template></span>
+        <span class="rt-pace">Pace H<template v-if="!paceLine.length"> needs a usage reading</template><template v-for="r in paceLine" :key="r.key"> · <span class="mono" :title="`${r.name}: ${r.used}, ${r.left}`">{{ r.name }} {{ r.h }}</span> <span class="stc" :class="r.mode === 'normal' ? 'off' : 'warn'">{{ r.mode }}</span></template><template v-if="paceLine.length"> ({{ cutText(data.mode) }})</template></span>
+        <span>{{ MODE_NOTE[data.mode.mode] }}</span>
         <span>Heavy work stops at <span class="mono">{{ data.mode.stop ? `${data.mode.stop.five_hour}% of 5 h, ${data.mode.stop.seven_day}% of the week` : data.mode.thresholds.reserve + "%" }}</span><template v-if="data.mode.stop?.source === 'override'"> (temporary line)</template>; set it on <a href="#/usage">Usage</a>. Source {{ data.mode.source }}.</span>
-        <span>Modes start at: {{ trackText }}</span>
+        <span>The week turns: {{ trackText }}</span>
         <span v-if="data.mode.override" class="stc warn">reserve override on</span>
       </p>
       <div class="sx-split rp-body">

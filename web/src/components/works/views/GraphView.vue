@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// The Code tab's Structure view: the types the branch changed, one level of untouched neighbours in grey, and the
-// approved plan's differences, each with one number that is the same in the list, on the diagram and in the detail.
-// Drawn from the code only (the server reads it at a commit); places come from elkjs. Before any code, the plan alone.
+// The Code tab in tiles (design page 10, S18 against the plan, S19 the plan before coding): the differences from the approved plan
+// (red, with Ask to fix and Accept as built, which tell the work's agent), the Structure tile (parts by layer as chips), the flows,
+// and the diagram folded below: the types the branch changed, one level of untouched neighbours in grey, each difference with one
+// number that is the same in the list, on the diagram and in the detail. Drawn from the code only (the server reads it at a
+// commit); places come from elkjs. Before any code, the plan alone, with Your call (Approve plan, Change).
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import Skel from "../../../ui/Skel.vue";
@@ -9,11 +11,15 @@ import { ago as agoS } from "../../../ui/api";
 import { readItems } from "../../../works/detail";
 import { REFER_LABEL, referFrom, vRefer } from "../../../works/referMenu";
 import type { ItemView } from "../../../works/view";
-import { approvePlan, codeNodeRef, decisionsFor, readGraph, type GraphAnswer } from "./graphApi";
-import { focusOf, graphModel, loadElk, place, type LNode, type Placed } from "./graphLayout";
-import type { ViewProps } from "./registry";
+import { tellAgent } from "../../../works/draft";
+import { workById } from "../../../works/store";
+import Tile from "../Tile.vue";
+import { approvePlan, codeNodeRef, decisionsFor, layersOf, readGraph, type GraphAnswer } from "./graphApi";
+import { focusOf, graphModel, loadElk, place, planModel, type LNode, type Placed } from "./graphLayout";
+import type { ViewProps, ViewSay } from "./registry";
 
 const props = defineProps<ViewProps>();
+const emit = defineEmits<{ say: [ViewSay] }>();
 const ago = (ms: number | null | undefined) => agoS(ms ? ms / 1000 : null); // the works store keeps milliseconds
 const data = ref<GraphAnswer | null>(null), loaded = ref(false), failed = ref(false), busy = ref(false);
 const items = ref<ItemView[]>([]);
@@ -83,77 +89,110 @@ const mid = (pts: { x: number; y: number }[]) => pts[Math.floor(pts.length / 2)]
 const LEGEND = [["changed", "Changed"], ["new", "New"], ["untouched", "Untouched"], ["missing", "In the plan only"], ["unplanned", "In the code only"]] as const;
 const PLAN_LEGEND = [["change", "Will change"], ["add", "Will add"], ["keep", "Stays as it is"]] as const;
 const sha = (v: string | null) => (v ? v.slice(0, 7) : "");
+
+// the tiles
+// a plan that waits for the owner is what the Structure tile shows (S19), even when the branch already has code
+const layers = computed(() => (pending.value ? layersOf(planModel(pending.value.graph).nodes) : model.value ? layersOf(model.value.nodes) : []));
+const parts = computed(() => layers.value.reduce((s, l) => s + l.nodes.length, 0));
+const asPlanned = computed(() => (diff.value ? diff.value.nodes.filter((n) => n.diff === "ok" && n.state !== "neighbour").length : 0));
+const structureNote = computed(() => (pending.value ? (model.value?.mode === "plan" ? "nothing is written yet" : `${parts.value} parts planned`) : data.value?.approved ? `${parts.value} parts, ${asPlanned.value} as planned` : `${parts.value} parts`));
+// a layer is a folder: its last two parts, the whole path on hover
+const shortLayer = (l: string) => l.split("/").slice(-2).join("/");
+const steps = computed(() => (data.value?.approved ?? data.value?.plan)?.graph.notes ?? []);
+const allSteps = ref(false), allDiffs = ref(false);
+const chipLook = (n: LNode) => (pending.value ? (n.look === "keep" ? "keep" : "plan") : n.look === "missing" ? "bad" : n.look === "unplanned" || n.look === "new" ? "new" : "");
+const agent = computed(() => workById(props.workId)?.chats[0]?.agent ?? null);
+const told = ref<"" | "fix" | "accept" | "change">("");
+async function tell(kind: "fix" | "accept" | "change", text: string) {
+  if (!agent.value || !(await tellAgent(agent.value, text))) return;
+  told.value = kind;
+}
+const askFix = () => tell("fix", `Fix the ${items$.value.length} differences from the plan I approved (Code tab of work ${props.workId}): ${items$.value.map((i) => `${i.n}. ${i.label}${i.on === "node" ? (i.diff === "missing" ? " is in the plan, not in the code" : " is in the code, not in the plan") : ""}`).join("; ")}.`);
+const accept = () => tell("accept", `Accept as built: the code of work ${props.workId} is right. Send the plan again to match it, with work_draft link {id: ${props.workId}, plan}.`);
+const changing = ref(false), change = ref("");
+async function sendChange() { if (change.value.trim()) { await tell("change", `Change the plan of work ${props.workId}: ${change.value.trim()}`); change.value = ""; changing.value = false; } }
+const showDiagram = () => { const t = box.value?.closest("section"); t?.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+// what the panel says while this tab is open: the plan waits for the owner, or when the code was read
+watch([data, pending], () => {
+  if (!data.value) return;
+  if (pending.value) emit("say", { meta: { label: "Waiting for your OK", tone: "amber" }, foot: "Coding starts after your OK" });
+  else emit("say", { foot: version.value ? `Code read at ${sha(version.value)}` : data.value.plan ? `Plan from ${data.value.plan.by ?? "the agent"}, nothing built yet` : null });
+}, { immediate: true });
 defineExpose({ reload: load });
 </script>
 
 <template>
-  <div class="gv">
-    <section v-if="pending" class="gv-plan" aria-label="Plan waiting for approval">
-      <p class="gv-plan-t"><Icon name="clipboard-list" :size="14" /><b>Plan{{ pending.rev > 1 ? ` revision ${pending.rev}` : "" }}, written before the code</b><span class="gv-dim">{{ pending.by }} · {{ ago(pending.at) }}</span></p>
-      <p class="gv-dim">{{ pending.by }} waits for you before coding.</p>
-      <ul v-if="pending.graph.notes?.length" class="gv-notes"><li v-for="(t, i) in pending.graph.notes" :key="i">{{ t }}</li></ul>
-      <button type="button" class="gv-btn on" :disabled="busy" @click="approve">Approve plan</button>
-    </section>
-
+  <div class="sk-grid gv" data-tiles>
     <template v-if="!loaded">
-      <Skel :lines="2" />
-      <div class="gv-box gv-sk" aria-hidden="true" />
+      <section class="sk-t" aria-busy="true"><i class="sk-skl" style="width:40%" /><i class="sk-skl" /><i class="sk-skl" style="width:70%" /></section>
+      <section class="sk-t"><i class="sk-skl" style="width:25%" /><i class="sk-skl" /></section>
     </template>
-    <p v-else-if="failed && !data" class="gv-none">Could not read the code graph. It tries again on the next change.</p>
+    <Tile v-else-if="failed && !data" label="Code" tone="red"><p class="sk-big sm">Could not read the code graph. It tries again on the next change.</p></Tile>
     <template v-else-if="data">
-      <section v-if="model?.mode === 'code' && data.approved" class="gv-diffs" aria-label="Differences from the plan">
-        <h3 class="gv-h">{{ items$.length ? `${items$.length} difference${items$.length === 1 ? "" : "s"} from the plan you approved` : "Built as planned" }}<span class="gv-dim">{{ ago(data.approved.approvedAt) }}</span></h3>
-        <ol v-if="items$.length" class="gv-list">
-          <li v-for="i in items$" :key="i.n">
-            <button type="button" :class="['gv-row', { on: selItem?.n === i.n }]" @click="pickItem(i.n)">
-              <span class="gv-n num" :data-d="i.diff">{{ i.n }}</span>
-              <span class="gv-rt"><b>{{ i.label }}</b>{{ i.on === "node" ? (i.diff === "missing" ? " is in the plan, not in the code" : " is in the code, not in the plan") : "" }}</span>
-              <span v-if="i.file" class="gv-src num">{{ i.file.split("/").pop() }}:{{ i.line }}</span>
-              <span v-else class="gv-src">plan</span>
+      <!-- S18: the code against the plan the owner approved -->
+      <Tile v-if="model?.mode === 'code' && data.approved && items$.length" label="Differs from the plan" :count="items$.length" tone="red" data-differs>
+        <ol class="sk-ls gv-ds">
+          <li v-for="i in (allDiffs ? items$ : items$.slice(0, 5))" :key="i.n">
+            <button type="button" :class="['gv-d', { on: selItem?.n === i.n }]" @click="pickItem(i.n)">
+              <b>{{ i.label }}{{ i.on === "node" ? (i.diff === "missing" ? " is in the plan, not in the code yet." : " was added and is not in the plan.") : "" }}</b>
+              <span class="gv-dm"><span v-if="agent" class="gv-ag"><Icon name="globe" :size="12" />{{ agent }}</span><span>{{ i.file ? `${i.file.split("/").pop()}:${i.line}` : i.diff === "unplanned" ? "new" : "plan" }}</span></span>
             </button>
           </li>
         </ol>
-      </section>
-      <p v-else-if="model?.mode === 'code' && !data.plan" class="gv-dim">No plan from the agent yet: the diagram is the code alone.</p>
+        <button v-if="items$.length > 5" type="button" class="sk-more" @click="allDiffs = !allDiffs">{{ allDiffs ? "Show less" : `+${items$.length - 5} more` }}</button>
+        <div class="sk-acts">
+          <button type="button" class="sk-bn go" :disabled="!agent || told === 'fix'" @click="askFix">{{ told === "fix" ? "Asked" : "Ask to fix" }}<kbd>↩</kbd></button>
+          <button type="button" class="sk-bn" :disabled="!agent || told === 'accept'" @click="accept">{{ told === "accept" ? "Told the agent" : "Accept as built" }}</button>
+        </div>
+      </Tile>
+      <Tile v-else-if="model?.mode === 'code' && data.approved" label="Built as planned" tone="green">
+        <p class="sk-big sm">The code matches the plan you approved {{ ago(data.approved.approvedAt) }}.</p>
+      </Tile>
 
-      <p v-if="model?.mode === 'empty'" class="gv-none">{{ data.note ?? "No changed types on this branch yet." }}</p>
-      <div v-else ref="box" class="gv-box" :aria-label="model?.mode === 'plan' ? 'The plan as a diagram' : 'The code as a diagram'">
-        <svg v-if="placed" class="gv-svg" :width="placed.w * zoom" :height="placed.h * zoom" :viewBox="`0 0 ${placed.w} ${placed.h}`" role="group">
-          <defs>
-            <marker id="gv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="var(--muted)" /></marker>
-            <marker id="gv-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="var(--bad)" /></marker>
-          </defs>
-          <g v-for="g in placed.groups" :key="g.id" class="gv-grp">
-            <rect :x="g.x" :y="g.y" :width="g.w" :height="g.h" rx="10" />
-            <text :x="g.x + 12" :y="g.y + 18">{{ g.label }}</text>
-          </g>
-          <g v-for="e in placed.edges" :key="e.id" :class="['gv-edge', e.look]">
-            <path :d="path(e.points)" :marker-end="e.look === 'plain' ? 'url(#gv-arrow)' : 'url(#gv-arrow-bad)'" />
-          </g>
-          <g v-for="n in placed.nodes" :key="n.id" v-refer="nodeRef(n)" :class="['gv-node', n.look, { on: sel === n.id }]" :transform="`translate(${n.x},${n.y})`" role="button" tabindex="0"
-             :aria-label="`${n.name}, ${n.sub}${n.n ? `, difference ${n.n}` : ''}`" @click="sel = sel === n.id ? null : n.id" @keydown.enter.prevent="sel = n.id" @contextmenu="sel = n.id">
-            <rect :width="n.w" :height="n.h" rx="8" />
-            <text class="gv-nm" x="12" y="19">{{ n.name }}</text>
-            <text class="gv-sub" x="12" y="35">{{ n.sub }}</text>
-            <g v-if="n.n" class="gv-badge" :transform="`translate(${n.w},0)`"><circle r="9" /><text dy="4">{{ n.n }}</text></g>
-          </g>
-          <template v-for="e in placed.edges" :key="'b' + e.id">
-            <g v-if="e.n && e.look === 'unplanned'" class="gv-badge" :transform="`translate(${mid(e.points).x},${mid(e.points).y})`"><circle r="9" /><text dy="4">{{ e.n }}</text></g>
-          </template>
-        </svg>
-        <div v-else class="gv-sk" />
-      </div>
-      <div v-if="model && model.mode !== 'empty'" class="gv-legend">
-        <span v-for="[k, l] in model.mode === 'plan' ? PLAN_LEGEND : LEGEND" :key="k" :class="['gv-key', k]"><i />{{ l }}</span>
-        <button v-if="model.hidden || showUntouched" type="button" class="gv-link" @click="showUntouched = !showUntouched">{{ showUntouched ? "Hide untouched" : `Show ${model.hidden} untouched` }}</button>
-      </div>
+      <Tile v-if="model?.mode === 'empty'" label="Code">
+        <p class="sk-big sm">{{ data.note ?? "No changed types on this branch yet." }}</p>
+        <p class="sk-nil">The agent sends its plan before coding (<code>work_draft link</code> with a plan). It shows here for your OK.</p>
+      </Tile>
+      <Tile v-else :label="pending ? 'Planned structure' : 'Structure'" data-structure>
+        <template #label><span class="gv-of">{{ structureNote }}</span></template>
+        <ul class="sk-ls gv-ly">
+          <li v-for="l in layers" :key="l.label">
+            <span class="gv-lb" :title="l.label">{{ shortLayer(l.label) }}</span>
+            <span class="gv-cs">
+              <button v-for="n in l.nodes" :key="n.id" type="button" :class="['gv-c', chipLook(n), { on: sel === n.id }]" :title="n.sub" :aria-pressed="sel === n.id" @click="sel = sel === n.id ? null : n.id; showDiagram()"><i v-if="chipLook(n) === 'bad' || chipLook(n) === 'new'" aria-hidden="true" />{{ n.name }}</button>
+            </span>
+          </li>
+        </ul>
+        <p v-if="model?.mode === 'code' && !data.plan" class="sk-nil">No plan from the agent yet: this is the code alone.</p>
+      </Tile>
 
-      <section v-if="selNode" class="gv-detail" :aria-label="`${selNode.name} detail`">
+      <!-- S19: the plan before coding -->
+      <Tile v-if="steps.length" label="Steps" :count="steps.length">
+        <ul class="sk-ls"><li v-for="(t, k) in (allSteps ? steps : steps.slice(0, 3))" :key="k" class="gv-st">{{ t }}</li></ul>
+        <button v-if="steps.length > 3" type="button" class="sk-more" @click="allSteps = !allSteps">{{ allSteps ? "Show less" : `+${steps.length - 3} more` }}</button>
+      </Tile>
+      <Tile v-if="pending" label="Your call" tone="amber" data-your-call>
+        <p class="sk-nil">Plan{{ pending.rev > 1 ? ` revision ${pending.rev}` : "" }} from {{ pending.by ?? "the agent" }}, {{ ago(pending.at) }}. It waits for you before coding.</p>
+        <div class="sk-acts">
+          <button type="button" class="sk-bn go" :disabled="busy" @click="approve">Approve plan<kbd>↩</kbd></button>
+          <button type="button" class="sk-bn" :disabled="!agent" :aria-expanded="changing" @click="changing = !changing">{{ told === "change" ? "Sent, change again…" : "Change…" }}</button>
+        </div>
+        <form v-if="changing" class="gv-chg" @submit.prevent="sendChange">
+          <textarea v-model="change" rows="2" placeholder="What to change in the plan" aria-label="What to change in the plan" @keydown.enter.exact.prevent="sendChange" />
+          <button type="submit" class="sk-bn go" :disabled="!change.trim()">Send<kbd>↩</kbd></button>
+        </form>
+      </Tile>
+
+      <Tile v-if="data.flows.length" label="Flow" :count="data.flows.length" fold="shut" :sum="data.flows.map((f) => f.name).join(', ')" :id="`gv-${workId}-flow`">
+        <ul class="sk-ls"><li v-for="f in data.flows" :key="f.name" class="gv-st">{{ f.name }}<span class="gv-of num">{{ model?.nodes.find((n) => n.id === f.entry)?.name ?? "" }}</span></li></ul>
+      </Tile>
+
+      <section v-if="selNode" class="sk-t gv-detail" :aria-label="`${selNode.name} detail`">
         <header v-refer="nodeRef(selNode)" class="gv-dh">
           <span v-if="selNode.n" class="gv-n num" :data-d="selNode.look === 'missing' ? 'missing' : 'unplanned'">{{ selNode.n }}</span>
           <h3 class="gv-dn">{{ selNode.name }}</h3>
           <span :class="['gv-tag', selNode.look]">{{ selNode.sub }}</span>
-          <button type="button" class="gv-btn" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="14" />{{ REFER_LABEL }}</button>
+          <button type="button" class="sk-bn" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="14" />{{ REFER_LABEL }}</button>
         </header>
         <p v-if="selItem" class="gv-dline">{{ selItem.diff === "missing" ? `${selItem.label}: in the plan you approved, not in the code yet.` : `${selItem.label}: the code has it, the plan does not.` }}</p>
         <div v-if="selNode.file" class="gv-dsec">
@@ -172,32 +211,74 @@ defineExpose({ reload: load });
         </div>
       </section>
 
-      <p class="gv-foot num">{{ model?.mode === "plan" ? `Plan from ${data.plan?.by ?? "the agent"}, nothing built yet` : `Drawn from the code at ${sha(version)}` }} · {{ ago(data.at) }}<template v-if="data.note"> · {{ data.note }}</template></p>
+      <Tile v-if="model && model.mode !== 'empty'" label="Diagram" fold="shut" :sum="`${model.nodes.length} parts, ${model.edges.length} links`" :id="`gv-${workId}-diagram`">
+        <div ref="box" class="gv-box" :aria-label="model?.mode === 'plan' ? 'The plan as a diagram' : 'The code as a diagram'">
+          <svg v-if="placed" class="gv-svg" :width="placed.w * zoom" :height="placed.h * zoom" :viewBox="`0 0 ${placed.w} ${placed.h}`" role="group">
+            <defs>
+              <marker id="gv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="var(--muted)" /></marker>
+              <marker id="gv-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="var(--bad)" /></marker>
+            </defs>
+            <g v-for="g in placed.groups" :key="g.id" class="gv-grp">
+              <rect :x="g.x" :y="g.y" :width="g.w" :height="g.h" rx="10" />
+              <text :x="g.x + 12" :y="g.y + 18">{{ g.label }}</text>
+            </g>
+            <g v-for="e in placed.edges" :key="e.id" :class="['gv-edge', e.look]">
+              <path :d="path(e.points)" :marker-end="e.look === 'plain' ? 'url(#gv-arrow)' : 'url(#gv-arrow-bad)'" />
+            </g>
+            <g v-for="n in placed.nodes" :key="n.id" v-refer="nodeRef(n)" :class="['gv-node', n.look, { on: sel === n.id }]" :transform="`translate(${n.x},${n.y})`" role="button" tabindex="0"
+               :aria-label="`${n.name}, ${n.sub}${n.n ? `, difference ${n.n}` : ''}`" @click="sel = sel === n.id ? null : n.id" @keydown.enter.prevent="sel = n.id" @contextmenu="sel = n.id">
+              <rect :width="n.w" :height="n.h" rx="8" />
+              <text class="gv-nm" x="12" y="19">{{ n.name }}</text>
+              <text class="gv-sub" x="12" y="35">{{ n.sub }}</text>
+              <g v-if="n.n" class="gv-badge" :transform="`translate(${n.w},0)`"><circle r="9" /><text dy="4">{{ n.n }}</text></g>
+            </g>
+            <template v-for="e in placed.edges" :key="'b' + e.id">
+              <g v-if="e.n && e.look === 'unplanned'" class="gv-badge" :transform="`translate(${mid(e.points).x},${mid(e.points).y})`"><circle r="9" /><text dy="4">{{ e.n }}</text></g>
+            </template>
+          </svg>
+          <div v-else class="gv-sk" />
+        </div>
+        <div class="gv-legend">
+          <span v-for="[k, l] in model.mode === 'plan' ? PLAN_LEGEND : LEGEND" :key="k" :class="['gv-key', k]"><i />{{ l }}</span>
+          <button v-if="model.hidden || showUntouched" type="button" class="gv-link" @click="showUntouched = !showUntouched">{{ showUntouched ? "Hide untouched" : `Show ${model.hidden} untouched` }}</button>
+        </div>
+        <p class="gv-foot num">{{ model.mode === "plan" ? `Plan from ${data.plan?.by ?? "the agent"}, nothing built yet` : `Drawn from the code at ${sha(version)}` }} · {{ ago(data.at) }}<template v-if="data.note"> · {{ data.note }}</template></p>
+      </Tile>
     </template>
   </div>
 </template>
 
 <style scoped>
-.gv{display:grid;gap:12px;min-width:0}
+.gv-of{margin-left:auto;font:400 12.5px/16px var(--body);color:var(--muted);white-space:nowrap}
+/* differences: the sentence, then the agent chip and the place */
+.gv-d{display:flex;flex-direction:column;gap:7px;width:calc(100% + 16px);margin:-4px -8px;padding:4px 8px;border:0;border-radius:10px;background:none;color:inherit;text-align:left;font:inherit;cursor:pointer;transition:background .14s}
+.gv-d:hover,.gv-d.on{background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.gv-d b{font:600 14.5px/21px var(--body);color:var(--ink);overflow-wrap:anywhere}
+.gv-dm{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted)}
+.gv-ag{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px 0 6px;border-radius:999px;background:color-mix(in srgb,var(--sel) 22%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sel) 45%,transparent);font:600 12px/1 var(--body);color:var(--ink)}
+.gv-ds{margin-bottom:2px}
+/* structure: a layer label, then the parts as mono chips (red dot differs, amber dot new; outline = planned, not written) */
+.gv-ly li{display:grid;grid-template-columns:84px minmax(0,1fr);align-items:center;gap:10px}
+.gv-lb{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.gv-cs{display:flex;flex-wrap:wrap;gap:6px}
+.gv-c{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:0;border-radius:999px;background:color-mix(in srgb,var(--ink) 10%,transparent);color:var(--ink);font:500 12.5px/1 var(--mono);cursor:pointer;transition:background .14s}
+.gv-c:hover{background:color-mix(in srgb,var(--ink) 18%,transparent)}
+.gv-c.on{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.gv-c i{width:6px;height:6px;border-radius:50%}
+.gv-c.bad{background:color-mix(in srgb,var(--bad) 24%,transparent)}
+.gv-c.bad i{background:var(--bad)}
+.gv-c.new{background:color-mix(in srgb,var(--pend) 22%,transparent)}
+.gv-c.new i{background:var(--pend)}
+.gv-c.plan{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 30%,transparent);color:color-mix(in srgb,var(--ink) 80%,transparent)}
+.gv-st{display:flex;align-items:baseline;gap:10px;font:600 14px/20px var(--body);color:var(--ink)}
+.gv-chg{display:flex;align-items:flex-end;gap:8px}
+.gv-chg textarea{flex:1;min-width:0;resize:vertical;padding:8px 10px;border:0;border-radius:10px;background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink);font:400 13.5px/1.4 var(--body)}
+.gv-chg textarea:focus-visible{outline:2px solid var(--sel);outline-offset:0}
+.gv-detail{gap:10px}
 .gv-dim{color:var(--muted);font-size:12.5px;font-weight:400}
-.gv-none{margin:0;color:var(--muted);font-size:13px}
-.gv-h{margin:0;display:flex;align-items:baseline;gap:8px;color:var(--ink);font:600 13.5px/1.35 var(--body)}
-.gv-plan{display:grid;gap:6px;padding:12px;border:1px dashed var(--sel);border-radius:12px;background:color-mix(in srgb,var(--sel) 7%,transparent)}
-.gv-plan p{margin:0}
-.gv-plan-t{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:13px}
-.gv-plan .gv-btn{justify-self:start}
 .gv-notes{margin:0;padding-left:18px;display:grid;gap:4px;color:var(--ink);font-size:13px;line-height:1.4}
-.gv-btn{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--ink);font:600 12.5px/1 var(--body);cursor:pointer;transition:background-color .15s var(--ease)}
-.gv-btn:hover{background:var(--track)}
-.gv-btn.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-.gv-btn:disabled{opacity:.5;cursor:default}
-.gv-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.gv-row{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;min-height:36px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:400 13px/1.35 var(--body);text-align:left;cursor:pointer}
-.gv-row:hover,.gv-row.on{background:var(--track)}
-.gv-rt{overflow-wrap:anywhere}
-.gv-src{color:var(--muted);font:500 11.5px/1 var(--mono)}
 .gv-n{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--bad);color:#fff;font:700 11px/1 var(--mono)}
-.gv-box{min-height:220px;max-height:min(62vh,560px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;background:var(--panel-2)}
+.gv-box{min-height:220px;max-height:min(62vh,560px);overflow:auto;overscroll-behavior:contain;border-radius:12px;background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .gv-sk{min-height:220px;background:linear-gradient(90deg,transparent,var(--track),transparent);background-size:200% 100%;animation:gv-sh 1.4s linear infinite}
 @keyframes gv-sh{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.gv-sk{animation:none}}
@@ -233,10 +314,8 @@ defineExpose({ reload: load });
 .gv-key.add i,.gv-key.change i{border:1.5px dashed var(--sel);background:transparent}
 .gv-key.keep i{border:1.5px dashed var(--muted);background:transparent}
 .gv-link{margin-left:auto;border:0;background:none;color:var(--sel);font:600 12px/1 var(--body);cursor:pointer;padding:6px 0}
-.gv-detail{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
 .gv-dh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .gv-dn{margin:0;color:var(--ink);font:700 15px/1.3 var(--body);overflow-wrap:anywhere}
-.gv-dh .gv-btn{margin-left:auto}
 .gv-tag{padding:2px 8px;border-radius:999px;background:var(--track);color:var(--muted);font:600 11px/1.4 var(--mono)}
 .gv-tag.changed{color:var(--sel)}
 .gv-tag.new{color:var(--on)}

@@ -10,7 +10,6 @@ import Shelf from "./Shelf.vue";
 import { prefs } from "../../chatPrefs";
 import { LIMIT, keyAction, placeholder, recall, sendTitle, showsQueueHint } from "./compose";
 import type { ChatData } from "./useChat";
-import Chip from "../../components/chat/Chip.vue";
 import { drop as dropRef, held, referTarget } from "../../works/refer";
 
 const props = defineProps<{ chat: ChatData; /** the chat on screen: it takes ⌘. */ active: boolean }>();
@@ -89,7 +88,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
       <Shelf ref="shelf" :chat="c" />
       <div class="box" :class="{ dropping }" @click.self="box?.focus()">
         <ul v-if="refs.length" class="refs" aria-label="References to send">
-          <li v-for="h in refs" :key="h.id"><Chip tone="ref" icon="clipboard-list" :text="h.label" /><button type="button" :aria-label="`Remove reference ${h.label}`" title="Remove" @click="dropRef(c.name, h.id)"><Icon name="x" :size="11" /></button></li>
+          <li v-for="h in refs" :key="h.id"><span class="rf" :title="h.label"><em>{{ h.kind.charAt(0).toUpperCase() + h.kind.slice(1) }}</em><span class="rf-t">{{ h.label }}</span></span><button type="button" :aria-label="`Remove reference ${h.label}`" title="Remove" @click="dropRef(c.name, h.id)"><Icon name="x" :size="11" /></button></li>
         </ul>
         <ul v-if="c.pics.value.length" class="pics" aria-label="Pictures to send">
           <li v-for="(p, n) in c.pics.value" :key="p.id" :class="{ up: !p.path && !p.error, no: p.error }" :title="p.error">
@@ -127,7 +126,10 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
 .bad{color:var(--an-bad);font:var(--an-font-small)}
 .refs{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
 .refs li{display:inline-flex;align-items:center;gap:2px;max-width:100%;min-width:0}
-.refs li :deep(.cx-chip){min-width:0;max-width:100%}
+/* a reference from Sidekick (page 10 "Refer anything"): a 28 px pill in the select colour, its kind as a tag at the left */
+.rf{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;height:28px;padding:0 12px 0 4px;border-radius:999px;background:color-mix(in srgb,var(--sel) 16%,transparent);font:var(--an-font-ref);color:var(--ink)}
+.rf em{flex:none;height:20px;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--sel) 30%,transparent);font:var(--an-font-pill);line-height:20px;font-style:normal}
+.rf-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .refs button{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--an-muted);cursor:pointer}
 .refs button:hover{background:var(--an-ink-9);color:var(--an-ink)}
 .pics{display:flex;gap:8px;margin:0;padding:0;overflow-x:auto;list-style:none}

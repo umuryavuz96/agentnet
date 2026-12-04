@@ -17,6 +17,8 @@ import { IMAGE_MAX, sniff } from "../chatImages";
 import { SOURCES, sourceIO, sourcesFor } from "../sources/index";
 import type { BoxKind, DesignNode, OwnerPatch } from "./boxes";
 import { BOX_KINDS } from "./boxes";
+import { noteFrames } from "./designNotes";
+import { markingEnds, markingStarts } from "./marking";
 import { emitWork } from "./status";
 import {
   addOwnerBox, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
@@ -48,20 +50,33 @@ export async function recheck(workId: number, pid: number, now = Date.now()): Pr
     const r = putVersion({ workId, source: p.source, sourceId: p.sourceId, role: p.role, name: p.name, ...(p.page ? { page: p.page } : {}), order: p.order },
       { tree: c.tree as DesignNode | null, image: c.image, ...(c.sourceVersion ? { sourceVersion: c.sourceVersion } : {}) }, { now });
     noteRead(workId, null, now);
-    if (r.isNew) changed(workId);
+    if (r.isNew) { changed(workId); noteFrames(workId, [pid], "changed"); }
     return true;
   } catch (e) { noteRead(workId, e instanceof Error ? e.message : String(e), now); return false; }
 }
 
-/** Marks a picture from its pixels (no tree) and stores the boxes; the owner's boxes stay. */
-export async function markVision(workId: number, pid: number): Promise<boolean> {
+const flights = new Set<Promise<unknown>>();
+/** Resolves when no marking call is in flight (tests, and a clean stop). */
+export const idleMarking = async () => { while (flights.size) await Promise.all([...flights]); };
+
+/** Marks a picture from its pixels (no tree) and stores the boxes; the owner's boxes stay. The frame says "marking" until this ends;
+ *  the agents attached to the work then get one design-change message (marked, or failed). */
+export function markVision(workId: number, pid: number): Promise<boolean> {
+  const p = runMark(workId, pid), done = () => { flights.delete(p); };
+  flights.add(p);
+  p.then(done, done);
+  return p;
+}
+async function runMark(workId: number, pid: number): Promise<boolean> {
   const v = latestVersion(pid);
   if (!v?.file) return false;
-  const boxes = await mark(v.file, workId);
-  if (!boxes) { noteRead(workId, "marking the picture failed, try Mark again"); changed(workId); return false; }
-  markAgain(pid, boxes);
+  markingStarts(pid);
+  const boxes = await mark(v.file, workId).catch(() => null);
+  if (boxes) markAgain(pid, boxes); else noteRead(workId, "marking the picture failed, try Mark again");
+  markingEnds(pid, !!boxes);
   changed(workId);
-  return true;
+  noteFrames(workId, [pid], "marked");
+  return !!boxes;
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -88,6 +103,7 @@ export function picturesRoutes(api: Hono<Env>) {
       const { picture } = putVersion({ workId: w.id, source: "screen", sourceId: `paste-${randomBytes(6).toString("hex")}`, name: `Screenshot ${n + 1}`, order: n }, { tree: null, image: bytes });
       setMembership(w.id, picture.id, "tracked", "owner");
       changed(w.id);
+      noteFrames(w.id, [picture.id], "added");
       void markVision(w.id, picture.id);
       return c.json(frameView(w.id, picture.id));
     }
@@ -96,6 +112,7 @@ export function picturesRoutes(api: Hono<Env>) {
     const ids = Array.isArray(b.track) ? b.track.filter((x): x is number => typeof x === "number") : [];
     for (const pid of ids) if (pictureById(pid)?.workId === w.id) setMembership(w.id, pid, state as Membership, "owner");
     changed(w.id);
+    noteFrames(w.id, ids, state);
     return c.json(overview(w.id));
   });
 

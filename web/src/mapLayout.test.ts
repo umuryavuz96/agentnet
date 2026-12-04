@@ -128,3 +128,13 @@ describe("lines move with a change of size, with no jump", () => {
     for (const { root } of teams(261)) { const v = m.via.get(root.id.slice(3)), h = b.get(root.id)!; expect(was.get(root.id)).toEqual(trunkRoute({ ...b.get("dir")!, bus: undefined, mid: undefined }, { ...h, mid: undefined }, v?.x ?? null, v?.turn ?? null)); }
   });
 });
+
+describe("a card with a tray beside it", () => {
+  test("the node is wider, the trunk still meets the card's middle and the columns do not overlap", () => {
+    const wide = (id: string, h = 197): LNode => ({ id, w: 320 + 252, card: 320, h, kids: [] });
+    const m = layoutMap(null, [{ id: "A", root: card("rg:A", [wide("a1"), card("a2")]) }], 3);
+    const at = places(m, (id) => (id === "a1" ? { w: 572, h: 197, card: 320 } : { w: 320, h: 197 }), null);
+    expect(at.get("a1")!.mid).toBe(at.get("a2")!.mid); // both 8 cells in: the middle of a 320 px card
+    expect(subtree({ ...card("r", [wide("x"), card("y")]) }).w).toBeGreaterThanOrEqual(2 * GRID + 572);
+  });
+});

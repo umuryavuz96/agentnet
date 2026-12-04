@@ -27,6 +27,14 @@ export function markLaunch(session: string, now = Date.now(), failed?: string, t
   watcher.unref?.();
 }
 export const clearLaunch = (): void => { cur = null; clearInterval(watcher); };
+/** The one line the director says to the owner after a start that trusted the folder they picked in setup. Given once per start, only for a fresh one. */
+let trustTold = 0;
+export function takeTrustNote(now = Date.now()): string | null {
+  const dir = cur?.trusted.at(-1);
+  if (!cur || !dir || cur.failed || trustTold === cur.startedAt || now - cur.startedAt > 10 * 60_000) return null;
+  trustTold = cur.startedAt;
+  return `agentnet trusted the folder ${dir}, which the owner picked in setup, so Claude Code did not ask. Say this to the owner in one line in your first reply.`;
+}
 
 export interface PaneRead { stage: LaunchStage; error?: string; fatal?: boolean; /** a screen agentnet answers by itself (Enter) */ auto?: "theme" | "continue" }
 /** The join script prints "agentnet: not joined (reason)" into the pane; a narrow pane wraps it, so the lines are glued back. */

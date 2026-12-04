@@ -4,6 +4,7 @@
 import type { ComputedRef, InjectionKey, Ref } from "vue";
 import type { AgentRow } from "./net";
 import type { CrewState } from "./crewTree";
+import type { ChildLink } from "./next/agents/children";
 
 export interface Person { id: string; name: string; row: AgentRow; state: CrewState; lead: boolean; boss: string | null; team: string }
 export interface Region { id: string; title: string; goal: string; list: Person[] }
@@ -15,6 +16,7 @@ export interface Flight { from: string; to: string; kind: string; id: number | n
 export interface MapCtx {
   selected: () => string | null | undefined;
   hadRoot: () => boolean | undefined;
+  stopped: () => boolean;
   last: () => { dir: string | null; at: number } | null | undefined;
   byId: ComputedRef<Map<string, Person>>;
   root: ComputedRef<Person | null>;
@@ -32,6 +34,15 @@ export interface MapCtx {
   fresh: () => void;
   onHover: (id: string, on: boolean, el: HTMLElement) => void;
   onRgHover: (id: string, on: boolean) => void;
+  // background work
+  /** the map's zoom: trays fold below 0.7 */
+  zoom: () => number;
+  /** an agent card's width on the map (its tray links leave the card's right edge) */
+  cardW: () => number;
+  /** the width a node keeps free beside its card for its tray (0 without children) */
+  reserveOf: (id: string) => number;
+  /** a click on a background child opens its chat call or its job (`id` is the agent's node id) */
+  child: (id: string, link: ChildLink) => void;
   // lines
   paths: ComputedRef<Line[]>;
   ports: ComputedRef<Port[]>;

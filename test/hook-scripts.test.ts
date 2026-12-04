@@ -218,6 +218,12 @@ describe("triage.py through claude -p", () => {
     expect(a).toMatch(/\n1\nClassify the message below[\s\S]*\nbuild a settings page for me\n/);
     expect(r.rec.route).toBe("team");
   });
+  test("the RULE makes the model a hint: the spawn router picks it, the line never says pass --model", () => {
+    const r = go(fake(`echo '${OK}'`));
+    const c = JSON.parse(r.out.slice(ASYNC.length)).hookSpecificOutput.additionalContext as string;
+    expect(c).toContain("the spawn router picks the model");
+    expect(c).not.toContain("model to --model");
+  });
   test("not logged in: quiet, skip record", () => {
     const r = go(fake(`echo "Not logged in · Please run /login"; exit 1`));
     expect([r.code, r.out]).toEqual([0, ASYNC]);

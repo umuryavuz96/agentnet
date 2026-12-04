@@ -36,18 +36,19 @@ const put = (changes: unknown, headers: Record<string, string> = {}) => ({ metho
 test("read: fields, mode normal, usage unknown without a usage file", async () => {
   const j = await (await (await app()).request("/api/v1/agent-routing", {}, LAN)).json() as { fields: { path: string }[]; mode: { mode: string; windows: unknown[] }; error: string | null };
   expect(j.error).toBeNull();
-  expect(j.fields.map((f) => f.path)).toContain("usage.modes.eco.min_pct");
+  expect(j.fields.map((f) => f.path)).toContain("usage.modes.eco.below_h");
+  expect(j.fields.map((f) => f.path)).not.toContain("usage.modes.eco.min_pct");
   expect(j.mode.mode).toBe("normal"); expect(j.mode.windows).toEqual([]);
 });
 test("write: needs root, validates, backs up", async () => {
   process.env.AGENTNET_PANEL_LOGIN = "off"; // the loopback guard under test now exists only behind this house flag
   const a = await app(true);
   expect((await a.request("/api/v1/agent-routing", put({}, { "X-Forwarded-For": "10.0.0.5" }), LOOP)).status).toBe(403);
-  expect((await a.request("/api/v1/agent-routing", put({ "usage.modes.eco.min_pct": 70 }), LAN)).status).toBe(403);
+  expect((await a.request("/api/v1/agent-routing", put({ "usage.modes.eco.below_h": 0.7 }), LAN)).status).toBe(403);
   expect((await a.request("/api/v1/agent-routing", put({ "usage.modes.reserve.min_pct": 85 }), LOOP)).status).toBe(400);
-  expect((await a.request("/api/v1/agent-routing", put({ "usage.modes.eco.min_pct": 50 }), LOOP)).status).toBe(400); // careful < eco must hold
-  expect((await a.request("/api/v1/agent-routing", put({ "usage.modes.eco.min_pct": 70 }), LOOP)).status).toBe(200);
-  expect(JSON.parse(readFileSync(process.env.AGENTNET_ROUTING_FILE!, "utf8")).usage.modes.eco.min_pct.value).toBe(70);
+  expect((await a.request("/api/v1/agent-routing", put({ "usage.modes.eco.below_h": 1.2 }), LOOP)).status).toBe(400); // eco cut must stay under the careful cut
+  expect((await a.request("/api/v1/agent-routing", put({ "usage.modes.eco.below_h": 0.7 }), LOOP)).status).toBe(200);
+  expect(JSON.parse(readFileSync(process.env.AGENTNET_ROUTING_FILE!, "utf8")).usage.modes.eco.below_h.value).toBe(0.7);
   expect(readdirSync(d).some((n) => n.includes(".bak-agentnet-"))).toBe(true);
 });
 test("a missing config answers with an error field, not a crash", async () => {
@@ -77,7 +78,7 @@ test("each window stops at its own line", async () => {
   const { usageMode } = await import("./routing");
   lines(95, 97);
   usage(96, 10); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour" });
-  usage(60, 96); expect(usageMode()).toMatchObject({ mode: "eco", stoppedBy: null }); // 96 is under the weekly 97
+  usage(60, 96); expect(usageMode()).toMatchObject({ mode: "eco", stoppedBy: null }); // 96 is under the weekly 97 (little room left, so eco)
   usage(60, 97); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "seven_day" });
   lines(50, 99); usage(50, 10); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour" }); // no 90 floor any more
 });
@@ -106,7 +107,7 @@ test("usage-limit.json overrides both lines until it expires, clamped 50-99", as
   writeFileSync(process.env.AGENTNET_USAGE_LIMIT_FILE!, JSON.stringify({ limit: 20, until: now() + 3600 }));
   expect(stopLines().five_hour).toBe(50);
   writeFileSync(process.env.AGENTNET_USAGE_LIMIT_FILE!, JSON.stringify({ limit: 60, until: now() - 1 }));
-  expect(usageMode()).toMatchObject({ mode: "careful", stop: { five_hour: 95, source: "config", override: null } });
+  expect(usageMode()).toMatchObject({ mode: "normal", stop: { five_hour: 95, source: "config", override: null } }); // 70% with 1 h of 5 left: H 1.3
 });
 test("stop-lines API: root only, validates 50-99, backs up, writes the new shape, logs the change", async () => {
   process.env.AGENTNET_PANEL_LOGIN = "off";
@@ -156,4 +157,47 @@ test("decisions carry the routed model and flag an explicit override", async () 
   const [b, a] = decisions();
   expect(a).toMatchObject({ routed: "fable", override: "fable -> sonnet" });
   expect(b).toMatchObject({ routed: "sonnet", override: null });
+});
+
+// ---------- usage modes from the pace ratio H = (stop - used) / (stop x hours_left / window_hours) ----------
+const week = (pct: number, hoursLeft: number | null) => writeFileSync(process.env.AGENTNET_USAGE_FILE!, JSON.stringify({ last: { fetchedAt: now(), windows: [
+  { key: "seven_day", pct, resetsAt: hoursLeft === null ? null : now() + hoursLeft * 3600, hours: 168 }] } }));
+const hOf = (m: any, key = "seven_day") => m.paces.find((p: any) => p.key === key);
+const CHECKS: [string, number, number, number, string][] = [
+  ["67% with 20.15 h left", 67, 20.15, 2.46, "normal"], ["day 1, 10%", 10, 144, 1.04, "normal"], ["day 3, 60%", 60, 96, 0.64, "eco"],
+  ["day 5, 60%", 60, 48, 1.29, "normal"], ["day 6, 80%", 80, 24, 1.11, "normal"], ["day 6.5, 92%", 92, 12, 0.44, "eco"],
+];
+for (const [name, pct, left, h, mode] of CHECKS) test(`pace ratio (week, stop 95): ${name} -> H ${h} ${mode}`, async () => {
+  const { usageMode } = await import("./routing");
+  lines(95, 95); week(pct, left);
+  const m = usageMode(); expect(m.mode as string).toBe(mode); expect(hOf(m).h).toBeCloseTo(h, 2); expect(hOf(m).hoursLeft).toBeCloseTo(left, 1);
+  expect(m.cuts).toEqual({ careful: 1, eco: 0.8 });
+});
+test("pace ratio: careful between the cuts, the strictest window wins, the stop line is reserve", async () => {
+  const { usageMode } = await import("./routing");
+  lines(95, 95); week(50, 84); // 45 / 47.5 = 0.947
+  expect(usageMode()).toMatchObject({ mode: "careful" });
+  writeFileSync(process.env.AGENTNET_USAGE_FILE!, JSON.stringify({ last: { fetchedAt: now(), windows: [
+    { key: "five_hour", pct: 80, resetsAt: now() + 3600, hours: 5 }, { key: "seven_day", pct: 10, resetsAt: now() + 86400 * 5, hours: 168 }] } }));
+  const m = usageMode(); expect(m.mode).toBe("eco"); expect(hOf(m, "five_hour").mode).toBe("eco"); expect(hOf(m).mode).toBe("normal"); // 5 h: 15 / 19 = 0.79
+  week(95, 100); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "seven_day" });
+});
+test("pace ratio edges: no reset time or no hours left never divide by zero", async () => {
+  const { usageMode } = await import("./routing");
+  lines(95, 95);
+  week(80, null); let m = usageMode(); expect(m.mode).toBe("normal"); expect(hOf(m).h).toBeNull(); // no reset time: no pace to judge, the stop line still applies
+  week(94, 0.001); m = usageMode(); expect(m.mode).toBe("normal"); expect(Number.isFinite(hOf(m).h)).toBe(true); // a minute from the reset
+  week(96, 0.001); expect(usageMode().mode).toBe("reserve");
+  rmSync(process.env.AGENTNET_USAGE_FILE!, { force: true }); expect(usageMode()).toMatchObject({ mode: "normal", windows: [], paces: [] }); // stale or missing usage: normal
+});
+test("migration: the fixed careful/eco % lines and the pace block become the two H cuts", async () => {
+  const { readConfig } = await import("./routing");
+  const old = structuredClone(cfg) as any; old.usage.pace = { enabled: { value: true, type: "bool", description: "x" } };
+  writeFileSync(process.env.AGENTNET_ROUTING_FILE!, JSON.stringify(old));
+  const c = readConfig()!;
+  expect(c.usage.modes.careful.min_pct).toBeUndefined(); expect(c.usage.modes.eco.min_pct).toBeUndefined(); expect(c.usage.pace).toBeUndefined();
+  expect([c.usage.modes.careful.below_h.value, c.usage.modes.eco.below_h.value]).toEqual([1, 0.8]);
+  const kept = structuredClone(old); kept.usage.modes.careful.below_h = { value: 1.1, type: "float", min: 0.1, max: 5, description: "x" };
+  writeFileSync(process.env.AGENTNET_ROUTING_FILE!, JSON.stringify(kept));
+  expect(readConfig()!.usage.modes.careful.below_h.value).toBe(1.1); // a saved cut stays
 });

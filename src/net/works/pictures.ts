@@ -16,6 +16,7 @@ import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
 import type { RefKindDef } from "./refs";
 import { addItem, ensureSchema, itemsOf } from "./store";
+import { registerTabCount } from "./views";
 
 export const PICTURE_DDL = [
   `CREATE TABLE IF NOT EXISTS work_pictures (id INTEGER PRIMARY KEY AUTOINCREMENT, work_id INTEGER NOT NULL, source TEXT NOT NULL, source_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'design',
@@ -62,6 +63,9 @@ function writeBoxes(pid: number, vid: string, boxes: Box[]) {
 }
 
 const newKey = (pid: number) => `${pid}:b${randomBytes(4).toString("hex")}`;
+/** What a box of this kind shows as text. The model gives the visible text as the name, so a text, button or field box carries it as text too
+ *  (a tree box has its text layer); an image or a group has none. */
+const SHOWS_TEXT: ReadonlySet<BoxKind> = new Set(["text", "button", "field"]);
 /** Vision boxes for a picture: a box that overlaps an earlier vision box by more than half keeps that box's key; one that lies on an
  *  owner box is dropped (the owner's box wins). */
 function visionBoxes(pid: number, vision: VisionBox[], before: Box[]): Box[] {
@@ -72,7 +76,7 @@ function visionBoxes(pid: number, vision: VisionBox[], before: Box[]): Box[] {
     const prev = old.find((o) => !used.has(o.key) && overlapShare(o, v) > 0.5);
     const key = prev?.key ?? newKey(pid);
     used.add(key);
-    out.push({ key, nodeId: null, parentKey: null, x: v.x, y: v.y, w: v.w, h: v.h, kind: v.kind, name: v.name, text: "", origin: "vision", confidence: v.confidence, ignored: false });
+    out.push({ key, nodeId: null, parentKey: null, x: v.x, y: v.y, w: v.w, h: v.h, kind: v.kind, name: v.name, text: SHOWS_TEXT.has(v.kind) ? v.name : "", origin: "vision", confidence: v.confidence, ignored: false });
   }
   return [...owner, ...out];
 }
@@ -244,6 +248,9 @@ export function overview(workId: number): Overview {
   return { frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length };
 }
 
+// the Design tab shows the per cent of the tracked frames once something was compared
+registerTabCount("boxes", (workId) => { const p = overview(workId).percent; return p === null ? null : { count: `${p}%` }; });
+
 /** The Frame level: one frame's latest version with its boxes, what changed since the version before, and how many are uncertain. */
 export function frameView(workId: number, pid: number): FrameView | null {
   const p = pictureById(pid), v = p && p.workId === workId ? latestVersion(pid) : null;
@@ -270,7 +277,15 @@ async function resolvePictureRef(ref: Ref) {
   } else current = { versionId: now.id, rect, changed: now.id !== v.id };
   return { available: true, title: ref.label, picture: crop ?? undefined, status: current.changed ? (current.rect ? "from an older version" : "removed from the design") : undefined, current };
 }
+/** The frame a picture ref points at (name and picture path of the ref's version) and, for a box, its name, kind and text. */
+function pictureDetails(ref: Ref): Record<string, unknown> {
+  const pid = Number(ref.target.picture), p = pictureById(pid), vid = ref.version?.id ?? latestVersion(pid)?.id;
+  if (!p || !vid) return {};
+  const b = ref.target.key ? boxesOf(pid, vid).find((x) => x.key === ref.target.key) : undefined;
+  return { frame: { id: p.id, name: p.name, picture: imageFile(pid, vid) }, ...(b ? { box: { key: b.key, name: b.name, kind: b.kind, text: b.text } } : {}) };
+}
+const makePictureCrop = async (r: Ref) => { const x = rectOfRef(r); return x && r.version ? cropFile(Number(r.target.picture), r.version.id, x) : null; };
 export const PICTURE_REF_KINDS: RefKindDef[] = [
-  { id: "design-node", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: async (r) => { const x = rectOfRef(r); return x && r.version ? cropFile(Number(r.target.picture), r.version.id, x) : null; } },
-  { id: "crop", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: async (r) => { const x = rectOfRef(r); return x && r.version ? cropFile(Number(r.target.picture), r.version.id, x) : null; } },
+  { id: "design-node", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: makePictureCrop, details: pictureDetails },
+  { id: "crop", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: makePictureCrop, details: pictureDetails },
 ];

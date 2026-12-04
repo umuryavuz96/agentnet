@@ -4,12 +4,11 @@
 // holds the reference's chip above the composer; a mark's own entries follow. Esc closes it first (before the panel), and
 // focus goes back to where it was. It sits on <body>, above sticky headers, and stays inside the window.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import Icon from "../../ui/Icon.vue";
 import { REFER_LABEL, closeRefer, markAt, referMenu, referNow, showRefer } from "../../works/referMenu";
 
 const props = defineProps<{ root: HTMLElement | null }>();
 const el = ref<HTMLElement | null>(null);
-const W = 220, H = 44;
+const W = 260, H = 36;
 const extra = computed(() => referMenu.mark?.extra?.() ?? []);
 const at = computed(() => {
   const h = H * (1 + extra.value.length) + 8;
@@ -31,8 +30,10 @@ function onContext(e: MouseEvent) {
   e.preventDefault();
   showRefer(m.mark, e.clientX, e.clientY, quoteIn(m.el), m.el.closest<HTMLElement>("button, [tabindex], a") ?? (m.el as HTMLElement));
 }
+/** the keys that open it on what has focus: the menu key, Shift+F10, and ⇧⌘R (Ctrl+Shift+R off a Mac; page 10 "Refer anything") */
+const isReferKey = (e: KeyboardEvent) => e.key === "ContextMenu" || (e.shiftKey && e.key === "F10") || (e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "r");
 function onKey(e: KeyboardEvent) {
-  if (!(e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) return;
+  if (!isReferKey(e)) return;
   const m = markAt(e.target as Element);
   if (!m) return;
   e.preventDefault();
@@ -75,18 +76,20 @@ function run(fn: () => void) { closeRefer(); fn(); }
   <Teleport to="body">
     <Transition name="skm-pop">
       <div v-if="referMenu.open" ref="el" class="skm" data-sidekick-refer role="menu" :aria-label="REFER_LABEL" :style="at" @keydown.down.prevent="move($event, 1)" @keydown.up.prevent="move($event, -1)" @keydown.tab.prevent="closeRefer()">
-        <button type="button" role="menuitem" @click="referNow()"><Icon name="message" :size="14" />{{ REFER_LABEL }}</button>
-        <button v-for="x in extra" :key="x.label" type="button" role="menuitem" @click="run(x.run)"><Icon :name="x.icon" :size="14" />{{ x.label }}</button>
+        <button type="button" role="menuitem" class="cur" @click="referNow()"><span class="l">{{ REFER_LABEL }}</span><kbd>⇧⌘R</kbd></button>
+        <button v-for="x in extra" :key="x.label" type="button" role="menuitem" @click="run(x.run)"><span class="l">{{ x.label }}</span></button>
       </div>
     </Transition>
   </Teleport>
 </template>
 
 <style scoped>
-.skm{position:fixed;z-index:1000;display:grid;width:220px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 12px 32px rgb(0 0 0 / .45);transform-origin:top left}
-/* concentric: popover 12, border 1, padding 4 -> item 7 */
-.skm button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 10px;border:0;border-radius:7px;background:transparent;color:var(--ink);font:500 13px/1 var(--body);text-align:left;cursor:pointer}
-.skm button:hover,.skm button:focus-visible{background:var(--track);outline:none}
+/* page 10 "Refer anything": 260 wide, radius 14, padding 6, the lifted tile fill; rows 36 at radius 10, 13.5 px, a key hint */
+.skm{position:fixed;z-index:1000;display:flex;flex-direction:column;width:260px;padding:6px;border-radius:14px;background:var(--tile-hi);box-shadow:0 18px 50px rgba(0,0,0,.6);transform-origin:top left}
+.skm button{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:var(--ink);font:500 13.5px/1 var(--body);text-align:left;cursor:pointer}
+.skm .l{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skm kbd{flex:none;font:400 12.5px var(--body);color:var(--muted)}
+.skm button:hover,.skm button:focus-visible,.skm:not(:focus-within) button.cur{background:color-mix(in srgb,var(--ink) 11%,transparent);outline:none}
 .skm-pop-enter-active,.skm-pop-leave-active{transition:opacity .14s var(--ease),transform .14s var(--ease)}
 .skm-pop-enter-from,.skm-pop-leave-to{opacity:0;transform:scale(.97)}
 @media (prefers-reduced-motion:reduce){.skm-pop-enter-active,.skm-pop-leave-active{transition:opacity .1s linear}.skm-pop-enter-from,.skm-pop-leave-to{transform:none}}
