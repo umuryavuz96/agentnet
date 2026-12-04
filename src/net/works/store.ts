@@ -91,6 +91,8 @@ export const openSuggestions = (): Suggestion[] => { ensureSchema(); return (db(
 // ---------- what the page gets ----------
 /** Items that a later item replaces are hidden. */
 export const currentItems = (workId: number): Item[] => { const all = itemsOf(workId); const gone = new Set(all.map((i) => i.replaces).filter((x): x is number => x !== null)); return all.filter((i) => !gone.has(i.id)); };
+/** The keys that tie a work to its sources (a ticket key, a link). */
+export const anchorKeys = (workId: number): string[] => { ensureSchema(); return (db().query("SELECT key FROM work_anchors WHERE work_id = ?").all(workId) as { key: string }[]).map((r) => r.key); };
 const firstAnchor = (workId: number) => db().query("SELECT key FROM work_anchors WHERE work_id = ? ORDER BY at LIMIT 1").get(workId) as { key: string } | null;
 /** A work as the page shows it: chip figures, chats and the tabs its enabled sources give. `percent` stays null in job 1. */
 export function workView(w: Work, sources: Source[]): WorkView {
@@ -98,7 +100,7 @@ export function workView(w: Work, sources: Source[]): WorkView {
   const open = new Map(sources.flatMap((s) => s.kinds.map((k) => [k.id, new Set(k.open ?? [])] as const)));
   const questions = currentItems(w.id).filter((i) => i.state !== null && open.get(i.kind)?.has(i.state)).length;
   return { id: w.id, title: w.title, state: w.state, project: w.project, pinned: w.pinned, updatedAt: w.updatedAt, doneAt: w.doneAt,
-    chip: { label: firstAnchor(w.id)?.key ?? w.title, questions, percent: null }, chats: chatsOf(w.id).map((c) => ({ agent: c.agent })), tabs: tabsFor(sources) };
+    chip: { label: firstAnchor(w.id)?.key ?? w.title, questions, percent: null }, chats: chatsOf(w.id).map((c) => ({ agent: c.agent })), tabs: tabsFor(sources, w.id) };
 }
 
 // ---------- where reading stopped in each chat ----------

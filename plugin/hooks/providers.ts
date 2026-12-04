@@ -43,6 +43,7 @@ export interface ProviderDef {
   /** the brand colour of the mark; none: a black mark that takes the text colour */ brand?: string;
   /** the SVG `connector-<logo>.svg`; default `id` */ logo?: string;
   /** server keys (connectorKey spelling) that show this logo */ aliases?: string[];
+  /** every server key that starts with one of these shows this logo, unless an entry's `aliases` name it */ prefixes?: string[];
   /** command names that are this product's CLI */ cli?: string[];
   /** exact hosts; `*.x` is every subdomain of x */ hosts?: string[];
   parse?: (u: UrlParts) => Parsed | null;
@@ -51,6 +52,7 @@ export interface ProviderDef {
   /** hosts its MCP pictures may come from, their subdomains too */ assetHosts?: string[];
   /** words that name its MCP server */ servers?: string[];
   /** another provider's server reads this one */ servedBy?: string;
+  /** titles its pages carry for everyone, signed in or not (a private page answers with these): they name the site, never the page */ placeholderTitles?: string[];
   /** the claude.ai connector name, asked for before the session has met it */ connector?: string;
   tools?: ToolDef[];
   /** more read-only MCP tools a Sidekick source may call through SourceIO.read; `tools` names are allowed too */ reads?: string[];
@@ -236,6 +238,8 @@ export const PROVIDERS: ProviderDef[] = [
     idFields: ["identifier", "id"],
     card: (data) => { const d = obj(data); return card(d.title, str(d.status) || str(obj(d.state).name) || str(d.state), who(d.assignee)); },
   },
+  // a post or reply drafted for X: the mark on its Sidekick card (docs/plans/sidekick-architecture.md 15.12)
+  { id: "x", label: "X", hosts: ["x.com", "twitter.com"] },
   {
     id: "github", label: "GitHub", cli: ["gh"], hosts: ["github.com"], servers: ["github"],
     parse: (u) => {
@@ -273,7 +277,11 @@ export const PROVIDERS: ProviderDef[] = [
   { id: "playwright", brand: "#2EAD33", cli: ["playwright"] },
   { id: "xcode", brand: "#147EFB", cli: ["xcodebuild", "xcrun"] },
   { id: "telegram", brand: "#26A5E4" },
-  { id: "claude", brand: "#D97757", aliases: ["claudedocs", "claudecoderemote"] },
+  {
+    id: "claude", brand: "#D97757", prefixes: ["claude"], aliases: ["claudedocs", "claudecoderemote"], hosts: ["claude.ai"], placeholderTitles: ["Claude Artifact", "Claude"],
+    // an artifact starts private: the address alone says only its id, so the chip shows the writer's words or a short id
+    parse: (u) => (u.seg[0] === "artifact" && u.seg[1] && /^[\w-]{6,64}$/.test(u.seg[1]) ? { kind: "page", id: u.seg[1], name: `Artifact ${u.seg[1].slice(0, 6)}` } : null),
+  },
   { id: "googlecalendar", brand: "#4285F4" },
   { id: "googledrive", brand: "#4285F4" },
   { id: "googlebigquery", brand: "#669DF6", aliases: ["googlecloudbigquery"] },
@@ -287,7 +295,20 @@ const at = (pattern: string, host: string) => (pattern.startsWith("*.") ? host.e
 /** Every entry that owns this host (lower case, no `www.`), in registry order. */
 export const providersAt = (host: string): ProviderDef[] => PROVIDERS.filter((p) => p.hosts?.some((h) => at(h, host)));
 export const providerAt = (host: string): ProviderDef | null => providersAt(host)[0] ?? null;
+/** True when `title` is only what the host's own provider puts on every page (a private page's stand-in), not a page title. */
+export const placeholderTitle = (href: string, title: string): boolean => {
+  const host = urlParts(href)?.host;
+  return !!host && providersAt(host).some((p) => p.placeholderTitles?.some((t) => t.toLowerCase() === title.trim().toLowerCase()));
+};
 export const providerById = (id: string): ProviderDef | undefined => PROVIDERS.find((p) => p.id === id);
+
+/** The provider a free text names: an address in it whose host is a provider's, else a whole word equal to a provider's label
+ *  or one of its `names` (case as written: "X" is the site, "x" is a letter). Null when the text names none. */
+export function providerNamedIn(text: string): ProviderDef | null {
+  for (const m of text.matchAll(/https?:\/\/[^\s)>\]]+/g)) { const p = parseLink(m[0]).provider; if (p) return p; }
+  const words = new Set(text.split(/[^\p{L}\p{N}_-]+/u).filter(Boolean));
+  return PROVIDERS.find((p) => [p.label, ...(p.names ?? [])].some((n) => !!n && words.has(n))) ?? null;
+}
 
 /** An http(s) address in parts, or null. */
 export function urlParts(href: string): UrlParts | null {
@@ -311,8 +332,12 @@ export function parseLink(href: string): { provider: ProviderDef | null; parsed:
 }
 
 export const brandOf = (logo: string): string | undefined => PROVIDERS.find((p) => (p.logo ?? p.id) === logo)?.brand;
-/** The logo file key a server key (connectorKey spelling) shows. */
-export const logoOf = (key: string): string => { const p = PROVIDERS.find((e) => e.aliases?.includes(key)); return p ? p.logo ?? p.id : key; };
+/** The logo file key a server key (connectorKey spelling) shows: the entry that lists it in `aliases`, else the one
+ *  whose `prefixes` it starts with (every server Claude makes), else the key. */
+export const logoOf = (key: string): string => {
+  const p = PROVIDERS.find((e) => e.aliases?.includes(key)) ?? PROVIDERS.find((e) => e.prefixes?.some((x) => key.startsWith(x)));
+  return p ? p.logo ?? p.id : key;
+};
 /** A server's display name when the registry has one for exactly this name. */
 export const labelOf = (server: string): string | undefined => { const s = server.toLowerCase(); return PROVIDERS.find((p) => p.label && (p.id === s || p.names?.includes(s)))?.label; };
 export const cliBrand = (command: string): string | undefined => { const p = PROVIDERS.find((e) => e.cli?.includes(command)); return p ? p.logo ?? p.id : undefined; };

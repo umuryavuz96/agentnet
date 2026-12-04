@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseHash, toHash } from "./router";
+import { directorState } from "./director";
 
 test("parseHash defaults to agents", () => {
   for (const h of ["", "#", "#/", "#/nope", "#nope", "#/Agents", "#/agents/x"]) expect(parseHash(h)).toEqual({ page: "agents", query: {} });
@@ -17,14 +18,25 @@ test("toHash round trip", () => {
   expect(toHash({ page: "agents", query: { agent: "a" } })).toBe("#/agents?agent=a");
 });
 
-test("old waiting deep link opens the asks page", () => {
-  expect(parseHash("#/waiting")).toEqual({ page: "asks", query: {} });
-  expect(parseHash("#/waiting?x=1")).toEqual({ page: "asks", query: { x: "1" } });
-});
 test("personas alias opens the brains page", () => {
   expect(parseHash("#/personas")).toEqual({ page: "brains", query: {} });
 });
 
-test("an app's pairing link opens the asks page with its code", () => {
-  expect(parseHash("#/pair?code=BCDF-GHJK")).toEqual({ page: "asks", query: { code: "BCDF-GHJK" } });
+
+test("asks retired: #/asks and #/waiting open the director's chat home", () => {
+  const was = { ...directorState };
+  directorState.hello = "";
+  directorState.agents = { d1: { name: "boss-agent", director: true, life: "live" } } as never;
+  for (const h of ["#/asks", "#/waiting", "#/waiting?x=1", "#/asks?check=3"]) expect(parseHash(h)).toEqual({ page: "agents", query: { chat: "boss-agent", work: "home" } });
+  directorState.agents = {};
+  expect(parseHash("#/asks")).toEqual({ page: "agents", query: { work: "home" } });
+  directorState.hello = was.hello; directorState.agents = was.agents;
+});
+test("asks retired: #/pair?code keeps the page and adds pair", () => {
+  parseHash("#/agents");
+  expect(parseHash("#/pair?code=AB12")).toEqual({ page: "agents", query: { pair: "AB12" } });
+  parseHash("#/hooks");
+  expect(parseHash("#/pair?code=AB12")).toEqual({ page: "hooks", query: { pair: "AB12" } });
+  expect(parseHash("#/hooks?pair=AB12")).toEqual({ page: "hooks", query: { pair: "AB12" } });
+  parseHash("#/agents");
 });

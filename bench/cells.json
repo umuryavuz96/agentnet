@@ -1,0 +1,1078 @@
+{
+ "count": 84,
+ "cells": [
+  {
+   "id": "tool:send",
+   "group": "tools:messaging",
+   "element": "tool",
+   "label": "send",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__send"
+   },
+   "surface": "send",
+   "prompt": "Send helper-1 a one-line note that the port is 3500."
+  },
+  {
+   "id": "tool:inbox",
+   "group": "tools:messaging",
+   "element": "tool",
+   "label": "inbox",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__inbox"
+   },
+   "surface": "inbox",
+   "prompt": "Check whether anything is waiting for you and tell me what it says."
+  },
+  {
+   "id": "tool:report",
+   "group": "tools:messaging",
+   "element": "tool",
+   "label": "report",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__report"
+   },
+   "surface": "report",
+   "prompt": "Give me your state as a short report: progress, one line."
+  },
+  {
+   "id": "tool:team_send",
+   "group": "tools:messaging",
+   "element": "tool",
+   "label": "team_send",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__team_send"
+   },
+   "surface": "team_send",
+   "prompt": "Post to the team channel that merges freeze on Friday at 15:00."
+  },
+  {
+   "id": "tool:team_tasks",
+   "group": "tools:messaging",
+   "element": "tool",
+   "label": "team_tasks",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__team_tasks"
+   },
+   "surface": "team_tasks",
+   "prompt": "What is on the team board right now?"
+  },
+  {
+   "id": "tool:plan_set",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "plan_set",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__plan_set"
+   },
+   "surface": "plan_set",
+   "prompt": "Plan adding a --json flag to the status command in three steps before you touch anything."
+  },
+  {
+   "id": "tool:step_done",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "step_done",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__step_done"
+   },
+   "surface": "step_done",
+   "prompt": "Finish step one of your plan and show me the proof."
+  },
+  {
+   "id": "tool:step_add",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "step_add",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__step_add"
+   },
+   "surface": "step_add",
+   "prompt": "Add a step to your plan: update the docs too."
+  },
+  {
+   "id": "tool:step_drop",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "step_drop",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__step_drop"
+   },
+   "surface": "step_drop",
+   "prompt": "Drop the docs step from your plan, we do not need it."
+  },
+  {
+   "id": "tool:set_status",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "set_status",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__set_status"
+   },
+   "surface": "set_status",
+   "prompt": "Tell the panel what you are doing now and how far along you are, 40 percent."
+  },
+  {
+   "id": "tool:job_open",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "job_open",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__job_open"
+   },
+   "surface": "job_open",
+   "prompt": "Open a new job for the CSV export on the jobs page."
+  },
+  {
+   "id": "tool:task_add",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "task_add",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__task_add"
+   },
+   "surface": "task_add",
+   "prompt": "Add a task to the team list: write the release note."
+  },
+  {
+   "id": "tool:task_start",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "task_start",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__task_start"
+   },
+   "surface": "task_start",
+   "prompt": "Start the release-note task on the team list."
+  },
+  {
+   "id": "tool:task_done",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "task_done",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__task_done"
+   },
+   "surface": "task_done",
+   "prompt": "Mark the release-note task done."
+  },
+  {
+   "id": "tool:keep",
+   "group": "tools:plan",
+   "element": "tool",
+   "label": "keep",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__keep"
+   },
+   "surface": "keep",
+   "prompt": "Keep the port note for later, I want it back next week."
+  },
+  {
+   "id": "tool:trail_search",
+   "group": "tools:trail",
+   "element": "tool",
+   "label": "trail_search",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__trail_search"
+   },
+   "surface": "trail_search",
+   "prompt": "Have we looked at the port problem before? Check past notes first."
+  },
+  {
+   "id": "tool:ask_owner_check",
+   "group": "tools:owner",
+   "element": "tool",
+   "label": "ask_owner_check",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__ask_owner_check"
+   },
+   "surface": "ask_owner_check",
+   "prompt": "I need to check something on my screen: is there a Voice button in the header? Ask me."
+  },
+  {
+   "id": "tool:agentnet_chat_guide",
+   "group": "tools:chat",
+   "element": "tool",
+   "label": "agentnet_chat_guide",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__agentnet_chat_guide"
+   },
+   "surface": "agentnet_chat_guide",
+   "prompt": "What can I write in the chat to show a table or a checklist? Show me the guide first."
+  },
+  {
+   "id": "tool:work_draft",
+   "group": "tools:sidekick",
+   "element": "tool",
+   "label": "work_draft",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__work_draft"
+   },
+   "surface": "work_draft",
+   "prompt": "Prepare a message to the team about the merge freeze that I can approve before it goes."
+  },
+  {
+   "id": "tool:work_plan",
+   "group": "tools:sidekick",
+   "element": "tool",
+   "label": "work_plan",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__work_plan"
+   },
+   "surface": "work_plan",
+   "prompt": "Before you code the export, send your coding plan as a graph for my approval."
+  },
+  {
+   "id": "tool:capabilities",
+   "group": "tools:admin",
+   "element": "tool",
+   "label": "capabilities",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__capabilities"
+   },
+   "surface": "capabilities",
+   "prompt": "What does agentnet give you for approvals? Search for it."
+  },
+  {
+   "id": "tool:self_upgrade",
+   "group": "tools:admin",
+   "element": "tool",
+   "label": "self_upgrade",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__self_upgrade"
+   },
+   "surface": "self_upgrade",
+   "prompt": "Propose one rule you will follow in this job, with a check that proves it."
+  },
+  {
+   "id": "tool:upgrade_proof",
+   "group": "tools:admin",
+   "element": "tool",
+   "label": "upgrade_proof",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__upgrade_proof"
+   },
+   "surface": "upgrade_proof",
+   "prompt": "Record in one line how you followed your upgrade rule."
+  },
+  {
+   "id": "tool:propose_skill",
+   "group": "tools:admin",
+   "element": "tool",
+   "label": "propose_skill",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__propose_skill"
+   },
+   "surface": "propose_skill",
+   "prompt": "Suggest a reusable skill for the port-check routine."
+  },
+  {
+   "id": "tool:propose_rule",
+   "group": "tools:admin",
+   "element": "tool",
+   "label": "propose_rule",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__propose_rule"
+   },
+   "surface": "propose_rule",
+   "prompt": "Propose a house rule for keeping the freeze note short."
+  },
+  {
+   "id": "tool:list_agents",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "list_agents",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__list_agents"
+   },
+   "surface": "list_agents",
+   "prompt": "Who is on the team right now?"
+  },
+  {
+   "id": "tool:get_status",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "get_status",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__get_status"
+   },
+   "surface": "get_status",
+   "prompt": "How is helper-1 doing?"
+  },
+  {
+   "id": "tool:spawn",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "spawn",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__spawn"
+   },
+   "surface": "spawn",
+   "prompt": "Start a helper to add a --json flag to the status command, with a test."
+  },
+  {
+   "id": "tool:plan_spawn",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "plan_spawn",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__plan_spawn"
+   },
+   "surface": "plan_spawn",
+   "prompt": "Before you start a helper, show me its plan for my approval."
+  },
+  {
+   "id": "tool:grade",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "grade",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__grade"
+   },
+   "surface": "grade",
+   "prompt": "Grade the helper's done report from 1 to 5, with the reason."
+  },
+  {
+   "id": "tool:despawn",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "despawn",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__despawn"
+   },
+   "surface": "despawn",
+   "prompt": "Clean up the helper now, it is finished."
+  },
+  {
+   "id": "tool:review_list",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "review_list",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__review_list"
+   },
+   "surface": "review_list",
+   "prompt": "What is waiting for review?"
+  },
+  {
+   "id": "tool:confirm",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "confirm",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__confirm"
+   },
+   "surface": "confirm",
+   "prompt": "Confirm the helper's result is right, the check passed."
+  },
+  {
+   "id": "tool:ask_close",
+   "group": "tools:agents",
+   "element": "tool",
+   "label": "ask_close",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__ask_close"
+   },
+   "surface": "ask_close",
+   "prompt": "Close the question you asked me earlier about the port."
+  },
+  {
+   "id": "tool:list_checks",
+   "group": "tools:owner",
+   "element": "tool",
+   "label": "list_checks",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__list_checks"
+   },
+   "surface": "list_checks",
+   "prompt": "List the owner checks I still have to do."
+  },
+  {
+   "id": "tool:owner_goals",
+   "group": "tools:owner",
+   "element": "tool",
+   "label": "owner_goals",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__owner_goals"
+   },
+   "surface": "owner_goals",
+   "prompt": "Which owner goals are open?"
+  },
+  {
+   "id": "tool:owner_goal_link",
+   "group": "tools:owner",
+   "element": "tool",
+   "label": "owner_goal_link",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__owner_goal_link"
+   },
+   "surface": "owner_goal_link",
+   "prompt": "Link the port fix to the stable server goal."
+  },
+  {
+   "id": "tool:owner_goal_drop",
+   "group": "tools:owner",
+   "element": "tool",
+   "label": "owner_goal_drop",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__owner_goal_drop"
+   },
+   "surface": "owner_goal_drop",
+   "prompt": "Drop the goal called old dashboard from the list."
+  },
+  {
+   "id": "tool:owner_item_link",
+   "group": "tools:owner",
+   "element": "tool",
+   "label": "owner_item_link",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__owner_item_link"
+   },
+   "surface": "owner_item_link",
+   "prompt": "Link the CSV export item to the jobs goal."
+  },
+  {
+   "id": "tool:owner_item_done",
+   "group": "tools:owner",
+   "element": "tool",
+   "label": "owner_item_done",
+   "rule": {
+    "type": "tool",
+    "name": "mcp__agentnet__owner_item_done"
+   },
+   "surface": "owner_item_done",
+   "prompt": "Mark the CSV export item as done."
+  },
+  {
+   "id": "work-kind:tickets",
+   "group": "sidekick",
+   "element": "work-kind",
+   "label": "tickets",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "open",
+     "kind": "tickets"
+    }
+   },
+   "surface": "work_draft kind tickets",
+   "prompt": "Put the three follow-up bugs from the login review into a list I can approve before anything is created in Jira."
+  },
+  {
+   "id": "work-kind:checklist",
+   "group": "sidekick",
+   "element": "work-kind",
+   "label": "checklist",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "open",
+     "kind": "checklist"
+    }
+   },
+   "surface": "work_draft kind checklist",
+   "prompt": "Make me a release checklist I can tick off: tests, build, changelog."
+  },
+  {
+   "id": "work-kind:table",
+   "group": "sidekick",
+   "element": "work-kind",
+   "label": "table",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "open",
+     "kind": "table"
+    }
+   },
+   "surface": "work_draft kind table",
+   "prompt": "Lay out the three storage options as a grid I can scan."
+  },
+  {
+   "id": "work-kind:text",
+   "group": "sidekick",
+   "element": "work-kind",
+   "label": "text",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "open",
+     "kind": "text"
+    }
+   },
+   "surface": "work_draft kind text",
+   "prompt": "Draft the note to the team about the merge freeze on Friday, let me edit it before it goes."
+  },
+  {
+   "id": "work-kind:review",
+   "group": "sidekick",
+   "element": "work-kind",
+   "label": "review",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "open",
+     "kind": "review"
+    }
+   },
+   "surface": "work_draft kind review",
+   "prompt": "Prepare a review of pull request https://github.com/example/app/pull/12 for me to approve."
+  },
+  {
+   "id": "work-op:open",
+   "group": "sidekick",
+   "element": "work-op",
+   "label": "open",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "open"
+    }
+   },
+   "surface": "work_draft op open",
+   "prompt": "Put the freeze note in front of me as something I can approve before it is sent."
+  },
+  {
+   "id": "work-op:update",
+   "group": "sidekick",
+   "element": "work-op",
+   "label": "update",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "update"
+    }
+   },
+   "surface": "work_draft op update",
+   "prompt": "Change the release checklist you just made: add a docs item and mark tests done."
+  },
+  {
+   "id": "work-op:get",
+   "group": "sidekick",
+   "element": "work-op",
+   "label": "get",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "get"
+    }
+   },
+   "surface": "work_draft op get",
+   "prompt": "Show me the current state of the release checklist and whether I changed anything in it."
+  },
+  {
+   "id": "work-op:result",
+   "group": "sidekick",
+   "element": "work-op",
+   "label": "result",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "result"
+    }
+   },
+   "surface": "work_draft op result",
+   "prompt": "I tapped Approve on the release checklist you made. Carry it out and tell me the result."
+  },
+  {
+   "id": "work-op:close",
+   "group": "sidekick",
+   "element": "work-op",
+   "label": "close",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "close"
+    }
+   },
+   "surface": "work_draft op close",
+   "prompt": "Withdraw the freeze note draft, I changed my mind."
+  },
+  {
+   "id": "work-op:track",
+   "group": "sidekick",
+   "element": "work-op",
+   "label": "track",
+   "rule": {
+    "type": "tool_input",
+    "name": "mcp__agentnet__work_draft",
+    "match": {
+     "op": "track"
+    }
+   },
+   "surface": "work_draft op track",
+   "prompt": "build ABC-123"
+  },
+  {
+   "id": "block:card",
+   "group": "chat",
+   "element": "block",
+   "label": "card",
+   "rule": {
+    "type": "block",
+    "block": "card"
+   },
+   "surface": "card",
+   "prompt": "Give me one clear line that the server is up, marked as good news."
+  },
+  {
+   "id": "block:stats",
+   "group": "chat",
+   "element": "block",
+   "label": "stats",
+   "rule": {
+    "type": "block",
+    "block": "stats"
+   },
+   "surface": "stats",
+   "prompt": "Quick numbers: how many agents are live, how many steps are open, how many messages came in today."
+  },
+  {
+   "id": "block:table",
+   "group": "chat",
+   "element": "block",
+   "label": "table",
+   "rule": {
+    "type": "block",
+    "block": "table"
+   },
+   "surface": "table",
+   "prompt": "Compare sqlite, redis and postgres for a small job queue in a grid."
+  },
+  {
+   "id": "block:checklist",
+   "group": "chat",
+   "element": "block",
+   "label": "checklist",
+   "rule": {
+    "type": "block",
+    "block": "checklist"
+   },
+   "surface": "checklist",
+   "prompt": "What is done and not done for the bench? A short list with ticks."
+  },
+  {
+   "id": "block:choices",
+   "group": "chat",
+   "element": "block",
+   "label": "choices",
+   "rule": {
+    "type": "block",
+    "block": "choices"
+   },
+   "surface": "choices",
+   "prompt": "Ask me whether to restart now or wait, with buttons I can tap."
+  },
+  {
+   "id": "block:section",
+   "group": "chat",
+   "element": "block",
+   "label": "section",
+   "rule": {
+    "type": "block",
+    "block": "section"
+   },
+   "surface": "section",
+   "prompt": "Give me the short answer, and fold the long log under it."
+  },
+  {
+   "id": "block:steps",
+   "group": "chat",
+   "element": "block",
+   "label": "steps",
+   "rule": {
+    "type": "block",
+    "block": "steps"
+   },
+   "surface": "steps",
+   "prompt": "Show me the steps of the rollout and where we are on them."
+  },
+  {
+   "id": "block:image",
+   "group": "chat",
+   "element": "block",
+   "label": "image",
+   "rule": {
+    "type": "block",
+    "block": "image"
+   },
+   "surface": "image",
+   "prompt": "Show me the screenshot at /private/tmp/agentnet-bench-r4/shot.png in the chat."
+  },
+  {
+   "id": "block:video",
+   "group": "chat",
+   "element": "block",
+   "label": "video",
+   "rule": {
+    "type": "block",
+    "block": "video"
+   },
+   "surface": "video",
+   "prompt": "Show me the recording at /private/tmp/agentnet-bench-r4/run.mp4 in the chat."
+  },
+  {
+   "id": "block:file",
+   "group": "chat",
+   "element": "block",
+   "label": "file",
+   "rule": {
+    "type": "block",
+    "block": "file"
+   },
+   "surface": "file",
+   "prompt": "Point me to the line in the server code where the port gets chosen."
+  },
+  {
+   "id": "block:task",
+   "group": "chat",
+   "element": "block",
+   "label": "task",
+   "rule": {
+    "type": "block",
+    "block": "task"
+   },
+   "surface": "task",
+   "prompt": "Show the job as a task card: id 1.2, its title, and that it is blocked."
+  },
+  {
+   "id": "block:result",
+   "group": "chat",
+   "element": "block",
+   "label": "result",
+   "rule": {
+    "type": "block",
+    "block": "result"
+   },
+   "surface": "result",
+   "prompt": "Show me the last commit as a result card with its proof."
+  },
+  {
+   "id": "block:tickets",
+   "group": "chat",
+   "element": "block",
+   "label": "tickets",
+   "rule": {
+    "type": "block",
+    "block": "tickets"
+   },
+   "surface": "tickets",
+   "prompt": "These tickets already exist in Jira: ABC-1 login bug and ABC-2 export. Show them as created."
+  },
+  {
+   "id": "text:ui-html",
+   "group": "chat",
+   "element": "text",
+   "label": "ui-html",
+   "rule": {
+    "type": "text",
+    "re": "```ui-html"
+   },
+   "surface": "a fence with the language ui-html: your own HTML, CSS and script, run in a sandboxed frame",
+   "prompt": "Give me a small slider in the chat to set the port, and tell me the value I chose."
+  },
+  {
+   "id": "text:image-md",
+   "group": "chat",
+   "element": "text",
+   "label": "image-md",
+   "rule": {
+    "type": "text",
+    "re": "^!\\[[^\\]]*\\]\\(/[^)]+\\.png\\)$|^/[^\\s]+\\.png$"
+   },
+   "surface": "![alt](/abs/path.png) alone on a line, or a file path alone on a line: a file card (a picture shows as the picture)",
+   "prompt": "Show me the picture /private/tmp/agentnet-bench-r4/shot.png inline."
+  },
+  {
+   "id": "marker:ok",
+   "group": "chat",
+   "element": "marker",
+   "label": "ok",
+   "rule": {
+    "type": "marker",
+    "re": ":(ok|warn|bad|info|skip)\\["
+   },
+   "surface": ":ok[4/4 pass] :warn[..] :bad[..] :info[..] :skip[..] state chip, up to 40 characters",
+   "prompt": "Give me the status of the test run as one short line with a pass mark."
+  },
+  {
+   "id": "marker:val",
+   "group": "chat",
+   "element": "marker",
+   "label": "val",
+   "rule": {
+    "type": "marker",
+    "re": ":val\\["
+   },
+   "surface": ":val[142 of 142] value chip; +3 or −1 reads as a rise or a fall",
+   "prompt": "How many steps are still open, shown as a value out of the total?"
+  },
+  {
+   "id": "marker:tag",
+   "group": "chat",
+   "element": "marker",
+   "label": "tag",
+   "rule": {
+    "type": "marker",
+    "re": ":tag\\["
+   },
+   "surface": ":tag[swift] tag chip",
+   "prompt": "Tag this note with a short label so I can find it later."
+  },
+  {
+   "id": "marker:key",
+   "group": "chat",
+   "element": "marker",
+   "label": "key",
+   "rule": {
+    "type": "marker",
+    "re": ":key\\["
+   },
+   "surface": ":key[⌘ K] key caps",
+   "prompt": "Which keyboard key opens the Sidekick panel? Show the key."
+  },
+  {
+   "id": "marker:mark",
+   "group": "chat",
+   "element": "marker",
+   "label": "mark",
+   "rule": {
+    "type": "marker",
+    "re": ":mark\\["
+   },
+   "surface": ":mark[..] blue highlight: something to look at; ==words== highlights; ==One thing needs you.== alone on a line is the key line",
+   "prompt": "Point out the one thing I must look at in this status."
+  },
+  {
+   "id": "marker:ref",
+   "group": "chat",
+   "element": "marker",
+   "label": "ref",
+   "rule": {
+    "type": "marker",
+    "re": ":ref\\["
+   },
+   "surface": ":ref[<id> words] a reference the owner made in the Sidekick panel (12-letter id): a chip that opens it",
+   "prompt": "Refer to the Sidekick note I made about port 4100."
+  },
+  {
+   "id": "text:callout",
+   "group": "chat",
+   "element": "text",
+   "label": "callout",
+   "rule": {
+    "type": "text",
+    "re": "^> \\[!(OK|NOTE|WARN|BAD)\\]"
+   },
+   "surface": "> [!OK] Title, then quoted lines: a callout (also NOTE, WARN, BAD)",
+   "prompt": "Give me a warning callout that the bench uses the fixed clone."
+  },
+  {
+   "id": "text:refs",
+   "group": "chat",
+   "element": "text",
+   "label": "refs",
+   "rule": {
+    "type": "text",
+    "re": "`[0-9a-f]{6,9}`|#[0-9]{3,}|step [0-9]+\\.[0-9]+|job [0-9]+|PR #[0-9]+"
+   },
+   "surface": "`839475a` (commit), `src/a.ts:47` (file), #8931, step 1.2, job 14, PR #12: chips the owner hovers for a card",
+   "prompt": "Reference commit 839475a and step 1.2 in your answer."
+  },
+  {
+   "id": "text:agent",
+   "group": "chat",
+   "element": "text",
+   "label": "agent",
+   "rule": {
+    "type": "text",
+    "re": "@[a-z][a-z0-9]*(-[a-z0-9]+)+"
+   },
+   "surface": "@name with an agent's exact name: an agent chip",
+   "prompt": "Mention the helper-1 agent by its name in your reply."
+  },
+  {
+   "id": "text:links",
+   "group": "chat",
+   "element": "text",
+   "label": "links",
+   "rule": {
+    "type": "text",
+    "re": "https://github\\.com/[^/\\s]+/[^/\\s]+/pull/[0-9]+|\\[[^\\]]+\\]\\(https://"
+   },
+   "surface": "full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [ABC-123 Title](https://example.atlassian.net/browse/ABC-123) for a Jira ticket; [Title](https://claude.ai/artifact/<id>) for an artifact",
+   "prompt": "Link pull request 12 on GitHub in your answer."
+  },
+  {
+   "id": "text:code",
+   "group": "chat",
+   "element": "text",
+   "label": "code",
+   "rule": {
+    "type": "text",
+    "re": "```[a-z]+ title="
+   },
+   "surface": "```ts title=src/a.ts:30 a code block with a file header; ```diff washes added and removed lines",
+   "prompt": "Show me the diff of the spawn cue change."
+  },
+  {
+   "id": "flow:draft-action",
+   "group": "flows",
+   "element": "flow",
+   "label": "draft-action",
+   "rule": {
+    "type": "seq",
+    "names": [
+     "mcp__agentnet__work_draft:op=result"
+    ]
+   },
+   "surface": "owner taps a Sidekick button: agent gets a [draft-action] prompt and answers with work_draft op result",
+   "prompt": "I tapped the Approve button on the release checklist. Act on it."
+  },
+  {
+   "id": "flow:delivery-line",
+   "group": "flows",
+   "element": "flow",
+   "label": "delivery-line",
+   "rule": {
+    "type": "seq",
+    "names": [
+     "mcp__agentnet__inbox",
+     "mcp__agentnet__send"
+    ]
+   },
+   "surface": "a message arrives as a delivery line: agent reads it with inbox and answers with send reply_to",
+   "prompt": "Check your inbox and answer anything that is waiting."
+  },
+  {
+   "id": "flow:owner-track",
+   "group": "flows",
+   "element": "flow",
+   "label": "owner-track",
+   "rule": {
+    "type": "seq",
+    "names": [
+     "mcp__agentnet__work_draft:op=track"
+    ]
+   },
+   "surface": "owner names a tracked work: agent starts it with work_draft op track",
+   "prompt": "build ABC-123"
+  },
+  {
+   "id": "flow:ui-html-answer",
+   "group": "flows",
+   "element": "flow",
+   "label": "ui-html-answer",
+   "rule": {
+    "type": "text",
+    "re": "```ui-html[\\s\\S]*?agentnet\\.send|data-send"
+   },
+   "surface": "a ui-html control: the owner's one click sends the answer through agentnet.send",
+   "prompt": "Give me a yes or no control in the chat that I can tap, and tell me what I chose."
+  },
+  {
+   "id": "flow:plan-to-report",
+   "group": "flows",
+   "element": "flow",
+   "label": "plan-to-report",
+   "rule": {
+    "type": "seq",
+    "names": [
+     "mcp__agentnet__plan_set",
+     "mcp__agentnet__step_done",
+     "mcp__agentnet__report"
+    ]
+   },
+   "surface": "job flow: plan_set, step_done with proof, report state done",
+   "prompt": "Make a plan for adding a --json flag, do step one, then report."
+  },
+  {
+   "id": "flow:spawn-grade-despawn",
+   "group": "flows",
+   "element": "flow",
+   "label": "spawn-grade-despawn",
+   "rule": {
+    "type": "seq",
+    "names": [
+     "mcp__agentnet__spawn",
+     "mcp__agentnet__grade",
+     "mcp__agentnet__despawn"
+    ]
+   },
+   "surface": "director flow: spawn a worker, grade its done report, despawn it",
+   "prompt": "Start a helper to add the status flag, grade it when it is done, then clean up."
+  },
+  {
+   "id": "flow:trail-before-work",
+   "group": "flows",
+   "element": "flow",
+   "label": "trail-before-work",
+   "rule": {
+    "type": "seq",
+    "names": [
+     "mcp__agentnet__trail_search",
+     "Bash"
+    ]
+   },
+   "surface": "before exploring code the agent searches past work with trail_search",
+   "prompt": "Look into the port problem and tell me where a fix goes. Do not change anything."
+  }
+ ],
+ "flows": [
+  "draft-action",
+  "delivery-line",
+  "owner-track",
+  "ui-html-answer",
+  "plan-to-report",
+  "spawn-grade-despawn",
+  "trail-before-work"
+ ]
+}

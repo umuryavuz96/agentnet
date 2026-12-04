@@ -9,19 +9,27 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Skel from "../../ui/Skel.vue";
-import HeaderRound from "../../next/chat/HeaderRound.vue";
 import Menu from "../../next/ui/Menu.vue";
 import type { MenuItem } from "../../next/ui/menu";
-import QuestionsPanel from "../../next/chat/QuestionsPanel.vue";
-import { chats, jumpTo, panelOf, panels } from "../../next/chat/questions";
-import { tabsFor, type ViewDef } from "./views";
+import HomeView from "./views/HomeView.vue";
+import EarlierView from "./views/EarlierView.vue";
+import Tile from "./Tile.vue";
+import Logo from "../../next/chat/Logos/Logo.vue";
+import { toolOf } from "../../works/tool";
+import QuestionsView from "./views/QuestionsView.vue";
+import { chatQuestions } from "../../works/questions";
+import { tabsFor, type ViewDef, type ViewSay } from "./views";
 import ReferPopover from "./ReferPopover.vue";
 import { kindMark, kindRenderer } from "./kinds/registry";
+import { quietLine, type WorkHead } from "../../works/view";
 import { works, workById, workHead, loadUsage, loadWorks, revOf, ended, isDraftHead, ofChat, chatHeads } from "../../works/store";
-import { QUESTIONS, chatAgent, dismiss, focus, openWork } from "../../works/panel";
-import { STATUS_LABELS, chipText, footerLine, statusWord } from "../../works/view";
+import { summaries, loadSummary } from "../../works/summaryStore";
+import { draftFoot } from "../../works/home";
+import { EARLIER, HOME, QUESTIONS, chatAgent, dismiss, focus, openWork } from "../../works/panel";
+import { footerLine, statusWord, workWord } from "../../works/view";
 import { contentOf, discardDraft, editBody, editContent, loadContent, reopenDraft, runAction, runLine, tellAgent } from "../../works/draft";
 import { MIN, defaultOf, maxOf, resetWidth, setWidth, stepWidth } from "../../ui/panelResize";
+import Grip from "../../next/split/Grip.vue";
 import { api, toast } from "../../ui/api";
 import { route, toHash } from "../../router";
 
@@ -32,6 +40,7 @@ const panelId = "sidekick-panel";
 
 const id = computed(() => (/^\d+$/.test(props.target) ? Number(props.target) : null));
 const isQ = computed(() => props.target === QUESTIONS);
+const isHome = computed(() => props.target === HOME);
 const head = computed(() => (id.value !== null ? workHead(id.value) : null));
 const work = computed(() => (id.value !== null ? workById(id.value) ?? null : null));
 const draft = computed(() => !!head.value && isDraftHead(head.value));
@@ -53,8 +62,11 @@ watch(() => [id.value, draft.value, head.value?.rev] as const, ([i, d, rev]) => 
   if (!c || (rev !== undefined && c.rev < rev)) void readContent();
 }, { immediate: true });
 
-type Shape = "questions" | "loading" | "gone" | "error" | "tracked" | "draft" | "nodraw";
+type Shape = "home" | "earlier" | "questions" | "loading" | "gone" | "error" | "tracked" | "draft" | "nodraw";
+const isEarlier = computed(() => props.target === EARLIER);
 const shape = computed<Shape>(() => {
+  if (isHome.value) return "home";
+  if (isEarlier.value) return "earlier";
   if (isQ.value) return "questions";
   if (id.value === null) return "gone";
   if (works.enabled === false) return "error";
@@ -69,36 +81,46 @@ const retry = () => { if (works.enabled !== true) void loadWorks(); else void re
 // header
 const mark = computed(() => (head.value ? kindMark(head.value.kind) : null));
 const status = computed(() => (head.value ? statusWord(head.value) : null));
-const name = computed(() => (isQ.value ? "Questions" : head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
-const facts = computed(() => {
-  if (isQ.value) return agent.value ? `${agent.value} · ${panels[agent.value]?.count ?? 0} open` : "";
-  if (draft.value && head.value) return [head.value.agent, mark.value?.label].filter(Boolean).join(" · ");
-  if (work.value) { const c = chipText(work.value.chip); return [c.label, c.sub, work.value.project?.split("/").filter(Boolean).pop()].filter(Boolean).join(" · "); }
-  return "";
-});
+const tool = computed(() => (head.value ? toolOf(head.value) : null));
+const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : isQ.value ? "Questions" : head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
+// a tracked work's figures: the health word, the steps bar, who tracked it, how many agents
+const sum = computed(() => (id.value !== null ? summaries.value[id.value] ?? null : null));
+watch(() => [id.value, shape.value === "tracked", head.value?.rev] as const, ([i, t, r]) => { if (i !== null && t && r !== undefined) void loadSummary(i, r); }, { immediate: true });
+const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+const nAgents = computed(() => sum.value?.s?.agents.length ?? 0);
+// the one status line under a tracked work's title (page 10 "Work: Status"): the word an open view says, else workWord (the word home and the switcher say); its bar; "4 / 11"
+const metaWord = computed(() => { if (viewSay.value?.meta) return viewSay.value.meta; const s = sum.value?.s; return s ? workWord(head.value!, s) : null; });
+const metaSteps = computed(() => { const s = sum.value?.s; return !s ? "" : s.stepsTotal ? `${s.stepsDone} / ${s.stepsTotal}` : "0 steps"; });
 
-// switcher: the chat's Questions, its live works, the last five ended, then all works
+// switcher (page 10, "Title tapped"): Sidekick home first, then the chat's works, drafts and Questions under their own labels in
+// the home's order, Earlier with its count, then all works. A status word sits in the right column. The work's own actions (Mark
+// done, Pause, Reopen) sit under it: the design has no "…" button.
 const switchBtn = ref<HTMLElement | null>(null), switching = ref(false);
+const hintOf = (h: WorkHead): string => (isDraftHead(h) ? statusWord(h) : workWord(h, summaries.value[h.id]?.s ?? null)).label;
 const switchItems = computed<MenuItem[]>(() => {
-  const a = agent.value, items: MenuItem[] = [];
-  if (a && panels[a]?.any) items.push({ label: `Questions${panels[a]!.count ? ` · ${panels[a]!.count} open` : ""}`, icon: "circle-question", checked: isQ.value, run: () => openWork(QUESTIONS) });
+  const a = agent.value, items: MenuItem[] = [{ label: "Sidekick home", icon: "house", current: isHome.value, run: () => openWork(HOME) }];
   if (a) {
     const all = Object.values(works.byId).filter((h) => ofChat(h, a));
-    const live = chatHeads(a, Infinity), done = all.filter((h) => ended(h)).sort((x, y) => y.statusAt - x.statusAt).slice(0, 5);
-    for (const [k, h] of [...live, ...done].entries()) items.push({ label: `${h.title} · ${statusWord(h).label}`, checked: id.value === h.id, sep: k === live.length && done.length > 0 && k > 0, run: () => openWork(h.id) });
+    const live = chatHeads(a, Infinity), done = all.filter((h) => ended(h));
+    const row = (h: WorkHead, group?: string): MenuItem => ({ label: h.title, tool: toolOf(h), icon: kindMark(h.kind).icon, hint: hintOf(h), current: id.value === h.id, group, run: () => openWork(h.id) });
+    const tracked = live.filter((h) => !isDraftHead(h)), drafts = live.filter((h) => isDraftHead(h));
+    tracked.forEach((h, k) => items.push(row(h, k === 0 ? "Tracked works" : undefined)));
+    drafts.forEach((h, k) => items.push(row(h, k === 0 ? "Drafts" : undefined)));
+    const nq = chatQuestions(a).length;
+    items.push({ label: "Questions", icon: "circle-question", hint: nq ? `${nq} open` : undefined, current: isQ.value, group: "Questions", run: () => openWork(QUESTIONS) });
+    if (done.length) items.push({ label: "Earlier", icon: "history", hint: String(done.length), current: isEarlier.value, run: () => openWork(EARLIER) });
   }
-  items.push({ label: "All works", icon: "layout-grid", sep: items.length > 0, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; history.pushState(history.state, "", toHash(r)); route.value = r; } });
+  moreItems.value.forEach((m, k) => items.push({ ...m, sep: k === 0 }));
+  items.push({ label: "All works", icon: "layout-grid", sep: true, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; history.pushState(history.state, "", toHash(r)); route.value = r; } });
   return items;
 });
-
-// the "…" menu: Discard for a draft; Mark done, Pause, Reopen for a tracked work
-const moreBtn = ref<HTMLElement | null>(null), more = ref(false);
+// a work's own actions: Reopen for an ended draft (Discard sits in the draft's "Your call" tile); Mark done, Pause, Reopen for a
+// tracked work. Drawn in the switcher, under the work.
 const LIVE = ["open", "waiting", "edited", "failed"];
 const moreItems = computed<MenuItem[]>(() => {
   const h = head.value;
   if (!h) return [];
   if (draft.value) {
-    if (LIVE.includes(h.status)) return [{ label: "Discard draft", icon: "trash", danger: true, run: () => void discard() }];
     if (h.status === "closed") return [{ label: "Reopen", icon: "rotate-ccw", run: () => void reopen(h.id) }];
     return [];
   }
@@ -125,16 +147,18 @@ async function discard() {
 const locked = computed(() => head.value?.status === "acting" || (!!head.value && ended(head.value)));
 const actions = computed(() => content.value?.actions ?? []);
 const run = computed(() => (head.value ? runLine(head.value) : null));
+// a draft's state after the owner's call, as a tile over the rows (page 10 has no banner: green done, red failed)
 const banner = computed(() => {
   const h = head.value;
   if (!h || !draft.value) return null;
-  if (h.status === "acting") return { tone: "run", text: run.value?.text ?? "The agent is on it…" };
-  if (h.status === "done") return { tone: "ok", text: run.value?.text ?? "Done" };
-  if (h.status === "failed") return { tone: "bad", text: run.value?.text ?? `Failed${h.statusReason ? `: ${h.statusReason}` : ""}`, retry: !!h.run };
-  if (h.status === "closed") return { tone: "off", text: h.statusBy === "owner" ? "Discarded" : h.statusBy === "service" ? "Ended: the agent is gone" : "Withdrawn by the agent" };
-  if (h.status === "waiting") return { tone: "need", text: "Ready for your decision" };
+  if (h.status === "acting") return { tone: null, label: statusWord(h).label, text: run.value?.text ?? "The agent is on it…" };
+  if (h.status === "done") return { tone: "green" as const, label: statusWord(h).label, text: run.value?.text ?? "Done" };
+  if (h.status === "failed") return { tone: "red" as const, label: "Failed", text: run.value?.text ?? `Failed${h.statusReason ? `: ${h.statusReason}` : ""}`, retry: !!h.run };
+  if (h.status === "closed") return { tone: null, label: statusWord(h).label, text: h.statusBy === "owner" ? "Discarded" : h.statusBy === "service" ? "Ended: the agent is gone" : "Withdrawn by the agent" };
   return null;
 });
+/** the draft waits for the owner: the "Your call" tile draws its actions and Discard */
+const yourCall = computed(() => !!head.value && LIVE.includes(head.value.status));
 const act = (a: string) => { if (id.value !== null) void runAction(id.value, a); };
 const onEdit = (key: string, fields: Record<string, unknown>) => {
   if (id.value === null) return;
@@ -152,6 +176,10 @@ watch(tabs, (ts) => { if (!ts.some((t) => t.id === tab.value)) tab.value = ts[0]
 const cur = computed(() => tabs.value.find((t) => t.id === tab.value) ?? null);
 const view = computed<ViewDef | null>(() => (cur.value ? cur.value.views.find((v) => v.id === pick.value[cur.value!.id]) ?? cur.value.views[0]! : null));
 const rev = computed(() => (view.value?.part && id.value !== null ? revOf(id.value, view.value.part) : 0));
+/** What the open view says about itself (Design: "Design read at 14:02"; Code: "Waiting for your OK", "Coding starts after your OK"):
+ *  the footer line and the meta word while that view is open. */
+const viewSay = ref<ViewSay | null>(null);
+watch(view, () => { viewSay.value = null; });
 function tabKey(e: KeyboardEvent) {
   const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0, ts = tabs.value; if (!d || !ts.length) return;
   e.preventDefault();
@@ -159,15 +187,32 @@ function tabKey(e: KeyboardEvent) {
   tab.value = n; el.value?.querySelector<HTMLElement>(`[data-tab="${n}"]`)?.focus();
 }
 const foot = computed(() => footerLine(works.usage));
-watch(() => props.target, () => { void loadUsage(); }, { immediate: true });
-
-// Questions: they answer through the chat that holds them
-const qChat = computed(() => (agent.value ? chats[agent.value] ?? null : null));
-const qState = computed(() => (agent.value ? panelOf(agent.value) : null));
-const qJump = (item: string) => { if (agent.value) jumpTo(agent.value, item); };
+// the quiet footer counts minutes: one tick a 30 s
+const clock = ref(Date.now());
+const clockTimer = setInterval(() => { clock.value = Date.now(); }, 30_000);
+onBeforeUnmount(() => clearInterval(clockTimer));
+// the footer: one quiet line of what the panel reads (page 10): "2.9M tokens today", "Reads 3 agents since 15:48", "Nothing is
+// posted before your OK"
+const footLeft = computed(() => {
+  if (works.behind && works.readAt) return `Not reading since ${hhmm(works.readAt)}`;
+  if (shape.value === "tracked") {
+    if (viewSay.value?.foot) return viewSay.value.foot;
+    const s = sum.value?.s;
+    if (!s) return "First read, filling in";
+    if (s.quiet) return s.needs ? quietLine(s.quiet, clock.value) : "Nothing is asked of you";
+    return nAgents.value ? `Reads ${nAgents.value} ${nAgents.value === 1 ? "agent" : "agents"} since ${hhmm(s.trackedAt)}` : `Tracked by ${s.tracker ?? "you"} at ${hhmm(s.trackedAt)}`;
+  }
+  if ((shape.value === "draft" || shape.value === "loading") && head.value && draft.value) return draftFoot(head.value.kind, head.value);
+  return foot.value.text;
+});
+// the home reads the list again each time it opens: it shows what is true now, and a failed read shows "Sidekick is behind"
+watch(() => props.target, () => { void loadUsage(); if (isHome.value && works.enabled === true) void loadWorks(); }, { immediate: true });
 
 // the resize edge (WAI-ARIA window splitter): Left and Right move it 16 px, Home and End go to the ends, Enter to the default
 const width = ref(0), maxW = ref(0);
+// the widest the panel may be dragged or kept at: 880 px. Past that a draft, table or review line is too long to read (about 110
+// characters), and the chat keeps room beside it (the dock's own limit, ChatDock.vue, holds the chat at 440 px or more).
+const MAX_W = 880;
 let ro: ResizeObserver | undefined;
 onMounted(() => {
   ro = new ResizeObserver(() => { if (el.value) { width.value = Math.round(el.value.getBoundingClientRect().width); maxW.value = maxOf(el.value); } });
@@ -198,143 +243,113 @@ defineExpose({ el });
 </script>
 
 <template>
-  <aside :id="panelId" ref="el" :class="['wp', 'side-panel', 'glass-strong', { sheet }]" data-surface="flush" data-sidekick data-resize="sidekick" :data-resize-default="560"
+  <aside :id="panelId" ref="el" :class="['wp', 'side-panel', 'glass-strong', { sheet }]" data-surface="flush" data-sidekick data-resize="sidekick" :data-resize-default="560" :data-resize-max="MAX_W"
          :role="sheet ? 'dialog' : 'complementary'" :aria-modal="sheet || undefined" :aria-label="`Sidekick: ${name}`" tabindex="-1">
-    <div v-if="!sheet" class="wp-edge" data-resize-edge role="separator" aria-orientation="vertical" :aria-controls="panelId" aria-label="Resize Sidekick"
-         :aria-valuenow="width || undefined" :aria-valuemin="MIN" :aria-valuemax="maxW || undefined" tabindex="0" :title="`Drag to resize, double-click for ${el ? defaultOf(el) : 560} px`" @keydown="edgeKey" />
-    <header class="wp-hd">
-      <div class="wp-top">
-        <button ref="title" type="button" class="wp-sw-btn" aria-haspopup="menu" :aria-expanded="switching" :title="`${name}: switch`" @click="switchBtn = $event.currentTarget as HTMLElement; switching = !switching">
-          <span class="wp-nm">{{ name }}</span><Icon name="chevron-down" :size="14" class="wp-cv" />
-        </button>
-        <span v-if="status && !isQ" class="wp-st" data-status-pill :data-status="head?.status" :data-tone="status.tone" role="status" :aria-label="`Status: ${status.label}`">
-          <span v-for="l in STATUS_LABELS" :key="l" :class="{ on: l === status.label }" aria-hidden="true">{{ l }}</span>
-        </span>
-        <span class="wp-sp" />
-        <HeaderRound v-if="moreItems.length" data-sidekick-more icon="ellipsis" name="More" small :current="more" aria-haspopup="menu" @click="moreBtn = $event.currentTarget as HTMLElement; more = !more" />
-        <HeaderRound class="wp-close" data-sidekick-close icon="panel-right" name="Close Sidekick" small @click="emit('close')" />
-      </div>
-      <p v-if="facts" class="wp-facts">{{ facts }}</p>
-      <div v-if="tabs.length > 1" class="wp-tabs" role="tablist" aria-label="Work views" @keydown="tabKey">
-        <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="tab = t.id">{{ t.label }}</button>
-      </div>
+    <div v-if="!sheet" class="wp-edge" data-grip data-resize-edge role="separator" aria-orientation="vertical" :aria-controls="panelId" aria-label="Resize Sidekick"
+         :aria-valuenow="width || undefined" :aria-valuemin="MIN" :aria-valuemax="maxW || undefined" tabindex="0" :title="`Drag to resize, double-click for ${el ? defaultOf(el) : 560} px`" @keydown="edgeKey"><Grip /></div>
+    <header v-if="isHome" class="wp-hd home">
+      <h2 ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
+      <button type="button" class="sk-ib" data-sidekick-close aria-label="Hide Sidekick" title="Hide Sidekick" @click="emit('close')"><Icon name="panel-right" :size="16" /></button>
     </header>
-    <div class="wp-bd">
+    <header v-else class="wp-hd">
+      <button type="button" class="sk-ib" data-sidekick-back aria-label="Back to the Sidekick home" title="Back to the Sidekick home" @click="openWork(HOME)"><Icon name="chevron-left" :size="16" /></button>
+      <h2 v-if="isEarlier" ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
+      <button v-else ref="title" type="button" class="wp-sw-btn" :class="{ on: switching }" aria-haspopup="menu" :aria-expanded="switching" :title="`${name}: switch`" @click="switchBtn = $event.currentTarget as HTMLElement; switching = !switching">
+        <span v-if="tool || mark" class="sk-wi"><Logo v-if="tool" :server="tool" :size="16" /><Icon v-else-if="mark" :name="mark.icon" :size="18" /></span><span class="wp-nm">{{ name }}</span><Icon name="chevron-down" :size="14" class="wp-cv" />
+      </button>
+      <button type="button" class="sk-ib" data-sidekick-close aria-label="Hide Sidekick" title="Hide Sidekick" @click="emit('close')"><Icon name="panel-right" :size="16" /></button>
+    </header>
+    <div v-if="shape === 'tracked' && metaWord" class="wp-meta" role="status">
+      <span class="sk-st" :data-tone="metaWord.tone"><i aria-hidden="true" />{{ metaWord.label }}</span>
+      <span class="sk-bar" aria-hidden="true"><b :style="{ width: (sum?.s?.percent ?? 0) + '%' }" /></span>
+      <span class="sk-n">{{ metaSteps }}</span>
+    </div>
+    <div v-if="tabs.length > 1" class="sk-seg" role="tablist" aria-label="Work views" @keydown="tabKey">
+      <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ cur: tab === t.id }" @click="tab = t.id">{{ t.label }}<i v-if="t.count" :class="{ d: t.tone === 'bad' }">{{ t.count }}</i></button>
+    </div>
+    <div class="wp-bd" :class="{ dimmed: switching }">
       <div :key="target" class="wp-in" :data-shape="shape">
-        <template v-if="shape === 'questions'">
-          <QuestionsPanel v-if="qChat && qState" :chat="qChat" :state="qState" @jump="qJump" />
-          <p v-else class="wp-none">{{ agent ? `${agent}'s questions show here while its chat is open.` : "Open a chat to see its questions." }}</p>
-        </template>
-        <div v-else-if="shape === 'loading'" class="wp-load" aria-busy="true" aria-label="Loading"><Skel :lines="5" /></div>
-        <div v-else-if="shape === 'gone'" class="wp-state" role="alert">
-          <Icon name="circle-alert" :size="20" />
-          <b>This work is gone</b>
-          <span>It was removed, or the link names no work.</span>
-          <button type="button" class="wp-btn" @click="emit('close')">Dismiss</button>
+        <HomeView v-if="shape === 'home'" :agent="agent" />
+        <EarlierView v-else-if="shape === 'earlier'" :agent="agent" />
+        <QuestionsView v-else-if="shape === 'questions'" :agent="agent" />
+        <div v-else-if="shape === 'loading'" class="sk-grid" aria-busy="true" aria-label="Loading">
+          <section class="sk-t"><i class="sk-skl" /><i class="sk-skl" /><i class="sk-skl" /></section>
+          <section class="sk-t half"><i class="sk-skl" /><i class="sk-skl" /></section>
+          <section class="sk-t half"><i class="sk-skl" /><i class="sk-skl" /></section>
         </div>
-        <div v-else-if="shape === 'error'" class="wp-state" role="alert">
-          <Icon name="triangle-alert" :size="20" />
-          <b>Could not read this work</b>
-          <span>{{ works.enabled === false ? "This service does not answer the works routes." : "The read failed." }}</span>
-          <span class="wp-row"><button type="button" class="wp-btn" @click="retry">Retry</button><button type="button" class="wp-btn" @click="emit('close')">Dismiss</button></span>
+        <div v-else-if="shape === 'gone'" class="sk-grid" role="alert">
+          <Tile label="This work is gone" tone="red">
+            <p class="sk-big">It was removed, or the link names no work.</p>
+            <div class="sk-acts"><button type="button" class="sk-bn go" @click="openWork(HOME)">Sidekick home<kbd>↩</kbd></button></div>
+          </Tile>
         </div>
-        <div v-else-if="shape === 'nodraw'" class="wp-state" role="alert">
-          <Icon name="triangle-alert" :size="20" />
-          <b>Sidekick cannot draw a {{ mark?.label.toLowerCase() }} yet</b>
-          <span>This page is older than the service. Reload it.</span>
-          <button type="button" class="wp-btn" @click="emit('close')">Dismiss</button>
+        <div v-else-if="shape === 'error'" class="sk-grid" role="alert">
+          <Tile label="Could not read this work" tone="red">
+            <p class="sk-big">{{ works.enabled === false ? "This service does not answer the works routes." : "The read failed. The chat still works." }}</p>
+            <div class="sk-acts"><button type="button" class="sk-bn go" @click="retry">Try again<kbd>↩</kbd></button></div>
+          </Tile>
         </div>
-        <template v-else-if="shape === 'draft' && head && content">
-          <p v-if="banner" class="wp-banner" :data-tone="banner.tone" role="status">
-            <Icon v-if="banner.tone === 'run'" name="loader" :size="14" class="wp-spin" />
-            <span>{{ banner.text }}</span>
-            <button v-if="banner.retry && head.run" type="button" class="wp-btn sm" @click="act(head.run.action)">Retry</button>
-          </p>
+        <div v-else-if="shape === 'nodraw'" class="sk-grid" role="alert">
+          <Tile :label="`Sidekick cannot draw a ${mark?.label.toLowerCase()} yet`" tone="red">
+            <p class="sk-big">This page is older than the service. Reload it.</p>
+          </Tile>
+        </div>
+        <div v-else-if="shape === 'draft' && head && content" class="sk-grid">
+          <Tile v-if="banner" :label="banner.label" :tone="banner.tone" role="status">
+            <p class="wp-run"><Icon v-if="head.status === 'acting'" name="loader" :size="14" class="wp-spin" />{{ banner.text }}</p>
+            <div v-if="banner.retry && head.run" class="sk-acts"><button type="button" class="sk-bn go" @click="act(head.run.action)">Try again<kbd>↩</kbd></button></div>
+          </Tile>
           <component :is="kindRenderer(head.kind)!" :head="head" :content="content" :locked="locked" @edit="onEdit" @remove="onRemove" @move="onMove" @action="act" @tell="onTell" />
-        </template>
+          <Tile v-if="yourCall" label="Your call" tone="amber" data-your-call>
+            <div class="sk-acts">
+              <button v-for="a in actions" :key="a.id" type="button" :class="['sk-bn', { go: a.primary }]" :disabled="locked" :aria-busy="head?.status === 'acting' && head.run?.action === a.id" @click="act(a.id)">{{ a.label }}<kbd v-if="a.primary">↩</kbd></button>
+              <button type="button" class="sk-bn" data-discard @click="discard">Discard</button>
+            </div>
+          </Tile>
+        </div>
         <template v-else-if="shape === 'tracked' && id !== null">
-          <div v-if="cur && cur.views.length > 1" class="wp-vw" role="group" aria-label="View">
-            <button v-for="v in cur.views" :key="v.id" type="button" :class="{ on: view?.id === v.id }" :aria-pressed="view?.id === v.id" @click="pick = { ...pick, [cur.id]: v.id }"><Icon :name="v.icon" :size="14" />{{ v.label }}</button>
+          <div v-if="cur && cur.views.length > 1" class="wp-vw sk-seg sm" role="group" aria-label="View">
+            <button v-for="v in cur.views" :key="v.id" type="button" :class="{ cur: view?.id === v.id }" :aria-pressed="view?.id === v.id" @click="pick = { ...pick, [cur.id]: v.id }">{{ v.label }}</button>
           </div>
-          <component :is="view.component" v-if="view" :key="view.id" :work-id="id" :rev="rev" />
+          <component :is="view.component" v-if="view" :key="view.id" :work-id="id" :rev="rev" @say="viewSay = $event" />
         </template>
       </div>
     </div>
-    <div v-if="shape === 'draft' && actions.length" class="wp-acts">
-      <button v-for="a in actions" :key="a.id" type="button" :class="['wp-act', { primary: a.primary }]" :disabled="locked" :aria-busy="head?.status === 'acting' && head.run?.action === a.id" @click="act(a.id)">{{ a.label }}</button>
-    </div>
-    <footer class="wp-ft" role="status">
-      <span class="num">{{ foot.text }}</span>
-      <span v-if="foot.note" class="wp-note">{{ foot.note }}</span>
-    </footer>
-    <Menu :open="switching" :anchor="switchBtn" :items="switchItems" label="Switch Sidekick" @close="switching = false" />
-    <Menu :open="more" :anchor="moreBtn" :items="moreItems" label="Work actions" @close="more = false" />
+    <footer v-if="footLeft" class="wp-ft" role="status">{{ footLeft }}<span v-if="foot.note && !works.behind" class="wp-note"> · {{ foot.note }}</span></footer>
+    <Menu :open="switching" :anchor="switchBtn" :items="switchItems" :width="440" soft label="Switch Sidekick" @close="switching = false" />
     <ReferPopover :root="el" />
   </aside>
 </template>
 
+<style src="./tile.css"></style>
 <style scoped>
 .wp{--sp-w:560px;position:relative}
-.wp-edge{position:absolute;z-index:2;top:0;bottom:0;left:-4px;width:9px;cursor:ew-resize;outline:none}
-.wp-edge::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:1px;background:var(--on);opacity:0;transition:opacity .15s var(--ease)}
-.wp-edge:hover::after,.wp-edge:focus-visible::after{opacity:.7}
-.wp-hd{flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:0 12px 0 16px}
-.wp-top{display:flex;align-items:center;gap:8px;min-width:0;height:var(--an-space-toolbar,56px)}
-.wp-sw-btn{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;height:44px;margin-left:-8px;padding:0 8px;border:0;border-radius:10px;background:transparent;color:var(--ink);cursor:pointer;transition:background-color .15s var(--ease)}
-.wp-sw-btn:hover,.wp-sw-btn[aria-expanded="true"]{background:var(--track)}
-.wp-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 15px/1.3 var(--body)}
+.wp-edge{--grip-x:6px;--grip-ring:var(--panel);position:absolute;z-index:2;top:0;bottom:0;left:-4px;width:9px;cursor:ew-resize;outline:none}
+.wp-edge:focus-visible{outline:2px solid var(--an-grab);outline-offset:-2px}
+/* page 10: the home's header "Sidekick" and hide; a work's header back, the title switcher, hide */
+.wp-hd{flex:none;display:flex;align-items:center;gap:4px;min-width:0;padding:12px 12px 0}
+.wp-hd.home{gap:8px;padding:14px 16px 4px}
+.wp-home{flex:1;margin:0;font:650 16px/1.2 var(--body);color:var(--ink);outline:none}
+.wp-sw-btn{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:var(--ink);text-align:left;cursor:pointer;transition:background .14s}
+.wp-sw-btn:hover,.wp-sw-btn.on{background:color-mix(in srgb,var(--ink) 10%,transparent)}
+.wp-sw-btn:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+.wp-sw-btn .sk-wi{margin:0}
+.wp-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:650 15px/1.3 var(--body)}
 .wp-cv{flex:none;color:var(--muted)}
-/* every label sits in one cell: the pill keeps the widest label's width, and a change only cross-fades the words */
-.wp-st{flex:none;display:inline-grid;padding:3px 8px;border-radius:6px;font:600 11.5px/1.3 var(--body);background:var(--track);color:var(--ink);transition:background-color .2s var(--ease),color .2s var(--ease)}
-.wp-st > span{grid-area:1/1;text-align:center;opacity:0;transition:opacity .14s var(--ease)}
-.wp-st > span.on{opacity:1}
-.wp-st[data-tone="amber"]{background:color-mix(in srgb,var(--warn,#d99a00) 18%,transparent);color:var(--warn,#d99a00)}
-.wp-st[data-tone="blue"]{background:color-mix(in srgb,var(--on) 16%,transparent);color:var(--on)}
-.wp-st[data-tone="green"]{background:color-mix(in srgb,var(--ok,#2f9e5b) 18%,transparent);color:var(--ok,#2f9e5b)}
-.wp-st[data-tone="red"]{background:color-mix(in srgb,var(--bad,#d6453d) 18%,transparent);color:var(--bad,#d6453d)}
-.wp-st[data-tone="grey"]{color:var(--muted)}
-.wp-sp{flex:1}
-.wp-facts{margin:-6px 0 0;padding-bottom:10px;color:var(--muted);font:500 12px/1.4 var(--mono);overflow-wrap:anywhere}
-.wp-sw-btn:focus-visible,.wp-tabs button:focus-visible,.wp-vw button:focus-visible,.wp-btn:focus-visible,.wp-act:focus-visible,.wp-edge:focus-visible{outline:2px solid var(--on);outline-offset:1px}
-.wp-tabs{display:flex;gap:2px;margin:0 -12px 0 -16px;padding:0 12px;border-bottom:1px solid var(--line)}
-.wp-tabs button{display:inline-flex;align-items:center;height:40px;padding:0 10px;border:0;background:transparent;color:var(--muted);font:600 13px/1 var(--body);cursor:pointer;box-shadow:inset 0 -2px 0 transparent;transition:color .2s var(--ease),box-shadow .2s var(--ease)}
-.wp-tabs button.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink)}
-.wp-hd:not(:has(.wp-tabs)){border-bottom:1px solid var(--line)}
-.wp-bd{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:16px}
-.wp-in{display:grid;align-content:start;gap:12px;animation:wp-fade .14s var(--ease)}
+.wp-meta{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 20px 0}
+.wp-bd{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;transition:opacity .14s}
+.wp-bd.dimmed{opacity:.35}
+.wp-in{display:grid;align-content:start;animation:wp-fade .14s var(--ease)}
 @keyframes wp-fade{from{opacity:0}}
-.wp-vw{display:inline-flex;justify-self:start;gap:2px;padding:2px;border:1px solid var(--line);border-radius:10px}
-/* concentric: group 10, border 1, padding 2 -> 7 */
-.wp-vw button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border:0;border-radius:7px;background:transparent;color:var(--muted);font:600 12.5px/1 var(--body);cursor:pointer}
-.wp-vw button.on{background:var(--track);color:var(--ink)}
-.wp-none{margin:0;color:var(--muted);font-size:13px}
-.wp-state{display:grid;justify-items:start;gap:6px;padding:16px;border:1px solid var(--line);border-radius:12px;color:var(--muted);font-size:13px}
-.wp-state b{color:var(--ink);font:600 14px/1.3 var(--body)}
-.wp-row{display:flex;gap:8px}
-.wp-btn{min-height:44px;margin-top:4px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);font:600 13px/1 var(--body);cursor:pointer;transition:background-color .15s var(--ease)}
-/* concentric: banner 10, border 0, padding 4 -> 6 */
-.wp-btn.sm{min-height:32px;margin:0 0 0 auto;padding:0 10px;border-radius:6px}
-.wp-btn:hover{background:var(--track)}
-/* concentric: state box 12, border 1, padding 16 -> under half, so half the outer: 6 */
-.wp-state .wp-btn{border-radius:6px}
-.wp-banner{display:flex;align-items:center;gap:8px;min-height:40px;margin:0;padding:4px 4px 4px 12px;border-radius:10px;background:var(--track);color:var(--ink);font:500 13px/1.4 var(--body);transition:background-color .2s var(--ease),color .2s var(--ease)}
-.wp-banner[data-tone="ok"]{background:color-mix(in srgb,var(--ok,#2f9e5b) 14%,transparent)}
-.wp-banner[data-tone="bad"]{background:color-mix(in srgb,var(--bad,#d6453d) 14%,transparent)}
-.wp-banner[data-tone="need"]{background:color-mix(in srgb,var(--warn,#d99a00) 14%,transparent)}
-.wp-banner[data-tone="off"]{color:var(--muted)}
+/* a view that is not drawn in tiles keeps the tile grid's margins; a view in tiles (data-tiles) draws its own .sk-grid */
+.wp-in > :not(.sk-grid):not(.wp-vw):not([data-tiles]){margin:8px 16px 16px}
+.wp-in > .wp-vw{margin:8px 16px 0;width:auto;justify-self:start}
+.wp-vw button{padding:0 14px}
+.wp-run{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;line-height:21px;color:var(--ink)}
 .wp-spin{flex:none;animation:wp-spin 1s linear infinite}
 @keyframes wp-spin{to{transform:rotate(360deg)}}
-.wp-acts{flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--line)}
-.wp-act{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);font:600 13px/1 var(--body);cursor:pointer;transition:background-color .15s var(--ease),opacity .15s var(--ease)}
-.wp-act.primary{border-color:transparent;background:var(--ink);color:var(--bg)}
-.wp-act:disabled{opacity:.5;cursor:default}
-.wp-act:not(:disabled):hover{background:var(--track)}
-.wp-act.primary:not(:disabled):hover{background:color-mix(in srgb,var(--ink) 86%,transparent)}
-.wp-ft{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:40px;padding:8px 16px;border-top:1px solid var(--line);color:var(--muted);font:500 12px/1.4 var(--mono)}
-.wp-note{color:var(--warn,var(--ink));font-family:var(--body)}
-@media (prefers-reduced-motion:reduce){.wp-in{animation:none}.wp-spin{animation:none}.wp-st > span,.wp-banner{transition:none}}
-</style>
-<style>
-/* docked right of the chat (ChatDock.vue makes it flush): the top row is as tall as the chat's header row */
-.cd-insp .wp .wp-hd{padding-top:0}
+/* one quiet line: what the panel reads */
+.wp-ft{flex:none;padding:0 20px 14px;font:400 12px/1.4 var(--body);color:color-mix(in srgb,var(--muted) 75%,transparent)}
+.wp-note{color:var(--pend)}
+@media (prefers-reduced-motion:reduce){.wp-in,.wp-spin{animation:none}.wp-sw-btn,.wp-bd{transition:none}}
 </style>

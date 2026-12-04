@@ -133,3 +133,49 @@ describe("now and next", () => {
     expect(nowNext(null, "x")).toEqual({ now: null, next: null });
   });
 });
+
+const { useTrailDb, writeNote } = await import("../trails");
+const { jobsOf } = await import("../jobs");
+const { startJob } = await import("../routes");
+describe("status from joined jobs", () => {
+  const agent = (name: string, boss = "root") => createAgent({ name, job: "Builder", boss, goal: "ship the parser well", by: "root" });
+  type Status = { status: { now: { agent: string; text: string }[]; next: { agent: string; text: string }[]; header: { stepsDone: number; stepsTotal: number }; team: { agent: string }[] }; now: { agent: string } | null; items: { kind: string; text: string; ref: { label: string } }[] };
+  test("now from joined jobs", async () => {
+    useTrailDb(new Database(":memory:"));
+    const root = createAgent({ name: "root", job: "Director", by: "test" });
+    const w = createWork("Benchmark", null);
+    attachChat(w.id, root.id, "root", null);
+    const lead = agent("bench-lead");
+    startJob(lead.id, { by: "root", goal: "run", steps: ["plan the runs", "score"], work: w.id });
+    const h = agent("bench-harness", "bench-lead");
+    startJob(h.id, { by: "bench-lead", goal: "harness", steps: ["build the harness"] });
+    st.flush();
+    const a = await (await req(`/agentnet-panel/works/${w.id}/items`)).json() as Status;
+    expect(a.status.now.map((x) => [x.agent, x.text])).toEqual([["bench-lead", "plan the runs"], ["bench-harness", "build the harness"]]);
+    expect(a.now?.agent).toBe("bench-lead"); // the single line an older page draws
+    expect(a.status.next.map((x) => x.agent)).toEqual(["bench-lead"]);
+    expect([a.status.header.stepsDone, a.status.header.stepsTotal]).toEqual([0, 3]);
+    expect(a.status.team.map((t) => t.agent)).toEqual(["bench-lead", "bench-harness"]);
+  });
+  test("decision notes", async () => {
+    useTrailDb(new Database(":memory:"));
+    createAgent({ name: "root", job: "Director", by: "test" });
+    const w = createWork("Benchmark", null), lead = agent("bench-lead");
+    startJob(lead.id, { by: "root", goal: "run", steps: ["plan the runs"], work: w.id }); st.flush();
+    const j = jobsOf(st.get(lead.id)!).at(-1)!;
+    writeNote({ agent: "bench-lead", task: "plan the runs", repo: null, agentId: lead.id, job: j.id }, { decisions: [{ chosen: "one trial run first" }] });
+    const a = await (await req(`/agentnet-panel/works/${w.id}/items`)).json() as Status;
+    const d = a.items.filter((i) => i.kind === "decision");
+    expect(d.map((i) => [i.text, i.ref.label])).toEqual([["chose one trial run first", `bench-lead · ${j.id}.1`]]);
+  });
+  test("a boss or the director joins a report's open job to a work", async () => {
+    const root = createAgent({ name: "root", job: "Director", by: "test" });
+    const w = createWork("Benchmark", null), lead = agent("bench-lead");
+    startJob(lead.id, { by: "root", goal: "run", steps: ["plan"] }); st.flush();
+    const r = await req(`/agentnet/works/${w.id}/jobs`, { ...json("POST", { agent: "bench-lead" }), headers: { "content-type": "application/json", authorization: `Bearer ${root.token}` } });
+    expect(r.status).toBe(200);
+    const other = agent("web-dev-1");
+    const r2 = await req(`/agentnet/works/${w.id}/jobs`, { ...json("POST", { agent: "bench-lead" }), headers: { "content-type": "application/json", authorization: `Bearer ${other.token}` } });
+    expect(r2.status).toBe(403);
+  });
+});

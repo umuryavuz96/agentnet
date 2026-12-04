@@ -13,9 +13,8 @@ import Agents from "./pages/Agents.vue";
 import Works from "./pages/Works.vue";
 import { loadWorks } from "./works/store";
 import { pageOn } from "./pageGates";
-import { waitingItems } from "./waiting";
 import { useAgentnet, useUsage, usage } from "./net";
-import Asks from "./pages/Asks.vue";
+import PairSheet from "./next/pagekit/PairSheet.vue";
 import Usage from "./pages/Usage.vue";
 import Scores from "./pages/Scores.vue";
 import Trails from "./pages/Trails.vue";
@@ -34,21 +33,21 @@ import CommandPalette from "./components/CommandPalette.vue";
 import { useOldDesktop } from "./oldDesktop";
 
 const em = readEmbed(location.search);
-const COMPONENTS: Record<Page, Component> = { agents: Agents, works: Works, asks: Asks, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, evals: Evals, settings: Settings };
+const COMPONENTS: Record<Page, Component> = { agents: Agents, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, evals: Evals, settings: Settings };
 const NAV: Record<Page, [string, IconName]> = {
-  agents: ["Agents", "network"], works: ["Works", "clipboard-list"], asks: ["Asks", "circle-check"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
+  agents: ["Agents", "network"], works: ["Works", "clipboard-list"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
   search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"],
 };
 /** Sidebar groups, in the Mac app's order (Evals is web only). */
 const ALL_GROUPS: { title: string; pages: Page[] }[] = [
-  { title: "Network", pages: ["asks", "agents", "works", "activity", "search"] },
+  { title: "Network", pages: ["agents", "works", "activity", "search"] },
   { title: "Insights", pages: ["usage", "scores", "evals", "trails", "lines"] },
   { title: "Setup", pages: ["hooks", "routing", "brains"] },
 ];
 /** The menus show a gated page (pageGates.ts) only while its gate says yes. */
 const GROUPS = computed(() => ALL_GROUPS.map((g) => ({ ...g, pages: g.pages.filter(pageOn) })));
-const TABS: Page[] = ["agents", "asks", "activity", "usage"];
-const MORE: Page[] = ["works", "search", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "settings"];
+const TABS: Page[] = ["agents", "search", "activity", "usage"];
+const MORE: Page[] = ["works", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "settings"];
 const palette = ref(false);
 let stopNet: (() => void) | null = null, stopUsage: (() => void) | null = null; // the rail counts need the live stream and the usage poll on every page
 // Setup counts: hooks switched off or failing, and the routing mode when it is not normal. One light GET each, every 60 s.
@@ -67,8 +66,7 @@ onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); void loadRail
 onBeforeUnmount(() => { stopNet?.(); stopUsage?.(); clearInterval(railTimer); });
 const weekPct = computed(() => usage.data?.windows.weekly.accountPct ?? null);
 const count = (p: Page): string | number =>
-  p === "asks" ? waitingItems.value.length
-  : p === "usage" ? (weekPct.value != null ? Math.round(weekPct.value) + "%" : 0)
+  p === "usage" ? (weekPct.value != null ? Math.round(weekPct.value) + "%" : 0)
   : p === "hooks" ? hookBad.value
   : p === "routing" ? (routeMode.value && routeMode.value !== "normal" ? routeMode.value : 0)
   : 0;
@@ -127,7 +125,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 </script>
 
 <template>
-  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: shownPage === 'agents' || shownPage === 'works' || shownPage === 'asks' || shownPage === 'usage' || shownPage === 'scores' || shownPage === 'trails' || shownPage === 'lines' || shownPage === 'search' || shownPage === 'activity' || shownPage === 'hooks' || shownPage === 'brains' || shownPage === 'evals' || shownPage === 'routing' || shownPage === 'settings' }">
+  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: shownPage === 'agents' || shownPage === 'works' || shownPage === 'usage' || shownPage === 'scores' || shownPage === 'trails' || shownPage === 'lines' || shownPage === 'search' || shownPage === 'activity' || shownPage === 'hooks' || shownPage === 'brains' || shownPage === 'evals' || shownPage === 'routing' || shownPage === 'settings' }">
     <Sidebar v-if="!em.embed" :page="page" :folded="folded" :compact="compact" :nav="NAV" :groups="GROUPS" :counts="counts" :usage-pct="weekPct" :health="health" @find="palette = true" @toggle="toggleSide" />
     <header v-if="!em.embed" class="bar">
       <h1 class="ptitle">{{ NAV[page][0] }}</h1>
@@ -154,6 +152,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
       <a v-for="p in TABS" :key="p" :href="'#/' + p" :class="{ on: page === p }" :aria-current="page === p ? 'page' : undefined" @click="menu = false"><Icon :name="NAV[p][1]" :size="20" /><span>{{ NAV[p][0] }}</span><i v-if="count(p)" class="cnt num">{{ count(p) }}</i></a>
       <button type="button" :class="{ on: menu || MORE.includes(page) }" :aria-expanded="menu" @click="menu = !menu"><Icon name="ellipsis" :size="20" /><span>More</span></button>
     </nav>
+    <PairSheet />
     <CommandPalette v-if="!em.embed" :open="palette" :nav="NAV" @close="palette = false" />
     <Transition name="toast"><div v-if="toastMsg.text" class="toast" role="status">{{ toastMsg.text }}<button v-if="toastMsg.action" type="button" class="toast-act" @click="runToastAction">{{ toastMsg.action.label }}</button></div></Transition>
   </div>

@@ -1,0 +1,50 @@
+// The spawn tool starts the agent (docs/plans/agent-capability-discovery.md 2.6): the server runs the launcher, root only.
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-launch-"));
+const { Database } = await import("bun:sqlite");
+const { Hono } = await import("hono");
+const { useDatabase } = await import("../core/db");
+const { tracing } = await import("../core/http");
+const st = await import("./store");
+const rt = await import("./routes");
+const { launchArgs } = await import("./spawnLaunch");
+type Env = import("../core/http").Env;
+
+const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
+useDatabase(new Database(":memory:")); st._reset();
+const tok: Record<string, string> = {};
+for (const [name, boss] of [["root", null], ["worker-1", "root"]] as const) tok[name] = rt.createAgent({ name, boss: boss ?? undefined, by: "t" }).token;
+const spawn = (who: string, body: unknown) => app.request("/api/v1/agentnet/spawn", { method: "POST", headers: { authorization: `Bearer ${tok[who]}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+
+describe("launchArgs", () => {
+  test("one launcher flag per field, no wait, a role becomes @role", () => {
+    expect(launchArgs({ name: "web-dev-1", job: "ui", goal: "the page passes the gate", project: "/p", scope: 3, permissionMode: "plan", brief: "/b.md", max_steps: 9 }))
+      .toEqual(["web-dev-1", "--no-wait", "--project", "/p", "--scope", "3", "--job", "ui", "--goal", "the page passes the gate", "--brief", "/b.md", "--max-steps", "9", "--permission-mode", "plan"]);
+    expect(launchArgs({ role: "backend", goal: "x" }).slice(0, 2)).toEqual(["@backend", "--no-wait"]);
+  });
+});
+describe("spawn with launch", () => {
+  test("root: the launcher runs with the spawn fields and its answer comes back; nothing else registers the agent here", async () => {
+    const calls: string[][] = [];
+    rt._setLauncher(async (argv) => { calls.push(argv); return { ok: true, output: "agentnet-web-dev-1 started" }; });
+    const r = await spawn("root", { name: "web-dev-1", job: "build the page", goal: "the page passes the UI gate", launch: true });
+    expect(r.status).toBe(200); expect(await r.json()).toMatchObject({ started: true, output: "agentnet-web-dev-1 started" });
+    expect(calls).toEqual([["web-dev-1", "--no-wait", "--job", "build the page", "--goal", "the page passes the UI gate"]]);
+    expect(st.all().some((a) => a.name === "web-dev-1")).toBe(false);
+  });
+  test("a launcher that fails is an error with its text, never 'starting'", async () => {
+    rt._setLauncher(async () => ({ ok: false, output: "spawn-agent: no tmux" }));
+    const r = await spawn("root", { name: "web-dev-2", job: "j", goal: "a goal that is long enough", launch: true });
+    expect(r.status).toBe(502); expect(JSON.stringify(await r.json())).toContain("no tmux");
+  });
+  test("a worker is refused, a bad permission mode is refused before the launcher runs", async () => {
+    let ran = false; rt._setLauncher(async () => { ran = true; return { ok: true, output: "" }; });
+    expect((await spawn("worker-1", { name: "x-1", job: "j", goal: "a goal that is long enough", launch: true })).status).toBe(403);
+    expect((await spawn("root", { name: "x-2", job: "j", goal: "a goal that is long enough", permissionMode: "nope", launch: true })).status).toBe(422);
+    expect(ran).toBe(false); rt._setLauncher(undefined);
+  });
+});

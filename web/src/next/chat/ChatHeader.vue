@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The floating header of a chat beside a page and of a chat's own window (agentnet-mac Sources/Chat/Header/
 // ChatHeader.swift): the name pill with the context bar inside, the view switcher, and the model (window) or the
-// own-window and close buttons (pane). A narrow header drops the chips and the state before the switcher.
+// close button (pane; its own-window action is in the ... menu). A narrow header drops the chips and the state before the switcher.
 import { computed } from "vue";
 import type { AgentRow } from "../../net";
 import HeaderRound from "./HeaderRound.vue";
@@ -9,11 +9,8 @@ import Globe from "../pagekit/Globe.vue";
 import { useNow } from "./useNow";
 import { modelFamily, stateWord, toneColor } from "./view";
 import { agentHue } from "../../components/chat/agentHue";
-import QuestionsToggle from "./QuestionsToggle.vue";
 import SessionMenu from "./SessionMenu.vue";
-import WorkChip from "../../components/works/WorkChip.vue";
-import { headerChips } from "../../works/store";
-import { turnStart } from "../../works/turn";
+import SidekickButton from "./SidekickButton.vue";
 
 const props = defineProps<{ agent: string; row: AgentRow | undefined; place: "pane" | "window" }>();
 defineEmits<{ detach: []; close: [] }>();
@@ -35,14 +32,10 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
       <span class="bar" role="img" :aria-label="ctx" :title="ctx"><i :style="{ transform: `scaleX(${pct / 100})`, background: hue }" /></span>
     </div>
     <span class="space" />
-    <WorkChip v-for="w in headerChips(agent, turnStart(agent))" :key="w.id" :work="w" />
     <span v-if="place === 'window' && model" class="model an-glass full">{{ model }}</span>
-    <QuestionsToggle :agent="agent" />
-    <SessionMenu :agent="agent" small />
-    <template v-if="place === 'pane'">
-      <HeaderRound icon="app-window" name="Open this chat in its own window" small @click="$emit('detach')" />
-      <HeaderRound icon="x" name="Close the chat pane" small @click="$emit('close')" />
-    </template>
+    <SidekickButton :agent="agent" />
+    <SessionMenu :agent="agent" small :detachable="place === 'pane'" @detach="$emit('detach')" />
+    <HeaderRound v-if="place === 'pane'" icon="x" name="Close the chat pane" small @click="$emit('close')" />
   </header>
 </template>
 

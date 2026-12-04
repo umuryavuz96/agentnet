@@ -11,6 +11,7 @@ import { isGone } from "./agent";
 import { marked, type ChildLink } from "./children";
 import { panelOf } from "../chat/questions";
 import { tab } from "../inspectors/tab";
+import { canStop } from "./despawn";
 
 export const chatBeside = (name: string) => { shell.inspector = null; shell.chat = { agent: name, beside: true }; };
 export const showDetails = (a: Pick<AgentRow, "id">) => { shell.inspector = { kind: "agent", id: a.id }; };
@@ -24,7 +25,7 @@ export function openChild(agent: string, row: Pick<AgentRow, "id"> | undefined, 
 
 /** askMove: the director's window call said it runs outside tmux, so the page asks to move it. askRestart: the agent
  *  whose restart the confirm sheet asks about. */
-export const director = reactive({ askMove: false, askRestart: null as string | null, restarting: false });
+export const director = reactive({ askMove: false, askRestart: null as string | null, askStop: null as string | null, restarting: false });
 
 /** The menu items of a running agent: reload its plugins at once, or restart it (RestartSheet.vue asks first). The
  *  director's restart starts an empty conversation; another agent's resumes its own. */
@@ -32,6 +33,14 @@ export const restartItems = (a: Pick<AgentRow, "name" | "life"> | undefined): Me
   { label: "Reload Plugins", icon: "refresh-cw", sep: true, run: () => void reloadPlugins(a.name) },
   { label: a.name === directorName() ? "Restart Fresh…" : "Restart…", icon: "rotate-ccw", danger: true, run: () => { director.askRestart = a.name; } },
 ]);
+/** The items of a chat header's ... menu. In a pane the first is "Open in Own Window" (it works for an agent that is
+ *  not running too), then a hairline above the running agent's reload and restart, then Stop Agent… (hairline above)
+ *  when canStop says so. Elsewhere the menu starts at reload. */
+export function sessionMenuItems(a: Pick<AgentRow, "name" | "life" | "director"> | undefined, openWindow?: () => void): MenuItem[] {
+  const rest = [...restartItems(a), ...(a && canStop(a) ? [{ label: "Stop Agent…", icon: "square", danger: true, sep: true, run: () => { director.askStop = a.name; } } satisfies MenuItem] : [])];
+  if (!openWindow) return rest.map((i, k) => ({ ...i, sep: k > 0 && i.label === "Stop Agent…" }));
+  return [{ label: "Open in Own Window", icon: "app-window", run: openWindow }, ...rest];
+}
 async function agentPost(path: string, done: string) {
   try { await api(`v1/panel/${path}`, { method: "POST" }); toast(done); }
   catch (e) { toast((e as Error).message || "That did not work"); }

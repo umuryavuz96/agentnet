@@ -1,0 +1,29 @@
+// The spawn tool starts the agent: the server runs the same launcher `agentnet spawn` runs (scripts/spawn-agent.sh), which
+// registers the agent (POST /spawn without `launch`) and starts it in tmux. Before this the tool only made a record and the
+// director told the owner an agent that never ran was starting (docs/plans/agent-capability-discovery.md 2.6).
+import { join } from "node:path";
+import { HOST, PORT, ROOT } from "../core/config";
+
+const REPO = join(import.meta.dir, "..", "..");
+type Json = Record<string, unknown>;
+const s = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : undefined);
+const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? String(Math.trunc(x)) : undefined);
+
+/** Body of the spawn tool to the launcher's argv: one flag per field the launcher knows. `--no-wait`: the tool answers when tmux has the session, not when the agent is ready. */
+export function launchArgs(b: Json): string[] {
+  const name = s(b.name) ?? (s(b.role) ? `@${s(b.role)}` : "");
+  const flags: [string, string | undefined][] = [["--project", s(b.project)], ["--model", s(b.model)], ["--scope", n(b.scope)], ["--novelty", n(b.novelty)], ["--risk", n(b.risk)], ["--need", s(b.need)], ["--ask", s(b.ask)],
+    ["--job", s(b.job)], ["--goal", s(b.goal)], ["--boss", s(b.boss)], ["--brief", s(b.brief)], ["--max-steps", n(b.max_steps)], ["--team", s(b.team)], ["--permission-mode", s(b.permissionMode)]];
+  return [name, "--no-wait", ...flags.flatMap(([f, v]) => (v ? [f, v] : []))];
+}
+export interface LaunchResult { ok: boolean; output: string }
+export type Runner = (argv: string[], env: Record<string, string>) => Promise<LaunchResult>;
+const run: Runner = async (argv, env) => {
+  const p = Bun.spawn([join(REPO, "scripts", "spawn-agent.sh"), ...argv], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { ok: code === 0, output: (out + err).trim().split("\n").slice(-20).join("\n").slice(0, 2000) };
+};
+/** Start the agent: the launcher's own answer, so a refusal (reserve mode, bad project) reaches the director as written. */
+export function launchSpawn(b: Json, runner: Runner = run): Promise<LaunchResult> {
+  return runner(launchArgs(b), { AGENTNET_HOME: ROOT, AGENTNET_URL: `http://${HOST}:${PORT}/api/v1/agentnet`, AGENTNET_ROOT_TOKEN_FILE: join(ROOT, "run", "root.token"), AGENTNET_BIN: join(REPO, "bin", "agentnet"), AGENTNET_MOD_DIR: join(REPO, "plugin") });
+}

@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TINT, roleOf, MAXDRAW } from './plan';
 import { overlaps, pathHits } from './audit';
+import { ambient, onAmbient } from '../ambient';
 import { holdShift } from '../sidebar';
 import { SEGS, makeLayout, pathOut, breakPath, joinPath, route, walkPoints, toABox, hash, WALLH, INWALL, SEAT, SITZ, HINGE, foldPose, foldedOpen, WALKW, WALKH, RUNH } from './layout';
 
@@ -526,9 +527,9 @@ function frame(now) {
   schedule();
 }
 let held = false;
-function schedule() { if (!raf && !held && !document.hidden && !disposed) raf = requestAnimationFrame(frame); }
+function schedule() { if (!raf && !held && ambient.value && !disposed) raf = requestAnimationFrame(frame); }
 function wake() { if (!raf) { last = performance.now(); schedule(); } }
-document.addEventListener('visibilitychange', wake);
+const offAmbient = onAmbient((on) => { if (on) wake(); }); // hidden or not focused: no frames (ambient.ts)
 // drawn in the same frame: a resized canvas is empty until the next draw
 const ro = new ResizeObserver(() => { resize(); if (host.clientWidth && host.clientHeight) render(0); wake(); }); ro.observe(host);
 
@@ -589,7 +590,7 @@ return {
   /** one real message: m = {from, to, kind}; skipped when either end has no desk in this office */
   pushMsg(m) { if (!chars[m.from] || !chars[m.to] || m.from === m.to) return; queue.push({ m, at: performance.now() }); if (queue.length > 30) queue.shift(); wake(); },
   dispose() {
-    disposed = true; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose(); document.removeEventListener('visibilitychange', wake);
+    disposed = true; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose(); offAmbient();
     canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp); lab.removeEventListener('click', onLab);
     for (const p of POOLS) p.dispose(); quad.geometry.dispose(); matH.dispose(); matV.dispose(); rtA?.dispose(); rtB?.dispose(); sun.shadow.map?.dispose();
     renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); fadeCv?.remove(); lab.remove();

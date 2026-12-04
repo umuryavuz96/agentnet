@@ -34,7 +34,7 @@ describe("agent token check and agentPath", () => {
       expect(hello.status).toBe(200);
       const bad = await a2.request("/api/v1/agentnet/hello", { method: "POST", headers: { authorization: "Bearer nope" }, body: "{}" });
       expect(bad.status).toBe(401); expect((await bad.json()).detail).toContain("agentnet");
-      for (const p of ["/hello", "/poll", "/tasks/3/start", "/agents", "/agents/w-1", "/agents/w-1/placement", "/despawn"]) expect(rt.agentPath(`/api/v1/agentnet${p}`)).toBe(true);
+      for (const p of ["/hello", "/poll", "/tasks/3/start", "/agents", "/agents/w-1", "/agents/w-1/placement", "/agents/w-1/launch", "/despawn"]) expect(rt.agentPath(`/api/v1/agentnet${p}`)).toBe(true);
       for (const p of ["/snapshot", "/stream", "/", "/tasks/x/start", "/agents/w-1/other"]) expect(rt.agentPath(`/api/v1/agentnet${p}`)).toBe(false);
     }
   });
@@ -47,6 +47,43 @@ describe("chat guide", () => {
     expect((await call("nope", "GET", "/chat-guide")).status).toBe(401);
     expect(rt.agentPath("/api/v1/agentnet/chat-guide")).toBe(true);
     expect((await import("./mount")).toLegacy("/v1/agent/chat-guide")).toBe("/api/v1/agentnet/chat-guide");
+  });
+});
+
+describe("first start trust note", () => {
+  test("the director's hello says once that the picked folder was trusted; a worker's hello never does", async () => {
+    const { markLaunch, clearLaunch } = await import("./launch");
+    markLaunch("agentnet-root", Date.now(), undefined, ["/home/x/director", "/work/picked"]);
+    const w = await j(await call("backend-1", "POST", "/hello", {}));
+    expect(w.body.chat).not.toContain("/work/picked");
+    const d1 = await j(await call("root", "POST", "/hello", {}));
+    expect(d1.body.chat).toContain("trusted the folder /work/picked");
+    const d2 = await j(await call("root", "POST", "/hello", {}));
+    expect(d2.body.chat).not.toContain("trusted the folder");
+    clearLaunch();
+  });
+});
+
+describe("capabilities", () => {
+  test("rows are filtered by the caller's role: a worker never sees the director's tools, a director sees both", async () => {
+    const w = await j(await call("backend-1", "GET", "/capabilities", undefined, "?query=spawn"));
+    expect(w.status).toBe(200); expect(w.body.rows).toEqual([]);
+    const d = await j(await call("root", "GET", "/capabilities", undefined, "?query=spawn"));
+    expect(d.body.rows.map((r: { id: string }) => r.id)).toContain("spawn");
+    const mine = await j(await call("backend-1", "GET", "/capabilities", undefined, "?query=draft"));
+    expect(mine.body.rows.map((r: { id: string }) => r.id)).toContain("work_draft");
+  });
+  test("no input lists groups, an id returns one whole entry, paging has a cursor, no token is 401", async () => {
+    const g = await j(await call("backend-1", "GET", "/capabilities"));
+    expect(g.body.groups.length).toBeGreaterThan(3); expect(g.body.total).toBeGreaterThan(20);
+    const one = await j(await call("root", "GET", "/capabilities", undefined, "?id=work_draft"));
+    expect(one.body.capability.id).toBe("work_draft"); expect(one.body.capability.detail).toContain("op open");
+    const p1 = await j(await call("root", "GET", "/capabilities", undefined, "?group=agents&query=root"));
+    expect(p1.body.rows.length).toBeLessThanOrEqual(12);
+    const all = await j(await call("root", "GET", "/capabilities", undefined, "?query=e"));
+    expect(all.body.rows.length).toBe(12); expect(all.body.next_cursor).toBe("12");
+    expect((await call("nope", "GET", "/capabilities")).status).toBe(401);
+    expect(rt.agentPath("/api/v1/agentnet/capabilities")).toBe(true);
   });
 });
 
@@ -335,6 +372,8 @@ describe("trails: decision notes, trail_search, inject on new work", () => {
     expect(readFileSync(join(tr.trailsDir(), done.body.note), "utf8")).toContain("chose setInterval aligned to minute over requestAnimationFrame because battery");
     const s = await j(await call("backend-1", "POST", "/trail/search", { query: "kiosk clock drifts" }));
     expect(s.status).toBe(200); expect(s.body.text).toContain("Kiosk clock widget refresh"); expect(s.body.hits).toHaveLength(1);
+    // the note itself comes back, so the agent never reads $AGENTNET_HOME/trails (an outside-dir read prompt on a fresh install)
+    expect(s.body.text).toContain("Top note in full:"); expect(s.body.text).toContain("chose setInterval aligned to minute over requestAnimationFrame because battery");
     await call("architect-1", "POST", "/send", { to: "backend-1", kind: "task", subject: "kiosk clock", body: "Fix the kiosk clock widget drift" });
     const ib = await j(await call("backend-1", "POST", "/inbox", {}));
     expect(ib.body.trails).toStartWith("Past trails (may be stale, verify):");

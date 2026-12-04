@@ -55,7 +55,7 @@ b{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:now
 .tr.open .cv{transform:none}
 .spin{flex:none;width:11px;height:11px;border-radius:50%;border:1.6px solid var(--an-ink-18);border-top-color:var(--an-sel);animation:turn .8s linear infinite}
 @keyframes turn{to{transform:rotate(360deg)}}
-.det{min-width:0;padding:2px 8px 8px 34px;animation:rise var(--an-dur-fold) var(--an-ease-fold)}
+.det{min-width:0;padding:var(--an-space-tool-gap) 8px var(--an-space-tool-pad) 34px;animation:rise var(--an-dur-fold) var(--an-ease-fold)}
 @keyframes rise{from{opacity:0;transform:translateY(4px)}}
 .pic{display:block;width:fit-content;margin:4px 0 4px 34px}
 .pic img{display:block;max-width:260px;max-height:180px;border-radius:var(--an-radius-field)}

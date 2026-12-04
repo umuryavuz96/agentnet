@@ -159,9 +159,9 @@ describe("owner check tools", () => {
     expect(r).toContain("ask_owner_check"); expect(r).toContain("list_checks");
   });
   test("the tool description tells agents to write a plain question and short answer buttons", async () => {
-    const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
-    const d = src.slice(src.indexOf('name: "ask_owner_check"'), src.indexOf('name: "set_status"'));
-    expect(d).toContain("plain question to the owner"); expect(d).toContain("Do you see a Voice button"); expect(d).toContain("2-4 short answer buttons"); expect(d).toContain("tone");
+    const { descriptionOf } = await import("../src/core/capabilities"); // the description is built from the registry entry
+    const d = descriptionOf("ask_owner_check");
+    expect(d).toContain("plain question"); expect(d).toContain("Do you see a Voice button"); expect(d).toContain("2-4 answer buttons"); expect(d).toContain("tone");
   });
 });
 
@@ -216,6 +216,17 @@ describe("background shell rows", () => {
     expect(h.bodies.map((b) => JSON.parse(b).items[0]).map((i) => [i.id, i.state])).toEqual([["bg:b785n6bzy", "running"], ["bg:b785n6bzy", "done"]]);
     await h.fire("prompt.submit", { text: "<task-id>b785n6bzy</task-id>", origin: { kind: "composer" }, wait: false }); await settle();
     expect(h.bodies).toHaveLength(2); // a typed prompt never closes a row
+  });
+});
+
+describe("background shell the owner moved to the background by hand", () => {
+  // Ctrl+B in the terminal: the tool call has no run_in_background input, its result still carries backgroundTaskId.
+  test("the shell gets a row, with the same kind and call as a run_in_background one", async () => {
+    const h = await host((p) => p === "/hello" ? ok({ root: true }) : p === "/gate" ? ok({ allow: true }) : ok());
+    await h.fire("session.start"); await settle();
+    await h.fire("tool.call", { tool: "Bash", tool_use_id: "u7", description: "Watch the build", command: "bun run web:build --watch", result: { backgroundTaskId: "by779nfpv", backgroundedByUser: true } }); await settle();
+    const rows = h.bodies.map((b) => JSON.parse(b).items[0]);
+    expect(rows.map((i) => [i.id, i.kind, i.state, i.call])).toEqual([["bg:by779nfpv", "shell", "running", "u7"]]);
   });
 });
 
@@ -641,5 +652,5 @@ test("the chat's kinds from hello ride in the session note, again after a compac
   const old = await host((p) => (p === "/hello" ? ok({ root: false }) : { ok: false, status: 401, text: "{}" }));
   const r2: string[] = []; (old.$.session as { append: (m: { message: { content: { text: string }[] } }) => Promise<void> }).append = async (m) => { r2.push(m.message.content[0]!.text); };
   await old.fire("session.start"); await settle();
-  expect(r2[0]!.endsWith("only from that link.")).toBe(true);
+  expect(r2[0]).toContain("your words are the chip."); expect(r2[0]).toContain("AGENTNET-MANUAL.md whole and follow it"); expect(r2[0]).not.toContain("by group"); // no chat kinds: the note and the manual rule stand alone
 });

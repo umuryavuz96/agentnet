@@ -1,10 +1,11 @@
 // Pure rules of the Sidekick panel (web side). No Vue, no requests: the panel, the Works page and the chat chip all read
 // these, so a number or a label is made in one place. Wire shapes are the server's own (src/net/works/api.ts), imported as
 // types, never retyped.
-import type { Footer, ItemView, SectionInfo, WorkSuggestEvent } from "../../../src/net/works/api";
-import type { Chip, TabInfo, WorkView } from "../../../src/net/works/model";
+import type { Footer, ItemView, SectionInfo, WorkHead, WorkSuggestEvent } from "../../../src/net/works/api";
+import type { Chip, Status, TabInfo, WorkView } from "../../../src/net/works/model";
+import { KINDS, kindById } from "../../../src/net/works/kinds";
 
-export type { Footer, ItemView, SectionInfo, Chip, TabInfo, WorkView };
+export type { Footer, ItemView, SectionInfo, Chip, TabInfo, WorkHead, WorkView };
 export type Suggestion = Omit<WorkSuggestEvent, "type">;
 
 /** What a chat header chip needs: a work, or an open draft (a work the agent opened for one draft). */
@@ -17,16 +18,16 @@ export const chipText = (c: Chip): { label: string; sub: string } => {
 export function formatTokens(n: number): string {
   if (n < 1000) return String(n);
   if (n < 1_000_000) return (n / 1000).toFixed(1) + "k";
-  return (n / 1_000_000).toFixed(2) + "M";
+  return (n / 1_000_000).toFixed(1) + "M";
 }
 
 const plural = (n: number, one: string, many = one + "s") => `${formatTokens(n)} ${n === 1 ? one : many}`;
-/** The footer: today's spend (no cap in v1, owner answer Q5; a cap shows only when the server sends one) and, apart, why
- *  something is not fresh. */
+/** The footer (page 10 "Home": "2.9M tokens today"): today's spend (no cap in v1, owner
+ *  answer Q5; a cap shows only when the server sends one); apart, why something is not fresh. */
 export function footerLine(u: Footer | null): { text: string; note: string | null } {
-  if (!u) return { text: "Today: no reads yet", note: null };
+  if (!u) return { text: "", note: null }; // before the first read: no line (page 10 "Loading" has no footer)
   const cap = u.cap === null ? "" : ` of ${formatTokens(u.cap)}`;
-  return { text: `Today ${plural(u.todayTokens, "token")}${cap} · ${u.calls} ${u.calls === 1 ? "read" : "reads"}`, note: u.note };
+  return { text: `${plural(u.todayTokens, "token")}${cap} today`, note: u.note };
 }
 
 /** Append-only items: one that is replaced by a later one is hidden, never deleted. */
@@ -66,7 +67,28 @@ export const matchWork = (w: WorkView, q: string): boolean => {
   return !t || w.title.toLowerCase().includes(t) || w.chip.label.toLowerCase().includes(t) || (w.project ?? "").toLowerCase().includes(t);
 };
 
-export const suggestText = (s: Pick<Suggestion, "label">): string => `Track ${s.label} as a work?`;
+/** Works page (SidekickWorks board): the ticket or issue key of a work, or null when its chip label is only its title. */
+export const workKey = (w: Pick<WorkView, "title" | "chip">): string | null => (w.chip.label.trim() && w.chip.label !== w.title ? w.chip.label : null);
+/** Works page Last column: the clock today, "Yesterday", else "21 Nov". */
+export function lastWord(at: number, now = Date.now()): string {
+  const d = new Date(at), day = (t: Date) => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+  const days = Math.round((day(new Date(now)) - day(d)) / 86_400_000);
+  if (days <= 0) return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return days === 1 ? "Yesterday" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+export const WORK_STATES = ["active", "paused", "done"] as const satisfies readonly WorkView["state"][];
+export type WorkFilter = "all" | WorkView["state"];
+export const stateCounts = (ws: readonly WorkView[]): Record<WorkView["state"], number> =>
+  Object.fromEntries(WORK_STATES.map((s) => [s, ws.filter((w) => w.state === s).length])) as Record<WorkView["state"], number>;
+export const countLine = (c: Record<WorkView["state"], number>): string => WORK_STATES.map((s) => `${c[s]} ${s}`).join(", ");
+/** The page's groups in the board's order; active and paused as the panel orders them, done the last closed first. */
+export function workGroups(ws: readonly WorkView[], f: WorkFilter): { id: WorkView["state"]; label: string; list: WorkView[] }[] {
+  const cur = currentWorks(ws);
+  const by = { active: cur.filter((w) => w.state === "active"), paused: cur.filter((w) => w.state === "paused"), done: olderWorks(ws) };
+  return WORK_STATES.filter((s) => f === "all" || f === s).map((s) => ({ id: s, label: s[0]!.toUpperCase() + s.slice(1), list: by[s] }));
+}
+
+export const suggestText =(s: Pick<Suggestion, "label">): string => `Track ${s.label} as a work?`;
 
 /** The chat message a line cites, when it cites one: the agent and the feed item id. */
 export function lineTarget(i: Pick<ItemView, "ref">): { agent: string; item: string } | null {
@@ -74,17 +96,71 @@ export function lineTarget(i: Pick<ItemView, "ref">): { agent: string; item: str
   return t.agent && t.item ? { agent: t.agent, item: t.item } : null;
 }
 
+/** Where Answer goes for a Needs you line: the choices its own reply asked while they wait (the chat's Questions, the same
+ *  question), else the reply itself. The qid of a choices block is `<feed item id>/<n>` (next/chat/view.ts questionsIn). */
+export type AnswerTarget = { to: "choice"; agent: string; qid: string } | { to: "message"; agent: string; item: string };
+export function answerTarget(i: Pick<ItemView, "ref">, waiting: readonly { qid: string }[]): AnswerTarget | null {
+  const t = lineTarget(i);
+  if (!t) return null;
+  const q = waiting.find((w) => w.qid.startsWith(`${t.item}/`));
+  return q ? { to: "choice", agent: t.agent, qid: q.qid } : { to: "message", agent: t.agent, item: t.item };
+}
+
 /** A status as every surface says it (docs/plans/sidekick-architecture.md 4.2): the header, the panel and the chat chip read
  *  these, so a label is made in one place. A tracked work says Active, Paused or Done. */
 export type StatusTone = "neutral" | "amber" | "blue" | "green" | "red" | "grey";
 const WORDS: Record<string, [string, StatusTone]> = {
-  open: ["Draft", "neutral"], waiting: ["Needs you", "amber"], edited: ["Edited", "blue"], acting: ["Working", "blue"],
+  open: ["Open", "green"], waiting: ["Waiting", "amber"], edited: ["Edited", "blue"], acting: ["Working", "blue"],
   done: ["Done", "green"], failed: ["Failed", "red"], closed: ["Discarded", "grey"],
 };
-const TRACKED: Record<string, [string, StatusTone]> = { open: ["Active", "blue"], closed: ["Paused", "grey"], done: ["Done", "green"] };
+const TRACKED: Record<string, [string, StatusTone]> = { open: ["Open", "green"], closed: ["Paused", "grey"], done: ["Done", "green"] };
 export function statusWord(h: { kind: string; status: string }): { label: string; tone: StatusTone } {
   const [label, tone] = (h.kind === "tracked" ? TRACKED[h.status] : undefined) ?? WORDS[h.status] ?? [h.status, "neutral"];
-  return { label, tone };
+  // a kind may say a state its own way (src/net/works/kinds.ts `labels`): done tickets were "Created", a done text was "Sent"
+  return { label: kindById(h.kind)?.labels?.[h.status as Status] ?? label, tone };
+}
+/** A tracked work's one status word (page 10: the meta row, the home row and the switcher say the same): its health, "No agents
+ *  yet" before an agent joins, else its status. `s` is its status read (works/summaryStore.ts), null before it comes. */
+export function workWord(h: { kind: string; status: string }, s: { health: { label: string; tone: StatusTone } | null; agents: readonly unknown[] } | null): { label: string; tone: StatusTone } {
+  return s?.health ?? (s && !s.agents.length ? { label: "No agents yet", tone: "grey" } : statusWord(h));
 }
 /** Every label a status pill can show: the pill reserves the widest, so a status change never resizes it. */
-export const STATUS_LABELS = [...new Set([...Object.values(WORDS), ...Object.values(TRACKED)].map(([l]) => l))];
+export const STATUS_LABELS = [...new Set([...Object.values(WORDS), ...Object.values(TRACKED)].map(([l]) => l).concat(KINDS.flatMap((k) => Object.values(k.labels ?? {}))))];
+
+/** A line's source chip (docs/plans/sidekick-architecture.md 15.4): who said it and when, or `agent · job.step`. A line whose
+ *  label is its own text (read before that rule) shows no chip, so the text is drawn once. */
+export function sourceLabel(i: Pick<ItemView, "text" | "ref">): string | null {
+  const l = i.ref.label?.trim();
+  return l && l !== i.text.trim() && !i.text.trim().startsWith(l) ? l : null;
+}
+/** The work's health as words beside its dot: never colour alone. */
+export const HEALTH_WORDS: Record<string, { label: string; tone: StatusTone }> = { "on-track": { label: "On track", tone: "green" }, quiet: { label: "Quiet", tone: "amber" }, stuck: { label: "Stuck", tone: "red" } };
+
+/** A step's age as the Now row shows it: "14 min", "1 h 5 min", "<1 min". Never negative. */
+export function ageWord(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60_000));
+  if (m < 1) return "<1 min";
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+/** The lead of a team (page 10 "Team"): the agent the others of the team report to; with none such, the first that joined
+ *  (only when there is more than one agent: a team of one has no lead to mark). */
+export function leadOf(team: readonly { agent: string; boss: string | null }[]): string | null {
+  if (team.length < 2) return null;
+  const names = new Set(team.map((t) => t.agent));
+  const counts = new Map<string, number>();
+  for (const t of team) if (t.boss && names.has(t.boss)) counts.set(t.boss, (counts.get(t.boss) ?? 0) + 1);
+  const top = [...counts].sort((a, b) => b[1] - a[1])[0];
+  return top ? top[0] : team[0]!.agent;
+}
+/** The dot beside an agent's name: green while it works, amber while it waits on someone, grey otherwise. */
+export function agentDot(t: { state: string; open: boolean }): "on" | "wait" | "off" {
+  if (!t.open || t.state === "idle") return "off";
+  return t.state === "blocked" || t.state === "waiting" ? "wait" : "on";
+}
+
+/** The chip at the right of a Done line (page 10): "bench-lead · file", the agent and the kind of its proof; "agent · 1.3" with no proof.
+ *  Never the proof's value: a path is long and was cut mid-word. */
+export const doneChip = (d: { agent: string; job: number; n: number; proof: { kind: string } | null }): string => `${d.agent} · ${d.proof ? d.proof.kind : `${d.job}.${d.n}`}`;
+/** The footer of a quiet work (page 10): which step went quiet and for how long, and that nothing is asked of the owner. */
+export const quietLine = (q: { agent: string; job: number; n: number; since: number }, now = Date.now()): string =>
+  `${q.agent} ${q.job}.${q.n}: no step event for ${Math.max(1, Math.floor((now - q.since) / 60_000))} min. Nothing is asked of you.`;

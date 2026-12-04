@@ -23,7 +23,7 @@ const props = defineProps<{
 const emit = defineEmits<{ find: []; toggle: [] }>();
 
 /** Counts that wait for the owner are filled (and badged on the folded icon); figures are quiet. */
-const HOT: Page[] = ["asks", "hooks"];
+const HOT: Page[] = ["hooks"];
 const rail = computed(() => props.groups.flatMap((g) => g.pages.map((p, i) => ({ p, first: i === 0 }))));
 const label = (p: Page) => props.nav[p][0] + (props.counts[p] ? ` ${props.counts[p]}` : "");
 const status = computed(() => (props.health.ok ? "Service up" : "Not answering"));
@@ -119,7 +119,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
   </nav>
 
   <template v-if="switcher">
-    <AccountMenu :open="!!menu" :anchor="opener" :at="menu && { x: menu.left, y: menu.top }" :account="account" :asks="Number(counts.asks ?? 0)" @close="closeMenu">
+    <AccountMenu :open="!!menu" :anchor="opener" :at="menu && { x: menu.left, y: menu.top }" :account="account" :asks="0" @close="closeMenu">
       <a class="alink" href="#/settings" @click="closeMenu"><Icon :name="nav.settings[1]" :size="15" /> Settings</a>
     </AccountMenu>
     <AddServer />

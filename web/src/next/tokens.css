@@ -29,6 +29,8 @@
   --an-ink-14:color-mix(in srgb,var(--an-ink) 14%,transparent);
   --an-ink-18:color-mix(in srgb,var(--an-ink) 18%,transparent);
   --an-ink-20:color-mix(in srgb,var(--an-ink) 20%,transparent);
+  /* the lit state of a resize handle (split divider and its grip, Sidekick edge): whitish in dark, near-black in light, solid so a grip can use it */
+  --an-grab:color-mix(in srgb,var(--an-ink) 70%,var(--an-bg));
   --an-soft-on:color-mix(in srgb,var(--an-on) 13%,transparent);
   --an-soft-pend:color-mix(in srgb,var(--an-pend) 13%,transparent);
   --an-soft-bad:color-mix(in srgb,var(--an-bad) 12%,transparent);
@@ -43,6 +45,7 @@
   --an-shadow-knob:0 .5px 1px rgba(0,0,0,.2);
   --an-shadow-seg:0 1px 1px rgba(0,0,0,.25);
   --an-shadow-pop:0 12px 32px rgba(0,0,0,.28);
+  --an-shadow-sheet:0 18px 50px rgba(0,0,0,.6); /* a Sidekick popover (design page 10 "Title tapped", "Refer anything") */
   /* the popover and menu fill. The Mac draws a system popover (AccountPicker.swift:91), whose material is brighter than
      the sidebar in dark: #313132 over #212122 in the Mac app's shot (docs/shots/account-picker-r1). */
   --an-pop-fill:rgba(51,51,52,.9);
@@ -80,6 +83,7 @@
   --an-font-pill:600 11.5px/1 var(--an-sans);
   --an-font-chip:500 11.5px/1 var(--an-mono);
   --an-font-meta:500 11.5px/1.3 var(--an-mono);
+  --an-font-menu:500 13.5px/1.2 var(--an-sans); --an-font-ref:500 13px/1 var(--an-sans); /* a soft menu row; a reference chip (design page 10) */
   --an-font-kid:400 12px/20px var(--an-sans); --an-font-kid-time:500 11px/20px var(--an-mono); /* a background child pill on the map (MapTray.vue) */
   --an-font-badge:700 11px/1 var(--an-mono);
   --an-font-table-head:600 12.5px/1.2 var(--an-sans);
@@ -105,7 +109,7 @@
 
   /* space (AN.Space) */
   --an-space-page-top:0px; --an-space-page-sides:20px; --an-space-page-lead:16px; --an-space-page-bottom:16px;
-  --an-space-gap:16px; --an-space-card-pad:16px; --an-space-inner:10px; --an-space-toolbar:60px; --an-space-window-inset:8px;
+  --an-space-gap:16px; --an-space-card-pad:16px; --an-space-tool-gap:6px; --an-space-tool-pad:8px; /* tool row to its open card; inside the card's header */ --an-space-inner:10px; --an-space-toolbar:60px; --an-space-window-inset:8px;
 
   /* corners (AN.Radius) */
   --an-radius-small:8px; --an-radius-button:9px; --an-radius-field:10px; --an-radius-seg:999px; --an-radius-tool:12px;

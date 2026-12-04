@@ -1,6 +1,7 @@
 // The one list of work kinds (docs/plans/sidekick-architecture.md 4.1). The tool schema (plugin/hooks/register.ts, written by
 // scripts/sync-kinds.ts), the validation, the route answers and the web renderers read it. No kind name is typed anywhere else.
 // Types and pure functions only: the web may import this file.
+import { PROVIDERS } from "../../../plugin/hooks/providers";
 import type { Status } from "./model";
 
 /** The subset of JSON Schema the kinds use. `validate` reads exactly these keys. */
@@ -40,12 +41,14 @@ const text1 = (description: string, max = 2000): JsonSchema => s(description, { 
 const list = (item: JsonSchema, min = 1, max = MAX_ITEMS): JsonSchema => ({ type: "array", minItems: min, maxItems: max, items: item });
 const obj = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({ type: "object", properties, ...(required.length ? { required } : {}) });
 const id = s("stable item id: 1 to 40 letters, digits, - _ .");
+/** The tool a draft goes to, for its logo (docs/plans/sidekick-architecture.md 15.12): a provider id of the registry. */
+const tool = (): JsonSchema => s("the tool it goes to, for its logo", { enum: PROVIDERS.map((p) => p.id) });
 
 export const KINDS: KindDef[] = [
   { id: "tracked", label: "Work", icon: "target", opens: "owner", content: null, states: ["open", "done", "closed"], labels: { closed: "Paused" }, example: null },
-  { id: "tickets", label: "Tickets", icon: "ticket", opens: "agent", states: DRAFT_STATES,
+  { id: "tickets", label: "Tickets", icon: "ticket", opens: "agent", states: DRAFT_STATES, labels: { done: "Created" },
     content: obj({ items: list(obj({ id, title: text1("ticket title", 200), description: s("ticket text"), type: s("story, bug, task, ..."), points: { type: "number" }, parent: s("parent key") }, ["title"])),
-      meta: obj({ project: s("tracker project key") }) }, ["items"]),
+      meta: obj({ project: s("tracker project key"), tool: tool() }) }, ["items"]),
     example: { op: "open", kind: "tickets", title: "Sign-in tickets", items: [{ id: "t1", title: "Add the sign-in page" }] } },
   { id: "checklist", label: "Checklist", icon: "check", opens: "agent", states: DRAFT_STATES,
     content: obj({ items: list(obj({ id, text: text1("the line", 500), done: { type: "boolean" } }, ["text"])) }, ["items"]),
@@ -58,11 +61,11 @@ export const KINDS: KindDef[] = [
       return c.items.flatMap((r, k) => (Array.isArray(r.cells) && r.cells.length !== n ? [{ path: `items[${k}].cells`, rule: "columns", message: `items[${k}].cells: ${n} cells, one per column` }] : []));
     },
     example: { op: "open", kind: "table", title: "Ports", meta: { columns: ["Service", "Port"] }, items: [{ id: "r1", cells: ["web", "4100"] }] } },
-  { id: "text", label: "Text", icon: "text", opens: "agent", states: DRAFT_STATES,
-    content: obj({ body: text1("the text", MAX_BODY), meta: obj({ format: s("what it is", { enum: ["message", "commit", "brief", "post"] }), to: s("who it goes to") }) }, ["body"]),
+  { id: "text", label: "Text", icon: "text", opens: "agent", states: DRAFT_STATES, labels: { done: "Sent" },
+    content: obj({ body: text1("the text", MAX_BODY), meta: obj({ format: s("what it is", { enum: ["message", "commit", "brief", "post"] }), to: s("who it goes to"), reply: s("the words it answers, quoted above the draft"), limit: { type: "integer", description: "the most characters the place takes" }, tool: tool() }) }, ["body"]),
     example: { op: "open", kind: "text", title: "Release note", body: "..." } },
-  { id: "review", label: "Review", icon: "review", opens: "agent", states: DRAFT_STATES,
-    content: obj({ meta: obj({ pr: text1("the pull request's full address", 300), what: s("what the change does"), why: s("why"), suggested: s("your verdict", { enum: ["comment", "changes", "approve"] }) }, ["pr"]),
+  { id: "review", label: "Review", icon: "review", opens: "agent", states: DRAFT_STATES, labels: { done: "Sent" },
+    content: obj({ meta: obj({ pr: text1("the pull request's full address", 300), what: s("what the change does"), why: s("why"), suggested: s("your verdict", { enum: ["comment", "changes", "approve"] }), tool: tool() }, ["pr"]),
       items: list(obj({ id, kind: s("finding kind", { enum: ["bug", "question", "nit"] }), text: text1("the finding"), file: s("path"), line: { type: "integer" } }, ["kind", "text"]), 0, 20) }, ["meta"]),
     example: { op: "open", kind: "review", title: "Review of the sign-in change", meta: { pr: "https://github.com/o/r/pull/1" }, items: [{ id: "f1", kind: "bug", text: "..." }] } },
 ];

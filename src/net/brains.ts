@@ -44,6 +44,11 @@ export function brainRole(name: string): string | null {
   try { const r = readBrain(name).fm.role; return typeof r === "string" && r.trim() ? r.trim() : null; } catch { return null; }
 }
 
+/** True when the brain is the index's `default`: the catch-all for a role nothing matched. It says nothing about the job, so routing takes no role from it. */
+export function isDefaultBrain(name: string): boolean {
+  try { return index()?.default === name; } catch { return false; }
+}
+
 /** Lessons kept in the brain file (candidates and kept ones load alike; the batched eval decides). Off unless AGENTNET_BRAIN_LESSONS=1. */
 function lessonsText(x: unknown): string {
   if (process.env.AGENTNET_BRAIN_LESSONS !== "1" || !Array.isArray(x)) return "";

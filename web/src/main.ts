@@ -1,6 +1,7 @@
 // Two starts behind one page; landing.ts says which one an address opens: the web app, or a chat's own window. The start
 // is fixed for the life of the page: an address that crosses to the other one reloads, so each starts clean.
 import { landing, startMode } from "./landing";
+import "./ambient";
 
 const mode = startMode(location.hash);
 

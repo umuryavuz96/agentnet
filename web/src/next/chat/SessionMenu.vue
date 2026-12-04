@@ -1,17 +1,18 @@
 <script setup lang="ts">
-// The session menu in a chat header: reload plugins, restart. An agent that is not running shows nothing.
+// The session menu in a chat header: in a pane "Open in Own Window", then reload plugins, restart and stop. An agent that is
+// not running shows only the first, and nothing at all outside a pane.
 import { computed, ref } from "vue";
 import { net } from "../../net";
 import { directorName } from "../../director";
 import Menu from "../ui/Menu.vue";
 import HeaderRound from "./HeaderRound.vue";
-import { restartItems } from "../agents/actions";
+import { sessionMenuItems } from "../agents/actions";
 
 import { rowOf } from "./view";
 
-const p = defineProps<{ agent: string; small?: boolean }>();
-// a menu of its own: no separator above the first item
-const items = computed(() => restartItems(rowOf(net.agents, p.agent)).map((i) => ({ ...i, sep: false })));
+const p = defineProps<{ agent: string; small?: boolean; detachable?: boolean }>();
+const emit = defineEmits<{ detach: [] }>();
+const items = computed(() => sessionMenuItems(rowOf(net.agents, p.agent), p.detachable ? () => emit("detach") : undefined));
 const label = computed(() => (p.agent === directorName() ? "Director actions" : "Agent actions"));
 const at = ref<HTMLElement | null>(null), open = ref(false);
 </script>

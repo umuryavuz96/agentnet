@@ -11,6 +11,7 @@ import { addWorksMigration } from "./schema";
 import { kindById } from "./kinds";
 import type { By, Status } from "./model";
 import { chatsOf, ensureSchema, workById, workFolder, workView } from "./store";
+import { tabsFor } from "./views";
 
 export type { By, Status };
 export interface Transition { from: Status | null; to: Status; by: By; kinds?: string[]; why: string }
@@ -39,6 +40,7 @@ export const TRANSITIONS: Transition[] = [
   ...rows(["closed"], "open", "owner", "Undo or Reopen while the agent is alive"),
   ...rows(["open"], "closed", "owner", "Pause", TRACKED),
   ...rows(["open", "closed"], "done", "owner", "Mark done", TRACKED),
+  ...rows(["open", "closed"], "done", "agent", "work_draft close by an agent whose chat is attached", TRACKED),
   ...rows(["done", "closed"], "open", "owner", "Reopen", TRACKED),
 ];
 
@@ -60,10 +62,14 @@ export function workHead(id: number, sources?: Source[]): WorkHead | null {
   const chip = workView(w, sources ?? sourcesFor(workFolder(id))).chip;
   const run = (db().query("SELECT run_json FROM work_drafts WHERE work_id = ?").get(id) as { run_json: string | null } | null)?.run_json;
   const rn = run ? JSON.parse(run) as { action: string; label: string; note?: string | null } : null;
+  const metaJson = (db().query("SELECT meta_json FROM work_drafts WHERE work_id = ?").get(id) as { meta_json: string | null } | null)?.meta_json;
+  const meta = metaJson ? JSON.parse(metaJson) as Record<string, unknown> : {};
+  const anchor = (db().query("SELECT source FROM work_anchors WHERE work_id = ? ORDER BY rowid LIMIT 1").get(id) as { source: string } | null)?.source ?? null;
+  const hint = { tool: typeof meta.tool === "string" ? meta.tool : null, link: Object.values(meta).find((v): v is string => typeof v === "string" && /^https?:\/\//.test(v)) ?? null, anchor };
   return { id, kind: r.kind, title: r.title, agent: r.agent, chats: chatsOf(id).map((c) => ({ agent: c.agent })), status: r.status, statusBy: r.status_by,
     statusReason: r.status_reason, statusAt: r.status_at ?? r.updated_at, rev: r.rev, parent: r.parent,
     needsOwner: r.status === "waiting" || r.status === "failed" || (r.kind === "tracked" && r.status === "open" && chip.questions > 0),
-    chip, run: rn ? { action: rn.action, label: rn.label, note: rn.note ?? null } : null };
+    chip, run: rn ? { action: rn.action, label: rn.label, note: rn.note ?? null } : null, hint };
 }
 
 /** A write that is not a status move (content, items, pictures, graph, chats): rev rises, one `work` event goes out. */
@@ -74,7 +80,8 @@ export function emitWork(id: number, changed: string[], sources?: Source[], now 
 }
 function send(id: number, changed: string[], sources?: Source[]) {
   const head = workHead(id, sources);
-  if (head) emitWorks({ type: "work", id, rev: head.rev, changed, chip: head.chip, head });
+  // a tracked work's tabs carry counts (the Code tab's differences): they ride the event, as the chip does
+  if (head) emitWorks({ type: "work", id, rev: head.rev, changed, chip: head.chip, head, ...(head.kind === "tracked" ? { tabs: tabsFor(sources ?? sourcesFor(workFolder(id)), id) } : {}) });
 }
 
 /** The status of a work that was just inserted (its row holds the column default): checks the (new) row of the table. */

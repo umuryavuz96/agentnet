@@ -17,9 +17,7 @@ test("open writes work=<id> into the address, a switch replaces it, dismiss remo
   P.dismiss();
   expect([P.shownKey.value, route.value.query.chat]).toEqual([null, "alpha"]);
 });
-test("a chip toggles its work; another page opens Sidekick on the Agents page", () => {
-  P.toggleWork(5); expect(P.shownWork.value).toBe(5);
-  P.toggleWork(5); expect(P.shownKey.value).toBeNull();
+test("another page opens Sidekick on the Agents page", () => {
   route.value = { page: "usage", query: {} };
   P.openWork(6); expect([route.value.page, P.shownWork.value]).toEqual(["agents", 6]);
 });
@@ -57,4 +55,16 @@ test("Q1: the owner's Questions view is kept; a list read never opens anything",
   P.dismiss(); S.resetWorks(); S.works.enabled = true;
   await S.loadWorks((async () => ({ works: [], heads: [head(9, "alpha")] })) as never);
   expect([P.shownKey.value, S.works.fresh]).toEqual([null, []]);
+});
+test("home address", () => {
+  P.toggleHome();
+  expect([route.value.query.work, P.shownKey.value]).toEqual(["home", "home"]);
+  P.toggleHome();
+  expect(P.shownKey.value).toBeNull();
+  P.openWork(7); P.toggleHome();
+  expect(P.shownKey.value).toBeNull();
+  P.openWork(P.QUESTIONS); P.toggleHome();
+  expect(P.shownKey.value).toBeNull();
+  P.toggleHome(); P.openWork(8); P.openWork(P.HOME);
+  expect([P.shownKey.value, P.shownWork.value]).toEqual(["home", null]);
 });

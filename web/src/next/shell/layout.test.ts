@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { canSplit, inspectorFits, isCompact, isFolded, pageStart, splitWidth } from "./layout";
-import { GROUPS, navCount } from "./nav";
+import { GROUPS, ICON, TITLE, navCount } from "./nav";
+import { PAGES } from "../../router";
 import { shell, startsFolded } from "./state";
 
 test("compact at 1100 and under", () => {
@@ -20,12 +21,17 @@ test("split width clamps", () => {
   expect(splitWidth(900, 1000)).toBe(640); expect(canSplit(800)).toBe(false); expect(canSplit(801)).toBe(true);
 });
 test("nav order and counts", () => {
-  expect(GROUPS.flatMap((g) => g.pages)).toEqual(["asks", "agents", "activity", "search", "usage", "scores", "trails", "lines", "evals", "hooks", "routing", "brains"]);
-  const f = { asks: 5, usagePct: 54.6, failingHooks: 0, mode: "eco", version: "0.7.2" };
-  expect(navCount("asks", f)).toEqual({ text: "5", hot: true });
+  expect(GROUPS.flatMap((g) => g.pages)).toEqual(["agents", "activity", "search", "usage", "scores", "trails", "lines", "evals", "hooks", "routing", "brains"]);
+  const f = { usagePct: 54.6, failingHooks: 0, mode: "eco", version: "0.7.2" };
   expect(navCount("usage", f)).toEqual({ text: "55%", hot: false });
   expect(navCount("hooks", f)).toBeNull();
   expect(navCount("routing", f)).toEqual({ text: "eco", hot: false });
   expect(navCount("routing", { ...f, mode: "normal" })).toBeNull();
-  expect(navCount("asks", { ...f, asks: 0 })).toBeNull();
+});
+
+test("no asks page: no route, no nav entry, no label, no icon, no badge", () => {
+  expect((PAGES as readonly string[]).includes("asks")).toBe(false);
+  expect(GROUPS.flatMap((g) => g.pages as readonly string[]).includes("asks")).toBe(false);
+  expect("asks" in TITLE).toBe(false); expect("asks" in ICON).toBe(false);
+  expect(navCount("usage", { usagePct: 5, failingHooks: 0, mode: null, version: null } as never)).toEqual({ text: "5%", hot: false });
 });

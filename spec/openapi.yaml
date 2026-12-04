@@ -458,6 +458,18 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/admin/agents/{name}/launch:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: admin agents {name} launch
+      responses:
+        "204":
+          description: No Content
   /v1/admin/agents/{name}/asks/{msg}/close:
     parameters:
       - name: name

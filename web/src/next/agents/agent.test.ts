@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
+import { computed, reactive } from "vue";
 import type { AgentRow, Job } from "../../net";
-import { activeStep, contextLine, elapsed, family, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
+import { activeStep, contextLine, elapsed, family, foldClosed, liveCount, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
 
 const job = (steps: [number, string, string][]) => ({ id: 3, goal: "", brief: null, openedAt: 0, closedAt: null, outcome: null, plan: null, steps: steps.map(([n, text, status]) => ({ n, text, status, evidence: [] })) }) as unknown as Job;
 
 test("state words and colours", () => {
   expect(stateWord({ life: "starting", state: "idle" })).toBe("Starting");
   expect(stateWord({ life: "stopping", state: "working" })).toBe("Stopping");
+  expect(stateWord({ life: "gone", state: "idle" })).toBe("Closed"); // an ended session is not stopping
+  expect(stateWord({ life: "failed", state: "idle" })).toBe("Failed");
   expect(stateWord({ life: "live", state: "waiting" })).toBe("Needs you");
   expect(stateColor({ life: "live", state: "blocked" })).toBe("var(--an-bad)");
   expect(stateColor({ life: "gone", state: "working" })).toBe("var(--an-muted)");
@@ -51,4 +54,27 @@ test("the popover shows the steps around the active one", () => {
   expect(stepWindow({})).toBeNull();
   expect(stepMinutes({ n: 1, text: "", status: "done", evidence: [], activatedAt: 0, closedAt: 20_000 })).toBe(1);
   expect(stepMinutes({ n: 1, text: "", status: "active", evidence: [], activatedAt: 0 })).toBeNull();
+});
+
+const row = (name: string, life: string) => ({ name, life }) as Pick<AgentRow, "name" | "life">;
+
+test("closed and failed rows leave their groups for one Closed list; live rows keep their place", () => {
+  const rows = { a: row("alpha", "live"), b: row("bravo", "gone"), c: row("charlie", "failed"), d: row("delta", "gone"), e: row("echo", "starting"), f: row("foxtrot", "stopping") };
+  const f = foldClosed([{ boss: "root", ids: ["a", "b", "c"] }, { boss: "web-dev", ids: ["d"] }, { boss: "qa", ids: ["e", "f", "x"] }], rows);
+  expect(f.live).toEqual([{ boss: "root", ids: ["a"] }, { boss: "qa", ids: ["e", "f"] }]); // a group with no live card is gone; a missing row is skipped
+  expect(f.closed).toEqual(["b", "c", "d"]); // by name
+});
+
+test("the live chip follows spawn, close and gone without a reload", () => {
+  const agents = reactive<Record<string, Pick<AgentRow, "name" | "life">>>({ a: row("a", "live"), b: row("b", "live") });
+  const chip = computed(() => liveCount(agents));
+  expect(chip.value).toBe(2);
+  agents.c = row("c", "starting"); // spawn
+  expect(chip.value).toBe(3);
+  agents.b.life = "gone"; // a patch: layoutKey does not change, the chip must
+  expect(chip.value).toBe(2);
+  agents.a.life = "failed";
+  expect(chip.value).toBe(1);
+  delete agents.c; // a gone frame
+  expect(chip.value).toBe(0);
 });

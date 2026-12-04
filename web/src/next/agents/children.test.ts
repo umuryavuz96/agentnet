@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { BgRow } from "../../net";
-import { CHILD_WORD, childLink, childTime, childrenOf, foldOf, linkOf, markStays, routeOf, rowY, tipOf, toneWord, traySlots, trayOpen, toggleTray, folded } from "./children";
+import { RESERVE, reserveOf, CHILD_WORD, childLink, childTime, childrenOf, foldOf, linkOf, markStays, routeOf, rowY, tipOf, toneWord, traySlots, trayOpen, toggleTray, folded } from "./children";
 import { bgKind } from "./agent";
 
 const T = 1_700_000_000_000;
@@ -47,9 +47,12 @@ test("folded chip: running per kind, failed count, longest running time", () => 
   expect(foldOf(c, T + 60_000)).toEqual({ kinds: [{ kind: "shell", n: 2 }, { kind: "subagent", n: 1 }], failed: 1, longest: "1m 0s" });
 });
 test("grid: row i sits on 24 + 24 i; row 0 links straight, the others down the spine with radius 12 corners", () => {
-  expect([rowY(0), rowY(1), rowY(5)]).toEqual([24, 48, 144]);
-  expect(linkOf(0)).toBe("M300 24H324");
-  expect(linkOf(2)).toBe("M312 24V60Q312 72 324 72");
+  // on the map grid (20): the first row is the dock row, where a boss's line enters the card
+  expect([rowY(0), rowY(1), rowY(5)]).toEqual([40, 60, 140]);
+  // the link starts on the card's right edge, whatever the card's width
+  expect(linkOf(0, 320)).toBe("M320 40H340");
+  expect(linkOf(0, 280)).toBe("M280 40H300");
+  expect(linkOf(2, 320)).toBe("M330 40V70Q330 80 340 80");
 });
 test("a tray is open until it is folded, and folds below zoom 0.7", () => {
   expect(trayOpen("alpha", 1)).toBe(true); expect(trayOpen("alpha", 0.69)).toBe(false);
@@ -67,6 +70,13 @@ test("a marked child stays marked while what its click opened is open", () => {
 });
 
 test("the lit link of a marked child runs from the card's edge to its pill", () => {
-  expect(routeOf(0)).toBe("M300 24H324");
-  expect(routeOf(2)).toBe("M300 24H312V60Q312 72 324 72");
+  expect(routeOf(0, 320)).toBe("M320 40H340");
+  expect(routeOf(2, 320)).toBe("M320 40H330V70Q330 80 340 80");
+});
+
+test("a card reserves the tray's width on the map only while it has children to draw", () => {
+  expect(reserveOf(undefined, T)).toBe(0);
+  expect(reserveOf([], T)).toBe(0);
+  expect(reserveOf([row("bg:1")], T + 6000)).toBe(RESERVE);
+  expect(reserveOf([row("bg:2", { state: "done", endedAt: T + 1000 })], T + 365 * 86_400_000)).toBe(0); // old finished rows are not drawn
 });

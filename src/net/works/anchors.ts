@@ -8,6 +8,7 @@ import type { Ref, Suggestion } from "./model";
 import { addAnchor, addSuggestion, anchorWork, attachChat, createWork, setSuggestion, suggestionById, workById, workView } from "./store";
 import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
 import { sourceIO } from "../sources/index";
+import { noteFrames } from "./designNotes";
 
 export interface ScanResult { attached: number[]; suggested: Suggestion[] }
 
@@ -51,7 +52,8 @@ export function answerSuggestion(id: number, op: "yes" | "no" | "undo", sources:
       wid = createWork(s.label, null, now).id;
       created(wid, "open", "owner", "Yes on a suggestion", now);
       addAnchor({ workId: wid, source: s.source, kind: s.kind, key: s.key, ref, at: now });
-      if (src?.attached) src.attached(wid, ref, sourceIO(src)).catch(() => { /* the footer shows a source that is not reachable */ });
+      const w0 = wid;
+      if (src?.attached) src.attached(wid, ref, sourceIO(src)).then((r) => { if (r?.pictures.length) noteFrames(w0, r.pictures, "added"); }).catch(() => { /* the footer shows a source that is not reachable */ });
     }
     attachChat(wid, agentId ?? s.agent, s.agent, s.item, now);
     setSuggestion(id, "yes", wid);

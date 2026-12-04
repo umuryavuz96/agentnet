@@ -6,7 +6,7 @@ const g = globalThis as unknown as Record<string, unknown>;
 const added = Object.entries({ location: { href: "http://agentnet.test/", hash: "", pathname: "/" }, document: { hidden: false, addEventListener() {} } })
   .filter(([key]) => !(key in g));
 for (const [key, value] of added) g[key] = value;
-const { agentMenu, director, restartAgent, restartItems, watchDirectorRestart } = await import("./actions");
+const { agentMenu, director, restartAgent, restartItems, sessionMenuItems, watchDirectorRestart } = await import("./actions");
 import { directorState } from "../../director";
 directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 for (const [key] of added) delete g[key];
@@ -35,6 +35,33 @@ describe("reload and restart menu items", () => {
     expect(labels("reef", "gone")).toEqual([]);
     expect(labels("root", "gone")).toEqual([]);
     expect(restartItems(undefined)).toEqual([]);
+  });
+  test("a pane's menu opens with Open in Own Window, a hairline, then reload, restart and stop", () => {
+    const m = sessionMenuItems(row("reef", "live"), () => {});
+    expect(m.map((i) => i.label)).toEqual(["Open in Own Window", "Reload Plugins", "Restart…", "Stop Agent…"]);
+    expect(m.map((i) => !!i.sep)).toEqual([false, true, false, true]);
+  });
+  test("a stopped agent's pane menu holds only Open in Own Window; outside a pane it holds nothing", () => {
+    expect(sessionMenuItems(row("reef", "gone"), () => {}).map((i) => i.label)).toEqual(["Open in Own Window"]);
+    expect(sessionMenuItems(undefined, () => {}).map((i) => i.label)).toEqual(["Open in Own Window"]);
+    expect(sessionMenuItems(row("reef", "gone"))).toEqual([]);
+  });
+  test("Stop Agent… is last, danger, with a hairline, and only for a live agent that is not the director", () => {
+    const m = sessionMenuItems(row("reef", "live"), () => {});
+    const stop = m[m.length - 1]!;
+    expect([stop.label, stop.danger, stop.sep]).toEqual(["Stop Agent…", true, true]);
+    expect(sessionMenuItems(row("reef", "live")).map((i) => i.label)).toEqual(["Reload Plugins", "Restart…", "Stop Agent…"]);
+    expect(sessionMenuItems(row("root", "live"), () => {}).map((i) => i.label)).toEqual(["Open in Own Window", "Reload Plugins", "Restart Fresh…"]);
+    expect(sessionMenuItems(row("reef", "gone"), () => {}).map((i) => i.label)).not.toContain("Stop Agent…");
+  });
+  test("Stop Agent… only opens the confirm for that agent; nothing is sent", async () => {
+    director.askStop = null;
+    expect(await calls(() => sessionMenuItems(row("reef", "live"))[2]!.run())).toEqual([]);
+    expect(director.askStop as string | null).toBe("reef");
+    director.askStop = null;
+  });
+  test("Open in Own Window runs the detach", () => {
+    let n = 0; sessionMenuItems(row("reef", "live"), () => { n++; })[0]!.run(); expect(n).toBe(1);
   });
   test("restart asks first: running it only opens the confirm sheet for that agent", async () => {
     director.askRestart = null;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { takeLists } from "../../lists";
-import { addBand, askedText, ceilingTile, dotChart, modelRanges, pickWord, stepChart, changes, clamp, compactBody, compactDirty, compactDraft, groups, ladder, modeSteps, picks, roleRows, scoreRows, type Routing } from "./routing";
+import { addBand, askedText, ceilingTile, dotChart, modelRanges, pickWord, stepChart, changes, clamp, compactBody, compactDirty, compactDraft, groups, cutText, hText, ladder, modeSteps, paceRows, picks, roleRows, scoreRows, type Routing } from "./routing";
 
 // What the server sends as `models` and `efforts` (src/net/routing.ts).
 takeLists({ models: ["haiku", "sonnet", "opus", "fable"], efforts: ["low", "medium", "high", "xhigh", "max"] });
@@ -79,4 +79,16 @@ describe("explicit overrides", () => {
 test("a pick raised by the role floor says so, not that the mode changed it", () => {
   const d = { ts: "t", agent: "designer-1", mode: "normal", model: "fable", effort: "high", score: 1, reason: "scope1 nov1 risk0 designer+1 expect:normal; role:designer>=fable" };
   expect(picks({ ...r, decisions: [d] } as unknown as Routing)[0]!.tag).toBe("role floor fable");
+});
+
+describe("pace ratio on the page", () => {
+  const m = { mode: "eco", usagePct: 80, thresholds: { careful: 30, eco: 50, reserve: 90 }, cuts: { careful: 1, eco: 0.8 }, paces: [
+    { key: "five_hour", pct: 80, hoursLeft: 2.5, stop: 95, h: 0.32, mode: "eco", carefulAt: 47.5, ecoAt: 57 },
+    { key: "seven_day", pct: 40, hoursLeft: 96, stop: 95, h: 1.5, mode: "normal", carefulAt: 40, ecoAt: 50 }] } as unknown as Routing["mode"];
+  test("H text: two decimals, n/a without a reset time, 10+ when there is room", () => { expect([0.644, null, 99, 1.5].map(hText)).toEqual(["0.64", "n/a", "10+", "1.50"]); });
+  test("one row per window with its H, time left and mode", () => {
+    expect(paceRows(m).map((x) => [x.name, x.h, x.left, x.mode])).toEqual([["5 hours", "0.32", "2.5 h left", "eco"], ["Week", "1.50", "4.0 days left", "normal"]]);
+    expect(cutText(m)).toBe("careful below 1, eco below 0.8");
+  });
+  test("the track is the week's own used %", () => { expect(modeSteps(m).map((s) => s.fill)).toEqual([1, 0.5, 0, 0]); });
 });

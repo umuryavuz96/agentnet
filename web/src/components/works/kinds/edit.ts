@@ -32,3 +32,10 @@ export function moveKey(e: KeyboardEvent, at: number, count: number): number | n
 
 /** The `data-refer` payload the shell's one "Refer in chat" popover reads (spec 7.8). */
 export const refer = (label: string, quote?: string): string => JSON.stringify(quote ? { label: label.slice(0, 120), quote: quote.slice(0, 500) } : { label: label.slice(0, 120) });
+
+/** A ticket's words at the right of its row (page 10, the tickets draft): the type as the tracker writes it ("Story"), points,
+ *  parent. */
+export function ticketTags(t: Record<string, unknown>): string {
+  const type = str(t.type);
+  return [type && type[0]!.toUpperCase() + type.slice(1), typeof t.points === "number" ? `${t.points} pt` : "", str(t.parent)].filter(Boolean).join(" · ");
+}

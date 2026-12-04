@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// Kind `text` (the old `draft`): a message, commit, brief or post to send. What it is and who it goes to head it; the body is one
-// field the owner edits in place, saved on blur. A commit reads in the mono face.
+// Kind `text` (the old `draft`): a message, commit, brief or post to send, drawn as design page 10 "Draft: a reply": what it
+// answers in a "Replying to" tile (meta.reply), then the "Draft" tile with the body, one field the owner edits in place (saved
+// on blur), and its length: "142 of 280 characters" when the place has a limit (meta.limit), else words. A commit reads in mono.
 import { computed } from "vue";
+import Tile from "../Tile.vue";
 import { changed, refer, revert, str } from "./edit";
 import type { KindEmits, KindProps } from "./types";
 
@@ -11,24 +13,27 @@ const FORMAT: Record<string, string> = { message: "Message", commit: "Commit", b
 const format = computed(() => FORMAT[str(props.content.meta.format)] ?? "Text");
 const to = computed(() => str(props.content.meta.to));
 const body = computed(() => props.content.body ?? "");
+const reply = computed(() => str(props.content.meta.reply));
+const limit = computed(() => (typeof props.content.meta.limit === "number" ? props.content.meta.limit : null));
+const size = computed(() => (limit.value !== null ? `${[...body.value].length} of ${limit.value} characters` : `${words.value} ${words.value === 1 ? "word" : "words"}`));
 const words = computed(() => (body.value.trim() ? body.value.trim().split(/\s+/).length : 0));
 const save = (e: Event) => { const v = changed(e, body.value); if (v !== null && !props.locked) emit("edit", "body", { body: v }); };
 </script>
 
 <template>
-  <div class="kr" data-kind="text">
-    <p class="kr-meta"><b>{{ format }}</b><template v-if="to"> to {{ to }}</template><span class="kx-grow" />{{ words }} {{ words === 1 ? "word" : "words" }}</p>
-    <div class="kr-list kx-box" data-row :data-refer="refer(head.title, body)">
+  <Tile v-if="reply" label="Replying to" data-kind="text-reply"><p class="sk-quote">{{ reply }}</p></Tile>
+  <Tile label="Draft" class="kr" data-kind="text">
+    <div class="kx-box" data-row :data-refer="refer(head.title, body)">
       <textarea :class="['kr-in', 'kx-body', { mono: str(content.meta.format) === 'commit' }]" :value="body" :readonly="locked" maxlength="16000" :aria-label="`${format} text`" @change="save" @keydown.esc="revert($event, body)" />
     </div>
-  </div>
+    <span class="sk-o" :class="{ over: limit !== null && [...body].length > limit }">{{ !reply && to ? `${format} to ${to} · ` : "" }}{{ size }}</span>
+  </Tile>
 </template>
 
 <style src="./kinds.css"></style>
 <style scoped>
-.kx-grow{flex:1}
-.kx-box{padding:4px}
-.kx-box{--an-inset:5px}
-.kx-body{display:block;width:100%;min-height:140px;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.kx-box{display:flex}
+.kx-body{display:block;width:100%;min-height:44px;padding:4px 8px;font:500 15px/22px var(--body);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.over{color:var(--bad)}
 .kx-body.mono{font:500 12.5px/1.6 var(--an-mono)}
 </style>

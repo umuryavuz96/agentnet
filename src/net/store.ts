@@ -60,6 +60,19 @@ export function ensureSchema() {
     db().run("UPDATE agents SET origin = 'director' WHERE director = 1");
     db().run("UPDATE agents SET origin = 'terminal' WHERE kind = 'member' AND job = 'terminal session' AND name GLOB 'terminal-*'");
   } catch { /* fresh or already added */ }
+  // Lifecycle (docs/plans/agent-lifecycle-architecture.md 3.1-3.3, 3.6). `desired`: running | stopped | retired; only `retired` removes a card.
+  // `restart`: the policy of the supervisor (auto | ask | never), a row property. Both are added once; the first add backfills from the old rows.
+  try {
+    db().run("ALTER TABLE agents ADD COLUMN desired TEXT NOT NULL DEFAULT 'running'");
+    db().run("UPDATE agents SET desired = 'retired' WHERE archived_at IS NOT NULL");
+  } catch { /* fresh or already added */ }
+  try {
+    db().run("ALTER TABLE agents ADD COLUMN restart TEXT NOT NULL DEFAULT 'auto'");
+    db().run("UPDATE agents SET restart = 'never' WHERE kind = 'member' OR scan = 1");
+  } catch { /* fresh or already added */ }
+  // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.
+  db().run(`CREATE TABLE IF NOT EXISTS agent_launch (agent_id TEXT PRIMARY KEY, argv TEXT NOT NULL, first_prompt TEXT, cwd TEXT, env TEXT NOT NULL DEFAULT '{}', files TEXT NOT NULL DEFAULT '[]',
+     session_id TEXT, tmux_socket TEXT, tmux_session TEXT, source TEXT NOT NULL DEFAULT 'spawn', updated_at INTEGER NOT NULL)`);
   for (const col of ["options", "answer", "answer_tone"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE messages ADD COLUMN subject TEXT"); } catch { /* fresh table has it; the live table from 2026-11-07 did not */ }
 }
@@ -251,6 +264,15 @@ function load() {
     const s = status.get(r.id); if (s && !s.origin && isOrigin(r.origin)) s.origin = r.origin;
   }
 }
+export type Desired = "running" | "stopped" | "retired";
+/** What the owner (or a finish) wants of an agent: the row's `desired`; null when there is no row (a fold with no agents row, as in a unit test). */
+export function desiredOf(id: string): Desired | null {
+  ensureSchema();
+  const r = db().query("SELECT desired FROM agents WHERE id = ?").get(id) as { desired: Desired } | null;
+  return r?.desired ?? null;
+}
+/** A card leaves the board only when its agent is retired. A lost or failed one stays (presence.ts). A fold with no agents row keeps the old rule. */
+const isRemoved = (id: string, s: Snapshot): boolean => (desiredOf(id) ?? (s.life === "gone" || s.life === "failed" ? "retired" : "running")) === "retired";
 /** Queue one event; the writer commits it within DRAIN_MS. `transient` applies to the fold in memory only (ToolStarted). */
 export function emit(p: Pending) { queue.push(p); timer ??= setTimeout(() => { timer = null; flush(); }, DRAIN_MS); }
 /** Commit the queue now (tests call this directly). Returns the patches it produced. */
@@ -277,7 +299,7 @@ export function flush(): Patch[] {
       next.seq = Number(r.lastInsertRowid); next.v = v;
       up.run(p.agent, next.seq, v, JSON.stringify(next), ts);
       status.set(p.agent, next);
-      patches.set(p.agent, { id: p.agent, snapshot: next, removed: next.life === "gone" || next.life === "failed" });
+      patches.set(p.agent, { id: p.agent, snapshot: next, removed: isRemoved(p.agent, next) });
     }
   })();
   const out = [...patches.values()];
@@ -295,6 +317,8 @@ export function onPatch(fn: (p: Patch[]) => void) { subs.add(fn); return () => s
 export function get(agent: string): Snapshot | null { load(); return status.get(agent) ?? null; }
 /** Agents on the live view: never gone or failed ("never hold an offline agent"). */
 export function live(): Snapshot[] { load(); return [...status.values()].filter((s) => s.life !== "gone" && s.life !== "failed"); }
+/** Agents on the board: everything not retired, a lost or failed one included (the web list reads this, message routing reads live()). */
+export function onBoard(): Snapshot[] { load(); return [...status.values()].filter((s) => !isRemoved(s.id, s)); }
 export function all(): Snapshot[] { load(); return [...status.values()]; }
 export const lastSeq = (): number => (load(), Number((db().query("SELECT COALESCE(MAX(seq), 0) AS m FROM agent_events").get() as { m: number }).m));
 export function events(agent: string, after = 0, limit = 200): Event[] {

@@ -132,3 +132,12 @@ describe("what the sanitiser keeps of a ticket chip", () => {
     expect(keepsAttr("src", src!, "IMG", "", "cx-av")).toBe(true);
   });
 });
+
+describe("a Claude artifact link", () => {
+  const art = "https://claude.ai/artifact/9uDZriEog5pMuDSUNgGcFB";
+  test("the writer's words win; a bare address gets a neutral label, never the placeholder title", () => {
+    expect(chip(draw(`[Agent lifecycle design board](${art})`)).name).toBe("Agent lifecycle design board");
+    putLinks([{ links: {} }]);
+    expect(chip(mdParse(art, [], undefined, { of: () => ({ title: "Claude Artifact" }), version: 0 })).name).toBe("Artifact 9uDZri");
+  });
+});

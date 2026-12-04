@@ -17,11 +17,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRe
 import { VueFlow, useVueFlow, type Node } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
 import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, type AgentRow } from "../net";
-import { directorName } from "../director";
+import { directorName, mapShows } from "../director";
+import { selectedNodeId } from "../mapSelect";
 import { bearGlobes } from "../next/pagekit/globeHost";
 import { crewState, modelShort } from "../crewTree";
 import { agoWords } from "../trail";
 import MapNode from "./MapNode.vue";
+import { marked, reserveOf as trayReserve, type ChildLink } from "../next/agents/children";
+import { panelOf } from "../next/chat/questions";
 import MapLines from "./MapLines.vue";
 import TrailPeek from "./TrailPeek.vue";
 import { wheelNotches } from "../mapWheel";
@@ -30,11 +33,11 @@ import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
 import { clean, layoutMap, lerpPlace, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
-const props = defineProps<{ selected: string | null; cover?: number; hadRoot?: boolean; last?: { dir: string | null; at: number } | null }>();
+const props = defineProps<{ selected: string | null; cover?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null }>();
 const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: []; fresh: [] }>();
 
 const strip = (n: string) => n.replace(/#\d+$/, "");
-const live = computed(() => Object.values(net.agents).filter((a) => a.life === "live" && !placing.has(a.name)));
+const live = computed(() => Object.values(net.agents).filter((a) => mapShows(a) && !placing.has(a.name)));
 const byName = computed(() => new Map(live.value.map((a) => [strip(a.name), a])));
 const people = computed<Person[]>(() => {
   const rows = live.value, names = new Set(rows.map((a) => strip(a.name)));
@@ -62,7 +65,7 @@ const regions = computed<Region[]>(() => {
 });
 const regionOf = computed(() => new Map(regions.value.map((r) => [r.id, r])));
 const openTasks = (p: Person) => (p.row.tasks ?? []).some((t) => t.status !== "done");
-const isQuiet = (p: Person) => p.state === "idle" && p.id !== props.selected && !p.lead && !openTasks(p);
+const isQuiet = (p: Person) => p.state === "idle" && p.id !== selId.value && !p.lead && !openTasks(p);
 
 // ---------- the tree: what hangs under what (nodes of the map) ----------
 // node ids: an agent card is its agent id; a team's name card "rg:<team>", its field "f:<team>"; a quiet fold "q:<boss name>"
@@ -82,6 +85,10 @@ const tree = computed(() => {
   return regions.value.map((r) => ({ r, head: { id: "rg:" + r.id, kind: "team" as Kind, rg: r.id, kids: build(r.list, null, r.list, r.id) } }));
 });
 const ROOT_ID = () => root.value?.id ?? "root";
+/** The width a node keeps free to the right of its card for its background work (0 for a node with no child to draw). */
+const reserveOf = (id: string): number => trayReserve((id === ROOT_ID() ? root.value : byId.value.get(id))?.row.bg, Math.max(Date.now(), net.now));
+/** The selection as a node id: the director is selected by name, its node is keyed by its row id. */
+const selId = computed(() => selectedNodeId(props.selected, directorName(), root.value?.id));
 const showDir = computed(() => !!root.value || live.value.length > 0);
 
 // ---------- messages ----------
@@ -192,7 +199,7 @@ const onMove = (e: PointerEvent) => {
 const onUp = () => { down = null; dragging = false; if (host.value) delete host.value.dataset.shield; if (panned) setTimeout(() => { panned = false; }, 60); };
 const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preventDefault(); } };
 const refit = () => { userView = false; needFit = true; relayout(true); };
-const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, .frg-h")) refit(); };
+const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, .frg-h, [data-tray]")) refit(); };
 
 // ---------- layout and motion ----------
 // Places: target (from the layout) and cur (drawn now). A move tweens cur to target; every frame writes the nodes' positions
@@ -260,10 +267,10 @@ function relayout(glide = false) {
   const cw = CW.value, L = parseFloat(getComputedStyle(h).getPropertyValue("--bleed")) || 0;
   const ctl = narrow.value ? h.closest(".anv")?.querySelector<HTMLElement>(":scope > .anv-h.ov") : null;
   const M = 24, TOP = Math.max(60, ctl ? ctl.offsetTop + ctl.offsetHeight : 0), BOT = 0, aw = W.value - 2 * M - L, ah = H.value - TOP - BOT - 2 * M;
-  const ln = (t: TNode): LNode => ({ id: t.id, w: cw, h: dims(t.id, t.kind), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
-  const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
+  const ln = (t: TNode): LNode => ({ id: t.id, w: cw + reserveOf(t.id), card: cw, h: dims(t.id, t.kind), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
+  const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw + reserveOf(ROOT_ID()), card: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
   const m = layoutMap(dir, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
-  const next = places(m, (id) => ({ w: cw, h: dims(id, nodeKinds.get(id) ?? "card") }), dir?.id ?? null);
+  const next = places(m, (id) => ({ w: cw + reserveOf(id), card: cw, h: dims(id, nodeKinds.get(id) ?? "card") }), dir?.id ?? null);
   syncNodes(next); // new nodes mount unseen, so they can be measured
   if (!waitOver && unsized()) {
     waitGlide ||= glide;
@@ -287,7 +294,7 @@ function relayout(glide = false) {
   if (!userView && (needFit || spill)) { if (spill && !needFit) glide = true; to = fit; }
   if (m.at.size) needFit = false;
   // pan the picked card into view, only while the user has not moved the camera
-  const sel = props.selected ? next.get(props.selected) : null;
+  const sel = selId.value ? next.get(selId.value) : null;
   if (sel && !userView) {
     const sx = to.x + sel.x * to.k, sy = to.y + sel.y * to.k, sw = sel.w * to.k, sh = sel.h * to.k;
     if (sx < L + M || sx + sw > W.value - (props.cover ?? 0) - M || sy < TOP + M || sy + sh > H.value - BOT) {
@@ -447,11 +454,11 @@ const peek = computed(() => {
   const since = r.spawnedAt ?? r.lifeSince; if (since) rows.push(["Up for", agoWords(now - since).replace(" ago", "").replace("now", "under 2 min")]);
   return { name: p.name, row: r, rows };
 });
-watch(() => props.selected, () => { hover.value = null; });
+watch(() => selId.value, () => { hover.value = null; });
 
 /** The picked chain (agent: up to the director; team: its lines) and the hovered chain (up to the director and every report under it). */
 const selKeys = computed(() => {
-  const sel = props.selected, g = fiberGeo.value; if (!sel) return new Set<string>();
+  const sel = selId.value, g = fiberGeo.value; if (!sel) return new Set<string>();
   if (sel.startsWith("team:")) { const t = sel.slice(5); return new Set([...g.links, ...g.extra].filter((l) => l.rg === t).map((l) => l.key)); }
   return new Set(chainOf(sel));
 });
@@ -560,7 +567,7 @@ function beamFrame(t: number) {
   if (e > fs.D + LAG + 20) { endFlight(); return; }
   raf = requestAnimationFrame(beamFrame);
 }
-const sheetOpen = computed(() => narrow.value && !!props.selected);
+const sheetOpen = computed(() => narrow.value && !!selId.value);
 
 /** The map waits (hidden) for the team list, so the load motion plays once on the settled layout; at most half a second. */
 const ready = ref(false), lit = ref(false); let readyT = 0;
@@ -571,7 +578,7 @@ watch([() => live.value.length > 0, () => teams.list.length], ([has, tn]) => {
 
 // One layout pass per change. The structure (who hangs where) and the measured heights both feed it; a height change is
 // handled in the same frame Vue Flow measured it (its ResizeObserver runs after layout and before paint).
-const structSig = computed(() => [ready.value, CW.value, showDir.value, ROOT_ID(), ...tree.value.map((t) => { const s = (n: TNode): string => n.id + "(" + n.kids.map(s).join(",") + ")"; return s(t.head); })].join("|"));
+const structSig = computed(() => [ready.value, CW.value, showDir.value, ROOT_ID(), ...[ROOT_ID(), ...byId.value.keys()].map((id) => reserveOf(id)), ...tree.value.map((t) => { const s = (n: TNode): string => n.id + "(" + n.kids.map(s).join(",") + ")"; return s(t.head); })].join("|"));
 // a team's field is left out: its size is what the layout gives it, so it would call for a layout on every frame of a move
 const heightSig = computed(() => vf.getNodes.value.filter((n) => n.data.k !== "field").map((n) => n.id + ":" + Math.round(n.dimensions.height * 2)).join("|"));
 // First open, and every open after the map was rebuilt (a tab switch, 2D/3D, a route back): the same layout as any later
@@ -593,7 +600,7 @@ const resized = () => {
 };
 // glides: a selection that opens the chat lands here 120 ms in, and a plain relayout cut the split's camera glide short
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { relayout(true); }, 120); };
-watch([layoutKey, teamsKey, () => props.selected, () => props.cover], () => { if (booted) soon(); });
+watch([layoutKey, teamsKey, () => selId.value, () => props.cover], () => { if (booted) soon(); });
 onMounted(() => { applyDots(); relayout(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
 onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(waitT); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
 const pick = (id: string) => { if (!panned) emit("select", id); };
@@ -601,9 +608,18 @@ const pick = (id: string) => { if (!panned) emit("select", id); };
 const pickTeam = (id: string) => { if (panned || id === "open") return; emit("select", "team:" + id); };
 const fieldBox = (id: string) => { void frame.value; const p = cur.get(id); return p ? { width: p.w + "px", height: p.h + "px" } : undefined; };
 const quietOf = (id: string): Quiet[] => { void tree.value; return (quietLists.get(id) ?? []).map((q) => ({ id: q.id, name: q.name, done: !!q.row.tasks?.length })); };
+/** A click on a background child: a service job opens the agent's panel (Background jobs), any other child opens its chat at the call that started it. */
+function child(id: string, link: ChildLink) {
+  if (panned) return;
+  if (link.to === "job") { marked.job = link.id; emit("details", id); return; }
+  emit("select", id);
+  if (link.call) { const p = panelOf(link.agent); p.tool = { item: link.call, n: (p.tool?.n ?? 0) + 1 }; }
+}
+watch(selId, (id) => { if (marked.child && byId.value.get(id ?? "")?.name !== marked.child.agent) marked.child = null; });
 provide(MAP, {
-  selected: () => props.selected, hadRoot: () => props.hadRoot, last: () => props.last,
+  selected: () => selId.value, hadRoot: () => props.hadRoot, stopped: () => !!props.stopped, last: () => props.last,
   byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
+  zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child,
   pick, pickTeam, details: (id) => emit("details", id), resume: () => emit("resume"), fresh: () => emit("fresh"), onHover, onRgHover,
   paths, ports, ghosts, flight, beamD, beamCol, beamEls,
 });

@@ -22,7 +22,16 @@ export const TABS: TabDef[] = [
 ];
 
 const has = (s: Source, n: Need) => (n === "kinds" ? s.kinds.length > 0 : typeof s[n] === "function");
-/** The tabs for the enabled sources of a work's project. */
-export function tabsFor(sources: Source[]): TabInfo[] {
-  return TABS.filter((t) => t.needs === null || sources.some((s) => has(s, t.needs!))).map((t) => ({ id: t.id, label: t.label, views: t.views }));
+/** What a tab shows beside its label, by the need it fills: the module that owns that data registers it (pictures.ts for
+ *  boxes, graph.ts for graph). Null: no count. A counter that throws shows none. */
+export type TabCount = { count: string; tone?: "bad" } | null;
+const counters = new Map<Need, (workId: number) => TabCount>();
+export const registerTabCount = (need: Need, f: (workId: number) => TabCount) => { counters.set(need, f); };
+/** The tabs for the enabled sources of a work's project; with a work id, each with its count. */
+export function tabsFor(sources: Source[], workId?: number): TabInfo[] {
+  return TABS.filter((t) => t.needs === null || sources.some((s) => has(s, t.needs!))).map((t) => {
+    let c: TabCount = null;
+    if (workId !== undefined && t.needs) try { c = counters.get(t.needs)?.(workId) ?? null; } catch { c = null; }
+    return { id: t.id, label: t.label, views: t.views, ...(c ? { count: c.count, tone: c.tone ?? null } : {}) };
+  });
 }

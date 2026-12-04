@@ -11,7 +11,7 @@ beforeEach(() => {
   process.env.AGENTNET_USAGE_LIMIT_FILE = join(d, "none3");
 });
 afterEach(() => { for (const k of ["AGENTNET_HOME", "AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE", "AGENTNET_USAGE_LIMIT_FILE"]) delete process.env[k]; rmSync(d, { recursive: true, force: true }); });
-const usage = (pct: number) => writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct, resetsAt: null, hours: 5 }] } }));
+const usage = (pct: number) => writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct, resetsAt: Date.now() / 1000 + 2.5 * 3600, hours: 5 }] } }));
 const { routeSpawn, RouteBlocked, roleCandidates } = await import("./autoroute");
 // A brain names its routing role in its own frontmatter (`role:`); the brains folder is the test's own.
 const brains = (roles: Record<string, string>) => {
@@ -24,7 +24,7 @@ test("defaults 2/2/1 pick model, effort and audit line", async () => {
   usage(10);
   const r = await routeSpawn({ name: "backend-1", job: "check a typo" });
   expect(r.model).toBeTruthy(); expect(r.effort).toBeTruthy();
-  expect(r.audit).toMatch(/^mode=normal model=\w+ effort=\w+ score=\d+ usage=10 reason=scope2 nov2 risk1 backend\+0/);
+  expect(r.audit).toMatch(/^mode=normal model=\w+ effort=\w+ score=\d+ usage=10 pace=five_hour:1\.79 reason=scope2 nov2 risk1 backend\+0/);
 });
 
 test("scope, novelty, risk and ask change the pick", async () => {
@@ -63,16 +63,17 @@ test("each window meets its own stop line: a high week stops a spawn although th
   await expect(routeSpawn({ name: "backend-1" })).rejects.toThrow(/weekly window 96% >= its stop line 95/);
 });
 
-test("role candidates: name, trailing dash parts dropped, the brain's role, then the default", () => {
-  expect(roleCandidates("web-dev-brains-1", "web-dev")).toEqual(["web-dev-brains-1", "web-dev", "web", "researcher"]);
-  expect(roleCandidates("house-mcp-1", "backend")).toEqual(["house-mcp-1", "house", "backend", "researcher"]);
+test("role candidates: name, trailing dash parts dropped, the brain's role, the job's role, then the default", () => {
+  expect(roleCandidates("web-dev-brains-1", "web-dev")).toEqual(["web-dev-brains-1", "web-dev", "web", "backend"]);
+  expect(roleCandidates("house-mcp-1", "backend")).toEqual(["house-mcp-1", "house", "backend"]);
   brains({ "ios-dev": "mobile-dev" });
-  expect(roleCandidates("merge-color-3", "ios-dev")).toEqual(["merge-color-3", "merge", "mobile-dev", "researcher"]);
-  expect(roleCandidates("backend-1")).toEqual(["backend-1", "researcher"]); // pick-model.sh drops the -1 itself
+  expect(roleCandidates("merge-color-3", "ios-dev")).toEqual(["merge-color-3", "merge", "mobile-dev", "backend"]);
+  expect(roleCandidates("zzz-1", undefined, "map the card")).toEqual(["zzz-1", "web-dev", "backend"]);
+  expect(roleCandidates("backend-1")).toEqual(["backend-1", "backend"]); // pick-model.sh drops the -1 itself
 });
 
 test("a name that is no role is routed by its stripped name, else its brain, else the default role (never left on the default model)", async () => {
-  usage(85); // eco (default trigger 80)
+  usage(85); // eco (H 0.21)
   const stripped = await routeSpawn({ name: "web-dev-brains-1", brainName: "web-dev" });
   expect(stripped.audit).toMatch(/^mode=eco model=sonnet .* web-dev\+0/);
   const byBrain = await routeSpawn({ name: "house-mcp-1", brainName: "backend" });
@@ -81,7 +82,19 @@ test("a name that is no role is routed by its stripped name, else its brain, els
   const mapped = await routeSpawn({ name: "merge-color-3", brainName: "motion" });
   expect(mapped.audit).toContain("designer+");
   const dflt = await routeSpawn({ name: "zzz-1" });
-  expect(dflt.audit).toContain("researcher-1"); expect(dflt.model).toBeTruthy();
+  expect(dflt.audit).toContain("backend+0"); expect(dflt.model).toBeTruthy();
+});
+
+test("the default brain adds no role before the job's role: an unknown name with brain generalist routes to a writing role, never haiku", async () => {
+  usage(85); // eco
+  brains({ generalist: "researcher" });
+  writeFileSync(join(process.env.AGENTNET_BRAINS_DIR!, "index.json"), JSON.stringify({ version: 1, default: "generalist", roles: {} }));
+  const job = "Fix director Open after /exit and the empty 2D map";
+  expect(roleCandidates("web-director-fix", "generalist", job)).toEqual(["web-director-fix", "web-director", "web", "web-dev", "backend"]);
+  const r = await routeSpawn({ name: "web-director-fix", brainName: "generalist", job });
+  expect(r.audit).toMatch(/web-dev\+0|backend\+0/); expect(r.model).not.toBe("haiku");
+  // a brain that is not the default still names its role
+  expect(roleCandidates("zzz-1", "researcher", "check a typo")).toContain("researcher");
 });
 
 // ---------- role model floor, brief-derived facts, override warning ----------
@@ -140,4 +153,25 @@ test("an explicit model that differs from the routed one is logged with a warnin
   expect(r.warnings).toContain("explicit model overrode routing: fable -> sonnet");
   const same = await routeSpawn({ name: "designer-1", model: "fable" });
   expect(same.warnings.join("\n")).not.toContain("overrode");
+});
+
+// A job that no role keyword matches, spawned under a name that is no role, must land on a writing role, never a light one.
+const CODE_BRIEF = "# Brief: fix director Open\n\n## Steps\n1. Test first.\n2. Fix the open path.\n3. Fix the empty map.\n4. Run the full suite.\n";
+const briefFile = (md: string) => { const p = join(d, "BRIEF.md"); writeFileSync(p, md); return p; };
+
+test("an unmatched code job under a non-role name routes to a writing role, never haiku in eco", async () => {
+  usage(85); // eco
+  const r = await routeSpawn({ name: "web-director-fix", job: "Fix director Open after /exit and the empty 2D map", brief: briefFile(CODE_BRIEF), noLog: true });
+  expect(r.audit).toContain("mode=eco");
+  expect(r.audit).not.toContain("researcher");
+  expect(r.model).not.toBe("haiku");
+});
+
+test("a model word inside a complaint is not an explicit model", async () => {
+  usage(85);
+  const md = `${CODE_BRIEF}\nOwner ask (owner, chat): "you run it with haiku ?really ?what is our triage hook doing ?"\n`;
+  const r = await routeSpawn({ name: "backend-1", job: "fix it", brief: briefFile(md), noLog: true });
+  expect(r.audit).not.toContain("explicit:");
+  const req = await routeSpawn({ name: "backend-1", job: "fix it", ask: "please use opus for this", noLog: true });
+  expect(req.audit).toContain("explicit:opus");
 });

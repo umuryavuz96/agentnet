@@ -44,7 +44,7 @@
  {
   "id": "m08",
   "kind": "assistant",
-  "text": "The design uses the brand blue; I will check the tokens file.",
+  "text": "The design uses the brand blue. What colour should the primary button be?",
   "ts": 1800000007000
  },
  {
@@ -80,7 +80,7 @@
  {
   "id": "m14",
   "kind": "assistant",
-  "text": "I will ask the backend team; the ticket does not say.",
+  "text": "I will ask the backend team; the ticket does not say. How long should the code stay valid?",
   "ts": 1800000013000
  },
  {

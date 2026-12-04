@@ -7,7 +7,8 @@ import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { db } from "../core/db";
 import { bearer, type Env } from "../core/http";
-import { all, doing, progressPct, ensureSchema, lastSeq, live, onPatch, type Patch, type Snapshot } from "./store";
+import { all, desiredOf, doing, progressPct, ensureSchema, lastSeq, onBoard, onPatch, type Patch, type Snapshot } from "./store";
+import { presence } from "./presence";
 import { onCheck, visibleChecks, type Check } from "./checks";
 import { isStale } from "./pluginStale";
 import { VERSION } from "../core/config";
@@ -31,11 +32,17 @@ export function recentMessages(limit = RECENT): MsgRow[] {
 }
 /** One message row by id (the `msg` frame carries the whole row, so the page threads it without waiting for a hello). */
 export function messageRow(id: number): MsgRow | null { const m = db().query(`SELECT ${COLS} FROM messages WHERE id = ?`).get(id) as Raw | null; return m ? toRow(m, names()) : null; }
-export const row = (s: Snapshot) => ({ ...s, doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s) });
+/** The page row: the fold plus what is wanted (`desired`) and `presence` (presence.ts), the one answer to "is it there". */
+export const row = (s: Snapshot) => {
+  const desired = desiredOf(s.id) ?? "running", hasRecord = !!db().query("SELECT 1 FROM agent_launch WHERE agent_id = ?").get(s.id);
+  return { ...s, doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s), desired, presence: presence(desired, s, { hasRecord }) };
+};
+/** True once any agent row exists, a retired one too: a fresh install (false) shows Start director, an install that lost its agents does not. */
+export const everHadAgents = (): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM agents LIMIT 1").get());
 /** Names that only closed agents carry: the page needs them to read a mention of a gone agent. */
-const closedNames = () => { const on = new Set(live().map((s) => s.name)); return [...new Set(all().map((s) => s.name))].filter((n) => !on.has(n)); };
+const closedNames = () => { const on = new Set(onBoard().map((s) => s.name)); return [...new Set(all().map((s) => s.name))].filter((n) => !on.has(n)); };
 /** `director`: the director's name (roles.ts directorName): the page reads roles from rows and this, never from a fixed name. */
-export const snapshot = () => ({ plugin: VERSION, director: directorName(), seq: lastSeq(), agents: Object.fromEntries(live().map((s) => [s.id, row(s)])), closed: closedNames(), messages: recentMessages(), checks: visibleChecks() });
+export const snapshot = () => ({ plugin: VERSION, director: directorName(), seq: lastSeq(), agents: Object.fromEntries(onBoard().map((s) => [s.id, row(s)])), everHadAgents: everHadAgents(), closed: closedNames(), messages: recentMessages(), checks: visibleChecks() });
 
 /** RFC 7386 merge patch between two rows: changed keys only, `null` for a removed key, arrays and objects whole. */
 export function mergePatch(prev: Record<string, unknown> | null, next: Record<string, unknown>): Record<string, unknown> {

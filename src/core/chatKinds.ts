@@ -4,6 +4,8 @@
 // its syntax in one line, and for a text marker a probe the renderer must draw (`drawn` is the class it must put out).
 // Details (every field, limits, examples) stay in docs/CHAT-UI-BLOCKS.md and docs/CHAT-TEXT-MARKERS.md.
 
+import { draftRule } from "./capabilities";
+
 export type KindGroup = "block" | "marker" | "text";
 export interface ChatKind {
   id: string; group: KindGroup;
@@ -46,7 +48,7 @@ export const CHAT_KINDS: ChatKind[] = [
   t("callout", "> [!OK] Title, then quoted lines: a callout (also NOTE, WARN, BAD)", "> [!OK] Title\n> body", "cx-callout"),
   t("refs", "`839475a` (commit), `src/a.ts:47` (file), #8931, step 1.2, job 14, PR #12: chips the owner hovers for a card", "#8931, step 1.2, job 14, PR #12, `839475a`", "cx-ref"),
   { id: "agent", group: "text", syntax: "@name with an agent's exact name: an agent chip" },
-  t("links", "full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [ABC-123 Title](https://example.atlassian.net/browse/ABC-123) for a Jira ticket", "https://github.com/o/r/pull/12", 'data-repo="o/r"'),
+  t("links", "full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [ABC-123 Title](https://example.atlassian.net/browse/ABC-123) for a Jira ticket; [Title](https://claude.ai/artifact/<id>) for an artifact", "https://github.com/o/r/pull/12", 'data-repo="o/r"'),
   t("code", "```ts title=src/a.ts:30 a code block with a file header; ```diff washes added and removed lines", "```diff\n+a\n-b\n```", "cx-add"),
 ];
 /** Every block the renderer reads, old ones included. */
@@ -56,8 +58,8 @@ export const offeredKinds = () => CHAT_KINDS.filter((k) => !k.legacy);
 export const markerIds = () => CHAT_KINDS.filter((k) => k.group === "marker").map((k) => k.id);
 
 /** The draft rule (docs/plans/sidekick-architecture.md 8.1): what the owner edits or approves before you act is a work in Sidekick,
- *  never a chat block. Sent at session start; the work_draft tool's description says the same. */
-export const DRAFT_RULE = "Sidekick works: the chat draws no drafts. When the owner is to edit or approve something before you act (tickets to create; a message, commit, brief or post: kind text; a checklist or table; a PR review: kind review, actions comment, changes, approve, skip), open it with `work_draft` in the same turn, before the reply about it; reply with one line and its `chip`, never the list again. Change it in place by item id; ready: true when you want the owner's decision. A [draft-action] prompt is the owner's button: do it, then work_draft result.";
+ *  never a chat block. Sent at session start; built from the work_draft entry of the capability registry (src/core/capabilities.ts), as its tool description is. */
+export const DRAFT_RULE = draftRule();
 
 /** The block every session gets at start: the chat's place, then one line per kind. Measured by a test against CHAT_BRIEF_MAX. */
 export const CHAT_BRIEF_MAX = 3600;

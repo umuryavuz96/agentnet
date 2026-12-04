@@ -1,18 +1,21 @@
 <script setup lang="ts">
-// The Frame level of the Design tab: one frame's picture with its boxes, and the list of its elements by kind. Boxes come
+// The Frame level of the Design tab in tiles (design page 10, S16; S17 when the design changed since the last read): a hero tile
+// with the frame's figure and compare mix, the picture tile with Design/App, and the element tiles beside it.
+// One frame's picture with its boxes, and the list of its elements by kind. Boxes come
 // from the design file's layers (exact, cannot be moved) or were marked from the picture (approximate: corner brackets,
 // a "?" when uncertain, handles to fix them). Hover lights a box and its row; the smallest nested box wins, Alt walks out
 // to its parent. Tab moves through the boxes in reading order, Enter opens the row. Right-click refers in chat or corrects
 // a box; dragging a rectangle refers to that area or adds it as an element. No per cent before a compare (job 4).
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
-import Skel from "../../../ui/Skel.vue";
 import { api, toast, url } from "../../../ui/api";
 import { REFER_LABEL, closeRefer, referFrom, referMenu, showRefer, vRefer, type ReferMark } from "../../../works/referMenu";
 import {
-  boxAt, boxRef, byKind, changeLine, cropRef, elementsLine, markedLine, place, readingOrder, rectFrom, spoken, toPicture, two,
+  boxAt, boxRef, byKind, cropRef, elementsLine, heroOf, markedLine, place, readingOrder, rectFrom, spoken, toPicture,
   type BoxView, type FrameAnswer, type FrameSummary, type Rect,
 } from "../../../works/pictures";
+import MixBar from "../MixBar.vue";
+import Tile from "../Tile.vue";
 
 const props = defineProps<{ workId: number; pid: number; rev: number; frames: readonly FrameSummary[] }>();
 const emit = defineEmits<{ back: []; open: [pid: number] }>();
@@ -32,7 +35,12 @@ const live = computed(() => (f.value ? readingOrder(f.value.boxes.filter((b) => 
 const leftOut = computed(() => (f.value ? f.value.boxes.filter((b) => b.ignored) : []));
 const groups = computed(() => (f.value ? byKind(f.value.boxes) : []));
 const marked = computed(() => (f.value ? markedLine(f.value) : null));
-const change = computed(() => (f.value ? changeLine(f.value.change) : null));
+const change = computed(() => { const c = f.value?.change; return c && c.changed + c.gone + c.added > 0 ? c : null; });
+const changedBoxes = computed(() => (f.value ? readingOrder(f.value.boxes.filter((b) => b.changed && !b.ignored)) : []));
+const hero = computed(() => (f.value ? heroOf(f.value.counts, f.value.percent) : null));
+const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
+const changedTile = ref<HTMLElement | null>(null);
+const showChanges = () => changedTile.value?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 const marking = computed(() => !!f.value && f.value.boxOrigin !== "tree" && !f.value.boxes.length && Date.now() - f.value.version.at < 90_000);
 const here = computed(() => props.frames.findIndex((x) => x.id === props.pid));
 const editable = (b: BoxView | null | undefined) => !!b && b.origin !== "tree";
@@ -135,38 +143,48 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 </script>
 
 <template>
-  <div :class="['pf', { tall }]">
-    <div class="pf-bar">
-      <button v-if="frames.length > 1" type="button" class="pf-back" @click="emit('back')"><Icon name="chevron-left" :size="16" />Frames</button>
-      <ol v-if="frames.length > 1" class="pf-strip" aria-label="Frames">
-        <li v-for="(x, i) in frames" :key="x.id">
-          <button type="button" :class="{ on: x.id === pid }" :aria-current="x.id === pid || undefined" :aria-label="`${two(i + 1)} ${x.name}`" :title="x.name" @click="emit('open', x.id)">
-            <img :src="src(x.thumbUrl)" alt="" :style="{ aspectRatio: `${x.size.w} / ${x.size.h}` }" decoding="async" />
-            <span v-if="x.id === pid" class="pf-strip-nm">{{ x.name }}</span>
-          </button>
-        </li>
-      </ol>
-      <p v-else class="pf-title">{{ f?.picture.name ?? "" }}</p>
-      <span v-if="frames.length > 1" class="pf-of num">{{ here + 1 }} of {{ frames.length }}</span>
-      <button v-if="frames.length > 1" type="button" class="pf-ic" aria-label="Previous frame" :disabled="here <= 0" @click="emit('open', frames[here - 1]!.id)"><Icon name="chevron-left" :size="16" /></button>
-      <button v-if="frames.length > 1" type="button" class="pf-ic" aria-label="Next frame" :disabled="here >= frames.length - 1" @click="emit('open', frames[here + 1]!.id)"><Icon name="chevron-right" :size="16" /></button>
-    </div>
+  <div :class="['sk-grid pf', { tall }]">
+    <Tile v-if="change" label="Out of date" tone="amber" role="status">
+      <p class="sk-big sm">The design changed at {{ hm(change.noticedAt) }}. The read before was at {{ hm(change.sinceAt) }}.</p>
+      <div class="sk-acts">
+        <button type="button" class="sk-bn go" :disabled="busy === 'read'" @click="again('read')">Read again<kbd>↩</kbd></button>
+        <button type="button" class="sk-bn" @click="showChanges">What changed</button>
+      </div>
+    </Tile>
 
-    <p v-if="failed && !f" class="pf-none">Could not read this frame. It tries again on the next change.</p>
-    <div v-if="change" class="pf-note warn" role="status">
-      <p>{{ change }}</p>
-      <button type="button" class="pf-btn" :disabled="busy === 'read'" @click="again('read')"><Icon name="refresh-cw" :size="14" />Read again</button>
-    </div>
-    <div v-else-if="marking" class="pf-note" role="status"><Icon name="loader" :size="14" class="pf-spin" /><p>Marking boxes from the picture…</p></div>
-    <div v-else-if="marked" class="pf-note" role="status">
-      <Icon name="square" :size="14" />
-      <p>{{ marked }}</p>
-      <button v-if="f!.uncertain" type="button" class="pf-btn" @click="review">Review {{ f!.uncertain }}</button>
-      <button type="button" class="pf-btn" :disabled="busy === 'mark'" @click="again('mark')">Mark again</button>
-    </div>
+    <Tile :label="f?.picture.name ?? frames[here]?.name ?? 'Frame'" :tone="change ? null : hero?.tone ?? null" data-hero>
+      <template #label>
+        <span class="pf-nav">
+          <template v-if="frames.length > 1">
+            <button type="button" class="pf-of pf-all" :aria-label="`Frame ${here + 1} of ${frames.length}: all frames`" title="All frames" @click.stop="emit('back')">{{ here + 1 }} of {{ frames.length }}</button>
+            <button type="button" class="sk-ib pf-ib" aria-label="Previous frame" :disabled="here <= 0" @click.stop="emit('open', frames[here - 1]!.id)"><Icon name="chevron-left" :size="15" /></button>
+            <button type="button" class="sk-ib pf-ib" aria-label="Next frame" :disabled="here >= frames.length - 1" @click.stop="emit('open', frames[here + 1]!.id)"><Icon name="chevron-right" :size="15" /></button>
+          </template>
+        </span>
+      </template>
+      <template v-if="f">
+        <p :class="['pf-big', { was: change }]"><b>{{ hero!.big }}</b><span>{{ hero!.line }}</span></p>
+        <MixBar v-if="live.length" :counts="f.counts" legend />
+      </template>
+      <template v-else-if="failed"><p class="sk-nil">Could not read this frame. It tries again on the next change.</p></template>
+      <template v-else><i class="sk-skl" style="height:28px;width:30%" /><i class="sk-skl" /></template>
+      <p v-if="marking" class="sk-nil pf-mk"><Icon name="loader" :size="14" class="pf-spin" />Marking boxes from the picture…</p>
+    </Tile>
 
-    <div class="pf-body">
-      <div class="pf-left">
+    <div v-if="change && (changedBoxes.length || f?.gone.length)" ref="changedTile" class="pf-pair" :data-one="!(changedBoxes.length && f?.gone.length) || undefined">
+      <Tile v-if="changedBoxes.length" label="Changed in the design" :count="changedBoxes.length">
+        <ul class="sk-ls"><li v-for="b in changedBoxes" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
+      </Tile>
+      <Tile v-if="f?.gone.length" label="Removed" :count="f.gone.length">
+        <ul class="sk-ls"><li v-for="b in f.gone" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b></li></ul>
+      </Tile>
+    </div>
+    <div class="pf-two">
+      <section class="sk-t pf-pic" aria-label="Picture">
+        <div class="sk-seg sm" role="group" aria-label="Picture">
+          <button type="button" class="cur" aria-pressed="true">Design</button>
+          <button type="button" disabled title="No app screen is paired with this frame yet">App</button>
+        </div>
         <div v-if="!f" class="pf-fig pf-sk" :style="{ aspectRatio: '390 / 844' }" aria-hidden="true" />
         <div v-else ref="fig" class="pf-fig" :style="{ aspectRatio: `${pic!.w} / ${pic!.h}` }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @pointerleave="hot = drag ? hot : null" @contextmenu.prevent="context">
           <img :src="src(f.imageUrl)" :alt="`${f.picture.name}, the picture`" draggable="false" />
@@ -184,92 +202,93 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
             <div v-if="outline" class="pf-drag" :style="place(outline, pic!)" aria-hidden="true" />
           </div>
         </div>
-      </div>
+      </section>
 
-      <div ref="list" class="pf-list">
-        <p class="pf-count"><b class="num">{{ f ? live.length : "" }}</b><template v-if="f"> {{ live.length === 1 ? "element" : "elements" }}</template></p>
-        <p class="pf-sub">Not compared yet: no app screen is paired with this frame.</p>
-        <template v-if="!f"><Skel :lines="4" /></template>
-        <section v-for="g in groups" :key="g.kind" class="pf-sec">
-          <h4 class="pf-h4">{{ g.label }}<span class="num">{{ g.boxes.length }}</span><span v-if="g.uncertain" class="pf-unc"><i>?</i>{{ g.uncertain }} uncertain</span></h4>
+      <div ref="list" class="pf-side">
+        <template v-if="!f"><section class="sk-t"><i class="sk-skl" style="width:40%" /><i class="sk-skl" /><i class="sk-skl" /></section></template>
+        <Tile v-if="marked" label="Marked from the picture" :tone="f!.uncertain ? 'amber' : null">
+          <p class="sk-nil">{{ marked }}</p>
+          <div class="sk-acts">
+            <button v-if="f!.uncertain" type="button" class="sk-bn go" @click="review">Review {{ f!.uncertain }}<kbd>↩</kbd></button>
+            <button type="button" class="sk-bn" :disabled="busy === 'mark'" @click="again('mark')">Mark again</button>
+          </div>
+        </Tile>
+        <Tile v-for="g in groups" :key="g.kind" :label="g.label" :count="g.boxes.length" :fold="groups.length > 2 ? 'open' : undefined" :sum="`${g.boxes.length} not compared`" :id="`pf-${pid}-${g.kind}`">
+          <template v-if="g.uncertain" #label><span class="pf-unc"><i>?</i>{{ g.uncertain }} uncertain</span></template>
           <ul class="pf-rows">
             <li v-for="b in g.boxes" :key="b.key" v-refer="boxMark(b)" :data-key="b.key" :class="{ hot: hot === b.key, sel: sel === b.key }">
               <button type="button" class="pf-row" :aria-label="spoken(b)" @pointerenter="hot = b.key" @pointerleave="hot = null" @focus="hot = b.key" @blur="hot = null" @click="sel = sel === b.key ? null : b.key" @contextmenu="sel = b.key">
-                <i :class="['pf-sq', b.origin, { unc: b.uncertain }]" aria-hidden="true" />
                 <span class="pf-nm">{{ nameOf(b) }}</span>
-                <span class="pf-kd">{{ b.kind }}</span>
                 <span :class="['pf-st', { warn: b.uncertain || b.changed }]">{{ stateOf(b) }}</span>
               </button>
               <button type="button" class="pf-ref" :aria-label="`${REFER_LABEL}: ${nameOf(b)}`" :title="REFER_LABEL" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="14" /></button>
-              <div v-if="sel === b.key && b.uncertain" class="pf-fix">
-                <button type="button" class="pf-btn" @click="patch(b, { right: true })"><Icon name="check" :size="14" />Box is right</button>
-                <button type="button" class="pf-btn" @click="patch(b, { ignored: true })"><Icon name="x" :size="14" />Not an element</button>
+              <div v-if="sel === b.key && b.uncertain" class="sk-acts pf-fix">
+                <button type="button" class="sk-bn" @click="patch(b, { right: true })">Box is right</button>
+                <button type="button" class="sk-bn" @click="patch(b, { ignored: true })">Not an element</button>
               </div>
             </li>
           </ul>
-        </section>
-        <section v-if="f && f.gone.length" class="pf-sec">
-          <h4 class="pf-h4">Removed from the design<span class="num">{{ f.gone.length }}</span></h4>
-          <ul class="pf-rows"><li v-for="b in f.gone" :key="b.key" class="gone"><span class="pf-row"><i class="pf-sq gone" aria-hidden="true" /><span class="pf-nm">{{ nameOf(b) }}</span><span class="pf-kd">{{ b.kind }}</span></span></li></ul>
-        </section>
-        <section v-if="leftOut.length" class="pf-sec">
-          <h4 class="pf-h4">Left out<span class="num">{{ leftOut.length }}</span></h4>
-          <ul class="pf-rows">
-            <li v-for="b in leftOut" :key="b.key" class="out"><span class="pf-row"><i class="pf-sq" aria-hidden="true" /><span class="pf-nm">{{ nameOf(b) }}</span><span class="pf-kd">{{ b.kind }}</span></span>
-              <button type="button" class="pf-btn sm" @click="patch(b, { ignored: false })">Put back</button></li>
+        </Tile>
+        <Tile v-if="leftOut.length" label="Left out" :count="leftOut.length" fold="shut" :sum="nameOf(leftOut[0]!)" :id="`pf-${pid}-out`">
+          <ul class="sk-ls">
+            <li v-for="b in leftOut" :key="b.key" class="pf-cr out"><b>{{ nameOf(b) }}</b><button type="button" class="sk-more" @click="patch(b, { ignored: false })">Put back</button></li>
           </ul>
-        </section>
+        </Tile>
+        <Tile v-if="f && !change && f.gone.length" label="Removed from the design" :count="f.gone.length" fold="shut" :sum="nameOf(f.gone[0]!)" :id="`pf-${pid}-gone`">
+          <ul class="sk-ls"><li v-for="b in f.gone" :key="b.key" class="pf-cr gone"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
+        </Tile>
       </div>
     </div>
-
   </div>
 </template>
 
 <style scoped>
-.pf{display:grid;gap:12px;container-type:inline-size}
-.pf-bar{display:flex;align-items:center;gap:8px;min-height:44px}
-.pf-back{flex:none;display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:0 12px 0 8px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--ink);font:600 13px/1 var(--body);cursor:pointer}
-.pf-back:hover,.pf-ic:not(:disabled):hover,.pf-btn:not(:disabled):hover{background:var(--track)}
-.pf-strip{flex:1;display:flex;align-items:center;gap:4px;margin:0;padding:2px;list-style:none;overflow-x:auto;overscroll-behavior:contain;scrollbar-width:none}
-.pf-strip button{display:flex;align-items:center;gap:8px;height:40px;padding:3px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--ink);cursor:pointer}
-.pf-strip button.on{border-color:var(--line);background:var(--track);padding-right:10px}
-.pf-strip img{display:block;height:32px;width:auto;border-radius:3px;background:var(--panel-2)}
-.pf-strip-nm{font:600 12.5px/1 var(--body);white-space:nowrap}
-.pf-title{flex:1;margin:0;color:var(--ink);font:600 14px/1.3 var(--body)}
-.pf-of{flex:none;color:var(--muted);font:500 12px/1 var(--mono)}
-.pf-ic{flex:none;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:10px;background:transparent;color:var(--ink);cursor:pointer}
-.pf-ic:disabled{color:var(--muted);opacity:.4;cursor:default}
-.pf-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2);color:var(--muted);font-size:13px}
-.pf-note p{flex:1;margin:0;min-width:180px;line-height:1.45}
-.pf-note.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);background:var(--warn-bg);color:var(--ink)}
-.pf-btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;min-height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--ink);font:600 12.5px/1 var(--body);cursor:pointer;transition:background-color .15s var(--ease)}
-.pf-btn:disabled{opacity:.5;cursor:default}
-.pf-btn.sm{min-height:28px;padding:0 10px}
+.pf{container-type:inline-size}
+.pf-nav{display:flex;align-items:center;gap:2px;margin-left:auto}
+.pf-of{font:400 12.5px/16px var(--body);color:var(--muted);white-space:nowrap}
+.pf-all{padding:4px 6px;border:0;border-radius:8px;background:none;cursor:pointer}
+.pf-all:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.pf-ib{width:26px;height:26px}
+.pf-ib:disabled{opacity:.35;cursor:default}
+.pf-big{display:flex;align-items:baseline;gap:12px;margin:2px 0 0}
+.pf-big b{font:700 34px/1 var(--body);letter-spacing:-.5px;color:var(--ink)}
+.pf-big span{font:500 13px/18px var(--body);color:var(--muted)}
+.pf-big.was b{color:color-mix(in srgb,var(--ink) 60%,transparent)}
+.pf-mk{display:flex;align-items:center;gap:8px}
 .pf-spin{animation:pf-spin 1s linear infinite}
 @keyframes pf-spin{to{transform:rotate(360deg)}}
-.pf-none{margin:0;color:var(--muted);font-size:13px}
 
-.pf-body{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
-.pf.tall .pf-left{justify-self:center;width:min(100%,264px)}
-@container (min-width:520px){.pf.tall .pf-body{grid-template-columns:264px minmax(0,1fr)}.pf.tall .pf-left{width:264px}}
-.pf-fig{position:relative;width:100%;border-radius:8px;overflow:hidden;background:var(--panel-2);box-shadow:0 0 0 1px var(--line);touch-action:none;user-select:none;cursor:crosshair}
+.pf-two{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
+@container (max-width:440px){.pf-two{grid-template-columns:minmax(0,1fr)}}
+.pf-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.pf .pf-two > .sk-t,.pf .pf-side > .sk-t,.pf .pf-pair > .sk-t{grid-column:auto}
+.pf-pair{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
+.pf-pair[data-one]{grid-template-columns:minmax(0,1fr)}
+@container (max-width:440px){.pf-pair{grid-template-columns:minmax(0,1fr)}}
+.pf-pic{gap:14px}
+.pf-pic .sk-seg button{padding:0 16px}
+.pf-pic .sk-seg button:disabled{opacity:.6;cursor:default;background:none}
+.pf-fig{position:relative;width:100%;border-radius:12px;overflow:hidden;background:color-mix(in srgb,var(--ink) 8%,transparent);touch-action:none;user-select:none;cursor:crosshair}
+@container (max-width:440px){.pf.tall .pf-fig{max-width:264px;margin:0 auto}}
 .pf-sk{animation:pf-sk 1.4s ease-in-out infinite}
 @keyframes pf-sk{50%{opacity:.5}}
 .pf-fig img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 .pf-ov{position:absolute;inset:0}
-.pf-box{position:absolute;padding:0;border:0;border-radius:2px;background:transparent;pointer-events:none;box-shadow:0 0 0 1px rgb(255 255 255 / .38),0 0 0 2px rgb(0 0 0 / .22);transition:box-shadow .12s var(--ease),background-color .12s var(--ease)}
-.pf-box.vision,.pf-box.owner{box-shadow:none;
-  --c:rgb(255 255 255 / .7);
-  background:linear-gradient(var(--c),var(--c)) 0 0/8px 1.5px no-repeat,linear-gradient(var(--c),var(--c)) 0 0/1.5px 8px no-repeat,
-    linear-gradient(var(--c),var(--c)) 100% 0/8px 1.5px no-repeat,linear-gradient(var(--c),var(--c)) 100% 0/1.5px 8px no-repeat,
-    linear-gradient(var(--c),var(--c)) 0 100%/8px 1.5px no-repeat,linear-gradient(var(--c),var(--c)) 0 100%/1.5px 8px no-repeat,
-    linear-gradient(var(--c),var(--c)) 100% 100%/8px 1.5px no-repeat,linear-gradient(var(--c),var(--c)) 100% 100%/1.5px 8px no-repeat}
+/* not compared: a neutral grey that reads on light and dark frames (green, amber and hatched stay for match, differ, not built) */
+.pf-box{position:absolute;padding:0;border:0;border-radius:3px;background:rgb(120 130 150 / .12);pointer-events:none;box-shadow:0 0 0 1.5px rgb(120 130 150 / .85);transition:box-shadow .12s var(--ease),background-color .12s var(--ease)}
+.pf-box.chg{background:color-mix(in srgb,var(--pend) 16%,transparent);box-shadow:0 0 0 1.5px var(--pend)}
+.pf-box.vision,.pf-box.owner{box-shadow:none;background-color:transparent;
+  --c:rgb(255 255 255 / .8);
+  background-image:linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),
+    linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c));
+  background-size:8px 1.5px,1.5px 8px,8px 1.5px,1.5px 8px,8px 1.5px,1.5px 8px,8px 1.5px,1.5px 8px;
+  background-position:0 0,0 0,100% 0,100% 0,0 100%,0 100%,100% 100%,100% 100%;background-repeat:no-repeat}
 .pf-box.owner{--c:var(--accent)}
 .pf-box.hot{box-shadow:0 0 0 1.5px var(--accent),0 0 0 3px rgb(0 0 0 / .25);background-color:color-mix(in srgb,var(--accent) 14%,transparent)}
 .pf-box.sel{box-shadow:0 0 0 2px var(--accent),0 0 0 4px rgb(0 0 0 / .3);background-color:color-mix(in srgb,var(--accent) 20%,transparent)}
 .pf-box.moving{opacity:.25}
 .pf-box:focus-visible{outline:2px solid var(--on);outline-offset:2px}
-.pf-q{position:absolute;top:-7px;left:-7px;display:grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--warn);color:#111;font:700 9.5px/1 var(--body);font-style:normal;box-shadow:0 0 0 1.5px rgb(0 0 0 / .35)}
+.pf-q{position:absolute;top:-7px;left:-7px;display:grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--pend);color:#111;font:700 9.5px/1 var(--body);font-style:normal;box-shadow:0 0 0 1.5px rgb(0 0 0 / .35)}
 .pf-q.chg{left:auto;right:-7px}
 .pf-h{position:absolute;width:10px;height:10px;border-radius:2px;background:#fff;box-shadow:0 0 0 1.5px var(--accent);pointer-events:auto}
 .pf-h::before{content:"";position:absolute;inset:-8px}
@@ -277,40 +296,28 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-h[data-h=ne]{right:-5px;top:-5px;cursor:nesw-resize}.pf-h[data-h=sw]{left:-5px;bottom:-5px;cursor:nesw-resize}
 .pf-drag{position:absolute;border:1.5px dashed var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-radius:2px;pointer-events:none}
 
-.pf-list{display:grid;align-content:start;gap:10px;min-width:0}
-.pf-count{margin:0;color:var(--muted);font-size:13px}
-.pf-count b{color:var(--ink);font:700 24px/1 var(--mono);margin-right:2px}
-.pf-sub{margin:-6px 0 0;color:var(--muted);font-size:12.5px;line-height:1.4}
-.pf-sec{display:grid;gap:2px}
-.pf-h4{margin:4px 0 2px;display:flex;align-items:baseline;gap:8px;color:var(--ink);font:700 12.5px/1.3 var(--body);text-transform:none}
-.pf-h4 .num{color:var(--muted);font:500 11.5px/1 var(--mono)}
-.pf-unc{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font:500 11.5px/1 var(--body)}
-.pf-unc i{display:grid;place-items:center;width:13px;height:13px;border-radius:50%;background:var(--warn);color:#111;font:700 9px/1 var(--body);font-style:normal}
-.pf-rows{list-style:none;margin:0;padding:0;display:grid;gap:1px}
-.pf-rows li{position:relative;display:flex;flex-wrap:wrap;align-items:center;border-radius:8px;transition:background-color .12s var(--ease)}
-.pf-rows li.hot,.pf-rows li.sel{background:var(--track)}
+/* element rows: peers split by an edge-to-edge line, the state at the right */
+.pf-unc{display:inline-flex;align-items:center;gap:4px;margin-left:auto;color:var(--pend);font:500 12px/1 var(--body)}
+.pf-unc i{display:grid;place-items:center;width:13px;height:13px;border-radius:50%;background:var(--pend);color:#111;font:700 9px/1 var(--body);font-style:normal}
+.pf-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.pf-rows li{position:relative;display:flex;flex-wrap:wrap;align-items:center;margin:0 -8px;border-radius:10px;transition:background-color .12s var(--ease)}
+.pf-rows li + li{margin-top:9px}
+.pf-rows li + li::before{content:"";position:absolute;left:-6px;right:-6px;top:-5px;height:1px;background:color-mix(in srgb,var(--ink) 11%,transparent);pointer-events:none}
+.pf-rows li.hot,.pf-rows li.sel{background:color-mix(in srgb,var(--ink) 9%,transparent)}
 .pf-rows li.sel{box-shadow:inset 2px 0 0 var(--accent)}
-.pf-row{flex:1;display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
-span.pf-row{cursor:default}
-.pf-row:focus-visible,.pf-ref:focus-visible,.pf-btn:focus-visible,.pf-back:focus-visible,.pf-ic:focus-visible,.pf-strip button:focus-visible{outline:2px solid var(--on);outline-offset:-2px}
-.pf-sq{flex:none;width:11px;height:11px;border-radius:2px;box-shadow:inset 0 0 0 1.5px var(--muted)}
-.pf-sq.vision,.pf-sq.owner{box-shadow:none;background:linear-gradient(var(--muted),var(--muted)) 0 0/4px 1.5px no-repeat,linear-gradient(var(--muted),var(--muted)) 0 0/1.5px 4px no-repeat,linear-gradient(var(--muted),var(--muted)) 100% 100%/4px 1.5px no-repeat,linear-gradient(var(--muted),var(--muted)) 100% 100%/1.5px 4px no-repeat}
-.pf-sq.owner{--muted:var(--accent)}
-.pf-sq.gone{box-shadow:inset 0 0 0 1.5px var(--muted);opacity:.5}
-.pf-nm{flex:0 1 auto;min-width:0;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
-.pf-kd{flex:none;color:var(--muted);font:500 11px/1 var(--mono)}
-.pf-st{flex:none;margin-left:auto;color:var(--muted);font-size:12px}
-.pf-st.warn{color:var(--warn)}
-.gone .pf-nm,.out .pf-nm{color:var(--muted)}
-.gone .pf-nm{text-decoration:line-through}
-.out .pf-btn{margin-right:4px}
-.pf-ref{flex:none;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .15s var(--ease)}
+.pf-row{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:34px;padding:4px 8px;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
+.pf-row:focus-visible,.pf-ref:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
+.pf-nm{flex:1;min-width:0;font:600 14px/20px var(--body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-st{flex:none;color:var(--muted);font-size:12.5px}
+.pf-st.warn{color:var(--pend)}
+.pf-ref{flex:none;display:grid;place-items:center;width:30px;height:30px;margin-right:2px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .15s var(--ease)}
 .pf-rows li:hover .pf-ref,.pf-rows li.sel .pf-ref,.pf-ref:focus-visible{opacity:1}
 @media (hover:none){.pf-ref{opacity:1}}
-.pf-fix{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;padding:2px 8px 8px 27px}
-
-@media (prefers-reduced-motion:reduce){
-      .pf-spin,.pf-sk{animation:none}
-  .pf-box,.pf-rows li{transition:none}
-}
+.pf-fix{flex-basis:100%;padding:2px 8px 8px}
+.pf-cr{display:flex;align-items:baseline;gap:10px}
+.pf-cr b{flex:1;min-width:0;font:600 14px/20px var(--body);color:var(--ink);overflow-wrap:anywhere}
+.pf-cr span{flex:none;font-size:12.5px;color:var(--muted)}
+.pf-cr.gone b{color:var(--muted);text-decoration:line-through}
+.pf-cr.out b{color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-rows li{transition:none}}
 </style>
