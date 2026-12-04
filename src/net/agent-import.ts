@@ -21,6 +21,7 @@ import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { MODELS } from "./routing";
 import { emit, flush, get, live } from "./store";
 import { byName, killAgent, resolveTo, retireAgent, type AgentRow } from "./routes";
+import { realTmux, runOn } from "./tmuxBin";
 import { archiveTeam, createTeam, getTeam, teamsOf } from "./teams";
 import { registerSouls, removeSouls, wsDir } from "./workspace";
 
@@ -145,7 +146,7 @@ export function collectImport(home: string, projectDir?: string | null, o: Colle
   return out;
 }
 const mcpWhat = (v: unknown) => (isObj(v) ? redactText(String(v.url ?? v.command ?? v.type ?? "")).slice(0, 80) : "");
-const defaultTmux = () => { const env = { ...process.env }; delete env.TMUX; const p = Bun.spawnSync(["tmux", "list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_start_command}"], { env, stdout: "pipe", stderr: "pipe" }); if (p.exitCode !== 0) throw new Error("no tmux"); return p.stdout.toString(); };
+const defaultTmux = () => { const r = runOn(null, ["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_start_command}"]); if (r.code !== 0) throw new Error(r.err.trim() || `exit ${r.code}`); return r.out; };
 
 // ---------- run state ----------
 export type RunPhase = "proposed" | "previewed" | "applying" | "applied" | "failed" | "rolledback" | "cancelled";
@@ -201,7 +202,7 @@ export const importSeams = {
     const [err, code] = [await new Response(p.stderr).text(), await p.exited];
     return code === 0 ? { ok: true } : { ok: false, error: redactText(err.trim().split("\n").slice(-2).join(" ")).slice(0, 300) || `exit ${code}` };
   },
-  hasSession: (s: string): boolean => Bun.spawnSync(["tmux", "has-session", "-t", `=${s}`], { stdout: "ignore", stderr: "ignore" }).exitCode === 0,
+  hasSession: (s: string): boolean => realTmux.run(["has-session", "-t", `=${s}`]).code === 0,
   kill: (pid: number | null, placement: string | null, name?: string) => killAgent(pid, placement, name),
 };
 

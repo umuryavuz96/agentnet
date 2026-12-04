@@ -50,6 +50,7 @@ test("--mcp picks the servers to enable", async () => {
 test("a session that dies before it joins prints its last screen lines, never silence", async () => {
   // first has-session: alive with a dialog on screen; second: gone
   const tmux = `#!/bin/sh
+[ "$1" = "-L" ] && shift 2   # one tmux server per agent: -L <socket> comes first
 case "$1" in
   has-session) if [ -f "$T/seen" ]; then exit 1; fi; : > "$T/seen"; exit 0 ;;
   capture-pane) printf 'Do you trust the files in this folder?\\n  1. Yes, proceed\\n  2. No, exit\\n' ;;

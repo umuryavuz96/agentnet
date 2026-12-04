@@ -20,7 +20,7 @@ test("mergePatch: changed keys only, null for removed", () => {
   expect(sm.mergePatch(null, { a: 1 })).toEqual({ a: 1 });
   expect(sm.mergePatch({ a: 1, b: { x: 1 }, c: 3 }, { a: 1, b: { x: 2 } })).toEqual({ b: { x: 2 }, c: null });
 });
-test("snapshot and stream need no agent token; frames carry id and data.prev; gone is its own frame", async () => {
+test("snapshot and stream need no agent token; frames carry id and data.prev; a lost agent is a patch, not a gone frame", async () => {
   const root = rt.createAgent({ name: "root", by: "t" }), w = rt.createAgent({ name: "w-1", boss: "root", by: "t" });
   expect((await app.request("/api/v1/agentnet/agents/w-1/open", { method: "POST" })).status).toBe(404); // panel route reached: no tmux session, not 401
   expect((await app.request("/api/v1/agentnet/windows/close-all", { method: "POST" })).status).toBe(200);
@@ -41,11 +41,11 @@ test("snapshot and stream need no agent token; frames carry id and data.prev; go
   await app.request("/api/v1/agentnet/send", { method: "POST", headers: { authorization: `Bearer ${rootT}`, "content-type": "application/json" }, body: JSON.stringify({ to: "root", body: "admin to root: no agent row on either side" }) }, { requestIP: () => ({ address: "127.0.0.1" }) });
   await readUntil(7);
   const frames = parse();
-  expect(frames.slice(0, 6).map((f) => f.event)).toEqual(["hello", "agent", "msg", "agent", "agent", "gone"]); // msg comes from the send itself, before the sender's row patch
+  expect(frames.slice(0, 6).map((f) => f.event)).toEqual(["hello", "agent", "msg", "agent", "agent", "agent"]); // a bye is a loss now, not a removal (presence.ts): no gone frame; msg comes from the send itself, before the sender's row patch
   expect(frames[2].data).toMatchObject({ id: 1, from: "root", to: "w-1", kind: "info", subject: "hi", body: "hi", reply_to: null, state: "queued" }); // the whole row: the page threads it at once
   expect(frames[1].data.patch.life).toBe("live"); expect(frames[1].data.prev).toBe(2); expect(frames[1].id).toBe(3);
   for (let i = 2; i < frames.length; i++) expect(frames[i].data.prev).toBe(frames[i - 1].id);
-  expect(frames[5].data).toMatchObject({ id: "w-1#1", reason: "exit" });
+  expect(frames[5].data).toMatchObject({ id: "w-1#1", patch: { life: "gone", goneReason: "exit", presence: { state: "lost", reason: "exit" } } }); // stays on the board
   expect(frames[6]).toMatchObject({ event: "msg", data: { from: "root", to: "root", state: "queued" } }); // a sender and receiver without rows still make a frame
   await reader.cancel();
 });

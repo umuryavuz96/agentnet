@@ -23,6 +23,7 @@ import { short, trailView } from "../trailView";
 import { earlierJobs, openAsks, planCount, type PlanCount } from "../plan";
 import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, type AgentRow, type HookFire, type Job } from "../net";
 import { isDirectorName } from "../director";
+import { canStop, stopText, stopAgent as stopCall } from "../next/agents/despawn";
 import { api, toast } from "../ui/api";
 
 const props = defineProps<{ row: AgentRow | null; name: string; sheet: boolean; startTab?: "trail" }>();
@@ -59,13 +60,14 @@ const dot = computed(() => {
   const x = r.value; if (!x) return "root";
   if (x.life === "starting") return "starting";
   if (x.director && gone.value) return "notrunning";
-  if (x.life === "stopping" || gone.value) return "stopping";
+  if (gone.value) return x.life === "failed" ? "failed" : "closed"; // an ended session is not stopping (same words as the card)
+  if (x.life === "stopping") return "stopping";
   return x.state;
 });
-const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
+const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", closed: "closed", failed: "failed", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
 const model = computed(() => r.value?.model?.replace(/^claude-/, "").replace(/-\d+(-\d+)*$/, "") ?? null);
 const modelChip = computed(() => (model.value ? model.value + (r.value?.effort ? " · " + r.value.effort : "") : null));
-const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? r.value.waitingOn ?? r.value.state : r.value.life) : ""));
+const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? r.value.waitingOn ?? r.value.state : r.value.life === "gone" ? "closed" : r.value.life) : ""));
 const stateFor = computed(() => (r.value ? since(r.value.life === "live" ? r.value.stateSince : r.value.lifeSince) : null));
 const ctx = computed(() => ctxView(r.value));
 const ctxPct = computed(() => (ctx.value ? Math.min(100, Math.round(ctx.value.pct)) : 0));
@@ -110,16 +112,18 @@ const projectName = computed(() => r.value?.project?.split("/").filter(Boolean).
 
 // ---- action bar (board page 03): Message, Open window, Interrupt, More; Stop asks inside the pane ----
 const menuOpen = ref(false), stopAsk = ref(false), acting = ref("");
-const canAct = computed(() => !!r.value && r.value.life === "live" && !isRoot.value);
-const openTasks = computed(() => (plan.value && tv.value ? tv.value.steps.filter((t) => t.status === "pending" || t.status === "in_progress").length : tasks.value.length - done.value));
-async function post(what: "stop" | "despawn", ok: string) {
+const canAct = computed(() => canStop(r.value ?? undefined));
+async function post(what: "stop", ok: string) {
   if (acting.value) return; acting.value = what;
-  try { await api(`v1/panel/agents/${encodeURIComponent(props.name)}/${what}`, { method: "POST" }); toast(ok); if (what === "despawn") { stopAsk.value = false; emit("close"); } }
-  catch (e) { toast(`${what === "stop" ? "Interrupt" : "Stop"} failed: ${(e as Error).message}`); }
+  try { await api(`v1/panel/agents/${encodeURIComponent(props.name)}/${what}`, { method: "POST" }); toast(ok); }
+  catch (e) { toast(`Interrupt failed: ${(e as Error).message}`); }
   finally { acting.value = ""; }
 }
 const interrupt = () => post("stop", `Interrupted ${props.name}`);
-const stopAgent = () => post("despawn", `Stopped ${props.name}`);
+async function stopAgent() {
+  if (acting.value) return; acting.value = "despawn";
+  try { if (await stopCall(props.name)) { stopAsk.value = false; emit("close"); } } finally { acting.value = ""; }
+}
 /** The chat is its own view now (owner 8362): Message and an ask open it. */
 const goMsg = () => { menuOpen.value = false; emit("chat"); };
 
@@ -324,7 +328,7 @@ defineExpose({ el });
 
     <footer v-if="r" class="bar">
       <div v-if="stopAsk" class="confirm" role="alertdialog" :aria-label="`Stop ${name}?`" @keydown.esc.stop="stopAsk = false">
-        <p><b>Stop {{ name }}?</b> Its turn ends now and its window closes. <template v-if="openTasks && plan && job">Job {{ job.id }} closes as dropped and its {{ openTasks }} open {{ openTasks === 1 ? "step is" : "steps are" }} marked unfinished.</template><template v-else-if="openTasks">Its {{ openTasks }} open {{ openTasks === 1 ? "task stays" : "tasks stay" }} on the list for whoever picks {{ openTasks === 1 ? "it" : "them" }} up.</template> Its boss gets a message.</p>
+        <p><b>Stop {{ name }}?</b> {{ stopText(r) }}</p>
         <div class="row"><button type="button" class="btn sm solid-danger" :disabled="!!acting" @click="stopAgent"><Icon name="square" :size="15" /> Stop agent</button><button type="button" class="btn sm ghost" :disabled="!!acting" @click="stopAsk = false">Cancel</button></div>
       </div>
       <div v-else class="row">

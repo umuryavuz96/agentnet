@@ -18,6 +18,9 @@ import { addWorksDdl } from "./schema";
 import { Refused, created, emitWork, setStatus, sweep, workHead, type AgentLook } from "./status";
 import { addAnchor, anchorWork, attachChat, createWork, ensureSchema, makeRef, patchWork, setSuggestion, workById } from "./store";
 import type { WorkHead } from "./api";
+import { joinTracker } from "./workJobs";
+import { linkWork } from "./link";
+import { readWork } from "./workRead";
 
 export const DRAFT_DDL = [
   `CREATE TABLE IF NOT EXISTS work_drafts (work_id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}',
@@ -186,6 +189,7 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
     setSuggestion(s.id, "yes", wid);
     emitWorks({ type: "work-suggest", id: s.id, agent: agent.name, item: s.item, label: s.label, state: "yes" });
   }
+  try { joinTracker(wid, agent.id, now); } catch { /* the work stands without the tracker's job */ }
   const ref = makeRef({ kind: "text", source: "draft", target: { draft: String(wid) }, label: workById(wid)!.title, workId: wid }, agent.name, now);
   const h = workHead(wid)!;
   return { id: wid, chip: chipOf(ref.id, h.title), status: h.status, rev: h.rev };
@@ -355,9 +359,19 @@ export function draftRoutes(api: Hono<Env>) {
         return c.json({ id: d.id, chip: d.chip, status: d.status, rev: d.rev, next: "Reply with one line and this chip. Do not paste the list." });
       }
       if (b.op === "track") return c.json({ ...trackWork(who, b), next: "Reply with one line and this chip." });
-      if (!["update", "get", "result", "close"].includes(String(b.op))) throw one("op", "enum", "op: open, update, get, result, close or track");
+      if (b.op === "link") return c.json(await linkWork(who, b));
+      if (!["update", "get", "result", "close"].includes(String(b.op))) throw one("op", "enum", "op: open, update, get, result, close, track or link");
       const d = draftById(Number(b.id));
-      if (!d) throw new Refused("no such draft", 404);
+      // close on a tracked work marks it done (Mark done for the agent), for an agent whose chat is attached
+      if (!d && b.op === "close" && workById(Number(b.id))) {
+        const id = Number(b.id);
+        if (!db().query("SELECT 1 FROM work_chats WHERE work_id = ? AND agent_id = ?").get(id, a.id)) throw new Refused("your chat is not attached to this work", 403);
+        const h = setStatus(id, "done", "agent", str(b.note, 300) ?? "closed by the agent");
+        return c.json({ id, status: h.status, rev: h.rev, next: "Reply with one line." });
+      }
+      // get on a tracked work: its frames, boxes and plan, for the agent whose chat is attached
+      if (!d && b.op === "get" && workById(Number(b.id))) return c.json(readWork(a, Number(b.id)));
+      if (!d) throw new Refused(workById(Number(b.id)) ? `work ${Number(b.id)} is a tracked work, not a draft: add design frames or a code plan with op link {id, design: {add: [...]}, plan}` : "no such draft", 404);
       if (rowOf(d.id)!.agent_id !== a.id) throw new Refused("another agent's draft", 403);
       const op = String(b.op);
       guard(d, op);

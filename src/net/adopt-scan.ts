@@ -7,6 +7,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { allowedRead, denyReason, MAX_CLAUDE_JSON_BYTES, redactText, sha256Text } from "./adopt-safe";
 import { scriptOf } from "./hooks";
 import { EVENTS } from "./hook-templates";
+import { runOn } from "./tmuxBin";
 
 /** Behaviour lexicon: plain words, no product names. Whole-word, case-insensitive; `_ - / .` count as separators. */
 export const LEXICON = ["send", "inbox", "outbox", "message", "msg", "mail", "mailbox", "channel", "queue", "poll", "unread", "notify", "deliver", "relay", "broadcast", "handoff", "dispatch", "team", "coordinator", "report to"];
@@ -57,7 +58,8 @@ const run = (cmd: string[]): string => {
   if (p.exitCode !== 0) throw new Error(p.stderr.toString().trim() || `exit ${p.exitCode}`);
   return p.stdout.toString();
 };
-const defaultTmux = () => run(["tmux", "list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_start_command}"]);
+/** The owner's own tmux (the shared socket): what Claude sessions run there. agentnet's per-agent sockets are not scanned. */
+const defaultTmux = () => { const r = runOn(null, ["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_start_command}"]); if (r.code !== 0) throw new Error(r.err.trim() || `exit ${r.code}`); return r.out; };
 const defaultCrontab = () => run(["crontab", "-l"]);
 const defaultLaunchd = () => {
   const d = join(home(), "Library/LaunchAgents");

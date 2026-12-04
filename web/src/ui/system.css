@@ -1,7 +1,7 @@
 /* The design system (canvas "00 Overview and system", mac.css) on the agents page (.anv), the agent details panel
-   (.ap), the team panel (.tp) and the dialogs the page opens: type faces, buttons, the segmented switch, status pills, the floating header's glass
+   (.ap), the team panel (.tp), the Sidekick panel ([data-sidekick], page 10 draws it in the system sans) and the dialogs the page opens: type faces, buttons, the segmented switch, status pills, the floating header's glass
    capsules and the press. The old screens' shared rules (tokens.css) stay as they are for the other pages. */
-.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in{--body:var(--an-sans);--display:var(--an-sans);--mono:var(--an-mono);font-family:var(--an-sans)}
+.anv,.ap:where(.side-panel),.tp:where(.side-panel),[data-sidekick],.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in{--body:var(--an-sans);--display:var(--an-sans);--mono:var(--an-mono);font-family:var(--an-sans)}
 
 /* buttons (".btn": 36 high, 9 corner, ink 8 %; ".sm": 32 and 8) */
 :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 14px;border:0;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font:600 13px/1.45 var(--an-sans);white-space:nowrap;transition:background-color .15s var(--ease),transform .15s var(--ease)}

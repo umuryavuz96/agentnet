@@ -1,0 +1,5 @@
+/* Endless motion stops while the window is hidden or not focused (ambient.ts). Pausing keeps each animation where it is,
+   so it takes up again without a jump; a paused animation asks for no frames. One rule for every component. */
+html[data-ambient="off"] *,
+html[data-ambient="off"] *::before,
+html[data-ambient="off"] *::after { animation-play-state: paused !important; }

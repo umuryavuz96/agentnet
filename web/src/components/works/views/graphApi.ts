@@ -44,3 +44,11 @@ export function sequenceModel(entry: string, steps: readonly SeqStep[], nameOf: 
   const rows = steps.map((s): Row => ({ ...s, fromLane: lane(s.from), toLane: lane(s.to), label: s.names.slice(0, 2).join(", ") || nameOf(s.to) }));
   return { lanes, rows };
 }
+
+/** The Structure tile's rows (design page 10, S18 and S19): the parts by their group in the order the groups first show, untouched
+ *  neighbours left out. A part with no group sits in "Other". */
+export function layersOf<T extends { group: string; look: string }>(nodes: readonly T[]): { label: string; nodes: T[] }[] {
+  const m = new Map<string, T[]>();
+  for (const n of nodes) if (n.look !== "untouched") (m.get(n.group || "Other") ?? m.set(n.group || "Other", []).get(n.group || "Other")!).push(n);
+  return [...m].map(([label, ns]) => ({ label, nodes: ns }));
+}

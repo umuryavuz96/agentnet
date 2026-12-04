@@ -1,6 +1,7 @@
 import { ref } from "vue";
+import { directorName } from "./director";
 
-export const PAGES = ["agents", "works", "asks", "usage", "scores", "trails", "lines", "search", "activity", "hooks", "routing", "brains", "evals", "settings"] as const;
+export const PAGES = ["agents", "works", "usage", "scores", "trails", "lines", "search", "activity", "hooks", "routing", "brains", "evals", "settings"] as const;
 export type Page = (typeof PAGES)[number];
 /** Pages that show only while the service offers them (their gates: pageGates.ts). Menus that cannot ask, such as the
  *  desktop app's Go menu, leave them out. */
@@ -19,17 +20,25 @@ function withoutOld(hash: string): string {
   return `#/${page || "agents"}${search && `?${search}`}`;
 }
 
+/** The page the owner was last on: where "#/pair?code=X" puts its sheet. */
+let lastPage: Page = "agents";
+
 /** "#/scores?x=1" → { page: "scores", query: { x: "1" } }. "", "#", "#/", an unknown page or a malformed hash → agents, {}.
- *  Aliases: "#/teams?team=t" → { page: "agents", query: { team: "t" } }; "#/personas" → brains (the persona page was replaced); "#/waiting" → asks (the Waiting page was merged into Asks); "#/pair?code=X" → asks with { code: X } (an app's pairing link). */
+ *  Aliases: "#/teams?team=t" → { page: "agents", query: { team: "t" } }; "#/personas" → brains (the persona page was replaced);
+ *  "#/asks" and "#/waiting" (the retired Asks page) → the director's chat home, "#/agents?chat=<director>&work=home" (no `chat` until the director is known);
+ *  "#/pair?code=X" (an app's pairing link) → the page the owner was on, with { pair: X } (the pairing sheet opens over it). */
 export function parseHash(hash: string): Route {
   const m = /^#\/([a-z]+)(?:\?(.*))?$/.exec(withoutOld(hash));
   if (!m) return { page: "agents", query: {} };
-  const name = m[1] === "teams" ? "agents" : m[1] === "personas" ? "brains" : m[1] === "waiting" || m[1] === "pair" ? "asks" : m[1];
-  if (!(PAGES as readonly string[]).includes(name)) return { page: "agents", query: {} };
   const query: Record<string, string> = {};
   try {
     for (const [k, v] of new URLSearchParams(m[2] ?? "")) query[k] = v;
   } catch { return { page: "agents", query: {} }; }
+  if (m[1] === "pair" || (m[1] === "asks" && query.code)) return { page: lastPage, query: { pair: query.code ?? "" } };
+  if (m[1] === "asks" || m[1] === "waiting") { const chat = directorName(); return { page: "agents", query: chat ? { chat, work: "home" } : { work: "home" } }; }
+  const name = m[1] === "teams" ? "agents" : m[1] === "personas" ? "brains" : m[1];
+  if (!(PAGES as readonly string[]).includes(name)) return { page: "agents", query: {} };
+  lastPage = name as Page;
   return { page: name as Page, query };
 }
 

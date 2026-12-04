@@ -166,7 +166,10 @@ export function applyOwnerEdit(box: Box, patch: OwnerPatch, size?: Size): Box {
     next.x = Math.min(size.w - 1, Math.max(0, next.x)); next.y = Math.min(size.h - 1, Math.max(0, next.y));
     next.w = Math.max(1, Math.min(size.w - next.x, next.w)); next.h = Math.max(1, Math.min(size.h - next.y, next.h));
   }
-  if (patch.name !== undefined) next.name = patch.name.slice(0, 80);
+  if (patch.name !== undefined) {
+    next.name = patch.name.slice(0, 80);
+    if (box.origin !== "tree" && box.text === box.name) next.text = next.name; // a vision box's text is its name: a rename keeps them one
+  }
   if (patch.ignored !== undefined) next.ignored = patch.ignored;
   next.origin = "owner"; next.confidence = 1;
   return next;

@@ -1,5 +1,5 @@
 // Where the Sidekick panel's state lives (docs/plans/sidekick-architecture.md 6.1): which work it shows is the page address
-// (`work=<id>`, or `work=questions` for the Questions of the chat on screen), so a reload keeps it, Back dismisses it and a
+// (`work=<id>`, `work=home` for the chat's Sidekick home, or `work=questions` for the Questions of the chat on screen), so a reload keeps it, Back dismisses it and a
 // link shares it. The width is per device (web/src/ui/panelResize.ts, key "sidekick"). The server never stores either.
 // `openWork` and `dismiss` are the only writers of the address's `work`; every host (Agents page, Works page) reads it.
 import { computed, reactive } from "vue";
@@ -9,6 +9,10 @@ import { ended, lightLine, onCreated, ofChat, workHead, works, type WorkHead } f
 
 /** The address value of the Questions entry. */
 export const QUESTIONS = "questions";
+/** The address value of the Sidekick home: the chat's works as cards (docs/plans/sidekick-architecture.md 15.10). */
+export const HOME = "home";
+/** The address value of the chat's ended works by month (page 10 "All 23, tapped"). */
+export const EARLIER = "earlier";
 /** The pages that host the panel; any other page opens it on the Agents page. */
 const HOSTS = ["agents", "works"];
 
@@ -44,10 +48,8 @@ export function dismiss() {
   const query = { ...route.value.query }; delete query.work;
   go(query, false);
 }
-/** A header chip: opens its work, or dismisses the panel when that work is the one on screen. */
-export function toggleWork(id: number) { if (shownWork.value === id) dismiss(); else openWork(id); }
-/** The Questions toggle in the chat header: Sidekick at Questions, or dismissed when it is there. */
-export function toggleQuestionsPanel() { if (shownKey.value === QUESTIONS) dismiss(); else openWork(QUESTIONS); }
+/** The Sidekick button in the chat header: the home when the panel is closed, else it closes, whatever it shows. */
+export function toggleHome() { if (shownKey.value !== null) dismiss(); else openWork(HOME); }
 
 /** Is the owner typing inside the panel (a field of the panel has focus)? Then an agent's new work never takes the panel. */
 const typingInPanel = () => { const a = typeof document === "undefined" ? null : document.activeElement; return !!a?.closest?.("[data-sidekick]") && !!a.closest("input, textarea, [contenteditable='true']"); };

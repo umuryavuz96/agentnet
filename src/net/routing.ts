@@ -1,5 +1,5 @@
-// Agent model routing: reads model-routing.json and works out the current usage mode the way the model picker script does,
-// so the Routing page can show it. The mode is a read of the live Claude usage windows; nothing here spawns agents.
+// Agent model routing: reads model-routing.json and shows the current usage mode. The mode itself is worked out in one place,
+// scripts/pick-model.sh (--mode-json): the pace ratio H per usage window. usageMode() below only asks it. Nothing here spawns agents.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -13,8 +13,14 @@ export const WINDOW_KEYS: WindowKey[] = ["five_hour", "seven_day"];
 export interface LimitOverride { limit: number; until: number; why: string }
 /** The stop line per window: heavy work stops when that window's used % reaches its own line. */
 export interface StopLines { five_hour: number; seven_day: number; source: "config" | "override"; override: LimitOverride | null }
-export interface ModeInfo { mode: Mode; basePct: number; usagePct: number; windows: WindowUse[]; pace: string | null; source: string; override: boolean; stop: StopLines; stoppedBy: WindowKey | null; thresholds: { careful: number; eco: number; reserve: number } }
+/** One window's pace ratio H = (stop - used%) / (stop x hours_left / window_hours); 1 = exactly on pace to reach the stop line at the reset.
+ *  `h` is null when the window has no reset time (nothing to judge). carefulAt/ecoAt: the used % where this window turns careful/eco at this moment. */
+export interface WindowPace { key: WindowKey; pct: number; hoursLeft: number | null; stop: number; h: number | null; mode: Mode; carefulAt: number | null; ecoAt: number | null }
+export interface ModeInfo { mode: Mode; basePct: number; usagePct: number; windows: WindowUse[]; paces: WindowPace[]; cuts: { careful: number; eco: number }; source: string; override: boolean; stop: StopLines; stoppedBy: WindowKey | null;
+  /** The used % where each mode starts now for the week (its own pace and stop line); they move up as the week runs out. */
+  thresholds: { careful: number; eco: number; reserve: number } }
 
+export const SCRIPTS = () => process.env.AGENTNET_SCRIPTS_DIR ?? join(import.meta.dir, "..", "..", "scripts");
 export const CONFIG_PATH = () => process.env.AGENTNET_ROUTING_FILE ?? process.env.MODEL_ROUTING_FILE ?? join(dir("config"), "model-routing.json");
 const OVERRIDE = () => process.env.USAGE_OVERRIDE_FILE ?? join(homedir(), ".claude", "hooks", "state", "usage-override");
 /** A temporary stop line for both windows, {limit, until, why}; ignored once `until` has passed. */
@@ -28,6 +34,8 @@ export function shippedRouting(): Cfg { return (shipped ??= JSON.parse(readFileS
 let shipped: Cfg | null = null;
 export function readConfig(): Cfg | null { try { return migrate(JSON.parse(readFileSync(CONFIG_PATH(), "utf8"))); } catch { return null; } }
 const clampLine = (x: unknown) => { const n = Math.round(Number(x)); return Number.isFinite(n) ? Math.min(LINE_MAX, Math.max(LINE_MIN, n)) : LINE_DEFAULT; };
+/** The two H cuts: careful when a window's H is under careful.below_h, eco under eco.below_h. */
+const cutNode = (m: "careful" | "eco") => structuredClone(shippedRouting().usage.modes[m].below_h);
 const lineNode = (value: number, w: WindowKey) => ({ value, type: "int", min: LINE_MIN, max: LINE_MAX,
   description: `Usage % of the ${w === "five_hour" ? "5-hour" : "weekly"} window where heavy work stops` });
 /** Old configs carry one reserve.min_pct for the higher window: copy it to both windows (in memory; a save writes the new shape). */
@@ -42,6 +50,9 @@ export function migrate(cfg: Cfg): Cfg {
     }
   }
   const modes = cfg?.usage?.modes; if (!modes || typeof modes !== "object") return cfg;
+  // The fixed careful/eco % lines and the pace projection are gone: the H cuts replace them (a saved cut stays).
+  delete cfg.usage.pace;
+  for (const m of ["careful", "eco"] as const) { const n = (modes[m] ??= {}); delete n.min_pct; n.below_h ??= cutNode(m); }
   const r = (modes.reserve ??= {}), old = V(r.min_pct);
   for (const w of WINDOW_KEYS) {
     if (r[w] && typeof r[w] === "object" && "value" in r[w]) { r[w] = { ...lineNode(0, w), ...r[w], value: clampLine(r[w].value), min: LINE_MIN, max: LINE_MAX }; continue; }
@@ -71,34 +82,27 @@ const j = (f: string) => { try { return JSON.parse(readFileSync(f, "utf8")); } c
 /** The usage windows as they stand now, with the config's age limit (usage.stale_hours, default 3). */
 export const currentUsage = (now = Date.now() / 1000, cfg: Cfg | null = readConfig()): Reading => readUsage(now, V(cfg?.usage?.stale_hours) ?? 3);
 
+/** The usage mode: asks pick-model.sh --mode-json, the one place H is worked out (the picker prints the same numbers in its audit line). */
 export function usageMode(cfg: Cfg | null = readConfig(), now = Date.now() / 1000): ModeInfo {
-  const U = cfg?.usage ?? {}, M = U.modes ?? {};
   const stop = stopLines(cfg, now);
-  const th = { careful: V(M.careful?.min_pct) ?? 60, eco: V(M.eco?.min_pct) ?? 80, reserve: Math.min(stop.five_hour, stop.seven_day) };
   const { windows: ws, source } = currentUsage(now, cfg);
-  const pick = V(U.window) ?? "max";
-  const sel = pick === "max" ? ws : ws.filter((w) => w.key === pick);
-  const usage = Math.max(0, ...sel.map((w) => w.pct));
-  const order: Mode[] = ["normal", "careful", "eco", "reserve"];
-  // Each window stops at its own line, whichever window drives the softer modes.
-  const stoppedBy = (ws.find((w) => w.pct >= stop[w.key as WindowKey])?.key as WindowKey | undefined) ?? null;
-  let mode: Mode = stoppedBy ? "reserve" : usage >= th.eco ? "eco" : usage >= th.careful ? "careful" : "normal";
-  const base = usage; let pace: string | null = null;
-  const pc = U.pace ?? {};
-  if ((V(pc.enabled) ?? true) && mode !== "reserve") {
-    for (const w of ws) {
-      if (!w.resetsAt) continue;
-      const elapsed = 1 - (Number(w.resetsAt) - now) / (w.hours * 3600);
-      if (elapsed >= (V(pc.min_elapsed) ?? 0.25) && w.pct / elapsed >= (V(pc.projected_pct) ?? 110)) {
-        const nm = order[Math.min(order.indexOf(mode) + 1, 2)];
-        if (nm !== mode) { pace = `${w.key === "seven_day" ? "week" : "5 h"} ${Math.round(w.pct)}% used after ${Math.round(elapsed * 100)}% of the window: on pace for ${Math.round(w.pct / elapsed)}%`; mode = nm; }
-        break;
-      }
-    }
-  }
+  const cuts = { careful: Number(V(cfg?.usage?.modes?.careful?.below_h) ?? V(shippedRouting().usage.modes.careful.below_h)), eco: Number(V(cfg?.usage?.modes?.eco?.below_h) ?? V(shippedRouting().usage.modes.eco.below_h)) };
+  // A window with no reset time passes no hours left: the picker judges no pace for it.
+  const arg = ws.map((w) => `${w.key}=${w.pct}${w.resetsAt ? `/${Math.max(0, (w.resetsAt - now) / 3600)}` : ""}`).join(",");
+  let r: { mode: Mode; windows: WindowPace[]; cuts: ModeInfo["cuts"]; stoppedBy: WindowKey | null; usage: number } | null = null;
+  try {
+    const p = Bun.spawnSync(["bash", join(SCRIPTS(), "pick-model.sh"), "--mode-json", ...(ws.length ? ["--windows", arg] : ["--usage", "0"])],
+      { env: { ...process.env, MODEL_ROUTING_FILE: CONFIG_PATH(), AGENTNET_USAGE_LIMIT_FILE: LIMIT_FILE() }, stdout: "pipe", stderr: "pipe" });
+    if (p.exitCode === 0) r = JSON.parse(p.stdout.toString());
+  } catch { /* the picker is missing or broken: the mode stays normal, never an error on the page */ }
+  const paces = r?.windows ?? [];
+  // Where the week turns careful/eco now: H = cut at used = stop x (1 - cut x hours_left / 168). No reset time: no pace line, so only the stop line is left.
+  const wk = paces.find((w) => w.key === "seven_day"), share = wk ? (wk.hoursLeft == null ? 0 : wk.hoursLeft / 168) : 1;
+  const at = (m: "careful" | "eco") => Math.round(Math.max(0, stop.seven_day * (1 - (r?.cuts ?? cuts)[m] * share)) * 10) / 10;
   let override = false;
   try { override = existsSync(OVERRIDE()) && now - (statSync(OVERRIDE()).mtimeMs / 1000) < 7200; } catch { /* none */ }
-  return { mode, basePct: base, usagePct: usage, windows: ws, pace, source, override, stop, stoppedBy, thresholds: th };
+  return { mode: r?.mode ?? "normal", basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
+    thresholds: { careful: at("careful"), eco: at("eco"), reserve: Math.min(stop.five_hour, stop.seven_day) } };
 }
 
 // ---------- the settings form: every tunable of model-routing.json, validated, saved safely ----------
@@ -173,11 +177,11 @@ const setPath = (cfg: any, path: string, v: unknown) => {
   return false;
 };
 
-/** The whole config must still make sense: careful before eco, each stop line 50-99. */
+/** The whole config must still make sense: the eco cut under the careful cut, each stop line 50-99. */
 export function checkWhole(cfg: Cfg): string | null {
-  const M = cfg.usage?.modes ?? {}, c = V(M.careful?.min_pct), e = V(M.eco?.min_pct);
+  const M = cfg.usage?.modes ?? {}, c = V(M.careful?.below_h), e = V(M.eco?.below_h);
   for (const w of WINDOW_KEYS) { const r = V(M.reserve?.[w]); if (!Number.isInteger(r) || r < LINE_MIN || r > LINE_MAX) return `Stop lines must be ${LINE_MIN}-${LINE_MAX}%`; }
-  if (!(c < e)) return "Usage modes must go up: careful < eco";
+  if (!(e < c)) return "Pace cuts must go down: eco cut < careful cut";
   return null;
 }
 

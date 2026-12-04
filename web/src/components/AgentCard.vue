@@ -12,7 +12,7 @@ import TrailLine from "./TrailLine.vue";
 import { agentSlot, hueForSlot } from "./chat/agentHue";
 import Globe from "../next/pagekit/Globe.vue";
 import type { GlobeState } from "../next/pagekit/globe";
-import { net, windows, humanDoing, ctxView, bgVisible, bgShown, type AgentRow, type BgRow } from "../net";
+import { net, windows, humanDoing, ctxView, type AgentRow } from "../net";
 import { curJob, endedText, planCount, planLine } from "../plan";
 import { short } from "../trailView";
 import { isBypass, modeText } from "../permissionMode";
@@ -24,23 +24,28 @@ const props = withDefaults(defineProps<{
   hot?: boolean; near?: boolean;
   /** Show the Terminal window buttons. */
   acts?: boolean; hadRoot?: boolean; last?: { dir: string | null; at: number } | null;
+  /** Open found the director stopped: the card offers Resume or Start fresh instead of Open. */
+  stopped?: boolean;
 }>(), { hot: undefined, lead: undefined });
 const emit = defineEmits<{ pick: []; details: []; hover: [on: boolean, el: HTMLElement]; open: []; close: []; resume: []; fresh: [] }>();
 
 const now = () => net.now || Date.now();
 const gone = computed(() => !!props.row && (props.row.life === "gone" || props.row.life === "failed"));
 const isRoot = computed(() => props.dir || !!props.row?.director);
-type St = "setup" | "notrunning" | "starting" | "stopping" | "working" | "idle" | "waiting" | "blocked";
+/** A director that is not running (its row is gone, or Open found no session): the card offers Resume and Start fresh, never Open. */
+const offer = computed(() => isRoot.value && !!props.hadRoot && (!!props.stopped || gone.value));
+type St = "setup" | "notrunning" | "starting" | "stopping" | "closed" | "failed" | "working" | "idle" | "waiting" | "blocked";
 const st = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   if (isRoot.value && gone.value) return "notrunning";
   if (r.life === "starting") return "starting";
-  if (r.life === "stopping" || gone.value) return "stopping";
+  if (r.life === "stopping") return "stopping";
+  if (gone.value) return r.life === "failed" ? "failed" : "closed"; // a session that ended is not stopping: nothing is on its way
   const s = crewState(r);
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
-const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
+const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const word = computed(() => (st.value === "working" && props.row?.waitingOn) || WORD[st.value]);
 // one ripple per state change, none on first paint
 const rip = ref(0);
@@ -67,11 +72,7 @@ const ended = computed(() => { const p = pl.value; return p && !("no" in p) ? en
 const grew = computed(() => { const j = props.row ? curJob(props.row) : null; return !!j && !j.legacy && planCount(j).grew; });
 
 // background work (subagents, shells, monitors) the agent started itself
-const KIND: Record<string, string> = { subagent: "Subagent", shell: "Shell", monitor: "Monitor" };
 // the clock is read only where a card shows a time, so a tick renders no other card
-const NO_BG: BgRow[] = [];
-const bg = computed(() => { const all = props.row?.bg; if (!all?.length) return NO_BG; const run = bgVisible(all, now()).filter((b) => b.state === "running").slice(0, 2); return run.length ? run : NO_BG; });
-const dur = (b: { startedAt: number; endedAt: number | null; state: string }) => { const s = Math.max(0, Math.round(((b.state === "running" ? now() : b.endedAt ?? Date.now()) - b.startedAt) / 1000)); return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"; };
 
 // a director that ran before and is gone: where it ran and when
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -143,12 +144,13 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
       <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx">{{ ended }}</span>
       <span v-else-if="doing" :key="doing" class="fline fx" :title="doing">{{ doing }}</span>
 
-      <TransitionGroup v-if="bg.length" tag="ul" name="bgr" class="bgl" aria-label="Background work">
-        <li v-for="b in bg" :key="b.id" :class="['bgi', bgShown(b, now())]" :title="`${KIND[b.kind]}: ${b.label} · ${b.state}`"><i class="bgd" /><span class="bgk">{{ KIND[b.kind] }}</span><span class="bgt">{{ b.label }}</span><span class="bgs">{{ bgShown(b, now()) === "stale" ? "stale" : b.state === "running" ? dur(b) : b.state + " · " + dur(b) }}</span></li>
-      </TransitionGroup>
 
       <TrailLine :row="row" />
-      <span v-if="acts" class="acts" @click.stop @keydown.stop>
+      <span v-if="offer" class="acts" @click.stop @keydown.stop>
+        <button type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
+        <button type="button" class="fresh" @click="emit('fresh')">Start fresh</button>
+      </span>
+      <span v-else-if="acts" class="acts" @click.stop @keydown.stop>
         <button type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
         <button type="button" class="btn sm ghost" :disabled="btnOff" :title="gone ? 'Agent is gone' : 'Closes its Terminal window; the agent keeps running'" :aria-label="`Close ${name} window`" @click="emit('close')"><Icon name="x" :size="14" /> Close</button>
       </span>
@@ -172,11 +174,11 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
   color:var(--ink);text-align:left;font:inherit;font-size:13px;cursor:pointer;transition:opacity var(--hd) var(--he)}
 :root[data-theme="light"] .fcard{--bg:#ffffff;--hair:rgba(0,0,0,.08);--shl:rgba(20,22,40,.5);--she:rgba(20,22,40,.2);--spot:rgba(20,22,40,.025);--trk:rgba(0,0,0,.08);--drop:0 1px 1px -1px rgba(0,0,0,.1),0 1px 3px rgba(0,0,0,.06);--lift:0 12px 24px -12px rgba(20,22,40,.28);--acl:52%;--wash:20%}
 [data-s="working"]{--sc:var(--on)}[data-s="waiting"]{--sc:var(--warn)}[data-s="blocked"]{--sc:var(--bad)}[data-s="setup"]{--sc:var(--on)}
-[data-s="idle"],[data-s="starting"],[data-s="stopping"],[data-s="notrunning"]{--sc:var(--off)}
+[data-s="idle"],[data-s="starting"],[data-s="stopping"],[data-s="closed"],[data-s="failed"],[data-s="notrunning"]{--sc:var(--off)}
 .fcard:focus-visible{outline:2px solid var(--sel);outline-offset:3px}
 /* idle agents step back; a stopping one too */
 .fcard.s-idle:not(.sel):not(.hot):not(:focus-visible){opacity:.55}
-.fcard.s-stopping:not(.sel):not(.hot){opacity:.6}
+.fcard:is(.s-stopping,.s-closed,.s-failed):not(.sel):not(.hot){opacity:.6}
 /* rings: selection (::before), needs you and the message glow (::after; the map animates its opacity) */
 .fcard::before,.fcard::after{content:"";position:absolute;inset:-2px;border-radius:18px;pointer-events:none;opacity:0;z-index:3}
 .fcard::before{box-shadow:0 0 0 2px var(--sel);transition:opacity .16s ease}
@@ -203,7 +205,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 @keyframes ac-breathe{50%{opacity:.6}}
 .frip{position:absolute;left:-10%;right:-10%;top:0;height:100%;--wc:var(--ac);background:linear-gradient(8deg,transparent 22%,color-mix(in srgb,var(--wc) 30%,transparent) 48%,color-mix(in srgb,#fff 16%,transparent) 54%,transparent 76%);animation:ac-rip .95s cubic-bezier(.3,.6,.2,1) forwards}
 .frip[data-s="waiting"],.frip[data-s="blocked"]{--wc:var(--sc)}
-.frip[data-s="idle"],.frip[data-s="stopping"],.frip[data-s="notrunning"]{--wc:var(--muted)}
+.frip[data-s="idle"],.frip[data-s="stopping"],.frip[data-s="closed"],.frip[data-s="failed"],.frip[data-s="notrunning"]{--wc:var(--muted)}
 @keyframes ac-rip{0%{transform:translateY(85%);opacity:0}30%{opacity:1}100%{transform:translateY(-85%);opacity:0}}
 .fspot{position:absolute;inset:0;background:radial-gradient(220px circle at var(--px,50%) var(--py,0%),var(--spot),transparent 62%);opacity:0;transition:opacity var(--hd) var(--he)}
 .fcard.hot .fspot{opacity:1}
@@ -212,7 +214,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard.hot .fsheen{opacity:1}
 .fcard.near:not(.hot) .fsheen{opacity:.5}
 /* content sits over the light */
-.fhd,.fline,.flast,.bgl,.trl,.acts{position:relative;z-index:1}
+.fhd,.fline,.flast,.trl,.acts{position:relative;z-index:1}
 .fhd{display:flex;align-items:flex-start;gap:10px;min-width:0}
 .fdet{flex:none;display:grid;place-items:center;width:26px;height:26px;margin:-4px -6px -4px 0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;transition:background-color .15s var(--he),color .15s var(--he)}
 .fdet:hover{background:var(--trk);color:var(--ink)}
@@ -262,16 +264,6 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard.s-working :deep(.tr-seg.cur .sw){animation:ac-shim 2.3s cubic-bezier(.65,0,.35,1) infinite}
 @keyframes ac-shim{0%{opacity:.9;transform:translateX(-100%)}60%,100%{opacity:0;transform:translateX(260%)}}
 /* background work */
-.bgl{list-style:none;margin:0;padding:0;display:grid;gap:3px}
-.bgi{display:flex;align-items:flex-start;gap:6px;font-size:11.5px;line-height:15px;min-width:0;color:var(--muted)}
-.bgd{width:6px;height:6px;margin-top:4.5px;border-radius:50%;flex:none;background:var(--off)}
-.bgi.running .bgd{background:var(--on);animation:ac-breathe 1.6s ease-in-out infinite}
-.bgi.stale{opacity:.5}.bgi.done .bgd{background:var(--on)}.bgi.failed .bgd{background:var(--bad)}
-.bgk{flex:none;color:color-mix(in srgb,var(--ink) 70%,var(--muted))}
-.bgt{flex:1;min-width:0;overflow-wrap:anywhere}
-.bgs{flex:none;font-variant-numeric:tabular-nums}
-.bgr-enter-active,.bgr-leave-active{transition:opacity .35s,transform .35s}
-.bgr-enter-from,.bgr-leave-to{opacity:0;transform:translateY(-4px)}
 /* actions */
 .acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-top:auto;padding-top:2px}
 .acts .btn{display:inline-flex;align-items:center;gap:5px;min-height:30px;border-radius:8px;padding:0 11px;font-size:12.5px}
@@ -288,10 +280,10 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard::before,.fcard::after{bottom:calc(-2px - var(--mgrow,0px))}
 .fcard[data-short]{clip-path:inset(-60px -60px calc(0px - var(--mgrow) - 3px) -60px)}
 @media (prefers-reduced-motion:reduce){
-  .faura,.bgi.running .bgd,.fx,.frip,.fsh::before{animation:none!important}
+  .faura,.fx,.frip,.fsh::before{animation:none!important}
   .frip{display:none}
   .fcard.s-working :deep(.tr-seg.cur .sw){animation:none}
   .roll-enter-from,.roll-leave-to{transform:none}
-  .fbar i,.bgr-enter-active,.bgr-leave-active{transition:none}
+  .fbar i{transition:none}
 }
 </style>

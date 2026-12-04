@@ -17,8 +17,8 @@ import { pickBrain, type Brain } from "./brains";
 export const ROLE_KEYWORDS: Record<string, string[]> = {
   doc: ["readme", "docs", "doc", "documentation", "typo", "copy", "changelog"],
   qa: ["test", "tests", "screenshot", "verify", "check"],
-  "web-dev": ["ui", "page", "css", "vue", "frontend"],
-  backend: ["api", "server", "db", "route", "endpoint"],
+  "web-dev": ["ui", "page", "css", "vue", "frontend", "map", "card"],
+  backend: ["api", "server", "db", "route", "endpoint", "fix", "bug", "build", "add"],
   designer: ["logo", "icon", "design"],
   researcher: ["research", "find", "compare", "list"],
   "mobile-dev": ["ios", "swift", "iphone"],

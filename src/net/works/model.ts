@@ -10,7 +10,7 @@ export type By = "owner" | "agent" | "service";
 export interface Work { id: number; title: string; state: WorkState; project: string | null; pinned: boolean; createdAt: number; updatedAt: number; doneAt: number | null; mergedInto: number | null }
 /** A known key that joins a chat to a work. Unique on (source, kind, key). */
 export interface Anchor { workId: number; source: string; kind: string; key: string; ref: Ref; at: number }
-export type ItemBy = "extract" | "source" | "owner" | "agent";
+export type ItemBy = "extract" | "source" | "owner" | "agent" | "service";
 /** One line of a work. Append-only: a correction is a new item with `replaces`. `ref` is never null: no line without a source. */
 export interface Item { id: number; workId: number; kind: string; text: string; data: Record<string, unknown>; state: string | null; ref: Ref; replaces: number | null; by: ItemBy; at: number }
 export type Selector =
@@ -29,7 +29,8 @@ export interface Suggestion { id: number; agent: string; source: string; kind: s
 /** The numbers a chip shows. `percent` is null (not 0) while no frame has been compared. */
 export interface Chip { label: string; questions: number; percent: number | null }
 export interface WorkView { id: number; title: string; state: WorkState; project: string | null; pinned: boolean; updatedAt: number; doneAt: number | null; chip: Chip; chats: { agent: string }[]; tabs: TabInfo[] }
-export interface TabInfo { id: string; label: string; views: string[] }
+/** `count` is what the tab shows beside its label ("64%", "2"); `tone` "bad" draws it red (something differs). */
+export interface TabInfo { id: string; label: string; views: string[]; count?: string | null; tone?: "bad" | null }
 
 // ---------- shapes sources hand to the views (sk-design and sk-code build on these) ----------
 export type BoxOrigin = "tree" | "vision" | "owner";

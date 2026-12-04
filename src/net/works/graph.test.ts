@@ -150,8 +150,13 @@ describe("store and routes", () => {
   });
 
   test("after approval: numbered differences; the flow walks from the plan's entry", async () => {
+    const seen: import("./events").WorksEvent[] = [], off = onWorksEvent((e) => seen.push(e));
     const ok = await call("panel", "POST", `/agentnet-panel/works/${work}/graph/approve`);
+    off();
     expect(ok.status).toBe(200);
+    // the count rides the same live event as the tab body: no reload needed (verifier, 4 Dec)
+    const ev = seen.find((e) => e.type === "work" && e.id === work) as import("./api").WorkEvent | undefined;
+    expect(ev?.tabs?.find((t) => t.id === "code")).toMatchObject({ count: "1", tone: "bad" });
     const a = await (await call("panel", "GET", `/agentnet-panel/works/${work}/graph`)).json() as import("./graph").GraphAnswer;
     expect(a.approved?.rev).toBe(1);
     expect(a.diff!.items.map((i) => [i.n, i.diff, i.label])).toEqual([[1, "missing", "Logger"]]);
@@ -160,6 +165,11 @@ describe("store and routes", () => {
     expect(a.sequence?.steps.map((s) => s.to.split("::")[1])).toEqual(["Row", "Cache"]);
     const other = await (await call("panel", "GET", `/agentnet-panel/works/${work}/graph?entry=${encodeURIComponent("src/store.ts::Cache")}`)).json() as import("./graph").GraphAnswer;
     expect(other.sequence?.entry).toBe("src/store.ts::Cache");
+    // the Code tab carries the number of differences, red; the Design tab has no count before a compare
+    const { sourcesFor } = await import("../sources");
+    const tabs = ws.workView(ws.workById(work)!, sourcesFor(ws.workFolder(work))).tabs;
+    expect(tabs.find((t) => t.id === "code")).toMatchObject({ count: "1", tone: "bad" });
+    expect(tabs.find((t) => t.id === "status")?.count).toBeUndefined();
   });
 
   test("a new plan revision waits for approval again; the approved one stays the yardstick", async () => {

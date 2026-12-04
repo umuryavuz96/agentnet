@@ -119,7 +119,8 @@ export type GlobeMsg =
   | { t: "look"; id: number; look: GlobeLook }
   | { t: "show"; id: number; on: boolean }
   | { t: "drop"; id: number }
-  | { t: "still"; on: boolean }; // Reduce Motion
+  | { t: "still"; on: boolean } // Reduce Motion
+  | { t: "pause"; on: boolean }; // the window is hidden or not focused (ambient.ts): no frames until it is back
 
 const EVERY = { running: 1000 / 30, idle: 1000 / 15 }; // ms between frames: the turn is slow, so these read as smooth
 
@@ -127,8 +128,8 @@ const EVERY = { running: 1000 / 30, idle: 1000 / 15 }; // ms between frames: the
 export function globeEngine(make: () => AnyCanvas, frame: (fn: (ms: number) => void) => void) {
   type G = { ctx: Ctx; size: number; look: GlobeLook; on: boolean; due: number };
   const all = new Map<number, G>();
-  let still = false, ticking = false;
-  const moves = (g: G) => g.on && !still && g.look.state !== "stopped";
+  let still = false, paused = false, ticking = false;
+  const moves = (g: G) => g.on && !still && !paused && g.look.state !== "stopped";
   const paint = (g: G, ms: number) => drawGlobe(g.ctx, make, g.size, g.look, still ? 0 : ms / 1000);
   const tick = (ms: number) => {
     ticking = false;
@@ -145,6 +146,7 @@ export function globeEngine(make: () => AnyCanvas, frame: (fn: (ms: number) => v
       const g: G = { ctx: m.canvas.getContext("2d") as Ctx, size: m.canvas.width, look: m.look, on: true, due: 0 };
       all.set(m.id, g); paint(g, performance.now());
     } else if (m.t === "still") { still = m.on; for (const g of all.values()) paint(g, performance.now()); }
+    else if (m.t === "pause") paused = m.on;
     else if (m.t === "drop") all.delete(m.id);
     else {
       const g = all.get(m.id);

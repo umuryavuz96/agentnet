@@ -31,7 +31,7 @@ const seed = (path: string, value: object) => {
 const int = (value: number, min: number, max: number, description: string) => ({ value, type: "int", min, max, description });
 seed(join(data, "claude", "base", "settings.json"), { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "echo harbour" }] }] } });
 seed(join(data, "config", "model-routing.json"), { version: 1, points: { scope_step: int(1, 0, 5, "Points for each step of scope") }, usage: { modes: {
-  careful: { min_pct: int(60, 1, 89, "Careful from this usage %") }, eco: { min_pct: int(80, 1, 89, "Eco from this usage %") }, reserve: { min_pct: int(95, 50, 99, "Stop heavy work here") } } } });
+  careful: { below_h: { value: 1, type: "float", min: 0.1, max: 5, description: "Careful under this pace ratio H" } }, eco: { below_h: { value: 0.8, type: "float", min: 0.1, max: 5, description: "Eco under this pace ratio H" } }, reserve: { min_pct: int(95, 50, 99, "Stop heavy work here") } } } });
 
 const work = join(home, "work", AGENT);
 mkdirSync(work, { recursive: true });

@@ -19,6 +19,7 @@ import { accountInitial } from "../sidebar";
 import { net } from "../net";
 import Icon from "../ui/Icon.vue";
 import { api, toast, writeRefused } from "../ui/api";
+import { decidePair, pairRequests } from "../pairs";
 import { useUpdate } from "../ui/useUpdate";
 import { useAppUpdate } from "../ui/useAppUpdate";
 import { vMore } from "../next/pagekit/more";
@@ -90,6 +91,12 @@ interface Device { id: string; name: string; created: number; last_used: number 
 const devices = ref<Device[] | null>(null), revoking = ref("");
 async function loadDevices() { try { devices.value = (await api<{ devices: Device[] }>("v1/panel/devices")).devices; } catch { devices.value = devices.value ?? []; } }
 onMounted(loadDevices);
+const deciding = ref("");
+async function decideRequest(r: { user_code: string; name: string }, op: "approve" | "deny") {
+  if (deciding.value) return; deciding.value = r.user_code;
+  const e = await decidePair(r.user_code, op); deciding.value = "";
+  toast(e || (op === "approve" ? `${r.name} is signed in` : "Request denied")); if (!e && op === "approve") await loadDevices();
+}
 async function revoke(d: Device) {
   if (revoking.value !== d.id) { revoking.value = d.id; return; } // second press confirms
   try { await api(`v1/panel/devices/${encodeURIComponent(d.id)}`, { method: "DELETE" }); toast(`${d.name} is signed out`); } catch (e) { toast((e as Error).message); }
@@ -260,9 +267,11 @@ async function copyDiagnostics() {
           <section class="sx-sec" aria-labelledby="st-dev">
             <h2 id="st-dev" class="sx-h" style="--th:285"><Icon name="smartphone" :size="14" />Paired devices <span v-if="devices" class="cnt2">{{ devices.length }}</span></h2>
             <div class="sx-card">
+              <div v-for="r in pairRequests" :key="r.user_code" class="sx-r"><span class="st-k"><span class="k">{{ r.name }} wants to pair</span><span class="s">code {{ r.user_code }}</span></span>
+                <span class="sx-v"><button type="button" class="sx-b pri" :disabled="!!deciding" @click="decideRequest(r, 'approve')">Approve</button><button type="button" class="sx-b dng" :disabled="!!deciding" @click="decideRequest(r, 'deny')">Deny</button></span></div>
               <div v-for="d in devices ?? []" :key="d.id" class="sx-r"><span class="st-k"><span class="k">{{ d.name }}</span><span class="s">last used {{ ago(d.last_used) }}</span></span>
                 <span class="sx-v"><button type="button" class="sx-b dng" @click="revoke(d)" @blur="revoking === d.id && (revoking = '')">{{ revoking === d.id ? "Revoke now" : "Revoke" }}</button></span></div>
-              <div class="sx-r"><span class="s">{{ !devices ? "Loading…" : devices.length ? "Revoke signs that app out at once; it asks to pair again." : "No paired apps. An app asks to pair by itself; you approve it under Asks." }}</span></div>
+              <div class="sx-r"><span class="s">{{ !devices ? "Loading…" : devices.length ? "Revoke signs that app out at once; it asks to pair again." : "No paired apps. An app asks to pair by itself; you approve it here or in the sheet its link opens." }}</span></div>
             </div>
           </section>
 

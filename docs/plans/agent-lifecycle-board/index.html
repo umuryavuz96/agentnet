@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent lifecycle design board</title>
+<style>
+/* One world: the agentnet dark app, tokens copied by name from web/src/next/tokens.css. Frames are 1920x1080, scaled to the page width.
+   Concentric corners: card 14, border 1, padding 12 -> inner = max(14-1-12, 14/2) = 7 (--r-in). Pills stay full round. */
+:root{color-scheme:dark;--bg:#0d0d0f;--p2:#111113;--pn:#151517;--card:#1e1e21;--line:#26262a;--ink:#f2f2f3;--muted:#9a9aa1;--on:#2fd38a;--pend:#ffb21e;--bad:#ff3b45;--sel:#5aa9ff;
+--i8:color-mix(in srgb,var(--ink) 8%,transparent);--i12:color-mix(in srgb,var(--ink) 12%,transparent);--i5:color-mix(in srgb,var(--ink) 5%,transparent);
+--s-pend:color-mix(in srgb,var(--pend) 14%,transparent);--s-bad:color-mix(in srgb,var(--bad) 13%,transparent);--s-on:color-mix(in srgb,var(--on) 13%,transparent);--s-mut:color-mix(in srgb,var(--muted) 14%,transparent);
+--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;--r-in:7px;--r-card:14px}
+*{box-sizing:border-box}html,body{margin:0;background:#08080a;color:var(--ink);font:400 15px/1.5 var(--sans)}
+body{padding:40px clamp(16px,3vw,56px) 96px}
+h1{font:700 34px/1.1 var(--sans);letter-spacing:-.4px;margin:0 0 8px}h2{font:700 22px/1.2 var(--sans);margin:0}
+p{margin:0;max-width:72ch}.lede{color:var(--muted)}.num{font-family:var(--mono)}
+section.pg{margin-top:64px;display:grid;gap:18px}.hd{display:flex;gap:14px;align-items:baseline}.hd span{font:600 13px var(--mono);color:var(--muted)}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px 28px}.notes ol,.notes ul{margin:0;padding-left:20px;color:#d6d6da}.notes li{margin:0 0 6px}.notes b{color:var(--ink)}
+.fw{position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.fr{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;display:flex}
+table.t{border-collapse:collapse;width:100%;font-size:13.5px}.t th,.t td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}.t th{color:var(--muted);font-weight:600;font-size:12px}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--p2)}
+.rail{flex:none;width:76px;background:var(--p2);border-right:1px solid var(--i8);display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px 0}.rail i{width:40px;height:40px;border-radius:12px;background:var(--i5)}.rail i.on{background:var(--i12)}
+.page{flex:1;min-width:0;padding:20px;display:flex;flex-direction:column;gap:14px}.page h4{margin:0;font:700 26px/1.15 var(--sans)}
+.top{display:flex;align-items:center;gap:12px}.top .sp{margin-left:auto}
+.seg{display:flex;gap:2px;padding:3px;border-radius:12px;background:var(--i5)}.seg b{padding:6px 14px;border-radius:9px;font:600 13px var(--sans);color:var(--muted)}.seg b.on{background:var(--i12);color:var(--ink)}
+.banner{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:var(--r-card);background:var(--s-pend);border:1px solid color-mix(in srgb,var(--pend) 35%,transparent)}
+.banner b{font:600 15px var(--sans)}.banner span{color:#d9cdb2;font-size:13.5px}.banner .sp{margin-left:auto;display:flex;gap:8px}
+.btn{height:34px;padding:0 14px;border-radius:var(--r-in);border:0;background:var(--i12);color:var(--ink);font:600 13px var(--sans);display:inline-flex;align-items:center}
+.btn.pri{background:var(--ink);color:#0d0d0f}.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.map{flex:1;border-radius:18px;background:radial-gradient(circle at 30% 20%,#17171b,#0f0f12 70%);border:1px solid var(--i8);position:relative;overflow:hidden}
+.map svg{position:absolute;inset:0;width:100%;height:100%}
+.ac{position:absolute;width:236px;padding:12px;border-radius:var(--r-card);background:var(--card);border:1px solid var(--i8);display:grid;gap:7px}
+.ac .r1{display:flex;align-items:center;gap:8px}.ac b{font:600 14px var(--sans)}.ac small{color:var(--muted);font:400 12.5px/1.35 var(--sans)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--on);flex:none}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:999px;font:600 11.5px var(--sans);justify-self:start}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.p-on{background:var(--s-on);color:var(--on)}.p-lost{background:var(--s-bad);color:var(--bad)}.p-ret{background:var(--s-pend);color:var(--pend)}.p-stop{background:var(--s-mut);color:var(--muted)}.p-fail{background:var(--s-bad);color:var(--bad)}
+.ac.lost{border:1px dashed color-mix(in srgb,var(--bad) 55%,transparent);background:color-mix(in srgb,var(--card) 70%,transparent)}
+.ac.fail{border:1px dashed color-mix(in srgb,var(--bad) 55%,transparent)}.ac.stop{border:1px dashed var(--line);opacity:.85}.ac.ret{border:1px solid color-mix(in srgb,var(--pend) 40%,transparent)}
+.ac .row{display:flex;gap:8px}
+.sheet{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:660px;padding:22px;border-radius:var(--r-card);background:var(--pn);border:1px solid var(--i12);box-shadow:0 24px 80px #000a;display:grid;gap:14px}
+.sheet h5{margin:0;font:700 20px var(--sans)}.list{border:1px solid var(--line);border-radius:var(--r-card);overflow:hidden}
+.li{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:14px}.li:last-child{border:0}.li .m{margin-left:auto;font:500 12px var(--mono);color:var(--muted)}
+.scrim{position:absolute;inset:0;background:#0009}
+.win{position:absolute;inset:60px 120px;border-radius:14px;border:1px solid var(--i12);background:var(--bg);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 100px #000c}
+.tb{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--p2);border-bottom:1px solid var(--i8)}.tl{display:flex;gap:8px}.tl i{width:12px;height:12px;border-radius:50%;background:#3a3a40}
+.center{margin:auto;display:grid;gap:14px;justify-items:center;text-align:center;max-width:560px}
+.center h4{font:700 30px/1.15 var(--sans);margin:0}.center p{color:var(--muted)}
+.note{position:absolute;padding:8px 12px;border-radius:var(--r-in);background:var(--sel);color:#06101c;font:600 13px/1.3 var(--sans);max-width:300px}
+.card2{width:520px;padding:16px;border:1px dashed var(--line);border-radius:var(--r-card);background:var(--pn);display:grid;gap:10px;text-align:left}
+code.k{font:500 12.5px var(--mono);background:var(--i8);padding:2px 6px;border-radius:5px}
+</style>
+</head>
+<body>
+<h1>Agent lifecycle: what the owner sees and presses</h1>
+<p class="lede">Companion to <span class="num">docs/plans/agent-lifecycle-architecture.md</span>. Illustrations use sample names and times (marked). Four screens, one states table. Real app tokens, one dark theme.</p>
+
+<section class="pg"><div class="hd"><span>01</span><h2>Map after the tmux server died: nothing disappears</h2></div>
+<div class="fw"><div class="fr" data-fit>
+ <div class="rail"><i class="on"></i><i></i><i></i><i></i></div>
+ <div class="page">
+  <div class="top"><h4>Agents</h4><div class="seg"><b class="on">Map</b><b>Cards</b></div><div class="sp"></div><span class="btn">+ New agent</span></div>
+  <div class="banner"><div><b>5 agents stopped unexpectedly at 16:00</b><br><span>The tmux server they ran in ended. Their conversations are saved.</span></div><div class="sp"><span class="btn">Details</span><span class="btn pri">Restore all (5)</span></div></div>
+  <div class="map">
+   <svg viewBox="0 0 1700 800" preserveAspectRatio="none"><g stroke="#ffffff22" stroke-width="2" fill="none"><path d="M850 130 C850 200 300 190 300 300"/><path d="M850 130 C850 200 640 220 640 300"/><path d="M850 130 C850 200 980 220 980 300"/><path d="M850 130 C850 200 1320 190 1320 300"/><path d="M300 400 C300 480 300 480 300 540"/><path d="M1320 400 C1320 480 1320 480 1320 540"/></g></svg>
+   <div class="ac" style="left:732px;top:46px"><div class="r1"><i class="dot"></i><b>root</b><span class="pill p-on" style="margin-left:auto">Restarting</span></div><small>Director · try 1, back in 10 s</small></div>
+   <div class="ac lost" style="left:182px;top:290px"><div class="r1"><b>architect-3</b></div><span class="pill p-lost">Stopped unexpectedly · 16:00</span><small>Resume the same conversation</small><div class="row"><span class="btn sm pri">Restore</span><span class="btn sm">Open log</span></div></div>
+   <div class="ac lost" style="left:522px;top:290px"><div class="r1"><b>web-dev-9</b></div><span class="pill p-lost">Stopped unexpectedly · 16:00</span><small>Resume the same conversation</small><div class="row"><span class="btn sm pri">Restore</span><span class="btn sm">Open log</span></div></div>
+   <div class="ac lost" style="left:862px;top:290px"><div class="r1"><b>verifier-5</b></div><span class="pill p-lost">Stopped unexpectedly · 16:00</span><small>Resume the same conversation</small><div class="row"><span class="btn sm pri">Restore</span><span class="btn sm">Open log</span></div></div>
+   <div class="ac fail" style="left:1202px;top:290px"><div class="r1"><b>designer-sk</b></div><span class="pill p-fail">Could not restart · 5 tries</span><small>The saved conversation was not found</small><div class="row"><span class="btn sm pri">Start with handoff</span></div></div>
+   <div class="ac stop" style="left:182px;top:530px"><div class="r1"><b>research-2</b></div><span class="pill p-stop">Stopped by you</span><small>Not restarted by agentnet</small><div class="row"><span class="btn sm">Start</span></div></div>
+   <div class="ac" style="left:1202px;top:530px"><div class="r1"><i class="dot"></i><b>docs-1</b></div><span class="pill p-on">Working</span><small>Standing agent · came back on its own</small></div>
+  </div>
+ </div>
+ <div class="note" style="left:1050px;top:84px">Sample names and times. Dashed outline = process gone, card kept.</div>
+</div></div>
+<div class="notes"><div><b>What changes and why</b><ol>
+<li><b>Card stays</b> when the process is lost (<span class="num">desired=running</span>, <span class="num">life=gone</span>): the board shows the fact instead of deleting it. Research: Kubernetes shows observed vs desired, never deletes.</li>
+<li><b>One banner</b> for a mass loss, <b>Restore all</b> starts 3 at a time. The director and standing agents come back by themselves (policy <span class="num">auto</span>).</li>
+<li><b>Failed</b> after 5 tries in 10 minutes (systemd <span class="num">StartLimitBurst</span>); the tap resets the counter and says why.</li>
+<li><b>Stopped by you</b> is its own state (Docker <span class="num">unless-stopped</span>).</li></ol></div>
+<div><b>Today</b><ul><li>The five cards simply vanish; only a toast, no control.</li><li>Only the director has a "Not running" card.</li></ul><b>Open question</b><ul><li>Auto-restore only director + standing, rest on tap. OK?</li></ul></div></div></section>
+
+<section class="pg"><div class="hd"><span>02</span><h2>Restore all: say what will start, then do it once</h2></div>
+<div class="fw"><div class="fr" data-fit>
+ <div class="rail"><i class="on"></i><i></i><i></i><i></i></div>
+ <div class="page" style="opacity:.45"><div class="top"><h4>Agents</h4></div><div class="map"></div></div>
+ <div class="scrim"></div>
+ <div class="sheet"><h5>Restore 5 agents?</h5><p class="lede">Each one reopens its own saved conversation. They start 3 at a time, bosses first.</p>
+  <div class="list">
+   <div class="li"><i class="dot"></i>architect-3<span class="m">Sonnet 5.5 · resume</span></div>
+   <div class="li"><i class="dot"></i>web-dev-9<span class="m">Sonnet 5.5 · resume</span></div>
+   <div class="li"><i class="dot"></i>verifier-5<span class="m">Sonnet 5.5 · resume</span></div>
+   <div class="li"><i class="dot" style="background:var(--pend)"></i>designer-sk<span class="m">no saved conversation · start with handoff</span></div>
+   <div class="li"><i class="dot"></i>root<span class="m">already restarting</span></div></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn">Cancel</span><span class="btn pri">Restore 4</span></div></div>
+</div></div>
+<div class="notes"><div><b>What changes and why</b><ol><li>The sheet lists the exact names and what each will do (resume or handoff): no blind batch.</li><li>One confirm; the supervisor does the 3-at-a-time pacing, so a restore never spikes the plan limit.</li></ol></div><div><b>Open question</b><ul><li>Show the estimated context cost per agent in this list? Proposal: no, only the count.</li></ul></div></div></section>
+
+<section class="pg"><div class="hd"><span>03</span><h2>Desktop app after a crash or a reboot</h2></div>
+<div class="fw"><div class="fr" data-fit style="background:#050506">
+ <div class="win"><div class="tb"><div class="tl"><i></i><i></i><i></i></div><b style="margin:auto;font:600 13px var(--sans);color:var(--muted)">agentnet</b></div>
+  <div style="display:flex;flex:1;min-height:0"><div class="rail"><i class="on"></i><i></i><i></i><i></i></div>
+   <div class="page"><div class="top"><h4>Agents</h4><div class="sp"></div><span class="pill p-on">Service running</span></div>
+    <div class="banner"><div><b>Welcome back. 5 agents were stopped when your Mac restarted.</b><br><span>Last seen 15:58 · saved conversations are intact. Root is starting by itself.</span></div><div class="sp"><span class="btn pri">Restore all (5)</span></div></div>
+    <div class="map" style="display:grid;place-items:center"><div style="display:grid;gap:10px;justify-items:center;color:var(--muted)"><div style="display:flex;gap:16px"><div class="ac lost" style="position:static"><div class="r1"><b>architect-3</b></div><span class="pill p-lost">Stopped · Mac restarted</span></div><div class="ac lost" style="position:static"><div class="r1"><b>web-dev-9</b></div><span class="pill p-lost">Stopped · Mac restarted</span></div><div class="ac lost" style="position:static"><div class="r1"><b>verifier-5</b></div><span class="pill p-lost">Stopped · Mac restarted</span></div></div><small>+2 more · sample data</small></div></div>
+   </div></div></div>
+ <div class="note" style="left:1340px;top:420px">Desktop never starts agents itself. After the service answers it reads <span class="num">GET /supervisor</span> and opens this page.</div>
+</div></div>
+<div class="notes"><div><b>What changes and why</b><ol><li>On launch the app already ensures the service (<span class="num">desktop/src/service.js</span>); one more read decides the first screen.</li><li>Reason is named: "Mac restarted" vs "tmux stopped" vs "stopped unexpectedly".</li><li>Same page for crash and reboot: desired state lives in the database, not in tmux.</li></ol></div><div><b>Open question</b><ul><li>After a reboot, same rule as after a crash (tap, except director and standing)?</li></ul></div></div></section>
+
+<section class="pg"><div class="hd"><span>04</span><h2>Empty states: a fresh install is not a lost install</h2></div>
+<div class="fw"><div class="fr" data-fit style="background:var(--bg)">
+ <div style="flex:1;display:grid;grid-template-columns:1fr 1px 1fr">
+  <div style="display:grid;place-items:center;padding:40px"><div class="center"><span class="pill p-stop">Fresh install · no agents ever</span><h4>Create your first agent</h4><p>Give it a name and a job. It opens in its own window and reports back here.</p><div class="card2"><b>Name</b><div class="btn" style="justify-content:flex-start;height:38px;background:var(--i5)">hello-1</div><b>Job</b><div class="btn" style="justify-content:flex-start;height:38px;background:var(--i5)">Say hello and report</div><span class="btn pri" style="justify-content:center;height:38px">Create agent</span></div><p style="font-size:13px">No terminal command needed. The old <code class="k">bin/agentnet spawn</code> card is gone.</p></div></div>
+  <div style="background:var(--line)"></div>
+  <div style="display:grid;place-items:center;padding:40px"><div class="center"><span class="pill p-lost">Agents lost · rows exist</span><h4>Your agents are stopped</h4><p>5 agents ran here until 16:00. Nothing is deleted.</p><div style="display:flex;gap:10px"><span class="btn pri">Restore all (5)</span><span class="btn">See them</span></div><p style="font-size:13px">First-run card is never shown here. Rule: <code class="k">everHadAgents</code> from the server, not "list is empty".</p></div></div>
+ </div>
+</div></div>
+<div class="notes"><div><b>What changes and why</b><ol><li>Today one empty list means one card with a relative command that cannot run outside the repo (<span class="num">Agents.vue:33</span>).</li><li>Create is a button and a form; it calls the panel route, not the shell.</li><li>Two empty states with two server facts.</li></ol></div><div><b>Motion</b><ul><li>Cards keep their box when a state changes; only the outline style, pill colour and buttons swap (opacity/transform; Reduce Motion: no fade).</li></ul></div></div></section>
+
+<section class="pg"><div class="hd"><span>05</span><h2>Processes: every agent, the service, and why something died</h2></div>
+<div class="fw"><div class="fr" data-fit>
+ <div class="rail"><i class="on"></i><i></i><i></i><i></i></div>
+ <div class="page">
+  <div class="top"><h4>Agents</h4><div class="seg"><b>Map</b><b>Cards</b><b class="on">Processes</b></div><div class="sp"></div><span class="btn">Stop all</span><span class="btn">Restart all</span><span class="btn pri">Restore all (3)</span></div>
+  <div class="list" style="background:var(--p2)">
+   <div class="li" style="font:600 12px var(--sans);color:var(--muted)"><span style="width:200px">Process</span><span style="width:170px">State</span><span style="width:90px">pid</span><span style="width:210px">tmux server</span><span style="width:90px">Up</span><span style="width:210px">Last exit</span><span class="m" style="font-family:var(--sans)">Actions</span></div>
+   <div class="li"><span style="width:200px"><b>Service</b> <small style="color:var(--muted)">0.8.7</small></span><span style="width:170px"><span class="pill p-on">Running</span></span><span class="num" style="width:90px">41822</span><span style="width:210px;color:var(--muted)">not in tmux</span><span class="num" style="width:90px">3 d</span><span style="width:210px;color:var(--muted)">restarted 3 Dec 09:12</span><span class="m"><span class="btn sm">Restart service</span> <span class="btn sm">Log</span></span></div>
+   <div class="li"><span style="width:200px"><b>root</b> <small style="color:var(--muted)">director</small></span><span style="width:170px"><span class="pill p-on">Restarting</span></span><span class="num" style="width:90px">-</span><span class="num" style="width:210px">agentnet-root</span><span class="num" style="width:90px">-</span><span style="width:210px">code 137 · 16:00</span><span class="m"><span class="btn sm">Why?</span> <span class="btn sm">Stop</span></span></div>
+   <div class="li" style="background:var(--s-bad)"><span style="width:200px"><b>architect-3</b></span><span style="width:170px"><span class="pill p-lost">Lost</span></span><span class="num" style="width:90px">-</span><span class="num" style="width:210px">agentnet-architect-3</span><span class="num" style="width:90px">-</span><span style="width:210px">tmux server gone · 16:00</span><span class="m"><span class="btn sm pri">Restore</span> <span class="btn sm">Why?</span></span></div>
+   <div class="li"><span style="width:200px"><b>web-dev-9</b></span><span style="width:170px"><span class="pill p-on">Working</span></span><span class="num" style="width:90px">52107</span><span class="num" style="width:210px">agentnet-web-dev-9</span><span class="num" style="width:90px">6 m</span><span style="width:210px;color:var(--muted)">restored 16:34 · resumed</span><span class="m"><span class="btn sm">Restart</span> <span class="btn sm">Stop</span> <span class="btn sm">Open</span></span></div>
+   <div class="li"><span style="width:200px"><b>verifier-5</b></span><span style="width:170px"><span class="pill p-on">Idle</span></span><span class="num" style="width:90px">52111</span><span class="num" style="width:210px">agentnet-verifier-5</span><span class="num" style="width:90px">6 m</span><span style="width:210px;color:var(--muted)">restored 16:34 · resumed</span><span class="m"><span class="btn sm">Restart</span> <span class="btn sm">Stop</span> <span class="btn sm">Open</span></span></div>
+   <div class="li"><span style="width:200px"><b>designer-sk</b></span><span style="width:170px"><span class="pill p-fail">Failed · 5 tries</span></span><span class="num" style="width:90px">-</span><span class="num" style="width:210px">agentnet-designer-sk</span><span class="num" style="width:90px">-</span><span style="width:210px">code 1 · no conversation</span><span class="m"><span class="btn sm pri">Start with handoff</span> <span class="btn sm">Why?</span></span></div>
+   <div class="li"><span style="width:200px;color:var(--muted)">orphan</span><span style="width:170px"><span class="pill p-stop">No agent row</span></span><span class="num" style="width:90px">9120</span><span class="num" style="width:210px">agentnet-old-test</span><span class="num" style="width:90px">2 d</span><span style="width:210px;color:var(--muted)">-</span><span class="m"><span class="btn sm">Adopt</span> <span class="btn sm">Close</span></span></div>
+  </div>
+  <div class="note" style="position:static;max-width:none;background:var(--s-pend);color:#d9cdb2;font-weight:500">Sample rows and times. One tmux server per row: killing one row's server affects that row only.</div>
+ </div>
+ <div class="chat" style="flex:none;width:520px;border-left:1px solid var(--i8);background:var(--p2);padding:20px;display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:center;gap:8px"><b style="font:700 18px var(--sans)">architect-3</b><span class="pill p-lost" style="margin-left:auto">Lost</span></div>
+  <div style="color:var(--muted);font-size:13px">Why did it stop?</div>
+  <div class="list" style="background:var(--bg)"><div class="li"><span>Reason</span><span class="m">tmux-gone</span></div><div class="li"><span>When</span><span class="m">16:00:06</span></div><div class="li"><span>Last exit</span><span class="m">none recorded (server died)</span></div><div class="li"><span>Saved conversation</span><span class="m">found · resume</span></div></div>
+  <div style="color:var(--muted);font-size:13px">Last lines of its screen (kept in run/log, sample)</div>
+  <pre style="margin:0;padding:12px;border-radius:var(--r-card);border:1px solid var(--line);background:var(--bg);font:12px/1.5 var(--mono);color:#cfcfd4;white-space:pre-wrap;overflow:hidden">  step_done: inventory  ok
+  writing docs/plans/agent-lifecycle-
+  architecture.md  (section 3.4)
+  $ tmux -L scratch-4412-a ls
+  a: 1 windows</pre>
+  <div style="display:flex;gap:8px;margin-top:auto"><span class="btn pri">Restore</span><span class="btn">Open full log</span></div>
+ </div>
+</div></div>
+<div class="notes"><div><b>What changes and why</b><ol><li>One table for the whole machine: the service first, the director, every agent, strays. Today a dead agent is invisible and the service has no row.</li><li>Why? reads an exit record and a pane log written while the process lived; the last screen no longer dies with the tmux server.</li><li>Stop all / Restart all / Restore all use the same confirm sheet as board 02. Restart service shows only when the environment can do it (desktop bridge or launchd).</li></ol></div><div><b>Today</b><ul><li>No place to see a process, its pid or why it ended; a terminal is needed.</li></ul></div></div></section>
+
+<section class="pg"><div class="hd"><span>06</span><h2>Blast radius: how many tmux servers</h2></div>
+<div class="tw"><table class="t"><thead><tr><th>Option</th><th>One kill-server stops</th><th>Memory (measured)</th><th>List all sessions</th><th>Build cost</th></tr></thead><tbody>
+<tr><td>A. One shared server (today)</td><td>every agent, the director, the owner's own tmux</td><td>3,968 KB</td><td>1 call</td><td>none</td></tr>
+<tr><td>B. One agentnet socket</td><td>every agent and the director</td><td>4,096 KB for 20 sessions</td><td>1 call, 4.9 ms</td><td>small</td></tr>
+<tr><td><b>C. One server per agent (chosen)</b></td><td><b>one agent</b> (measured: the other servers stayed up)</td><td>79,120 KB for 20 servers (3,956 KB each)</td><td>20 calls, 111 ms (5.6 ms each)</td><td>small plus per-agent socket name</td></tr>
+<tr><td>D. No tmux for the process</td><td>one agent</td><td>pty plus relay, not measured</td><td>n/a</td><td>large: about 40 tmux call sites rewritten</td></tr></tbody></table></div>
+<div class="notes"><div><b>Said plainly</b><ul><li>Same-user processes can still kill each other by name; isolation cannot be enforced. That is why recovery (boards 01 to 04) exists: worst case is "all lost, Restore all".</li></ul></div><div><b>Measured with</b><ul><li>tmux 3.7c, <span class="num">ps -o rss</span>, 20 scratch servers, removed after. 678 stale test sockets found in /private/tmp/tmux-501.</li></ul></div></div></section>
+
+<section class="pg"><div class="hd"><span>07</span><h2>States and rules</h2></div>
+<div class="tw"><table class="t"><thead><tr><th>Presence</th><th>Desired</th><th>Actual</th><th>Card</th><th>Auto action</th><th>Owner control</th></tr></thead><tbody>
+<tr><td>running</td><td>running</td><td>live</td><td>Working / Idle / Waiting</td><td>none</td><td>Open, Stop (menu)</td></tr>
+<tr><td>starting</td><td>running</td><td>starting</td><td>Starting</td><td>none; failed after 120 s without hello</td><td>Open</td></tr>
+<tr><td>restarting</td><td>running</td><td>gone, supervisor busy</td><td>Restarting, try n, next in s</td><td>backoff 10, 20, 40, 80, 160, cap 300 s</td><td>Cancel</td></tr>
+<tr><td>lost</td><td>running</td><td>gone</td><td>dashed, "Stopped unexpectedly"</td><td>only policy <b>auto</b> (director, standing)</td><td>Restore, Restore all</td></tr>
+<tr><td>failed</td><td>running</td><td>gone, 5 tries in 10 min</td><td>dashed, "Could not restart"</td><td>none</td><td>Restore (resets), Open log</td></tr>
+<tr><td>stopped</td><td>stopped</td><td>any</td><td>dashed grey, "Stopped by you"</td><td>never</td><td>Start</td></tr>
+<tr><td>retired</td><td>retired</td><td>any</td><td>no card</td><td>session reaped</td><td>none (past list)</td></tr></tbody></table></div>
+<div class="notes"><div><b>Critique (AI-tells, honest)</b><ul><li>Cards repeat one shape on purpose (one shared component); the state is in the outline, pill and the one button.</li><li>Banner uses the existing amber "needs you" colour, not a new red alert: nothing is on fire, the owner decides.</li><li>Not covered: the Mac app's own launch screen (Swift twin), iOS app.</li><li>Not measured: restore time per agent; the acceptance criteria L3 and L8 measure it.</li></ul></div>
+<div><b>Open questions (all in the spec, section 7)</b><ul><li>Auto vs tap for non-standing agents.</li><li>Reboot behaves like a crash.</li><li>Fresh start with handoff when the conversation is gone.</li><li>Agents on their own tmux server: <code class="k">tmux -L agentnet attach</code>.</li><li>Stop only in the card menu.</li></ul></div></div></section>
+
+<script>
+function fit(){document.querySelectorAll('.fw').forEach(w=>{const f=w.querySelector('.fr');f.style.transform='scale('+(w.clientWidth/1920)+')'})}
+addEventListener('resize',fit);fit();
+</script>
+</body></html>

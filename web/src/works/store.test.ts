@@ -35,6 +35,14 @@ test("a work event patches the chip in place, keeps the row's identity, moves th
   expect(asked.filter((p) => p.endsWith("usage")).length).toBe(1);
 });
 
+test("a work event that carries the tabs sets the row's tab counts (Code count after Approve plan)", async () => {
+  const get = (async (p: string) => (p.endsWith("usage") ? usage : { works: [w(1, "alpha")] })) as never;
+  await S.loadWorks(get);
+  const tabs = [{ id: "status", label: "Status", views: ["list"] }, { id: "code", label: "Code", views: ["graph"], count: "5", tone: "bad" as const }];
+  S.applyWorkEvent({ id: 1, rev: 3, changed: ["graph"], chip: { label: "W1", questions: 0, percent: null }, tabs }, get);
+  expect(S.works.list[0]!.tabs.find((t) => t.id === "code")).toMatchObject({ count: "5", tone: "bad" });
+});
+
 test("a work event for a work not in the list reads the list once while that read runs", async () => {
   const asked: string[] = [];
   const get = (async (p: string) => { asked.push(p); return p.endsWith("usage") ? usage : { works: [w(5, "alpha")] }; }) as never;

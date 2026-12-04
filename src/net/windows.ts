@@ -14,29 +14,20 @@ import { onPatch } from "./store";
 import { isDirector, SCAN_AGENT } from "./roles";
 import { homeSession, paneOf, whoIs, type Who } from "./paneOf";
 
-export const rootSession = () => process.env.AGENTNET_ROOT_SESSION ?? "agentnet-root";
-/** The session agentnet starts an agent in (paneOf.ts homeSession picks it for a row). */
-export const agentSession = (name: string) => `agentnet-${name}`;
+import { agentSession, attachCommand, realTmux, rootSession, socketHolding, underTest, type Tmux } from "./tmuxBin";
+export { agentSession, realTmux, rootSession, underTest, type Tmux };
 /** The read-only setup scan (adopt) is its own agent, never the director: its name and roles live in roles.ts. */
 export { SCAN_AGENT };
 export const SCAN_JOB = "Setup scan";
 export const scanSession = () => agentSession(SCAN_AGENT);
 export const isAgentSession = (s: string) => s.startsWith("agentnet-") && s !== rootSession();
 /** The .command Terminal.app runs: attach, and when the attach ends (detach or session gone) close its own window. */
-export const commandFile = (session: string) => `#!/bin/bash
+export const commandFile = (session: string, socket: string | null = socketHolding(session)) => `#!/bin/bash
 # agentnet: opened by agentnet. Closing this window only detaches; the agent keeps running.
-tmux attach -t '=${session}'
+${attachCommand(session, socket)}
 osascript -e 'tell application "Terminal" to close (first window whose tty of selected tab is "'"$(tty)"'")' >/dev/null 2>&1 &
 exit 0
 `;
-
-export interface Tmux { run: (args: string[]) => { code: number; out: string } }
-/** True inside `bun test`: the entry file is a test file. NODE_ENV alone is not enough, a shell can export its own value. */
-export const underTest = () => process.env.NODE_ENV === "test" || /\.(test|spec)\.[cm]?[jt]sx?$/.test(Bun.main);
-/** Under `bun test` the real tmux server is never touched: a test that despawns "mobile-dev-1" must not close a live
- *  agent of that name. Tests that need tmux pass their own Tmux. */
-const tmuxBin = () => underTest() ? null : (Bun.which("tmux") ?? Bun.which("tmux", { PATH: process.env.PATH ?? "" })); // the second: a tmux installed while the server ran
-export const realTmux: Tmux = { run: (args) => { const t = tmuxBin(); if (!t) return { code: 127, out: "" }; const p = Bun.spawnSync([t, ...args]); return { code: p.exitCode, out: new TextDecoder().decode(p.stdout) }; } };
 
 const sessionExists = (s: string, t: Tmux) => t.run(["has-session", "-t", `=${s}`]).code === 0;
 

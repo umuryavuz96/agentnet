@@ -1,0 +1,44 @@
+#!/bin/bash
+# agentnet: tmux guard, first on PATH in every agent's pane (spawn-agent.sh). It runs the real tmux, but refuses what would stop
+# agentnet (docs/plans/agent-lifecycle-architecture.md 3.4): kill-server; a socket named agentnet-* that is not the pane's own;
+# kill-session / kill-pane / kill-window in a pane on a name that does not start with scratch-. Your own tests use `tmux -L scratch-$$`.
+refuse() { echo 'refused: this would stop agentnet. Use `tmux -L scratch-$$` for your own tests.' >&2; exit 3; }
+
+args=("$@") sock="" spath="" cmd="" i=0
+while [ $i -lt ${#args[@]} ]; do   # global flags, then the command
+  a="${args[$i]}"
+  case "$a" in
+    -L) sock="${args[$((i+1))]:-}"; i=$((i+2)) ;;
+    -L?*) sock="${a#-L}"; i=$((i+1)) ;;
+    -S) spath="${args[$((i+1))]:-}"; i=$((i+2)) ;;
+    -S?*) spath="${a#-S}"; i=$((i+1)) ;;
+    -f|-c|-T) i=$((i+2)) ;;
+    -*) i=$((i+1)) ;;
+    *) cmd="$a"; break ;;
+  esac
+done
+
+mine=""; [ -n "${TMUX:-}" ] && mine="$(basename "${TMUX%%,*}")"   # the socket of the pane this runs in
+scratch=0
+case "$sock" in scratch-*) scratch=1 ;; esac
+case "$spath" in *scratch*) scratch=1 ;; esac
+if [ $scratch = 0 ]; then
+  [ "$cmd" = "kill-server" ] && refuse
+  case "$sock" in agentnet-*) [ "$sock" = "$mine" ] || refuse ;; esac
+  case "$cmd" in
+    kill-session|kill-pane|kill-window)
+      if [ -n "${TMUX:-}" ]; then
+        t=""; for ((j=i+1; j<${#args[@]}; j++)); do [ "${args[$j]}" = "-t" ] && { t="${args[$((j+1))]:-}"; break; }; done
+        t="${t#=}"
+        case "$t" in scratch-*) ;; *) refuse ;; esac
+      fi ;;
+  esac
+fi
+
+self="$0"
+IFS=: read -ra dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+  c="$d/tmux"
+  [ -x "$c" ] && [ ! -d "$c" ] && ! [ "$c" -ef "$self" ] && exec "$c" "$@"
+done
+echo "tmux: not found on PATH (the agentnet shim found no real tmux)" >&2; exit 127

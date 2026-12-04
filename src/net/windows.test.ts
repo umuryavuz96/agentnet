@@ -1,5 +1,5 @@
-import { describe, expect, test, beforeEach } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { describe, expect, test, beforeEach, afterAll } from "bun:test";
+import { mkdtempSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-agentnet-"));
@@ -9,6 +9,7 @@ const st = await import("./store");
 const lv = await import("./liveness");
 const wn = await import("./windows");
 const po = await import("./paneOf");
+const { socketDir } = await import("./tmuxBin");
 /** A row as the locator sees it (paneOf.ts Who). */
 const ag = (name: string, o: Partial<import("./paneOf").Who> = {}) => ({ name, pid: null, session: null, project: null, ...o });
 const dir = (pid: number | null = null) => ag("root", { director: true, pid });
@@ -32,7 +33,7 @@ test("session names, exact targets, the director maps to the root session", () =
   const f = fake({ "agentnet-a": 0 });
   expect(wn.hasSession("agentnet-a", f.t)).toBe(true); expect(wn.hasSession("agentnet-a-1", f.t)).toBe(false);
   expect(f.calls.every((c) => c[0] !== "has-session" || c[2]!.startsWith("="))).toBe(true);
-  expect(wn.commandFile("agentnet-a")).toContain("tmux attach -t '=agentnet-a'"); expect(wn.commandFile("agentnet-a")).toContain("close (first window whose tty");
+  expect(wn.commandFile("agentnet-a", "agentnet-a")).toContain("tmux -L agentnet-a attach -t '=agentnet-a'"); expect(wn.commandFile("agentnet-a", "default")).toContain("\ntmux attach -t '=agentnet-a'"); // own socket per agent; the shared one for a session from before the split expect(wn.commandFile("agentnet-a", "agentnet-a")).toContain("close (first window whose tty");
 });
 test("open: 404 without a session, one window per agent, raise when attached; close and close-all detach only", () => {
   const f = fake({ "agentnet-a1": 0, "agentnet-b1": 1, "main": 1, "other": 1 }), opened: string[][] = [];
@@ -111,6 +112,7 @@ const hasTmux = !!Bun.which("tmux");
   const mk = (name: string) => t.run(["new-session", "-d", "-s", name, "sleep", "300"]);
   const panePid = (name: string) => Number(t.run(["display-message", "-p", "-t", `=${name}:`, "#{pane_pid}"]).out.trim());
   beforeEach(() => { t.run(["kill-server"]); opened.length = 0; });
+  afterAll(() => { t.run(["kill-server"]); try { unlinkSync(join(socketDir()!, sock)); } catch { /* tmux removed it */ } }); // no stale agentnet-test-<pid> socket file stays behind (spec B3)
   test("the root session is found by its normal name", () => {
     mk("agentnet-root"); expect(wn.findRootSession(t, null)).toBe("agentnet-root");
     expect(wn.openWindow(dir(), t, o)).toEqual({ ok: true, opened: true });

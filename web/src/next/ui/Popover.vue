@@ -3,7 +3,7 @@
 // right-click). Esc, an outside click or a scroll elsewhere closes it; focus goes in and comes back to the anchor.
 // Opens with scale .96 + opacity on the pop curve (AccountPicker.swift:288-292), instant under Reduce Motion.
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
-const p = withDefaults(defineProps<{
+const p = withDefaults(defineProps<{ /** a named look for the box ("soft": the Sidekick switcher, page 10) */ look?: string;
   open: boolean; anchor?: HTMLElement | null; at?: { x: number; y: number } | null;
   place?: "below" | "right"; width?: number; label?: string;
 }>(), { place: "below" });
@@ -48,7 +48,7 @@ onBeforeUnmount(() => bind(false));
 <template>
   <Teleport to="body">
     <Transition name="an-pop">
-      <div v-if="open" ref="box" class="an-pop an-glass an-app" role="dialog" :aria-label="label" :style="{ left: pos.left + 'px', top: pos.top + 'px', width: width ? width + 'px' : undefined, transformOrigin: pos.origin }">
+      <div v-if="open" ref="box" :class="['an-pop', 'an-glass', 'an-app', look]" role="dialog" :aria-label="label" :style="{ left: pos.left + 'px', top: pos.top + 'px', width: width ? width + 'px' : undefined, transformOrigin: pos.origin }">
         <slot />
       </div>
     </Transition>

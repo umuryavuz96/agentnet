@@ -32,10 +32,10 @@ async function add() {
   finally { sending.value = false; }
 }
 watch(() => code.value?.code, () => { copied.value = false; });
-/** The server's Asks page, where the code is approved: in the browser (the app sends other origins there). */
+/** The server's pairing sheet, where the code is approved: in the browser (the app sends other origins there). */
 function openThere() {
   const at = code.value?.address;
-  if (at) window.open(`${at.startsWith("https://") ? at : `http://${at}`}/#/asks`, "_blank", "noopener");
+  if (at) window.open(`${at.startsWith("https://") ? at : `http://${at}`}/#/pair?code=${encodeURIComponent(code.value?.code ?? "")}`, "_blank", "noopener");
 }
 const copy = () => navigator.clipboard.writeText(code.value?.code ?? "").then(() => { copied.value = true; }, () => {});
 /** Closing ends a waiting request: nobody is watching its code. */

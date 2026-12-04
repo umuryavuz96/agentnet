@@ -104,6 +104,20 @@ function indexNote(d: Database, file: string) {
   upsert(d, { id, kind: "note", repo: fm.repo ?? "", date: (fm.date ?? "").slice(0, 10), agent: fm.agent ?? "", checkpoint: "", commit: "", title: fm.task ?? basename(file), files, body: body.replace(/^## /gm, "").trim() }, key);
   if (fm.agent_id && /^\d+$/.test(fm.job ?? "")) d.run("INSERT INTO note_meta (id, agent_id, job_id) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET agent_id = excluded.agent_id, job_id = excluded.job_id", [id, fm.agent_id, Number(fm.job)]);
 }
+/** The decision notes one job wrote (note_meta), oldest first: the step or report task, its decision lines, when. A Sidekick
+ *  tracked work shows them under Decisions (docs/plans/sidekick-architecture.md 15.5). A file that is gone is skipped. */
+export function notesOfJob(agentId: string, job: number): { id: string; task: string; decisions: string[]; at: number }[] {
+  const ids = (tdb().query("SELECT id FROM note_meta WHERE agent_id = ? AND job_id = ?").all(agentId, job) as { id: string }[]).map((r) => r.id);
+  const out: { id: string; task: string; decisions: string[]; at: number }[] = [];
+  for (const id of ids) {
+    const file = join(trailsDir(), id.replace(/^note:/, ""));
+    if (!existsSync(file)) continue;
+    const { fm, body } = parseNote(readFileSync(file, "utf8"));
+    const decisions = (/## Decisions\n([\s\S]*?)(?:\n## |\s*$)/.exec(body)?.[1] ?? "").split("\n").map((l) => l.replace(/^\s*-\s*/, "").trim()).filter(Boolean);
+    out.push({ id, task: fm.task ?? "", decisions, at: Date.parse(fm.date ?? "") || 0 });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
 /** Settle and regrade: the reward of every note the job wrote. Returns how many notes it set. */
 export function setNoteReward(agentId: string, job: number, reward: number | null): number {
   try { reindex(noResolver, true); } catch { /* the notes written by writeNote are indexed already */ }
@@ -255,6 +269,15 @@ export function format(hits: TrailHit[], label = "Past trails"): string {
   let s = lines.join("\n");
   if (s.length > OUT_MAX) s = s.slice(0, OUT_MAX - 1) + "…";
   return s;
+}
+
+/** The text of a note hit (front matter dropped), clipped: lets trail_search answer with the note itself, so the agent needs no read outside its working dirs. "" for a non-note or a missing file. */
+export function noteText(id: string, max = 1200): string {
+  if (!id.startsWith("note:")) return "";
+  try {
+    const t = readFileSync(join(trailsDir(), basename(id.slice(5))), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+    return t.length > max ? t.slice(0, max - 1) + "…" : t;
+  } catch { return ""; }
 }
 
 // ---------- auto-inject on new work ----------

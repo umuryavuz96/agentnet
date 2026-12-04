@@ -22,6 +22,8 @@ import { refKinds } from "./refs";
 import { ensureWorksSchema } from "./schema";
 import { chatsOf, currentItems, listWorks, makeRef, mayReadRef, mergeWork, openSuggestions, patchWork, refById, splitWork, workById, workFolder, workView, type StoredRef } from "./store";
 import { startWorksTick } from "./tick";
+import { citedWork, joinJob, workStatus } from "./workJobs";
+import { canAssign } from "../roles";
 
 /** A reference as the page gets it: without the crop's file path (the page reads the crop from GET refs/{id}/crop). */
 const pageRef = ({ cropPath: _file, ...r }: StoredRef) => r;
@@ -100,10 +102,11 @@ export function worksRoutes(api: Hono<Env>) {
     const tabOnly = new Set(kinds.filter((k) => k.section === false).map((k) => k.id));
     const sections: SectionInfo[] = kinds.filter((k) => !tabOnly.has(k.id) && !seen.has(k.id) && seen.add(k.id))
       .map((k) => ({ kind: k.id, label: k.label, order: k.order ?? 100, open: k.open ?? [] })).sort((a, b) => a.order - b.order);
-    let nn: { now: StepLine | null; next: StepLine | null } = { now: null, next: null };
-    for (const ch of chatsOf(w.id).reverse()) { const s = get(ch.agentId); if (!s) continue; const r = nowNext(openJob(s), s.name); if (r.now || r.next) { nn = r; break; } }
+    // Now and Next come from the jobs joined to the work (workJobs.ts), never from whichever chat is attached
+    const { decisions, ...status } = workStatus(w.id);
     const drafts = (db().query("SELECT id FROM works WHERE parent = ? ORDER BY id").all(w.id) as { id: number }[]).map((r) => workHead(r.id, sources)!).filter(Boolean);
-    const answer: ItemsAnswer = { work: workView(w, sources), drafts, sections, items: currentItems(w.id).filter((i) => !tabOnly.has(i.kind)).map(itemView), now: nn.now, next: nn.next, footer: footer(w.id, sources) };
+    const items = [...currentItems(w.id).filter((i) => !tabOnly.has(i.kind)).map(itemView), ...decisions];
+    const answer: ItemsAnswer = { work: workView(w, sources), drafts, sections, items, now: status.now[0] ?? null, next: status.next[0] ?? null, footer: footer(w.id, sources), status };
     return c.json(answer);
   });
 
@@ -161,6 +164,20 @@ export function worksRoutes(api: Hono<Env>) {
     if (!r) return problem(c, 404, "Not Found", "no such reference");
     if (!mayReadRef(r, a.id)) return problem(c, 403, "Forbidden", "this reference was not sent to you and your chat is not in its work");
     return c.json({ ref: r, label: r.label });
+  });
+
+  // a boss (or the director) puts a report's open job on a work: the same join a `work: <id>` on job_open makes
+  api.post("/agentnet/works/:id{[0-9]+}/jobs", async (c) => {
+    const a = agentByToken(bearer(c) ?? "");
+    if (!a) return problem(c, 401, "Unauthorized", "agentnet: unknown or revoked agent token");
+    const wid = Number(c.req.param("id")), b = await body(c), t = typeof b.agent === "string" ? byName(b.agent) : null;
+    if (!t) return bad(c, "agent: the name of a live agent");
+    if (!canAssign(a, t)) return problem(c, 403, "Forbidden", "only the agent's boss or the director puts its job on a work");
+    if (citedWork("", wid) == null) return bad(c, "the work is not an open tracked work");
+    const s = get(t.id), j = s ? openJob(s) : null;
+    if (!s || !j) return bad(c, "the agent has no open job");
+    const joined = joinJob(wid, t.id, t.name, j.id, "cited");
+    return c.json({ work: wid, agent: t.name, job: j.id, joined });
   });
 
   draftRoutes(api);

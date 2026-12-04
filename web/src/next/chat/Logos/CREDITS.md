@@ -37,3 +37,4 @@ Add one: put `connector-<key>.svg` here and list its source below.
 | connector-turkishairlines.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/turkishairlines.svg | CC0-1.0 (Simple Icons) |
 | connector-tradingview.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/tradingview.svg | CC0-1.0 (Simple Icons) |
 | connector-appstore.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/appstore.svg | CC0-1.0 (Simple Icons) |
+| connector-x.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/x.svg | CC0-1.0 (Simple Icons) |

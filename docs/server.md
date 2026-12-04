@@ -28,7 +28,7 @@ browser: pick the folder, copy the command (or press **Start director for me**),
 director connects. The director is the one session you talk to. It starts the other agents.
 
 The first time, Claude Code asks you to trust the folder. If the director stays offline, run
-`tmux attach -t agentnet-director`, choose "Yes, I trust this folder", then press Ctrl-b d.
+`tmux -L agentnet-root attach -t agentnet-root` (every agent has its own tmux server: `tmux -L agentnet-<name> attach -t agentnet-<name>`), choose "Yes, I trust this folder", then press Ctrl-b d.
 
 To try a worker without a director, run
 `bin/agentnet spawn hello-1 --job "say hello" --goal "hello task done and reported" --boot-prompt "Add one task, mark it done, report to your boss."`.

@@ -1,6 +1,6 @@
 # Releasing agentnet
 
-Every merge into `main` is a release. Nobody builds, tags or notarizes by hand.
+Every merge into `main` is a release, built and signed by `release.yml`. When hosted runners fail, devops runs `scripts/release-manual.sh` (it runs the workflow's own commands on the owner's Mac).
 
 | Branch | What lands there | Workflow |
 |---|---|---|
@@ -65,3 +65,13 @@ Without `--push` nothing leaves the machine; with `--push` it pushes the branch 
 1. Create `develop` from `main` on the public repository.
 2. Set `develop` as the default branch, so pull requests go there.
 3. Optional: protect `main` (pull requests only, ci must pass) and allow GitHub Actions to push to it.
+
+## Manual release (hosted runners failed)
+
+`scripts/release-manual.sh [bump|x.y.z] [--publish]` clones public `main` clean, does the version, notes, release commit and
+tag as `release.yml` does, runs the desktop tests, builds, signs with the Developer ID Application identity in the login
+keychain, notarizes and staples (App Store Connect key from `~/.env`: `ASC_KEY_PATH`, `ASC_KEY_ID`, `ASC_ISSUER_ID`), and
+checks the four asset names, `latest-mac.yml`'s version, `codesign --verify --deep --strict` and `spctl` on the dmg's app.
+Without `--publish` it stops with the files copied to `~/projects/agentnet-release-out`. With `--publish` it pushes `main`
+and the tag together, makes the GitHub Release (draft, files, `latest-mac.yml` last, then public) and merges `main` back
+into `develop`. Use `--publish` only with the owner's or root's go. After it, backport `chore(release)` into private main.

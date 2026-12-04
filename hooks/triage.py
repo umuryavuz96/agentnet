@@ -166,7 +166,7 @@ def build_context(p, j):
     return (f"[triage] kind={kind} complexity={j.get('complexity', '?')} risk={j.get('risk', '?')} route={route} role={role}"
             + (f" -> {line}" if line else "")
             + f" | reason: {reason} | RULE: route=team means form a council team per {RULES} "
-              "(do not implement inline; run `agentnet council`, pass soul=<id> to --soul and model to --model); "
+              "(do not implement inline; run `agentnet council`, pass soul=<id> to --soul; the model in this line is a hint only, the spawn router picks the model, never pass --model unless the owner named one); "
               "external means ask the user before sending, publishing or buying"
             # the line lands mid-turn, and after a turn with no tool call only at a later one: say whose it is
             + f" | from agentnet's triage hook, for the message that starts {json.dumps(' '.join(p.split())[:60], ensure_ascii=False)}; "

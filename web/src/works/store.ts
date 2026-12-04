@@ -25,6 +25,8 @@ export const works = reactive({
   content: {} as Record<number, DraftState>,
   suggestions: [] as Suggestion[],
   usage: null as Footer | null,
+  /** when the last list read answered (page 10 "Could not load": "Last read 16:41"), and whether a later read failed */
+  readAt: 0, behind: false,
   /** per work, per changed part ("items", "pictures", "graph", "content"): moves when that part changed, so an open view reads it again */
   rev: {} as Record<number, Record<string, number>>,
   /** works an agent opened while the panel showed something else (owner Q1): their header chip shows a "new" dot until opened */
@@ -36,7 +38,7 @@ export const works = reactive({
 });
 
 export function resetWorks() {
-  reading = null; works.enabled = null; works.list = []; works.byId = {}; works.content = {}; works.suggestions = []; works.usage = null; works.rev = {};
+  reading = null; works.enabled = null; works.list = []; works.byId = {}; works.content = {}; works.suggestions = []; works.usage = null; works.rev = {}; works.readAt = 0; works.behind = false;
   works.fresh = []; works.line = null; works.cite = null; guessed.clear();
 }
 
@@ -51,8 +53,8 @@ export function loadWorks(get: Api = api): Promise<void> {
       const r = await get<WorksList>("v1/panel/works");
       works.list = r.works; if (r.suggestions) works.suggestions = r.suggestions;
       if (r.heads) for (const h of r.heads) putHead(h);
-      works.enabled = true;
-    } catch { if (works.enabled === null) works.enabled = false; /* a later failed read keeps the last list */ }
+      works.enabled = true; works.readAt = Date.now(); works.behind = false;
+    } catch { if (works.enabled === null) works.enabled = false; else works.behind = true; /* a later failed read keeps the last list */ }
   })().finally(() => { reading = null; }));
 }
 
@@ -102,7 +104,7 @@ export function applyWorkEvent(ev: Omit<WorkEvent, "type" | "head"> & { head?: W
   const isNew = !!head && !works.byId[ev.id];
   if (head && !putHead(head)) return; // an older or repeated event
   const row = works.list.find((w) => w.id === ev.id);
-  if (row) row.chip = ev.chip;
+  if (row) { row.chip = ev.chip; if (ev.tabs) row.tabs = ev.tabs; }
   else if (!head || head.kind === "tracked") void loadWorks(get); // a tracked work the list does not have yet
   const r = (works.rev[ev.id] ??= {});
   for (const part of ev.changed) r[part] = (r[part] ?? 0) + 1;

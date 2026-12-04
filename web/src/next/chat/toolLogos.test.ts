@@ -51,6 +51,13 @@ const EDGE: Call[] = [
   ["ls ~/projects/git-tools; grep -rn \"git push\" docs", null],
   ["git add -A && git commit -qm wip && gh pr create --fill", null],
   [mcp("telegram", "reply"), "telegram"],
+  // every server Claude itself makes shows the Claude mark, by rule; a connector Claude hosts keeps its own product's
+  [mcp("claude-artifacts", "read_artifact"), "claude"],
+  [mcp("claude_ai_Claude_Docs", "read"), "claude"],
+  [mcp("claude-code-remote", "send"), "claude"],
+  [mcp("claude_ai_Gmail", "search_threads"), "gmail"],
+  [mcp("claude_ai_Google_Calendar", "list_events"), "googlecalendar"],
+  [mcp("claude-in-chrome", "navigate"), "chrome"],
   [mcp("Gmail", "search_threads"), "gmail"],
   [mcp("Google_Calendar", "list_events"), "googlecalendar"],
   // not a connector, whatever the words say
@@ -74,6 +81,9 @@ describe("tool logos", () => {
   });
   test.each(MCP)("connector: %o", (c, want) => { expect(logo(c).key).toBe(want); });
   test.each(EDGE)("edge: %o", (c, want) => { expect(logo(c).key).toBe(want); });
+  test("a tool row's mark exists as a file for every Claude-made server", () => {
+    for (const server of ["claude-artifacts", "claude_ai_Claude_Docs", "claude-code-remote", "claude_ai_Gmail"]) expect(existsSync(new URL(`./Logos/connector-${logoKey(server)}.svg`, import.meta.url))).toBe(true);
+  });
   test("every command brand has its bundled mark", () => {
     for (const [c, want] of [...SHELL, ...EDGE]) if (want && typeof c === "string") expect(existsSync(new URL(`./Logos/connector-${want}.svg`, import.meta.url))).toBe(true);
   });
