@@ -51,15 +51,14 @@
   --an-pop-fill:rgba(51,51,52,.9);
 
   /* glass (ANGlass, Theme.swift:194-212): white 7 % sheen to (.45,.45), material, dark: 0.75 hairline ink 12 %, light:
-     shadow black 8 % r10 y3. backdrop-filter only comes near the Mac material (docs/desktop-parity.md section 6,
-     limits): the panel tint is set so that, over --an-bg, a panel shows the colour measured in the Mac app's shots
-     (dark #212122, light #f3f3f5). --an-glass-fill is the folded rail icon's tint (Sidebar.swift:583). */
-  --an-glass-fill:rgba(30,30,34,.62);
-  --an-panel-glass:rgba(45,45,46,.62);
+     shadow black 8 % r10 y3. A flat fill at the one glass opacity (--glass-a, ui/tokens.css), no live blur: the panel
+     tint is set so that, over --an-bg, a panel shows the colour measured in the Mac app's shots (dark #212122, light
+     #f3f3f5). --an-glass-fill is the folded rail icon's tint (Sidebar.swift:583), the same glass as --glass. */
+  --an-glass-fill:var(--glass);
+  --an-panel-glass:color-mix(in srgb,#222223 var(--glass-a),transparent);
   --an-glass-sheen:linear-gradient(135deg,rgba(255,255,255,.07) 0%,rgba(255,255,255,0) 45%);
   --an-glass-edge:inset 0 0 0 .75px var(--an-ink-12);
   --an-glass-shadow:0 0 0 0 transparent;
-  --an-glass-blur:blur(28px) saturate(1.6);
 
   /* type (AN.Fonts). SF Pro and SF Mono where the system has them; Chromium may not offer SF Mono by name. */
   --an-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro",system-ui,"Segoe UI",sans-serif;
@@ -167,8 +166,7 @@
   --an-hue-l:34%;
   /* light: the sheets stay near white, so depth reads from the shadow, edge and inset, not from grey */
   --an-sheet-veil:.07; --an-sheet-shadow:14%;
-  --an-glass-fill:rgba(255,255,255,.62);
-  --an-panel-glass:rgba(242,242,244,.62);
+  --an-panel-glass:color-mix(in srgb,#f3f3f5 var(--glass-a),transparent);
   /* Swift strokes nothing in light; the system glass still draws a 1 px outline (#c1c1c3 in the Mac app's shots) */
   --an-glass-edge:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 23%,transparent);
   --an-glass-shadow:0 3px 10px rgba(0,0,0,.08);
@@ -202,10 +200,10 @@
 .an-num{font-family:var(--an-mono);font-variant-numeric:tabular-nums}
 
 /* Glass surfaces (anGlass, anGlassPill, anGlassRound). Radius comes from the user: .an-glass{border-radius:...}. */
-.an-glass{position:relative;background:var(--an-glass-sheen),var(--an-panel-glass);-webkit-backdrop-filter:var(--an-glass-blur);backdrop-filter:var(--an-glass-blur);box-shadow:var(--an-glass-edge),var(--an-glass-shadow);border-radius:var(--an-radius-card)}
+.an-glass{position:relative;background:var(--an-glass-sheen),var(--an-panel-glass);box-shadow:var(--an-glass-edge),var(--an-glass-shadow);border-radius:var(--an-radius-card)}
 .an-glass-pill{border-radius:999px}
 /* a card whose surface is drawn by its growing copy for the length of a size change (chat/motion.ts plate) */
-.an-plated{background:none!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+.an-plated{background:none!important;box-shadow:none!important}
 /* the folded rail's icons keep their own tint and thin ring (Sidebar.swift:576-590) */
 .rail .an-glass{--an-panel-glass:var(--an-glass-fill);--an-glass-edge:inset 0 0 0 .75px var(--an-ink-12)}
 

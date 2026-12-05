@@ -18,16 +18,16 @@ IFS=',' read -ra A <<<"$ANGLES"; IFS=',' read -ra I <<<"$INTEG"
 [ ${#A[@]} -ge 3 ] && [ ${#A[@]} -le 5 ] || echo "warn: council should have 3-5 angles (got ${#A[@]})" >&2
 [ $((${#A[@]} + ${#I[@]} + 1)) -le 8 ] || { echo "error: max 8 agents" >&2; exit 1; }
 
-# rows: name|kind|role(for routing)|angle|scope|novelty|risk
-ROWS=("architect-1|moderator|architect|moderator decision synthesis|4|2|1")
+# rows: name|kind|role(for routing)|angle|risk
+ROWS=("architect-1|moderator|architect|moderator decision synthesis|1")
 # Council members are named after their persona: "mcp-architect=mcp server architecture" gives mcp-architect-1; a bare angle uses its slug.
-for a in "${A[@]}"; do a=$(trim "$a"); nm="${a%%=*}"; [ "$nm" = "$a" ] || a="${a#*=}"; ROWS+=("$(slug "$nm")-1|council|reviewer|$a|2|2|0"); done
-for r in "${I[@]}"; do r=$(slug "$(trim "$r")"); ROWS+=("$r-1|integrator|$r|$r build integrate|3|2|1"); done
+for a in "${A[@]}"; do a=$(trim "$a"); nm="${a%%=*}"; [ "$nm" = "$a" ] || a="${a#*=}"; ROWS+=("$(slug "$nm")-1|council|reviewer|$a|0"); done
+for r in "${I[@]}"; do r=$(slug "$(trim "$r")"); ROWS+=("$r-1|integrator|$r|$r build integrate|1"); done
 
 PLAN=()
 for row in "${ROWS[@]}"; do
-  IFS='|' read -r name kind role need sc nv rk <<<"$row"
-  m=$("$L/pick-model.sh" --role "$role" --scope "$sc" --novelty "$nv" --risk "$rk" --ask "$ASK" --no-log 2>&1 | head -1) || true
+  IFS='|' read -r name kind role need rk <<<"$row"
+  m=$("$L/pick-model.sh" --role "$role" --risk "$rk" --ask "$ASK" --job "$JOB" --goal "$GOAL" --no-log 2>&1 | head -1) || true
   model=$(sed -n 's/.*model=\([a-z]*\).*/\1/p' <<<"$m"); eff=$(sed -n 's/.*effort=\([a-z]*\).*/\1/p' <<<"$m")
   s=$("$L/pick-soul.sh" --role "$role" --ask "$ASK" --need "$need" --agent "$name" --job "$JOB" --no-log 2>/dev/null | head -1) || true
   soul=$(sed -n 's/^soul=\([^ ]*\).*/\1/p' <<<"$s")

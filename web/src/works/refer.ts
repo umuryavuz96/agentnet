@@ -9,7 +9,7 @@ import { loadPanelRef, panelRefPlace } from "../refLookup";
 import { openWork } from "./panel";
 
 type Api = typeof api;
-export interface Held { id: string; label: string; kind: string }
+export interface Held { id: string; label: string; kind: string; /** the chip's kind word (page 10 S21), from the server's kind list */ tag: string }
 /** Held chips per chat (agent name). */
 export const held = reactive<Record<string, Held[]>>({});
 /** The chat a new reference goes to: the one on screen. Set by the chat pane. */
@@ -22,13 +22,19 @@ export function makeForItem(workId: number, i: Pick<ItemView, "id" | "text" | "r
   const target: Record<string, string> = { ...(i.ref.target ?? {}), work: String(workId), line: String(i.id) };
   return q ? { kind: "text", source: "work", workId, target, selector: { type: "quote", exact: q }, label: clip(q) } : { kind: "item", source: "work", workId, target, label: clip(i.text) };
 }
+/** The reference for a row of a draft (a ticket, a checklist line, a table row, the text box): the row (`item`), or the
+ *  selected words in it (`text`). One mark for every kind renderer, read by the one popover (referMenu.ts). */
+export function makeForRow(workId: number, row: string, label: string, quote: string | null): RefMake {
+  const target = { draft: String(workId), row };
+  return quote ? { kind: "text", source: "draft", workId, target, selector: { type: "quote", exact: quote }, label: clip(quote) } : { kind: "item", source: "draft", workId, target, label: clip(label) };
+}
 const clip = (s: string, n = 48) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
 export async function refer(make: RefMake, agent: string | null = referTarget.agent, post: Api = api): Promise<Held | null> {
   if (!agent) { toast("Open a chat first, then refer to this in it."); return null; }
   try {
     const r = await post<RefAnswer>("v1/panel/refs", { body: make });
-    const h: Held = { id: r.ref.id, label: r.label, kind: r.ref.kind };
+    const h: Held = { id: r.ref.id, label: r.label, kind: r.ref.kind, tag: r.tag ?? r.ref.kind };
     const list = (held[agent] ??= []);
     if (!list.some((x) => x.id === h.id)) list.push(h);
     return h;

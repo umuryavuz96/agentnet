@@ -1,23 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { takeLists } from "../../lists";
-import { addBand, askedText, ceilingTile, dotChart, modelRanges, pickWord, stepChart, changes, clamp, compactBody, compactDirty, compactDraft, groups, cutText, hText, ladder, modeSteps, paceRows, picks, roleRows, scoreRows, type Routing } from "./routing";
+import { askedText, ceilingTile, dotChart, modelRanges, pickWord, stepChart, changes, clamp, compactBody, compactDirty, compactDraft, groups, cutText, hText, ladder, modeSteps, paceRows, picks, roleRows, sizeRows, jobRow, type Routing } from "./routing";
 
 // What the server sends as `models` and `efforts` (src/net/routing.ts).
 takeLists({ models: ["haiku", "sonnet", "opus", "fable"], efforts: ["low", "medium", "high", "xhigh", "max"] });
 
+// The limits come from the service (the picker works them out): jobs up to 1.5 h on haiku, the rest on opus.
+const BANDS = [{ max_hours: 1.5, model: "haiku", effort: "low" }, { max_hours: null, model: "opus", effort: "high" }];
 const r = {
   fields: [
-    { path: "bands", group: "Score bands", type: "bands", value: [{ max_score: 3, model: "haiku", effort: "low" }, { max_score: null, model: "opus", effort: "high" }] },
-    { path: "points.scope_step", group: "Scoring", type: "int", value: 2 },
+    { path: "complexity.timeout_s", group: "Job size", type: "int", value: 20 },
     { path: "usage.modes.eco.builder_max_model", group: "Usage modes", type: "enum", value: "sonnet" },
-    { path: "roles.web.writes", group: "Roles", type: "bool", value: true },
-    { path: "roles.web.points", group: "Roles", type: "int", value: 1 },
+    { path: "roles.web.light", group: "Roles", type: "bool", value: false },
   ],
-  mode: { mode: "eco", usagePct: 60, thresholds: { careful: 30, eco: 50, reserve: 90 } },
+  mode: { mode: "eco", usagePct: 60, thresholds: { careful: 30, eco: 50, reserve: 90 }, priority: "balance", bands: BANDS, limits: { balance: BANDS, cost: [{ max_hours: 4, model: "haiku", effort: "low" }, { max_hours: null, model: "opus", effort: "high" }] } },
   decisions: [
-    { ts: "2026-01-01T00:00:00Z", agent: "a", mode: "eco", model: "sonnet", effort: "medium", score: 9, reason: "scope3 risk1" },
-    { ts: "2026-01-01T00:00:01Z", agent: "b", mode: "eco", model: "opus", effort: "high", score: 9, reason: "explicit: opus" },
-    { ts: "2026-01-01T00:00:02Z", agent: "c", mode: "eco", model: "haiku", effort: "low", score: 1, reason: "" },
+    { ts: "2026-01-01T00:00:00Z", agent: "a", mode: "eco", model: "sonnet", effort: "medium", hours: 3, pct: 96, pieces: [{ n: 1, text: "Find the cause.", minutes: 60, time_band: "1-4 h", pct: 70, like: ["swebench_verified: x__y-1 (15 min - 1 hour)"] }, { n: 2, minutes: 120 }], reason: "3h in 2 pieces, priority balance; risk1 web" },
+    { ts: "2026-01-01T00:00:01Z", agent: "b", mode: "eco", model: "opus", effort: "high", hours: 3, reason: "explicit: opus" },
+    { ts: "2026-01-01T00:00:02Z", agent: "c", mode: "eco", model: "haiku", effort: "low", hours: 0.5, reason: "" },
   ],
 } as unknown as Routing;
 
@@ -25,16 +25,31 @@ describe("routing", () => {
   const p = picks(r);
   test("picks: capped, named, kept", () => { expect(p.map((x) => x.tag)).toEqual(["eco capped", "owner asked opus", ""]); });
   test("ladder: top first, struck above the eco ceiling", () => {
-    expect(ladder(r, p).map((x) => [x.range, x.struck, x.n])).toEqual([["4 +", true, 2], ["up to 3", false, 1]]);
+    expect(ladder(r, p).map((x) => [x.range, x.struck, x.n])).toEqual([["1.5 h +", true, 2], ["up to 1.5 h", false, 1]]);
     expect(modeSteps(r.mode).map((s) => s.fill)).toEqual([1, 1, 0.25, 0]);
   });
-  test("score rows from the reason", () => { expect(scoreRows(r, r.decisions[0]).map((x) => x.value)).toEqual(["+4", "+2"]); });
-  test("form: order, changes, limits, bands, roles", () => {
-    expect(groups(r.fields).map(([g]) => g)[0]).toBe("Scoring");
-    expect(changes(r, { "points.scope_step": 2, "roles.web.points": 3 })).toEqual({ "roles.web.points": 3 });
+  test("size rows: one per step the reader estimated, with its place among the public tasks", () => {
+    expect(sizeRows(r.decisions[0]!)).toEqual([{ label: "Step 1: Find the cause.", value: "60 min", place: "1-4 h · larger than 70% of the public tasks", like: ["swebench_verified: x__y-1 (15 min - 1 hour)"] }, { label: "Step 2", value: "120 min", place: "", like: [] }]);
+    expect(sizeRows(r.decisions[2]!)).toEqual([]); // an old log line or a failed reading: no steps
+  });
+  test("job row: hours, band, percentile and 2 examples as text", () => {
+    const d = { ...r.decisions[0]!, time_band: "1-4 h", like: ["a: x (1 h)", "b: y (2 h)"] };
+    expect(jobRow(d)).toEqual({ label: "Job", value: "3 h", place: "1-4 h · larger than 96% of the public tasks", like: ["a: x (1 h)", "b: y (2 h)"] });
+  });
+  test("step chart ticks never sit closer than the label width", () => {
+    const b = [{ max_hours: 0.96, model: "haiku", effort: "low" }, { max_hours: 1.66, model: "sonnet", effort: "low" }, { max_hours: 2.86, model: "sonnet", effort: "high" }, { max_hours: null, model: "opus", effort: "high" }];
+    const t = stepChart({ ...r, mode: { ...r.mode, bands: b } } as unknown as Routing, [])!.ticks;
+    for (let i = 1; i < t.length; i++) expect(t[i]!.x - t[i - 1]!.x).toBeGreaterThanOrEqual(28);
+  });
+  test("a pick is judged by the limits of the priority it ran under", () => {
+    const d = { ...r.decisions[0]!, model: "haiku", effort: "low", priority: "cost" };
+    expect(picks({ ...r, decisions: [d] } as unknown as Routing)[0]!.changed).toBe(false); // 3 h is haiku under cost (limit 4 h)
+  });
+  test("form: order, changes, limits, roles", () => {
+    expect(groups(r.fields).map(([g]) => g)[0]).toBe("Job size");
+    expect(changes(r, { "complexity.timeout_s": 20, "roles.web.light": true })).toEqual({ "roles.web.light": true });
     expect(clamp({ type: "int", min: 0, max: 5 }, 7.4)).toBe(5);
-    expect(addBand(r.fields[0].value)[1]).toEqual({ max_score: 5, model: "opus", effort: "high" });
-    expect(roleRows(r.fields.filter((f) => f.group === "Roles"))[0].fields.map((f) => f.path)).toEqual(["roles.web.points", "roles.web.writes"]);
+    expect(roleRows(r.fields.filter((f) => f.group === "Roles"))[0].fields.map((f) => f.path)).toEqual(["roles.web.light"]);
   });
   test("compact window", () => {
     const c = { default: "300k", roles: { web: "400k" }, min: "100k", max: "1000k" }, d = compactDraft(c);
@@ -53,9 +68,9 @@ describe("routing", () => {
     expect(askedText(p.slice(0, 2))).toBe("Every pick asked for opus high");
   });
   test("charts: ranges, steps with the cap, dots oldest first", () => {
-    expect(modelRanges(r.fields[0]!.value)).toEqual({ haiku: "up to 3", opus: "4 +" });
+    expect(modelRanges(BANDS)).toEqual({ haiku: "up to 1.5 h", opus: "1.5 h +" });
     const s = stepChart(r, p)!;
-    expect(s.ticks.map((t) => t.label)).toEqual(["score 0", "4 +"]);
+    expect(s.ticks.map((t) => t.label)).toEqual(["0 h", "1.5 +"]);
     expect(s.cappedY).toBe(s.rows[0]!.y);
     expect(s.shade!.x).toBeGreaterThan(164);
     const d = dotChart(p);
@@ -68,7 +83,7 @@ describe("routing", () => {
 describe("explicit overrides", () => {
   test("bypassText counts the picks where an explicit model replaced the routed one", async () => {
     const { bypassText } = await import("./routing");
-    const d = (override: string | null) => ({ ts: "t", agent: "a", mode: "normal", model: "sonnet", effort: "high", score: 6, reason: "", override });
+    const d = (override: string | null) => ({ ts: "t", agent: "a", mode: "normal", model: "sonnet", effort: "high", hours: 2, reason: "", override });
     const mk = (...o: (string | null)[]) => picks({ ...r, decisions: o.map(d) } as unknown as Routing);
     expect(bypassText(mk(null, null))).toBe("");
     expect(bypassText(mk("fable -> sonnet", null))).toBe("1 pick bypassed routing with an explicit model");
@@ -76,9 +91,9 @@ describe("explicit overrides", () => {
   });
 });
 
-test("a pick raised by the role floor says so, not that the mode changed it", () => {
-  const d = { ts: "t", agent: "designer-1", mode: "normal", model: "fable", effort: "high", score: 1, reason: "scope1 nov1 risk0 designer+1 expect:normal; role:designer>=fable" };
-  expect(picks({ ...r, decisions: [d] } as unknown as Routing)[0]!.tag).toBe("role floor fable");
+test("a pick raised by the risk floor says so, not that the mode changed it", () => {
+  const d = { ts: "t", agent: "backend-1", mode: "normal", model: "opus", effort: "high", hours: 0.5, reason: "0.5h in 1 piece, priority balance; risk3 backend; floor:risk3>=opus" };
+  expect(picks({ ...r, decisions: [d] } as unknown as Routing)[0]!.tag).toBe("risk floor");
 });
 
 describe("pace ratio on the page", () => {

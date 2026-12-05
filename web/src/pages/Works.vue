@@ -56,6 +56,7 @@ onMounted(() => { void loadWorks(); void loadUsage(); });
           <p v-if="works.enabled === false" class="wk-none"><b>Works are not available.</b> This service does not answer the works routes: update it.</p>
           <p v-else-if="works.enabled && !works.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: when a message names a ticket key, the chat asks "Track ABC-123 as a work?". Answer Yes and it shows here.</p>
           <template v-else>
+            <p v-if="!groups.length" class="wk-empty">None match.</p>
             <section v-for="g in groups" :key="g.id" class="wk-sec" :aria-label="g.label">
               <h2 class="wk-h">{{ g.label }}<b>{{ g.list.length }}</b></h2>
               <p v-if="!g.list.length" class="wk-empty">{{ q ? "None match." : `No ${g.id} works.` }}</p>
@@ -121,7 +122,7 @@ onMounted(() => { void loadWorks(); void loadUsage(); });
 .sx-r.wk-r:focus-visible,.wk-more:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
 .wk-m{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .wk-m b{font:600 14px/20px var(--an-sans);overflow-wrap:anywhere}
-.wk-ln{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;font-size:12.5px;color:var(--an-muted)}
+.wk-ln{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;min-height:21px;font-size:12.5px;color:var(--an-muted)} /* holds its 21 px chip: every row 62 high, the paused one too */
 .wk-ln > *{flex:none;max-width:100%}
 .wk-ln :deep(.agc){margin:0}
 .wk-n{flex:none;width:30px;height:20px;display:flex;align-items:center;gap:6px;font:600 12px var(--an-mono);color:var(--an-pend)}

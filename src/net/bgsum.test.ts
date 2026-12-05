@@ -63,6 +63,7 @@ describe("askClaude (claude stubbed on PATH)", () => {
     writeFileSync(join(dir, "claude"), `#!/bin/sh\necho "$@" > "${dir}/args"\ncat > "${dir}/stdin"\necho '"Waits for the render batch to finish."'\n`);
     chmodSync(join(dir, "claude"), 0o755);
     const old = process.env.PATH; process.env.PATH = `${dir}:${old}`;
+    delete process.env.AGENTNET_CLAUDE_BIN; // the stub is on PATH; test/preload.ts sets the variable again before the next test
     try { expect(await askClaude("until grep -q DONE log; do sleep 1; done")).toBe("Waits for the render batch to finish"); } finally { process.env.PATH = old; }
     expect(readFileSync(join(dir, "args"), "utf8").trim()).toBe("-p --no-session-persistence --model haiku --strict-mcp-config --setting-sources  --disable-slash-commands"); // the empty value after --setting-sources is an empty argument
     expect(readFileSync(join(dir, "stdin"), "utf8")).toContain("until grep -q DONE log");

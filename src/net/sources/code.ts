@@ -107,6 +107,7 @@ export const codeSource: Source = {
   graph: (scope, io) => codeGraph(scope, io),
   refKinds: [{
     id: "code-node",
+    tag: "Code",
     // target: {file, node, line}; the label is "Name file:line"
     fallbackLabel: (r) => r.label || `${r.target.node ?? "code"} ${r.target.file ?? ""}:${r.target.line ?? ""}`,
   }],

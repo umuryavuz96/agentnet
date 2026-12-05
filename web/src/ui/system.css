@@ -30,7 +30,7 @@
 .anv .anv-pill{height:22px;padding:0 9px;gap:6px;font:600 11.5px/1.45 var(--an-sans);letter-spacing:0;background:color-mix(in srgb,currentColor 13%,transparent)}
 
 /* floating over the map: glass capsules (".caps.gl": 36 high; ".cb": 28 high, the current one ink 14 %) */
-.anv .anv-h.ov :is(.seg,.btn,.anv-pill,.anv-wait){-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);border-radius:999px}
+.anv .anv-h.ov :is(.seg,.btn,.anv-pill,.anv-wait){border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);border-radius:999px}
 .anv .anv-h.ov .seg{--an-r:18px;--an-inset:4.75px;border-radius:var(--an-r);height:36px;padding:0 4px;align-items:center;background:var(--glass)}
 .anv .anv-h.ov .seg button{height:28px;min-height:28px;padding:0 10px;border-radius:var(--an-r-in);color:var(--ink)}
 .anv .anv-h.ov .seg button.on{background:color-mix(in srgb,var(--ink) 14%,transparent);box-shadow:none}
@@ -42,11 +42,11 @@
 
 /* the map's own floating controls: the Fit button (a 36 capsule, level with the header) and the Recent strip */
 /* Fit sits on the map bar and chat header line: centered 30px below the window top */
-.anv button:is(.fit,.o3-fit){top:12px;height:36px;padding:0 14px;border:.75px solid var(--glass-b);background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);font:600 13px/1.45 var(--an-sans)}
+.anv button:is(.fit,.o3-fit){top:12px;height:36px;padding:0 14px;border:.75px solid var(--glass-b);background:var(--glass);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);font:600 13px/1.45 var(--an-sans)}
 
 /* corners: the details panel is a side panel (20); a sheet is 26 and glass */
 .ap.side-panel:not(.sheet),.tp.side-panel:not(.sheet){border-radius:20px}
-.tf.tf.tf,.cs.cs.cs:where([role="dialog"]),.mv.mv.mv{--an-r:26px;border:.75px solid var(--glass-b);border-radius:var(--an-r);background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh)}
+.tf.tf.tf,.cs.cs.cs:where([role="dialog"]),.mv.mv.mv{--an-r:26px;border:.75px solid var(--glass-b);border-radius:var(--an-r);background:var(--glass);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh)}
 
 @media (max-width:760px){
   .tf.tf .tf-b button{min-height:44px}

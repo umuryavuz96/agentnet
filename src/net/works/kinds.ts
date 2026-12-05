@@ -32,6 +32,8 @@ export interface KindDef {
   check?: (c: Content) => FieldError[];
   /** a minimal valid open call, sent back with every refusal */
   example: Record<string, unknown> | null;
+  /** the "Your call" buttons when the agent sent no actions (page 10 S12, S13); read live, so a count follows the content */
+  actions?: (c: Content) => { id: string; label: string; primary?: boolean }[];
 }
 
 export const MAX_ITEMS = 60, MAX_ITEM_BYTES = 4096, MAX_ACTIONS = 4, MAX_BODY = 16000;
@@ -43,16 +45,21 @@ const obj = (properties: Record<string, JsonSchema>, required: string[] = []): J
 const id = s("stable item id: 1 to 40 letters, digits, - _ .");
 /** The tool a draft goes to, for its logo (docs/plans/sidekick-architecture.md 15.12): a provider id of the registry. */
 const tool = (): JsonSchema => s("the tool it goes to, for its logo", { enum: PROVIDERS.map((p) => p.id) });
+/** The default buttons: the primary keeps the id "done", so an agent reads one id whatever the kind. */
+const acts = (go: string, ...more: [string, string][]) => [{ id: "done", label: go, primary: true }, ...more.map(([id, label]) => ({ id, label }))];
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 export const KINDS: KindDef[] = [
   { id: "tracked", label: "Work", icon: "target", opens: "owner", content: null, states: ["open", "done", "closed"], labels: { closed: "Paused" }, example: null },
   { id: "tickets", label: "Tickets", icon: "ticket", opens: "agent", states: DRAFT_STATES, labels: { done: "Created" },
     content: obj({ items: list(obj({ id, title: text1("ticket title", 200), description: s("ticket text"), type: s("story, bug, task, ..."), points: { type: "number" }, parent: s("parent key") }, ["title"])),
       meta: obj({ project: s("tracker project key"), tool: tool() }) }, ["items"]),
-    example: { op: "open", kind: "tickets", title: "Sign-in tickets", items: [{ id: "t1", title: "Add the sign-in page" }] } },
+    example: { op: "open", kind: "tickets", title: "Sign-in tickets", items: [{ id: "t1", title: "Add the sign-in page" }] },
+    actions: (c) => acts(`Create ${plural(c.items.length, "ticket")}`, ["change", "Change…"]) },
   { id: "checklist", label: "Checklist", icon: "check", opens: "agent", states: DRAFT_STATES,
     content: obj({ items: list(obj({ id, text: text1("the line", 500), done: { type: "boolean" } }, ["text"])) }, ["items"]),
-    example: { op: "open", kind: "checklist", title: "Release checks", items: [{ id: "c1", text: "Tests pass" }] } },
+    example: { op: "open", kind: "checklist", title: "Release checks", items: [{ id: "c1", text: "Tests pass" }] },
+    actions: () => acts("Approve", ["change", "Change…"]) },
   { id: "table", label: "Table", icon: "table", opens: "agent", states: DRAFT_STATES,
     content: obj({ meta: obj({ columns: { type: "array", minItems: 1, maxItems: 8, items: text1("column name", 60) } }, ["columns"]),
       items: list(obj({ id, cells: { type: "array", items: s() } }, ["cells"])) }, ["meta", "items"]),
@@ -60,14 +67,17 @@ export const KINDS: KindDef[] = [
       const n = Array.isArray(c.meta.columns) ? c.meta.columns.length : 0;
       return c.items.flatMap((r, k) => (Array.isArray(r.cells) && r.cells.length !== n ? [{ path: `items[${k}].cells`, rule: "columns", message: `items[${k}].cells: ${n} cells, one per column` }] : []));
     },
-    example: { op: "open", kind: "table", title: "Ports", meta: { columns: ["Service", "Port"] }, items: [{ id: "r1", cells: ["web", "4100"] }] } },
+    example: { op: "open", kind: "table", title: "Ports", meta: { columns: ["Service", "Port"] }, items: [{ id: "r1", cells: ["web", "4100"] }] },
+    actions: () => acts("Approve", ["change", "Change…"]) },
   { id: "text", label: "Text", icon: "text", opens: "agent", states: DRAFT_STATES, labels: { done: "Sent" },
     content: obj({ body: text1("the text", MAX_BODY), meta: obj({ format: s("what it is", { enum: ["message", "commit", "brief", "post"] }), to: s("who it goes to"), reply: s("the words it answers, quoted above the draft"), limit: { type: "integer", description: "the most characters the place takes" }, tool: tool() }) }, ["body"]),
-    example: { op: "open", kind: "text", title: "Release note", body: "..." } },
+    example: { op: "open", kind: "text", title: "Release note", body: "..." },
+    actions: (c) => acts(c.meta.reply ? "Post reply" : c.meta.format === "post" ? "Post" : c.meta.format === "commit" ? "Commit" : "Send", ["edit", "Edit"], ["another", "Ask for another"]) },
   { id: "review", label: "Review", icon: "review", opens: "agent", states: DRAFT_STATES, labels: { done: "Sent" },
     content: obj({ meta: obj({ pr: text1("the pull request's full address", 300), what: s("what the change does"), why: s("why"), suggested: s("your verdict", { enum: ["comment", "changes", "approve"] }), tool: tool() }, ["pr"]),
       items: list(obj({ id, kind: s("finding kind", { enum: ["bug", "question", "nit"] }), text: text1("the finding"), file: s("path"), line: { type: "integer" } }, ["kind", "text"]), 0, 20) }, ["meta"]),
-    example: { op: "open", kind: "review", title: "Review of the sign-in change", meta: { pr: "https://github.com/o/r/pull/1" }, items: [{ id: "f1", kind: "bug", text: "..." }] } },
+    example: { op: "open", kind: "review", title: "Review of the sign-in change", meta: { pr: "https://github.com/o/r/pull/1" }, items: [{ id: "f1", kind: "bug", text: "..." }] },
+    actions: () => acts("Post review", ["change", "Change…"]) },
 ];
 /** Old kind names the tool still takes. */
 export const KIND_ALIASES: Record<string, string> = { draft: "text" };

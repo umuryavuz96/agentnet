@@ -26,3 +26,8 @@ process.env.AGENTNET_BRAINS_DIR = NO_BRAINS;
 beforeEach(() => { process.env.AGENTNET_BRAINS_DIR ??= NO_BRAINS; });
 // Tests never ask the real Claude Code whether it is signed in; src/net/signin.test.ts turns the check on with a stub claude.
 process.env.AGENTNET_AUTH_CHECK = "0";
+// Tests never call the real Claude CLI for the size of a job (scripts/router-complexity.py reads AGENTNET_CLAUDE_BIN): the reader finds
+// no binary and the picker takes its default tier, unless a test points the variable at its own stub.
+const NO_CLAUDE = "/nonexistent/agentnet-test-claude";
+process.env.AGENTNET_CLAUDE_BIN = NO_CLAUDE;
+beforeEach(() => { process.env.AGENTNET_CLAUDE_BIN ??= NO_CLAUDE; });

@@ -134,7 +134,7 @@ export interface RestartDeps {
   launcher: () => string | null;
 }
 const real: RestartDeps = {
-  tmux: realTmux, pid: directorPid, ppid: parentOf, proc: readProc, cwd: cwdOf, ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(),
+  tmux: realTmux, pid: directorPid, ppid: (p) => parentOf(p), proc: readProc, cwd: (p) => cwdOf(p), ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(),
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };

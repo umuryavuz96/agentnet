@@ -72,8 +72,8 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
 
 <style scoped>
 .tabs{position:relative;z-index:16;display:flex;align-items:center;gap:8px;flex:none;height:var(--an-space-toolbar);min-width:0;container-type:inline-size}
-/* a blurred fade the messages pass under (owner 10291); Chat.vue lets the list run up behind it */
-.tabs::before{content:"";position:absolute;z-index:-1;top:0;left:-20px;right:-20px;height:calc(100% + 28px);background:linear-gradient(var(--an-bg) 35%,color-mix(in srgb,var(--an-bg) 60%,transparent) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);-webkit-mask-image:linear-gradient(var(--an-shade) 55%,transparent);mask-image:linear-gradient(var(--an-shade) 55%,transparent);pointer-events:none}
+/* a fade the messages pass under (owner 10291), solid behind the pill row, no live blur; Chat.vue lets the list run up behind it */
+.tabs::before{content:"";position:absolute;z-index:-1;top:0;left:-20px;right:-20px;height:calc(100% + 28px);background:linear-gradient(var(--an-bg) 60%,color-mix(in srgb,var(--an-bg) 60%,transparent) 85%,transparent);-webkit-mask-image:linear-gradient(var(--an-shade) 75%,transparent);mask-image:linear-gradient(var(--an-shade) 75%,transparent);pointer-events:none}
 .strip{display:flex;align-items:center;gap:2px;min-width:0;height:36px;padding:0 4px;border-radius:999px}
 .row{position:relative;display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
 .tab{display:flex;align-items:center;gap:7px;flex:0 1 auto;height:28px;padding:0 10px 0 4px;border-radius:999px;color:var(--an-muted)}

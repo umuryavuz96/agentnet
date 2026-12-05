@@ -62,7 +62,8 @@ import { gitRun, recordOwned } from "./owned";
 
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 const token = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
-export const NAME_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+import { NAME_RE } from "./agentName";
+export { NAME_RE };
 const NAME = NAME_RE;
 export const BODY_MAX = 16_000, INBOX_BYTES = 40_000, POLL_MAX_S = 25, HOLD_MS = 24 * 3600_000, HOLD_CAP = 100;
 /** After a wake, wait this long before answering the poll so a burst of sends lands as one delivery (one turn, one list). */
@@ -285,11 +286,8 @@ export function startJob(agentId: string, i: { by: string; goal?: string | null;
 }
 /** A pid worth signalling: an integer above 1 (0, 1 and negatives would reach every process of the user). */
 export const goodPid = (x: unknown): number | null => { const n = Number(x); return typeof x !== "boolean" && x !== null && Number.isInteger(n) && n > 1 ? n : null; };
-/** Is `pid` one of `roots` or a descendant of one? `ppid` looks a parent up. */
-export function inTree(pid: number, roots: number[], ppid: (p: number) => number | null): boolean {
-  for (let p: number | null = pid, i = 0; p && p > 1 && i < 32; p = ppid(p), i++) if (roots.includes(p)) return true;
-  return false;
-}
+import { inTree } from "./procTree";
+export { inTree };
 export interface KillDeps { tmux: Tmux; ppid: (p: number) => number | null; signal: (pid: number, sig: string) => void; later: (fn: () => void, ms: number) => void }
 const realKillDeps = (): KillDeps => ({
   tmux: realTmux,
@@ -1015,5 +1013,5 @@ const whoOf = (a: AgentRow): Who => ({ id: a.id, name: a.name, gen: a.gen, kind:
 /** Spawn/plan body to planner input. Numbers may arrive as strings (query params). */
 const planInput = (b: Record<string, unknown>): PlanInput => {
   const n = (x: unknown) => { const v = typeof x === "string" && x.trim() ? Number(x) : x; return typeof v === "number" && Number.isFinite(v) ? v : undefined; };
-  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), scope: n(b.scope), novelty: n(b.novelty), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief) };
+  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal) };
 };

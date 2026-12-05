@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# spawn-agent.sh <name|@role> [--project DIR] [--model ID] [--brain NAME] [--scope 1-5] [--novelty 1-3] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--boss NAME]
+# spawn-agent.sh <name|@role> [--project DIR] [--model ID] [--brain NAME] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--boss NAME]
 #                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--account ID] [--standing] [--print-boot] [--permission-mode MODE]
 # agentnet's spawner. Registers the agent with agentnet (POST /agentnet/spawn -> 0600 token file), then starts
 # claude in a DETACHED tmux session agentnet-<name> with --plugin-dir plugin. Brain + house rules go in via
 # --append-system-prompt-file. The brain is --brain, else the service maps the role to one (AGENTNET_BRAINS_DIR, default ~/.agents/brains;
-# no index.json there = no brain). The soul catalog is switched off (--soul is ignored with a warning). Without --model the SERVICE picks it (and the effort) from --scope/--novelty/--risk/--need/--ask
-# (defaults 2/2/1) and refuses in reserve mode; the audit line is printed and kept on the agent record. Despawn: agentnet despawn <name> or POST /agentnet/despawn.
+# no index.json there = no brain). The soul catalog is switched off (--soul is ignored with a warning). Without --model the SERVICE picks it (and the effort) from the size of the job: it reads --brief, or --job and --goal, and estimates
+# the hours (docs/model-routing.md); --risk sets a floor, --ask can name a model. It refuses in reserve mode; the audit line is printed and kept on the agent record. Despawn: agentnet despawn <name> or POST /agentnet/despawn.
 # The brief (--brief, else the first BRIEF*.md file named in the boot prompt) gives the agent its plan: the service turns the numbered lines of its `## Steps`
 # section into the plan (at most 7; --max-steps up to 12 for a long recipe). The project is --project, else the repo of the brief, else the current folder,
 # and the git top level when it is in a repo. With no --project and no brief, a current folder outside any repo is refused unless --project-ok.
@@ -17,15 +17,14 @@ die() { echo "spawn-agent: $*" >&2; exit 1; }
 NAME=$1; shift; ROLE=""
 if [ "${NAME#@}" != "$NAME" ]; then ROLE="${NAME#@}"; NAME=""; fi   # @role: the service picks the number
 case "$NAME$ROLE" in ''|*[!a-z0-9-]*|-*) die "name must be lowercase letters, digits, dashes: $NAME$ROLE" ;; esac
-PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" SCOPE="" NOVELTY="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}"
+PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT="${2:?--project needs a path}"; PROJECT_SET=1; shift 2 ;;
     --model) MODEL_ID="${2:?--model needs an id}"; shift 2 ;;
     --brain) BRAIN="${2:?--brain needs a brain name}"; shift 2 ;;
     --soul) echo "spawn-agent: WARNING --soul $2 ignored: the soul catalog is switched off, agents start from a brain (--brain <name>)" >&2; shift 2 ;;
-    --scope) SCOPE="${2:?--scope needs 1-5}"; shift 2 ;;
-    --novelty) NOVELTY="${2:?--novelty needs 1-3}"; shift 2 ;;
+    --scope|--novelty) shift 2 ;;   # not read: the job's hours pick the model (kept so a caller of the old score does not fail)
     --risk) RISK="${2:?--risk needs 0-3}"; shift 2 ;;
     --need) NEED="${2:?--need needs words}"; shift 2 ;;
     --ask) ASK="${2:?--ask needs a text}"; shift 2 ;;
@@ -92,8 +91,9 @@ AUTH=(); if [ -n "${AGENTNET_ROOT_TOKEN_FILE:-}" ] && [ -r "$AGENTNET_ROOT_TOKEN
 [ -n "$JOB" ] || JOB="(no job given)"
 
 # Register with agentnet
-BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"scope":i(a[8]),"novelty":i(a[9]),"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "$SCOPE" "$NOVELTY" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE")"
-RESP="$(curl -s -m 5 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/spawn" -d "$BODY")" \
+BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "" "" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE")"
+# -m 30: the service reads the size of the job before it answers (complexity.timeout_s, 25 s at most)
+RESP="$(curl -s -m 30 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/spawn" -d "$BODY")" \
   || die "service not answering at $URL (is agentnet running? try: agentnet status)"
 TOKEN_FILE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("token_file",""))' 2>/dev/null || true)"
 [ -n "$TOKEN_FILE" ] || die "spawn refused: $RESP"

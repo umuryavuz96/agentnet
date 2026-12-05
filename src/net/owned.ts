@@ -109,22 +109,25 @@ export type OwnedKind = keyof typeof OWNED_KINDS;
 const busy = (p: string, open: string[]) => { const r = real(p); return open.some((o) => o === r || o.startsWith(r + sep) || o === p || o.startsWith(p + sep)); };
 export interface GcResult { removed: { kind: OwnedKind; path: string; agent: string }[]; listed: { kind: OwnedKind; path: string; agent: string; why: string; first: boolean }[]; kept: number; failed: { path: string; error: string }[] }
 /** The one cleanup path: every row not yet removed, decided by its kind's entry. A path some process holds is never removed. */
-export function gcOwned(d: OwnedDeps, now = Date.now()): GcResult {
+/** `dry`: decide and report only; nothing is removed and no row changes. */
+export function gcOwned(d: OwnedDeps, now = Date.now(), dry = false): GcResult {
   const rows = db().query("SELECT * FROM owned WHERE removed_at IS NULL ORDER BY id").all() as OwnedRow[];
   const res: GcResult = { removed: [], listed: [], kept: 0, failed: [] };
+  const write = (sql: string, params: (string | number)[]) => { if (!dry) db().run(sql, params); };
   let open: string[] | null = null;
   for (const r of rows) {
     const k = OWNED_KINDS[r.kind]; if (!k) { res.kept++; continue; }
     const v = k.decide(r, d, now);
-    if ("gone" in v) { db().run("UPDATE owned SET removed_at = ?, note = ? WHERE id = ?", [now, "already gone", r.id]); continue; }
+    if ("gone" in v) { write("UPDATE owned SET removed_at = ?, note = ? WHERE id = ?", [now, "already gone", r.id]); continue; }
     if ("keep" in v) { res.kept++; continue; }
-    if ("list" in v) { res.listed.push({ kind: r.kind, path: r.path, agent: r.agent, why: v.list, first: r.listed_at == null }); if (r.listed_at == null) db().run("UPDATE owned SET listed_at = ? WHERE id = ?", [now, r.id]); continue; }
+    if ("list" in v) { res.listed.push({ kind: r.kind, path: r.path, agent: r.agent, why: v.list, first: r.listed_at == null }); if (r.listed_at == null) write("UPDATE owned SET listed_at = ? WHERE id = ?", [now, r.id]); continue; }
     open ??= d.openPaths();
     if (busy(r.path, open)) { res.kept++; continue; }
-    try { k.remove(r, d); db().run("UPDATE owned SET removed_at = ?, note = ? WHERE id = ?", [now, "removed", r.id]); res.removed.push({ kind: r.kind, path: r.path, agent: r.agent }); }
+    if (dry) { res.removed.push({ kind: r.kind, path: r.path, agent: r.agent }); continue; }
+    try { k.remove(r, d); write("UPDATE owned SET removed_at = ?, note = ? WHERE id = ?", [now, "removed", r.id]); res.removed.push({ kind: r.kind, path: r.path, agent: r.agent }); }
     catch (e) { res.failed.push({ path: r.path, error: (e as Error).message }); }
   }
-  if (res.removed.length || res.failed.length) logEvent("info", "owned gc", { removed: res.removed.length, listed: res.listed.length, failed: res.failed.length });
+  if (!dry && (res.removed.length || res.failed.length)) logEvent("info", "owned gc", { removed: res.removed.length, listed: res.listed.length, failed: res.failed.length });
   return res;
 }
 
@@ -143,12 +146,12 @@ export function realOwnedDeps(liveSessions: () => Set<string>, underTest: () => 
 }
 
 /** One gc run on the real machine; a worktree listed for the first time is told to root once (`tell`). */
-export async function runOwnedGc(now = Date.now()): Promise<GcResult> {
+export async function runOwnedGc(now = Date.now(), dry = false): Promise<GcResult> {
   const { all } = await import("./store"), { underTest } = await import("./windows");
   const live = () => new Set(all().filter((s) => s.life !== "gone" && s.life !== "failed" && s.session).map((s) => s.session!));
-  const res = gcOwned(realOwnedDeps(live, underTest), now);
+  const res = gcOwned(realOwnedDeps(live, underTest), now, dry);
   const fresh = res.listed.filter((l) => l.first);
-  if (fresh.length) {
+  if (fresh.length && !dry) {
     const { toRoot } = await import("./finish");
     toRoot(`Left by finished agents and not removed (owned.ts lists, never deletes these):\n${fresh.map((l) => `- ${l.path} (${l.agent}): ${l.why}`).join("\n")}`, `${fresh.length} old worktree${fresh.length > 1 ? "s" : ""} to look at`);
   }

@@ -95,8 +95,13 @@ const runOf = (r: Row, status: Status): DraftRun | null => {
   return run && state ? { action: run.action, label: run.label, note: run.note ?? null, at: run.at, state } : null;
 };
 const chipOf = (refId: string | null, title: string) => (refId ? `:ref[${refId} ${title.replace(/[[\]\s]+/g, " ").trim() || "draft"}]` : null);
+/** The agent's buttons, else the kind's defaults for the content as it is now (a ticket count follows a removed ticket). */
+function actionsNow(r: Row): DraftAction[] {
+  const own = JSON.parse(r.actions_json) as DraftAction[];
+  return own.length ? own : kindById(r.kind)?.actions?.(contentOfRow(r)) ?? [];
+}
 function stateOf(r: Row, h: WorkHead): DraftState {
-  return { id: r.work_id, agent: r.agent, kind: r.kind, title: h.title, meta: JSON.parse(r.meta_json), items: JSON.parse(r.items_json), body: r.body, actions: JSON.parse(r.actions_json),
+  return { id: r.work_id, agent: r.agent, kind: r.kind, title: h.title, meta: JSON.parse(r.meta_json), items: JSON.parse(r.items_json), body: r.body, actions: actionsNow(r),
     run: runOf(r, h.status), status: h.status, state: ENDED.includes(h.status) ? "closed" : "open", rev: h.rev, edits: r.edits, at: r.at, parent: h.parent, chip: chipOf(r.ref_id, h.title) };
 }
 export const draftById = (id: number): DraftState | null => { const r = rowOf(id), h = r ? workHead(id) : null; return r && h ? stateOf(r, h) : null; };
@@ -129,7 +134,7 @@ function finish(id: number, to: Status | null, by: "owner" | "agent", reason: st
 function actionsOf(v: unknown): DraftAction[] {
   const list = Array.isArray(v) ? v : [];
   const out = list.slice(0, MAX_ACTIONS).flatMap((a): DraftAction[] => (rec(a) && typeof a.id === "string" && ID.test(a.id) && str(a.label, 40) ? [{ id: a.id, label: str(a.label, 40)!, ...(a.primary ? { primary: true } : {}) }] : []));
-  return out.length ? out : [{ id: "done", label: "Looks good", primary: true }];
+  return out; // none: the kind's own buttons, read live (stateOf)
 }
 
 /** The tracked work a new draft belongs to: the one tracked work of its chat, else none. */
