@@ -15,6 +15,7 @@ const CHANNEL = "agentnet:service";
 const START_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 15_000;
 const WATCH_MS = 3_000;
+const WATCH_BACK_MS = 30_000; // no window of the app in front: each look starts a launchctl process, so it looks less often
 const TAIL_LINES = 12;
 const TAIL_BYTES = 8_192;
 
@@ -203,7 +204,7 @@ function createService({
     if (wasRunning && !held && now.state === "stopped") onDown(tail());
     wasRunning = now.state === "running";
   }
-  const watch = (every = WATCH_MS) => { clearInterval(timer); timer = setInterval(() => void tick().catch(() => {}), every); };
+  const watch = (front = true) => { clearInterval(timer); timer = setInterval(() => void tick().catch(() => {}), front ? WATCH_MS : WATCH_BACK_MS); };
   const unwatch = () => clearInterval(timer);
   const resume = () => { held = false; };
 

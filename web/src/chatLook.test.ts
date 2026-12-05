@@ -20,6 +20,6 @@ describe("chat tables", () => {
 
 describe("chat feed", () => {
   test("no row in the feed has a live backdrop filter", () => {
-    expect(read("./next/chat/Feed.vue")).toContain(".list :deep(.an-glass){-webkit-backdrop-filter:none;backdrop-filter:none}");
+    expect(read("./next/chat/Feed.vue")).not.toMatch(/backdrop-?filter/i); // no glass has one any more: noLiveBlur.test.ts
   });
 });

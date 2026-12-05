@@ -6,7 +6,9 @@ import { computed } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import Tile from "../Tile.vue";
 import { connectorName } from "../../../next/chat/toolText";
-import { changed, moveKey, refer, revert, str, ticketTags as tags } from "./edit";
+import { changed, moveKey, revert, str, ticketTags as tags } from "./edit";
+import { makeForRow } from "../../../works/refer";
+import { vRefer } from "../../../works/referMenu";
 import type { KindEmits, KindProps } from "./types";
 
 const props = defineProps<KindProps>();
@@ -25,7 +27,7 @@ const count = (n: number) => `${n} ${n === 1 ? "ticket" : "tickets"}`;
 <template>
   <Tile :label="`To create${tool ? ` in ${tool}` : ''}`" :count="items.length" class="kr" data-kind="tickets" :title="project ? `Project ${project}` : undefined">
     <TransitionGroup tag="ol" name="kr" class="sk-ls kr-list" :aria-label="count(items.length)">
-      <li v-for="(t, i) in items" :key="t.id" class="kr-row" data-row :data-refer="refer(str(t.title), str(t.description) || undefined)" @keydown="move(t.id, i, $event)">
+      <li v-for="(t, i) in items" :key="t.id" class="kr-row" data-row v-refer="(q: string | null) => makeForRow(head.id, t.id, str(t.title), q)" @keydown="move(t.id, i, $event)">
         <div class="kr-main">
           <div class="kr-line">
             <input class="kr-in kr-strong" :value="str(t.title)" :readonly="locked" maxlength="200" :aria-label="`Ticket ${i + 1} title`" @change="save(t.id, 'title', str(t.title), $event)" @keydown.enter="($event.target as HTMLInputElement).blur()" @keydown.esc="revert($event, str(t.title))" />

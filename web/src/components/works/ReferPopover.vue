@@ -4,14 +4,14 @@
 // holds the reference's chip above the composer; a mark's own entries follow. Esc closes it first (before the panel), and
 // focus goes back to where it was. It sits on <body>, above sticky headers, and stays inside the window.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { REFER_LABEL, closeRefer, markAt, referMenu, referNow, showRefer } from "../../works/referMenu";
+import { LINK_LABEL, REFER_LABEL, SOURCE_LABEL, closeRefer, copyLinkNow, hasSource, markAt, openSourceNow, referMenu, referNow, showRefer } from "../../works/referMenu";
 
 const props = defineProps<{ root: HTMLElement | null }>();
 const el = ref<HTMLElement | null>(null);
 const W = 260, H = 36;
 const extra = computed(() => referMenu.mark?.extra?.() ?? []);
 const at = computed(() => {
-  const h = H * (1 + extra.value.length) + 8;
+  const h = H * (3 + extra.value.length) + 8;
   return { left: `${Math.max(8, Math.min(referMenu.x, innerWidth - W - 8))}px`, top: `${Math.max(8, Math.min(referMenu.y, innerHeight - h - 8))}px` };
 });
 
@@ -24,6 +24,8 @@ function quoteIn(inside: Element): string | null {
   const t = s.toString().trim();
   return t.length >= 2 ? t : null;
 }
+/** A right press on a marked row must not focus its field: the row's edit mode stays on a left click (page 10 S21). */
+function onDown(e: MouseEvent) { if (e.button === 2 && markAt(e.target as Element)) e.preventDefault(); }
 function onContext(e: MouseEvent) {
   const m = markAt(e.target as Element);
   if (!m) return;
@@ -51,9 +53,9 @@ function onUp(e: MouseEvent) {
 }
 let bound: HTMLElement | null = null;
 const bind = (r: HTMLElement | null) => {
-  bound?.removeEventListener("contextmenu", onContext); bound?.removeEventListener("keydown", onKey); bound?.removeEventListener("mouseup", onUp);
+  bound?.removeEventListener("contextmenu", onContext); bound?.removeEventListener("keydown", onKey); bound?.removeEventListener("mouseup", onUp); bound?.removeEventListener("mousedown", onDown);
   bound = r;
-  r?.addEventListener("contextmenu", onContext); r?.addEventListener("keydown", onKey); r?.addEventListener("mouseup", onUp);
+  r?.addEventListener("contextmenu", onContext); r?.addEventListener("keydown", onKey); r?.addEventListener("mouseup", onUp); r?.addEventListener("mousedown", onDown);
 };
 watch(() => props.root, bind, { immediate: true });
 
@@ -77,6 +79,8 @@ function run(fn: () => void) { closeRefer(); fn(); }
     <Transition name="skm-pop">
       <div v-if="referMenu.open" ref="el" class="skm" data-sidekick-refer role="menu" :aria-label="REFER_LABEL" :style="at" @keydown.down.prevent="move($event, 1)" @keydown.up.prevent="move($event, -1)" @keydown.tab.prevent="closeRefer()">
         <button type="button" role="menuitem" class="cur" @click="referNow()"><span class="l">{{ REFER_LABEL }}</span><kbd>⇧⌘R</kbd></button>
+        <button type="button" role="menuitem" @click="copyLinkNow()"><span class="l">{{ LINK_LABEL }}</span></button>
+        <button type="button" role="menuitem" :disabled="!hasSource()" :title="hasSource() ? undefined : 'This has no chat message behind it'" @click="openSourceNow()"><span class="l">{{ SOURCE_LABEL }}</span></button>
         <button v-for="x in extra" :key="x.label" type="button" role="menuitem" @click="run(x.run)"><span class="l">{{ x.label }}</span></button>
       </div>
     </Transition>
@@ -88,6 +92,7 @@ function run(fn: () => void) { closeRefer(); fn(); }
 .skm{position:fixed;z-index:1000;display:flex;flex-direction:column;width:260px;padding:6px;border-radius:14px;background:var(--tile-hi);box-shadow:0 18px 50px rgba(0,0,0,.6);transform-origin:top left}
 .skm button{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:var(--ink);font:500 13.5px/1 var(--body);text-align:left;cursor:pointer}
 .skm .l{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skm button:disabled{color:var(--muted);cursor:default}
 .skm kbd{flex:none;font:400 12.5px var(--body);color:var(--muted)}
 .skm button:hover,.skm button:focus-visible,.skm:not(:focus-within) button.cur{background:color-mix(in srgb,var(--ink) 11%,transparent);outline:none}
 .skm-pop-enter-active,.skm-pop-leave-active{transition:opacity .14s var(--ease),transform .14s var(--ease)}

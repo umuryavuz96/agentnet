@@ -35,4 +35,12 @@ describe("ambient motion", () => {
     queue.shift()!(2000); // the tick already due draws nothing and does not ask again
     expect(asked).toBe(2);
   });
+  test("the working line rests while it is hidden, and its net mark moves by transform and opacity only", () => {
+    const line = readFileSync(join(import.meta.dir, "next/chat/WorkingLine.vue"), "utf8");
+    expect(line).toContain(".wk.rest .words,.wk.rest :deep(.net *){animation-play-state:paused}");
+    // an SVG child that animates `translate`, `rotate` or `scale` as its own property stays on the main thread
+    const frames = readFileSync(join(import.meta.dir, "next/chat/NetMark.vue"), "utf8").split("\n").filter((l) => l.startsWith("@keyframes"));
+    expect(frames.length).toBe(5);
+    for (const f of frames) expect(f.replace(/@keyframes \w+/, "").match(/[{;]\s*([a-z-]+):/g)!.every((d) => /transform|opacity/.test(d))).toBe(true);
+  });
 });

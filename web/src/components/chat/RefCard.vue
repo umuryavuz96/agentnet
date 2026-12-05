@@ -126,7 +126,7 @@ const paths = (name: "git-branch" | "git-commit-horizontal") => iconPaths(name);
 <style scoped>
 /* canvas ".hvc": a glass card 340 wide, 16 corner */
 .rfc{position:fixed;z-index:1100;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;width:340px;max-width:calc(100vw - 16px);min-height:152px;padding:12px 14px;border:.75px solid var(--glass-b);border-radius:16px;
-  background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(1.8);backdrop-filter:blur(28px) saturate(1.8);color:var(--ink);font:400 13px/1.45 var(--an-sans);box-shadow:0 18px 48px rgba(0,0,0,.45),0 2px 8px rgba(0,0,0,.25)}
+  background:var(--glass);color:var(--ink);font:400 13px/1.45 var(--an-sans);box-shadow:0 18px 48px rgba(0,0,0,.45),0 2px 8px rgba(0,0,0,.25)}
 :root[data-theme="light"] .rfc{box-shadow:0 18px 48px rgba(22,22,26,.18),0 2px 8px rgba(22,22,26,.1)}
 .rfc p{min-width:0;margin:0;overflow-wrap:anywhere}
 .rfc.low{min-height:0}

@@ -1,5 +1,5 @@
-// Spawn-time routing: picks model + effort when the caller gave none. One place: it runs scripts/pick-model.sh (the rubric lives
-// there and in model-routing.json; no second copy), which logs each pick itself. Personas come from brains (brains.ts), not from here:
+// Spawn-time routing: picks model + effort when the caller gave none. One place: it runs scripts/pick-model.sh (the job's hours pick
+// the model; the rules live there and in model-routing.json; no second copy), which logs each pick itself. Personas come from brains (brains.ts), not from here:
 // the soul catalog picker (pick-soul.sh) is switched off.
 import { join } from "node:path";
 import { MODELS, SCRIPTS, usageMode } from "./routing";
@@ -7,7 +7,7 @@ import { brainRole, isDefaultBrain } from "./brains";
 import { briefFacts, readBrief } from "./briefFacts";
 import { inferRole, placementConfig } from "./placement";
 
-export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; ask?: string; need?: string; scope?: number; novelty?: number; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string }
+export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string }
 export interface Routed { model?: string; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation. */
 export class RouteBlocked extends Error {}
@@ -35,13 +35,13 @@ export function roleCandidates(name: string, brain?: string, job?: string): stri
   return [...new Set(out)];
 }
 
-/** Defaults scope 2, novelty 2, risk 1, or the brief's facts. An explicit model/effort always wins (a soul is passed through untouched); the picker still runs so reserve mode can refuse. A name that is no role falls back along roleCandidates; a missing picker leaves the spawn unrouted (never an error). */
+/** Risk and ask default to the brief's facts (risk 1 without a brief); the picker reads the size of the job from the brief, or from the job and goal text. An explicit model/effort always wins (a soul is passed through untouched); the picker still runs so reserve mode can refuse. A name that is no role falls back along roleCandidates; a missing picker leaves the spawn unrouted (never an error). */
 export async function routeSpawn(i: RouteInput): Promise<Routed> {
   const res: Routed = { model: i.model, effort: i.effort, soul: i.soul, audit: null, warnings: [] };
-  // No scope/novelty/risk/ask given: read them from the brief (an explicit value still wins, field by field).
-  const md = i.scope == null || i.novelty == null || i.risk == null || !i.ask ? readBrief(i.brief) : "";
+  // No risk/ask given: read them from the brief (an explicit value still wins, field by field).
+  const md = i.risk == null || !i.ask ? readBrief(i.brief) : "";
   const bf = md ? briefFacts(md) : null;
-  const scope = i.scope ?? bf?.scope, novelty = i.novelty ?? bf?.novelty, risk = i.risk ?? bf?.risk, ask = i.ask || bf?.ask;
+  const risk = i.risk ?? bf?.risk, ask = i.ask || bf?.ask;
   // A full model id (claude-fable-5-2) counts as its alias, so the picker logs it and warns when it overrides the routed model.
   const explicit = MODELS.find((m) => i.model === m || (i.model ?? "").includes(m));
   const lines: string[] = [];
@@ -54,8 +54,8 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     m = await pick(role);
     if (!(m.code === 1 && m.err.includes("unknown role"))) break;
   }
-  async function pick(role: string) { return run("pick-model.sh", ["--role", role, "--scope", String(clamp(scope, 1, 5, 2)), "--novelty", String(clamp(novelty, 1, 3, 2)), "--risk", String(clamp(risk, 0, 3, 1)),
-    "--ask", ask ?? "", "--job", i.job ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(u === null ? [] : ["--windows", u]), ...(i.noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : [])]); }
+  async function pick(role: string) { return run("pick-model.sh", ["--role", role, "--risk", String(clamp(risk, 0, 3, 1)),
+    "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(u === null ? [] : ["--windows", u]), ...(i.noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : [])]); }
   if (m.code === 2) throw new RouteBlocked(`usage reserve: ${m.err.split("\n").find((l) => l.startsWith("BLOCKED")) ?? m.out}`);
   if (m.code === 0 && m.out.startsWith("mode=")) {
     lines.push(m.out);

@@ -34,7 +34,7 @@ const name = computed(() => `Sidekick${badge.value ? `, ${badge.value} open` : "
 <style scoped>
 .skb{position:relative;display:inline-grid;flex:none}
 /* page 10 "Button and pick-up": a 36 px round at 8 % ink, 22 % when Sidekick is open; no glass */
-.skb :deep(.round.an-glass){padding:0;background:color-mix(in srgb,var(--ink) 8%,transparent);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;transition:background .14s}
+.skb :deep(.round.an-glass){padding:0;background:color-mix(in srgb,var(--ink) 8%,transparent);box-shadow:none;transition:background .14s}
 .skb :deep(.round.an-glass:hover){background:color-mix(in srgb,var(--ink) 14%,transparent)}
 .skb :deep(.round.an-glass[aria-pressed="true"]){background:color-mix(in srgb,var(--ink) 22%,transparent)}
 .skb :deep(.round.an-glass span){background:none}

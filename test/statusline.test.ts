@@ -69,7 +69,7 @@ describe("agentnet-statusline.py", () => {
     const REPO = resolve(import.meta.dir, ".."), env = { PATH: process.env.PATH!, HOME: tmp(), AGENTNET_HOME: h, AGENTNET_USAGE_FILE: fileOf(h) };
     const guard = Bun.spawnSync(["python3", join(REPO, "hooks", "usage-guard.py")], { stdin: new TextEncoder().encode(JSON.stringify({ tool_name: "Agent", tool_input: {} })), env });
     expect([guard.exitCode, guard.stderr.toString().includes("99%")]).toEqual([2, true]);
-    const pick = Bun.spawnSync([join(REPO, "scripts", "pick-model.sh"), "--role", "backend-1", "--scope", "3", "--novelty", "2", "--risk", "1", "--no-log"], { env });
+    const pick = Bun.spawnSync([join(REPO, "scripts", "pick-model.sh"), "--role", "backend-1", "--risk", "1", "--no-log"], { env });
     expect(pick.stdout.toString() + pick.stderr.toString()).toContain("reserve");
   });
   test("a usage file that is a symlink belongs to another app and is left alone", () => {

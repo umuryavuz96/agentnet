@@ -93,7 +93,7 @@ personas that debate the job, plus one or two builders. It runs the team over ag
 despawns it.
 
 A hook triages each message (through your logged-in Claude Code, no API key) and tells the director which way to go. Install it with `bin/agentnet install-hooks`.
-Every spawn picks its own model, effort and persona when you do not name them (`agentnet spawn --scope --novelty --risk --need --ask`,
+Every spawn picks its own model, effort and persona when you do not name them (`agentnet spawn --brief --risk --need --ask`,
 or the same fields on the MCP `spawn` tool). The agent's card shows why. In reserve mode the spawn is refused.
 Every new agent and team needs a `goal`: what done looks like (`--goal TEXT`; 8+ characters, else 422). The panel shows it and hints "Goal reached? Review and close" once all tasks are done and the agent has been idle over 10 minutes. `AGENTNET_REQUIRE_GOAL=0` turns the rule off.
 Plan a team with `bin/agentnet council`. The full setup is in [docs/director.md](director.md).

@@ -47,7 +47,7 @@ describe("kind renderers", () => {
       const html = await draw(k);
       expect(rows(html)).toBeGreaterThan(0);
       expect(html).toContain(`data-kind="${k}"`);
-      expect(html).toContain("data-refer=");
+      expect(html).toMatch(/ data-refer[ >]/); // the one refer mark (v-refer), read by the popover
     });
   }
   test("the fixture's words are on screen", async () => {

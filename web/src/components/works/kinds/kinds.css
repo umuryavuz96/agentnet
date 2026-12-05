@@ -52,3 +52,6 @@
 .sk-t .kr-x{margin:0 -8px 0 4px}
 .sk-t[data-kind="tickets"] .kr-x{position:absolute;top:50%;right:-6px;margin:0;transform:translateY(-50%);background:var(--tile)}
 .sk-t[data-kind="tickets"] .kr-x:hover{background:color-mix(in srgb,var(--ink) 12%,var(--tile))}
+/* while × shows (hover, edit mode, touch), the line keeps its room, so × never covers the type ("Task · 2 pt" stays whole) */
+.sk-t[data-kind="tickets"] .kr-row:is(:hover,:focus-within) .kr-line{padding-right:28px}
+@media (hover:none){.sk-t[data-kind="tickets"] .kr-line{padding-right:28px}}

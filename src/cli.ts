@@ -28,7 +28,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   init [dir] [--start]      first run: check the setup, print the command that starts the director; --start runs it in tmux
   discipline [--day [YYYY-MM-DD]] [--json]   task discipline score per agent and per day; --day also writes the daily snapshot
   metrics [--weeks N] [--tasks] [--json]   closed jobs per kind of work and week: wall time, cost, rework, owner rounds, owner caught it
-  gc [--json]                       remove what finished jobs left on disk when safe (merged clean worktrees, old scratchpads); list the rest
+  gc [--dry-run] [--json]           remove what finished jobs left on disk when safe (merged clean worktrees, old scratchpads); list the rest
   pick --role <role>        pick a line of the role by Thompson sampling (or the rubric fallback under 5 graded jobs); logged with its probability
   lines import [--apply]                    make a line (lines/<name>, self v1 = its soul) for every agent name; a dry run unless --apply
   doctor                    check bun, tmux, claude, python3, data folder, service
@@ -101,11 +101,11 @@ async function planSpawn(args: string[]): Promise<number> {
   const body: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i += 2) {
     const k = args[i]?.replace(/^--/, ""), v = args[i + 1];
-    if (!k || v === undefined || !["permission-mode", "job", "project", "role", "name", "boss", "team", "model", "effort", "soul", "scope", "novelty", "risk", "need", "ask", "goal"].includes(k)) { console.error("usage: agentnet plan-spawn --job TEXT [--project DIR] [--role R] [--name N] [--boss B] [--team ID] [--model M] [--effort E] [--soul S] [--scope 1-5] [--novelty 1-3] [--risk 0-3] [--need WORDS] [--ask TEXT] [--permission-mode MODE]"); return 2; }
-    body[k === "permission-mode" ? "permissionMode" : k] = ["scope", "novelty", "risk"].includes(k) ? Number(v) : k === "project" ? resolve(tilde(v)) : v;
+    if (!k || v === undefined || !["permission-mode", "job", "project", "role", "name", "boss", "team", "model", "effort", "soul", "risk", "need", "ask", "goal"].includes(k)) { console.error("usage: agentnet plan-spawn --job TEXT [--goal TEXT] [--project DIR] [--role R] [--name N] [--boss B] [--team ID] [--model M] [--effort E] [--soul S] [--risk 0-3] [--need WORDS] [--ask TEXT] [--permission-mode MODE]"); return 2; }
+    body[k === "permission-mode" ? "permissionMode" : k] = k === "risk" ? Number(v) : k === "project" ? resolve(tilde(v)) : v;
   }
   try {
-    const r = await fetch(`${url()}/plan-spawn`, { method: "POST", headers: authed(), body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    const r = await fetch(`${url()}/plan-spawn`, { method: "POST", headers: authed(), body: JSON.stringify(body), signal: AbortSignal.timeout(30000) }); // the plan reads the size of the job first: up to complexity.timeout_s (25 s at most)
     console.log(JSON.stringify(await r.json(), null, 2));
     return r.ok ? 0 : 1;
   } catch (e) { console.error(`agentnet: plan-spawn failed: ${(e as Error).message}`); return 1; }
@@ -159,16 +159,18 @@ async function discipline(args: string[]): Promise<number> {
   return 0;
 }
 
-/** agentnet gc [--json]: remove what finished jobs left on disk when it is safe (src/net/owned.ts); unmerged worktrees are only listed. */
+/** agentnet gc [--dry-run] [--json]: remove what finished jobs left on disk when it is safe (src/net/owned.ts); unmerged worktrees are only listed. */
 async function gc(args: string[]): Promise<number> {
+  if (args.includes("--help") || args.includes("-h")) { console.log("usage: agentnet gc [--dry-run] [--json]"); return 0; }
   const { ensureSchema } = await import("./net/store"), o = await import("./net/owned");
   ensureSchema();
-  const r = await o.runOwnedGc();
+  const dry = args.includes("--dry-run");
+  const r = await o.runOwnedGc(Date.now(), dry);
   if (args.includes("--json")) { console.log(JSON.stringify(r, null, 1)); return r.failed.length ? 1 : 0; }
-  for (const x of r.removed) console.log(`removed ${x.kind} ${x.path} (${x.agent})`);
+  for (const x of r.removed) console.log(`${dry ? "would remove" : "removed"} ${x.kind} ${x.path} (${x.agent})`);
   for (const x of r.listed) console.log(`left    ${x.kind} ${x.path} (${x.agent}): ${x.why}`);
   for (const x of r.failed) console.log(`failed  ${x.path}: ${x.error}`);
-  console.log(`gc: ${r.removed.length} removed, ${r.listed.length} listed, ${r.kept} kept, ${r.failed.length} failed`);
+  console.log(`gc${dry ? " (dry run, nothing removed)" : ""}: ${r.removed.length} ${dry ? "would be removed" : "removed"}, ${r.listed.length} listed, ${r.kept} kept, ${r.failed.length} failed`);
   return r.failed.length ? 1 : 0;
 }
 

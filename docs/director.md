@@ -18,7 +18,7 @@ cd ~/my-project && claude              # terminal 2: this session is the directo
 
 The root agent has the extra tools `spawn`, `despawn`, `list_agents`, `get_status` and `grade`. See the README for how a session becomes root.
 
-`spawn` routes by itself. Leave out `model`, `effort` or `soul` and the service picks them from `scope`, `novelty`, `risk` (defaults 2, 2, 1), `need` and `ask`. A value you pass always wins. The reply and the agent's card carry the audit line (`mode=… model=… effort=… score=… reason=…`). In reserve mode the spawn is refused.
+`spawn` routes by itself. Leave out `model`, `effort` or `soul` and the service picks them from the estimated hours of the brief (or of the job and goal text), `risk` (default 1), `need` and `ask`. A value you pass always wins. The reply and the agent's card carry the audit line (`mode=… model=… effort=… hours=… pct=… reason=…`). In reserve mode the spawn is refused.
 
 You can also reach the director from your phone. Claude Code's own channel plugins (for example Telegram) work in the same session. This is optional. agentnet does not need it.
 
@@ -64,7 +64,7 @@ To show the hook on the Hooks page, copy `docs/hook-catalog.example.json` to `$A
 ## 3. Read the `[triage]` line
 
 ```
-[triage] kind=feature complexity=4 risk=1 route=team role=web-dev -> mode=normal model=sonnet effort=high score=6 ... soul=<id> soul_alts=<id>,<id> council=<angle>,<angle> integrators=web-dev | reason: ... | RULE: ... | from agentnet's triage hook, for the message that starts "..."; ignore it if you have already answered that message
+[triage] kind=feature complexity=4 risk=1 route=team role=web-dev -> mode=normal model=sonnet effort=medium hours=n/a pct=n/a ... soul=<id> soul_alts=<id>,<id> council=<angle>,<angle> integrators=web-dev | reason: ... | RULE: ... | from agentnet's triage hook, for the message that starts "..."; ignore it if you have already answered that message
 ```
 
 | Field | Meaning |
@@ -74,7 +74,7 @@ To show the hook on the Hooks page, copy `docs/hook-catalog.example.json` to `$A
 | `risk` | 0 none, 1 live app, 2 live data or money, 3 irreversible. |
 | `route` | `inline`: the director does it. `background-agent`: delegate a small job. `team`: form a council. |
 | `role` | The role that fits best. |
-| after `->` | The output of `agentnet pick-model` (`model`, `effort`, `score`), then `soul` and `soul_alts` from `agentnet pick-soul`, then `council` and `integrators` for a team. |
+| after `->` | The output of `agentnet pick-model` (`model`, `effort`; the hours are `n/a` here, because the reader runs at the spawn, on the brief), then `soul` and `soul_alts` from `agentnet pick-soul`, then `council` and `integrators` for a team. |
 | `reason` | Why, in a few words. |
 
 For `external` jobs (send, publish, buy) the director asks you first.

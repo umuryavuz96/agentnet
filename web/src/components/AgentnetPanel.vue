@@ -357,7 +357,7 @@ defineExpose({ el });
 /* the agent's globe; an amber or red edge when it needs you or is blocked */
 .hmark{display:grid;flex:none;border-radius:50%}.hmark.h-waiting{box-shadow:0 0 0 1.5px var(--warn)}.hmark.h-blocked{box-shadow:0 0 0 1.5px var(--bad)}
 /* The view decides where the panel sits (the split's pane, or over the page); this file draws it. */
-.hd{position:absolute;top:0;left:0;right:0;z-index:6;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 16px 12px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel) 72%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);box-shadow:0 6px 14px -10px rgba(0,0,0,.45)}
+.hd{position:absolute;top:0;left:0;right:0;z-index:6;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 16px 12px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel) var(--glass-a),transparent);box-shadow:0 6px 14px -10px rgba(0,0,0,.45)}
 .t1{display:flex;align-items:flex-start;gap:8px}.tt{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}.t1 .x{flex:none;margin-left:0}
 .ap-nm{flex:0 1 auto;min-width:0;margin:0;text-transform:none;color:var(--ink);overflow-wrap:anywhere;font:700 18px/1.2 var(--body);letter-spacing:-.01em}
 .ap-chip{flex:none;max-width:100%;overflow-wrap:anywhere;padding:3px 8px;border:1px solid var(--line);border-radius:999px;background:var(--track);color:var(--muted);font:600 11.5px/1.3 var(--mono)}
@@ -373,7 +373,7 @@ defineExpose({ el });
 .bar .row{display:flex;align-items:center;gap:8px}.bar .sp{flex:1}
 .bar .btn.ico{padding-inline:8px}
 .confirm{display:grid;gap:10px}.confirm p{margin:0;font-size:14px;line-height:1.45}
-.menu{position:absolute;right:16px;bottom:calc(100% - 4px);width:240px;display:grid;padding:6px;border-radius:16px;background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);z-index:3}
+.menu{position:absolute;right:16px;bottom:calc(100% - 4px);width:240px;display:grid;padding:6px;border-radius:16px;background:var(--glass);border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);z-index:3}
 .menu > *{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:8px;font:500 14px var(--body);color:var(--ink);cursor:pointer}
 .menu > *:hover,.menu > *:focus-visible{background:var(--track)}.menu .bad{color:var(--bad)}.menu hr{all:unset;display:block;border-top:1px solid var(--line);margin:4px 6px;min-height:0;padding:0}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-left:-8px}

@@ -142,7 +142,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; window.rem
 
 <style scoped>
 .fv{--cd:#1e1e21;--hair:rgba(255,255,255,.1);position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:24px}
-.fv-scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);animation:fv-in .2s var(--ease) both}
+.fv-scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);animation:fv-in .2s var(--ease) both}
 :root[data-theme="light"] .fv-scrim{background:rgba(22,22,26,.4)}
 .fv.leaving .fv-scrim{opacity:0;transition:opacity .18s var(--ease);animation:none}
 .fv-dlg{position:relative;display:flex;flex-direction:column;width:min(1100px,100%);max-height:100%;min-height:0;border-radius:16px;background:var(--cd,var(--panel));overflow:hidden;box-shadow:0 0 0 .75px rgba(255,255,255,.12),inset 0 1px 0 rgba(255,255,255,.08),0 12px 24px -8px rgba(0,0,0,.55),0 40px 80px -24px rgba(0,0,0,.75)}

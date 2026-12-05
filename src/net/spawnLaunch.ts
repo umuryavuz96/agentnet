@@ -12,7 +12,7 @@ const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? String(
 /** Body of the spawn tool to the launcher's argv: one flag per field the launcher knows. `--no-wait`: the tool answers when tmux has the session, not when the agent is ready. */
 export function launchArgs(b: Json): string[] {
   const name = s(b.name) ?? (s(b.role) ? `@${s(b.role)}` : "");
-  const flags: [string, string | undefined][] = [["--project", s(b.project)], ["--model", s(b.model)], ["--scope", n(b.scope)], ["--novelty", n(b.novelty)], ["--risk", n(b.risk)], ["--need", s(b.need)], ["--ask", s(b.ask)],
+  const flags: [string, string | undefined][] = [["--project", s(b.project)], ["--model", s(b.model)], ["--risk", n(b.risk)], ["--need", s(b.need)], ["--ask", s(b.ask)],
     ["--job", s(b.job)], ["--goal", s(b.goal)], ["--boss", s(b.boss)], ["--brief", s(b.brief)], ["--max-steps", n(b.max_steps)], ["--team", s(b.team)], ["--permission-mode", s(b.permissionMode)]];
   return [name, "--no-wait", ...flags.flatMap(([f, v]) => (v ? [f, v] : []))];
 }
