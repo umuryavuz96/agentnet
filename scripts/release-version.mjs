@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The version of agentnet lives in five places; the release workflow (.github/workflows/release.yml) sets them all with this file, and
+// The version of agentnet lives in six places; the release workflow (.github/workflows/release.yml) sets them all with this file, and
 // test/release.test.ts keeps them equal.
 //   node scripts/release-version.mjs              prints the version of every file, exits 1 when they differ
 //   node scripts/release-version.mjs next <patch|minor|major|x.y.z>   prints the next version
@@ -18,6 +18,8 @@ export const FILES = [
   { file: "desktop/package-lock.json", read: (t) => { const j = JSON.parse(t); return j.version === j.packages[""].version ? j.version : `${j.version} / ${j.packages[""].version}`; }, write: (t, v) => firstVersion(t, v, 2) },
   { file: "plugin/.claude-plugin/plugin.json", read: (t) => JSON.parse(t).version, write: (t, v) => firstVersion(t, v, 1) },
   { file: "plugin/hooks/register.ts", read: (t) => /const PLUGIN_VERSION = "([^"]+)"/.exec(t)?.[1] ?? "(missing)", write: (t, v) => t.replace(/const PLUGIN_VERSION = "[^"]+"/, `const PLUGIN_VERSION = "${v}"`) },
+  // the generated agent manual names the release in its first line (test/capabilities.test.ts compares the whole file)
+  { file: "plugin/AGENTNET-MANUAL.md", read: (t) => /^agentnet manual, release (\d+\.\d+\.\d+)\./.exec(t)?.[1] ?? "(missing)", write: (t, v) => t.replace(/^agentnet manual, release \d+\.\d+\.\d+\./, `agentnet manual, release ${v}.`) },
 ];
 
 /** Replaces the first `count` `"version": "..."` pairs. */

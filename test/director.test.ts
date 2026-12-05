@@ -46,7 +46,7 @@ describe("agentnet council (plan mode)", () => {
 });
 
 describe("triage hook (stub mode)", () => {
-  const stub = JSON.stringify({ kind: "feature", complexity: 4, risk: 1, route: "team", role: "web-dev", scope: 3, novelty: 2, specialty: "ui forms",
+  const stub = JSON.stringify({ kind: "feature", complexity: 4, risk: 1, route: "team", role: "web-dev", specialty: "ui forms",
     council: "UX Designer, Security", integrators: "web-dev", reason: "multi-file UI" });
   const ASYNC = '{"async": true, "asyncTimeout": 10000}\n';
   const answer = (out: string) => { expect(out).toStartWith(ASYNC); return JSON.parse(out.slice(ASYNC.length)).hookSpecificOutput; };
@@ -57,7 +57,7 @@ describe("triage hook (stub mode)", () => {
     expect(r.code).toBe(0);
     const c = ctx(r.stdout);
     expect(c).toStartWith("[triage] kind=feature complexity=4 risk=1 route=team role=web-dev -> mode=");
-    expect(c).toMatch(/model=\w+ effort=\w+ score=-?\d+/);
+    expect(c).toMatch(/model=\w+ effort=\w+ hours=\S+ pct=\S+/);
     expect(c).toContain("council=ux-designer,security integrators=web-dev");
     expect(answer(r.stdout).hookEventName).toBe("UserPromptSubmit");
     expect(c).toEndWith('for the message that starts "build a settings page for the app"; ignore it if you have already answered that message');

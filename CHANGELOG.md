@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+**Routing**
+
+- The job's estimated hours now pick the model. A small model reads the brief, splits it into steps and estimates the hours of each step, on the scale of public benchmark tasks. The sum of the hours picks the model by limits. You choose one of three priorities: cost, balance or quality. Balance is the default. The old hand-made score no longer decides.
+- A model you name still wins. The risk floor and the usage reserve still apply.
+- The Routing page shows each step and the whole job with its hours, its time band, its place among public tasks and example tasks of that size.
+- Upgrade note: a routing file from before this version keeps working. Its old score keys are ignored. Your routing file now keeps only what differs from the shipped one.
+
+**Teams**
+
+- A project's archived team is reopened instead of a new numbered team.
+
+**Map**
+
+- A running background job stays on the map until its end signal arrives.
+
+**Battery**
+
+- The frosted glass is a flat fill, so nothing blurs live behind a panel. No animation was removed.
+- Motion that nobody sees rests.
+- The desktop app looks at the service every 30 seconds while no window is in front.
+
+**Command line**
+
+- `agentnet gc` starts again. It has a new `--dry-run` option that lists what it would remove. A new test starts every subcommand, so a broken command shows up before a release.
+
+**Sidekick**
+
+- The refer menu, the draft buttons and the rows on the Works page match the design.
+
 ## 0.8.8
 
 **Sidekick: design and code**

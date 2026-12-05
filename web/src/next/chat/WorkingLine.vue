@@ -12,6 +12,10 @@ import type { LiveLine } from "./view";
 
 const props = defineProps<{ line: LiveLine | null; /** a running tool run is on screen */ covered: boolean }>();
 const show = computed(() => !!props.line);
+// hidden, its mark and its light still made frames: they rest once the fade is over (.41 s) and go on the moment it shows
+const rest = ref(!show.value);
+let resting: ReturnType<typeof setTimeout> | undefined;
+watch(show, (on) => { clearTimeout(resting); if (on) rest.value = false; else resting = setTimeout(() => (rest.value = true), 450); });
 // while it fades out it keeps the words it had
 const doing = ref<LiveLine>(props.line ?? { text: "", since: 0, mark: true });
 watch(() => props.line, (l) => { if (l) doing.value = l; });
@@ -26,7 +30,7 @@ const time = computed(() => {
 </script>
 
 <template>
-  <RowShell class="wk" :class="{ off: !show, taken: !show && covered && doing.mark, under: !doing.mark }" role="status" :aria-label="show ? `Working: ${doing.text}` : undefined" :aria-hidden="!show">
+  <RowShell class="wk" :class="{ off: !show, rest, taken: !show && covered && doing.mark, under: !doing.mark }" role="status" :aria-label="show ? `Working: ${doing.text}` : undefined" :aria-hidden="!show">
     <span class="gut"><NetMark /></span>
     <span :key="doing.text" class="txt">
       <HookLine v-if="doing.hook" :hook="doing.hook" :ms="ms" />
@@ -42,6 +46,7 @@ const time = computed(() => {
 /* a fixed slot; hiding waits a moment, so the gap between two things that run does not blink */
 .wk{flex:none;display:grid;grid-template-columns:46px minmax(0,1fr);align-items:start;height:23px;transition:opacity .16s ease,transform .16s ease,visibility 0s}
 .wk.off{opacity:0;transform:translateY(4px);visibility:hidden;transition:opacity .16s ease .25s,transform .16s ease .25s,visibility 0s .41s}
+.wk.rest .words,.wk.rest :deep(.net *){animation-play-state:paused}
 .gut{height:23px;margin-top:-2px;transition:opacity .16s ease}
 /* under a running tool run the line is its second line: the run's net mark is the only one */
 .wk.under .gut{opacity:0}

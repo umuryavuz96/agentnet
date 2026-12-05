@@ -272,7 +272,7 @@ export function lastDirector(): { session: string | null; dir: string | null; at
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } };
 export interface MoveDeps { pid: () => number | null; cwd: (pid: number) => string | null; stop: (pid: number) => void; gone: (pid: number) => Promise<boolean>; start: (dir: string, resume?: string) => StartResult; session?: () => string | null }
-const realMove: MoveDeps = { pid: directorPid, cwd: cwdOf, stop: (pid) => { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }, gone: async (pid) => { for (let i = 0; i < 30; i++) { if (!alive(pid)) return true; await Bun.sleep(100); } return false; }, start: (d, resume) => startDirector(d, undefined, undefined, undefined, resume ? { resume } : {}), session: () => lastDirector()?.session ?? null };
+const realMove: MoveDeps = { pid: directorPid, cwd: (p) => cwdOf(p),stop: (pid) => { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }, gone: async (pid) => { for (let i = 0; i < 30; i++) { if (!alive(pid)) return true; await Bun.sleep(100); } return false; }, start: (d, resume) => startDirector(d, undefined, undefined, undefined, resume ? { resume } : {}), session: () => lastDirector()?.session ?? null };
 /** Move a hand-started director into an agentnet tmux window: stop it, start it again in the same folder in agentnet-root,
  *  resuming its conversation so the owner keeps talking in the same chat. */
 export async function moveDirector(d: MoveDeps = realMove): Promise<StartResult> {

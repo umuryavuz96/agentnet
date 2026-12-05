@@ -11,9 +11,9 @@ import { changelogFor, linesFromSubjects, releaseNote } from "../scripts/release
 const ROOT = join(import.meta.dir, "..");
 
 describe("version sync", () => {
-  test("package.json, the desktop app, its lock, the plugin and PLUGIN_VERSION say the same version", () => {
+  test("package.json, the desktop app, its lock, the plugin, PLUGIN_VERSION and the manual say the same version", () => {
     const all = versions(ROOT) as { file: string; version: string }[];
-    expect(all.map((v) => v.file)).toEqual(["package.json", "desktop/package.json", "desktop/package-lock.json", "plugin/.claude-plugin/plugin.json", "plugin/hooks/register.ts"]);
+    expect(all.map((v) => v.file)).toEqual(["package.json", "desktop/package.json", "desktop/package-lock.json", "plugin/.claude-plugin/plugin.json", "plugin/hooks/register.ts", "plugin/AGENTNET-MANUAL.md"]);
     expect(new Set(all.map((v) => v.version)).size).toBe(1);
     expect(all[0].version).toMatch(/^\d+\.\d+\.\d+$/);
   });
@@ -23,7 +23,7 @@ describe("version sync", () => {
     try {
       for (const { file } of FILES as { file: string }[]) { mkdirSync(join(copy, dirname(file)), { recursive: true }); cpSync(join(ROOT, file), join(copy, file)); }
       setVersion(copy, "9.8.7");
-      expect((versions(copy) as { version: string }[]).map((v) => v.version)).toEqual(Array(5).fill("9.8.7"));
+      expect((versions(copy) as { version: string }[]).map((v) => v.version)).toEqual(Array(FILES.length).fill("9.8.7"));
       const lock = JSON.parse(readFileSync(join(copy, "desktop/package-lock.json"), "utf8"));
       const before = JSON.parse(readFileSync(join(ROOT, "desktop/package-lock.json"), "utf8"));
       // dependency versions in the lock stay

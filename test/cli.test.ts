@@ -21,13 +21,13 @@ const fake = (r: Parameters<typeof fakeServer>[0]) => { const f = fakeServer(r);
 
 describe("pick-model", () => {
   test("qa example + log line", async () => {
-    const r = await cli(["pick-model", "--role", "qa-1", "--scope", "2", "--novelty", "1", "--risk", "0", "--usage", "10"]);
-    expect(r.out).toContain("model=haiku effort=low score=-1");
+    const r = await cli(["pick-model", "--role", "qa-1", "--risk", "0", "--usage", "10"]);
+    expect(r.out).toContain("model=sonnet effort=medium hours=n/a pct=n/a"); expect(r.out).toContain("reason=nothing to read: default; risk0 qa"); // no text: the default tier
     const log = readFileSync(join(r.env.AGENTNET_HOME!, "logs", "model-routing.jsonl"), "utf8").trim().split("\n");
     expect(log).toHaveLength(1);
   });
   test("no usage file: mode=normal, no stderr noise", async () => {
-    const r = await cli(["pick-model", "--role", "backend-1", "--scope", "3", "--novelty", "2", "--risk", "1"]);
+    const r = await cli(["pick-model", "--role", "backend-1", "--risk", "1"]);
     expect(r.code).toBe(0);
     expect(r.out).toContain("mode=normal");
     expect(r.err).toBe("");
@@ -36,26 +36,26 @@ describe("pick-model", () => {
     const f = join(tmp("an-usage-"), "usage.json");
     const win = [{ key: "seven_day", pct: 85, resetsAt: Date.now() / 1000 + 100 * 3600, hours: 168 }]; // 100 h left: H 0.18 -> eco
     writeFileSync(f, JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: win } }));
-    const r = await cli(["pick-model", "--role", "backend-1", "--scope", "3", "--novelty", "2", "--risk", "1"], { AGENTNET_USAGE_FILE: f });
+    const r = await cli(["pick-model", "--role", "backend-1", "--risk", "1"], { AGENTNET_USAGE_FILE: f });
     expect(r.out).toContain("mode=eco");
     expect(r.out).toContain("usage=85");
   });
-  test("backend example", async () => {
-    const r = await cli(["pick-model", "--role", "backend-1", "--scope", "3", "--novelty", "2", "--risk", "1", "--usage", "10"]);
-    expect(r.out).toContain("model=sonnet effort=high score=6");
+  test("the reader's hours pick the model (test/router-complexity.test.ts); the risk floor needs no reading", async () => {
+    const r = await cli(["pick-model", "--role", "backend-1", "--risk", "3", "--usage", "10", "--no-log"]);
+    expect(r.out).toContain("model=opus "); expect(r.out).toContain("floor:risk3>=opus");
   });
   test("env file sets log path, real env wins", async () => {
     const home = tmp("an-data-"), t = tmp("an-x-");
     mkdirSync(join(home, "config"));
     writeFileSync(join(home, "config", "env"), `# c\n\nMODEL_ROUTING_LOG=${t}/x.jsonl\n`);
-    const a = ["pick-model", "--role", "qa-1", "--scope", "2", "--novelty", "1", "--risk", "0", "--usage", "10"];
+    const a = ["pick-model", "--role", "qa-1", "--risk", "0", "--usage", "10"];
     await cli(a, { AGENTNET_HOME: home });
     expect(readFileSync(join(t, "x.jsonl"), "utf8").trim().split("\n")).toHaveLength(1);
     await cli(a, { AGENTNET_HOME: home, MODEL_ROUTING_LOG: join(t, "y.jsonl") });
     expect(existsSync(join(t, "y.jsonl"))).toBe(true);
   });
   describe("pace ratio modes", () => {
-    const base = ["pick-model", "--role", "backend-1", "--scope", "2", "--novelty", "1", "--risk", "0", "--no-log"];
+    const base = ["pick-model", "--role", "backend-1", "--risk", "0", "--no-log"];
     // --windows key=<used %>/<hours left>: the same H = (stop - used) / (stop x hours_left / window_hours) the service shows
     const CHECKS: [string, number, number, string, string][] = [
       ["67% with 20.15 h left", 67, 20.15, "2.46", "normal"], ["day 1, 10%", 10, 144, "1.04", "normal"], ["day 3, 60%", 60, 96, "0.64", "eco"],
@@ -89,7 +89,7 @@ describe("pick-model", () => {
     });
   });
   describe("per-window stop lines", () => {
-    const base = ["pick-model", "--role", "backend-1", "--scope", "2", "--novelty", "1", "--risk", "0", "--no-log"];
+    const base = ["pick-model", "--role", "backend-1", "--risk", "0", "--no-log"];
     const withCfg = (reserve: Record<string, unknown>) => {
       const home = tmp("an-data-"); mkdirSync(join(home, "config"));
       writeFileSync(join(home, "config", "model-routing.json"), JSON.stringify({ usage: { modes: { reserve } } }));

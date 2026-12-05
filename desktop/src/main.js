@@ -322,6 +322,9 @@ function integrate() {
     onDown: (output) => { if (!isRemote()) showStatus({ state: "down", title: "The agentnet server stopped", detail: output }); },
   });
   service.watch();
+  // behind another app it looks less often; back in front it looks at once
+  app.on("browser-window-focus", () => { void service.tick().catch(() => {}); service.watch(); });
+  app.on("browser-window-blur", () => { if (!BrowserWindow.getFocusedWindow()) service.watch(false); });
   serveBridge({ ipcMain, service, origin: localOrigin, openPath: (file) => shell.openPath(file), appVersion: app.getVersion(), log });
   servers = createServers({
     file: path.join(app.getPath("userData"), "servers.json"), localOrigin, appVersion: app.getVersion(),

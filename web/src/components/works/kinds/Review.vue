@@ -7,7 +7,9 @@
 import { computed, ref } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { renderCell } from "../../../md";
-import { refer, str } from "./edit";
+import { str } from "./edit";
+import { makeForRow } from "../../../works/refer";
+import { vRefer } from "../../../works/referMenu";
 import type { KindEmits, KindProps } from "./types";
 
 const props = defineProps<KindProps>();
@@ -53,7 +55,7 @@ function tell() { const t = change.value.trim(); if (t && !props.locked) { emit(
     </dl>
     <p class="kr-meta"><b>Findings</b> {{ count }}</p>
     <TransitionGroup v-if="findings.length" tag="ul" name="kr" class="kr-list" aria-label="Findings">
-      <li v-for="(f, i) in findings" :key="f.id" :class="['kr-row', { 'kr-off': !posted(f) }]" data-row :data-refer="refer(where(f) || `Finding ${i + 1}`, str(f.text))">
+      <li v-for="(f, i) in findings" :key="f.id" :class="['kr-row', { 'kr-off': !posted(f) }]" data-row v-refer="(q: string | null) => makeForRow(head.id, f.id, where(f) || `Finding ${i + 1}`, q)">
         <button type="button" class="kr-ck" role="checkbox" :aria-checked="posted(f)" :aria-label="`Post finding ${i + 1}`" :disabled="locked" @click="tick(f.id, posted(f))"><Icon v-if="posted(f)" name="check" :size="12" /></button>
         <div class="kr-main kv-main">
           <div class="kr-line">

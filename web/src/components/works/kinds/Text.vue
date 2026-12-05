@@ -4,7 +4,9 @@
 // on blur), and its length: "142 of 280 characters" when the place has a limit (meta.limit), else words. A commit reads in mono.
 import { computed } from "vue";
 import Tile from "../Tile.vue";
-import { changed, refer, revert, str } from "./edit";
+import { changed, revert, str } from "./edit";
+import { makeForRow } from "../../../works/refer";
+import { vRefer } from "../../../works/referMenu";
 import type { KindEmits, KindProps } from "./types";
 
 const props = defineProps<KindProps>();
@@ -23,7 +25,7 @@ const save = (e: Event) => { const v = changed(e, body.value); if (v !== null &&
 <template>
   <Tile v-if="reply" label="Replying to" data-kind="text-reply"><p class="sk-quote">{{ reply }}</p></Tile>
   <Tile label="Draft" class="kr" data-kind="text">
-    <div class="kx-box" data-row :data-refer="refer(head.title, body)">
+    <div class="kx-box" data-row v-refer="(q: string | null) => makeForRow(head.id, 'body', head.title, q)">
       <textarea :class="['kr-in', 'kx-body', { mono: str(content.meta.format) === 'commit' }]" :value="body" :readonly="locked" maxlength="16000" :aria-label="`${format} text`" @change="save" @keydown.esc="revert($event, body)" />
     </div>
     <span class="sk-o" :class="{ over: limit !== null && [...body].length > limit }">{{ !reply && to ? `${format} to ${to} · ` : "" }}{{ size }}</span>

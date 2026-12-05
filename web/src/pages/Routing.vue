@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Routing page (design file "Routing"). Picks: three tiles (mode, ceiling, last picks), the score-to-model steps, where the
+// Routing page (design file "Routing"). Picks: three tiles (mode, ceiling, last picks), the hours-to-model steps, where the
 // last picks ran and the pick list with a "why" pane. Rules: every tunable of var/config/model-routing.json as a form
 // (the same file scripts/pick-model.sh reads). Save checks every value on the server, backs the file up and writes it
 // atomically. Each usage window has its own stop line (reserve), 50-99%.
@@ -10,14 +10,13 @@ import { api, ago, toast } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
 import Switch from "../next/ui/Switch.vue";
-import { MODE_NOTE, askedText, bandList, bypassText, ceilingTile, cutText, dotChart, hText, modeRule, modeSteps, paceRows, modelRanges, pickCounts, pickKind, pickWord, picks as pickList, scoreRows, stepChart, windowName, type Decision, type Pick, type Routing as Res } from "../next/pagekit/routing";
+import { MODE_NOTE, hoursOf, askedText, bandList, bypassText, ceilingTile, cutText, dotChart, hText, modeRule, modeSteps, paceRows, modelRanges, pickCounts, pickKind, pickWord, picks as pickList, sizeRows, jobRow, stepChart, windowName, type Decision, type Pick, type Routing as Res } from "../next/pagekit/routing";
 import { vMore } from "../next/pagekit/more";
 
-interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]" | "bands"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
-interface Band { max_score: number | null; model: string; effort: string }
+interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 
 const data = ref<Res | null>(null), draft = ref<Record<string, any>>({}), err = ref(""), saving = ref(false), opened = ref(new Set<string>());
-const GORDER = ["Scoring", "Risk floors", "Expectation points", "Expectation words", "Roles", "Score bands", "Usage modes"];
+const GORDER = ["Job size", "Risk floors", "Roles", "Usage modes"];
 const groups = computed(() => { const m = new Map<string, Field[]>(); for (const f of data.value?.fields ?? []) (m.get(f.group) ?? m.set(f.group, []).get(f.group)!).push(f); const o = (g: string) => (GORDER.indexOf(g) + 99) % 99; return [...m.entries()].sort((a, b) => o(a[0]) - o(b[0])); });
 const cur = (f: Field) => (f.path in draft.value ? draft.value[f.path] : f.value);
 const dirty = computed(() => Object.keys(draft.value).filter((p) => JSON.stringify(draft.value[p]) !== JSON.stringify(data.value?.fields.find((f) => f.path === p)?.value)));
@@ -29,10 +28,6 @@ const toggle = (g: string) => { const s = new Set(opened.value); s.has(g) ? s.de
 const isShut = (g: string, l: Field[]) => !opened.value.has(g) && !changes(l);
 const word = ref<Record<string, string>>({});
 function addWord(f: Field) { const w = (word.value[f.path] ?? "").trim().toLowerCase(); if (!w) return; const l = cur(f) as string[]; if (!l.includes(w)) set(f, [...l, w]); word.value = { ...word.value, [f.path]: "" }; }
-const bands = (f: Field) => cur(f) as Band[];
-function setBand(f: Field, i: number, k: keyof Band, v: any) { const l = bands(f).map((b, j) => (j === i ? { ...b, [k]: v } : b)); set(f, l); }
-function addBand(f: Field) { const l = [...bands(f)]; const last = l.pop()!; const prev = l.length ? (l[l.length - 1].max_score ?? 0) : 0; set(f, [...l, { max_score: prev + 2, model: last.model, effort: last.effort }, last]); }
-function dropBand(f: Field, i: number) { const l = bands(f); if (l.length > 1 && i < l.length - 1) set(f, l.filter((_, j) => j !== i)); }
 
 // Auto-compact window (config/spawn.json): one default plus per-role overrides. Own save, own endpoint; applies to new spawns only.
 interface Compact { default: string; roles: Record<string, string>; min: string; max: string }
@@ -64,15 +59,13 @@ let poll: ReturnType<typeof setInterval>; onMounted(() => { load(); loadCw(); po
 const winLine = computed(() => { const w = data.value?.mode.windows ?? []; return w.map((x) => `${windowName(x.key)} ${Math.round(x.pct)}%${x.resetsAt ? ", resets " + resets(x.resetsAt) : ""}`).join(" · ") + (w.length < 2 ? (w.length ? " · one window reported" : "No fresh usage reading") : ""); });
 const resets = (t: number | null) => (t ? ago(t > 1e12 ? t / 1000 : t) : "");
 const isRoles = (g: string) => g === "Roles";
-const fullW = (g: string) => g === "Roles" || g === "Score bands" || g === "Usage modes";
+const fullW = (g: string) => g === "Roles" || g === "Usage modes";
 const PLAIN: Record<string, string> = {
-  "points.scope_step": "Per scope step", "points.novelty_step": "Per novelty step", "points.risk_step": "Per risk level",
-  "expect.low": "Quick or cheap ask", "expect.normal": "No signal", "expect.high": "Quality or important ask",
-  "expect_keywords.high": "Words that mean high", "expect_keywords.low": "Words that mean low", bands: "Bands",
+  "complexity.priority": "Priority", "complexity.reader": "Model that reads the brief", "complexity.timeout_s": "Reader time limit (seconds)",
   "floors.risk_sonnet_high": "Sonnet/high from risk level", "floors.risk_opus": "Opus from risk level",
   "usage.window": "Window that drives the mode", "usage.stale_hours": "Ignore readings older than (hours)", 
-  "usage.modes.careful.below_h": "Starts when H is under", "usage.modes.careful.effort_drop": "Effort levels dropped", "usage.modes.careful.opus_min_score": "Opus from score", "usage.modes.careful.allow_fable": "Allow Fable",
-  "usage.modes.eco.below_h": "Starts when H is under", "usage.modes.eco.builder_max_model": "Max model for writers", "usage.modes.eco.light_model": "Model for light roles", "usage.modes.eco.max_effort": "Max effort", "usage.modes.eco.max_active_teams": "Max active teams", "usage.modes.eco.max_agents_per_team": "Max agents per team",
+  "usage.modes.careful.below_h": "Starts when H is under", "usage.modes.careful.effort_drop": "Effort levels dropped", "usage.modes.careful.priority": "Priority",
+  "usage.modes.eco.below_h": "Starts when H is under", "usage.modes.eco.builder_max_model": "Max model for other roles", "usage.modes.eco.light_model": "Model for light roles", "usage.modes.eco.max_effort": "Max effort", "usage.modes.eco.max_active_teams": "Max active teams", "usage.modes.eco.max_agents_per_team": "Max agents per team",
   "usage.modes.reserve.five_hour": "5-hour window stops at (%)",
   "usage.modes.reserve.seven_day": "Weekly window stops at (%)",
 };
@@ -91,31 +84,29 @@ const sections = (g: string, l: Field[]) => {
 const val = (p: string) => { const f = data.value?.fields.find((x) => x.path === p); return f ? cur(f) : undefined; };
 const summary = (g: string, l: Field[]) => {
   switch (g) {
-    case "Scoring": return `Scope ${val("points.scope_step")} · Novelty ${val("points.novelty_step")} · Risk ${val("points.risk_step")}`;
-    case "Expectation points": return `Low ${val("expect.low")} · Normal ${val("expect.normal")} · High ${val("expect.high")}`;
-    case "Expectation words": return `${val("expect_keywords.high")?.length ?? 0} high · ${val("expect_keywords.low")?.length ?? 0} low words`;
+    case "Job size": return `Priority ${val("complexity.priority")} · ${limitsText.value}`;
     case "Risk floors": return `Sonnet/high from risk ${val("floors.risk_sonnet_high")} · Opus from ${val("floors.risk_opus")}`;
-    case "Roles": { const r = roleRows(l); return `${r.length} roles · ${r.filter((x) => x.fields.some((f) => f.path.endsWith(".writes") && cur(f))).length} write code`; }
-    case "Score bands": { const b = bands(l[0]); const t = b[b.length - 1]; return `${b.length} bands, top ${t?.model}/${t?.effort}`; }
+    case "Roles": { const r = roleRows(l); return `${r.length} roles · ${r.filter((x) => x.fields.some((f) => f.path.endsWith(".light") && cur(f))).length} light`; }
     case "Usage modes": return `Window ${String(val("usage.window")).replace("_", " ")} · careful H under ${val("usage.modes.careful.below_h")} · eco H under ${val("usage.modes.eco.below_h")} · stop 5 h ${val("usage.modes.reserve.five_hour")}%, week ${val("usage.modes.reserve.seven_day")}%`;
     default: return "";
   }
 };
-/** Roles group: one row per role (path roles.<role>.<points|writes|light>), columns in fixed order. */
+/** Roles group: one row per role (path roles.<role>.light). */
 const roleRows = (l: Field[]) => {
   const m = new Map<string, Field[]>();
   for (const f of l) { const r = f.path.split(".")[1] ?? f.path; (m.get(r) ?? m.set(r, []).get(r)!).push(f); }
-  const ord = (f: Field) => ["points", "writes", "light", "min_model"].findIndex((k) => f.path.endsWith(k));
-  return [...m.entries()].map(([role, fields]) => ({ role, hint: fields.find((f) => f.hint)?.hint, fields: fields.sort((a, b) => ord(a) - ord(b)) }));
+  return [...m.entries()].map(([role, fields]) => ({ role, hint: fields.find((f) => f.hint)?.hint, fields }));
 };
-/** Six open groups in three columns (board 10, Rules at 1920). */
-const COLS = [[["Scoring"], ["Expectation points", "Expectation words"], ["Risk floors"]], [["Usage modes"]], [["Roles"], ["Score bands"]]];
+/** The open groups in three columns (board 10, Rules at 1920). */
+const COLS = [[["Job size"], ["Risk floors"]], [["Usage modes"]], [["Roles"]]];
 const cols = computed(() => { const m = new Map(groups.value); return COLS.map((c) => c.map((s) => s.filter((g) => m.has(g)).map((g) => [g, m.get(g)!] as [string, Field[]])).filter((s) => s.length)); });
-const secTitle = (sec: [string, Field[]][]) => (sec[0][0] === "Scoring" ? "Score points per step" : sec[0][0] === "Expectation points" ? "Expectation" : sec[0][0] === "Risk floors" ? "Risk floors and compact window" : sec[0][0]);
-const show = (v: unknown): string => (Array.isArray(v) ? (v.length && typeof v[0] === "object" ? `${v.length} bands` : `${v.length} words`) : typeof v === "boolean" ? (v ? "on" : "off") : String(v));
+const secTitle = (sec: [string, Field[]][]) => (sec[0][0] === "Job size" ? "Job size: the hours pick the model" : sec[0][0] === "Risk floors" ? "Risk floors and compact window" : sec[0][0]);
+/** The limits of the priority in the form (a draft shows its limits before it is saved): "haiku low to 0.96 h · ... · opus high above". */
+const limitsText = computed(() => { const l = data.value?.mode.limits?.[String(val("complexity.priority"))] ?? []; return l.map((b) => `${b.model} ${b.effort} ${b.max_hours == null ? "above" : `to ${b.max_hours} h`}`).join(" · "); });
+const show = (v: unknown): string => (Array.isArray(v) ? `${v.length} words` : typeof v === "boolean" ? (v ? "on" : "off") : String(v));
 const nChg = computed(() => dirty.value.length + (cwDirty.value ? 1 : 0));
 const dirtyText = computed(() => [...dirty.value.map((p) => { const f = data.value?.fields.find((x) => x.path === p); return f ? `${lab(f).toLowerCase()} ${show(f.value)} to ${show(draft.value[p])}` : p; }), ...(cwDirty.value ? [`compact window ${cw.value?.default ?? ""} to ${cwDef.value}k`] : [])].join(", "));
-const wide = (l: Field[]) => l.some((f) => f.type === "bands" || f.type === "string[]");
+const wide = (l: Field[]) => l.some((f) => f.type === "string[]");
 const changes = (l: Field[]) => l.filter((f) => dirty.value.includes(f.path)).length;
 const when = (ts: string) => ago(Date.parse(ts) / 1000);
 
@@ -128,7 +119,8 @@ const cnt = computed(() => pickCounts(picks.value));
 const openPick = ref<string | null>(null);
 const pickedPick = computed(() => picks.value.find((p) => p.id === openPick.value) ?? null);
 const why = (p: Pick) => { openPick.value = openPick.value === p.id ? null : p.id; };
-const sum = computed(() => (data.value && pickedPick.value ? scoreRows(data.value, pickedPick.value.d) : []));
+const sum = computed(() => (pickedPick.value ? sizeRows(pickedPick.value.d) : []));
+const job = computed(() => jobRow(pickedPick.value!.d));
 const asked = computed(() => askedText(picks.value));
 const bypass = computed(() => bypassText(picks.value));
 /** The mode tile: the window that set the usage figure, and the track's four steps. */
@@ -146,10 +138,10 @@ const chart = computed(() => (data.value ? stepChart(data.value, picks.value.sli
 const dots = computed(() => dotChart(picks.value));
 const ranges = computed(() => (data.value ? modelRanges(bandList(data.value)) : {}));
 const capModel = computed(() => (data.value?.mode.mode === "eco" ? top.value?.n ?? null : null));
-const stepsAlt = computed(() => (chart.value ? `Score to model. ${chart.value.rows.slice().reverse().map((r) => `${r.range} ${r.model} ${r.effort}, ${r.n ? r.n + " of the last " + picks.value.length : "none lately"}${r.struck ? ", above the ceiling" : ""}`).join(". ")}.` : ""));
+const stepsAlt = computed(() => (chart.value ? `Hours to model. ${chart.value.rows.slice().reverse().map((r) => `${r.range} ${r.model} ${r.effort}, ${r.n ? r.n + " of the last " + picks.value.length : "none lately"}${r.struck ? ", above the ceiling" : ""}`).join(". ")}.` : ""));
 const kindName = (p: Pick) => (p.owner ? "You named it" : p.changed ? `${upper(p.d.mode)} lowered it` : "Kept its band");
 const legend = computed(() => { const m = new Map<string, string>(); for (const d of dots.value.dots) { const k = pickKind(d.p), was = m.get(k), now = kindName(d.p); m.set(k, was && was !== now ? "The mode lowered it" : now); } return (["owner", "mode", "kept"] as const).filter((k) => m.has(k)).map((k) => ({ k, label: m.get(k)! })); });
-const dotText = (p: Pick) => `${p.d.agent || "unknown"} · score ${p.d.score ?? "n/a"} · ${p.d.model} · ${p.d.effort} · ${pickWord(p)} · ${when(p.d.ts)}`;
+const dotText = (p: Pick) => `${p.d.agent || "unknown"} · ${hoursOf(p.d.hours)} · ${p.d.model} · ${p.d.effort} · ${pickWord(p)} · ${when(p.d.ts)}`;
 const hover = ref<string | null>(null);
 const tip = computed(() => { const d = dots.value.dots.find((x) => x.p.id === hover.value); if (!d) return null; const text = dotText(d.p), w = Math.min(621, text.length * 6 + 24); return { text, w, x: Math.min(621 - w, Math.max(0, d.x - w / 2)), y: d.y < 80 ? d.y + 14 : d.y - 38 }; });
 const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y + 7} ${x - 7},${y}`;
@@ -197,8 +189,8 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
       <div class="sx-split rp-body">
         <div class="rp-main">
           <div v-if="chart" class="rp-charts">
-            <section class="sx-sec" aria-label="How a score picks a model">
-              <h2 class="sx-h" style="--th:150"><Icon name="chart-line" :size="14" />How a score picks a model<template v-if="chart.capped"><i class="grow" /><span class="rp-hint">Struck steps run lower in {{ data!.mode.mode }}, unless you name a model</span></template></h2>
+            <section class="sx-sec" aria-label="How the hours pick a model">
+              <h2 class="sx-h" style="--th:150"><Icon name="chart-line" :size="14" />How the hours pick a model<template v-if="chart.capped"><i class="grow" /><span class="rp-hint">Struck steps run lower in {{ data!.mode.mode }}, unless you name a model</span></template></h2>
               <div class="sx-card rt-ch">
                 <svg viewBox="0 0 403 250" role="img" :aria-label="stepsAlt">
                   <template v-if="chart.shade"><rect class="shade" :x="chart.shade.x" y="16" :width="chart.shade.w" height="200" rx="6" /><text class="ax" :x="chart.shade.x + chart.shade.w / 2" y="28" text-anchor="middle">recent picks</text></template>
@@ -222,11 +214,11 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
               <div class="sx-card rt-ch">
                 <svg viewBox="0 0 621 250" role="group" :aria-label="`The last ${dots.dots.length} picks, oldest to newest, by the model each ran on.${capModel ? ' The ceiling sits at ' + capModel + '.' : ''}`">
                   <g v-for="m in ['fable', 'opus', 'sonnet', 'haiku']" :key="m">
-                    <line class="gl" x1="124" x2="605" :y1="dots.rowY(m)" :y2="dots.rowY(m)" />
+                    <line class="gl" x1="164" x2="605" :y1="dots.rowY(m)" :y2="dots.rowY(m)" />
                     <text class="axm" x="0" :y="dots.rowY(m) + 4">{{ m }}</text>
                     <text class="ax" x="54" :y="dots.rowY(m) + 4">{{ ranges[m] }}</text>
                   </g>
-                  <template v-if="capModel && capModel !== 'fable'"><line class="cl" x1="124" x2="605" :y1="dots.rowY(capModel) - 25" :y2="dots.rowY(capModel) - 25" /><text class="clt" x="605" :y="dots.rowY(capModel) - 31" text-anchor="end">{{ upper(data!.mode.mode) }} ceiling</text></template>
+                  <template v-if="capModel && capModel !== 'fable'"><line class="cl" x1="164" x2="605" :y1="dots.rowY(capModel) - 25" :y2="dots.rowY(capModel) - 25" /><text class="clt" x="605" :y="dots.rowY(capModel) - 31" text-anchor="end">{{ upper(data!.mode.mode) }} ceiling</text></template>
                   <path class="ln" :d="dots.line" />
                   <text v-for="m in dots.marks" :key="m.p.id" class="ax" :x="m.x" y="242" :text-anchor="m.anchor">{{ when(m.p.d.ts) }}</text>
                   <g v-for="d in dots.dots" :key="d.p.id" class="dot" :class="[pickKind(d.p), { cur: openPick === d.p.id }]" tabindex="0" role="button" :aria-label="dotText(d.p)" @click="why(d.p)" @keydown.enter.prevent="why(d.p)" @keydown.space.prevent="why(d.p)" @pointerenter="hover = d.p.id" @pointerleave="hover = null" @focus="hover = d.p.id" @blur="hover = null">
@@ -248,7 +240,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
                 <button type="button" class="sx-r tab rt-r" :class="{ cur: openPick === p.id }" :aria-expanded="openPick === p.id" :aria-label="`${p.d.agent}: why it got ${p.d.model} ${p.d.effort}`" @click="why(p)">
                   <span class="rp-line">
                     <span class="k rt-who">{{ p.d.agent || "unknown" }}</span>
-                    <span class="vch">score {{ p.d.score ?? "n/a" }}</span>
+                    <span class="vch">{{ hoursOf(p.d.hours) }}</span>
                     <template v-if="p.changed && p.band"><s class="rt-was">{{ p.band.model }} {{ p.band.effort }}</s><Icon name="arrow-right" :size="13" /></template>
                     <span class="k">{{ p.d.model }}</span><span class="rt-eff">{{ p.d.effort }}</span>
                   </span>
@@ -262,12 +254,13 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
           <header><span class="lbl"><Icon name="sliders" :size="14" />Pick · {{ when(pickedPick.d.ts) }}</span><button type="button" class="sx-b ico" aria-label="Close" @click="openPick = null"><Icon name="x" :size="14" /></button></header>
           <h3>Why {{ pickedPick.d.agent }} got {{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</h3>
           <ul v-if="sum.length" class="rp-sum">
-            <li v-for="r in sum" :key="r.label"><span>{{ r.label }}</span><b class="mono">{{ r.value }}</b></li>
-            <li class="tot"><span>Score</span><b class="mono">{{ pickedPick.d.score ?? "n/a" }}</b></li>
+            <li v-for="r in [...sum, job]" :key="r.label" :class="{ tot: r === job }">
+              <span class="rp-l"><span class="rp-t" :title="r.label">{{ r.label }}</span><small v-if="r.place" class="rp-pl">{{ r.place }}</small><small v-for="l in r.like" :key="l" class="rp-ex">like {{ l }}</small></span><b class="mono">{{ r.value }}</b>
+            </li>
           </ul>
-          <p v-else class="rp-ft">This pick has no score breakdown in its log line.</p>
+          <p v-else class="rp-ft">This pick has no step breakdown in its log line.</p>
           <ol class="rp-steps">
-            <li><i>1</i><span>Score {{ pickedPick.d.score ?? "n/a" }} falls in the band for <code>{{ pickedPick.band ? pickedPick.band.model + " · " + pickedPick.band.effort : "unknown" }}</code>.</span></li>
+            <li><i>1</i><span>{{ pickedPick.d.hours == null ? "No hours were read" : hoursOf(pickedPick.d.hours) + " falls in the range for" }} <code>{{ pickedPick.band ? pickedPick.band.model + " · " + pickedPick.band.effort : "unknown" }}</code>.</span></li>
             <li><i>2</i><span>{{ modeRule(pickedPick.d) }}</span></li>
             <li class="last"><i>3</i><span>Ran as <code>{{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</code>.<template v-if="pickedPick.d.override"> Explicit model overrode routing: <code>{{ pickedPick.d.override }}</code>.</template></span></li>
           </ol>
@@ -281,23 +274,17 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
           <section v-for="sec in col" :key="sec[0][0]" class="rr-g" :aria-label="secTitle(sec)">
             <h2>{{ secTitle(sec) }}<span v-if="sec.some(([, l]) => changes(l))" class="ar-cc num"><i class="ar-dot" />{{ sec.reduce((n, [, l]) => n + changes(l), 0) }} changed</span></h2>
             <div v-for="[g, list] in sec" :key="g" class="rr-s">
-              <h3 v-if="sec.length > 1">{{ g.replace("Expectation ", "") }}</h3>
+              <h3 v-if="sec.length > 1">{{ g }}</h3>
               <div class="ar-gi">
-            <table v-if="isRoles(g)" class="ar-rt"><thead><tr><th>Role</th><th>Points</th><th>Writes code</th><th>Light role</th><th>At least model</th></tr></thead>
+            <table v-if="isRoles(g)" class="ar-rt"><thead><tr><th>Role</th><th>Light role</th></tr></thead>
               <tbody><tr v-for="r in roleRows(list)" :key="r.role" :class="{ changed: r.fields.some((f) => dirty.includes(f.path)) }">
                 <th scope="row" :title="r.hint">{{ r.role }}</th>
                 <td v-for="f in r.fields" :key="f.path">
-                  <div v-if="f.type === 'int' || f.type === 'float'" class="ar-step">
-                    <button type="button" :aria-label="`${r.role} points less`" :disabled="f.min !== undefined && cur(f) <= f.min" @click="bump(f, -1)">−</button>
-                    <input :key="cur(f)" class="roll" type="number" inputmode="decimal" :aria-label="`${r.role} points`" :min="f.min" :max="f.max" :value="cur(f)" @change="typed(f, $event)" />
-                    <button type="button" :aria-label="`${r.role} points more`" :disabled="f.max !== undefined && cur(f) >= f.max" @click="bump(f, 1)">+</button>
-                  </div>
-                  <select v-else-if="f.type === 'enum'" class="ar-sel" :aria-label="`${r.role}: at least model`" :value="cur(f)" @change="set(f, ($event.target as HTMLSelectElement).value)"><option v-for="o in f.options" :key="o" :value="o">{{ o || "by score" }}</option></select>
-                  <Switch v-else :model-value="!!cur(f)" :label="`${r.role}: ${f.label.split(':').pop()?.trim()}`" @update:model-value="set(f, $event)" />
+                  <Switch :model-value="!!cur(f)" :label="`${r.role}: ${f.label.split(':').pop()?.trim()}`" @update:model-value="set(f, $event)" />
                 </td>
               </tr></tbody></table>
             <div v-for="sec in (isRoles(g) ? [] : sections(g, list))" :key="sec.h" class="ar-sec" :class="sec.cls"><h3 v-if="sec.h">{{ sec.h }}</h3>
-            <div v-for="f in sec.fields" :key="f.path" class="ar-row" :class="{ changed: dirty.includes(f.path), wide: f.type === 'bands' || f.type === 'string[]' }">
+            <div v-for="f in sec.fields" :key="f.path" class="ar-row" :class="{ changed: dirty.includes(f.path), wide: f.type === 'string[]' }">
               <div class="ar-l"><label :for="'f-' + f.path" class="ar-lt">{{ lab(f) }}</label><p v-if="f.hint" class="ar-h">{{ f.hint }}</p><p v-if="f.locked" class="ar-lock"><Icon name="lock" :size="11" /> {{ f.locked }}</p></div>
               <div class="ar-c">
                 <div v-if="f.type === 'int' || f.type === 'float'" class="ar-step">
@@ -311,20 +298,10 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
                   <span v-for="w in cur(f)" :key="w" class="ar-chip">{{ w }}<button type="button" :aria-label="`Remove ${w}`" @click="set(f, cur(f).filter((x: string) => x !== w))">×</button></span>
                   <input :id="'f-' + f.path" v-model="word[f.path]" placeholder="add a word" maxlength="40" @keydown.enter.prevent="addWord(f)" @blur="addWord(f)" />
                 </div>
-                <div v-else-if="f.type === 'bands'" class="ar-bands">
-                  <div v-for="(b, i) in bands(f)" :key="i" class="ar-band">
-                    <span class="ar-bl">{{ b.max_score === null ? "above" : "score ≤" }}</span>
-                    <input v-if="b.max_score !== null" type="number" :aria-label="`Band ${i + 1} score limit`" :value="b.max_score" @change="setBand(f, i, 'max_score', Number(($event.target as HTMLInputElement).value))" />
-                    <span v-else class="ar-inf num">{{ bands(f)[i - 1]?.max_score ?? 0 }}</span>
-                    <div class="ar-seg sm" role="radiogroup" :aria-label="`Band ${i + 1} model`"><button v-for="m in lists.models" :key="m" type="button" role="radio" :aria-checked="b.model === m" @click="setBand(f, i, 'model', m)">{{ m }}</button></div>
-                    <div class="ar-seg sm" role="radiogroup" :aria-label="`Band ${i + 1} effort`"><button v-for="e in lists.efforts" :key="e" type="button" role="radio" :aria-checked="b.effort === e" @click="setBand(f, i, 'effort', e)">{{ e }}</button></div>
-                    <button type="button" class="ar-x" :disabled="i === bands(f).length - 1 || bands(f).length < 2" :aria-label="`Remove band ${i + 1}`" @click="dropBand(f, i)">×</button>
-                  </div>
-                  <button type="button" class="ar-add" :disabled="bands(f).length >= 8" @click="addBand(f)">+ Add band</button>
-                </div>
               </div>
             </div>
             </div>
+            <p v-if="g === 'Job size' && limitsText" class="rr-lim">Limits now: {{ limitsText }}. Fable has no limit: it runs when you name it.</p>
           </div>
             </div>
             <div v-if="ci === 0 && sec[0][0] === 'Risk floors' && cw" class="rr-s">
@@ -383,6 +360,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
 .ar-row.changed .ar-lt::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--an-pend);margin-left:8px;vertical-align:middle}
 .ar-l{min-width:0;flex:1}.ar-lt{font:500 13px var(--an-sans);text-transform:capitalize}
 .ar-h{margin:2px 0 0;color:var(--an-sx-soft);font:400 12px/1.4 var(--an-sans)}
+.rr-lim{margin:8px 0 0;color:var(--an-sx-soft);font:400 12px/1.4 var(--an-sans)}
 .ar-lock{margin:3px 0 0;color:var(--an-lock);font:400 11.5px var(--an-sans);display:flex;align-items:center;gap:5px}
 .ar-c{flex:none;max-width:100%}.ar-row.wide .ar-c{flex:1}
 .ar-step{display:inline-flex;align-items:center;border:1px solid var(--an-sx-edge-2);border-radius:10px;overflow:hidden}
@@ -481,8 +459,8 @@ button:focus-visible,a:focus-visible,.dot:focus-visible{outline:2px solid var(--
 .rp-pane .lbl{display:flex;align-items:center;gap:6px}
 .rp-ft{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
 .rp-sum{overflow:hidden;border-radius:12px;background:var(--an-sx-fill)}
-.rp-sum li{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border-top:1px solid var(--an-sx-rule);font:var(--an-font-sx-v);color:var(--an-sx-soft)}.rp-sum li:first-child{border-top:0}
-.rp-sum li.tot{background:var(--an-sx-fill);color:var(--an-ink);font-weight:600}.rp-sum b{color:var(--an-ink)}
+.rp-sum li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px;padding:9px 12px;border-top:1px solid var(--an-sx-rule);font:var(--an-font-sx-v);color:var(--an-sx-soft)}.rp-sum li:first-child{border-top:0}
+.rp-t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.rp-l{display:grid;gap:2px;min-width:0}.rp-l small{font:var(--an-font-sx-tag);color:var(--an-sx-dim);overflow-wrap:anywhere}.rp-sum li.tot{background:var(--an-sx-fill);color:var(--an-ink);font-weight:600}.rp-sum b{white-space:nowrap;color:var(--an-ink)}
 .rp-steps{display:grid;gap:10px}
 .rp-steps li{display:flex;gap:10px;font:var(--an-font-sx-v)}
 .rp-steps i{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--an-sx-dim);font:var(--an-font-sx-tag);font-style:normal}

@@ -8,9 +8,15 @@ import { reactive, type Directive } from "vue";
 import type { RefMake } from "../../../src/net/works/api";
 import type { IconName } from "../ui/icons";
 import { refer } from "./refer";
+import { workLink } from "./panel";
+import { citeLine } from "./store";
+import { copy } from "../ui/copy";
+import { toast } from "../ui/api";
 
 /** The popover's first entry, the only place the words are written. */
 export const REFER_LABEL = "Refer in chat";
+/** The two entries every mark has under it (page 10 S21 "Right-click any row, box or part"). */
+export const LINK_LABEL = "Copy link", SOURCE_LABEL = "Open source";
 
 export interface ReferExtra { label: string; icon: IconName; run: () => void }
 export interface ReferMark {
@@ -27,6 +33,7 @@ const asMark = (v: MarkValue): ReferMark => (typeof v === "function" ? { make: v
 /** `v-refer="(quote) => makeRef(...)"` or `v-refer="{ make, extra }"`. */
 export const vRefer: Directive<Element, MarkValue> = {
   mounted(el, b) { marks.set(el, asMark(b.value)); el.setAttribute("data-refer", ""); },
+  getSSRProps: () => ({ "data-refer": "" }),
   updated(el, b) { marks.set(el, asMark(b.value)); },
   unmounted(el) { marks.delete(el); },
 };
@@ -60,6 +67,28 @@ export async function referNow(): Promise<void> {
   closeRefer();
   const make = m?.make(q);
   if (make) await refer(make);
+}
+/** The chat message a reference cites (`agent` and `item` in its target), or null: then "Open source" is off. */
+export function sourceOf(make: RefMake | null): { agent: string; item: string } | null {
+  const t = make?.target;
+  return t?.agent && t.item ? { agent: t.agent, item: t.item } : null;
+}
+/** What the open popover's mark refers to, without making it. */
+const marked = () => referMenu.mark?.make(referMenu.quote) ?? null;
+/** "Open source" can act: the open mark cites a chat message. */
+export const hasSource = () => !!sourceOf(marked());
+/** "Copy link": the address that opens the panel on the thing's work. */
+export async function copyLinkNow(): Promise<void> {
+  const make = marked();
+  closeRefer();
+  if (make?.workId === undefined) { toast("This has no work to link to."); return; }
+  toast((await copy(workLink(make.workId))) ? "Link copied" : "Could not copy the link.");
+}
+/** "Open source": the chat message the thing came from, brought into view and lit. */
+export function openSourceNow() {
+  const s = sourceOf(marked());
+  closeRefer();
+  if (s) citeLine(s.agent, s.item);
 }
 /** A row's own refer button (touch has no right-click): opens the same popover under the button, for the mark it sits in. */
 export function referFrom(btn: HTMLElement) {
