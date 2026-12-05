@@ -83,6 +83,12 @@ export function nextName(role: string, pattern: string): string {
   for (let n = 1; ; n++) { const name = pattern.replace("{role}", role).replace("{n}", String(n)); if (!taken.has(name)) return name; }
 }
 
+/** The project's own archived lead-less team, reopened instead of a numbered new one (agentnet-dev-60, 2026-12-05). The one with the plain id first, else the newest. */
+function archivedOf(project: string, base: string) {
+  const old = listTeams(true).filter((t) => t.state === "archived" && !t.lead && t.project && normPath(t.project) === project);
+  return old.find((t) => t.id === base) ?? old.sort((a, b) => b.created - a.created)[0] ?? null;
+}
+
 function placeTeam(name: string, project: string | null, cfg: PlacementConfig, reasons: string[]): { boss: string; team: TeamPlan | null } {
   if (!project) { reasons.push("no team: no project given; boss root"); return { boss: "root", team: null }; }
   if (!cfg.team_by_project) { reasons.push("no team: team-by-project is off; boss root"); return { boss: "root", team: null }; }
@@ -98,6 +104,8 @@ function placeTeam(name: string, project: string | null, cfg: PlacementConfig, r
   const other = live().find((s) => s.name !== name && !isDirector(s) && !led.has(s.name) && s.project && normPath(s.project) === project);
   if (other) {
     const base = (basename(project).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") + cfg.team_suffix).slice(0, 40);
+    const old = archivedOf(project, base);
+    if (old) { reasons.push(`reopens team ${old.id}: its archived lead-less team on this project; ${other.name} already works here, no lead, boss root`); return { boss: "root", team: { id: old.id, action: "join", lead: null, members: [other.name, name] } }; }
     let id = base, k = 2; while (!TEAM_ID.test(id) || getTeam(id)) id = `${base.slice(0, 36)}-${k++}`;
     // No lead: whoever came first is not automatically fit to lead (a QA audit ended up leading a release job). Both keep
     // their own boss and share the board; a lead exists only when someone names one (council spawn, root).
@@ -106,6 +114,8 @@ function placeTeam(name: string, project: string | null, cfg: PlacementConfig, r
   }
   // Every agent on a project is in that project's team, even alone: the first one creates it, lead-less.
   const base = (basename(project).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") + cfg.team_suffix).slice(0, 40);
+  const old = archivedOf(project, base);
+  if (old) { reasons.push(`reopens team ${old.id}: its archived lead-less team on this project; no lead, boss root`); return { boss: "root", team: { id: old.id, action: "join", lead: null, members: [name] } }; }
   let id = base, k = 2; while (!TEAM_ID.test(id) || getTeam(id)) id = `${base.slice(0, 36)}-${k++}`;
   reasons.push(`new team ${id}: first agent on this project; no lead, boss root`);
   return { boss: "root", team: { id, action: "create", lead: null, members: [name] } };

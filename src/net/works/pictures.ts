@@ -286,6 +286,6 @@ function pictureDetails(ref: Ref): Record<string, unknown> {
 }
 const makePictureCrop = async (r: Ref) => { const x = rectOfRef(r); return x && r.version ? cropFile(Number(r.target.picture), r.version.id, x) : null; };
 export const PICTURE_REF_KINDS: RefKindDef[] = [
-  { id: "design-node", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: makePictureCrop, details: pictureDetails },
-  { id: "crop", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: makePictureCrop, details: pictureDetails },
+  { id: "design-node", tag: "Design", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: makePictureCrop, details: pictureDetails },
+  { id: "crop", tag: "Area", resolve: resolvePictureRef, fallbackLabel: (r) => r.label, makeCrop: makePictureCrop, details: pictureDetails },
 ];

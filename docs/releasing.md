@@ -20,7 +20,7 @@ Two jobs. Nothing is pushed until the signed build exists, so a cancelled or fai
    not after the current one.
 2. *Bump, notes, commit.* `scripts/release-version.mjs set` writes the version into `package.json`,
    `desktop/package.json`, `desktop/package-lock.json` (both places), `plugin/.claude-plugin/plugin.json` and
-   `PLUGIN_VERSION` in `plugin/hooks/register.ts` (`test/release.test.ts` keeps them equal).
+   `PLUGIN_VERSION` in `plugin/hooks/register.ts` and the first line of `plugin/AGENTNET-MANUAL.md` (`test/release.test.ts` keeps them equal).
    `scripts/release-notes.mjs` turns a hand-written `## Unreleased` section of `CHANGELOG.md` into `## X.Y.Z`, or,
    without one, writes the section from the `feat:` and `fix:` commit subjects since the last tag (plain lines, no
    hashes, reverted commits left out), and writes `docs/releases/X.Y.Z.md`. The runner commits

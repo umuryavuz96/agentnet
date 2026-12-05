@@ -31,13 +31,13 @@
 .s3{transform-origin:9.06px 13.7px}
 .hub{fill:none;stroke:currentColor;stroke-width:1.7;transform-origin:12px 12px;animation:hub 3.2s var(--glide) infinite}
 .n{fill:currentColor;animation:3.2s var(--glide) infinite}
-.n1{fill:var(--ag, var(--an-sel));transform-origin:12px 4px;--from:0px 8px;animation-name:node}
-.n2{transform-origin:18.93px 16px;--from:-6.93px -4px;animation-name:node}
-.n3{transform-origin:5.07px 16px;--from:6.93px -4px;animation-name:node}
+.n1{fill:var(--ag, var(--an-sel));transform-origin:12px 4px;--from:0px,8px;animation-name:node}
+.n2{transform-origin:18.93px 16px;--from:-6.93px,-4px;animation-name:node}
+.n3{transform-origin:5.07px 16px;--from:6.93px,-4px;animation-name:node}
 @keyframes glow{0%,6%{opacity:.5;transform:scale(1.6)}18%,88%{opacity:0;transform:scale(.6)}100%{opacity:.5;transform:scale(1.6)}}
 @keyframes spin{0%,26%{transform:rotate(0)}84%,100%{transform:rotate(360deg)}}
 @keyframes draw{0%{transform:scale(0);opacity:0}22%{transform:scale(0);opacity:0}26%{opacity:1}40%,74%{transform:scale(1)}84%{opacity:1}88%,100%{transform:scale(0);opacity:0}}
 @keyframes hub{0%,16%{transform:scale(0);opacity:0}34%,78%{transform:scale(1);opacity:1}92%,100%{transform:scale(0);opacity:0}}
-@keyframes node{0%,10%{translate:var(--from);transform:scale(1.3)}30%,76%{translate:0 0;transform:scale(1)}94%,100%{translate:var(--from);transform:scale(1.3)}}
+@keyframes node{0%,10%{transform:translate(var(--from)) scale(1.3)}30%,76%{transform:translate(0px,0px) scale(1)}94%,100%{transform:translate(var(--from)) scale(1.3)}}
 @media (prefers-reduced-motion:reduce){.glow,.spin,.s,.hub,.n{animation:none}}
 </style>

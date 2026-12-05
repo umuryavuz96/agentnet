@@ -100,7 +100,7 @@ const covering = computed(() => split.value.mode === "pane");
    edge to the window's, top to bottom, with a hairline between (it has no gap, radius, shadow or close box of its own;
    the chat header's chip closes it). Agent and team panels do not declare it and keep their card. */
 .cd-insp:has(> .side-panel[data-surface="flush"]){margin-block:calc(-1 * var(--pad-y));padding:0} /* margin-right stays the slot's own, so its slide still moves it */
-.cd-insp > :deep(.side-panel.side-panel[data-surface="flush"]){border:0;border-left:1px solid var(--an-ink-8);border-radius:0;background:var(--an-bg);box-shadow:none;backdrop-filter:none}
+.cd-insp > :deep(.side-panel.side-panel[data-surface="flush"]){border:0;border-left:1px solid var(--an-ink-8);border-radius:0;background:var(--an-bg);box-shadow:none}
 .cd-insp > :deep(.side-panel[data-surface="flush"] [data-close]){display:none}
 .cd[data-insp][data-split="page"] > .cd-page{padding-right:12px}
 /* right of a chat the panel stands off the chat's own reach to the window's edge, so neither moves when the other

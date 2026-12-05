@@ -3,7 +3,9 @@
 // A wide table scrolls inside its own box, never the panel's body sideways.
 import { computed } from "vue";
 import Icon from "../../../ui/Icon.vue";
-import { changed, moveKey, refer, revert, str } from "./edit";
+import { changed, moveKey, revert, str } from "./edit";
+import { makeForRow } from "../../../works/refer";
+import { vRefer } from "../../../works/referMenu";
 import type { KindEmits, KindProps } from "./types";
 
 const props = defineProps<KindProps>();
@@ -29,7 +31,7 @@ const move = (key: string, at: number, e: KeyboardEvent) => { const to = moveKey
         <span v-for="c in cols" :key="c" class="kt-th" role="columnheader">{{ c }}</span>
       </div>
       <TransitionGroup tag="ol" name="kr" class="kr-list kt-list" :aria-label="`${rows.length} rows`">
-        <li v-for="(r, i) in rows" :key="r.id" class="kr-row kt-grid" :style="{ gridTemplateColumns: grid }" data-row :data-refer="refer(r.cells.join(' · '))" @keydown="move(r.id, i, $event)">
+        <li v-for="(r, i) in rows" :key="r.id" class="kr-row kt-grid" :style="{ gridTemplateColumns: grid }" data-row v-refer="(q: string | null) => makeForRow(head.id, r.id, r.cells.join(' · '), q)" @keydown="move(r.id, i, $event)">
           <span class="kr-n" aria-hidden="true">{{ i + 1 }}</span>
           <input v-for="(c, k) in r.cells" :key="k" class="kr-in" :value="c" :readonly="locked" :aria-label="`Row ${i + 1}, ${cols[k] ?? 'column ' + (k + 1)}`" @change="save(r.id, r.cells, k, $event)" @keydown.enter="($event.target as HTMLInputElement).blur()" @keydown.esc="revert($event, c)" />
           <button v-if="!locked" type="button" class="kr-x" :aria-label="`Remove row ${i + 1}`" @click="emit('remove', r.id)"><Icon name="x" :size="14" /></button>

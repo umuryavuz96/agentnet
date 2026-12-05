@@ -36,7 +36,7 @@ export interface SuggestionAnswer { state: "open" | "yes" | "no"; work: WorkView
 export interface RefMake { kind: string; source: string; workId?: number; target: Record<string, string>; selector?: Selector; version?: { id: string; at: number }; label?: string }
 /** `resolved`: only for a kind with resolve (design-node, crop): how the thing looks now; `picture` is the page address of the
  *  crop the reference showed when it was made (GET /v1/panel/refs/{id}/crop), never a file path. */
-export interface RefAnswer { ref: Ref & { id: string }; label: string; resolved?: Omit<Resolved, "picture"> & { picture?: string; current?: { versionId: string; rect: { x: number; y: number; w: number; h: number } | null; changed: boolean } } }
+export interface RefAnswer { ref: Ref & { id: string }; label: string; /** POST only: the word the chip shows for its kind */ tag?: string; resolved?: Omit<Resolved, "picture"> & { picture?: string; current?: { versionId: string; rect: { x: number; y: number; w: number; h: number } | null; changed: boolean } } }
 /** GET /v1/panel/projects/sources, PUT the same with {project, source, on} */
 export interface ProjectSource { project: string; source: string; on: boolean; byDetect: boolean }
 

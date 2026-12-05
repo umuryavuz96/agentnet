@@ -16,7 +16,9 @@ export interface StopLines { five_hour: number; seven_day: number; source: "conf
 /** One window's pace ratio H = (stop - used%) / (stop x hours_left / window_hours); 1 = exactly on pace to reach the stop line at the reset.
  *  `h` is null when the window has no reset time (nothing to judge). carefulAt/ecoAt: the used % where this window turns careful/eco at this moment. */
 export interface WindowPace { key: WindowKey; pct: number; hoursLeft: number | null; stop: number; h: number | null; mode: Mode; carefulAt: number | null; ecoAt: number | null }
-export interface ModeInfo { mode: Mode; basePct: number; usagePct: number; windows: WindowUse[]; paces: WindowPace[]; cuts: { careful: number; eco: number }; source: string; override: boolean; stop: StopLines; stoppedBy: WindowKey | null;
+/** One hour band: jobs up to max_hours run on this model and effort; the last band has no limit. */
+export interface HourBand { max_hours: number | null; model: string; effort: string }
+export interface ModeInfo { mode: Mode; /** the priority whose limits apply now (careful mode has its own) and its hour bands; `limits`: the bands of every priority */ priority: string; bands: HourBand[]; limits: Record<string, HourBand[]>; basePct: number; usagePct: number; windows: WindowUse[]; paces: WindowPace[]; cuts: { careful: number; eco: number }; source: string; override: boolean; stop: StopLines; stoppedBy: WindowKey | null;
   /** The used % where each mode starts now for the week (its own pace and stop line); they move up as the week runs out. */
   thresholds: { careful: number; eco: number; reserve: number } }
 
@@ -32,7 +34,32 @@ const V = (x: any) => (x && typeof x === "object" && "value" in x ? x.value : x)
 /** The default config that ships with agentnet (config/model-routing.json, the same file pick-model.sh starts from). */
 export function shippedRouting(): Cfg { return (shipped ??= JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "config", "model-routing.json"), "utf8"))) as Cfg; }
 let shipped: Cfg | null = null;
-export function readConfig(): Cfg | null { try { return migrate(JSON.parse(readFileSync(CONFIG_PATH(), "utf8"))); } catch { return null; } }
+/** The config as the picker reads it (pick-model.sh `merge`): the shipped file gives the keys, the user's file gives the values.
+ *  A key the shipped file does not hold is not read, so a file from an older version works as it is; a role row the user added is kept. */
+export function readConfig(): Cfg | null { try { return overlay(structuredClone(shippedRouting()), migrate(JSON.parse(readFileSync(CONFIG_PATH(), "utf8")))); } catch { return null; } }
+const isNode = (x: any) => !!x && typeof x === "object" && !Array.isArray(x);
+const ROLE_ROW = () => Object.keys(Object.values(shippedRouting().roles as Record<string, Cfg>)[0]!);
+function overlay(base: Cfg, over: Cfg, kind: "" | "table" | "row" = ""): Cfg {
+  for (const [k, b] of Object.entries(base)) {
+    const o = over?.[k]; if (o === undefined) continue;
+    if (isNode(b) && "value" in b) b.value = V(o);
+    else if (isNode(b) && isNode(o)) overlay(b, o, kind === "table" ? "row" : k === "roles" ? "table" : "");
+    else if (kind === "row" && typeof o === typeof b) base[k] = o;
+  }
+  if (kind === "table") for (const [name, r] of Object.entries(over)) if (!(name in base) && isNode(r)) base[name] = Object.fromEntries(ROLE_ROW().filter((f) => f in (r as Cfg)).map((f) => [f, (r as Cfg)[f]]));
+  return base;
+}
+/** What a save writes: only the values that differ from the shipped file, so a later version's defaults reach every key the user did not change. */
+function changed(base: Cfg, cfg: Cfg): Cfg {
+  const out: Cfg = {};
+  for (const [k, v] of Object.entries(cfg)) {
+    const b = base?.[k];
+    if (isNode(v) && "value" in v) { if (JSON.stringify(v.value) !== JSON.stringify(V(b))) out[k] = { value: v.value }; }
+    else if (isNode(v)) { const c = changed(isNode(b) ? b : {}, v); if (Object.keys(c).length) out[k] = c; }
+    else if (b === undefined || (JSON.stringify(v) !== JSON.stringify(b) && k !== "version" && k !== "description")) out[k] = v;
+  }
+  return out;
+}
 const clampLine = (x: unknown) => { const n = Math.round(Number(x)); return Number.isFinite(n) ? Math.min(LINE_MAX, Math.max(LINE_MIN, n)) : LINE_DEFAULT; };
 /** The two H cuts: careful when a window's H is under careful.below_h, eco under eco.below_h. */
 const cutNode = (m: "careful" | "eco") => structuredClone(shippedRouting().usage.modes[m].below_h);
@@ -40,15 +67,6 @@ const lineNode = (value: number, w: WindowKey) => ({ value, type: "int", min: LI
   description: `Usage % of the ${w === "five_hour" ? "5-hour" : "weekly"} window where heavy work stops` });
 /** Old configs carry one reserve.min_pct for the higher window: copy it to both windows (in memory; a save writes the new shape). */
 export function migrate(cfg: Cfg): Cfg {
-  // Role model floors (the owner's rule: design and creative work on Fable) live in the shipped default. Filled once where missing; a saved value, "" included, stays.
-  const roles = cfg?.roles;
-  if (roles && typeof roles === "object") {
-    for (const [name, def] of Object.entries(shippedRouting().roles as Record<string, Cfg>)) {
-      if (!def.min_model) continue;
-      if (roles[name] === undefined) roles[name] = structuredClone(def);
-      else if (roles[name] && typeof roles[name] === "object" && !("min_model" in roles[name])) roles[name].min_model = def.min_model;
-    }
-  }
   const modes = cfg?.usage?.modes; if (!modes || typeof modes !== "object") return cfg;
   // The fixed careful/eco % lines and the pace projection are gone: the H cuts replace them (a saved cut stays).
   delete cfg.usage.pace;
@@ -89,7 +107,7 @@ export function usageMode(cfg: Cfg | null = readConfig(), now = Date.now() / 100
   const cuts = { careful: Number(V(cfg?.usage?.modes?.careful?.below_h) ?? V(shippedRouting().usage.modes.careful.below_h)), eco: Number(V(cfg?.usage?.modes?.eco?.below_h) ?? V(shippedRouting().usage.modes.eco.below_h)) };
   // A window with no reset time passes no hours left: the picker judges no pace for it.
   const arg = ws.map((w) => `${w.key}=${w.pct}${w.resetsAt ? `/${Math.max(0, (w.resetsAt - now) / 3600)}` : ""}`).join(",");
-  let r: { mode: Mode; windows: WindowPace[]; cuts: ModeInfo["cuts"]; stoppedBy: WindowKey | null; usage: number } | null = null;
+  let r: { mode: Mode; windows: WindowPace[]; cuts: ModeInfo["cuts"]; stoppedBy: WindowKey | null; usage: number; priority: string; bands: HourBand[]; limits: Record<string, HourBand[]> } | null = null;
   try {
     const p = Bun.spawnSync(["bash", join(SCRIPTS(), "pick-model.sh"), "--mode-json", ...(ws.length ? ["--windows", arg] : ["--usage", "0"])],
       { env: { ...process.env, MODEL_ROUTING_FILE: CONFIG_PATH(), AGENTNET_USAGE_LIMIT_FILE: LIMIT_FILE() }, stdout: "pipe", stderr: "pipe" });
@@ -101,7 +119,7 @@ export function usageMode(cfg: Cfg | null = readConfig(), now = Date.now() / 100
   const at = (m: "careful" | "eco") => Math.round(Math.max(0, stop.seven_day * (1 - (r?.cuts ?? cuts)[m] * share)) * 10) / 10;
   let override = false;
   try { override = existsSync(OVERRIDE()) && now - (statSync(OVERRIDE()).mtimeMs / 1000) < 7200; } catch { /* none */ }
-  return { mode: r?.mode ?? "normal", basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
+  return { mode: r?.mode ?? "normal", priority: r?.priority ?? "", bands: r?.bands ?? [], limits: r?.limits ?? {}, basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
     thresholds: { careful: at("careful"), eco: at("eco"), reserve: Math.min(stop.five_hour, stop.seven_day) } };
 }
 
@@ -118,8 +136,8 @@ const ecoModel = (key: "light_model" | "builder_max_model", cfg: Cfg | null) => 
 export const lightModel = (cfg: Cfg | null = readConfig()) => ecoModel("light_model", cfg);
 /** The model that builders run on (usage.modes.eco.builder_max_model): the baseline the Scores page compares costs against. */
 export const builderModel = (cfg: Cfg | null = readConfig()) => ecoModel("builder_max_model", cfg);
-export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]" | "bands"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
-const GROUPS: Record<string, string> = { points: "Scoring", expect: "Expectation points", expect_keywords: "Expectation words", roles: "Roles", bands: "Score bands", floors: "Risk floors", usage: "Usage modes" };
+export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
+const GROUPS: Record<string, string> = { complexity: "Job size", roles: "Roles", floors: "Risk floors", usage: "Usage modes" };
 const LOG = () => process.env.AGENTNET_ROUTING_LOG ?? process.env.MODEL_ROUTING_LOG ?? join(dir("logs"), "model-routing.jsonl");
 
 export function fieldsOf(cfg: Cfg): Field[] {
@@ -129,15 +147,12 @@ export function fieldsOf(cfg: Cfg): Field[] {
     const top = path[0];
     if (top === "roles" && path.length === 2) {
       const r = path[1];
-      out.push({ path: `roles.${r}.points`, group: GROUPS.roles, label: `${r}: points`, hint: o.description, type: "int", value: o.points, min: -5, max: 5 });
-      out.push({ path: `roles.${r}.writes`, group: GROUPS.roles, label: `${r}: writes code`, type: "bool", value: o.writes });
-      out.push({ path: `roles.${r}.light`, group: GROUPS.roles, label: `${r}: light role`, type: "bool", value: o.light });
-      out.push({ path: `roles.${r}.min_model`, group: GROUPS.roles, label: `${r}: at least model`, hint: "Always at least this model unless the owner names one; empty = the score decides", type: "enum", value: o.min_model ?? "", options: ["", ...MODELS] });
+      out.push({ path: `roles.${r}.light`, group: GROUPS.roles, label: `${r}: light role`, hint: o.description, type: "bool", value: o.light });
       return;
     }
     if ("type" in o && "value" in o) {
       const p = path.join(".");
-      out.push({ path: p, group: GROUPS[top] ?? top, label: path.slice(path[0] === "usage" ? 1 : 0).join(" › ").replace(/_/g, " "), hint: o.description, type: o.type === "band[]" ? "bands" : o.type, value: o.value, min: o.min, max: o.max, options: o.options });
+      out.push({ path: p, group: GROUPS[top] ?? top, label: path.slice(path[0] === "usage" ? 1 : 0).join(" › ").replace(/_/g, " "), hint: o.description, type: o.type, value: o.value, min: o.min, max: o.max, options: o.options });
       return;
     }
     for (const [k, v] of Object.entries(o)) if (!(path.length === 0 && (k === "version" || k === "description"))) walk(v, [...path, k]);
@@ -153,16 +168,6 @@ export function checkValue(f: Field, v: unknown): string | null {
     case "bool": return typeof v === "boolean" ? null : "on or off";
     case "enum": return f.options?.includes(v as string) ? null : `one of ${f.options?.join(", ")}`;
     case "string[]": return Array.isArray(v) && v.length <= 40 && v.every((x) => typeof x === "string" && x.trim() && x.length <= 40) ? null : "a list of short words";
-    case "bands": {
-      if (!Array.isArray(v) || !v.length || v.length > 8) return "1 to 8 bands";
-      for (let i = 0; i < v.length; i++) {
-        const b = v[i] as { max_score: unknown; model: unknown; effort: unknown }, last = i === v.length - 1;
-        if (!MODELS.includes(b.model as string) || !EFFORTS.includes(b.effort as string)) return "a known model and effort per band";
-        if (last ? b.max_score !== null : typeof b.max_score !== "number" || !Number.isFinite(b.max_score)) return last ? "the last band has no limit" : "a score limit per band";
-        if (i && !last && (b.max_score as number) <= ((v[i - 1] as { max_score: number }).max_score)) return "limits that go up";
-      }
-      return null;
-    }
   }
   if (typeof v === "number") { if (f.min !== undefined && v < f.min) return `at least ${f.min}`; if (f.max !== undefined && v > f.max) return `at most ${f.max}`; }
   return null;
@@ -171,7 +176,7 @@ export function checkValue(f: Field, v: unknown): string | null {
 const setPath = (cfg: any, path: string, v: unknown) => {
   const parts = path.split("."), last = parts.pop()!; let o = cfg;
   for (const k of parts) { o = o?.[k]; if (!o) return false; }
-  if (path.startsWith("roles.")) { if (!(last in o) && last !== "min_model") return false; o[last] = v; return true; }
+  if (path.startsWith("roles.")) { if (!(last in o)) return false; o[last] = v; return true; }
   const node = o[last];
   if (node && typeof node === "object" && !Array.isArray(node) && "value" in node) { node.value = v; return true; }
   return false;
@@ -206,7 +211,7 @@ export function saveChanges(changes: Record<string, unknown>, by = "root"): Cfg 
   copyFileSync(f, b);
   for (const old of backupsOf().slice(0, -10)) try { unlinkSync(join(dirname(f), old)); } catch { /* ignore */ }
   const t = f + ".tmp-agentnet";
-  writeFileSync(t, JSON.stringify(cfg, null, 2));
+  writeFileSync(t, JSON.stringify(changed(shippedRouting(), cfg), null, 2));
   JSON.parse(readFileSync(t, "utf8"));
   renameSync(t, f);
   logChange(Object.fromEntries(Object.keys(changes).map((p) => [p, { from: get(before, p) ?? null, to: get(cfg, p) }])), by);
@@ -219,11 +224,12 @@ function logChange(changes: Record<string, { from: unknown; to: unknown }>, by: 
 }
 
 /** `routed`: the model routing chose before an explicit one; `override`: "<routed> -> <explicit>" when the explicit model replaced it. */
-export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; routed: string | null; override: string | null; effort: string; score: number | null; reason: string; status: string; warnings: string[] }
+export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; routed: string | null; override: string | null; effort: string; /** the job's estimated hours and its percentile among public tasks; null when the reader failed (and on a pick from before the hours decided) */ hours: number | null; pct: number | null; priority: string | null;
+  /** the steps the reader estimated: minutes add up to the hours */ pieces: { n: number; text: string; minutes: number; time_band?: string; pct?: number; like?: string[] }[]; like: string[]; time_band: string | null; reason: string; status: string; warnings: string[] }
 const OVERRIDE_RE = /^explicit model overrode routing: (.+)$/;
 export function decisions(limit = 30): Decision[] {
   try {
-    return readFileSync(LOG(), "utf8").split("\n").filter(Boolean).slice(-limit).reverse().map((l) => { try { const j = JSON.parse(l); return { ts: j.ts, agent: j.agent ?? "", job: j.job ?? "", mode: j.mode ?? "", usage: j.usage ?? null, model: j.model ?? "", routed: j.routed ?? null, override: (j.warnings ?? []).map((w: string) => OVERRIDE_RE.exec(w)?.[1]).find(Boolean) ?? null, effort: j.effort ?? "", score: j.score ?? null, reason: j.reason ?? "", status: j.status ?? "", warnings: j.warnings ?? [] }; } catch { return null; } }).filter((x): x is Decision => !!x);
+    return readFileSync(LOG(), "utf8").split("\n").filter(Boolean).slice(-limit).reverse().map((l) => { try { const j = JSON.parse(l); return { ts: j.ts, agent: j.agent ?? "", job: j.job ?? "", mode: j.mode ?? "", usage: j.usage ?? null, model: j.model ?? "", routed: j.routed ?? null, override: (j.warnings ?? []).map((w: string) => OVERRIDE_RE.exec(w)?.[1]).find(Boolean) ?? null, effort: j.effort ?? "", hours: j.hours ?? null, pct: j.pct ?? null, priority: j.inputs?.priority ?? null, pieces: Array.isArray(j.pieces) ? j.pieces : [], like: Array.isArray(j.like) ? j.like : [], time_band: j.time_band ?? null, reason: j.reason ?? "", status: j.status ?? "", warnings: j.warnings ?? [] }; } catch { return null; } }).filter((x): x is Decision => !!x);
   } catch { return []; }
 }
 

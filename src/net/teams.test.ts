@@ -262,3 +262,25 @@ describe("stale teams close", () => {
     expect((await team("stale-empty")).state).toBe("active");
   });
 });
+
+describe("a project keeps one team name", () => {
+  const spawn = async (b: Record<string, unknown>) => j(await call("root", "POST", "/spawn", { goal: "project team check", boss: "root", project: "/tmp/keepname", ...b }));
+  const team = async (id: string) => (await j(await call("root", "GET", `/teams/${id}`))).body.team;
+
+  test("after the lead-less project team is archived, the next agent reopens it: no -2 id", async () => {
+    const first = await spawn({ name: "kn-1" });
+    expect(first.body.team).toBe("keepname-dev");
+    await call("root", "POST", "/despawn", { agent: "kn-1" });
+    expect((await team("keepname-dev")).state).toBe("archived");
+    const next = await spawn({ name: "kn-2" });
+    expect(next.body.team).toBe("keepname-dev");
+    expect(await team("keepname-dev")).toMatchObject({ state: "active", members: ["kn-2"] });
+  });
+
+  test("a led (council) team of the project is not reused", async () => {
+    tm.createTeam({ id: "keepled-dev", name: "keepled-dev", goal: "council goal ok", lead: "root", project: "/tmp/keepled", members: ["root"] });
+    tm.archiveTeam("keepled-dev");
+    const r = await spawn({ name: "kn-3", project: "/tmp/keepled" });
+    expect(r.body.team).toBe("keepled-dev-2");
+  });
+});

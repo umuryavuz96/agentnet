@@ -130,22 +130,28 @@ test("stop-lines API: root only, validates 50-99, backs up, writes the new shape
   delete process.env.AGENTNET_PANEL_LOGIN;
 });
 
-test("migration: designer gets the Fable floor and a creative role appears; the user's own role values stay; the floor is a setting", async () => {
-  const c0 = structuredClone(cfg) as any;
-  c0.roles = { designer: { points: 4, writes: true, light: false, description: "mine" }, backend: { points: 0, writes: true, light: false, description: "b" } };
-  writeFileSync(process.env.AGENTNET_ROUTING_FILE!, JSON.stringify(c0));
-  const { readConfig, fieldsOf, saveChanges } = await import("./routing");
-  const c = readConfig()!;
-  expect(c.roles.designer).toMatchObject({ points: 4, description: "mine", min_model: "fable" });
-  expect(c.roles.creative).toMatchObject({ writes: true, light: false, min_model: "fable" });
-  expect(c.roles.backend.min_model).toBeUndefined();
-  const f = fieldsOf(c).filter((x) => x.path.endsWith(".min_model"));
-  expect(f.map((x) => [x.path, x.value])).toEqual([["roles.designer.min_model", "fable"], ["roles.backend.min_model", ""], ["roles.creative.min_model", "fable"]]);
-  expect(f[0]!.options).toEqual(["", "haiku", "sonnet", "opus", "fable"]);
-  saveChanges({ "roles.backend.min_model": "opus", "roles.designer.min_model": "" });
-  const saved = JSON.parse(readFileSync(process.env.AGENTNET_ROUTING_FILE!, "utf8"));
-  expect(saved.roles.backend.min_model).toBe("opus"); expect(saved.roles.designer.min_model).toBe(""); expect(saved.roles.creative.min_model).toBe("fable");
-  expect(() => saveChanges({ "roles.backend.min_model": "gpt" })).toThrow(/one of/);
+test("a file of the old score system: the hours settings come from the shipped file, the user's values and own roles stay, a save writes only what differs", async () => {
+  const c0 = structuredClone(cfg) as any, file = process.env.AGENTNET_ROUTING_FILE!;
+  c0.bands = { value: [{ max_score: null, model: "fable", effort: "high" }] };
+  c0.roles = { designer: { points: 4, writes: true, light: true, description: "mine", min_model: "fable" }, mine: { points: 1, writes: true, light: true, description: "my own role" } };
+  c0.usage.modes.careful.opus_min_score = { value: 10 }; c0.usage.modes.eco = { below_h: { value: 0.7 } };
+  writeFileSync(file, JSON.stringify(c0));
+  const { readConfig, fieldsOf, saveChanges, shippedRouting } = await import("./routing");
+  const c = readConfig()!, paths = fieldsOf(c).map((f) => f.path);
+  expect(c.complexity).toEqual(shippedRouting().complexity); // the new system needs no line in the user's file
+  expect([c.points, c.bands, c.usage.modes.careful.opus_min_score]).toEqual([undefined, undefined, undefined]);
+  expect(c.usage.modes.eco.below_h.value).toBe(0.7); // the user's own value stays
+  expect(c.roles.designer).toEqual({ light: true, description: "mine" }); // the shipped designer is not light: the user's value stays
+  expect(c.roles.mine).toEqual({ light: true, description: "my own role" });
+  expect(paths).toContain("complexity.priority"); expect(paths.filter((x) => /points|min_model|bands|score|expect/.test(x))).toEqual([]);
+  expect(() => saveChanges({ "complexity.priority": "fast" })).toThrow(/one of cost, balance, quality/);
+  saveChanges({ "complexity.priority": "quality" });
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  expect(saved.complexity).toEqual({ priority: { value: "quality" } }); // not a copy of the shipped block: a later default reaches every key the user did not change
+  expect([saved.points, saved.bands]).toEqual([undefined, undefined]);
+  expect(saved.usage.modes.eco.below_h).toEqual({ value: 0.7 }); expect(saved.roles.designer.light).toBe(true); expect(saved.roles.mine).toEqual(c.roles.mine);
+  const again = readConfig()!;
+  expect(again.complexity.priority.value).toBe("quality"); expect(again.complexity.weights).toEqual(shippedRouting().complexity.weights); expect(again.roles.mine).toEqual(c.roles.mine);
 });
 
 test("decisions carry the routed model and flag an explicit override", async () => {

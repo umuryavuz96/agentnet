@@ -32,8 +32,8 @@ BIN = os.environ.get("AGENTNET_BIN", "agentnet")
 HOME = os.path.expanduser(os.environ.get("AGENTNET_HOME") or "~/.local/share/agentnet")
 RULES = os.environ.get("AGENTNET_RULES_HINT", "docs/rules/council-teams.md")
 
-SELF_TEST_STUB = {"kind": "feature", "complexity": 4, "risk": 1, "expect": "normal", "explicit_model": "",
-                  "route": "team", "role": "web-dev", "scope": 3, "novelty": 2,
+SELF_TEST_STUB = {"kind": "feature", "complexity": 4, "risk": 1, "explicit_model": "",
+                  "route": "team", "role": "web-dev",
                   "specialty": "ui settings forms", "council": "ux designer, accessibility, product critic",
                   "integrators": "web-dev", "reason": "self-test stub"}
 
@@ -42,11 +42,9 @@ kind: chat|question|lookup|one-off|feature|ops|external
  chat=talk/ack/opinion; question=answerable from knowledge; lookup=read-only check/search; one-off=single small change, <=1 file, no build; feature=multi-file, UI, build, new capability, or anything needing visual verification; ops=server/service action; external=sends/publishes/buys (email, post, purchase).
 complexity: 1-5
 risk: 0-3 (0 none, 1 live UI/app, 2 live data/money/prod/security, 3 irreversible)
-expect: low|normal|high (from wording: quick/cheap=low; proper job/important/quality=high)
 explicit_model: haiku|sonnet|opus|fable if the user names a model, else ""
 route: inline|background-agent|team (team=feature work; background-agent=small research/lookup worth delegating; inline=chat/question/tiny one-off/ops/external)
 role: web-dev|backend|mobile-dev|designer|qa|researcher|ops|none
-scope: 1-5 (files/systems touched), novelty: 1-3
 specialty: 3-8 lowercase keywords naming the specialist skills the job needs, "" if route=inline.
 council: ONLY if route=team: 3-5 short lowercase persona angles with DIFFERENT viewpoints that would debate this job (e.g. "api designer, security, ops"); else "".
 integrators: ONLY if route=team: 1-2 roles that write code and build (from web-dev|backend|mobile-dev), comma-separated; else "".
@@ -135,10 +133,8 @@ def build_context(p, j):
                 return str(dflt)
         r = ROLE_MAP.get(role, role)
         try:
-            cmd = [BIN, "pick-model", "--role", r, "--scope", n("scope", 1, 5, 3), "--novelty", n("novelty", 1, 3, 2),
-                   "--risk", n("risk", 0, 3, 0), "--no-log"]
-            if j.get("expect") in ("low", "normal", "high"):
-                cmd += ["--expect", j["expect"]]
+            # no job text here: the reader runs at the spawn, on the brief. This line shows the usage mode, the risk floor and a named model.
+            cmd = [BIN, "pick-model", "--role", r, "--risk", n("risk", 0, 3, 0), "--no-log"]
             if j.get("explicit_model") in ("haiku", "sonnet", "opus", "fable"):
                 cmd += ["--explicit", j["explicit_model"]]
             first, rc = run_first_line(cmd, 2)

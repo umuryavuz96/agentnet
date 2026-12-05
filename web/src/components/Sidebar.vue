@@ -134,7 +134,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
 
 <style scoped>
 /* grown: the floating glass panel (mac.css .side): 296 wide, 8 from the window, radius 20 */
-.side,.amenu{background:linear-gradient(135deg,color-mix(in srgb,var(--glass-hi) 70%,transparent),transparent 45%),var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:inset 0 0 0 .75px var(--glass-b),inset 0 1px 0 var(--glass-hi),var(--glass-sh)}
+.side,.amenu{background:linear-gradient(135deg,color-mix(in srgb,var(--glass-hi) 70%,transparent),transparent 45%),var(--glass);box-shadow:inset 0 0 0 .75px var(--glass-b),inset 0 1px 0 var(--glass-hi),var(--glass-sh)}
 .side{position:fixed;left:8px;top:8px;bottom:8px;width:296px;display:flex;border-radius:20px;overflow:hidden;z-index:50}
 .accts{width:60px;flex:none;display:flex;flex-direction:column;align-items:center;padding-top:50px;border-right:1px solid var(--glass-b)}
 .acct{display:grid;place-items:center;flex:none;width:38px;height:38px;border:0;border-radius:11px;background:var(--ink);color:var(--bg);font:700 15px var(--body)}
@@ -171,7 +171,7 @@ h6{margin:0;padding:12px 10px 5px;font:600 12px/1.2 var(--body);color:var(--mute
 /* a 40 px hit area round the 34 px circle */
 .ci::before{content:"";position:absolute;inset:-3px}
 .ci.gap{margin-top:var(--grp)}
-.cap{position:absolute;left:0;top:0;display:flex;align-items:center;height:var(--d);min-width:var(--d);border-radius:999px;background:var(--glass);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:inset 0 0 0 .75px var(--glass-b),inset 0 1px 0 var(--glass-hi),var(--glass-sh);color:var(--muted)}
+.cap{position:absolute;left:0;top:0;display:flex;align-items:center;height:var(--d);min-width:var(--d);border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 .75px var(--glass-b),inset 0 1px 0 var(--glass-hi),var(--glass-sh);color:var(--muted)}
 .ci:hover .cap,.ci:focus-visible .cap,.ci.on .cap{color:var(--ink)}
 .ci.on .cap{background:linear-gradient(color-mix(in srgb,var(--ink) 14%,transparent),color-mix(in srgb,var(--ink) 14%,transparent)),var(--glass)}
 .ci:focus-visible .cap{outline:2px solid var(--on);outline-offset:4px}
@@ -235,8 +235,6 @@ html[data-side-anim] .shell > .body{view-transition-name:side-page}
 html[data-side-anim] .side{view-transition-name:side-panel}
 html[data-side-anim] .crail{view-transition-name:side-rail}
 html[data-side-anim]::view-transition-old(root){display:none}
-/* the browser copies the glass blur onto a picture's box, which stands still while the picture slides: off while it moves */
-html[data-side-anim]::view-transition-group(*){backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 html[data-side-anim]::view-transition-new(root){animation:none}
 html[data-side-anim]::view-transition-group(side-page),html[data-side-anim]::view-transition-group(side-panel),html[data-side-anim]::view-transition-group(side-rail){animation:none}
 html[data-side-anim]::view-transition-old(side-page),html[data-side-anim]::view-transition-new(side-page){width:auto;height:auto}

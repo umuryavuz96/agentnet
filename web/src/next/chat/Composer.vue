@@ -88,7 +88,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
       <Shelf ref="shelf" :chat="c" />
       <div class="box" :class="{ dropping }" @click.self="box?.focus()">
         <ul v-if="refs.length" class="refs" aria-label="References to send">
-          <li v-for="h in refs" :key="h.id"><span class="rf" :title="h.label"><em>{{ h.kind.charAt(0).toUpperCase() + h.kind.slice(1) }}</em><span class="rf-t">{{ h.label }}</span></span><button type="button" :aria-label="`Remove reference ${h.label}`" title="Remove" @click="dropRef(c.name, h.id)"><Icon name="x" :size="11" /></button></li>
+          <li v-for="h in refs" :key="h.id"><span class="rf" :title="h.label"><em>{{ h.tag }}</em><span class="rf-t">{{ h.label }}</span></span><button type="button" :aria-label="`Remove reference ${h.label}`" title="Remove" @click="dropRef(c.name, h.id)"><Icon name="x" :size="11" /></button></li>
         </ul>
         <ul v-if="c.pics.value.length" class="pics" aria-label="Pictures to send">
           <li v-for="(p, n) in c.pics.value" :key="p.id" :class="{ up: !p.path && !p.error, no: p.error }" :title="p.error">

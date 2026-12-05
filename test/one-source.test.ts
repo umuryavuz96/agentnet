@@ -119,14 +119,12 @@ test("background helpers and the scores baseline read the routing config", async
   expect([lightModel(), builderModel()]).toEqual(["sonnet", "opus"]);
   delete process.env.AGENTNET_ROUTING_FILE;
 });
-test("migrate fills a missing role floor from the shipped default and keeps a saved one", async () => {
-  const { migrate, shippedRouting } = await import("../src/net/routing");
-  const shipped = shippedRouting();
-  expect(shipped.roles.designer.min_model).toBe("fable");
-  const filled = migrate({ roles: { designer: { points: 1 } } });
-  expect(filled.roles.designer.min_model).toBe("fable");
-  expect(filled.roles.creative).toEqual(shipped.roles.creative);
-  expect(migrate({ roles: { designer: { points: 1, min_model: "" }, creative: { points: 0, min_model: "opus" } } }).roles).toEqual({ designer: { points: 1, min_model: "" }, creative: { points: 0, min_model: "opus" } });
+test("the shipped routing config holds no score: no points, no score bands, no model floor on a role", async () => {
+  const { shippedRouting } = await import("../src/net/routing");
+  const c = shippedRouting();
+  expect(Object.keys(c).sort()).toEqual(["complexity", "description", "floors", "roles", "usage", "version"]);
+  for (const r of Object.values(c.roles as Record<string, object>)) expect(Object.keys(r).sort()).toEqual(["description", "light"]);
+  expect(Object.keys(c.floors)).toEqual(["risk_sonnet_high", "risk_opus"]);
 });
 test("the picker script and the shipped default are the same file", () => {
   const home = join(tmp, "pick"), run = Bun.spawnSync(["bash", join(REPO, "scripts/pick-model.sh"), "--write-default-config"], { env: { ...process.env, AGENTNET_HOME: home } });

@@ -9,6 +9,7 @@ import { grantRef, refById } from "./store";
 
 export interface RefKindDef {
   id: string;
+  /** the word a held chip shows for this kind (page 10 S21: "Text", "Row", "Design", "Area", "Code") */ tag?: string;
   /** a pattern the id part must match; absent: any */ pattern?: RegExp;
   /** the kind keeps its existing chat route (GET /agentnet/agents/:name/ref); resolve is not used */ legacy?: boolean;
   /** how the thing looks now, from its own version's data; `current` says how it changed since (3.3) */
@@ -20,8 +21,8 @@ export interface RefKindDef {
 
 export const CORE_REF_KINDS: RefKindDef[] = [
   { id: "msg", legacy: true }, { id: "sha", legacy: true }, { id: "pr", legacy: true }, { id: "branch", legacy: true },
-  { id: "text", fallbackLabel: (r) => r.label },
-  { id: "item", fallbackLabel: (r) => r.label },
+  { id: "text", tag: "Text", fallbackLabel: (r) => r.label },
+  { id: "item", tag: "Row", fallbackLabel: (r) => r.label },
 ];
 
 /** The registry for a set of sources: the core kinds plus every kind a source declares. A repeated id is the first one. */

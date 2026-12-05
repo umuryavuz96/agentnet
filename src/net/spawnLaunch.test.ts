@@ -22,8 +22,8 @@ const spawn = (who: string, body: unknown) => app.request("/api/v1/agentnet/spaw
 
 describe("launchArgs", () => {
   test("one launcher flag per field, no wait, a role becomes @role", () => {
-    expect(launchArgs({ name: "web-dev-1", job: "ui", goal: "the page passes the gate", project: "/p", scope: 3, permissionMode: "plan", brief: "/b.md", max_steps: 9 }))
-      .toEqual(["web-dev-1", "--no-wait", "--project", "/p", "--scope", "3", "--job", "ui", "--goal", "the page passes the gate", "--brief", "/b.md", "--max-steps", "9", "--permission-mode", "plan"]);
+    expect(launchArgs({ name: "web-dev-1", job: "ui", goal: "the page passes the gate", project: "/p", permissionMode: "plan", brief: "/b.md", max_steps: 9 }))
+      .toEqual(["web-dev-1", "--no-wait", "--project", "/p", "--job", "ui", "--goal", "the page passes the gate", "--brief", "/b.md", "--max-steps", "9", "--permission-mode", "plan"]);
     expect(launchArgs({ role: "backend", goal: "x" }).slice(0, 2)).toEqual(["@backend", "--no-wait"]);
   });
 });

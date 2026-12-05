@@ -1,0 +1,453 @@
+{
+ "about": "Sizes of public tasks with a human time label, as the reader of scripts/router-complexity.py estimates them with complexity.weights. Display only (estimate places each piece here). Rebuild: router-complexity.py spectrum.",
+ "tasks": 701,
+ "sources": {
+  "swebench_verified": 500,
+  "terminalbench1": 113,
+  "terminalbench2": 88
+ },
+ "sizes_are": "[estimated minutes, tasks with this estimate, [[source, public task id, human time label of the source], ...]]",
+ "sizes": [
+  [
+   6.7,
+   2,
+   [
+    [
+     "swebench_verified",
+     "sympy__sympy-16886",
+     "<15 min fix"
+    ],
+    [
+     "terminalbench1",
+     "multistep-definite-integral",
+     "easy; expert 5 min"
+    ]
+   ]
+  ],
+  [
+   8.8,
+   3,
+   [
+    [
+     "terminalbench1",
+     "heterogeneous-dates",
+     "easy; expert 5 min"
+    ],
+    [
+     "swebench_verified",
+     "scikit-learn__scikit-learn-13439",
+     "<15 min fix"
+    ]
+   ]
+  ],
+  [
+   10.7,
+   10,
+   [
+    [
+     "swebench_verified",
+     "scikit-learn__scikit-learn-14141",
+     "<15 min fix"
+    ],
+    [
+     "terminalbench2",
+     "crack-7z-hash",
+     "medium; expert 5.0 min"
+    ]
+   ]
+  ],
+  [
+   12.4,
+   21,
+   [
+    [
+     "swebench_verified",
+     "scikit-learn__scikit-learn-14983",
+     "<15 min fix"
+    ],
+    [
+     "terminalbench1",
+     "png-generation",
+     "easy; expert 5 min"
+    ]
+   ]
+  ],
+  [
+   14.0,
+   50,
+   [
+    [
+     "swebench_verified",
+     "pydata__xarray-4075",
+     "<15 min fix"
+    ],
+    [
+     "terminalbench1",
+     "analyze-access-logs",
+     "easy; expert 12 min"
+    ]
+   ]
+  ],
+  [
+   15.5,
+   7,
+   [
+    [
+     "terminalbench2",
+     "kv-store-grpc",
+     "medium; expert 15.0 min"
+    ],
+    [
+     "swebench_verified",
+     "django__django-11532",
+     "15 min - 1 hour"
+    ]
+   ]
+  ],
+  [
+   16.9,
+   38,
+   [
+    [
+     "swebench_verified",
+     "sympy__sympy-11618",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench2",
+     "constraints-scheduling",
+     "medium; expert 15.0 min"
+    ]
+   ]
+  ],
+  [
+   18.3,
+   150,
+   [
+    [
+     "terminalbench1",
+     "bank-trans-filter",
+     "easy; expert 30 min"
+    ],
+    [
+     "swebench_verified",
+     "django__django-11276",
+     "15 min - 1 hour"
+    ]
+   ]
+  ],
+  [
+   19.6,
+   1,
+   [
+    [
+     "swebench_verified",
+     "django__django-16877",
+     "15 min - 1 hour"
+    ]
+   ]
+  ],
+  [
+   22.2,
+   38,
+   [
+    [
+     "swebench_verified",
+     "matplotlib__matplotlib-25960",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench2",
+     "break-filter-js-from-html",
+     "medium; expert 20.0 min"
+    ]
+   ]
+  ],
+  [
+   25.7,
+   17,
+   [
+    [
+     "swebench_verified",
+     "astropy__astropy-8707",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench1",
+     "mahjong-winninghand",
+     "easy; expert 15 min"
+    ]
+   ]
+  ],
+  [
+   29.0,
+   117,
+   [
+    [
+     "swebench_verified",
+     "sympy__sympy-13647",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench1",
+     "interactive-maze-game",
+     "medium; expert 15 min"
+    ]
+   ]
+  ],
+  [
+   32.2,
+   1,
+   [
+    [
+     "swebench_verified",
+     "pydata__xarray-3151",
+     "15 min - 1 hour"
+    ]
+   ]
+  ],
+  [
+   35.2,
+   58,
+   [
+    [
+     "swebench_verified",
+     "django__django-14122",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench1",
+     "privilege-escalation",
+     "medium; expert 30 min"
+    ]
+   ]
+  ],
+  [
+   40.8,
+   45,
+   [
+    [
+     "swebench_verified",
+     "django__django-11265",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench2",
+     "large-scale-text-editing",
+     "medium; expert 40.0 min"
+    ]
+   ]
+  ],
+  [
+   46.1,
+   83,
+   [
+    [
+     "swebench_verified",
+     "sphinx-doc__sphinx-7985",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench2",
+     "merge-diff-arc-agi-task",
+     "medium; expert 20.0 min"
+    ]
+   ]
+  ],
+  [
+   49.4,
+   3,
+   [
+    [
+     "swebench_verified",
+     "django__django-11740",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench1",
+     "implement-eigenvectors-from-eigenvalues-research-paper",
+     "medium; expert 360 min"
+    ]
+   ]
+  ],
+  [
+   51.0,
+   7,
+   [
+    [
+     "swebench_verified",
+     "django__django-15252",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench1",
+     "optimal-transport",
+     "medium; expert 90 min"
+    ]
+   ]
+  ],
+  [
+   52.7,
+   1,
+   [
+    [
+     "terminalbench1",
+     "lean4-proof",
+     "hard; expert 1440 min"
+    ]
+   ]
+  ],
+  [
+   55.8,
+   8,
+   [
+    [
+     "swebench_verified",
+     "django__django-14351",
+     "15 min - 1 hour"
+    ],
+    [
+     "terminalbench1",
+     "play-zork",
+     "hard; expert 60 min"
+    ]
+   ]
+  ],
+  [
+   64.7,
+   12,
+   [
+    [
+     "terminalbench2",
+     "extract-moves-from-video",
+     "hard; expert 120.0 min"
+    ],
+    [
+     "terminalbench1",
+     "unprivileged-headless-pyrender",
+     "medium; expert 180 min"
+    ]
+   ]
+  ],
+  [
+   73.1,
+   16,
+   [
+    [
+     "swebench_verified",
+     "django__django-15957",
+     "1-4 hours"
+    ],
+    [
+     "terminalbench2",
+     "build-pov-ray",
+     "medium; expert 60.0 min"
+    ]
+   ]
+  ],
+  [
+   81.0,
+   1,
+   [
+    [
+     "swebench_verified",
+     "sympy__sympy-13878",
+     ">4 hours"
+    ]
+   ]
+  ],
+  [
+   88.5,
+   5,
+   [
+    [
+     "terminalbench2",
+     "mailman",
+     "medium; expert 60.0 min"
+    ],
+    [
+     "swebench_verified",
+     "scikit-learn__scikit-learn-25102",
+     "1-4 hours"
+    ]
+   ]
+  ],
+  [
+   102.7,
+   1,
+   [
+    [
+     "swebench_verified",
+     "astropy__astropy-13398",
+     "1-4 hours"
+    ]
+   ]
+  ],
+  [
+   116.0,
+   1,
+   [
+    [
+     "swebench_verified",
+     "sympy__sympy-13091",
+     "15 min - 1 hour"
+    ]
+   ]
+  ],
+  [
+   162.9,
+   1,
+   [
+    [
+     "terminalbench1",
+     "port-compressor",
+     "hard; expert 600 min"
+    ]
+   ]
+  ],
+  [
+   189.0,
+   1,
+   [
+    [
+     "terminalbench2",
+     "gpt2-codegolf",
+     "hard; expert 2400.0 min"
+    ]
+   ]
+  ],
+  [
+   213.4,
+   1,
+   [
+    [
+     "terminalbench2",
+     "circuit-fibsqrt",
+     "hard; expert 960.0 min"
+    ]
+   ]
+  ],
+  [
+   228.9,
+   1,
+   [
+    [
+     "terminalbench2",
+     "make-mips-interpreter",
+     "hard; expert 480.0 min"
+    ]
+   ]
+  ],
+  [
+   363.2,
+   1,
+   [
+    [
+     "terminalbench2",
+     "regex-chess",
+     "hard; expert 1440.0 min"
+    ]
+   ]
+  ]
+ ]
+}

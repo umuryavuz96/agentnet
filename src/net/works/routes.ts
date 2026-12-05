@@ -137,7 +137,7 @@ export function worksRoutes(api: Hono<Env>) {
     let cropPath: string | null = null;
     try { cropPath = (await kinds.get(b.kind)!.makeCrop?.(draft)) ?? null; } catch { cropPath = null; }
     const r = makeRef({ ...draft, workId: b.workId ?? null, cropPath }, "owner");
-    return c.json({ ref: pageRef(r), label: r.label });
+    return c.json({ ref: pageRef(r), label: r.label, tag: kinds.get(b.kind)!.tag ?? b.kind });
   });
   // a kind with resolve says how the thing looks now (an older version, removed); its crop goes out as a page address, never a file path
   api.get(`${P}/refs/:id{[A-Za-z0-9]{12}}`, async (c) => {

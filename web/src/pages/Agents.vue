@@ -359,8 +359,8 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 .anv-h.ov{position:absolute;top:-4px;left:10px;right:calc(78px + var(--cover,0px));z-index:5;margin:0;pointer-events:none}
 .anv-h.ov > *{pointer-events:auto}
 /* the map's header band: the chat header's own background (the page's) across the map, 60px like the chat toolbar, so cards pass under it */
-/* the header over the map: a blurred fade the cards pass under, the same as the chat header (owner 10291) */
-.anv:has(> .anv-h.ov)::before{content:"";position:absolute;z-index:4;top:-16px;left:-16px;right:-20px;height:calc(var(--an-space-toolbar,60px) + 28px);background:linear-gradient(var(--an-bg) 35%,color-mix(in srgb,var(--an-bg) 60%,transparent) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);-webkit-mask-image:linear-gradient(var(--an-shade) 55%,transparent);mask-image:linear-gradient(var(--an-shade) 55%,transparent);pointer-events:none}
+/* the header over the map: a fade the cards pass under, the same as the chat header (owner 10291); solid behind the pill row, no live blur */
+.anv:has(> .anv-h.ov)::before{content:"";position:absolute;z-index:4;top:-16px;left:-16px;right:-20px;height:calc(var(--an-space-toolbar,60px) + 28px);background:linear-gradient(var(--an-bg) 60%,color-mix(in srgb,var(--an-bg) 60%,transparent) 85%,transparent);-webkit-mask-image:linear-gradient(var(--an-shade) 75%,transparent);mask-image:linear-gradient(var(--an-shade) 75%,transparent);pointer-events:none}
 .anv-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .anv-pill{color:var(--on)}
 .anv-pill.warn{color:var(--warn)}

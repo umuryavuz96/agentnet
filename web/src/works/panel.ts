@@ -42,6 +42,11 @@ export function openWork(id: number | string, opts: { line?: number; focus?: boo
   if (shownKey.value === key) return;
   go({ ...route.value.query, work: key }, shownKey.value === null);
 }
+/** The page address that opens the panel on a work: "Copy link" in the refer popover (page 10 S21). */
+export function workLink(id: number, base: Pick<Location, "origin" | "pathname"> = location): string {
+  const page = HOSTS.includes(route.value.page) ? route.value.page : "agents";
+  return base.origin + base.pathname + toHash({ page, query: { ...route.value.query, work: String(id) } });
+}
 /** Hide the panel. The work does not change. */
 export function dismiss() {
   if (shownKey.value === null) return;
