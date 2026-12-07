@@ -16,7 +16,8 @@ type Get = typeof api;
 const kept = new Map<string, { until: number; meta: LinkMeta }>();
 const asking = new Set<string>();
 const tries = new Map<string, number>(); // reads that found no card, by item
-const RETRIES = 3;
+/** The first wait after a miss; it doubles after each miss, up to KEEP_MS. */
+const MISS_WAIT_MS = 60_000;
 export const linkVersion = shallowRef(0);
 
 /** The id a link's data is kept under. */
@@ -57,22 +58,28 @@ async function read(href: string, agent: string, get: Get, now: () => number): P
 }
 
 /** Fetch a chip's data unless it is here and fresh, or on its way. A failed read keeps what the chip shows and is asked
- *  again after ten minutes. */
+ *  again after ten minutes, or sooner for an MCP thing that has no card yet. */
 export async function wantLink(href: string, agent: string, get: Get = api, now: () => number = Date.now, later: (fn: () => void, ms: number) => unknown = setTimeout): Promise<void> {
   const id = linkId(href), hit = kept.get(id);
   if ((hit && now() < hit.until) || asking.has(id)) return;
   asking.add(id);
-  let entry = { until: now() + KEEP_MS, meta: hit?.meta ?? {} };
+  // an MCP thing with no card yet is also asked again after a failed read (the service restarts): the wait below, not ten minutes
+  const retries = !!itemOf(href) && knownLink(href)?.kind !== "pr"; // a pull request has its own read
+  let entry = { until: now() + (retries && !hit?.meta.mcp ? 0 : KEEP_MS), meta: hit?.meta ?? {} };
   try { entry = await read(href, agent, get, now); } catch { /* an older service or no network: the chip keeps what it has */ }
   asking.delete(id);
   const have = kept.get(id)?.meta; // a feed item may have brought a card meanwhile
   if (have?.mcp && !entry.meta.mcp) entry = { ...entry, meta: have };
   kept.set(id, entry);
   if (changed(entry.meta, hit?.meta)) linkVersion.value++;
-  // A thing an MCP server reads can miss while the server is slow (the plugin gives up after 3 s): nothing redraws the chip
-  // then, so it would stay plain. Ask again when the miss has gone stale, a few times at most; the card then fills it in place.
-  if (itemOf(href) && !entry.meta.mcp && (tries.get(id) ?? 0) < RETRIES) {
-    tries.set(id, (tries.get(id) ?? 0) + 1);
-    later(() => { void wantLink(href, agent, get, now, later); }, Math.max(0, entry.until - now()) + 50);
+  // A thing an MCP server reads can miss while the server is slow (the plugin gives up after 3 s) or while no agent with the
+  // server is live (after a restart): nothing redraws the chip then, so it would stay plain. Ask again when the miss has gone
+  // stale, and wait longer after each miss, up to ten minutes; the card then fills it in place.
+  if (retries && !entry.meta.mcp) {
+    const n = (tries.get(id) ?? 0) + 1;
+    tries.set(id, n);
+    const wait = Math.min(KEEP_MS, Math.max(entry.until - now(), MISS_WAIT_MS * 2 ** (n - 1)));
+    entry.until = now() + wait; // a chip drawn meanwhile does not ask: one timer for each item
+    later(() => { void wantLink(href, agent, get, now, later); }, wait + 50);
   } else if (entry.meta.mcp) tries.delete(id);
 }

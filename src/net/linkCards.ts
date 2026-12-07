@@ -2,11 +2,11 @@
 // session's MCP servers and posts the card here; the chat feed puts the card on the item that has the link, waiting a
 // moment for a read that runs, so the chip shows filled the first time. A link whose chat has no card (its agent is gone
 // or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
-// In memory only: cards hold what one sign-in can see, and a restart reads them again. Only links that appear in a chat
-// are ever asked about.
+// A card (or a miss) is also a row of link_cards until its time ends, so a restart keeps it. Cards hold what one sign-in
+// can see: only the cleaned card is stored. Only links that appear in a chat are ever asked about.
 import { CARD_EXTRAS } from "../../plugin/hooks/providers";
 import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
-import { db } from "../core/db";
+import { db, schema } from "../core/db";
 import { redactText } from "./bgsum";
 import type { FeedItem } from "./feed";
 import { polledLately } from "./liveness";
@@ -18,6 +18,8 @@ const MISS_MS = 60_000;
 /** A reply just written waits this long for the plugin's word that it is reading its link. */
 const GRACE_MS = 300, FRESH_ITEM_MS = 5_000;
 const KEPT_MAX = 500, SEEN_MAX = 5_000, LIST_MAX = 20;
+
+schema("CREATE TABLE IF NOT EXISTS link_cards (key TEXT PRIMARY KEY, card TEXT, until INTEGER)"); // card NULL: a miss
 
 const capable = new Map<string, string>(); // agent name -> id, of the plugins that said hello with caps "links"
 const servers = new Map<string, string[]>(); // agent name -> its connected link servers
@@ -41,11 +43,25 @@ export function linkTake(name: string): string[] | null {
   return urls.length ? urls : null;
 }
 
-const fresh = (key: string, now = Date.now()) => { const c = cards.get(key); return c && c.until > now ? c : undefined; };
-function keep(key: string, card: Card | null, until: number) {
-  cards.delete(key); cards.set(key, { card, until });
+function hold(key: string, c: { card: Card | null; until: number }) {
+  cards.delete(key); cards.set(key, c);
   if (cards.size > KEPT_MAX) cards.delete(cards.keys().next().value!);
 }
+function fresh(key: string, now = Date.now()) {
+  let c = cards.get(key);
+  if (!c) {
+    const row = db().query("SELECT card, until FROM link_cards WHERE key = ?").get(key) as { card: string | null; until: number } | null;
+    if (row) hold(key, (c = { card: row.card ? (JSON.parse(row.card) as Card) : null, until: row.until }));
+  }
+  if (!c || c.until > now) return c;
+  drop(key);
+}
+function keep(key: string, card: Card | null, until: number) {
+  hold(key, { card, until });
+  db().run("DELETE FROM link_cards WHERE until <= ?", [Date.now()]);
+  db().run("INSERT OR REPLACE INTO link_cards (key, card, until) VALUES (?, ?, ?)", [key, card && JSON.stringify(card), until]);
+}
+function drop(key: string) { cards.delete(key); db().run("DELETE FROM link_cards WHERE key = ?", [key]); }
 function saw(key: string) { seen.add(key); if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value!); }
 /** Says that a read of this item runs; it settles with its card, or by itself after the longest wait. */
 function expect(key: string) {
@@ -91,7 +107,7 @@ export function linkPosted(name: string, raw: unknown, now = Date.now()) {
     const ref = typeof url === "string" ? itemOf(url) : null;
     if (!ref) continue;
     saw(ref.key);
-    if (!fresh(ref.key, now)?.card) { cards.delete(ref.key); expect(ref.key); }
+    if (!fresh(ref.key, now)?.card) { drop(ref.key); expect(ref.key); }
   }
   for (const m of list(b.misses) as { url?: unknown; why?: unknown }[]) {
     const url = typeof m?.url === "string" ? m.url.slice(0, 300) : "", why = list(m?.why).filter((w): w is string => typeof w === "string").map((w) => redactText(w).slice(0, 300));
@@ -170,5 +186,7 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
   return fresh(ref.key)?.card ?? null;
 }
 
+/** Tests only: what a restart of the service forgets. */
+export function linksRestart() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); }
 /** Tests only. */
-export function linksReset() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); }
+export function linksReset() { linksRestart(); db().run("DELETE FROM link_cards"); }
