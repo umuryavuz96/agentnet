@@ -3,7 +3,7 @@
 //   the feed: topic feed:<name> of the page's one panel stream (net.ts watchFeed; reset, items, pending, job, activity, permits, answers, answered)
 //   GET  .../history?before=&n=
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { held as heldRefs, takeRefs } from "../../works/refer";
 import { buildRows, feedItems, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
@@ -27,6 +27,9 @@ const PAGE = 200, STOP_WAIT = 350;
 
 /** Works on plain http too, where crypto.randomUUID is missing. */
 const newNonce = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-");
+
+/** What each open chat's activity line says runs now, by agent name: the chat header's state reads the same. */
+export const chatActivity = reactive<Record<string, Activity | null>>({});
 
 export function useChat(name: string) {
   const base = `v1/panel/agents/${encodeURIComponent(name)}`;
@@ -53,6 +56,7 @@ export function useChat(name: string) {
   let chat: string | null = null; // the session the shown items are from
   /** What runs for the agent now, its start on this page's clock; null when nothing does. */
   const activity = shallowRef<Activity | null>(null);
+  watch(activity, (a) => { chatActivity[name] = a; });
   let early: ReturnType<typeof setTimeout> | undefined;
   /** Permission prompts of the session that wait on the owner (they also stand in its terminal; the first answer wins). */
   const permits = shallowRef<Permit[]>([]);
@@ -87,7 +91,7 @@ export function useChat(name: string) {
   // the stream is down: the feed says both again when it is back
   const unconn = watch(() => net.connected, (up) => { if (!up) { clearTimeout(early); activity.value = null; permits.value = []; } });
   const arm = setTimeout(() => { loaded.value = true; }, 3000);
-  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); for (const p of pics.value) URL.revokeObjectURL(p.src); });
+  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); delete chatActivity[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
 
   const firstKey = () => items.value.keys().next().value as string | undefined;
   /** The page before the oldest item. `around` runs with the change, so the list can hold the reader's place. */
