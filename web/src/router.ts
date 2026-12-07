@@ -20,6 +20,9 @@ function withoutOld(hash: string): string {
   return `#/${page || "agents"}${search && `?${search}`}`;
 }
 
+/** A chat's own window ("#/next/chat/<agent>?q", landing.ts): to the panel's hosts it is the agents page with that chat. */
+const CHAT_WINDOW = /^#\/next\/chat\/([^/?]+)(?:\?(.*))?$/;
+
 /** The page the owner was last on: where "#/pair?code=X" puts its sheet. */
 let lastPage: Page = "agents";
 
@@ -28,6 +31,8 @@ let lastPage: Page = "agents";
  *  "#/asks" and "#/waiting" (the retired Asks page) → the director's chat home, "#/agents?chat=<director>&work=home" (no `chat` until the director is known);
  *  "#/pair?code=X" (an app's pairing link) → the page the owner was on, with { pair: X } (the pairing sheet opens over it). */
 export function parseHash(hash: string): Route {
+  const w = CHAT_WINDOW.exec(hash);
+  if (w) { try { return { page: "agents", query: { ...Object.fromEntries(new URLSearchParams(w[2] ?? "")), chat: decodeURIComponent(w[1]) } }; } catch { return { page: "agents", query: {} }; } }
   const m = /^#\/([a-z]+)(?:\?(.*))?$/.exec(withoutOld(hash));
   if (!m) return { page: "agents", query: {} };
   const query: Record<string, string> = {};
@@ -48,8 +53,11 @@ export function pageQuery(query: Record<string, string>): string {
   return q && "?" + q;
 }
 
-/** Inverse of parseHash. Under "#/old/" the address keeps that prefix, so a reload stays on the old screens. */
+/** Inverse of parseHash. Under "#/old/" the address keeps that prefix, so a reload stays on the old screens. In a chat's
+ *  own window the chat's address keeps its form too; another page's address leaves the window's chat. */
 export function toHash(r: Route): string {
+  const { chat, ...rest } = r.query;
+  if (r.page === "agents" && chat && typeof location !== "undefined" && CHAT_WINDOW.test(location.hash)) return `#/next/chat/${encodeURIComponent(chat)}${pageQuery(rest)}`;
   const old = typeof location !== "undefined" && location.hash.startsWith(OLD_PREFIX + "/");
   return `${old ? OLD_PREFIX : "#"}/${r.page}${pageQuery(r.query)}`;
 }
