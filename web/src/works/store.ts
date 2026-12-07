@@ -6,7 +6,7 @@
 // (web/src/works/panel.ts). Everything is drawn only while `enabled` is true: a service without the routes answers 404.
 import { reactive } from "vue";
 import { api } from "../ui/api";
-import { registerFrame } from "../frames";
+import { onHello, registerFrame } from "../frames";
 import type { WorkEvent, WorkHead, WorksList, SuggestionAnswer } from "../../../src/net/works/api";
 import type { DraftState } from "../../../src/net/works/drafts";
 import type { Footer, HeaderChip, Suggestion, WorkView } from "./view";
@@ -57,6 +57,9 @@ export function loadWorks(get: Api = api): Promise<void> {
     } catch { if (works.enabled === null) works.enabled = false; else works.behind = true; /* a later failed read keeps the last list */ }
   })().finally(() => { reading = null; }));
 }
+
+/** The stream is back (a `hello`): a list whose last read failed reads again. */
+onHello(() => { if (works.behind || works.enabled === false) void loadWorks(); });
 
 export async function loadUsage(get: Api = api): Promise<void> {
   try { works.usage = await get<Footer>("v1/panel/works/usage"); } catch { /* keeps the last number */ }

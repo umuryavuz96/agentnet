@@ -19,6 +19,7 @@ const o = ref<OverviewAnswer | null>(null), failed = ref(false), pid = ref<numbe
 let asked = 0, first = true;
 async function load() {
   const n = ++asked;
+  if (!o.value) failed.value = false; // a new first read shows loading, not the last error (api's deadline bounds it)
   try {
     const r = await api<OverviewAnswer>(`v1/panel/works/${props.workId}/pictures`);
     if (n !== asked) return;
@@ -29,7 +30,7 @@ async function load() {
 }
 
 const shown = computed(() => (o.value ? o.value.frames.filter((f) => f.membership.state === "tracked") : []));
-const level = computed(() => (!o.value ? "load" : pid.value !== null ? "frame" : o.value.frames.length ? "frames" : "empty"));
+const level = computed(() => (!o.value ? (failed.value ? "failed" : "load") : pid.value !== null ? "frame" : o.value.frames.length ? "frames" : "empty"));
 const groups = computed(() => groupFrames(o.value?.frames ?? []));
 const pend = computed(() => pendingSuggestion(o.value?.frames ?? []));
 const elements = computed(() => shown.value.reduce((s, f) => s + elementsOf(f.counts), 0));
@@ -77,6 +78,13 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
       <div v-if="level === 'load'" key="load" class="sk-grid" aria-busy="true" aria-label="Loading">
         <section class="sk-t"><i class="sk-skl" style="width:40%" /><i class="sk-skl" style="height:28px;width:30%" /><i class="sk-skl" /></section>
         <section class="sk-t"><i class="sk-skl" style="width:20%" /><div class="pv-grid"><span v-for="n in 4" :key="n" class="pv-img pv-sk" /></div></section>
+      </div>
+
+      <div v-else-if="level === 'failed'" key="failed" class="sk-grid" role="alert">
+        <Tile label="Design" tone="red">
+          <p class="sk-big">Could not read the design of this work.</p>
+          <div class="sk-acts"><button type="button" class="sk-bn go" @click="load">Try again<kbd>↩</kbd></button></div>
+        </Tile>
       </div>
 
       <div v-else-if="level === 'empty'" key="empty" class="sk-grid">

@@ -69,7 +69,7 @@ defineExpose({ reload: load });
 <template>
   <div class="sv">
     <template v-if="!loaded"><Skel :lines="2" /><div class="sv-box sv-sk" aria-hidden="true" /></template>
-    <p v-else-if="failed && !data" class="sv-none">Could not read the code. It tries again on the next change.</p>
+    <template v-else-if="failed && !data"><p class="sv-none">Could not read the code. It tries again on the next change.</p><div class="sk-acts"><button type="button" class="sk-bn go" @click="load">Try again<kbd>↩</kbd></button></div></template>
     <p v-else-if="!data?.diff?.nodes.length" class="sv-none">{{ data?.note ?? "No code to follow yet: the flow is read from the code once the branch has changes." }}</p>
     <template v-else>
       <div class="sv-pick">

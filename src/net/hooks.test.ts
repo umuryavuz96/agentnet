@@ -105,6 +105,24 @@ test("dry-run lines never fire; skip lines fire as skipped with their reason", a
   expect(got[1].skipped).toBeUndefined();
 });
 
+test("the hooks topic (G549): while on, each fire is a hook-fire frame on the panel stream", async () => {
+  const { hooksRoutes, hookFireTopic } = await import("./hooks");
+  const tp = await import("./topics");
+  hooksRoutes(new Hono<Env>()); // registers the topic kind
+  expect(tp.startTopic("hooks:x", { cid: "c", auth: "token", write: () => {} })).toEqual({ status: 422 });
+  const r0 = tp.startTopic("hooks", { cid: "c", auth: "token", write: () => {} });
+  expect("stop" in r0).toBe(true); if ("stop" in r0) r0.stop();
+  // the fires come from a fake source here: fs.watch is not what this test is about
+  let fire: ((f: import("./hooks").HookFire) => void) | null = null, offs = 0;
+  const start = hookFireTopic((cb) => { fire = cb; return () => { offs++; fire = null; }; });
+  const got: { event: string; data: Record<string, unknown> }[] = [];
+  const stop = start("", { cid: "c", auth: "token", write: (event, data) => got.push({ event, data }) });
+  fire!({ script: "triage.py", name: "Prompt triage", agent: "w-1", at: 1, ms: 12, ok: true });
+  stop();
+  expect(got).toEqual([{ event: "hook-fire", data: expect.objectContaining({ script: "triage.py", agent: "w-1", ok: true, ms: 12 }) }]);
+  expect(offs).toBe(1); // off: the subscription goes
+});
+
 test("recentFires filters by agent and strips the agentnet/ prefix", async () => {
   const { recentFires } = await import("./hooks");
   mkdirSync(process.env.AGENTNET_HOOK_LOGS!, { recursive: true });

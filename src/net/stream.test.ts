@@ -49,3 +49,32 @@ test("snapshot and stream need no agent token; frames carry id and data.prev; a 
   expect(frames[6]).toMatchObject({ event: "msg", data: { from: "root", to: "root", state: "queued" } }); // a sender and receiver without rows still make a frame
   await reader.cancel();
 });
+
+test("watch topics (G549): a registered kind runs while on (a repeat on restarts it), its frames ride the panel stream, off and stream end stop it", async () => {
+  const tp = await import("./topics");
+  let runs = 0, stops = 0, emit: ((n: number) => void) | null = null;
+  tp.topicKind("tick", (arg, ctx) => { runs++; emit = (n) => ctx.write("tick", { arg, n }); return () => { stops++; emit = null; }; }, (a) => /^[a-z]+$/.test(a));
+  const res = await app.request("/api/v1/agentnet/stream");
+  const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "";
+  const until = async (re: RegExp) => { const end = Date.now() + 3000; while (!re.test(buf) && Date.now() < end) { const { value, done } = await reader.read(); if (done) break; buf += dec.decode(value); } return re.test(buf); };
+  expect(await until(/event: hello\ndata: .*\n/)).toBe(true);
+  const cid = JSON.parse(buf.match(/event: hello\ndata: (.*)/)![1]).cid as string;
+  const watch = (topic: string, on: boolean, id = cid) => app.request("/api/v1/agentnet/watch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cid: id, topic, on }) });
+  expect((await watch("nope", true)).status).toBe(404); // no such kind
+  expect((await watch("tick:a", true, "not-a-stream")).status).toBe(404);
+  expect((await watch("tick:BAD", true)).status).toBe(422); // the kind refuses the argument
+  expect((await watch("tick:a", true)).status).toBe(200);
+  expect(runs).toBe(1);
+  expect((await watch("tick:a", true)).status).toBe(200);
+  expect([runs, stops]).toEqual([2, 1]); // a repeat "on" starts the run again: a second reader gets a fresh start
+  emit!(7);
+  expect(await until(/event: tick\ndata: .*"n":7.*\n/)).toBe(true);
+  expect(JSON.parse(buf.match(/event: tick\ndata: (.*)/)![1])).toMatchObject({ arg: "a", n: 7 });
+  expect((await watch("tick:a", false)).status).toBe(200);
+  expect(stops).toBe(2);
+  expect((await watch("tick:a", true)).status).toBe(200);
+  expect(runs).toBe(3);
+  await reader.cancel();
+  for (let i = 0; i < 40 && stops < 3; i++) await Bun.sleep(25);
+  expect(stops).toBe(3); // the stream ended: its topics stop
+});

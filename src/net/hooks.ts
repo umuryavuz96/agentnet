@@ -15,6 +15,7 @@ import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
 import { seenOf } from "./hookRuns";
 import { EVENTS, HookInputError, MATCHER_EVENTS, templates, validateHook, type HookSpec, type HookTemplate } from "./hook-templates";
+import { topicKind, type TopicStart } from "./topics";
 
 export interface RawHook { type?: string; command?: string; timeout?: number; [k: string]: unknown }
 interface Group { matcher?: string; hooks: RawHook[]; [k: string]: unknown }
@@ -441,9 +442,13 @@ export function hookNodes() {
   return [...by.values()];
 }
 
+/** The `hooks` topic of the panel stream (topics.ts): while on, each fire is a `hook-fire` frame. `sub` is the source of fires. */
+export const hookFireTopic = (sub: typeof onHookFire = onHookFire): TopicStart => (_arg, ctx) => sub((f) => ctx.write("hook-fire", f as unknown as Record<string, unknown>));
+
 export function hooksRoutes(api: Hono<Env>) {
+  topicKind("hooks", hookFireTopic());
   api.get("/agent-hooks/nodes", (c) => { try { return c.json({ nodes: hookNodes() }); } catch { return c.json({ nodes: [] }); } });
-  // Live: one "fire" event per line appended to a hook's log.
+  // Live: one "fire" event per line appended to a hook's log. The page reads the `hooks` topic of its panel stream instead; this stays for other readers.
   // ?agent=<name> only sends that agent's fires.
   api.get("/agent-hooks/stream", (c) => streamSSE(c, async (stream) => {
     const q: HookFire[] = [], only = c.req.query("agent") || null; let wake: (() => void) | null = null;

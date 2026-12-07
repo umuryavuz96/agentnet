@@ -30,3 +30,29 @@ test("a work page link w<n> opens its goal's panel, or the work's own when it ha
   expect(await gp.goalKeyOfWork("w3", get)).toBe("3");
   expect(await gp.goalKeyOfWork("g3", get)).toBeNull();
 });
+
+test("a read that fails shows the error; the next read clears it at once (no stale error); a stream hello reads it again", async () => {
+  const { helloed } = await import("../frames");
+  const realFetch = globalThis.fetch;
+  let up = false; const asked: string[] = [];
+  globalThis.fetch = (async (u: string) => { asked.push(String(u)); if (!up) throw new TypeError("Failed to fetch"); return new Response(JSON.stringify(panel(31))); }) as typeof fetch;
+  try {
+    expect(await gp.loadGoalPanel(31)).toBe(false);
+    expect(gp.goalPanels.failed[31]).toBe(true);
+    // Try again while the service is still gone: the error goes while the read runs (shape shows loading), then comes back
+    const again = gp.loadGoalPanel(31);
+    expect(gp.goalPanels.failed[31]).toBe(false);
+    expect(await again).toBe(false);
+    expect(gp.goalPanels.failed[31]).toBe(true);
+    // the service is back: the stream's hello reads the failed panel again, with no click
+    up = true; asked.length = 0;
+    helloed();
+    await Bun.sleep(5);
+    expect(asked.some((u) => u.endsWith("v1/panel/works/G31"))).toBe(true);
+    expect(gp.goalPanels.failed[31]).toBe(false);
+    expect(gp.goalPanels.byId[31]?.head.id).toBe(31);
+    // a hello with nothing failed reads nothing
+    asked.length = 0; helloed(); await Bun.sleep(5);
+    expect(asked.filter((u) => u.includes("/G31"))).toEqual([]);
+  } finally { globalThis.fetch = realFetch; }
+});

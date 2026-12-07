@@ -127,7 +127,7 @@ defineExpose({ reload: load });
       <section class="sk-t" aria-busy="true"><i class="sk-skl" style="width:40%" /><i class="sk-skl" /><i class="sk-skl" style="width:70%" /></section>
       <section class="sk-t"><i class="sk-skl" style="width:25%" /><i class="sk-skl" /></section>
     </template>
-    <Tile v-else-if="failed && !data" label="Code" tone="red"><p class="sk-big sm">Could not read the code graph. It tries again on the next change.</p></Tile>
+    <Tile v-else-if="failed && !data" label="Code" tone="red"><p class="sk-big sm">Could not read the code graph. It tries again on the next change.</p><div class="sk-acts"><button type="button" class="sk-bn go" @click="load">Try again<kbd>↩</kbd></button></div></Tile>
     <template v-else-if="data">
       <!-- S18: the code against the plan the owner approved -->
       <Tile v-if="model?.mode === 'code' && data.approved && items$.length" label="Differs from the plan" :count="items$.length" tone="red" data-differs>
