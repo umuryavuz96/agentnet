@@ -1,7 +1,7 @@
 // Every http(s) link the chat shows is one chip (docs/CHAT-TEXT-MARKERS.md): the owner of the address by its logo or site
 // icon, a name and a title, never a raw or cut address. Pure: no DOM. md.ts parses the markdown first and asks here about
 // each link it found, so a link is always whole. A bare ticket key becomes a link only when the chat knows where its
-// project lives, like a GitHub autolink: prefix to address.
+// project lives, like a GitHub autolink: prefix to address. With no known address it is a chip that is no link.
 import { itemOf } from "../../plugin/hooks/links";
 import { decode, KEY, parseLink, providerById, typeLook, type Card, type LinkKind } from "../../plugin/hooks/providers";
 import { iconSvg } from "./chatIcons";
@@ -120,16 +120,20 @@ export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };
 /** `map` over what the service's sites teach; an address a chat linked wins. */
 export const withSiteKeys = (map: KeyMap): KeyMap => ({ ...siteKeys, ...map });
 
-const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6}(?![\w-]|\.\d)/g;
-export type KeyPart = string | { key: string; href: string };
-/** A run of prose cut at the keys whose project has a known address; null when it holds none. */
+const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-([1-9]\d{0,6})(?![\w-]|\.\d)/g;
+// names of standards and products that read like a key
+const NOT_PROJECTS = new Set("AES ANSI COVID CRC DIN ECMA EN ES FIPS GPT HTTP IEC IEEE ISO MD NIST PEP RFC RS SHA TLS USB UTF WCAG".split(" "));
+export type KeyPart = string | { key: string; /** empty: the project has no known address */ href: string };
+/** A run of prose cut at its ticket keys; null when it holds none. A key of a project with a known address counts always;
+ *  any other needs two digits or more and a prefix that is no standard's name. */
 export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
   const parts: KeyPart[] = [];
   let last = 0;
   for (const m of text.matchAll(BARE_KEY)) {
-    if (!Object.hasOwn(map, m[1]!)) continue;
+    const known = Object.hasOwn(map, m[1]!);
+    if (!known && (m[2]!.length < 2 || NOT_PROJECTS.has(m[1]!))) continue;
     if (m.index > last) parts.push(text.slice(last, m.index));
-    parts.push({ key: m[0], href: map[m[1]!]! + m[0] });
+    parts.push({ key: m[0], href: known ? map[m[1]!]! + m[0] : "" });
     last = m.index + m[0].length;
   }
   if (!parts.length) return null;

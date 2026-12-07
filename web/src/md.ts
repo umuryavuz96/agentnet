@@ -16,8 +16,9 @@ const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', 
 /** The words of a link as plain text, for a chip's title. A chip marker inside them is the text the agent typed. */
 const plain = (tokens: Tokens.Generic[]): string => tokens.map((t) => (t.tokens ? plain(t.tokens) : t.type === "cxTicket" ? (t.key as string) : t.type.startsWith("cx") ? t.raw : ((t.text as string | undefined) ?? " ").replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ENTITY[e]!))).join("");
 
-// Bare ticket keys. They are found in the parsed tree: a text run outside links (code is no text run) is cut at the keys
-// whose project has a known address, and each of those becomes a link like any other.
+// Bare ticket keys. They are found in the parsed tree: a text run outside links (code is no text run) is cut at the keys.
+// A key whose project has a known address becomes a link like any other; any other one is drawn as a Jira ticket marker
+// with no address (the chip that is no link).
 let keys: KeyMap = {};
 // what the page read about a link (linkStore.ts); nothing by default
 let metaOf: (href: string) => LinkMeta | undefined = () => undefined;
@@ -28,7 +29,7 @@ function linkKeys(token: Tokens.Generic) {
   if (token.type !== "text" || token.tokens || linked.has(token)) return;
   const text = (s: string) => ({ type: "text", raw: s, text: s, escaped: token.escaped as boolean | undefined });
   const parts = splitKeys(token.text as string, keys);
-  if (parts) token.tokens = parts.map((p) => (typeof p === "string" ? text(p) : { type: "link", raw: p.key, href: p.href, title: null, text: p.key, tokens: [text(p.key)] }));
+  if (parts) token.tokens = parts.map((p) => (typeof p === "string" ? text(p) : p.href ? { type: "link", raw: p.key, href: p.href, title: null, text: p.key, tokens: [text(p.key)] } : { type: "cxTicket", raw: p.key, tracker: "jira", key: p.key }));
 }
 
 // `:ticket[..]` (chatLinks.ts ticketChip): code is not read for it, and one that names no ticket is drawn as typed
