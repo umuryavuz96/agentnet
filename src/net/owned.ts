@@ -7,6 +7,7 @@
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { db, schema } from "../core/db";
+import { runLater } from "../core/run";
 import { logEvent } from "../core/logger";
 
 schema(`CREATE TABLE IF NOT EXISTS owned (
@@ -16,6 +17,8 @@ schema(`CREATE TABLE IF NOT EXISTS owned (
 
 export interface OwnedRow { id: number; agent_id: string; agent: string; kind: OwnedKind; path: string; repo: string | null; branch: string | null; recorded_at: number; gone_at: number; removed_at: number | null; listed_at: number | null; note: string | null }
 export type Git = (args: string[], cwd: string) => string | null;
+/** A git that may answer later: the finishing report waits for it off the loop. */
+export type GitLater = (args: string[], cwd: string) => string | null | Promise<string | null>;
 export interface OwnedDeps {
   git: Git;
   /** Paths some process holds open (files and cwds), read once per gc run. */
@@ -33,6 +36,7 @@ export const LIST_UNMERGED_AFTER_MS = 7 * DAY_MS;
 export const SCRATCH_KEEP_MS = 3 * DAY_MS;
 
 export const gitRun: Git = (args, cwd) => { try { const p = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "ignore" }); return p.exitCode === 0 ? new TextDecoder().decode(p.stdout) : null; } catch { return null; } };
+export const gitLater: GitLater = async (args, cwd) => { const r = await runLater(["git", "-C", cwd, ...args]); return r.code === 0 ? r.out : null; };
 const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
 /** Claude Code's per-user temp root: <tmp>/claude-<uid>, where scratchpads live as <root>/<project slug>/<session>/. */
 export const claudeTmpRoot = (env = process.env) => env.AGENTNET_CLAUDE_TMP ?? join(real("/tmp"), `claude-${process.getuid?.() ?? 0}`);
@@ -49,9 +53,9 @@ export function linkedWorktree(p: string, git: Git): { repo: string; branch: str
   return { repo: dirname(abs(common)), branch: head && head !== "HEAD" ? head : null };
 }
 /** Linked worktrees of `project`'s repo made at or after `since` (their folder's birth time). */
-export function worktreesAfter(project: string | null, since: number, git: Git): string[] {
+export async function worktreesAfter(project: string | null, since: number, git: GitLater): Promise<string[]> {
   if (!project) return [];
-  const paths = (git(["worktree", "list", "--porcelain"], project) ?? "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).slice(1);
+  const paths = (await git(["worktree", "list", "--porcelain"], project) ?? "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).slice(1);
   return paths.filter((p) => { try { const st = statSync(p); return (st.birthtimeMs || st.ctimeMs) >= since; } catch { return false; } });
 }
 
@@ -131,25 +135,23 @@ export function gcOwned(d: OwnedDeps, now = Date.now(), dry = false): GcResult {
   return res;
 }
 
-/** The real machine: lsof for open paths, rm -rf for folders, the store for live sessions. Under `bun test` it holds every path open. */
-export function realOwnedDeps(liveSessions: () => Set<string>, underTest: () => boolean): OwnedDeps {
-  return {
-    git: gitRun,
-    openPaths() {
-      if (underTest()) return ["/"];
-      try { const p = Bun.spawnSync(["lsof", "-n", "-F", "n"], { stderr: "ignore" }); return new TextDecoder().decode(p.stdout).split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1)); }
-      catch { return ["/"]; } // lsof missing: treat everything as held
-    },
-    rm: (p) => rmSync(p, { recursive: true, force: true }),
-    liveSessions,
-  };
+/** Every path some process holds, by lsof, with nothing held on the loop (a whole-machine lsof takes over 100 ms). */
+export async function openPathsNow(underTest: () => boolean): Promise<string[]> {
+  if (underTest()) return ["/"];
+  const r = await runLater(["lsof", "-n", "-F", "n"]);
+  if (r.code === 127) return ["/"]; // lsof missing: treat everything as held
+  return r.out.split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1));
+}
+/** The real machine: the open paths read before the run, rm -rf for folders, the store for live sessions. */
+export function realOwnedDeps(liveSessions: () => Set<string>, open: string[]): OwnedDeps {
+  return { git: gitRun, openPaths: () => open, rm: (p) => rmSync(p, { recursive: true, force: true }), liveSessions };
 }
 
 /** One gc run on the real machine; a worktree listed for the first time is told to root once (`tell`). */
 export async function runOwnedGc(now = Date.now(), dry = false): Promise<GcResult> {
   const { all } = await import("./store"), { underTest } = await import("./windows");
   const live = () => new Set(all().filter((s) => s.life !== "gone" && s.life !== "failed" && s.session).map((s) => s.session!));
-  const res = gcOwned(realOwnedDeps(live, underTest), now, dry);
+  const res = gcOwned(realOwnedDeps(live, await openPathsNow(underTest)), now, dry);
   const fresh = res.listed.filter((l) => l.first);
   if (fresh.length && !dry) {
     const { toRoot } = await import("./finish");

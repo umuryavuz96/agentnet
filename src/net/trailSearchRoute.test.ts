@@ -22,7 +22,7 @@ mkdirSync(trailsDir(), { recursive: true });
 writeFileSync(join(trailsDir(), "2026-12-02-fixer-7-port-in-use.md"), "---\ntask: Server fails to start when port in use\nagent: fixer-7\ndate: 2026-12-02\nrepo: /nowhere\n---\n## Goal\nQzkka startup port clash\n\n## Result\nQZKKA-ANSWER fixed by retry\n");
 writeFileSync(join(trailsDir(), "plain-note.md"), "## Goal\nWmbtzq plainnote gotcha\n\n## Result\nWMBTZQ-ANSWER use the second socket\n");
 
-reindex(undefined, true);
+await reindex(undefined, true);
 describe("trail_search note text", () => {
   test("a note with front matter (as writeNote writes it) comes back in full", async () => {
     const r = await search("qzkka startup port clash");

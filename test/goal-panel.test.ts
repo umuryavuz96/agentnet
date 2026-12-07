@@ -1,7 +1,7 @@
 // Work id job 4 (docs/plans/work-id-spec-2026-12-06.md 4) and lead layer job 4 (lead-layer spec 4): one Sidekick panel per work G<n>.
 // GET /agentnet-panel/works/G<n> answers the head and each tab of the registry that has rows, with its count from work_artifacts; a tab
 // pages by cursor; W<n> of a tracked work lands on its goal; a bind tells the panel which tab changed; tickets are child rows.
-import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -208,11 +208,12 @@ test("GET goal-works with 5 held tickets under 2 leads runs the picker once and 
     if ("error" in split) throw new Error(split.error);
     parents.push(g.id);
   }
+  setSystemTime(new Date(Date.now() + 60_000)); // past the short usage-mode cache an earlier test filled
   const sync = spyOn(Bun, "spawnSync"), later = spyOn(Bun, "spawn");
   const picks = (s: { mock: { calls: unknown[][] } }) => s.mock.calls.filter((c) => JSON.stringify(c).includes("--mode-json")).length;
   try {
     const body = await (await read.request("/agentnet-panel/goal-works?limit=200")).json() as { goals: { parent_id: number | null; ticket: unknown }[] };
     expect(body.goals.filter((x) => parents.includes(x.parent_id!) && x.ticket).length).toBe(5);
     expect([picks(sync), picks(later as never)]).toEqual([0, 1]);
-  } finally { sync.mockRestore(); later.mockRestore(); }
+  } finally { sync.mockRestore(); later.mockRestore(); setSystemTime(); }
 });

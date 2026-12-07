@@ -5,7 +5,7 @@ import { withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities } from "../core/capabilities";
 import { launchSpawn, type Runner } from "./spawnLaunch";
-import { checksResult, mayGrade, mayManage, maySpawn, rootRule, spawnLimit } from "./leads";
+import { checksResult, mayGrade, mayManage, maySpawn, rootRule, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig } from "./hierarchy";
 import { takeTrustNote } from "./launch";
 import { adoptApplyRoute, adoptFacts, adoptReportRoute } from "./adopt";
@@ -575,7 +575,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (out.lost) return problem(c, 409, "Conflict", `${to.name} is lost: its tmux session ended. Nothing stored. Respawn it.`, { state: "lost" });
     if (out.state === "gone") return problem(c, 410, "Gone", `${to.name} is gone; nothing stored`);
     // step 7b: an accepted done report finishes a non-standing agent in this request (finish.ts). A failed finish leaves the report and the agent.
-    let finished: Awaited<ReturnType<typeof finishAgent>> | null = null;
+    let finished: Awaited<ReturnType<typeof finishAgent>> = null;
     if (closes && job && b.state === "done" && a.kind !== "member" && !isStanding(a)) {
       try { finished = await finishAgent(a, { report: text, gotchas: b.gotchas, asksAtReport }); } catch { /* finishAgent told root */ }
     }
@@ -663,7 +663,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (open && isLead(target) && mayManage(a, target)) { // a busy lead: its second work goes to a copy of it (lead-layer spec 3.4), started by the launcher
       const cb: Record<string, unknown> = { copy_of: target.name, job: str(b.job) ?? goal, goal, goal_id: b.goal_id, brief: b.brief, launch: true };
       const x = applyCopy(a, cb); if ("error" in x) return problem(c, x.status, "Forbidden", x.error);
-      const no = maySpawn(a, cb, str(cb.project), readBrief(str(cb.brief) ?? undefined), x.type ?? undefined) ?? spawnLimit(a); if (no) return problem(c, no.status, no.status === 429 ? "Limit" : "Forbidden", no.error);
+      const no = maySpawn(a, cb, str(cb.project), readBrief(str(cb.brief) ?? undefined), x.type ?? undefined) ?? spawnLimit(a, await spawnReading()); if (no) return problem(c, no.status, no.status === 429 ? "Limit" : "Forbidden", no.error);
       const r = await launchSpawn(cb, launcher, isDirector(a) ? undefined : a.token_file ?? undefined);
       audit(`agent:${a.name}`, "agentnet.spawn.copy", String(cb.name), r.ok ? "ok" : "failed", c.get("trace"));
       return r.ok ? c.json({ agent: cb.name, copy_of: target.name, started: true, output: r.output }, 201) : problem(c, 502, "Not started", r.output || "the launcher failed");
@@ -947,7 +947,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!str(b.job)) return bad(c, "job needed");
     if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
     try {
-      const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a); // the same checks as /spawn, as reasons
+      const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a, await spawnReading()); // the same checks as /spawn, as reasons
       const rr = b.kind === "member" ? null : rootRule(b, p.project, brief, [p.brain?.name, p.role]), m = hierarchyConfig().leads.root_rule; // lead-layer spec 5: the rule that applied
       return c.json({ plan: { ...p, reasons: [...p.reasons, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null } });
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
@@ -960,14 +960,15 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (b.copy_of != null) { const x = applyCopy(a, b); if ("error" in x) return problem(c, x.status, x.status === 404 ? "Not Found" : "Forbidden", x.error); cp = x; }
     const early = maySpawn(a, b, str(b.project), readBrief(str(b.brief) ?? undefined)); if (early) return problem(c, early.status, early.status === 403 ? "Forbidden" : "Can't do that", early.error); // leads.ts; again below with the planned project
     if (isLead(a) && !b.boss) b.boss = a.name; // a lead's member reports to the lead (leads.ts refuses any other boss)
-    if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a); if (lim) return problem(c, lim.status, "Limit", lim.error); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
+    if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a, await spawnReading()); if (lim) return problem(c, lim.status, "Limit", lim.error); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
     try {
       const kind = b.kind === "member" ? "member" : "agent";
       if (kind === "agent") { const ge = goalError(b.goal); if (ge) return bad(c, ge); } // members (channel bots via agentnet-join) are exempt
       if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
       const plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
-      const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (plan ? spawnLimit(a) : null); // leads.ts: the matrix, then the limits
+      const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
+      const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (reading ? spawnLimit(a, reading) : null); // leads.ts: the matrix, then the limits
       if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : no.status === 429 ? "Limit" : "Can't do that", no.error);
       const rr = plan && isDirector(a) ? rootRule(b, plan.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), [cp?.type, plan.brain?.name, plan.role]) : null; // lead-layer spec 5: named in the answer; case 0 is a warning
       if (plan && b.lead === true && !plan.team) return problem(c, 422, "Can't do that", "a lead needs a team: no product team could be made or joined for this lead"); // G536: a lead and its team go both ways

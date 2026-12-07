@@ -6,7 +6,7 @@ import { db } from "../core/db";
 import { bossGoals, ensureSchema, goalFor } from "./ownerAsks";
 import { isDirector, isLead } from "./roles";
 import { freeGb, hierarchyConfig, spawnRule } from "./hierarchy";
-import { usageMode } from "./routing";
+import { usageModeLater } from "./routing";
 import type { AgentRow } from "./routes";
 
 export interface Refusal { status: 403 | 422 | 429; error: string }
@@ -78,17 +78,22 @@ export function maySpawn(a: AgentRow, b: Record<string, unknown>, project: strin
 /** Does row `a` check results (a member type with checks_result in hierarchy.json, read from the brain id `<type>@v<n>` in its soul)? */
 export const checksResult = (a: AgentRow): boolean => !!hierarchyConfig().member_types[(a.soul ?? "").split("@")[0]!]?.checks_result;
 
+/** What the limits read from the machine. Read it first, then call spawnLimit with no await before the agent is stored:
+ *  the count and the insert then happen in one turn of the loop, so 2 spawns cannot both take the last place. */
+export interface SpawnReading { freeGb: number; mode: string }
+export const spawnReading = async (): Promise<SpawnReading> => { const [gb, m] = await Promise.all([freeGb(), usageModeLater()]); return { freeGb: gb, mode: m.mode }; };
+
 /** The lead layer limits (lead-layer spec 3.5), run after maySpawn allows: the name of the limit that refuses a new agent, or null.
  *  max_agents counts every live spawned agent; max_parallel counts the live agents a lead is boss of (sub-team leads too), halved in eco. */
-export function spawnLimit(a: AgentRow, free: () => number = freeGb, mode: () => string = () => usageMode().mode): Refusal | null {
+export function spawnLimit(a: AgentRow, now: SpawnReading): Refusal | null {
   const L = hierarchyConfig().leads;
   const n = (where: string, ...p: string[]) => (db().query(`SELECT COUNT(*) AS n FROM agents WHERE archived_at IS NULL AND kind = 'agent' AND director = 0 AND ${where}`).get(...p) as { n: number }).n;
   const all = n("1 = 1");
   if (all >= L.max_agents) return { status: 429, error: `limit max_agents: ${all} live agents, the limit is ${L.max_agents}. Queue the ticket or do it yourself.` };
   if (isLead(a)) {
-    const eco = mode() === "eco", max = eco ? Math.max(1, Math.floor(L.max_parallel / 2)) : L.max_parallel, mine = n("boss = ?", a.name);
+    const eco = now.mode === "eco", max = eco ? Math.max(1, Math.floor(L.max_parallel / 2)) : L.max_parallel, mine = n("boss = ?", a.name);
     if (mine >= max) return { status: 429, error: `limit max_parallel: ${a.name} has ${mine} live members, the limit is ${max}${eco ? " (halved in eco)" : ""}. Queue the ticket or do it yourself.` };
   }
-  if (L.min_free_gb > 0) { const gb = free(); if (gb < L.min_free_gb) return { status: 429, error: `limit min_free_gb: ${gb.toFixed(1)} GB free, the limit is ${L.min_free_gb} GB. Queue the ticket or wait.` }; }
+  if (L.min_free_gb > 0) { const gb = now.freeGb; if (gb < L.min_free_gb) return { status: 429, error: `limit min_free_gb: ${gb.toFixed(1)} GB free, the limit is ${L.min_free_gb} GB. Queue the ticket or wait.` }; }
   return null;
 }

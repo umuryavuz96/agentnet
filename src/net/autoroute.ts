@@ -2,7 +2,7 @@
 // the model; the rules live there and in model-routing.json; no second copy), which logs each pick itself. Personas come from brains (brains.ts), not from here:
 // the soul catalog picker (pick-soul.sh) is switched off.
 import { join } from "node:path";
-import { MODELS, SCRIPTS, usageMode } from "./routing";
+import { MODELS, SCRIPTS, usageModeLater } from "./routing";
 import { brainRole, isDefaultBrain } from "./brains";
 import { briefFacts, readBrief } from "./briefFacts";
 import { leadPick } from "./hierarchy";
@@ -65,7 +65,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
   const lines: string[] = [];
   // Usage comes from the service's own reading (the same one the Routing page shows), so the picker never depends on the service's env.
   // Per window with the hours left, so each one meets its own stop line and its own pace in the picker.
-  const u = (() => { try { const m = usageMode(); return m.paces.length ? m.paces.map((w) => `${w.key}=${w.pct}${w.hoursLeft == null ? "" : `/${w.hoursLeft}`}`).join(",") : null; } catch { return null; } })();
+  const u = await (async () => { try { const m = await usageModeLater(); return m.paces.length ? m.paces.map((w) => `${w.key}=${w.pct}${w.hoursLeft == null ? "" : `/${w.hoursLeft}`}`).join(",") : null; } catch { return null; } })();
   // The name is tried as the role first; an unknown one falls back to roleCandidates (pick-model.sh exits 1 "unknown role" before it logs).
   let m = { code: 1, out: "", err: "" };
   for (const role of roleCandidates(i.name, i.brainName, i.job)) {

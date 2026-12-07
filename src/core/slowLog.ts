@@ -40,8 +40,16 @@ export function held<T>(name: string, run: () => T, over = SLOW_MS, tell: (name:
 
 /** How long a tick that came at `now` was held past its time, or null when under the limit. */
 export const blockedBy = (last: number, now: number, every = TICK_MS, over = SLOW_MS): number | null => (now - last - every >= over ? Math.round(now - last - every) : null);
-/** Log every hold of the loop, whatever caused it. */
-export function watchLoop() {
-  let last = Date.now();
-  setInterval(() => { const now = Date.now(), ms = blockedBy(last, now); last = now; if (ms !== null) logEvent("warn", "loop blocked", { duration_ms: ms, ended: new Date(now).toISOString() }); }, TICK_MS).unref?.();
+export interface Blocked { duration_ms: number; cpu_ms: number; ended: string }
+/** Log every hold of the loop, whatever caused it. cpu_ms is the CPU time of this process since the tick before: near
+ *  duration_ms it is our own work, near zero it is a wait or a busy machine. */
+export function watchLoop(tell: (b: Blocked) => void = (b) => logEvent("warn", "loop blocked", { ...b })) {
+  let last = Date.now(), cpu = process.cpuUsage();
+  const t = setInterval(() => {
+    const now = Date.now(), ms = blockedBy(last, now), used = process.cpuUsage(cpu);
+    last = now; cpu = process.cpuUsage();
+    if (ms !== null) tell({ duration_ms: ms, cpu_ms: Math.round((used.user + used.system) / 1000), ended: new Date(now).toISOString() });
+  }, TICK_MS);
+  t.unref?.();
+  return t;
 }

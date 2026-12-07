@@ -109,6 +109,16 @@ export function route(args: string[]): { code: number; out: string } {
   const sockets = tmuxSockets();
   return joined(sockets, sockets.map((s) => runOn(s, args)));
 }
+/** `route` for a read about one session, with nothing held while tmux answers. */
+export async function readSession(session: string, args: string[]): Promise<{ code: number; out: string }> {
+  if (!tmuxBin()) return { code: 127, out: "" };
+  const own = socketOfSession(session);
+  if (own === null) return legacyAllowed() ? runOnAsync(DEFAULT, args) : { code: 1, out: "" };
+  const r = await runOnAsync(own, args);
+  if (r.code === 0 || !legacyAllowed()) return r;
+  const old = await runOnAsync(DEFAULT, args);
+  return old.code === 0 ? old : r;
+}
 /** One answer from the answers of every socket; a socket with no server behind it is reaped. */
 function joined(sockets: string[], answers: Exec[]): { code: number; out: string } {
   let ok = false, code = 1, out = "";
