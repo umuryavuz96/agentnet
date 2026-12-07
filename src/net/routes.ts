@@ -27,7 +27,7 @@ import { clearActivity, promptDropped, setActivity } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
-import { ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
+import { cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
 import { mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
 import { linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } from "./linkCards";
 import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePosted, sourceReady, sourceTake } from "./works/sourceRead";
@@ -886,6 +886,12 @@ export function agentnetRoutes(api: Hono<Env>) {
       emit({ agent: a.id, type: String(e.type), data: (e.data ?? {}) as Record<string, unknown>, source: (typeof e.source === "string" ? e.source : "mod") as Source, ts: Number(e.ts) || undefined, dedup: typeof e.dedup === "string" ? `${a.id}:${e.dedup}`.slice(0, 200) : undefined, transient: e.type === "ToolStarted" }); n++;
     }
     flush();
+    // A turn during an owner hold (G728). `by` is the plugin's word for who started it; a plugin that sends none is left alone.
+    for (const e of list as { type?: unknown; data?: { by?: unknown; turn?: unknown } }[]) {
+      if (e.type !== "TurnStarted" || !get(a.id)?.ownerHoldAt) continue;
+      if (e.data?.by === "typed") releaseOwnerHold(a.name); // the owner speaks in the terminal
+      else if (e.data?.by === "other") cutTurn(a.name, a.id, String(e.data.turn)); // it started by itself: end it, keep the hold
+    }
     return c.json({ accepted: n });
   });
   // The plugin's open spans, for the chat's activity line: {boot, seq, spans}. Memory only (activity.ts).
