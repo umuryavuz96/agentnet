@@ -466,7 +466,7 @@ export async function applyImport(planId: unknown, root = ROOT): Promise<{ ok: t
       try {
         if (o.op === "create-team") {
           if (getTeam(o.team.id)) throw new Error(`team ${o.team.id} exists already`);
-          createTeam({ id: o.team.id, name: o.team.name, goal: o.team.goal, project: r.project ?? undefined });
+          createTeam({ id: o.team.id, name: o.team.name, goal: o.team.goal, lead: o.team.lead ?? undefined, project: r.project ?? undefined }); // a team needs a lead: one without fails this step
           m.teams.push(o.team.id); step(o, "ok");
         } else if (o.op === "create-agent") {
           put(o.target, (t) => writeAtomic(t, JSON.stringify(o.agent, null, 2) + "\n", 0o600)); step(o, "ok");

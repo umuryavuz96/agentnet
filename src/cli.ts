@@ -21,6 +21,14 @@ const HELP = `agentnet: a local network for Claude Code agents
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
+  context [G<n>] [owner|decisions|features|designs|jobs]   an owner goal's context; no G<n> = your own job's goal; no part = an index with counts
+  context add feature "<line>" | design <picture path> [G<n>]   file a feature line or a design on your job's goal (or G<n>)
+  goal new "<text>"         root: make a goal for internal work that has no owner message; prints G<n>. Refuses work a goal covers
+                            ("matches G<n>: <title>"); --force files it anyway
+  goal relate G<a> G<b>     root: keep two goals together as related work (Works panel, context, owner_goals)
+  goal assign G<n> <lead> [--brief F]   root: hand a work to a lead (a job on it, or a copy when it is busy)
+  goal done G<n> "<why>"    root: close a goal by hand (goals also close by themselves when their jobs are done)
+  goal drop G<n> "<why>"    root: drop a goal that is not work or no longer wanted
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
   status                    health and agent list of the running server
@@ -28,6 +36,8 @@ const HELP = `agentnet: a local network for Claude Code agents
   init [dir] [--start]      first run: check the setup, print the command that starts the director; --start runs it in tmux
   discipline [--day [YYYY-MM-DD]] [--json]   task discipline score per agent and per day; --day also writes the daily snapshot
   metrics [--weeks N] [--tasks] [--json]   closed jobs per kind of work and week: wall time, cost, rework, owner rounds, owner caught it
+  metrics leads [--since 7d] [--json]      the lead layer line: share of spawns under a lead, median time to done, rework
+  metrics works [--since 30d] [--json]     per work G<n> from the work_events log: jobs, rework, rounds, repeats, time to first job and to done, tests, cost; by week
   gc [--dry-run] [--json]           remove what finished jobs left on disk when safe (merged clean worktrees, old scratchpads); list the rest
   pick --role <role>        pick a line of the role by Thompson sampling (or the rubric fallback under 5 graded jobs); logged with its probability
   lines import [--apply]                    make a line (lines/<name>, self v1 = its soul) for every agent name; a dry run unless --apply
@@ -178,6 +188,20 @@ async function gc(args: string[]): Promise<number> {
 async function metrics(args: string[]): Promise<number> {
   const { ensureSchema } = await import("./net/store"), m = await import("./net/metrics");
   ensureSchema();
+  if (args[0] === "leads") { // lead-layer spec 6 job 5: the weekly line
+    const wm = await import("./net/artifacts/metrics"), si = args.indexOf("--since"), since = wm.parseSince(si >= 0 ? args[si + 1] ?? "" : "7d");
+    if (since == null) { console.error("usage: agentnet metrics leads [--since 7d|12h|2w|YYYY-MM-DD] [--json]"); return 2; }
+    const r = m.leadsReport(since);
+    console.log(args.includes("--json") ? JSON.stringify(r, null, 1) : m.formatLeads(r));
+    return 0;
+  }
+  if (args[0] === "works") {
+    const wm = await import("./net/artifacts/metrics"), si = args.indexOf("--since"), since = wm.parseSince(si >= 0 ? args[si + 1] ?? "" : "30d");
+    if (since == null) { console.error("usage: agentnet metrics works [--since 30d|12h|2w|YYYY-MM-DD] [--json]"); return 2; }
+    const r = wm.worksReport(since);
+    console.log(args.includes("--json") ? JSON.stringify(r, null, 1) : wm.formatWorks(r));
+    return 0;
+  }
   const wi = args.indexOf("--weeks"), w = wi >= 0 ? Number(args[wi + 1]) : 8;
   if (!Number.isInteger(w) || w < 1 || w > 26) { console.error("usage: agentnet metrics [--weeks 1-26] [--tasks] [--json]"); return 2; }
   const t = m.metricsReport(args.includes("--tasks") ? "task" : "job", w);
@@ -410,6 +434,103 @@ async function exportCmd(args: string[]): Promise<number> {
   } catch (e) { console.error((e as Error).message); return 1; }
 }
 
+const PARTS = ["owner", "decisions", "features", "designs", "jobs"];
+/** `agentnet context [G<n>] [part]` and `agentnet context add feature|design <text|path> [G<n>]`: read-only, with the caller's own token. */
+async function context(args: string[]): Promise<number> {
+  const isGoal = (a: string) => /^G?\d+$/i.test(a);
+  try {
+    if (args[0] === "add") {
+      const [, kind, ...rest] = args, goal = rest.find((a) => /^G\d+$/i.test(a)), text = rest.filter((a) => a !== goal).join(" ");
+      if ((kind !== "feature" && kind !== "design") || !text) { console.error('usage: agentnet context add feature "<line>" | design <picture path> [G<n>]'); return 2; }
+      const r = await fetch(`${url()}/context/add`, { method: "POST", headers: authed(), body: JSON.stringify({ kind, text: kind === "design" ? resolve(text) : text, ...(goal ? { goal } : {}) }), signal: AbortSignal.timeout(10000) });
+      const j = await r.json().catch(() => ({})) as any;
+      if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+      console.log(`filed ${kind} on G${j.goal}${j.path ? `: ${j.path}` : ""}`); return 0;
+    }
+    const goal = args.find(isGoal), part = args.find((a) => !isGoal(a));
+    if (part && !PARTS.includes(part)) { console.error(`agentnet: part is one of ${PARTS.join(", ")}`); return 2; }
+    const q = new URLSearchParams({ format: "text", ...(goal ? { goal } : {}), ...(part ? { part } : {}) });
+    const r = await fetch(`${url()}/context?${q}`, { headers: authed(), signal: AbortSignal.timeout(10000) });
+    const t = await r.text();
+    if (!r.ok) { let d = t; try { d = (JSON.parse(t) as any).detail ?? t; } catch { /* text */ } console.error(`agentnet: ${d}`); return 1; }
+    console.log(t); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
+/** `agentnet goal new "<text>"` (root). */
+async function goalCmd(args: string[]): Promise<number> {
+  if (args[0] === "title") return goalTitle(args.slice(1));
+  if (args[0] === "done" || args[0] === "drop") return goalClose(args[0], args.slice(1));
+  if (args[0] === "msg") return goalMsg(args.slice(1));
+  if (args[0] === "relate") return goalRelate(args.slice(1));
+  if (args[0] === "assign") return goalAssign(args.slice(1));
+  const force = args.includes("--force"), rest = args.slice(1).filter((x) => x !== "--force"), at = rest.indexOf("--msg"), msgs = at >= 0 ? msgIds(rest.slice(at + 1, at + 2)) : [];
+  const text = (at >= 0 ? [...rest.slice(0, at), ...rest.slice(at + 2)] : rest).join(" ").trim();
+  if (args[0] !== "new" || !text || (at >= 0 && !msgs.length)) { console.error('usage: agentnet goal new "<text>" [--msg <id>[,<id>]] [--force] | agentnet goal title G<n> "<title>" | agentnet goal msg G<n> <id>[,<id>] | agentnet goal relate G<a> G<b> | agentnet goal assign G<n> <lead> [--brief FILE.md] | agentnet goal done|drop G<n> "<why>"'); return 2; }
+  try {
+    const r = await fetch(`${url()}/goals`, { method: "POST", headers: authed(), body: JSON.stringify({ text, ...(msgs.length ? { msgs } : {}), ...(force ? { force } : {}) }), signal: AbortSignal.timeout(60000) }); // a match is one model call
+    const j = await r.json().catch(() => ({})) as any;
+    if (r.status === 409 && j.match) { console.error(`agentnet: matches G${j.match}: ${j.title}. Attach to it (agentnet goal msg G${j.match} <id>), or file a new goal anyway: agentnet goal new --force "<text>"`); return 1; }
+    if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+    if (j.msgs_error) console.error(`agentnet: G${j.goal} made, messages not attached: ${j.msgs_error}`);
+    console.log(`G${j.goal}`); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
+/** `agentnet goal assign G<n> <lead> [--brief FILE.md]` (root only): open a job for the work on the lead, or start a copy of a busy lead. */
+async function goalAssign(args: string[]): Promise<number> {
+  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), lead = args[1], bi = args.indexOf("--brief"), brief = bi >= 0 ? args[bi + 1] : undefined;
+  if (!m || !lead || lead.startsWith("--") || (bi >= 0 && !brief)) { console.error("usage: agentnet goal assign G<n> <lead> [--brief FILE.md]"); return 2; }
+  try {
+    const r = await fetch(`${url()}/goals/${m[1]}/assign`, { method: "POST", headers: authed(), body: JSON.stringify({ lead, ...(brief ? { brief: resolve(brief) } : {}) }), signal: AbortSignal.timeout(120000) }); // a copy runs the launcher
+    const j = await r.json().catch(() => ({})) as any;
+    if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+    console.log(j.copy_of ? `G${m[1]}: ${j.copy_of} is busy; started copy ${j.agent}` : `G${m[1]}: job ${j.job} opened on ${j.agent}`); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
+/** `agentnet goal relate G<a> G<b>` (root only): keep two goals together as related work. */
+async function goalRelate(args: string[]): Promise<number> {
+  const a = /^G?(\d+)$/i.exec(args[0] ?? ""), b = /^G?(\d+)$/i.exec(args[1] ?? "");
+  if (!a || !b) { console.error("usage: agentnet goal relate G<a> G<b>"); return 2; }
+  try {
+    const r = await fetch(`${url()}/goals/${a[1]}/relate`, { method: "POST", headers: authed(), body: JSON.stringify({ to: b[1] }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({})) as any;
+    if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+    console.log(`G${j.goal} related: ${j.related.map((x: { id: number; title: string }) => `G${x.id} ${x.title}`).join("; ")}`); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
+const msgIds = (xs: string[]) => xs.flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean);
+/** `agentnet goal msg G<n> <id>[,<id>] ...` (root only): file owner messages on a goal, so its Owner section shows them. */
+async function goalMsg(args: string[]): Promise<number> {
+  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), ids = msgIds(args.slice(1));
+  if (!m || !ids.length) { console.error("usage: agentnet goal msg G<n> <id>[,<id>]"); return 2; }
+  try {
+    const r = await fetch(`${url()}/goals/${m[1]}/msgs`, { method: "POST", headers: authed(), body: JSON.stringify({ ids }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({})) as any;
+    if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+    console.log(`G${j.goal}: attached ${j.attached.join(", ")}`); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
+/** `agentnet goal done|drop G<n> "<why>"` (root only): close a goal by hand, or drop it. A reason is needed. */
+async function goalClose(op: "done" | "drop", args: string[]): Promise<number> {
+  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), reason = args.slice(1).join(" ").trim();
+  if (!m || !reason) { console.error(`usage: agentnet goal ${op} G<n> "<why>"`); return 2; }
+  try {
+    const r = await fetch(`${url()}/goals/${m[1]}/${op}`, { method: "POST", headers: authed(), body: JSON.stringify({ reason }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({})) as any;
+    if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+    console.log(`G${j.goal}: ${j.status}`); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
+/** `agentnet goal title G<n> "<title>"` (root only): the goal's short title on the Works tab. */
+async function goalTitle(args: string[]): Promise<number> {
+  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), title = args.slice(1).join(" ").trim();
+  if (!m || !title) { console.error('usage: agentnet goal title G<n> "<title>"'); return 2; }
+  try {
+    const r = await fetch(`${url()}/goals/${m[1]}/title`, { method: "POST", headers: authed(), body: JSON.stringify({ title }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({})) as any;
+    if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+    console.log(`G${j.goal}: ${j.title}`); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
 /** `agentnet adopt ...`: scan/plan/apply talk to the running server; rollback and runs read the backup folder directly. */
 async function adopt(args: string[]): Promise<number> {
   const [sub, ...rest] = args;
@@ -515,6 +636,8 @@ async function main(): Promise<number> {
       if (j) console.log(j);
       return 0;
     }
+    case "context": return context(rest);
+    case "goal": return goalCmd(rest);
     case "status": return status();
     case "login": return login();
     case "init": return init(rest);

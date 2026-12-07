@@ -53,7 +53,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   oa.ensureSchema();
-  for (const t of ["owner_msgs", "owner_goals", "owner_links", "owner_items"]) db().run(`DELETE FROM ${t}`);
+  for (const t of ["owner_msgs", "owner_goals", "owner_links", "owner_items", "owner_goal_msgs"]) db().run(`DELETE FROM ${t}`);
   db().run("DELETE FROM messages"); calls = []; notified.length = 0;
   reply = () => '{"kind":"goal","list":[],"about":null}';
 });
@@ -110,17 +110,18 @@ test("owner-asks: repeat of an open goal is a dup; repeat of a done goal reopens
   oa.learnFns.length = 0;
 });
 
-test("owner-asks: job links by Goal: line, then by msg id, then auto overlap; brief steps become items; step_add and step_drop follow", async () => {
+test("owner-asks: job links by Goal: line only (no msg-id guess, no word overlap); brief steps become items; step_add and step_drop follow", async () => {
   const g1 = (await oa.ingest(msg("6260", "build the trail page exactly like the board"), cfg, T0))!;
   const g2 = (await oa.ingest(msg("6261", "the boiler card shows the wrong temperature on the dashboard"), cfg, T0))!;
   const a = await agent(["port the board", "match motion"], `# Brief\nGoal: G${g2}\nOwner msg 6260 said something.\n`);
   expect(oa.linksOf(g2).map((l) => l.how)).toEqual(["cited"]); // cited beats the msg id
   expect(a.warnings.join(" ")).toContain(`G${g2}`);
   const b = await agent(["port it"], "# Brief\nFrom Telegram msg 6260: the trail page.\n");
-  expect(oa.linksOf(g1).map((l) => [l.agent, l.how])).toEqual([[b.name, "msg-id"]]);
+  expect(oa.linksOf(g1)).toEqual([]); expect(b.warnings.join(" ")).toContain("no owner goal linked");
   const g3 = (await oa.ingest(msg("6262", "make the asks page show proof links for every finished goal"), cfg, T0))!;
-  const c = await agent(["page", "push"], "# Brief\nWe build an asks page that shows proof links for every finished goal, with push.\n");
-  expect(oa.linksOf(g3).map((l) => l.how)).toEqual(["auto"]);
+  expect((await agent(["page"], "# Brief\nWe build an asks page that shows proof links for every finished goal, with push.\n")).warnings.join(" ")).toContain("no owner goal linked");
+  const c = await agent(["page", "push"], `# Brief\nGoal: G${g3}\n`);
+  expect(oa.linksOf(g3).map((l) => l.how)).toEqual(["cited"]);
   expect(oa.itemsOf(g3).map((x) => [x.origin, x.step_n, x.status])).toEqual([["brief", 1, "doing"], ["brief", 2, "doing"]]);
   expect(oa.goalById(g3)!.status).toBe("doing");
   expect((await call(c.name, "POST", "/steps", { text: "digest", because: "self" })).status).toBe(200);
@@ -128,7 +129,7 @@ test("owner-asks: job links by Goal: line, then by msg id, then auto overlap; br
   oa.syncGoal(g3);
   expect(oa.itemsOf(g3).map((x) => [x.step_n, x.status])).toEqual([[1, "doing"], [2, "dropped"], [3, "doing"]]);
   const none = await agent(["x"], "# Brief\nSomething unrelated about minecraft backups.\n");
-  expect(none.warnings.join(" ")).toContain("no owner goal matched");
+  expect(none.warnings.join(" ")).toContain("no owner goal linked");
 });
 
 test("owner-asks: coverage flags uncovered words to root once", async () => {
@@ -267,12 +268,12 @@ test("owner-asks: pushes are batched per tick with one retry; the digest goes on
 });
 
 test("owner-asks: a follow-up detail lands as an owner item on its open goal; coverage compares his words with the brief items", async () => {
-  reply = (_s, input) => input.includes("His open goals") ? `{"kind":"goal","list":[],"about":null,"follow_up":${/^(\d+):/m.exec(input.split("His open goals:\n")[1]!)![1]}}` : '{"kind":"goal","list":[],"about":null}';
+  reply = (sys, input) => (input = `${sys}\n${input}`).includes("His goals") ? `{"kind":"goal","list":[],"about":null,"follow_up":${/^(\d+):/m.exec(input.split(/His goals[^\n]*\n/)[1]!)![1]}}` : '{"kind":"goal","list":[],"about":null}';
   const g = (await oa.ingest(msg("95", "set up the daily brief for the stock bot with charts"), cfg, T0))!;
-  expect(await oa.ingest(msg("96", "make the chart wider so support and resistance are not tight"), cfg, T0 + 60_000)).toBe(g);
+  expect(await oa.ingest(msg("96", "make the chart wider so support and resistance are not tight", T0 + 60_000), cfg, T0 + 60_000)).toBe(g);
   expect(goals().length).toBe(1);
   expect(oa.itemsOf(g).map((i) => [i.origin, i.text])).toEqual([["owner", "make the chart wider so support and resistance are not tight"]]);
-  expect(calls[1]).toContain(`${g}: set up the daily brief`);
+  expect(calls[1]).toContain(`${g}: [open] set up the daily brief`);
   await agent(["brief job", "charts"], `Goal: G${g}\n`);
   let seen = ""; reply = (system, input) => { if (system.includes("to-do items")) seen = input; return '{"uncovered":[]}'; };
   await oa.coverageTick(Date.now() + 60_000);
@@ -287,14 +288,13 @@ test("owner-asks: an owner item added after the brief items never takes a step t
   expect(() => oa.syncGoal(g)).not.toThrow();
   expect(oa.itemsOf(g).find((i) => i.origin === "owner")!.step_n).toBeNull();
 });
-test("owner-asks: a follow-up that names nothing of its goal starts a new goal", async () => {
-  reply = (_s, input) => input.includes("His open goals") ? `{"kind":"goal","list":[],"about":null,"follow_up":${/^(\d+):/m.exec(input.split("His open goals:\n")[1]!)![1]}}` : '{"kind":"goal","list":[],"about":null}';
+test("owner-asks: a message the model files on no goal starts a new goal; yesterday's open goal is still offered", async () => {
+  reply = () => '{"kind":"goal","list":[],"about":null,"follow_up":null}';
   const g = (await oa.ingest(msg("97", "https://x.com/someone/status/1 look at this tool"), cfg, T0))!;
   const h = (await oa.ingest(msg("98", "cards almost borderless on the dashboard"), cfg, T0 + 60_000))!;
   expect(h).not.toBe(g); expect(oa.itemsOf(g)).toHaveLength(0);
-  // a goal from yesterday is not offered as an open goal for today's message
   calls = []; await oa.ingest(msg("99", "make the office lamps warmer", T0 + 8 * 3_600_000), cfg, T0 + 8 * 3_600_000);
-  expect(calls[0]).not.toContain("His open goals");
+  expect(calls[0]).toContain(`${g}: [open]`); expect(calls[0]).toContain(`${h}: [open]`);
 });
 test("owner-asks: the page view shows proof lines without the home and projects prefix", async () => {
   const g = (await oa.ingest(msg("120", "ship the trail page with real proof lines"), cfg, T0))!;

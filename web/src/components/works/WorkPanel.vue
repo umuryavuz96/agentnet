@@ -13,14 +13,17 @@ import Menu from "../../next/ui/Menu.vue";
 import type { MenuItem } from "../../next/ui/menu";
 import HomeView from "./views/HomeView.vue";
 import EarlierView from "./views/EarlierView.vue";
+import GoalView from "./views/GoalView.vue";
+import { goalOfKey, goals } from "../../works/goals";
+import { goalKeyOfWork, goalPanels, loadGoalPanel, setShownGoal } from "../../works/goalPanel";
 import Tile from "./Tile.vue";
 import Logo from "../../next/chat/Logos/Logo.vue";
 import { toolOf } from "../../works/tool";
 import QuestionsView from "./views/QuestionsView.vue";
 import { chatQuestions } from "../../works/questions";
-import { tabsFor, type ViewDef, type ViewSay } from "./views";
+import { tabsFor, type Tab, type ViewDef, type ViewSay } from "./views";
 import ReferPopover from "./ReferPopover.vue";
-import { kindMark, kindRenderer } from "./kinds/registry";
+import { kindDrawsOwnCall, kindMark, kindRenderer } from "./kinds/registry";
 import { quietLine, type WorkHead } from "../../works/view";
 import { works, workById, workHead, loadUsage, loadWorks, revOf, ended, isDraftHead, ofChat, chatHeads } from "../../works/store";
 import { summaries, loadSummary } from "../../works/summaryStore";
@@ -62,12 +65,29 @@ watch(() => [id.value, draft.value, head.value?.rev] as const, ([i, d, rev]) => 
   if (!c || (rev !== undefined && c.rev < rev)) void readContent();
 }, { immediate: true });
 
-type Shape = "home" | "earlier" | "questions" | "loading" | "gone" | "error" | "tracked" | "draft" | "nodraw";
+type Shape = "home" | "earlier" | "goal" | "questions" | "loading" | "gone" | "error" | "tracked" | "draft" | "nodraw";
 const isEarlier = computed(() => props.target === EARLIER);
+/** an owner goal (works/goals.ts): read-only, its own view draws loading and errors */
+const goalId = computed(() => goalOfKey(props.target));
+/** a work page link ("w2", works/goalPanel.ts): the server names its goal, and the panel moves there */
+const workRef = ref<"reading" | "gone" | null>(null);
+watch(() => props.target, async (t) => {
+  if (!/^w\d+$/.test(t)) { workRef.value = null; return; }
+  workRef.value = "reading";
+  const k = await goalKeyOfWork(t);
+  if (props.target !== t) return;
+  if (k) openWork(k, { focus: false }); else workRef.value = "gone";
+}, { immediate: true });
+// the goal's panel (head, jobs, the tabs with rows): read when shown; a bind on it reads it again (works/goalPanel.ts)
+watch(goalId, (g) => { setShownGoal(g); if (g !== null) void loadGoalPanel(g); }, { immediate: true });
+onBeforeUnmount(() => setShownGoal(null));
+const panel = computed(() => (goalId.value !== null ? goalPanels.byId[goalId.value] ?? null : null));
 const shape = computed<Shape>(() => {
   if (isHome.value) return "home";
   if (isEarlier.value) return "earlier";
   if (isQ.value) return "questions";
+  if (workRef.value) return workRef.value === "reading" ? "loading" : "gone";
+  if (goalId.value !== null) return goalPanels.failed[goalId.value] ? "error" : "goal";
   if (id.value === null) return "gone";
   if (works.enabled === false) return "error";
   if (works.enabled === null) return "loading";
@@ -76,13 +96,14 @@ const shape = computed<Shape>(() => {
   if (!content.value) return readFailed.value ? "error" : "loading";
   return kindRenderer(head.value.kind) ? "draft" : "nodraw";
 });
-const retry = () => { if (works.enabled !== true) void loadWorks(); else void readContent(); };
+const retry = () => { if (goalId.value !== null) void loadGoalPanel(goalId.value); else if (works.enabled !== true) void loadWorks(); else void readContent(); };
 
 // header
 const mark = computed(() => (head.value ? kindMark(head.value.kind) : null));
 const status = computed(() => (head.value ? statusWord(head.value) : null));
 const tool = computed(() => (head.value ? toolOf(head.value) : null));
-const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : isQ.value ? "Questions" : head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
+const goalName = computed(() => { const g = goalId.value; if (g === null) return null; const t = panel.value?.head.title ?? goals.list.find((x) => x.id === g)?.title ?? goals.detail[g]?.goal.text; return t ? `G${g} · ${t}` : `G${g}`; });
+const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : goalName.value ? goalName.value : isQ.value ? "Questions" : head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
 // a tracked work's figures: the health word, the steps bar, who tracked it, how many agents
 const sum = computed(() => (id.value !== null ? summaries.value[id.value] ?? null : null));
 watch(() => [id.value, shape.value === "tracked", head.value?.rev] as const, ([i, t, r]) => { if (i !== null && t && r !== undefined) void loadSummary(i, r); }, { immediate: true });
@@ -158,7 +179,7 @@ const banner = computed(() => {
   return null;
 });
 /** the draft waits for the owner: the "Your call" tile draws its actions and Discard */
-const yourCall = computed(() => !!head.value && LIVE.includes(head.value.status));
+const yourCall = computed(() => !!head.value && LIVE.includes(head.value.status) && !kindDrawsOwnCall(head.value.kind));
 const act = (a: string) => { if (id.value !== null) void runAction(id.value, a); };
 const onEdit = (key: string, fields: Record<string, unknown>) => {
   if (id.value === null) return;
@@ -169,17 +190,37 @@ const onRemove = (key: string) => { if (id.value !== null) void editContent(id.v
 const onMove = (key: string, to: number) => { if (id.value !== null) void editContent(id.value, { op: "move", key, to }); };
 const onTell = (text: string) => { const a = head.value?.agent; if (a) void tellAgent(a, text); };
 
-// tracked work: the server's tabs and views
-const tabs = computed(() => (shape.value === "tracked" ? tabsFor(work.value?.tabs ?? []) : []));
+// tracked work: the server's tabs and views. A goal G<n>: the tabs of its panel answer (Work and Status always, an index tab when it
+// has rows), each with the views of the tracked work W<n> that shares its id (one id, work-id spec 2.2) on the tab of that name.
+const trackedOfGoal = computed(() => { const t = panel.value?.head.tracked; return t != null ? workById(t) ?? null : null; });
+const goalTabs = computed<Tab[]>(() => {
+  const p = panel.value; if (!p) return [];
+  const tv = new Map(tabsFor(trackedOfGoal.value?.tabs ?? []).map((t) => [t.id, t]));
+  const out: Tab[] = p.tabs.map((t) => ({ id: t.id, label: t.label, views: tv.get(t.id)?.views ?? [], count: t.count != null ? String(t.count) : null }));
+  for (const [k, t] of tv) if (!out.some((x) => x.id === k)) out.push({ ...t, count: null });
+  return out;
+});
+const tabs = computed(() => (shape.value === "tracked" ? tabsFor(work.value?.tabs ?? []) : shape.value === "goal" ? goalTabs.value : []));
 const tab = ref<string | null>(null), pick = ref<Record<string, string>>({});
 watch(tabs, (ts) => { if (!ts.some((t) => t.id === tab.value)) tab.value = ts[0]?.id ?? null; }, { immediate: true });
 const cur = computed(() => tabs.value.find((t) => t.id === tab.value) ?? null);
 const view = computed<ViewDef | null>(() => (cur.value ? cur.value.views.find((v) => v.id === pick.value[cur.value!.id]) ?? cur.value.views[0]! : null));
-const rev = computed(() => (view.value?.part && id.value !== null ? revOf(id.value, view.value.part) : 0));
+/** the work the open view reads: the tracked work, or the one that shares the goal's id */
+const viewWork = computed(() => (shape.value === "goal" ? trackedOfGoal.value?.id ?? null : id.value));
+const rev = computed(() => (view.value?.part && viewWork.value !== null ? revOf(viewWork.value, view.value.part) : 0));
 /** What the open view says about itself (Design: "Design read at 14:02"; Code: "Waiting for your OK", "Coding starts after your OK"):
  *  the footer line and the meta word while that view is open. */
 const viewSay = ref<ViewSay | null>(null);
-watch(view, () => { viewSay.value = null; });
+// the expanded mode: a view with `wide` (Objects) needs the window's width for its lines; the panel fills it, inset 16 px
+const wide = ref(false);
+watch(view, () => { viewSay.value = null; wide.value = false; });
+function onSay(s: ViewSay) {
+  const { wide: w, tab: t, ...rest } = s;
+  if (Object.keys(rest).length) viewSay.value = { ...viewSay.value, ...rest };
+  if (w !== undefined && view.value?.wide) wide.value = w;
+  if (t && tabs.value.some((x) => x.id === t)) tab.value = t;
+}
+function wideKey(e: KeyboardEvent) { if (e.key === "Escape" && wide.value && !e.defaultPrevented) { e.preventDefault(); wide.value = false; } }
 function tabKey(e: KeyboardEvent) {
   const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0, ts = tabs.value; if (!d || !ts.length) return;
   e.preventDefault();
@@ -243,9 +284,9 @@ defineExpose({ el });
 </script>
 
 <template>
-  <aside :id="panelId" ref="el" :class="['wp', 'side-panel', 'glass-strong', { sheet }]" data-surface="flush" data-sidekick data-resize="sidekick" :data-resize-default="560" :data-resize-max="MAX_W"
-         :role="sheet ? 'dialog' : 'complementary'" :aria-modal="sheet || undefined" :aria-label="`Sidekick: ${name}`" tabindex="-1">
-    <div v-if="!sheet" class="wp-edge" data-grip data-resize-edge role="separator" aria-orientation="vertical" :aria-controls="panelId" aria-label="Resize Sidekick"
+  <aside :id="panelId" ref="el" :class="['wp', 'side-panel', 'glass-strong', { sheet, xl: wide }]" data-surface="flush" data-sidekick data-resize="sidekick" :data-resize-default="560" :data-resize-max="MAX_W"
+         :role="sheet ? 'dialog' : 'complementary'" :aria-modal="sheet || undefined" :aria-label="`Sidekick: ${name}`" tabindex="-1" @keydown="wideKey">
+    <div v-if="!sheet && !wide" class="wp-edge" data-grip data-resize-edge role="separator" aria-orientation="vertical" :aria-controls="panelId" aria-label="Resize Sidekick"
          :aria-valuenow="width || undefined" :aria-valuemin="MIN" :aria-valuemax="maxW || undefined" tabindex="0" :title="`Drag to resize, double-click for ${el ? defaultOf(el) : 560} px`" @keydown="edgeKey"><Grip /></div>
     <header v-if="isHome" class="wp-hd home">
       <h2 ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
@@ -253,10 +294,11 @@ defineExpose({ el });
     </header>
     <header v-else class="wp-hd">
       <button type="button" class="sk-ib" data-sidekick-back aria-label="Back to the Sidekick home" title="Back to the Sidekick home" @click="openWork(HOME)"><Icon name="chevron-left" :size="16" /></button>
-      <h2 v-if="isEarlier" ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
+      <h2 v-if="isEarlier || goalId !== null" ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
       <button v-else ref="title" type="button" class="wp-sw-btn" :class="{ on: switching }" aria-haspopup="menu" :aria-expanded="switching" :title="`${name}: switch`" @click="switchBtn = $event.currentTarget as HTMLElement; switching = !switching">
         <span v-if="tool || mark" class="sk-wi"><Logo v-if="tool" :server="tool" :size="16" /><Icon v-else-if="mark" :name="mark.icon" :size="18" /></span><span class="wp-nm">{{ name }}</span><Icon name="chevron-down" :size="14" class="wp-cv" />
       </button>
+      <button v-if="(shape === 'tracked' || shape === 'goal') && view?.wide" type="button" class="sk-ib" data-sidekick-wide :aria-pressed="wide" :aria-label="wide ? 'Back to the panel' : 'Expand'" :title="wide ? 'Back to the panel (Esc)' : 'Expand to the window'" @click="wide = !wide"><Icon :name="wide ? 'minimize' : 'maximize'" :size="16" /></button>
       <button type="button" class="sk-ib" data-sidekick-close aria-label="Hide Sidekick" title="Hide Sidekick" @click="emit('close')"><Icon name="panel-right" :size="16" /></button>
     </header>
     <div v-if="shape === 'tracked' && metaWord" class="wp-meta" role="status">
@@ -264,13 +306,22 @@ defineExpose({ el });
       <span class="sk-bar" aria-hidden="true"><b :style="{ width: (sum?.s?.percent ?? 0) + '%' }" /></span>
       <span class="sk-n">{{ metaSteps }}</span>
     </div>
-    <div v-if="tabs.length > 1" class="sk-seg" role="tablist" aria-label="Work views" @keydown="tabKey">
+    <div v-if="tabs.length > 1" class="sk-seg" :class="{ many: shape === 'goal' }" role="tablist" aria-label="Work views" @keydown="tabKey">
       <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ cur: tab === t.id }" @click="tab = t.id">{{ t.label }}<i v-if="t.count" :class="{ d: t.tone === 'bad' }">{{ t.count }}</i></button>
     </div>
     <div class="wp-bd" :class="{ dimmed: switching }">
       <div :key="target" class="wp-in" :data-shape="shape">
         <HomeView v-if="shape === 'home'" :agent="agent" />
         <EarlierView v-else-if="shape === 'earlier'" :agent="agent" />
+        <template v-else-if="shape === 'goal' && goalId !== null">
+          <template v-if="cur && view && viewWork !== null">
+            <div v-if="cur.views.length > 1" class="wp-vw sk-seg sm" role="group" aria-label="View">
+              <button v-for="v in cur.views" :key="v.id" type="button" :class="{ cur: view?.id === v.id }" :aria-pressed="view?.id === v.id" @click="pick = { ...pick, [cur.id]: v.id }">{{ v.label }}</button>
+            </div>
+            <component :is="view.component" :key="view.id" :work-id="viewWork" :rev="rev" :wide="wide" @say="onSay" />
+          </template>
+          <GoalView v-if="!cur || cur.count != null || cur.id === 'work' || cur.id === 'status'" :key="tab ?? 'work'" :goal="goalId" :tab="tab ?? 'work'" :label="cur?.label ?? 'Work'" />
+        </template>
         <QuestionsView v-else-if="shape === 'questions'" :agent="agent" />
         <div v-else-if="shape === 'loading'" class="sk-grid" aria-busy="true" aria-label="Loading">
           <section class="sk-t"><i class="sk-skl" /><i class="sk-skl" /><i class="sk-skl" /></section>
@@ -311,7 +362,7 @@ defineExpose({ el });
           <div v-if="cur && cur.views.length > 1" class="wp-vw sk-seg sm" role="group" aria-label="View">
             <button v-for="v in cur.views" :key="v.id" type="button" :class="{ cur: view?.id === v.id }" :aria-pressed="view?.id === v.id" @click="pick = { ...pick, [cur.id]: v.id }">{{ v.label }}</button>
           </div>
-          <component :is="view.component" v-if="view" :key="view.id" :work-id="id" :rev="rev" @say="viewSay = $event" />
+          <component :is="view.component" v-if="view" :key="view.id" :work-id="id" :rev="rev" :wide="wide" @say="onSay" />
         </template>
       </div>
     </div>
@@ -324,6 +375,10 @@ defineExpose({ el });
 <style src="./tile.css"></style>
 <style scoped>
 .wp{--sp-w:560px;position:relative}
+/* the expanded mode (a view with wide): the panel fills the window, inset 16 px; its tabs and header stay as they are */
+.wp.side-panel.xl{position:fixed;inset:16px;z-index:60;width:auto;max-width:none}
+.wp.xl .wp-bd{overflow:hidden}
+.wp.xl .wp-in{height:100%;grid-template-rows:minmax(0,1fr)}
 .wp-edge{--grip-x:6px;--grip-ring:var(--panel);position:absolute;z-index:2;top:0;bottom:0;left:-4px;width:9px;cursor:ew-resize;outline:none}
 .wp-edge:focus-visible{outline:2px solid var(--an-grab);outline-offset:-2px}
 /* page 10: the home's header "Sidekick" and hide; a work's header back, the title switcher, hide */

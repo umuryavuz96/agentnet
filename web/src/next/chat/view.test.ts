@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, runPending, queuedWhy } from "./view";
+import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, emptyState, needsMore, runPending, queuedWhy } from "./view";
 import { directorState } from "../../director";
 directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 
@@ -174,4 +174,15 @@ describe("queuedWhy: why a prompt waits in the queue", () => {
     expect(queuedWhy("root", { kind: "tool", text: "Running Bash", since: 1 })).toBe("Queued · Running Bash");
     expect(queuedWhy("root", { kind: "hook", text: "Hook: triage", since: 1, hook: { event: "UserPromptSubmit", names: ["triage", "knowhow"] } })).toBe("Queued · hook triage +1");
   });
+});
+
+test("no empty words while the chat loads or while a turn runs", () => {
+  expect(emptyState(false, 0, false)).toBe("wait"); // the service has not answered: only the 3 s timer said loaded
+  expect(emptyState(true, 0, true)).toBe("wait"); // a turn runs: its live line speaks
+  expect(emptyState(true, 0, false)).toBe("empty");
+  expect(emptyState(true, 3, false)).toBe("none");
+});
+test("a short list asks for the older page by itself", () => {
+  expect(needsMore(600, 800)).toBe(true);
+  expect(needsMore(2000, 800)).toBe(false);
 });

@@ -73,7 +73,7 @@ describe("v1 api", () => {
     for (const [p, b] of writes) expect((await post(p, LAN, b)).status, p).toBe(401); // no credential: 401 at panel auth (was 403 at the write guard)
     // loopback: only the writes that cannot touch the host's terminals
     expect((await post("/v1/panel/agents/p-1/message", LOOP, { body: "hi" })).status).toBeLessThan(300);
-    expect((await post("/v1/panel/teams", LOOP, { name: "t-one" })).status).toBe(201);
+    expect((await post("/v1/panel/teams", LOOP, { name: "t-one", lead: "p-1" })).status).toBe(201); // a team needs a live lead (22308edb)
   });
   test("10 panel reads stay open on the bound address and carry no token", async () => {
     const made = await (await post("/v1/admin/spawn", LOOP, { name: "p-2" }, ROOT_T)).json() as { token_file: string };

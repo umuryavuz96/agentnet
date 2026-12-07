@@ -30,7 +30,8 @@ import TrailPeek from "./TrailPeek.vue";
 import { wheelNotches } from "../mapWheel";
 import { gridLook, linePath } from "../mapGrid";
 import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
-import { clean, layoutMap, lerpPlace, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
+import { ledTeams } from "../mapTeams";
+import { clean, focusView, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
 const props = defineProps<{ selected: string | null; cover?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null }>();
@@ -41,14 +42,13 @@ const live = computed(() => Object.values(net.agents).filter((a) => mapShows(a) 
 const byName = computed(() => new Map(live.value.map((a) => [strip(a.name), a])));
 const people = computed<Person[]>(() => {
   const rows = live.value, names = new Set(rows.map((a) => strip(a.name)));
-  const tl = teams.list.filter((t) => t.state === "active");
+  const tl = ledTeams(teams.list, names, strip); // a team without a live lead is no block: its members are single cards
   const bossOf = (a: AgentRow) => { const b = a.boss ? strip(a.boss) : null; return b && b !== strip(a.name) && names.has(b) ? b : null; };
   const kids = new Set(rows.map((a) => bossOf(a)).filter(Boolean) as string[]);
   return rows.map((a) => {
     const n = strip(a.name), b = bossOf(a), mine = tl.filter((t) => t.members.map(strip).includes(n));
     const t = n === directorName() ? null : mine.find((x) => b && x.members.map(strip).includes(b)) ?? mine[0] ?? null;
-    // a team's lead is the one its record names; a team with no lead named has none (its members are peers).
-    // Outside any team, a lead is whoever has reports.
+    // a team's lead is the one its record names. Outside any team, a lead is whoever has reports.
     const lead = n !== directorName() && (t ? !!t.lead && strip(t.lead) === n : kids.has(n));
     return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: b, team: n === directorName() ? "director" : t?.id ?? "open" };
   });
@@ -56,12 +56,10 @@ const people = computed<Person[]>(() => {
 const byId = computed(() => new Map(people.value.map((p) => [p.id, p])));
 const root = computed(() => people.value.find((p) => p.name === directorName()) ?? null);
 const regions = computed<Region[]>(() => {
-  const tl = teams.list.filter((t) => t.state === "active");
+  const tl = ledTeams(teams.list, new Set(people.value.map((p) => p.name)), strip);
   const rs: Region[] = tl.map((t) => ({ id: t.id, title: t.name && !t.name.includes("/") ? t.name : t.id, goal: t.goal ?? "", list: people.value.filter((p) => p.team === t.id) })).filter((r) => r.list.length);
   rs.sort((a, b) => b.list.length - a.list.length);
-  const open = people.value.filter((p) => p.team === "open");
-  if (open.length) rs.push({ id: "open", title: "No team", goal: "Agents that are not in a team.", list: open });
-  return rs;
+  return rs; // agents outside a team are single cards (the tree), not a region
 });
 const regionOf = computed(() => new Map(regions.value.map((r) => [r.id, r])));
 const openTasks = (p: Person) => (p.row.tasks ?? []).some((t) => t.status !== "done");
@@ -73,17 +71,43 @@ const isQuiet = (p: Person) => p.state === "idle" && p.id !== selId.value && !p.
 type Kind = "dir" | "team" | "card" | "quiet" | "field";
 interface TNode { id: string; kind: Kind; rg: string; kids: TNode[] }
 const quietLists = new Map<string, Person[]>();
-const tree = computed(() => {
+/** Cards whose reports are folded away (a card's own choice; it survives a data refresh, and a card that goes keeps nothing). */
+const folded = ref<Set<string>>(new Set());
+/** The director's connected cards are its teams; a team's name card's are its members; any other card's are the agents that report to it. */
+const kidsOf = (id: string) => {
+  if (id === ROOT_ID()) return fullTree.value.length;
+  if (id.startsWith("rg:")) return regionOf.value.get(id.slice(3))?.list.length ?? 0;
+  const p = byId.value.get(id); return p ? people.value.filter((q) => q.boss === p.name).length : 0;
+};
+const foldedOf = (id: string) => folded.value.has(id);
+/** The pinned card: one whose reports were just folded or unfolded, or one just tapped to open its chat. Every card keeps its place
+ *  (owner 11926, 12012) through the layouts that follow (a card measured, a card that left, the map pane narrowed by the chat) until
+ *  the tree changes in another way. `sig` is the tree it was first laid out for; `focus`: the tap pinned it, the chat closing frees it. */
+let pinned: { id: string; sig: string | null; focus?: boolean } | null = null;
+const fold = (id: string) => { const n = new Set(folded.value); if (!n.delete(id)) n.add(id); folded.value = n; pinned = { id, sig: null }; };
+/** The card the camera centres in the free map area: the one last tapped, until the map is panned, zoomed or fitted by hand. */
+let focusOn: string | null = null;
+const fullTree = computed(() => {
   quietLists.clear();
   const build = (list: Person[], boss: string | null, all: Person[], rg: string): TNode[] => {
+    if (boss && folded.value.has(list.find((p) => p.name === boss)?.id ?? "")) return [];
     const here = list.filter((p) => (boss ? p.boss === boss : !p.boss || !list.some((b) => b.name === p.boss)));
     const fold = all.length > 3 ? here.filter(isQuiet) : [];
     const out: TNode[] = here.filter((p) => !fold.includes(p)).map((p) => ({ id: p.id, kind: "card", rg, kids: build(list, p.name, all, rg) }));
     if (fold.length) { const id = "q:" + (boss ?? rg); quietLists.set(id, fold); out.push({ id, kind: "quiet", rg, kids: [] }); }
     return out;
   };
-  return regions.value.map((r) => ({ r, head: { id: "rg:" + r.id, kind: "team" as Kind, rg: r.id, kids: build(r.list, null, r.list, r.id) } }));
+  // a folded team keeps its name card only (the same fold as an agent card's)
+  const blocks = regions.value.map((r) => ({ id: r.id, rg: r.id, solo: false, head: { id: "rg:" + r.id, kind: "team" as Kind, rg: r.id, kids: folded.value.has("rg:" + r.id) ? [] : build(r.list, null, r.list, r.id) } }));
+  // Agents outside a team: each one a single card with its own line to its boss (no block, no name card). Idle ones fold into one quiet card.
+  const open = people.value.filter((p) => p.team === "open"), top = open.filter((p) => !p.boss || !open.some((b) => b.name === p.boss));
+  const idle = open.length > 3 ? top.filter(isQuiet) : [];
+  const singles = top.filter((p) => !idle.includes(p)).map((p) => ({ id: "s:" + p.id, rg: "open", solo: true, head: { id: p.id, kind: "card" as Kind, rg: "open", kids: build(open, p.name, open, "open") } }));
+  if (idle.length) { quietLists.set("q:open", idle); singles.push({ id: "s:q:open", rg: "open", solo: true, head: { id: "q:open", kind: "quiet" as Kind, rg: "open", kids: [] } }); }
+  return [...blocks, ...singles];
 });
+/** What hangs under the director; nothing while the director is folded. `fullTree` stays, so the fold button keeps its count and can unfold. */
+const tree = computed(() => folded.value.has(ROOT_ID()) ? [] : fullTree.value);
 const ROOT_ID = () => root.value?.id ?? "root";
 /** The width a node keeps free to the right of its card for its background work (0 for a node with no child to draw). */
 const reserveOf = (id: string): number => trayReserve((id === ROOT_ID() ? root.value : byId.value.get(id))?.row.bg, Math.max(Date.now(), net.now));
@@ -139,7 +163,7 @@ function applyDots() {
 }
 // While the camera moves the map carries data-moving (set on the element, so nothing renders): the cards' ambient motion
 // stops (each running animation is a layer Chrome re-layers on every pan frame; prod trace at 100 agents: 20.2 ms main
-// thread per pan frame with it, 14.5 to 16.3 without), the peek is hidden, hover is left as it is and the 2 s clock waits.
+// thread per pan frame with it, 14.5 to 16.3 without), the peek is hidden, hover is left as it is and the shared clock waits.
 // A wheel or a drag by hand also raises a shield over the stage (data-shield), so cards passing under the resting pointer
 // are never hit-tested into hover.
 let movingT = 0;
@@ -181,7 +205,7 @@ function zoomAt(f: number, cx: number, cy: number) {
 const local = (e: { clientX: number; clientY: number }) => { const r = host.value!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 /** A mouse wheel zooms at the cursor; a trackpad's two-finger scroll pans and its pinch (ctrl+wheel) zooms. Taken before Vue Flow sees it. */
 const onWheel = (e: WheelEvent) => {
-  e.preventDefault(); e.stopPropagation(); stopCam(); shield();
+  e.preventDefault(); e.stopPropagation(); stopCam(); shield(); focusOn = null;
   const m = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H.value : 1, dx = e.deltaX * m, dy = e.deltaY * m, p = local(e);
   if (e.ctrlKey || e.metaKey) { zoomAt(Math.exp(-dy * 0.01), p.x, p.y); return; }
   const n = wheelNotches(e as WheelEvent & { wheelDeltaY?: number });
@@ -191,14 +215,14 @@ const onWheel = (e: WheelEvent) => {
 // a drag pans (Vue Flow); a click that ends a drag does not pick the card under it
 let down: { x: number; y: number } | null = null, panned = false, dragging = false;
 // the release is heard on the window: a drag may end outside the map
-const onDown = (e: PointerEvent) => { stopCam(); down = { x: e.clientX, y: e.clientY }; for (const t of ["pointerup", "pointercancel"] as const) window.addEventListener(t, onUp, { capture: true, once: true }); };
+const onDown = (e: PointerEvent) => { stopCam(); focusOn = null; down = { x: e.clientX, y: e.clientY }; for (const t of ["pointerup", "pointercancel"] as const) window.addEventListener(t, onUp, { capture: true, once: true }); };
 const onMove = (e: PointerEvent) => {
   if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 5) { panned = true; dragging = true; userView = true; if (e.pointerType === "mouse") shield(); } // not for touch: a second finger must reach the pane to pinch
   else if (!e.buttons && host.value?.dataset.shield !== undefined) settle(); // the pointer moves again after a wheel pan: the map is live at once
 };
 const onUp = () => { down = null; dragging = false; if (host.value) delete host.value.dataset.shield; if (panned) setTimeout(() => { panned = false; }, 60); };
 const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preventDefault(); } };
-const refit = () => { userView = false; needFit = true; relayout(true); };
+const refit = () => { userView = false; needFit = true; pinned = null; focusOn = null; relayout(true); };
 const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, .frg-h, [data-tray]")) refit(); };
 
 // ---------- layout and motion ----------
@@ -269,7 +293,7 @@ function relayout(glide = false) {
   const M = 24, TOP = Math.max(60, ctl ? ctl.offsetTop + ctl.offsetHeight : 0), BOT = 0, aw = W.value - 2 * M - L, ah = H.value - TOP - BOT - 2 * M;
   const ln = (t: TNode): LNode => ({ id: t.id, w: cw + reserveOf(t.id), card: cw, h: dims(t.id, t.kind), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
   const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw + reserveOf(ROOT_ID()), card: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
-  const m = layoutMap(dir, tree.value.map((t) => ({ id: t.r.id, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
+  const m = layoutMap(dir, tree.value.map((t) => ({ id: t.id, solo: t.solo, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
   const next = places(m, (id) => ({ w: cw + reserveOf(id), card: cw, h: dims(id, nodeKinds.get(id) ?? "card") }), dir?.id ?? null);
   syncNodes(next); // new nodes mount unseen, so they can be measured
   if (!waitOver && unsized()) {
@@ -278,7 +302,11 @@ function relayout(glide = false) {
     return;
   }
   clearTimeout(waitT); waitT = 0; waitOver = false; glide ||= waitGlide; waitGlide = false;
-  size.value = { w: m.w, h: m.h };
+  const ts = treeSig();
+  if (pinned) { if (pinned.sig === null) pinned.sig = ts; else if (pinned.sig !== ts) pinned = null; }
+  const pin = pinned?.id;
+  if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
+  size.value = pin ? { w: Math.max(size.value.w, m.w), h: Math.max(size.value.h, m.h) } : { w: m.w, h: m.h };
   const first = !booted, fresh = [...entering];
   const inPlace = moveTo(next, first), moves = !first && !reduce && inPlace >= MOVE;
   guessed = new Set([...m.at.keys()].filter((id) => !vf.findNode(id)?.dimensions.height));
@@ -291,16 +319,19 @@ function relayout(glide = false) {
   const fit = narrow.value ? { k: fk, x: L + M + (aw - m.w * fk) / 2, y: TOP + (ctl ? 8 : M) } : { k: fk, x: L + M + Math.max(0, (aw - m.w * fk) / 2), y: TOP + M + Math.max(0, (ah - m.h * fk) / 2) };
   const v = vf.viewport.value, spill = !userView && (v.y + m.h * v.zoom > H.value - BOT - M + 1 || v.zoom > fit.k + 0.01);
   let to = { x: v.x, y: v.y, k: v.zoom };
-  if (!userView && (needFit || spill)) { if (spill && !needFit) glide = true; to = fit; }
+  if (!pin && !userView && (needFit || spill)) { if (spill && !needFit) glide = true; to = fit; }
   if (m.at.size) needFit = false;
   // pan the picked card into view, only while the user has not moved the camera
   const sel = selId.value ? next.get(selId.value) : null;
-  if (sel && !userView) {
+  if (sel && !userView && !pin) {
     const sx = to.x + sel.x * to.k, sy = to.y + sel.y * to.k, sw = sel.w * to.k, sh = sel.h * to.k;
     if (sx < L + M || sx + sw > W.value - (props.cover ?? 0) - M || sy < TOP + M || sy + sh > H.value - BOT) {
       to = { ...to, x: to.x + (L + (W.value - L - (props.cover ?? 0)) / 2 - (sx + sw / 2)), y: to.y + ((H.value - BOT) / 2 - (sy + sh / 2)) }; glide = true;
     }
   }
+  // a tapped card: the camera brings the card's middle (its tray beside it left out) to the middle of the map area the chat leaves free, at the zoom it has (owner 12012)
+  const fc = focusOn ? next.get(focusOn) : null;
+  if (fc) { to = focusView({ ...fc, w: CW.value }, v.zoom, { left: L, right: W.value - (props.cover ?? 0), top: TOP, bottom: H.value - BOT }); glide = true; }
   // a camera that follows a move of the cards travels with them: same time, same curve. A camera that travels to show a
   // new card is a move too: the card draws once the picture stands still.
   const hold = moves ? inPlace - MOVE : 0;
@@ -386,14 +417,16 @@ const box = (id: string): Place | null => cur.get(id) ?? null;
 function routes(box: (id: string) => Place | null, link: Links, quietUp: Map<string, string>) {
   const extra: { key: string; pts: Pt[]; rg: string }[] = [];
   const d = showDir.value ? box(ROOT_ID()) : null;
-  for (const { r, head } of tree.value) {
+  for (const { rg, head } of tree.value) {
     const hb = box(head.id); if (!hb) continue;
-    if (d) link.set(head.id, { up: ROOT_ID(), rg: r.id, pts: trunkRoute(d, hb, hb.vx, hb.vy) });
+    const trunk = d ? trunkRoute(d, hb, hb.vx, hb.vy) : null;
+    if (head.kind === "quiet") { if (trunk) { quietUp.set(head.id, ROOT_ID()); extra.push({ key: head.id, pts: trunk, rg }); } continue; }
+    if (trunk) link.set(head.id, { up: ROOT_ID(), rg, pts: trunk });
     const walk = (t: TNode, up: string, ub: Box) => {
       for (const k of t.kids) {
         const kb = box(k.id); if (!kb) continue;
         const pts = treeRoute(ub, kb, k.kind === "quiet" ? 20 : undefined);
-        if (k.kind === "quiet") { quietUp.set(k.id, up); extra.push({ key: k.id, pts, rg: r.id }); } else { link.set(k.id, { up, rg: r.id, pts }); walk(k, k.id, kb); }
+        if (k.kind === "quiet") { quietUp.set(k.id, up); extra.push({ key: k.id, pts, rg }); } else { link.set(k.id, { up, rg, pts }); walk(k, k.id, kb); }
       }
     };
     walk(head, head.id, hb);
@@ -578,7 +611,8 @@ watch([() => live.value.length > 0, () => teams.list.length], ([has, tn]) => {
 
 // One layout pass per change. The structure (who hangs where) and the measured heights both feed it; a height change is
 // handled in the same frame Vue Flow measured it (its ResizeObserver runs after layout and before paint).
-const structSig = computed(() => [ready.value, CW.value, showDir.value, ROOT_ID(), ...[ROOT_ID(), ...byId.value.keys()].map((id) => reserveOf(id)), ...tree.value.map((t) => { const s = (n: TNode): string => n.id + "(" + n.kids.map(s).join(",") + ")"; return s(t.head); })].join("|"));
+const treeSig = (): string => tree.value.map((t) => { const s = (n: TNode): string => n.id + "(" + n.kids.map(s).join(",") + ")"; return s(t.head); }).join("|");
+const structSig = computed(() => [ready.value, CW.value, showDir.value, ROOT_ID(), ...[ROOT_ID(), ...byId.value.keys()].map((id) => reserveOf(id)), treeSig()].join("|"));
 // a team's field is left out: its size is what the layout gives it, so it would call for a layout on every frame of a move
 const heightSig = computed(() => vf.getNodes.value.filter((n) => n.data.k !== "field").map((n) => n.id + ":" + Math.round(n.dimensions.height * 2)).join("|"));
 // First open, and every open after the map was rebuilt (a tab switch, 2D/3D, a route back): the same layout as any later
@@ -587,23 +621,23 @@ watch(structSig, () => relayout(booted && !userView), { immediate: true }); // b
 watch(heightSig, () => relayout());
 
 let ro: ResizeObserver | null = null, timer = 0;
-// a sidebar fold (sidebar.ts) re-fits at once, so the new picture the transition shows is already in place. A size that
-// changes frame after frame (a split pane on its way in or out, a window being dragged) is followed the same way: the
-// map keeps its fit at every size it passes through, so it moves in step with its box and is in place when the box is.
-// A single resize glides to the new fit once the size has settled (soon).
-let sizedAt = 0;
+// A size that changes frame after frame (a split pane on its way in or out, a window being dragged) must not re-layout
+// the map on each frame: that re-ran the layout and moved every card (the split flash, 2026-12-06). Each frame only
+// restarts the settle timer, so the map re-fits once, when the size has stopped (soon, 120 ms after the last frame).
 const resized = () => {
   // the observer's first call, and any call that brings no new size, changes nothing: the first open fits by itself
   const h = host.value; if (!booted || !h || (h.clientWidth === W.value && h.clientHeight === H.value)) return;
-  const at = performance.now(), running = at - sizedAt < 120; sizedAt = at;
-  needFit = true; if (running || document.documentElement.dataset.sideAnim) { clearTimeout(timer); relayout(); } else soon();
+  needFit = true; soon();
 };
 // glides: a selection that opens the chat lands here 120 ms in, and a plain relayout cut the split's camera glide short
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { relayout(true); }, 120); };
 watch([layoutKey, teamsKey, () => selId.value, () => props.cover], () => { if (booted) soon(); });
 onMounted(() => { applyDots(); relayout(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
 onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(waitT); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
-const pick = (id: string) => { if (!panned) emit("select", id); };
+/** A tap on a card opens its chat and centres the card in the free map area: the camera moves, no card moves (pinned). */
+const pick = (id: string) => { if (panned) return; focusOn = id; pinned = { id, sig: null, focus: true }; emit("select", id); soon(); };
+// the chat closed: a tap's pin ends, so the map fits its pane again as before
+watch(selId, (id) => { if (!id && pinned?.focus) { pinned = null; focusOn = null; } });
 /** A team is selectable on its name card and its field; cards inside keep their own click. */
 const pickTeam = (id: string) => { if (panned || id === "open") return; emit("select", "team:" + id); };
 const fieldBox = (id: string) => { void frame.value; const p = cur.get(id); return p ? { width: p.w + "px", height: p.h + "px" } : undefined; };
@@ -619,7 +653,7 @@ watch(selId, (id) => { if (marked.child && byId.value.get(id ?? "")?.name !== ma
 provide(MAP, {
   selected: () => selId.value, hadRoot: () => props.hadRoot, stopped: () => !!props.stopped, last: () => props.last,
   byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
-  zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child,
+  zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold,
   pick, pickTeam, details: (id) => emit("details", id), resume: () => emit("resume"), fresh: () => emit("fresh"), onHover, onRgHover,
   paths, ports, ghosts, flight, beamD, beamCol, beamEls,
 });

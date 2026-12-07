@@ -17,7 +17,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Owner checks.** `ask_owner_check` puts a question with 2 to 4 buttons in front of the owner for something only they can see. The answer reaches the director.
 - **Status.** `set_status` shows what you do now. The owner sees it on your card.
 - **Capabilities.** `capabilities` lists every tool for your role; a deferred tool is loaded with ToolSearch `select:<name>` first.
-- **Line (agents with a line only).** A line is a lineage of agents on the same role. `self_upgrade` proposes one rule before your first `step_done`; `upgrade_proof` says how you followed a judgment rule; `propose_skill` and `propose_rule` offer more for the next generation.
+- **Line (agents with a line only).** A line is a lineage of agents on the same role. `propose_skill` and `propose_rule` offer a skill or a rule for the next generation.
 - **Processes.** `keep` keeps a server or watcher alive after your done report, which otherwise stops your processes and background jobs.
 
 ### Flow 1: owner ask to graded job
@@ -83,3 +83,29 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | A teammate must know | `send` or `team_send` |
 | You do not know which tool fits | `capabilities` |
 | You must show text, a table or a status in chat | a `ui` block or marker from the chat section |
+
+## Sidekick: showing your work
+
+Your job belongs to a work G<n>. The Sidekick panel of that work shows what you make, in tabs: Screens, Code, Files, Design, Objects, Tests, Reviews, Drafts, Notes. Most of it binds by itself. Some needs a cite. The long form is `docs/sidekick-standard.md`.
+
+| Kind | Tab | What binds by itself | What you do |
+|---|---|---|---|
+| Shot | Screens | A picture your tool call writes outside a temp folder (at most 5 a call). | Cite every shot in `step_done`: `shot: <path> page: <page id>`. A picture in a temp or scratch folder binds only by this cite. |
+| Commit | Code | A `git commit`, `merge` or `cherry-pick` you run in a job. | Outside a job, put the trailer `Work: G<n>` in the message. |
+| File | Files | A Write or Edit outside temp folders. | Cite a file in a temp folder with `file: <path>`. |
+| Test run | Tests | A command of a known runner whose output has counts (`bun test`, vitest, pytest, `claude plugin validate`). | Run the real command. Cite the PASS line in `check:`. |
+| Design, Objects | Design, Objects | Nothing. | `work_draft` op `link` (design, objects). |
+| Review, Draft | Reviews, Drafts | A `work_draft` you open in your job. | Open it with `work_draft`; never write it in chat. |
+| Note | Notes | The decision fields of `step_done` and `report`. | Fill goal, decisions, files, gotchas, result. |
+
+**Shots: name the page, make a version.**
+- A page id says what the picture shows: the app route and view (`works/G535#screens`) or a screen name (`login`). Give it with `page:` on the `shot:` proof line. Without it the server reads the url of the tool call, then the file name, else `unknown`.
+- The same page in many shots is one card with versions v1, v2, v3 by time. The owner picks a version.
+- Take one shot for each view you change. Take a new shot after each change. Never write over an old path: a path binds once, so a re-used path makes no new version. Put a counter in the name (`queue-sheet-2.png`).
+- Say which size and theme in the name, not in the page id (`home-1920-dark.png`, page `home`).
+
+**Do not:** leave a shot with no page id when you know it; cite a picture you did not take this turn; put owner words or private text in a shot or a file name; write a draft in chat.
+
+Example proof: `shot: ~/projects/app/shots/queue-sheet-2.png page: queue-sheet`
+
+The director's own artifacts have no job. They bind only by a cite: the `Work: G<n>` trailer, or the owner's goal given to the CLI.

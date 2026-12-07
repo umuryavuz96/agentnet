@@ -22,7 +22,8 @@ const GOAL = "numbering test goal";
 /** Spawn by role (the service picks the number); returns the final name from the reply. */
 const spawnRole = async (role: string, team?: string) => { const r = await j(await call("POST", "/spawn", { role, team, goal: GOAL, job: "t", boss: "root", model: "sonnet", soul: "none" })); expect(r.status).toBe(201); return r.body.name as string; };
 const despawn = (name: string) => call("POST", "/despawn", { agent: name });
-const team = (name: string, members: string[] = []) => call("POST", "/teams", { name, goal: GOAL, members });
+/** A team needs a live lead: each call makes one (`<name>-lead`). */
+const team = (name: string, members: string[] = []) => { rt.createAgent({ name: `${name}-lead`, boss: "root", job: "t", by: "test" }); return call("POST", "/teams", { name, goal: GOAL, lead: `${name}-lead`, members }); };
 
 beforeAll(() => { useDatabase(new Database(":memory:")); st._reset(); rootTok = rt.createAgent({ name: "root", job: "t", by: "test" }).token; });
 

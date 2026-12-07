@@ -35,9 +35,10 @@ test("spawn: channel-bot members are exempt", async () => {
 
 test("team create: goal required, 422 without, stored with", async () => {
   process.env.AGENTNET_REQUIRE_GOAL = "1";
-  const r = await call("/v1/agent/teams", { name: "Alpha" });
+  expect((await call("/v1/admin/spawn", { name: "alpha-lead", job: "lead", goal: "alpha lead is live" })).status).toBe(201);
+  const r = await call("/v1/agent/teams", { name: "Alpha", lead: "alpha-lead" });
   expect(r.status).toBe(422); expect(await detail(r)).toContain("goal is required");
-  const ok = await call("/v1/agent/teams", { name: "Alpha", goal: "alpha shipped and verified" });
+  const ok = await call("/v1/agent/teams", { name: "Alpha", goal: "alpha shipped and verified", lead: "alpha-lead" });
   expect(ok.status).toBe(201); expect((await ok.json() as { team: { goal: string } }).team.goal).toBe("alpha shipped and verified");
 });
 
@@ -52,7 +53,7 @@ test("spawn: the auto team inherits the agent goal", async () => {
 test("AGENTNET_REQUIRE_GOAL=0 lets old callers through", async () => {
   process.env.AGENTNET_REQUIRE_GOAL = "0";
   expect((await call("/v1/admin/spawn", { name: "old-1", job: "legacy caller" })).status).toBe(201);
-  expect((await call("/v1/agent/teams", { name: "Legacy" })).status).toBe(201);
+  expect((await call("/v1/agent/teams", { name: "Legacy" })).status).toBe(422); // a goal is not needed with the switch off, a lead always is
   const a = await (await call("/v1/agent/agents/old-1")).json() as { agent: { goal: string | null } };
   expect(a.agent.goal).toBeNull();
 });

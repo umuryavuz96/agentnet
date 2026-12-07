@@ -5,6 +5,8 @@ import { withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities } from "../core/capabilities";
 import { launchSpawn, type Runner } from "./spawnLaunch";
+import { checksResult, mayGrade, mayManage, maySpawn, rootRule, spawnLimit } from "./leads";
+import { hierarchyConfig } from "./hierarchy";
 import { takeTrustNote } from "./launch";
 import { adoptApplyRoute, adoptFacts, adoptReportRoute } from "./adopt";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -32,8 +34,8 @@ import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePo
 import { toolImagePosted } from "./toolImages";
 import { realTmux, createdOf, hasSession, type Tmux } from "./windows";
 import { homeSession, isTerminal, paneAtHello, paneAtSpawn } from "./paneOf";
-import { canAssign, DIRECTOR_NAME, directorName, directorRow, guardProtected, isDirector, isScan, isSingleton, rolesAtStart } from "./roles";
-import { sameTeam, getTeam, addMember, leaveTeams, createTeam, gatePasses, leadGate, teamsOf, goalError } from "./teams";
+import { canAssign, DIRECTOR_NAME, directorName, directorRow, guardProtected, isDirector, isLead, isScan, isSingleton, rolesAtStart } from "./roles";
+import { sameTeam, getTeam, addMember, leaveTeams, createTeam, gatePasses, leadGate, teamsOf, goalError, goneAgent } from "./teams";
 import { teamRoutes, sendTeam } from "./teamRoutes";
 import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
@@ -48,17 +50,21 @@ import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
 import { prepareConfig, usesOwnDir } from "./agent-config";
 import { showThinking } from "./thinking";
 import { activeStep, addError, briefSteps, cleanSteps, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
+import { artifactPosted, bindArtifact, bindEvidence } from "./artifacts/bind";
 import { EVIDENCE_HELP, parseEvidence, verifyEvidence } from "./evidence";
 import { disciplineConfig, gateReason } from "./discipline";
 import { createCheck, listChecks } from "./checks";
 import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
-import { goalsView, linkOpenedJob, reportGate, rootDrop, rootItemDone, rootItemLink, rootLink, stepGate, syncLinked } from "./ownerAsks";
+import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } from "./ownerContext";
+import { bossGoals, goalById, goalNum, goalRequired, matchGoal, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
+import { goalsView, jobClosed, linkOpenedJob, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, stepGate, syncLinked } from "./ownerAsks";
 import { joinOpenedJob } from "./works/workJobs";
 import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFields } from "./trails";
-import { addProof, bodyOf, activateLine, bootSection, eligible, forkLine, pickLine, retireLine, lineGate, linesOn, onSpawn, proposeUpgrade, readLine, upgradeOf, verifyProof, type Who } from "./lines";
+import { activateLine, bootSection, eligible, forkLine, pickLine, retireLine, onSpawn, readLine, type Who } from "./lines";
 import { chatGuide } from "./chatGuide";
 import { gitRun, recordOwned } from "./owned";
+import { applyCopy, copyWorktree, editsCode, lineName, type CopyPlan } from "./copies";
 
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 const token = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -81,7 +87,7 @@ export const deliveryText = (msgs: { id: number; from: string; kind: string; sub
   return msgs.length > 1 ? `agentnet: ${msgs.length} messages\n${lines.join("\n")}` : lines[0] ?? "";
 };
 
-export interface AgentRow { id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal?: string | null; audit?: string | null; project: string | null; spawned_by: string | null; spawned_at: number; token_hash: string | null; archived_at: number | null; placement?: string | null; token_file: string | null; kind: "agent" | "member"; standing?: number; keep_list?: string | null; account?: string | null; permission_mode?: string | null; /** Roles (roles.ts): 1 = yes. */ director?: number; protected?: number; singleton?: number; scan?: number; /** Where it runs (paneOf.ts). */ origin?: AgentOrigin }
+export interface AgentRow { id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal?: string | null; audit?: string | null; project: string | null; spawned_by: string | null; spawned_at: number; token_hash: string | null; archived_at: number | null; placement?: string | null; token_file: string | null; kind: "agent" | "member"; standing?: number; keep_list?: string | null; account?: string | null; permission_mode?: string | null; /** Roles (roles.ts): 1 = yes. */ director?: number; protected?: number; singleton?: number; scan?: number; lead?: number; /** The repo a lead leads; the lead row a copy serves; its hierarchy.json lead type. */ product?: string | null; copy_of?: string | null; lead_type?: string | null; /** Where it runs (paneOf.ts). */ origin?: AgentOrigin }
 /** What `claude --permission-mode` takes. Unset = no flag: Claude's own setting. */
 export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
 const badMode = (m: unknown) => m != null && !(PERMISSION_MODES as readonly unknown[]).includes(m);
@@ -103,7 +109,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|self-upgrade|upgrade-proof(\/agent)?|propose-(skill|rule)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|agent\/upgrade|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|relate|split|assign))?|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -163,7 +169,7 @@ export function setBoss(name: string, boss: string | null, now = Date.now()): bo
 }
 /** A team with a lead: every member but the lead reports to the lead. Returns the names that changed. */
 export function syncBosses(teamId: string): string[] {
-  const t = getTeam(teamId); if (!t || t.state !== "active" || !t.lead) return [];
+  const t = getTeam(teamId); if (!t || t.state !== "active" || !t.lead || goneAgent(t.lead)) return []; // a lead that finished hands its reports up: none go back to it
   const changed = t.members.filter((m) => m !== t.lead && setBoss(m, t.lead));
   if (changed.length) flush();
   return changed;
@@ -172,6 +178,37 @@ export function syncBosses(teamId: string): string[] {
 export function releaseBoss(name: string, team: { lead: string | null }): boolean {
   if (!team.lead || byName(name)?.boss !== team.lead) return false;
   const ok = setBoss(name, byName(team.lead)?.boss ?? "root"); if (ok) flush(); return ok;
+}
+
+/** Can a message reach this name now? The director (its row or the admin pseudo-row) and every agent that is not retired, failed or despawned. */
+const reachableName = (n: string): boolean => {
+  const to = resolveTo(n); if (!to) return false;
+  if (to.id === ADMIN.id) return true;
+  const s = get(to.id); return !!s && s.life !== "failed" && !(s.life === "gone" && s.goneReason === "despawn");
+};
+/** The first reachable boss at or above `name`: a gone boss hands on to its own last known boss; the chain ends at the director. */
+export function liveBossFrom(name: string): string {
+  const seen = new Set<string>();
+  for (let n: string | null = name; n && !seen.has(n); ) {
+    if (reachableName(n)) return n;
+    seen.add(n);
+    n = (db().query("SELECT boss FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(n) as { boss: string | null } | null)?.boss ?? null;
+  }
+  return directorName();
+}
+/** A boss finished or was despawned: each of its live reports now reports to the first live boss above it, and hears so in one info message. Returns their names. */
+export function handUpReports(boss: AgentRow, now = Date.now()): string[] {
+  const names = (db().query("SELECT name FROM agents WHERE boss = ? AND archived_at IS NULL AND name != ?").all(boss.name, boss.name) as { name: string }[]).map((r) => r.name);
+  if (!names.length) return [];
+  const up = liveBossFrom(boss.boss ?? directorName()), from: AgentRow = { ...ADMIN, id: "@agentnet", name: "agentnet" };
+  const moved: string[] = [];
+  for (const name of names) {
+    if (!setBoss(name, up, now)) continue;
+    moved.push(name);
+    const r = byName(name); if (r) enqueueMessage(from, r, `Your boss ${boss.name} finished. Your new boss is ${up}: send your reports there.`, "info", null, `new boss: ${up}`, now);
+  }
+  flush();
+  return moved;
 }
 
 /** A gone agent that comes back within 24 h gets its held messages in id order. */
@@ -184,7 +221,7 @@ export function releaseHeld(agent: string, now = Date.now()) {
 const revoke = (id: string, now: number) => db().run("INSERT OR IGNORE INTO revoked_tokens (hash, agent_id, at) SELECT token_hash, id, ? FROM agents WHERE id = ? AND token_hash IS NOT NULL", [now, id]);
 /** True when this token belonged to a retired agent. */
 export const isRevoked = (t: string): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM revoked_tokens WHERE hash = ?").get(sha(t)));
-export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on its done report (finish.ts). */ standing?: boolean; /** The owner's main session (roles.ts); its start name gets it by default. */ director?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string; permissionMode?: string; /** A terminal session the owner started (paneOf.ts); the director's role makes it "director", else "spawned". */ origin?: "terminal" }
+export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on its done report (finish.ts). */ standing?: boolean; /** The owner's main session (roles.ts); its start name gets it by default. */ director?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string; permissionMode?: string; /** Lead layer (roles.ts isLead): a product lead or copy, its repo, the lead row a copy serves. */ lead?: boolean; product?: string; copy_of?: string; lead_type?: string; /** Does this agent edit code (copies.ts)? Unset = its type decides. */ edits_code?: boolean; /** A terminal session the owner started (paneOf.ts); the director's role makes it "director", else "spawned". */ origin?: "terminal" }
 export const GHOST_MS = 60_000;
 export const ghostDeps = { pidAlive: (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } }, hasSession: (s: string) => hasSession(s) };
 /** A root (or setup-scan) row that will never be a director: it joined (got a token) but the plugin never said hello within GHOST_MS, or it did
@@ -238,10 +275,12 @@ export function createAgent(i: SpawnInput, now = Date.now()): { id: string; toke
   for (const k of ["director", "protected", "singleton", "scan"] as const) if (roles[k]) db().run(`UPDATE agents SET ${k} = 1 WHERE id = ?`, [id]);
   if (i.account) db().run("UPDATE agents SET account = ? WHERE id = ?", [i.account, id]);
   if (i.permissionMode) db().run("UPDATE agents SET permission_mode = ? WHERE id = ?", [i.permissionMode, id]);
+  if (i.lead) db().run("UPDATE agents SET lead = 1, product = ?, lead_type = ? WHERE id = ?", [i.product ?? null, i.lead_type ?? null, id]);
+  if (i.copy_of || i.edits_code != null) db().run("UPDATE agents SET copy_of = ?, edits_code = ? WHERE id = ?", [i.copy_of ?? null, i.edits_code == null ? null : i.edits_code ? 1 : 0, id]); // copies.ts
   if (old) db().run("UPDATE messages SET to_agent = ? WHERE to_agent = ? AND state = 'held'", [id, old.id]); // held for the gone one: the new one gets them on hello
   emit({ agent: id, type: "AgentSpawned", data: { id, name: i.name, gen, ...(roles.director ? { director: true } : {}), ...(roles.protected ? { protected: true } : {}), ...(roles.scan ? { scan: true } : {}), origin, ...(pane ? { pane } : {}), job: i.job ?? null, boss: i.boss ?? null, model: i.model ?? null, effort: i.effort ?? null, soul: i.soul ?? null, goal: i.goal ?? null, audit: i.audit ?? null, compactWindow: i.compactWindow ?? null, project: i.project ?? null, permissionMode: i.permissionMode ?? null, by: i.by }, source: "spawn", ts: now });
   flush();
-  onSpawn({ name: i.name, model: i.model, soul: i.soul, audit: i.audit }, now); // step 8a: the picks rows and the line's v1 on its first spawn; never throws
+  onSpawn({ name: lineName(i), model: i.model, soul: i.soul, audit: i.audit }, now); // step 8a: the picks rows and the line's v1 on its first spawn; never throws
   return { id, tokenFile, token: t };
 }
 /** Revoke the token, archive the row, delete the token file; the fold gets AgentGone{reason}. A despawn also takes the agent out of its teams and closes every team with no live member left; returns their ids. */
@@ -258,7 +297,7 @@ export function retireAgent(a: AgentRow, reason: string, now = Date.now(), kill:
   emit({ agent: a.id, type: "AgentGone", data: { reason }, source: "service", ts: now, dedup: reason === "despawn" ? `despawn:${a.id}` : goneKey(s ?? null, a.id) });
   const closed = reason === "despawn" ? leaveTeams(a.name, (n) => isDirector(resolveTo(n))) : [];
   flush();
-  if (reason === "despawn") scoreJob(a); // the despawn closed the open job (jobs.ts): nothing stays open on a gone agent
+  if (reason === "despawn") { scoreJob(a); handUpReports(a, now); } // the despawn closed the open job (jobs.ts): nothing stays open on a gone agent; its reports move up
   return closed;
 }
 /** Write the score row of the agent's last job once it is closed (a second call for the same job changes nothing). */
@@ -278,7 +317,7 @@ export function startJob(agentId: string, i: { by: string; goal?: string | null;
   else if (i.brief) warnings.push("the brief has no `## Steps` section with numbered lines: the agent sets the plan with plan_set");
   flush();
   const n = warnings.length ? 0 : steps.length;
-  const og = (() => { try { return linkOpenedJob(agentId, readBrief(i.brief ?? undefined), i.goalId, now); } catch (e) { logEvent("warn", "owner goal link failed", { error: String(e) }); return null; } })(); // ownerAsks.ts: the job's plan becomes the goal's items
+  const og = (() => { try { return linkOpenedJob(agentId, readBrief(i.brief ?? undefined), i.goalId, i.by, now); } catch (e) { logEvent("warn", "owner goal link failed", { error: String(e) }); return null; } })(); // ownerAsks.ts: the job's plan becomes the goal's items
   if (og) warnings.push(og);
   const wj = (() => { try { return joinOpenedJob(agentId, readBrief(i.brief ?? undefined), i.work, i.by, now); } catch (e) { logEvent("warn", "work join failed", { error: String(e) }); return null; } })(); // works/workJobs.ts: the job joins a tracked work
   if (wj) warnings.push(wj);
@@ -379,10 +418,13 @@ export const _setLauncher = (r?: Runner) => { launcher = r; };
 async function launchRoute(c: Ctx, b: Record<string, unknown>) {
   const ge = goalError(b.goal); if (ge) return bad(c, ge);
   if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
-  try { await planSpawn(planInput(b)); } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
-  const r = await launchSpawn(b, launcher);
+  let project: string | null = null, type: string | undefined, role: string | undefined;
+  try { const p = await planSpawn(planInput(b)); project = p.project; type = p.brain?.name ?? p.role; role = p.role; } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
+  const a = c.get("agent"), brief = readBrief(str(b.brief) ?? undefined), no = maySpawn(a, b, project ?? str(b.project), brief, type, role); if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : "Can't do that", no.error);
+  const rr = isDirector(a) && b.kind !== "member" ? rootRule(b, project ?? str(b.project), brief, [type, role]) : null; // lead-layer spec 5: the rule that applied (warn mode lets case 0 through)
+  const r = await launchSpawn(b, launcher, isLead(a) && !isDirector(a) ? a.token_file ?? undefined : undefined); // a lead's launcher registers with the lead's own token: spawned_by = the lead
   audit(`agent:${c.get("agent").name}`, "agentnet.spawn.launch", String(b.name ?? b.role ?? ""), r.ok ? "ok" : "failed", c.get("trace"));
-  return r.ok ? c.json({ started: true, state: "started", output: r.output }) : problem(c, 502, "Not started", r.output || "the launcher failed");
+  return r.ok ? c.json({ started: true, state: "started", output: r.output, ...(rr ? { root_rule: rr.rule } : {}) }) : problem(c, 502, "Not started", r.output || "the launcher failed");
 }
 export function agentnetRoutes(api: Hono<Env>) {
   installReadDoor(); // Sidekick source reads ride on these routes' polls
@@ -399,7 +441,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!a) return problem(c, 401, "Unauthorized", "agentnet: unknown or revoked agent token");
     c.set("agent", a); c.set("actor", `agent:${a.name}`);
     if (Number(c.req.header("content-length") ?? 0) > REQ_MAX) return problem(c, 413, "Payload Too Large", "agentnet: body over 64 kB");
-    if (c.req.method === "POST" && /\/(events|send|tasks|report|plan|steps|done|drop|links|tool-image)$/.test(c.req.path) && !isDirector(a) && !rateOk(a.id)) return problem(c, 429, "Too Many Requests", "agentnet: over 300 writes a minute");
+    if (c.req.method === "POST" && /\/(events|send|tasks|report|plan|steps|done|drop|links|tool-image|artifacts)$/.test(c.req.path) && !isDirector(a) && !rateOk(a.id)) return problem(c, 429, "Too Many Requests", "agentnet: over 300 writes a minute");
     await next();
   });
   r.post("/hello", async (c: Ctx) => {
@@ -418,7 +460,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
-    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
+    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
@@ -468,6 +510,11 @@ export function agentnetRoutes(api: Hono<Env>) {
     void toolImagePosted(c.get("agent").name, await body(c));
     return c.body(null, 204);
   });
+  // Channel B of the work id (docs/plans/work-id-spec-2026-12-06.md 3.3): a commit, file, test run or picture a tool call of the agent made.
+  r.post("/artifacts", async (c: Ctx) => {
+    const out = artifactPosted(c.get("agent").id, await body(c));
+    return "refused" in out ? problem(c, 422, "Unprocessable Content", out.refused) : c.json(out);
+  });
   // Claude Code dropped an owner prompt the mod submitted (a stop in the terminal, a hook's refusal): the page shows it as not sent.
   r.post("/owner-drop", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
@@ -501,6 +548,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const text = typeof b.body === "string" ? b.body : typeof b.summary === "string" ? b.summary : "";
     if (!text.trim()) return bad(c, "body is empty");
     if (text.length > BODY_MAX) return bad(c, `body over ${BODY_MAX} characters`);
+    if (kind === "report" && a.boss) { const up = liveBossFrom(a.boss); if (up !== a.boss) { setBoss(a.name, up); flush(); a.boss = up; } } // its boss is gone (data from before the hand-up): the report goes to the next boss up
     const toName = kind === "report" ? a.boss : typeof b.to === "string" ? b.to : "";
     if (!toName) return bad(c, kind === "report" ? "you have no boss on record" : "to is required");
     if (kind === "message" && toName.startsWith("team:")) { const t = sendTeam(a, toName.slice(5), text, kindOf(b.kind), subjectOf(b.subject, text)); return t.error ? problem(c, t.status, "Can't do that", t.error) : c.json(t); }
@@ -513,13 +561,13 @@ export function agentnetRoutes(api: Hono<Env>) {
       const open = openSteps(job);
       if (open.length) return refuse(c, a, "report-open-steps", `agentnet: you cannot report done while ${open.length} step${open.length > 1 ? "s are" : " is"} open (${open.slice(0, 5).map((t) => `${job.id}.${t.n}`).join(", ")}). ${job.legacy ? "Finish them with mcp__agentnet__task_done first." : "Close each with mcp__agentnet__step_done and its proof, or drop it with mcp__agentnet__step_drop and a reason. The report is not a step."}`);
     }
-    if (job && b.state === "done") { const lg = lineGate(whoOf(a), "report", job.openedAt - 1); if (lg) return refuse(c, a, lg.rule, lg.detail); } // step 8a: a before_report upgrade needs its proof first
     if (job && b.state === "done") { const og = reportGate(a.id, job.id); if (og) return refuse(c, a, "report-item-unproven", og); } // ownerAsks.ts: every item of the owner's goal has its proof
     const k: Kind = kind === "report" ? "report" : kindOf(b.kind);
     const sent = closes && job && !job.legacy ? `${text}\n\n${planSummary(job, snap?.asks ?? [])}` : text;
     const asksAtReport = closes && snap ? openAsks(snap) : []; // the report closes them; finish.ts tells their senders
     const out = enqueueMessage(a, to, sent, k, Number(b.reply_to) || null, subjectOf(b.subject, text));
-    if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id }, source: "mcp" }); flush(); scoreJob(a); }
+    if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id }, source: "mcp" }); flush(); scoreJob(a); if (job) { jobClosed(a.id, job.id, b.state === "failed" ? "failed" : "done"); syncLinked(a.id, job.id); } } // the goals this job works on close now, not on the next tick
+    if (closes && job && b.state === "failed" && checksResult(a)) ticketVerifyFailed(a.id, job.id, hierarchyConfig().leads.fix_rounds); // a failed verify: a fix round of the ticket, past fix_rounds stuck
     if (kind === "report" && b.state === "done" && hasNoteFields(b)) noteFor(a, text.split("\n")[0]!.slice(0, 160), b);
     if (kind === "report") { emit({ agent: a.id, type: "Reported", data: { to: to.name, msg_id: out.id }, source: "mcp" }); if (b.state) emit({ agent: a.id, type: "StatusReported", data: { doing: text.slice(0, 120), phase: String(b.state), progress: null, blockedOn: b.state === "blocked" ? text.slice(0, 120) : null }, source: "mcp" }); }
     flush();
@@ -561,9 +609,6 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/steps/done", async (c: Ctx) => { // step_done: close the active step with its proof; the next step becomes active
     const a = c.get("agent"), b = await body(c), snap = get(a.id), job = snap ? openJob(snap) : null, step = activeStep(job);
     if (!job || !step) return refuse(c, a, "no-step", job ? "agentnet: no step is open. Every step is closed: send your report (state done) to close the job." : "agentnet: you have no open job with a plan. Set your plan first with mcp__agentnet__plan_set.");
-    const prev = job.steps.filter((x) => x.status === "done" && x.closedAt != null).reduce((m, x) => Math.max(m, x.closedAt!), job.openedAt - 1);
-    const lg = lineGate(whoOf(a), "step", prev); // step 8a: no step closes before the upgrade, nor (every_step) without its proof since the last step
-    if (lg) return refuse(c, a, lg.rule, lg.detail);
     const ev = parseEvidence(b.evidence);
     if ("error" in ev) return refuse(c, a, "evidence", ev.error, 422);
     if (!ev.length) return refuse(c, a, "evidence", `agentnet: step_done needs proof that step ${job.id}.${step.n} is done. ${EVIDENCE_HELP}.`, 422);
@@ -571,6 +616,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const og = stepGate(a.id, job.id, step.n, checked); if (og) return refuse(c, a, "item-needs-proof", og, 422); // ownerAsks.ts: a step of the owner's goal needs proof that checks out
     emit({ agent: a.id, type: "StepClosed", data: { n: step.n, evidence: checked, note: typeof b.note === "string" ? b.note.slice(0, 300) : null }, source: "mcp" }); flush();
     syncLinked(a.id, job.id);
+    bindEvidence(a.id, job.id, step.n, snap!.project ?? a.project, checked); // artifacts.ts: proof binds on the job's goals at birth
     const note = hasNoteFields(b) ? noteFor(a, step.text, b) : null, missing = checked.filter((e) => e.ok === false);
     return c.json(planOut(a.id, { closed: `${job.id}.${step.n}`, evidence: checked, ...(missing.length ? { warnings: [`not found: ${missing.map((e) => `${e.kind} ${e.value}`).join("; ")}. It is stored as given and shown as not verified.`] } : {}), ...(note ? { note } : {}) }));
   });
@@ -596,21 +642,39 @@ export function agentnetRoutes(api: Hono<Env>) {
     emit({ agent: a.id, type: "StepDropped", data: { n, reason }, source: "mcp" }); flush();
     return c.json(planOut(a.id));
   });
-  r.post("/jobs", async (c: Ctx) => { // job_open: the boss or root gives a live agent a new job; the old one must be closed
-    const a = c.get("agent"), b = await body(c), target = typeof b.agent === "string" ? byName(b.agent) : null;
+  r.post("/jobs", async (c: Ctx) => openJobRoute(c, await body(c))); // job_open: the boss or root gives a live agent a new job; the old one must be closed
+  r.post("/goals/:id/assign", async (c: Ctx) => { // `agentnet goal assign G<n> <lead>` (lead-layer spec 3.1): root hands a work to a lead; a busy lead gets a copy
+    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
+    const b = await body(c), n = Number(String(c.req.param("id")).replace(/^G/i, "")), g = goalById(n), t = typeof b.lead === "string" ? byName(b.lead) : null;
+    if (!g) return problem(c, 404, "Not Found", `no goal G${n}`);
+    if (!t || !isLead(t)) return problem(c, 422, "Can't do that", `${String(b.lead ?? "")} is not a live lead: start one first (scripts/lead-start.ts)`);
+    const goal = `G${n} ${g.title || g.text.split("\n")[0]!}: split it into tickets with ticket_split, build them, report one result to root`;
+    return openJobRoute(c, { agent: t.name, goal, goal_id: `G${n}`, job: `Work G${n}: ${g.title || g.text.split("\n")[0]!}`.slice(0, 200), ...(str(b.brief) ? { brief: str(b.brief) } : {}) });
+  });
+  async function openJobRoute(c: Ctx, b: Record<string, unknown>) {
+    const a = c.get("agent"), target = typeof b.agent === "string" ? byName(b.agent) : null;
     if (!target) return problem(c, 404, "Not Found", "no such live agent");
     if (target.id === a.id || !canTask(a, target)) return problem(c, 403, "Forbidden", gateDenied(a, target) ?? "only the agent's boss or root may open a job on it");
     const goal = typeof b.goal === "string" ? b.goal.replace(/\s+/g, " ").trim().slice(0, 500) : "", snap = get(target.id);
     if (!goal) return bad(c, "goal is required: one line that says what done looks like");
     if (!snap) return problem(c, 404, "Not Found", "no status yet");
     const open = openJob(snap);
+    if (open && isLead(target) && mayManage(a, target)) { // a busy lead: its second work goes to a copy of it (lead-layer spec 3.4), started by the launcher
+      const cb: Record<string, unknown> = { copy_of: target.name, job: str(b.job) ?? goal, goal, goal_id: b.goal_id, brief: b.brief, launch: true };
+      const x = applyCopy(a, cb); if ("error" in x) return problem(c, x.status, "Forbidden", x.error);
+      const no = maySpawn(a, cb, str(cb.project), readBrief(str(cb.brief) ?? undefined), x.type ?? undefined) ?? spawnLimit(a); if (no) return problem(c, no.status, no.status === 429 ? "Limit" : "Forbidden", no.error);
+      const r = await launchSpawn(cb, launcher, isDirector(a) ? undefined : a.token_file ?? undefined);
+      audit(`agent:${a.name}`, "agentnet.spawn.copy", String(cb.name), r.ok ? "ok" : "failed", c.get("trace"));
+      return r.ok ? c.json({ agent: cb.name, copy_of: target.name, started: true, output: r.output }, 201) : problem(c, 502, "Not started", r.output || "the launcher failed");
+    }
     if (open) return refuse(c, a, "job-open", `agentnet: job ${open.id} of ${target.name} is still open (${openSteps(open).length} open steps). It closes with the agent's done report; ask for it first.`);
+    const gr = goalRequired(readBrief(str(b.brief) ?? undefined), b.goal_id, a.name); if (gr) return refuse(c, a, "job-goal", gr, 422); // ownerAsks.ts: every job names its goal
     const brief = str(b.brief), made = startJob(target.id, { by: a.name, goal, brief, steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work });
     const j = jobsOf(get(target.id)!).at(-1)!;
     const msg = enqueueMessage(a, target, `New job ${j.id}: ${goal}${brief ? `\nBrief: ${brief}` : ""}\n${j.steps.length ? planSummary(j) : "No plan yet: read the brief and set it with mcp__agentnet__plan_set (at most 7 steps)."}`, "info", null, `new job ${j.id}: ${goal}`.slice(0, 60)); flush();
     audit(`agent:${a.name}`, "agentnet.job-open", target.id, "ok", c.get("trace"), { job: j.id, steps: made.steps });
     return c.json({ agent: target.name, job: j.id, steps: made.steps, msg_id: msg.id, ...(made.warnings.length ? { warnings: made.warnings } : {}) }, 201);
-  });
+  }
   // ---------- owner goals (ownerAsks.ts): root reads the ledger, links a job, drops a goal, links or closes an item ----------
   const ownerErr = (c: Ctx, x: { error: string; status: 404 | 409 | 422 }) => problem(c, x.status, x.status === 404 ? "Not Found" : "Can't do that", x.error);
   /** `compact=1` (the plugin): newest first, `limit` (default 8, max 20) + `cursor`, `total`, `next_cursor`, text cut at 200 characters; `goal=N` answers that one goal whole. */
@@ -621,6 +685,65 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (q("goal")) { const g = goalsView(0).find((x) => x.id === Number(q("goal"))); return g ? c.json({ goals: [g], total: 1, next_cursor: null }) : problem(c, 404, "Not Found", "no such goal"); }
     const p = pageOf(goalsView(Number(q("since")) || Date.now() - 7 * 86_400_000), (g) => numKey(g.id), intParam(q("limit"), 8, 1, 20), q("cursor") || undefined);
     return c.json({ total: p.total, next_cursor: p.next_cursor, goals: clipDeep(p.rows, 200) });
+  });
+  // ---------- `agentnet context` (ownerContext.ts): any agent reads a goal's parts; its own job's goal when none is named; files a feature or design back ----------
+  const ctxGoal = (a: AgentRow, q: string | undefined): number | null => { const n = Number(String(q ?? "").replace(/^G/i, "")); return n > 0 ? n : goalsOfAgent(a.id)[0] ?? null; };
+  r.get("/context", (c: Ctx) => {
+    const a = c.get("agent"), q = (k: string) => c.req.query(k), part = q("part") || undefined, text = q("format") === "text";
+    if (part && !(PARTS as readonly string[]).includes(part)) return problem(c, 422, "Can't do that", `part is one of ${PARTS.join(", ")}`);
+    const g = ctxGoal(a, q("goal"));
+    if (g == null) { const t = "Your job has no owner goal link: no owner context. Name one with `agentnet context G<n>`, or ask your boss which goal this job is for."; return text ? c.text(t) : c.json({ goal: null, note: t }); }
+    const v = goalContext(g); if (!v) return problem(c, 404, "Not Found", `no goal G${g}`);
+    return text ? c.text(contextText(v, part as Part | undefined)) : c.json(v);
+  });
+  r.post("/context/add", async (c: Ctx) => {
+    const a = c.get("agent"), b = await body(c), kind = String(b.kind ?? "");
+    if (kind !== "feature" && kind !== "design") return problem(c, 422, "Can't do that", "kind is feature or design");
+    const g = ctxGoal(a, b.goal == null ? undefined : String(b.goal));
+    if (g == null) return problem(c, 422, "Can't do that", "your job has no owner goal link: pass the goal (G<n>)");
+    const s = get(a.id), j = s ? openJob(s) ?? jobsOf(s).at(-1) ?? null : null;
+    const out = fileOnGoal(g, kind, String(b.text ?? ""), { name: a.name, job: j?.id ?? null });
+    if (!("error" in out)) bindArtifact(kind, kind === "design" ? { path: out.path ?? String(b.text ?? "") } : { filed: out.id, text: String(b.text ?? "").slice(0, 200) }, { goal: g }, "cited");
+    return "error" in out ? problem(c, 422, "Can't do that", out.error) : c.json({ goal: g, kind, ...out }, 201);
+  });
+  r.post("/goals", async (c: Ctx) => { // `agentnet goal new "<text>"`: root makes a goal for internal work that has no owner message
+    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
+    const b = await body(c), text = String(b.text ?? "");
+    const m = b.force === true || text.trim().length < 8 ? null : await matchGoal(text), same = m?.goal; // the same match as an owner message; --force files it anyway
+    if (same) return c.json({ match: same.id, title: same.title ?? same.text.slice(0, 90), detail: `matches G${same.id}: ${same.title ?? same.text.slice(0, 90)}` }, 409);
+    const out = rootGoal(text);
+    if ("error" in out) return ownerErr(c, out);
+    for (const x of m?.related ?? []) relate(out.id, x, "related", "model");
+    const msgs = Array.isArray(b.msgs) ? b.msgs.map(String) : [];
+    const att = msgs.length ? rootAttach(out.id, msgs) : null; // `goal new --msg`: the goal is made even when an id is unknown; the answer says which
+    return c.json({ goal: out.id, text: out.text, ...(att ? ("error" in att ? { msgs_error: att.error } : { attached: att.attached }) : {}) }, 201);
+  });
+  r.post("/goals/:id/relate", async (c: Ctx) => { // `agentnet goal relate G<a> G<b>`
+    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
+    const out = rootRelate(goalNum(c.req.param("id")), goalNum((await body(c)).to));
+    return "error" in out ? ownerErr(c, out) : c.json(out);
+  });
+  r.post("/goals/:id/title", async (c: Ctx) => { // `agentnet goal title G<n> "<title>"`
+    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
+    const out = rootTitle(Number(String(c.req.param("id")).replace(/^G/i, "")), String((await body(c)).title ?? ""));
+    return "error" in out ? ownerErr(c, out) : c.json({ goal: out.id, title: out.title });
+  });
+  r.post("/goals/:id/msgs", async (c: Ctx) => { // `agentnet goal msg G<n> <id>[,<id>]`
+    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
+    const ids = (await body(c)).ids, out = rootAttach(Number(String(c.req.param("id")).replace(/^G/i, "")), Array.isArray(ids) ? ids.map(String) : []);
+    return "error" in out ? ownerErr(c, out) : c.json(out);
+  });
+  r.post("/goals/:id/split", async (c: Ctx) => { // ticket_split: root, or a lead for a work its open job holds (lead-layer spec 3.2)
+    const a = c.get("agent"), id = goalNum(c.req.param("id"));
+    if (!isDirector(a) && !(isLead(a) && bossGoals(a.name).includes(id))) return problem(c, 403, "Forbidden", isLead(a) ? `G${id} is not a work your open job holds` : "root or a lead only");
+    const out = ticketSplit(id, (await body(c)).tickets, a.name);
+    return "error" in out ? ownerErr(c, out) : c.json({ goal: `G${out.goal}`, tickets: out.tickets.map((t) => ({ id: `G${t.id}`, title: t.title, team: t.team ?? null })) });
+  });
+  r.post("/goals/:id/:op{done|drop}", async (c: Ctx) => { // `agentnet goal done|drop G<n> "<why>"`
+    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
+    const id = Number(String(c.req.param("id")).replace(/^G/i, "")), reason = String((await body(c)).reason ?? "");
+    const out = c.req.param("op") === "done" ? rootDone(id, reason) : rootDrop(id, reason);
+    return "error" in out ? ownerErr(c, out) : c.json({ goal: out.id, status: out.status });
   });
   r.post("/owner-goals/:id/:op", async (c: Ctx) => {
     if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
@@ -694,9 +817,9 @@ export function agentnetRoutes(api: Hono<Env>) {
     const top = out.hits[0] ? noteText(out.hits[0].id) : ""; // the best note inline: the agent reads no file under $AGENTNET_HOME
     return c.json({ text: out.text ? (top ? `${out.text}\n\nTop note in full:\n${top}` : out.text) : "No past trails for that query.", hits: out.hits.map((h) => h.id) });
   });
-  r.post("/trail/inject", async (c: Ctx) => { // spawn-agent.sh (root): the trails block for a boot prompt; logged like the other injections
-    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
-    const b = await body(c), name = typeof b.agent === "string" ? b.agent : "", text = typeof b.text === "string" ? b.text.slice(0, 4000) : "";
+  r.post("/trail/inject", async (c: Ctx) => { // spawn-agent.sh (root, or a lead's launcher for its member): the trails block for a boot prompt; logged like the other injections
+    const a = c.get("agent"), b = await body(c), name = typeof b.agent === "string" ? b.agent : "", text = typeof b.text === "string" ? b.text.slice(0, 4000) : "";
+    if (!mayManage(a, byName(name))) return problem(c, 403, "Forbidden", "root only");
     if (!NAME.test(name) || !text.trim()) return bad(c, "agent and text are required");
     const out = await trailInject(name, "spawn", text, typeof b.repo === "string" && b.repo ? b.repo : undefined);
     return c.json({ text: out.text, skipped: out.skipped ?? null }); // the handover has its own route (GET /agents/:name/handover)
@@ -810,7 +933,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   });
   r.get("/agents/:name", (c: Ctx) => {
     const a = c.get("agent"), t = byName(String(c.req.param("name")));
-    if (!isDirector(a) && t?.id !== a.id) return problem(c, 403, "Forbidden", "root only"); // non-root: 403 either way, no name probing
+    if (!mayManage(a, t) && t?.id !== a.id) return problem(c, 403, "Forbidden", "root only"); // non-root: 403 either way, no name probing; a lead reads its own members
     if (!t) return problem(c, 404, "Not Found", "no such live agent");
     const s = get(t.id); if (!s) return problem(c, 404, "Not Found", "no status yet");
     const ev = c.req.query("events") ? events(t.id, 0, Math.min(50, Number(c.req.query("events")) || 20)) : undefined;
@@ -822,20 +945,30 @@ export function agentnetRoutes(api: Hono<Env>) {
     const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
     if (!str(b.job)) return bad(c, "job needed");
     if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
-    try { return c.json({ plan: { ...(await planSpawn(planInput(b))), permissionMode: str(b.permissionMode) ?? null } }); } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
+    try {
+      const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a); // the same checks as /spawn, as reasons
+      const rr = b.kind === "member" ? null : rootRule(b, p.project, brief, [p.brain?.name, p.role]), m = hierarchyConfig().leads.root_rule; // lead-layer spec 5: the rule that applied
+      return c.json({ plan: { ...p, reasons: [...p.reasons, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null } });
+    } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   };
   r.get("/plan-spawn", (c: Ctx) => plan(c, Object.fromEntries(new URL(c.req.url).searchParams)));
   r.post("/plan-spawn", async (c: Ctx) => plan(c, await body(c)));
   r.post("/spawn", async (c: Ctx) => {
-    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
-    const b = await body(c);
-    if (b.launch === true) return launchRoute(c, b); // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
+    const a = c.get("agent"), b = await body(c);
+    let cp: CopyPlan | null = null; // copies.ts: copy_of makes the body a copy's body (name, boss, brain, lead fields) before any check
+    if (b.copy_of != null) { const x = applyCopy(a, b); if ("error" in x) return problem(c, x.status, x.status === 404 ? "Not Found" : "Forbidden", x.error); cp = x; }
+    const early = maySpawn(a, b, str(b.project), readBrief(str(b.brief) ?? undefined)); if (early) return problem(c, early.status, early.status === 403 ? "Forbidden" : "Can't do that", early.error); // leads.ts; again below with the planned project
+    if (isLead(a) && !b.boss) b.boss = a.name; // a lead's member reports to the lead (leads.ts refuses any other boss)
+    if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a); if (lim) return problem(c, lim.status, "Limit", lim.error); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
     try {
       const kind = b.kind === "member" ? "member" : "agent";
       if (kind === "agent") { const ge = goalError(b.goal); if (ge) return bad(c, ge); } // members (channel bots via agentnet-join) are exempt
       if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
       const plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
+      const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (plan ? spawnLimit(a) : null); // leads.ts: the matrix, then the limits
+      if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : no.status === 429 ? "Limit" : "Can't do that", no.error);
+      const rr = plan && isDirector(a) ? rootRule(b, plan.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), [cp?.type, plan.brain?.name, plan.role]) : null; // lead-layer spec 5: named in the answer; case 0 is a warning
       const name = plan?.name ?? String(b.name ?? "");
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
@@ -845,57 +978,35 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (mode === "bypassPermissions" && a.id === ADMIN.id && !isRootToken(bearer(c) ?? "")) return problem(c, 403, "Forbidden", "bypassPermissions is for the owner only: this call carried no root token (spawn-agent.sh: set AGENTNET_ROOT_TOKEN_FILE)");
       const origin = b.origin === "terminal" || (kind === "member" && str(b.job) === OLD_TERMINAL_JOB) ? "terminal" : undefined;
       if (origin) reapTerminals();
-      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: plan?.workspaceProject ? plan.project ?? undefined : str(b.project), by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin });
+      if (kind === "agent") { const gr = goalRequired(readBrief(str(b.brief) ?? undefined), b.goal_id, plan?.boss ?? str(b.boss) ?? a.name); if (gr) return problem(c, 422, "Can't do that", gr); } // ownerAsks.ts: every job names its goal
+      const edits = typeof b.edits_code === "boolean" ? b.edits_code : undefined, home = plan?.workspaceProject ? plan.project ?? undefined : str(b.project);
+      const wt = cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // only when another of its family edits code in that repo
+      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: wt?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}) });
       const tm = plan?.team;
       if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members });
       else if (tm && getTeam(tm.id)) addMember(tm.id, name); // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
-      const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
+      const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
-      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], agent: made.id, token_file: made.tokenFile, state: "starting", name, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, brain_text: plan?.brain?.text ?? null, project: plan?.project ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: plan?.warnings ?? [], account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
+      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, brain_text: plan?.brain?.text ?? null, project: plan?.project ?? null, worktree: wt?.path ?? null, branch: wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   });
   r.post("/agents/:name/placement", async (c: Ctx) => { // spawn.sh after launch: where the pane is ("session:@win.%pane")
-    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
-    const t = byName(String(c.req.param("name"))), b = await body(c);
+    const a = c.get("agent"), t = byName(String(c.req.param("name"))); if (!mayManage(a, t)) return problem(c, 403, "Forbidden", "root only"); // a lead's launcher: its own member
+    const b = await body(c);
     if (!t) return problem(c, 404, "Not Found", "no such live agent");
     db().run("UPDATE agents SET placement = ? WHERE id = ?", [typeof b.tmux === "string" ? b.tmux.slice(0, 80) : null, t.id]);
     return c.body(null, 204);
   });
   r.post("/agents/:name/launch", async (c: Ctx) => { // spawn.sh next to placement: how it was started, kept so a lost agent can be started again (launchRecord.ts)
-    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
-    const t = byName(String(c.req.param("name"))), b = await body(c);
+    const a = c.get("agent"), t = byName(String(c.req.param("name"))); if (!mayManage(a, t)) return problem(c, 403, "Forbidden", "root only"); // a lead's launcher: its own member
+    const b = await body(c);
     if (!t) return problem(c, 404, "Not Found", "no such live agent");
     const rec = launchFromBody(t.id, b);
     if (!rec.argv.length) return bad(c, "argv must be a non-empty array of strings");
     saveLaunch(rec);
     return c.body(null, 204);
   });
-  // ---------- step 8a: the generation's upgrade and its proof (lines.ts) ----------
-  const upView = (r: NonNullable<ReturnType<typeof upgradeOf>>) => ({ id: r.id, version: r.version, born_gen: r.born_gen, status: r.status, replaced: !!r.replaced, waived: r.waived_at != null, ...bodyOf(r) });
-  r.post("/self-upgrade", async (c: Ctx) => { // self_upgrade: one rule with a machine check, accepted once per generation
-    const a = c.get("agent"), who = whoOf(a);
-    if (!linesOn()) return problem(c, 409, "Can't do that", "agentnet: lines are off on this server (AGENTNET_LINES)");
-    if (!eligible(who)) return problem(c, 409, "Can't do that", "agentnet: upgrades are for agents with a line (not root, members or standing agents)");
-    const out = proposeUpgrade(who, await body(c));
-    if ("error" in out) return problem(c, out.status, "Can't do that", out.error);
-    emit({ agent: a.id, type: "UpgradeAccepted", data: { id: out.row.id, version: out.row.version, text: bodyOf(out.row).text }, source: "mcp" }); flush();
-    return c.json({ upgrade: upView(out.row) }, 201);
-  });
-  r.get("/agent/upgrade", (c: Ctx) => { // the mod: the accepted upgrade to re-inject and match (null when none)
-    const a = c.get("agent"), who = whoOf(a), u = eligible(who) ? upgradeOf(a.name, a.gen) : null;
-    return c.json({ lines: eligible(who), upgrade: u ? upView(u) : null });
-  });
-  const proofRoute = (source: "hook" | "agent") => async (c: Ctx) => { // hook: the mod's post-call matcher; agent: upgrade_proof for a judgment check
-    const a = c.get("agent"), who = whoOf(a);
-    if (!eligible(who)) return problem(c, 409, "Can't do that", "agentnet: lines are off, or this agent has no line");
-    const out = addProof(who, source, await body(c));
-    if ("error" in out) return problem(c, out.status, "Can't do that", out.error);
-    if (out.proof.status === "unverified") setTimeout(() => { try { verifyProof(out.proof.id); } catch { /* the gate and settle try again */ } }, 2000).unref?.(); // the transcript can lag the hook
-    return c.json({ proof: out.proof }, 201);
-  };
-  r.post("/upgrade-proof", proofRoute("hook"));
-  r.post("/upgrade-proof/agent", proofRoute("agent"));
   r.post("/pick", async (c: Ctx) => { // root: pick a line of a role by Thompson sampling (lines.ts pickLine), or the rubric fallback
     if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
     const b = await body(c), role = typeof b.role === "string" ? b.role.trim() : "";
@@ -961,15 +1072,15 @@ export function agentnetRoutes(api: Hono<Env>) {
     return c.json({ kept: next });
   });
   r.get("/agents/:name/handover", (c: Ctx) => { // root (spawn-agent.sh): the last run's handover (finish.ts), fetched on every spawn
-    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
-    const name = String(c.req.param("name")); if (!NAME.test(name)) return bad(c, "bad agent name");
+    const name = String(c.req.param("name")); if (!mayManage(c.get("agent"), byName(name))) return problem(c, 403, "Forbidden", "root only"); // a lead's launcher: its own member
+    if (!NAME.test(name)) return bad(c, "bad agent name");
     const liked = (() => { try { return likedSection(name, byName(name)?.project ?? null); } catch { return ""; } })(); // owner asks (e): work the owner liked
     const text = handoverFor(name), lines = [bootSection(name), liked].filter(Boolean).join("\n\n"); // step 8a: the line block rides along when lines are on
     return text || lines ? c.json({ text, ...(lines ? { lines } : {}) }) : c.body(null, 204);
   });
   r.post("/agents/:name/prepare-config", async (c: Ctx) => { // root (spawn-agent.sh): make the agent's own Claude config dir (agent-config.ts)
-    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
-    const row = byName(String(c.req.param("name"))); if (!row) return problem(c, 404, "Not Found", "no such agent");
+    const row = byName(String(c.req.param("name"))); if (!mayManage(c.get("agent"), row)) return problem(c, 403, "Forbidden", "root only"); // a lead's launcher: its own member
+    if (!row) return problem(c, 404, "Not Found", "no such agent");
     const b = await body(c), project = str(b.project) ?? row.project;
     if (!project) return bad(c, "project is required");
     const mcp = typeof b.mcp === "string" ? b.mcp.split(",").map((x) => x.trim()).filter(Boolean) : Array.isArray(b.mcp) ? b.mcp.filter((x): x is string => typeof x === "string") : undefined;
@@ -988,9 +1099,10 @@ export function agentnetRoutes(api: Hono<Env>) {
     audit(`agent:${a.name}`, "agentnet.confirm", out.agent, "ok", c.get("trace"), { gen: out.gen, job: out.job, grade: out.grade });
     return c.json(out);
   });
-  r.post("/agents/:name/grade", async (c: Ctx) => { // root only: grade a closed job of an agent, named by generation and job number (docs/agent-score.md)
-    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
-    const name = String(c.req.param("name")), out = grade(name, await body(c));
+  r.post("/agents/:name/grade", async (c: Ctx) => { // root, or a lead for its own members: grade a closed job of an agent, named by generation and job number (docs/agent-score.md)
+    const a = c.get("agent"), name = String(c.req.param("name"));
+    if (!mayGrade(a, lastRow(name))) return problem(c, 403, "Forbidden", "root, or a lead for its own members");
+    const out = grade(name, await body(c));
     if ("error" in out) return out.status === 404 ? problem(c, 404, "Not Found", out.error) : bad(c, out.error);
     audit(`agent:${a.name}`, "agentnet.grade", out.job?.agent_id ?? name, "ok", c.get("trace"), { ...(out.job ? { job: out.job.job } : { task_id: out.record.taskId }), grade: out.record.grade });
     return c.json(out);
@@ -1009,9 +1121,11 @@ export function agentnetRoutes(api: Hono<Env>) {
   logEvent("info", "agentnet routes mounted", { flag: "AGENTNET=1" });
 }
 const str = (x: unknown) => (typeof x === "string" && x ? x : undefined);
-const whoOf = (a: AgentRow): Who => ({ id: a.id, name: a.name, gen: a.gen, kind: a.kind, standing: a.standing ?? null });
+/** The newest row of a name, archived or not (a grade comes after the despawn). */
+const lastRow = (name: string) => db().query("SELECT boss FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { boss: string | null } | null;
+const whoOf = (a: AgentRow): Who => ({ id: a.id, name: lineName(a), gen: a.gen, kind: a.kind, standing: a.standing ?? null });
 /** Spawn/plan body to planner input. Numbers may arrive as strings (query params). */
 const planInput = (b: Record<string, unknown>): PlanInput => {
   const n = (x: unknown) => { const v = typeof x === "string" && x.trim() ? Number(x) : x; return typeof v === "number" && Number.isFinite(v) ? v : undefined; };
-  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal) };
+  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal), standing: b.standing === true, leadType: str(b.lead_type) };
 };

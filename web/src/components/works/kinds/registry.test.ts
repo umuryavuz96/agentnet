@@ -17,9 +17,11 @@ plugin({
     });
   },
 });
-Object.assign(globalThis, { location: new URL("http://x/"), document: { addEventListener() {}, hidden: false } });
+// the review renderer draws the Reviews page's pane, whose agent chip reads the window's focus (ambient.ts)
+Object.assign(globalThis, { location: new URL("http://x/"), document: { addEventListener() {}, hidden: false, hasFocus: () => true, documentElement: { dataset: {} } }, addEventListener() {} });
 const { KINDS, contentOf, kindById } = await import("../../../../../src/net/works/kinds");
-const { kindRenderer, kindMark, rendererKinds } = await import("./registry");
+const { kindRenderer, kindMark, rendererKinds, kindDrawsOwnCall } = await import("./registry");
+const { reviews } = await import("../../../reviews/store");
 const { ICONS } = await import("../../../ui/icons");
 
 const headOf = (kind: string, title: string) => ({ id: 7, kind, title, agent: "web-dev", chats: [{ agent: "web-dev" }], status: "waiting", statusBy: "agent", statusReason: null, statusAt: 1, rev: 3, parent: null, needsOwner: true, chip: { label: title, questions: 0, percent: null }, run: null });
@@ -28,7 +30,13 @@ function fixture(kindId: string) {
   const c = contentOf(k, ex, (Array.isArray(ex.items) ? ex.items : []) as never);
   return { head: headOf(k.id, String(ex.title)), content: { id: 7, agent: "web-dev", kind: k.id, title: String(ex.title), ...c, actions: [{ id: "done", label: "Looks good", primary: true }], run: null, status: "waiting", state: "open", rev: 3, edits: 0, at: 1, parent: null, chip: null } };
 }
-const draw = (kind: string, locked = false) => { const R = kindRenderer(kind)!; const f = fixture(kind); return renderToString(createSSRApp({ render: () => h(R, { ...f, locked }) })); };
+/** The review renderer reads the Reviews page's store (one model): the test puts the fixture's detail there, as loadDetail would. */
+function seedReview(f: ReturnType<typeof fixture>) {
+  const card = { id: 7, agent: "web-dev", model: null, title: f.content.title, pr: "https://github.com/o/r/pull/1", repo: "o/r", number: 1, risk: "high", riskWhy: [], findings: 1, unsure: 0, author: "", add: null, del: null, files: null, ci: null, createdAt: 1, skipped: false, preparing: null, status: "waiting", hold: null };
+  reviews.details[7] = { draft: f.content, card, model: null, risk: "high", preview: { event: "COMMENT", body: "", comments: [], counts: { posted: 0, left: 1 } },
+    state: { verdict: "comment", summary: "", skipped: false, decision: null, reason: null, url: null, postError: null, hold: null } } as never;
+}
+const draw = (kind: string, locked = false, seed = true) => { const R = kindRenderer(kind)!; const f = fixture(kind); if (kind === "review") { delete reviews.details[7]; if (seed) seedReview(f); } return renderToString(createSSRApp({ render: () => h(R, { ...f, locked }) })); };
 const rows = (html: string) => html.split("data-row").length - 1;
 const agentKinds = KINDS.filter((k) => k.content).map((k) => k.id);
 
@@ -57,7 +65,7 @@ describe("kind renderers", () => {
     expect(t).toContain("Service"); expect(t).toContain("4100");
     expect(await draw("text")).toContain("...");
     const r = await draw("review");
-    expect(r).toContain("o/r #1"); expect(r).toContain("Bug"); expect(r).toContain("will be posted");
+    expect(r).toContain("o/r"); expect(r).toContain("Bug"); expect(r).toContain("High risk"); expect(r).toContain("Approve finding"); expect(r).toContain("Reject finding");
   });
   test("locked: no remove buttons, fields read-only, no review input", async () => {
     for (const k of ["tickets", "checklist", "table"]) {
@@ -65,8 +73,23 @@ describe("kind renderers", () => {
       expect(html).not.toContain('class="kr-x"');
       expect(html).toContain("readonly");
     }
-    expect(await draw("review", true)).not.toContain("kv-in");
-    expect(await draw("review", false)).toContain("kv-in");
+    // a locked review (acting or ended): approve, reject and the note to the agent are off
+    expect(await draw("review", true)).toMatch(/<textarea[^>]*disabled[^>]*Message to the agent|<textarea[^>]*Message to the agent[^>]*disabled/);
+    expect(await draw("review", false)).not.toMatch(/<textarea[^>]*disabled/);
+  });
+  test("review (owner 11947): the Sidekick draws the Reviews page's own pane, compact, from the shared store", async () => {
+    const html = await draw("review");
+    expect(html).toContain("rv-dp"); expect(html).toContain("compact");
+    expect(html).toContain("Message to the agent about this finding");
+    // no detail read yet: a quiet loading line, never a crash
+    expect(await draw("review", false, false)).toContain("Reading the review");
+    // not a second copy of the logic: the renderer calls no review route itself and draws the page's DetailPane
+    const src = readFileSync(new URL("./Review.vue", import.meta.url).pathname, "utf8");
+    expect(src).toContain("reviews/DetailPane.vue");
+    expect(src).not.toContain("/finding");
+    // the pane draws its own decisions, so the shell draws no "Your call" tile for it
+    expect(kindDrawsOwnCall("review")).toBe(true);
+    expect(kindDrawsOwnCall("tickets")).toBe(false);
   });
 });
 

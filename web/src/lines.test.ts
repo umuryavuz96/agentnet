@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agoMs, chartGeom, checkText, groupByRole, nearest, pickShare, r1, STATUS, type LineRow } from "./lines";
+import { agoMs, chartGeom, groupByRole, nearest, pickShare, r1, STATUS, type LineRow } from "./lines";
 
 const row = (line: string, role: string, status: LineRow["status"], baseline: number | null = null): LineRow => ({ line, role, status, current: 1, baseline, parent: null, jobs: 0, lastReward: null, lastPick: null });
 
@@ -24,7 +24,5 @@ test("lines: chart y is the fixed 1-5 scale and skips missing baselines", () => 
 test("lines: labels", () => {
   expect(r1(null)).toBe("–"); expect(r1(4.26)).toBe("4.3"); expect(r1(4)).toBe("4.0");
   expect(agoMs(null)).toBe("never"); expect(agoMs(1000, 1000 + 3 * 3600e3)).toBe("3 h ago");
-  expect(checkText({ tool: "Bash", command_includes: "ui-check", output_includes: "PASS" })).toBe('Bash call containing "ui-check", output has "PASS"');
-  expect(checkText({ judgment: true })).toContain("judgment");
   expect(pickShare([{ id: 1, ts: 0, chosen: "a", prob: 0.7, p: 0.7, fallback: false, candidates: [] }, { id: 2, ts: 0, chosen: "b", prob: null, p: null, fallback: true, candidates: [] }], "a")).toEqual({ chosen: 1, total: 2, fallback: 1 });
 });

@@ -22,7 +22,10 @@ describe("page 10 last differences", () => {
     expect(src("../../next/chat/Composer.vue")).toContain("{{ h.tag }}");
   });
   test("row 2: a draft row is a refer mark like every other row, and a right press does not start edit mode", () => {
-    for (const k of ["Tickets", "Checklist", "Table", "Review", "Text"]) {
+    // Review draws the Reviews page's pane (owner 11947): its finding rows are the marks, made by the renderer's makeForRow
+    expect(src("kinds/Review.vue")).toContain("makeForRow(props.head.id,");
+    expect(src("../../reviews/DetailPane.vue")).toContain('v-refer="referMark(f)" data-row');
+    for (const k of ["Tickets", "Checklist", "Table", "Text"]) {
       const v = src(`kinds/${k}.vue`);
       expect(v, k).toContain('v-refer="(q: string | null) => makeForRow(head.id,');
       expect(v, k).not.toContain(":data-refer=");

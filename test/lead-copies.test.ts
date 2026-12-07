@@ -1,0 +1,133 @@
+// Lead layer job 3 (docs/plans/lead-layer-spec-2026-12-06.md 3.4, 6 job 3; hierarchy doc rule 6): any agent runs as copies <name>-c<k> on
+// other tasks. A copy that edits code in a repo where another member of its family edits code gets its own worktree and branch work/G<m>;
+// a research copy shares the checkout. After merge and retire, owned.ts removes the worktrees. The repo here is a real temp git repo.
+import { beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-copies-"));
+process.env.AGENTNET_OWNER_ASKS = "1";
+const { Database } = await import("bun:sqlite");
+const { Hono } = await import("hono");
+const { db, useDatabase } = await import("../src/core/db");
+const { tracing } = await import("../src/core/http");
+type Env = import("../src/core/http").Env;
+type AgentRow = import("../src/net/routes").AgentRow;
+type SpawnInput = import("../src/net/routes").SpawnInput;
+const st = await import("../src/net/store");
+const rt = await import("../src/net/routes");
+const sc = await import("../src/net/scores");
+const oa = await import("../src/net/ownerAsks");
+const ow = await import("../src/net/owned");
+const { launchArgs } = await import("../src/net/spawnLaunch");
+
+const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
+const tok: Record<string, string> = {};
+const post = (who: string, path: string, body: unknown) =>
+  app.request(`/api/v1/agentnet${path}`, { method: "POST", headers: { authorization: `Bearer ${tok[who]}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+const home = process.env.AGENTNET_HOME!;
+const git = (cwd: string, ...a: string[]) => { const p = Bun.spawnSync(["git", "-C", cwd, ...a]); if (p.exitCode !== 0) throw new Error(`git ${a.join(" ")}: ${p.stderr}`); return p.stdout.toString().trim(); };
+const repo = realpathSync(mkdtempSync(join(tmpdir(), "an-copies-repo-")));
+const row = (name: string) => db().query("SELECT * FROM agents WHERE name = ? AND archived_at IS NULL").get(name) as AgentRow;
+const goal = (text: string, parent?: number) => { const g = oa.rootGoal(text) as { id: number }; if (parent) db().run("UPDATE owner_goals SET parent_id = ? WHERE id = ?", [parent, g.id]); return g.id; };
+const worktrees = () => git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9));
+
+let work = 0; const t: number[] = [];
+async function join_(name: string, i: Partial<SpawnInput>, goalId?: number) {
+  const made = rt.createAgent({ name, boss: "root", job: "t", goal: "g", by: "root", ...i });
+  tok[name] = made.token;
+  await app.request("/api/v1/agentnet/hello", { method: "POST", headers: { authorization: `Bearer ${made.token}` } });
+  if (goalId) { const bp = join(home, `brief-${name}.md`); writeFileSync(bp, `Goal: G${goalId}\n`); rt.startJob(made.id, { by: "root", goal: "fixture job", brief: bp, steps: ["x"] }); }
+  return made;
+}
+const copyBody = (of: string, g: number, more: Record<string, unknown> = {}) => ({ copy_of: of, job: `ticket G${g}`, goal: "the ticket check passes", goal_id: `G${g}`, project: repo, ...more });
+
+beforeAll(async () => {
+  useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(new Database(":memory:"));
+  oa.ensureSchema();
+  git(repo, "init", "-q", "-b", "main"); git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t");
+  writeFileSync(join(repo, "a.txt"), "a\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "init");
+  work = goal("copies work for the temp repo");
+  for (const x of ["first ticket", "second ticket", "third ticket", "research ticket", "fifth ticket"]) t.push(goal(x, work));
+  await join_("root", { director: true, boss: undefined });
+  await join_("lead-a", { lead: true, product: repo, standing: true, lead_type: "product-lead" }, work);
+  await join_("backend-61", { boss: "lead-a", by: "lead-a", project: repo, soul: "backend@v1" }, t[0]);
+  await join_("researcher-1", { boss: "lead-a", by: "lead-a", project: repo, soul: "researcher@v1" }, t[0]);
+});
+
+describe("copy spawn", () => {
+  test("a lead runs 3 copies of its member on 3 tickets: two code-editing copies get two worktrees and branches, a research copy none", async () => {
+    const r1 = await post("lead-a", "/spawn", copyBody("backend-61", t[1]!));
+    expect(r1.status).toBe(201);
+    const j1 = await r1.json() as { name: string; worktree: string | null };
+    expect(j1.name).toBe("backend-61-c1");
+    expect(j1.worktree).toBe(`${repo}-wt-backend-61-c1`);
+    expect(row("backend-61-c1")).toMatchObject({ copy_of: "backend-61#1", boss: "lead-a", spawned_by: "lead-a", soul: "backend@v1", project: `${repo}-wt-backend-61-c1` });
+    expect(git(`${repo}-wt-backend-61-c1`, "rev-parse", "--abbrev-ref", "HEAD")).toBe(`work/G${t[1]}`);
+
+    const j2 = await (await post("lead-a", "/spawn", copyBody("backend-61", t[2]!))).json() as { name: string; worktree: string | null };
+    expect(j2).toMatchObject({ name: "backend-61-c2", worktree: `${repo}-wt-backend-61-c2` });
+    expect(git(`${repo}-wt-backend-61-c2`, "rev-parse", "--abbrev-ref", "HEAD")).toBe(`work/G${t[2]}`);
+
+    const j3 = await (await post("lead-a", "/spawn", copyBody("backend-61", t[3]!, { edits_code: false }))).json() as { name: string; worktree: string | null };
+    expect(j3).toMatchObject({ name: "backend-61-c3", worktree: null });
+    expect(row("backend-61-c3").project).toBe(repo);
+    expect(worktrees()).toEqual([repo, `${repo}-wt-backend-61-c1`, `${repo}-wt-backend-61-c2`]);
+  });
+  test("a copy that edits code shares the checkout when no other member of its family edits code there", async () => {
+    const j = await (await post("lead-a", "/spawn", copyBody("researcher-1", t[4]!, { edits_code: true }))).json() as { name: string; worktree: string | null };
+    expect(j).toMatchObject({ name: "researcher-1-c1", worktree: null });
+    expect(row("researcher-1-c1").project).toBe(repo);
+  });
+  test("the copy rule: a member copies nobody; a lead copies only its own members", async () => {
+    expect((await post("backend-61", "/spawn", copyBody("backend-61", t[4]!))).status).toBe(403);
+    await join_("other-lead", { lead: true, product: join(repo, "x"), standing: true });
+    expect((await post("other-lead", "/spawn", copyBody("backend-61", t[4]!))).status).toBe(403);
+    expect((await post("lead-a", "/spawn", copyBody("nobody-9", t[4]!))).status).toBe(404);
+  });
+  test("root copies a lead: same line, lead_type, product and boss; not standing; lowest free k", async () => {
+    const r = await post("root", "/spawn", { copy_of: "lead-a", job: "second work", goal: "the second work is done", project: repo });
+    expect(r.status).toBe(201);
+    expect(row("lead-a-c1")).toMatchObject({ copy_of: "lead-a#1", lead: 1, lead_type: "product-lead", product: repo, boss: "root" });
+    expect(row("lead-a-c1").standing ?? 0).toBe(0);
+  });
+  test("root opens a second work on a busy lead: the server starts a copy through the launcher with goal_id, lead, lead_type and copy_of", async () => {
+    let argv: string[] = [];
+    rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "started" }; });
+    const r = await post("root", "/jobs", { agent: "lead-a", goal: "the third work is done", goal_id: `G${work}` });
+    rt._setLauncher();
+    expect(r.status).toBe(201);
+    expect(await r.json()).toMatchObject({ agent: "lead-a-c2", copy_of: "lead-a", started: true });
+    expect(argv[0]).toBe("lead-a-c2");
+    for (const [f, v] of [["--copy-of", "lead-a"], ["--goal-id", `G${work}`], ["--lead-type", "product-lead"], ["--boss", "root"]]) expect(argv[argv.indexOf(f!) + 1]).toBe(v!);
+    expect(argv).toContain("--lead");
+  });
+  test("launchArgs forwards goal_id, lead, lead_type, copy_of and edits_code; old fields stay", () => {
+    const a = launchArgs({ name: "x-1", job: "j", goal_id: "G7", lead: true, lead_type: "web-lead", copy_of: "x", edits_code: false, product: "/r" });
+    expect(a.slice(0, 2)).toEqual(["x-1", "--no-wait"]);
+    for (const [f, v] of [["--goal-id", "G7"], ["--lead-type", "web-lead"], ["--copy-of", "x"], ["--edits-code", "no"], ["--product", "/r"], ["--job", "j"]]) expect(a[a.indexOf(f!) + 1]).toBe(v!);
+    expect(a).toContain("--lead");
+    expect(launchArgs({ name: "y-1", goal_id: 9 })).toContain("G9");
+    expect(launchArgs({ name: "y-1" })).not.toContain("--lead");
+  });
+});
+
+describe("merge and retire", () => {
+  test("after merge and retire the worktrees are gone; the research copy left none", () => {
+    for (const n of ["backend-61-c1", "backend-61-c2"]) {
+      const wt = `${repo}-wt-${n}`;
+      writeFileSync(join(wt, `${n}.txt`), "x\n"); git(wt, "add", "."); git(wt, "commit", "-qm", n);
+      git(repo, "merge", "-q", "--no-edit", git(wt, "rev-parse", "--abbrev-ref", "HEAD"));
+    }
+    for (const n of ["backend-61-c1", "backend-61-c2", "backend-61-c3"]) rt.retireAgent(row(n), "despawn", Date.now(), () => {});
+    const res = ow.gcOwned({ git: ow.gitRun, openPaths: () => [], rm: (p) => rmSync(p, { recursive: true, force: true }), liveSessions: () => new Set() });
+    expect(res.removed.map((x) => x.path).sort()).toEqual([`${repo}-wt-backend-61-c1`, `${repo}-wt-backend-61-c2`]);
+    expect(worktrees()).toEqual([repo]);
+    expect(existsSync(`${repo}-wt-backend-61-c1`)).toBe(false);
+  });
+  test("the next copy takes the lowest free k again", async () => {
+    const j = await (await post("lead-a", "/spawn", copyBody("backend-61", t[4]!, { edits_code: false }))).json() as { name: string };
+    expect(j.name).toBe("backend-61-c1");
+  });
+});

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-agentnet-"));
 const { Database } = await import("bun:sqlite");
-const { useDatabase } = await import("../core/db");
+const { useDatabase, db } = await import("../core/db");
 const st = await import("./store");
 
 const T0 = 1_700_000_000_000;
@@ -13,6 +13,16 @@ const spawn = (id = "qa-1", ts = T0) => st.emit({ agent: id, type: "AgentSpawned
 beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); });
 
 describe("reduce", () => {
+  test("context parts: an own-token figure keeps the last breakdown, a Claude Code figure without parts drops it", () => {
+    const parts = [{ id: "system_prompt", name: "System prompt", tokens: 60 }];
+    const ev = (data: Record<string, unknown>, ts: number) => ({ type: "ContextMeasured", ts, data, source: "mod" as const });
+    let s = st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "a", name: "a", boss: "root" }, source: "spawn" })!;
+    s = st.reduce(s, ev({ tokens: 100, window: 1000, pct: 10, parts }, T0 + 1))!;
+    s = st.reduce(s, ev({ tokens: 130, window: 1000, pct: 13, src: "tokens" }, T0 + 2))!;
+    expect(s.context).toEqual({ tokens: 130, window: 1000, pct: 13, parts });
+    s = st.reduce(s, ev({ tokens: 120, window: 2000, pct: 6 }, T0 + 3))!; // Claude Code's window, our tokens, no parts
+    expect(s.context).toEqual({ tokens: 130, window: 2000, pct: 6.5 });
+  });
   test("only AgentSpawned creates a snapshot; unknown types are ignored", () => {
     expect(st.reduce(null, { type: "TurnStarted", ts: T0, data: {}, source: "mod" })).toBeNull();
     const s = st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "a", name: "a", boss: "root" }, source: "spawn" })!;
@@ -26,6 +36,26 @@ describe("reduce", () => {
     expect(s.model).toBe("claude-opus-5-5");
     s = st.reduce(s, { type: "TurnStarted", ts: T0 + 3, data: { turn: "t2" }, source: "mod" })!;
     expect(s.model).toBe("claude-opus-5-5");
+  });
+  test("recentTools: the last distinct tools from stored events, newest last, folded on replay", () => {
+    const ev = (tool: string, i: number) => ({ type: "ToolFinished", ts: T0 + 10 + i, data: { tool, ok: true }, source: "mod" as const });
+    let s = st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "a", name: "a" }, source: "spawn" })!;
+    expect(s.recentTools ?? []).toEqual([]);
+    ["Bash", "mcp__github__list_prs", "Bash", "Read", "mcp__slack__post"].forEach((t, i) => { s = st.reduce(s, ev(t, i))!; });
+    expect(s.recentTools).toEqual(["mcp__github__list_prs", "Bash", "Read", "mcp__slack__post"]);
+    for (let i = 0; i < 12; i++) s = st.reduce(s, ev("T" + i, 20 + i))!;
+    expect(s.recentTools!.length).toBe(st.RECENT_TOOLS_MAX);
+    expect(s.recentTools![s.recentTools!.length - 1]).toBe("T11");
+  });
+  test("a fold stored before recentTools is filled from its stored ToolFinished events at load", () => {
+    spawn("old-1");
+    ["Bash", "mcp__github__x", "Bash", "Read"].forEach((tool, i) => st.emit({ agent: "old-1", type: "ToolFinished", data: { tool, ok: true }, source: "mod", ts: T0 + 10 + i }));
+    st.flush();
+    const d = db();
+    const j = JSON.parse((d.query("SELECT json FROM agent_status WHERE agent_id = 'old-1'").get() as { json: string }).json); delete j.recentTools;
+    d.run("UPDATE agent_status SET json = ? WHERE agent_id = 'old-1'", [JSON.stringify(j)]);
+    st._reset();
+    expect(st.get("old-1")?.recentTools).toEqual(["mcp__github__x", "Bash", "Read"]);
   });
   test("turn, tool, status and tasks", () => {
     let s = st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "a", name: "a" }, source: "spawn" })!;

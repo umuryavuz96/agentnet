@@ -40,8 +40,8 @@ describe("lead gate", () => {
     expect(task.status).toBe(403); expect(JSON.stringify(task.body)).toContain("lead lead-1");
     expect((await j(await call("lead-1", "POST", "/tasks", { agent: "mem-1", title: "do" }))).status).toBeLessThan(300);
   });
-  test("a team without a lead keeps the old rules", async () => {
-    expect((await j(await call("root", "POST", "/teams", { name: "Flat", members: ["solo-1", "solo-2"] }))).status).toBe(201);
+  test("a team without a lead is refused, so no member is ever left ungated by it", async () => {
+    expect((await j(await call("root", "POST", "/teams", { name: "Flat", members: ["solo-1", "solo-2"] }))).status).toBe(422);
     expect((await send("root", "solo-1")).status).toBe(200);
   });
   test("an archived team does not gate", async () => {

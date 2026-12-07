@@ -10,36 +10,67 @@ import Chip from "../components/chat/Chip.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
 import WorkPanel from "../components/works/WorkPanel.vue";
 import { works, loadUsage, loadWorks } from "../works/store";
-import { countLine, footerLine, lastWord, matchWork, stateCounts, workGroups, workKey, type WorkFilter, type WorkView } from "../works/view";
+import { countLine, footerLine, lastWord, workKey, type WorkFilter, type WorkView } from "../works/view";
 import { toolOf } from "../works/tool";
 import { dismiss, openWork, shownKey, shownWork } from "../works/panel";
+import { bindTriage, loadTriage, triage } from "../works/goalPanel";
+import { toast } from "../ui/api";
+import { goalKey, goals, loadGoals, rowAgents, rowCounts, rowId, ticketRows, workRows, type GoalRow, type ListRow } from "../works/goals";
 
 const FOLD = 3; // done rows shown before "Show N more" (board)
 const FILTERS: [WorkFilter, string][] = [["all", "All"], ["active", "Active"], ["paused", "Paused"], ["done", "Done"]];
 const q = ref("");
 const filter = ref<WorkFilter>("all");
 const unfold = ref(false);
-const counts = computed(() => stateCounts(works.list));
-const groups = computed(() => workGroups(works.list.filter((w) => matchWork(w, q.value)), filter.value).filter((g) => g.list.length || filter.value !== "all"));
-// done folds only beside the other groups, with no search, and never over the open work
-const folded = (g: { id: string; list: WorkView[] }) =>
-  g.id === "done" && filter.value === "all" && !q.value.trim() && !unfold.value && g.list.length > FOLD && !g.list.slice(FOLD).some((w) => w.id === shownWork.value);
-const rows = (g: { id: string; list: WorkView[] }) => (folded(g) ? g.list.slice(0, FOLD) : g.list);
+// works and the owner's goals (untracked works) in one list: the same groups, filter and search
+const counts = computed(() => rowCounts(works.list, goals.list));
+const groups = computed(() => workRows(works.list, goals.list, q.value, filter.value).filter((g) => g.list.length || filter.value !== "all"));
+// the panel's address value of a row: a work id, or g<n> for a goal
+const rowKey = (r: ListRow) => (r.kind === "goal" ? goalKey(r.g.id) : r.w.id);
+const isOpen = (r: ListRow) => (r.kind === "goal" ? shownKey.value === goalKey(r.g.id) : open.value === r.w.id);
+// done folds only beside the other groups, with no search, and never over the open row
+const folded = (g: { id: string; list: ListRow[] }) =>
+  g.id === "done" && filter.value === "all" && !q.value.trim() && !unfold.value && g.list.length > FOLD && !g.list.slice(FOLD).some(isOpen);
+const rows = (g: { id: string; list: ListRow[] }) => (folded(g) ? g.list.slice(0, FOLD) : g.list);
+const GOAL_WORDS: Record<string, string> = { open: "Open", doing: "Doing", stuck: "Stuck", done: "Done", dropped: "Dropped" };
+const WORK_WORDS: Record<WorkView["state"], string> = { active: "Active", paused: "Paused", done: "Done" };
+const stateWord = (r: ListRow) => (r.kind === "goal" ? GOAL_WORDS[r.g.status] ?? r.g.status : r.w.state === "paused" ? pausedBy(r.w) : WORK_WORDS[r.w.state]);
+const rowTitle = (r: ListRow) => (r.kind === "goal" ? r.g.title : r.w.title);
+const rowLast = (r: ListRow) => (r.kind === "goal" ? r.g.updated_at : r.w.doneAt ?? r.w.updatedAt);
 const head = (w: WorkView) => works.byId[w.id];
 const logo = (w: WorkView) => toolOf(head(w) ?? null) ?? undefined;
 const pausedBy = (w: WorkView) => { const by = head(w)?.statusBy; return by === "owner" ? "paused by you" : by ? `paused by the ${by}` : "paused"; };
 const foot = computed(() => footerLine(works.usage));
 const readLine = computed(() => foot.value.note ?? (works.readAt ? `Read at ${lastWord(works.readAt)}` : ""));
 
+// lead layer (spec 4): a work's tickets as child rows under it, id first, with the agent, the state, the job's step bar, the branch,
+// and the limit that holds a queued one
+const kids = (r: ListRow) => ticketRows(r, goals.list);
+const pct = (s: { done: number; total: number } | null | undefined) => (s && s.total ? Math.round((s.done / s.total) * 100) : 0);
+const kidTone = (t: GoalRow) => (t.status === "done" ? "on" : t.status === "stuck" ? "bad" : t.ticket?.queued ? "pend" : "muted");
+const kidOpen = (t: GoalRow) => shownKey.value === goalKey(t.id);
+const lead = (r: ListRow, a: string) => r.kind === "goal" && !!r.g.agents?.find((x) => x.name === a && x.lead);
+const copy = (r: ListRow, a: string) => r.kind === "goal" && !!r.g.agents?.find((x) => x.name === a && x.copyOf);
+const nAgents = (r: ListRow) => (r.kind === "goal" && r.g.agents?.some((a) => a.lead) ? 4 : 2);
+
+// root's triage list (work-id spec 4.4): index rows born with no work; one click binds a row to the G<n> typed beside it
+const bindTo = ref<Record<number, string>>({});
+async function bind(id: number) {
+  const g = (bindTo.value[id] ?? "").trim();
+  if (!/^[Gg]?\d+$/.test(g)) { toast("Type a work id, like G535"); return; }
+  try { await bindTriage(id, /^\d/.test(g) ? `G${g}` : g.toUpperCase()); } catch (e) { toast((e as Error).message); }
+}
+const base = (p: string) => p.split("/").pop() ?? p;
+
 const open = shownWork;
-const pick = (w: WorkView) => openWork(w.id);
+const pick = (r: ListRow) => openWork(rowKey(r));
 const close = () => dismiss();
 const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && shownKey.value !== null && !(e.target as Element | null)?.closest?.("input, textarea")) { e.preventDefault(); dismiss(); } };
 addEventListener("keydown", onKey);
 onUnmounted(() => removeEventListener("keydown", onKey));
 const mq = matchMedia("(max-width:760px)"), phone = ref(mq.matches);
 mq.addEventListener("change", () => { phone.value = mq.matches; });
-onMounted(() => { void loadWorks(); void loadUsage(); });
+onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loadTriage(); });
 </script>
 
 <template>
@@ -51,35 +82,72 @@ onMounted(() => { void loadWorks(); void loadUsage(); });
           <label class="sx-in wk-q" role="search"><Icon name="search" :size="14" /><input v-model="q" type="search" placeholder="Search works" aria-label="Search works, tickets and projects" /></label>
           <Seg v-model="filter" class="wk-seg" :items="FILTERS" label="Show" />
         </div>
-        <div class="wk-hd" aria-hidden="true"><span class="grow">Work</span><span class="wk-n">Open</span><span class="wk-p">Built</span><span class="wk-t">Last</span></div>
+        <div class="wk-hd" aria-hidden="true"><span class="wk-id">Id</span><span class="grow">Work</span><span class="wk-n">Open</span><span class="wk-p">Built</span><span class="wk-t">Last</span></div>
         <div class="wk-secs sx-fill">
           <p v-if="works.enabled === false" class="wk-none"><b>Works are not available.</b> This service does not answer the works routes: update it.</p>
-          <p v-else-if="works.enabled && !works.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: when a message names a ticket key, the chat asks "Track ABC-123 as a work?". Answer Yes and it shows here.</p>
+          <p v-else-if="works.enabled && !works.list.length && !goals.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: when a message names a ticket key, the chat asks "Track ABC-123 as a work?". Answer Yes and it shows here.</p>
           <template v-else>
             <p v-if="!groups.length" class="wk-empty">None match.</p>
             <section v-for="g in groups" :key="g.id" class="wk-sec" :aria-label="g.label">
               <h2 class="wk-h">{{ g.label }}<b>{{ g.list.length }}</b></h2>
               <p v-if="!g.list.length" class="wk-empty">{{ q ? "None match." : `No ${g.id} works.` }}</p>
               <div v-else class="sx-card">
-                <div v-for="w in rows(g)" :key="w.id" class="sx-r wk-r" :class="{ cur: open === w.id }" role="button" tabindex="0" :aria-current="open === w.id || undefined"
-                     @click="pick(w)" @keydown.enter.self.prevent="pick(w)" @keydown.space.self.prevent="pick(w)">
+                <template v-for="r in rows(g)" :key="rowKey(r)">
+                <div class="sx-r wk-r" :class="{ cur: isOpen(r) }" role="button" tabindex="0" :aria-current="isOpen(r) || undefined" :data-goal="r.kind === 'goal' ? r.g.id : undefined"
+                     @click="pick(r)" @keydown.enter.self.prevent="pick(r)" @keydown.space.self.prevent="pick(r)">
+                  <span class="wk-id">{{ rowId(r) }}</span>
                   <div class="wk-m">
-                    <b>{{ w.title }}</b>
-                    <div v-if="workKey(w) || w.chats.length || w.state === 'paused'" class="wk-ln">
-                      <Chip v-if="workKey(w)" tone="ref" :logo="logo(w)" :text="workKey(w)!" />
-                      <span v-if="w.state === 'paused'">{{ pausedBy(w) }}</span>
-                      <template v-else><AgentRef v-for="c in w.chats.slice(0, 2)" :key="c.agent" :name="c.agent" /><span v-if="w.chats.length > 2">+{{ w.chats.length - 2 }}</span></template>
+                    <b>{{ rowTitle(r) }}</b>
+                    <div class="wk-ln">
+                      <template v-for="a in rowAgents(r).slice(0, nAgents(r))" :key="a"><AgentRef :name="a" /><span v-if="lead(r, a)" class="wk-un">lead</span><span v-else-if="copy(r, a)" class="wk-un">copy</span></template><span v-if="rowAgents(r).length > nAgents(r)">+{{ rowAgents(r).length - nAgents(r) }}</span>
+                      <span>{{ stateWord(r) }}</span>
+                      <Chip v-if="r.kind === 'work' && workKey(r.w)" tone="ref" :logo="logo(r.w)" :text="workKey(r.w)!" />
+                      <span v-if="r.kind === 'goal'" class="wk-un">untracked</span>
                     </div>
                   </div>
-                  <span class="wk-n" :aria-label="w.chip.questions ? `${w.chip.questions} open questions` : undefined"><template v-if="w.chip.questions"><i class="wk-dot" />{{ w.chip.questions }}</template></span>
-                  <span class="wk-p" :aria-label="w.chip.percent === null ? undefined : `${Math.round(w.chip.percent)} percent built`">
-                    <template v-if="w.chip.percent !== null">
-                      <svg class="wk-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="tk" cx="8" cy="8" r="6" /><circle class="vl" cx="8" cy="8" r="6" pathLength="100" :stroke-dasharray="`${Math.round(w.chip.percent)} 100`" /></svg>{{ Math.round(w.chip.percent) }} %
-                    </template>
-                  </span>
-                  <span class="wk-t">{{ lastWord(w.doneAt ?? w.updatedAt) }}</span>
+                  <template v-if="r.kind === 'work'">
+                    <span class="wk-n" :aria-label="r.w.chip.questions ? `${r.w.chip.questions} open questions` : undefined"><template v-if="r.w.chip.questions"><i class="wk-dot" />{{ r.w.chip.questions }}</template></span>
+                    <span class="wk-p" :aria-label="r.w.chip.percent === null ? undefined : `${Math.round(r.w.chip.percent)} percent built`">
+                      <template v-if="r.w.chip.percent !== null">
+                        <svg class="wk-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="tk" cx="8" cy="8" r="6" /><circle class="vl" cx="8" cy="8" r="6" pathLength="100" :stroke-dasharray="`${Math.round(r.w.chip.percent)} 100`" /></svg>{{ Math.round(r.w.chip.percent) }} %
+                      </template>
+                    </span>
+                  </template>
+                  <template v-else><span class="wk-n" />
+                    <span class="wk-p" :aria-label="r.g.tickets ? `${r.g.tickets.done} of ${r.g.tickets.total} tickets done` : undefined" :title="r.g.tickets ? 'Tickets done' : undefined">
+                      <template v-if="r.g.tickets"><svg class="wk-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="tk" cx="8" cy="8" r="6" /><circle class="vl" cx="8" cy="8" r="6" pathLength="100" :stroke-dasharray="`${pct(r.g.tickets)} 100`" /></svg>{{ r.g.tickets.done }}/{{ r.g.tickets.total }}</template>
+                    </span>
+                  </template>
+                  <span class="wk-t">{{ lastWord(rowLast(r)) }}</span>
                 </div>
+                <div v-for="t in kids(r)" :key="`t${t.id}`" class="sx-r wk-r wk-kid" :class="{ cur: kidOpen(t) }" role="button" tabindex="0" :aria-current="kidOpen(t) || undefined" :data-goal="t.id" :data-ticket-of="r.kind === 'goal' ? r.g.id : undefined"
+                     @click="openWork(goalKey(t.id))" @keydown.enter.self.prevent="openWork(goalKey(t.id))" @keydown.space.self.prevent="openWork(goalKey(t.id))">
+                  <span class="wk-id">G{{ t.id }}</span>
+                  <div class="wk-m">
+                    <b>{{ t.title }}</b>
+                    <div class="wk-ln">
+                      <AgentRef v-if="t.ticket?.agent" :name="t.ticket.agent" /><span v-else>no agent yet</span>
+                      <span class="wk-st" :data-tone="kidTone(t)"><i aria-hidden="true" />{{ GOAL_WORDS[t.status] ?? t.status }}</span>
+                      <span v-if="t.ticket?.steps" class="wk-sb" :aria-label="`${t.ticket.steps.done} of ${t.ticket.steps.total} steps`"><span class="wk-bar" aria-hidden="true"><b :style="{ width: pct(t.ticket.steps) + '%' }" /></span>{{ t.ticket.steps.done }}/{{ t.ticket.steps.total }}</span>
+                      <span v-if="t.ticket?.branch" class="mono wk-br">{{ t.ticket.branch }}</span>
+                      <span v-if="t.ticket?.queued" class="wk-q-l">queued: {{ t.ticket.queued }}</span>
+                    </div>
+                  </div>
+                  <span class="wk-n" /><span class="wk-p" /><span class="wk-t">{{ lastWord(t.updated_at) }}</span>
+                </div>
+                </template>
                 <button v-if="folded(g)" type="button" class="sx-r wk-more" @click="unfold = true">Show {{ g.list.length - FOLD }} more<Icon name="chevron-down" :size="14" /></button>
+              </div>
+            </section>
+            <section v-if="triage.rows.length" class="wk-sec" aria-label="Not bound to a work">
+              <h2 class="wk-h">Not bound to a work<b>{{ triage.rows.length }}</b></h2>
+              <div class="sx-card">
+                <div v-for="t in triage.rows" :key="t.id" class="sx-r wk-tr" :data-unbound="t.id">
+                  <span class="wk-id">{{ t.kind }}</span>
+                  <div class="wk-m"><b class="mono" :title="t.key">{{ base(t.key) }}</b><div class="wk-ln"><AgentRef v-if="t.agent" :name="t.agent" /><span v-if="t.job != null">job {{ t.job }}</span><span>{{ lastWord(t.at) }}</span></div></div>
+                  <label class="sx-in wk-gi"><input v-model="bindTo[t.id]" placeholder="G535" :aria-label="`Work id for ${base(t.key)}`" @keydown.enter.prevent="bind(t.id)" /></label>
+                  <button type="button" class="wk-bind" @click="bind(t.id)">Bind</button>
+                </div>
               </div>
             </section>
           </template>
@@ -120,6 +188,9 @@ onMounted(() => { void loadWorks(); void loadUsage(); });
 .sx-r.wk-r{align-items:flex-start;cursor:pointer;transition:background .14s}
 .sx-r.wk-r:not(.cur):hover{background:color-mix(in srgb,var(--an-ink) 13%,transparent)}
 .sx-r.wk-r:focus-visible,.wk-more:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
+.wk-id{flex:none;width:52px;font:500 12px/20px var(--an-mono);color:var(--an-muted);font-variant-numeric:tabular-nums}
+.wk-hd .wk-id{line-height:inherit;font:inherit}
+.wk-un{padding:0 6px;border-radius:4px;font-size:11.5px;line-height:18px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 22%,transparent)}
 .wk-m{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .wk-m b{font:600 14px/20px var(--an-sans);overflow-wrap:anywhere}
 .wk-ln{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;min-height:21px;font-size:12.5px;color:var(--an-muted)} /* holds its 21 px chip: every row 62 high, the paused one too */
@@ -133,6 +204,23 @@ onMounted(() => { void loadWorks(); void loadUsage(); });
 .wk-ring{flex:none;width:14px;height:14px;transform:rotate(-90deg);fill:none;stroke-width:2.6;stroke-linecap:round}
 .wk-ring .tk{stroke:color-mix(in srgb,var(--an-ink) 16%,transparent)}
 .wk-ring .vl{stroke:var(--an-on)}
+/* a ticket: a child row under its work, its id indented, a quiet left rule */
+.sx-r.wk-kid{padding-left:28px;box-shadow:inset 14px 0 0 -12px color-mix(in srgb,var(--an-ink) 22%,transparent)}
+.wk-st{display:inline-flex;align-items:center;gap:5px;color:var(--an-ink)}
+.wk-st i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--an-muted)}
+.wk-st[data-tone="on"] i{background:var(--an-on)}.wk-st[data-tone="bad"] i{background:var(--an-bad)}.wk-st[data-tone="pend"] i{background:var(--an-pend)}
+.wk-sb{display:inline-flex;align-items:center;gap:6px;font:500 11.5px var(--an-mono);font-variant-numeric:tabular-nums}
+.wk-bar{display:block;width:56px;height:5px;border-radius:3px;background:color-mix(in srgb,var(--an-ink) 14%,transparent);overflow:hidden}
+.wk-bar b{display:block;height:100%;border-radius:3px;background:var(--an-on)}
+.wk-br{font:500 11.5px var(--an-mono);overflow-wrap:anywhere}
+.wk-q-l{color:var(--an-pend)}
+.sx-r.wk-tr{align-items:center}
+.wk-gi{flex:none;width:84px;height:30px;display:flex;align-items:center}
+.wk-gi input{width:100%;padding:0;border:0;background:transparent;color:var(--an-ink);font:500 12.5px var(--an-mono);outline:none}
+.wk-bind{flex:none;height:30px;padding:0 14px;border:0;border-radius:8px;background:color-mix(in srgb,var(--an-ink) 14%,transparent);color:var(--an-ink);font:600 12.5px var(--an-sans);cursor:pointer}
+.wk-bind:hover{background:color-mix(in srgb,var(--an-ink) 22%,transparent)}
+.wk-bind:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
+.mono{font-family:var(--an-mono)}
 .sx-r.wk-more{justify-content:center;gap:6px;width:100%;min-height:36px;font:600 12.5px var(--an-sans);color:var(--an-muted);cursor:pointer}
 .sx-r.wk-more:hover{color:var(--an-ink)}
 .wk-empty{margin:0;padding:0 16px;font-size:12.5px;color:var(--an-muted)}
