@@ -11,12 +11,14 @@ import Icon from "../../ui/Icon.vue";
 import Skel from "../../ui/Skel.vue";
 import Menu from "../../next/ui/Menu.vue";
 import type { MenuItem } from "../../next/ui/menu";
+import type { DraftAction } from "../../../../src/net/works/drafts";
 import HomeView from "./views/HomeView.vue";
 import EarlierView from "./views/EarlierView.vue";
 import GoalView from "./views/GoalView.vue";
 import { goalOfKey, goals } from "../../works/goals";
 import { goalKeyOfWork, goalPanels, loadGoalPanel, setShownGoal } from "../../works/goalPanel";
 import Tile from "./Tile.vue";
+import AskBox from "./AskBox.vue";
 import Logo from "../../next/chat/Logos/Logo.vue";
 import { toolOf } from "../../works/tool";
 import QuestionsView from "./views/QuestionsView.vue";
@@ -30,7 +32,7 @@ import { summaries, loadSummary } from "../../works/summaryStore";
 import { draftFoot } from "../../works/home";
 import { EARLIER, HOME, QUESTIONS, chatAgent, dismiss, focus, openWork } from "../../works/panel";
 import { footerLine, statusWord, workWord } from "../../works/view";
-import { contentOf, discardDraft, editBody, editContent, loadContent, reopenDraft, runAction, runLine, tellAgent } from "../../works/draft";
+import { askAction, contentOf, discardDraft, editBody, editContent, loadContent, reopenDraft, runAction, runLine, tellAgent } from "../../works/draft";
 import { MIN, defaultOf, maxOf, resetWidth, setWidth, stepWidth } from "../../ui/panelResize";
 import Grip from "../../next/split/Grip.vue";
 import { api, toast } from "../../ui/api";
@@ -181,6 +183,22 @@ const banner = computed(() => {
 /** the draft waits for the owner: the "Your call" tile draws its actions and Discard */
 const yourCall = computed(() => !!head.value && LIVE.includes(head.value.status) && !kindDrawsOwnCall(head.value.kind));
 const act = (a: string) => { if (id.value !== null) void runAction(id.value, a); };
+// a button that asks (`ask`) opens the box first: the words go with the action, and the draft stays open
+const asking = ref<DraftAction | null>(null), askBusy = ref(false);
+watch(() => [id.value, locked.value] as const, () => { asking.value = null; });
+const press = (a: DraftAction) => { if (!a.ask) act(a.id); else asking.value = asking.value?.id === a.id ? null : a; };
+/** a renderer's button (a review's) goes the same way */
+const onAction = (key: string) => { const a = actions.value.find((x) => x.id === key); if (a) press(a); else act(key); };
+async function sendAsk(text: string) {
+  const i = id.value, a = asking.value;
+  if (i === null || !a) return;
+  askBusy.value = true;
+  const d = await askAction(i, a.id, text);
+  askBusy.value = false;
+  if (!d || id.value !== i) return;
+  asking.value = null;
+  toast(`Sent to ${d.agent}`);
+}
 const onEdit = (key: string, fields: Record<string, unknown>) => {
   if (id.value === null) return;
   if (key === "body" && typeof fields.body === "string" && head.value?.kind !== "review") void editBody(id.value, fields.body);
@@ -350,12 +368,13 @@ defineExpose({ el });
             <p class="wp-run"><Icon v-if="head.status === 'acting'" name="loader" :size="14" class="wp-spin" />{{ banner.text }}</p>
             <div v-if="banner.retry && head.run" class="sk-acts"><button type="button" class="sk-bn go" @click="act(head.run.action)">Try again<kbd>↩</kbd></button></div>
           </Tile>
-          <component :is="kindRenderer(head.kind)!" :head="head" :content="content" :locked="locked" @edit="onEdit" @remove="onRemove" @move="onMove" @action="act" @tell="onTell" />
+          <component :is="kindRenderer(head.kind)!" :head="head" :content="content" :locked="locked" @edit="onEdit" @remove="onRemove" @move="onMove" @action="onAction" @tell="onTell" />
           <Tile v-if="yourCall" label="Your call" tone="amber" data-your-call>
             <div class="sk-acts">
-              <button v-for="a in actions" :key="a.id" type="button" :class="['sk-bn', { go: a.primary }]" :disabled="locked" :aria-busy="head?.status === 'acting' && head.run?.action === a.id" @click="act(a.id)">{{ a.label }}<kbd v-if="a.primary">↩</kbd></button>
+              <button v-for="a in actions" :key="a.id" type="button" :class="['sk-bn', { go: a.primary }]" :disabled="locked" :aria-busy="head?.status === 'acting' && head.run?.action === a.id" :aria-expanded="a.ask ? asking?.id === a.id : undefined" @click="press(a)">{{ a.label }}<kbd v-if="a.primary">↩</kbd></button>
               <button type="button" class="sk-bn" data-discard @click="discard">Discard</button>
             </div>
+            <AskBox v-if="asking" :key="asking.id" :ask="asking.ask!" :busy="askBusy" @send="sendAsk" @cancel="asking = null" />
           </Tile>
         </div>
         <template v-else-if="shape === 'tracked' && id !== null">

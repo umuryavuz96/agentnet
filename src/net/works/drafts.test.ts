@@ -132,6 +132,34 @@ describe("draft routes", () => {
     expect(((await (await req("/agentnet-panel/works/drafts")).json()) as { drafts: unknown[] }).drafts).toEqual([]);
     expect((await tool({ op: "close", id: d.id })).status).toBe(409); // done is final
   });
+  test("Change asks for the owner's words: no run, the work stays open until the agent posts a new revision (AGENT-722)", async () => {
+    const o = await (await tool({ op: "open", kind: "checklist", title: "Own things", items: [{ id: "c1", text: "Fix the label" }], ready: true })).json() as { id: number };
+    setOwnerCapable("writer", true);
+    expect((await panel(o.id)).actions.find((a) => a.id === "change")!.ask).toBeTruthy(); // the panel opens a text box for it
+    const act = (b: object) => req(`/agentnet-panel/works/${o.id}/draft/action`, json("POST", b));
+    expect((await act({ action: "change" })).status).toBe(400);               // no words: nothing is sent
+    expect((await act({ action: "change", text: "   " })).status).toBe(400);
+    expect(ownerTake("writer")).toEqual([]);
+    expect((await panel(o.id)).status).toBe("waiting");
+    const r = await (await act({ action: "change", text: "Add a second line for the release note" })).json() as { draft: DraftState };
+    expect(r.draft).toMatchObject({ status: "edited", state: "open", run: null });
+    const p = ownerTake("writer");
+    expect(p.length).toBe(1);
+    expect(p[0]!.text).toStartWith("[draft-action] ");
+    expect(p[0]!.text).toContain("Add a second line for the release note");
+    expect(p[0]!.text).toContain('op:"update"');
+    expect(p[0]!.text).not.toContain('op:"result"');
+    expect((await tool({ op: "result", id: o.id, action: "change", state: "done" })).status).toBe(409); // it cannot end the work
+    const got = await (await tool({ op: "get", id: o.id })).json() as { ownerEdits: unknown[] };
+    expect(got.ownerEdits).toEqual([{ key: "change", fields: { text: "Add a second line for the release note" } }]);
+    const u = await (await tool({ op: "update", id: o.id, set: [{ id: "c2", text: "Release note" }], ready: true })).json() as { status: string };
+    expect(u.status).toBe("waiting");                                          // the new revision asks the owner again
+    expect((await act({ action: "change", text: "again" })).status).toBe(200);  // and Change works a second time
+  });
+  test("an agent's own change, edit and another buttons ask for words too", async () => {
+    const o = await (await tool({ op: "open", kind: "text", title: "Note", body: "hi", actions: [{ id: "done", label: "Send", primary: true }, { id: "change", label: "Change" }, { id: "another", label: "Another" }, { id: "edit", label: "Edit" }] })).json() as { id: number };
+    expect((await panel(o.id)).actions.map((a) => !!a.ask)).toEqual([false, true, true, true]);
+  });
   test("a failed result offers Retry; Discard closes and tells the agent; Undo reopens", async () => {
     const d = await open(2);
     await req(`/agentnet-panel/works/${d.id}/draft/action`, json("POST", { action: "copy" }));

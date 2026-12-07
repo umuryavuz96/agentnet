@@ -43,6 +43,8 @@ async function write(id: number, path: string, method: string, body?: unknown, s
 export const editContent = (id: number, p: OwnerPatch, send?: Api) => write(id, "", "PATCH", p, send);
 export const editBody = (id: number, body: string, send?: Api) => write(id, "/body", "PUT", { body }, send);
 export const runAction = (id: number, action: string, send?: Api) => write(id, "/action", "POST", { action }, send);
+/** A button that asks (`ask`): the owner's words go with it. */
+export const askAction = (id: number, action: string, text: string, send?: Api) => write(id, "/action", "POST", { action, text }, send);
 export const discardDraft = (id: number, send?: Api) => write(id, "/close", "POST", undefined, send);
 export const reopenDraft = (id: number, send?: Api) => write(id, "/reopen", "POST", undefined, send);
 
