@@ -118,9 +118,10 @@ export function linkPosted(name: string, raw: unknown, now = Date.now()) {
     const ref = typeof c?.url === "string" ? itemOf(c.url) : null;
     if (!ref) continue;
     saw(ref.key);
-    const card = cleanCard(c.card);
+    const card = c.card === false ? false : cleanCard(c.card), had = fresh(ref.key, now)?.card;
     if (card) keep(ref.key, card, now + KEEP_MS);
-    else if (!fresh(ref.key, now)?.card) keep(ref.key, null, now + MISS_MS);
+    // a miss takes neither a card away nor a reader's word that there is no such thing
+    else if (!had && (card === false || had !== false)) keep(ref.key, card, now + MISS_MS);
     reading.get(ref.key)?.settle();
   }
 }
@@ -161,6 +162,8 @@ export async function linked<T extends FeedItem>(items: T[], agent: string, wait
   });
 }
 
+/** An address the caller read in a chat line, maybe before the feed showed it. */
+export const sawLink = (url: string) => { const ref = itemOf(url); if (ref) saw(ref.key); };
 /** In a chat: met in a feed or a reply, or in a message between agents. */
 function inChat(url: string, key: string) {
   if (seen.has(key)) return true;

@@ -20,7 +20,8 @@ export const ticketsSource: Source = {
       const out = new Map<string, AnchorHit>(), known = knownSiteKeys();
       const add = (key: string, target?: Record<string, string>) => {
         const prefix = key.slice(0, key.indexOf("-"));
-        if (!out.has(key)) out.set(key, { key, label: key, ...(target ? { target } : {}), ...(Object.hasOwn(known, prefix) ? { url: known[prefix] + key } : {}) });
+        const url = Object.hasOwn(known, prefix) ? known[prefix] + key : target?.host ? `https://${target.host}/browse/${key}` : undefined;
+        if (!out.has(key)) out.set(key, { key, label: key, ...(target ? { target } : {}), ...(url ? { url } : {}) });
       };
       // a ticket marker is the writer's own word: a good one is the ticket, and a rejected one is not read again as text
       const marked: string[] = [];

@@ -57,6 +57,7 @@ export interface ProviderDef {
   /** titles its pages carry for everyone, signed in or not (a private page answers with these): they name the site, never the page */ placeholderTitles?: string[];
   /** the claude.ai connector name, asked for before the session has met it */ connector?: string;
   tools?: ToolDef[];
+  /** the text of a read tool's error that says there is no such item */ gone?: RegExp;
   /** more read-only MCP tools a Sidekick source may call through SourceIO.read; `tools` names are allowed too */ reads?: string[];
   /** the fields that name an item inside an answer (`key`, `number`, ...): the general reader (`itemIn`) finds the node whose
    *  field equals a value of the requested item, wherever it sits in the answer */ idFields?: string[];
@@ -190,6 +191,7 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: "jira", label: "Jira", tickets: true, brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
     avatarHosts: ["atl-paas.net", "atlassian.net", "atlassian.com", "gravatar.com"],
+    gone: /issue does not exist/i, // the REST error's own words
     // Jira's own colours are the guide; the mark is the stroke path of a 24 px icon
     types: {
       story: { hue: "#36B37E", mark: "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" },

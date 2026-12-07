@@ -19,7 +19,8 @@ const anchorRef = (source: string, kind: string, key: string, label: string, tar
 /** Writes the row unless the card lookup of the chips says the page has no such thing. Loaded late: linkCards.ts imports the
  *  sources, which import this module's callers. */
 async function unlessMissing(url: string, agent: string, row: () => void) {
-  const { keptMissing, linkCardFor } = await import("../linkCards");
+  const { keptMissing, linkCardFor, sawLink } = await import("../linkCards");
+  sawLink(url); // it came from a chat line, so an agent may be asked about it
   await linkCardFor(url, agent);
   if (!keptMissing(url)) row();
 }

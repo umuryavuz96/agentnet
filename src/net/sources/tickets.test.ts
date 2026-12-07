@@ -25,6 +25,10 @@ describe("issue-tracker source", () => {
     try { expect(find("DEMO-9").map((h) => [h.key, h.url])).toEqual([["DEMO-9", "https://plane.example.com/acme/browse/DEMO-9"]]); }
     finally { setSiteKeys({}); }
   });
+  test("a tracker link of an unknown site carries the ticket's page; a bare key carries none", () => {
+    expect(find("see https://example.atlassian.net/browse/ABC-124?x=1").map((h) => h.url)).toEqual(["https://example.atlassian.net/browse/ABC-124"]);
+    expect(find("ABC-123").map((h) => h.url)).toEqual([undefined]);
+  });
   test("a rejected ticket mark gives no hit, and its key is not read again as a bare key", () => {
     expect(find(":ticket[nosuch ABC-1] and :ticket[nosuch ABC-123 https://example.atlassian.net/browse/ABC-123]")).toEqual([]);
     expect(find(":ticket[figma ABC-123]")).toEqual([]);

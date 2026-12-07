@@ -10,7 +10,7 @@ import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from
 import { providerById } from "./providers";
 import { partsOf } from "./ctxparts";
 import { localText, LOCAL_HEAD } from "./locallayer";
-import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
+import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, saysGone, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
 
 type $ = EngineInterface;
 type Json = Record<string, unknown>;
@@ -324,13 +324,13 @@ async function mcpReport($: $) {
 /** Link chips (plugin/hooks/links.ts): a link in a reply is read through this session's own MCP servers while the reply
  *  is written, and the card goes to the service. Beside the turn: nothing awaits it and nothing is said to the model.
  *  `cards`: what was read, by item. `busy`: the reads that run. `told`: the servers the service knows of. */
-const LINKS = { cards: new Map<string, { card: Card | null; until: number }>(), busy: new Map<string, Promise<Card | null>>(), told: "" };
-/** A read that found nothing is tried again sooner. */
+const LINKS = { cards: new Map<string, { card: Card | null | false; until: number }>(), busy: new Map<string, Promise<Card | null | false>>(), told: "" };
+/** A read that found nothing, or no such item, is tried again sooner. */
 const LINK_MISS_MS = 60_000;
 /** Servers join a while after the session starts: they are said twice. */
 const LINK_REPORT_MS = [3_000, 20_000];
 const linkSay = ($: $, body: Json) => api($, "POST", "/links", body).then(() => {}, () => {});
-function linkKeep(key: string, card: Card | null) {
+function linkKeep(key: string, card: Card | null | false) {
   LINKS.cards.delete(key); LINKS.cards.set(key, { card, until: Date.now() + (card ? KEEP_MS : LINK_MISS_MS) });
   if (LINKS.cards.size > 200) LINKS.cards.delete(LINKS.cards.keys().next().value!);
 }
@@ -344,10 +344,13 @@ async function linkServers($: $, provider?: Provider) {
   }
   return out;
 }
-/** The card of an item from the allowlisted read tool of a server, or null after LOOKUP_MS. A miss says why: `why` collects
+/** The card of an item from the allowlisted read tool of a server, or null after LOOKUP_MS. False: a server said there is no
+ *  such item and none gave a card. A miss says why: `why` collects
  *  one line per try, and linkLook posts it to the service log. */
 function linkRead($: $, ref: ItemRef, servers: string[], why: string[] = []) {
-  const late = new Promise<null>((res) => { $.clock.after(LOOKUP_MS, () => { why.push(`gave up after ${LOOKUP_MS} ms`); res(null); }); });
+  let miss: null | false = null;
+  const failed = (got: unknown) => { if (saysGone(ref.provider, got)) miss = false; };
+  const late = new Promise<null | false>((res) => { $.clock.after(LOOKUP_MS, () => { why.push(`gave up after ${LOOKUP_MS} ms`); res(miss); }); });
   const read = async () => {
     for (const server of servers) for (const def of TOOLS[ref.provider] ?? []) {
       const first = def.args(ref.id);
@@ -362,14 +365,15 @@ function linkRead($: $, ref: ItemRef, servers: string[], why: string[] = []) {
           args = patch ? { ...first, ...patch } : undefined;
         }
         if (!args) break;
-        const got = await $.mcp.call(server, def.name, args).catch((e: unknown) => { why.push(`${server} ${def.name}(${Object.keys(args!).map((k) => k === "cloudId" ? `cloudId=${String(args!.cloudId).slice(0, 40)}` : k).join(",")}): ${(e as Error)?.message ?? e}`); return undefined; });
+        const got = await $.mcp.call(server, def.name, args).catch((e: unknown) => { why.push(`${server} ${def.name}(${Object.keys(args!).map((k) => k === "cloudId" ? `cloudId=${String(args!.cloudId).slice(0, 40)}` : k).join(",")}): ${(e as Error)?.message ?? e}`); failed(e); return undefined; });
         if (got === undefined) continue;
         const card = cardOf(ref.provider, got, ref.id);
         if (card) return card;
+        failed(got);
         why.push(`${server} ${def.name}(cloudId=${String(args.cloudId ?? "").slice(0, 40)}): ${whyNot(got)}`);
       }
     }
-    return null;
+    return miss;
   };
   return Promise.race([read(), late]);
 }

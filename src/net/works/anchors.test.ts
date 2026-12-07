@@ -11,7 +11,8 @@ const { onWorksEvent } = await import("./events");
 const { chatsOf, listWorks, openSuggestions } = await import("./store");
 const { ticketsSource } = await import("../sources/tickets");
 const { planeSource } = await import("../sources/plane");
-const { linksReset } = await import("../linkCards");
+const { linksReset, linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } = await import("../linkCards");
+const { pollOpened } = await import("../liveness");
 const { setSiteHosts, setSiteKeys } = await import("../../../plugin/hooks/providers");
 import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
 
@@ -98,5 +99,30 @@ describe("a key of a site the service can read", () => {
     planeSource.card = async () => { throw new Error("the tracker answered 500"); };
     await scanAnchors(agentA, [msg("m1", "AGENT-761")], [ticketsSource]).later;
     expect(openSuggestions().map((s) => s.key)).toEqual(["AGENT-761"]);
+  });
+});
+
+describe("a tracker link only an agent can read", () => {
+  const LINK = "https://example.atlassian.net/browse/ABC-404";
+  beforeEach(() => linksReset());
+  /** A polling agent with the tracker's server that answers the ask with `card`. */
+  function reader(card: unknown) {
+    setLinkCapable("reader", "id-reader", true); linkPosted("reader", { servers: ["claude.ai Atlassian"] }); pollOpened("id-reader");
+    const was = setLinkWaker(() => queueMicrotask(() => { if (linkReady("reader")) linkPosted("reader", { cards: linkTake("reader")!.map((url) => ({ url, card })) }); }));
+    return () => { setLinkWaker(was); setLinkCapable("reader", "", false); };
+  }
+  const scan = async (text: string) => { await scanAnchors(agentA, [msg("m1", text)], [ticketsSource]).later; return openSuggestions().map((s) => s.key); };
+  test("no row when the reader answers that the ticket is gone", async () => {
+    const stop = reader(false);
+    try { expect(await scan(`look at ${LINK}`)).toEqual([]); } finally { stop(); }
+  });
+  test("a row when the read fails in another way", async () => {
+    const stop = reader(null);
+    try { expect(await scan(`look at ${LINK}`)).toEqual(["ABC-404"]); } finally { stop(); }
+  });
+  test("a row when no agent can read it", async () => { expect(await scan(`look at ${LINK}`)).toEqual(["ABC-404"]); });
+  test("a row for a bare key: it has no site to ask", async () => {
+    const stop = reader(false);
+    try { expect(await scan("look at ABC-404")).toEqual(["ABC-404"]); } finally { stop(); }
   });
 });

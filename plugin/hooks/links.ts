@@ -93,6 +93,12 @@ export function ownCall(tool: string, args: Json, result: unknown): { key: strin
   return null;
 }
 
+/** True when a read failed (a thrown Error, or an `isError` answer) with the words its provider uses for "no such item". */
+export function saysGone(provider: Provider, failed: unknown): boolean {
+  const r = obj(failed), text = failed instanceof Error ? failed.message : r.isError === true && Array.isArray(r.content) ? r.content.map((b) => str(obj(b).text)).join(" ") : "";
+  return !!providerById(provider)?.gone?.test(text);
+}
+
 /** Why a read gave no card, in a few words for a log line: the server's error text, or what the answer held. */
 export function whyNot(result: unknown): string {
   const r = obj(result), text = Array.isArray(r.content) ? r.content.map((b) => str(obj(b).text)).join(" ") : typeof result === "string" ? result : "";
