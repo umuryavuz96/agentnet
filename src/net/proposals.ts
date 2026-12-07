@@ -94,6 +94,14 @@ export function proposeRule(a: { name: string; gen: number }, b: Record<string, 
   return { ok: { id, state: "accepted for review", ownerOnly } };
 }
 
+/** propose_lesson is root only (owner 9254, 28 Nov): root writes brain lessons and names the brain; a worker puts a lesson in its report's gotchas. */
+export function lessonCaller(a: { director?: boolean | number | null; project?: string | null } | null | undefined, b: Record<string, unknown>): { who: { brain: string; project: string | null } } | { error: string; status: number } {
+  if (!a?.director) return { error: "agentnet: root only. Root writes brain lessons; put the lesson in your report's gotchas", status: 403 };
+  const brain = typeof b.brain === "string" ? b.brain.trim() : "";
+  if (!brain) return { error: "agentnet: brain is required (the brain the lesson goes into)", status: 422 };
+  return { who: { brain, project: typeof b.project === "string" && b.project.trim() ? b.project.trim() : null } };
+}
+
 /** propose_lesson (SPEC-brain-evals.md 15.4): a candidate lesson goes into the caller's brain file under `lessons:`, one JSON line.
  *  The theme must be on the brain's list (frontmatter `themes:`, else DEFAULT_THEMES); otherwise the keyword rules pick it, then `other`.
  *  A project-specific lesson goes to project_notes in the brain's data folder instead. No model call. */
