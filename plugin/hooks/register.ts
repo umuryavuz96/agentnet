@@ -682,14 +682,14 @@ const SHELL_PREFIX = new Set("sudo nohup time command exec env nice if then else
 type Script = { path: string; dir: string | null };
 /** git's global options that take the next word when they have no `=`. */
 const GIT_VALUE_OPTS = new Set(["-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
-const GIT_WRITES = new Set("merge commit reset checkout switch rebase cherry-pick revert pull am stash branch".split(" "));
+const GIT_WRITES = new Set("merge commit reset checkout switch rebase cherry-pick revert pull am stash branch restore clean apply rm mv".split(" "));
 /** A git command that changes a checkout, and the directory git runs in. */
 type GitWrite = { sub: string; dir: string };
 /** The files a shell command writes by redirect, `sed -i`, tee, cp or mv, as absolute paths. A path with an unknown variable is
  *  not judged. `scripts` gets the shell scripts the command runs, `gits` the git writes.
  *  ponytail: reads quotes, comments, heredocs and `cd`, not a whole shell. These get through: python, node and other non-shell
  *  scripts, `bash -c`, a script written and run in the same command, unknown variables, other writers (rm, ln, rsync, install),
- *  `--git-dir`/`--work-tree` paths, `git update-ref`, `restore`, `clean`, `apply`, `rm`, `mv`.
+ *  `--git-dir`/`--work-tree` paths, `git update-ref`.
  *  A real fence is a sandbox. */
 export function shellWrites(cmd: string, cwd: string | null, home: string, scripts: Script[] = [], gits: GitWrite[] = []): string[] {
   let end = "";
@@ -721,7 +721,10 @@ export function shellWrites(cmd: string, cwd: string | null, home: string, scrip
         else if (GIT_VALUE_OPTS.has(args[i]!)) i++;
       }
       const sub = args[i] ?? "", rest = args.slice(i + 1);
-      const reads = (sub === "stash" && /^(list|show)$/.test(rest[0] ?? "")) || (sub === "branch" && !rest.some((a) => /^(--force$|-[a-zA-Z]*[fD])/.test(a)));
+      const has = (re: RegExp) => rest.some((a) => re.test(a));
+      const reads = (sub === "stash" && /^(list|show)$/.test(rest[0] ?? "")) || (sub === "branch" && !has(/^(--force$|-[a-zA-Z]*[fD])/))
+        || (sub === "clean" && has(/^(--dry-run$|-[a-df-zA-Z]*n)/)) // after -e the rest of the word is a pattern
+        || (sub === "apply" && has(/^--(check|stat|numstat|summary)$/) && !has(/^--apply$/));
       if (at && GIT_WRITES.has(sub) && !reads) gits.push({ sub, dir: at });
     }
     if ((name === "sed" || name === "gsed") && args.some((a) => /^(-[a-zA-Z]*i|--in-place)/.test(a))) {
@@ -766,7 +769,7 @@ export function shellWrites(cmd: string, cwd: string | null, home: string, scrip
 }
 export const GIT_DENY = (main: string, sub: string) => `agentnet: refused: git ${sub} changes the main checkout ${main}. A spawned agent never does that. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and work there.`;
 export const CHECKOUT_DENY = (main: string, path: string) => `agentnet: refused: ${path} is in the main checkout ${main}. A spawned agent never writes there. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and write the same file under it.`;
-/** Null when the call may run, else the reason: a file tool or a shell write on a path inside `main` (G685), or a git write that runs there (G739).
+/** Null when the call may run, else the reason: a file tool or a shell write on a path inside `main` (G685), or a git write that runs there (G739, G741).
  *  The service names `main` in hello, for spawned agents only. Worktrees under .claude/worktrees pass. Lexical: no realpath.
  *  `texts` holds the scripts the command runs, by path; a script with no text is not judged. */
 export function checkoutGate(tool: string, ev: Json, main: string, cwd: string, home: string, texts: Record<string, string> = {}): string | null {
