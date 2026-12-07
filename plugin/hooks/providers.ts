@@ -20,10 +20,11 @@ export interface Parsed {
   key?: string; read?: Record<string, string>;
 }
 /** What an MCP server said about an item. The first four are every provider's; the rest are what a richer card (a ticket) adds:
- *  `type` the item's own kind name ("Story"), `avatar` an https picture address of the owner (shown through the service). */
-export interface Card { title: string; status?: string; owner?: string; type?: string; priority?: string; reporter?: string; parent?: string; updated?: string; avatar?: string }
+ *  `type` the item's own kind name ("Story"), `avatar` an https picture address of the owner (shown through the service),
+ *  `comment` the item's last comment as plain text and `commentBy` who wrote it. */
+export interface Card { title: string; status?: string; owner?: string; type?: string; priority?: string; reporter?: string; parent?: string; updated?: string; avatar?: string; comment?: string; commentBy?: string }
 /** The extra card words, in order; the service and the page keep exactly these. */
-export const CARD_EXTRAS = ["type", "priority", "reporter", "parent", "updated", "avatar"] as const;
+export const CARD_EXTRAS = ["type", "priority", "reporter", "parent", "updated", "avatar", "comment", "commentBy"] as const;
 /** How a kind of item looks: a hue and a mark (path data of a 24 px stroke icon). */
 export interface TypeLook { hue: string; mark: string }
 type Json = Record<string, unknown>;
@@ -40,6 +41,7 @@ export interface ProviderDef {
   id: string;
   /** the name people use; also a server's display name when the server is called exactly `id` or one of `names` */ label?: string;
   names?: string[];
+  /** it holds tickets: its id is a tracker word of the chat's `:ticket` marker */ tickets?: true;
   /** the brand colour of the mark; none: a black mark that takes the text colour */ brand?: string;
   /** the SVG `connector-<logo>.svg`; default `id` */ logo?: string;
   /** server keys (connectorKey spelling) that show this logo */ aliases?: string[];
@@ -60,6 +62,7 @@ export interface ProviderDef {
    *  field equals a value of the requested item, wherever it sits in the answer */ idFields?: string[];
   /** the card of the item node `itemIn` found (the whole answer when it is text) */ card?: (node: unknown) => Card | null;
   /** what the card calls the person on it; default "Owner" */ ownerLabel?: string;
+  /** what a read card says when nobody is on it; none: no row */ ownerNone?: string;
   /** hosts the pictures of its people may come from (https only; their subdomains too); the service keeps a copy */ avatarHosts?: string[];
   /** how each kind of item looks, by `typeKey` of the kind's name; `typeFallback` for any other name */ types?: Record<string, TypeLook>; typeFallback?: TypeLook;
 }
@@ -162,7 +165,7 @@ export const PROVIDERS: ProviderDef[] = [
     card: (data) => card(obj(data).title),
   },
   {
-    id: "jira", label: "Jira", brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
+    id: "jira", label: "Jira", tickets: true, brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
     avatarHosts: ["atl-paas.net", "atlassian.net", "atlassian.com", "gravatar.com"],
     // Jira's own colours are the guide; the mark is the stroke path of a 24 px icon
     types: {
@@ -202,6 +205,15 @@ export const PROVIDERS: ProviderDef[] = [
   },
   { id: "atlassian", brand: "#2684FF", aliases: ["jiraconfluence"] },
   {
+    // self-hosted: it has no host of its own here; the service registers the one its settings name (setSiteHosts)
+    id: "plane", label: "Plane", tickets: true, brand: "#3F76FF", ownerLabel: "Assignee", ownerNone: "Unassigned",
+    parse: (u) => {
+      const [ws = "", browse, key = ""] = u.seg;
+      if (u.seg.length !== 3 || browse !== "browse" || !KEY.test(key)) return null;
+      return { kind: "ticket", id: key, key: `${u.host}/${ws}/${key}`, read: { host: u.host, ws, key } };
+    },
+  },
+  {
     id: "figma", label: "Figma", brand: "#F24E1E", hosts: ["figma.com"], assetHosts: ["figma.com"], servers: ["figma"], connector: "claude.ai Figma", reads: ["get_screenshot"],
     parse: (u) => {
       const [what = "", file = "", slugSeg] = u.seg;
@@ -228,7 +240,7 @@ export const PROVIDERS: ProviderDef[] = [
     card: (data) => card(obj(data).title), // a page's status says nothing a reader needs
   },
   {
-    id: "linear", label: "Linear", brand: "#5E6AD2", hosts: ["linear.app"], servers: ["linear"], connector: "claude.ai Linear", ownerLabel: "Assignee",
+    id: "linear", label: "Linear", tickets: true, brand: "#5E6AD2", hosts: ["linear.app"], servers: ["linear"], connector: "claude.ai Linear", ownerLabel: "Assignee",
     parse: (u) => {
       const key = (u.seg[2] ?? "").toUpperCase();
       if (u.seg[1] !== "issue" || !KEY.test(key)) return null;
@@ -293,7 +305,13 @@ export const PROVIDERS: ProviderDef[] = [
 // ---------- lookups ----------
 const at = (pattern: string, host: string) => (pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) : host === pattern);
 /** Every entry that owns this host (lower case, no `www.`), in registry order. */
-export const providersAt = (host: string): ProviderDef[] => PROVIDERS.filter((p) => p.hosts?.some((h) => at(h, host)));
+export const providersAt = (host: string): ProviderDef[] => PROVIDERS.filter((p) => p.hosts?.some((h) => at(h, host)) || siteHosts.get(host) === p.id);
+const siteHosts = new Map<string, string>(); // host -> provider id
+/** The hosts of self-hosted sites, known only at run time (the service's settings; the page asks the service). Replaces the list. */
+export function setSiteHosts(sites: readonly { host: string; provider: string }[]): void {
+  siteHosts.clear();
+  for (const s of sites) siteHosts.set(s.host, s.provider);
+}
 export const providerAt = (host: string): ProviderDef | null => providersAt(host)[0] ?? null;
 /** True when `title` is only what the host's own provider puts on every page (a private page's stand-in), not a page title. */
 export const placeholderTitle = (href: string, title: string): boolean => {

@@ -11,12 +11,15 @@ import Icon from "../../ui/Icon.vue";
 import Skel from "../../ui/Skel.vue";
 import Menu from "../../next/ui/Menu.vue";
 import type { MenuItem } from "../../next/ui/menu";
+import type { DraftAction } from "../../../../src/net/works/drafts";
 import HomeView from "./views/HomeView.vue";
 import EarlierView from "./views/EarlierView.vue";
 import GoalView from "./views/GoalView.vue";
 import { goalOfKey, goals } from "../../works/goals";
+import { workLabel } from "../../../../src/net/works/workLabel";
 import { goalKeyOfWork, goalPanels, loadGoalPanel, setShownGoal } from "../../works/goalPanel";
 import Tile from "./Tile.vue";
+import AskBox from "./AskBox.vue";
 import Logo from "../../next/chat/Logos/Logo.vue";
 import { toolOf } from "../../works/tool";
 import QuestionsView from "./views/QuestionsView.vue";
@@ -28,9 +31,9 @@ import { quietLine, type WorkHead } from "../../works/view";
 import { works, workById, workHead, loadUsage, loadWorks, revOf, ended, isDraftHead, ofChat, chatHeads } from "../../works/store";
 import { summaries, loadSummary } from "../../works/summaryStore";
 import { draftFoot } from "../../works/home";
-import { EARLIER, HOME, QUESTIONS, chatAgent, dismiss, focus, openWork } from "../../works/panel";
+import { EARLIER, HOME, QUESTIONS, chatAgent, dismiss, focus, openWork, setTab, up } from "../../works/panel";
 import { footerLine, statusWord, workWord } from "../../works/view";
-import { contentOf, discardDraft, editBody, editContent, loadContent, reopenDraft, runAction, runLine, tellAgent } from "../../works/draft";
+import { askAction, contentOf, discardDraft, editBody, editContent, loadContent, reopenDraft, runAction, runLine, tellAgent } from "../../works/draft";
 import { MIN, defaultOf, maxOf, resetWidth, setWidth, stepWidth } from "../../ui/panelResize";
 import Grip from "../../next/split/Grip.vue";
 import { api, toast } from "../../ui/api";
@@ -103,7 +106,9 @@ const mark = computed(() => (head.value ? kindMark(head.value.kind) : null));
 const status = computed(() => (head.value ? statusWord(head.value) : null));
 const tool = computed(() => (head.value ? toolOf(head.value) : null));
 const goalName = computed(() => { const g = goalId.value; if (g === null) return null; const t = panel.value?.head.title ?? goals.list.find((x) => x.id === g)?.title ?? goals.detail[g]?.goal.text; return t ? `G${g} · ${t}` : `G${g}`; });
-const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : goalName.value ? goalName.value : isQ.value ? "Questions" : head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
+/** a tracked work's title starts with the id its answers name, as a goal's does; the id comes from the work row (a head has none) */
+const trackedName = computed(() => { const w = work.value; return w ? `${workLabel(w)} · ${head.value?.title ?? w.title}` : null; });
+const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : goalName.value ? goalName.value : isQ.value ? "Questions" : trackedName.value ?? head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
 // a tracked work's figures: the health word, the steps bar, who tracked it, how many agents
 const sum = computed(() => (id.value !== null ? summaries.value[id.value] ?? null : null));
 watch(() => [id.value, shape.value === "tracked", head.value?.rev] as const, ([i, t, r]) => { if (i !== null && t && r !== undefined) void loadSummary(i, r); }, { immediate: true });
@@ -132,7 +137,7 @@ const switchItems = computed<MenuItem[]>(() => {
     if (done.length) items.push({ label: "Earlier", icon: "history", hint: String(done.length), current: isEarlier.value, run: () => openWork(EARLIER) });
   }
   moreItems.value.forEach((m, k) => items.push({ ...m, sep: k === 0 }));
-  items.push({ label: "All works", icon: "layout-grid", sep: true, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; history.pushState(history.state, "", toHash(r)); route.value = r; } });
+  items.push({ label: "All works", icon: "layout-grid", sep: true, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; location.hash = toHash(r); } });
   return items;
 });
 // a work's own actions: Reopen for an ended draft (Discard sits in the draft's "Your call" tile); Mark done, Pause, Reopen for a
@@ -181,6 +186,22 @@ const banner = computed(() => {
 /** the draft waits for the owner: the "Your call" tile draws its actions and Discard */
 const yourCall = computed(() => !!head.value && LIVE.includes(head.value.status) && !kindDrawsOwnCall(head.value.kind));
 const act = (a: string) => { if (id.value !== null) void runAction(id.value, a); };
+// a button that asks (`ask`) opens the box first: the words go with the action, and the draft stays open
+const asking = ref<DraftAction | null>(null), askBusy = ref(false);
+watch(() => [id.value, locked.value] as const, () => { asking.value = null; });
+const press = (a: DraftAction) => { if (!a.ask) act(a.id); else asking.value = asking.value?.id === a.id ? null : a; };
+/** a renderer's button (a review's) goes the same way */
+const onAction = (key: string) => { const a = actions.value.find((x) => x.id === key); if (a) press(a); else act(key); };
+async function sendAsk(text: string) {
+  const i = id.value, a = asking.value;
+  if (i === null || !a) return;
+  askBusy.value = true;
+  const d = await askAction(i, a.id, text);
+  askBusy.value = false;
+  if (!d || id.value !== i) return;
+  asking.value = null;
+  toast(`Sent to ${d.agent}`);
+}
 const onEdit = (key: string, fields: Record<string, unknown>) => {
   if (id.value === null) return;
   if (key === "body" && typeof fields.body === "string" && head.value?.kind !== "review") void editBody(id.value, fields.body);
@@ -201,8 +222,10 @@ const goalTabs = computed<Tab[]>(() => {
   return out;
 });
 const tabs = computed(() => (shape.value === "tracked" ? tabsFor(work.value?.tabs ?? []) : shape.value === "goal" ? goalTabs.value : []));
-const tab = ref<string | null>(null), pick = ref<Record<string, string>>({});
-watch(tabs, (ts) => { if (!ts.some((t) => t.id === tab.value)) tab.value = ts[0]?.id ?? null; }, { immediate: true });
+// the open tab is in the address (works/panel.ts), so Back leaves it; the first tab is the work's own level
+const tab = computed(() => (tabs.value.find((t) => t.id === route.value.query.wtab) ?? tabs.value[0])?.id ?? null);
+const showTab = (t: string) => setTab(t === tabs.value[0]?.id ? null : t);
+const pick = ref<Record<string, string>>({});
 const cur = computed(() => tabs.value.find((t) => t.id === tab.value) ?? null);
 const view = computed<ViewDef | null>(() => (cur.value ? cur.value.views.find((v) => v.id === pick.value[cur.value!.id]) ?? cur.value.views[0]! : null));
 /** the work the open view reads: the tracked work, or the one that shares the goal's id */
@@ -218,14 +241,14 @@ function onSay(s: ViewSay) {
   const { wide: w, tab: t, ...rest } = s;
   if (Object.keys(rest).length) viewSay.value = { ...viewSay.value, ...rest };
   if (w !== undefined && view.value?.wide) wide.value = w;
-  if (t && tabs.value.some((x) => x.id === t)) tab.value = t;
+  if (t && tabs.value.some((x) => x.id === t)) showTab(t);
 }
 function wideKey(e: KeyboardEvent) { if (e.key === "Escape" && wide.value && !e.defaultPrevented) { e.preventDefault(); wide.value = false; } }
 function tabKey(e: KeyboardEvent) {
   const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0, ts = tabs.value; if (!d || !ts.length) return;
   e.preventDefault();
   const i = ts.findIndex((t) => t.id === tab.value), n = ts[(i + d + ts.length) % ts.length]!.id;
-  tab.value = n; el.value?.querySelector<HTMLElement>(`[data-tab="${n}"]`)?.focus();
+  showTab(n); el.value?.querySelector<HTMLElement>(`[data-tab="${n}"]`)?.focus();
 }
 const foot = computed(() => footerLine(works.usage));
 // the quiet footer counts minutes: one tick a 30 s
@@ -293,7 +316,7 @@ defineExpose({ el });
       <button type="button" class="sk-ib" data-sidekick-close aria-label="Hide Sidekick" title="Hide Sidekick" @click="emit('close')"><Icon name="panel-right" :size="16" /></button>
     </header>
     <header v-else class="wp-hd">
-      <button type="button" class="sk-ib" data-sidekick-back aria-label="Back to the Sidekick home" title="Back to the Sidekick home" @click="openWork(HOME)"><Icon name="chevron-left" :size="16" /></button>
+      <button type="button" class="sk-ib" data-sidekick-back aria-label="Back" title="Back one level" @click="up()"><Icon name="chevron-left" :size="16" /></button>
       <h2 v-if="isEarlier || goalId !== null" ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
       <button v-else ref="title" type="button" class="wp-sw-btn" :class="{ on: switching }" aria-haspopup="menu" :aria-expanded="switching" :title="`${name}: switch`" @click="switchBtn = $event.currentTarget as HTMLElement; switching = !switching">
         <span v-if="tool || mark" class="sk-wi"><Logo v-if="tool" :server="tool" :size="16" /><Icon v-else-if="mark" :name="mark.icon" :size="18" /></span><span class="wp-nm">{{ name }}</span><Icon name="chevron-down" :size="14" class="wp-cv" />
@@ -307,7 +330,7 @@ defineExpose({ el });
       <span class="sk-n">{{ metaSteps }}</span>
     </div>
     <div v-if="tabs.length > 1" class="sk-seg" :class="{ many: shape === 'goal' }" role="tablist" aria-label="Work views" @keydown="tabKey">
-      <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ cur: tab === t.id }" @click="tab = t.id">{{ t.label }}<i v-if="t.count" :class="{ d: t.tone === 'bad' }">{{ t.count }}</i></button>
+      <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ cur: tab === t.id }" @click="showTab(t.id)">{{ t.label }}<i v-if="t.count" :class="{ d: t.tone === 'bad' }">{{ t.count }}</i></button>
     </div>
     <div class="wp-bd" :class="{ dimmed: switching }">
       <div :key="target" class="wp-in" :data-shape="shape">
@@ -350,12 +373,13 @@ defineExpose({ el });
             <p class="wp-run"><Icon v-if="head.status === 'acting'" name="loader" :size="14" class="wp-spin" />{{ banner.text }}</p>
             <div v-if="banner.retry && head.run" class="sk-acts"><button type="button" class="sk-bn go" @click="act(head.run.action)">Try again<kbd>↩</kbd></button></div>
           </Tile>
-          <component :is="kindRenderer(head.kind)!" :head="head" :content="content" :locked="locked" @edit="onEdit" @remove="onRemove" @move="onMove" @action="act" @tell="onTell" />
+          <component :is="kindRenderer(head.kind)!" :head="head" :content="content" :locked="locked" @edit="onEdit" @remove="onRemove" @move="onMove" @action="onAction" @tell="onTell" />
           <Tile v-if="yourCall" label="Your call" tone="amber" data-your-call>
             <div class="sk-acts">
-              <button v-for="a in actions" :key="a.id" type="button" :class="['sk-bn', { go: a.primary }]" :disabled="locked" :aria-busy="head?.status === 'acting' && head.run?.action === a.id" @click="act(a.id)">{{ a.label }}<kbd v-if="a.primary">↩</kbd></button>
+              <button v-for="a in actions" :key="a.id" type="button" :class="['sk-bn', { go: a.primary }]" :disabled="locked" :aria-busy="head?.status === 'acting' && head.run?.action === a.id" :aria-expanded="a.ask ? asking?.id === a.id : undefined" @click="press(a)">{{ a.label }}<kbd v-if="a.primary">↩</kbd></button>
               <button type="button" class="sk-bn" data-discard @click="discard">Discard</button>
             </div>
+            <AskBox v-if="asking" :key="asking.id" :ask="asking.ask!" :busy="askBusy" @send="sendAsk" @cancel="asking = null" />
           </Tile>
         </div>
         <template v-else-if="shape === 'tracked' && id !== null">
@@ -379,8 +403,11 @@ defineExpose({ el });
 .wp.side-panel.xl{position:fixed;inset:16px;z-index:60;width:auto;max-width:none}
 .wp.xl .wp-bd{overflow:hidden}
 .wp.xl .wp-in{height:100%;grid-template-rows:minmax(0,1fr)}
-.wp-edge{--grip-x:6px;--grip-ring:var(--panel);position:absolute;z-index:2;top:0;bottom:0;left:-4px;width:9px;cursor:ew-resize;outline:none}
-.wp-edge:focus-visible{outline:2px solid var(--an-grab);outline-offset:-2px}
+/* the edge is a grip host (Grip.vue) on the panel's own left border. The panel does not clip, so the grip crosses that line;
+   the shared 2 px lit edge of side-panel.css would thicken it, so the edge's own 1 px light replaces it. */
+.wp.side-panel:not(.sheet){overflow:visible}
+.wp.side-panel::after{display:none}
+.wp-edge{--grip-ring:var(--panel);cursor:ew-resize}
 /* page 10: the home's header "Sidekick" and hide; a work's header back, the title switcher, hide */
 .wp-hd{flex:none;display:flex;align-items:center;gap:4px;min-width:0;padding:12px 12px 0}
 .wp-hd.home{gap:8px;padding:14px 16px 4px}

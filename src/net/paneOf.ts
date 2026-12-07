@@ -12,7 +12,7 @@ import { agentSession, findRootSession, hasSession, isAgentSession, LEGACY_ROOT,
 export { isOrigin, type AgentOrigin } from "./store";
 
 /** What the locator needs of a row: the fold (Snapshot) has all of it. */
-export interface Who { name: string; director?: boolean | number | null; origin?: AgentOrigin | null; pane?: string | null; pid: number | null; session: string | null; project: string | null }
+export interface Who { name: string; director?: boolean | number | null; origin?: AgentOrigin | null; pane?: string | null; pid: number | null; session: string | null; project: string | null; turn?: { startedAt: number } | null }
 /** A pane agentnet may act on. `own`: the session is the agentnet-* one agentnet started for this row (detach and kill are safe). */
 export interface Pane { target: string; session: string; own: boolean }
 
@@ -70,7 +70,7 @@ export function paneAtHello(a: Who, pid: number | null, t: Tmux = realTmux, ppid
 /** The agent's transcript file, or null while its session has none. */
 export const transcriptOf = (a: Who): string | null => transcriptFor({ session: a.session, project: a.project, pid: a.pid, name: a.name });
 /** What runs for the agent now (activity.ts), or null. */
-export const activityOf = (a: Who): Line | null => activityLine(a.name, a.pid, a.project);
+export const activityOf = (a: Who): Line | null => activityLine(a.name, a.pid, a.project, undefined, undefined, a.turn?.startedAt ?? null);
 
 /** The agent the owner's routes mean by `name`: its live fold, or for the director with no fold (it speaks with root.token)
  *  a bare director row. `row` is the fold or null; null overall = no such agent. */

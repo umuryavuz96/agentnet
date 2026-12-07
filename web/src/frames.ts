@@ -5,3 +5,9 @@ export const frames = new Map<string, (d: Record<string, unknown>) => void>();
 let listen: ((event: string) => void) | null = null;
 export function registerFrame(event: string, fn: (d: Record<string, unknown>) => void) { frames.set(event, fn); listen?.(event); }
 export function onNewFrame(fn: (event: string) => void) { listen = fn; }
+
+const helloFns: (() => void)[] = [];
+/** Runs `fn` after each stream `hello` (the first open and every reconnect): a read that failed while the service was gone reads again. */
+export function onHello(fn: () => void) { helloFns.push(fn); }
+/** net.ts calls this when it applied a `hello`. */
+export function helloed() { for (const fn of helloFns) fn(); }

@@ -53,7 +53,7 @@ test("a work event for a work not in the list reads the list once while that rea
   expect(asked.filter((p) => p.endsWith("works")).length).toBe(2); // the first read, one for work 9
 });
 
-test("a suggestion event adds or updates its row; Yes adds the new work and hides the row; No keeps it for Undo", async () => {
+test("a suggestion event adds or updates its row; Yes adds the new work and hides the row; No hides it until Undo", async () => {
   await S.loadWorks((async () => ({ works: [] })) as never);
   S.applySuggestEvent({ id: 3, agent: "alpha", item: "i", label: "ABC-1", state: "open" });
   S.applySuggestEvent({ id: 3, agent: "alpha", item: "i", label: "ABC-1", state: "open" });
@@ -61,7 +61,7 @@ test("a suggestion event adds or updates its row; Yes adds the new work and hide
   const calls: string[] = [];
   const post = (op: string) => (async (p: string) => { calls.push(p); return op === "yes" ? { state: "yes", work: w(1, "alpha") } : { state: op === "no" ? "no" : "open", work: null }; }) as never;
   await S.answerSuggestion(3, "no", post("no"));
-  expect(S.suggestionsOf("alpha").map((s) => s.state)).toEqual(["no"]);
+  expect(S.suggestionsOf("alpha")).toEqual([]);
   await S.answerSuggestion(3, "undo", post("undo"));
   expect(S.suggestionsOf("alpha").map((s) => s.state)).toEqual(["open"]);
   const made = await S.answerSuggestion(3, "yes", post("yes"));
@@ -103,4 +103,18 @@ test("the header chips are the chat's live works, plus drafts that ended since t
   await S.loadWorks((async () => ({ works: [], heads: [head(1, "alpha"), head(2, "alpha", { status: "done", statusAt: 50 }), head(3, "alpha", { status: "closed", statusAt: 5 }), head(4, "beta")] })) as never);
   expect(S.headerChips("alpha", 20).map((c) => c.id)).toEqual([1, 2]);
   expect(S.headerChips("alpha", 60).map((c) => c.id)).toEqual([1]);
+});
+
+test("a stream hello reads the works list again: after a failed read, and after a good one (the gap's events never come, G578)", async () => {
+  const { helloed } = await import("../frames");
+  const realFetch = globalThis.fetch;
+  let up = true, n = 0;
+  globalThis.fetch = (async (u: string) => { if (String(u).endsWith("v1/panel/works")) n++; if (!up) throw new TypeError("Failed to fetch"); return new Response(JSON.stringify({ works: [w(1, "alpha")] })); }) as typeof fetch;
+  try {
+    await S.loadWorks(); expect(S.works.enabled).toBe(true);
+    helloed(); await Bun.sleep(5); expect(n).toBe(2);
+    up = false; await S.loadWorks(); expect(S.works.behind).toBe(true);
+    up = true; n = 0; helloed(); await Bun.sleep(5);
+    expect(n).toBe(1); expect(S.works.behind).toBe(false);
+  } finally { globalThis.fetch = realFetch; }
 });

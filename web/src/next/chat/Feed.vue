@@ -6,19 +6,17 @@ import Icon from "../../ui/Icon.vue";
 import FeedRow from "./FeedRow.vue";
 import QuestionReply from "./QuestionReply.vue";
 import WorkingLine from "./WorkingLine.vue";
-import SuggestRow from "../../components/works/SuggestRow.vue";
-import { suggestionsOf } from "../../works/store";
-import { placeAfter, rowOfItem } from "../../works/feedLink";
+import { rowOfItem } from "../../works/feedLink";
 import { openOn, panels, questionsOpen } from "./questions";
 import { prefs } from "../../chatPrefs";
-import { answersAfter, dayLabel, emptyState, emptyWords, needsMore, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, typedReplies } from "./view";
+import { answersAfter, dayLabel, emptyState, emptyWords, needsMore, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, sendingSince, typedReplies } from "./view";
 import { filter } from "./filter";
 import { glide, reduced, timing } from "./motion";
 import type { KeyMap } from "../../chatLinks";
 import { keysOf } from "../../md";
 import type { ChatData } from "./useChat";
 
-const props = defineProps<{ chat: ChatData; /** the chat on screen: ⌘↓ answers there only */ active: boolean }>();
+const props = defineProps<{ chat: ChatData; /** the chat on screen: ⌘↓ answers there only */ active: boolean; /** px the to-do strip covers at the end of the list */ room?: number }>();
 
 const rows = computed(() => props.chat.rows.value);
 // a reply heads its turn when the day is new or the owner spoke last; each row knows the ticket addresses linked in the
@@ -36,8 +34,6 @@ const layout = computed(() => {
   return out;
 });
 const answers = computed(() => answersAfter(rows.value));
-/** Sidekick's "Track as a work?" rows, each after the row of the message that named the key (none while the service has no works routes). */
-const suggest = computed(() => placeAfter(rows.value, suggestionsOf(props.chat.name)));
 const replies = computed(() => typedReplies(rows.value, props.chat.asked.value, props.chat.answered.value));
 /** The row whose question the open panel is on: marked at its side. */
 const asking = computed(() => { const p = panels[props.chat.name]; const q = questionsOpen(props.chat.name) && p?.cur ? props.chat.asked.value.get(p.cur) : undefined; return q ? `a:${q.item}` : null; });
@@ -45,7 +41,7 @@ const empty = computed(() => emptyWords(filter.value === "terminal", props.chat.
 const emptyNow = computed(() => emptyState(props.chat.fed.value, rows.value.length, props.chat.working.value || !!props.chat.activity.value));
 // the activity line under the last row; a running tool run shows its own live line, and holds the model's step until
 // the next call (view.ts liveLine, runPending)
-const sending = computed(() => { const l = rows.value.at(-1); return l?.type === "owner" && l.state === "sending" && !props.chat.waits.value.has(l.nonce ?? "") ? l.at : null; });
+const sending = computed(() => sendingSince(rows.value, (n) => props.chat.waits.value.has(n)));
 const now = computed(() => ({ activity: props.chat.activity.value, sending: sending.value, working: props.chat.working.value, gone: props.chat.gone.value }));
 const line = computed(() => liveLine(rows.value, now.value));
 const pending = computed(() => runPending(rows.value, now.value));
@@ -87,13 +83,16 @@ function toggle(key: string, box: HTMLElement, motion: "row" | "spring") {
 function showEnd(box: HTMLElement) {
   const l = list.value; if (!l || !box.isConnected) return;
   const lr = l.getBoundingClientRect(), br = box.getBoundingClientRect(), pad = 16;
-  const below = br.bottom - (lr.bottom - pad), room = br.top - (lr.top + pad);
+  const below = br.bottom - (lr.bottom - pad - covers.value), room = br.top - (lr.top + pad);
   const by = Math.min(below, room);
   if (by > 1) l.scrollBy({ top: by, behavior: reduced() ? "auto" : "smooth" });
 }
 
 // ---------- the end of the list ----------
 const list = ref<HTMLElement | null>(null), inner = ref<HTMLElement | null>(null);
+// the room under the last row for the to-do strip: scroll padding only, the feed box keeps its size; the rows glide into it
+const covers = ref(0);
+watch(() => props.room ?? 0, (n) => void glide(list.value, null, "row", () => { covers.value = n; }, () => { if (stuck.value) toEnd(); }));
 // Room that keeps a row where it is when a fold turns: `fill` over a chat shorter than the window (it holds the rows
 // at the end, and its least height stops them rising when a box opens), `tail` under the end (a box that closed there
 // would pull every row down). New output and scrolling away take the room back, where it cannot be seen.
@@ -227,7 +226,7 @@ defineExpose({ latest, reveal, show, cite });
   <div class="feed">
     <div ref="list" class="list" tabindex="0" role="log" :aria-label="`Chat with ${chat.name}`" :aria-busy="!chat.loaded.value" @scroll.passive="onScroll" @wheel.passive="byHand" @touchmove.passive="byHand" @pointerdown="byHand" @keydown="byHand">
       <div class="hold">
-        <div ref="inner" class="lane">
+        <div ref="inner" class="lane" :style="{ paddingBottom: `${44 + covers}px` }">
           <div ref="fill" class="fill" aria-hidden="true" />
           <div v-if="emptyNow === 'wait' && !chat.working.value && !chat.activity.value" class="note">Loading the chat…</div>
           <div v-else-if="emptyNow === 'empty'" class="note none"><b>{{ empty.title }}</b>{{ empty.line }}</div>
@@ -235,7 +234,6 @@ defineExpose({ latest, reveal, show, cite });
           <template v-for="(r, i) in rows" :key="r.key">
             <FeedRow :class="{ 'qp-hit': asking === r.key }" :row="r" :agent="chat.name" :head="layout[i]!.head" :day="layout[i]!.day" :keys="layout[i]!.keys" :answer="answers.get(r.key)" :tapped="chat.answers.value" @answer="chat.answer" :jobs="chat.jobs.value" :working="chat.working.value" :why="why" :can-send="!chat.gone.value" :held="r.type === 'owner' && chat.waits.value.has(r.nonce ?? '')" :open="isOpen(r.key, r.type)" :opened="openedRows" :pending="pending?.key === r.key ? pending : null" :hook="around?.key === r.key ? around : null" @toggle="toggle" @retry="r.type === 'owner' && chat.retry(r)" @discard="r.type === 'owner' && chat.discard(r)" @pick="chat.pick" @edit="(t: string) => (chat.text.value = t)" />
             <QuestionReply v-for="a in replies.get(r.key)" :key="a.qid" :reply="a" @open="(qid: string) => openOn(chat.name, qid)" />
-            <SuggestRow v-for="s in suggest.get(r.key)" :key="'sg' + s.id" :s="s" />
           </template>
           <WorkingLine :line="line" :covered="covered" />
         </div>
@@ -246,7 +244,7 @@ defineExpose({ latest, reveal, show, cite });
       <p v-if="nearTop && chat.older.value !== 'none' && rows.length" class="earlier an-glass-pill" :aria-label="chat.older.value === 'busy' ? 'Loading older messages' : undefined"><i v-if="chat.older.value === 'busy'" class="spin" />{{ chat.older.value === "busy" ? "Loading earlier messages" : "Earlier messages load as you scroll up" }}</p>
     </Transition>
     <Transition name="fade">
-      <button v-if="!stuck && rows.length" type="button" class="latest an-glass-pill" :aria-label="unseen ? `${unseen} new messages, jump to latest` : 'Jump to latest'" title="Jump to latest (⌘↓)" @click="latest"><Icon name="arrow-up" :size="13" class="down" />{{ latestPill(unseen) }}</button>
+      <button v-if="!stuck && rows.length" type="button" class="latest an-glass-pill" :style="{ bottom: `${8 + covers}px` }" :aria-label="unseen ? `${unseen} new messages, jump to latest` : 'Jump to latest'" title="Jump to latest (⌘↓)" @click="latest"><Icon name="arrow-up" :size="13" class="down" />{{ latestPill(unseen) }}</button>
     </Transition>
   </div>
 </template>

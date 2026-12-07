@@ -20,7 +20,7 @@ import { streamSSE } from "hono/streaming";
 import { audit } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
-import { activeAgents, mapHookOf, onActivity, onAnyActivity, type MapHook } from "./activity";
+import { activeAgents, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { linked } from "./linkCards";
 import { JobFeed } from "./jobtail";
@@ -33,6 +33,7 @@ import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems,
 import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
 import { isDirector } from "./roles";
+import { topicKind } from "./topics";
 import { realTmux, type Tmux } from "./windows";
 
 export const PROMPT_MAX = 8 * 1024;
@@ -59,7 +60,7 @@ const reachable = (name: string): { row: Snapshot | null; who: Who } | null => {
 setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "working" && !r.waitingOn; });
 setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
-setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } });
+setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } promptTaken(name); });
 /** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). */
 export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
@@ -212,7 +213,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       stream.onAbort(() => { off(); wake?.(); });
       while (!stream.aborted) {
         const out: Record<string, MapHook> = {};
-        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null); if (h) out[name] = h; }
+        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null, undefined, undefined, r?.turn?.startedAt ?? null); if (h) out[name] = h; }
         const now = JSON.stringify(out);
         if (now !== said) { said = now; await stream.writeSSE({ event: "hooks", data: JSON.stringify({ now: Date.now(), agents: out }) }); }
         if (Date.now() - beat > 15_000) { beat = Date.now(); await stream.writeSSE({ event: "ping", data: "" }); }
@@ -237,88 +238,111 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     const w = whoIs(name), before = c.req.query("before") ?? "", n = Math.min(FEED_MAX, Math.max(1, Number(c.req.query("n")) || 100));
     const path = w ? transcriptOf(w.who) : null;
     if (!path) return c.json({ items: [], more: false });
-    const page = historyPage(hists, path, name, before, n);
+    const page = await historyPage(hists, path, name, before, n);
     return c.json({ ...page, items: c.get("auth") === "agent" ? page.items : await linked(page.items, name, 0) });
   });
 
-  // First `reset` (the last 200 items, none while the session has no file), then `items` with only what changed. The transcript is watched (fs.watch), so a new
-  // line goes out as soon as it is written; the tickMs loop stays as the fallback (pending sends, a moved transcript, a missed event).
-  // `job` events carry the state and the output tail of the agent's background shells (jobtail.ts), also of a gone agent.
+  // The feed of one agent (runFeed below). Agents' tokens read it here; a page reads it as the `feed:<name>` topic of its one
+  // panel stream (topics.ts), so a shown chat costs no connection of its own (G549).
   api.get("/agentnet/agents/:name/feed", (c) => {
     const name = String(c.req.param("name"));
     if (!NAME_RE.test(name)) return problem(c, 422, "Can't do that", "bad agent name");
-    // a job's output can hold anything: an agent's token reads the feed without it
-    const jobs = c.get("auth") === "agent" ? null : new JobFeed(name);
-    // the cards of links too: they hold what an agent's own sign-in can see
-    const cards = (items: FeedItem[]) => (c.get("auth") === "agent" ? items : linked(items, name));
-    return streamSSE(c, async (stream) => {
-      let path: string | null = null, p: FeedParser | null = null, cursor = 0, beat = Date.now(), pending = "";
-      let chat: string | null = null, first = true; // `chat`: the session the items are from; another one tells the page to start clean
-      let watcher: FSWatcher | null = null, watched: string | null = null, dirty = false, wake: (() => void) | null = null;
-      const poke = () => { dirty = true; wake?.(); };
-      const unwatch = () => { try { watcher?.close(); } catch { /* closed */ } watcher = null; watched = null; };
-      const unact = onActivity(name, poke), unask = onPermits(name, poke), unanswer = onAnswers(name, poke);
-      let given = "{}"; // the answered questions as last sent
-      let line = "null", asks = "[]"; // the activity line and the permission prompts as last sent
-      stream.onAbort(() => { unact(); unask(); unanswer(); unwatch(); wake?.(); });
-      // Sleep until the file changes or tickMs passes. A change during the work before it wakes the next nap at once.
-      const nap = () => new Promise<void>((res) => {
-        if (dirty) { dirty = false; return res(); }
-        const t = setTimeout(done, d.tickMs);
-        function done() { clearTimeout(t); wake = null; dirty = false; res(); }
-        wake = done;
-      });
-      const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
-      while (!stream.aborted) {
-        const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
-        path = w ? transcriptOf(w.who) : null;
-        const answers = JSON.stringify(answersOf(name)); // ahead of the items: a reload never shows an answered question as open
-        if (answers !== given) {
-          given = answers;
-          await stream.writeSSE({ event: "answers", data: answers });
-          await stream.writeSSE({ event: "answered", data: JSON.stringify(answeredOf(name, r?.spawnedAt ?? 0)) });
-        }
-        if (path !== watched) { unwatch(); if (path) { try { watcher = watch(path, poke); watched = path; } catch { /* not there yet: the tick finds it */ } } }
-        chat = path ? basename(path, ".jsonl") : r?.session ?? null; // a new session is named before its file is written
-        if (first || path !== before || chat !== was || (!p && path)) {
-          first = false;
-          p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
-          pending = JSON.stringify(pend());
-          await stream.writeSSE({ event: "reset", data: JSON.stringify({ chat, items: p ? await cards(p.recent(FEED_MAX)) : [], pending: JSON.parse(pending) }) });
-        } else {
-          if (p) {
-            p.update();
-            const ch = p.changedSince(cursor); cursor = ch.cursor;
-            if (ch.items.length) await stream.writeSSE({ event: "items", data: JSON.stringify(await cards(ch.items)) });
-          }
-          const pn = JSON.stringify(pend()); // also while the session has no file yet: a send can fail then
-          if (pn !== pending) { pending = pn; await stream.writeSSE({ event: "pending", data: pn }); }
-        }
-        // what runs for the agent now; `now` lets a page on another clock count from the same start
-        // a permission prompt that waits on the owner speaks over whatever else runs
-        lookAtPane(name, d);
-        const waits = permitsOf(name), now = JSON.stringify(waits);
-        if (now !== asks) { asks = now; await stream.writeSSE({ event: "permits", data: now }); }
-        const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
-        if (said !== line) { line = said; await stream.writeSSE({ event: "activity", data: JSON.stringify(act ? { ...act, now: Date.now() } : null) }); }
-        for (const j of (await jobs?.look()) ?? []) await stream.writeSSE({ event: "job", data: JSON.stringify(j) });
-        if (Date.now() - beat > 15_000) { beat = Date.now(); await stream.writeSSE({ event: "ping", data: "" }); }
-        await nap();
-      }
-      unact(); unask(); unanswer(); unwatch();
-    });
+    const auth = c.get("auth");
+    return streamSSE(c, (stream) => runFeed(name, auth, {
+      write: (event, data) => stream.writeSSE({ event, data: event === "ping" ? "" : JSON.stringify(data) }),
+      aborted: () => stream.aborted,
+      onAbort: (fn) => stream.onAbort(fn),
+    }, d));
   });
+  // `feed:<name>`: the same frames as event `feed` {agent, event, data} on the panel stream, without `ping` (the panel stream has its own).
+  topicKind("feed", (name, ctx) => {
+    let stopped = false; const fns: (() => void)[] = [];
+    void runFeed(name, ctx.auth, {
+      write: async (event, data) => { if (!stopped && event !== "ping") ctx.write("feed", { agent: name, event, data }); },
+      aborted: () => stopped,
+      onAbort: (fn) => { fns.push(fn); },
+    }, d).catch(() => { /* the page resyncs from the next reset */ });
+    return () => { stopped = true; for (const fn of fns) fn(); };
+  }, (name) => NAME_RE.test(name));
+}
+
+/** Where runFeed writes: the /feed route's own SSE, or a topic of the panel stream. */
+export interface FeedSink { write(event: string, data: unknown): Promise<void>; aborted(): boolean; onAbort(fn: () => void): void }
+
+// First `reset` (the last 200 items, none while the session has no file), then `items` with only what changed. The transcript is watched (fs.watch), so a new
+// line goes out as soon as it is written; the tickMs loop stays as the fallback (pending sends, a moved transcript, a missed event).
+// `job` events carry the state and the output tail of the agent's background shells (jobtail.ts), also of a gone agent.
+export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink: FeedSink, d: ChatDeps) {
+  // a job's output can hold anything: an agent's token reads the feed without it
+  const jobs = auth === "agent" ? null : new JobFeed(name);
+  // the cards of links too: they hold what an agent's own sign-in can see
+  const cards = (items: FeedItem[]) => (auth === "agent" ? items : linked(items, name));
+  let path: string | null = null, p: FeedParser | null = null, cursor = 0, beat = Date.now(), pending = "";
+  let chat: string | null = null, first = true; // `chat`: the session the items are from; another one tells the page to start clean
+  let watcher: FSWatcher | null = null, watched: string | null = null, dirty = false, wake: (() => void) | null = null;
+  const poke = () => { dirty = true; wake?.(); };
+  const unwatch = () => { try { watcher?.close(); } catch { /* closed */ } watcher = null; watched = null; };
+  const unact = onActivity(name, poke), unask = onPermits(name, poke), unanswer = onAnswers(name, poke);
+  let given = "{}"; // the answered questions as last sent
+  let line = "null", asks = "[]"; // the activity line and the permission prompts as last sent
+  sink.onAbort(() => { unact(); unask(); unanswer(); unwatch(); wake?.(); });
+  // Sleep until the file changes or tickMs passes. A change during the work before it wakes the next nap at once.
+  const nap = () => new Promise<void>((res) => {
+    if (dirty) { dirty = false; return res(); }
+    const t = setTimeout(done, d.tickMs);
+    function done() { clearTimeout(t); wake = null; dirty = false; res(); }
+    wake = done;
+  });
+  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
+  while (!sink.aborted()) {
+    const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
+    path = w ? transcriptOf(w.who) : null;
+    const answers = answersOf(name), said0 = JSON.stringify(answers); // ahead of the items: a reload never shows an answered question as open
+    if (said0 !== given) {
+      given = said0;
+      await sink.write("answers", answers);
+      await sink.write("answered", answeredOf(name, r?.spawnedAt ?? 0));
+    }
+    if (path !== watched) { unwatch(); if (path) { try { watcher = watch(path, poke); watched = path; } catch { /* not there yet: the tick finds it */ } } }
+    chat = path ? basename(path, ".jsonl") : r?.session ?? null; // a new session is named before its file is written
+    if (first || path !== before || chat !== was || (!p && path)) {
+      first = false;
+      p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
+      const pn = pend(); pending = JSON.stringify(pn);
+      await sink.write("reset", { chat, items: p ? await cards(p.recent(FEED_MAX)) : [], pending: pn });
+    } else {
+      if (p) {
+        p.update();
+        const ch = p.changedSince(cursor); cursor = ch.cursor;
+        if (ch.items.length) await sink.write("items", await cards(ch.items));
+      }
+      const pn = pend(), pj = JSON.stringify(pn); // also while the session has no file yet: a send can fail then
+      if (pj !== pending) { pending = pj; await sink.write("pending", pn); }
+    }
+    // what runs for the agent now; `now` lets a page on another clock count from the same start
+    // a permission prompt that waits on the owner speaks over whatever else runs
+    lookAtPane(name, d);
+    const waits = permitsOf(name), now = JSON.stringify(waits);
+    if (now !== asks) { asks = now; await sink.write("permits", waits); }
+    const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
+    if (said !== line) { line = said; await sink.write("activity", act ? { ...act, now: Date.now() } : null); }
+    for (const j of (await jobs?.look()) ?? []) await sink.write("job", j);
+    if (Date.now() - beat > 15_000) { beat = Date.now(); await sink.write("ping", ""); }
+    await nap();
+  }
+  unact(); unask(); unanswer(); unwatch();
 }
 
 const HIST_WIN = 4_000_000, HIST_KEEP = 4, HIST_IDLE = 15 * 60_000;
-/** The `n` items before `before` in a transcript, read through a cached window parser (see the history route). */
-export function historyPage(cache: Map<string, { p: FeedParser; at: number }>, path: string, agent: string, before: string, n: number, win = HIST_WIN): { items: FeedItem[]; more: boolean } {
+/** The `n` items before `before` in a transcript, read through a cached window parser (see the history route). A window is
+ *  parsed a chunk at a time, with a loop turn between (G600). */
+export async function historyPage(cache: Map<string, { p: FeedParser; at: number }>, path: string, agent: string, before: string, n: number, win = HIST_WIN): Promise<{ items: FeedItem[]; more: boolean }> {
   const now = Date.now();
   for (const [k, v] of cache) if (now - v.at > HIST_IDLE) cache.delete(k);
   let h = cache.get(path);
-  if (h) h.p.update();
+  if (h) await h.p.updateYielding();
   for (let w = Math.max(win, h ? statSizeOf(path) - h.p.start : 0); ; w *= 4) {
-    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity), at: now }; h.p.update(); }
+    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity), at: now }; await h.p.updateYielding(); }
     const all = h.p.items, i = all.findIndex((it) => it.id === before), whole = h.p.start === 0;
     if (i >= n || whole) {
       cache.delete(path); cache.set(path, { p: h.p, at: now });

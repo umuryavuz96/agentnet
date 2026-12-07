@@ -1,21 +1,23 @@
 <script setup lang="ts">
 // Reviews (design file ReviewCenter, boards 1 to 3): the pull request reviews agents prepared, waiting for the owner. The queue is on
 // the left, risk first then oldest; one review is always open on the right and the next opens by itself after each decision.
-// Post is held (8 s, 15 s for high risk) and can be undone; nothing reaches GitHub before it. The service does the work
-// (src/net/works/reviews.ts); this page reads and asks.
+// The verdict button holds (8 s, 15 s for high risk) and can be undone; then the owning agent gets the final answer and posts it.
+// A review with its agent stays listed until the agent's result (src/net/works/reviews.ts); this page reads and asks.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import { api, toast } from "../ui/api";
 import "../reviews/reviews.css";
 import DetailPane from "../reviews/DetailPane.vue";
 import { act, loadDetail, loadQueue, reviews, startReviews } from "../reviews/store";
-import { ageText, holdView, modelFamily, modelLabel, nextAfter, onTab, oldIsLate, RISK_LABEL, signedAdd, signedDel, TABS, tabCount, VERDICT_LABEL, visible, type ReviewCard, type Tab } from "../reviews/model";
+import { ageText, holdView, modelFamily, modelLabel, nextAfter, onTab, oldIsLate, paneId, RISK_LABEL, signedAdd, signedDel, TABS, tabCount, VERDICT_LABEL, visible, waitingOwner, withAgent, type ReviewCard, type Tab } from "../reviews/model";
 
 const tab = ref<Tab>("all"), openId = ref<number | null>(null), help = ref(false), todayOpen = ref(false);
 const q = computed(() => reviews.queue), items = computed(() => visible(q.value));
 const list = computed(() => items.value.filter((c) => onTab(c, tab.value)));
-const card = computed(() => items.value.find((c) => c.id === openId.value) ?? null);
-const detail = computed(() => (openId.value !== null ? reviews.details[openId.value] ?? null : null));
+// openId stays null while only a review with its agent is shown, so the next review that can open still opens by itself
+const shownId = computed(() => paneId(items.value, openId.value));
+const card = computed(() => items.value.find((c) => c.id === shownId.value) ?? null);
+const detail = computed(() => (shownId.value !== null ? reviews.details[shownId.value] ?? null : null));
 const held = computed(() => (q.value?.items ?? []).filter((c) => c.hold).sort((a, b) => b.hold!.until - b.hold!.ms - (a.hold!.until - a.hold!.ms)));
 const today = computed(() => q.value?.today ?? []);
 
@@ -28,9 +30,9 @@ watch([items, openId], () => {
   if (!items.value.length) { openId.value = null; return; }
   if (openId.value === null || !items.value.some((c) => c.id === openId.value)) openId.value = nextAfter(items.value, -1);
 }, { immediate: true });
-watch(openId, (id) => { if (id !== null) void loadDetail(id); }, { immediate: true });
+watch(shownId, (id) => { if (id !== null) void loadDetail(id); }, { immediate: true });
 // the queue moved (a work event or the poll): the open review is read again so its findings stay current
-watch(() => q.value, () => { if (openId.value !== null) void loadDetail(openId.value); });
+watch(() => q.value, () => { if (shownId.value !== null) void loadDetail(shownId.value); });
 
 const done = (id: number) => { openId.value = nextAfter(items.value, id); };
 const canSkip = computed(() => openId.value !== null && nextAfter(items.value, openId.value) !== null);
@@ -64,19 +66,18 @@ void api; void toast; void loadQueue; void posting;
 </script>
 
 <template>
-  <div class="sx fp rv" :aria-label="`Reviews, ${items.length} waiting`">
+  <div class="sx fp rv" :aria-label="`Reviews, ${waitingOwner(q).length} waiting`">
     <div class="rv-top">
       <h1>Reviews</h1>
       <div v-if="q" class="rv-prog"><span class="bar"><b :style="{ width: progress + '%' }" /></span><span><strong>{{ q.reviewedToday }}</strong> of {{ q.total }} reviewed today</span><template v-if="oldestMs !== null"><i class="sep" /><span>oldest <span :class="{ old: oldIsLate(oldestMs) }">{{ ageText(oldestMs) }}</span></span></template></div>
-      <span v-if="q?.dryRun" class="rv-chip warn" title="AGENTNET_REVIEWS_DRY_RUN is set: Post records the call and does not reach GitHub">dry run</span>
       <span class="grow" />
       <div v-if="pill" class="rv-hold" :class="{ done: pill.kind === 'posted', rej: pill.kind === 'back' }" role="status" aria-live="polite">
         <template v-if="pill.kind === 'hold'">
           <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="t" cx="10" cy="10" r="7.5" /><circle class="v" cx="10" cy="10" r="7.5" stroke-dasharray="47.1" :stroke-dashoffset="47.1 * (1 - pill.frac)" /></svg>
-          <span>Posting <span class="rv-grf"><Icon name="git-pull-request" :size="12" />{{ pill.card.repo }}<i>#{{ pill.card.number }}</i></span> <span class="m">· {{ evOf(pill.card) }}{{ evOf(pill.card) ? " · " : "" }}in {{ pill.secs }} s</span></span>
+          <span>Sending <span class="rv-grf"><Icon name="git-pull-request" :size="12" />{{ pill.card.repo }}<i>#{{ pill.card.number }}</i></span> <span class="m">· {{ evOf(pill.card) }}{{ evOf(pill.card) ? " · " : "" }}in {{ pill.secs }} s</span></span>
           <button type="button" class="rv-btn" @click="undo"><Icon name="rotate-ccw" :size="13" />Undo<span class="rv-kc">Z</span></button>
         </template>
-        <template v-else-if="pill.kind === 'undone'"><Icon name="rotate-ccw" :size="14" /><span>Undone <span class="m">· nothing posted · back in the queue</span></span></template>
+        <template v-else-if="pill.kind === 'undone'"><Icon name="rotate-ccw" :size="14" /><span>Undone <span class="m">· nothing sent · back in the queue</span></span></template>
         <template v-else-if="pill.kind === 'posted'"><Icon name="circle-check" :size="14" /><span>Posted <span class="rv-grf"><Icon name="git-pull-request" :size="12" />{{ pill.t.repo }}<i>#{{ pill.t.number }}</i></span> <span class="m">· {{ verdictOf(pill.t.event) }} · {{ clock(pill.t.at) }}</span></span><a v-if="pill.t.url" class="rv-btn nk" :href="pill.t.url" target="_blank" rel="noopener noreferrer"><Icon name="arrow-up-right" :size="13" />View</a></template>
         <template v-else-if="pill.kind === 'back'"><Icon name="x" :size="14" /><span>Sent back <span class="m">· {{ pill.t.reason }}</span></span></template>
       </div>
@@ -94,11 +95,13 @@ void api; void toast; void loadQueue; void posting;
         </div>
         <ul class="rv-list" aria-label="Reviews waiting">
           <li v-for="c in list" :key="c.id">
-            <button type="button" class="rv-row" :class="{ cur: c.id === openId, dim: c.skipped, prep: !!c.preparing }" :aria-current="c.id === openId ? 'true' : undefined" :disabled="!!c.preparing" @click="openId = c.id">
+            <button type="button" class="rv-row" :class="{ cur: c.id === shownId, dim: c.skipped, prep: !!c.preparing }" :aria-current="c.id === shownId ? 'true' : undefined" :disabled="!!c.preparing" @click="openId = c.id">
               <span class="l1"><span class="rp"><Icon name="git-pull-request" :size="12" /><b>{{ c.repo ?? "pull request" }}</b>{{ c.number ? " #" + c.number : "" }}</span><span v-if="c.skipped">· skipped</span><span class="age" :class="{ o: oldIsLate(reviews.now - c.createdAt) }">{{ ageText(reviews.now - c.createdAt) }}</span></span>
               <span class="ttl">{{ c.title }}</span>
               <span v-if="c.preparing" class="l3"><Icon name="loader" :size="13" class="spin" /><span class="agentn">{{ c.agent }}</span><span>{{ c.preparing }}</span></span>
+              <span v-else-if="withAgent(c)" class="l3"><Icon name="clock" :size="13" />With {{ c.agent }} · waiting for its result</span>
               <span v-else class="l3">
+                <span v-if="c.dryRun" class="rv-chip warn">Dry run</span>
                 <span class="rv-chip" :class="c.risk === 'high' ? 'bad' : c.risk === 'medium' ? 'warn' : ''">{{ RISK_LABEL[c.risk] }}</span>
                 <span v-if="c.unsure" class="rv-sure u"><Icon name="circle-question" :size="13" />Unsure</span>
                 <span v-if="c.author" class="au">{{ c.author }}</span>
@@ -125,7 +128,7 @@ void api; void toast; void loadQueue; void posting;
       <DetailPane v-if="card && detail" :id="card.id" :key="card.id" :card="card" :detail="detail" :can-skip="canSkip" :now="reviews.now" :hold-after="0" @done="done" @help="help = true" />
       <section v-else class="rv-pane rv-blank" aria-label="No review open">
         <template v-if="!items.length"><span class="ic"><Icon name="check" :size="26" /></span><b>All caught up</b><span class="m">{{ q.reviewedToday }} of {{ q.total }} reviewed today{{ q.reviewedToday ? ": " + today.filter((t) => t.decision === "posted").length + " posted, " + today.filter((t) => t.decision !== "posted").length + " sent back" : "" }}. New reviews come here.</span></template>
-        <template v-else><span class="m">Opening the first review…</span></template>
+        <template v-else><span class="m">{{ items.every((c) => c.preparing) ? "Your agents still prepare these reviews." : "Opening the first review…" }}</span></template>
       </section>
     </div>
 
@@ -133,7 +136,7 @@ void api; void toast; void loadQueue; void posting;
       <div class="box">
         <h3>Keys</h3>
         <dl>
-          <template v-for="[k, w] in [['P', 'Post review (held, then Undo with Z)'], ['Z', 'Undo, inside the hold'], ['E', 'Edit the focused finding'], ['D', 'Drop the focused finding'], ['N', 'Add a finding'], ['R', 'Reject, then 1 to 5 for the reason'], ['S', 'Skip'], ['J / K', 'Next / previous finding'], ['1 2 3', VERDICT_LABEL.comment + ' / ' + VERDICT_LABEL.changes + ' / ' + VERDICT_LABEL.approve], ['⌘↵', 'Save an edit'], ['Esc', 'Cancel']]" :key="k"><dt class="rv-kc">{{ k }}</dt><dd>{{ w }}</dd></template>
+          <template v-for="[k, w] in [['P', 'Send your verdict (held, then Undo with Z)'], ['Z', 'Undo, inside the hold'], ['E', 'Edit the focused finding'], ['D', 'Drop the focused finding'], ['N', 'Add a finding'], ['R', 'Reject, then 1 to 5 for the reason'], ['S', 'Skip'], ['J / K', 'Next / previous finding'], ['1 2 3', VERDICT_LABEL.comment + ' / ' + VERDICT_LABEL.changes + ' / ' + VERDICT_LABEL.approve], ['⌘↵', 'Save an edit'], ['Esc', 'Cancel']]" :key="k"><dt class="rv-kc">{{ k }}</dt><dd>{{ w }}</dd></template>
         </dl>
         <button type="button" class="rv-btn nk" @click="help = false">Close<span class="rv-kc">Esc</span></button>
       </div>
@@ -157,6 +160,8 @@ void api; void toast; void loadQueue; void posting;
 .rv-hold .m{color:var(--muted)}
 .rv-hold.done{background:color-mix(in srgb,var(--on) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--on) 32%,transparent);padding-right:8px}.rv-hold.done>svg{color:var(--on)}
 .rv-hold.rej{background:color-mix(in srgb,var(--bad) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 30%,transparent);padding-right:14px}.rv-hold.rej>svg{color:var(--bad)}
+/* a button at the right end: 4 px as above and below it (40 high holds 32), so the two pills share one corner centre */
+.rv-hold:has(>.rv-btn:last-child){padding-right:4px}
 .rv-load{margin:0;color:var(--muted)}
 .rv-err{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:var(--bad-bg);color:var(--bad);font-weight:600}
 .rv-body{flex:1;min-height:0;display:grid;grid-template-columns:448px minmax(0,1fr);gap:16px}

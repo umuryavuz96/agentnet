@@ -1,6 +1,7 @@
 // Agent scorecard storage + API. One record per closed job (job_scores), in its own SQLite file (data/agent-scores.db, the trails.db
 // pattern: never the live DB). Rows of agent_scores are the per-task records from before jobs existed: read, never written.
 // Cost comes from the agent event log (TurnEnded.usage in the job window) at API list prices. Math: score.ts and discipline.ts; doc: docs/agent-score.md.
+import { slowSql } from "../core/slowLog";
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -54,7 +55,7 @@ export const scoreDb = (): Database => sdb();
 function sdb(): Database {
   if (handle) return handle;
   mkdirSync(join(ROOT, "data"), { recursive: true });
-  handle = new Database(join(ROOT, "data", "agent-scores.db")); handle.run("PRAGMA journal_mode = WAL"); init(handle);
+  handle = slowSql(new Database(join(ROOT, "data", "agent-scores.db"))); handle.run("PRAGMA journal_mode = WAL"); init(handle);
   return handle;
 }
 

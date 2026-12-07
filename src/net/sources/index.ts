@@ -6,10 +6,11 @@ import { chatSource } from "./chat";
 import { codeSource } from "./code";
 import { copySource } from "./copy";
 import { designSource } from "./design";
+import { planeSource } from "./plane";
 import { ticketsSource } from "./tickets";
 import type { Bytes, RunResult, Source, SourceIO } from "./types";
 
-export const SOURCES: Source[] = [chatSource, ticketsSource, copySource, designSource, codeSource];
+export const SOURCES: Source[] = [chatSource, ticketsSource, copySource, designSource, codeSource, planeSource];
 
 /** The sources on for a project: its `project_sources` row when there is one, else the source's `detect()`, else on. */
 export function sourcesFor(project: string | null, all: Source[] = SOURCES): Source[] {

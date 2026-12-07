@@ -7,7 +7,7 @@ import { computed } from "vue";
 import Globe from "../../next/pagekit/Globe.vue";
 import "./chatText.css";
 import { agentHue } from "./agentHue";
-import { crewState, modelShort } from "../../crewTree";
+import { crewState, modelName } from "../../crewTree";
 import { net } from "../../net";
 import { isDirectorName } from "../../director";
 import { openAgentChat } from "../../mentionNames";
@@ -18,7 +18,7 @@ const st = computed(() => crewState(row.value));
 const gone = computed(() => !row.value?.protected && !isDirectorName(props.name) && (st.value === "done" || st.value === "off"));
 const WORD: Record<string, string> = { working: "Working", waiting: "Needs you", blocked: "Blocked", idle: "Idle", starting: "Starting", done: "Gone", off: "Not running" };
 const word = computed(() => (gone.value ? "Gone" : (st.value === "working" && row.value?.waitingOn) || WORD[st.value] || st.value));
-const tip = computed(() => [props.name, modelShort(row.value?.model ?? null), word.value].filter(Boolean).join(" · "));
+const tip = computed(() => [props.name, modelName(row.value?.model)?.text, word.value].filter(Boolean).join(" · "));
 const hue = computed(() => agentHue(props.name));
 </script>
 

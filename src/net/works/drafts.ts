@@ -12,7 +12,7 @@ import { ownerPush } from "../ownerPlugin";
 import { sourcesFor } from "../sources/index";
 import type { AnchorItem } from "../sources/types";
 import { emitWorks, nextRev } from "./events";
-import { checkContent, contentOf, isDraftKind, kindById, MAX_ACTIONS, MAX_ITEM_BYTES, MAX_ITEMS, openKinds, type Content, type DraftItem, type FieldError, type KindDef } from "./kinds";
+import { ASKS, MAX_ASK, checkContent, contentOf, isDraftKind, kindById, MAX_ACTIONS, MAX_ITEM_BYTES, MAX_ITEMS, openKinds, type Content, type DraftItem, type FieldError, type KindDef } from "./kinds";
 import type { Status } from "./model";
 import { addWorksDdl, addWorksMigration } from "./schema";
 import { bindArtifact } from "../artifacts/bind";
@@ -20,9 +20,10 @@ import { goalOfWork, trackGoal } from "../ownerAsks";
 import { Refused, created, emitWork, setStatus, sweep, workHead, type AgentLook } from "./status";
 import { addAnchor, anchorWork, attachChat, createWork, ensureSchema, makeRef, patchWork, setSuggestion, workById } from "./store";
 import type { WorkHead } from "./api";
-import { joinTracker } from "./workJobs";
+import { joinTracker, trackedOfJob } from "./workJobs";
 import { linkWork } from "./link";
 import { readWork } from "./workRead";
+import { COPY_SHOWS, panelShows } from "./panelShows";
 
 export const DRAFT_DDL = [
   `CREATE TABLE IF NOT EXISTS work_drafts (work_id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}',
@@ -34,7 +35,7 @@ addWorksDdl(...DRAFT_DDL);
 addWorksMigration((d) => { if (!(d.query("PRAGMA table_info(works)").all() as { name: string }[]).some((c) => c.name === "goal_id")) d.run("ALTER TABLE works ADD COLUMN goal_id INTEGER"); });
 
 export type { DraftItem };
-export interface DraftAction { id: string; label: string; primary?: boolean }
+export interface DraftAction { id: string; label: string; primary?: boolean; /** set: the button asks the owner for words (kinds.ts ASKS) */ ask?: string }
 /** The last action. `state` is derived from the work's status for the page that still reads it; it is never stored. */
 export interface DraftRun { action: string; label: string; state: "running" | "done" | "failed"; note: string | null; at: number }
 /** A draft as the panel reads it: the head's status plus the content. `state` (open or closed) is derived for the page of today. */
@@ -102,7 +103,9 @@ const chipOf = (refId: string | null, title: string) => (refId ? `:ref[${refId} 
 /** The agent's buttons, else the kind's defaults for the content as it is now (a ticket count follows a removed ticket). */
 function actionsNow(r: Row): DraftAction[] {
   const own = JSON.parse(r.actions_json) as DraftAction[];
-  return own.length ? own : kindById(r.kind)?.actions?.(contentOfRow(r)) ?? [];
+  const all: DraftAction[] = (own.length ? own : kindById(r.kind)?.actions?.(contentOfRow(r)) ?? []).map((a) => (ASKS[a.id] ? { ...a, ask: ASKS[a.id] } : a));
+  // a dry run (meta.dryRun) has no button that acts: only the ones that ask for a new revision
+  return (JSON.parse(r.meta_json) as Record<string, unknown>).dryRun === true ? all.filter((a) => a.ask) : all;
 }
 function stateOf(r: Row, h: WorkHead): DraftState {
   return { id: r.work_id, agent: r.agent, kind: r.kind, title: h.title, meta: JSON.parse(r.meta_json), items: JSON.parse(r.items_json), body: r.body, actions: actionsNow(r),
@@ -131,6 +134,7 @@ const oldEvent = (d: DraftState) => emitWorks({ type: "work-draft", id: d.id, ag
 function finish(id: number, to: Status | null, by: "owner" | "agent", reason: string | null, changed: string[], now = Date.now()): DraftState {
   if (to) setStatus(id, to, by, reason, now, changed); else emitWork(id, changed, undefined, now);
   const d = draftById(id)!;
+  if (by === "agent" && d.status === "waiting") finals.get(d.kind)?.ready?.(id);
   oldEvent(d);
   return d;
 }
@@ -163,7 +167,9 @@ export function openDraft(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const prUrl = kind.id === "review" && typeof c.meta.pr === "string" ? c.meta.pr.trim().replace(/\/$/, "") : "";
   const same = prUrl ? (db().query("SELECT d.work_id AS id FROM work_drafts d JOIN works w ON w.id = d.work_id WHERE d.kind = 'review' AND w.status NOT IN ('done', 'closed') AND rtrim(trim(json_extract(d.meta_json, '$.pr')), '/') = ? ORDER BY d.work_id LIMIT 1").get(prUrl) as { id: number } | null) : null;
   if (same) {
-    const old = draftById(same.id)!, kept = new Map(old.items.map((i) => [i.id, i]));
+    const old = draftById(same.id)!;
+    guard(old, "update");   // refused while the agent still acts on it: nothing is written
+    const kept = new Map(old.items.map((i) => [i.id, i]));
     const merged = c.items.map((i) => { const o = kept.get(i.id); return o && typeof o.post === "boolean" && i.post === undefined ? { ...i, post: o.post } : i; });
     writeContent(same.id, { content: { ...c, items: merged }, title: title! });
     const to: Status | null = b.ready === true ? (old.status === "waiting" ? null : old.status === "failed" ? "open" : "waiting") : old.status === "open" ? null : "open";
@@ -198,7 +204,8 @@ function bindDraft(agentId: string, id: number, kind: string, title: string, pr:
 }
 
 /** work_draft track: the owner's prompt asked for the work ("build ABC-123"). A key an enabled source knows joins its work, or
- *  makes one with that key; an open "Track it?" row for the key in this chat is answered yes. */
+ *  makes one with that key; an open "Track it?" row for the key in this chat is answered yes. With no key, a job that already
+ *  tracks a work gets that work. */
 export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): { id: number; chip: string | null; status: Status; rev: number; goal: string | null } {
   ensureSchema();
   const title = str(b.title, 200), key = str(b.key, 80);
@@ -210,7 +217,8 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
     if (hit) break;
     try { const h = rule.find(item, who).find((x) => x.key.toLowerCase() === key.toLowerCase()); if (h) hit = { source: src.id, kind: rule.kind, key: h.key, label: h.label }; } catch { /* a rule that throws finds nothing */ }
   }
-  let wid = hit ? anchorWork(hit.source, hit.kind, hit.key) : null;
+  // with no key the call names no other work: a job that already tracks one gets that work again
+  let wid = hit ? anchorWork(hit.source, hit.kind, hit.key) : key ? null : trackedOfJob(agent.id);
   if (wid === null) {
     wid = createWork(title, agent.project ?? null, now).id;
     if (hit) addAnchor({ workId: wid, source: hit.source, kind: hit.kind, key: hit.key, ref: { kind: hit.kind, source: hit.source, target: { key: hit.key }, label: hit.label }, at: now });
@@ -252,9 +260,38 @@ function noteEdit(id: number, key: string) {
   if (p) { p.n++; p.keys.add(key); return; }
   pendingEdits.set(id, { n: 1, keys: new Set([key]), timer: setTimeout(() => flushEdits(id), EDIT_MS) });
 }
+/** What a kind adds to its drafts: `ready` runs when the agent sets one ready; `final` is the owner's answer as it stands (the header carries it), `todo` the words that tell
+ *  the agent what to do with it (null: the general words). A kind registers them; this file names no kind. */
+export interface KindFinal { final: (d: DraftState, action: string) => object; todo?: (d: DraftState, action: string) => string | null; ready?: (id: number) => void }
+const finals = new Map<string, KindFinal>();
+export const registerFinal = (kind: string, f: KindFinal) => { finals.set(kind, f); };
+const header = (d: DraftState, a: DraftAction) => {
+  const f = finals.get(d.kind);
+  return `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length, ...(f ? { final: f.final(d, a.id) } : {}) })}`;
+};
 /** The prompt a CTA sends as the owner. One header line the agent parses, then what to do. The list itself is never pasted. */
 export const actionPrompt = (d: DraftState, a: DraftAction) =>
-  `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length })}\n${a.label} for draft ${d.id} (${d.title}). Read its final state with work_draft {op:"get", id:${d.id}}, do it, then report with work_draft {op:"result", id:${d.id}, action:"${a.id}", state:"done"|"failed", note}.`;
+  `${header(d, a)}\n${a.label} for draft ${d.id} (${d.title}). ${finals.get(d.kind)?.todo?.(d, a.id)
+    ?? `Read its final state with work_draft {op:"get", id:${d.id}}, do it, then report with work_draft {op:"result", id:${d.id}, action:"${a.id}", state:"done"|"failed", note}.`}`;
+
+const REVISE = (id: number) => `Read the draft with work_draft {op:"get", id:${id}}, then post the new revision with work_draft {op:"update", id:${id}, ready:true, ...}. Do not report a result: the draft stays open.`;
+/** The prompt of a button that asks (`ask`): the owner's words, and no result. */
+export const askPrompt = (d: DraftState, a: DraftAction, words: string, then = REVISE(d.id)) =>
+  `${header(d, a)}\n${a.label} for draft ${d.id} (${d.title}). The owner says:\n${words}\n${then}`;
+
+/** The one start of an owner's action: the run (or, with `words`, an owner edit and no run), the status move, and the prompt to the
+ *  owning agent. The panel's route and a kind's own routes both call it. `then` replaces what an asking prompt asks for. */
+export function startAction(d: DraftState, a: DraftAction, words: string | null = null, then?: string): DraftState {
+  flushEdits(d.id);   // the agent gets the edit line before the action, not after
+  const now = Date.now();
+  // words are an owner edit (`get` answers them) and the draft stays open; any other button starts a run
+  writeContent(d.id, words ? { run: null, edit: { key: a.id, fields: { text: words } } } : { run: { action: a.id, label: a.label, note: null, at: now } });
+  const n = finish(d.id, !words ? "acting" : d.status === "edited" ? null : "edited", "owner", a.label, ["content"], now);
+  const text = words ? askPrompt(n, a, words, then) : actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
+  sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
+  ownerPush(d.agent, { nonce, text, at: now });
+  return n;
+}
 
 // ---------- [draft-needed]: a draft posted in the chat ----------
 const FENCE = /```ui[ \t]*\n([\s\S]*?)```/g;
@@ -344,19 +381,14 @@ export function draftRoutes(api: Hono<Env>) {
   api.post(`${P}/works/:id{[0-9]+}/draft/action`, async (c) => {
     const d = draftOr404(c);
     if (!d) return problem(c, 404, "Not Found", "no such draft");
-    const want = (await body(c)).action, a = d.actions.find((x) => x.id === want);
+    const b = await body(c), a = d.actions.find((x) => x.id === b.action);
     if (!a) return problem(c, 400, "Bad Request", `action: one of ${d.actions.map((x) => x.id).join(", ")}`);
     try {
       if (d.status === "acting") throw new Refused(`${d.run?.label ?? "an action"} is still running`, 409, { current: d.status });
       editable(d);
-      flushEdits(d.id);   // the agent gets the edit line before the action, not after
-      const now = Date.now();
-      writeContent(d.id, { run: { action: a.id, label: a.label, note: null, at: now } });
-      const n = finish(d.id, "acting", "owner", a.label, ["content"], now);
-      const text = actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
-      sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
-      ownerPush(d.agent, { nonce, text, at: now });
-      return c.json({ draft: n });
+      const words = a.ask ? str(b.text, MAX_ASK) : null;
+      if (a.ask && !words) return problem(c, 400, "Bad Request", `text: ${a.ask}`);
+      return c.json({ draft: startAction(d, a, words) });
     } catch (e) { return fail(c, e); }
   });
   // Discard. Ending an ended draft answers it as it is.
@@ -393,7 +425,7 @@ export function draftRoutes(api: Hono<Env>) {
         const d = openDraft(who, b);
         return c.json({ id: d.id, chip: d.chip, status: d.status, rev: d.rev, next: "Reply with one line and this chip. Do not paste the list." });
       }
-      if (b.op === "track") return c.json({ ...trackWork(who, b), next: "Reply with one line and this chip." });
+      if (b.op === "track") { const t = trackWork(who, b); return c.json({ ...t, shows: panelShows(t.id), next: `Reply with one line and this chip. ${COPY_SHOWS}` }); }
       if (b.op === "link") return c.json(await linkWork(who, b));
       if (!["update", "get", "result", "close"].includes(String(b.op))) throw one("op", "enum", "op: open, update, get, result, close, track or link");
       const d = draftById(Number(b.id));
@@ -431,7 +463,9 @@ export function draftRoutes(api: Hono<Env>) {
         return c.json(agentAnswer(out));
       }
       if (op === "result") {
-        const st = b.state === "done" || b.state === "failed" ? b.state : null, act = d.actions.find((x) => x.id === b.action);
+        // the running action answers too: a kind's own route may start one the card does not list
+        const st = b.state === "done" || b.state === "failed" ? b.state : null, run = d.run && d.run.action === b.action ? { id: d.run.action, label: d.run.label } : null;
+        const act = run ?? d.actions.find((x) => x.id === b.action);
         if (!st || !act) throw bad([...(!act ? [{ path: "action", rule: "enum", message: `action: one of ${d.actions.map((x) => x.id).join(", ")}` }] : []), ...(!st ? [{ path: "state", rule: "enum", message: "state: done or failed" }] : [])]);
         const n = applyDraftOp(d, { set: Array.isArray(b.set) ? b.set : [] });
         writeContent(d.id, { content: { items: n.items, meta: d.meta, body: d.body }, run: { action: act.id, label: act.label, note: str(b.note, 300), at: Date.now() } });

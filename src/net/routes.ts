@@ -5,7 +5,7 @@ import { withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities } from "../core/capabilities";
 import { launchSpawn, type Runner } from "./spawnLaunch";
-import { checksResult, mayGrade, mayManage, maySpawn, rootRule, spawnLimit } from "./leads";
+import { checksResult, mayGrade, mayManage, maySpawn, rootRule, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig } from "./hierarchy";
 import { takeTrustNote } from "./launch";
 import { adoptApplyRoute, adoptFacts, adoptReportRoute } from "./adopt";
@@ -23,7 +23,7 @@ import { summarize as summarizeBg, enabled as bgSumEnabled } from "./bgsum";
 import { emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type AgentOrigin, type Snapshot, type Source } from "./store";
 import { pollOpened, pollClosed } from "./liveness";
 import { sent } from "./feed";
-import { clearActivity, setActivity } from "./activity";
+import { clearActivity, promptDropped, setActivity } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
@@ -35,16 +35,16 @@ import { toolImagePosted } from "./toolImages";
 import { realTmux, createdOf, hasSession, type Tmux } from "./windows";
 import { homeSession, isTerminal, paneAtHello, paneAtSpawn } from "./paneOf";
 import { canAssign, DIRECTOR_NAME, directorName, directorRow, guardProtected, isDirector, isLead, isScan, isSingleton, rolesAtStart } from "./roles";
-import { sameTeam, getTeam, addMember, leaveTeams, createTeam, gatePasses, leadGate, teamsOf, goalError, goneAgent } from "./teams";
+import { sameTeam, getTeam, addMember, leaveTeams, createTeam, updateTeam, liveAgent, gatePasses, leadGate, teamsOf, goalError, goneAgent } from "./teams";
 import { teamRoutes, sendTeam } from "./teamRoutes";
 import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
-import { approveProposal, listProposals, proposeRule, proposeSkill, rejectProposal } from "./proposals";
+import { approveProposal, lessonCaller, listProposals, proposeLesson, proposeRule, proposeSkill, rejectProposal } from "./proposals";
 import { RouteBlocked } from "./autoroute";
 import { planSpawn, type PlanInput } from "./placement";
 import { fromBody as launchFromBody, saveLaunch, touchSession } from "./launchRecord";
 import { readBrief } from "./briefFacts";
-import { confirmGrade, grade, recordJob } from "./scores";
+import { confirmGrade, grade, recordJob, scoreDb } from "./scores";
 import { finishAgent, handoverFor, isStanding, reviewList } from "./finish";
 import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
 import { prepareConfig, usesOwnDir } from "./agent-config";
@@ -109,7 +109,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|relate|split|assign))?|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|relate|split|assign))?|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -519,6 +519,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/owner-drop", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     if (typeof b.nonce === "string") sent.fail(a.name, b.nonce);
+    promptDropped(a.name);
     audit(`agent:${a.name}`, "agentnet.owner-drop", a.id, "ok", c.get("trace"));
     return c.body(null, 204);
   });
@@ -574,7 +575,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (out.lost) return problem(c, 409, "Conflict", `${to.name} is lost: its tmux session ended. Nothing stored. Respawn it.`, { state: "lost" });
     if (out.state === "gone") return problem(c, 410, "Gone", `${to.name} is gone; nothing stored`);
     // step 7b: an accepted done report finishes a non-standing agent in this request (finish.ts). A failed finish leaves the report and the agent.
-    let finished: Awaited<ReturnType<typeof finishAgent>> | null = null;
+    let finished: Awaited<ReturnType<typeof finishAgent>> = null;
     if (closes && job && b.state === "done" && a.kind !== "member" && !isStanding(a)) {
       try { finished = await finishAgent(a, { report: text, gotchas: b.gotchas, asksAtReport }); } catch { /* finishAgent told root */ }
     }
@@ -662,7 +663,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (open && isLead(target) && mayManage(a, target)) { // a busy lead: its second work goes to a copy of it (lead-layer spec 3.4), started by the launcher
       const cb: Record<string, unknown> = { copy_of: target.name, job: str(b.job) ?? goal, goal, goal_id: b.goal_id, brief: b.brief, launch: true };
       const x = applyCopy(a, cb); if ("error" in x) return problem(c, x.status, "Forbidden", x.error);
-      const no = maySpawn(a, cb, str(cb.project), readBrief(str(cb.brief) ?? undefined), x.type ?? undefined) ?? spawnLimit(a); if (no) return problem(c, no.status, no.status === 429 ? "Limit" : "Forbidden", no.error);
+      const no = maySpawn(a, cb, str(cb.project), readBrief(str(cb.brief) ?? undefined), x.type ?? undefined) ?? spawnLimit(a, await spawnReading()); if (no) return problem(c, no.status, no.status === 429 ? "Limit" : "Forbidden", no.error);
       const r = await launchSpawn(cb, launcher, isDirector(a) ? undefined : a.token_file ?? undefined);
       audit(`agent:${a.name}`, "agentnet.spawn.copy", String(cb.name), r.ok ? "ok" : "failed", c.get("trace"));
       return r.ok ? c.json({ agent: cb.name, copy_of: target.name, started: true, output: r.output }, 201) : problem(c, 502, "Not started", r.output || "the launcher failed");
@@ -946,7 +947,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!str(b.job)) return bad(c, "job needed");
     if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
     try {
-      const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a); // the same checks as /spawn, as reasons
+      const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a, await spawnReading()); // the same checks as /spawn, as reasons
       const rr = b.kind === "member" ? null : rootRule(b, p.project, brief, [p.brain?.name, p.role]), m = hierarchyConfig().leads.root_rule; // lead-layer spec 5: the rule that applied
       return c.json({ plan: { ...p, reasons: [...p.reasons, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null } });
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
@@ -959,16 +960,18 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (b.copy_of != null) { const x = applyCopy(a, b); if ("error" in x) return problem(c, x.status, x.status === 404 ? "Not Found" : "Forbidden", x.error); cp = x; }
     const early = maySpawn(a, b, str(b.project), readBrief(str(b.brief) ?? undefined)); if (early) return problem(c, early.status, early.status === 403 ? "Forbidden" : "Can't do that", early.error); // leads.ts; again below with the planned project
     if (isLead(a) && !b.boss) b.boss = a.name; // a lead's member reports to the lead (leads.ts refuses any other boss)
-    if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a); if (lim) return problem(c, lim.status, "Limit", lim.error); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
+    if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a, await spawnReading()); if (lim) return problem(c, lim.status, "Limit", lim.error); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
     try {
       const kind = b.kind === "member" ? "member" : "agent";
       if (kind === "agent") { const ge = goalError(b.goal); if (ge) return bad(c, ge); } // members (channel bots via agentnet-join) are exempt
       if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
       const plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
-      const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (plan ? spawnLimit(a) : null); // leads.ts: the matrix, then the limits
+      const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
+      const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (reading ? spawnLimit(a, reading) : null); // leads.ts: the matrix, then the limits
       if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : no.status === 429 ? "Limit" : "Can't do that", no.error);
       const rr = plan && isDirector(a) ? rootRule(b, plan.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), [cp?.type, plan.brain?.name, plan.role]) : null; // lead-layer spec 5: named in the answer; case 0 is a warning
+      if (plan && b.lead === true && !plan.team) return problem(c, 422, "Can't do that", "a lead needs a team: no product team could be made or joined for this lead"); // G536: a lead and its team go both ways
       const name = plan?.name ?? String(b.name ?? "");
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
@@ -983,8 +986,8 @@ export function agentnetRoutes(api: Hono<Env>) {
       const wt = cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // only when another of its family edits code in that repo
       const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: wt?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}) });
       const tm = plan?.team;
-      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members });
-      else if (tm && getTeam(tm.id)) addMember(tm.id, name); // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
+      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members, parent: tm.parent });
+      else if (tm && getTeam(tm.id)) { for (const m of new Set([tm.lead, ...tm.members, name])) if (m && liveAgent(m)) addMember(tm.id, m); if (tm.lead && getTeam(tm.id)!.lead !== tm.lead) updateTeam(tm.id, { lead: tm.lead }); } // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
@@ -1022,6 +1025,14 @@ export function agentnetRoutes(api: Hono<Env>) {
   };
   r.post("/propose-skill", propose("skill"));
   r.post("/propose-rule", propose("rule"));
+  r.post("/propose-lesson", async (c: Ctx) => { // root: a candidate lesson into a named brain file, theme from the brain's list (SPEC-brain-evals.md 15.4; root only, owner 9254)
+    const b = await body(c), caller = lessonCaller(c.get("agent"), b);
+    if ("error" in caller) return problem(c, caller.status, caller.status === 403 ? "Forbidden" : "Can't do that", caller.error);
+    let projects: string[] = []; try { projects = (scoreDb().query("SELECT DISTINCT project FROM job_scores WHERE project IS NOT NULL").all() as { project: string }[]).map((r) => r.project.split("/").pop() ?? "").filter(Boolean); } catch { /* no scores yet */ }
+    const out = proposeLesson(caller.who, b, { projects });
+    if ("error" in out) return problem(c, out.status, "Can't do that", out.error);
+    return c.json(out.ok, 201);
+  });
   r.get("/agent-lines", (c: Ctx) => { // root: one row per line (the panel reads /agentnet-panel/lines)
     if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
     return c.json({ lines: linesList() });
@@ -1127,5 +1138,5 @@ const whoOf = (a: AgentRow): Who => ({ id: a.id, name: lineName(a), gen: a.gen, 
 /** Spawn/plan body to planner input. Numbers may arrive as strings (query params). */
 const planInput = (b: Record<string, unknown>): PlanInput => {
   const n = (x: unknown) => { const v = typeof x === "string" && x.trim() ? Number(x) : x; return typeof v === "number" && Number.isFinite(v) ? v : undefined; };
-  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal), standing: b.standing === true, leadType: str(b.lead_type) };
+  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal), standing: b.standing === true, leadType: str(b.lead_type), lead: b.lead === true, product: str(b.product), copyOf: str(b.copy_of), unlike: str(b.unlike) };
 };

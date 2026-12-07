@@ -5,7 +5,11 @@ export interface Arm { version: string; lessons: string; arm: string; tasks: num
 export interface Effect { mean: number; floor: number | null }
 export interface Compared { verdict: string; time?: Effect | null; cost?: Effect | null; quality?: Effect | null }
 export interface Paired { tasks: number; needed: number; ready: boolean; base: Arm | null; lessons: Arm | null; savedPerJob: number | null; effect?: Compared | null }
-export interface BrainEval { name: string; smoke: boolean; arms: Arm[]; noiseBand: number | null; paired: Paired }
+/** One lesson of a brain; verdict and why come from scripts/evals/decide.ts, a kept lesson has no verdict. */
+export interface Lesson { id: string; text: string; theme: string; origin: string | null; status: string; verdict: string | null; why: string }
+/** Spec 15.4: a batch is due at 5 new candidates since the last batch, or when the brain version changed. */
+export interface Due { due: boolean; why: string }
+export interface BrainEval { name: string; smoke: boolean; arms: Arm[]; noiseBand: number | null; paired: Paired; lessons?: Lesson[]; due?: Due }
 export interface Exam { id: string; brain: string; kind: string; status: string; project: string; what: string; steps: string[]; checks: number; proof: boolean }
 export interface Cell { brain: string; task: string; arm: string; tries: number; pass: number; costMean: number; costMedian: number | null; timeMs: number | null; quality: number | null }
 export interface SysBrain { brain: string; pairedTasks: number; needed: number; ready: boolean; baseUsd: number | null; lessonsUsd: number | null; jobs: number; savedUsd: number | null }
@@ -62,6 +66,10 @@ export function plot(values: (number | null)[], labels: string[], top: number, t
     band: noise != null && first != null ? { y: y(first * (1 + noise)), h: Math.max(2, y(Math.max(0, first * (1 - noise))) - y(first * (1 + noise))) } : null,
   };
 }
+
+/** A decide.ts verdict in plain words: keep, remove, one more batch, none (the exam cannot judge yet). */
+const LESSON_VERDICT: Record<string, string> = { keep: "Keep", remove: "Remove", "one more batch": "One more batch", none: "No verdict" };
+export const lessonVerdict = (v: string | null) => (v == null ? "–" : LESSON_VERDICT[v] ?? v);
 
 // ---------- the tiles and the exam columns (canvas "Evals") ----------
 const VERDICT: Record<string, string> = { "no effect": "No clear effect", better: "Better with lessons", worse: "Worse with lessons", underpowered: "Too few runs", "no noise floor": "No noise floor" };

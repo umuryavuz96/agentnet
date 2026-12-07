@@ -2,14 +2,15 @@
 // session's MCP servers and posts the card here; the chat feed puts the card on the item that has the link, waiting a
 // moment for a read that runs, so the chip shows filled the first time. A link whose chat has no card (its agent is gone
 // or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
-// In memory only: cards hold what one sign-in can see, and a restart reads them again. Only links that appear in a chat
-// are ever asked about.
-import { CARD_EXTRAS } from "../../plugin/hooks/providers";
+// A card (or a miss) is also a row of link_cards until its time ends, so a restart keeps it. Cards hold what one sign-in
+// can see: only the cleaned card is stored. Only links that appear in a chat are ever asked about.
+import { CARD_EXTRAS, setSiteHosts } from "../../plugin/hooks/providers";
 import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
-import { db } from "../core/db";
+import { db, schema } from "../core/db";
 import { redactText } from "./bgsum";
 import type { FeedItem } from "./feed";
 import { polledLately } from "./liveness";
+import { SOURCES } from "./sources/index";
 
 /** The longest anyone waits for a card: the plugin's own limit and the way there and back. */
 const WAIT_MS = LOOKUP_MS + 500;
@@ -19,10 +20,12 @@ const MISS_MS = 60_000;
 const GRACE_MS = 300, FRESH_ITEM_MS = 5_000;
 const KEPT_MAX = 500, SEEN_MAX = 5_000, LIST_MAX = 20;
 
+schema("CREATE TABLE IF NOT EXISTS link_cards (key TEXT PRIMARY KEY, card TEXT, until INTEGER)"); // card NULL: a miss; "false": a source has no such thing
+
 const capable = new Map<string, string>(); // agent name -> id, of the plugins that said hello with caps "links"
 const servers = new Map<string, string[]>(); // agent name -> its connected link servers
 const asks = new Map<string, Set<string>>(); // agent name -> addresses its next poll carries
-const cards = new Map<string, { card: Card | null; until: number }>(); // by item
+const cards = new Map<string, { card: Card | null | false; until: number }>(); // by item
 const reading = new Map<string, { done: Promise<void>; settle: () => void }>(); // by item
 const seen = new Set<string>(); // items of links met in a chat
 let waker: (name: string) => void = () => {};
@@ -41,11 +44,25 @@ export function linkTake(name: string): string[] | null {
   return urls.length ? urls : null;
 }
 
-const fresh = (key: string, now = Date.now()) => { const c = cards.get(key); return c && c.until > now ? c : undefined; };
-function keep(key: string, card: Card | null, until: number) {
-  cards.delete(key); cards.set(key, { card, until });
+function hold(key: string, c: { card: Card | null | false; until: number }) {
+  cards.delete(key); cards.set(key, c);
   if (cards.size > KEPT_MAX) cards.delete(cards.keys().next().value!);
 }
+function fresh(key: string, now = Date.now()) {
+  let c = cards.get(key);
+  if (!c) {
+    const row = db().query("SELECT card, until FROM link_cards WHERE key = ?").get(key) as { card: string | null; until: number } | null;
+    if (row) hold(key, (c = { card: row.card ? (JSON.parse(row.card) as Card | false) : null, until: row.until }));
+  }
+  if (!c || c.until > now) return c;
+  drop(key);
+}
+function keep(key: string, card: Card | null | false, until: number) {
+  hold(key, { card, until });
+  db().run("DELETE FROM link_cards WHERE until <= ?", [Date.now()]);
+  db().run("INSERT OR REPLACE INTO link_cards (key, card, until) VALUES (?, ?, ?)", [key, card === null ? null : JSON.stringify(card), until]);
+}
+function drop(key: string) { cards.delete(key); db().run("DELETE FROM link_cards WHERE key = ?", [key]); }
 function saw(key: string) { seen.add(key); if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value!); }
 /** Says that a read of this item runs; it settles with its card, or by itself after the longest wait. */
 function expect(key: string) {
@@ -67,7 +84,7 @@ function cleanCard(raw: unknown): Card | null {
   const word = (v: unknown, max: number) => (typeof v === "string" ? redactText(v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max) : "");
   const title = word(c.title, 200), status = word(c.status, 40), owner = word(c.owner, 80);
   // the extra words (a ticket's type, priority, ...); a picture address must be https, the page only ever asks the service for it
-  const more = Object.fromEntries(CARD_EXTRAS.map((k) => [k, k === "avatar" ? (typeof c[k] === "string" && /^https:\/\/[^\s]{1,480}$/.test(c[k] as string) ? c[k] : "") : word(c[k], k === "parent" ? 120 : 80)]).filter(([, v]) => v));
+  const more = Object.fromEntries(CARD_EXTRAS.map((k) => [k, k === "avatar" ? (typeof c[k] === "string" && /^https:\/\/[^\s]{1,480}$/.test(c[k] as string) ? c[k] : "") : word(c[k], k === "comment" ? 200 : k === "parent" ? 120 : 80)]).filter(([, v]) => v));
   return title ? { title, ...(status ? { status } : {}), ...(owner ? { owner } : {}), ...more } : null;
 }
 const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, LIST_MAX) : []);
@@ -91,7 +108,7 @@ export function linkPosted(name: string, raw: unknown, now = Date.now()) {
     const ref = typeof url === "string" ? itemOf(url) : null;
     if (!ref) continue;
     saw(ref.key);
-    if (!fresh(ref.key, now)?.card) { cards.delete(ref.key); expect(ref.key); }
+    if (!fresh(ref.key, now)?.card) { drop(ref.key); expect(ref.key); }
   }
   for (const m of list(b.misses) as { url?: unknown; why?: unknown }[]) {
     const url = typeof m?.url === "string" ? m.url.slice(0, 300) : "", why = list(m?.why).filter((w): w is string => typeof w === "string").map((w) => redactText(w).slice(0, 300));
@@ -112,6 +129,8 @@ export function keptCard(url: string, now = Date.now()): Card | undefined {
   const ref = itemOf(url);
   return (ref && fresh(ref.key, now)?.card) || undefined;
 }
+/** True while a source's word stands that it has no such thing. */
+export const keptMissing = (url: string, now = Date.now()) => { const ref = itemOf(url); return !!ref && fresh(ref.key, now)?.card === false; };
 /** How long the kept card of an address stays good, in ms. */
 export const keptFor = (url: string, now = Date.now()) => { const ref = itemOf(url); return Math.max(0, ((ref && fresh(ref.key, now)?.until) || now) - now); };
 
@@ -147,13 +166,37 @@ function inChat(url: string, key: string) {
   if (seen.has(key)) return true;
   try { return !!db().query("SELECT 1 FROM messages WHERE instr(body, ?) > 0 LIMIT 1").get(url); } catch { return false; }
 }
-/** The card of an address a chat shows: the one kept, else read now by the chat's agent or another that can. */
+/** The self-hosted sites the settings name: registers their hosts here and answers what the page needs to do the same. */
+export async function linkSites(): Promise<{ hosts: { provider: string; host: string }[]; keys: Record<string, string> }> {
+  const found = await Promise.all(SOURCES.map(async (s) => { const site = s.provider && s.site ? await s.site() : null; return site ? { provider: s.provider!, ...site } : null; }));
+  const sites = found.filter((s) => s !== null);
+  const hosts = sites.map((s) => ({ provider: s.provider, host: s.host }));
+  setSiteHosts(hosts);
+  return { hosts, keys: Object.assign({}, ...sites.map((s) => s.keys)) };
+}
+
+/** A read by a source of the service itself, with the service's own settings. */
+function sourceRead(url: string, ref: ItemRef, card: (read: Record<string, string>) => Promise<unknown>) {
+  const r = expect(ref.key);
+  card(ref.id).then(
+    (c) => { const kept = c === false ? false : cleanCard(c); keep(ref.key, kept, Date.now() + (kept ? KEEP_MS : MISS_MS)); },
+    (e: Error) => { keep(ref.key, null, Date.now() + MISS_MS); missSink(`[link-card] no card for ${url}: ${redactText(e.message).slice(0, 300)}`); },
+  ).finally(() => r.settle());
+  return r;
+}
+
+/** The card of an address a chat shows: the one kept, else read now by a source that can, or by the chat's agent or another. */
 export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Promise<Card | null> {
   const ref = itemOf(url);
-  if (!ref || !inChat(url, ref.key)) return null;
+  if (!ref) return null;
+  // a source reads with the owner's own settings, and a bare key's address is in no text: only an agent's sign-in needs `inChat`
+  const source = SOURCES.find((s) => s.provider === ref.provider && s.card);
+  if (!source && !inChat(url, ref.key)) return null;
   const kept = fresh(ref.key);
-  if (kept) return kept.card;
+  if (kept) return kept.card || null;
   let r = reading.get(ref.key);
+  if (!r && source) r = sourceRead(url, ref, (read) => source.card!(read));
+  if (source) { await until(r!.done, waitMs); return fresh(ref.key)?.card || null; }
   if (!r) {
     const who = [agent, ...capable.keys()].find((n) => can(n, ref.provider) && polledLately(capable.get(n)!));
     if (!who) {
@@ -167,8 +210,10 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
   }
   await until(r.done, waitMs);
   if (!fresh(ref.key)) { keep(ref.key, null, Date.now() + MISS_MS); r.settle(); }
-  return fresh(ref.key)?.card ?? null;
+  return fresh(ref.key)?.card || null;
 }
 
+/** Tests only: what a restart of the service forgets. */
+export function linksRestart() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); }
 /** Tests only. */
-export function linksReset() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); }
+export function linksReset() { linksRestart(); db().run("DELETE FROM link_cards"); }

@@ -90,10 +90,10 @@ onMounted(() => {
 });
 onBeforeUnmount(() => { ro?.disconnect(); for (const el of chips) render(null, el); chips.clear(); });
 
-const focus = ref<{ path: string; lines?: string; origin: { x: number; y: number; w: number; h: number } } | null>(null);
+const focus = ref<{ path: string; lines?: string; dir?: boolean; origin: { x: number; y: number; w: number; h: number } } | null>(null);
 async function onClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
-  const chip = t.closest<HTMLElement>("[data-path]"), ref0 = chip ? parsePathRef(chip.dataset.path ?? "") : null;
+  const chip = t.closest<HTMLElement>("[data-path]"), ref0 = !chip ? null : chip.dataset.dir !== undefined ? { path: chip.title.replace(/(?<=.)\/$/, ""), dir: true } : parsePathRef(chip.dataset.path ?? "");
   if (chip && ref0 && props.from) { const r = chip.getBoundingClientRect(); focus.value = { ...ref0, origin: { x: r.left, y: r.top, w: r.width, h: r.height } }; return; }
   const more = t.closest<HTMLButtonElement>(".md-more");
   if (more) {
@@ -129,7 +129,7 @@ async function onClick(e: MouseEvent) {
         </template>
       </div>
     </div>
-    <FocusView v-if="focus" :path="focus.path" :lines="focus.lines" :from="from" :origin="focus.origin" @close="focus = null" />
+    <FocusView v-if="focus" :path="focus.path" :lines="focus.lines" :dir="focus.dir" :from="from" :origin="focus.origin" @close="focus = null" />
     <button v-if="long" type="button" class="cb-more" :aria-expanded="open" @click="emit('toggle')">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="14" /></button>
   </div>
 </template>

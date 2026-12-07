@@ -13,6 +13,7 @@ Add one: put `connector-<key>.svg` here and list its source below.
 | connector-chrome.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/googlechrome.svg | CC0-1.0 (Simple Icons) |
 | connector-notion.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/notion.svg | CC0-1.0 (Simple Icons) |
 | connector-linear.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/linear.svg | CC0-1.0 (Simple Icons) |
+| connector-plane.svg | drawn for this repository: a plain mark of squares, not the vendor's artwork | MIT (this repository) |
 | connector-jira.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/jira.svg | CC0-1.0 (Simple Icons) |
 | connector-atlassian.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/atlassian.svg | CC0-1.0 (Simple Icons) |
 | connector-figma.svg | https://cdn.jsdelivr.net/npm/simple-icons@16.38.1/icons/figma.svg | CC0-1.0 (Simple Icons) |

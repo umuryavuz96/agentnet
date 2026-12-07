@@ -47,7 +47,7 @@ describe("the chat guide", () => {
       ["#8931, step 1.2, job 14, PR #12, `839475a`", "cx-ref"], ["`web/src/a.ts:47`", "cx-pq"], ["```ts title=web/src/a.ts:30\nx\n```", "cx-num"], ["```diff\n+a\n-b\n```", "cx-add"],
       ["https://github.com/o/r/pull/12", 'data-repo="o/r"'], ["[ABC-123](https://example.atlassian.net/browse/ABC-123)", 'href="https://example.atlassian.net/browse/ABC-123"'],
     ] as const) expect(mdParse(write)).toContain(drawn);
-    for (const said of [":ok[", ":val[", ":tag[", ":key[", ":warn[", ":bad[", ":info[", ":skip[", ":mark[", "==One thing needs you.==", "[!OK]", "ts title=", "```diff", "https://github.com/<owner>/<repo>/pull/<n>", "[ABC-123](https://example.atlassian.net/browse/ABC-123)", "AskUserQuestion"]) expect(guide).toContain(said);
+    for (const said of [":ok[", ":val[", ":tag[", ":key[", ":warn[", ":bad[", ":info[", ":skip[", ":mark[", "==One thing needs you.==", "[!OK]", "ts title=", "```diff", "https://github.com/<owner>/<repo>/pull/<n>", ":ticket[", "[ABC-123 Title](https://example.atlassian.net/browse/ABC-123)", "AskUserQuestion"]) expect(guide).toContain(said);
   });
   test("parts for people who work on the chat are left out, and the desktop bundle carries the files", () => {
     for (const t of ["guide:skip", "guide:end", "## Where it lives", "web/src/chatMarkers.ts", "/v1/panel/agents"]) expect(guide).not.toContain(t);
@@ -62,6 +62,8 @@ describe("the chat guide", () => {
     const body = src.slice(src.indexOf("export function parseBlock"), src.indexOf("export function parseFence"));
     expect([...body.matchAll(/case "([a-z-]+)":/g)].map((x) => x[1]!).sort()).toEqual(blockIds().sort());
     const tones = /const TONES = "([^"]+)"/.exec(readFileSync(join(import.meta.dir, "chatMarkers.ts"), "utf8"))![1]!.split("|");
+    // `:ticket` is drawn by md.ts, which knows the chat's ticket addresses
+    tones.push("ticket");
     const marks = new Set([...markerIds(), ":warn", ":bad", ":info", ":skip"].map((x) => x.replace(/^:/, "")));
     expect(tones.sort()).toEqual([...new Set([...markerIds(), "warn", "bad", "info", "skip"])].sort());
     expect(marks.size).toBeGreaterThan(0);

@@ -129,7 +129,7 @@ describe("store and routes", () => {
     const r = await call("builder", "POST", "/agentnet/works/graph", { work, graph: plan });
     off();
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ work, rev: 1 });
+    expect(await r.json()).toMatchObject({ work, rev: 1 });
     expect(events).toEqual([["graph"]]);
   });
 

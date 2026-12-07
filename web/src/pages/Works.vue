@@ -15,7 +15,7 @@ import { toolOf } from "../works/tool";
 import { dismiss, openWork, shownKey, shownWork } from "../works/panel";
 import { bindTriage, loadTriage, triage } from "../works/goalPanel";
 import { toast } from "../ui/api";
-import { goalKey, goals, loadGoals, rowAgents, rowCounts, rowId, ticketRows, workRows, type GoalRow, type ListRow } from "../works/goals";
+import { goalKey, goals, loadGoals, rowAgents, rowCounts, rowId, ticketRows, ticketWorks, workRows, type GoalRow, type ListRow } from "../works/goals";
 
 const FOLD = 3; // done rows shown before "Show N more" (board)
 const FILTERS: [WorkFilter, string][] = [["all", "All"], ["active", "Active"], ["paused", "Paused"], ["done", "Done"]];
@@ -27,7 +27,7 @@ const counts = computed(() => rowCounts(works.list, goals.list));
 const groups = computed(() => workRows(works.list, goals.list, q.value, filter.value).filter((g) => g.list.length || filter.value !== "all"));
 // the panel's address value of a row: a work id, or g<n> for a goal
 const rowKey = (r: ListRow) => (r.kind === "goal" ? goalKey(r.g.id) : r.w.id);
-const isOpen = (r: ListRow) => (r.kind === "goal" ? shownKey.value === goalKey(r.g.id) : open.value === r.w.id);
+const isOpen = (r: ListRow) => (!!r.g && shownKey.value === goalKey(r.g.id)) || (r.kind === "work" && open.value === r.w.id);
 // done folds only beside the other groups, with no search, and never over the open row
 const folded = (g: { id: string; list: ListRow[] }) =>
   g.id === "done" && filter.value === "all" && !q.value.trim() && !unfold.value && g.list.length > FOLD && !g.list.slice(FOLD).some(isOpen);
@@ -48,10 +48,14 @@ const readLine = computed(() => foot.value.note ?? (works.readAt ? `Read at ${la
 const kids = (r: ListRow) => ticketRows(r, goals.list);
 const pct = (s: { done: number; total: number } | null | undefined) => (s && s.total ? Math.round((s.done / s.total) * 100) : 0);
 const kidTone = (t: GoalRow) => (t.status === "done" ? "on" : t.status === "stuck" ? "bad" : t.ticket?.queued ? "pend" : "muted");
-const kidOpen = (t: GoalRow) => shownKey.value === goalKey(t.id);
-const lead = (r: ListRow, a: string) => r.kind === "goal" && !!r.g.agents?.find((x) => x.name === a && x.lead);
-const copy = (r: ListRow, a: string) => r.kind === "goal" && !!r.g.agents?.find((x) => x.name === a && x.copyOf);
-const nAgents = (r: ListRow) => (r.kind === "goal" && r.g.agents?.some((a) => a.lead) ? 4 : 2);
+// a ticket with a tracked work: its child row is that work's one row, so it opens the work and shows its key, open count and percent
+const kidWorks = computed(() => ticketWorks(works.list, goals.list));
+const kidWork = (t: GoalRow) => kidWorks.value.get(t.id);
+const kidOpen = (t: GoalRow) => shownKey.value === goalKey(t.id) || (!!kidWork(t) && open.value === kidWork(t)!.id);
+const pickKid = (t: GoalRow) => openWork(kidWork(t)?.id ?? goalKey(t.id));
+const lead = (r: ListRow, a: string) => !!r.g?.agents?.find((x) => x.name === a && x.lead);
+const copy = (r: ListRow, a: string) => !!r.g?.agents?.find((x) => x.name === a && x.copyOf);
+const nAgents = (r: ListRow) => (r.g?.agents?.some((a) => a.lead) ? 4 : 2);
 
 // root's triage list (work-id spec 4.4): index rows born with no work; one click binds a row to the G<n> typed beside it
 const bindTo = ref<Record<number, string>>({});
@@ -121,7 +125,7 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
                   <span class="wk-t">{{ lastWord(rowLast(r)) }}</span>
                 </div>
                 <div v-for="t in kids(r)" :key="`t${t.id}`" class="sx-r wk-r wk-kid" :class="{ cur: kidOpen(t) }" role="button" tabindex="0" :aria-current="kidOpen(t) || undefined" :data-goal="t.id" :data-ticket-of="r.kind === 'goal' ? r.g.id : undefined"
-                     @click="openWork(goalKey(t.id))" @keydown.enter.self.prevent="openWork(goalKey(t.id))" @keydown.space.self.prevent="openWork(goalKey(t.id))">
+                     @click="pickKid(t)" @keydown.enter.self.prevent="pickKid(t)" @keydown.space.self.prevent="pickKid(t)">
                   <span class="wk-id">G{{ t.id }}</span>
                   <div class="wk-m">
                     <b>{{ t.title }}</b>
@@ -131,9 +135,12 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
                       <span v-if="t.ticket?.steps" class="wk-sb" :aria-label="`${t.ticket.steps.done} of ${t.ticket.steps.total} steps`"><span class="wk-bar" aria-hidden="true"><b :style="{ width: pct(t.ticket.steps) + '%' }" /></span>{{ t.ticket.steps.done }}/{{ t.ticket.steps.total }}</span>
                       <span v-if="t.ticket?.branch" class="mono wk-br">{{ t.ticket.branch }}</span>
                       <span v-if="t.ticket?.queued" class="wk-q-l">queued: {{ t.ticket.queued }}</span>
+                      <Chip v-if="kidWork(t) && workKey(kidWork(t)!)" tone="ref" :logo="logo(kidWork(t)!)" :text="workKey(kidWork(t)!)!" />
                     </div>
                   </div>
-                  <span class="wk-n" /><span class="wk-p" /><span class="wk-t">{{ lastWord(t.updated_at) }}</span>
+                  <span class="wk-n" :aria-label="kidWork(t)?.chip.questions ? `${kidWork(t)!.chip.questions} open questions` : undefined"><template v-if="kidWork(t)?.chip.questions"><i class="wk-dot" />{{ kidWork(t)!.chip.questions }}</template></span>
+                  <span class="wk-p" :aria-label="kidWork(t)?.chip.percent == null ? undefined : `${Math.round(kidWork(t)!.chip.percent!)} percent built`"><template v-if="kidWork(t)?.chip.percent != null"><svg class="wk-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="tk" cx="8" cy="8" r="6" /><circle class="vl" cx="8" cy="8" r="6" pathLength="100" :stroke-dasharray="`${Math.round(kidWork(t)!.chip.percent!)} 100`" /></svg>{{ Math.round(kidWork(t)!.chip.percent!) }} %</template></span>
+                  <span class="wk-t">{{ lastWord(t.updated_at) }}</span>
                 </div>
                 </template>
                 <button v-if="folded(g)" type="button" class="sx-r wk-more" @click="unfold = true">Show {{ g.list.length - FOLD }} more<Icon name="chevron-down" :size="14" /></button>

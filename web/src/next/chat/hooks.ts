@@ -28,6 +28,16 @@ export function hookNames(names: readonly string[]): string {
   if (names.length < 2) return names[0] ?? "A hook";
   return `${names[0]} and ${names[1]}${names.length > 2 ? ` +${names.length - 2}` : ""}`;
 }
+/** The short form of the same: "Prompt triage +5". */
+export function hookShort(names: readonly string[]): string {
+  return `${names[0] ?? "A hook"}${names.length > 1 ? ` +${names.length - 1}` : ""}`;
+}
+/** The list where it fits `room` characters, else the short form. */
+export const fitNames = (list: string, short: string, room: number): string => (list.length <= room ? list : short);
+/** Characters a hook line holds at its narrow width: the map card and the chat's working line. */
+export const LINE_ROOM = 36;
+/** The one name a line says for its hooks: the list where it fits, else the short form. */
+export const lineNames = (names: readonly string[]): string => fitNames(hookNames(names), hookShort(names), LINE_ROOM);
 export const aroundTool = (event: string): boolean => event === "PreToolUse" || event === "PostToolUse" || event === "PostToolUseFailure" || event === "PermissionRequest";
 const WHEN: Record<string, string> = {
   SessionStart: "at session start", UserPromptSubmit: "before your message", Stop: "after the reply", SubagentStop: "after a subagent", PreCompact: "before compaction",
@@ -49,25 +59,26 @@ export function blockTitle(b: HookBlock): string {
 }
 
 /** What the server says about an agent's hooks for its map card: one runs, or one said no. */
-export interface MapHook { live?: HookLive & { since: number }; block?: { name: string; reason: string; since: number } }
+export interface MapHook { live?: HookLive & { since: number; /** a taken prompt: said at once */ turn?: true }; block?: { name: string; reason: string; since: number } }
 export type CardTone = "hook" | "slow" | "bad" | "dim";
 export interface HookCard {
   /** the card's state word and its tone */ word: string; tone: CardTone; /** a red ring around the card */ alert: boolean;
-  /** the action line, and its tone */ line: string; lineTone: CardTone; time?: string; /** a tool hook: the chip beside the line */ chip?: { name: string; time: string; tone: CardTone };
+  /** the action line, and its tone */ line: string; lineTone: CardTone; time?: string; /** a tool hook: the chip beside the line */ chip?: { name: string; short: string; all: string; time: string; tone: CardTone };
+  /** a hook line: its short form where the line does not fit, and every name for the tooltip */ short?: string; all?: string;
   /** the bar at the card's foot, 0 to 1 */ bar?: number;
 }
 /** The card of an agent whose hook runs or has said no; null: the card stays as it is. */
 export function hookCard(h: MapHook | undefined, now: number): HookCard | null {
   const live = h?.live;
-  if (live && now - live.since >= SHOW_MS) {
-    const ms = now - live.since, p = pace(ms, live.usualMs), tone: CardTone = p === "ok" ? "hook" : p === "slow" ? "slow" : "bad";
-    const name = hookNames(live.names), after = live.event === "Stop";
+  if (live && (live.turn || now - live.since >= SHOW_MS)) {
+    const ms = Math.max(0, now - live.since), p = pace(ms, live.usualMs), tone: CardTone = p === "ok" ? "hook" : p === "slow" ? "slow" : "bad";
+    const name = hookNames(live.names), short = hookShort(live.names), all = live.names.join(", "), after = live.event === "Stop";
     const word = p === "stuck" ? "Hook may be stuck" : p === "slow" ? "Hook is slow" : after ? "Finishing" : "Waiting on a hook";
     const time = p === "ok" ? runText(ms) : `${runText(ms)}, usually ${tookText(live.usualMs!)}`;
     const bar = live.usualMs === undefined ? undefined : share(ms, live.usualMs);
     const base = { word, tone: after && p === "ok" ? "dim" as const : tone, alert: p === "stuck", bar };
-    if (aroundTool(live.event) && live.tool) return { ...base, line: `Running ${live.tool.startsWith("mcp__") ? live.tool.split("__").at(-1) : live.tool}`, lineTone: "dim", chip: { name, time: runText(ms), tone } };
-    return { ...base, line: name, lineTone: after && p === "ok" ? "dim" : tone, time };
+    if (aroundTool(live.event) && live.tool) return { ...base, line: `Running ${live.tool.startsWith("mcp__") ? live.tool.split("__").at(-1) : live.tool}`, lineTone: "dim", chip: { name, short, all, time: runText(ms), tone } };
+    return { ...base, line: name, short, all, lineTone: after && p === "ok" ? "dim" : tone, time };
   }
   const no = h?.block;
   if (!no) return null;

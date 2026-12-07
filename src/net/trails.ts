@@ -3,9 +3,11 @@
 // (b) Entire checkpoints (refs/entire/checkpoints/*, local only) plus Entire sessions that never got a commit.
 // Only prompts, file paths, ids and agent-written notes are indexed: no transcripts, no tool outputs.
 // Reindex is lazy and incremental (on search, at most every REINDEX_MS), so no cron or daemon is needed.
+// It runs on the service's one thread, in slices of SLICE_MS with a turn of the loop between them (G648).
 // Design: docs/research/trail-tools-vetting.md, root approval agentnet #115 ("go fts5"), auto-inject #116.
+import { slowSql } from "../core/slowLog";
 import { Database } from "bun:sqlite";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { ROOT } from "../core/config";
@@ -20,7 +22,7 @@ export interface Decision { chosen: string; rejected?: string; why?: string }
 export interface NoteFields { goal?: string; decisions?: (Decision | string)[] | string; files?: string[] | string; gotchas?: string[] | string; result?: string }
 
 const HOME = homedir();
-const INDEX_VERSION = "5", REINDEX_MS = 60_000, PROMPT_MAX = 600, OUT_MAX = 1500, MAX_HITS = 3;
+const INDEX_VERSION = "5", REINDEX_MS = 60_000, SLICE_MS = 25, HEAD_BYTES = 200_000, PROMPT_MAX = 600, OUT_MAX = 1500, MAX_HITS = 3;
 const STOP = new Set("the and for with that this from into your you are was were have has had not but all any can our out via per its it's then than them they what when where which who why how let get got also just only more most some such each very will would should could about after before over under onto off".split(" "));
 
 export const trailsDir = () => join(ROOT, "trails");
@@ -39,12 +41,14 @@ export function trailConfig(): TrailConfig {
 }
 
 let handle: Database | null = null, lastIndex = 0;
+/** The run in progress, and the one forced run that waits behind it. */
+let running: Promise<void> | null = null, queued: Promise<void> | null = null;
 /** Tests point this at :memory:. */
-export function useTrailDb(d: Database | null) { handle = d; lastIndex = 0; if (d) init(d); }
+export function useTrailDb(d: Database | null) { handle = d; lastIndex = 0; running = queued = null; if (d) init(d); }
 function tdb(): Database {
   if (handle) return handle;
   mkdirSync(join(ROOT, "data"), { recursive: true });
-  handle = new Database(dbFile(), { create: true }); init(handle); return handle;
+  handle = slowSql(new Database(dbFile(), { create: true })); init(handle); return handle;
 }
 function init(d: Database) {
   d.run("PRAGMA journal_mode = WAL");
@@ -122,8 +126,10 @@ export function notesOfJob(agentId: string, job: number): { id: string; task: st
 }
 /** Settle and regrade: the reward of every note the job wrote. Returns how many notes it set. */
 export function setNoteReward(agentId: string, job: number, reward: number | null): number {
-  try { reindex(noResolver, true); } catch { /* the notes written by writeNote are indexed already */ }
-  return tdb().run("UPDATE note_meta SET reward = ? WHERE agent_id = ? AND job_id = ?", [reward, agentId, job]).changes;
+  const set = () => tdb().run("UPDATE note_meta SET reward = ? WHERE agent_id = ? AND job_id = ?", [reward, agentId, job]).changes;
+  const changed = set(); // writeNote indexed its notes already
+  void reindex(noResolver, true).then(set).catch(() => { /* a note from outside writeNote waits for the next regrade */ });
+  return changed;
 }
 /** Notes with a reward rank higher or lower: bm25 x (1 + 0.15 x (reward - 3)), between x0.7 and x1.3. */
 export const rewardFactor = (r: number | null | undefined) => r == null ? 1 : Math.max(0.7, Math.min(1.3, 1 + 0.15 * (r - 3)));
@@ -137,6 +143,8 @@ export function cleanPrompt(p: string) {
   return p.split("\n").map((l) => { const m = /^#\d+ \[[a-z]+\] [a-z0-9@-]+: "(.*)"$/.exec(l.trim()); return m ? m[1]! : NOISE.some((r) => r.test(l.trim())) ? "" : l.replace(/^\s*You are [a-z0-9-]+(?: for [^.]+)?\.\s*Boss: [a-z0-9-]+\.\s*(?:Teammates?: [^.]*\.\s*)?(?:Job:\s*)?/i, ""); }).filter((l) => l.trim()).join("\n");
 }
 const git = (repo: string, ...args: string[]) => { const r = Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? r.stdout.toString() : ""; };
+/** For the commands that read a whole history: the loop turns while git works. */
+const gitLong = async (repo: string, ...args: string[]) => { const p = Bun.spawn(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "ignore" }); const out = await new Response(p.stdout).text(); return (await p.exited) === 0 ? out : ""; };
 const jsonOr = <T>(s: string, d: T): T => { try { return JSON.parse(s) as T; } catch { return d; } };
 /** Who did a piece of work. `session`: Entire / Claude session id → agentnet agent. `commit`: the agent that ran `git commit`
  *  in this repo right at the commit time, else the one that edited most of its files in the 24 h before (agentnet event log).
@@ -163,20 +171,28 @@ function readCp(repo: string, ref: string, sha: string): Cp {
 function workTrailer(repo: string, sha: string, values: string) {
   for (const m of values.matchAll(/\bG(\d+)\b/g)) try { if (mainDb().query("SELECT 1 FROM owner_goals WHERE id = ?").get(Number(m[1]))) bindArtifact("commit", { repo, sha }, { goal: Number(m[1]) }, "trailer"); } catch { /* no main db or no such commit */ }
 }
-function indexRepo(d: Database, repo: string, r: Resolver) {
+/** `each` over every item, in transactions of SLICE_MS with a turn of the loop between them. No transaction is open across an await.
+ *  Stops when a test swaps the database. */
+async function sliced<T>(d: Database, items: T[], each: (x: T) => void) {
+  for (let i = 0; i < items.length && handle === d;) {
+    d.transaction(() => { const end = performance.now() + SLICE_MS; do each(items[i++]!); while (i < items.length && performance.now() < end); })();
+    await new Promise((turn) => setImmediate(turn));
+  }
+}
+async function indexRepo(d: Database, repo: string, r: Resolver) {
   if (!existsSync(join(repo, ".git"))) return;
-  const refs = new Map(git(repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/entire/checkpoints/").trim().split("\n").filter(Boolean)
+  const refs = new Map((await gitLong(repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/entire/checkpoints/")).trim().split("\n").filter(Boolean)
     .map((l) => { const [sha, ref] = l.split(" "); return [ref!.split("/").pop()!, { sha: sha!, ref: ref! }] as const; }));
   const cps = new Map<string, Cp>(), cpOf = (id: string) => { const x = refs.get(id); if (!x) return null; if (!cps.has(id)) cps.set(id, readCp(repo, x.ref, x.sha)); return cps.get(id)!; };
   const sessionsWithCp = new Set<string>(), usedCp = new Set<string>();
   // 1. Git history: one doc per commit on any branch. Title = commit subject; body = message + the checkpoint prompt.
-  const log = git(repo, "log", "--branches", "-n", String(COMMITS_MAX), "--name-only", "--format=%x1e%h%x1f%ct%x1f%s%x1f%b%x1f%(trailers:key=Entire-Checkpoint,valueonly,separator=%x2C)%x1f%H%x1f%(trailers:key=Work,valueonly,separator=%x2C)%x1f");
-  for (const rec of log.split("\x1e").slice(1)) {
+  const log = await gitLong(repo, "log", "--branches", "-n", String(COMMITS_MAX), "--name-only", "--format=%x1e%h%x1f%ct%x1f%s%x1f%b%x1f%(trailers:key=Entire-Checkpoint,valueonly,separator=%x2C)%x1f%H%x1f%(trailers:key=Work,valueonly,separator=%x2C)%x1f");
+  await sliced(d, log.split("\x1e").slice(1), (rec) => {
     const [h, ct, subject, rawBody, trailers, full, work, rest] = rec.split("\x1f") as [string, string, string, string, string, string, string, string];
     const cpIds = trailers.split(",").map((x) => x.trim()).filter((x) => refs.has(x));
     for (const id of cpIds) usedCp.add(id);
     const id = `commit:${h}`, key = `${h}:${cpIds.map((c) => refs.get(c)!.sha).join(",")}`;
-    if (known(d, id, key)) { for (const s of (d.query("SELECT body FROM trail_fts WHERE id = ?").get(id) as { body: string } | null)?.body.matchAll(/session:(\S+)/g) ?? []) sessionsWithCp.add(s[1]!); continue; }
+    if (known(d, id, key)) { for (const s of (d.query("SELECT body FROM trail_fts WHERE id = ?").get(id) as { body: string } | null)?.body.matchAll(/session:(\S+)/g) ?? []) sessionsWithCp.add(s[1]!); return; }
     workTrailer(repo, full, work);
     const files = (rest ?? "").split("\n").map((x) => x.trim()).filter(Boolean), at = Number(ct) * 1000;
     const body = rawBody.split("\n").filter((l) => !TRAILER.test(l.trim())).join("\n").trim();
@@ -185,33 +201,35 @@ function indexRepo(d: Database, repo: string, r: Resolver) {
     const agent = r.commit(repo, at, files) || cp.flatMap((c) => c.sessions).map((s) => r.session(s)).find(Boolean) || "";
     upsert(d, { id, kind: cp.length ? "checkpoint" : "commit", repo, date: new Date(at).toISOString().slice(0, 10), agent, checkpoint: cp[0]?.cp ?? "", commit: h,
       title: subject.slice(0, 160), files, body: `${body}\n${cp.flatMap((c) => c.prompts).join("\n")}\n${cp.flatMap((c) => c.sessions).map((s) => `session:${s}`).join(" ")}`.trim() }, key);
-  }
+  });
   // 2. Checkpoints with no commit on a branch (amended away, or on a deleted branch): titled by their prompt.
-  for (const [cpId, x] of refs) {
-    if (usedCp.has(cpId)) { d.run("DELETE FROM trail_fts WHERE id = ?", [`cp:${cpId}`]); d.run("DELETE FROM trail_src WHERE id = ?", [`cp:${cpId}`]); continue; }
-    const id = `cp:${cpId}`; if (known(d, id, x.sha)) continue;
+  await sliced(d, [...refs], ([cpId, x]) => {
+    if (usedCp.has(cpId)) { d.run("DELETE FROM trail_fts WHERE id = ?", [`cp:${cpId}`]); d.run("DELETE FROM trail_src WHERE id = ?", [`cp:${cpId}`]); return; }
+    const id = `cp:${cpId}`; if (known(d, id, x.sha)) return;
     const c = cpOf(cpId)!; for (const s of c.sessions) sessionsWithCp.add(s);
     const title = (c.prompts[0] ?? "").split("\n").find((l) => l.trim())?.slice(0, 160) ?? `(no prompt) ${c.files.slice(0, 2).join(", ")}`;
     upsert(d, { id, kind: "checkpoint", repo, date: c.date, agent: c.sessions.map((s) => r.session(s)).find(Boolean) ?? "", checkpoint: cpId, commit: "", title, files: c.files, body: `${c.prompts.join("\n")}\n${c.sessions.map((s) => `session:${s}`).join(" ")}` }, x.sha);
-  }
+  });
   // 3. Sessions that touched files but never reached a commit: files + first prompt only (read from the transcript's first user line).
   const sdir = join(repo, ".git", "entire-sessions");
   if (!existsSync(sdir)) return;
-  for (const f of readdirSync(sdir).filter((x) => /^[0-9a-f-]{36}\.json$/.test(x))) {
+  await sliced(d, readdirSync(sdir).filter((x) => /^[0-9a-f-]{36}\.json$/.test(x)), (f) => {
     const st = statSync(join(sdir, f)), id = `session:${f.slice(0, 36)}`, key = `${st.mtimeMs}`;
-    if (sessionsWithCp.has(f.slice(0, 36))) { d.run("DELETE FROM trail_fts WHERE id = ?", [id]); d.run("DELETE FROM trail_src WHERE id = ?", [id]); continue; }
-    if (known(d, id, key)) continue;
+    if (sessionsWithCp.has(f.slice(0, 36))) { d.run("DELETE FROM trail_fts WHERE id = ?", [id]); d.run("DELETE FROM trail_src WHERE id = ?", [id]); return; }
+    if (known(d, id, key)) return;
     const s = jsonOr<{ session_id?: string; started_at?: string; files_touched?: string[]; transcript_path?: string }>(readFileSync(join(sdir, f), "utf8"), {});
-    if (!s.files_touched?.length) continue;
+    if (!s.files_touched?.length) return;
     const prompt = firstPrompt(s.transcript_path);
     upsert(d, { id, kind: "session", repo, date: (s.started_at ?? "").slice(0, 10), agent: r.session(s.session_id ?? ""), checkpoint: "", commit: "", title: prompt.split("\n")[0]!.slice(0, 160) || "(session, no commit)", files: s.files_touched, body: prompt }, key);
-  }
+  });
 }
 /** First real user prompt of a Claude Code JSONL transcript (boilerplate, hook and tag lines skipped), cut to PROMPT_MAX. Reads only the head. */
 export function firstPrompt(path?: string): string {
   if (!path || !existsSync(path)) return "";
   try {
-    const head = readFileSync(path, "utf8").slice(0, 200_000);
+    const fd = openSync(path, "r"), buf = Buffer.alloc(HEAD_BYTES);
+    let head = "";
+    try { head = buf.toString("utf8", 0, readSync(fd, buf, 0, HEAD_BYTES, 0)); } finally { closeSync(fd); }
     for (const line of head.split("\n")) {
       const j = jsonOr<{ type?: string; message?: { content?: unknown } }>(line, {});
       if (j.type !== "user") continue;
@@ -223,14 +241,18 @@ export function firstPrompt(path?: string): string {
   return "";
 }
 
-/** Incremental: notes by mtime, checkpoints by ref sha, sessions by mtime. `force` skips the REINDEX_MS gate. */
-export function reindex(r: Resolver = noResolver, force = false) {
-  const now = Date.now(); if (!force && now - lastIndex < REINDEX_MS) return; lastIndex = now;
+/** Incremental: notes by mtime, checkpoints by ref sha, sessions by mtime. `force` skips the REINDEX_MS gate.
+ *  Callers share the run in progress. A forced call during a run waits for one more run, which sees what came after the start. */
+export function reindex(r: Resolver = noResolver, force = false): Promise<void> {
+  if (running) return !force ? running : queued ??= running.catch(() => {}).then(() => { queued = null; return reindex(r, true); });
+  const now = Date.now(); if (!force && now - lastIndex < REINDEX_MS) return Promise.resolve(); lastIndex = now;
+  const run: Promise<void> = indexAll(r).finally(() => { if (running === run) running = null; });
+  return running = run;
+}
+async function indexAll(r: Resolver) {
   const d = tdb();
-  d.transaction(() => {
-    if (existsSync(trailsDir())) for (const f of readdirSync(trailsDir()).filter((x) => x.endsWith(".md"))) indexNote(d, join(trailsDir(), f));
-    for (const repo of trailConfig().repos) indexRepo(d, repo, r);
-  })();
+  if (existsSync(trailsDir())) await sliced(d, readdirSync(trailsDir()).filter((x) => x.endsWith(".md")), (f) => indexNote(d, join(trailsDir(), f)));
+  for (const repo of trailConfig().repos) if (handle === d) await indexRepo(d, repo, r);
 }
 
 // ---------- search ----------
@@ -310,7 +332,7 @@ export async function inject(agent: string, source: "spawn" | "task_add" | "task
   if (!cfg.inject) res = { text: "", hits: [], skipped: "off" };
   else if (cfg.off_agents.includes(agent)) res = { text: "", hits: [], skipped: "control" };
   else {
-    try { reindex(resolver); } catch { /* search the index as it is */ }
+    try { await reindex(resolver); } catch { /* search the index as it is */ }
     const need = Math.max(cfg.min_terms, Math.ceil(ts.length * cfg.min_ratio));
     const day = since ? new Date(since).toISOString().slice(0, 10) : "", past = (h: TrailHit) => h.matched >= need && !(h.agent === agent && day && h.date >= day) && !(self && h.agentId === self.agentId && h.job === self.job);
     const hits = search(text, { repo, limit: 10, max: 10 }).filter(past).slice(0, MAX_HITS);

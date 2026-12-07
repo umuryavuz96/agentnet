@@ -6,8 +6,9 @@ import { computed, inject } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, type BgRow } from "../net";
 import { useNow } from "../next/chat/useNow";
-import { CHILD_ICON, GRID, PILL_H, SPINE, childTime, childrenOf, foldOf, linkOf, marked, rowY, tipOf, toggleTray, toneWord, traySlots, trayOpen, type Child } from "../next/agents/children";
+import { CHILD_ICON, GRID, PILL_H, SPINE, childTime, childrenOf, foldOf, linkOf, marked, rowY, tipOf, toggleTray, toneWord, traySlots, trayRows, trayOpen, LABEL_CHARS, type Child } from "../next/agents/children";
 import { MAP } from "../mapCtx";
+import { wrapWords } from "../cardParts";
 
 const p = defineProps<{ agent: string; id: string; bg: BgRow[] | undefined }>();
 const map = inject(MAP)!;
@@ -18,32 +19,34 @@ const cw = computed(() => map.cardW());
 const open = computed(() => trayOpen(p.agent, map.zoom()));
 const slots = computed(() => traySlots(kids.value));
 const fold = computed(() => foldOf(kids.value, clock.value));
-const spine = computed(() => rowY(Math.max(0, slots.value.rows.length + (slots.value.more ? 1 : 0) - 1)));
+const rows = computed(() => trayRows(slots.value.rows.map((c) => c.row.label), !!slots.value.more));
+// the spine ends where the last pill's link leaves it: that pill's first grid row
+const spine = computed(() => rowY((slots.value.more ? rows.value.units - 1 : rows.value.at.at(-1)) ?? 0));
 const tip = (c: Child) => { const t = tipOf(c); return [t.title, t.cmd].filter(Boolean).join("\n") + `\n${toneWord(c)} · ${childTime(c, clock.value)}`; };
 const isMarked = (c: Child) => marked.child?.agent === p.agent && marked.child.id === c.row.id;
 function go(c: Child) { marked.child = { agent: p.agent, id: c.row.id, to: c.link.to, owner: p.id }; map.child(p.id, c.link); }
 </script>
 
 <template>
-  <div v-if="kids.length" class="tray" data-tray aria-label="Background work" :style="{ height: spine + PILL_H / 2 + 'px' }">
+  <div v-if="kids.length" class="tray" data-tray aria-label="Background work" :style="{ height: (open ? rowY(Math.max(0, rows.units - 1)) : rowY(0)) + PILL_H / 2 + 'px' }">
     <svg class="tl" aria-hidden="true">
       <template v-if="open">
-        <path v-for="(c, i) in slots.rows" :key="c.row.id" :d="linkOf(i, cw)" class="fb" :class="{ lost: c.tone === 'lost', lit: isMarked(c) }" />
-        <path v-if="slots.more" :d="linkOf(slots.rows.length, cw)" class="fb" />
+        <path v-for="(c, i) in slots.rows" :key="c.row.id" :d="linkOf(rows.at[i], cw)" class="fb" :class="{ lost: c.tone === 'lost', lit: isMarked(c) }" />
+        <path v-if="slots.more" :d="linkOf(rows.units - 1, cw)" class="fb" />
       </template>
       <path v-else :d="linkOf(0, cw)" class="fb" />
     </svg>
     <button v-if="open && kids.length > 1" type="button" class="spine" aria-label="Fold background work" :style="{ left: cw + SPINE - 7 + 'px', top: rowY(0) + 'px', height: spine - rowY(0) + 'px' }" @click.stop="toggleTray(agent)" />
     <template v-if="open">
       <TransitionGroup name="kid">
-        <div v-for="(c, i) in slots.rows" :key="c.row.id" class="slot" :style="{ transform: `translate(${cw + GRID}px, ${rowY(i) - PILL_H / 2}px)` }">
-          <button type="button" class="kd" :class="['k-' + c.tone, { selc: isMarked(c) }]" :title="tip(c)" :aria-label="`${c.word} ${c.row.label}, ${toneWord(c)}`" @click.stop="go(c)">
+        <div v-for="(c, i) in slots.rows" :key="c.row.id" class="slot" :style="{ transform: `translate(${cw + GRID}px, ${rowY(rows.at[i]) - PILL_H / 2}px)` }">
+          <button type="button" class="kd" :class="['k-' + c.tone, { selc: isMarked(c), two: rows.lines[i] === 2 }]" :title="tip(c)" :aria-label="`${c.word} ${c.row.label}, ${toneWord(c)}`" @click.stop="go(c)">
             <Icon :name="CHILD_ICON[c.kind]" :size="13" class="i" />
-            <span class="kl">{{ c.row.label }}</span>
+            <span class="kl"><span v-for="(l, n) in wrapWords(c.row.label, LABEL_CHARS, rows.lines[i])" :key="n">{{ l }}</span></span>
             <span class="kt"><Icon v-if="c.tone === 'done'" name="check" :size="11" /><Icon v-else-if="c.tone === 'fail'" name="x" :size="11" /><Icon v-else-if="c.tone === 'stop'" name="square" :size="10" /><Icon v-else-if="c.tone === 'stale'" name="clock" :size="11" />{{ childTime(c, clock) }}</span>
           </button>
         </div>
-        <div v-if="slots.more" key="more" class="slot" :style="{ transform: `translate(${cw + GRID}px, ${rowY(slots.rows.length) - PILL_H / 2}px)` }">
+        <div v-if="slots.more" key="more" class="slot" :style="{ transform: `translate(${cw + GRID}px, ${rowY(rows.units - 1) - PILL_H / 2}px)` }">
           <button type="button" class="kd more" :aria-label="`${slots.more} more background items`" @click.stop="toggleTray(agent)">+{{ slots.more }} more</button>
         </div>
       </TransitionGroup>
@@ -72,7 +75,9 @@ function go(c: Child) { marked.child = { agent: p.agent, id: c.row.id, to: c.lin
 .kd{position:relative;box-sizing:border-box;display:flex;align-items:center;gap:6px;width:228px;height:18px;padding:0 8px 0 6px;border:0;border-radius:9px;font:400 12px/18px var(--body, system-ui, sans-serif);color:var(--ink);white-space:nowrap;cursor:pointer;background:color-mix(in srgb,var(--ink) 8%,var(--cd));box-shadow:0 0 0 .75px var(--cdl);transition:background .14s ease}
 .kd:hover{background:color-mix(in srgb,var(--ink) 15%,var(--cd))}
 .kd .i{flex:none;color:var(--muted)}
-.kl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left}
+/* the label's lines are cut in code (trayRows, wrapWords): the box clips nothing. Two lines take two grid rows. */
+.kl{flex:1;min-width:0;display:flex;flex-direction:column;text-align:left}
+.kd.two{height:38px}
 .kt{flex:none;display:inline-flex;align-items:center;gap:3px;font:500 11px/18px var(--mono, ui-monospace, monospace);font-variant-numeric:tabular-nums;color:var(--muted)}
 .k-run .kt,.kt.run{color:var(--on)}
 .k-done .kl,.k-stop .kl,.k-lost .kl{color:var(--muted)}

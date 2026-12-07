@@ -1,7 +1,9 @@
 // Chips filled from an agent's MCP: the card that rides on a feed item names the chip the first time it is drawn.
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { keepsAttr, mdParse } from "./md";
 import { linkCard, pageCard, withCard } from "./refLookup";
+import { setSiteHosts } from "../../plugin/hooks/providers";
+import { setSiteKeys } from "./chatLinks";
 
 // the page's request helper reads its own address when it is loaded
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
@@ -139,5 +141,39 @@ describe("a Claude artifact link", () => {
     expect(chip(draw(`[Agent lifecycle design board](${art})`)).name).toBe("Agent lifecycle design board");
     putLinks([{ links: {} }]);
     expect(chip(mdParse(art, [], undefined, { of: () => ({ title: "Claude Artifact" }), version: 0 })).name).toBe("Artifact 9uDZri");
+  });
+});
+
+describe("a self-hosted tracker the service names", () => {
+  const BASE = "https://plane.example.com/acme/browse/";
+  const sites = { hosts: [{ provider: "plane", host: "plane.example.com" }], keys: { ABC: BASE } };
+  // the sites are page-wide: forget them, or other test files see ABC as a known project
+  afterAll(() => { setSiteKeys({}); setSiteHosts([]); });
+
+  test("a bare key and a link are ticket chips once the page learnt the sites", async () => {
+    const { loadSites } = await import("./linkStore");
+    expect(draw("see ABC-7")).not.toContain("cx-ref");
+    const before = linkVersion.value;
+    await loadSites((async () => sites) as never);
+    expect(linkVersion.value).toBeGreaterThan(before);
+    for (const text of ["see ABC-7", `see ${BASE}ABC-7`]) {
+      const html = draw(text);
+      expect(html).toContain(`href="${BASE}ABC-7"`);
+      expect(html).toContain('data-ref="ticket" data-id="ABC-7" data-fetch="link"');
+      expect(html).toContain('data-logo="plane"');
+    }
+  });
+
+  test("the hover card of a ticket the source does not have says so; any other miss says where it opens", () => {
+    const href = `${BASE}ABC-99999`, bare = linkCard("ticket", "ABC-99999", "", href);
+    expect(withCard(bare, { missing: true }, href).line).toBe("Ticket not found");
+    expect(withCard(bare, {}, href).line).toStartWith("Opens on ");
+  });
+  test("the hover card shows state, priority, assignee and the last comment, and says when nobody holds it", () => {
+    const meta = { title: "Ship the card", status: "In Progress", priority: "High", owner: "Sam Doe", comment: "Built and tested.", commentBy: "robo", mcp: true };
+    const card = withCard(linkCard("ticket", "ABC-7", "", `${BASE}ABC-7`), meta, `${BASE}ABC-7`);
+    expect(card).toMatchObject({ title: "Ship the card", state: { text: "In Progress" }, rows: [["Assignee", "Sam Doe"], ["Priority", "High"]], comment: { by: "robo", text: "Built and tested." } });
+    const free = withCard(linkCard("ticket", "ABC-7", "", `${BASE}ABC-7`), { ...meta, owner: undefined }, `${BASE}ABC-7`);
+    expect(free.rows[0]).toEqual(["Assignee", "Unassigned"]);
   });
 });

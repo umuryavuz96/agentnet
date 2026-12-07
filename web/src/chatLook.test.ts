@@ -18,6 +18,20 @@ describe("chat tables", () => {
   });
 });
 
+describe("chips", () => {
+  const css = read("./components/chat/chatText.css");
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1]!.trim(), m[2]!] as const);
+  const chip = rules.filter(([sel]) => /\.cx-(chip|ref|lt|st|own)(?![\w-])/.test(sel));
+  test("no chip rule lets a chip break or take a second line inside itself", () => {
+    expect(chip.filter(([, body]) => /overflow-wrap:(anywhere|break-word)|flex-wrap:wrap|white-space:normal/.test(body)).map(([sel]) => sel)).toEqual([]);
+    expect(rules.find(([sel]) => sel === ".cx-chip[class]")![1]).toContain("white-space:nowrap");
+  });
+  test("a chip wider than its place ends its words in an ellipsis", () => {
+    for (const sel of [".cx-chip > b", ".cx-st", ".cx-own"]) expect(`${sel} ${rules.find(([x]) => x === sel)![1]}`).toContain("overflow:hidden;text-overflow:ellipsis");
+    expect(rules.find(([sel]) => sel === ".ac-md td .cx-ref > b.cx-title")![1]).toContain("max-width:32ch");
+  });
+});
+
 describe("chat feed", () => {
   test("no row in the feed has a live backdrop filter", () => {
     expect(read("./next/chat/Feed.vue")).not.toMatch(/backdrop-?filter/i); // no glass has one any more: noLiveBlur.test.ts

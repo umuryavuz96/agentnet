@@ -1,4 +1,5 @@
 // One SQLite database for agentnet's records: data/agentnet.db. Each module registers its tables.
+import { slowSql } from "./slowLog";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ export function schema(...sql: string[]) {
 export function db(): Database {
   if (handle) return handle;
   if (!existsSync(dir("data"))) mkdirSync(dir("data"), { recursive: true });
-  return useDatabase(new Database(join(dir("data"), "agentnet.db"), { create: true }));
+  return useDatabase(slowSql(new Database(join(dir("data"), "agentnet.db"), { create: true })));
 }
 
 /** Point the store at another database (tests use ":memory:"). */

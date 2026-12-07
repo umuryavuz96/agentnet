@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**Tracked works**
+
+- Every tracked-work answer says what the panel draws: the goal id, the tabs and their counts. It names merged pictures and dropped flows.
+- The tracked panel title starts with the same id, for example `G12`.
+
+**Jira chips**
+
+- A ticket chip keeps its type after a restart. The service stores each link card until its time ends.
+- A chip with no card asks again with a longer wait each time, and fills when the card arrives.
+
 ## 0.8.10
 
 **Works and Sidekick**

@@ -7,7 +7,8 @@ import { db } from "../core/db";
 import { dir } from "../core/config";
 import { ensureSchema, live } from "./store";
 import { directorName, isDirector } from "./roles";
-import { getTeam, liveAgent, TEAM_ID, NAME_RE } from "./teams";
+import { getTeam, liveAgent, teamsOf, slug, TEAM_ID, NAME_RE } from "./teams";
+import { hierarchyConfig } from "./hierarchy";
 import { compactFor, windowTokens } from "./compact";
 import { routeSpawn, type RouteInput, type Routed } from "./autoroute";
 import { wsRoleSoul } from "./workspace";
@@ -48,8 +49,8 @@ export function placementConfig(): PlacementConfig {
   } catch { return { ...PLACEMENT_DEFAULTS }; }
 }
 
-export interface PlanInput extends Omit<RouteInput, "name"> { name?: string; role?: string; /** explicit brain name (brains.ts); else from the role */ brain?: string; project?: string; /** the project is only the caller's cwd fallback, a workspace soul may replace it */ projectDefault?: boolean; boss?: string; team?: string }
-export interface TeamPlan { id: string; action: "join" | "create"; lead: string | null; members: string[] }
+export interface PlanInput extends Omit<RouteInput, "name"> { name?: string; role?: string; /** explicit brain name (brains.ts); else from the role */ brain?: string; project?: string; /** the project is only the caller's cwd fallback, a workspace soul may replace it */ projectDefault?: boolean; boss?: string; team?: string; /** a lead spawn (lead layer): its product and lead type; a copy names the agent it copies */ lead?: boolean; product?: string; leadType?: string; copyOf?: string }
+export interface TeamPlan { id: string; action: "join" | "create"; lead: string | null; members: string[]; /** the product team of a new sub-team */ parent?: string }
 export interface Plan extends Routed {
   name: string; role: string; boss: string; project: string | null; team: TeamPlan | null; reasons: string[];
   /** Auto-compact window in tokens (the panel setting, per-role override). */
@@ -90,6 +91,53 @@ function placeTeam(project: string | null, reasons: string[]): { boss: string; t
   return { boss: "root", team: null };
 }
 
+type LeadRow = { name: string; lead: number | null; copy_of: string | null; product: string | null };
+const liveRow = (name: string) => db().query("SELECT name, lead, copy_of, product FROM agents WHERE name = ? AND archived_at IS NULL").get(name) as LeadRow | null;
+/** A lead's product team id: the product folder's name as a team id (agentnet for ~/projects/agentnet). */
+const productTeam = (path: string | null | undefined) => { const id = path ? slug(basename(path)) : ""; return TEAM_ID.test(id) ? id : null; };
+const joinOrCreate = (id: string, lead: string, name: string, parent?: string): TeamPlan => {
+  const t = getTeam(id);
+  return t ? { id, action: "join", lead, members: [...new Set([...t.members, lead, name])] } : { id, action: "create", lead, members: [...new Set([lead, name])], ...(parent ? { parent } : {}) };
+};
+/** Lead teams (hierarchy doc 5): a lead and its team go both ways. A top lead makes or joins its product team as lead; a sub-team lead makes
+ *  or joins its sub-team under its boss's team; a copy of a lead joins the lead's team as a member and reports to the lead; an agent whose boss is a lead or a copy
+ *  joins the team its boss sits in, and keeps that boss. Read from rows and hierarchy.json, never from names. Null = no lead team applies. */
+function leadTeam(i: PlanInput, name: string, project: string | null, reasons: string[]): { team: TeamPlan; keepBoss: boolean } | null {
+  if (i.lead && i.copyOf) {
+    const orig = liveRow(i.copyOf), led = orig && teamsOf(orig.name).find((t) => t.lead === orig.name);
+    const id = led?.id ?? productTeam(orig?.product ?? i.product ?? project);
+    if (!orig || !id) return null;
+    reasons.push(`team ${id}: a copy joins the team of ${orig.name}`);
+    return { team: joinOrCreate(id, orig.name, name), keepBoss: false }; // AGENT-743: the copy sits under the lead
+  }
+  if (i.lead) {
+    const level = (i.leadType && hierarchyConfig().lead_types[i.leadType]?.level) || "top"; // a lead row without a type acts as a top lead
+    if (level === "top") {
+      const id = productTeam(i.product ?? project); if (!id) return null;
+      reasons.push(`team ${id}: a lead leads its product team`);
+      return { team: joinOrCreate(id, name, name), keepBoss: true };
+    }
+    const up = i.boss ? teamsOf(i.boss).find((t) => t.lead === i.boss) : undefined;
+    const sub = hierarchyConfig().products.flatMap((p) => p.subteams ?? []).find((t) => t.lead === i.leadType)?.name ?? i.leadType!.replace(/-lead$/, "");
+    const id = slug(`${up?.id ?? productTeam(i.product ?? project) ?? ""}-${sub}`); if (!TEAM_ID.test(id)) return null;
+    reasons.push(`team ${id}: a sub-team lead leads its sub-team${up ? ` under ${up.id}` : ""}`);
+    return { team: joinOrCreate(id, name, name, up?.id), keepBoss: true };
+  }
+  const b = i.boss ? liveRow(i.boss) : null;
+  if (!b || !(b.lead || b.copy_of)) return null;
+  const mine = teamsOf(b.name), t = mine.find((x) => x.lead === b.name) ?? mine[0];
+  if (!t) { // a lead (or its copy) that started before lead teams has none: its next member makes or joins the lead's product team, with the copy
+    const orig = b.copy_of ? db().query("SELECT name, lead, copy_of, product FROM agents WHERE id = ?").get(b.copy_of) as LeadRow | null : b;
+    const led = orig && orig !== b ? teamsOf(orig.name).find((x) => x.lead === orig.name) : undefined;
+    const id = led?.id ?? (orig?.lead ? productTeam(orig.product ?? b.product) : null); if (!orig || !id) return null;
+    reasons.push(`team ${id}: the product team of boss ${b.name}`);
+    const p = joinOrCreate(id, orig.name, name);
+    return { team: { ...p, members: [...new Set([...p.members, b.name])] }, keepBoss: true };
+  }
+  reasons.push(`team ${t.id}: the team of boss ${b.name}`);
+  return { team: { id: t.id, action: "join", lead: t.lead, members: [...new Set([...t.members, name])] }, keepBoss: true };
+}
+
 /** The plan. No side effects: nothing is created and the pick scripts do not log. Explicit inputs win and say so in `reasons`. */
 export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Promise<Plan> {
   const cfg = placementConfig(), reasons: string[] = [];
@@ -110,7 +158,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   if (i.soul && !soul) warnings.push(`soul ${i.soul} ignored: the soul catalog is switched off, use a brain`);
   const ws = !soul && (!i.project || i.projectDefault) ? wsRoleSoul(role) : null;
   if (ws) { soul = ws.id; project = normPath(ws.project); reasons.push(`soul ${ws.id}: workspace soul from run ${ws.run}`, `project ${project}: the soul's repo`); }
-  let boss: string, team: TeamPlan | null;
+  let boss: string, team: TeamPlan | null, keepBoss = false;
   if (i.team) {
     const t = getTeam(i.team);
     // A team is joined only through a lead that is live (or is this agent: a lead joins its own team as it starts). A lead that left (despawned) leads nobody.
@@ -127,14 +175,15 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
     reasons.push(`team ${i.team}: explicit${why}`);
     if (i.boss) reasons.push(`boss ${i.boss}: explicit`);
   } else {
-    const p = placeTeam(project, reasons);
-    team = p.team; boss = i.boss ?? p.boss;
+    const lt = leadTeam(i, name, project, reasons);
+    const p = lt ? { team: lt.team, boss: "root" } : placeTeam(project, reasons);
+    team = p.team; boss = i.boss ?? p.boss; keepBoss = !!lt?.keepBoss;
     if (i.boss) reasons.push(`boss ${i.boss}: explicit`);
   }
-  // A member of a team with a lead reports to that lead, whatever boss was asked for (the lead itself keeps its own boss).
-  if (team?.lead && team.lead !== name && boss !== team.lead) { reasons.push(`boss ${team.lead}: lead of team ${team.id}${i.boss ? ` (overrides explicit ${i.boss})` : ""}`); boss = team.lead; }
+  // A member of a team with a lead reports to that lead, whatever boss was asked for (the lead itself keeps its own boss). A member a lead or copy spawns keeps that boss (a copy's member reports to the copy).
+  if (!keepBoss && team?.lead && team.lead !== name && boss !== team.lead) { reasons.push(`boss ${team.lead}: lead of team ${team.id}${i.boss ? ` (overrides explicit ${i.boss})` : ""}`); boss = team.lead; }
   const routed = await routeSpawn({ ...i, soul, name, brainName: brain?.name, noLog: !(opts.log ?? false) });
-  if (i.model) reasons.push(`model ${i.model}: explicit`); else if (routed.model) reasons.push(`model ${routed.model}, effort ${routed.effort}: routed`);
+  if (i.model) reasons.push(`model ${i.model}: explicit`); else if (routed.model) reasons.push(`model ${routed.model}, effort ${routed.effort}: routed${i.unlike ? `, unlike ${i.unlike}` : ""}`);
   if (soul && !ws) reasons.push(`soul ${soul}: explicit`);
   return { ...routed, warnings: [...warnings, ...routed.warnings], brain, ...(ws ? { workspaceProject: true as const } : {}), name, role, boss, project, team, reasons: [...reasons, `compact window ${compactFor(name)}`], compactWindow: windowTokens(compactFor(name)) };
 }

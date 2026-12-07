@@ -1,6 +1,7 @@
 // How agentnet runs (launchd, systemd, foreground), how to restart it, how to wait for it.
 // A service manager counts only when its unit belongs to THIS checkout and THIS port: an update run from another
 // clone, or against another port, must never restart the live service.
+import { runLater } from "../core/run";
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -34,7 +35,10 @@ export interface ServiceApi {
   /** True when a foreground server can be stopped and started again from its launch record. */
   canRestartForeground?(): boolean;
 }
-export type Sh = (cmd: string[]) => { code: number; out: string };
+export type ShResult = { code: number; out: string };
+export type Sh = (cmd: string[]) => ShResult;
+/** A runner detectMode can wait for: a test passes a plain `Sh`. */
+export type ShLater = (cmd: string[]) => ShResult | Promise<ShResult>;
 
 export const sh: Sh = (cmd) => {
   try {
@@ -42,13 +46,15 @@ export const sh: Sh = (cmd) => {
     return { code: p.exitCode ?? 1, out: p.stdout.toString().trim() };
   } catch { return { code: 127, out: "" }; } // binary missing
 };
+/** `sh` with nothing held while the command runs: for the service. */
+export const shLater = async (cmd: string[]): Promise<ShResult> => { const r = await runLater(cmd, { timeout: 15_000 }); return { code: r.code, out: r.out.trim() }; };
 const uid = () => process.getuid?.() ?? 501;
 
 /** The pid that listens on the port, if lsof can tell. */
-export function listenerPid(port: number, run: Sh = sh): number | undefined {
-  const n = Number(run(["lsof", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]).out.split("\n")[0]);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-}
+const listeners = (port: number) => ["lsof", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"];
+const firstPid = (out: string): number | undefined => { const n = Number(out.split("\n")[0]); return Number.isInteger(n) && n > 0 ? n : undefined; };
+export const listenerPid = (port: number, run: Sh = sh): number | undefined => firstPid(run(listeners(port)).out);
+export const listenerPidLater = async (port: number): Promise<number | undefined> => firstPid((await shLater(listeners(port))).out);
 
 async function healthy(c: ServiceCtx): Promise<boolean> {
   try { return isAgentnetHealth(await (await fetch(`http://${c.host}:${c.port}/v1/health`, { signal: AbortSignal.timeout(2000) })).json()); } catch { return false; }
@@ -75,12 +81,12 @@ export function unitInfo(mode: "launchd" | "systemd", file: string): { dir: stri
 /** launchd/systemd only when the unit is loaded, belongs to this repo and this port (and owns the server pid, when known).
  *  The unit file is the one the manager reports for the loaded unit (`path = ` of launchctl print, FragmentPath of
  *  systemctl show), else the default location, so a unit installed anywhere still counts, and only for this repo and port. */
-export async function detectMode(c: ServiceCtx, serverPid?: number, run: Sh = sh): Promise<Mode> {
+export async function detectMode(c: ServiceCtx, serverPid?: number, run: ShLater = shLater): Promise<Mode> {
   const home = c.home ?? homedir();
   const mine = (m: "launchd" | "systemd", file: string) => { const u = unitInfo(m, file); return !!u?.dir && same(u.dir, c.repo) && u.port === c.port; };
   try {
     if (process.platform === "darwin") {
-      const label = serviceLabel(), r = run(["launchctl", "print", `gui/${uid()}/${label}`]);
+      const label = serviceLabel(), r = await run(["launchctl", "print", `gui/${uid()}/${label}`]);
       if (r.code === 0) {
         const file = /^\s*path = (.+)$/m.exec(r.out)?.[1]?.trim() ?? join(home, "Library", "LaunchAgents", `${label}.plist`);
         const pid = /\bpid = (\d+)/.exec(r.out)?.[1];
@@ -88,9 +94,9 @@ export async function detectMode(c: ServiceCtx, serverPid?: number, run: Sh = sh
       }
     } else if (process.platform === "linux") {
       const name = serviceUnit();
-      if (run(["systemctl", "--user", "is-active", name]).out === "active") {
-        const file = run(["systemctl", "--user", "show", "-p", "FragmentPath", "--value", name]).out || join(home, ".config", "systemd", "user", `${name}.service`);
-        if (mine("systemd", file) && (serverPid === undefined || Number(run(["systemctl", "--user", "show", "-p", "MainPID", "--value", name]).out) === serverPid)) return "systemd";
+      if ((await run(["systemctl", "--user", "is-active", name])).out === "active") {
+        const file = (await run(["systemctl", "--user", "show", "-p", "FragmentPath", "--value", name])).out || join(home, ".config", "systemd", "user", `${name}.service`);
+        if (mine("systemd", file) && (serverPid === undefined || Number((await run(["systemctl", "--user", "show", "-p", "MainPID", "--value", name])).out) === serverPid)) return "systemd";
       }
     }
   } catch { /* a bad AGENTNET_SERVICE_LABEL or _UNIT: not a service we can name */ }

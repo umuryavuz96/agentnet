@@ -6,23 +6,10 @@ import { Database } from "bun:sqlite";
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { projectSpecific, themeOf } from "../../src/net/lesson-themes";
 
 const i = process.argv.indexOf("--home");
 const HOME = i > 0 ? process.argv[i + 1]! : process.env.AGENTNET_HOME ?? join(homedir(), ".local", "share", "agentnet");
-export const THEMES: [string, RegExp][] = [
-  ["proof", /\b(proof|screenshot|evidence|quote|"?0 failures"?|PASS line|not tested|verified?|re-?run)\b/i],
-  ["layout", /\b(ui-check|layout|1920|390|scroll|shots?|viewport|cut[- ]?off|overflow)\b/i],
-  ["numbers", /\b(numbers?|measured|figures?|sum|count|total|percent|USD)\b/i],
-  ["scope", /\b(scope|exactly|only what|extra|brief|acceptance criteria|restate)\b/i],
-  ["process", /\b(plan|step|status|report|commit|despawn|checkpoint|close)\b/i],
-  ["tooling", /\b(test|build|typecheck|lint|install|restart|server|port)\b/i],
-  ["communication", /\b(ask|question|send|message|reply|options?)\b/i],
-];
-export const themeOf = (t: string) => THEMES.find(([, re]) => re.test(t))?.[0] ?? "other";
-/** A lesson that names a project, a file path or a file name is project specific: it stays out of the brain text. */
-export function projectSpecific(t: string, projects: string[]) {
-  return /\b(3d office|fault \d+|desk-facing)\b/i.test(t) || projects.some((p) => p.length > 3 && new RegExp(`\\b${p.replace(/[^a-z0-9]+/gi, "[ -]?")}\\b`, "i").test(t)) || /\b[\w.-]+\/[\w./-]+|\b[\w-]+\.(ts|vue|js|css|md|json|sh|py)\b/.test(t);
-}
 const strip = (t: string) => t.replace(/^(Don't|Upgrade not followed|Owner complaint):\s*/i, "").replace(/\s*\((reward|baseline)[^)]*\)\s*$/i, "").trim();
 const norm = (t: string) => t.replace(/\s*\((reward|baseline)[^)]*\)\s*/gi, " ").replace(/^(Don't|Upgrade not followed|Owner complaint):\s*/i, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 

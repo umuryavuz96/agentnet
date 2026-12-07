@@ -42,6 +42,16 @@ export const TRAY_MAX = 6;
 export function traySlots(children: readonly Child[]): { rows: Child[]; more: number } {
   return children.length <= TRAY_MAX ? { rows: [...children], more: 0 } : { rows: children.slice(0, TRAY_MAX - 1), more: children.length - (TRAY_MAX - 1) };
 }
+/** Characters one line of a pill's label holds beside its icon and time. */
+export const LABEL_CHARS = 21;
+/** Each row's lines and the grid row it starts on. A long label takes a second grid row while one is free, so the tray is
+ *  never taller than TRAY_MAX rows (the card beside it covers that height). `more`: the "+N more" pill takes a row too. */
+export function trayRows(labels: readonly string[], more: boolean): { lines: number[]; at: number[]; units: number } {
+  let free = TRAY_MAX - labels.length - (more ? 1 : 0), u = 0;
+  const lines = labels.map((l) => (l.length > LABEL_CHARS && free > 0 ? (free--, 2) : 1));
+  const at = lines.map((n) => { const a = u; u += n; return a; });
+  return { lines, at, units: u + (more ? 1 : 0) };
+}
 /** The folded chip: running children per kind, those that failed, the longest time a running one has run. */
 export function foldOf(children: readonly Child[], now: number): { kinds: { kind: BgKind; n: number }[]; failed: number; longest: string | null } {
   const run = children.filter((c) => c.tone === "run");

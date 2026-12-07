@@ -3,9 +3,9 @@
 // only http/https/mailto links (every http(s) one a chip, chatLinks.ts), our own code and table wrappers. (2) DOMPurify with a short tag and attribute list.
 // Without a DOM (no DOMPurify) renderMd fails closed to escaped plain text; mdParse is the pure layer the tests cover.
 import DOMPurify from "dompurify";
-import { Marked, Renderer, type Tokens } from "marked";
+import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from "marked";
 import { markers, parseCallout, calloutHtml, codespanKind, esc, pathCode } from "./chatMarkers";
-import { isAvatarSrc, learnKeys, linkChip, splitKeys, type KeyMap, type LinkMeta } from "./chatLinks";
+import { TICKET_MARK, isAvatarSrc, learnKeys, linkChip, splitKeys, ticketChip, withSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
 import { mentionExt, setMentionNames, unmention } from "./agentMention";
 import { splitCell } from "./tableCell";
 export { esc };
@@ -14,10 +14,11 @@ const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
 
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 /** The words of a link as plain text, for a chip's title. A chip marker inside them is the text the agent typed. */
-const plain = (tokens: Tokens.Generic[]): string => tokens.map((t) => (t.tokens ? plain(t.tokens) : t.type.startsWith("cx") ? t.raw : ((t.text as string | undefined) ?? " ").replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ENTITY[e]!))).join("");
+const plain = (tokens: Tokens.Generic[]): string => tokens.map((t) => (t.tokens ? plain(t.tokens) : t.type === "cxTicket" ? (t.key as string) : t.type.startsWith("cx") ? t.raw : ((t.text as string | undefined) ?? " ").replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ENTITY[e]!))).join("");
 
-// Bare ticket keys. They are found in the parsed tree: a text run outside links (code is no text run) is cut at the keys
-// whose project has a known address, and each of those becomes a link like any other.
+// Bare ticket keys. They are found in the parsed tree: a text run outside links (code is no text run) is cut at the keys.
+// A key whose project has a known address becomes a link like any other; any other one is drawn as a Jira ticket marker
+// with no address (the chip that is no link).
 let keys: KeyMap = {};
 // what the page read about a link (linkStore.ts); nothing by default
 let metaOf: (href: string) => LinkMeta | undefined = () => undefined;
@@ -28,13 +29,25 @@ function linkKeys(token: Tokens.Generic) {
   if (token.type !== "text" || token.tokens || linked.has(token)) return;
   const text = (s: string) => ({ type: "text", raw: s, text: s, escaped: token.escaped as boolean | undefined });
   const parts = splitKeys(token.text as string, keys);
-  if (parts) token.tokens = parts.map((p) => (typeof p === "string" ? text(p) : { type: "link", raw: p.key, href: p.href, title: null, text: p.key, tokens: [text(p.key)] }));
+  if (parts) token.tokens = parts.map((p) => (typeof p === "string" ? text(p) : p.href ? { type: "link", raw: p.key, href: p.href, title: null, text: p.key, tokens: [text(p.key)] } : { type: "cxTicket", raw: p.key, tracker: "jira", key: p.key }));
 }
+
+// `:ticket[..]` (chatLinks.ts ticketChip): code is not read for it, and one that names no ticket is drawn as typed
+const TICKET_AT = new RegExp(`^${TICKET_MARK.source}`);
+const ticketExt: TokenizerAndRendererExtension = {
+  name: "cxTicket", level: "inline",
+  start: (s) => s.indexOf(":ticket["),
+  tokenizer(src) {
+    const m = TICKET_AT.exec(src);
+    if (m) return { type: "cxTicket", raw: m[0], tracker: m[1], key: m[2], address: m[3] };
+  },
+  renderer: (t) => ticketChip(t.tracker as string, t.key as string, t.address as string | undefined, keys, metaOf) ?? esc(t.raw),
+};
 
 let inCell = false;
 const marked = new Marked({ gfm: true, breaks: true });
 marked.use(markers);
-marked.use({ extensions: [mentionExt] });
+marked.use({ extensions: [mentionExt, ticketExt] });
 marked.use({
   walkTokens: (token) => linkKeys(token as Tokens.Generic),
   renderer: {
@@ -76,7 +89,10 @@ export function keysOf(src: string, base: KeyMap = {}): KeyMap {
   let hrefs = learnt.get(src);
   if (!hrefs) {
     const found: string[] = [];
-    marked.walkTokens(marked.lexer(src), (t) => { if (t.type === "link") found.push((t as Tokens.Link).href); });
+    marked.walkTokens(marked.lexer(src), (t) => {
+      const href = t.type === "link" ? (t as Tokens.Link).href : t.type === "cxTicket" ? (t as Tokens.Generic).address as string | undefined : undefined;
+      if (href) found.push(href);
+    });
     if (learnt.size >= CACHE_MAX) learnt.delete(learnt.keys().next().value!);
     learnt.set(src, (hrefs = found));
   }
@@ -89,7 +105,7 @@ export function keysOf(src: string, base: KeyMap = {}): KeyMap {
 export interface LinkLookup { of: (href: string) => LinkMeta | undefined; /** changes when `of` has something new */ version: number }
 export function mdParse(src: string, agents: readonly string[] = [], known: KeyMap = keysOf(src), links?: LinkLookup): string {
   setMentionNames(agents);
-  keys = known;
+  keys = withSiteKeys(known);
   metaOf = links?.of ?? (() => undefined);
   try { return marked.parse(src, { async: false }) as string; } catch { return `<p>${esc(src)}</p>`; }
 }
@@ -97,7 +113,7 @@ export function mdParse(src: string, agents: readonly string[] = [], known: KeyM
 /** One cell of a `table` ui block: inline markdown with a table cell's layout (tableCell.ts). */
 export function mdCell(src: string, known: KeyMap = {}, links?: LinkLookup): string {
   setMentionNames([]);
-  keys = known;
+  keys = withSiteKeys(known);
   metaOf = links?.of ?? (() => undefined);
   inCell = true;
   try { return splitCell(marked.parseInline(src, { async: false }) as string); } catch { return esc(src); } finally { inCell = false; }
@@ -146,7 +162,7 @@ export function renderLink(href: string, links?: LinkLookup): string | null {
 /** Safe HTML for v-html. Cached by text, agent names, ticket addresses and what was read about links: the timeline
  *  re-renders on every feed frame. */
 export function renderMd(src: string, agents: readonly string[] = [], known: KeyMap = keysOf(src), links?: LinkLookup): string {
-  const ck = setMentionNames(agents) + "\n" + JSON.stringify(known) + "\n" + (links && src.includes("http") ? links.version : "") + "\n" + src;
+  const ck = setMentionNames(agents) + "\n" + JSON.stringify(known) + "\n" + (links && (src.includes("http") || splitKeys(src, withSiteKeys(known))) ? links.version : "") + "\n" + src;
   const hit = cache.get(ck);
   if (hit != null) return hit;
   let out: string;

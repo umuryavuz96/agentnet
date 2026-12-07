@@ -1,5 +1,5 @@
 // Agent model routing: reads model-routing.json and shows the current usage mode. The mode itself is worked out in one place,
-// scripts/pick-model.sh (--mode-json): the pace ratio H per usage window. usageMode() below only asks it. Nothing here spawns agents.
+// scripts/pick-model.sh (--mode-json): the pace ratio H per usage window. usageModeLater() below only asks it. Nothing here spawns agents.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -100,19 +100,30 @@ const j = (f: string) => { try { return JSON.parse(readFileSync(f, "utf8")); } c
 /** The usage windows as they stand now, with the config's age limit (usage.stale_hours, default 3). */
 export const currentUsage = (now = Date.now() / 1000, cfg: Cfg | null = readConfig()): Reading => readUsage(now, V(cfg?.usage?.stale_hours) ?? 3);
 
-/** The usage mode: asks pick-model.sh --mode-json, the one place H is worked out (the picker prints the same numbers in its audit line). */
-export function usageMode(cfg: Cfg | null = readConfig(), now = Date.now() / 1000): ModeInfo {
+/** How long one picker run answers the same question. */
+const MODE_CACHE_MS = 3000;
+let last: { key: string; at: number; out: Promise<string | null> } | null = null;
+/** The usage mode: asks pick-model.sh --mode-json, the one place H is worked out (the picker prints the same numbers in its audit line).
+ *  It holds no loop. Callers with the same config, stop lines and usage share one run for a few seconds; a change of any of them asks again. */
+export async function usageModeLater(cfg: Cfg | null = readConfig(), now = Date.now() / 1000): Promise<ModeInfo> {
+  const q = modeQuestion(cfg, now);
+  if (!last || last.key !== q.key || Math.abs(now * 1000 - last.at) >= MODE_CACHE_MS) {
+    const run = { key: q.key, at: now * 1000, out: runLater(q.cmd, { env: q.env }).then((r) => (r.code === 0 ? r.out : null)) };
+    last = run;
+    void run.out.then((out) => { if (out === null && last === run) last = null; }); // a failed run is not kept
+  }
+  return q.answer(await last.out);
+}
+/** The picker command for the usage now, and what its output means. */
+function modeQuestion(cfg: Cfg | null, now: number): { key: string; cmd: string[]; env: Record<string, string | undefined>; answer: (out: string | null) => ModeInfo } {
   const stop = stopLines(cfg, now);
   const { windows: ws, source } = currentUsage(now, cfg);
   const cuts = { careful: Number(V(cfg?.usage?.modes?.careful?.below_h) ?? V(shippedRouting().usage.modes.careful.below_h)), eco: Number(V(cfg?.usage?.modes?.eco?.below_h) ?? V(shippedRouting().usage.modes.eco.below_h)) };
   // A window with no reset time passes no hours left: the picker judges no pace for it.
   const arg = ws.map((w) => `${w.key}=${w.pct}${w.resetsAt ? `/${Math.max(0, (w.resetsAt - now) / 3600)}` : ""}`).join(",");
+  const answer = (out: string | null): ModeInfo => {
   let r: { mode: Mode; windows: WindowPace[]; cuts: ModeInfo["cuts"]; stoppedBy: WindowKey | null; usage: number; priority: string; bands: HourBand[]; limits: Record<string, HourBand[]> } | null = null;
-  try {
-    const p = Bun.spawnSync(["bash", join(SCRIPTS(), "pick-model.sh"), "--mode-json", ...(ws.length ? ["--windows", arg] : ["--usage", "0"])],
-      { env: { ...process.env, MODEL_ROUTING_FILE: CONFIG_PATH(), AGENTNET_USAGE_LIMIT_FILE: LIMIT_FILE() }, stdout: "pipe", stderr: "pipe" });
-    if (p.exitCode === 0) r = JSON.parse(p.stdout.toString());
-  } catch { /* the picker is missing or broken: the mode stays normal, never an error on the page */ }
+  try { if (out !== null) r = JSON.parse(out); } catch { /* the picker is missing or broken: the mode stays normal, never an error on the page */ }
   const paces = r?.windows ?? [];
   // Where the week turns careful/eco now: H = cut at used = stop x (1 - cut x hours_left / 168). No reset time: no pace line, so only the stop line is left.
   const wk = paces.find((w) => w.key === "seven_day"), share = wk ? (wk.hoursLeft == null ? 0 : wk.hoursLeft / 168) : 1;
@@ -121,9 +132,15 @@ export function usageMode(cfg: Cfg | null = readConfig(), now = Date.now() / 100
   try { override = existsSync(OVERRIDE()) && now - (statSync(OVERRIDE()).mtimeMs / 1000) < 7200; } catch { /* none */ }
   return { mode: r?.mode ?? "normal", priority: r?.priority ?? "", bands: r?.bands ?? [], limits: r?.limits ?? {}, basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
     thresholds: { careful: at("careful"), eco: at("eco"), reserve: Math.min(stop.five_hour, stop.seven_day) } };
+  };
+  // Not the hours left: they change every second, and the cache time covers them.
+  const key = JSON.stringify([SCRIPTS(), CONFIG_PATH(), LIMIT_FILE(), cfg, stop, ws.map((w) => [w.key, w.pct, w.resetsAt])]);
+  return { key, cmd: ["bash", join(SCRIPTS(), "pick-model.sh"), "--mode-json", ...(ws.length ? ["--windows", arg] : ["--usage", "0"])],
+    env: { ...process.env, MODEL_ROUTING_FILE: CONFIG_PATH(), AGENTNET_USAGE_LIMIT_FILE: LIMIT_FILE() }, answer };
 }
 
 // ---------- the settings form: every tunable of model-routing.json, validated, saved safely ----------
+import { runLater } from "../core/run";
 import { appendFileSync, copyFileSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { Hono } from "hono";
@@ -233,30 +250,30 @@ export function decisions(limit = 30): Decision[] {
   } catch { return []; }
 }
 
-const payload = () => { const cfg = readConfig(); return { models: MODELS, efforts: EFFORTS, fields: cfg ? fieldsOf(cfg) : [], mode: usageMode(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
+const payload = async () => { const cfg = readConfig(); return { models: MODELS, efforts: EFFORTS, fields: cfg ? fieldsOf(cfg) : [], mode: await usageModeLater(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
 export function routingRoutes(api: Hono<Env>) {
-  api.get("/agent-routing", (c) => c.json(payload()));
+  api.get("/agent-routing", async (c) => c.json(await payload()));
   api.put("/agent-routing", rootOnly, async (c) => {
     const body = await c.req.json().catch(() => ({})) as { changes?: Record<string, unknown> };
     if (!body.changes || typeof body.changes !== "object") return problem(c, 400, "Bad Request", "changes needed");
-    try { saveChanges(body.changes, String(c.get("auth") ?? "root")); return c.json(payload()); } catch (e) { return problem(c, 400, "Bad Request", String((e as Error).message)); }
+    try { saveChanges(body.changes, String(c.get("auth") ?? "root")); return c.json(await payload()); } catch (e) { return problem(c, 400, "Bad Request", String((e as Error).message)); }
   });
   // The owner's stop line per usage window. Root and the owner's panel only, reads included.
-  api.get("/usage/stop-lines", rootOnly, (c) => c.json(stopPayload()));
+  api.get("/usage/stop-lines", rootOnly, async (c) => c.json(await stopPayload()));
   api.put("/usage/stop-lines", rootOnly, async (c) => {
     const b = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     const keys = b && typeof b === "object" ? Object.keys(b) : [];
     if (!keys.length || keys.some((k) => !WINDOW_KEYS.includes(k as WindowKey))) return problem(c, 400, "Bad Request", "send five_hour and/or seven_day");
     for (const k of keys) { const v = b![k]; if (!Number.isInteger(v) || (v as number) < LINE_MIN || (v as number) > LINE_MAX) return problem(c, 400, "Bad Request", `${k}: a whole number ${LINE_MIN}-${LINE_MAX}`); }
-    try { saveChanges(Object.fromEntries(keys.map((k) => [`usage.modes.reserve.${k}`, b![k]])), String(c.get("auth") ?? "root")); return c.json(stopPayload()); }
+    try { saveChanges(Object.fromEntries(keys.map((k) => [`usage.modes.reserve.${k}`, b![k]])), String(c.get("auth") ?? "root")); return c.json(await stopPayload()); }
     catch (e) { return problem(c, 400, "Bad Request", String((e as Error).message)); }
   });
 }
 
 /** What the stop-line controls show: the saved lines, the live ones (an override wins), the windows and the bounds.
  *  A window without a current reading is left out of `windows`; `accountError` says why and `readAt` how old the last one is. */
-export function stopPayload(now = Date.now() / 1000) {
-  const cfg = readConfig(), m = usageMode(cfg, now), acct = currentUsage(now, cfg), plan = planWindows(acct);
+export async function stopPayload(now = Date.now() / 1000) {
+  const cfg = readConfig(), m = await usageModeLater(cfg, now), acct = currentUsage(now, cfg), plan = planWindows(acct);
   const missing = plan.filter((k) => !acct.windows.some((w) => w.key === k)).map((k) => (k === "five_hour" ? "5-hour" : "weekly"));
   const accountError = acct.reason ?? (missing.length ? `The last reading has no ${missing.join(" or ")} window: Claude Code did not send it, or it has reset.` : null);
   return { saved: savedLines(cfg), lines: m.stop, windows: m.windows, stoppedBy: m.stoppedBy, source: m.source, plan: acct.plan, planWindows: plan, accountError, readAt: acct.readAt,

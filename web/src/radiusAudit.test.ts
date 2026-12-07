@@ -30,3 +30,18 @@ test("work chip pill (cx-ws) takes its corner from the mechanism, chip 6 / gap 7
   expect(violates(c)).toBe(false);
   expect(violates({ ...c, inner: 6 })).toBe(true);
 });
+
+test("state pill (cx-st) takes its corner from the mechanism, like the work pill", () => {
+  const css = readFileSync(new URL("./components/chat/chatText.css", import.meta.url), "utf8");
+  expect(css).toContain(".cx-ref:has(> .cx-st){--an-r:6px;--an-inset:7px}");
+  expect(css).toMatch(/\.cx-ref \.cx-st\{border-radius:var\(--an-r-in\)\}/);
+});
+
+test("review pill (rv-hold) with a button at its end: 4 px at the right, 20 - 4 = the button's 16", async () => {
+  const vue = readFileSync(new URL("./pages/Reviews.vue", import.meta.url), "utf8");
+  expect(vue).toContain(".rv-hold:has(>.rv-btn:last-child){padding-right:4px}");
+  const { violates } = await import("./radiusRule");
+  const c = { outer: 20, gx: 4, gy: 4, inner: 16, innerMin: 32 };
+  expect(violates(c)).toBe(false);
+  expect(violates({ ...c, gx: 8 })).toBe(true);
+});

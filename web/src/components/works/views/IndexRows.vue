@@ -78,15 +78,15 @@ const isPics = computed(() => props.tab === "design");
               <li v-for="f in items(r)" :key="f.id"><span class="sk-nm"><span class="ir-k">{{ f.kind }}</span><span v-if="f.file" class="mono">{{ f.file }}<template v-if="f.line">:{{ f.line }}</template></span></span>
                 <p>{{ f.text }}</p><p v-if="f.comment" class="ir-cmt">Comment: {{ f.comment }}</p></li>
               <li v-if="!items(r).length" class="sk-nil">No findings.</li>
-              <li v-if="workOf(r) != null"><button type="button" class="sk-bn" @click="openWork(workOf(r)!)">Open the review</button></li>
+              <li v-if="workOf(r) != null"><button type="button" class="sk-bn" @click="openWork(workOf(r)!, { deeper: true })">Open the review</button></li>
             </ul>
           </template>
           <template v-else-if="r.kind === 'draft' && workOf(r) != null">
-            <button type="button" class="ir-rv" @click="openWork(workOf(r)!)"><b>{{ s(r.view?.title) ?? r.key }}</b>
+            <button type="button" class="ir-rv" @click="openWork(workOf(r)!, { deeper: true })"><b>{{ s(r.view?.title) ?? r.key }}</b>
               <span class="sk-nm"><span>{{ s(r.view?.kind) }}</span><span>{{ s(r.view?.status) }}</span><span>{{ by(r) }}</span></span></button>
           </template>
           <template v-else-if="r.kind === 'object' && workOf(r) != null">
-            <button type="button" class="ir-rv" @click="openWork(workOf(r)!)"><b>Objects of work {{ workOf(r) }}, picture {{ n(r.view?.picture) }}</b><span class="sk-nm"><span>{{ by(r) }}</span></span></button>
+            <button type="button" class="ir-rv" @click="openWork(workOf(r)!, { deeper: true })"><b>Objects of work {{ workOf(r) }}, picture {{ n(r.view?.picture) }}</b><span class="sk-nm"><span>{{ by(r) }}</span></span></button>
           </template>
           <template v-else>
             <b class="ir-path">{{ text(r) }}</b>

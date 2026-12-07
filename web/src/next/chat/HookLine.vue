@@ -3,7 +3,7 @@
 // and how far into its usual time it is. Under the reply it is the quieter trailing line.
 import { computed } from "vue";
 import HookBolt from "./HookBolt.vue";
-import { hookNames, hookWhen, pace, runText, share, tookText, type HookLive } from "./hooks";
+import { hookNames, hookWhen, lineNames, pace, runText, share, tookText, type HookLive } from "./hooks";
 
 const props = defineProps<{ hook: HookLive; ms: number }>();
 const state = computed(() => pace(props.ms, props.hook.usualMs));
@@ -12,7 +12,7 @@ const state = computed(() => pace(props.ms, props.hook.usualMs));
 <template>
   <span class="hk" :class="[state, { after: hook.event === 'Stop' }]">
     <HookBolt />
-    <b class="n" :title="hookNames(hook.names)">{{ hookNames(hook.names) }}</b>
+    <b class="n" :title="hookNames(hook.names)">{{ lineNames(hook.names) }}</b>
     <span v-if="state === 'ok'" class="w">{{ hookWhen(hook.event, hook.tool) }}</span>
     <span class="t" aria-hidden="true">{{ runText(ms) }}</span>
     <span v-if="state !== 'ok'" class="u">{{ state === "stuck" ? "may be stuck" : `usually ${tookText(hook.usualMs!)}` }}</span>

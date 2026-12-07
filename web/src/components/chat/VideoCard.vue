@@ -9,6 +9,7 @@ import CardSurface from "./CardSurface.vue";
 import FocusView from "./FocusView.vue";
 import ToolTile from "./ToolTile.vue";
 import { fileUrl } from "./fileApi";
+import { usePicFocus } from "./picFocus";
 
 const props = defineProps<{ src: string; caption?: string; /** the agent that wrote it: the file is asked for in its name */ from?: string }>();
 const name = computed(() => props.src.slice(props.src.lastIndexOf("/") + 1));
@@ -17,8 +18,8 @@ const url = computed(() => (props.from ? fileUrl(props.from, props.src) : null))
 const broken = ref(false), tries = ref(0), ready = ref(false);
 const vsrc = computed(() => (url.value ? url.value + (tries.value ? `&r=${tries.value}` : "") : null));
 function retry() { broken.value = false; ready.value = false; tries.value++; }
-const card = ref<HTMLElement | null>(null), open = ref(false), origin = ref<{ x: number; y: number; w: number; h: number } | null>(null);
-function show() { const r = card.value?.getBoundingClientRect(); origin.value = r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null; open.value = true; }
+const card = ref<HTMLElement | null>(null);
+const pf = usePicFocus(); // opens with the pictures and videos of its reply
 </script>
 
 <template>
@@ -28,13 +29,13 @@ function show() { const r = card.value?.getBoundingClientRect(); origin.value = 
     <div class="vc-head">
       <ToolTile kind="image" icon="play" size="lg" />
       <span class="vc-t"><b>{{ name }}</b><small>{{ caption || dir }}</small></span>
-      <button type="button" class="vc-x" aria-label="Open the video large" @click="show"><Icon name="maximize" :size="14" /></button>
+      <button type="button" class="vc-x" aria-label="Open the video large" @click="pf.open($event, vsrc, src, card)"><Icon name="maximize" :size="14" /></button>
     </div>
     <div class="vc-stage">
-      <video v-if="!broken" :src="vsrc + '#t=0.001'" controls playsinline preload="metadata" :class="{ on: ready }" @loadedmetadata="ready = true" @error="broken = true" />
+      <video v-if="!broken" :src="vsrc + '#t=0.001'" :data-pic="src" :data-src="vsrc" data-video controls playsinline preload="metadata" :class="{ on: ready }" @loadedmetadata="ready = true" @error="broken = true" />
       <div v-else class="vc-miss"><Icon name="image" :size="20" /><span>This video did not load.<br><code>{{ src }}</code></span><button type="button" data-lift="pill" @click="retry"><Icon name="rotate-ccw" :size="14" />Try again</button></div>
     </div>
-    <FocusView v-if="open" :path="src" :video-src="vsrc" :origin="origin" @close="open = false" />
+    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :video-src="pf.pic.value.src" :list="pf.pic.value.list" :at="pf.pic.value.at" :origin="pf.pic.value.origin" @close="pf.close" />
   </div>
 </template>
 

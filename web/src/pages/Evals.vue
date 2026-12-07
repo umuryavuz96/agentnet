@@ -6,7 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
-import { ARM_TIME_HELP, armColumns, armLabel, armName, armTime, cell, cellNumbers, compare, current, examsOf, floors, money, pairArms, percent, plot, score, signed, verdict, type BrainEval, type Evals, type Exam } from "../next/pagekit/evals";
+import { ARM_TIME_HELP, armColumns, armLabel, armName, armTime, cell, cellNumbers, compare, current, lessonVerdict, examsOf, floors, money, pairArms, percent, plot, score, signed, verdict, type BrainEval, type Evals, type Exam } from "../next/pagekit/evals";
 import { vMore } from "../next/pagekit/more";
 
 const data = ref<Evals | null>(null), err = ref(""), loading = ref(true);
@@ -22,6 +22,7 @@ const cols = computed(() => (data.value && brain.value ? armColumns(data.value, 
 const cellOf = (task: string, arm: string) => (data.value && brain.value ? cell(data.value, brain.value.name, task, arm) : null);
 const tries = computed(() => [...new Set((data.value?.grid ?? []).filter((c) => c.brain === brain.value?.name).map((c) => c.tries))]);
 const meta = (e: Exam) => [e.project, `${e.checks} hidden check${e.checks === 1 ? "" : "s"}${e.proof ? " + proof" : ""}`].filter(Boolean).join(" · ");
+const lessons = computed(() => brain.value?.lessons ?? []);
 const open = ref<string[]>([]);
 const toggle = (id: string) => { open.value = open.value.includes(id) ? open.value.filter((x) => x !== id) : [...open.value, id]; };
 // ---- tiles ----
@@ -85,7 +86,7 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
         <p v-if="brain.smoke" class="sx-foot">Only hand-seeded smoke tasks ran for this brain. They are too easy to separate arms, so there are no charts.</p>
         <p v-else-if="!brain.paired.ready" class="sx-foot">{{ brain.paired.tasks }} of {{ brain.paired.needed }} tasks have both a base and a lessons run. Charts appear from {{ brain.paired.needed }} paired tasks.</p>
         <section class="sx-sec" :aria-label="`${brain.name} exam`">
-          <h2 class="sx-h" style="--th:307"><Icon name="flask" :size="14" />{{ brain.name }} exam<b class="cnt2">{{ exams.length }}</b><span v-if="brain.smoke" class="chip">smoke only</span></h2>
+          <h2 class="sx-h" style="--th:307"><Icon name="flask" :size="14" />{{ brain.name }} exam<b class="cnt2">{{ exams.length }}</b><span v-if="brain.smoke" class="chip">smoke only</span><span v-if="brain.due?.due" class="sx-st warn" :title="brain.due.why"><Icon name="clock" :size="13" />batch due</span></h2>
           <p v-if="!exams.length" class="sx-foot">No frozen tasks yet.</p>
           <template v-else>
             <div class="pg-colh ev-colh"><span class="grow">{{ cols.length ? `Passed tries${tries.length === 1 ? " out of " + tries[0] : ""}, then quality · time · cost` : "Frozen tasks" }}</span><span v-for="c in cols" :key="c.key" class="pg-arm" :title="c.key">{{ c.label }}</span></div>
@@ -111,6 +112,19 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
               </li>
             </ul>
           </template>
+        </section>
+        <section class="sx-sec" :aria-label="`${brain.name} lessons`">
+          <h2 class="sx-h" style="--th:40"><Icon name="layers" :size="14" />Lessons<b class="cnt2">{{ lessons.length }}</b><i class="grow" /><span v-if="brain.due" class="ev-hint">{{ brain.due.why }}</span></h2>
+          <p v-if="!lessons.length" class="sx-foot">No lessons in this brain yet.</p>
+          <ul v-else class="sx-card">
+            <li v-for="l in lessons" :key="l.id" class="sx-r ev-l">
+              <span class="tx">
+                <span class="k"><span class="chip">{{ l.theme }}</span><span class="chip">{{ l.status }}</span><span class="ev-meta">{{ l.origin ? `from ${l.origin}` : "origin project unknown" }}</span></span>
+                <span class="s">{{ l.text }}</span>
+              </span>
+              <span class="sx-v ev-lv"><b>{{ lessonVerdict(l.verdict) }}</b><span class="ev-meta">{{ l.why }}</span></span>
+            </li>
+          </ul>
         </section>
         <section v-if="charts.length" class="sx-sec" aria-label="Base against lessons">
           <h2 class="sx-h" style="--th:212"><Icon name="chart-line" :size="14" />Base against lessons<i class="grow" /><span class="ev-hint">{{ brain.paired.tasks }} paired tasks</span></h2>
@@ -198,6 +212,9 @@ figure circle{fill:var(--an-sel)}
 .ev-tb tbody th{font:var(--an-font-sx-kb)}
 .sx-r>span:first-child{min-width:0}
 .ev-sv{min-width:220px;text-align:right}
+.ev-l .s{white-space:normal}
+.ev-l .k{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;white-space:normal}
+.ev-lv{flex-direction:column;align-items:flex-end;gap:2px;width:340px;flex:none;text-align:right;white-space:normal}
 @media (max-width:1100px){.ev-charts{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){
   .ev-body{flex:none}
@@ -207,6 +224,8 @@ figure circle{fill:var(--an-sel)}
   .ev-r .pg-arm{width:auto}
   .ev-arm{display:block;width:96px;font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
   .ev-sv{min-width:0;text-align:left}
+  .ev-l{flex-direction:column;align-items:stretch;gap:6px}
+  .ev-lv{width:auto;align-items:flex-start;text-align:left}
   .sx-ban .sx-b,.sx .sx-b.ico{min-width:44px}
 }
 @media (prefers-reduced-motion:reduce){.ev-chev{transition:none}}

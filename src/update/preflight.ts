@@ -44,20 +44,23 @@ export function packageVersion(repo: string): Ver | null {
 
 export const releaseBranch = (): string => process.env.AGENTNET_UPDATE_BRANCH?.trim() || "main";
 
-export function preflight(repo: string, opts: PreOpts = {}): Pre {
+/** The status check of the service: the local checks of preflight, with no git on the loop. */
+export const preflightLater = async (repo: string, opts: Omit<PreOpts, "fetch"> = {}): Promise<Pre> => preflight(repo, { ...opts, fetch: false }, await g.localReader(repo));
+
+export function preflight(repo: string, opts: PreOpts = {}, read: g.Reader = g.reader(repo)): Pre {
   if (!existsSync(join(repo, ".git"))) return no("not-git", "This copy is not a git checkout. Reinstall from a clone.");
   const current = packageVersion(repo);
   if (!current) return no("bad-package", "package.json has no valid version.");
-  const origin = g.originUrl(repo);
+  const origin = g.originUrl(repo, read);
   if (!origin) return no("no-origin", "Add the official remote: git remote add origin https://github.com/umuryavuz96/agentnet.git");
   const local = !!opts.allowLocalOrigin && (origin.startsWith("file://") || origin.startsWith("/"));
   if (!local) {
     const want = expectedSlug(repo), have = githubSlug(origin);
     if (!want || have !== want) return no("origin-mismatch", `origin is ${origin}, expected ${want ?? "a GitHub repository in package.json"}.`);
   }
-  if (g.isDirty(repo)) return no("dirty", "Commit or stash your changes first.");
-  const br = g.branch(repo), rb = releaseBranch();
-  if (br ? br !== rb : g.tagsAtHead(repo).length === 0) return no("branch", `Switch to ${rb}, or set AGENTNET_UPDATE_BRANCH.`);
+  if (g.isDirty(repo, read)) return no("dirty", "Commit or stash your changes first.");
+  const br = g.branch(repo, read), rb = releaseBranch();
+  if (br ? br !== rb : g.tagsAtHead(repo, read).length === 0) return no("branch", `Switch to ${rb}, or set AGENTNET_UPDATE_BRANCH.`);
   let target: Ver | null = null, targetCommit: string | undefined;
   if (opts.fetch !== false) {
     let remote: Map<string, string>;

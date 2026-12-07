@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,12 +75,12 @@ test("migration: an old single reserve.min_pct becomes both window lines, and no
   expect(stopLines(readConfig())).toMatchObject({ five_hour: 95, seven_day: 95 }); // default
 });
 test("each window stops at its own line", async () => {
-  const { usageMode } = await import("./routing");
+  const { usageModeLater } = await import("./routing");
   lines(95, 97);
-  usage(96, 10); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour" });
-  usage(60, 96); expect(usageMode()).toMatchObject({ mode: "eco", stoppedBy: null }); // 96 is under the weekly 97 (little room left, so eco)
-  usage(60, 97); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "seven_day" });
-  lines(50, 99); usage(50, 10); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour" }); // no 90 floor any more
+  usage(96, 10); expect(await usageModeLater()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour" });
+  usage(60, 96); expect(await usageModeLater()).toMatchObject({ mode: "eco", stoppedBy: null }); // 96 is under the weekly 97 (little room left, so eco)
+  usage(60, 97); expect(await usageModeLater()).toMatchObject({ mode: "reserve", stoppedBy: "seven_day" });
+  lines(50, 99); usage(50, 10); expect(await usageModeLater()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour" }); // no 90 floor any more
 });
 test("stop-lines: a stale or partial source shows no old percentage and gives the reason and the age", async () => {
   process.env.AGENTNET_PANEL_LOGIN = "off";
@@ -100,14 +100,14 @@ test("stop-lines: a stale or partial source shows no old percentage and gives th
   delete process.env.AGENTNET_PANEL_LOGIN;
 });
 test("usage-limit.json overrides both lines until it expires, clamped 50-99", async () => {
-  const { usageMode, stopLines } = await import("./routing");
+  const { usageModeLater, stopLines } = await import("./routing");
   lines(95, 95); usage(70, 10);
   writeFileSync(process.env.AGENTNET_USAGE_LIMIT_FILE!, JSON.stringify({ limit: 60, until: now() + 3600, why: "test" }));
-  expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour", stop: { five_hour: 60, seven_day: 60, source: "override", override: { limit: 60, why: "test" } } });
+  expect(await usageModeLater()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour", stop: { five_hour: 60, seven_day: 60, source: "override", override: { limit: 60, why: "test" } } });
   writeFileSync(process.env.AGENTNET_USAGE_LIMIT_FILE!, JSON.stringify({ limit: 20, until: now() + 3600 }));
   expect(stopLines().five_hour).toBe(50);
   writeFileSync(process.env.AGENTNET_USAGE_LIMIT_FILE!, JSON.stringify({ limit: 60, until: now() - 1 }));
-  expect(usageMode()).toMatchObject({ mode: "normal", stop: { five_hour: 95, source: "config", override: null } }); // 70% with 1 h of 5 left: H 1.3
+  expect(await usageModeLater()).toMatchObject({ mode: "normal", stop: { five_hour: 95, source: "config", override: null } }); // 70% with 1 h of 5 left: H 1.3
 });
 test("stop-lines API: root only, validates 50-99, backs up, writes the new shape, logs the change", async () => {
   process.env.AGENTNET_PANEL_LOGIN = "off";
@@ -174,27 +174,27 @@ const CHECKS: [string, number, number, number, string][] = [
   ["day 5, 60%", 60, 48, 1.29, "normal"], ["day 6, 80%", 80, 24, 1.11, "normal"], ["day 6.5, 92%", 92, 12, 0.44, "eco"],
 ];
 for (const [name, pct, left, h, mode] of CHECKS) test(`pace ratio (week, stop 95): ${name} -> H ${h} ${mode}`, async () => {
-  const { usageMode } = await import("./routing");
+  const { usageModeLater } = await import("./routing");
   lines(95, 95); week(pct, left);
-  const m = usageMode(); expect(m.mode as string).toBe(mode); expect(hOf(m).h).toBeCloseTo(h, 2); expect(hOf(m).hoursLeft).toBeCloseTo(left, 1);
+  const m = await usageModeLater(); expect(m.mode as string).toBe(mode); expect(hOf(m).h).toBeCloseTo(h, 2); expect(hOf(m).hoursLeft).toBeCloseTo(left, 1);
   expect(m.cuts).toEqual({ careful: 1, eco: 0.8 });
 });
 test("pace ratio: careful between the cuts, the strictest window wins, the stop line is reserve", async () => {
-  const { usageMode } = await import("./routing");
+  const { usageModeLater } = await import("./routing");
   lines(95, 95); week(50, 84); // 45 / 47.5 = 0.947
-  expect(usageMode()).toMatchObject({ mode: "careful" });
+  expect(await usageModeLater()).toMatchObject({ mode: "careful" });
   writeFileSync(process.env.AGENTNET_USAGE_FILE!, JSON.stringify({ last: { fetchedAt: now(), windows: [
     { key: "five_hour", pct: 80, resetsAt: now() + 3600, hours: 5 }, { key: "seven_day", pct: 10, resetsAt: now() + 86400 * 5, hours: 168 }] } }));
-  const m = usageMode(); expect(m.mode).toBe("eco"); expect(hOf(m, "five_hour").mode).toBe("eco"); expect(hOf(m).mode).toBe("normal"); // 5 h: 15 / 19 = 0.79
-  week(95, 100); expect(usageMode()).toMatchObject({ mode: "reserve", stoppedBy: "seven_day" });
+  const m = await usageModeLater(); expect(m.mode).toBe("eco"); expect(hOf(m, "five_hour").mode).toBe("eco"); expect(hOf(m).mode).toBe("normal"); // 5 h: 15 / 19 = 0.79
+  week(95, 100); expect(await usageModeLater()).toMatchObject({ mode: "reserve", stoppedBy: "seven_day" });
 });
 test("pace ratio edges: no reset time or no hours left never divide by zero", async () => {
-  const { usageMode } = await import("./routing");
+  const { usageModeLater } = await import("./routing");
   lines(95, 95);
-  week(80, null); let m = usageMode(); expect(m.mode).toBe("normal"); expect(hOf(m).h).toBeNull(); // no reset time: no pace to judge, the stop line still applies
-  week(94, 0.001); m = usageMode(); expect(m.mode).toBe("normal"); expect(Number.isFinite(hOf(m).h)).toBe(true); // a minute from the reset
-  week(96, 0.001); expect(usageMode().mode).toBe("reserve");
-  rmSync(process.env.AGENTNET_USAGE_FILE!, { force: true }); expect(usageMode()).toMatchObject({ mode: "normal", windows: [], paces: [] }); // stale or missing usage: normal
+  week(80, null); let m = await usageModeLater(); expect(m.mode).toBe("normal"); expect(hOf(m).h).toBeNull(); // no reset time: no pace to judge, the stop line still applies
+  week(94, 0.001); m = await usageModeLater(); expect(m.mode).toBe("normal"); expect(Number.isFinite(hOf(m).h)).toBe(true); // a minute from the reset
+  week(96, 0.001); expect((await usageModeLater()).mode).toBe("reserve");
+  rmSync(process.env.AGENTNET_USAGE_FILE!, { force: true }); expect(await usageModeLater()).toMatchObject({ mode: "normal", windows: [], paces: [] }); // stale or missing usage: normal
 });
 test("migration: the fixed careful/eco % lines and the pace block become the two H cuts", async () => {
   const { readConfig } = await import("./routing");
@@ -206,4 +206,28 @@ test("migration: the fixed careful/eco % lines and the pace block become the two
   const kept = structuredClone(old); kept.usage.modes.careful.below_h = { value: 1.1, type: "float", min: 0.1, max: 5, description: "x" };
   writeFileSync(process.env.AGENTNET_ROUTING_FILE!, JSON.stringify(kept));
   expect(readConfig()!.usage.modes.careful.below_h.value).toBe(1.1); // a saved cut stays
+});
+
+// G647: the usage mode is one reading that holds no loop. Callers share a run; a change of config or lines shows at once.
+test("the usage mode: callers share one picker run, no route runs it synchronously, a new line shows at once", async () => {
+  process.env.AGENTNET_PANEL_LOGIN = "off";
+  const { usageModeLater } = await import("./routing");
+  const a = await app();
+  lines(95, 95); usage(60, 10);
+  const sync = spyOn(Bun, "spawnSync"), later = spyOn(Bun, "spawn");
+  const picks = (s: { mock: { calls: unknown[] } }) => s.mock.calls.filter((c) => JSON.stringify(c).includes("--mode-json")).length;
+  try {
+    const [x, y] = await Promise.all([usageModeLater(), usageModeLater()]);
+    expect([x.mode, y.mode]).toEqual([x.mode, x.mode]);
+    expect(picks(later)).toBe(1);
+    expect((await usageModeLater()).mode).toBe(x.mode);
+    expect(picks(later)).toBe(1); // inside the short cache
+    expect((await a.request("/api/v1/agent-routing", {}, LOOP)).status).toBe(200);
+    expect((await a.request("/api/v1/usage/stop-lines", {}, LOOP)).status).toBe(200);
+    expect(picks(sync)).toBe(0);
+    lines(50, 99);
+    expect(await usageModeLater()).toMatchObject({ mode: "reserve", stoppedBy: "five_hour" });
+    writeFileSync(process.env.AGENTNET_USAGE_LIMIT_FILE!, JSON.stringify({ limit: 99, until: now() + 3600 }));
+    expect((await usageModeLater()).stoppedBy).toBeNull();
+  } finally { sync.mockRestore(); later.mockRestore(); delete process.env.AGENTNET_PANEL_LOGIN; }
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 
 let d = "";
 beforeEach(() => {
@@ -183,4 +184,58 @@ test("a question about a running agent names no model, also with a version numbe
   expect(r.audit).not.toContain("explicit:");
   for (const ask of ["please use opus 5.5 for this", "run it with opus 5.5.", "opus for this"])
     expect((await routeSpawn({ name: "backend-1", job: "fix it", ask, noLog: true })).audit).toContain("explicit:opus");
+});
+
+// ---------- unlike: a model other than a named agent's ----------
+const { useDatabase, db } = await import("../core/db");
+const st = await import("./store");
+const agents = (...rows: [name: string, model: string | null, gen?: number][]) => {
+  useDatabase(new Database(":memory:")); st._reset(); st.ensureSchema();
+  rows.forEach(([name, model, gen = 1], n) => db().run("INSERT INTO agents (id, name, gen, model, spawned_at, archived_at) VALUES (?, ?, ?, ?, 1, 2)", [`a${n}`, name, gen, model]));
+};
+
+test("unlike: a pick equal to that agent's model is changed, by alias, for a finished agent too, newest run first", async () => {
+  usage(10); // the reader fails: sonnet
+  agents(["builder-1", "haiku", 1], ["builder-1", "claude-sonnet-5-5", 2]);
+  const r = await routeSpawn({ name: "backend-1", job: "check it", unlike: "builder-1" });
+  expect(r.model).toBe("opus"); expect(r.effort).toBe("medium");
+  expect(r.audit).toContain("unlike builder-1 (sonnet): model sonnet -> opus");
+  expect(r.warnings.join("\n")).not.toContain("eco cap"); // normal mode: no cap to win over
+});
+
+test("unlike: haiku goes to sonnet, opus goes to sonnet, a different pick stays", async () => {
+  usage(10); reader(10);
+  agents(["small", "haiku"], ["big", "opus"]);
+  const job = { name: "backend-1", job: "a small thing", risk: 0 };
+  expect((await routeSpawn({ ...job, unlike: "small" })).model).toBe("sonnet");
+  const same = await routeSpawn({ ...job, unlike: "big" });
+  expect(same.model).toBe("haiku"); expect(same.audit).not.toContain("->");
+  reader(5000);
+  expect((await routeSpawn({ ...job, job: "a large thing", unlike: "big" })).model).toBe("sonnet");
+});
+
+test("unlike wins over the eco cap and says so", async () => {
+  usage(85);
+  agents(["builder-1", "sonnet"]);
+  const r = await routeSpawn({ name: "backend-1", job: "check it", unlike: "builder-1" });
+  expect(r.audit).toContain("mode=eco"); expect(r.model).toBe("opus");
+  expect(r.warnings.join("\n")).toContain("wins over the eco cap");
+});
+
+test("unlike refuses: an explicit or asked-for model equal to that agent's, an unknown agent, an agent with no model", async () => {
+  usage(10);
+  agents(["builder-1", "sonnet"], ["bare", null]);
+  await expect(routeSpawn({ name: "backend-1", model: "claude-sonnet-5-5", unlike: "builder-1" })).rejects.toThrow(/sonnet is the model of builder-1/);
+  await expect(routeSpawn({ name: "backend-1", ask: "please use sonnet for this", unlike: "builder-1" })).rejects.toThrow(/sonnet is the model of builder-1/);
+  await expect(routeSpawn({ name: "backend-1", unlike: "nobody" })).rejects.toThrow(/no agent named nobody/);
+  await expect(routeSpawn({ name: "backend-1", unlike: "bare" })).rejects.toThrow(/bare has no model/);
+  expect((await routeSpawn({ name: "backend-1", model: "opus", unlike: "builder-1" })).model).toBe("opus");
+});
+
+test("unlike refuses when no model is routed (a default model could be the same one)", async () => {
+  usage(10);
+  agents(["builder-1", "sonnet"]);
+  process.env.AGENTNET_SCRIPTS_DIR = d;
+  try { await expect(routeSpawn({ name: "backend-1", unlike: "builder-1" })).rejects.toThrow(/no model was routed/); }
+  finally { delete process.env.AGENTNET_SCRIPTS_DIR; }
 });

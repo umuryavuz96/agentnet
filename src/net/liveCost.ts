@@ -21,14 +21,19 @@ export interface Reading { usd: number | null; tokens: number; context: number |
 export class UsageScan {
   calls = new Map<string, Call>();
   private offset = 0; private rest: Buffer = Buffer.alloc(0); private lastMain: string | null = null;
+  /** Bytes the last update read, and whether the file holds more than it has read. */
+  took = 0; behind = false;
   constructor(public path: string, private prices: ModelPrice[] = loadPrices()) {}
-  update(): boolean {
+  update(max = Infinity): boolean {
+    this.took = 0; this.behind = false;
     let size: number; try { size = statSync(this.path).size; } catch { return false; }
     if (size < this.offset) { this.offset = 0; this.rest = Buffer.alloc(0); this.calls.clear(); this.lastMain = null; }
     if (size === this.offset) return false;
-    const buf = Buffer.alloc(size - this.offset), fd = openSync(this.path, "r");
+    this.behind = size - this.offset > max;
+    if (max <= 0) return false;
+    const buf = Buffer.alloc(Math.min(size - this.offset, max)), fd = openSync(this.path, "r");
     let n = 0; try { n = readSync(fd, buf, 0, buf.length, this.offset); } finally { closeSync(fd); }
-    this.offset += n;
+    this.offset += n; this.took = n;
     const all = Buffer.concat([this.rest, buf.subarray(0, n)]), cut = all.lastIndexOf(10);
     this.rest = all.subarray(cut + 1);
     let changed = false;
@@ -61,26 +66,34 @@ export const windowOf = (s: Pick<Snapshot, "context">, tokens: number) => (s.con
 
 const scans = new Map<string, UsageScan>(), sent = new Map<string, string>();
 const EVERY_MS = 3_000;
+/** The most transcript bytes one look reads: it is one synchronous step on the service loop, about 2.4 ms a MB. After a
+ *  restart every transcript is new (295 MB measured), so the rest waits for the next ticks (G613). */
+export const READ_BUDGET = 24 * 1024 * 1024;
+const unsent = new Set<string>(); // agent id -> read new model calls that are not sent yet
 let at = 0;
 /** One look at every live agent: new model calls in its transcript become CostMeasured and ContextMeasured (src "tokens").
  *  Returns how many events were emitted. Called from the liveness sweep; at most every EVERY_MS. */
 export function liveCostSync(now = Date.now(), agents: Snapshot[] = live(), force = false): number {
   if (!force && now - at < EVERY_MS) return 0;
   at = now;
-  let n = 0; const ids = new Set<string>();
+  let n = 0, left = READ_BUDGET, behind = false; const ids = new Set<string>();
   for (const s of agents) {
     ids.add(s.id);
     const path = transcriptFor({ session: s.session, project: s.project, pid: s.pid, name: s.name });
     if (!path) continue;
     let sc = scans.get(s.id); if (!sc || sc.path !== path) scans.set(s.id, (sc = new UsageScan(path)));
-    if (!sc.update() && sent.has(s.id)) continue;
+    if (sc.update(left)) unsent.add(s.id);
+    left -= sc.took;
+    if (sc.behind) { behind = true; continue; } // a part of a transcript gives a cost that is too low: wait for the whole
+    if (!unsent.delete(s.id) && sent.has(s.id)) continue;
     const r = sc.read(), key = `${r.usd}|${r.context}`;
     if (sent.get(s.id) === key) continue;
     sent.set(s.id, key);
     if (r.usd != null) { emit({ agent: s.id, type: "CostMeasured", data: { usd: r.usd, src: "tokens", calls: r.calls }, source: "service", ts: now }); n++; }
     if (r.context != null) { const w = windowOf(s, r.context); emit({ agent: s.id, type: "ContextMeasured", data: { tokens: r.context, window: w, pct: Math.min(100, (r.context / w) * 100), src: "tokens" }, source: "service", ts: now }); n++; }
   }
-  for (const id of [...scans.keys()]) if (!ids.has(id)) { scans.delete(id); sent.delete(id); }
+  for (const id of [...scans.keys()]) if (!ids.has(id)) { scans.delete(id); sent.delete(id); unsent.delete(id); }
+  if (behind) at = 0; // the next tick reads on
   return n;
 }
-export const _reset = () => { scans.clear(); sent.clear(); at = 0; };
+export const _reset = () => { scans.clear(); sent.clear(); unsent.clear(); at = 0; };

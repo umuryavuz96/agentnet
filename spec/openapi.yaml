@@ -651,9 +651,17 @@ paths:
             type: string
       responses:
         "200":
-          description: "OK: { title?, icon?, freshMs? }; no title or icon when the page cannot be read; freshMs is how long the cached answer stays good"
+          description: "OK: { title?, icon?, missing?, freshMs? }; no title or icon when the page cannot be read; missing: true when a source of the service has no such thing; freshMs is how long the cached answer stays good"
         "422":
           description: not an http or https address
+  /v1/panel/link-sites:
+    get:
+      summary: "the self-hosted sites the settings name: their hosts, and for each key prefix the address a bare key completes (no key or secret)"
+      responses:
+        "200":
+          description: "OK: { hosts: [{ provider, host }], keys: { PREFIX: address } }"
+        "403":
+          description: an agent asked
   /v1/panel/avatar:
     get:
       summary: "the picture of a person on a ticket card, read once by the service from a host the provider registry names and kept on disk (https only, PNG/JPEG/GIF/WebP by its bytes, 256 KB at most)"
@@ -947,6 +955,38 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/commits/{sha}:
+    parameters:
+      - name: sha
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: one commit of an indexed repository with its branch, "merged as" and diff
+      parameters:
+        - name: repo
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "{sha,short,subject,body,author,date,branches,files,filesChanged,insertions,deletions,repo,branch,mergedAs,diff,truncated}"
+        "404":
+          description: a sha that is not 7 to 40 hex, a repository that no indexed commit names, or no such commit
+  /v1/panel/work-commits/{ref}:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: the commits of work G<n> in every indexed repository
+      responses:
+        "200":
+          description: "{commits:[{repo,sha,subject,branch,mergedAs,path}]}"
   /v1/panel/agents/{name}/ref:
     parameters:
       - name: name

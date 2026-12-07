@@ -7,3 +7,10 @@ export interface TeamRec { id: string; lead: string | null; members: string[]; s
 export function ledTeams<T extends TeamRec>(teams: T[], live: Set<string>, norm: (n: string) => string): T[] {
   return teams.filter((t) => t.state === "active" && !!t.lead && live.has(norm(t.lead)) && t.members.some((m) => norm(m) === norm(t.lead!)));
 }
+
+/** The card a team member hangs under: its boss when the boss is in the team, else the team's lead. The lead, and an agent with no team, keep their boss. */
+export function treeParent(name: string, boss: string | null, team: TeamRec | null, norm: (n: string) => string): string | null {
+  const lead = team?.lead ? norm(team.lead) : null;
+  if (!lead || lead === name || (boss && team!.members.some((m) => norm(m) === boss))) return boss;
+  return lead;
+}

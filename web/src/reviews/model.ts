@@ -21,21 +21,28 @@ export function ageText(ms: number): string {
 /** The oldest review turns amber past an hour. */
 export const oldIsLate = (ms: number) => ms >= 60 * 60_000;
 
-/** A review is on a tab: unsure means the agent doubts one finding or more. Held reviews are not in the queue (they are being posted). */
+/** The owner's answer is with the agent: the review stays listed until the agent's result, and it waits for nobody else. */
+export const withAgent = (c: ReviewCard) => c.status === "acting";
+/** A review is on a tab: unsure means the agent doubts one finding or more. Held reviews are not in the queue (they are being sent). */
 export function onTab(c: ReviewCard, tab: Tab): boolean {
   if (c.hold) return false;
   return tab === "all" ? true : tab === "high" ? c.risk === "high" : tab === "unsure" ? c.unsure > 0 : c.skipped;
 }
 export const visible = (q: ReviewQueue | null) => (q?.items ?? []).filter((c) => !c.hold);
+/** The reviews that wait for the owner. */
+export const waitingOwner = (q: ReviewQueue | null) => visible(q).filter((c) => !withAgent(c));
 export const tabCount = (q: ReviewQueue | null, tab: Tab) => visible(q).filter((c) => onTab(c, tab)).length;
 
 /** Which review opens after `id` is decided: the next one down the list that is not skipped or still prepared, else the first such above, else the first that can open, else none. */
 export function nextAfter(items: readonly ReviewCard[], id: number): number | null {
   const list = items.filter((c) => !c.hold), at = list.findIndex((c) => c.id === id);
-  const can = (c: ReviewCard) => c.id !== id && !c.preparing;
+  const can = (c: ReviewCard) => c.id !== id && !c.preparing && !withAgent(c);
   const fresh = (c: ReviewCard) => can(c) && !c.skipped;
   return (list.slice(at + 1).find(fresh) ?? list.slice(0, Math.max(at, 0)).find(fresh) ?? list.find(can))?.id ?? null;
 }
+
+/** The review the pane shows: the open one; with none to open, the first that is with its agent (read only). */
+export const paneId = (items: readonly ReviewCard[], openId: number | null): number | null => openId ?? items.find((c) => !c.hold && withAgent(c))?.id ?? null;
 
 /** The hold as the pill draws it: whole seconds left and the part of the ring still full. */
 export function holdView(h: { until: number; ms: number }, now: number): { secs: number; frac: number } {

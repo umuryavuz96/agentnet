@@ -10,7 +10,8 @@ import { problem, type Env } from "../../core/http";
 import { ensureArtifactSchema, workEvent } from "../artifacts/bind";
 import { kindById, pageOfShot, PANEL_TABS, readRow, registerKindReader, type ArtifactRow, type PanelTab } from "../artifacts/kinds";
 import { goalById, linksOf } from "../ownerAsks";
-import { agentsOf, jobsOfGoal, ticketsOf, type PanelAgent, type PastJob, type TicketLine } from "../ownerContext";
+import { agentsOf, jobsOfGoal, queueLimit, ticketsOf, type PanelAgent, type PastJob, type TicketLine } from "../ownerContext";
+import { spawnReading, type SpawnReading } from "../leads";
 export type { PanelAgent };
 import { body } from "../routes";
 import { emitWorks } from "./events";
@@ -45,17 +46,17 @@ export function tabPage(goal: number, tab: string, cursor: string | null = null,
 }
 
 
-export function goalHead(id: number): GoalHead | null {
+export function goalHead(id: number, now?: SpawnReading): GoalHead | null {
   const g = goalById(id); if (!g) return null;
   const p = g.parent_id != null ? goalById(g.parent_id) : null;
   const tracked = (() => { try { return (db().query("SELECT id FROM works WHERE kind = 'tracked' AND goal_id = ? AND merged_into IS NULL ORDER BY id LIMIT 1").get(id) as { id: number } | null)?.id ?? null; } catch { return null; } })();
   return { id, title: titleOf(id), description: g.description ?? null, status: g.status, created_at: g.created_at, updated_at: g.updated_at, agents: agentsOf(id),
-    parent: p ? { id: p.id, title: titleOf(p.id), status: p.status } : null, tickets: ticketsOf(id), tracked };
+    parent: p ? { id: p.id, title: titleOf(p.id), status: p.status } : null, tickets: ticketsOf(id, (p) => queueLimit(p, now)), tracked };
 }
 
 /** The whole panel of goal `id`: its head, the jobs for Status, and each tab that shows with its first page. */
-export function goalPanel(id: number): GoalPanel | null {
-  const head = goalHead(id); if (!head) return null;
+export function goalPanel(id: number, now?: SpawnReading): GoalPanel | null {
+  const head = goalHead(id, now); if (!head) return null;
   const counts = tabCounts(id), jobs = jobsOfGoal(id);
   const tabs = PANEL_TABS.flatMap((t): PanelTabOut[] => {
     const head = "head" in t && t.head === true;
@@ -133,7 +134,7 @@ export function workPageRoute(app: Hono<Env>) {
 export function goalPanelRoutes(api: Hono<Env>) {
   const P = "/agentnet-panel/works";
   const goalOf = (ref: string) => Number(ref.slice(1));
-  api.get(`${P}/:ref{[Gg][0-9]+}`, (c) => { const v = goalPanel(goalOf(c.req.param("ref"))); return v ? c.json(v) : problem(c, 404, "Not Found", "no such goal"); });
+  api.get(`${P}/:ref{[Gg][0-9]+}`, async (c) => { const now = await spawnReading(), v = goalPanel(goalOf(c.req.param("ref")), now); return v ? c.json(v) : problem(c, 404, "Not Found", "no such goal"); });
   api.get(`${P}/:ref{[Gg][0-9]+}/tab/:tab{[a-z]+}`, (c) => {
     const id = goalOf(c.req.param("ref")), tab = c.req.param("tab");
     if (!goalById(id)) return problem(c, 404, "Not Found", "no such goal");

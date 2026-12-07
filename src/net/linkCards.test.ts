@@ -81,6 +81,31 @@ describe("posted cards", () => {
   });
 });
 
+describe("cards across a restart", () => {
+  test("a kept card is still there after a restart, and is gone after its time", () => {
+    const now = Date.now();
+    lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] }, now);
+    lc.linksRestart();
+    expect(lc.keptCard(LINK, now + 1_000)).toEqual(CARD);
+    lc.linksRestart();
+    expect(lc.keptCard(LINK, now + 5 * 60_000)).toBeUndefined();
+    lc.linksRestart();
+    expect(lc.keptCard(LINK, now + 1_000)).toBeUndefined(); // the read past its time deleted the row
+  });
+  test("a miss is kept too: the link is not asked again right after a restart", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: LINK, card: null }] });
+    lc.linksRestart();
+    agent("lc-a"); await lc.linked([item(LINK)], "lc-a", 0);
+    expect(await lc.linkCardFor(LINK, "lc-a", 30)).toBeNull(); expect(woke).toEqual([]);
+  });
+  test("a new read after a kept miss is waited for", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: LINK, card: null }] });
+    lc.linkPosted("lc-1", { pending: [LINK] });
+    setTimeout(() => lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] }), 60);
+    expect((await lc.linked([item(LINK)], "lc-1", 2_000))[0]!.links).toEqual({ [LINK]: CARD });
+  });
+});
+
 describe("a link the chat's agent cannot read", () => {
   test("another live agent with that server is asked, and its answer is the card", async () => {
     agent("lc-own", ["claude.ai Atlassian"]); agent("lc-gone", ["claude.ai Gmail"], false); agent("lc-other");
@@ -124,7 +149,7 @@ describe("GET /agentnet/link", () => {
   const get = async (url: string, auth?: string) => (await app(auth).request(`/api/v1/agentnet/link?url=${encodeURIComponent(url)}&agent=lc-1`)).json() as Promise<Record<string, unknown>>;
   test("the MCP card first; the page preview, kept only a minute, when there is none", async () => {
     await lc.linked([item(LINK)], "lc-1", 0);
-    expect(await get(LINK)).toEqual({ title: "Sign in", freshMs: 60_000 });
+    expect(await get(LINK)).toEqual({ title: "Sign in", freshMs: 45_000 });
     lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] });
     const got = await get(LINK);
     expect(got).toEqual({ ...CARD, mcp: true, freshMs: got.freshMs }); expect(got.freshMs).toBeGreaterThan(290_000);

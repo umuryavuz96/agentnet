@@ -17,11 +17,17 @@ export function ensureSchema() {
   `CREATE TABLE IF NOT EXISTS agent_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, v INTEGER NOT NULL, type TEXT NOT NULL,
      schema INTEGER NOT NULL DEFAULT 1, ts INTEGER NOT NULL, source TEXT NOT NULL, corr TEXT, dedup TEXT UNIQUE, data TEXT NOT NULL, UNIQUE (agent_id, v))`,
   "CREATE INDEX IF NOT EXISTS agent_events_agent ON agent_events (agent_id, seq)",
+  // usage.ts reads the finished turns of the last weeks: from this index alone, not by a scan of every event (G587)
+  "CREATE INDEX IF NOT EXISTS agent_events_turns ON agent_events (ts, agent_id, data) WHERE type = 'TurnEnded'",
+  // trailStats.ts reads the tool calls of one agent in a 30 min window: seek by time, the agent's whole history is large (G613)
+  "CREATE INDEX IF NOT EXISTS agent_events_tools ON agent_events (ts, agent_id) WHERE type IN ('ToolFinished', 'ToolStarted')",
   "CREATE TABLE IF NOT EXISTS agent_status (agent_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, v INTEGER NOT NULL, json TEXT NOT NULL, updated_at INTEGER NOT NULL)",
   `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_agent TEXT NOT NULL, to_agent TEXT NOT NULL, body TEXT NOT NULL,
      kind TEXT NOT NULL DEFAULT 'info', subject TEXT, reply_to INTEGER, created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER, held_until INTEGER,
      state TEXT NOT NULL DEFAULT 'queued', bounced_reason TEXT)`,
   "CREATE INDEX IF NOT EXISTS messages_to ON messages (to_agent, state, id)",
+  // the work list reads the newest report of each closed job: by its sender, not by a scan of every message (G613)
+  "CREATE INDEX IF NOT EXISTS messages_from ON messages (from_agent, kind, id)",
   // Teams (v1): a record, its members by agent NAME (stable across gens), and a board of team-level tasks. The channel lives in `messages`
   // (to_agent = 'team:<id>', state 'channel'); each member's delivery is a normal queued row whose channel_id points at it.
   `CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, goal TEXT, lead TEXT, project TEXT, created_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'active')`,

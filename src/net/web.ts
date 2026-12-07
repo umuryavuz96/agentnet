@@ -15,7 +15,8 @@ export const SANDBOX_CSP = "sandbox allow-scripts; default-src 'none'; script-sr
 export const SANDBOX_SHELL = `<!doctype html><meta charset="utf-8"><title>Live UI</title><script>addEventListener("message",function f(e){var d=e.data;if(e.source!==parent||!d||d.agentnetSandbox!==1||d.t!=="init"||typeof d.doc!=="string")return;removeEventListener("message",f);document.open();document.write(d.doc);document.close()});parent.postMessage({agentnetSandbox:1,t:"ready"},"*")</script>`;
 
 /** Serve web/dist: "/sandbox.html" → the live-UI shell above; "/" and "/index.html" → index.html; "/assets/*" → the file (immutable cache, 1 year);
- *  any other GET whose path does not start with "/v1/" or "/api/" → index.html (SPA fallback, no-cache).
+ *  any other GET whose path does not start with "/v1/" or "/api/" → index.html (SPA fallback, no-cache), but a deep one
+ *  ("/works/W64") → redirect to the app root as a hash route: the build's assets and the page's API calls are relative.
  *  When web/dist/index.html is missing: GET "/" → 503 problem "web app not built: run bun run web:build". */
 export function webRoutes(app: Hono<Env>, distDir?: string): void {
   const dist = () => distDir ?? process.env.AGENTNET_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
@@ -35,5 +36,12 @@ export function webRoutes(app: Hono<Env>, distDir?: string): void {
   app.get("/sandbox.html", () => new Response(SANDBOX_SHELL, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": SANDBOX_CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin" } }));
   app.get("/", html);
   app.get("/index.html", html);
-  app.get("*", (c) => (/^\/(v1|api)\//.test(c.req.path) || c.req.path.startsWith("/assets/") ? problem(c, 404, "Not Found", "no such route") : html(c)));
+  // relative, so a host's path prefix survives; a last segment that names a work opens that work on its page
+  const deep = (c: Context<Env>) => {
+    const u = new URL(c.req.url), parts = u.pathname.slice(1).split("/");
+    if (parts.length < 2) return null;
+    const rest = parts.filter(Boolean), ref = /^[GgWw]\d+$/.test(rest.at(-1) ?? "") ? rest.pop()!.toLowerCase() : "";
+    return c.redirect(`${"../".repeat(parts.length - 1)}${u.search}#/${rest.join("/")}${ref ? `?work=${ref}` : ""}`, 302);
+  };
+  app.get("*", (c) => (/^\/(v1|api)\//.test(c.req.path) || c.req.path.startsWith("/assets/") ? problem(c, 404, "Not Found", "no such route") : deep(c) ?? html(c)));
 }

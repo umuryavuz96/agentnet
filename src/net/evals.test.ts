@@ -82,3 +82,57 @@ test("system saving is (base - lessons) x jobs and goes negative when lessons co
   expect(systemView(mk(3).brains, { b: 10 }).savedUsdEstimate).toBe(-10);
   expect(systemView(evalsSummary([r({ arm: "base" })]).brains, { b: 10 }).savedUsdEstimate).toBeNull();
 });
+
+// ---- lessons and batch due per brain (spec 15.4 and 15.7), through the route with a temp brains folder and a temp results.db ----
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import type { Env } from "../core/http";
+import { evalsRoutes } from "./evals";
+import { decide } from "../../scripts/evals/decide";
+import { brainLessons, hashOf, lessonsFile, openResults } from "../../scripts/evals/run";
+
+const les = (id: string, o: object = {}) => `  - ${JSON.stringify({ id, text: `lesson ${id}`, theme: "proof", origin_project: "p9", status: "candidate", added: "2026-12-01", ...o })}`;
+const brainMd = (version: number, lessons: string[]) => `---\nname: x\nversion: ${version}\n${lessons.length ? `lessons:\n${lessons.join("\n")}\n` : ""}---\nbody\n`;
+function home(files: Record<string, string>) {
+  const h = mkdtempSync(join(tmpdir(), "evals-sum-home-")), brains = mkdtempSync(join(tmpdir(), "evals-sum-brains-"));
+  mkdirSync(join(h, "evals", "bank", "b"), { recursive: true });
+  for (let i = 0; i < 8; i++) writeFileSync(join(h, "evals", "bank", "b", `t${i}.json`), JSON.stringify({ id: `t${i}`, brain: "b", status: "ready", kind: "hard", repo: `/r/p${i % 2}`, checks: [] }));
+  for (const [n, t] of Object.entries(files)) writeFileSync(join(brains, `${n}.md`), t);
+  const db = openResults(h);
+  /** One batch of brain b: base, A/A and all on 8 tasks, lessons arm better on quality. */
+  const batch = (version: string, at: number) => {
+    const hash = hashOf(lessonsFile(brainLessons(files.b!)));
+    for (const [arm, q] of [["base", 0], ["AA", 0], ["all", 1]] as const) for (let i = 0; i < 8; i++)
+      db.run("INSERT INTO eval_runs (task_id, brain, version, lessons_hash, arm, repeat, model, pass, cost_usd, at, exam_id, exam_version, wall_ms, finished, cap_ms, quality) VALUES (?,'b',?,?,?,1,'m',1,1,?,?,1,60000,1,120000,?)", [`t${i}`, version, arm === "all" ? hash : "e3b0c442", arm, at, `t${i}`, q]);
+  };
+  const get = async () => {
+    const api = new Hono<Env>(); evalsRoutes(api, { home: h, brains });
+    return (await (await api.request("/evals/summary")).json()) as { brains: { name: string; lessons: { id: string; text: string; theme: string; origin: string | null; status: string; verdict: string | null; why: string }[]; due: { due: boolean; why: string } }[] };
+  };
+  return { h, brains, batch, get };
+}
+const day = Date.parse("2026-12-03T12:00:00Z");
+
+test("summary lists each brain's lessons with theme, origin, status and the decide.ts verdict", async () => {
+  const s = home({ b: brainMd(1, [les("l1")]), c: brainMd(2, [les("k1", { status: "kept", theme: "layout", origin_project: undefined })]) });
+  s.batch("b@v1", day);
+  const out = await s.get(), b = out.brains.find((x) => x.name === "b")!, d = decide(s.h, s.brains).find((x) => x.id === "l1")!;
+  expect(b.lessons).toEqual([{ id: "l1", text: "lesson l1", theme: "proof", origin: "p9", status: "candidate", verdict: d.verdict, why: d.why }]);
+  expect(d.verdict).toBe("keep");
+  // a brain with lessons and no exam runs is listed too; a kept lesson has no verdict
+  expect(out.brains.find((x) => x.name === "c")!.lessons).toEqual([{ id: "k1", text: "lesson k1", theme: "layout", origin: null, status: "kept", verdict: null, why: "kept by an earlier batch" }]);
+});
+
+test("a batch is due at 5 new candidates since the last batch or when the brain version changed", async () => {
+  const five = ["n1", "n2", "n3", "n4", "n5"].map((id) => les(id, { added: "2026-12-05" }));
+  const due = home({ b: brainMd(1, five) }); due.batch("b@v1", day);
+  expect((await due.get()).brains[0]!.due).toEqual({ due: true, why: "5 new candidates since the last batch (2026-12-03)" });
+  const four = home({ b: brainMd(1, [...five.slice(0, 4), les("old", { added: "2026-12-02" })]) }); four.batch("b@v1", day);
+  expect((await four.get()).brains[0]!.due).toEqual({ due: false, why: "4 of 5 new candidates since the last batch (2026-12-03)" });
+  const bumped = home({ b: brainMd(2, [les("l1")]) }); bumped.batch("b@v1", day);
+  expect((await bumped.get()).brains[0]!.due).toEqual({ due: true, why: "brain version changed since the last batch: b@v1 to b@v2" });
+  const never = home({ c: brainMd(1, five) });
+  expect((await never.get()).brains[0]!.due).toEqual({ due: true, why: "5 new candidates, no batch yet" });
+});

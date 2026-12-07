@@ -59,7 +59,7 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
         <p class="sk-nm">{{ tdone }} of {{ p.head.tickets.length }} done</p>
         <ul class="sk-ls">
           <li v-for="t in p.head.tickets" :key="t.id" class="sk-nr" :data-ticket="t.id">
-            <button type="button" class="gv-rl" @click="openWork(goalKey(t.id))"><span class="mono">G{{ t.id }}</span><b>{{ t.title }}</b></button>
+            <button type="button" class="gv-rl" @click="openWork(goalKey(t.id), { deeper: true })"><span class="mono">G{{ t.id }}</span><b>{{ t.title }}</b></button>
             <span class="sk-nm"><span class="sk-st" :data-tone="tone(t.status)"><i aria-hidden="true" />{{ t.status }}</span><span v-if="t.agent">{{ t.agent }}</span><span v-if="t.branch" class="mono">{{ t.branch }}</span><span v-if="t.queued" class="gv-q">queued: {{ t.queued }}</span></span>
             <div v-if="t.steps" class="sk-pg"><span class="sk-bar" aria-hidden="true"><b :style="{ width: pct(t.steps) + '%' }" /></span><span class="sk-n">{{ t.steps.done }} / {{ t.steps.total }}</span></div>
           </li>
@@ -72,7 +72,7 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
         <p v-if="d.goal.description" class="gv-tx">{{ d.goal.description }}</p>
         <p v-else class="sk-nil">No description yet.</p>
         <span class="sk-nm"><span class="sk-st" :data-tone="tone(p.head.status)"><i aria-hidden="true" />{{ p.head.status }}</span><span>{{ lastWord(p.head.updated_at) }}</span><span v-if="p.head.tracked != null">work W{{ p.head.tracked }}</span></span>
-        <button v-if="p.head.parent" type="button" class="gv-rl" @click="openWork(goalKey(p.head.parent.id))"><span class="mono">Ticket of G{{ p.head.parent.id }}</span><b>{{ p.head.parent.title }}</b></button>
+        <button v-if="p.head.parent" type="button" class="gv-rl" @click="openWork(goalKey(p.head.parent.id), { deeper: true })"><span class="mono">Ticket of G{{ p.head.parent.id }}</span><b>{{ p.head.parent.title }}</b></button>
         <div v-if="p.head.agents.length" class="gv-chips" aria-label="Agents">
           <Chip v-for="a in p.head.agents" :key="a.name" :tone="a.lead ? 'ref' : 'plain'" icon="bot" :text="a.copyOf ? `${a.name} (copy)` : a.lead ? `${a.name} (lead)` : a.name" :strong="a.live" />
         </div>
@@ -81,7 +81,7 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
         <p v-if="!d.related.length" class="sk-nil">No related goals.</p>
         <ul v-else class="sk-ls">
           <li v-for="r in d.related" :key="r.id" class="sk-nr">
-            <button type="button" class="gv-rl" @click="openWork(goalKey(r.id))"><span class="mono">G{{ r.id }}</span><b>{{ r.title }}</b></button>
+            <button type="button" class="gv-rl" @click="openWork(goalKey(r.id), { deeper: true })"><span class="mono">G{{ r.id }}</span><b>{{ r.title }}</b></button>
             <span class="sk-nm"><span>{{ r.kind === "duplicate" ? "Same work, merged" : "Related work" }}</span><span>{{ r.status }}</span></span>
           </li>
         </ul>

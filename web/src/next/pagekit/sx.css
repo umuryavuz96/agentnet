@@ -164,4 +164,4 @@
    the controls inside take --an-r-in (tokens.css). With 16 of padding in a 16 corner that is the floor, half the radius. */
 .sx-card.sx-card,.sx-det.sx-det{--an-r:16px;--an-inset:16px}
 .sx-tile.sx-tile{--an-r:18px;--an-inset:16px}
-:is(.sx-card,.sx-det,.sx-tile):is(.sx-card,.sx-det,.sx-tile) :is(.sx-b,.sx-in,.chip,.stc,.agc,.an-seg,.pg-step,.an-sw,.tile,.uc,.seg,.t>.icon){border-radius:var(--an-r-in)}
+:is(.sx-card,.sx-det,.sx-tile):is(.sx-card,.sx-det,.sx-tile) :is(.sx-b,.sx-in,.chip,.stc,.agc,.an-seg,.pg-step,.an-sw,.tile,.uc,.seg,.t>.icon,.sx-h>.icon){border-radius:var(--an-r-in)}

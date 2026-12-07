@@ -4,6 +4,7 @@
 // without moving a row: only opacity and transform change. What it says, if anything, is view.ts liveLine.
 import { computed, ref, watch } from "vue";
 import HookLine from "./HookLine.vue";
+import { lineNames } from "./hooks";
 import NetMark from "./NetMark.vue";
 import RowShell from "./RowShell.vue";
 import { duration } from "./toolText";
@@ -22,6 +23,8 @@ watch(() => props.line, (l) => { if (l) doing.value = l; });
 const since = computed(() => (show.value ? doing.value.since : 0));
 const now = useNow(250, () => since.value > 0); // a new thing starts between two seconds: its count must not lag
 const ms = computed(() => (since.value ? Math.max(0, now.value - since.value) : 0));
+/** What the line says aloud: a hook by the same name its words show. */
+const label = computed(() => (doing.value.hook?.names.length ? `Hook: ${lineNames(doing.value.hook.names)}` : doing.value.text));
 const time = computed(() => {
   if (!since.value) return "";
   const s = Math.max(0, Math.floor((now.value - since.value) / 1000));
@@ -30,7 +33,7 @@ const time = computed(() => {
 </script>
 
 <template>
-  <RowShell class="wk" :class="{ off: !show, rest, taken: !show && covered && doing.mark, under: !doing.mark }" role="status" :aria-label="show ? `Working: ${doing.text}` : undefined" :aria-hidden="!show">
+  <RowShell class="wk" :class="{ off: !show, rest, taken: !show && covered && doing.mark, under: !doing.mark }" role="status" :aria-label="show ? `Working: ${label}` : undefined" :aria-hidden="!show">
     <span class="gut"><NetMark /></span>
     <span :key="doing.text" class="txt">
       <HookLine v-if="doing.hook" :hook="doing.hook" :ms="ms" />

@@ -7,17 +7,28 @@ export const url = (path: string) => BASE + path; // for EventSource, fetch and 
 /** True after the server answered 401 to a write: this browser may read but not act. The next accepted write clears it. */
 export const writeRefused = ref(false);
 
-/** Call the API. `path` is relative to BASE with no leading slash: api("v1/panel/teams"). Throws an Error with the server's problem detail. */
+/** A read ends in content or an error within this time: a request queued behind full browser connections never settles by itself. */
+export const READ_DEADLINE_MS = 10_000;
+
+/** Call the API. `path` is relative to BASE with no leading slash: api("v1/panel/teams"). Throws an Error with the server's problem detail.
+ *  A GET rejects after READ_DEADLINE_MS with "The read took too long"; a write has no deadline (it must not be cut). */
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = init.method ?? (init.body === undefined ? "GET" : "POST");
-  const r = await fetch(BASE + path, {
-    method,
-    headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  });
-  if (method !== "GET" && (r.ok || r.status === 401)) writeRefused.value = r.status === 401;
-  if (r.status === 204) return undefined as T;
-  const data = await r.json().catch(() => ({}));
+  const signal = method === "GET" ? AbortSignal.timeout(READ_DEADLINE_MS) : undefined;
+  let r: Response, data: Record<string, unknown> & { detail?: string; errors?: unknown; title?: string; code?: string };
+  try {
+    r = await fetch(BASE + path, {
+      method, signal,
+      headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+    if (method !== "GET" && (r.ok || r.status === 401)) writeRefused.value = r.status === 401;
+    if (r.status === 204) return undefined as T;
+    data = await r.json().catch((e) => { if (signal?.aborted) throw e; return {}; });
+  } catch (e) {
+    if (signal?.aborted) throw new Error("The read took too long");
+    throw e;
+  }
   if (!r.ok) throw Object.assign(new Error(data.detail ?? (Array.isArray(data.errors) && data.errors.length ? data.errors.join("; ") : null) ?? data.title ?? `HTTP ${r.status}`), { code: data.code as string | undefined }, Array.isArray(data.errors) ? { errors: data.errors as string[] } : {});
   return data as T;
 }

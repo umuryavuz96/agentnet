@@ -13,6 +13,7 @@ import { onMounted } from "vue";
 import CardSurface from "./CardSurface.vue";
 import FocusView from "./FocusView.vue";
 import ToolTile from "./ToolTile.vue";
+import { usePicFocus } from "./picFocus";
 
 const props = defineProps<{ path: string; lines?: string; note?: string; content?: string; /** the agent that wrote it: a local picture is asked for in its name */ from?: string }>();
 
@@ -45,7 +46,11 @@ function onLoad(e: Event) {
 
 const card = ref<HTMLElement | null>(null);
 const open = ref(false), origin = ref<{ x: number; y: number; w: number; h: number } | null>(null);
-function show() { const r = card.value?.getBoundingClientRect(); origin.value = r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null; open.value = true; }
+const pf = usePicFocus(); // a picture opens with the other pictures of its reply
+function show(e: MouseEvent | KeyboardEvent) {
+  if (src.value) return pf.open(e, src.value, props.path);
+  const r = card.value?.getBoundingClientRect(); origin.value = r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null; open.value = true;
+}
 </script>
 
 <template>
@@ -61,13 +66,14 @@ function show() { const r = card.value?.getBoundingClientRect(); origin.value = 
     <p v-if="note" class="fc-note">{{ note }}</p>
     <template v-if="isImg">
       <div v-if="src" class="fc-pic" :style="ratio ? { aspectRatio: String(ratio) } : undefined">
-        <img v-if="!broken" :src="src" :alt="name" loading="lazy" decoding="async" :class="{ on: loaded }" @load="onLoad" @error="broken = true">
+        <img v-if="!broken" :src="src" :data-pic="path" :data-src="src" :alt="name" loading="lazy" decoding="async" :class="{ on: loaded }" @load="onLoad" @error="broken = true">
         <div v-else class="fc-miss"><Icon name="image" :size="20" /><span>This picture did not load.<br><code>{{ path }}</code></span><button type="button" data-lift="pill" @click.stop="retry"><Icon name="rotate-ccw" :size="14" />Try again</button></div>
       </div>
     </template>
     <div v-else-if="state === 'loading'" class="fc-code fc-load" aria-label="Reading"><i /><i /><i /></div>
     <div v-else-if="hasText" class="fc-code"><pre><span v-for="(l, i) in head" :key="i"><span class="fc-ln">{{ i + 1 }}</span>{{ l || " " }}</span></pre></div>
-    <FocusView v-if="open" :path="path" :lines="lines" :content="content" :from="from" :image-src="src" :origin="origin" @close="open = false" />
+    <FocusView v-if="open" :path="path" :lines="lines" :content="content" :from="from" :origin="origin" @close="open = false" />
+    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :list="pf.pic.value.list" :at="pf.pic.value.at" :origin="pf.pic.value.origin" @close="pf.close" />
   </div>
 </template>
 

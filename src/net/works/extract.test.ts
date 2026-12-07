@@ -124,6 +124,18 @@ describe("extract", () => {
     await extractChat(w.id, agent, chat.slice(2, 3), sources);
     expect(currentItems(w.id).map((i) => [i.text, i.state])).toEqual([["answered", "answered"]]);
   });
+  test("a read that stores nothing leaves the work's revision: every extract write names its writer in an item", async () => {
+    const w = createWork("ABC-123", null);
+    const rev = () => (db().query("SELECT rev FROM works WHERE id = ?").get(w.id) as { rev: number }).rev;
+    setLightCall(async () => ({ text: '{"items":[]}', tokens: 1 }));
+    const before = rev();
+    await extractChat(w.id, agent, chat, sources);
+    expect(rev()).toBe(before);
+    setLightCall(recorded);
+    await extractChat(w.id, agent, chat, sources);
+    expect(rev()).toBe(before + 1);
+    expect(currentItems(w.id).length).toBeGreaterThan(0);
+  });
   test("a failed model call stores nothing and is counted in the ledger as failed", async () => {
     setLightCall(async () => null);
     const w = createWork("ABC-123", null);

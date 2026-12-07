@@ -4,6 +4,7 @@
 import type { Card } from "../../plugin/hooks/links";
 import type { Msg } from "./net";
 import { isWait } from "./next/chat/waits";
+import { TICKET_MARK } from "./chatLinks";
 
 /** A finished hook of one tool call (src/net/hookRuns.ts). */
 export interface HookRow { id: string; event: string; name: string; state: "ok" | "blocked" | "error" | "cancelled"; tool?: string; command?: string; said?: string; ms?: number; usualMs?: number; exit?: number }
@@ -201,7 +202,7 @@ export const KIND_COLOR: Record<string, string> = { task: "var(--warn)", report:
 /** One owner prompt and what came back: the outline of the large view. */
 export interface Turn { k: string; at: number; text: string; reply: string; blocks: number; ticks: Tick[]; running: boolean; failed: number }
 const firstLine = (md: string) => {
-  for (const l of md.replace(/```[\s\S]*?(```|$)/g, "").split("\n")) { const s = l.replace(/^[#>\-*\d.\s]+/, "").replace(/[*_`]/g, "").trim(); if (s) return s.length > 80 ? s.slice(0, 80) + "…" : s; }
+  for (const l of md.replace(/```[\s\S]*?(```|$)/g, "").split("\n")) { const s = l.replace(new RegExp(TICKET_MARK, "g"), "$2").replace(/^[#>\-*\d.\s]+/, "").replace(/[*_`]/g, "").trim(); if (s) return s.length > 80 ? s.slice(0, 80) + "…" : s; }
   return "";
 };
 export function turns(rows: Row[]): Turn[] {

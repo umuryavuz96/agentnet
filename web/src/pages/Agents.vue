@@ -134,7 +134,8 @@ function openChat(id: string) {
 }
 function closeChat() {
   if (!chatName.value) return;
-  if (chatPushed) { chatPushed = false; history.back(); return; } // hashchange brings the route back
+  // a Sidekick entry above the chat's own (works/panel.ts marks it `sk`) would take the Back: then rewrite instead
+  if (chatPushed && !(history.state && "sk" in history.state)) { chatPushed = false; history.back(); return; } // hashchange brings the route back
   const query = { ...route.value.query }; delete query.chat; delete query.mode;
   const r = { page: route.value.page, query }; history.replaceState(null, "", toHash(r)); route.value = r;
 }

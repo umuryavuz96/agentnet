@@ -88,10 +88,10 @@
     },
     { "product": "home server", "lead": "ops-lead", "members": ["devops", "verifier", "writer"], "subteams": [] },
     { "product": "scripts", "lead": "ops-lead", "members": ["devops", "backend", "generalist"], "subteams": [] },
-    { "product": "money map", "lead": "product-lead", "members": ["web-dev", "backend", "designer", "verifier"], "subteams": [] },
+    { "product": "example app", "lead": "product-lead", "members": ["web-dev", "backend", "designer", "verifier"], "subteams": [] },
     { "product": "router lab", "lead": "research-lead", "members": ["researcher", "backend", "writer"], "subteams": [] },
     { "product": "research", "lead": "research-lead", "members": ["researcher", "writer"], "subteams": [] },
-    { "product": "knowhow", "lead": "product-lead", "members": ["backend", "researcher", "writer"], "subteams": [] },
+    { "product": "example-notes", "lead": "product-lead", "members": ["backend", "researcher", "writer"], "subteams": [] },
     { "product": "brains", "lead": "product-lead", "members": ["writer", "researcher", "reviewer-qa", "generalist"], "subteams": [] },
     { "product": "house", "lead": "product-lead", "members": ["backend", "writer"], "subteams": [] }
   ]

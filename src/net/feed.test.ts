@@ -273,3 +273,18 @@ test("a chat prompt shows the owner's words only; a terminal prompt is read as t
   expect(p.get("c1")).toMatchObject({ kind: "owner", text: "show me x.png" });
   expect(p.get("t1")).toMatchObject({ kind: "owner", text: "typed in the terminal" });
 });
+test("a folder path stays whole while a token in the same message is still filtered", async () => {
+  const { redactText } = await import("./feed");
+  const token = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY";
+  for (const dir of ["~/projects/verify-shots/G582/envtest/", "~/projects/verify-shots/G582/envtest", "/Users/me/Library/DerivedData/App-9fQ2xLm7Rb4Tz/Build/"]) {
+    expect(redactText(`7 files in \`${dir}\`: ${token}`)).toBe(`7 files in \`${dir}\`: •••`);
+    expect(redactText(`see ${dir} now`)).toBe(`see ${dir} now`);
+  }
+  expect(redactText("7 files in `web/dev/verify-shots/G582/envtest/`: done")).toBe("7 files in `web/dev/verify-shots/G582/envtest/`: done");
+  expect(redactText(`\`shots/${token}/G582-run/\``)).toBe("`shots/•••/G582-run/`");
+  expect(redactText("`aB3dE5fG7hJ9/kL1mN3pQ5rS7/tU9vW1xYz2`")).toBe("`•••`"); // no "/" at the end: not a folder
+  expect(redactText("`aB3dE5fG7hJ9+/kL1mN3pQ5rS7/tU9vW1xYz2/`")).not.toContain("kL1mN3pQ5rS7"); // "+" is base64, not a folder name
+  expect(redactText(`~/out/${token}/shots/`)).toBe("~/out/•••/shots/"); // a token that is a whole segment is still hidden
+  expect(redactText(`API_KEY=~/Abc123/def`)).toBe("API_KEY=•••");
+  expect(redactText("/Ab3dE5fG7hJ9/kL1mN3pQ5rS7/tU9vW1xYz2")).toBe("/•••"); // a slash does not make a base64 secret a path
+});

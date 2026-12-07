@@ -1,5 +1,6 @@
 // agentnet page contract: GET /agentnet/snapshot {seq, agents, messages} and the SSE
-// /agentnet/stream: `hello` (full), `agent` (merge patch of one row), `gone` ({id, seq, prev, reason}), `msg`, `check` (an owner check created or resolved, whole row), `trails-stats-ready` (a trail stats recompute finished: reload GET /trails/stats), `ping`.
+// /agentnet/stream: `hello` (full), `agent` (merge patch of one row), `gone` ({id, seq, prev, reason}), `msg`, `check` (an owner check created or resolved, whole row), `trails-stats-ready` (a trail stats recompute finished: reload GET /trails/stats), `ping`,
+// and the frames of the watch topics the page turned on (topics.ts: `hook-fire`, `feed`).
 // Every frame carries `id: <seq>` and `data.prev` (EventSource drops unknown fields). Phase 1 floor: `hello` on every
 // reconnect, no ring buffer. Panel auth (requireAuth on the api app), not the agent token.
 import { onWorksEvent, type WorksEvent } from "./works/events";
@@ -16,10 +17,13 @@ import { nameMap, onMessage, subjectOf } from "./routes";
 import { directorName } from "./roles";
 import { onStatsReady, trailsWatch } from "./trailStats";
 import { deviceIdOf, onRevoke } from "./pair";
+import { startTopic, topicKind, type TopicCtx } from "./topics";
 
 const RECENT = 200;
-/** Connected stream clients by id (sent in `hello`): a client says which page it shows with POST /agentnet/watch. */
-const conns = new Set<string>();
+/** Connected stream clients by id (sent in `hello`) and the topics each one has on (POST /agentnet/watch, topics.ts). */
+const conns = new Map<string, { ctx: TopicCtx; on: Map<string, () => void> }>();
+// Trails recomputes its stats only while a page shows it.
+topicKind("trails", (_arg, ctx) => { trailsWatch.add(ctx.cid); return () => trailsWatch.remove(ctx.cid); });
 export interface MsgRow { id: number; from: string; to: string; kind: string; subject: string; body: string; reply_to: number | null; at: number; state: string }
 const names = () => nameMap();
 type Raw = { id: number; from_agent: string; to_agent: string; kind: string; subject: string | null; body: string; reply_to: number | null; created_at: number; state: string };
@@ -60,14 +64,23 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
   api.get("/agentnet/snapshot", (c) => c.json(snapshot()));
   api.post("/agentnet/watch", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { cid?: string; topic?: string; on?: boolean };
-    if (b.topic !== "trails" || !b.cid || !conns.has(b.cid)) return c.json({ ok: false }, 404);
-    if (b.on) trailsWatch.add(b.cid); else trailsWatch.remove(b.cid);
+    const conn = b.cid ? conns.get(b.cid) : undefined;
+    if (!conn || typeof b.topic !== "string") return c.json({ ok: false }, 404);
+    if (!b.on) { conn.on.get(b.topic)?.(); conn.on.delete(b.topic); return c.json({ ok: true }); }
+    // one run per topic and stream; a repeat "on" starts it again, so a second reader on the page gets a fresh start (a feed's `reset`)
+    conn.on.get(b.topic)?.(); conn.on.delete(b.topic);
+    const r = startTopic(b.topic, conn.ctx);
+    if ("status" in r) return c.json({ ok: false }, r.status);
+    conn.on.set(b.topic, r.stop);
     return c.json({ ok: true });
   });
   api.get("/agentnet/stream", (c) => streamSSE(c, async (stream) => {
-    const cid = crypto.randomUUID(); conns.add(cid);
+    const cid = crypto.randomUUID();
     const queue: Array<{ event: string; data: Record<string, unknown>; seq: number }> = [];
     let wake: (() => void) | null = null, prev = 0;
+    const topics = new Map<string, () => void>();
+    conns.set(cid, { ctx: { cid, auth: c.get("auth"), write: (event, data) => { queue.push({ event, data, seq: lastSeq() }); wake?.(); } }, on: topics });
+    const end = () => { conns.delete(cid); for (const stop of topics.values()) stop(); topics.clear(); };
     const last = new Map<string, Record<string, unknown>>();
     const push = (ps: Patch[]) => {
       for (const p of ps) {
@@ -89,7 +102,7 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
     // a paired device's stream ends when the owner revokes it: the app reconnects, gets 401 and pairs again
     let revoked = false; const device = deviceIdOf(bearer(c) ?? "");
     const offRevoke = device ? onRevoke((id) => { if (id === device) { revoked = true; wake?.(); } }) : () => {};
-    stream.onAbort(() => { off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); conns.delete(cid); trailsWatch.remove(cid); wake?.(); });
+    stream.onAbort(() => { off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); end(); wake?.(); });
     const hello = snapshot(); prev = hello.seq;
     for (const [id, s] of Object.entries(hello.agents)) last.set(id, s as unknown as Record<string, unknown>);
     await stream.writeSSE({ id: String(hello.seq), event: "hello", data: JSON.stringify({ ...hello, prev: 0, cid }) });
@@ -101,6 +114,6 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
       while (queue.length) { const f = queue.shift()!; await stream.writeSSE({ id: String(f.seq), event: f.event, data: JSON.stringify({ ...f.data, seq: f.seq, prev }) }); prev = f.seq; }
       if (Date.now() - beat > 15_000) { await stream.writeSSE({ event: "ping", data: JSON.stringify({ at: Date.now(), prev }) }); beat = Date.now(); }
     }
-    off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); conns.delete(cid); trailsWatch.remove(cid);
+    off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); end();
   }));
 }

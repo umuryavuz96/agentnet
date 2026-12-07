@@ -33,6 +33,10 @@ export const detailsDock = (room: number, chat: boolean) =>
 export const detailsMax = (room: number, chat: boolean) =>
   room - (chat ? SPLIT.min + SPLIT.divider + SPLIT.pageMin : SPLIT.pageMin) - (DETAILS_ROOM - INSPECTOR_DEFAULT);
 
+/** A chat's own window: the panel takes room beside the chat where the chat keeps its minimum, else it floats. */
+export const windowDocks = (room: number) => room - DETAILS_ROOM >= SPLIT.min;
+export const windowDockMax = (room: number) => room - SPLIT.min;
+
 /** `page`: no chat. `both`: the chat beside the Agents page. `pane`: the chat covers the page. */
 export function splitMode(chat: { beside: boolean } | null, onAgents: boolean, room: number): SplitMode {
   if (!chat) return "page";

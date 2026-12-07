@@ -193,21 +193,21 @@ test("channel B: a file in a temp folder is not bound (only a cite binds it); ed
   expect(JSON.parse(got[0]!.data_json)).toMatchObject({ created: true, edits: 2 });
 });
 
-test("the trail indexer binds a commit with a `Work: G<n>` trailer to G<n> (how = trailer)", () => {
+test("the trail indexer binds a commit with a `Work: G<n>` trailer to G<n> (how = trailer)", async () => {
   const g = newGoal();
   writeFileSync(join(repo, "b.ts"), "2\n"); git("add", "b.ts"); git("commit", "-qm", `feat: add b\n\nWork: G${g.id}\nCo-Authored-By: t <t@t>`);
   const head = git("rev-parse", "HEAD");
   mkdirSync(join(ROOT, "config"), { recursive: true }); writeFileSync(join(ROOT, "config", "trails.json"), JSON.stringify({ repos: [repo] }));
-  try { tr.useTrailDb(new Database(":memory:")); tr.reindex(undefined, true); } finally { rmSync(join(ROOT, "config", "trails.json"), { force: true }); tr.useTrailDb(null); }
+  try { tr.useTrailDb(new Database(":memory:")); await tr.reindex(undefined, true); } finally { rmSync(join(ROOT, "config", "trails.json"), { force: true }); tr.useTrailDb(null); }
   const got = rows(g.id);
   expect(got.map((x) => [x.kind, x.key, x.how])).toEqual([["commit", `${repo}@${head}`, "trailer"]]);
   expect(JSON.parse(got[0]!.data_json)).toMatchObject({ subject: "feat: add b", files: [{ path: "b.ts", status: "A" }] });
 });
 
-test("a trailer that names no goal binds nothing", () => {
+test("a trailer that names no goal binds nothing", async () => {
   writeFileSync(join(repo, "c.ts"), "3\n"); git("add", "c.ts"); git("commit", "-qm", "feat: add c\n\nWork: G999999");
   mkdirSync(join(ROOT, "config"), { recursive: true }); writeFileSync(join(ROOT, "config", "trails.json"), JSON.stringify({ repos: [repo] }));
-  try { tr.useTrailDb(new Database(":memory:")); tr.reindex(undefined, true); } finally { rmSync(join(ROOT, "config", "trails.json"), { force: true }); tr.useTrailDb(null); }
+  try { tr.useTrailDb(new Database(":memory:")); await tr.reindex(undefined, true); } finally { rmSync(join(ROOT, "config", "trails.json"), { force: true }); tr.useTrailDb(null); }
   expect(rows(999999)).toHaveLength(0);
 });
 

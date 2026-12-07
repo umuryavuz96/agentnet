@@ -11,6 +11,7 @@ import { net } from "../../net";
 import HeaderRound from "./HeaderRound.vue";
 import Globe from "../pagekit/Globe.vue";
 import { askLabel } from "./tabs";
+import { chatActivity, chatSending } from "./useChat";
 import { rowOf, stateWord, toneColor } from "./view";
 import SidekickButton from "./SidekickButton.vue";
 import SessionMenu from "./SessionMenu.vue";
@@ -19,7 +20,7 @@ const props = withDefaults(defineProps<{ tabs: string[]; current: string; others
 const emit = defineEmits<{ back: []; show: [name: string]; close: [name: string]; detach: [name: string]; details: []; full: [] }>();
 
 const list = computed(() => props.tabs.map((name) => {
-  const row = rowOf(net.agents, name), state = stateWord(row, net.now);
+  const row = rowOf(net.agents, name), state = stateWord(row, net.now, chatActivity[name], chatSending[name] ?? null);
   const asks = Object.values(net.checks).filter((c) => c.agent === name && c.state === "pending").length;
   const pct = Math.min(100, Math.max(0, row?.context?.pct ?? 0));
   return { name, state, asks: askLabel(asks), pct, ctx: row?.context ? `Context ${Math.round(pct)}%` : "Context unknown", hue: `hsl(${agentHue(name)} var(--an-hue-s) var(--an-hue-l))` };

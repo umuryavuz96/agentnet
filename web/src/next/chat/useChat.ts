@@ -1,24 +1,24 @@
-// One chat's live data: the feed stream, older pages and every send. The rows come from the pure modules in web/src
+// One chat's live data: the feed, older pages and every send. The rows come from the pure modules in web/src
 // (chatFeed and friends), so every screen reads one agent the same way.
-//   GET  v1/panel/agents/:name/feed (SSE: reset, items, pending, job, activity, permits, answers, answered)   GET  .../history?before=&n=
+//   the feed: topic feed:<name> of the page's one panel stream (net.ts watchFeed; reset, items, pending, job, activity, permits, answers, answered)
+//   GET  .../history?before=&n=
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { held as heldRefs, takeRefs } from "../../works/refer";
 import { buildRows, feedItems, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
-import { putLinks } from "../../linkStore";
+import { loadSites, putLinks } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
-import { net, type Msg } from "../../net";
+import { net, watchFeed, type Msg } from "../../net";
 import { isDirectorName } from "../../director";
 import { api, url } from "../../ui/api";
-import { SHOW_MS } from "./hooks";
 import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX } from "./compose";
 import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
 import type { Permit } from "./shelf";
-import { answeredList, askedQuestions, isGone, openQuestions, rowOf, type Activity, type Answered, type Question } from "./view";
+import { answeredList, askedQuestions, isGone, openQuestions, pillSince, rowOf, showWait, type Activity, type Answered, type Question } from "./view";
 
 export interface Pic { id: string; src: string; path?: string; error?: string }
 export type OwnerRow = Extract<Row, { type: "owner" }>;
@@ -27,7 +27,13 @@ const PAGE = 200, STOP_WAIT = 350;
 /** Works on plain http too, where crypto.randomUUID is missing. */
 const newNonce = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-");
 
+/** What each open chat's activity line says runs now, by agent name: the chat header's state reads the same. */
+export const chatActivity = reactive<Record<string, Activity | null>>({});
+/** When each open chat's owner message is on its way (view.ts pillSince), by agent name: the chat header's state reads it. */
+export const chatSending = reactive<Record<string, number | null>>({});
+
 export function useChat(name: string) {
+  void loadSites(); // the self-hosted sites, so their keys are links
   const base = `v1/panel/agents/${encodeURIComponent(name)}`;
   const items = shallowRef(new Map<string, FeedItem>());
   const serverPending = shallowRef<FeedItem[]>([]);
@@ -48,42 +54,45 @@ export function useChat(name: string) {
   const isRoot = isDirectorName(name) || !!agent.value?.director;
   const job = computed(() => curJob(agent.value ?? {}));
 
-  // ---------- the stream ----------
-  const es = new EventSource(url(base + "/feed"));
+  // ---------- the feed (a topic of the panel stream: no connection of its own) ----------
   let chat: string | null = null; // the session the shown items are from
-  es.addEventListener("reset", (e) => {
-    const d = JSON.parse((e as MessageEvent).data) as { chat: string | null; items: FeedItem[]; pending: FeedItem[] };
-    putLinks(d.items); // before the items show, so their chips are filled at once
-    const v = resetChat({ chat, items: items.value, local: local.value }, d);
-    chat = v.chat; items.value = v.items; local.value = v.local; serverPending.value = d.pending; loaded.value = true; fed.value = true;
-    if (v.fresh) older.value = "idle";
-  });
-  es.addEventListener("items", (e) => { const m = new Map(items.value), got = JSON.parse((e as MessageEvent).data) as FeedItem[]; putLinks(got); for (const i of got) m.set(i.id, i); items.value = m; });
-  es.addEventListener("pending", (e) => { serverPending.value = JSON.parse((e as MessageEvent).data); });
-  es.addEventListener("job", (e) => { const d = JSON.parse((e as MessageEvent).data) as JobEvent; jobs.value = new Map(jobs.value).set(d.id, applyJob(jobs.value.get(d.id), d)); });
   /** What runs for the agent now, its start on this page's clock; null when nothing does. */
   const activity = shallowRef<Activity | null>(null);
+  watch(activity, (a) => { chatActivity[name] = a; });
   let early: ReturnType<typeof setTimeout> | undefined;
-  es.addEventListener("activity", (e) => {
-    const d = JSON.parse((e as MessageEvent).data) as (Activity & { now: number }) | null;
-    const a = d && { kind: d.kind, text: d.text, since: Date.now() - (d.now - d.since), ...(d.hook ? { hook: d.hook } : {}) };
-    clearTimeout(early);
-    // a hook is said only once it has run for SHOW_MS: most end sooner
-    const wait = a?.hook ? SHOW_MS - (Date.now() - a.since) : 0;
-    if (wait > 0) early = setTimeout(() => { activity.value = a; }, wait); else activity.value = a;
-  });
   /** Permission prompts of the session that wait on the owner (they also stand in its terminal; the first answer wins). */
   const permits = shallowRef<Permit[]>([]);
-  es.addEventListener("permits", (e) => { permits.value = JSON.parse((e as MessageEvent).data) as Permit[]; });
   /** Questions in replies the owner answered by a tap: question id -> the answer. The service keeps them. */
   const answers = shallowRef<Record<string, string>>({});
-  es.addEventListener("answers", (e) => { answers.value = { ...answers.value, ...(JSON.parse((e as MessageEvent).data) as Record<string, string>) }; });
   /** The same with each question's words and time, and the ones this page just sent. */
   const kept = shallowRef<Answered[]>([]), mine = shallowRef<Answered[]>([]);
-  es.addEventListener("answered", (e) => { kept.value = JSON.parse((e as MessageEvent).data) as Answered[]; });
-  es.addEventListener("error", () => { clearTimeout(early); activity.value = null; permits.value = []; }); // the stream says both again when it is back
+  const on: Record<string, (data: unknown) => void> = {
+    reset: (data) => {
+      const d = data as { chat: string | null; items: FeedItem[]; pending: FeedItem[] };
+      putLinks(d.items); // before the items show, so their chips are filled at once
+      const v = resetChat({ chat, items: items.value, local: local.value }, d);
+      chat = v.chat; items.value = v.items; local.value = v.local; serverPending.value = d.pending; loaded.value = true; fed.value = true;
+      if (v.fresh) older.value = "idle";
+    },
+    items: (data) => { const m = new Map(items.value), got = data as FeedItem[]; putLinks(got); for (const i of got) m.set(i.id, i); items.value = m; },
+    pending: (data) => { serverPending.value = data as FeedItem[]; },
+    job: (data) => { const d = data as JobEvent; jobs.value = new Map(jobs.value).set(d.id, applyJob(jobs.value.get(d.id), d)); },
+    activity: (data) => {
+      const d = data as (Activity & { now: number }) | null;
+      const a = d && { kind: d.kind, text: d.text, since: Date.now() - (d.now - d.since), ...(d.hook ? { hook: d.hook } : {}), ...(d.turn ? { turn: d.turn } : {}) };
+      clearTimeout(early);
+      const wait = showWait(a, Date.now());
+      if (wait > 0) early = setTimeout(() => { activity.value = a; }, wait); else activity.value = a;
+    },
+    permits: (data) => { permits.value = data as Permit[]; },
+    answers: (data) => { answers.value = { ...answers.value, ...(data as Record<string, string>) }; },
+    answered: (data) => { kept.value = data as Answered[]; },
+  };
+  const unfeed = watchFeed(name, (event, data) => on[event]?.(data));
+  // the stream is down: the feed says both again when it is back
+  const unconn = watch(() => net.connected, (up) => { if (!up) { clearTimeout(early); activity.value = null; permits.value = []; } });
   const arm = setTimeout(() => { loaded.value = true; }, 3000);
-  onBeforeUnmount(() => { es.close(); clearTimeout(early); clearTimeout(arm); for (const p of pics.value) URL.revokeObjectURL(p.src); });
+  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); delete chatActivity[name]; delete chatSending[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
 
   const firstKey = () => items.value.keys().next().value as string | undefined;
   /** The page before the oldest item. `around` runs with the change, so the list can hold the reader's place. */
@@ -124,6 +133,7 @@ export function useChat(name: string) {
       // a run that holds only thoughts whose text the transcript did not keep says nothing
       .filter((r) => r.type !== "work" || r.steps > 0 || r.running || r.items.some((i) => !!i.text));
   const rows = computed(() => rowsOf(filter.value));
+  watch(() => pillSince(rows.value, (n) => waits.value.has(n)), (s) => { chatSending[name] = s; }, { immediate: true });
   /** When the owner last spoke: a closed plan leaves the shelf after that. */
   const ownerAt = computed(() => { for (let i = all.value.length - 1; i >= 0; i--) if (all.value[i]!.kind === "owner") return all.value[i]!.ts; return null; });
 

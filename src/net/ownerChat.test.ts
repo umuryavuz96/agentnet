@@ -167,6 +167,39 @@ describe("GET /feed", () => {
   }, 10_000); // this test only: 3 s for the reset plus 5 s for the line
 });
 
+describe("the feed as a panel stream topic (G549)", () => {
+  test("watch feed:<agent> sends its feed frames on the panel stream; off stops them; a bad name is refused like /feed", async () => {
+    const sm = await import("./stream");
+    const cwd = "/work/oc-proj", pd = projectDir(cwd); mkdirSync(pd, { recursive: true });
+    const f = join(pd, "sess-p.jsonl");
+    writeFileSync(f, JSON.stringify({ type: "assistant", uuid: "p1", timestamp: "2026-11-10T10:00:00Z", message: { content: [{ type: "text", text: "panel hello" }] } }) + "\n");
+    const a = st.live().find((x) => x.name === "oc-1")!;
+    st.emit({ agent: a.id, type: "AgentConnected", data: { session: "sess-p", pid: 1 }, source: "mod", ts: Date.now() }); st.flush();
+    const appP = new Hono<Env>(); const apiP = new Hono<Env>(); oc.ownerChatRoutes(apiP, { tmux, sleep: async () => {}, tickMs: 20 }); sm.agentnetStreamRoutes(apiP); appP.route("/api/v1", apiP);
+    const res = await appP.request("/api/v1/agentnet/stream");
+    const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "";
+    const until = async (re: RegExp) => { const end = Date.now() + 3000; while (!re.test(buf) && Date.now() < end) { const { value, done } = await reader.read(); if (done) break; buf += dec.decode(value); } return re.test(buf); };
+    expect(await until(/event: hello\ndata: .*\n/)).toBe(true);
+    const cid = JSON.parse(buf.match(/event: hello\ndata: (.*)/)![1]).cid as string;
+    const watch = (topic: string, on: boolean) => appP.request("/api/v1/agentnet/watch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cid, topic, on }) });
+    expect((await watch("feed:BAD_NAME", true)).status).toBe(422);
+    expect((await watch("feed:oc-1", true)).status).toBe(200);
+    expect(await until(/event: feed\ndata: .*panel hello.*\n/)).toBe(true);
+    const frame = JSON.parse(buf.match(/event: feed\ndata: (.*)/)![1]);
+    expect(frame).toMatchObject({ agent: "oc-1", event: "reset", data: { chat: "sess-p", items: [expect.objectContaining({ text: "panel hello" })] } });
+    appendFileSync(f, JSON.stringify({ type: "assistant", uuid: "p2", timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "panel second" }] } }) + "\n");
+    expect(await until(/event: feed\ndata: .*"event":"items".*panel second/)).toBe(true);
+    expect(buf).not.toMatch(/"event":"ping"/); // the panel stream has its own ping
+    expect((await watch("feed:oc-1", false)).status).toBe(200);
+    const cut = buf.length;
+    appendFileSync(f, JSON.stringify({ type: "assistant", uuid: "p3", timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "panel third" }] } }) + "\n");
+    await Bun.sleep(200);
+    await Promise.race([until(/panel third/), Bun.sleep(300)]);
+    expect(buf.slice(cut)).not.toContain("panel third");
+    await reader.cancel();
+  });
+});
+
 describe("the queue above the composer: cancel and send now take one held message", () => {
   const ev = (type: string, name = "oc-1") => { const a = st.live().find((x) => x.name === name)!; st.emit({ agent: a.id, type, data: { session: "s", pid: 1, turn: "t1" }, source: "mod", ts: Date.now() } as never); st.flush(); return a.id; };
   const to = (name: string, route: string, body: unknown) => app.request(`/api/v1/agentnet/agents/${name}/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -299,12 +332,12 @@ describe("history across a compact boundary", () => {
     ...Array.from({ length: 5 }, (_, i) => say(`post${i}`, `after the compact ${i}`)),
   ];
   writeFileSync(f, lines.join(""));
-  test("a page that starts after the boundary reaches the turns before it", () => {
+  test("a page that starts after the boundary reaches the turns before it", async () => {
     const cache = new Map();
-    const a = oc.historyPage(cache, f, "root", "post0:0", 20, 8_000);
+    const a = await oc.historyPage(cache, f, "root", "post0:0", 20, 8_000);
     expect(a.items.map((i) => i.id)).toContain("cb1");
     expect(a.items.some((i) => i.id.startsWith("pre"))).toBe(true);
-    const all = oc.historyPage(cache, f, "root", "post4:0", 100, 8_000);
+    const all = await oc.historyPage(cache, f, "root", "post4:0", 100, 8_000);
     expect(all.items.map((i) => i.id)).toEqual([...Array.from({ length: 30 }, (_, i) => `pre${i}:0`), "cb1", ...Array.from({ length: 4 }, (_, i) => `post${i}:0`)]);
   });
 });
@@ -313,22 +346,40 @@ describe("history page reads a window of the transcript, never the whole file", 
   const f = join(dir, "hist-win.jsonl");
   // 400 replies of about 1 kB each: a 40 kB window holds about 40 of them
   writeFileSync(f, Array.from({ length: 400 }, (_, i) => JSON.stringify({ type: "assistant", uuid: `h${i}`, timestamp: "2026-11-10T10:00:00Z", message: { content: [{ type: "text", text: `reply ${i} ${"x".repeat(1000)}` }] } }) + "\n").join(""));
-  test("first page, next page, end", () => {
+  test("first page, next page, end", async () => {
     const cache = new Map();
-    const p1 = oc.historyPage(cache, f, "a", "h390:0", 10, 40_000);
+    const p1 = await oc.historyPage(cache, f, "a", "h390:0", 10, 40_000);
     expect(p1.items.map((i) => i.id)).toEqual(Array.from({ length: 10 }, (_, k) => `h${380 + k}:0`));
     expect(p1.more).toBe(true);
-    const p2 = oc.historyPage(cache, f, "a", "h20:0", 10, 40_000); // far back: the window widens until it reaches it
+    const p2 = await oc.historyPage(cache, f, "a", "h20:0", 10, 40_000); // far back: the window widens until it reaches it
     expect(p2.items.map((i) => i.id)).toEqual(Array.from({ length: 10 }, (_, k) => `h${10 + k}:0`));
-    const end = oc.historyPage(cache, f, "a", "h5:0", 10, 40_000);
+    const end = await oc.historyPage(cache, f, "a", "h5:0", 10, 40_000);
     expect(end.items.map((i) => i.id)).toEqual(["h0:0", "h1:0", "h2:0", "h3:0", "h4:0"]);
     expect(end.more).toBe(false);
-    expect(oc.historyPage(cache, f, "a", "nope", 10, 40_000)).toEqual({ items: [], more: false });
+    expect(await oc.historyPage(cache, f, "a", "nope", 10, 40_000)).toEqual({ items: [], more: false });
   });
-  test("a page near the end parses only the window", () => {
+  test("a page near the end parses only the window", async () => {
     const cache = new Map<string, { p: { start: number }; at: number }>();
-    oc.historyPage(cache as never, f, "a", "h395:0", 10, 40_000);
+    await oc.historyPage(cache as never, f, "a", "h395:0", 10, 40_000);
     expect([...cache.values()][0]!.p.start).toBeGreaterThan(300_000);
+  });
+});
+
+describe("a long history read leaves the service loop free (G600)", () => {
+  const f = join(dir, "hist-long.jsonl");
+  // about 6 MB of replies with two-byte letters, and one reply longer than a read chunk
+  const text = (i: number) => `yanıt ${i} ${"ğ".repeat(i === 100 ? 2_000_000 : 500)}`;
+  writeFileSync(f, Array.from({ length: 2000 }, (_, i) => JSON.stringify({ type: "assistant", uuid: `l${i}`, timestamp: "2026-12-07T10:00:00Z", message: { content: [{ type: "text", text: text(i) }] } }) + "\n").join(""));
+  test("the loop turns while the whole file is parsed, and no letter breaks at a chunk edge", async () => {
+    let turns = 0, on = true;
+    const beat = () => { if (on) { turns++; setImmediate(beat); } };
+    setImmediate(beat);
+    const p = await oc.historyPage(new Map(), f, "a", "l1999:0", 2000, 40_000); // the whole file
+    on = false;
+    expect(turns).toBeGreaterThanOrEqual(5); // one turn for each megabyte at least
+    expect(p.items.length).toBe(1999);
+    expect(p.items.every((i, k) => i.id === `l${k}:0`)).toBe(true);
+    expect(p.items.some((i) => i.text!.includes("\uFFFD"))).toBe(false);
   });
 });
 

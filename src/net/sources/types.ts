@@ -1,6 +1,7 @@
 // The Source interface (docs/plans/sidekick-plan.md 1.5). A source is one file in src/net/sources/: the only server folder that
 // may name a product. What a source can do is read from which functions it has, never from its id. A source names a provider of
 // plugin/hooks/providers.ts by id for hosts, links, logo, card fields and read-only tools; it adds only what a work needs.
+import type { Card } from "../../../plugin/hooks/providers";
 import type { Box, Capture, Graph, GraphScope, PictureInfo, PictureVersion, Ref } from "../works/model";
 import type { RefKindDef } from "../works/refs";
 
@@ -50,6 +51,11 @@ export interface Source {
   /** the kinds of line it adds */ kinds: KindDef[];
   /** on by default when this is true for the project (a connector is live, a tsconfig exists) */ detect?(project: string | null, env: SourceEnv): boolean;
   resolve?(ref: Ref, io: SourceIO): Promise<Resolved>;
+  /** the card of a link of its provider, read by the service with its own settings (`read`: what the provider's parser read).
+   *  A source with this is asked before any agent. `false`: the source has no such thing; null or a throw: not known. */
+  card?(read: Record<string, string>): Promise<Card | null | false>;
+  /** a self-hosted site the settings name: its host, and for each key prefix the address a bare key completes; null: none */
+  site?(): Promise<{ host: string; keys: Record<string, string> } | null>;
   /** the frames under a link; a source with this and `boxes` gives the Design tab */ pictures?(scope: Ref, io: SourceIO): Promise<PictureInfo[]>;
   /** reads one frame before its version exists: the node tree (hashed into the version id), the picture bytes, the source's own version */
   frame?(frame: PictureInfo, io: SourceIO): Promise<{ tree: unknown | null; image: Bytes | null; sourceVersion?: string }>;

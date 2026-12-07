@@ -1,3 +1,5 @@
+// The GitHub guard comes first: no later import may see the owner's gh login.
+import "./gh-guard";
 // Old tests spawn agents and teams without a goal: the goal rule is off here. Tests of the rule set AGENTNET_REQUIRE_GOAL=1 themselves.
 process.env.AGENTNET_REQUIRE_GOAL = "0";
 process.env.AGENTNET_REQUIRE_GOAL_ID = "0"; // the goal id rule (ownerAsks.ts goalRequired) too; test/owner-chain.test.ts turns it on

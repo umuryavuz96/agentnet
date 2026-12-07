@@ -147,11 +147,11 @@ const uid = Math.random().toString(36).slice(2, 8);
   <VideoCard v-else-if="block.type === 'video'" :src="block.src" :caption="block.caption" :from="from" />
 
   <figure v-else-if="block.type === 'image'" class="ub ub-img">
-    <a v-if="imgSrc && !broken" :href="imgSrc + (tries ? `&r=${tries}` : '')" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :aria-label="`Open image: ${block.alt || block.src}`" @click="openPic" @keydown.space.prevent="openPic"><img :src="imgSrc + (tries ? `&r=${tries}` : '')" :alt="block.alt" loading="lazy" decoding="async" @error="broken = true"></a>
+    <a v-if="imgSrc && !broken" :href="imgSrc + (tries ? `&r=${tries}` : '')" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :aria-label="`Open image: ${block.alt || block.src}`" @click="openPic" @keydown.space.prevent="openPic"><img :src="imgSrc + (tries ? `&r=${tries}` : '')" :data-pic="block.src" :data-src="imgSrc + (tries ? `&r=${tries}` : '')" :alt="block.alt" loading="lazy" decoding="async" @error="broken = true"></a>
     <div v-else-if="imgSrc" class="ub-fail"><Icon name="image" :size="20" /><span>This picture did not load.<br><code>{{ block.src }}</code></span><button type="button" data-lift="pill" @click="retry"><Icon name="rotate-ccw" :size="14" />Try again</button></div>
     <p v-else class="ub-miss"><Icon name="image" :size="16" /><span>{{ block.alt || "A picture on the web" }}. The chat does not load pictures from other sites. <a :href="block.src" target="_blank" rel="noopener noreferrer">Open it in a new tab</a></span></p>
     <figcaption v-if="block.caption">{{ block.caption }}</figcaption>
-    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :origin="pf.pic.value.origin" @close="pf.close" />
+    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :list="pf.pic.value.list" :at="pf.pic.value.at" :origin="pf.pic.value.origin" @close="pf.close" />
   </figure>
 </template>
 

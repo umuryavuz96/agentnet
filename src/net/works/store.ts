@@ -8,10 +8,10 @@ import { tabsFor } from "./views";
 
 export function ensureSchema() { storeSchema(); ensureWorksSchema(); }
 
-interface WorkRow { id: number; title: string; status: Status; project: string | null; pinned: number; created_at: number; updated_at: number; done_at: number | null; merged_into: number | null }
+interface WorkRow { id: number; title: string; status: Status; project: string | null; pinned: number; created_at: number; updated_at: number; done_at: number | null; merged_into: number | null; goal_id?: number | null }
 /** The old three-word state the page still reads, from the one status (works.state is no longer read). */
 const STATE_OF: Record<Status, WorkState> = { open: "active", waiting: "active", edited: "active", acting: "active", failed: "active", closed: "paused", done: "done" };
-const workOf = (r: WorkRow): Work => ({ id: r.id, title: r.title, state: STATE_OF[r.status] ?? "active", project: r.project, pinned: !!r.pinned, createdAt: r.created_at, updatedAt: r.updated_at, doneAt: r.done_at, mergedInto: r.merged_into });
+const workOf = (r: WorkRow): Work => ({ id: r.id, title: r.title, state: STATE_OF[r.status] ?? "active", project: r.project, pinned: !!r.pinned, createdAt: r.created_at, updatedAt: r.updated_at, doneAt: r.done_at, mergedInto: r.merged_into, goalId: r.goal_id ?? null });
 interface ItemRow { id: number; work_id: number; kind: string; text: string; data_json: string; state: string | null; ref_json: string; replaces: number | null; by: ItemBy; at: number }
 const itemOf = (r: ItemRow): Item => ({ id: r.id, workId: r.work_id, kind: r.kind, text: r.text, data: JSON.parse(r.data_json), state: r.state, ref: JSON.parse(r.ref_json), replaces: r.replaces, by: r.by, at: r.at });
 
@@ -99,7 +99,7 @@ export function workView(w: Work, sources: Source[]): WorkView {
   ensureSchema();
   const open = new Map(sources.flatMap((s) => s.kinds.map((k) => [k.id, new Set(k.open ?? [])] as const)));
   const questions = currentItems(w.id).filter((i) => i.state !== null && open.get(i.kind)?.has(i.state)).length;
-  return { id: w.id, title: w.title, state: w.state, project: w.project, pinned: w.pinned, updatedAt: w.updatedAt, doneAt: w.doneAt,
+  return { id: w.id, goalId: w.goalId, title: w.title, state: w.state, project: w.project, pinned: w.pinned, updatedAt: w.updatedAt, doneAt: w.doneAt,
     chip: { label: firstAnchor(w.id)?.key ?? w.title, questions, percent: null }, chats: chatsOf(w.id).map((c) => ({ agent: c.agent })), tabs: tabsFor(sources, w.id) };
 }
 
