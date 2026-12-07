@@ -42,7 +42,7 @@ export function chainOf(goal: number): ChainMsg[] {
     .map((r) => ({ at: r.at, role: r.role, text: r.text, files: files(r.files_json) }));
 }
 /** The report that closed the job: the agent's newest report message up to a minute after the close, its first paragraph. */
-const reportOf = (agentId: string, j: Job): string | null => {
+export const reportOf = (agentId: string, j: Job): string | null => {
   if (j.closedAt == null) return null;
   const r = db().query("SELECT body FROM messages WHERE from_agent = ? AND kind = 'report' AND created_at <= ? ORDER BY id DESC LIMIT 1").get(agentId, j.closedAt + 60_000) as { body: string } | null;
   const t = r?.body.split("\n\n")[0]!.trim(); return t ? t.slice(0, 600) : null;
@@ -135,11 +135,12 @@ function titleOf(g: GoalRow, links: readonly { agent_id: string; at: number }[])
   return cutTitle(g.text);
 }
 /** The goal list for the Works tab, newest first, `cursor` = the last id seen. Counts without reading note files (decisions are on the detail). */
-export function goalSummaries(limit = 50, cursor = 0): { goals: GoalSummary[]; next_cursor: number | null } {
+/** `mode`: the usage mode the caller already read, so the page asks the picker never (without it, once per work with a held ticket). */
+export function goalSummaries(limit = 50, cursor = 0, mode?: string): { goals: GoalSummary[]; next_cursor: number | null } {
   ensureSchema();
   const gs = db().query(`SELECT * FROM owner_goals WHERE dup_of IS NULL ${cursor ? "AND id < ?" : ""} ORDER BY id DESC LIMIT ?`).all(...(cursor ? [cursor, limit + 1] : [limit + 1])) as GoalRow[];
   const page = gs.slice(0, limit), kids = new Map<number, TicketLine[]>();
-  const ticketOf = (g: GoalRow) => { const p = g.parent_id; if (p == null) return null; if (!kids.has(p)) kids.set(p, ticketsOf(p)); return kids.get(p)!.find((t) => t.id === g.id) ?? null; };
+  const ticketOf = (g: GoalRow) => { const p = g.parent_id; if (p == null) return null; if (!kids.has(p)) kids.set(p, ticketsOf(p, (x) => queueLimit(x, mode))); return kids.get(p)!.find((t) => t.id === g.id) ?? null; };
   const countOf = (id: number) => { const r = db().query("SELECT count(*) AS total, sum(status = 'done') AS done FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").get(id) as { total: number; done: number | null };
     return r.total ? { done: r.done ?? 0, total: r.total } : null; };
   return { next_cursor: gs.length > limit ? page.at(-1)!.id : null, goals: page.map((g) => {
@@ -166,9 +167,9 @@ export function agentsOf(goal: number): PanelAgent[] {
 export interface TicketLine { id: number; title: string; status: string; agent: string | null; job: number | null; jobState: string | null; steps: { done: number; total: number } | null;
   branch: string | null; queued: string | null; updated_at: number }
 /** The limit that would refuse a new agent for the work's lead now (leads.ts spawnLimit), by its name; null = none holds it. */
-export function queueLimit(parent: number): string | null {
+export function queueLimit(parent: number, mode?: string): string | null {
   const lead = linksOf(parent).map((l) => db().query("SELECT * FROM agents WHERE id = ? AND archived_at IS NULL").get(l.agent_id) as AgentRow | null).find((a) => isLead(a)) ?? null;
-  const r = spawnLimit(lead ?? ({} as AgentRow));
+  const r = spawnLimit(lead ?? ({} as AgentRow), undefined, mode === undefined ? undefined : () => mode);
   return r ? /^limit (\w+)/.exec(r.error)?.[1] ?? null : null;
 }
 /** The tickets of work `parent`, oldest first. `limit` reads the queue limit once for all its unstarted tickets. */

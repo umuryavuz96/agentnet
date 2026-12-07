@@ -80,13 +80,13 @@ export const checksResult = (a: AgentRow): boolean => !!hierarchyConfig().member
 
 /** The lead layer limits (lead-layer spec 3.5), run after maySpawn allows: the name of the limit that refuses a new agent, or null.
  *  max_agents counts every live spawned agent; max_parallel counts the live agents a lead is boss of (sub-team leads too), halved in eco. */
-export function spawnLimit(a: AgentRow, free: () => number = freeGb): Refusal | null {
+export function spawnLimit(a: AgentRow, free: () => number = freeGb, mode: () => string = () => usageMode().mode): Refusal | null {
   const L = hierarchyConfig().leads;
   const n = (where: string, ...p: string[]) => (db().query(`SELECT COUNT(*) AS n FROM agents WHERE archived_at IS NULL AND kind = 'agent' AND director = 0 AND ${where}`).get(...p) as { n: number }).n;
   const all = n("1 = 1");
   if (all >= L.max_agents) return { status: 429, error: `limit max_agents: ${all} live agents, the limit is ${L.max_agents}. Queue the ticket or do it yourself.` };
   if (isLead(a)) {
-    const eco = usageMode().mode === "eco", max = eco ? Math.max(1, Math.floor(L.max_parallel / 2)) : L.max_parallel, mine = n("boss = ?", a.name);
+    const eco = mode() === "eco", max = eco ? Math.max(1, Math.floor(L.max_parallel / 2)) : L.max_parallel, mine = n("boss = ?", a.name);
     if (mine >= max) return { status: 429, error: `limit max_parallel: ${a.name} has ${mine} live members, the limit is ${max}${eco ? " (halved in eco)" : ""}. Queue the ticket or do it yourself.` };
   }
   if (L.min_free_gb > 0) { const gb = free(); if (gb < L.min_free_gb) return { status: 429, error: `limit min_free_gb: ${gb.toFixed(1)} GB free, the limit is ${L.min_free_gb} GB. Queue the ticket or wait.` }; }
