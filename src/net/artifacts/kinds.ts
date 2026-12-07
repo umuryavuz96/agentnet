@@ -5,6 +5,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseTestSummary } from "../../../plugin/hooks/artifacts";
+import { runLater } from "../../core/run";
 import type { EvidenceKind } from "../jobs";
 
 /** The Sidekick panel's tabs of one work G<n>, in the order of the tab row (spec 4.2). A `head` tab draws from the goal itself (its
@@ -42,7 +43,10 @@ export interface ArtifactKind {
   keepsFailed?: boolean;
   /** Channel B: a plugin detector's post (plugin/hooks/artifacts.ts detectArtifacts) checked on this machine, as the raw value to
    *  bind; null = refuse. A kind without it takes no detector post. */
-  fromTool?(post: Raw): Raw | null;
+  fromTool?(post: Raw, git: Git): Raw | null | Promise<Raw | null>;
+  /** What keyOf and dataOf would ask a process for, read off the service loop first: fields to add to the raw value. A request path
+   *  calls it before it binds. */
+  prepare?(raw: Raw, git: Git): Promise<Raw>;
   /** The data of a row that is already there and the new data: what the row keeps (a file's edits add up). */
   merge?(old: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown>;
 }
@@ -78,15 +82,20 @@ const shotProof = (value: string, at: ProofAt): Raw => {
   return { value, path: m?.[1] ?? value.split(/\s+/)[0], page: m?.[2] ?? null, project: at.project, step: at.step };
 };
 const pathKey = (r: Raw) => { const p = str(r.path); return p ? realPath(p, str(r.project)) : null; };
+type CommitData = { subject: string | null; files: { path: string; status: string }[] };
+const LOG = (sha: string) => ["log", "-1", "--format=%s", "--name-status", sha];
+const NO_DATA: CommitData = { subject: null, files: [] };
+function parseLog(out: string): CommitData {
+  const [subject, ...rest] = out.split("\n");
+  const files = rest.map((l) => l.split("\t")).filter((p) => p.length >= 2 && /^[AMDRCT]/.test(p[0]!)).map((p) => ({ path: p.at(-1)!, status: p[0]![0]! })).slice(0, 200);
+  return { subject: subject?.trim() || null, files };
+}
 /** Subject and changed files of one commit, read once at birth (no git show per panel read). */
-function commitData(repo: string, sha: string): { subject: string | null; files: { path: string; status: string }[] } {
+function commitData(repo: string, sha: string): CommitData {
   try {
-    const out = Bun.spawnSync(["git", "-C", repo, "log", "-1", "--format=%s", "--name-status", sha], { stdout: "pipe", stderr: "ignore" });
-    if (out.exitCode !== 0) return { subject: null, files: [] };
-    const [subject, ...rest] = out.stdout.toString().split("\n");
-    const files = rest.map((l) => l.split("\t")).filter((p) => p.length >= 2 && /^[AMDRCT]/.test(p[0]!)).map((p) => ({ path: p.at(-1)!, status: p[0]![0]! })).slice(0, 200);
-    return { subject: subject?.trim() || null, files };
-  } catch { return { subject: null, files: [] }; }
+    const out = Bun.spawnSync(["git", "-C", repo, ...LOG(sha)], { stdout: "pipe", stderr: "ignore" });
+    return out.exitCode === 0 ? parseLog(out.stdout.toString()) : NO_DATA;
+  } catch { return NO_DATA; }
 }
 /** Folders whose files bind only by a cite (spec 3.5): throwaway files do not fill the Files and Screens tabs. Tests replace it. */
 export const artifactDeps = { tempRoots: (): string[] => [...new Set([tmpdir(), "/tmp", "/var/folders"].flatMap((p) => { try { return [p, realpathSync(p)]; } catch { return [p]; } }))] };
@@ -97,6 +106,23 @@ function keptPath(p: unknown): string | null {
   return artifactDeps.tempRoots().some((r) => real === r || real.startsWith(`${r.replace(/\/$/, "")}/`)) ? null : real;
 }
 const gitOut = (dir: string, ...args: string[]) => { try { const r = Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? r.stdout.toString().trim() : null; } catch { return null; } };
+/** One git question off the service loop: its output, or null when git fails. */
+export type Git = (dir: string, ...args: string[]) => Promise<string | null>;
+/** The git of one pass (one request): the same question runs once. Nothing is kept after the pass, so "not found" is asked again. */
+export function gitPass(): Git {
+  const asked = new Map<string, Promise<string | null>>();
+  return (dir, ...args) => {
+    const k = [dir, ...args].join("\0");
+    let a = asked.get(k);
+    if (!a) asked.set(k, (a = runLater(["git", "-C", dir, ...args]).then((r) => (r.code === 0 ? r.out : null))));
+    return a;
+  };
+}
+/** The question "which commit is `named` in `dir`": the full sha, or null. */
+export const findSha = async (git: Git, dir: string, named: string) => (await git(dir, "rev-parse", "--verify", "--quiet", `${named}^{commit}`))?.trim() || null;
+/** Facts that cannot change, kept for the life of the service: a repo folder's common git dir, and a found commit's data by
+ *  "<repo>@<full sha>". A failed question is never kept. */
+const commonDirs = new Map<string, string>(), commits = new Map<string, CommitData>();
 /** The repo a commit's key names: the main working tree, so a linked worktree and its main repo give one key. A folder git does not
  *  know, or a bare repo, stays as given. */
 export function canonicalRepo(repo: string): string {
@@ -107,15 +133,35 @@ export function canonicalRepo(repo: string): string {
 /** The git question and the rule of canonicalRepo, for a reader that runs git off the loop (commits.ts). Neither reads the disk. */
 export const COMMON_DIR = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
 export const mainTree = (common: string | null) => (common && basename(common) === ".git" ? dirname(common) : null);
-/** A commit's repo and its full sha: a short sha (a `commit:` proof line) resolves in the repo, so one commit has one key; one the repo
- *  cannot resolve keeps the short sha. */
-const commitOf = (r: Raw) => {
+/** The commit a raw value names: the sha as written and the repo's real path. */
+const namedCommit = (r: Raw) => {
   const named = str(r.sha) ?? /\b[0-9a-f]{7,40}\b/i.exec(String(r.value ?? ""))?.[0] ?? null;
   const repo = str(r.repo) ?? String(r.value ?? "").split(/\s+/).find((w) => isAbsolute(w)) ?? str(r.project);
-  if (!named || !repo) return null;
-  const top = realPath(repo) ?? repo;
-  return { sha: named.length === 40 ? named : gitOut(top, "rev-parse", "--verify", "--quiet", `${named}^{commit}`) ?? named, repo: canonicalRepo(top) };
+  return named && repo ? { named, top: realPath(repo) ?? repo } : null;
 };
+type Commit = { sha: string; repo: string; data?: CommitData };
+/** A commit's repo and its full sha: a short sha (a `commit:` proof line) resolves in the repo, so one commit has one key; one the repo
+ *  cannot resolve keeps the short sha. A prepared raw value already holds it; else git runs here (the indexer, the backfill). */
+const commitOf = (r: Raw): Commit | null => {
+  if (r.commit) return r.commit as Commit;
+  const c = namedCommit(r); if (!c) return null;
+  return { sha: c.named.length === 40 ? c.named : gitOut(c.top, "rev-parse", "--verify", "--quiet", `${c.named}^{commit}`) ?? c.named, repo: canonicalRepo(c.top) };
+};
+/** commitOf and commitData off the service loop. */
+async function prepareCommit(r: Raw, git: Git): Promise<Raw> {
+  const c = namedCommit(r); if (!c) return {};
+  const sha = c.named.length === 40 ? c.named : (await findSha(git, c.top, c.named)) ?? c.named;
+  let common = commonDirs.get(c.top) ?? null;
+  if (!common && existsSync(c.top)) { common = (await git(c.top, ...COMMON_DIR))?.trim() || null; if (common) commonDirs.set(c.top, common); }
+  const main = mainTree(common), repo = main ? realPath(main) ?? main : c.top, key = `${repo}@${sha}`;
+  let data = commits.get(key);
+  if (!data) {
+    const out = await git(repo, ...LOG(sha));
+    data = out == null ? NO_DATA : parseLog(out);
+    if (out != null && sha.length === 40) commits.set(key, data);
+  }
+  return { commit: { sha, repo, data } satisfies Commit };
+}
 
 export const ARTIFACT_KINDS: ArtifactKind[] = [
   { id: "shot", label: "Screens", tab: "screens", fromEvidence: "shot", proofRaw: shotProof, keyOf: pathKey,
@@ -124,11 +170,12 @@ export const ARTIFACT_KINDS: ArtifactKind[] = [
     fromTool: (b) => { const path = keptPath(b.path); return path && typeof b.since === "number" && statSync(path).mtimeMs >= b.since - 1000 ? { path, tool: str(b.tool), page: str(b.page), url: str(b.url) } : null; } },
   { id: "commit", label: "Code", tab: "code", fromEvidence: "commit",
     keyOf: (r) => { const c = commitOf(r); return c ? `${c.repo}@${c.sha}` : null; },
-    dataOf: (r) => { const c = commitOf(r)!; return { sha: c.sha, ...commitData(c.repo, c.sha) }; },
+    dataOf: (r) => { const c = commitOf(r)!; return { sha: c.sha, ...(c.data ?? commitData(c.repo, c.sha)) }; },
+    prepare: prepareCommit,
     // the repo's top folder and the full sha (HEAD when the output named none: a merge); a sha the repo lacks is refused
-    fromTool: (b) => {
+    fromTool: async (b, git) => {
       const dir = str(b.dir); if (!dir || !existsSync(dir)) return null;
-      const top = gitOut(dir, "rev-parse", "--show-toplevel"), sha = top ? gitOut(top, "rev-parse", "--verify", "--quiet", `${str(b.sha) ?? "HEAD"}^{commit}`) : null;
+      const top = (await git(dir, "rev-parse", "--show-toplevel"))?.trim(), sha = top ? await findSha(git, top, str(b.sha) ?? "HEAD") : null;
       return top && sha ? { repo: realPath(top) ?? top, sha } : null;
     } },
   { id: "file", label: "Files", tab: "files", fromEvidence: "file", keyOf: pathKey, dataOf: (r) => ({ created: r.created ?? null, edits: r.edits ?? null }),

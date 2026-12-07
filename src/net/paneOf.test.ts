@@ -88,11 +88,11 @@ describe("paneOf: one path for every row", () => {
 });
 
 describe("paneAtHello", () => {
-  test("keeps the spawn pane while it is there, else records the pane that holds the pid", () => {
+  test("keeps the spawn pane while it is there, else records the pane that holds the pid", async () => {
     const { t } = fakeTmux(["agentnet-builder", "work"], ["work %5 77"]);
-    expect(po.paneAtHello(who({ name: "builder", pane: "=agentnet-builder:" }), 10, t)).toBe("=agentnet-builder:");
-    expect(po.paneAtHello(who({ name: "root", director: true, pane: "=agentnet-root:" }), 78, t, ppid({ 78: 77 }))).toBe("%5");
-    expect(po.paneAtHello(who({ name: "foo", origin: "terminal" }), 99, t)).toBeNull();
+    expect(await po.paneAtHello(who({ name: "builder", pane: "=agentnet-builder:" }), 10, t)).toBe("=agentnet-builder:");
+    expect(await po.paneAtHello(who({ name: "root", director: true, pane: "=agentnet-root:" }), 78, t, ppid({ 78: 77 }))).toBe("%5");
+    expect(await po.paneAtHello(who({ name: "foo", origin: "terminal" }), 99, t)).toBeNull();
   });
 });
 

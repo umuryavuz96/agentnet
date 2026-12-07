@@ -1,7 +1,7 @@
 // Step 8a: the line store and the boot section (docs/internal/one-folder/SPEC-step8-lines.md, job 8a). The upgrade gate and keep/revert are gone (test/no-upgrade.test.ts).
 // Scratch home, in-memory DBs, stubbed processes (no real process is listed or signalled). Fixture names are made up.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -98,4 +98,22 @@ test("boot prompt: aim, parent grade, rules and lessons, and no ask for an upgra
   expect(b).not.toMatch(/upgrade/i);
   off();
   expect((await j(call("root", "GET", "/agents/zeta-1/handover"))).body?.lines).toBeUndefined();
+});
+
+// G730: a line.json that did not change is not read again.
+test("lines: an unchanged line.json is read once; a write is seen; a removed one is gone", () => {
+  const name = "cache-1", file = join(ln.lineDir(name), "line.json"), at = new Date("2026-12-01T00:00:00Z");
+  const json = { current: 1, baseline: null, status: "active" as const, parent: null, role: "cache-a", created: 1 };
+  const role = () => ln.allLines().find((l) => l.line === name)?.json.role;
+  ln.writeLine(name, json); utimesSync(file, at, at);
+  expect(role()).toBe("cache-a");
+  // same size and same mtime: only a second read of the file could see the new text
+  writeFileSync(file, readFileSync(file, "utf8").replace("cache-a", "cache-b")); utimesSync(file, at, at);
+  expect(role()).toBe("cache-a");
+  ln.readLine(name)!.role = "changed by a caller";
+  expect(role()).toBe("cache-a");
+  ln.writeLine(name, { ...json, role: "cache-c" });
+  expect(role()).toBe("cache-c");
+  rmSync(file);
+  expect(ln.readLine(name)).toBeNull();
 });
