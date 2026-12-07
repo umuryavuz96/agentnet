@@ -102,17 +102,28 @@ export const currentUsage = (now = Date.now() / 1000, cfg: Cfg | null = readConf
 
 /** The usage mode: asks pick-model.sh --mode-json, the one place H is worked out (the picker prints the same numbers in its audit line). */
 export function usageMode(cfg: Cfg | null = readConfig(), now = Date.now() / 1000): ModeInfo {
+  const q = modeQuestion(cfg, now);
+  let out: string | null = null;
+  try { const p = Bun.spawnSync(q.cmd, { env: q.env, stdout: "pipe", stderr: "pipe" }); if (p.exitCode === 0) out = p.stdout.toString(); } catch { /* no picker: see answer() */ }
+  return q.answer(out);
+}
+/** usageMode without holding the loop while the picker runs: for a panel read. */
+export async function usageModeLater(cfg: Cfg | null = readConfig(), now = Date.now() / 1000): Promise<ModeInfo> {
+  const q = modeQuestion(cfg, now);
+  let out: string | null = null;
+  try { const p = Bun.spawn(q.cmd, { env: q.env, stdout: "pipe", stderr: "ignore" }); const [text, code] = await Promise.all([new Response(p.stdout).text(), p.exited]); if (code === 0) out = text; } catch { /* no picker: see answer() */ }
+  return q.answer(out);
+}
+/** The picker command for the usage now, and what its output means. */
+function modeQuestion(cfg: Cfg | null, now: number): { cmd: string[]; env: Record<string, string | undefined>; answer: (out: string | null) => ModeInfo } {
   const stop = stopLines(cfg, now);
   const { windows: ws, source } = currentUsage(now, cfg);
   const cuts = { careful: Number(V(cfg?.usage?.modes?.careful?.below_h) ?? V(shippedRouting().usage.modes.careful.below_h)), eco: Number(V(cfg?.usage?.modes?.eco?.below_h) ?? V(shippedRouting().usage.modes.eco.below_h)) };
   // A window with no reset time passes no hours left: the picker judges no pace for it.
   const arg = ws.map((w) => `${w.key}=${w.pct}${w.resetsAt ? `/${Math.max(0, (w.resetsAt - now) / 3600)}` : ""}`).join(",");
+  const answer = (out: string | null): ModeInfo => {
   let r: { mode: Mode; windows: WindowPace[]; cuts: ModeInfo["cuts"]; stoppedBy: WindowKey | null; usage: number; priority: string; bands: HourBand[]; limits: Record<string, HourBand[]> } | null = null;
-  try {
-    const p = Bun.spawnSync(["bash", join(SCRIPTS(), "pick-model.sh"), "--mode-json", ...(ws.length ? ["--windows", arg] : ["--usage", "0"])],
-      { env: { ...process.env, MODEL_ROUTING_FILE: CONFIG_PATH(), AGENTNET_USAGE_LIMIT_FILE: LIMIT_FILE() }, stdout: "pipe", stderr: "pipe" });
-    if (p.exitCode === 0) r = JSON.parse(p.stdout.toString());
-  } catch { /* the picker is missing or broken: the mode stays normal, never an error on the page */ }
+  try { if (out !== null) r = JSON.parse(out); } catch { /* the picker is missing or broken: the mode stays normal, never an error on the page */ }
   const paces = r?.windows ?? [];
   // Where the week turns careful/eco now: H = cut at used = stop x (1 - cut x hours_left / 168). No reset time: no pace line, so only the stop line is left.
   const wk = paces.find((w) => w.key === "seven_day"), share = wk ? (wk.hoursLeft == null ? 0 : wk.hoursLeft / 168) : 1;
@@ -121,6 +132,9 @@ export function usageMode(cfg: Cfg | null = readConfig(), now = Date.now() / 100
   try { override = existsSync(OVERRIDE()) && now - (statSync(OVERRIDE()).mtimeMs / 1000) < 7200; } catch { /* none */ }
   return { mode: r?.mode ?? "normal", priority: r?.priority ?? "", bands: r?.bands ?? [], limits: r?.limits ?? {}, basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
     thresholds: { careful: at("careful"), eco: at("eco"), reserve: Math.min(stop.five_hour, stop.seven_day) } };
+  };
+  return { cmd: ["bash", join(SCRIPTS(), "pick-model.sh"), "--mode-json", ...(ws.length ? ["--windows", arg] : ["--usage", "0"])],
+    env: { ...process.env, MODEL_ROUTING_FILE: CONFIG_PATH(), AGENTNET_USAGE_LIMIT_FILE: LIMIT_FILE() }, answer };
 }
 
 // ---------- the settings form: every tunable of model-routing.json, validated, saved safely ----------

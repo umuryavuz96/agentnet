@@ -11,7 +11,7 @@ import { bgjobUpdates } from "./bgchildren";
 import { liveCostSync, _reset as _resetCost } from "./liveCost";
 import { isDirector } from "./roles";
 import { homeSession } from "./paneOf";
-import { attachedSessions, realTmux, type Tmux } from "./windows";
+import { attachedSessions, LIST_CLIENTS, realTmux, type Tmux } from "./windows";
 
 /** A director with no pid on record (hello gave none) that has not polled for this long is not running: without it the card would say Idle for hours. */
 export const NO_PID_GONE_MS = 90_000;
@@ -71,10 +71,11 @@ export function holdUnread(agent: string, now = Date.now()): number {
   return db().run("UPDATE messages SET state = 'held', held_until = ? WHERE to_agent = ? AND state = 'queued'", [now + HOLD_MS, agent]).changes;
 }
 
+const LIST_SESSIONS = ["list-sessions", "-F", "#{session_name}"];
 export function sweep(now = Date.now(), check: (pid: number) => boolean = alive, tmux: Tmux | null = realTmux, start: (pid: number) => number | null = startedAt) {
   let n = 0;
   const attached = tmux ? attachedSessions(tmux) : null;
-  const ls = tmux ? tmux.run(["list-sessions", "-F", "#{session_name}"]) : null;
+  const ls = tmux ? tmux.run(LIST_SESSIONS) : null;
   const sessions = ls && ls.code === 0 ? new Set(ls.out.split("\n").map((l) => l.trim()).filter(Boolean)) : ls && ls.code !== 127 ? new Set<string>() : null; // no tmux server = no sessions; no tmux binary = unknown
   for (const s of live()) {
     if (isHeld(s.id)) continue; // agentnet is restarting it: no process for a moment is expected
@@ -109,10 +110,23 @@ function bgjobSync(now: number): number {
   for (const s of live()) for (const d of bgjobUpdates(s, cards, now, BG_KEEP_MS)) { emit({ agent: s.id, type: "BgUpdated", data: d as unknown as Record<string, unknown>, source: "service", ts: now }); n++; }
   return n;
 }
-/** Called once when the server listens: starts the 10 s grace and the 2 s sweep. */
+let ticking = false;
+/** One tick: ask tmux first, off the loop, then sweep on those answers in one synchronous step. A tick that comes while
+ *  the last one still waits is skipped. */
+export async function tick(tmux: Tmux = realTmux, run: (t: Tmux) => void = (t) => { held("tick liveness", () => sweep(Date.now(), alive, t)); }): Promise<void> {
+  if (ticking) return;
+  ticking = true;
+  try {
+    const answers = new Map<string, { code: number; out: string }>();
+    const list = tmux.list;
+    if (list) await Promise.all([LIST_CLIENTS, LIST_SESSIONS].map(async (a) => answers.set(a.join(" "), await list(a))));
+    run({ run: (a) => answers.get(a.join(" ")) ?? tmux.run(a) });
+  } finally { ticking = false; }
+}
+/** Called once when the server listens: starts the 10 s grace and the 1 s sweep. */
 export function startLiveness(now = Date.now()) {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: liveness off (AGENTNET_SWEEP=0)"); return; }
   listenedAt = now;
-  if (!timer) timer = setInterval(() => { try { held("tick liveness", () => sweep()); } catch { /* next sweep */ } }, SWEEP_MS);
+  if (!timer) timer = setInterval(() => { tick().catch(() => { /* next tick */ }); }, SWEEP_MS);
 }
-export const _reset = () => { bgAt = 0; _resetCost(); seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };
+export const _reset = () => { ticking = false; bgAt = 0; _resetCost(); seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };

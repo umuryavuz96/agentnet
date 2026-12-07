@@ -36,7 +36,7 @@ export function readRows(path = injectLog(), since = 0): Row[] {
 }
 
 /** The agent's tool targets since `from` (ToolFinished carries the target and is persisted; ToolStarted is in-memory only). */
-/** agent_id is "name#n": a range on the (agent_id, seq) index. The old `LIKE 'name#%'` is case-insensitive in SQLite, so it scanned all of agent_events for every hit (about 0.6 s each, 51 s for 14 days). '$' is the character after '#'. */
+/** agent_id is "name#n": a range, read through agent_events_tools by time (store.ts). The old `LIKE 'name#%'` is case-insensitive in SQLite, so it scanned all of agent_events for every hit (about 0.6 s each, 51 s for 14 days). '$' is the character after '#'. */
 export function touchesOf(agent: string, from: number, to: number): Touch[] {
   ensureSchema();
   return (db().query("SELECT ts, data FROM agent_events WHERE agent_id >= ? AND agent_id < ? AND type IN ('ToolFinished', 'ToolStarted') AND ts > ? AND ts <= ? ORDER BY ts").all(agent + "#", agent + "$", from, to) as { ts: number; data: string }[])

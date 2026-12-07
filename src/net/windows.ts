@@ -61,7 +61,8 @@ export const hasSession = (s: string, t: Tmux = realTmux): boolean => {
   return true;
 };
 /** Sessions that have at least one attached client (one `tmux list-clients`, so a 1 s sweep is cheap). */
-export const attachedSessions = (t: Tmux = realTmux): Set<string> => new Set(t.run(["list-clients", "-F", "#{session_name}"]).out.split("\n").map((l) => l.trim()).filter(Boolean));
+export const LIST_CLIENTS = ["list-clients", "-F", "#{session_name}"];
+export const attachedSessions = (t: Tmux = realTmux): Set<string> => new Set(t.run(LIST_CLIENTS).out.split("\n").map((l) => l.trim()).filter(Boolean));
 export const detach = (s: string, t: Tmux = realTmux) => t.run(["detach-client", "-s", `=${s}`]).code === 0;
 /** When the session was created (tmux `session_created`), "" if there is none: tells two sessions of the same name apart. */
 export const createdOf = (s: string, t: Tmux = realTmux) => { const r = t.run(["display-message", "-p", "-t", `=${s}:`, "#{session_created}"]); return r.code === 0 ? r.out.trim() : ""; };

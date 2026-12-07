@@ -7,7 +7,8 @@ import { readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmuxSocketPrefix } from "../core/config";
 
-export interface Tmux { run: (args: string[]) => { code: number; out: string } }
+/** `list`: the same answer as `run` for a command that names no session, without holding the loop (the liveness tick). */
+export interface Tmux { run: (args: string[]) => { code: number; out: string }; list?: (args: string[]) => Promise<{ code: number; out: string }> }
 export interface Exec { code: number; out: string; err: string }
 /** True inside `bun test`: the entry file is a test file. NODE_ENV alone is not enough, a shell can export its own value. */
 export const underTest = () => process.env.NODE_ENV === "test" || /\.(test|spec)\.[cm]?[jt]sx?$/.test(Bun.main);
@@ -34,6 +35,11 @@ const realExec = (bin: string, args: string[]): Exec => {
   return { code: p.exitCode, out: d.decode(p.stdout), err: d.decode(p.stderr) };
 };
 let exec: (bin: string, args: string[]) => Exec = realExec;
+const realExecAsync = async (bin: string, args: string[]): Promise<Exec> => {
+  const p = Bun.spawn([bin, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { code, out, err };
+};
 /** Test seam: replace the process spawn; null puts the real one back. */
 export const setExec = (f: typeof exec | null): void => { exec = f ?? realExec; injected = !!f; };
 
@@ -42,6 +48,11 @@ export function runOn(socket: string | null, args: string[]): Exec {
   const bin = tmuxBin();
   return bin ? exec(bin, ["-L", socket ?? DEFAULT, ...args]) : { code: 127, out: "", err: "tmux not available" };
 }
+const runOnAsync = async (socket: string, args: string[]): Promise<Exec> => {
+  const bin = tmuxBin();
+  if (!bin || injected) return runOn(socket, args);
+  return realExecAsync(bin, ["-L", socket, ...args]);
+};
 /** A `Tmux` for exactly one socket. */
 export const tmuxFor = (socket: string | null): Tmux => ({ run: (args) => { const r = runOn(socket, args); return { code: r.code, out: r.out }; } });
 
@@ -95,14 +106,25 @@ export function route(args: string[]): { code: number; out: string } {
     const old = runOn(DEFAULT, args);
     return old.code === 0 ? { code: 0, out: old.out } : { code: r.code, out: r.out };
   }
+  const sockets = tmuxSockets();
+  return joined(sockets, sockets.map((s) => runOn(s, args)));
+}
+/** One answer from the answers of every socket; a socket with no server behind it is reaped. */
+function joined(sockets: string[], answers: Exec[]): { code: number; out: string } {
   let ok = false, code = 1, out = "";
-  for (const s of tmuxSockets()) {
-    const r = runOn(s, args);
+  answers.forEach((r, i) => {
+    const s = sockets[i]!;
     if (r.code === 0) { ok = true; out += r.out; } else { if (!ok) code = r.code; if (s !== DEFAULT) reapDead(s, r); }
-  }
+  });
   return { code: ok ? 0 : code, out };
 }
-export const realTmux: Tmux = { run: route };
+/** `route` for a command about nothing, with every socket asked at the same time and nothing held while they answer. */
+async function listEverywhere(args: string[]): Promise<{ code: number; out: string }> {
+  if (!tmuxBin()) return { code: 127, out: "" };
+  const sockets = tmuxSockets();
+  return joined(sockets, await Promise.all(sockets.map((s) => runOnAsync(s, args))));
+}
+export const realTmux: Tmux = { run: route, list: listEverywhere };
 
 /** Which socket holds a live session: its own, else the shared one (a session from before the split), else its own (a start). */
 export function socketHolding(session: string, t: (socket: string) => boolean = (s) => runOn(s, ["has-session", "-t", `=${session}`]).code === 0): string | null {
