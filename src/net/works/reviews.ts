@@ -92,6 +92,8 @@ const finalOf = (d: DraftState, action: string): PostFinal => {
   return final;
 };
 registerFinal("review", {
+  // a send-back ends for good here: the owner's next edit moves the status off waiting and must not bring it back
+  ready: (id) => { if (stateRow(id)?.decision === "sent_back") touch(id, { decision: null, reason: null }); },
   final: finalOf,
   todo: (d, action) => (posts(action) ? `Post one review on ${str(meta(d).pr)} with exactly the event, body and comments of \`final\`, with your review skill. Add no text. If \`final.head\` is set and the pull request's head is not that commit, do not post: report state "failed" with that note, then update the card with work_draft {op:"update", id:${d.id}, ...}. After the post call work_draft {op:"result", id:${d.id}, action:"${action}", state:"done"|"failed", note:"<review URL>"}.` : null),
 });

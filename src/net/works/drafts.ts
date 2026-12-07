@@ -133,6 +133,7 @@ const oldEvent = (d: DraftState) => emitWorks({ type: "work-draft", id: d.id, ag
 function finish(id: number, to: Status | null, by: "owner" | "agent", reason: string | null, changed: string[], now = Date.now()): DraftState {
   if (to) setStatus(id, to, by, reason, now, changed); else emitWork(id, changed, undefined, now);
   const d = draftById(id)!;
+  if (by === "agent" && d.status === "waiting") finals.get(d.kind)?.ready?.(id);
   oldEvent(d);
   return d;
 }
@@ -258,9 +259,9 @@ function noteEdit(id: number, key: string) {
   if (p) { p.n++; p.keys.add(key); return; }
   pendingEdits.set(id, { n: 1, keys: new Set([key]), timer: setTimeout(() => flushEdits(id), EDIT_MS) });
 }
-/** What a kind adds to its actions: `final` is the owner's answer as it stands (the header carries it), `todo` the words that tell
+/** What a kind adds to its drafts: `ready` runs when the agent sets one ready; `final` is the owner's answer as it stands (the header carries it), `todo` the words that tell
  *  the agent what to do with it (null: the general words). A kind registers them; this file names no kind. */
-export interface KindFinal { final: (d: DraftState, action: string) => object; todo?: (d: DraftState, action: string) => string | null }
+export interface KindFinal { final: (d: DraftState, action: string) => object; todo?: (d: DraftState, action: string) => string | null; ready?: (id: number) => void }
 const finals = new Map<string, KindFinal>();
 export const registerFinal = (kind: string, f: KindFinal) => { finals.set(kind, f); };
 const header = (d: DraftState, a: DraftAction) => {

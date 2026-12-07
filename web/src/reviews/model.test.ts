@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ageText, holdView, modelLabel, nextAfter, onTab, splitMark, tabCount, visible, waitingOwner, type ReviewCard, type ReviewQueue } from "./model";
+import { ageText, holdView, modelLabel, nextAfter, onTab, paneId, splitMark, tabCount, visible, waitingOwner, type ReviewCard, type ReviewQueue } from "./model";
 
 const card = (id: number, over: Partial<ReviewCard> = {}): ReviewCard => ({ id, agent: "a", model: null, title: "t" + id, pr: "", repo: null, number: null, risk: "low", riskWhy: [], findings: 0, unsure: 0, author: "", add: null, del: null, files: null, ci: null, createdAt: 0, skipped: false, preparing: null, dryRun: false, status: "waiting", hold: null, ...over });
 const queue = (items: ReviewCard[]): ReviewQueue => ({ items, open: items.length, reviewedToday: 0, total: items.length, oldestAt: null, today: [] });
@@ -27,6 +27,13 @@ describe("review model", () => {
     expect(visible(queue(l)).map((c) => c.id)).toEqual([1, 2, 3]);
     expect(waitingOwner(queue(l)).map((c) => c.id)).toEqual([1, 3]);
     expect(nextAfter(l, 1)).toBe(3);
+  });
+  test("the pane shows the open review; with none to open it shows the one that is with its agent", () => {
+    expect(paneId([card(1, { status: "acting" })], null)).toBe(1);
+    expect(paneId([card(1, { hold: { until: 1, ms: 1 } }), card(2, { status: "acting" })], null)).toBe(2);
+    expect(paneId([card(1, { status: "acting" }), card(2)], 2)).toBe(2);
+    expect(paneId([card(1, { preparing: "reading" })], null)).toBeNull();
+    expect(paneId([], null)).toBeNull();
   });
   test("hold view", () => {
     expect(holdView({ until: 10_000, ms: 8000 }, 4_000)).toEqual({ secs: 6, frac: 0.75 });

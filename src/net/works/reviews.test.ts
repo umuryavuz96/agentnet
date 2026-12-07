@@ -270,6 +270,24 @@ describe("reject and skip", () => {
     expect(q.open).toBe(1);
     expect((await detail(id)).state.decision).toBeNull();
   });
+  const readies = {
+    update: (id: number) => tool({ op: "update", id, set: [{ id: "f1", text: "Reworked." }], ready: true }),
+    "second open": () => tool({ op: "open", kind: "review", title: "Again", meta: { pr: "https://github.com/acme/billing-api/pull/4127" }, items: FINDINGS, ready: true }),
+  };
+  for (const [how, ready] of Object.entries(readies)) {
+    test(`a returned review (${how}) stays in the queue through the owner's edits`, async () => {
+      const id = await open();
+      await post(`/${id}/reject`, { reason: 1 });
+      await tool({ op: "get", id });
+      expect((await ready(id)).status).toBe(200);
+      expect((await req(`${P}/${id}/finding/f1`, json("PATCH", { post: false }))).status).toBe(200);
+      expect(await statusOf(id)).toBe("edited");
+      const q = await queue();
+      expect(q.items.map((i) => i.id)).toEqual([id]);
+      expect(q.today).toEqual([]);
+      expect((await detail(id)).state.decision).toBeNull();
+    });
+  }
   test("a reason needs a number 1 to 5; Other needs a line", async () => {
     const id = await open();
     expect((await post(`/${id}/reject`, { reason: 9 })).status).toBe(400);
