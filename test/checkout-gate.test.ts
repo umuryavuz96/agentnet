@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const { checkoutGate } = (await import(`../plugin/hooks/register.ts${"?checkout"}`)) as { checkoutGate: (t: string, e: Record<string, unknown>, main: string, cwd: string, home: string) => string | null };
+const { checkoutGate } = (await import(`../plugin/hooks/register.ts${"?checkout"}`)) as { checkoutGate: (t: string, e: Record<string, unknown>, main: string, cwd: string, home: string, texts?: Record<string, string>) => string | null };
 const home = "/h", main = "/h/projects/agentnet", wt = "/h/projects/agentnet-wt/G1";
 const gate = (tool: string, ev: Record<string, unknown>, cwd = wt) => checkoutGate(tool, ev, main, cwd, home);
 const bash = (command: string, cwd = wt) => gate("Bash", { command }, cwd);
@@ -37,6 +37,41 @@ test("Bash writes elsewhere, reads and quoted text pass", () => {
   ]) expect([c, bash(c)]).toEqual([c, null]);
 });
 
+const refused = (c: string, got: string | null) => expect([c, got]).toEqual([c, expect.stringContaining("main checkout")]);
+const passes = (c: string, got: string | null) => expect([c, got]).toEqual([c, null]);
+
+test("tee, cp and mv into the main checkout are refused (G705)", () => {
+  for (const c of [
+    `echo a | tee ${main}/x`, `tee -a ${wt}/ok ${main}/x`, `echo a | gtee ${main}/x`, `sudo tee ${main}/x`, `cp a ${main}/src/`, `gcp a b ${main}/src`,
+    `cp -t ${main} a b`, `gcp --target-directory=${main} a`, `gcp --target-directory ${main} a`, `mv a ${main}/x`, `mv ${main}/src/x.ts /tmp/x`,
+    `gmv -t /tmp ${main}/src/x.ts`, `cd ${main} && cp /tmp/a b`, `if true; then cp a ${main}/x; fi`, `env -i X=1 nohup cp a ${main}/x`,
+    `! { time cp a ${main}/x; }`,
+  ]) refused(c, bash(c));
+});
+
+test("tee, cp and mv elsewhere, reads from main, quotes and comments pass", () => {
+  for (const c of [
+    `echo a | tee ${wt}/x`, `tee -a ${wt}/ok ${wt}/x`, `sudo tee ${wt}/x`, `cp a ${wt}/src/`, `cp -t ${wt} a b`, `mv a ${wt}/x`, `mv ${wt}/src/x.ts /tmp/x`,
+    `cd ${wt} && cp /tmp/a b`, `if true; then cp a ${wt}/x; fi`, `cp ${main}/src/x.ts ${wt}/x`, `cp -R ${main}/web/dist /tmp/d`,
+    `cd ${main} && git mv a b`, `echo "cp a ${main}/x"`, `ls # cp a ${main}/x`, `# it's: cp a ${main}/x`, `echo a#b; ls ;# > ${main}/x`,
+  ]) passes(c, bash(c));
+  refused("a # inside a word starts no comment", bash(`echo a#b > ${main}/x`));
+});
+
+const runs = ["bash s.sh", "sh s.sh", "zsh -x s.sh", "bash -eo pipefail s.sh", "source s.sh", ". s.sh", "./s.sh", `bash ${wt}/s.sh`, `sudo bash s.sh`];
+const run = (c: string, text: string) => checkoutGate("Bash", { command: c }, main, wt, home, { [`${wt}/s.sh`]: text });
+
+test("a shell script that writes into the main checkout is refused (G705)", () => {
+  for (const text of [`echo a > ${main}/x`, `cp a ${main}/x`, `#!/bin/sh\n# <<EOF in a comment\ncp a ${main}/x`])
+    for (const c of runs) refused(`${c} | ${text}`, run(c, text));
+  refused("the script runs in the directory of the run", checkoutGate("Bash", { command: `cd ${main} && bash ${wt}/s.sh` }, main, wt, home, { [`${wt}/s.sh`]: "echo a > x" }));
+});
+
+test("a script that writes elsewhere, a syntax check and a missing script pass", () => {
+  for (const c of runs) passes(c, run(c, `# cp a ${main}/x\necho a > ${wt}/x\ncp ${main}/a ${wt}/b`));
+  for (const c of ["bash -n s.sh", "sh -c s.sh", "cat s.sh", "bash missing.sh"]) passes(c, run(c, `echo a > ${main}/x`));
+});
+
 test("the hook refuses a spawned agent's Edit in the checkout that hello names, and passes the worktree", async () => {
   const { register } = await import(`../plugin/hooks/register.ts${"?checkouthook"}`);
   const tokenFile = join(mkdtempSync(join(tmpdir(), "sd-co-")), "a.token"); writeFileSync(tokenFile, "tok");
@@ -44,7 +79,8 @@ test("the hook refuses a spawned agent's Edit in the checkout that hello names, 
   const handlers: Record<string, H> = {};
   register((name: string, ...rest: unknown[]) => { if (rest.length === 1) handlers[name] = rest[0] as H; });
   const $ = {
-    env: { get: async (k: string) => (k === "AGENTNET_TOKEN_FILE" ? tokenFile : k === "HOME" ? home : null) }, fs: { read: async () => "tok" },
+    env: { get: async (k: string) => (k === "AGENTNET_TOKEN_FILE" ? tokenFile : k === "HOME" ? home : null) },
+    fs: { read: async (p: string) => { if (p === tokenFile) return "tok"; if (p === `${wt}/s.sh`) return `cp a ${main}/x`; throw new Error("ENOENT"); } },
     session: { id: async () => "sid", model: async () => "m", version: async () => ({ version: "2.1.331" }), append: async () => {}, cwd: async () => wt },
     process: { run: async () => ({ stdout: "4242\n" }) }, ui: { status: () => {}, log: () => {} }, tool: { register: async () => {} },
     clock: { after: () => {}, sleep: async () => {} },
@@ -54,6 +90,9 @@ test("the hook refuses a spawned agent's Edit in the checkout that hello names, 
   const edit = (file_path: string) => handlers["tool.call"]!($, { tool: "Edit", file_path, tool_use_id: "t", agentId: "sub" }, Object.assign(async () => ({ result: "ran" }), { origin: undefined }));
   expect(await edit(`${main}/src/x.ts`)).toEqual({ deny: expect.stringContaining("main checkout") });
   expect(await edit(`${wt}/src/x.ts`)).toEqual({ result: "ran" });
+  const sh = (command: string) => handlers["tool.call"]!($, { tool: "Bash", command, tool_use_id: "b", agentId: "sub" }, Object.assign(async () => ({ result: "ran" }), { origin: undefined }));
+  expect(await sh("bash s.sh")).toEqual({ deny: expect.stringContaining("main checkout") });
+  expect(await sh("bash missing.sh")).toEqual({ result: "ran" });
 });
 
 test("hello names the main checkout to a spawned agent only", async () => {
@@ -71,4 +110,25 @@ test("hello names the main checkout to a spawned agent only", async () => {
   expect(await named(make("root", { standing: true }))).toBeNull();
   expect(await named(make("co-worker"))).toBe(main);
   expect(await named(make("terminal-co", { kind: "member", origin: "terminal" }))).toBeNull();
+});
+
+test("the hook never reads a /dev path as a script (G705)", async () => {
+  const { register } = await import(`../plugin/hooks/register.ts${"?devhook"}`);
+  const tokenFile = join(mkdtempSync(join(tmpdir(), "sd-dev-")), "a.token"); writeFileSync(tokenFile, "tok");
+  type H = (...a: unknown[]) => Promise<unknown>;
+  const handlers: Record<string, H> = {};
+  register((name: string, ...rest: unknown[]) => { if (rest.length === 1) handlers[name] = rest[0] as H; });
+  const reads: string[] = [];
+  const $ = {
+    env: { get: async (k: string) => (k === "AGENTNET_TOKEN_FILE" ? tokenFile : k === "HOME" ? home : null) },
+    fs: { read: async (p: string) => { reads.push(p); if (p === tokenFile) return "tok"; if (p.startsWith("/dev/")) return new Promise(() => {}); throw new Error("ENOENT"); } },
+    session: { id: async () => "sid", model: async () => "m", version: async () => ({ version: "2.1.331" }), append: async () => {}, cwd: async () => wt },
+    process: { run: async () => ({ stdout: "4242\n" }) }, ui: { status: () => {}, log: () => {} }, tool: { register: async () => {} },
+    clock: { after: () => {}, sleep: async () => {} },
+    http: { fetch: async () => ({ ok: true, status: 200, text: JSON.stringify({ root: false, main_checkout: main }) }) },
+  };
+  await handlers["session.start"]!($, {}, async (x: unknown) => x);
+  const sh = (command: string) => handlers["tool.call"]!($, { tool: "Bash", command, tool_use_id: "d", agentId: "sub" }, Object.assign(async () => ({ result: "ran" }), { origin: undefined }));
+  for (const c of ["curl x | bash /dev/stdin", "bash /dev/fd/0", ". /dev/zero"]) expect([c, await sh(c)]).toEqual([c, { result: "ran" }]);
+  expect(reads.filter((p) => p.startsWith("/dev/"))).toEqual([]);
 });

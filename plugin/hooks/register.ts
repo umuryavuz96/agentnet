@@ -667,12 +667,20 @@ export function killGate(tool: string, ev: Json): string | null {
   if (KILL_BY_NAME.some((re) => re.test(cmd))) return KILL_DENY;
   return tmuxKill(cmd) ? TMUX_DENY : null;
 }
-/** The files a shell command writes by redirect or `sed -i`, as absolute paths. A path with an unknown variable is not judged.
- *  ponytail: reads quotes, heredocs and `cd`, not a whole shell (tee, cp, mv, a script file get through); a real fence is a sandbox. */
-export function shellWrites(cmd: string, cwd: string, home: string): string[] {
+/** Words that run the command after them. */
+const SHELL_PREFIX = new Set("sudo nohup time command exec env nice if then else elif do while until ! {".split(" "));
+/** A shell script a command runs, and the directory it runs in. */
+type Script = { path: string; dir: string | null };
+/** The files a shell command writes by redirect, `sed -i`, tee, cp or mv, as absolute paths. A path with an unknown variable is
+ *  not judged. `scripts` gets the shell scripts the command runs.
+ *  ponytail: reads quotes, comments, heredocs and `cd`, not a whole shell. These get through: python, node and other non-shell
+ *  scripts, `bash -c`, a script written and run in the same command, unknown variables, other writers (rm, ln, rsync, install).
+ *  A real fence is a sandbox. */
+export function shellWrites(cmd: string, cwd: string | null, home: string, scripts: Script[] = []): string[] {
   let end = "";
   const text = cmd.split("\n").filter((line) => { // a heredoc body is data, not commands
     if (end) { if (line.trim() === end) end = ""; return false; }
+    if (/^\s*#/.test(line)) return true; // a `<<` in a comment opens no heredoc
     end = /(?<!<)<<-?\s*\\?["']?([A-Za-z_]\w*)/.exec(line)?.[1] ?? "";
     return true;
   }).join("\n").replace(/\\\n/g, "");
@@ -681,17 +689,46 @@ export function shellWrites(cmd: string, cwd: string, home: string): string[] {
   const abs = (w: string) => { const p = w.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home); return p.includes("$") || p.includes("`") ? null : p.startsWith("/") ? norm(p) : dir ? norm(`${dir}/${p}`) : null; };
   const write = (w: string) => { const p = abs(w); if (p) out.push(p); };
   const close = () => {
-    const at = words.findIndex((w) => !/^\w+=/.test(w)), name = (words[at] ?? "").split("/").pop(), args = words.slice(at + 1);
+    let at = 0;
+    for (let prefixed = false; at < words.length; at++) {
+      const w = words[at]!;
+      if (SHELL_PREFIX.has(w.split("/").pop()!)) prefixed = true;
+      else if (!/^\w+=/.test(w) && !(prefixed && w.startsWith("-"))) break;
+    }
+    const cmdWord = words[at] ?? "", name = cmdWord.split("/").pop()!, args = words.slice(at + 1);
+    const plain = args.filter((a) => a && !a.startsWith("-"));
+    const script = (w = "") => { const path = abs(w); if (w && path) scripts.push({ path, dir }); };
     if (name === "cd") dir = abs(args[0] ?? home);
     if ((name === "sed" || name === "gsed") && args.some((a) => /^(-[a-zA-Z]*i|--in-place)/.test(a))) {
       const files = args.filter((a, i) => a && !a.startsWith("-") && !/^-[a-zA-Z]*[ef]$/.test(args[i - 1] ?? ""));
       if (!args.some((a) => /^-[a-zA-Z]*[ef]$/.test(a))) files.shift(); // the first plain word is the script
       files.forEach(write);
     }
+    if (name === "tee" || name === "gtee") plain.forEach(write);
+    if (/^g?(cp|mv)$/.test(name)) {
+      let target: string | undefined;
+      const from: string[] = [];
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i]!;
+        if (/^(-[a-zA-Z]*t|--target-directory)$/.test(a)) target = args[++i];
+        else if (a.startsWith("--target-directory=")) target = a.slice(a.indexOf("=") + 1);
+        else if (a && !a.startsWith("-")) from.push(a);
+      }
+      if (target === undefined && from.length > 1) target = from.pop();
+      if (target !== undefined) { write(target); if (name.endsWith("mv")) from.forEach(write); } // mv removes its sources
+    }
+    if (/^(bash|sh|zsh)$/.test(name)) for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      if (/^-[a-zA-Z]*[cn]/.test(a)) break; // a command string or a syntax check runs no file
+      if (/^[-+][a-zA-Z]*[oO]$/.test(a)) i++; // `-o pipefail`
+      else if (!/^[-+]/.test(a)) { script(a); break; }
+    }
+    else if (name === "source" || name === ".") script(args[0]);
+    else if (cmdWord.includes("/") && /\.(sh|bash|zsh)$/.test(cmdWord)) script(cmdWord);
     words = []; redirect = false;
   };
-  for (const [t] of text.matchAll(/\d*>&\d*-?|&?>>?\|?|[;\n|&()<]|(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;|&()<>'"\\])+/g)) {
-    if (/^\d*>&/.test(t)) continue; // 2>&1 writes no file
+  for (const [t] of text.matchAll(/\d*>&\d*-?|&?>>?\|?|[;\n|&()<]|(?<![^\s;|&()<>])#[^\n]*|(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;|&()<>'"\\])+/g)) {
+    if (/^\d*>&/.test(t) || t.startsWith("#")) continue; // 2>&1 writes no file; a comment is no command
     if (t.includes(">") && /^&?>>?\|?$/.test(t)) redirect = true;
     else if (/^[;\n|&()<]$/.test(t)) close();
     else {
@@ -704,11 +741,15 @@ export function shellWrites(cmd: string, cwd: string, home: string): string[] {
 }
 export const CHECKOUT_DENY = (main: string, path: string) => `agentnet: refused: ${path} is in the main checkout ${main}. A spawned agent never writes there. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and write the same file under it.`;
 /** Null when the call may run, else the reason: a file tool or a shell write on a path inside `main` (G685).
- *  The service names `main` in hello, for spawned agents only. Worktrees under .claude/worktrees pass. Lexical: no realpath. */
-export function checkoutGate(tool: string, ev: Json, main: string, cwd: string, home: string): string | null {
+ *  The service names `main` in hello, for spawned agents only. Worktrees under .claude/worktrees pass. Lexical: no realpath.
+ *  `texts` holds the scripts the command runs, by path; a script with no text is not judged. */
+export function checkoutGate(tool: string, ev: Json, main: string, cwd: string, home: string, texts: Record<string, string> = {}): string | null {
   if (!main) return null;
   const file = tool === "Edit" || tool === "Write" ? ev.file_path : tool === "NotebookEdit" ? ev.notebook_path : null;
-  const paths = tool === "Bash" ? shellWrites(String(ev.command ?? ""), cwd, home) : typeof file === "string" ? [norm(file.startsWith("/") ? file : `${cwd}/${file}`)] : [];
+  const scripts: Script[] = [];
+  const paths = tool === "Bash" ? shellWrites(String(ev.command ?? ""), cwd, home, scripts) : typeof file === "string" ? [norm(file.startsWith("/") ? file : `${cwd}/${file}`)] : [];
+  // ponytail: one level; a script that a script runs is not read
+  for (const s of scripts) if (texts[s.path] !== undefined) paths.push(...shellWrites(texts[s.path]!, s.dir, home));
   const root = norm(main), hit = paths.find((p) => (p === root || p.startsWith(root + "/")) && !p.startsWith(root + "/.claude/worktrees/"));
   return hit ? CHECKOUT_DENY(root, hit) : null;
 }
@@ -799,7 +840,11 @@ export const register: Register = (on) => {
     if (S.token && e.tool === ASK_TOOL) return { deny: ASK_DENY };
     if (S.token) { const why = killGate(String(e.tool), ev); if (why) return { deny: why }; } // sub-agents too: their kills reach the same processes
     if (S.token && S.main && ["Edit", "Write", "NotebookEdit", "Bash"].includes(String(e.tool))) { // sub-agents too
-      const why = checkoutGate(String(e.tool), ev, S.main, await $.session.cwd().catch(() => ""), (await $.env.get("HOME").catch(() => null)) ?? "");
+      const cwd = await $.session.cwd().catch(() => ""), home = (await $.env.get("HOME").catch(() => null)) ?? "";
+      const scripts: Script[] = [], texts: Record<string, string> = {};
+      if (e.tool === "Bash") shellWrites(String(ev.command ?? ""), cwd, home, scripts);
+      for (const s of scripts) { if (s.path.startsWith("/dev/")) continue; const text = await $.fs.read(s.path).catch(() => null); if (text !== null) texts[s.path] = text; } // no read, no judgement; a device (/dev/stdin) is no script and its read can block
+      const why = checkoutGate(String(e.tool), ev, S.main, cwd, home, texts);
       if (why) return { deny: why };
     }
     if (SCAN.on && S.token && !ev.agentId) { const why = scanGate(String(e.tool), ev, SCAN.roots, SCAN.home); if (why) return { deny: why }; }
