@@ -24,6 +24,7 @@ import { crewState } from "../crewTree";
 import ModelLabel from "./ModelLabel.vue";
 import { agoWords } from "../trail";
 import MapNode from "./MapNode.vue";
+import { useMapHooks } from "../mapHooks";
 import { marked, reserveOf as trayReserve, type ChildLink } from "../next/agents/children";
 import { panelOf } from "../next/chat/questions";
 import MapLines from "./MapLines.vue";
@@ -669,7 +670,9 @@ function child(id: string, link: ChildLink) {
   if (link.call) { const p = panelOf(link.agent); p.tool = { item: link.call, n: (p.tool?.n ?? 0) + 1 }; }
 }
 watch(selId, (id) => { if (marked.child && byId.value.get(id ?? "")?.name !== marked.child.agent) marked.child = null; });
+const hooks = useMapHooks();
 provide(MAP, {
+  hookOf: (name) => hooks.value[name],
   selected: () => selId.value, hadRoot: () => props.hadRoot, stopped: () => !!props.stopped, last: () => props.last,
   byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
   zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold,
