@@ -1,0 +1,68 @@
+import { beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, appendFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Database } from "bun:sqlite";
+process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-livecost-"));
+const { useDatabase, db } = await import("../core/db");
+const st = await import("./store");
+const { UsageScan, liveCostSync, _reset } = await import("./liveCost");
+const { projectDir } = await import("./feed");
+
+const T0 = 1_800_000_000_000;
+const call = (id: string, model: string, u: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ type: "assistant", message: { id, model, content: [{ type: "text", text: "x" }], usage: u }, ...extra }) + "\n";
+const U = (i: number, o: number, r: number, w: number) => ({ input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: w, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: w } });
+beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); _reset(); });
+
+function agent(name: string, lines: string) {
+  const cwd = "/work/livecost", dir = projectDir(cwd, name); mkdirSync(dir, { recursive: true });
+  const file = join(dir, "sess-1.jsonl"); writeFileSync(file, lines);
+  st.emit({ agent: `${name}#1`, type: "AgentSpawned", data: { id: `${name}#1`, name, project: cwd }, source: "spawn", ts: T0 });
+  st.emit({ agent: `${name}#1`, type: "AgentConnected", data: { session: "sess-1", pid: 77 }, source: "mod", ts: T0 });
+  st.emit({ agent: `${name}#1`, type: "TurnStarted", data: { turn: "t1" }, source: "mod", ts: T0 + 1 });
+  st.flush();
+  return file;
+}
+
+test("a message id that repeats counts once; the cost is tokens times the list price", () => {
+  const f = agent("a", call("m1", "claude-sonnet-5-5", U(2, 150, 27642, 38491)) + call("m1", "claude-sonnet-5-5", U(2, 150, 27642, 38491)));
+  const sc = new UsageScan(f); sc.update();
+  const r = sc.read();
+  expect(r.calls).toBe(1);
+  // sonnet-5: in 2, out 10, cacheRead 0.1, 1h write 2 x in = 4 (USD per million)
+  expect(r.usd).toBeCloseTo((2 * 2 + 150 * 10 + 27642 * 0.1 + 38491 * 4) / 1e6, 9);
+  expect(r.context).toBe(2 + 150 + 27642 + 38491);
+});
+
+test("a working agent with model calls and no turn end gets a rising cost and a context figure", () => {
+  const f = agent("w", call("m1", "claude-sonnet-5-5", U(2, 100, 1000, 5000)));
+  expect(st.get("w#1")?.turn).not.toBeNull(); // the turn is open: no TurnEnded, no session.measure
+  expect(st.get("w#1")?.cost).toBeNull();
+  expect(liveCostSync(T0 + 10_000, st.live(), true)).toBe(2); st.flush();
+  const first = st.get("w#1")!;
+  expect(first.cost).toBeGreaterThan(0); expect(first.context?.tokens).toBe(2 + 100 + 1000 + 5000); expect(first.context?.window).toBe(200_000);
+  appendFileSync(f, call("m2", "claude-sonnet-5-5", U(2, 300, 6000, 800)));
+  expect(liveCostSync(T0 + 20_000, st.live(), true)).toBe(2); st.flush();
+  expect(st.get("w#1")!.cost!).toBeGreaterThan(first.cost!);
+  expect(liveCostSync(T0 + 30_000, st.live(), true)).toBe(0); // nothing new: nothing sent
+});
+
+test("Claude Code's turn-end figure is kept as a check and never replaces ours", () => {
+  agent("c", call("m1", "claude-sonnet-5-5", U(2, 100, 1000, 5000)));
+  liveCostSync(T0 + 10_000, st.live(), true); st.flush();
+  const own = st.get("c#1")!.cost!;
+  st.emit({ agent: "c#1", type: "CostMeasured", data: { usd: 9.99 }, source: "mod", ts: T0 + 11_000 });
+  st.emit({ agent: "c#1", type: "ContextMeasured", data: { tokens: 1, window: 1_000_000, pct: 0 }, source: "mod", ts: T0 + 11_000 });
+  st.emit({ agent: "c#1", type: "TurnEnded", data: { usd: 9.98 }, source: "mod", ts: T0 + 12_000 }); st.flush();
+  const s = st.get("c#1")!;
+  expect(s.cost).toBe(own); expect(s.ccCost).toBe(9.98);
+  expect(s.context?.tokens).toBe(2 + 100 + 1000 + 5000); expect(s.context?.window).toBe(1_000_000); // the window is Claude Code's, the tokens are ours
+});
+
+test("without a transcript Claude Code's figure still shows", () => {
+  st.emit({ agent: "n#1", type: "AgentSpawned", data: { id: "n#1", name: "n" }, source: "spawn", ts: T0 });
+  st.emit({ agent: "n#1", type: "CostMeasured", data: { usd: 1.5 }, source: "mod", ts: T0 + 1 }); st.flush();
+  expect(liveCostSync(T0 + 10_000, st.live(), true)).toBe(0);
+  expect(st.get("n#1")!.cost).toBe(1.5);
+});

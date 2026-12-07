@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GRID } from "./mapGrid";
-import { busY, colsFor, layoutMap, lerpPlace, places, subtree, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "./mapLayout";
+import { busY, colsFor, focusView, layoutMap, lerpPlace, pinPlaces, places, subtree, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "./mapLayout";
 
 const card = (id: string, kids: LNode[] = [], h = 197): LNode => ({ id, w: 320, h, kids });
 const onGrid = (v: number) => Math.abs(v / GRID - Math.round(v / GRID)) < 1e-9;
@@ -136,5 +136,51 @@ describe("a card with a tray beside it", () => {
     const at = places(m, (id) => (id === "a1" ? { w: 572, h: 197, card: 320 } : { w: 320, h: 197 }), null);
     expect(at.get("a1")!.mid).toBe(at.get("a2")!.mid); // both 8 cells in: the middle of a 320 px card
     expect(subtree({ ...card("r", [wide("x"), card("y")]) }).w).toBeGreaterThanOrEqual(2 * GRID + 572);
+  });
+});
+
+describe("pinPlaces: fold and unfold keep every other card", () => {
+  const P = (x: number, y: number) => ({ x, y, w: 320, h: 100, bus: 0, mid: 0, vx: x, vy: y });
+  test("fold: the layout of the smaller tree moves the parent, the pinned places do not", () => {
+    const now = new Map([["root", P(880, 84)], ["a", P(300, 300)], ["b", P(900, 300)]]);
+    const next = new Map([["root", P(0, 84)]]); // folded: only the parent is left, laid out at the origin
+    expect(pinPlaces(next, now, "root").get("root")).toMatchObject({ x: 880, y: 84 });
+  });
+  test("unfold: the new cards are moved by what moved the parent; cards already placed stay", () => {
+    const now = new Map([["root", P(880, 84)]]);
+    const next = new Map([["root", P(0, 84)], ["a", P(-580, 300)], ["b", P(20, 300)]]);
+    const out = pinPlaces(next, now, "root");
+    expect(out.get("root")).toMatchObject({ x: 880, y: 84 });
+    expect(out.get("a")).toMatchObject({ x: 300, y: 300, vx: 300 });
+    expect(out.get("b")).toMatchObject({ x: 900, y: 300 });
+  });
+});
+
+// Owner 12012: a tap on a card opens its chat and the map centres that card in the map area left of the split.
+describe("focusView: the tapped card in the middle of the free map area", () => {
+  test("the card's centre lands on the area's centre, at the zoom given", () => {
+    const v = focusView({ x: 1200, y: 600, w: 320, h: 200 }, 0.6, { left: 0, right: 1000, top: 60, bottom: 1000 });
+    expect(v.k).toBe(0.6);
+    expect(v.x + (1200 + 160) * 0.6).toBeCloseTo(500);
+    expect(v.y + (600 + 100) * 0.6).toBeCloseTo(530);
+  });
+  test("a panel over the map's right part narrows the area: the card moves left of it", () => {
+    const v = focusView({ x: 0, y: 0, w: 320, h: 200 }, 1, { left: 20, right: 1920 - 452, top: 60, bottom: 1080 });
+    expect(v.x + 160).toBeCloseTo((20 + 1468) / 2);
+  });
+});
+
+// Owner 11926: a team's name card folds and unfolds its members like a parent card, and no other card moves.
+describe("team fold: the team block shrinks to its name card, every other card stays", () => {
+  const P = (b: { x: number; y: number }) => b;
+  test("fold team A: team B and A's name card keep their places; A's field keeps its corner and shrinks", () => {
+    const A = (kids: LNode[]) => ({ id: "A", root: card("rg:A", kids) }), B = { id: "B", root: card("rg:B", [card("b1"), card("b2")]) };
+    const size = (id: string) => ({ w: 320, h: id.startsWith("rg:") ? 81 : 197 });
+    const open = places(layoutMap(null, [A([card("a1"), card("a2"), card("a3"), card("a4")]), B], 3), size, null);
+    const shut = pinPlaces(places(layoutMap(null, [A([]), B], 3), size, null), open, "rg:A");
+    for (const id of ["rg:A", "rg:B", "b1", "b2", "f:B"]) expect(P(shut.get(id)!)).toMatchObject({ x: open.get(id)!.x, y: open.get(id)!.y });
+    expect(shut.has("a1")).toBe(false);
+    expect(shut.get("f:A")!.h).toBeLessThan(open.get("f:A")!.h);
+    expect(shut.get("f:A")).toMatchObject({ x: open.get("f:A")!.x, y: open.get("f:A")!.y });
   });
 });

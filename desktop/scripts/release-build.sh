@@ -20,6 +20,8 @@ sh scripts/bundle-server.sh
 node_modules/.bin/electron-builder --mac --arm64 --publish never -c.forceCodeSigning=true ${NOTES:+"-c.releaseInfo.releaseNotesFile=$NOTES"}
 
 APP="dist/mac-arm64/agentnet desktop.app"
+# the packed app, not build/server: electron-builder decides what arrives
+bun scripts/bundle-smoke.js "$APP"
 DMG="dist/agentnet-desktop-$VERSION-arm64.dmg"
 # electron-builder notarizes and staples the app; the disk image needs its own ticket
 xcrun notarytool submit "$DMG" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait

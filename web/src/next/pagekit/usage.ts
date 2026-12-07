@@ -1,16 +1,16 @@
 // Usage as data (agentnet-mac Sources/Screens/Stats/UsageScreen.swift, old pages/Usage.vue): the week meter's marks and
-// words, the live cost, the model mix and the ranked agents of a window.
+// words, the live cost and the ranked agents of a window.
 import type { UsageAgent } from "../../net";
 
 export type Win = "fiveHour" | "weekly";
 export const WINS: readonly (readonly [Win, string])[] = [["fiveHour", "5 Hours"], ["weekly", "Week"]];
 export interface Mode { mode: string; thresholds: { careful: number; eco: number; reserve: number }; stop?: { seven_day?: number } }
 
-const done = (t: { input: number; output: number }) => t.input + t.output;
+/** Input, output and cache written: the same tokens rule as the breakdown by model (breakdown.ts tokensOf). */
+const done = (t: { input: number; output: number; cacheWrite: number }) => t.input + t.output + t.cacheWrite;
 export const tokensText = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/0$/, "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 export const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const modelName = (m: string | null) => (m ? m.replace(/^claude-/, "").replace(/-(\d+)-(\d+)(-\d{8})?$/, " $1.$2").replace(/-/g, " ") : "–");
-export const family = (m: string) => { const f = (/(opus|sonnet|haiku|fable)/i.exec(m)?.[1] ?? m).toLowerCase(); return f.charAt(0).toUpperCase() + f.slice(1); };
 
 /** The mode in words, as the Mac app says it. */
 export function modeRule(m: Mode | null): string {
@@ -50,18 +50,8 @@ export function liveCosts(agents: readonly UsageAgent[]) {
   const rows = agents.filter((a) => a.live && (a.costNow ?? 0) > 0).sort((a, b) => b.costNow! - a.costNow!).map((a) => ({ name: a.agent, cost: Math.round(a.costNow! * 100) / 100 }));
   return { rows, total: rows.reduce((n, r) => n + Math.round(r.cost * 100), 0) / 100 };
 }
-/** Tokens per model family in a window, largest first, with each one's percent. */
-export function modelMix(agents: readonly UsageAgent[], win: Win) {
-  const by: Record<string, number> = {};
-  for (const a of agents) {
-    if (win === "weekly") for (const [m, t] of Object.entries(a.byModel ?? {})) by[family(m)] = (by[family(m)] ?? 0) + done(t);
-    else if (a.model) by[family(a.model)] = (by[family(a.model)] ?? 0) + done(a.fiveHour);
-  }
-  const sum = Object.values(by).reduce((a, b) => a + b, 0) || 1;
-  return Object.entries(by).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([model, tokens]) => ({ model, tokens, share: (tokens / sum) * 100 }));
-}
 export interface UsageRow { a: UsageAgent; rank: number; total: number; share: number; turns: number }
-/** Agents with work in the window, most tokens first; share is of the listed agents' input and output. */
+/** Agents with work in the window, most tokens first; share is of the listed agents' input, output and cache written. */
 export function usageRows(agents: readonly UsageAgent[], win: Win): UsageRow[] {
   const l = agents.map((a) => ({ a, total: done(a[win]), turns: a[win].turns })).filter((x) => x.total > 0).sort((x, y) => y.total - x.total);
   const sum = l.reduce((n, x) => n + x.total, 0) || 1;
@@ -97,4 +87,10 @@ export function atText(s: number | null | undefined, now = Date.now()): string |
   return x.toLocaleDateString("en-GB", far ? { weekday: "short", day: "numeric", month: "short", year: "numeric" } : { weekday: "short" }) + (far ? ", " : " ") + x.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 /** A typed or stepped stop line kept inside the server's range, in whole points; null for text that is not a number. */
+/** The 5-hour tile's word when it has no percentage. "No reading" only once the plan is known to have the window. */
+export function fiveNote(hasData: boolean, err: string, inPlan: boolean | undefined): string {
+  if (inPlan === false) return "no 5-hour window on this plan";
+  if (!hasData) return err ? "Not available" : "Loading";
+  return inPlan ? "No reading" : "Loading";
+}
 export const clampLine = (v: number, min: number, max: number) => (Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : null);

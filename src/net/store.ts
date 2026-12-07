@@ -3,6 +3,7 @@
 // Flag: AGENTNET=1 (index.ts mounts nothing without it). Tasks live inside the fold (no separate table: smaller).
 import { db, schema } from "../core/db";
 import { foldJob, type Ask, type Job } from "./jobs";
+import { readParts, type CtxPart } from "../../plugin/hooks/ctxparts";
 
 // The DDL is registered only when the feature is mounted (AGENTNET=1) or a test asks for it: importing this module must
 // never add tables to the live DB (2026-11-07 incident).
@@ -45,9 +46,12 @@ export function ensureSchema() {
   try { db().run("ALTER TABLE agents ADD COLUMN standing INTEGER NOT NULL DEFAULT 0"); } catch { /* fresh or already added */ } // never auto-finished (finish.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN keep_list TEXT"); } catch { /* fresh or already added */ } // the agent's keep tool: [{pid?, port?, reason}]
   try { db().run("ALTER TABLE agents ADD COLUMN pending_kill_at INTEGER"); } catch { /* fresh or already added */ } // finish.ts: session kill due (sweep.ts)
+  try { db().run("ALTER TABLE teams ADD COLUMN parent_id TEXT"); } catch { /* fresh or already added */ } // a sub-team's product team (hierarchy doc 5: depth 2)
   try { db().run("ALTER TABLE agents ADD COLUMN permission_mode TEXT"); } catch { /* fresh or already added */ } // claude --permission-mode it was spawned with; kept by a respawn
   // Roles are row properties (roles.ts). Added once; the first add backfills the rows that held a role by their start name until then.
   for (const col of ["protected", "singleton", "scan"]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* fresh or already added */ }
+  // Lead layer (docs/plans/lead-layer-spec-2026-12-06.md 2): lead = a product lead or a lead copy, product = the repo it leads, copy_of = the lead row a copy serves, lead_type = a key of hierarchy.json lead_types, edits_code = the spawn said it edits code (1) or not (0), null = its type decides (copies.ts).
+  for (const [col, t] of [["lead", "INTEGER NOT NULL DEFAULT 0"], ["product", "TEXT"], ["copy_of", "TEXT"], ["lead_type", "TEXT"], ["edits_code", "INTEGER"]]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} ${t}`); } catch { /* fresh or already added */ }
   try {
     db().run("ALTER TABLE agents ADD COLUMN director INTEGER NOT NULL DEFAULT 0");
     db().run("UPDATE agents SET director = 1, protected = 1, singleton = 1, standing = 1 WHERE name = 'root'");
@@ -120,6 +124,8 @@ export interface Snapshot {
   turn: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns: number;
   action: { tool: string; target: string | null; at: number } | null;
   lastTool: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
+  /** The last distinct tools it finished, newest last (at most RECENT_TOOLS_MAX), folded from stored events: the card shows the last three marks. Absent before the first tool. */
+  recentTools?: string[];
   reported: { doing: string | null; progress: number | null; phase: string | null; blockedOn: string | null; at: number; turn: number; expired?: boolean; msgAt?: number } | null;
   /** The old view of the current job's steps (jobs.ts tasksOf): what the card and the old tools read. */
   tasks: Task[];
@@ -131,7 +137,11 @@ export interface Snapshot {
   bg?: BgRow[];
   /** Session cron jobs (CronCreate), removed by CronDelete or when the agent goes. Absent on rows folded before this existed. */
   schedules?: ScheduleRow[];
-  context: { tokens: number; window: number; pct: number } | null; cost: number | null; weekly: { pct: number; resetsAt: string | null } | null;
+  /** parts: what fills it (plugin/hooks/ctxparts.ts), from Claude Code's last breakdown; absent when the engine gave no breakdown. */
+  context: { tokens: number; window: number; pct: number; parts?: CtxPart[] } | null; cost: number | null;
+  /** The card's cost and context come from the agent's own tokens (liveCost.ts) once it has sent one; Claude Code's figure (session.measure, per turn end) is then only `ccCost`, a check. */
+  own?: { cost?: true; context?: true }; ccCost?: number | null;
+  weekly: { pct: number; resetsAt: string | null } | null;
   lastMsg: { id: number | null; dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null; lastReport: { to: string; at: number } | null;
   /** A Terminal window is attached to the agent's tmux session (M8); null until the sweep has looked. */
   window: { open: boolean } | null;
@@ -152,6 +162,7 @@ export function waitingOn(s: Pick<Snapshot, "life" | "turn" | "state" | "bg" | "
 const str = (x: unknown) => (typeof x === "string" ? x : null);
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const FINISHED_KEEP = 64;
+export const RECENT_TOOLS_MAX = 8;
 export const REPORT_FRESH_MS = 3 * 60_000, BLOCK_CLEAR_MS = 60_000;
 const finished = new Map<string, string[]>(); // agent -> recent finished tool_use_ids (late ToolStarted is ignored)
 
@@ -191,15 +202,22 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; break;
     case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; n.model = str(d.model) ?? n.model; state("working"); break;
     case "ToolStarted": n.action = { tool: String(d.tool), target: str(d.target), at }; if (n.turn) n.turn.tools++; if (!n.reported?.blockedOn) state("working"); break;
-    case "ToolFinished": n.lastTool = { tool: String(d.tool), target: str(d.target), ok: d.ok !== false, ms: num(d.ms), at }; if (n.action?.tool === d.tool || !n.action?.tool) n.action = null; if (!n.reported?.blockedOn) state("working"); break;
-    case "TurnEnded": n.turn = null; n.action = null; state("idle"); if (num(d.usd) != null) n.cost = num(d.usd); break;
+    case "ToolFinished": n.lastTool = { tool: String(d.tool), target: str(d.target), ok: d.ok !== false, ms: num(d.ms), at }; n.recentTools = [...(s.recentTools ?? []).filter((t) => t !== String(d.tool)), String(d.tool)].slice(-RECENT_TOOLS_MAX); if (n.action?.tool === d.tool || !n.action?.tool) n.action = null; if (!n.reported?.blockedOn) state("working"); break;
+    case "TurnEnded": n.turn = null; n.action = null; state("idle"); if (num(d.usd) != null) { n.ccCost = num(d.usd); if (!s.own?.cost) n.cost = num(d.usd); } break;
     case "AwaitingInput": state("waiting"); break;
     case "StatusReported": n.reported = { doing: str(d.doing), progress: num(d.progress), phase: str(d.phase), blockedOn: str(d.blockedOn), at, turn: s.turns }; if (n.reported.blockedOn) state("blocked"); break;
     case "MessageSent": n.lastMsg = { id: num(d.msg_id), dir: "out", peer: String(d.peer), kind: str(d.kind) ?? "info", snippet: String(d.snippet ?? "").slice(0, 120), at }; break;
     case "MessageReceived": n.lastMsg = { id: num(d.msg_id), dir: "in", peer: String(d.peer), kind: str(d.kind) ?? "info", snippet: String(d.snippet ?? "").slice(0, 120), at }; break;
     case "Reported": n.lastReport = { to: String(d.to), at }; break;
-    case "ContextMeasured": n.context = { tokens: num(d.tokens) ?? 0, window: num(d.window) ?? 0, pct: num(d.pct) ?? 0 }; break;
-    case "CostMeasured": n.cost = num(d.usd); break;
+    case "ContextMeasured": {
+      const own = d.src === "tokens"; if (own) n.own = { ...s.own, context: true };
+      // parts come only with Claude Code's figure: its post without them drops the old ones; an own-token figure keeps them
+      const read = readParts(d.parts), parts = read?.length ? read : own ? s.context?.parts : undefined;
+      if (own || !s.own?.context) n.context = { tokens: num(d.tokens) ?? 0, window: num(d.window) ?? 0, pct: num(d.pct) ?? 0, ...(parts?.length ? { parts } : {}) };
+      else if (num(d.window) && s.context) { const window = num(d.window)!; n.context = { ...s.context, window, pct: Math.min(100, (s.context.tokens / window) * 100), parts }; if (!parts?.length) delete n.context.parts; } // Claude Code knows the window: the tokens stay ours
+      break;
+    }
+    case "CostMeasured": if (d.src === "tokens") { n.cost = num(d.usd); n.own = { ...s.own, cost: true }; } else { n.ccCost = num(d.usd); if (!s.own?.cost) n.cost = num(d.usd); } break;
     case "RateWindow": n.weekly = { pct: num(d.pct) ?? 0, resetsAt: str(d.resetsAt) }; break;
     case "BgUpdated": {
       const id = str(d.id), kind = str(d.kind) as BgKind | null, state = str(d.state) as BgState | null;
@@ -256,6 +274,14 @@ export const DRAIN_MS = 50;
 function load() {
   if (loaded) return; loaded = true; ensureSchema();
   for (const r of db().query("SELECT agent_id, json FROM agent_status").all() as { agent_id: string; json: string }[]) status.set(r.agent_id, JSON.parse(r.json));
+  // a fold stored before recentTools: its last distinct tools come from its stored ToolFinished events (once, at load)
+  const tools = db().query("SELECT json_extract(data, '$.tool') AS t FROM agent_events WHERE agent_id = ? AND type = 'ToolFinished' ORDER BY seq DESC LIMIT 80");
+  for (const [id, s] of status) {
+    if (s.recentTools) continue;
+    const seen: string[] = [];
+    for (const r of tools.all(id) as { t: unknown }[]) if (typeof r.t === "string" && !seen.includes(r.t) && seen.push(r.t) >= RECENT_TOOLS_MAX) break;
+    s.recentTools = seen.reverse();
+  }
   // a fold stored before the role columns has no roles: the row is their one source
   for (const r of db().query("SELECT id, director, protected, scan FROM agents WHERE director = 1 OR protected = 1 OR scan = 1").all() as { id: string; director: number; protected: number; scan: number }[]) {
     const s = status.get(r.id); if (s) Object.assign(s, r.director ? { director: true } : {}, r.protected ? { protected: true } : {}, r.scan ? { scan: true } : {});

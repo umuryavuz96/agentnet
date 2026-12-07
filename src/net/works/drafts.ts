@@ -14,7 +14,9 @@ import type { AnchorItem } from "../sources/types";
 import { emitWorks, nextRev } from "./events";
 import { checkContent, contentOf, isDraftKind, kindById, MAX_ACTIONS, MAX_ITEM_BYTES, MAX_ITEMS, openKinds, type Content, type DraftItem, type FieldError, type KindDef } from "./kinds";
 import type { Status } from "./model";
-import { addWorksDdl } from "./schema";
+import { addWorksDdl, addWorksMigration } from "./schema";
+import { bindArtifact } from "../artifacts/bind";
+import { goalOfWork, trackGoal } from "../ownerAsks";
 import { Refused, created, emitWork, setStatus, sweep, workHead, type AgentLook } from "./status";
 import { addAnchor, anchorWork, attachChat, createWork, ensureSchema, makeRef, patchWork, setSuggestion, workById } from "./store";
 import type { WorkHead } from "./api";
@@ -28,6 +30,8 @@ export const DRAFT_DDL = [
      body TEXT, owner_edits_json TEXT)`,
 ];
 addWorksDdl(...DRAFT_DDL);
+// the work G<n> a draft belongs to (docs/plans/work-id-spec-2026-12-06.md 2.1): set at birth from the opener's job
+addWorksMigration((d) => { if (!(d.query("PRAGMA table_info(works)").all() as { name: string }[]).some((c) => c.name === "goal_id")) d.run("ALTER TABLE works ADD COLUMN goal_id INTEGER"); });
 
 export type { DraftItem };
 export interface DraftAction { id: string; label: string; primary?: boolean }
@@ -88,7 +92,7 @@ export function draftPatch(items: DraftItem[], p: OwnerPatch): DraftItem[] {
 interface Row { work_id: number; agent_id: string; agent: string; kind: string; meta_json: string; items_json: string; actions_json: string; run_json: string | null; edits: number; ref_id: string | null; at: number; body: string | null; owner_edits_json: string | null }
 const rowOf = (id: number) => { ensureSchema(); return db().query("SELECT * FROM work_drafts WHERE work_id = ?").get(id) as Row | null; };
 const ENDED: Status[] = ["done", "closed"];
-const LIVE: Status[] = ["open", "waiting", "edited", "failed"];
+export const LIVE: Status[] = ["open", "waiting", "edited", "failed"];
 const runOf = (r: Row, status: Status): DraftRun | null => {
   const run = r.run_json ? JSON.parse(r.run_json) as Omit<DraftRun, "state"> : null;
   const state = status === "acting" ? "running" : status === "done" ? "done" : status === "failed" ? "failed" : null;
@@ -154,6 +158,19 @@ export function openDraft(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const errs = [...checkContent(kind, c), ...(title ? [] : [{ path: "title", rule: "required", message: "title: 1 to 200 characters" }])];
   if (JSON.stringify(c.meta).length > MAX_ITEM_BYTES) errs.push({ path: "meta", rule: "maxBytes", message: `meta: at most ${MAX_ITEM_BYTES} bytes` });
   if (errs.length) throw bad(errs, kind);   // nothing is stored on a refusal
+  // One review per pull request: a second review for the same address updates the open one and adds no work. The owner's choice on a
+  // finding the new review still has (same id) stays.
+  const prUrl = kind.id === "review" && typeof c.meta.pr === "string" ? c.meta.pr.trim().replace(/\/$/, "") : "";
+  const same = prUrl ? (db().query("SELECT d.work_id AS id FROM work_drafts d JOIN works w ON w.id = d.work_id WHERE d.kind = 'review' AND w.status NOT IN ('done', 'closed') AND rtrim(trim(json_extract(d.meta_json, '$.pr')), '/') = ? ORDER BY d.work_id LIMIT 1").get(prUrl) as { id: number } | null) : null;
+  if (same) {
+    const old = draftById(same.id)!, kept = new Map(old.items.map((i) => [i.id, i]));
+    const merged = c.items.map((i) => { const o = kept.get(i.id); return o && typeof o.post === "boolean" && i.post === undefined ? { ...i, post: o.post } : i; });
+    writeContent(same.id, { content: { ...c, items: merged }, title: title! });
+    const to: Status | null = b.ready === true ? (old.status === "waiting" ? null : old.status === "failed" ? "open" : "waiting") : old.status === "open" ? null : "open";
+    let out = finish(same.id, to, "agent", "updated", ["content"], now);
+    if (b.ready === true && out.status === "open") out = finish(same.id, "waiting", "agent", "ready", [], now);
+    return out;
+  }
   let id = 0;
   db().transaction(() => {
     const w = createWork(title!, agent.project ?? null, now, { kind: kind.id, agent: agent.name, parent: parentOf(agent.id) });
@@ -165,14 +182,24 @@ export function openDraft(agent: AgentRef, b: Record<string, unknown>, now = Dat
     db().run("UPDATE work_drafts SET ref_id = ? WHERE work_id = ?", [ref.id, w.id]);
   })();
   created(id, b.ready === true ? "waiting" : "open", "agent", null, now);
+  bindDraft(agent.id, id, kind.id, title!, prUrl, now);
   const d = draftById(id)!;
   oldEvent(d);
   return d;
 }
 
+/** Bind a new draft to the goals of its opener's job; works.goal_id holds the first. A bind that fails never stops the open. */
+function bindDraft(agentId: string, id: number, kind: string, title: string, pr: string, now: number) {
+  try {
+    const out = kind === "review" ? bindArtifact("review", { work: id, pr: pr || null }, { agentId }, "job", now) : bindArtifact("draft", { work: id, kind, title }, { agentId }, "job", now);
+    const goal = out.goals.find((g) => g != null);
+    if (goal != null) db().run("UPDATE works SET goal_id = ? WHERE id = ?", [goal, id]);
+  } catch { /* no goal tables yet: the draft stays unbound */ }
+}
+
 /** work_draft track: the owner's prompt asked for the work ("build ABC-123"). A key an enabled source knows joins its work, or
  *  makes one with that key; an open "Track it?" row for the key in this chat is answered yes. */
-export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): { id: number; chip: string | null; status: Status; rev: number } {
+export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): { id: number; chip: string | null; status: Status; rev: number; goal: string | null } {
   ensureSchema();
   const title = str(b.title, 200), key = str(b.key, 80);
   if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
@@ -194,10 +221,13 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
     setSuggestion(s.id, "yes", wid);
     emitWorks({ type: "work-suggest", id: s.id, agent: agent.name, item: s.item, label: s.label, state: "yes" });
   }
+  // one id (work-id spec 2.1): the work binds to a goal before the tracker's job joins it, so the join links the job to that goal too
+  let goal: number | null = goalOfWork(wid) || null;
+  if (goal == null) try { goal = trackGoal(agent.id, title, now); db().run("UPDATE works SET goal_id = ? WHERE id = ? AND goal_id IS NULL", [goal, wid]); } catch { /* no goal tables: the work stays unbound */ }
   try { joinTracker(wid, agent.id, now); } catch { /* the work stands without the tracker's job */ }
   const ref = makeRef({ kind: "text", source: "draft", target: { draft: String(wid) }, label: workById(wid)!.title, workId: wid }, agent.name, now);
   const h = workHead(wid)!;
-  return { id: wid, chip: chipOf(ref.id, h.title), status: h.status, rev: h.rev };
+  return { id: wid, chip: chipOf(ref.id, h.title), status: h.status, rev: h.rev, goal: goal == null ? null : `G${goal}` };
 }
 
 // ---------- what the agent is told ----------
@@ -205,7 +235,7 @@ let EDIT_MS = 3000;
 /** Tests shorten the burst window. */
 export const _setEditWindow = (ms: number) => { EDIT_MS = ms; };
 const pendingEdits = new Map<number, { n: number; keys: Set<string>; timer: ReturnType<typeof setTimeout> }>();
-const tell = (agent: string, text: string, subject: string) => { const to = byName(agent); if (to) { enqueueMessage(ADMIN, to, text, "info", null, subject); flush(); } };
+export const tell = (agent: string, text: string, subject: string) => { const to = byName(agent); if (to) { enqueueMessage(ADMIN, to, text, "info", null, subject); flush(); } };
 const dropEdits = (id: number) => { const p = pendingEdits.get(id); if (p) { clearTimeout(p.timer); pendingEdits.delete(id); } };
 /** Sends the pending edit line of one draft now (the burst timer calls it; an action calls it first). */
 export function flushEdits(id: number) {
@@ -278,7 +308,7 @@ const alive = (agent: string) => { const l = liveLook(agent); return !l || !l.go
 const agentAnswer = (d: DraftState) => ({ id: d.id, status: d.status, rev: d.rev });
 
 /** One owner edit (an item, or the text's body): checked against the kind's schema, stored, the status moves to edited. */
-function ownerEdit(d: DraftState, content: Content, key: string, fields: unknown): DraftState {
+export function ownerEdit(d: DraftState, content: Content, key: string, fields: unknown): DraftState {
   editable(d);
   const kind = kindById(d.kind)!, errs = checkContent(kind, content);
   if (errs.length) throw bad(errs, kind);

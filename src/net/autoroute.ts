@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { MODELS, SCRIPTS, usageMode } from "./routing";
 import { brainRole, isDefaultBrain } from "./brains";
 import { briefFacts, readBrief } from "./briefFacts";
+import { leadPick } from "./hierarchy";
 import { inferRole, placementConfig } from "./placement";
 
-export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string }
+export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a standing agent with a lead type takes its type's model, not the size of its boot brief */ standing?: boolean; leadType?: string }
 export interface Routed { model?: string; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation. */
 export class RouteBlocked extends Error {}
@@ -44,6 +45,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
   const risk = i.risk ?? bf?.risk, ask = i.ask || bf?.ask;
   // A full model id (claude-fable-5-2) counts as its alias, so the picker logs it and warns when it overrides the routed model.
   const explicit = MODELS.find((m) => i.model === m || (i.model ?? "").includes(m));
+  const lead = i.standing && i.leadType ? leadPick(i.leadType) : null;
   const lines: string[] = [];
   // Usage comes from the service's own reading (the same one the Routing page shows), so the picker never depends on the service's env.
   // Per window with the hours left, so each one meets its own stop line and its own pace in the picker.
@@ -55,7 +57,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     if (!(m.code === 1 && m.err.includes("unknown role"))) break;
   }
   async function pick(role: string) { return run("pick-model.sh", ["--role", role, "--risk", String(clamp(risk, 0, 3, 1)),
-    "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(u === null ? [] : ["--windows", u]), ...(i.noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : [])]); }
+    "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(u === null ? [] : ["--windows", u]), ...(i.noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : []), ...(lead ? ["--lead-type", i.leadType!, "--lead-pick", lead] : [])]); }
   if (m.code === 2) throw new RouteBlocked(`usage reserve: ${m.err.split("\n").find((l) => l.startsWith("BLOCKED")) ?? m.out}`);
   if (m.code === 0 && m.out.startsWith("mode=")) {
     lines.push(m.out);

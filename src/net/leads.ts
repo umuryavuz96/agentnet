@@ -1,0 +1,94 @@
+// Lead layer, scoped spawn (docs/plans/lead-layer-spec-2026-12-06.md 3.3, 3.5, 5; docs/plans/hierarchy-2026-12-06.md 4.1). One rule set read from rows, never from names:
+// the director spawns as before, except on a product that has a live lead; a lead spawns members only for a ticket (a child goal)
+// of the work its open job holds, with itself as boss; every other caller is refused.
+import { resolve } from "node:path";
+import { db } from "../core/db";
+import { bossGoals, ensureSchema, goalFor } from "./ownerAsks";
+import { isDirector, isLead } from "./roles";
+import { freeGb, hierarchyConfig, spawnRule } from "./hierarchy";
+import { usageMode } from "./routing";
+import type { AgentRow } from "./routes";
+
+export interface Refusal { status: 403 | 422 | 429; error: string }
+const path = (p: string | null | undefined) => (p ? resolve(p).replace(/\/+$/, "") : "");
+
+/** The live lead row of a product (repo folder), or null. */
+export function leadOf(project: string | null | undefined): AgentRow | null {
+  const p = path(project); if (!p) return null;
+  const rows = db().query("SELECT * FROM agents WHERE lead = 1 AND copy_of IS NULL AND archived_at IS NULL AND product IS NOT NULL").all() as AgentRow[];
+  return rows.find((r) => path(r.product) === p) ?? null;
+}
+/** May `a` manage row `t` (its launch record, pane, handover, config, grade)? The director may; a lead may for its own members. */
+export const mayManage = (a: AgentRow, t: { boss?: string | null } | null | undefined): boolean => isDirector(a) || (isLead(a) && !!t && t.boss === a.name);
+/** The one grade permission check (a hierarchy table plugs in here later): root, or a lead for its own members. */
+export const mayGrade = (a: AgentRow, t: { boss?: string | null } | null | undefined): boolean => mayManage(a, t);
+
+export interface RootRule { case: 0 | 1 | 2 | 3 | 4; rule: string; lead: string | null }
+const SOLO = /^.*\broute=solo\b.*$/m;
+/** Root's direct spawn rule (lead-layer spec 5), read from rows and the brief: the case 1-4 that lets root spawn this itself, or case 0
+ *  with the lead to assign the work to. Case 3 is a lead or lead copy; 1 the product has no live lead; 2 no product, or a planned brain or
+ *  role of an ops member type (release, deploy, server work: `ops` in hierarchy.json); 4 a brief triage line with route=solo and risk=0. */
+export function rootRule(b: Record<string, unknown>, project: string | null | undefined, brief: string, types: (string | null | undefined)[] = []): RootRule {
+  const p = path(project), x = (c: RootRule["case"], rule: string, lead: string | null = null): RootRule => ({ case: c, rule: `case ${c}: ${rule}`, lead });
+  if (b.lead === true) return x(3, "the spawn is a lead or a lead copy");
+  if (!p) return x(2, "the work has no product");
+  const led = leadOf(p);
+  if (!led) return x(1, `${p} has no live lead`);
+  const mt = hierarchyConfig().member_types, ops = types.find((t) => t && (mt[t] ?? mt[t.split("-")[0]!])?.ops); // a brain or role (devops, devops-release)
+  if (ops) return x(2, `${ops} is ops work (release, deploy, server)`);
+  const tri = SOLO.exec(brief)?.[0];
+  if (tri && /\brisk=0\b/.test(tri)) return x(4, "the brief's triage says route=solo and risk 0");
+  const g = goalFor(brief, b.goal_id)?.id ?? 0;
+  return { case: 0, rule: `no direct case: ${p} has a lead, ${led.name}. Root does not spawn on a led product: assign ${g ? `G${g}` : "the work"} to ${led.name}`, lead: led.name };
+}
+
+/** The one spawn permission check: why caller `a` may not spawn with body `b` into `project`, or null. Called before any row is made.
+ *  The matrix (who may spawn which type) is hierarchy.json, read by spawnRule (hierarchy.ts); this function adds what only rows know:
+ *  the led product, the work the lead holds, the boss. `childType` is the asked lead_type, else the planned brain or role; before the plan
+ *  is made it is unknown and only the row checks run. */
+export function maySpawn(a: AgentRow, b: Record<string, unknown>, project: string | null | undefined, brief: string, childType?: string, role?: string): Refusal | null {
+  const g = goalFor(brief, b.goal_id)?.id ?? 0, h = hierarchyConfig();
+  const leadType = typeof b.lead_type === "string" && b.lead_type ? b.lead_type : null, type = leadType ?? childType;
+  if (b.lead === true && leadType && h.lead_types[leadType] == null) return { status: 422, error: `lead_type ${leadType} is not a lead type of hierarchy.json` };
+  if (isDirector(a)) {
+    if (b.kind === "member") return null; // channel bots
+    if (b.lead === true) { // a top lead (or a lead copy without a type: job 1 rows)
+      const v = leadType ? spawnRule(h, { kind: "director" }, leadType) : null;
+      return v && !v.ok ? { status: 403, error: v.rule } : null;
+    }
+    if (childType === undefined) return null; // before the plan: the type is unknown, so case 2 is unknown; the planned call decides
+    const r = rootRule(b, project, brief, [childType, role]);
+    return r.case === 0 && h.leads.root_rule === "refuse" ? { status: 422, error: `agentnet: ${r.rule} (leads.root_rule refuse, lead-layer spec 5).` } : null;
+  }
+  if (!isLead(a)) return { status: 403, error: "root or a lead only: a member never spawns. Ask your boss." };
+  if (b.kind === "member") return { status: 403, error: "a lead spawns members and sub-team leads, not channel members" };
+  if (b.lead === true && !leadType) return { status: 403, error: "a lead spawns a sub-team lead with lead_type <type>" };
+  if (b.permissionMode === "bypassPermissions") return { status: 403, error: "bypassPermissions is for the owner only" };
+  if (typeof b.boss === "string" && b.boss && b.boss !== a.name) return { status: 403, error: `a lead's member reports to the lead: boss must be ${a.name}` };
+  if (!g) return { status: 403, error: "a lead spawns only for a ticket of its work: pass goal_id G<m> (a ticket of the work your job holds, or that ticket itself)" };
+  ensureSchema();
+  const parent = (db().query("SELECT parent_id FROM owner_goals WHERE id = ?").get(g) as { parent_id: number | null } | null)?.parent_id ?? null;
+  const held = bossGoals(a.name);
+  if (!held.includes(g) && (parent == null || !held.includes(parent))) return { status: 403, error: `a lead spawns only for a work it holds: G${g} is not your work or a ticket of it (${held.length ? held.map((x) => `G${x}`).join(", ") : "your open job holds no work"})` };
+  if (!type) return null;
+  const v = spawnRule(h, { kind: "lead", type: a.lead_type ?? h.director.spawns_leads[0]!, holdsWork: true }, type);
+  return v.ok ? null : { status: 403, error: v.rule };
+}
+
+/** Does row `a` check results (a member type with checks_result in hierarchy.json, read from the brain id `<type>@v<n>` in its soul)? */
+export const checksResult = (a: AgentRow): boolean => !!hierarchyConfig().member_types[(a.soul ?? "").split("@")[0]!]?.checks_result;
+
+/** The lead layer limits (lead-layer spec 3.5), run after maySpawn allows: the name of the limit that refuses a new agent, or null.
+ *  max_agents counts every live spawned agent; max_parallel counts the live agents a lead is boss of (sub-team leads too), halved in eco. */
+export function spawnLimit(a: AgentRow, free: () => number = freeGb): Refusal | null {
+  const L = hierarchyConfig().leads;
+  const n = (where: string, ...p: string[]) => (db().query(`SELECT COUNT(*) AS n FROM agents WHERE archived_at IS NULL AND kind = 'agent' AND director = 0 AND ${where}`).get(...p) as { n: number }).n;
+  const all = n("1 = 1");
+  if (all >= L.max_agents) return { status: 429, error: `limit max_agents: ${all} live agents, the limit is ${L.max_agents}. Queue the ticket or do it yourself.` };
+  if (isLead(a)) {
+    const eco = usageMode().mode === "eco", max = eco ? Math.max(1, Math.floor(L.max_parallel / 2)) : L.max_parallel, mine = n("boss = ?", a.name);
+    if (mine >= max) return { status: 429, error: `limit max_parallel: ${a.name} has ${mine} live members, the limit is ${max}${eco ? " (halved in eco)" : ""}. Queue the ticket or do it yourself.` };
+  }
+  if (L.min_free_gb > 0) { const gb = free(); if (gb < L.min_free_gb) return { status: 429, error: `limit min_free_gb: ${gb.toFixed(1)} GB free, the limit is ${L.min_free_gb} GB. Queue the ticket or wait.` }; }
+  return null;
+}

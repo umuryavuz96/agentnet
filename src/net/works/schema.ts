@@ -8,7 +8,7 @@ export const WORKS_DDL = [
   // kind and status: docs/plans/sidekick-architecture.md 4.3; only status.ts writes status (an old table gets them from its migration)
   `CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active', project TEXT, pinned INTEGER NOT NULL DEFAULT 0,
      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER, merged_into INTEGER, kind TEXT NOT NULL DEFAULT 'tracked', status TEXT NOT NULL DEFAULT 'open',
-     status_by TEXT, status_reason TEXT, status_at INTEGER, rev INTEGER NOT NULL DEFAULT 1, agent TEXT, parent INTEGER)`,
+     status_by TEXT, status_reason TEXT, status_at INTEGER, rev INTEGER NOT NULL DEFAULT 1, agent TEXT, parent INTEGER, goal_id INTEGER)`,
   `CREATE TABLE IF NOT EXISTS work_anchors (work_id INTEGER NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, ref_json TEXT NOT NULL, at INTEGER NOT NULL,
      PRIMARY KEY (source, kind, key))`,
   `CREATE TABLE IF NOT EXISTS work_chats (work_id INTEGER NOT NULL, agent_id TEXT NOT NULL, agent TEXT NOT NULL, first_item TEXT, last_item TEXT, at INTEGER NOT NULL,

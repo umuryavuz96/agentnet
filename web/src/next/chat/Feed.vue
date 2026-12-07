@@ -11,7 +11,7 @@ import { suggestionsOf } from "../../works/store";
 import { placeAfter, rowOfItem } from "../../works/feedLink";
 import { openOn, panels, questionsOpen } from "./questions";
 import { prefs } from "../../chatPrefs";
-import { answersAfter, dayLabel, emptyWords, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, typedReplies } from "./view";
+import { answersAfter, dayLabel, emptyState, emptyWords, needsMore, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, typedReplies } from "./view";
 import { filter } from "./filter";
 import { glide, reduced, timing } from "./motion";
 import type { KeyMap } from "../../chatLinks";
@@ -42,6 +42,7 @@ const replies = computed(() => typedReplies(rows.value, props.chat.asked.value, 
 /** The row whose question the open panel is on: marked at its side. */
 const asking = computed(() => { const p = panels[props.chat.name]; const q = questionsOpen(props.chat.name) && p?.cur ? props.chat.asked.value.get(p.cur) : undefined; return q ? `a:${q.item}` : null; });
 const empty = computed(() => emptyWords(filter.value === "terminal", props.chat.name, props.chat.gone.value));
+const emptyNow = computed(() => emptyState(props.chat.fed.value, rows.value.length, props.chat.working.value || !!props.chat.activity.value));
 // the activity line under the last row; a running tool run shows its own live line, and holds the model's step until
 // the next call (view.ts liveLine, runPending)
 const sending = computed(() => { const l = rows.value.at(-1); return l?.type === "owner" && l.state === "sending" && !props.chat.waits.value.has(l.nonce ?? "") ? l.at : null; });
@@ -153,7 +154,7 @@ function latest() {
 async function older() {
   const l = list.value;
   if (!l || !props.chat.loaded.value || !l.clientHeight) return;
-  await props.chat.loadOlder(async (apply) => {
+  const more = await props.chat.loadOlder(async (apply) => {
     // a run of calls may take the new page's items and change its key, so another row holds the place
     const els = [...l.querySelectorAll<HTMLElement>("[data-k]")];
     const at = els.find((e) => !e.dataset.k!.startsWith("w:") && e.getBoundingClientRect().bottom > l.getBoundingClientRect().top) ?? els.at(-1);
@@ -170,6 +171,8 @@ async function older() {
     const tick = () => { if (performance.now() < until && touched < until - 600) { hold(); requestAnimationFrame(tick); } else holding = false; };
     requestAnimationFrame(tick);
   });
+  // a page of calls can fold into one run box and add no height: no resize, no scroll, so nothing asks again; ask here
+  if (more && props.chat.older.value === "idle" && needsMore(l.scrollHeight, l.clientHeight)) void nextTick(older);
 }
 watch(() => rows.value.at(-1)?.key, (key, was) => {
   if (!key || !was || key === was || stuck.value) return;
@@ -226,8 +229,8 @@ defineExpose({ latest, reveal, show, cite });
       <div class="hold">
         <div ref="inner" class="lane">
           <div ref="fill" class="fill" aria-hidden="true" />
-          <div v-if="!chat.loaded.value && !rows.length" class="note">Loading the chat…</div>
-          <div v-else-if="chat.loaded.value && !rows.length" class="note none"><b>{{ empty.title }}</b>{{ empty.line }}</div>
+          <div v-if="emptyNow === 'wait' && !chat.working.value && !chat.activity.value" class="note">Loading the chat…</div>
+          <div v-else-if="emptyNow === 'empty'" class="note none"><b>{{ empty.title }}</b>{{ empty.line }}</div>
           <div v-else-if="chat.older.value === 'none'" class="note">Start of the chat</div>
           <template v-for="(r, i) in rows" :key="r.key">
             <FeedRow :class="{ 'qp-hit': asking === r.key }" :row="r" :agent="chat.name" :head="layout[i]!.head" :day="layout[i]!.day" :keys="layout[i]!.keys" :answer="answers.get(r.key)" :tapped="chat.answers.value" @answer="chat.answer" :jobs="chat.jobs.value" :working="chat.working.value" :why="why" :can-send="!chat.gone.value" :held="r.type === 'owner' && chat.waits.value.has(r.nonce ?? '')" :open="isOpen(r.key, r.type)" :opened="openedRows" :pending="pending?.key === r.key ? pending : null" :hook="around?.key === r.key ? around : null" @toggle="toggle" @retry="r.type === 'owner' && chat.retry(r)" @discard="r.type === 'owner' && chat.discard(r)" @pick="chat.pick" @edit="(t: string) => (chat.text.value = t)" />

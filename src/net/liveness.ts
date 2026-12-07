@@ -7,6 +7,7 @@ import { isHeld } from "./restartHold";
 import { emit, flush, live, goneKey, waitingOn, BG_KEEP_MS, type Snapshot } from "./store";
 import { bgCards } from "./bgjobs";
 import { bgjobUpdates } from "./bgchildren";
+import { liveCostSync, _reset as _resetCost } from "./liveCost";
 import { isDirector } from "./roles";
 import { homeSession } from "./paneOf";
 import { attachedSessions, realTmux, type Tmux } from "./windows";
@@ -92,6 +93,7 @@ export function sweep(now = Date.now(), check: (pid: number) => boolean = alive,
     emit({ agent: s.id, type: d.type, data: { reason: d.reason }, source: "service", ts: now, dedup: d.type === "AgentFailed" ? `failed:${s.id}:${s.spawnedAt}` : goneKey(s, s.id) }); n++;
   }
   n += bgjobSync(now);
+  n += liveCostSync(now);
   if (n) flush();
   return n;
 }
@@ -112,4 +114,4 @@ export function startLiveness(now = Date.now()) {
   listenedAt = now;
   if (!timer) timer = setInterval(() => { try { sweep(); } catch { /* next sweep */ } }, SWEEP_MS);
 }
-export const _reset = () => { bgAt = 0; seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };
+export const _reset = () => { bgAt = 0; _resetCost(); seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };

@@ -50,6 +50,10 @@
       {
         "from": "build/server",
         "to": "server"
+      },
+      {
+        "from": "build/server/node_modules",
+        "to": "server/node_modules"
       }
     ],
     "dmg": {

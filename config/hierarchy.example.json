@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "max_team_depth": 2,
+  "model": "router",
+  "leads": { "max_parallel": 3, "max_agents": 14, "min_free_gb": 3, "fix_rounds": 2, "root_rule": "warn" },
+  "member_types": {
+    "architect":     { "does": "plans, specs and plan reviews; writes the spec builders follow", "builds": false },
+    "backend":       { "does": "services, data, APIs, scripts", "builds": true },
+    "designer":      { "does": "screens, design boards, visual systems, icons", "builds": false },
+    "devops":        { "does": "server ops: services, DNS, proxies, containers, disks, backups, releases, deploys", "builds": true, "ops": true },
+    "game-designer": { "does": "game mechanics, balance, game feel, game builds", "builds": true },
+    "generalist":    { "does": "small jobs that fit no other type", "builds": true },
+    "ios-dev":       { "does": "native Apple apps: build, simulator shots, test builds", "builds": true },
+    "motion":        { "does": "UI motion: builds, measures and reviews it", "builds": true },
+    "researcher":    { "does": "web and code research, comparisons; read only", "builds": false },
+    "reviewer-qa":   { "does": "code review, test runs, release gates", "builds": false },
+    "verifier":      { "does": "independent check of a finished result on its live URL", "builds": false, "checks_result": true },
+    "web-dev":       { "does": "front-end builds from a spec or design", "builds": true },
+    "writer":        { "does": "docs, changelogs, reports, copy", "builds": false }
+  },
+  "lead_types": {
+    "product-lead": {
+      "does": "holds one product; splits a work into tickets; merges ticket branches; spawns the verifier; reports one result per work",
+      "brain": "architect", "level": "top", "model": "opus", "effort": "medium",
+      "members": ["architect", "backend", "designer", "generalist", "researcher", "reviewer-qa", "verifier", "web-dev", "writer"],
+      "subteam_leads": ["web-lead", "backend-lead", "ios-lead", "design-lead", "game-lead"]
+    },
+    "ops-lead": {
+      "does": "holds a server or ops product; plans changes, runs them through devops members, checks the result",
+      "brain": "devops", "level": "top",
+      "members": ["devops", "backend", "generalist", "researcher", "verifier", "writer"],
+      "subteam_leads": []
+    },
+    "research-lead": {
+      "does": "holds a research line; splits a question into lookups, merges the findings into one report",
+      "brain": "researcher", "level": "top",
+      "members": ["researcher", "backend", "generalist", "reviewer-qa", "writer"],
+      "subteam_leads": []
+    },
+    "web-lead": {
+      "does": "leads the web sub-team of a product: pages, components, UI gate",
+      "brain": "web-dev", "level": "sub",
+      "members": ["web-dev", "designer", "motion", "verifier"]
+    },
+    "backend-lead": {
+      "does": "leads the backend sub-team of a product: server, data, APIs",
+      "brain": "backend", "level": "sub",
+      "members": ["backend", "reviewer-qa", "verifier"]
+    },
+    "ios-lead": {
+      "does": "leads the Apple app sub-team of a product: builds, simulator checks, test builds",
+      "brain": "ios-dev", "level": "sub",
+      "members": ["ios-dev", "designer", "motion", "verifier"]
+    },
+    "design-lead": {
+      "does": "leads the design sub-team of a product: boards, visual system, motion specs",
+      "brain": "designer", "level": "sub",
+      "members": ["designer", "motion", "writer"]
+    },
+    "game-lead": {
+      "does": "leads the game design sub-team: mechanics, balance, card text, game art direction",
+      "brain": "game-designer", "level": "sub",
+      "members": ["game-designer", "designer", "writer", "verifier"]
+    }
+  },
+  "director": {
+    "spawns_leads": ["product-lead", "ops-lead", "research-lead"],
+    "spawns_members_directly_when": ["no live lead holds the work's product", "the work spans no product or several", "triage route=solo and risk 0"]
+  },
+  "copies": { "by": "the caller that may spawn the type", "same_boss": true, "adds_depth": false },
+  "products": [
+    {
+      "product": "agentnet", "lead": "product-lead",
+      "members": ["architect", "researcher", "reviewer-qa", "verifier", "writer"],
+      "subteams": [
+        { "name": "web", "lead": "web-lead", "members": ["web-dev", "designer", "motion", "verifier"] },
+        { "name": "backend", "lead": "backend-lead", "members": ["backend", "reviewer-qa", "verifier"] },
+        { "name": "mac", "lead": "ios-lead", "members": ["ios-dev", "designer", "verifier"] }
+      ]
+    },
+    {
+      "product": "Card Game", "lead": "product-lead",
+      "members": ["researcher", "verifier", "writer"],
+      "subteams": [
+        { "name": "ios", "lead": "ios-lead", "members": ["ios-dev", "motion", "verifier"] },
+        { "name": "game design", "lead": "game-lead", "members": ["game-designer", "designer", "writer"] }
+      ]
+    },
+    { "product": "home server", "lead": "ops-lead", "members": ["devops", "verifier", "writer"], "subteams": [] },
+    { "product": "scripts", "lead": "ops-lead", "members": ["devops", "backend", "generalist"], "subteams": [] },
+    { "product": "money map", "lead": "product-lead", "members": ["web-dev", "backend", "designer", "verifier"], "subteams": [] },
+    { "product": "router lab", "lead": "research-lead", "members": ["researcher", "backend", "writer"], "subteams": [] },
+    { "product": "research", "lead": "research-lead", "members": ["researcher", "writer"], "subteams": [] },
+    { "product": "knowhow", "lead": "product-lead", "members": ["backend", "researcher", "writer"], "subteams": [] },
+    { "product": "brains", "lead": "product-lead", "members": ["writer", "researcher", "reviewer-qa", "generalist"], "subteams": [] },
+    { "product": "house", "lead": "product-lead", "members": ["backend", "writer"], "subteams": [] }
+  ]
+}

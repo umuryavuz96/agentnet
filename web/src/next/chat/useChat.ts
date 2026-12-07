@@ -35,6 +35,8 @@ export function useChat(name: string) {
   const hidden = shallowRef(new Set<string>()); // failed sends the owner discarded
   const waits = shallowRef(new Set<string>()); // sends held until the agent's plugin connects
   const loaded = ref(false);
+  /** The service has answered with the chat (a `reset`). `loaded` also turns true after 3 s with no answer, so the list never hangs; only `fed` says the chat is empty. */
+  const fed = ref(false);
   const older = ref<"idle" | "busy" | "none">("idle");
   const jobs = shallowRef(new Map<string, ShellJob>()); // the agent's background shells, with their output
 
@@ -53,7 +55,7 @@ export function useChat(name: string) {
     const d = JSON.parse((e as MessageEvent).data) as { chat: string | null; items: FeedItem[]; pending: FeedItem[] };
     putLinks(d.items); // before the items show, so their chips are filled at once
     const v = resetChat({ chat, items: items.value, local: local.value }, d);
-    chat = v.chat; items.value = v.items; local.value = v.local; serverPending.value = d.pending; loaded.value = true;
+    chat = v.chat; items.value = v.items; local.value = v.local; serverPending.value = d.pending; loaded.value = true; fed.value = true;
     if (v.fresh) older.value = "idle";
   });
   es.addEventListener("items", (e) => { const m = new Map(items.value), got = JSON.parse((e as MessageEvent).data) as FeedItem[]; putLinks(got); for (const i of got) m.set(i.id, i); items.value = m; });
@@ -262,7 +264,7 @@ export function useChat(name: string) {
   const history = () => promptHistory(rowsOf("terminal")).map((t) => splitImages(t).text).filter(Boolean);
 
   return {
-    name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, answer, job, jobs, loaded, older, loadOlder, rows, ownerAt, waits,
+    name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, answer, job, jobs, loaded, fed, older, loadOlder, rows, ownerAt, waits,
     text, error, off, turn, bytes, stopping, stop,
     pics, picsBusy, addPics, dropPic, picUrl,
     send, pick, retry, discard, queue, queueBusy, queueError, sendNow, cancel, history,

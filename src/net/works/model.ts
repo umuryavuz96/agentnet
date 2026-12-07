@@ -30,7 +30,7 @@ export interface Suggestion { id: number; agent: string; source: string; kind: s
 export interface Chip { label: string; questions: number; percent: number | null }
 export interface WorkView { id: number; title: string; state: WorkState; project: string | null; pinned: boolean; updatedAt: number; doneAt: number | null; chip: Chip; chats: { agent: string }[]; tabs: TabInfo[] }
 /** `count` is what the tab shows beside its label ("64%", "2"); `tone` "bad" draws it red (something differs). */
-export interface TabInfo { id: string; label: string; views: string[]; count?: string | null; tone?: "bad" | null }
+export interface TabInfo { id: string; label: string; views: string[]; count?: string | null; tone?: "bad" | null; /** rows the tab's data has; the page hides a tab at 0 (absent: no figure, the tab shows) */ rows?: number }
 
 // ---------- shapes sources hand to the views (sk-design and sk-code build on these) ----------
 export type BoxOrigin = "tree" | "vision" | "owner";

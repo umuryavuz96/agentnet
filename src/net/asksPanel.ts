@@ -4,9 +4,23 @@ import type { Context, Hono } from "hono";
 import { audit } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { body, bad } from "./routes";
+import { realpathSync } from "node:fs";
+import { extname, join, sep } from "node:path";
+import { dir } from "../core/config";
+import { goalContext, goalSummaries } from "./ownerContext";
 import { goalsView, ownerAsksOn, usageByDay, ownerHeart, ownerMark, ownerMissing } from "./ownerAsks";
 
 const WEEK = 7 * 86_400_000;
+/** A goal picture the panel may serve: a real file under data/owner-files or data/work-pictures, else null. */
+function servable(p: string): string | null {
+  try { const r = realpathSync(p); return [join(dir("data"), "owner-files"), join(dir("data"), "work-pictures")].some((d) => { try { return r.startsWith(realpathSync(d) + sep); } catch { return false; } }) ? r : null; } catch { return null; }
+}
+const PICTURE = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+/** A shot a linked job of goal `id` gave as proof: served too, only when it is a picture file. */
+function shotOf(id: number, p: string): string | null {
+  if (!PICTURE.has(extname(p).toLowerCase())) return null;
+  try { return goalContext(id)?.shots.some((s) => s.path === p) ? realpathSync(p) : null; } catch { return null; }
+}
 type Out = { error: string; status: number } | object;
 const fail = (c: Context<Env>, o: { error: string; status: number }) =>
   o.status === 422 ? bad(c as never, o.error) : problem(c, o.status, o.status === 404 ? "Not Found" : "Conflict", o.error);
@@ -14,6 +28,18 @@ const fail = (c: Context<Env>, o: { error: string; status: number }) =>
 export function asksPanelRoutes(api: Hono<Env>) {
   api.get("/agentnet-panel/goals", (c) => c.json({ on: ownerAsksOn(), goals: ownerAsksOn() ? goalsView(Date.now() - WEEK) : [] }));
   api.get("/agentnet-panel/goals/usage", (c) => c.json(usageByDay()));
+  // the Works tab lists every goal as a work (ownerContext.ts): the list with counts, one goal whole, and its pictures
+  api.get("/agentnet-panel/goal-works", (c) => c.json(goalSummaries(Math.min(Math.max(Number(c.req.query("limit")) || 50, 1), 200), Number(c.req.query("cursor")) || 0)));
+  api.get("/agentnet-panel/goal-works/:id{[0-9]+}", (c) => {
+    const id = Number(c.req.param("id")), v = goalContext(id); if (!v) return problem(c, 404, "Not Found", "no such goal");
+    const url = (p: string | null | undefined) => (p && servable(p) ? { url: `/api/v1/agentnet-panel/goal-works/${id}/file?path=${encodeURIComponent(p)}` } : {});
+    const shotUrl = (p: string) => (shotOf(id, p) ? { url: `/api/v1/agentnet-panel/goal-works/${id}/file?path=${encodeURIComponent(p)}` } : {});
+    return c.json({ ...v, owner: v.owner.map((m) => ({ ...m, files: m.files.map((f) => ({ ...f, ...url(f.path) })) })), designs: v.designs.map((d) => ({ ...d, ...url(d.path) })), shots: v.shots.map((s) => ({ ...s, ...shotUrl(s.path) })) });
+  });
+  api.get("/agentnet-panel/goal-works/:id{[0-9]+}/file", (c) => {
+    const q = String(c.req.query("path") ?? ""), p = servable(q) ?? shotOf(Number(c.req.param("id")), q); if (!p) return problem(c, 404, "Not Found", "no such file");
+    return new Response(Bun.file(p));
+  });
   api.post("/agentnet-panel/goals/:id/:op{missing|heart}", async (c) => {
     const id = Number(c.req.param("id")), op = c.req.param("op"), b = await body(c as never);
     const out: Out = op === "missing" ? ownerMissing(id, String(b.text ?? "")) : ownerHeart(id);

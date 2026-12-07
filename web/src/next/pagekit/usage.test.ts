@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { atText, clampLine, liveCosts, markLefts, modelMix, modelName, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
+import { atText, clampLine, fiveNote, liveCosts, markLefts, modelName, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
 import type { UsageAgent } from "../../net";
 
 const t = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0, turns: 1 });
@@ -17,9 +17,7 @@ describe("usage", () => {
     expect(c.rows.map((r) => r.name)).toEqual(["y", "x"]);
     expect(usd(c.total)).toBe("$0.31");
   });
-  test("model mix", () => {
-    const m = modelMix([a("x", 30), a("y", 70, { byModel: { "claude-opus-5-5": t(70) } })], "weekly");
-    expect(m.map((x) => [x.model, x.share])).toEqual([["Opus", 70], ["Sonnet", 30]]);
+  test("model name", () => {
     expect(modelName("claude-sonnet-5-5")).toBe("sonnet 5.5");
   });
   test("the reserve mark is the week's stop line", () => {
@@ -59,5 +57,12 @@ describe("stop lines and window words", () => {
     expect(clampLine(10, 50, 99)).toBe(50);
     expect(clampLine(72.6, 50, 99)).toBe(73);
     expect(clampLine(Number.NaN, 50, 99)).toBeNull();
+  });
+  test("5-hour tile: 'No reading' only when the plan has the window; unknown plan is still loading", () => {
+    expect(fiveNote(true, "", false)).toBe("no 5-hour window on this plan");
+    expect(fiveNote(true, "", true)).toBe("No reading");
+    expect(fiveNote(true, "", undefined)).toBe("Loading");
+    expect(fiveNote(false, "HTTP 500", undefined)).toBe("Not available");
+    expect(fiveNote(false, "", undefined)).toBe("Loading");
   });
 });

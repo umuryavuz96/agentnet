@@ -68,10 +68,13 @@ describe("only the owner, only from this machine", () => {
     expect((await post({ id: "tmux" }, LOOP, {})).status).toBe(401);
     expect(m.runs).toEqual([]);
   });
-  test("the root token from another machine, through a proxy or with no known peer: 403", async () => {
+  test("the root token from another machine, through a proxy or with no known peer: the read says not here, the write is 403", async () => {
     const m = machine({ have: BASE });
     for (const [env, h] of [[LAN, auth], [LOOP, { ...auth, "x-forwarded-for": "10.0.0.9" }], [null, auth]] as const) {
-      expect((await get(env, h)).status).toBe(403);
+      // a page that opens on another machine asks on every load: that is an answer (200), never a 403 in the console
+      const res = await get(env, h);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ available: false });
       expect((await post({ id: "tmux" }, env, h)).status).toBe(403);
     }
     expect(m.runs).toEqual([]);

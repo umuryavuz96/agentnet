@@ -23,10 +23,10 @@ const logLines = () => (existsSync(join(home, "logs", "model-routing.jsonl")) ? 
 test("plan_spawn has no side effects: no agent, no team, no routing log line", async () => {
   const before = (await agents()).length, log = await logLines();
   const p = await plan({ job: "build an api endpoint", project: "/tmp/proj-a", role: "backend" });
-  expect(p.name).toBe("backend-1"); expect(p.team).toMatchObject({ id: "proj-a-dev", action: "create", lead: null, members: ["backend-1"] }); expect(p.boss).toBe("root");
+  expect(p.name).toBe("backend-1"); expect(p.team).toBeNull(); expect(p.boss).toBe("root");
   expect((await agents()).length).toBe(before); expect(await logLines()).toBe(log);
   expect((await (await call("/v1/agent/teams")).json() as { teams: unknown[] }).teams.length).toBe(0);
-  expect(p.model).toBeTruthy(); expect(p.compactWindow).toBe(300000); expect(p.reasons.join("\n")).toContain("first agent on this project");
+  expect(p.model).toBeTruthy(); expect(p.compactWindow).toBe(300000); expect(p.reasons.join("\n")).toContain("a team needs a lead");
 });
 
 test("naming picks the next free N", async () => {
@@ -58,24 +58,14 @@ test("role keywords are editable in placement.json", async () => {
   } finally { delete process.env.AGENTNET_PLACEMENT_FILE; }
 });
 
-test("the first agent on a project creates its lead-less team; a second joins it, boss root", async () => {
+test("a project makes no team: agents on it stay teamless, boss root", async () => {
   const p = await plan({ job: "write tests", role: "qa", project: "/tmp/proj-a" });
-  expect(p.team).toMatchObject({ id: "proj-a-dev", action: "join", lead: null }); expect(p.boss).toBe("root");
+  expect(p.team).toBeNull(); expect(p.boss).toBe("root");
   const r = await call("/v1/admin/spawn", { job: "write tests", role: "qa", project: "/tmp/proj-a" });
   expect(r.status).toBe(201);
-  const j = await r.json() as { name: string; boss: string; team: string };
-  expect(j).toMatchObject({ name: "qa-1", boss: "root", team: "proj-a-dev" });
-  const t = await (await call("/v1/agent/teams/proj-a-dev")).json() as { team: { lead: string; members: string[]; project: string } };
-  expect(t.team.members.sort()).toEqual(["backend-1", "qa-1"]); expect(t.team.project).toBe("/tmp/proj-a");
-});
-
-test("an existing team on the project is joined; with no lead the boss stays root", async () => {
-  const p = await plan({ job: "review", role: "reviewer", project: "/tmp/proj-a/" });
-  expect(p.team).toMatchObject({ id: "proj-a-dev", action: "join" }); expect(p.boss).toBe("root");
-  const j = await (await call("/v1/admin/spawn", { job: "review", role: "reviewer", project: "/tmp/proj-a" })).json() as { name: string; team: string };
-  expect(j.team).toBe("proj-a-dev");
-  const t = await (await call("/v1/agent/teams/proj-a-dev")).json() as { team: { members: string[] } };
-  expect(t.team.members).toContain(j.name);
+  const j = await r.json() as { name: string; boss: string; team: string | null };
+  expect(j).toMatchObject({ name: "qa-1", boss: "root", team: null });
+  expect((await (await call("/v1/agent/teams")).json() as { teams: unknown[] }).teams.length).toBe(0);
 });
 
 test("explicit inputs win and the reasons say so", async () => {
@@ -90,21 +80,14 @@ test("a catalog soul is ignored with a warning: the soul catalog is switched off
   expect(p.soul).toBeUndefined(); expect(p.warnings.join("\n")).toContain("soul my/soul ignored");
 });
 
-test("team-by-project off: no team", async () => {
-  writeFileSync(join(home, "config-placement.json"), JSON.stringify({ team_by_project: false }));
-  process.env.AGENTNET_PLACEMENT_FILE = join(home, "config-placement.json");
-  try { const p = await plan({ job: "x", role: "qa", project: "/tmp/proj-a" }); expect(p.team).toBeNull(); expect(p.boss).toBe("root"); expect(p.reasons.join("\n")).toContain("team-by-project is off"); }
-  finally { delete process.env.AGENTNET_PLACEMENT_FILE; }
-});
-
 test("plan_spawn needs a job and is root only", async () => {
   expect((await call("/v1/admin/plan-spawn", { project: "/tmp/x" })).status).toBe(422);
   expect((await call("/v1/admin/plan-spawn?job=fix%20a%20typo&role=lookup")).status).toBe(200);
 });
 
-test("a team with a lead is never auto-joined; its members are not pulled into a new auto team", async () => {
+test("a team with a lead is never auto-joined by project", async () => {
   expect((await call("/v1/admin/spawn", { name: "architect-9", job: "lead", project: "/tmp/proj-led" })).status).toBe(201);
   (await import("../src/net/teams")).createTeam({ id: "led-team", name: "led-team", project: "/tmp/proj-led", lead: "architect-9", members: ["architect-9"] } as any);
   const p = await plan({ job: "make a logo", role: "designer", project: "/tmp/proj-led", boss: "root" });
-  expect(p.team).toMatchObject({ id: "proj-led-dev", action: "join", lead: null }); expect(p.team?.members).not.toContain("led-team"); expect(p.boss).toBe("root");
+  expect(p.team).toBeNull(); expect(p.boss).toBe("root"); // no auto team, and the led team is not joined by project
 });

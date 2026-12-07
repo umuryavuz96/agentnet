@@ -10,6 +10,8 @@
   --an-ink:#f2f2f3; --an-muted:#9a9aa1; --an-on:#2fd38a; --an-pend:#ffb21e; --an-bad:#ff3b45; --an-need-ink:#1a1200;
   /* violet: a hook runs, not the agent */
   --an-hook:hsl(262 90% 78%);
+  /* the kinds of the context popover (design board ContextPopover) */
+  --an-k-sys:#a6a6ae; --an-k-tools:#8d9bb5; --an-k-mem:#b9a98f; --an-k-skill:#c9b98f; --an-k-res:#ec9156; --an-k-msg:#c48ee0;
   --an-sel:#5aa9ff; --an-lock:#b9b3ff; --an-fiber:#4a60a6; --an-lit:#dce7ff;
   /* agent hue (AN.hue, Theme.swift:54-59: hsl(h 78% 66%) dark, 34% light) */
   --an-hue-s:78%; --an-hue-l:66%;
@@ -105,6 +107,9 @@
   --an-font-cover-title:700 18px/1.3 var(--an-sans);
   --an-font-cover-text:400 13.5px/1.6 var(--an-sans);
   --an-text-micro:10px; --an-text-fine:11.5px; --an-text-aux:12px; --an-text-cell-mono:12.5px; --an-text-habit:20px;
+  /* the context popover (ContextRing.vue), from its design board */
+  --an-text-note:12.5px; --an-text-small:13px; --an-text-tip-fig:17px;
+  --an-font-ctx-ring:600 11.5px/1 var(--an-mono); --an-font-ctx-head:650 14px/1.2 var(--an-sans); --an-font-ctx-big:700 30px/1 var(--an-mono); --an-font-ctx-pct:650 15px/1 var(--an-mono);
 
   /* space (AN.Space) */
   --an-space-page-top:0px; --an-space-page-sides:20px; --an-space-page-lead:16px; --an-space-page-bottom:16px;
@@ -154,11 +159,21 @@
   --an-font-sx-det:650 15px/1.35 var(--an-sans);       --an-font-sx-lbl:600 12px/1.3 var(--an-sans);
   --an-font-sx-stat:700 18px/1.1 var(--an-sans);
   --an-font-pair-title:700 20px/1.2 var(--an-sans);    --an-font-pair-code:700 26px/1 var(--an-mono);
+  /* model hues of the Usage cost breakdown (board UsageBreakdown): one hue per family, 3 steps, lightest at the bottom in dark */
+  --an-model-opus0:#5da0eb; --an-model-opus1:#2b82e5; --an-model-opus2:#1868c3; --an-model-fable0:#cd9117; --an-model-fable1:#aa7813; --an-model-fable2:#8b610f;
+  --an-model-sonnet0:#ad8be7; --an-model-sonnet1:#956ae0; --an-model-sonnet2:#7d48d9; --an-model-haiku0:#1fafa5; --an-model-haiku1:#1a9189; --an-model-haiku2:#15756e;
+  /* the breakdown card's type (board UsageBreakdown) */
+  --an-font-bd-total:700 30px/1.05 var(--an-sans); --an-font-bd-tip:700 21px/1.1 var(--an-sans); --an-font-bd-fig:600 13px/1 var(--an-mono);
+  --an-font-bd-label:600 12.5px/1.3 var(--an-sans); --an-font-bd-chip:600 12px/1 var(--an-sans); --an-font-bd-small:400 12px/1.35 var(--an-sans);
+  --an-font-bd-axis:500 11.5px/1 var(--an-mono); --an-font-bd-note:400 11.5px/1.35 var(--an-sans); --an-font-bd-empty:600 14px/1.3 var(--an-sans);
 
   color-scheme:dark;
 }
 
 :root[data-theme="light"]{
+  --an-model-opus0:#155cac; --an-model-opus1:#1b73d8; --an-model-opus2:#4290e8; --an-model-fable0:#7a560e; --an-model-fable1:#996c11; --an-model-fable2:#ba8315;
+  --an-model-sonnet0:#7034d6; --an-model-sonnet1:#8857dd; --an-model-sonnet2:#a079e4; --an-model-haiku0:#126762; --an-model-haiku1:#17827a; --an-model-haiku2:#1c9e95;
+  --an-k-sys:#64646d; --an-k-tools:#53617c; --an-k-mem:#7a6a4f; --an-k-skill:#857344; --an-k-res:#a8521a; --an-k-msg:#8a3fa3;
   --an-bg:#f4f4f6; --an-panel2:#eeeef1; --an-panel:#ffffff; --an-card:#fbfbfc; --an-track:#e3e3e8; --an-line:#d9d9de;
   --an-ink:#16161a; --an-muted:#62626b; --an-on:#0e7550; --an-pend:#9a5b00; --an-bad:#c8202b; --an-need-ink:#ffffff;
   --an-hook:hsl(262 55% 46%);

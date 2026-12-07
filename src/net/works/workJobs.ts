@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite";
 import { db, schema } from "../../core/db";
 import { logEvent } from "../../core/logger";
 import { activeStep, jobsOf, openJob, type Job, type Step } from "../jobs";
-import { proofOf } from "../ownerAsks";
+import { goalById, goalOfWork, link, proofOf } from "../ownerAsks";
 import { get, live, type Snapshot } from "../store";
 import { notesOfJob } from "../trails";
 import type { ItemView, StepLine, WorkStatusView } from "./api";
@@ -42,10 +42,13 @@ export function citedWork(brief: string, explicit: unknown): number | null {
   const n = Number(explicit) || Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN);
   return Number.isInteger(n) && n > 0 && trackedOpen(n) ? n : null;
 }
-/** Records that this job works on the work. False when it already does. */
+/** Records that this job works on the work, and links it to the work's goal (one id, work-id spec 2.2: every work_jobs row is in
+ *  owner_links). False when the job already works on the work. */
 export function joinJob(workId: number, agentId: string, agent: string, jobId: number, how: JoinHow, now = Date.now()): boolean {
   ensureSchema();
-  return db().run("INSERT OR IGNORE INTO work_jobs (work_id, agent_id, agent, job_id, how, at) VALUES (?, ?, ?, ?, ?, ?)", [workId, agentId, agent, jobId, how, now]).changes > 0;
+  const joined = db().run("INSERT OR IGNORE INTO work_jobs (work_id, agent_id, agent, job_id, how, at) VALUES (?, ?, ?, ?, ?, ?)", [workId, agentId, agent, jobId, how, now]).changes > 0;
+  const g = goalOfWork(workId); if (g && goalById(g)) link(g, agentId, agent, jobId, how, now);
+  return joined;
 }
 interface Row { work_id: number; agent_id: string; agent: string; job_id: number; how: JoinHow; at: number }
 const rowOf = (r: Row): WorkJob => ({ workId: r.work_id, agentId: r.agent_id, agent: r.agent, jobId: r.job_id, how: r.how, at: r.at });

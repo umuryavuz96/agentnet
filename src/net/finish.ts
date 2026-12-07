@@ -42,7 +42,7 @@ const namedBy = (check: string, exp: string[]) => { const c = check.toLowerCase(
 export function signalsOf(agentId: string, job: Job): Signals {
   const done = job.steps.filter((x) => x.status === "done");
   const refusals = (db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'Refused' AND ts >= ?").all(agentId, job.openedAt) as { data: string }[])
-    .filter((r) => { try { const rule = (JSON.parse(r.data) as { rule?: string }).rule; return rule !== "gate" && rule !== "upgrade-first"; } catch { return true; } }).length;
+    .filter((r) => { try { const rule = (JSON.parse(r.data) as { rule?: string }).rule; return rule !== "gate"; } catch { return true; } }).length;
   let failedChecks = 0, expected = 0;
   for (const x of done) {
     const exp = x.evidence.filter((e) => e.kind === "expected").map((e) => e.value.toLowerCase().trim());

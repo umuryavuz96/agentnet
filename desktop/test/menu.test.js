@@ -24,8 +24,8 @@ describe("template", () => {
     expect(rows(menu(t, "Edit"))).toEqual(["<undo>", "<redo>", "<cut>", "<copy>", "<paste>", "<pasteAndMatchStyle>", "<delete>", "<selectAll>"]);
     expect(rows(menu(t, "View"))).toEqual(["Hide Sidebar|Control+Command+S", "Show Inspector|Alt+Command+I", "Quick Open…|Command+K", "Reload|Command+R", "<togglefullscreen>"]);
     expect(rows(menu(t, "Go"))).toEqual([
-      "Agents|Command+1", "Activity|Command+2", "Search|Command+3", "Usage|Command+4", "Scores|Command+5",
-      "Trails|Command+6", "Lines|Command+7", "Evals|Command+8", "Hooks|Command+9", "Routing", "Brains", "Settings",
+      "Reviews|Command+1", "Agents|Command+2", "Activity|Command+3", "Search|Command+4", "Usage|Command+5", "Scores|Command+6",
+      "Trails|Command+7", "Lines|Command+8", "Evals|Command+9", "Hooks", "Routing", "Brains", "Library", "Settings",
     ]);
     expect(rows(menu(t, "Agent"))).toEqual(["Stop lighthouse|Command+."]);
     expect(rows(menu(t, "Window"))).toEqual(["<minimize>", "<zoom>", "Close", "agentnet|Alt+Command+0", "Bring All to Front"]);

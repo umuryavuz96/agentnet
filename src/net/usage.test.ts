@@ -46,3 +46,40 @@ test("a stale reading gives no account percentage, its age and the reason", () =
   expect([u.windows.weekly.accountPct, u.windows.weekly.resetsAt, u.windows.weekly.kind]).toEqual([null, null, "rolling"]);
   expect(u.account.readAt).toBe(NOW - 10 * H); expect(u.account.reason).toContain("10 h ago");
 });
+
+test("cost per model and part from the price table, per window, with the period before", () => {
+  writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { fetchedAt: NOW / 1000 - 60, windows: [{ key: "seven_day", pct: 20, resetsAt: (NOW + 24 * H) / 1000 }] } }));
+  const u1 = (ago: number, usage: Record<string, unknown>) => st.emit({ agent: "a#1", type: "TurnEnded", data: { usage }, source: "mod", ts: NOW - ago * H });
+  spawn("a#1");
+  // opus-5-5: in 4, out 20, cache read 0.2, write 5m 5 (1.25 x in), write 1h 8 (2 x in), dollars per 1M
+  u1(1, { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 2e6, ephemeral_5m_input_tokens: 1e6, ephemeral_1h_input_tokens: 1e6, model: "claude-opus-5-5" });
+  u1(30, { input_tokens: 0, output_tokens: 1e6, cache_read_input_tokens: 0, cache_creation_input_tokens: 1e6, model: "claude-haiku-5-5" }); // no split: written at the 5m rate
+  u1(7, { input_tokens: 0, output_tokens: 2e6, model: "claude-opus-5-5" }); // the 5 hours before
+  u1(200, { input_tokens: 0, output_tokens: 1e6, model: "claude-sonnet-5-5" }); // the week before
+  u1(2, { input_tokens: 5, output_tokens: 5 }); // no model name: not a model
+  st.flush();
+  const m = usageByAgent(NOW).models;
+  const opus = m.weekly.models.find((x) => x.model === "claude-opus-5-5")!;
+  expect([opus.input, opus.output, opus.cacheRead, opus.cacheWrite, opus.turns]).toEqual([1e6, 3e6, 1e6, 2e6, 2]);
+  expect(opus.cost).toEqual({ input: 4, output: 60, cacheRead: 0.2, cacheWrite: 13 });
+  expect(m.weekly.models.find((x) => x.model === "claude-haiku-5-5")!.cost).toEqual({ input: 0, output: 0.5, cacheRead: 0, cacheWrite: 0.125 });
+  expect(m.weekly.models.map((x) => x.model).sort()).toEqual(["claude-haiku-5-5", "claude-opus-5-5"]);
+  expect(m.weekly.prev).toEqual({ cost: 10, tokens: 1e6, turns: 1 });
+  expect(m.fiveHour.models.map((x) => [x.model, x.turns])).toEqual([["claude-opus-5-5", 1]]);
+  expect(m.fiveHour.prev).toEqual({ cost: 40, tokens: 2e6, turns: 1 });
+});
+
+test("no turns in the period before: prev is null, not zero", () => {
+  spawn("a#1");
+  st.emit({ agent: "a#1", type: "TurnEnded", data: { usage: { input_tokens: 1, output_tokens: 1, model: "claude-opus-5-5" } }, source: "mod", ts: NOW - H }); st.flush();
+  const m = usageByAgent(NOW).models;
+  expect([m.weekly.prev, m.fiveHour.prev]).toEqual([null, null]);
+});
+
+test("the 5-hour window says whether the plan has one, so the page needs no second request to tell 'no window' from 'no reading'", () => {
+  const week = { key: "seven_day", pct: 45, resetsAt: (NOW + 24 * H) / 1000 };
+  writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { fetchedAt: NOW / 1000 - 60, noSessionLimit: true, windows: [week] } }));
+  expect(usageByAgent(NOW).windows.fiveHour.inPlan).toBe(false);
+  writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { fetchedAt: NOW / 1000 - 60, windows: [week] } }));
+  expect(usageByAgent(NOW).windows.fiveHour.inPlan).toBe(true);
+});

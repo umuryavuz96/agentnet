@@ -96,9 +96,9 @@ describe("teams close themselves", () => {
   const despawn = async (name: string) => j(await call("root", "POST", "/despawn", { agent: name }));
 
   test("the last despawn archives the team; one live member keeps it open; a team with no agent yet stays open", async () => {
-    mk("ca-1"); mk("ca-2");
-    expect((await j(await call("root", "POST", "/teams", { name: "Closer", members: ["ca-1", "ca-2"] }))).status).toBe(201);
-    expect((await j(await call("root", "POST", "/teams", { name: "Waiting", goal: "agents join later", members: ["ca-later-1"] }))).status).toBe(201); // council.sh: team first, agents a moment later
+    mk("ca-1"); mk("ca-2"); mk("ca-wl");
+    expect((await j(await call("root", "POST", "/teams", { name: "Closer", goal: "close check", lead: "ca-1", members: ["ca-2"] }))).status).toBe(201);
+    expect((await j(await call("root", "POST", "/teams", { name: "Waiting", goal: "agents join later", lead: "ca-wl", members: ["ca-later-1"] }))).status).toBe(201); // council.sh: team first, agents a moment later
     const first = await despawn("ca-1"); expect(first.status).toBe(200); expect(first.body.teams_archived).toBeUndefined();
     expect(await state("closer")).toBe("active");
     const last = await despawn("ca-2"); expect(last.body.teams_archived).toEqual(["closer"]);
@@ -109,34 +109,34 @@ describe("teams close themselves", () => {
 
   test("a team with a live channel bot (kind member) is not archived when the last agent leaves", async () => {
     rt.createAgent({ name: "ca-chan", boss: "root", job: "t", by: "test", kind: "member" }); mk("ca-3");
-    await call("root", "POST", "/teams", { name: "Bot Team", members: ["ca-chan", "ca-3"] });
+    await call("root", "POST", "/teams", { name: "Bot Team", goal: "bot check", lead: "ca-3", members: ["ca-chan"] });
     expect((await despawn("ca-3")).body.teams_archived).toBeUndefined();
     expect(await state("bot-team")).toBe("active");
   });
 
   test("a team created with zero agents is not archived by an unrelated despawn", async () => {
-    mk("ca-solo");
-    await call("root", "POST", "/teams", { name: "Empty Team", goal: "agents join later" });
-    await call("root", "POST", "/teams", { name: "Other Team", members: ["ca-solo"] });
+    mk("ca-solo"); mk("ca-el");
+    await call("root", "POST", "/teams", { name: "Empty Team", goal: "agents join later", lead: "ca-el" });
+    await call("root", "POST", "/teams", { name: "Other Team", goal: "other job", lead: "ca-solo" });
     expect((await despawn("ca-solo")).body.teams_archived).toEqual(["other-team"]);
     expect(await state("empty-team")).toBe("active");
   });
 
   test("the director alone does not keep a team open: members [root, x-1], despawn x-1 -> archived", async () => {
     mk("x-1");
-    await call("root", "POST", "/teams", { name: "With Director", members: ["root", "x-1"] });
+    await call("root", "POST", "/teams", { name: "With Director", goal: "director check", lead: "x-1", members: ["root"] });
     expect((await despawn("x-1")).body.teams_archived).toEqual(["with-director"]);
     expect(await state("with-director")).toBe("archived");
   });
 
-  test("an agent joining an archived team brings it back (spawn --team and members add)", async () => {
+  test("an agent joining an archived team brings it back (members add; a spawn needs a live lead)", async () => {
     mk("ca-4");
-    await call("root", "POST", "/teams", { name: "Back", members: ["ca-4"] });
+    await call("root", "POST", "/teams", { name: "Back", goal: "back check", lead: "ca-4" });
     expect((await despawn("ca-4")).body.teams_archived).toEqual(["back"]);
     expect(await state("back")).toBe("archived");
-    expect((await j(await call("root", "POST", "/spawn", { name: "ca-5", boss: "root", team: "back", goal: "come back to life" }))).status).toBe(201);
-    expect(await state("back")).toBe("active");
-    expect((await despawn("ca-5")).body.teams_archived).toEqual(["back"]);
+    const sp = await j(await call("root", "POST", "/spawn", { name: "ca-5", boss: "root", team: "back", goal: "come back to life" }));
+    expect(sp.status).toBe(201); expect(sp.body.team).toBeNull(); // its lead is gone: a spawn does not join it
+    expect(await state("back")).toBe("archived");
     mk("ca-6");
     await call("root", "POST", "/teams/back/members", { add: ["ca-6"] });
     expect(await state("back")).toBe("active");
@@ -161,21 +161,21 @@ describe("a reused agent name never inherits an old team", () => {
 
   test("spawn wd-1 in team A, despawn it, spawn wd-1 in team B: it is in B only and A does not list it", async () => {
     mk("wd-keep"); // keeps team A open after wd-1 leaves
-    await call("root", "POST", "/teams", { name: "Reuse A", goal: "first job", members: ["wd-keep"] });
+    await call("root", "POST", "/teams", { name: "Reuse A", goal: "first job", lead: "wd-keep" });
     expect((await spawn({ name: "wd-1", team: "reuse-a" })).status).toBe(201);
     expect([...(await team("reuse-a")).members].sort()).toEqual(["wd-1", "wd-keep"]);
     await despawn("wd-1");
     const a = await team("reuse-a");
     expect(a.state).toBe("active"); expect(a.members).toEqual(["wd-keep"]); expect(a.past).toEqual(["wd-1"]);
-    expect((await spawn({ name: "wd-1", team: "reuse-b" })).status).toBe(201); // reuse-b is new: created by the spawn
-    expect((await team("reuse-b")).members).toEqual(["wd-1"]);
+    expect((await spawn({ name: "wd-1", boss: "wd-keep", team: "reuse-b" })).status).toBe(201); // reuse-b is new: created by the spawn, boss wd-keep leads it
+    expect([...(await team("reuse-b")).members].sort()).toEqual(["wd-1", "wd-keep"]);
     const a2 = await team("reuse-a");
     expect(a2.members).toEqual(["wd-keep"]); expect(a2.past).toEqual(["wd-1"]);
   });
 
   test("a despawned agent cannot message its old team; the name that comes back to the same team is a member again", async () => {
     mk("wd-peer"); mk("wd-2");
-    await call("root", "POST", "/teams", { name: "Reuse C", goal: "talk", members: ["wd-peer", "wd-2"] });
+    await call("root", "POST", "/teams", { name: "Reuse C", goal: "talk", lead: "wd-peer", members: ["wd-2"] });
     expect(tm.sameTeam("wd-peer", "wd-2")).toBe(true);
     await despawn("wd-2");
     mk("wd-2"); // same name, different job, no team
@@ -199,22 +199,24 @@ describe("spawn --team <new id> creates the team", () => {
   const spawn = async (b: Record<string, unknown>) => j(await call("root", "POST", "/spawn", { goal: "new team check", ...b }));
   const team = async (id: string) => (await j(await call("root", "GET", `/teams/${id}`))).body.team;
 
-  test("id, name, goal and project come from the spawn; root as boss leaves it lead-less", async () => {
-    const r = await spawn({ name: "nt-1", boss: "root", team: "nt-room", goal: "ship the new team", project: "/tmp/nt-project" });
+  test("id, name, goal and project come from the spawn; the boss that is not root leads it", async () => {
+    tok["nt-lead"] = rt.createAgent({ name: "nt-lead", boss: "root", job: "t", by: "test" }).token;
+    const r = await spawn({ name: "nt-1", boss: "nt-lead", team: "nt-room", goal: "ship the new team", project: "/tmp/nt-project" });
     expect(r.status).toBe(201); expect(r.body.team).toBe("nt-room");
     const t = await team("nt-room");
-    expect(t).toMatchObject({ id: "nt-room", name: "nt-room", goal: "ship the new team", project: "/tmp/nt-project", lead: null, members: ["nt-1"], state: "active" });
+    expect(t).toMatchObject({ id: "nt-room", name: "nt-room", goal: "ship the new team", project: "/tmp/nt-project", lead: "nt-lead", state: "active" });
+    expect([...t.members].sort()).toEqual(["nt-1", "nt-lead"]);
   });
 
   test("a boss that is not root leads the new team and is a member", async () => {
-    tok["nt-lead"] = rt.createAgent({ name: "nt-lead", boss: "root", job: "t", by: "test" }).token;
-    expect((await spawn({ name: "nt-2", boss: "nt-lead", team: "nt-led" })).status).toBe(201);
-    const t = await team("nt-led"); expect(t.lead).toBe("nt-lead"); expect([...t.members].sort()).toEqual(["nt-2", "nt-lead"]);
+    tok["nt-lead2"] = rt.createAgent({ name: "nt-lead2", boss: "root", job: "t", by: "test" }).token;
+    expect((await spawn({ name: "nt-2", boss: "nt-lead2", team: "nt-led" })).status).toBe(201);
+    const t = await team("nt-led"); expect(t.lead).toBe("nt-lead2"); expect([...t.members].sort()).toEqual(["nt-2", "nt-lead2"]);
   });
 
   test("a second spawn into it joins; an id that is no team id is ignored", async () => {
     expect((await spawn({ name: "nt-3", boss: "root", team: "nt-room" })).status).toBe(201);
-    expect((await team("nt-room")).members).toEqual(["nt-1", "nt-3"]);
+    expect([...(await team("nt-room")).members].sort()).toEqual(["nt-1", "nt-3", "nt-lead"]);
     const r = await spawn({ name: "nt-4", boss: "root", team: "Old Agmsg Team" });
     expect(r.status).toBe(201); expect(r.body.team).toBeNull();
   });
@@ -228,9 +230,10 @@ describe("stale teams close", () => {
 
   test("closeStaleTeams moves gone members to past, archives a team with no live member, leaves unspawned names and live members alone; dry run changes nothing", async () => {
     mk("st-live"); mk("st-gone-1"); mk("st-gone-2"); retired("st-gone-1"); retired("st-gone-2");
-    await call("root", "POST", "/teams", { name: "Stale Dead", goal: "dead job", members: ["st-gone-1", "st-gone-2"] });
-    await call("root", "POST", "/teams", { name: "Stale Mixed", goal: "mixed job", members: ["st-live", "st-gone-1"] });
-    await call("root", "POST", "/teams", { name: "Stale Waiting", goal: "waiting job", members: ["st-never-1", "st-gone-2"] });
+    // old data: the leads of these teams are gone or not started, so they go in below the route's live-lead check
+    tm.createTeam({ name: "Stale Dead", goal: "dead job", lead: "st-gone-1", members: ["st-gone-2"] });
+    tm.createTeam({ name: "Stale Mixed", goal: "mixed job", lead: "st-live", members: ["st-gone-1"] });
+    tm.createTeam({ name: "Stale Waiting", goal: "waiting job", lead: "st-never-1", members: ["st-gone-2"] });
     const dry = tm.closeStaleTeams(root, { dry: true });
     expect(dry.map((c) => c.team).sort()).toEqual(["stale-dead", "stale-mixed", "stale-waiting"]);
     expect((await team("stale-dead")).members).toEqual(["st-gone-1", "st-gone-2"]); // untouched
@@ -245,7 +248,7 @@ describe("stale teams close", () => {
 
   test("an archived team that still lists members (old data, or archived by hand) gets them moved to past, so a reused name is not shown in it", async () => {
     mk("st-reuse-1");
-    await call("root", "POST", "/teams", { name: "Stale Old", goal: "finished long ago", members: ["st-reuse-1"] });
+    await call("root", "POST", "/teams", { name: "Stale Old", goal: "finished long ago", lead: "st-reuse-1" });
     await call("root", "POST", "/teams/stale-old/archive");
     expect(await team("stale-old")).toMatchObject({ state: "archived", members: [], past: ["st-reuse-1"] });
     tm.closeStaleTeams(root); // nothing left to clean
@@ -257,30 +260,67 @@ describe("stale teams close", () => {
   });
 
   test("a team that never had an agent is never touched", async () => {
-    await call("root", "POST", "/teams", { name: "Stale Empty", goal: "agents join later" });
+    mk("st-el");
+    await call("root", "POST", "/teams", { name: "Stale Empty", goal: "agents join later", lead: "st-el" });
     tm.closeStaleTeams(root);
     expect((await team("stale-empty")).state).toBe("active");
   });
 });
 
-describe("a project keeps one team name", () => {
-  const spawn = async (b: Record<string, unknown>) => j(await call("root", "POST", "/spawn", { goal: "project team check", boss: "root", project: "/tmp/keepname", ...b }));
-  const team = async (id: string) => (await j(await call("root", "GET", `/teams/${id}`))).body.team;
+describe("a project makes no team", () => {
+  test("two agents on one project stay teamless, each under its own boss", async () => {
+    const sp = async (name: string) => j(await call("root", "POST", "/spawn", { name, boss: "root", goal: "project check done", project: "/tmp/noteam" }));
+    const [a, b] = [await sp("pt-1"), await sp("pt-2")];
+    expect(a.body.team).toBeNull(); expect(b.body.team).toBeNull();
+    expect(tm.listTeams(true).some((t) => t.project === "/tmp/noteam")).toBe(false);
+  });
+});
 
-  test("after the lead-less project team is archived, the next agent reopens it: no -2 id", async () => {
-    const first = await spawn({ name: "kn-1" });
-    expect(first.body.team).toBe("keepname-dev");
-    await call("root", "POST", "/despawn", { agent: "kn-1" });
-    expect((await team("keepname-dev")).state).toBe("archived");
-    const next = await spawn({ name: "kn-2" });
-    expect(next.body.team).toBe("keepname-dev");
-    expect(await team("keepname-dev")).toMatchObject({ state: "active", members: ["kn-2"] });
+describe("a team needs a live lead", () => {
+  const mk = (name: string) => { tok[name] = rt.createAgent({ name, boss: "root", job: "t", by: "test" }).token; };
+  const spawn = async (b: Record<string, unknown>) => j(await call("root", "POST", "/spawn", { goal: "lead rule check", boss: "root", ...b }));
+  const members = (id: string) => tm.getTeam(id)?.members.sort();
+
+  test("create without a lead is refused with the reason; a ghost lead is refused too", async () => {
+    mk("tl-m1");
+    const none = await j(await call("root", "POST", "/teams", { name: "No Lead", goal: "needs a lead", members: ["tl-m1"] }));
+    expect(none.status).toBe(422); expect(JSON.stringify(none.body)).toContain("lead");
+    expect(tm.getTeam("no-lead")).toBeNull();
+    const ghost = await j(await call("root", "POST", "/teams", { name: "Ghost Lead", goal: "lead is not live", lead: "tl-ghost" }));
+    expect(ghost.status).toBe(422); expect(tm.getTeam("ghost-lead")).toBeNull();
+    expect(() => tm.createTeam({ name: "Direct", goal: "no lead given" })).toThrow(/lead/);
   });
 
-  test("a led (council) team of the project is not reused", async () => {
-    tm.createTeam({ id: "keepled-dev", name: "keepled-dev", goal: "council goal ok", lead: "root", project: "/tmp/keepled", members: ["root"] });
-    tm.archiveTeam("keepled-dev");
-    const r = await spawn({ name: "kn-3", project: "/tmp/keepled" });
-    expect(r.body.team).toBe("keepled-dev-2");
+  test("create with a lead: the lead is a member and every member reports to it", async () => {
+    mk("tl-lead"); mk("tl-m2");
+    const r = await j(await call("root", "POST", "/teams", { name: "Led Team", goal: "has a lead", lead: "tl-lead", members: ["tl-m1", "tl-m2"] }));
+    expect(r.status).toBe(201); expect(members("led-team")).toEqual(["tl-lead", "tl-m1", "tl-m2"]);
+    expect(rt.byName("tl-m1")!.boss).toBe("tl-lead"); expect(rt.byName("tl-m2")!.boss).toBe("tl-lead");
+  });
+
+  test("an update cannot clear the lead while members remain", async () => {
+    const r = await j(await call("root", "POST", "/teams/led-team", { lead: "" }));
+    expect(r.status).toBe(422); expect(tm.getTeam("led-team")!.lead).toBe("tl-lead");
+  });
+
+  test("spawn never joins a team without a live lead, and never makes a lead-less project team", async () => {
+    db().run("INSERT INTO teams (id, name, goal, lead, project, created_at) VALUES ('legacy-dev', 'legacy-dev', 'old data', NULL, '/tmp/legacy', 1)");
+    tm.addMember("legacy-dev", "tl-m1");
+    const a = await spawn({ name: "tl-new-1", project: "/tmp/legacy" });
+    expect(a.status).toBe(201); expect(a.body.team).toBeNull(); expect(members("legacy-dev")).toEqual(["tl-m1"]);
+    const b = await spawn({ name: "tl-new-2", project: "/tmp/legacy", team: "legacy-dev" });
+    expect(b.body.team).toBeNull(); expect(members("legacy-dev")).toEqual(["tl-m1"]);
+    const c = await spawn({ name: "tl-new-3", project: "/tmp/fresh-project" });
+    expect(c.body.team).toBeNull(); expect(tm.listTeams(true).some((t) => t.project === "/tmp/fresh-project")).toBe(false);
+    const d = await spawn({ name: "tl-new-4", team: "tl-fresh-team" }); // explicit new team, boss root: nobody to lead it
+    expect(d.body.team).toBeNull(); expect(tm.getTeam("tl-fresh-team")).toBeNull();
+  });
+
+  test("a team whose lead left is not joined by a spawn", async () => {
+    mk("tl-lead2");
+    tm.createTeam({ id: "orphan-team", name: "orphan-team", goal: "lead leaves", lead: "tl-lead2", members: ["tl-lead2", "tl-m2"] });
+    rt.retireAgent(rt.byName("tl-lead2")!, "replaced");
+    const r = await spawn({ name: "tl-new-5", team: "orphan-team" });
+    expect(r.body.team).toBeNull(); expect(members("orphan-team")).not.toContain("tl-new-5");
   });
 });
