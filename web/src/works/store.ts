@@ -101,7 +101,7 @@ export function chatHeads(agent: string, since = 0): WorkHead[] {
 export const headerChips = (agent: string, since = 0): HeaderChip[] => chatHeads(agent, since).map((h) => ({ id: h.id, title: h.title, chip: h.chip }));
 /** Tracked works a chat belongs to that are not done. */
 export const workChips = (agent: string): WorkView[] => (works.enabled ? works.list.filter((w) => w.state !== "done" && w.chats.some((c) => c.agent === agent)) : []);
-export const suggestionsOf = (agent: string): Suggestion[] => (works.enabled ? works.suggestions.filter((s) => s.agent === agent && s.state !== "yes") : []);
+export const suggestionsOf = (agent: string): Suggestion[] => (works.enabled ? works.suggestions.filter((s) => s.agent === agent && s.state === "open") : []);
 export const revOf = (id: number, part: string): number => (works.rev[id]?.[part] ?? 0) + (works.missed[id] ?? 0);
 
 /** Listeners for a work an agent just opened (web/src/works/panel.ts decides whether the panel goes to it). */
@@ -127,7 +127,7 @@ export function applySuggestEvent(ev: Suggestion): void {
   if (row) Object.assign(row, ev); else works.suggestions.push({ ...ev });
 }
 
-/** Yes, No or Undo on a suggestion row. Yes answers the new work, which joins the list; it is returned so the caller can open it. */
+/** Yes, No or Undo on a suggestion. Yes answers the new work, which joins the list; it is returned so the caller can open it. */
 export async function answerSuggestion(id: number, op: "yes" | "no" | "undo", post: Api = api): Promise<WorkView | null> {
   const r = await post<SuggestionAnswer>(`v1/panel/works/suggestions/${id}/${op}`, { method: "POST" });
   const row = works.suggestions.find((s) => s.id === id);

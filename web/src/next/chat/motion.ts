@@ -74,3 +74,11 @@ export async function glide(root: HTMLElement | null | undefined, box: HTMLEleme
   const grew = box.offsetHeight - h0;
   if (grew > 1) track(box.animate([{ clipPath: `inset(-24px -24px ${grew}px -24px)` }, { clipPath: "inset(-24px -24px -24px -24px)" }], opts));
 }
+
+/** Parts that leave the feed: each fades out where it is (Reduce Motion: opacity only), then `change` takes them out of
+ *  the page and every row glides into the freed room. */
+export async function leave(root: HTMLElement | null | undefined, gone: HTMLElement[], change: () => void, settle?: () => void): Promise<void> {
+  const out: Keyframe = reduced() ? { opacity: 0 } : { opacity: 0, transform: "scale(.97)" };
+  await Promise.all(gone.map((el) => el.animate([reduced() ? { opacity: 1 } : { opacity: 1, transform: "none" }, out], { ...timing(el, "pop"), ...(reduced() ? { duration: 150 } : null), fill: "forwards" }).finished.catch(() => {})));
+  await glide(root, null, "row", change, settle);
+}

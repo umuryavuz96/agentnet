@@ -53,7 +53,7 @@ test("a work event for a work not in the list reads the list once while that rea
   expect(asked.filter((p) => p.endsWith("works")).length).toBe(2); // the first read, one for work 9
 });
 
-test("a suggestion event adds or updates its row; Yes adds the new work and hides the row; No keeps it for Undo", async () => {
+test("a suggestion event adds or updates its row; Yes adds the new work and hides the row; No hides it until Undo", async () => {
   await S.loadWorks((async () => ({ works: [] })) as never);
   S.applySuggestEvent({ id: 3, agent: "alpha", item: "i", label: "ABC-1", state: "open" });
   S.applySuggestEvent({ id: 3, agent: "alpha", item: "i", label: "ABC-1", state: "open" });
@@ -61,7 +61,7 @@ test("a suggestion event adds or updates its row; Yes adds the new work and hide
   const calls: string[] = [];
   const post = (op: string) => (async (p: string) => { calls.push(p); return op === "yes" ? { state: "yes", work: w(1, "alpha") } : { state: op === "no" ? "no" : "open", work: null }; }) as never;
   await S.answerSuggestion(3, "no", post("no"));
-  expect(S.suggestionsOf("alpha").map((s) => s.state)).toEqual(["no"]);
+  expect(S.suggestionsOf("alpha")).toEqual([]);
   await S.answerSuggestion(3, "undo", post("undo"));
   expect(S.suggestionsOf("alpha").map((s) => s.state)).toEqual(["open"]);
   const made = await S.answerSuggestion(3, "yes", post("yes"));
