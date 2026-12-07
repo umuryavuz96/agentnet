@@ -13,13 +13,12 @@ import { curJob, planSteps } from "../../plan";
 import { net, watchFeed, type Msg } from "../../net";
 import { isDirectorName } from "../../director";
 import { api, url } from "../../ui/api";
-import { SHOW_MS } from "./hooks";
 import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX } from "./compose";
 import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
 import type { Permit } from "./shelf";
-import { answeredList, askedQuestions, isGone, openQuestions, rowOf, type Activity, type Answered, type Question } from "./view";
+import { answeredList, askedQuestions, isGone, openQuestions, rowOf, showWait, type Activity, type Answered, type Question } from "./view";
 
 export interface Pic { id: string; src: string; path?: string; error?: string }
 export type OwnerRow = Extract<Row, { type: "owner" }>;
@@ -77,10 +76,9 @@ export function useChat(name: string) {
     job: (data) => { const d = data as JobEvent; jobs.value = new Map(jobs.value).set(d.id, applyJob(jobs.value.get(d.id), d)); },
     activity: (data) => {
       const d = data as (Activity & { now: number }) | null;
-      const a = d && { kind: d.kind, text: d.text, since: Date.now() - (d.now - d.since), ...(d.hook ? { hook: d.hook } : {}) };
+      const a = d && { kind: d.kind, text: d.text, since: Date.now() - (d.now - d.since), ...(d.hook ? { hook: d.hook } : {}), ...(d.turn ? { turn: d.turn } : {}) };
       clearTimeout(early);
-      // a hook is said only once it has run for SHOW_MS: most end sooner
-      const wait = a?.hook ? SHOW_MS - (Date.now() - a.since) : 0;
+      const wait = showWait(a, Date.now());
       if (wait > 0) early = setTimeout(() => { activity.value = a; }, wait); else activity.value = a;
     },
     permits: (data) => { permits.value = data as Permit[]; },

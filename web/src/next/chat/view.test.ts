@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, emptyState, needsMore, runPending, queuedWhy } from "./view";
+import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, emptyState, needsMore, runPending, queuedWhy, showWait } from "./view";
 import { directorState } from "../../director";
 directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 
@@ -29,6 +29,15 @@ describe("header words", () => {
     expect(stateWord(agent(), 5_000, hook)).toEqual({ text: "Working", tone: "on", for: "4 s" });
     expect(stateWord(agent(), 5_000, null).text).toBe("Idle");
     expect(stateWord(agent({ state: "waiting" }), 5_000, hook).text).toBe("Needs you");
+  });
+  test("a taken prompt with no hook stands until its turn: the state says Working from delivery (G567 round 2)", () => {
+    expect(stateWord(agent(), 5_000, { kind: "send", text: "Sending", since: 1_000, turn: true })).toEqual({ text: "Working", tone: "on", for: "4 s" });
+  });
+  test("a line that stands until the turn shows at once; a hook over another line waits SHOW_MS (G567 round 2)", () => {
+    const hook = { text: "Hook: Prompt triage", since: 1_000, hook: { event: "UserPromptSubmit", names: ["Prompt triage"] } };
+    expect(showWait({ ...hook, turn: true }, 1_050)).toBe(0);
+    expect(showWait(hook, 1_050)).toBe(250);
+    expect(showWait({ text: "Thinking", since: 1_000 }, 1_050)).toBe(0);
   });
   test("model family", () => {
     expect([modelFamily("claude-sonnet-5-5"), modelFamily("opus[1m]"), modelFamily(null)]).toEqual(["sonnet", "opus", ""]);

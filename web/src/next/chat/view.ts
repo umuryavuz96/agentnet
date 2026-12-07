@@ -2,7 +2,7 @@
 import { REVIEW_QID, splitBlocks, type Block } from "../../chatBlocks";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { aroundTool, type HookLive } from "./hooks";
+import { aroundTool, SHOW_MS, type HookLive } from "./hooks";
 import { isDirectorName } from "../../director";
 
 export type Tone = "muted" | "pend" | "on" | "bad";
@@ -15,14 +15,14 @@ export function since(ms: number): string {
 }
 export const isGone = (a: AgentRow | undefined): boolean => !a || a.life === "gone" || a.life === "failed";
 /** `act`: what the chat's activity line says runs now. A prompt hook runs before the turn starts, while the row still
- *  says idle: the state then says Working, as the line says the hook (G567). */
+ *  says idle: the state then says Working, as the line says the hook (G567), and so from the prompt's delivery (`turn`). */
 export function stateWord(a: AgentRow | undefined, now: number, act?: Activity | null): StateWord {
   if (isGone(a)) return { text: "Closed", tone: "muted" };
   if (a!.life === "starting") return { text: "Starting", tone: "pend" };
   if (a!.state === "working") return { text: a!.waitingOn ?? "Working", tone: "on", for: since(now - a!.stateSince) };
   if (a!.state === "waiting") return { text: "Needs you", tone: "pend" };
   if (a!.state === "blocked") return { text: "Blocked", tone: "bad" };
-  if (act?.hook) return { text: "Working", tone: "on", for: since(now - act.since) };
+  if (act?.hook || act?.turn) return { text: "Working", tone: "on", for: since(now - act.since) };
   return { text: "Idle", tone: "muted" };
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;
@@ -66,7 +66,10 @@ export function dayLabel(ts: number, now: number): string {
 export const sameDay = (a: number, b: number): boolean => startOfDay(a) === startOfDay(b);
 
 /** What runs for the agent now, as the feed stream says it. A line with no `kind` is no part of the model's turn. */
-export interface Activity { kind?: string; text: string; since: number; /** kind hook */ hook?: HookLive }
+export interface Activity { kind?: string; text: string; since: number; /** kind hook */ hook?: HookLive; /** it stands until the turn starts (a taken prompt) */ turn?: true }
+/** How long the page holds a new line back. A hook is said only once it has run SHOW_MS (most end sooner); a line that
+ *  stands until the turn (a taken prompt) is said at once (G567 round 2). */
+export const showWait = (a: Activity | null, now: number): number => (a?.hook && !a.turn ? Math.max(0, SHOW_MS - (now - a.since)) : 0);
 /** The activity line under the last row. `mark`: it carries the net mark; a running tool run already has one. */
 export interface LiveLine { text: string; since: number; mark: boolean; hook?: HookLive }
 /** What a running tool run already says: its call, and the model's step around it. */

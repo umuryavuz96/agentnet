@@ -20,7 +20,7 @@ import { streamSSE } from "hono/streaming";
 import { audit } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
-import { activeAgents, mapHookOf, onActivity, onAnyActivity, type MapHook } from "./activity";
+import { activeAgents, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { linked } from "./linkCards";
 import { JobFeed } from "./jobtail";
@@ -60,7 +60,7 @@ const reachable = (name: string): { row: Snapshot | null; who: Who } | null => {
 setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "working" && !r.waitingOn; });
 setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
-setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } });
+setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } promptTaken(name); });
 /** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). */
 export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));

@@ -14,7 +14,8 @@ import { noteSpanRun } from "./hookSpans";
 export interface Span { id: string; kind: "hook" | "tool" | "think" | "write" | "prepare" | "compact" | "block"; since: number; event?: string; tool?: string; use?: string; file?: string; reason?: string }
 /** The hooks that run: their names (the usually slowest first), that one's usual time, the event and the tool around it. */
 export interface HookLive { event: string; names: string[]; usualMs?: number; tool?: string; /** the tool call it runs around (tool_use_id), when the plugin said */ use?: string }
-export interface Line { kind: Span["kind"]; text: string; since: number; hook?: HookLive }
+/** `turn`: the line stands until the agent's turn starts (a taken prompt), so the page shows it at once. */
+export interface Line { kind: Span["kind"] | "send"; text: string; since: number; hook?: HookLive; turn?: true }
 /** What the map card says about hooks: one runs, or one said no. */
 export interface MapHook { live?: HookLive & { since: number }; block?: { name: string; reason: string; since: number } }
 /** A hook as it is matched and named. */
@@ -26,6 +27,8 @@ const state = new Map<string, { boot: string; seq: number; spans: Span[] }>();
 const subs = new Map<string, Set<() => void>>(), all = new Set<() => void>();
 /** The names seen for a hook span while it ran (a look at the processes), by agent and span. */
 const seen = new Map<string, string[]>();
+/** When the plugin took a prompt, by agent: until the turn starts the agent runs its prompt hooks, before any span says so. */
+const taken = new Map<string, number>();
 const tell = (agent: string) => { for (const f of subs.get(agent) ?? []) f(); for (const f of all) f(); };
 export function onAnyActivity(f: () => void): () => void { all.add(f); return () => { all.delete(f); }; }
 export const activeAgents = (): string[] => [...state.keys()];
@@ -49,11 +52,20 @@ export function setActivity(agent: string, boot: string, seq: number, raw: unkno
     if (ran.length && o.use) noteSpanRun(agent, o.use, { id: k, event: o.event ?? "", names: ran, ...(o.tool ? { tool: o.tool } : {}), ms: Date.now() - o.since });
     seen.delete(k);
   }
+  // the model's step or a tool posted after the delivery: the turn runs, whatever its TurnStarted does; a hook's "no"
+  // dated after the delivery: no turn comes for this prompt
+  const at = taken.get(agent);
+  if (at !== undefined && spans.some((s) => s.kind !== "hook" && (s.kind !== "block" || s.since >= at))) taken.delete(agent);
   state.set(agent, { boot, seq, spans });
   tell(agent);
   return true;
 }
-export function clearActivity(agent: string) { if (state.delete(agent)) { for (const k of seen.keys()) if (k.startsWith(`${agent} `)) seen.delete(k); tell(agent); } }
+export function clearActivity(agent: string) { if (taken.delete(agent)) tell(agent); if (state.delete(agent)) { for (const k of seen.keys()) if (k.startsWith(`${agent} `)) seen.delete(k); tell(agent); } }
+/** The plugin took a prompt (owner chat). The plugin's own hook span comes 156-507 ms later and ends before TurnStarted
+ *  (G567 round 2): from this moment until the turn starts the agent runs its prompt hooks. */
+export function promptTaken(agent: string, at = Date.now()) { taken.set(agent, at); tell(agent); }
+/** Claude Code dropped the prompt: no turn comes. */
+export function promptDropped(agent: string) { if (taken.delete(agent)) tell(agent); }
 export function onActivity(agent: string, f: () => void): () => void {
   const set = subs.get(agent) ?? subs.set(agent, new Set()).get(agent)!;
   set.add(f);
@@ -151,10 +163,19 @@ function psAll(): string {
   return look.out;
 }
 
-/** The agent's line now, or null when nothing runs. */
-export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks): Line | null {
-  const spans = state.get(agent)?.spans.filter((s) => s.kind !== "hook" || namesNow(agent, s, pid, project, ps, hooks).length);
-  return spans?.length ? lineOf(spans, (event) => namesNow(agent, spans.filter((s) => s.kind === "hook" && s.event === event).at(-1)!, pid, project, ps, hooks)) : null;
+/** The agent's line now, or null when nothing runs. `turnAt`: when the agent's latest turn started. */
+export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): Line | null {
+  const spans = state.get(agent)?.spans.filter((s) => s.kind !== "hook" || namesNow(agent, s, pid, project, ps, hooks).length) ?? [];
+  const at = taken.get(agent);
+  if (at !== undefined && turnAt !== null && turnAt >= at) taken.delete(agent);
+  // a taken prompt: a newer span speaks; else the configured prompt hooks (or the send) from the delivery
+  if (taken.has(agent) && !spans.some((s) => s.kind !== "block" && s.since >= at!)) {
+    const names = configuredFor("UserPromptSubmit", undefined, hooks(project));
+    if (!names.length) return { kind: "send", text: "Sending", since: at!, turn: true };
+    const line = lineOf([{ id: "prompt", kind: "hook", event: "UserPromptSubmit", since: at! }], () => names);
+    return line && { ...line, turn: true };
+  }
+  return spans.length ? lineOf(spans, (event) => namesNow(agent, spans.filter((s) => s.kind === "hook" && s.event === event).at(-1)!, pid, project, ps, hooks)) : null;
 }
 /** The hooks of `event` seen running under the agent now, kept with its span for when it ends. */
 function namesNow(agent: string, span: Span, pid: number | null, project: string | null, ps: () => string, hooks: (p: string | null) => KnownHook[]): string[] {
