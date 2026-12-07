@@ -156,7 +156,7 @@ const SCAN = { on: false, roots: [] as string[], home: "" };
 /** Step 8a: whether the service runs lines (hello answers lines: true): then the line tools are registered. */
 const LINES = { on: false };
 /** `late`: a delivery appended to a running turn that the model has not taken a step after yet. If the turn ends first, nobody saw it: it is submitted again as a new turn. */
-const S = { base: DEFAULT_URL, token: "", session: "", busy: false, turnId: "", late: null as string | null, alive: true, looping: false, registered: false, versionWarned: false, caps: null as string[] | null, gateUntil: 0, downSince: 0, status: "" as string, chat: "", role: "worker" as CapRole };
+const S = { base: DEFAULT_URL, token: "", session: "", busy: false, turnId: "", late: null as string | null, alive: true, looping: false, registered: false, versionWarned: false, caps: null as string[] | null, gateUntil: 0, downSince: 0, status: "" as string, chat: "", role: "worker" as CapRole, main: "" };
 /** Only these end reasons mean the process is going away; anything else (clear, resume, ...) keeps the agent and its poll loop. */
 const FINAL_END = new Set(["prompt_input_exit", "logout", "other"]);
 async function api($: $, method: string, path: string, body?: Json) {
@@ -545,6 +545,7 @@ async function hello($: $): Promise<boolean> {
   if (!S.versionWarned && olderThan(String(ver.version ?? ""), MIN_VERSION)) { S.versionWarned = true; $.ui.log(`agentnet: Claude Code ${ver.version} is older than ${MIN_VERSION}. Use ${MIN_VERSION} or later (${RECOMMENDED_VERSION}+ recommended); tools and messages may not work.`); }
   if (!h.ok) { status($, `agentnet: hello failed (${h.status || "no service"})`); return false; }
   LINES.on = h.json?.lines === true;
+  S.main = typeof h.json?.main_checkout === "string" ? h.json.main_checkout : "";
   if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
@@ -662,6 +663,51 @@ export function killGate(tool: string, ev: Json): string | null {
   if (KILL_BY_NAME.some((re) => re.test(cmd))) return KILL_DENY;
   return tmuxKill(cmd) ? TMUX_DENY : null;
 }
+/** The files a shell command writes by redirect or `sed -i`, as absolute paths. A path with an unknown variable is not judged.
+ *  ponytail: reads quotes, heredocs and `cd`, not a whole shell (tee, cp, mv, a script file get through); a real fence is a sandbox. */
+export function shellWrites(cmd: string, cwd: string, home: string): string[] {
+  let end = "";
+  const text = cmd.split("\n").filter((line) => { // a heredoc body is data, not commands
+    if (end) { if (line.trim() === end) end = ""; return false; }
+    end = /(?<!<)<<-?\s*\\?["']?([A-Za-z_]\w*)/.exec(line)?.[1] ?? "";
+    return true;
+  }).join("\n").replace(/\\\n/g, "");
+  const out: string[] = [];
+  let dir: string | null = cwd, words: string[] = [], redirect = false;
+  const abs = (w: string) => { const p = w.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home); return p.includes("$") || p.includes("`") ? null : p.startsWith("/") ? norm(p) : dir ? norm(`${dir}/${p}`) : null; };
+  const write = (w: string) => { const p = abs(w); if (p) out.push(p); };
+  const close = () => {
+    const at = words.findIndex((w) => !/^\w+=/.test(w)), name = (words[at] ?? "").split("/").pop(), args = words.slice(at + 1);
+    if (name === "cd") dir = abs(args[0] ?? home);
+    if ((name === "sed" || name === "gsed") && args.some((a) => /^(-[a-zA-Z]*i|--in-place)/.test(a))) {
+      const files = args.filter((a, i) => a && !a.startsWith("-") && !/^-[a-zA-Z]*[ef]$/.test(args[i - 1] ?? ""));
+      if (!args.some((a) => /^-[a-zA-Z]*[ef]$/.test(a))) files.shift(); // the first plain word is the script
+      files.forEach(write);
+    }
+    words = []; redirect = false;
+  };
+  for (const [t] of text.matchAll(/\d*>&\d*-?|&?>>?\|?|[;\n|&()<]|(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;|&()<>'"\\])+/g)) {
+    if (/^\d*>&/.test(t)) continue; // 2>&1 writes no file
+    if (t.includes(">") && /^&?>>?\|?$/.test(t)) redirect = true;
+    else if (/^[;\n|&()<]$/.test(t)) close();
+    else {
+      const w = t.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g, (_m, a, b, c) => a ?? b ?? c);
+      if (redirect) { write(w); redirect = false; } else if (!/^\d+$/.test(w)) words.push(w);
+    }
+  }
+  close();
+  return out;
+}
+export const CHECKOUT_DENY = (main: string, path: string) => `agentnet: refused: ${path} is in the main checkout ${main}. A spawned agent never writes there. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and write the same file under it.`;
+/** Null when the call may run, else the reason: a file tool or a shell write on a path inside `main` (G685).
+ *  The service names `main` in hello, for spawned agents only. Worktrees under .claude/worktrees pass. Lexical: no realpath. */
+export function checkoutGate(tool: string, ev: Json, main: string, cwd: string, home: string): string | null {
+  if (!main) return null;
+  const file = tool === "Edit" || tool === "Write" ? ev.file_path : tool === "NotebookEdit" ? ev.notebook_path : null;
+  const paths = tool === "Bash" ? shellWrites(String(ev.command ?? ""), cwd, home) : typeof file === "string" ? [norm(file.startsWith("/") ? file : `${cwd}/${file}`)] : [];
+  const root = norm(main), hit = paths.find((p) => (p === root || p.startsWith(root + "/")) && !p.startsWith(root + "/.claude/worktrees/"));
+  return hit ? CHECKOUT_DENY(root, hit) : null;
+}
 const ASK_TOOL = "AskUserQuestion";
 const ASK_DENY = "agentnet: the owner reads you in the agentnet chat, where this picker never shows. Ask in plain text instead; for a choice, reply with a ```ui block of {\"type\":\"choices\",\"options\":[...]} so the owner gets buttons.";
 /** A session that agentnet did not start (a terminal claude with this plugin loaded) joins with the owner's local credential:
@@ -748,6 +794,10 @@ export const register: Register = (on) => {
     if (!ev.agentId) S.late = null; // a step after the append: the model has the delivery in front of it
     if (S.token && e.tool === ASK_TOOL) return { deny: ASK_DENY };
     if (S.token) { const why = killGate(String(e.tool), ev); if (why) return { deny: why }; } // sub-agents too: their kills reach the same processes
+    if (S.token && S.main && ["Edit", "Write", "NotebookEdit", "Bash"].includes(String(e.tool))) { // sub-agents too
+      const why = checkoutGate(String(e.tool), ev, S.main, await $.session.cwd().catch(() => ""), (await $.env.get("HOME").catch(() => null)) ?? "");
+      if (why) return { deny: why };
+    }
     if (SCAN.on && S.token && !ev.agentId) { const why = scanGate(String(e.tool), ev, SCAN.roots, SCAN.home); if (why) return { deny: why }; }
     // Work gate (docs/task-discipline.md): the service says no while this agent has no plan. The agentnet tools, ToolSearch and the tools that only read
     // (the agent must be able to read its brief to write the plan) are never asked; a service that does not answer lets the call through.

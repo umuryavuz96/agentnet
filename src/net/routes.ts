@@ -64,7 +64,7 @@ import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFie
 import { activateLine, bootSection, eligible, forkLine, pickLine, retireLine, onSpawn, readLine, type Who } from "./lines";
 import { chatGuide } from "./chatGuide";
 import { gitRun, recordOwned } from "./owned";
-import { applyCopy, copyWorktree, editsCode, lineName, type CopyPlan } from "./copies";
+import { applyCopy, copyWorktree, editsCode, lineName, repoOf, type CopyPlan } from "./copies";
 
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 const token = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -444,6 +444,8 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (c.req.method === "POST" && /\/(events|send|tasks|report|plan|steps|done|drop|links|tool-image|artifacts)$/.test(c.req.path) && !isDirector(a) && !rateOk(a.id)) return problem(c, 429, "Too Many Requests", "agentnet: over 300 writes a minute");
     await next();
   });
+  // The checkout this service runs from (G685): its main checkout, also when it runs from a linked worktree. Null outside git.
+  let mainCheckout: string | null | undefined;
   r.post("/hello", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c), now = Date.now(), prev = get(a.id);
     const session = typeof b.session === "string" ? b.session : null;
@@ -460,7 +462,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
-    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
+    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
