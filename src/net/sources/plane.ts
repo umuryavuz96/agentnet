@@ -20,10 +20,12 @@ function settings() {
 type Settings = NonNullable<ReturnType<typeof settings>>;
 
 let ca: string[] | undefined;
-async function get(s: Settings, path: string): Promise<any> {
+/** `gone`: what a 404 answers; without it a 404 throws like any other failure. */
+async function get(s: Settings, path: string, gone?: false): Promise<any> {
   ca ??= [...getCACertificates("default"), ...getCACertificates("system")];
   // no redirects: the key goes to the configured site only
   const r = await fetch(`${s.base}/api/v1/workspaces/${s.ws}/${path}`, { headers: { "X-API-Key": s.key }, redirect: "error", signal: AbortSignal.timeout(3_000), tls: { ca } } as RequestInit);
+  if (r.status === 404 && gone === false) return gone;
   if (!r.ok) throw new Error(`the tracker answered ${r.status}`);
   return r.json();
 }
@@ -46,10 +48,11 @@ export const planeSource: Source = {
     const projects = rows(await get(s, "projects/?per_page=100").catch(() => []));
     return { host: s.host, keys: Object.fromEntries(projects.flatMap((p) => (/^[A-Z][A-Z0-9]{1,9}$/.test(p?.identifier) ? [[p.identifier as string, browse]] : []))) };
   },
-  async card(read): Promise<Card | null> {
+  async card(read): Promise<Card | null | false> {
     const s = settings();
     if (!s || read.host !== s.host || read.ws !== s.ws) return null;
-    const issue = await get(s, `issues/${read.key}/`);
+    const issue = await get(s, `issues/${read.key}/`, false);
+    if (issue === false) return false;
     const at = `projects/${encodeURIComponent(issue.project)}`;
     const [states, members, comments] = await Promise.all([get(s, `${at}/states/`), get(s, "members/"), get(s, `${at}/issues/${encodeURIComponent(issue.id)}/comments/`)]);
     const who = new Map(rows(members).map((m) => [m.id, nameOf(m)]));

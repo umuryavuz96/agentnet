@@ -158,8 +158,10 @@ export function linkCard(kind: "ticket" | "issue", id: string, title: string, hr
 
 /** The same card with what an agent's MCP server read about the thing: its title, status and owner. */
 export function withCard(card: LinkCard, meta: LinkMeta | undefined, href: string): LinkCard {
-  if (!meta?.mcp) return card;
   const link = knownLink(href), kind = link?.kind;
+  // the "Opens on" line gives way to the source's word that there is no such ticket
+  if (meta?.missing && kind === "ticket" && card.line) return { ...card, line: "Ticket not found" };
+  if (!meta?.mcp) return card;
   const def = link?.provider ? providerById(link.provider) : undefined;
   const label = def?.ownerLabel || "Owner";
   // the words a richer card adds, in the order a reader looks for them; a row the card has no word for is left out

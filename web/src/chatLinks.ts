@@ -22,7 +22,7 @@ export interface KnownLink {
 }
 /** What the service read about a link: a page's title and icon, or a pull request's title. `mcp`: a card an agent's MCP
  *  server read, which names the thing itself and may say its status and owner. */
-export interface LinkMeta extends Partial<Omit<Card, "title">> { title?: string; icon?: string; mcp?: boolean }
+export interface LinkMeta extends Partial<Omit<Card, "title">> { title?: string; icon?: string; mcp?: boolean; /** a source says that it has no such thing */ missing?: boolean }
 
 /** The address the page asks for a person's picture: the service's own copy, never the third-party host (src/net/avatars.ts). */
 /** True for the address `avatarSrc` makes: the service's own picture route and nothing else (md.ts lets only this src through). */

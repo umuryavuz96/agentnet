@@ -16,6 +16,12 @@ const { itemOf } = await import("../../../plugin/hooks/links");
 const { parseLink } = await import("../../../plugin/hooks/providers");
 await import("../routes"); // first of the net modules, as the other tests do: no import cycle
 const lc = await import("../linkCards");
+const { Hono } = await import("hono");
+const { linkRoutes } = await import("../linkMeta");
+/** What the page gets for an address (GET /agentnet/link); the page preview reads nothing. */
+const api = new Hono<any>();
+linkRoutes(api, async () => ({}));
+const answer = async (url: string) => (await api.request(`/agentnet/link?url=${encodeURIComponent(url)}`)).json();
 
 const LINK = "https://plane.example.com/acme/browse/ABC-7";
 const asked: { url: string; key: string | null }[] = [];
@@ -34,6 +40,7 @@ const real = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input)), path = url.pathname.replace("/api/v1/workspaces/acme/", "");
   asked.push({ url: String(input), key: new Headers(init?.headers).get("X-API-Key") });
+  if (path === "issues/ABC-500/") return new Response("no", { status: 500 });
   return path in answers ? Response.json(answers[path]) : new Response("no", { status: 404 });
 }) as typeof fetch;
 afterAll(() => { globalThis.fetch = real; if (was === undefined) delete process.env.AGENTNET_PLANE_ENV; else process.env.AGENTNET_PLANE_ENV = was; });
@@ -71,5 +78,18 @@ describe("a self-hosted tracker", () => {
     expect(await lc.linkCardFor("https://plane.example.com/other/browse/ABC-7")).toBeNull();
     expect(asked).toEqual([]);
     expect(await lc.linkCardFor("https://plane.example.com/acme/browse/ABC-404")).toBeNull();
+  });
+  test("a ticket the tracker does not have is answered as missing, also after a restart", async () => {
+    await lc.linkSites();
+    const gone = "https://plane.example.com/acme/browse/ABC-404";
+    expect(await answer(gone)).toMatchObject({ missing: true });
+    lc.linksRestart(); await lc.linkSites(); asked.length = 0;
+    expect(await answer(gone)).toMatchObject({ missing: true });
+    expect(asked.filter((a) => a.url.includes("issues/"))).toEqual([]);
+  });
+  test("any other failure is not 'missing'", async () => {
+    await lc.linkSites();
+    expect((await answer("https://plane.example.com/acme/browse/ABC-500")).missing).toBeUndefined();
+    expect((await answer("https://plane.example.com/other/browse/ABC-7")).missing).toBeUndefined();
   });
 });

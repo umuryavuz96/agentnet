@@ -164,6 +164,11 @@ describe("a self-hosted tracker the service names", () => {
     }
   });
 
+  test("the hover card of a ticket the source does not have says so; any other miss says where it opens", () => {
+    const href = `${BASE}ABC-99999`, bare = linkCard("ticket", "ABC-99999", "", href);
+    expect(withCard(bare, { missing: true }, href).line).toBe("Ticket not found");
+    expect(withCard(bare, {}, href).line).toStartWith("Opens on ");
+  });
   test("the hover card shows state, priority, assignee and the last comment, and says when nobody holds it", () => {
     const meta = { title: "Ship the card", status: "In Progress", priority: "High", owner: "Sam Doe", comment: "Built and tested.", commentBy: "robo", mcp: true };
     const card = withCard(linkCard("ticket", "ABC-7", "", `${BASE}ABC-7`), meta, `${BASE}ABC-7`);
