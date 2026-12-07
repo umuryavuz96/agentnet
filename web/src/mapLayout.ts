@@ -69,11 +69,13 @@ export function clean(pts: Pt[]): Pt[] {
   return p.filter((q, i) => i === 0 || i === p.length - 1 || !((p[i - 1][0] === q[0] && q[0] === p[i + 1][0]) || (p[i - 1][1] === q[1] && q[1] === p[i + 1][1])));
 }
 
-export interface Team { id: string; root: LNode }
+/** A team block; `solo` is one agent with no team: a card with its own line to its boss, and no field around it. */
+export interface Team { id: string; root: LNode; solo?: boolean }
 export interface MapOut {
   at: Map<string, Pt>; // top left of every node, stage px
   fields: Map<string, Box>; // each team's field (its cards plus PAD)
   via: Map<string, { x: number; turn: number } | null>; // trunk gutter per team
+  heads: Map<string, string>; // each team's top node, where its trunk ends
   w: number; h: number;
 }
 /** The whole map: the director on top, team blocks packed in rows under it. `aspect` is the pane's width / height; `narrow`
@@ -95,13 +97,13 @@ export function layoutMap(dir: LNode | null, teams: Team[], aspect: number, narr
   const widths = narrow ? [0] : [...new Set(blocks.map((_, i) => blocks.slice(0, i + 1).reduce((a, b, j) => a + b.w + (j ? BLOCK_GAP : 0), 0)))];
   let best = pack(widths[0] ?? 0), score = -1;
   for (const rw of widths) { const p = pack(rw), s = Math.min(aspect / p.w, 1 / p.h); if (s > score + 1e-9) { best = p; score = s; } }
-  const W = up(best.w), at = new Map<string, Pt>(), fields = new Map<string, Box>(), via = new Map<string, { x: number; turn: number } | null>();
+  const W = up(best.w), at = new Map<string, Pt>(), fields = new Map<string, Box>(), via = new Map<string, { x: number; turn: number } | null>(), heads = new Map<string, string>();
   if (dir) at.set(dir.id, [up((W - dir.w) / 2 - GRID / 2), 0]);
   let y = top; const placed: Box[][] = [];
   best.rows.forEach((r, ri) => {
     let x = up((W - r.w) / 2 - GRID / 2); const here: Box[] = [];
     for (const b of r.items) {
-      const f = { x, y, w: b.w, h: b.h }; fields.set(b.t.id, f); here.push(f);
+      const f = { x, y, w: b.w, h: b.h }; if (!b.t.solo) fields.set(b.t.id, f); heads.set(b.t.id, b.t.root.id); here.push(f);
       for (const [id, [px, py]] of b.s.at) at.set(id, [x + PAD + px, y + PAD + py]);
       if (ri > 0) {
         // a gutter clear of every block above: beside a block, or outside them all
@@ -115,7 +117,7 @@ export function layoutMap(dir: LNode | null, teams: Team[], aspect: number, narr
     }
     placed.push(here); y += r.h + BLOCK_GAP;
   });
-  return { at, fields, via, w: W, h: up(best.h) };
+  return { at, fields, via, heads, w: W, h: up(best.h) };
 }
 
 /** A node as drawn: its box and everything its lines are worked out from. A team's name card also holds the gutter (`vx`)
@@ -126,7 +128,7 @@ export function places(m: MapOut, size: (id: string) => { w: number; h: number; 
   const out = new Map<string, Place>();
   for (const [id, [x, y]] of m.at) { const { w, h, card } = size(id), b = { x, y, w, h }; out.set(id, { ...b, bus: busY(y + h) - y - h, mid: midOf({ ...b, w: card ?? w }), vx: 0, vy: 0 }); }
   const d = dir ? out.get(dir) : undefined;
-  for (const [team, v] of m.via) { const t = out.get("rg:" + team); if (t) { t.vx = v?.x ?? t.x + t.mid; t.vy = v?.turn ?? (d ? busOf(d) : 0); } }
+  for (const [team, v] of m.via) { const t = out.get(m.heads.get(team) ?? "rg:" + team); if (t) { t.vx = v?.x ?? t.x + t.mid; t.vy = v?.turn ?? (d ? busOf(d) : 0); } }
   for (const [id, f] of m.fields) out.set("f:" + id, { ...f, bus: 0, mid: 0, vx: 0, vy: 0 });
   return out;
 }
@@ -137,4 +139,19 @@ export function lerpPlace(a: Place, b: Place, e: number): Place {
   const p = { ...b };
   for (const k of KEYS) p[k] = a[k] + (b[k] - a[k]) * e;
   return p;
+}
+
+/** A fold or unfold of card `pin` keeps every other card where it is: a card the map already placed keeps its place (with the new size), a card
+ *  that comes in is placed as the layout has it, moved by what moved `pin`, so the folded card stays put. */
+export function pinPlaces(next: Map<string, Place>, now: ReadonlyMap<string, Place>, pin: string): Map<string, Place> {
+  const held = now.get(pin), at = next.get(pin), dx = held && at ? held.x - at.x : 0, dy = held && at ? held.y - at.y : 0;
+  const out = new Map<string, Place>();
+  for (const [id, p] of next) { const o = now.get(id); out.set(id, o ? { ...o, w: p.w, h: p.h } : { ...p, x: p.x + dx, y: p.y + dy, vx: p.vx + dx, vy: p.vy + dy }); }
+  return out;
+}
+
+/** The camera that puts the middle of `card` (stage px) on the middle of `area` (map pane px) at zoom `k`: a tapped card in
+ *  the part of the map that the chat leaves free (owner 12012). Only the camera moves; no place changes. */
+export function focusView(card: Box, k: number, area: { left: number; right: number; top: number; bottom: number }): { x: number; y: number; k: number } {
+  return { k, x: (area.left + area.right) / 2 - (card.x + card.w / 2) * k, y: (area.top + area.bottom) / 2 - (card.y + card.h / 2) * k };
 }

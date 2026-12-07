@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# spawn-agent.sh <name|@role> [--project DIR] [--model ID] [--brain NAME] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--boss NAME]
-#                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--account ID] [--standing] [--print-boot] [--permission-mode MODE]
+# spawn-agent.sh <name|@role> [--project DIR] [--model ID] [--brain NAME] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--goal-id G<n>] [--boss NAME]
+#                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--account ID] [--standing] [--print-boot] [--permission-mode MODE] [--lead] [--lead-type T] [--product DIR] [--copy-of NAME] [--edits-code yes|no]
 # agentnet's spawner. Registers the agent with agentnet (POST /agentnet/spawn -> 0600 token file), then starts
 # claude in a DETACHED tmux session agentnet-<name> with --plugin-dir plugin. Brain + house rules go in via
 # --append-system-prompt-file. The brain is --brain, else the service maps the role to one (AGENTNET_BRAINS_DIR, default ~/.agents/brains;
@@ -31,6 +31,7 @@ while [ $# -gt 0 ]; do
     --boot-prompt) PROMPT="${2?--boot-prompt needs a text}"; shift 2 ;;
     --job) JOB="${2:?--job needs a text}"; shift 2 ;;
     --goal) GOAL="${2:?--goal needs a text}"; shift 2 ;;   # what done looks like (8+ chars); the service refuses a new agent without one
+    --goal-id) GOAL_ID="${2:?--goal-id needs G<n>}"; shift 2 ;;   # the goal this job is for (agentnet goal new makes one); the service refuses a job without one when the goal ledger is on
     --boss) BOSS="${2:?--boss needs a name}"; shift 2 ;;
     --brief) BRIEF="${2:?--brief needs a file}"; shift 2 ;;
     --max-steps) MAX_STEPS="${2:?--max-steps needs a number}"; shift 2 ;;
@@ -44,6 +45,11 @@ while [ $# -gt 0 ]; do
     --print-boot) PRINT_BOOT=1; WAIT=0; shift ;;   # print the boot script and stop before tmux (tests, checks); the agent stays registered
     --ready-timeout) READY_TIMEOUT="${2:?needs seconds}"; shift 2 ;;
     --team) TEAM="${2:?--team needs a team id}"; shift 2 ;;   # agentnet team id: the server adds the agent as a member (unknown id is ignored there)
+    --lead) LEAD=1; shift ;;   # lead layer (docs/plans/lead-layer-spec-2026-12-06.md): the agent is a lead (or a lead copy)
+    --lead-type) LEAD_TYPE="${2:?--lead-type needs a type}"; shift 2 ;;   # a lead type of hierarchy.json
+    --product) PRODUCT="${2:?--product needs a path}"; shift 2 ;;   # the repo a lead leads
+    --copy-of) COPY_OF="${2:?--copy-of needs a name}"; shift 2 ;;   # start a copy <name>-c<k> of a live agent (src/net/copies.ts)
+    --edits-code) EDITS_CODE="${2:?--edits-code needs yes or no}"; shift 2 ;;   # a copy that edits code gets its own worktree when another copy edits code in the repo
     *) die "unknown option: $1" ;;
   esac
 done
@@ -86,12 +92,13 @@ fi
 URL="${AGENTNET_URL:-http://127.0.0.1:${AGENTNET_PORT:-3096}/api/v1/agentnet}"
 MOD="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin" && pwd)}"
 [ -f "$MOD/.claude-plugin/plugin.json" ] || die "agentnet mod not found at $MOD"
-AUTH=(); if [ -n "${AGENTNET_ROOT_TOKEN_FILE:-}" ] && [ -r "$AGENTNET_ROOT_TOKEN_FILE" ]; then AUTH=(-H "Authorization: Bearer $(cat "$AGENTNET_ROOT_TOKEN_FILE")"); fi
+KEYF="${AGENTNET_ROOT_TOKEN_FILE:-${AGENTNET_TOKEN_FILE:-}}"
+AUTH=(); if [ -n "$KEYF" ] && [ -r "$KEYF" ]; then AUTH=(-H "Authorization: Bearer $(cat "$KEYF")"); fi
 [ -n "$JOB" ] || JOB="${PROMPT:0:160}"
 [ -n "$JOB" ] || JOB="(no job given)"
 
 # Register with agentnet
-BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "" "" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE")"
+BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None,"goal_id":a[21] or None,**({"lead":True} if a[22]=="1" else {}),"lead_type":a[23] or None,"product":a[24] or None,"copy_of":a[25] or None,**({"edits_code":a[26]=="yes"} if a[26] in ("yes","no") else {})}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "" "" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE" "${GOAL_ID:-}" "${LEAD:-}" "${LEAD_TYPE:-}" "${PRODUCT:-}" "${COPY_OF:-}" "${EDITS_CODE:-}")"
 # -m 30: the service reads the size of the job before it answers (complexity.timeout_s, 25 s at most)
 RESP="$(curl -s -m 30 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/spawn" -d "$BODY")" \
   || die "service not answering at $URL (is agentnet running? try: agentnet status)"
@@ -114,6 +121,9 @@ echo "spawn-agent: name=$NAME brain=${BRAIN:-none}" >&2
 BRAIN_TEXT="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("brain_text") or "")' 2>/dev/null || true)"
 # A workspace soul starts in its own repo when the caller gave no --project.
 if [ "$PROJECT_SET" = 0 ] && [ "$RPROJECT" != "-" ] && [ -d "$RPROJECT" ]; then PROJECT="$RPROJECT"; fi
+# A copy that edits code next to another copy got its own worktree (src/net/copies.ts): it starts there.
+RWT="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("worktree") or "")' 2>/dev/null || true)"
+if [ -n "$RWT" ] && [ -d "$RWT" ]; then PROJECT="$RWT"; echo "spawn-agent: own worktree $RWT" >&2; fi
 echo "spawn-agent: registered '$NAME' (boss $BOSS), token file $TOKEN_FILE" >&2
 printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys
 r=json.load(sys.stdin); n=r.get("plan_steps") or 0; b=sys.argv[1]
@@ -127,9 +137,9 @@ SOUL_DIR="$AN_HOME/souls"; [ -d "$SOUL_DIR" ] || SOUL_DIR="$AN_HOME/run/souls"  
 mkdir -p "$SOUL_DIR"
 SOUL_FILE="$SOUL_DIR/agentnet-$NAME.md"
 MANUAL="$MOD/AGENTNET-MANUAL.md"; [ -f "$MANUAL" ] || die "agentnet manual not found at $MANUAL (run: bun scripts/sync-capabilities.ts)"
-BRAIN_TEXT="$BRAIN_TEXT" /usr/bin/env python3 - "$ARS" "$SOUL" "$NAME" "$SOUL_FILE" "${AGENTNET_HOME:-$HOME/.local/share/agentnet}/workspace" "$MANUAL" <<'PYS' || true
+BRAIN_TEXT="$BRAIN_TEXT" LOCAL_BRAIN="$BRAIN" /usr/bin/env python3 - "$ARS" "$SOUL" "$NAME" "$SOUL_FILE" "${AGENTNET_HOME:-$HOME/.local/share/agentnet}/workspace" "$MANUAL" "$AN_HOME/local" "$ROLE" "${LEAD:+lead}" <<'PYS' || true
 import json, os, re, sys
-ars, sid, name, out, wsd, manual = sys.argv[1:7]
+ars, sid, name, out, wsd, manual, localdir, lrole, lkind = sys.argv[1:10]
 brain = os.environ.get("BRAIN_TEXT", "").strip()
 head = (brain + "\n\n---\n") if brain else ""
 if sid and not sid.startswith("ws/"): sid = ""  # the soul catalog is switched off; only a repo's own workspace soul still loads
@@ -163,6 +173,26 @@ rules = ("# House rules" + (" (these come AFTER the brain and WIN over it)" if h
 # The Writing rule has one source (WRITING_RULES in src/core/capabilities.ts); the manual carries it as its "## Writing" section.
 m = re.search(r"^## Writing\n.*?(?=^## |\Z)", open(manual).read(), re.S | re.M)
 if m: rules += "\n" + m.group(0).strip() + "\n"
+# The local layer (G539): $AGENTNET_HOME/local/*.md, machine-only text, name order. Optional frontmatter `roles:` / `brains:` lists limit a file.
+# Same rules as plugin/hooks/locallayer.ts. No dir or no match adds nothing.
+def lst(v): return [x.strip().strip("\"'") for x in v.strip().strip("[]").split(",") if x.strip()]
+local = []
+try:
+    mine_roles = [x for x in (lrole, lkind or "worker") if x]; mine_brains = [b for b in (os.environ.get("LOCAL_BRAIN", ""), os.environ.get("LOCAL_BRAIN", "").split("@")[0]) if b]
+    for fn in sorted(os.listdir(localdir)):
+        if not fn.endswith(".md"): continue
+        t = open(os.path.join(localdir, fn), errors="replace").read(); roles = []; brains = []
+        m = re.match(r"---\n(.*?)\n---\n?", t, re.S)
+        if m:
+            t = t[m.end():]
+            for ln in m.group(1).split("\n"):
+                k = re.match(r"(roles|brains):\s*(.*)$", ln.strip())
+                if k: (roles if k.group(1) == "roles" else brains).extend(lst(k.group(2)))
+        if t.strip() and (not roles or set(roles) & set(mine_roles)) and (not brains or set(brains) & set(mine_brains)): local.append(t.strip())
+except OSError: pass
+if local:
+    rules += "\n# Local setup (this machine only)\n\n" + "\n\n".join(local) + "\n"
+    print(f"spawn-agent: local layer: {len(local)} file(s) from {localdir}", file=sys.stderr)
 open(out, "w").write(head + rules)
 PYS
 [ -f "$SOUL_FILE" ] || die "could not write $SOUL_FILE"
@@ -185,9 +215,20 @@ fi
 
 # Boot prompt: the plan rule appended
 FIRST="You are $NAME on the agentnet (boss: $BOSS). Before your first reply, read $MANUAL whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports."
+# The goals the job serves (the service answers goal_ids; an older service sends none, then the --goal-id flag): the second line of the boot prompt
+# is the command that reads them, so the agent knows the owner's words and the earlier decisions before it reads code.
+GOAL_IDS="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(" ".join(str(n) for n in json.load(sys.stdin).get("goal_ids") or []))' 2>/dev/null || true)"
+[ -n "$GOAL_IDS" ] || { GOAL_IDS="${GOAL_ID:-}"; GOAL_IDS="${GOAL_IDS#[Gg]}"; }   # two steps: bash 5 with set -u refuses ${unset#pat}
+if [ -n "$GOAL_IDS" ]; then
+  GCMDS="" GCMDS2=""
+  for g in $GOAL_IDS; do GCMDS="$GCMDS${GCMDS:+, }\`agentnet context G$g\`"; GCMDS2="$GCMDS2${GCMDS2:+, }\`\$AGENTNET_BIN context G$g\`"; done
+  FIRST="$FIRST
+Your first action: run $GCMDS (as $GCMDS2): the owner's words, the decisions of earlier jobs, the features and the designs of your goal. Do this before you read any code. Then query a part with \`agentnet context G<n> <owner|decisions|features|designs|jobs>\`."
+fi
 if [ -n "$PROMPT$TASK" ]; then
   FIRST="$FIRST
-$PROMPT$TASK PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job."
+$PROMPT$TASK PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.
+Before you start, query \`agentnet context\` (run it as \`\$AGENTNET_BIN context\`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it."
 fi
 
 # Past trails for the new work (FTS5 notes + Entire + cass), appended only when a hit clears the bar; logged server-side.
@@ -203,7 +244,7 @@ $TRAILS"; echo "spawn-agent: appended past trails to the boot prompt" >&2; fi
 fi
 
 # The last run of this name left a handover (finish.ts): fetched on every spawn, with or without a boot prompt or trails, after them.
-# With AGENTNET_LINES=1 the same answer carries the line block (step 8a: rules, lessons, last upgrades, the ask for one upgrade).
+# With AGENTNET_LINES=1 the same answer carries the line block (step 8a: rules and lessons).
 HJSON="$(curl -s -m 6 ${AUTH[@]+"${AUTH[@]}"} "$URL/agents/$NAME/handover" 2>/dev/null || true)"
 HANDOVER="$(printf '%s' "$HJSON" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("text") or "")' 2>/dev/null || true)"
 LINEBLOCK="$(printf '%s' "$HJSON" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("lines") or "")' 2>/dev/null || true)"

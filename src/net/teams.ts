@@ -3,17 +3,18 @@
 // (team_members.left_at), so a later agent that reuses the name never inherits the seat. The lead is a member while it is live.
 import { db } from "../core/db";
 import { ensureSchema } from "./store";
+import { hierarchyConfig } from "./hierarchy";
 
 export const TEAM_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
-export interface Team { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created: number; state: "active" | "archived"; members: string[]; /** names that left (despawned): history only, never counted */ past: string[] }
+export interface Team { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created: number; state: "active" | "archived"; /** the product team of a sub-team (hierarchy doc 5) */ parent_id: string | null; members: string[]; /** names that left (despawned): history only, never counted */ past: string[] }
 export interface TeamTask { id: number; team: string; text: string; owner: string | null; status: "pending" | "in_progress" | "done"; created: number; updated: number }
-interface TRow { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created_at: number; state: string }
+interface TRow { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created_at: number; state: string; parent_id?: string | null }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 const names = (id: string, left: boolean) => (db().query(`SELECT agent FROM team_members WHERE team_id = ? AND left_at IS ${left ? "NOT " : ""}NULL ORDER BY added_at, agent`).all(id) as { agent: string }[]).map((r) => r.agent);
 const members = (id: string) => names(id, false);
-const toTeam = (r: TRow): Team => ({ id: r.id, name: r.name, goal: r.goal, lead: r.lead, project: r.project, created: r.created_at, state: r.state === "archived" ? "archived" : "active", members: members(r.id), past: names(r.id, true) });
+const toTeam = (r: TRow): Team => ({ id: r.id, name: r.name, goal: r.goal, lead: r.lead, project: r.project, created: r.created_at, state: r.state === "archived" ? "archived" : "active", parent_id: r.parent_id ?? null, members: members(r.id), past: names(r.id, true) });
 
 /** Last known boss of each member, from its newest agents row (despawned rows keep their boss), so a retired member stays under its boss in the crew tree. */
 export function memberBosses(id: string): Record<string, string | null> {
@@ -29,14 +30,23 @@ export const GOAL_MIN = 8, GOAL_MSG = "goal is required: what does done look lik
 export const goalRequired = () => process.env.AGENTNET_REQUIRE_GOAL !== "0";
 /** Null when fine, else the 422 detail. */
 export const goalError = (g: unknown): string | null => (!goalRequired() || (typeof g === "string" && g.trim().length >= GOAL_MIN) ? null : GOAL_MSG);
-export interface TeamInput { name: string; goal?: string; lead?: string; project?: string; members?: string[]; id?: string }
+/** A team always has a lead: the one agent that hangs from the team's boss, while the members report to it. */
+export const LEAD_MSG = "a team needs a lead: give the name of a live agent as lead";
+export interface TeamInput { name: string; goal?: string; lead?: string; project?: string; members?: string[]; id?: string; /** the product team this sub-team belongs to */ parent?: string }
 export function createTeam(i: TeamInput, now = Date.now()): Team {
   ensureSchema();
   const name = i.name.trim(); if (!name || name.length > 60) throw new Error("name is required (max 60 characters)");
   const id = i.id ?? slug(name); if (!TEAM_ID.test(id)) throw new Error("team id must match ^[a-z0-9][a-z0-9-]{1,39}$");
   if (getTeam(id)) throw new Error(`team ${id} exists already`);
-  if (i.lead && !NAME_RE.test(i.lead)) throw new Error("lead must be an agent name");
-  db().run("INSERT INTO teams (id, name, goal, lead, project, created_at) VALUES (?, ?, ?, ?, ?, ?)", [id, name, i.goal?.slice(0, 500) ?? null, i.lead ?? null, i.project ?? null, now]);
+  if (!i.lead) throw new Error(LEAD_MSG);
+  if (!NAME_RE.test(i.lead)) throw new Error("lead must be an agent name");
+  if (i.parent) { // the depth rule: a team may hold many sub-teams; the chain of parents never passes max_team_depth
+    let p = getTeam(i.parent), depth = 2; if (!p) throw new Error(`no parent team ${i.parent}`);
+    while (p.parent_id && depth <= 9) { const up = getTeam(p.parent_id); if (!up) break; p = up; depth++; }
+    const max = hierarchyConfig().max_team_depth;
+    if (depth > max) throw new Error(`max_team_depth ${max}: ${i.parent} is a sub-team, and a sub-team holds no team`);
+  }
+  db().run("INSERT INTO teams (id, name, goal, lead, project, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, name, i.goal?.slice(0, 500) ?? null, i.lead ?? null, i.project ?? null, now, i.parent ?? null]);
   for (const m of new Set([...(i.lead ? [i.lead] : []), ...(i.members ?? [])])) if (NAME_RE.test(m)) addMember(id, m, now);
   return getTeam(id)!;
 }
@@ -44,6 +54,7 @@ export function updateTeam(id: string, p: { name?: string; goal?: string | null;
   const t = getTeam(id); if (!t) return null;
   const name = p.name?.trim() || t.name, goal = p.goal === undefined ? t.goal : p.goal?.slice(0, 500) ?? null, lead = p.lead === undefined ? t.lead : p.lead, project = p.project === undefined ? t.project : p.project;
   if (lead && !NAME_RE.test(lead)) throw new Error("lead must be an agent name");
+  if (!lead && t.members.length) throw new Error(LEAD_MSG); // a lead is replaced, never cleared, while members remain
   db().run("UPDATE teams SET name = ?, goal = ?, lead = ?, project = ? WHERE id = ?", [name, goal, lead, project, id]);
   if (lead) addMember(id, lead);
   return getTeam(id);
@@ -68,8 +79,10 @@ export function sameTeam(a: string, b: string): boolean {
   ensureSchema();
   return !!db().query("SELECT 1 FROM team_members x JOIN team_members y ON y.team_id = x.team_id JOIN teams t ON t.id = x.team_id WHERE x.agent = ? AND y.agent = ? AND x.left_at IS NULL AND y.left_at IS NULL AND t.state = 'active' LIMIT 1").get(a, b);
 }
-const liveAgent = (name: string) => !!db().query("SELECT 1 FROM agents WHERE name = ? AND archived_at IS NULL").get(name);
+export const liveAgent = (name: string) => !!db().query("SELECT 1 FROM agents WHERE name = ? AND archived_at IS NULL").get(name);
 const everAgent = (name: string) => !!db().query("SELECT 1 FROM agents WHERE name = ?").get(name);
+/** A name that had an agent and has none live now. A name never spawned is not gone. */
+export const goneAgent = (name: string) => everAgent(name) && !liveAgent(name);
 type Director = (name: string) => boolean;
 /** Archive the active team when no live member is left (an unarchived agent row counts as live, so channel bots keep their team open;
  *  `isDirector` names the director, which is always live and so never keeps a team open alone). Returns whether it was archived. */

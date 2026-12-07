@@ -3,19 +3,19 @@ import type { Page } from "../../router";
 import type { IconName } from "../../ui/icons";
 
 export const GROUPS: readonly { title: string; pages: readonly Page[] }[] = [
-  { title: "Network", pages: ["agents", "activity", "search"] },
+  { title: "Network", pages: ["reviews", "agents", "activity", "search"] },
   { title: "Insights", pages: ["usage", "scores", "trails", "lines", "evals"] },
-  { title: "Setup", pages: ["hooks", "routing", "brains"] },
+  { title: "Setup", pages: ["hooks", "routing", "brains", "library"] },
 ];
 
 export const TITLE: Record<Page, string> = {
-  agents: "Agents", works: "Works", usage: "Usage", scores: "Scores", trails: "Trails", lines: "Lines", search: "Search",
-  activity: "Activity", hooks: "Hooks", routing: "Routing", brains: "Brains", evals: "Evals", settings: "Settings",
+  agents: "Agents", reviews: "Reviews", works: "Works", usage: "Usage", scores: "Scores", trails: "Trails", lines: "Lines", search: "Search",
+  activity: "Activity", hooks: "Hooks", routing: "Routing", brains: "Brains", library: "Library", evals: "Evals", settings: "Settings",
 };
 
 export const ICON: Record<Page, IconName> = {
-  agents: "network", works: "clipboard-list", usage: "chart-line", scores: "gauge", trails: "history", lines: "layers", search: "search",
-  activity: "activity", hooks: "zap", routing: "sliders", brains: "cpu", evals: "flask", settings: "settings-2",
+  agents: "network", reviews: "git-pull-request", works: "clipboard-list", usage: "chart-line", scores: "gauge", trails: "history", lines: "layers", search: "search",
+  activity: "activity", hooks: "zap", routing: "sliders", brains: "cpu", library: "library", evals: "flask", settings: "settings-2",
 };
 
 /** The figures the sidebar shows (Sidebar.swift SideFigures). null = not known yet. */

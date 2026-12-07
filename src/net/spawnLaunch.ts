@@ -13,8 +13,10 @@ const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? String(
 export function launchArgs(b: Json): string[] {
   const name = s(b.name) ?? (s(b.role) ? `@${s(b.role)}` : "");
   const flags: [string, string | undefined][] = [["--project", s(b.project)], ["--model", s(b.model)], ["--risk", n(b.risk)], ["--need", s(b.need)], ["--ask", s(b.ask)],
-    ["--job", s(b.job)], ["--goal", s(b.goal)], ["--boss", s(b.boss)], ["--brief", s(b.brief)], ["--max-steps", n(b.max_steps)], ["--team", s(b.team)], ["--permission-mode", s(b.permissionMode)]];
-  return [name, "--no-wait", ...flags.flatMap(([f, v]) => (v ? [f, v] : []))];
+    ["--job", s(b.job)], ["--goal", s(b.goal)], ["--boss", s(b.boss)], ["--brief", s(b.brief)], ["--max-steps", n(b.max_steps)], ["--team", s(b.team)], ["--permission-mode", s(b.permissionMode)],
+    ["--goal-id", s(b.goal_id) ?? (n(b.goal_id) ? `G${n(b.goal_id)}` : undefined)], ["--lead-type", s(b.lead_type)], ["--product", s(b.product)], ["--copy-of", s(b.copy_of)],
+    ["--edits-code", typeof b.edits_code === "boolean" ? (b.edits_code ? "yes" : "no") : undefined]]; // the lead layer fields (lead-layer spec 3.3, 3.4)
+  return [name, "--no-wait", ...flags.flatMap(([f, v]) => (v ? [f, v] : [])), ...(b.lead === true ? ["--lead"] : [])];
 }
 export interface LaunchResult { ok: boolean; output: string }
 export type Runner = (argv: string[], env: Record<string, string>) => Promise<LaunchResult>;
@@ -23,7 +25,7 @@ const run: Runner = async (argv, env) => {
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { ok: code === 0, output: (out + err).trim().split("\n").slice(-20).join("\n").slice(0, 2000) };
 };
-/** Start the agent: the launcher's own answer, so a refusal (reserve mode, bad project) reaches the director as written. */
-export function launchSpawn(b: Json, runner: Runner = run): Promise<LaunchResult> {
-  return runner(launchArgs(b), { AGENTNET_HOME: ROOT, AGENTNET_URL: `http://${HOST}:${PORT}/api/v1/agentnet`, AGENTNET_ROOT_TOKEN_FILE: join(ROOT, "run", "root.token"), AGENTNET_BIN: join(REPO, "bin", "agentnet"), AGENTNET_MOD_DIR: join(REPO, "plugin") });
+/** Start the agent: the launcher's own answer, registered with `tokenFile` (a lead's own) or root's token; so a refusal (reserve mode, bad project) reaches the director as written. */
+export function launchSpawn(b: Json, runner: Runner = run, tokenFile?: string): Promise<LaunchResult> {
+  return runner(launchArgs(b), { AGENTNET_HOME: ROOT, AGENTNET_URL: `http://${HOST}:${PORT}/api/v1/agentnet`, AGENTNET_ROOT_TOKEN_FILE: tokenFile ?? join(ROOT, "run", "root.token"), AGENTNET_BIN: join(REPO, "bin", "agentnet"), AGENTNET_MOD_DIR: join(REPO, "plugin") });
 }

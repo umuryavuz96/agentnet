@@ -11,6 +11,8 @@ import { PAGES, route, toHash, type Page } from "./router";
 import { noteHostHash, noteRoute, postRoute, readEmbed } from "./embed";
 import Agents from "./pages/Agents.vue";
 import Works from "./pages/Works.vue";
+import Reviews from "./pages/Reviews.vue";
+import { openCount, startReviews } from "./reviews/store";
 import { loadWorks } from "./works/store";
 import { pageOn } from "./pageGates";
 import { useAgentnet, useUsage, usage } from "./net";
@@ -24,6 +26,7 @@ import Activity from "./pages/Activity.vue";
 import Hooks from "./pages/Hooks.vue";
 import Routing from "./pages/Routing.vue";
 import Brains from "./pages/Brains.vue";
+import Library from "./pages/Library.vue";
 import Settings from "./pages/Settings.vue";
 import Sidebar from "./components/Sidebar.vue";
 import { foldTransition, isFoldKey, readCollapsed, writeCollapsed } from "./sidebar";
@@ -33,21 +36,21 @@ import CommandPalette from "./components/CommandPalette.vue";
 import { useOldDesktop } from "./oldDesktop";
 
 const em = readEmbed(location.search);
-const COMPONENTS: Record<Page, Component> = { agents: Agents, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, evals: Evals, settings: Settings };
+const COMPONENTS: Record<Page, Component> = { agents: Agents, reviews: Reviews, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, library: Library, evals: Evals, settings: Settings };
 const NAV: Record<Page, [string, IconName]> = {
-  agents: ["Agents", "network"], works: ["Works", "clipboard-list"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
-  search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"],
+  agents: ["Agents", "network"], reviews: ["Reviews", "git-pull-request"], works: ["Works", "clipboard-list"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
+  search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], library: ["Library", "library"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"],
 };
 /** Sidebar groups, in the Mac app's order (Evals is web only). */
 const ALL_GROUPS: { title: string; pages: Page[] }[] = [
-  { title: "Network", pages: ["agents", "works", "activity", "search"] },
+  { title: "Network", pages: ["reviews", "agents", "works", "activity", "search"] },
   { title: "Insights", pages: ["usage", "scores", "evals", "trails", "lines"] },
-  { title: "Setup", pages: ["hooks", "routing", "brains"] },
+  { title: "Setup", pages: ["hooks", "routing", "brains", "library"] },
 ];
 /** The menus show a gated page (pageGates.ts) only while its gate says yes. */
 const GROUPS = computed(() => ALL_GROUPS.map((g) => ({ ...g, pages: g.pages.filter(pageOn) })));
 const TABS: Page[] = ["agents", "search", "activity", "usage"];
-const MORE: Page[] = ["works", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "settings"];
+const MORE: Page[] = ["reviews", "works", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "library", "settings"];
 const palette = ref(false);
 let stopNet: (() => void) | null = null, stopUsage: (() => void) | null = null; // the rail counts need the live stream and the usage poll on every page
 // Setup counts: hooks switched off or failing, and the routing mode when it is not normal. One light GET each, every 60 s.
@@ -62,12 +65,14 @@ async function loadRail() {
   try { routeMode.value = (await api<{ mode: { mode: string } }>("v1/panel/routing")).mode.mode; } catch { /* keep */ }
 }
 let railTimer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); void loadRail(); void loadWorks(); railTimer = setInterval(loadRail, 60_000); });
-onBeforeUnmount(() => { stopNet?.(); stopUsage?.(); clearInterval(railTimer); });
+let stopReviews: (() => void) | null = null;
+onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); stopReviews = startReviews(); void loadRail(); void loadWorks(); railTimer = setInterval(loadRail, 60_000); });
+onBeforeUnmount(() => { stopNet?.(); stopUsage?.(); stopReviews?.(); clearInterval(railTimer); });
 const weekPct = computed(() => usage.data?.windows.weekly.accountPct ?? null);
 const count = (p: Page): string | number =>
   p === "usage" ? (weekPct.value != null ? Math.round(weekPct.value) + "%" : 0)
   : p === "hooks" ? hookBad.value
+  : p === "reviews" ? openCount()
   : p === "routing" ? (routeMode.value && routeMode.value !== "normal" ? routeMode.value : 0)
   : 0;
 const counts = computed(() => Object.fromEntries(PAGES.map((p) => [p, count(p)])) as Record<Page, string | number>);
@@ -125,7 +130,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 </script>
 
 <template>
-  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: shownPage === 'agents' || shownPage === 'works' || shownPage === 'usage' || shownPage === 'scores' || shownPage === 'trails' || shownPage === 'lines' || shownPage === 'search' || shownPage === 'activity' || shownPage === 'hooks' || shownPage === 'brains' || shownPage === 'evals' || shownPage === 'routing' || shownPage === 'settings' }">
+  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: shownPage === 'agents' || shownPage === 'reviews' || shownPage === 'works' || shownPage === 'usage' || shownPage === 'scores' || shownPage === 'trails' || shownPage === 'lines' || shownPage === 'search' || shownPage === 'activity' || shownPage === 'hooks' || shownPage === 'brains' || shownPage === 'library' || shownPage === 'evals' || shownPage === 'routing' || shownPage === 'settings' }">
     <Sidebar v-if="!em.embed" :page="page" :folded="folded" :compact="compact" :nav="NAV" :groups="GROUPS" :counts="counts" :usage-pct="weekPct" :health="health" @find="palette = true" @toggle="toggleSide" />
     <header v-if="!em.embed" class="bar">
       <h1 class="ptitle">{{ NAV[page][0] }}</h1>

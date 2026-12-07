@@ -24,3 +24,6 @@ export function kindMark(kind: string): { label: string; icon: IconName } {
   return { label: k?.label ?? "Work", icon: (k?.icon ?? "target") as IconName };
 }
 export const rendererKinds = (): string[] => Object.keys(RENDERERS);
+/** Kinds whose renderer draws the owner's decisions itself (a review: approve, reject, Post): the shell draws no "Your call" tile. */
+const OWN_CALL: ReadonlySet<string> = new Set(["review"]);
+export const kindDrawsOwnCall = (kind: string): boolean => OWN_CALL.has(kindById(kind)?.id ?? kind);

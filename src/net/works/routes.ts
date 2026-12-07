@@ -14,9 +14,12 @@ import { answerSuggestion } from "./anchors";
 import type { Source } from "../sources/types";
 import type { Footer, ItemView, ItemsAnswer, ProjectSource, RefAnswer, RefMake, SectionInfo, StepLine, WorkSuggestEvent } from "./api";
 import { graphRoutes } from "./graph";
+import { objectsRoutes } from "./objects";
 import type { Item, Selector, Status, WorkState } from "./model";
 import { picturesRoutes } from "./picturesRoutes";
 import { draftRoutes } from "./drafts";
+import { goalPanelRoutes } from "./goalPanel";
+import { reviewRoutes } from "./reviews";
 import { Refused, setStatus, workHead } from "./status";
 import { refKinds } from "./refs";
 import { ensureWorksSchema } from "./schema";
@@ -67,6 +70,13 @@ export function worksRoutes(api: Hono<Env>) {
     const a = answerSuggestion(id, op, SOURCES, byName(s.agent)?.id);
     return a ? c.json(a) : problem(c, 404, "Not Found", "no such suggestion");
   });
+  // one id (work-id spec 2.1, 2.2): W<n> of a tracked work bound to a goal redirects to G<n>; any other work to its own panel
+  api.get(`${P}/works/:ref{[Ww][0-9]+}`, (c) => {
+    const id = Number(c.req.param("ref").slice(1)), w = db().query("SELECT kind, goal_id FROM works WHERE id = ?").get(id) as { kind: string; goal_id: number | null } | null;
+    if (!w) return notFound(c);
+    return c.redirect(`${c.req.path.slice(0, c.req.path.lastIndexOf("/"))}/${w.kind === "tracked" && w.goal_id != null ? `G${w.goal_id}` : id}`, 308);
+  });
+  goalPanelRoutes(api); // one panel per work G<n> (goalPanel.ts)
   api.get(`${P}/works/:id{[0-9]+}`, (c) => { const w = workById(Number(c.req.param("id"))); return w ? c.json({ work: workView(w, sourcesFor(workFolder(w.id))) }) : notFound(c); });
   api.patch(`${P}/works/:id{[0-9]+}`, async (c) => {
     const b = await body(c);
@@ -181,6 +191,8 @@ export function worksRoutes(api: Hono<Env>) {
   });
 
   draftRoutes(api);
+  reviewRoutes(api);
   picturesRoutes(api);
   graphRoutes(api);
+  objectsRoutes(api);
 }

@@ -134,7 +134,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; window.rem
           <pre v-else-if="text !== undefined"><span v-for="(l, i) in rows" :key="i" :class="['fv-l', { hit: marked(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span></pre>
           <p v-else-if="miss || !from" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
         </div>
-        <div class="fv-foot"><span>{{ LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span>Esc closes</span></div>
+        <div class="fv-foot"><span>{{ imageSrc && !/\.\w+$/.test(path) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span>Esc closes</span></div>
       </div>
     </div>
   </Teleport>

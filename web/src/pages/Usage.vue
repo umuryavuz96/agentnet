@@ -8,11 +8,12 @@ import Icon from "../ui/Icon.vue";
 import StateMark from "../ui/StateMark.vue";
 import Seg from "../next/ui/Seg.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
+import ModelBreakdown from "../next/pagekit/ModelBreakdown.vue";
 import { useStopLines, type StopKey } from "../next/pagekit/stopLines";
-import { atText, modelMix, modelName, resetText, shareText, tokensText, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
+import { atText, fiveNote, modelName, resetText, shareText, tokensText, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
 import { vMore } from "../next/pagekit/more";
 import { api } from "../ui/api";
-import { net, usage, useUsage, worked, type UsageAgent } from "../net";
+import { net, usage, useUsage, type UsageAgent } from "../net";
 
 const stop = useUsage();
 onBeforeUnmount(stop);
@@ -28,7 +29,9 @@ const pct = computed(() => d.value?.windows.weekly.accountPct ?? null);
 const five = computed(() => d.value?.windows.fiveHour.accountPct ?? null);
 const weekReset = computed(() => resetText(d.value?.windows.weekly.resetsAt));
 const fiveReset = computed(() => { const r = d.value?.windows.fiveHour.resetsAt as unknown; const t = typeof r === "number" ? r : r ? Date.parse(String(r)) : NaN; return Number.isFinite(t) ? atText(t / 1000) : null; });
-const noFive = computed(() => !!sl.value && !sl.value.planWindows.includes("five_hour"));
+// Whether the plan has a 5-hour window: the usage poll says it (inPlan); the stop lines reply says it too, when it came first.
+const fiveInPlan = computed(() => d.value?.windows.fiveHour.inPlan ?? (sl.value ? sl.value.planWindows.includes("five_hour") : undefined));
+const noFive = computed(() => fiveInPlan.value === false);
 
 // The week's own stop line is the reserve mark on the week bar (each window stops at its own line).
 const weekLine = computed(() => mode.value?.stop?.seven_day ?? mode.value?.thresholds.reserve ?? 95);
@@ -60,11 +63,6 @@ const agents = computed(() => d.value?.agents ?? []);
 const live = computed(() => agents.value.filter((a) => a.live && a.costNow != null).sort((a, b) => b.costNow! - a.costNow!));
 /** The total is the sum of the costs as shown, to the cent. */
 const liveCost = computed(() => live.value.reduce((s, a) => s + Math.round(a.costNow! * 100), 0) / 100);
-const fiveTokens = computed(() => agents.value.reduce((s, a) => s + worked(a.fiveHour), 0));
-const mix = computed(() => modelMix(agents.value, "weekly").map((m) => ({ ...m, pct: Math.round(m.share) })).filter((m) => m.pct > 0));
-const MIX = ["var(--an-sx-bar)", "color-mix(in srgb,var(--an-pend) 70%,var(--an-shade))", "hsl(262 var(--an-hue-s) var(--an-hue-l))", "var(--an-on)", "var(--an-muted)"];
-const colour = (i: number) => MIX[Math.min(i, MIX.length - 1)]!;
-const weekAgents = computed(() => usageRows(agents.value, "weekly").length);
 
 const rows = computed(() => usageRows(agents.value, win.value));
 const FOLD = 2;
@@ -105,7 +103,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
         <span class="t"><Icon name="clock" :size="14" />Last 5 hours</span>
         <span v-if="noFive" class="n">–<small>no 5-hour window on this plan</small></span>
         <span v-else-if="five != null" class="n">{{ Math.round(five) }}%<small v-if="fiveReset">resets {{ fiveReset }}</small></span>
-        <span v-else class="n">–<small>{{ d ? "No reading" : usage.err ? "Not available" : "Loading" }}</small></span>
+        <span v-else class="n">–<small>{{ fiveNote(!!d, usage.err, fiveInPlan) }}</small></span>
         <div class="f">
           <template v-if="five != null && !noFive">
             <div class="pg-mt" role="meter" aria-label="5 hour window used" :aria-valuenow="Math.round(five)" aria-valuemin="0" aria-valuemax="100" :aria-valuetext="`${Math.round(five)} percent used${fiveLine != null ? `, heavy work stops at ${fiveLine}` : ''}`">
@@ -161,18 +159,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
           </div>
         </section>
 
-        <section class="sx-sec" aria-label="By model, this week">
-          <h2 class="sx-h" style="--th:262"><Icon name="cpu" :size="14" />By model, this week</h2>
-          <div class="sx-card model">
-            <template v-if="mix.length">
-              <div class="pg-stk" aria-hidden="true"><span v-for="(m, i) in mix" :key="m.model" :style="{ flexGrow: m.share, background: colour(i) }" /></div>
-              <div class="rt-lg"><span v-for="(m, i) in mix" :key="m.model"><i :style="{ background: colour(i) }" />{{ m.model }} <b>{{ m.pct }}%</b></span></div>
-              <p class="sub">Share of the week's tokens of the {{ weekAgents }} agents listed.</p>
-            </template>
-            <p v-else class="sub">{{ d ? "No model data in this window." : "–" }}</p>
-            <p v-if="d" class="sub"><b class="num">{{ tokensText(fiveTokens) }}</b> output + input tokens in the last 5 hours.</p>
-          </div>
-        </section>
+        <ModelBreakdown :data="d?.models?.[win] ?? null" :win="win" :loading="!d" />
 
         <section class="sx-sec" aria-label="Cost of live agents">
           <h2 class="sx-h" style="--th:212"><Icon name="dollar" :size="14" />Cost of live agents<b class="cnt2">{{ live.length }}</b><span class="grow" /><span class="nt">since they started</span></h2>
@@ -209,7 +196,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
               </button>
             </template>
           </div>
-          <p class="sx-foot">Share of tracked agents' input and output tokens; cache reads are not counted. Bars are scaled to the top agent. Cost now is the agent's own running cost, shown only while it runs.</p>
+          <p class="sx-foot">Share of tracked agents' input, output and cache-written tokens; cache reads are not counted. Bars are scaled to the top agent. Cost now is the agent's own running cost, shown only while it runs.</p>
         </section>
       </div>
     </div>
@@ -225,8 +212,6 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
 .val input{width:3ch;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:right;appearance:textfield;-moz-appearance:textfield}
 .val input::-webkit-inner-spin-button,.val input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .marks{display:flex;flex-wrap:wrap;gap:4px 12px}.marks span.on{font-weight:600;color:var(--an-ink)}
-.model{gap:12px;padding:16px}
-.sub{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}.sub b{font-weight:600;color:var(--an-ink)}
 .sx-col>.sx-sec.who{min-height:0}
 .who{container-type:inline-size}
 @container (max-width:960px){.long{display:none}}

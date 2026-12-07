@@ -1452,6 +1452,36 @@ paths:
           description: OK
         "404":
           description: no such work
+  /v1/panel/works/{id}/objects:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: 'panel work objects: per tracked frame, its elements, the backend objects and the mapping between them (Objects tab)'
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: no such work
+  /v1/panel/works/{id}/objects/check:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel work objects check: body {frame, box, verdict: right|wrong|null}; the owner marks one mapped element'
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: bad body
+        "404":
+          description: no such work
   /v1/panel/refs:
     post:
       summary: 'panel ref make: body RefMake {kind, source, workId?, target, selector?, version?, label?}. {ref, label}. The ref carries a 12 character id'
@@ -1633,6 +1663,127 @@ paths:
           description: Forbidden (root only)
         "409":
           description: A brain with that name exists
+  /v1/panel/reviews:
+    get:
+      summary: panel reviews, the review queue
+      responses:
+        "200":
+          description: OK
+  /v1/panel/reviews/{id}:
+    get:
+      summary: panel reviews, one review with its findings and diff
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+  /v1/panel/reviews/{id}/{op}:
+    post:
+      summary: panel reviews, an action on a review (verdict, summary, skip, reject, post or undo)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: op, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+  /v1/panel/reviews/{id}/finding:
+    post:
+      summary: panel reviews, add a finding
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+  /v1/panel/reviews/{id}/finding/{key}:
+    patch:
+      summary: panel reviews, edit a finding (approve, reject, text)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+  /v1/panel/reviews/{id}/finding/{key}/comment:
+    post:
+      summary: panel reviews, send a finding's comment to the agent
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+  /v1/panel/library:
+    get:
+      summary: panel library, the account's skills (frontmatter only) and its stored prompts with their fields
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  skills: {}
+                  prompts: {}
+  /v1/panel/library/prompts:
+    post:
+      summary: panel add a prompt (name, text with {field} blanks, optional handle, category and fieldMeta with kind, options and help per field)
+      responses:
+        "201":
+          description: Created
+        "400":
+          description: Name or text missing or too long
+        "409":
+          description: A prompt with that name or handle exists
+  /v1/panel/library/prompts/{id}:
+    put:
+      summary: panel change a prompt
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: No such prompt
+    delete:
+      summary: panel delete a prompt
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: No such prompt
+  /v1/panel/library/prompts/{id}/use:
+    post:
+      summary: panel count one use of a prompt and keep who used it and the values (body who, values)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: No such prompt
+  /v1/panel/library/sources:
+    post:
+      summary: panel import skills, adds a project folder whose .claude/skills the Library lists (body path)
+      responses:
+        "201":
+          description: Imported (name of the project and count of skills)
+        "400":
+          description: Not a folder, or no skills in it
   /v1/panel/compact:
     get:
       summary: panel auto-compact window setting (default and per-role overrides)
@@ -2101,7 +2252,7 @@ paths:
           description: The dialog failed
   /v1/panel/setup:
     get:
-      summary: panel first-run checklist of this machine (read-only checks); owner only, loopback only
+      summary: panel first-run checklist of this machine (read-only checks); owner only. From another machine (or through a proxy) the answer is 200 {available:false}, never a 403
       responses:
         "200":
           description: OK
@@ -2119,8 +2270,11 @@ paths:
                     description: "In order: {id: clt|brew|tmux|claude|signin, state: missing|installing|done|failed, action: install|terminal|manual, command, output[], note?, error?, startedAt?}"
                   ready: {}
                   busy: {}
+                  available:
+                    type: boolean
+                    description: Only ever false, and then the only field. The checklist cannot be used from this machine.
         "403":
-          description: Not from this machine, or not the owner
+          description: Not the owner
   /v1/panel/setup/install:
     post:
       summary: panel run the fixed installer of one checklist row (body {id}); owner only, loopback only, one at a time

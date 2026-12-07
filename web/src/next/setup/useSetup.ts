@@ -19,13 +19,14 @@ let dismissed = false;
 
 export async function check(): Promise<boolean> {
   try {
-    const v = await api<SetupView>("v1/panel/setup");
+    const v = await api<SetupView | { available: false }>("v1/panel/setup");
+    if (!("rows" in v)) { setup.lost = true; return false; } // another machine: the server says so with a 200
     setup.view = v; setup.rows = mergeRows(setup.rows, v.rows); setup.lost = false;
     return true;
   } catch { setup.lost = true; return false; }
 }
 
-/** Open the checklist. False where it cannot be used (another machine: the server answers 403), so the caller shows the old sheet. */
+/** Open the checklist. False where it cannot be used (another machine: the server answers `available: false`), so the caller shows the old sheet. */
 export async function openSetup(): Promise<boolean> {
   if (!(await check())) return false;
   setup.open = true;

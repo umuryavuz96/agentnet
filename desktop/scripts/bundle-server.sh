@@ -23,7 +23,7 @@ done
 find "$DEST/src" "$DEST/plugin" -name '*.test.ts' -delete
 cp -R "$STAGE/web/dist" "$DEST/web/"
 mkdir -p "$DEST/docs"; cp "$STAGE/docs/CHAT-UI-BLOCKS.md" "$STAGE/docs/CHAT-TEXT-MARKERS.md" "$DEST/docs/" # served by the agentnet_chat_guide tool
-"$BUN" "$HERE/scripts/copy-runtime-deps.js" "$STAGE" "$DEST" >/dev/null # every package.json dependency (+ theirs), wasm files included
+"$BUN" "$HERE/scripts/copy-runtime-deps.js" "$STAGE" "$DEST" >/dev/null # every package.json dependency (+ theirs), wasm files included; package.json extraResources names this folder again
 cp "$BUN" "$DEST/runtime/bun"
 
 # the CLI the server, its scripts and its hooks call: always with the Bun next to it

@@ -175,3 +175,12 @@ test("a model word inside a complaint is not an explicit model", async () => {
   const req = await routeSpawn({ name: "backend-1", job: "fix it", ask: "please use opus for this", noLog: true });
   expect(req.audit).toContain("explicit:opus");
 });
+
+test("a question about a running agent names no model, also with a version number in it", async () => {
+  usage(10);
+  const md = `${CODE_BRIEF}\nOwner (agentnet chat): "why is there a lead-agentnet with haiku 5.5 ?"\n`;
+  const r = await routeSpawn({ name: "backend-1", job: "fix it", brief: briefFile(md), noLog: true });
+  expect(r.audit).not.toContain("explicit:");
+  for (const ask of ["please use opus 5.5 for this", "run it with opus 5.5.", "opus for this"])
+    expect((await routeSpawn({ name: "backend-1", job: "fix it", ask, noLog: true })).audit).toContain("explicit:opus");
+});

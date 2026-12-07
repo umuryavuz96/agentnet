@@ -1,6 +1,6 @@
 // The carried server must hold every runtime dependency server code uses (the laptop app 0.8.6 lacked tree-sitter-wasms:
 // "Code read failed: tree-sitter-wasms not installed"). One source: package.json, never a hand-kept list.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -40,4 +40,31 @@ test("the bundle script uses the helper and keeps no list of package names", () 
   const sh = readFileSync(join(import.meta.dir, "../scripts/bundle-server.sh"), "utf8");
   expect(sh).toContain("copy-runtime-deps.js");
   expect(sh).not.toMatch(/cp .*node_modules\/(hono|tree-sitter)/);
+});
+
+// The folder is right in build/server and wrong in the app: electron-builder never copies the root node_modules of a
+// resource folder (app-builder-lib util/filter.js), so 0.8.9 shipped no server/node_modules. This packs the resources
+// with electron-builder's own copier and package.json's own rules.
+let builder;
+try { builder = require("app-builder-lib/out/fileMatcher.js"); } catch { /* the repository's tests also run without desktop/'s packages */ }
+
+test("the release build runs the smoke check on the packed app", () => {
+  expect(readFileSync(join(import.meta.dir, "../scripts/release-build.sh"), "utf8")).toContain('bun scripts/bundle-smoke.js "$APP"');
+});
+
+describe.skipIf(!builder)("the packed app", () => {
+  test("carries the server's node_modules, wasm files included", async () => {
+    const project = join(root, "project"), resources = join(root, "Resources");
+    file(join(project, "build/server/package.json"), "{}");
+    file(join(project, "build/server/node_modules/tree-sitter-wasms/out/x.wasm"), "w");
+    file(join(project, "build/server/node_modules/a/node_modules/b/index.js"), "");
+    const { build } = require("../package.json");
+    const matchers = builder.getFileMatchers(build, "extraResources", resources, {
+      defaultSrc: project, globalOutDir: join(project, "dist"), customBuildOptions: build.mac, macroExpander: (s) => s,
+    });
+    await builder.copyFiles(matchers);
+    expect(existsSync(join(resources, "server/package.json"))).toBe(true);
+    expect(existsSync(join(resources, "server/node_modules/tree-sitter-wasms/out/x.wasm"))).toBe(true);
+    expect(existsSync(join(resources, "server/node_modules/a/node_modules/b/index.js"))).toBe(true);
+  });
 });

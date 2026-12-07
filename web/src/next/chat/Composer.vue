@@ -4,6 +4,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "../../ui/Icon.vue";
 import Popover from "../ui/Popover.vue";
 import ComposerSettings from "./ComposerSettings.vue";
+import LibraryPicker from "./LibraryPicker.vue";
+import { insertItem, nextBlank, triggerAt, type Trigger } from "./libraryMention";
+import { loadLibrary } from "../pagekit/libraryStore";
+import type { Item } from "../pagekit/library";
+import ContextRing from "./ContextRing.vue";
 import QuestionCard from "./QuestionCard.vue";
 import { questionsOpen } from "./questions";
 import Shelf from "./Shelf.vue";
@@ -38,6 +43,32 @@ watch(() => c.text.value, () => void nextTick(grow));
 let ro: ResizeObserver | undefined, width = 0;
 onMounted(() => { ro = new ResizeObserver(([e]) => { if (e!.contentRect.width !== width) { width = e!.contentRect.width; grow(); } }); ro.observe(box.value!); grow(); });
 
+// "$" opens the library picker (libraryMention.ts); the library button puts a "$" at the caret. Esc closes it and keeps the text.
+const walking = ref(false); // Tab walks the open {blanks} of a prompt just picked
+const mention = ref<Trigger | null>(null), closed = ref(-1), lib = ref<InstanceType<typeof LibraryPicker> | null>(null);
+function look() {
+  const el = box.value; if (!el || el.selectionStart !== el.selectionEnd) { mention.value = null; return; }
+  const t = triggerAt(el.value, el.selectionStart);
+  if (t && t.start === closed.value) { mention.value = null; return; }
+  if (!t) closed.value = -1;
+  if (t && !mention.value) void loadLibrary();
+  mention.value = t;
+}
+function chosen(item: Item) {
+  const t = mention.value, el = box.value; if (!t || !el) return;
+  const r = insertItem(el.value, t, item);
+  c.text.value = r.text; mention.value = null; closed.value = -1; walking.value = !!item.prompt;
+  void nextTick(() => { el.focus(); el.setSelectionRange(r.from, r.to); look(); });
+}
+function dollar() {
+  const el = box.value; if (!el || c.off.value) return;
+  el.focus();
+  const at = el.selectionStart, pre = el.value.slice(0, at), lead = pre && !/\s$/.test(pre) ? " " : "";
+  c.text.value = pre + lead + "$" + el.value.slice(el.selectionEnd);
+  void nextTick(() => { const to = at + lead.length + 1; el.setSelectionRange(to, to); closed.value = -1; look(); });
+}
+watch(() => c.text.value, (t) => { if (!t) walking.value = false; void nextTick(look); });
+
 // Up and Down walk the owner's earlier prompts
 const browsing = ref(-1);
 let draft = "", recalled = "";
@@ -53,6 +84,8 @@ function walk(older: boolean) {
 function send(now: boolean) { if (canSend.value && c.send(now)) browsing.value = -1; }
 function onKey(e: KeyboardEvent) {
   const el = box.value!;
+  if (mention.value && lib.value?.key(e)) { e.preventDefault(); return; }
+  if (e.key === "Tab" && !e.shiftKey && walking.value) { const b = nextBlank(el.value, el.selectionEnd); if (b) { e.preventDefault(); el.setSelectionRange(b.from, b.to); return; } }
   const act = keyAction(e, { sendKey: prefs.sendKey, caretAtStart: el.selectionStart === 0 && el.selectionEnd === 0, caretAtEnd: el.selectionStart === el.value.length, empty: !c.text.value, browsing: browsing.value >= 0 });
   if (!act) return;
   if (act === "older" || act === "newer") { if (walk(act === "older")) e.preventDefault(); return; }
@@ -85,6 +118,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
     <p v-if="c.error.value" class="oops" role="alert"><Icon name="info" :size="14" />{{ c.error.value }}</p>
     <QuestionCard v-if="!questionsOpen(c.name)" :chat="c" @gone="box?.focus({ preventScroll: true })" />
     <div class="stack" @dragover="over" @dragenter="over" @dragleave="leave" @drop="drop">
+      <LibraryPicker v-if="mention" ref="lib" :query="mention.query" @pick="chosen" @close="closed = mention!.start; mention = null" />
       <Shelf ref="shelf" :chat="c" />
       <div class="box" :class="{ dropping }" @click.self="box?.focus()">
         <ul v-if="refs.length" class="refs" aria-label="References to send">
@@ -97,14 +131,16 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
             <button type="button" :aria-label="`Remove picture ${n + 1}`" title="Remove" @click="c.dropPic(p.id)"><Icon name="x" :size="11" /></button>
           </li>
         </ul>
-        <textarea ref="box" v-model="c.text.value" rows="1" :disabled="!!c.off.value" :placeholder="words" :aria-label="`Message ${c.name}`" @keydown="onKey" @paste="paste" />
+        <textarea ref="box" v-model="c.text.value" rows="1" :disabled="!!c.off.value" :placeholder="words" :aria-label="`Message ${c.name}`" @keydown="onKey" @keyup="look" @click="look" @paste="paste" />
         <div class="bar">
           <button type="button" class="ic pick" aria-label="Attach a picture" title="Attach a picture" :disabled="!!c.off.value" @click="picker?.click()"><Icon name="image" :size="16" /></button>
           <button ref="gear" type="button" class="ic" :class="{ on: settings }" aria-label="Composer settings" title="Composer settings" :aria-expanded="settings" aria-haspopup="dialog" @click="settings = !settings"><Icon name="sliders" :size="16" /></button>
+          <button type="button" class="ic" :class="{ on: !!mention }" aria-label="Library: skills and prompts" title="Library: skills and prompts ($)" :aria-expanded="!!mention" aria-haspopup="dialog" :disabled="!!c.off.value" @click="dollar"><Icon name="library" :size="16" /></button>
           <input ref="picker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden @change="picked" />
           <span v-if="c.bytes.value" class="bytes" :class="{ bad: c.bytes.value > LIMIT }">{{ c.bytes.value }} of {{ LIMIT }} bytes</span>
           <span class="space" />
           <span v-if="hint" class="hint" title="Return queues, ⌘Return sends now">Return queues, ⌘Return sends now</span>
+          <ContextRing :chat="c" />
           <button v-if="canStop" type="button" class="round stop" :disabled="c.stopping.value" aria-label="Stop the current turn" title="Stop the current turn (⌘.)" @click="c.stop()"><i data-own-radius /></button>
           <button type="button" class="round send" :class="{ ready: canSend }" :disabled="!canSend" :aria-label="sendTitle(prefs.sendKey, c.picsBusy.value)" :title="sendTitle(prefs.sendKey, c.picsBusy.value)" @click="send(false)"><Icon name="arrow-up" :size="16" /></button>
         </div>
@@ -119,7 +155,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
 <style scoped>
 .composer{display:flex;flex-direction:column;gap:8px;flex:0 1 auto;min-height:0;width:100%;max-width:calc(var(--an-size-lane) + 2 * var(--composer-side));margin:0 auto;padding:0 var(--composer-side) var(--chat-bottom)}
 .oops{display:flex;align-items:center;gap:6px;margin:0;padding:0 4px;font:var(--an-font-small);color:var(--an-bad)}
-.stack{display:flex;flex-direction:column;min-width:0;min-height:0}
+.stack{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0}
 /* solid, never see-through: card with a 6 % white top sheen, ink edge, soft drop (ComposerView.swift:104-120) */
 .box{--an-r:var(--an-radius-composer);--an-inset:10px;flex:none;position:relative;z-index:10;display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 10px 10px 16px;border-radius:var(--an-radius-composer);background:linear-gradient(color-mix(in srgb,var(--an-sheen) 6%,transparent),transparent 80px),var(--an-card);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 6px 14px color-mix(in srgb,var(--an-shade) 30%,transparent)}
 .box.dropping{outline:2px dashed var(--an-sel);outline-offset:-1px}

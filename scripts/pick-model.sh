@@ -142,6 +142,7 @@ p.add_argument("--write-default-config", action="store_true")
 p.add_argument("--role"); p.add_argument("--risk", type=int, choices=range(0, 4), default=1); p.add_argument("--ask", default="")
 for old in ("--scope", "--novelty", "--expect"): p.add_argument(old, help="not read: the job's hours pick the model (kept so a caller of the old score does not fail)")
 p.add_argument("--explicit", choices=MODELS); p.add_argument("--usage", type=float)
+p.add_argument("--lead-type", default=""); p.add_argument("--lead-pick", default="", help="model/effort of a standing lead's type (hierarchy.json): the text of the spawn is not read for its size")
 p.add_argument("--windows", default="", help="five_hour=<pct>[/<hours left>],seven_day=<pct>[/<hours left>]: per-window usage and time left, each checked against its own stop line and pace")
 p.add_argument("--mode-json", action="store_true", help="print the usage mode and each window's pace ratio H as JSON, then exit")
 p.add_argument("--job", default=""); p.add_argument("--goal", default=""); p.add_argument("--no-log", action="store_true")
@@ -195,8 +196,9 @@ R = ROLES[rname]
 ask = a.ask.lower()
 # a model counts only when asked for ("use opus", "on fable", "with sonnet"), never in "other model than the opus builder"
 # a sentence that ends in "?" is a question or a complaint ("you run it with haiku ?really"), not a request: it names no model
-req_ask = " ".join(x for x in re.findall(r"[^.!?\n]*[.!?\n]|[^.!?\n]+$", ask) if not x.endswith("?"))
-explicit = a.explicit or next((m for m in MODELS if re.search(r"\b(?:use|using|on|with|in)\s+" + m + r"\b", req_ask)
+# a dot before a digit is a version number ("haiku 5.5 ?"), not the end of the sentence
+req_ask = " ".join(x for x in re.findall(r"(?:[^.!?\n]|\.(?=\d))*[.!?\n]|(?:[^.!?\n]|\.(?=\d))+$", ask) if not x.endswith("?"))
+explicit = a.explicit or next((m for m in MODELS if re.search(r"\b(?:use|using|on|with|in)\s+" + m + r"\b|\b" + m + r"(?:\s+[\d.]+)?\s+for\s+this\b", req_ask)
                                and not re.search(r"\b(?:than|not|except)\s+(?:the\s+)?" + m + r"\b", req_ask)), None)
 
 # usage -> mode: the pace ratio H per window (pace_mode above); a bare --usage number has no window and no time, so only the stop line applies
@@ -215,17 +217,22 @@ CX = complexity(cfg, prio)
 try: md = open(a.brief).read() if a.brief else ""
 except OSError: md = ""
 md = md or "\n\n".join(x for x in (a.job.strip() and "# " + a.job.strip(), a.goal.strip() and "Goal: " + a.goal.strip()) if x)
-try: est = RC.estimate(md, CX) if md.strip() else {"error": "nothing to read", "pick": CX["default"]}
+fixed = dict(zip(("model", "effort"), a.lead_pick.split("/"))) if a.lead_pick else None
+if fixed and (fixed["model"] not in MODELS or fixed.get("effort") not in EFFORTS):
+    print(f"lead type {a.lead_type}: bad model/effort '{a.lead_pick}' in hierarchy.json", file=sys.stderr); sys.exit(1)
+try: est = {"error": "not read: lead type", "pick": fixed} if fixed else RC.estimate(md, CX) if md.strip() else {"error": "nothing to read", "pick": CX["default"]}
 except Exception as e: est = {"error": "reader failed: " + repr(e)[-120:], "pick": CX["default"]}
 hours, pct = est.get("hours"), est.get("pct")
 model, effort = est["pick"]["model"], est["pick"]["effort"]
-notes = [f"{est['error'].split(':')[0]}: default" if hours is None else f"{hours:g}h in {len(est['pieces'])} piece{'s' if len(est['pieces']) != 1 else ''}, priority {prio}", f"risk{a.risk} {rname}"]
+notes = [f"lead type {a.lead_type}: {a.lead_pick}" if fixed else f"{est['error'].split(':')[0]}: default" if hours is None else f"{hours:g}h in {len(est['pieces'])} piece{'s' if len(est['pieces']) != 1 else ''}, priority {prio}", f"risk{a.risk} {rname}"]
 if a.facts: notes.append(a.facts)
 lower = lambda e, n: EFFORTS[max(0, EFFORTS.index(e) - n)]
 idx = MODELS.index
 F = cfg["floors"]
 
-if mode == "careful":
+if fixed:
+    if eco: warns.append(f"WARNING: eco mode (usage {usage:g}%) but lead type {a.lead_type} sets {a.lead_pick}; keeping it, mention the usage in the spawn report")
+elif mode == "careful":
     C = MO["careful"]
     if V(C["effort_drop"]): effort = lower(effort, V(C["effort_drop"])); notes.append(f"careful:-{V(C['effort_drop'])} effort")
 elif eco:

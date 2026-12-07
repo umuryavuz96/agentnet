@@ -36,7 +36,7 @@ export async function makeServerOsVar(): Promise<{ dir: string; agents: string[]
     store.emit({ agent: a1.id, type: "TurnEnded", data: { reason: "answer" }, source: "mod", ts: T0 + 101 + n * 2 });
     store.flush();
   }
-  const team = teams.createTeam({ name: "Crew", id: "crew", members: ["a-1", "a-2"] }, T0);
+  const team = teams.createTeam({ name: "Crew", id: "crew", lead: "a-1", members: ["a-1", "a-2"] }, T0); // a team needs a live lead (22308edb)
   teams.addTeamTask(team.id, "do the thing", "a-1", T0);
   store.flush();
 
