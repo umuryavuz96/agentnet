@@ -155,7 +155,7 @@ export function commitRoutes(api: Hono<Env>, resolve = refResolver()) {
     // Cut twice, both at a line end, so no token is cut in half: first what the filter reads, then what it made longer.
     const upTo = (t: string) => (t.length > DIFF_MAX ? t.slice(0, t.lastIndexOf("\n", DIFF_MAX) + 1) : t);
     const text = shown.out.replace(/^\n+/, ""), diff = upTo(redactDiff(upTo(text))), truncated = text.length > DIFF_MAX;
-    return c.json({ ...ref.commit, subject: redactText(ref.commit.subject), body: redactText(ref.commit.body), repo, ...from, diff, truncated }, 200, { "Cache-Control": "private, no-cache" });
+    return c.json({ ...ref.commit, repo, ...from, diff, truncated }, 200, { "Cache-Control": "private, no-cache" });
   });
   api.get("/agentnet/work-commits/:ref{[Gg][0-9]+}", async (c) =>
     c.json({ commits: await workCommits(Number(c.req.param("ref").slice(1))) }, 200, { "Cache-Control": "private, no-cache" }));

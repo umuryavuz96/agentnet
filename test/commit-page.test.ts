@@ -13,6 +13,7 @@ const { tracing } = await import("../src/core/http");
 type Env = import("../src/core/http").Env;
 const bind = await import("../src/net/artifacts/bind");
 const { commitRoutes } = await import("../src/net/commits");
+const { refResolver } = await import("../src/net/chatRefs");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); commitRoutes(api); app.route("/api/v1", api);
 
@@ -125,6 +126,13 @@ test("a very long line is hidden unread, so the filter cannot stall the service"
   expect(r.body.diff).toContain("+••• long line hidden\n+short\n");
 }, 5_000);
 
+test("the chat's commit card: a token in the subject or the body is hidden", async () => {
+  const token = "sk-ant-api03-FAKEfake0000";
+  git("commit", "-q", "--allow-empty", "-m", `chore: drop ${token}`, "-m", `it was ${token} in the env file`);
+  const ref = await refResolver()(repo, "sha", git("rev-parse", "HEAD"));
+  if (!ref.available || ref.kind !== "sha") throw new Error("no commit");
+  expect([ref.commit.subject, ref.commit.body]).toEqual(["chore: drop •••", "it was ••• in the env file"]);
+});
 // G669: the index is read without a sync subprocess: a slow disk or a swapping machine holds only this request.
 test("a work's commits and one commit read a repository for the first time with no sync subprocess", async () => {
   const tree = join(fx, "tree-g669");
