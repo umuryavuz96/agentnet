@@ -27,7 +27,7 @@ const counts = computed(() => rowCounts(works.list, goals.list));
 const groups = computed(() => workRows(works.list, goals.list, q.value, filter.value).filter((g) => g.list.length || filter.value !== "all"));
 // the panel's address value of a row: a work id, or g<n> for a goal
 const rowKey = (r: ListRow) => (r.kind === "goal" ? goalKey(r.g.id) : r.w.id);
-const isOpen = (r: ListRow) => (r.kind === "goal" ? shownKey.value === goalKey(r.g.id) : open.value === r.w.id);
+const isOpen = (r: ListRow) => (!!r.g && shownKey.value === goalKey(r.g.id)) || (r.kind === "work" && open.value === r.w.id);
 // done folds only beside the other groups, with no search, and never over the open row
 const folded = (g: { id: string; list: ListRow[] }) =>
   g.id === "done" && filter.value === "all" && !q.value.trim() && !unfold.value && g.list.length > FOLD && !g.list.slice(FOLD).some(isOpen);
@@ -49,9 +49,9 @@ const kids = (r: ListRow) => ticketRows(r, goals.list);
 const pct = (s: { done: number; total: number } | null | undefined) => (s && s.total ? Math.round((s.done / s.total) * 100) : 0);
 const kidTone = (t: GoalRow) => (t.status === "done" ? "on" : t.status === "stuck" ? "bad" : t.ticket?.queued ? "pend" : "muted");
 const kidOpen = (t: GoalRow) => shownKey.value === goalKey(t.id);
-const lead = (r: ListRow, a: string) => r.kind === "goal" && !!r.g.agents?.find((x) => x.name === a && x.lead);
-const copy = (r: ListRow, a: string) => r.kind === "goal" && !!r.g.agents?.find((x) => x.name === a && x.copyOf);
-const nAgents = (r: ListRow) => (r.kind === "goal" && r.g.agents?.some((a) => a.lead) ? 4 : 2);
+const lead = (r: ListRow, a: string) => !!r.g?.agents?.find((x) => x.name === a && x.lead);
+const copy = (r: ListRow, a: string) => !!r.g?.agents?.find((x) => x.name === a && x.copyOf);
+const nAgents = (r: ListRow) => (r.g?.agents?.some((a) => a.lead) ? 4 : 2);
 
 // root's triage list (work-id spec 4.4): index rows born with no work; one click binds a row to the G<n> typed beside it
 const bindTo = ref<Record<number, string>>({});

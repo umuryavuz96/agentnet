@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-oneid-"));
 process.env.AGENTNET_OWNER_ASKS = "1";
+(globalThis as unknown as { location?: URL }).location ??= new URL("http://page.test/"); // the page's list code reads it
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { db, useDatabase } = await import("../src/core/db");
@@ -22,8 +23,10 @@ const ws = await import("../src/net/works/store");
 const wj = await import("../src/net/works/workJobs");
 const bind = await import("../src/net/artifacts/bind");
 const one = await import("../src/net/works/oneId");
+const ap = await import("../src/net/asksPanel");
+const web = await import("../web/src/works/goals");
 
-const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); wr.worksRoutes(api); app.route("/api/v1", api); // worksRoutes mounts draftRoutes
+const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); wr.worksRoutes(api); ap.asksPanelRoutes(api); app.route("/api/v1", api); // worksRoutes mounts draftRoutes
 const tok: Record<string, string> = {};
 const post = (who: string, path: string, body: unknown) =>
   app.request(`/api/v1/${path}`, { method: "POST", headers: { authorization: `Bearer ${tok[who] ?? who}`, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -94,6 +97,21 @@ test("work_draft track with no goal on the caller's job makes a root goal with t
   expect(goalOfWork(out.id)).toBe(gid);
   expect(oa.goalById(gid)).toMatchObject({ source: "root", title: "Benchmark run", title_by: "root" });
   expect(linked(gid, a.id)).toBe(true);
+});
+
+test("work_draft track from a new agent with no job: the Works list shows one row, id G<n>, no untracked twin (G592)", async () => {
+  const name = `oi-${++n}`, made = rt.createAgent({ name, boss: "root", job: "t", goal: "g", by: "test" }, T0);
+  tok[name] = made.token;
+  const out = await (await post(name, "agentnet/works/draft", { op: "track", title: "Fresh agent track" })).json() as { id: number; goal: string };
+  const gid = Number(out.goal.slice(1));
+  expect(db().query("SELECT count(*) AS n FROM works WHERE goal_id = ?").get(gid)).toEqual({ n: 1 });
+  const { works } = await (await app.request("/api/v1/agentnet-panel/works")).json() as { works: Parameters<typeof web.workRows>[0] };
+  const gs = (await (await app.request("/api/v1/agentnet-panel/goal-works?limit=200")).json() as { goals: Parameters<typeof web.workRows>[1] }).goals;
+  expect(gs.some((g) => g.id === gid)).toBe(true);
+  const list = web.workRows(works, gs, out.goal, "all").flatMap((s) => s.list);
+  expect(list.map((r) => [r.kind, web.rowId(r)])).toEqual([["work", out.goal]]);
+  const all = web.workRows(works, gs, "", "all").flatMap((s) => s.list);
+  expect(Object.values(web.rowCounts(works, gs)).reduce((a, b) => a + b)).toBe(all.length);
 });
 
 test("a brief line Work: W<n> resolves to the work's goal and links the job like Goal: G<n>", async () => {
