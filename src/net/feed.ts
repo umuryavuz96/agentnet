@@ -6,6 +6,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { redactText as redactSecrets } from "./bgsum";
+import { blockKind } from "./blockKind";
 import type { Card } from "../../plugin/hooks/links";
 import { providersAt } from "../../plugin/hooks/providers";
 import { pictureLink } from "../../plugin/hooks/pictures";
@@ -64,10 +65,11 @@ import { withoutChatOrigin } from "./chatOrigin";
 
 export interface FeedItem {
   id: string; ts: number;
-  /** owner = typed by the owner (terminal or the page), assistant = the agent's text, thinking = one thinking block (text only when the transcript kept it), step = one tool call, delivery = an agentnet message was handed over, event = compaction / interrupt, hookblock = a hook said no */
+  /** owner = typed by the owner (terminal or the page), assistant = the agent's text (also a narration block), thinking = one thinking block (text only when the transcript kept it), step = one tool call, delivery = an agentnet message was handed over, event = compaction / interrupt, hookblock = a hook said no */
   kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event" | "hookblock";
   /** the finished hooks of a step (hookRuns.ts) */ hooks?: HookRow[]; /** kind hookblock: who said no, and why */ block?: HookBlock;
   /** an owner message that came in through a channel plugin (Telegram), not the terminal or the page: its name */ via?: string;
+  /** the text is a server summary of the agent's words, not the words */ summarized?: boolean;
   text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean; /** held by the service until the agent's turn ends: the queue above the composer */ held?: boolean;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; /** a short form of what the call was given (the command, the old and new text, the pattern), for the page's In box */ inp?: string; /** what kind of tool a step ran */ tool?: ToolKind; /** the picture of a step: the image file it read, or the kept copy of one its result returned (toolImages.ts); chatImages.ts serves both */ img?: string; /** agentnet message id of a delivery */ msg?: number;
   /** a step through an MCP connector: the chat shows the connector's tile and name (agentnet's own tools are not one) */
@@ -289,7 +291,9 @@ export class FeedParser {
         if (text && text !== "No response requested.") this.put({ id: `${uuid}:${k}`, kind: "assistant", ts, text: redactText(clip(text, TEXT_MAX)) });
       } else if (b.type === "thinking") { // newer transcripts keep only a signature: the row then says the agent thought, with no text
         const text = String(b.thinking ?? "").trim();
-        this.put({ id: `${uuid}:${k}`, kind: "thinking", ts, ...(text ? { text: redactText(clip(text, TEXT_MAX)) } : {}) });
+        // a narration block is the agent's prose, summarized by the server: it reads as reply text (blockKind.ts)
+        const narration = !!text && blockKind(b.signature) === "narration";
+        this.put({ id: `${uuid}:${k}`, kind: narration ? "assistant" : "thinking", ts, ...(text ? { text: redactText(clip(text, TEXT_MAX)) } : {}), ...(narration ? { summarized: true } : {}) });
       } else if (b.type === "tool_use") {
         const id = String(b.id);
         const file = b.name === "Read" && typeof b.input?.file_path === "string" && IMG_FILE.test(b.input.file_path) ? (b.input.file_path as string) : null;

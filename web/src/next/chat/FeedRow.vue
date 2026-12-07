@@ -44,8 +44,9 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
       </div>
       <div class="body">
         <article v-if="row.type === 'assistant'" class="reply">
-          <p v-if="head" class="who"><b>{{ agent }}</b><time>{{ clock(row.at) }}</time></p>
+          <p v-if="head" class="who"><b>{{ agent }}</b><time>{{ clock(row.at) }}</time><span v-if="row.summarized" class="sum">summarized</span></p>
           <div class="words"><AgentnetChatBody :text="row.text" :keys="keys" :open="true" blocks :answer="answer" :item="row.key.slice(2)" :tapped="tapped" @answer="(q, s) => emit('answer', q, s)" :can-send="canSend" :from="agent" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" /></div>
+          <p v-if="row.summarized && !head" class="sum">summarized</p>
         </article>
         <OwnerBubble v-else-if="row.type === 'owner'" :row="row" :keys="keys" :agent="agent" :open="open" :working="working" :why="why" :can-send="canSend" :held="held" @toggle="(box) => emit('toggle', row.key, box, 'row')" @retry="emit('retry')" @discard="emit('discard')" />
         <WaitBox v-else-if="wait" :view="wait.view" :item="wait.item" :seen="wait.job?.next" :open="opened.has(wait.item.id)" :opened="opened" @toggle="(id, box) => emit('toggle', 'row:' + id, box, 'row')" />
@@ -77,6 +78,7 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
 .who{display:flex;align-items:baseline;gap:8px;margin:0}
 .who b{font:var(--an-font-who)}
 .who time{font:var(--an-font-meta);color:var(--an-muted);font-variant-numeric:tabular-nums}
+.sum{margin:0;font:var(--an-font-meta);color:var(--an-muted)}
 /* the leading is set after the font, so every chat size keeps it */
 .words{min-width:0;font:var(--an-font-chat);line-height:var(--an-leading-chat)}
 .words :deep(.ac-md){--fs:inherit;font:inherit}
