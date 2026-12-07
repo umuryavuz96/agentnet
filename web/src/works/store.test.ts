@@ -104,3 +104,17 @@ test("the header chips are the chat's live works, plus drafts that ended since t
   expect(S.headerChips("alpha", 20).map((c) => c.id)).toEqual([1, 2]);
   expect(S.headerChips("alpha", 60).map((c) => c.id)).toEqual([1]);
 });
+
+test("a stream hello reads the works list again when the last read failed, and not when it is current", async () => {
+  const { helloed } = await import("../frames");
+  const realFetch = globalThis.fetch;
+  let up = true, n = 0;
+  globalThis.fetch = (async (u: string) => { if (String(u).endsWith("v1/panel/works")) n++; if (!up) throw new TypeError("Failed to fetch"); return new Response(JSON.stringify({ works: [w(1, "alpha")] })); }) as typeof fetch;
+  try {
+    await S.loadWorks(); expect(S.works.enabled).toBe(true);
+    helloed(); await Bun.sleep(5); expect(n).toBe(1);
+    up = false; await S.loadWorks(); expect(S.works.behind).toBe(true);
+    up = true; n = 0; helloed(); await Bun.sleep(5);
+    expect(n).toBe(1); expect(S.works.behind).toBe(false);
+  } finally { globalThis.fetch = realFetch; }
+});

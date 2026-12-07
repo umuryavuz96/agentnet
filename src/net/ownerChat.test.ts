@@ -167,6 +167,39 @@ describe("GET /feed", () => {
   }, 10_000); // this test only: 3 s for the reset plus 5 s for the line
 });
 
+describe("the feed as a panel stream topic (G549)", () => {
+  test("watch feed:<agent> sends its feed frames on the panel stream; off stops them; a bad name is refused like /feed", async () => {
+    const sm = await import("./stream");
+    const cwd = "/work/oc-proj", pd = projectDir(cwd); mkdirSync(pd, { recursive: true });
+    const f = join(pd, "sess-p.jsonl");
+    writeFileSync(f, JSON.stringify({ type: "assistant", uuid: "p1", timestamp: "2026-11-10T10:00:00Z", message: { content: [{ type: "text", text: "panel hello" }] } }) + "\n");
+    const a = st.live().find((x) => x.name === "oc-1")!;
+    st.emit({ agent: a.id, type: "AgentConnected", data: { session: "sess-p", pid: 1 }, source: "mod", ts: Date.now() }); st.flush();
+    const appP = new Hono<Env>(); const apiP = new Hono<Env>(); oc.ownerChatRoutes(apiP, { tmux, sleep: async () => {}, tickMs: 20 }); sm.agentnetStreamRoutes(apiP); appP.route("/api/v1", apiP);
+    const res = await appP.request("/api/v1/agentnet/stream");
+    const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "";
+    const until = async (re: RegExp) => { const end = Date.now() + 3000; while (!re.test(buf) && Date.now() < end) { const { value, done } = await reader.read(); if (done) break; buf += dec.decode(value); } return re.test(buf); };
+    expect(await until(/event: hello\ndata: .*\n/)).toBe(true);
+    const cid = JSON.parse(buf.match(/event: hello\ndata: (.*)/)![1]).cid as string;
+    const watch = (topic: string, on: boolean) => appP.request("/api/v1/agentnet/watch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cid, topic, on }) });
+    expect((await watch("feed:BAD_NAME", true)).status).toBe(422);
+    expect((await watch("feed:oc-1", true)).status).toBe(200);
+    expect(await until(/event: feed\ndata: .*panel hello.*\n/)).toBe(true);
+    const frame = JSON.parse(buf.match(/event: feed\ndata: (.*)/)![1]);
+    expect(frame).toMatchObject({ agent: "oc-1", event: "reset", data: { chat: "sess-p", items: [expect.objectContaining({ text: "panel hello" })] } });
+    appendFileSync(f, JSON.stringify({ type: "assistant", uuid: "p2", timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "panel second" }] } }) + "\n");
+    expect(await until(/event: feed\ndata: .*"event":"items".*panel second/)).toBe(true);
+    expect(buf).not.toMatch(/"event":"ping"/); // the panel stream has its own ping
+    expect((await watch("feed:oc-1", false)).status).toBe(200);
+    const cut = buf.length;
+    appendFileSync(f, JSON.stringify({ type: "assistant", uuid: "p3", timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "panel third" }] } }) + "\n");
+    await Bun.sleep(200);
+    await Promise.race([until(/panel third/), Bun.sleep(300)]);
+    expect(buf.slice(cut)).not.toContain("panel third");
+    await reader.cancel();
+  });
+});
+
 describe("the queue above the composer: cancel and send now take one held message", () => {
   const ev = (type: string, name = "oc-1") => { const a = st.live().find((x) => x.name === name)!; st.emit({ agent: a.id, type, data: { session: "s", pid: 1, turn: "t1" }, source: "mod", ts: Date.now() } as never); st.flush(); return a.id; };
   const to = (name: string, route: string, body: unknown) => app.request(`/api/v1/agentnet/agents/${name}/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
