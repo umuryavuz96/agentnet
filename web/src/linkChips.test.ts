@@ -1,5 +1,8 @@
 // Chips filled from an agent's MCP: the card that rides on a feed item names the chip the first time it is drawn.
 import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { keepsAttr, mdParse } from "./md";
 import { linkCard, pageCard, withCard } from "./refLookup";
 import { setSiteHosts } from "../../plugin/hooks/providers";
@@ -94,7 +97,7 @@ describe("a ticket chip by its kind", () => {
   });
   test("the assignee is a round photo from the service's own address, named in its tooltip", () => {
     const html = drawn(meta("Task", { avatar: PIC }));
-    expect(html).toContain(`<span class="cx-av" role="img" aria-label="Sam Doe" title="Sam Doe"><img src="/v1/panel/avatar?url=${encodeURIComponent(PIC)}"`);
+    expect(html).toContain(`<span class="cx-av" data-own-radius role="img" aria-label="Sam Doe" title="Sam Doe"><img src="/v1/panel/avatar?url=${encodeURIComponent(PIC)}"`);
     expect(html).not.toContain("atl-paas.net/u1"); // the third-party address is only ever inside the service's query
     expect(html.replace(/\/v1\/panel\/avatar\?url=[^"]+/g, "")).not.toContain("atl-paas.net");
     expect(html).not.toContain('class="cx-own"'); // the name no longer sits in the chip
@@ -132,6 +135,50 @@ describe("what the sanitiser keeps of a ticket chip", () => {
     const hue = /class="cx-ty" style="([^"]+)"/.exec(html)?.[1], src = /<img src="([^"]+)"/.exec(html)?.[1];
     expect(keepsAttr("style", hue!, "SPAN", "cx-ty", "")).toBe(true);
     expect(keepsAttr("src", src!, "IMG", "", "cx-av")).toBe(true);
+  });
+});
+
+// bun has no DOM, so DOMPurify does nothing here: md.ts is built for the browser and run in headless Chromium, no network.
+const PLAYWRIGHT = process.env.PLAYWRIGHT_DIR ?? `${homedir()}/scripts/`; // loaded as scripts/radius-audit.ts does
+describe("the person photo has its own radius", () => {
+  test.skipIf(!existsSync(`${PLAYWRIGHT}node_modules/playwright`))("the real sanitiser keeps data-own-radius in a table cell and strips other data-*", async () => {
+    const built = await Bun.build({ entrypoints: [new URL("./md.ts", import.meta.url).pathname], target: "browser", format: "esm" });
+    expect(built.success).toBe(true);
+    const js = await built.outputs[0]!.text();
+    const { chromium } = createRequire(PLAYWRIGHT)("playwright");
+    const browser = await chromium.launch({ headless: true, channel: "chrome" });
+    try {
+      const page = await browser.newPage();
+      await page.route("**/*", (r: any) => {
+        const path = new URL(r.request().url()).pathname;
+        return path === "/" ? r.fulfill({ contentType: "text/html", body: "<!doctype html>" })
+          : path === "/md.js" ? r.fulfill({ contentType: "text/javascript", body: js }) : r.abort();
+      });
+      await page.goto("http://page.test/");
+      const got = await page.evaluate(async () => {
+        const md = await import("/md.js" as string);
+        const links = { of: () => ({ title: "Fix it", owner: "Sam Doe", type: "Task", mcp: true }), version: 1 };
+        const url = "https://example.atlassian.net/browse/ABC-7";
+        const read = (html: string, sel: string) => {
+          const box = document.createElement("div"); box.innerHTML = html;
+          return { photo: box.querySelector(`${sel} .cx-av`.trim())?.hasAttribute("data-own-radius") ?? null, dataX: box.querySelector("[data-x]") !== null };
+        };
+        return {
+          table: read(md.renderMd(`| Ticket |\n| --- |\n| ${url} |`, [], undefined, links), "td"),
+          cell: read(md.renderCell(url, {}, links), ""),
+          agent: read(md.renderMd('<span data-x="1">a</span>'), ""),
+          raw: read(md.purify?.('<span><span class="cx-av" data-own-radius data-x="1">SD</span></span>') ?? "", ""),
+        };
+      });
+      expect(got.table).toEqual({ photo: true, dataX: false });
+      expect(got.cell.photo).toBe(true);
+      expect(got.agent.dataX).toBe(false);
+      expect(got.raw).toEqual({ photo: true, dataX: false });
+    } finally { await browser.close(); }
+  }, 30_000);
+  test("the hover card's photo has it too", () => {
+    const vue = readFileSync(new URL("./components/chat/RefCard.vue", import.meta.url), "utf8");
+    expect(vue).toMatch(/<span v-if="who" class="cx-av" data-own-radius /);
   });
 });
 

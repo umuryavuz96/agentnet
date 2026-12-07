@@ -69,7 +69,7 @@ const paths = (name: "git-branch" | "git-commit-horizontal") => iconPaths(name);
         <template v-if="card.link">
           <p v-if="card.link.title" class="rfc-t">{{ card.link.title }}</p>
           <div v-if="card.link.rows.length" class="rfc-k">
-            <template v-for="[label, value, who] in card.link.rows" :key="label"><span>{{ label }}</span><span><span v-if="who" class="cx-av" role="img" :aria-label="value" :title="value"><img v-if="who.picture" :src="avatarSrc(who.picture)" alt="" decoding="async" /><template v-else>{{ initials(value) }}</template></span><AgentChip v-if="isAgent(value)" :name="value" flat /><template v-else>{{ value }}</template></span></template>
+            <template v-for="[label, value, who] in card.link.rows" :key="label"><span>{{ label }}</span><span><span v-if="who" class="cx-av" data-own-radius role="img" :aria-label="value" :title="value"><img v-if="who.picture" :src="avatarSrc(who.picture)" alt="" decoding="async" /><template v-else>{{ initials(value) }}</template></span><AgentChip v-if="isAgent(value)" :name="value" flat /><template v-else>{{ value }}</template></span></template>
           </div>
           <div v-if="card.link.comment" class="rfc-c">
             <span>Last comment{{ card.link.comment.by ? ` · ${card.link.comment.by}` : "" }}</span>

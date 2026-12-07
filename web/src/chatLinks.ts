@@ -32,7 +32,7 @@ export const avatarSrc = (picture: string) => `${typeof location === "undefined"
 export const initials = (name: string) => [...name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]!)].join("").toUpperCase();
 /** A person as a round photo (their own words in the tooltip), or their initials in a circle when there is no photo. */
 export const avatarHtml = (name: string, picture?: string) =>
-  `<span class="cx-av" role="img" aria-label="${esc(name)}" title="${esc(name)}">${picture ? `<img src="${esc(avatarSrc(picture))}" alt="" loading="lazy" decoding="async">` : esc(initials(name))}</span>`;
+  `<span class="cx-av" data-own-radius role="img" aria-label="${esc(name)}" title="${esc(name)}">${picture ? `<img src="${esc(avatarSrc(picture))}" alt="" loading="lazy" decoding="async">` : esc(initials(name))}</span>`;
 /** The mark of a kind of item: a tile of its hue holding its stroke icon. Null when the provider has no table. */
 export function typeMarkHtml(provider: string | undefined, name: string): string | null {
   const look = typeLook(provider, name);
