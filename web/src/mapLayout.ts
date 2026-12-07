@@ -150,8 +150,9 @@ export function pinPlaces(next: Map<string, Place>, now: ReadonlyMap<string, Pla
   return out;
 }
 
-/** A join or leave while a card is folded (root 14205): the map holds its places until an unfold or Fit (`release`). */
-export const holds = (held: boolean, folded: boolean, treeChanged: boolean, release: boolean) => !release && (held || (folded && treeChanged));
+/** A join (G721), or a leave while a card is folded (root 14205): the map holds its places and its camera until an unfold or
+ *  Fit (`release`). */
+export const holds = (held: boolean, folded: boolean, treeChanged: boolean, release: boolean, joined = false) => !release && (held || joined || (folded && treeChanged));
 
 const meets = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 /** True when a line of axis-parallel segments runs through the inside of any box. */

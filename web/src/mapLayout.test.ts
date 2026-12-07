@@ -274,5 +274,7 @@ describe("a join or leave while folded", () => {
     expect(holds(false, true, false, false)).toBe(false); // nothing joined or left
     expect(holds(true, false, false, false)).toBe(true); // it lasts through later layouts
     expect(holds(true, true, true, true)).toBe(false); // unfold or Fit
+    expect(holds(false, false, true, false, true)).toBe(true); // a join with nothing folded holds too (G721)
+    expect(holds(false, false, true, true, true)).toBe(false);
   });
 });
