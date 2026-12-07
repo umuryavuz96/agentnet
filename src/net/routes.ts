@@ -35,7 +35,7 @@ import { toolImagePosted } from "./toolImages";
 import { realTmux, createdOf, hasSession, type Tmux } from "./windows";
 import { homeSession, isTerminal, paneAtHello, paneAtSpawn } from "./paneOf";
 import { canAssign, DIRECTOR_NAME, directorName, directorRow, guardProtected, isDirector, isLead, isScan, isSingleton, rolesAtStart } from "./roles";
-import { sameTeam, getTeam, addMember, leaveTeams, createTeam, gatePasses, leadGate, teamsOf, goalError, goneAgent } from "./teams";
+import { sameTeam, getTeam, addMember, leaveTeams, createTeam, updateTeam, liveAgent, gatePasses, leadGate, teamsOf, goalError, goneAgent } from "./teams";
 import { teamRoutes, sendTeam } from "./teamRoutes";
 import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
@@ -969,6 +969,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (plan ? spawnLimit(a) : null); // leads.ts: the matrix, then the limits
       if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : no.status === 429 ? "Limit" : "Can't do that", no.error);
       const rr = plan && isDirector(a) ? rootRule(b, plan.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), [cp?.type, plan.brain?.name, plan.role]) : null; // lead-layer spec 5: named in the answer; case 0 is a warning
+      if (plan && b.lead === true && !plan.team) return problem(c, 422, "Can't do that", "a lead needs a team: no product team could be made or joined for this lead"); // G536: a lead and its team go both ways
       const name = plan?.name ?? String(b.name ?? "");
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
@@ -983,8 +984,8 @@ export function agentnetRoutes(api: Hono<Env>) {
       const wt = cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // only when another of its family edits code in that repo
       const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: wt?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}) });
       const tm = plan?.team;
-      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members });
-      else if (tm && getTeam(tm.id)) addMember(tm.id, name); // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
+      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members, parent: tm.parent });
+      else if (tm && getTeam(tm.id)) { for (const m of new Set([tm.lead, name])) if (m && liveAgent(m)) addMember(tm.id, m); if (tm.lead && getTeam(tm.id)!.lead !== tm.lead) updateTeam(tm.id, { lead: tm.lead }); } // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
@@ -1127,5 +1128,5 @@ const whoOf = (a: AgentRow): Who => ({ id: a.id, name: lineName(a), gen: a.gen, 
 /** Spawn/plan body to planner input. Numbers may arrive as strings (query params). */
 const planInput = (b: Record<string, unknown>): PlanInput => {
   const n = (x: unknown) => { const v = typeof x === "string" && x.trim() ? Number(x) : x; return typeof v === "number" && Number.isFinite(v) ? v : undefined; };
-  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal), standing: b.standing === true, leadType: str(b.lead_type) };
+  return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal), standing: b.standing === true, leadType: str(b.lead_type), lead: b.lead === true, product: str(b.product), copyOf: str(b.copy_of) };
 };
