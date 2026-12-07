@@ -56,8 +56,8 @@ export async function glide(root: HTMLElement | null | undefined, box: HTMLEleme
   const sizes = cards.map(size);
   change();
   await nextTick();
-  for (const a of flights) a.cancel(); // a second turn in mid-flight goes on from where the rows are
-  flights.clear();
+  // a second turn in mid-flight goes on from where the rows are; a glide elsewhere (the to-do strip, another list) flies on
+  for (const a of flights) { const t = (a.effect as KeyframeEffect).target; if (!t?.isConnected || root.contains(t)) { a.cancel(); flights.delete(a); } }
   settle?.();
   const opts = timing(root, name), view = root.getBoundingClientRect();
   const moved = new Map<HTMLElement, number>(), rect = new Map<HTMLElement, DOMRect>();
