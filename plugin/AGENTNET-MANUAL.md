@@ -358,6 +358,18 @@ No input lists the groups. query matches id, summary, when and group; id returns
 
 Example: `{"query":"draft"}`
 
+### `propose_lesson` (deferred: load it with ToolSearch)
+
+Add a lesson you learned to your brain as a candidate; the next eval batch keeps or removes it.
+
+**Use it when:** You learned a general lesson that would help the next agent with your brain.
+
+**Do not:** Not for a project fact (a path, a repo name, a version): that goes to project_notes, not the brain.
+
+theme is one of your brain's themes; default list: proof, layout, scope, numbers, process, tooling, communication, other (a brain's `themes:` overrides it). Unknown theme: keyword rules pick it. Text 20-300 characters. At most 4 candidates per brain; an exact duplicate is refused.
+
+Example: `{"text":"Paste the PASS line of the test run in the report.","theme":"proof"}`
+
 ### `propose_skill` (deferred: load it with ToolSearch)
 
 Propose a skill for your line: name, summary and files [{path, content}], 64 KB in total.

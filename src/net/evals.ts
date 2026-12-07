@@ -6,6 +6,9 @@ import { join } from "node:path";
 import type { Hono } from "hono";
 import { ROOT } from "../core/config";
 import type { Env } from "../core/http";
+import { brainsDir } from "./brains";
+import { decide } from "../../scripts/evals/decide";
+import { brainLessons } from "../../scripts/evals/run";
 
 export interface EvalRun { task_id: string; brain: string; version: string; lessons_hash: string; arm: string; repeat: number; pass: number; cost_usd: number | null; tokens_in: number | null; tokens_out: number | null; wall_ms: number | null; at: number; finished?: number | null; cap_ms?: number | null; quality?: number | null }
 /** The three numbers are of the measured runs only (capped and quality scored); null when the arm has none. */
@@ -16,7 +19,11 @@ export interface Effect { mean: number; lo: number; hi: number; floor: number | 
 /** `time` and `cost` are the log of the ratio (negative = faster, cheaper); `quality` is a difference on 0..1; `pass` is a
  *  pass-rate difference, shown only: the verdict does not use it. */
 export interface Compared { verdict: "better" | "worse" | "no effect" | "underpowered" | "no noise floor"; tasks: string[]; time: Effect | null; cost: Effect | null; quality: Effect | null; pass: Effect | null }
-export interface BrainEval { name: string; smoke: boolean; arms: ArmStat[]; noiseBand: number | null; paired: Paired }
+/** One lesson of a brain (spec 15.7): `verdict` and `why` come from decide() (scripts/evals/decide.ts); a kept lesson has none. */
+export interface LessonRow { id: string; text: string; theme: string; origin: string | null; status: string; verdict: string | null; why: string }
+/** Spec 15.4: a batch is due at 5 new candidates since the brain's last batch, or when its version changed. */
+export interface Due { due: boolean; why: string }
+export interface BrainEval { name: string; smoke: boolean; arms: ArmStat[]; noiseBand: number | null; paired: Paired; lessons?: LessonRow[]; due?: Due }
 
 const median = (a: number[]) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
 const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
@@ -162,18 +169,57 @@ export function systemView(brains: BrainEval[], jobs: Record<string, number>) {
   return { brains: per, savedUsdEstimate: known.length ? known.reduce((n, x) => n + (x.savedUsd ?? 0), 0) : null, basis: "estimate: (base cost per passed try - lessons cost per passed try) on paired tasks x real jobs of that brain; minus when lessons cost more" };
 }
 
-export function evalsRoutes(api: Hono<Env>) {
+export const DUE_CANDIDATES = 5;
+type RawLesson = { id: string; text: string; theme?: string; origin_project?: string; status?: string; added?: string };
+/** The lessons and the batch-due mark of every brain file with lessons. A candidate is new when it was added after the day of the
+ *  brain's newest exam run (`added` is a date only, so a lesson added on that same day waits for the next day). */
+export function brainLessonsView(home: string, brains: string, rows: EvalRun[]): Map<string, { lessons: LessonRow[]; due: Due }> {
+  const out = new Map<string, { lessons: LessonRow[]; due: Due }>();
+  if (!existsSync(brains)) return out;
+  let ds: ReturnType<typeof decide> = [], err = "";
+  try { ds = decide(home, brains); } catch (e) { err = (e as Error).message; }
+  for (const file of readdirSync(brains).filter((f) => /^[a-z0-9][a-z0-9-]*\.md$/.test(f)).sort()) {
+    const name = file.slice(0, -3), raw = readFileSync(join(brains, file), "utf8"), list = brainLessons(raw) as RawLesson[];
+    if (!list.length) continue;
+    const front = /^---\n([\s\S]*?)\n---/.exec(raw)?.[1];
+    let version: unknown; try { version = front ? (Bun.YAML.parse(front) as { version?: unknown } | null)?.version : undefined; } catch { /* a broken frontmatter has no version */ }
+    const lessons = list.map((l): LessonRow => {
+      const kept = l.status === "kept", d = ds.find((x) => x.brain === name && x.id === l.id);
+      return { id: l.id, text: l.text, theme: l.theme ?? "other", origin: l.origin_project ?? null, status: kept ? "kept" : "candidate", verdict: kept ? null : d?.verdict ?? null, why: kept ? "kept by an earlier batch" : d?.why ?? (err || "not judged") };
+    });
+    const runs = rows.filter((r) => r.brain === name), last = runs.reduce<EvalRun | null>((m, r) => (!m || r.at > m.at ? r : m), null);
+    const candidates = list.filter((l) => l.status !== "kept"), now = version == null ? null : `${name}@v${version}`;
+    let due: Due;
+    if (!last) due = candidates.length >= DUE_CANDIDATES ? { due: true, why: `${candidates.length} new candidates, no batch yet` } : { due: false, why: `${candidates.length} of ${DUE_CANDIDATES} candidates, no batch yet` };
+    else if (now && last.version !== now) due = { due: true, why: `brain version changed since the last batch: ${last.version} to ${now}` };
+    else {
+      const since = new Date(last.at).toISOString().slice(0, 10), n = candidates.filter((l) => (l.added ?? "") > since).length;
+      due = n >= DUE_CANDIDATES ? { due: true, why: `${n} new candidates since the last batch (${since})` } : { due: false, why: `${n} of ${DUE_CANDIDATES} new candidates since the last batch (${since})` };
+    }
+    out.set(name, { lessons, due });
+  }
+  return out;
+}
+
+/** `home` holds evals/ (results.db, bank); `brains` is the brains folder. Both are options so a test can use temp folders. */
+export function evalsRoutes(api: Hono<Env>, o: { home?: string; brains?: string } = {}) {
+  const home = o.home ?? ROOT;
   api.get("/evals/summary", (c) => {
-    const f = join(ROOT, "evals", "results.db");
+    const f = join(home, "evals", "results.db");
     if (!existsSync(f)) return c.json({ brains: [] });
     const d = new Database(f, { readwrite: true });
     try {
       const rows = d.query("SELECT * FROM eval_runs").all() as EvalRun[]; // the runner adds columns; an older file lacks some
-      const jobs: Record<string, number> = {}; const sf = join(ROOT, "data", "agent-scores.db");
+      const jobs: Record<string, number> = {}; const sf = join(home, "data", "agent-scores.db");
       if (existsSync(sf)) { const sd = new Database(sf, { readonly: true }); try { for (const r of sd.query("SELECT substr(soul,1,instr(soul,'@')-1) b, count(*) n FROM job_scores WHERE soul LIKE '%@%' GROUP BY b").all() as { b: string; n: number }[]) jobs[r.b] = r.n; } catch { /* no table */ } finally { sd.close(); } }
-      const exams = examList(join(ROOT, "evals", "bank")), excluded = new Set(exams.filter((e) => e.smoke || e.status === "retired").map((e) => e.id));
+      const exams = examList(join(home, "evals", "bank")), excluded = new Set(exams.filter((e) => e.smoke || e.status === "retired").map((e) => e.id));
       const projects = new Map(exams.map((e) => [e.id, e.project]));
       const sum = evalsSummary(rows, excluded, (t) => projects.get(t) ?? t);
+      // every brain with lessons gets its table, a brain with lessons and no exam run too
+      const view = brainLessonsView(home, o.brains ?? brainsDir(), rows);
+      for (const name of view.keys()) if (!sum.brains.some((b) => b.name === name)) sum.brains.push({ name, smoke: false, arms: [], noiseBand: null, paired: pairedOf([]) });
+      sum.brains.sort((a, b) => a.name.localeCompare(b.name));
+      for (const b of sum.brains) Object.assign(b, view.get(b.name) ?? { lessons: [], due: { due: false, why: "no lessons" } });
       return c.json({ ...sum, exams, grid: examGrid(rows.filter((r) => !excluded.has(r.task_id))), system: systemView(sum.brains, jobs) });
     } finally { d.close(); }
   });
