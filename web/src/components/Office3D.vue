@@ -125,14 +125,14 @@ onBeforeUnmount(() => { building++; clearInterval(teamPoll); clearTimeout(timer)
 .o3-fit{position:absolute;right:calc(10px + var(--cover,0px));top:10px;z-index:4;height:32px;padding:0 12px;border:0;border-radius:999px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer}
 .o3-fit:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 .o3-st{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:var(--muted);font:600 13px var(--body)}
-.o3 .lbl{position:absolute;left:0;top:0;will-change:transform;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:10px;background:color-mix(in srgb,var(--panel) 90%,transparent);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);font:600 12px/1.1 var(--body);white-space:nowrap}
+.o3 .lbl{position:absolute;left:0;top:0;will-change:transform;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:10px;background:var(--panel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);font:600 12px/1.1 var(--body);white-space:nowrap}
 .o3 .lbl em{font-style:normal;font-weight:500;color:var(--muted)}
 .o3 .lbl.room{font-size:13px;margin-top:-34px}
 .o3 .lbl.room.pick,.o3 .lbl.fig{pointer-events:auto;cursor:pointer}
 .o3 .lbl.fig{flex-direction:column;align-items:flex-start;gap:3px}
 .o3 .lbl.fig span{display:flex;align-items:center;gap:6px}
 .o3 .lbl.fig em{font-size:11px;padding-left:15px}
-.o3 .lbl.fig::after{content:"";position:absolute;left:50%;top:100%;width:8px;height:5px;margin-left:-4px;background:color-mix(in srgb,var(--panel) 90%,transparent);clip-path:polygon(0 0,100% 0,50% 100%)}
+.o3 .lbl.fig::after{content:"";position:absolute;left:50%;top:100%;width:8px;height:5px;margin-left:-4px;background:var(--panel);clip-path:polygon(0 0,100% 0,50% 100%)}
 .o3 .lbl.plot{flex-direction:column;gap:3px;align-items:center}
 .o3 .lbl.sel{box-shadow:0 0 0 2px var(--sel)}
 .o3 .lbl.dir b{font-weight:700}

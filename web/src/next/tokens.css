@@ -50,14 +50,13 @@
   --an-shadow-sheet:0 18px 50px rgba(0,0,0,.6); /* a Sidekick popover (design page 10 "Title tapped", "Refer anything") */
   /* the popover and menu fill. The Mac draws a system popover (AccountPicker.swift:91), whose material is brighter than
      the sidebar in dark: #313132 over #212122 in the Mac app's shot (docs/shots/account-picker-r1). */
-  --an-pop-fill:rgba(51,51,52,.9);
+  --an-pop-fill:#2f2f30;
 
   /* glass (ANGlass, Theme.swift:194-212): white 7 % sheen to (.45,.45), material, dark: 0.75 hairline ink 12 %, light:
-     shadow black 8 % r10 y3. A flat fill at the one glass opacity (--glass-a, ui/tokens.css), no live blur: the panel
-     tint is set so that, over --an-bg, a panel shows the colour measured in the Mac app's shots (dark #212122, light
-     #f3f3f5). --an-glass-fill is the folded rail icon's tint (Sidebar.swift:583), the same glass as --glass. */
+     shadow black 8 % r10 y3. A solid fill, no live blur: a panel
+     shows the colour measured in the Mac app's shots (dark #212122, light #f3f3f5). --an-glass-fill is the folded rail icon's tint (Sidebar.swift:583), the same glass as --glass. */
   --an-glass-fill:var(--glass);
-  --an-panel-glass:color-mix(in srgb,#222223 var(--glass-a),transparent);
+  --an-panel-glass:#212122;
   --an-glass-sheen:linear-gradient(135deg,rgba(255,255,255,.07) 0%,rgba(255,255,255,0) 45%);
   --an-glass-edge:inset 0 0 0 .75px var(--an-ink-12);
   --an-glass-shadow:0 0 0 0 transparent;
@@ -181,11 +180,11 @@
   --an-hue-l:34%;
   /* light: the sheets stay near white, so depth reads from the shadow, edge and inset, not from grey */
   --an-sheet-veil:.07; --an-sheet-shadow:14%;
-  --an-panel-glass:color-mix(in srgb,#f3f3f5 var(--glass-a),transparent);
+  --an-panel-glass:#f3f3f5;
   /* Swift strokes nothing in light; the system glass still draws a 1 px outline (#c1c1c3 in the Mac app's shots) */
   --an-glass-edge:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 23%,transparent);
   --an-glass-shadow:0 3px 10px rgba(0,0,0,.08);
-  --an-pop-fill:color-mix(in srgb,var(--an-panel) 88%,transparent);
+  --an-pop-fill:#fefefe;
   --an-sx-card:#ffffff; --an-sx-det:#ffffff; --an-sx-pop:#ffffff;
   --an-sx-edge:color-mix(in srgb,var(--an-ink) 12%,transparent); --an-sx-rule:color-mix(in srgb,var(--an-ink) 8%,transparent);
   --an-sx-edge-2:color-mix(in srgb,var(--an-ink) 16%,transparent);
