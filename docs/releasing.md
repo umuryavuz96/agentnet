@@ -70,8 +70,10 @@ scripts/sync-public.sh [--push] [--skip-tests] [--from <sha>]
 - **Copy.** Each commit's tree, minus the paths in `scripts/release-exclude.txt`, deletions included, on a branch
   `sync/<date>-<main sha>` of the public clone (`~/projects/agentnet-public`, cloned on first use).
 - **Gates.** gitleaks and a grep for the private names in `scripts/release-private.txt` (git-ignored, one regex per
-  line) on every tree (contents and paths) and subject. gitleaks uses one ignore list for every tree: `.gitleaksignore` of the checkout that
-  runs the script, not the copied tree's own. Add a fingerprint there only for a reviewed fake fixture. Typecheck, tests and web check once, on the last tree. The run stops at the first
+  line) on every tree (contents and paths) and subject. gitleaks uses one config for every tree: `.gitleaks.toml` of the checkout
+  that runs the script, not the copied tree's own. Add an allowance there only for a reviewed fake value: one exact value
+  and its path, never a rule or a whole file. It then passes on any line. A `.gitleaksignore` of that checkout is also
+  used (pins by line number); none is needed now. Typecheck, tests and web check once, on the last tree. The run stops at the first
   failure with one line and pushes nothing.
 - **Old names.** When old commits still hold a name that `main` no longer has, set
   `AGENTNET_BACKLOG_REPLACE="old=new;old2=new2"` for that one run: plain text is replaced in each copied tree and subject

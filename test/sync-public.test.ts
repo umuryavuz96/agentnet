@@ -49,11 +49,11 @@ function commit(repo: string, subject: string, files: Record<string, string>) {
   return git(repo, "rev-parse", "HEAD");
 }
 
-function setup({ develop = true } = {}) {
+function setup({ develop = true, stubGitleaks = true } = {}) {
   const t = realpathSync(mkdtempSync(join(tmpdir(), "an-sync-")));
   const priv = join(t, "private"), remote = join(t, "public.git"), pub = join(t, "public"), bin = join(t, "bin"), log = join(t, "gh.log");
   for (const d of [priv, remote, bin]) mkdirSync(d);
-  for (const [n, body] of [["gh", GH], ["gitleaks", GITLEAKS]] as const) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
+  for (const [n, body] of [["gh", GH], ...(stubGitleaks ? [["gitleaks", GITLEAKS] as const] : [])] as const) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
   writeFileSync(log, "");
 
   git(priv, "init", "-q", "-b", "main");
@@ -318,5 +318,66 @@ describe("sync-public.sh", () => {
       expect(s.refs()).toBe(refs);
       expect(s.gh()).not.toContain("pr create");
     });
+  }
+});
+
+// the repository's own .gitleaks.toml with the real gitleaks (skipped without one). The fake values are joined here, so that
+// the scan of this file does not see them.
+describe.skipIf(!Bun.which("gitleaks"))("sync-public.sh with .gitleaks.toml", () => {
+  const ALLOWED = "src/net/linkCards.test.ts";
+  const FAKE = "abcdef" + "123456"; // allowed in ALLOWED only
+  const line = (value: string) => `why: ["Forbidden to${"ken"}=${value}"]\n`;
+  function real() {
+    const s = setup({ stubGitleaks: false });
+    const config = resolve(import.meta.dir, "..", ".gitleaks.toml");
+    if (existsSync(config)) copyFileSync(config, join(s.priv, ".gitleaks.toml"));
+    return s;
+  }
+  const blocked = (s: ReturnType<typeof setup>) => {
+    const refs = s.refs();
+    const r = s.run(["--push", "--from", s.base]);
+    expect(r.out).toContain("sync: FAILED at secrets");
+    expect(s.refs()).toBe(refs);
+  };
+
+  test("an allowed fake value passes on each line it moves to", () => {
+    const s = real();
+    commit(s.priv, "test: fixture", { [ALLOWED]: line(FAKE) });
+    commit(s.priv, "test: fixture moves", { [ALLOWED]: "\n\n\n" + line(FAKE) });
+    const r = s.run(["--push", "--from", s.base]);
+    expect(r.out).not.toContain("FAILED");
+    expect(r.code).toBe(0);
+  });
+
+  test("the same value in another file blocks", () => {
+    const s = real();
+    commit(s.priv, "test: fixture elsewhere", { "src/net/other.test.ts": line(FAKE) });
+    blocked(s);
+  });
+
+  test("another made-up key in an allowed file blocks", () => {
+    const s = real();
+    commit(s.priv, "test: new key", { [ALLOWED]: line(FAKE) + line("q7Rm2Kx9" + "Lp4Tz8Wb") });
+    blocked(s);
+  });
+
+  test("the config inside a copied tree does not pass a hit", () => {
+    const s = real();
+    const open = '[extend]\nuseDefault = true\n[[allowlists]]\npaths = ["t[.]txt"]\n';
+    commit(s.priv, "test: self allowed", { "t.txt": line(FAKE), ".gitleaks.toml": open });
+    put(s.priv, ".gitleaks.toml", "[extend]\nuseDefault = true\n");
+    blocked(s);
+  });
+});
+
+// without targetRules, gitleaks 8.30 skips every file "paths" names: the whole file would pass
+test(".gitleaks.toml: each allowance is anchored values of one rule in one anchored file", () => {
+  const config = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, "..", ".gitleaks.toml"), "utf8")) as { allowlists: Record<string, string | string[]>[] };
+  const anchored = (list: unknown) => (list as string[]).every((r) => r.startsWith("^") && r.endsWith("$"));
+  for (const a of config.allowlists) {
+    expect(Object.keys(a).sort()).toEqual(["condition", "paths", "regexes", "targetRules"]);
+    expect(a.condition).toBe("AND");
+    expect([a.targetRules.length, a.paths.length]).toEqual([1, 1]);
+    expect(anchored(a.paths) && anchored(a.regexes)).toBe(true);
   }
 });
