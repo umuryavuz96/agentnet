@@ -1,14 +1,14 @@
 // The Reviews page's server side: the queue of review drafts (kind review) the agents prepared, and what the owner decides on
-// each: verdict, edits, skip, send back with a reason, and Post. Post is held (8 s, 15 s for a high risk review) and only then
-// goes to GitHub through the gh CLI that is signed in as the owner. Undo works only inside the hold. One data model: a review is
-// the Sidekick review work (drafts.ts); this file adds its queue order, its decisions (table review_state) and the post.
-// Tests and checks never post to a real pull request: setGhRunner puts a fake in, AGENTNET_REVIEWS_DRY_RUN=1 records the call.
+// each: verdict, edits, skip, send back with a reason, and the send. The send is held (8 s, 15 s for a high risk review) and only
+// then goes to the owning agent as one [draft-action] with the final answer; the agent posts it and reports the result. This
+// service posts nothing. Undo works only inside the hold. One data model: a review is the Sidekick review work (drafts.ts); this
+// file adds its queue order, its decisions (table review_state) and the final answer.
 import type { Context, Hono } from "hono";
 import { db } from "../../core/db";
 import { problem, type Env } from "../../core/http";
 import { body } from "../routes";
-import { draftById, draftPatch, ownerEdit, tell, LIVE, type DraftState } from "./drafts";
-import { emitWork, Refused, setStatus } from "./status";
+import { draftById, draftPatch, ownerEdit, registerFinal, startAction, tell, LIVE, type DraftState } from "./drafts";
+import { emitWork, Refused, workHead } from "./status";
 import { addWorksDdl } from "./schema";
 import { ensureSchema, workById } from "./store";
 
@@ -29,10 +29,9 @@ const KIND_WORD: Record<string, string> = { bug: "Bug", question: "Question", ni
 
 type Item = Record<string, unknown> & { id: string };
 export interface PostComment { path: string; line: number; side: "RIGHT"; body: string }
-export interface PostPlan { event: string; body: string; comments: PostComment[]; counts: { posted: number; left: number } }
-/** What the gh runner gets: everything for one `POST repos/{repo}/pulls/{number}/reviews`. */
-export interface GhCall extends PostPlan { pr: string; repo: string; number: number }
-export type GhRunner = (call: GhCall) => Promise<{ url: string }>;
+/** The owner's final answer: what the agent posts, exactly. `counts` is for the card only. */
+export interface PostFinal { event: string; pr: string; head: string | null; body: string; comments: PostComment[] }
+export type PostPlan = PostFinal & { counts: { posted: number; left: number } };
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -45,49 +44,18 @@ export function parsePr(pr: string): { repo: string; number: number } | null {
   return m ? { repo: m[1]!, number: Number(m[2]) } : null;
 }
 
-/** The review as GitHub gets it: the kept findings with a file and a line are inline comments, the rest go into the body. Pure. */
 export const VERDICT_WORD: Record<Verdict, string> = { comment: "Comment", changes: "Request changes", approve: "Approve" };
-/** The parent comment, always in this order: What, Why, Who, Findings (a count and a one-line list), Verdict. Pure. */
-export function formatParent(i: { what: string; why: string; agent: string; model: string | null; verdict: Verdict; summary: string; kept: Item[]; loose: Item[] }): string {
-  const where = (f: Item) => { const file = str(f.file), line = num(f.line); return file ? `${file}${line !== null ? `:${line}` : ""}` : ""; };
-  const list = i.kept.map((f) => `${KIND_WORD[str(f.kind)] ?? "Note"}${where(f) ? ` ${where(f)}` : ""}`).join("; ");
-  const out = [
-    `**What:** ${i.what || "not stated"}`,
-    `**Why:** ${i.why || "not stated"}`,
-    `**Who:** ${i.agent}${i.model ? ` (${i.model})` : ""}, reviewed for the owner`,
-    `**Findings:** ${i.kept.length}${list ? ` · ${list}` : ""}`,
-    ...(i.loose.length ? [i.loose.map((f) => `- **${KIND_WORD[str(f.kind)] ?? "Note"}.** ${str(f.text)}`).join("\n")] : []),
-    `**Verdict:** ${VERDICT_WORD[i.verdict]}${i.summary.trim() ? `. ${i.summary.trim()}` : ""}`,
-  ];
-  return out.join("\n\n");
-}
 
-/** The review as GitHub gets it, in one call: one parent comment, one inline comment for each approved finding that has a file and a line. Pure. */
-export function buildPost(i: { pr: string; verdict: Verdict; summary: string; items: Item[]; what?: string; why?: string; agent?: string; model?: string | null }): PostPlan {
-  const kept = i.items.filter(posted), lead = (f: Item) => `**${KIND_WORD[str(f.kind)] ?? "Note"}.** ${str(f.text)}`;
-  const comments: PostComment[] = [], loose: Item[] = [];
+/** The final answer: an approved finding with a file and a line is an inline comment in its own words; the others follow the
+ *  summary as plain paragraphs. No heading, no prefix, no name is added. Pure. */
+export function buildPost(i: { pr: string; head: string | null; verdict: Verdict; summary: string; items: Item[] }): PostPlan {
+  const kept = i.items.filter(posted), comments: PostComment[] = [], loose: string[] = [];
   for (const f of kept) {
-    const file = str(f.file), line = num(f.line);
-    if (file && line !== null && line > 0) comments.push({ path: file, line, side: "RIGHT", body: lead(f) }); else loose.push(f);
+    const file = str(f.file), line = num(f.line), text = typeof f.text === "string" ? f.text : "";
+    if (file && line !== null && line > 0) comments.push({ path: file, line, side: "RIGHT", body: text }); else loose.push(text);
   }
-  const body = formatParent({ what: i.what ?? "", why: i.why ?? "", agent: i.agent ?? "agent", model: i.model ?? null, verdict: i.verdict, summary: i.summary, kept, loose });
-  return { event: EVENT[i.verdict], body, comments, counts: { posted: kept.length, left: i.items.length - kept.length } };
+  return { event: EVENT[i.verdict], pr: i.pr, head: i.head, body: [i.summary, ...loose].filter((t) => t.trim()).join("\n\n"), comments, counts: { posted: kept.length, left: i.items.length - kept.length } };
 }
-
-// ---------- the gh runner ----------
-const dryRunner: GhRunner = async (c) => ({ url: `${c.pr}#dry-run` });
-/** The real call: gh signed in as the owner. Never reached in a test (AGENTNET_REVIEWS_DRY_RUN or a fake runner). */
-const realRunner: GhRunner = async (c) => {
-  const proc = Bun.spawn(["gh", "api", "-X", "POST", `repos/${c.repo}/pulls/${c.number}/reviews`, "--input", "-"], { stdin: new Blob([JSON.stringify({ event: c.event, body: c.body, comments: c.comments })]), stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  if (code !== 0) throw new Error((err || out).trim().slice(0, 300) || `gh exited ${code}`);
-  let url = c.pr; try { url = String(JSON.parse(out).html_url ?? c.pr); } catch { /* the review is on GitHub even when the answer is odd */ }
-  return { url };
-};
-let runner: GhRunner | null = null;
-export const setGhRunner = (r: GhRunner | null) => { runner = r; };
-const runGh: GhRunner = (c) => (runner ?? (process.env.AGENTNET_REVIEWS_DRY_RUN === "1" ? dryRunner : realRunner))(c);
-export const dryRun = () => runner === null && process.env.AGENTNET_REVIEWS_DRY_RUN === "1";
 
 let HOLD = { normal: 8000, high: 15000 };
 /** Tests shorten the hold. */
@@ -114,28 +82,47 @@ function liveHold(id: number): { until: number; ms: number } | null {
 const meta = (d: DraftState) => d.meta;
 const riskOf = (d: DraftState): Risk => (RISK_ORDER as readonly string[]).includes(str(meta(d).risk)) ? str(meta(d).risk) as Risk : "low";
 const verdictOf = (d: DraftState, r: StateRow | null): Verdict => (VERDICTS.includes(r?.verdict as Verdict) ? r!.verdict as Verdict : VERDICTS.includes(str(meta(d).suggested) as Verdict) ? str(meta(d).suggested) as Verdict : "comment");
-const summaryOf = (d: DraftState, r: StateRow | null) => r?.summary ?? str(meta(d).summary);
+const summaryOf = (d: DraftState, r: StateRow | null) => r?.summary ?? (typeof meta(d).summary === "string" ? meta(d).summary as string : "");
 const modelOf = (agent: string) => (db().query("SELECT model FROM agents WHERE name = ?").get(agent) as { model: string | null } | null)?.model ?? null;
-const planOf = (d: DraftState, r: StateRow | null, verdict = verdictOf(d, r)) => buildPost({ pr: str(meta(d).pr), verdict, summary: summaryOf(d, r), items: d.items as Item[], what: str(meta(d).what), why: str(meta(d).why), agent: d.agent, model: modelOf(d.agent) });
+const planOf = (d: DraftState, r: StateRow | null, verdict = verdictOf(d, r)) => buildPost({ pr: str(meta(d).pr), head: str(meta(d).head) || null, verdict, summary: summaryOf(d, r), items: d.items as Item[] });
+/** The actions that post: the hold's end sends `done`; an agent's own button may name the verdict, and then it wins. */
+const posts = (action: string) => action === "done" || VERDICTS.includes(action as Verdict);
+const finalOf = (d: DraftState, action: string): PostFinal => {
+  const r = stateRow(d.id), { counts: _, ...final } = planOf(d, r, VERDICTS.includes(action as Verdict) ? action as Verdict : verdictOf(d, r));
+  return final;
+};
+registerFinal("review", {
+  final: finalOf,
+  todo: (d, action) => (posts(action) ? `Post one review on ${str(meta(d).pr)} with exactly the event, body and comments of \`final\`, with your review skill. Add no text. If \`final.head\` is set and the pull request's head is not that commit, do not post: report state "failed" with that note, then update the card with work_draft {op:"update", id:${d.id}, ...}. After the post call work_draft {op:"result", id:${d.id}, action:"${action}", state:"done"|"failed", note:"<review URL>"}.` : null),
+});
 const dayStart = (now: number) => { const t = new Date(now); t.setHours(0, 0, 0, 0); return t.getTime(); };
 
-/** Is this decision still in force? A review sent back comes back when the agent changed it (a newer rev). */
-const sentBackNow = (d: DraftState, r: StateRow | null) => r?.decision === "sent_back" && (r.decided_rev ?? 0) >= d.rev;
+/** Is a send-back still in force? The review comes back when the agent sets its new revision ready. */
+const sentBackNow = (d: DraftState, r: StateRow | null) => r?.decision === "sent_back" && d.status !== "waiting";
+
+interface Outcome { decision: "posted" | "sent_back"; event: string | null; reason: string | null; url: string | null; at: number }
+/** What was decided on a review, or null. Posted is the agent's result `done` of a posting action; its address is the first https
+ *  address of the note. A row of the earlier service-side post keeps its own record. */
+function outcomeOf(d: DraftState, r: StateRow | null): Outcome | null {
+  if (r?.decision === "posted") return { decision: "posted", event: r.call_json ? (JSON.parse(r.call_json) as PostFinal).event : null, reason: null, url: r.post_url, at: r.at };
+  if (d.status === "done" && d.run && posts(d.run.action)) return { decision: "posted", event: finalOf(d, d.run.action).event, reason: null, url: /https:\/\/[^\s<>"')\]]+/.exec(d.run.note ?? "")?.[0] ?? null, at: d.run.at };
+  return sentBackNow(d, r) ? { decision: "sent_back", event: null, reason: r!.reason, url: null, at: r!.at } : null;
+}
 
 export interface ReviewCard {
   id: number; agent: string; model: string | null; title: string; pr: string; repo: string | null; number: number | null; risk: Risk; riskWhy: string[];
   findings: number; unsure: number; author: string; add: number | null; del: number | null; files: number | null; ci: string | null;
-  createdAt: number; skipped: boolean; preparing: string | null; status: string; hold: { until: number; ms: number } | null;
+  createdAt: number; skipped: boolean; preparing: string | null; dryRun: boolean; status: string; hold: { until: number; ms: number } | null;
 }
 export interface Decided { id: number; title: string; repo: string | null; number: number | null; decision: string; event: string | null; reason: string | null; url: string | null; at: number }
-export interface ReviewQueue { items: ReviewCard[]; open: number; reviewedToday: number; total: number; oldestAt: number | null; today: Decided[]; dryRun: boolean }
+export interface ReviewQueue { items: ReviewCard[]; open: number; reviewedToday: number; total: number; oldestAt: number | null; today: Decided[] }
 
 function cardOf(d: DraftState, r: StateRow | null): ReviewCard {
   const m = meta(d), p = parsePr(str(m.pr)), w = workById(d.id);
   return { id: d.id, agent: d.agent, model: modelOf(d.agent), title: d.title, pr: str(m.pr), repo: p?.repo ?? null, number: p?.number ?? null, risk: riskOf(d),
     riskWhy: Array.isArray(m.riskWhy) ? m.riskWhy.map(str).filter(Boolean) : [], findings: d.items.length, unsure: d.items.filter((f) => f.sure === false).length,
     author: str(m.author), add: num(m.add), del: num(m.del), files: num(m.files), ci: str(m.ci) || null, createdAt: w?.createdAt ?? d.at,
-    skipped: !!r?.skipped, preparing: str(m.preparing) || null, status: d.status, hold: liveHold(d.id) };
+    skipped: !!r?.skipped, preparing: str(m.preparing) || null, dryRun: m.dryRun === true, status: d.status, hold: liveHold(d.id) };
 }
 
 /** Open reviews, risk first then oldest; what was decided today; the numbers of the header. Pure but for the reads. */
@@ -146,17 +133,18 @@ export function reviewQueue(now = Date.now()): ReviewQueue {
   for (const { id } of ids) {
     const d = draftById(id);
     if (!d) continue;
-    const r = stateRow(id);
-    if (r?.decision && r.at >= from && !(r.decision === "sent_back" && !sentBackNow(d, r))) {
-      const call = r.call_json ? JSON.parse(r.call_json) as GhCall : null, p = parsePr(str(meta(d).pr));
-      today.push({ id, title: d.title, repo: p?.repo ?? null, number: p?.number ?? null, decision: r.decision, event: call?.event ?? null, reason: r.reason, url: r.post_url, at: r.at });
+    const r = stateRow(id), o = outcomeOf(d, r);
+    if (o && o.at >= from) {
+      const p = parsePr(str(meta(d).pr));
+      today.push({ id, title: d.title, repo: p?.repo ?? null, number: p?.number ?? null, ...o });
     }
-    if (!LIVE.includes(d.status) || sentBackNow(d, r)) continue;
+    // an acting review stays listed: it waits for the agent's result
+    if (!(LIVE.includes(d.status) || d.status === "acting") || sentBackNow(d, r)) continue;
     items.push(cardOf(d, r));
   }
   items.sort((a, b) => RISK_ORDER.indexOf(a.risk) - RISK_ORDER.indexOf(b.risk) || a.createdAt - b.createdAt || a.id - b.id);
   today.sort((a, b) => b.at - a.at);
-  return { items, open: items.length, reviewedToday: today.length, total: today.length + items.length, oldestAt: items.length ? Math.min(...items.map((i) => i.createdAt)) : null, today, dryRun: dryRun() };
+  return { items, open: items.filter((i) => i.status !== "acting").length, reviewedToday: today.length, total: today.length + items.length, oldestAt: items.length ? Math.min(...items.map((i) => i.createdAt)) : null, today };
 }
 
 export interface ReviewState { verdict: Verdict; summary: string; skipped: boolean; decision: string | null; reason: string | null; url: string | null; postError: string | null; hold: { until: number; ms: number; event: string } | null }
@@ -166,9 +154,11 @@ export interface ReviewDetail { draft: DraftState; card: ReviewCard; model: stri
 export function reviewDetail(id: number): ReviewDetail | null {
   const d = draftById(id);
   if (!d || d.kind !== "review") return null;
-  const r = stateRow(id), v = verdictOf(d, r), h = liveHold(id), decision = r?.decision === "sent_back" && !sentBackNow(d, r) ? null : r?.decision ?? null;
+  const r = stateRow(id), v = verdictOf(d, r), h = liveHold(id), o = outcomeOf(d, r);
+  // a failed result keeps the card, with the agent's note as the error
+  const postError = d.status === "failed" ? d.run?.note || workHead(id)?.statusReason || "the agent reported a failure" : null;
   return { draft: d, card: cardOf(d, r), model: modelOf(d.agent), risk: riskOf(d), preview: planOf(d, r, v),
-    state: { verdict: v, summary: summaryOf(d, r), skipped: !!r?.skipped, decision, reason: decision ? r?.reason ?? null : null, url: r?.post_url ?? null, postError: r?.post_error ?? null, hold: h ? { ...h, event: EVENT[v] } : null } };
+    state: { verdict: v, summary: summaryOf(d, r), skipped: !!r?.skipped, decision: o?.decision ?? null, reason: o?.reason ?? null, url: o?.url ?? null, postError, hold: h ? { ...h, event: EVENT[v] } : null } };
 }
 
 // ---------- owner decisions ----------
@@ -179,7 +169,7 @@ function open(id: number): DraftState {
   if (!LIVE.includes(d.status)) throw refuse(409, `this review is ${d.status}`, { current: d.status });
   return d;
 }
-/** A change while a post is held would make the post differ from what the owner saw: undo the hold first. */
+/** A change while a send is held would make it differ from what the owner saw: undo the hold first. */
 function idle(id: number): DraftState {
   const d = open(id);
   if (liveHold(id)) throw refuse(409, "the post is held: press Undo first", { current: "holding" });
@@ -190,14 +180,20 @@ const bump = (id: number, now = Date.now()) => emitWork(id, ["review"], undefine
 export function setVerdict(id: number, verdict: unknown) {
   idle(id);
   if (!VERDICTS.includes(verdict as Verdict)) throw refuse(400, `verdict: one of ${VERDICTS.join(", ")}`);
-  touch(id, { verdict, post_error: null }); bump(id);
+  touch(id, { verdict }); bump(id);
 }
 export function setSummary(id: number, summary: unknown) {
   idle(id);
   if (typeof summary !== "string" || summary.length > 2000) throw refuse(400, "summary: text of at most 2000 characters");
   touch(id, { summary }); bump(id);
 }
-export function setSkipped(id: number, skipped: boolean) { idle(id); touch(id, { skipped: skipped ? 1 : 0 }); bump(id); }
+/** Skip tells the agent once, as an asking action: the draft stays open. */
+export function setSkipped(id: number, skipped: boolean) {
+  const d = idle(id), was = !!stateRow(id)?.skipped;
+  touch(id, { skipped: skipped ? 1 : 0 });
+  if (skipped && !was) startAction(d, { id: "skip", label: "Skip" }, "I skip this review for now.", "Post nothing and change nothing. Do not report a result: the draft stays open.");
+  else bump(id);
+}
 
 /** Keep, drop or edit one finding. A text edit keeps the agent's words in `was`. */
 export function editFinding(id: number, key: string, p: { text?: unknown; post?: unknown }) {
@@ -212,7 +208,6 @@ export function editFinding(id: number, key: string, p: { text?: unknown; post?:
   }
   if (!Object.keys(fields).length) throw refuse(400, "text or post");
   ownerEdit(d, { items: draftPatch(d.items, { op: "set", key, fields }), meta: d.meta, body: d.body }, key, fields);
-  touch(id, { post_error: null });
 }
 /** The owner's message about one finding goes to the agent; the last one stays on the finding so the page can show it. */
 export function commentFinding(id: number, key: string, text: unknown, now = Date.now()) {
@@ -233,30 +228,27 @@ export function addFinding(id: number, p: Record<string, unknown>) {
   return f.id;
 }
 
-/** Sends the review back: the reason goes to the agent as a message and the review leaves the queue until the agent changes it. */
+/** Sends the review back: the reason goes to the agent as an asking action and the review leaves the queue until the agent
+ *  sets a new revision ready. */
 export function sendBack(id: number, reason: unknown, text: unknown, now = Date.now()) {
   const d = idle(id), k = Number(reason), line = typeof text === "string" ? text.trim() : "";
   if (!Number.isInteger(k) || k < 1 || k > REASONS.length) throw refuse(400, "reason: 1 to 5");
   if (k === 5 && !line) throw refuse(400, "reason 5 (Other) needs one line of text");
-  const why = REASONS[k - 1]! + (line ? `: ${line}` : "");
-  touch(id, { decision: "sent_back", reason: REASONS[k - 1], decided_rev: d.rev + 1, post_error: null }, now);
-  bump(id, now);
-  const after = draftById(id)!;
-  touch(id, { decided_rev: after.rev }, now);
-  tell(d.agent, `[review-rejected] ${JSON.stringify({ review: id, reason: REASONS[k - 1], text: line || null })}\nThe owner sent review ${id} (${d.title}) back. Reason: ${why}. Nothing was posted. Change it with work_draft {op:"update", id:${id}}, then set ready:true.`, `review ${id}: sent back`);
+  touch(id, { decision: "sent_back", reason: REASONS[k - 1] }, now);
+  startAction(d, { id: "reject", label: "Reject" }, REASONS[k - 1]! + (line ? `: ${line}` : ""));
 }
 
-// ---------- post ----------
+// ---------- the send ----------
 export function startPost(id: number, now = Date.now()) {
   const d = idle(id), r = stateRow(id), m = meta(d);
+  if (m.dryRun === true) throw refuse(409, "this review is a dry run: nothing is posted", { current: "dryRun" });
   if (str(m.preparing)) throw refuse(409, "the agent still prepares this review", { current: "preparing" });
-  const pr = parsePr(str(m.pr));
-  if (!pr) throw refuse(400, "pr: the review's address is not a GitHub pull request");
+  if (!parsePr(str(m.pr))) throw refuse(400, "pr: the review's address is not a GitHub pull request");
   const plan = planOf(d, r);
   if (plan.event !== "APPROVE" && !plan.body && !plan.comments.length) throw refuse(400, "nothing to post: keep a finding or write a summary");
   const ms = riskOf(d) === "high" ? HOLD.high : HOLD.normal;
-  touch(id, { hold_until: now + ms, hold_ms: ms, post_error: null }, now);
-  timers.set(id, setTimeout(() => { void finishPost(id); }, ms));
+  touch(id, { hold_until: now + ms, hold_ms: ms }, now);
+  timers.set(id, setTimeout(() => finishPost(id), ms));
   bump(id, now);
 }
 export function undoPost(id: number) {
@@ -264,24 +256,13 @@ export function undoPost(id: number) {
   clearTimeout(timers.get(id)); timers.delete(id);
   touch(id, { hold_until: null, hold_ms: null }); bump(id);
 }
-/** The hold ended: one gh call with what the owner saw. A refusal keeps the review in the queue with the error. */
-export async function finishPost(id: number, now = Date.now()) {
-  const held = liveHold(id);
-  if (!held) return;
+/** The hold ended: the owning agent gets what the owner saw. */
+export function finishPost(id: number) {
+  if (!liveHold(id)) return;
   timers.delete(id);
+  touch(id, { hold_until: null, hold_ms: null, decision: null, reason: null });
   const d = draftById(id);
-  if (!d || !LIVE.includes(d.status)) { touch(id, { hold_until: null, hold_ms: null }); return; }
-  const r = stateRow(id)!, pr = parsePr(str(meta(d).pr))!, plan = planOf(d, r);
-  const call: GhCall = { ...plan, pr: str(meta(d).pr), repo: pr.repo, number: pr.number };
-  try {
-    const res = await runGh(call);
-    touch(id, { hold_until: null, hold_ms: null, decision: "posted", call_json: JSON.stringify(call), post_url: res.url, post_error: null, decided_rev: d.rev });
-    setStatus(id, "done", "service", "posted after its hold", Date.now(), ["review"]);
-    tell(d.agent, `[review-posted] ${JSON.stringify({ review: id, event: plan.event, url: res.url })}\nThe owner posted review ${id} (${d.title}) as ${plan.event}. Nothing else to do.`, `review ${id}: posted`);
-  } catch (e) {
-    touch(id, { hold_until: null, hold_ms: null, post_error: (e as Error).message.slice(0, 300) });
-    bump(id);
-  }
+  if (d && LIVE.includes(d.status)) startAction(d, { id: "done", label: VERDICT_WORD[verdictOf(d, stateRow(id))] });
 }
 
 // ---------- routes ----------

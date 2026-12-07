@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { ageText, holdView, modelLabel, nextAfter, onTab, splitMark, tabCount, visible, type ReviewCard, type ReviewQueue } from "./model";
+import { ageText, holdView, modelLabel, nextAfter, onTab, splitMark, tabCount, visible, waitingOwner, type ReviewCard, type ReviewQueue } from "./model";
 
-const card = (id: number, over: Partial<ReviewCard> = {}): ReviewCard => ({ id, agent: "a", model: null, title: "t" + id, pr: "", repo: null, number: null, risk: "low", riskWhy: [], findings: 0, unsure: 0, author: "", add: null, del: null, files: null, ci: null, createdAt: 0, skipped: false, preparing: null, status: "waiting", hold: null, ...over });
-const queue = (items: ReviewCard[]): ReviewQueue => ({ items, open: items.length, reviewedToday: 0, total: items.length, oldestAt: null, today: [], dryRun: false });
+const card = (id: number, over: Partial<ReviewCard> = {}): ReviewCard => ({ id, agent: "a", model: null, title: "t" + id, pr: "", repo: null, number: null, risk: "low", riskWhy: [], findings: 0, unsure: 0, author: "", add: null, del: null, files: null, ci: null, createdAt: 0, skipped: false, preparing: null, dryRun: false, status: "waiting", hold: null, ...over });
+const queue = (items: ReviewCard[]): ReviewQueue => ({ items, open: items.length, reviewedToday: 0, total: items.length, oldestAt: null, today: [] });
 
 describe("review model", () => {
   test("age text", () => {
@@ -21,6 +21,12 @@ describe("review model", () => {
     expect(nextAfter([card(1), card(2, { skipped: true })], 1)).toBe(2); // only a skipped one is left: open it
     expect(nextAfter([card(1)], 1)).toBeNull();
     expect(nextAfter([card(1), card(2, { hold: { until: 1, ms: 1 } })], 1)).toBeNull();
+  });
+  test("a review with its agent stays listed, is not counted for the owner and does not open by itself", () => {
+    const l = [card(1), card(2, { status: "acting" }), card(3)];
+    expect(visible(queue(l)).map((c) => c.id)).toEqual([1, 2, 3]);
+    expect(waitingOwner(queue(l)).map((c) => c.id)).toEqual([1, 3]);
+    expect(nextAfter(l, 1)).toBe(3);
   });
   test("hold view", () => {
     expect(holdView({ until: 10_000, ms: 8000 }, 4_000)).toEqual({ secs: 6, frac: 0.75 });

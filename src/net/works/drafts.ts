@@ -102,7 +102,9 @@ const chipOf = (refId: string | null, title: string) => (refId ? `:ref[${refId} 
 /** The agent's buttons, else the kind's defaults for the content as it is now (a ticket count follows a removed ticket). */
 function actionsNow(r: Row): DraftAction[] {
   const own = JSON.parse(r.actions_json) as DraftAction[];
-  return (own.length ? own : kindById(r.kind)?.actions?.(contentOfRow(r)) ?? []).map((a) => (ASKS[a.id] ? { ...a, ask: ASKS[a.id] } : a));
+  const all: DraftAction[] = (own.length ? own : kindById(r.kind)?.actions?.(contentOfRow(r)) ?? []).map((a) => (ASKS[a.id] ? { ...a, ask: ASKS[a.id] } : a));
+  // a dry run (meta.dryRun) has no button that acts: only the ones that ask for a new revision
+  return (JSON.parse(r.meta_json) as Record<string, unknown>).dryRun === true ? all.filter((a) => a.ask) : all;
 }
 function stateOf(r: Row, h: WorkHead): DraftState {
   return { id: r.work_id, agent: r.agent, kind: r.kind, title: h.title, meta: JSON.parse(r.meta_json), items: JSON.parse(r.items_json), body: r.body, actions: actionsNow(r),
@@ -163,7 +165,9 @@ export function openDraft(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const prUrl = kind.id === "review" && typeof c.meta.pr === "string" ? c.meta.pr.trim().replace(/\/$/, "") : "";
   const same = prUrl ? (db().query("SELECT d.work_id AS id FROM work_drafts d JOIN works w ON w.id = d.work_id WHERE d.kind = 'review' AND w.status NOT IN ('done', 'closed') AND rtrim(trim(json_extract(d.meta_json, '$.pr')), '/') = ? ORDER BY d.work_id LIMIT 1").get(prUrl) as { id: number } | null) : null;
   if (same) {
-    const old = draftById(same.id)!, kept = new Map(old.items.map((i) => [i.id, i]));
+    const old = draftById(same.id)!;
+    guard(old, "update");   // refused while the agent still acts on it: nothing is written
+    const kept = new Map(old.items.map((i) => [i.id, i]));
     const merged = c.items.map((i) => { const o = kept.get(i.id); return o && typeof o.post === "boolean" && i.post === undefined ? { ...i, post: o.post } : i; });
     writeContent(same.id, { content: { ...c, items: merged }, title: title! });
     const to: Status | null = b.ready === true ? (old.status === "waiting" ? null : old.status === "failed" ? "open" : "waiting") : old.status === "open" ? null : "open";
@@ -254,13 +258,38 @@ function noteEdit(id: number, key: string) {
   if (p) { p.n++; p.keys.add(key); return; }
   pendingEdits.set(id, { n: 1, keys: new Set([key]), timer: setTimeout(() => flushEdits(id), EDIT_MS) });
 }
+/** What a kind adds to its actions: `final` is the owner's answer as it stands (the header carries it), `todo` the words that tell
+ *  the agent what to do with it (null: the general words). A kind registers them; this file names no kind. */
+export interface KindFinal { final: (d: DraftState, action: string) => object; todo?: (d: DraftState, action: string) => string | null }
+const finals = new Map<string, KindFinal>();
+export const registerFinal = (kind: string, f: KindFinal) => { finals.set(kind, f); };
+const header = (d: DraftState, a: DraftAction) => {
+  const f = finals.get(d.kind);
+  return `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length, ...(f ? { final: f.final(d, a.id) } : {}) })}`;
+};
 /** The prompt a CTA sends as the owner. One header line the agent parses, then what to do. The list itself is never pasted. */
 export const actionPrompt = (d: DraftState, a: DraftAction) =>
-  `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length })}\n${a.label} for draft ${d.id} (${d.title}). Read its final state with work_draft {op:"get", id:${d.id}}, do it, then report with work_draft {op:"result", id:${d.id}, action:"${a.id}", state:"done"|"failed", note}.`;
+  `${header(d, a)}\n${a.label} for draft ${d.id} (${d.title}). ${finals.get(d.kind)?.todo?.(d, a.id)
+    ?? `Read its final state with work_draft {op:"get", id:${d.id}}, do it, then report with work_draft {op:"result", id:${d.id}, action:"${a.id}", state:"done"|"failed", note}.`}`;
 
-/** The prompt of a button that asks (`ask`): the owner's words, and a new revision instead of a result. */
-export const askPrompt = (d: DraftState, a: DraftAction, words: string) =>
-  `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length })}\n${a.label} for draft ${d.id} (${d.title}). The owner says:\n${words}\nRead the draft with work_draft {op:"get", id:${d.id}}, then post the new revision with work_draft {op:"update", id:${d.id}, ready:true, ...}. Do not report a result: the draft stays open.`;
+const REVISE = (id: number) => `Read the draft with work_draft {op:"get", id:${id}}, then post the new revision with work_draft {op:"update", id:${id}, ready:true, ...}. Do not report a result: the draft stays open.`;
+/** The prompt of a button that asks (`ask`): the owner's words, and no result. */
+export const askPrompt = (d: DraftState, a: DraftAction, words: string, then = REVISE(d.id)) =>
+  `${header(d, a)}\n${a.label} for draft ${d.id} (${d.title}). The owner says:\n${words}\n${then}`;
+
+/** The one start of an owner's action: the run (or, with `words`, an owner edit and no run), the status move, and the prompt to the
+ *  owning agent. The panel's route and a kind's own routes both call it. `then` replaces what an asking prompt asks for. */
+export function startAction(d: DraftState, a: DraftAction, words: string | null = null, then?: string): DraftState {
+  flushEdits(d.id);   // the agent gets the edit line before the action, not after
+  const now = Date.now();
+  // words are an owner edit (`get` answers them) and the draft stays open; any other button starts a run
+  writeContent(d.id, words ? { run: null, edit: { key: a.id, fields: { text: words } } } : { run: { action: a.id, label: a.label, note: null, at: now } });
+  const n = finish(d.id, !words ? "acting" : d.status === "edited" ? null : "edited", "owner", a.label, ["content"], now);
+  const text = words ? askPrompt(n, a, words, then) : actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
+  sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
+  ownerPush(d.agent, { nonce, text, at: now });
+  return n;
+}
 
 // ---------- [draft-needed]: a draft posted in the chat ----------
 const FENCE = /```ui[ \t]*\n([\s\S]*?)```/g;
@@ -357,15 +386,7 @@ export function draftRoutes(api: Hono<Env>) {
       editable(d);
       const words = a.ask ? str(b.text, MAX_ASK) : null;
       if (a.ask && !words) return problem(c, 400, "Bad Request", `text: ${a.ask}`);
-      flushEdits(d.id);   // the agent gets the edit line before the action, not after
-      const now = Date.now();
-      // words are an owner edit (`get` answers them) and the draft stays open; any other button starts a run
-      writeContent(d.id, words ? { run: null, edit: { key: a.id, fields: { text: words } } } : { run: { action: a.id, label: a.label, note: null, at: now } });
-      const n = finish(d.id, !words ? "acting" : d.status === "edited" ? null : "edited", "owner", a.label, ["content"], now);
-      const text = words ? askPrompt(n, a, words) : actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
-      sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
-      ownerPush(d.agent, { nonce, text, at: now });
-      return c.json({ draft: n });
+      return c.json({ draft: startAction(d, a, words) });
     } catch (e) { return fail(c, e); }
   });
   // Discard. Ending an ended draft answers it as it is.
@@ -440,7 +461,9 @@ export function draftRoutes(api: Hono<Env>) {
         return c.json(agentAnswer(out));
       }
       if (op === "result") {
-        const st = b.state === "done" || b.state === "failed" ? b.state : null, act = d.actions.find((x) => x.id === b.action);
+        // the running action answers too: a kind's own route may start one the card does not list
+        const st = b.state === "done" || b.state === "failed" ? b.state : null, run = d.run && d.run.action === b.action ? { id: d.run.action, label: d.run.label } : null;
+        const act = run ?? d.actions.find((x) => x.id === b.action);
         if (!st || !act) throw bad([...(!act ? [{ path: "action", rule: "enum", message: `action: one of ${d.actions.map((x) => x.id).join(", ")}` }] : []), ...(!st ? [{ path: "state", rule: "enum", message: "state: done or failed" }] : [])]);
         const n = applyDraftOp(d, { set: Array.isArray(b.set) ? b.set : [] });
         writeContent(d.id, { content: { items: n.items, meta: d.meta, body: d.body }, run: { action: act.id, label: act.label, note: str(b.note, 300), at: Date.now() } });

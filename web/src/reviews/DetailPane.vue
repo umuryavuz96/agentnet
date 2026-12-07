@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The open review (design file ReviewCenter): who prepared it and how risky it is, What and Why, the findings on their diff
 // lines with the agent's note one hover away, the verdict, what gets posted, and the action bar with one key for each action.
-// Every change goes to the service at once (act); nothing reaches GitHub before Post and its hold (src/net/works/reviews.ts).
+// Every change goes to the service at once (act). The verdict button holds, then the owning agent gets the final answer and posts
+// it; this app puts nothing on GitHub (src/net/works/reviews.ts).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
@@ -26,8 +27,11 @@ const KIND: Record<string, [string, string]> = { bug: ["bad", "Bug"], question: 
 const where = (f: Record<string, unknown>) => (f.file ? `${s(f.file)}${typeof f.line === "number" ? `:${f.line}` : ""}` : "");
 const unsureN = computed(() => items.value.filter((f) => f.sure === false).length);
 const posting = computed(() => !!st.value.hold);
-/** nothing can change: a post is held, or the Sidekick's work is acting or ended */
-const holding = computed(() => posting.value || !!props.readOnly);
+const acting = computed(() => d.value.draft.status === "acting"), done = computed(() => st.value.decision === "posted");
+const dry = computed(() => props.card.dryRun);
+const waitLine = computed(() => `With ${props.card.agent} · waiting for its result`);
+/** nothing can change: a send is held, the answer is with the agent or posted, or the Sidekick's work is ended */
+const holding = computed(() => posting.value || acting.value || done.value || !!props.readOnly);
 const md = (t: unknown) => renderCell(s(t));
 const holdSecs = computed(() => (d.value.risk === "high" ? 15 : 8));
 
@@ -72,7 +76,7 @@ const askText = ref("");
 async function sendAsk() { const f = focusItem.value; if (!f || !askText.value.trim() || holding.value) return; if (await act(props.id, `/finding/${f.id}/comment`, { text: askText.value })) askText.value = ""; }
 const counts = computed(() => ({ ok: items.value.filter(posted).length, no: items.value.filter(rejected).length, open: items.value.filter((f) => !posted(f) && !rejected(f)).length }));
 async function setVerdict(v: string) { if (!holding.value) await act(props.id, "/verdict", { verdict: v }); }
-async function post() { if (holding.value || props.card.preparing) return; if (await act(props.id, "/post")) emit("done", props.id); }
+async function post() { if (holding.value || dry.value || props.card.preparing) return; if (await act(props.id, "/post")) emit("done", props.id); }
 function startReject() { if (holding.value) return; mode.value = "reject"; otherOpen.value = false; tip.value = null; }
 async function reject(k: number) {
   if (k === 5 && !otherOpen.value) { otherOpen.value = true; void nextTick(() => otherEl.value?.focus()); return; }
@@ -113,7 +117,7 @@ type DL = { k: string; n?: number; t: string };
 const diffOf = (f: Record<string, unknown>) => (Array.isArray(f.diff) ? (f.diff as DL[]) : []);
 const riskWhy = computed(() => (Array.isArray(meta.value.riskWhy) ? (meta.value.riskWhy as string[]) : []));
 const evidence = (f: Record<string, unknown>) => (f.evidence && typeof f.evidence === "object" ? f.evidence as { label: string; detail?: string } : null);
-const planLine = computed(() => `${VERDICT_LABEL[st.value.verdict]} · ${plan.value.counts.posted} ${plan.value.counts.posted === 1 ? "comment" : "comments"}`);
+const planLine = computed(() => `${plan.value.counts.posted} ${plan.value.counts.posted === 1 ? "comment" : "comments"}`);
 const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.value.pr)));
 </script>
 
@@ -127,7 +131,8 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
         <template v-if="card.files !== null"><i class="sep" /><span>{{ card.files }} {{ card.files === 1 ? "file" : "files" }}</span></template>
         <span v-if="card.ci" class="rv-chip" :class="card.ci === 'passed' ? 'ok' : card.ci === 'failed' ? 'bad' : 'info'">CI {{ card.ci }}</span>
         <span class="grow" />
-        <span class="rv-lock" :class="{ ok: st.decision === 'posted', hold: posting }"><Icon :name="st.decision === 'posted' ? 'circle-check' : 'lock'" :size="13" class="i" />{{ st.decision === "posted" ? "Posted" : posting ? "Posting" : "Draft · not on GitHub" }}</span>
+        <span v-if="dry" class="rv-chip warn">Dry run</span>
+        <span class="rv-lock" :class="{ ok: done, hold: posting || acting }"><Icon :name="done ? 'circle-check' : acting ? 'clock' : 'lock'" :size="13" class="i" />{{ done ? "Posted" : posting ? "Sending" : acting ? "With the agent" : "Draft · not on GitHub" }}</span>
         <a v-if="card.pr" class="rv-btn ghost nk" :href="card.pr" target="_blank" rel="noopener noreferrer"><Icon name="arrow-up-right" :size="13" />Open on GitHub</a>
       </div>
       <h2>{{ card.title }}</h2>
@@ -162,7 +167,7 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
           <div class="rv-fa"><button type="button" class="rv-btn pri nk" :disabled="!addForm.text.trim()" @click="saveAdd"><Icon name="check" :size="13" />Add finding<span class="rv-kc">⌘↵</span></button><button type="button" class="rv-btn" @click="mode = 'view'">Cancel<span class="rv-kc">Esc</span></button></div>
         </div>
 
-        <p v-if="!items.length && mode !== 'add'" class="rv-none">No findings. Post sends the verdict{{ st.summary ? " and the summary" : "" }} only.</p>
+        <p v-if="!items.length && mode !== 'add'" class="rv-none">No findings. Your answer is the verdict{{ st.summary ? " and the summary" : "" }} only.</p>
         <article v-for="f in shown" :key="f.id as string" :data-f="f.id" class="rv-f foc" :class="{ drop: rejected(f), added: f.by === 'owner' }">
           <div class="fh">
             <button type="button" class="rv-ck" :class="{ off: !posted(f) }" role="checkbox" :aria-checked="posted(f)" :aria-label="`${posted(f) ? 'Reject' : 'Approve'} finding: ${s(f.text).slice(0, 40)}`" :disabled="holding" @click.stop="toggle(f)"><Icon v-if="posted(f)" name="check" :size="11" /></button>
@@ -233,7 +238,7 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
           <div class="rv-post">
             <div class="who"><Icon name="git-pull-request" :size="13" />as you, on {{ prLabel }}{{ card.number ? "#" + card.number : "" }}</div>
             <template v-if="mode === 'summary'"><textarea v-model="summaryText" class="rv-ta rv-sumedit" rows="5" aria-label="Summary comment" /><div class="rv-fa"><button type="button" class="rv-btn pri nk" @click="saveSummary"><Icon name="check" :size="13" />Save<span class="rv-kc">⌘↵</span></button><button type="button" class="rv-btn" @click="mode = 'view'">Cancel<span class="rv-kc">Esc</span></button></div></template>
-            <button v-else type="button" class="sum" :disabled="holding" :aria-label="st.summary ? 'Edit the summary comment' : 'Write a summary comment'" @click="startSummary">{{ st.summary || "No summary comment. Click to write one." }}</button>
+            <button v-else type="button" class="sum" :disabled="holding" :aria-label="st.summary ? 'Edit the summary comment' : 'Write a summary comment'" @click="startSummary">{{ plan.body || "No summary comment. Click to write one." }}</button>
             <ul><li><Icon name="file-code" :size="13" class="i" />{{ plan.comments.length }} inline {{ plan.comments.length === 1 ? "comment" : "comments" }}</li><li v-if="plan.counts.left"><Icon name="minus" :size="13" class="i" />{{ plan.counts.left }} {{ plan.counts.left === 1 ? "finding" : "findings" }} not approved</li></ul>
           </div>
         </div>
@@ -241,8 +246,14 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
           <div class="hd"><span class="rv-l">Sources</span></div>
           <div class="rv-src"><span v-for="x in sources" :key="x.label" class="rv-grf"><Icon :name="x.kind === 'ci' ? 'circle-check' : x.kind === 'files' ? 'file-code' : 'hash'" :size="12" />{{ x.label }}</span><span v-if="card.files" class="rv-grf"><Icon name="file-code" :size="12" />{{ card.files }} files</span></div>
         </div>
-        <div class="rv-gate"><Icon name="lock" :size="14" class="i" /><span><b>Nothing is on GitHub yet.</b> Post sends it as you, after a {{ holdSecs }} s hold you can undo. Reject sends it back to the agent.<template v-if="st.postError"> <b class="err">The last post failed: {{ st.postError }}</b></template></span></div>
-        <div v-if="d.risk === 'high'" class="rv-gate hold"><Icon name="clock" :size="14" class="i" /><span><b>Post holds 15 s, not 8,</b> for a high-risk review. The queue shows high risk first.</span></div>
+        <div class="rv-gate" role="status"><Icon :name="done ? 'circle-check' : acting || posting ? 'clock' : 'lock'" :size="14" class="i" />
+          <span v-if="done"><b>Posted.</b> <a v-if="st.url" :href="st.url" target="_blank" rel="noopener noreferrer">Open the review</a></span>
+          <span v-else-if="acting"><b>{{ waitLine }}</b></span>
+          <span v-else-if="posting"><b>Sending.</b> Undo works until the hold ends.</span>
+          <span v-else-if="dry"><b>Dry run.</b> Nothing is posted. Reject sends it back to {{ card.agent }}.</span>
+          <span v-else><b>Nothing is on GitHub yet.</b> {{ card.agent }} gets your final answer and posts it.<template v-if="st.postError"> <b class="err">The last post failed: {{ st.postError }}</b></template></span>
+        </div>
+        <div v-if="d.risk === 'high' && !dry && !done && !acting" class="rv-gate hold"><Icon name="clock" :size="14" class="i" /><span><b>Sending holds {{ holdSecs }} s, not 8,</b> for a high-risk review. The queue shows high risk first.</span></div>
       </aside>
     </div>
 
@@ -254,8 +265,12 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
         <span class="grow" /><button type="button" class="rv-btn nk" @click="cancel"><span class="rv-kc">Esc</span>cancel</button>
       </template>
       <template v-else>
-        <button v-if="compact && posting" type="button" class="rv-btn pri" @click="undo"><Icon name="rotate-ccw" :size="14" />Undo post</button>
-        <button v-else type="button" class="rv-btn pri" :disabled="holding || !!card.preparing" @click="post"><Icon name="send" :size="14" />Post review<span class="rv-kc">P</span></button>
+        <template v-if="done"><span class="rv-chip ok">Posted</span><a v-if="st.url" class="rv-btn nk" :href="st.url" target="_blank" rel="noopener noreferrer"><Icon name="arrow-up-right" :size="14" />Open the review</a></template>
+        <span v-else-if="acting" class="rv-wait" role="status"><Icon name="clock" :size="14" />{{ waitLine }}</span>
+        <button v-else-if="compact && posting" type="button" class="rv-btn pri" @click="undo"><Icon name="rotate-ccw" :size="14" />Undo</button>
+        <span v-else-if="posting" class="rv-wait" role="status"><Icon name="send" :size="14" />Sending</span>
+        <span v-else-if="dry" class="rv-chip warn">Dry run</span>
+        <button v-else type="button" class="rv-btn pri" :disabled="holding || !!card.preparing" @click="post"><Icon name="send" :size="14" />{{ VERDICT_LABEL[st.verdict] }}<span class="rv-kc">P</span></button>
         <span class="rv-sub">{{ planLine }}</span>
         <button type="button" class="rv-btn" :disabled="holding || !focusItem" @click="startEdit"><Icon name="pen-line" :size="14" />Edit<span class="rv-kc">E</span></button>
         <button type="button" class="rv-btn" :disabled="holding" @click="startAdd"><Icon name="plus" :size="14" />Add<span class="rv-kc">N</span></button>
@@ -350,6 +365,7 @@ button.rv-kc{border:0;cursor:pointer;font-family:var(--mono)}
 .rv-post ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--muted)}.rv-post li{display:flex;align-items:center;gap:7px;white-space:nowrap}
 .rv-src{display:flex;flex-wrap:wrap;gap:6px}
 .rv-gate{display:flex;gap:10px;padding:11px 13px;border-radius:7px;background:color-mix(in srgb,var(--ink) 5%,transparent);font-size:12.5px;line-height:1.45;color:var(--muted)}
+.rv-gate a{color:var(--sel);font-weight:600}.rv-wait{display:inline-flex;align-items:center;gap:7px;font:600 13px var(--body);color:var(--sel);min-width:0}
 .rv-gate .i{color:var(--ink);margin-top:1px;flex:none}.rv-gate b{color:var(--ink);font-weight:600}.rv-gate .err{color:var(--bad)}
 .rv-ab{flex:none;display:flex;align-items:center;gap:8px;height:64px;padding:0 16px 0 24px;border-top:1px solid var(--line);white-space:nowrap}
 .rv-ab .hint{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}

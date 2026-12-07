@@ -32,7 +32,6 @@ export const TRANSITIONS: Transition[] = [
   ...rows(["failed"], "open", "agent", "update"),
   ...rows(["open", "waiting", "edited", "failed"], "acting", "owner", "an action button, or Retry"),
   ...rows(["acting"], "done", "agent", "result done"),
-  ...rows(["open", "waiting", "edited", "failed"], "done", "service", "a review was posted after its hold", ["review"]),
   ...rows(["acting"], "failed", "agent", "result failed"),
   ...rows(["acting"], "failed", "service", "the agent is gone, or no result 60 s after its turn ended"),
   ...rows(["open", "waiting", "edited", "failed"], "closed", "owner", "Discard"),
