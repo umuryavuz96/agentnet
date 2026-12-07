@@ -1,22 +1,33 @@
 <script setup lang="ts">
 // The focus view (canvas Files, "Focus view, open"): one file or picture read large, in a dialog that grows out of the card
 // it was opened from (260 ms in, 180 ms out; transform and opacity only). Focus is trapped, Esc and Close return it to the card.
+// A folder lists its content; a row opens this same view on top (a file reads, a folder lists), and Esc goes back one step.
 // The lines the agent named are marked; code gets the reply's syntax colours. Reduced motion: no grow, the view just appears.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
 import ToolTile from "./ToolTile.vue";
-import { loadFile } from "./fileApi";
+import { fileUrl, loadFile, loadFolder, type FolderList } from "./fileApi";
+import { isVideoPath } from "../../chatBlocks";
 import { hlLine } from "../../chatMarkers";
 import { renderMd } from "../../md";
 import "./chatText.css";
 
-const props = defineProps<{ path: string; lines?: string; content?: string; from?: string; imageSrc?: string | null; /** a video: the player replaces the picture */ videoSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null }>();
+const props = defineProps<{ path: string; lines?: string; /** the path is a folder */ dir?: boolean; content?: string; from?: string; imageSrc?: string | null; /** a video: the player replaces the picture */ videoSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null }>();
 const emit = defineEmits<{ close: [] }>();
 
 const LANG: Record<string, string> = { ts: "TypeScript", tsx: "TypeScript", js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", cjs: "JavaScript", vue: "Vue", json: "JSON", jsonl: "JSON lines", md: "Markdown", mdx: "Markdown", css: "CSS", scss: "SCSS", html: "HTML", yaml: "YAML", yml: "YAML", toml: "TOML", sh: "Shell", zsh: "Shell", py: "Python", rs: "Rust", go: "Go", swift: "Swift", sql: "SQL" };
 const ext = computed(() => (props.path.split(".").pop() ?? "").toLowerCase());
 const text = ref<string | undefined>(props.content);
 const miss = ref(false);
+const folder = ref<FolderList | null>(null);
+const name = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
+// the row that was tapped: its view opens on top of this one
+const sub = ref<{ path: string; dir: boolean; imageSrc: string | null; videoSrc: string | null; origin: { x: number; y: number; w: number; h: number } } | null>(null);
+function openRow(e: MouseEvent, entry: FolderList["entries"][number]) {
+  const path = `${folder.value!.path.replace(/\/$/, "")}/${entry.name}`, r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const url = entry.dir || !props.from ? null : fileUrl(props.from, path);
+  sub.value = { path, dir: entry.dir, imageSrc: /\.(png|jpe?g|gif|webp)$/i.test(path) ? url : null, videoSrc: isVideoPath(path) ? url : null, origin: { x: r.left, y: r.top, w: r.width, h: r.height } };
+}
 const rows = computed(() => (text.value ?? "").replace(/\n$/, "").split("\n"));
 const mark = computed<[number, number] | null>(() => { const m = /^(\d+)(?:-(\d+))?$/.exec(props.lines ?? ""); return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null; });
 const marked = (n: number) => !!mark.value && n >= mark.value[0] && n <= mark.value[1];
@@ -46,6 +57,7 @@ const waiting = ref(!!props.imageSrc);
 const img = ref<HTMLImageElement | null>(null);
 const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 let opener: Element | null = null;
+let overflow = ""; // a view on top of another keeps the page locked when it closes
 
 // The dialog starts at the card's place and size (FLIP): the first frame is the card, the last is the view.
 function grow() {
@@ -76,8 +88,10 @@ function key(e: KeyboardEvent) {
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
 onMounted(async () => {
-  if (text.value === undefined && !props.imageSrc && !props.videoSrc && props.from) loadFile(props.from, props.path).then((r) => { text.value = r.text; nextTick(jump); }, () => { miss.value = true; });
+  if (props.dir && props.from) loadFolder(props.from, props.path).then((r) => { folder.value = r; }, () => { miss.value = true; });
+  else if (text.value === undefined && !props.imageSrc && !props.videoSrc && props.from) loadFile(props.from, props.path).then((r) => { text.value = r.text; nextTick(jump); }, () => { miss.value = true; });
   opener = document.activeElement;
+  overflow = document.documentElement.style.overflow;
   document.documentElement.style.overflow = "hidden";
   await nextTick();
   if (waiting.value) {
@@ -109,23 +123,32 @@ function reclaim() {
   setTimeout(() => { if (document.activeElement?.tagName === "IFRAME" && dlg.value?.contains(document.activeElement)) body.value?.focus({ preventScroll: true }); }, 0);
 }
 onMounted(() => window.addEventListener("blur", reclaim));
-onBeforeUnmount(() => { document.documentElement.style.overflow = ""; window.removeEventListener("blur", reclaim); });
+onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; window.removeEventListener("blur", reclaim); });
 </script>
 
 <template>
   <Teleport to="body">
     <div ref="root" :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
-      <div ref="dlg" :class="['fv-dlg', { pic: imageSrc, vid: videoSrc, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="path">
+      <div ref="dlg" :class="['fv-dlg', { dir, pic: imageSrc, vid: videoSrc, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="path">
         <div class="fv-head">
-          <ToolTile :kind="imageSrc || videoSrc ? 'image' : 'read'" :icon="videoSrc ? 'play' : imageSrc ? 'image' : 'file-code'" />
-          <span class="fv-path" :title="imageSrc || videoSrc ? path : undefined">{{ imageSrc || videoSrc ? path.slice(path.lastIndexOf("/") + 1) : path }}</span>
+          <ToolTile :kind="imageSrc || videoSrc ? 'image' : 'read'" :icon="dir ? 'folder' : videoSrc ? 'play' : imageSrc ? 'image' : 'file-code'" />
+          <span class="fv-path" :title="imageSrc || videoSrc ? path : undefined">{{ imageSrc || videoSrc ? name(path) : path }}</span>
           <span v-if="lines" class="fv-lines">{{ lines.includes("-") ? "lines " + lines.replace("-", " to ") : "line " + lines }}</span>
           <div v-if="kind && text !== undefined && !imageSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
           <button ref="closeBtn" type="button" class="fv-x" aria-label="Close" @click="close"><Icon name="x" :size="14" /><span>Close</span></button>
         </div>
         <div ref="body" class="fv-body" tabindex="0">
-          <video v-if="videoSrc" :src="videoSrc" class="fv-vid" controls playsinline preload="metadata" />
+          <template v-if="dir">
+            <ul v-if="folder?.entries.length" class="fv-ls">
+              <li v-for="e in folder.entries" :key="e.name">
+                <button type="button" :disabled="!e.open" :title="e.open ? undefined : 'No preview for this type'" @click="openRow($event, e)"><Icon :name="e.dir ? 'folder' : 'file-text'" :size="14" /><span>{{ e.name }}{{ e.dir ? "/" : "" }}</span></button>
+              </li>
+            </ul>
+            <p v-else-if="folder" class="fv-none">This folder is empty.</p>
+            <p v-else-if="miss" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
+          </template>
+          <video v-else-if="videoSrc" :src="videoSrc" class="fv-vid" controls playsinline preload="metadata" />
           <img v-else-if="imageSrc" ref="img" :src="imageSrc" :alt="path" class="fv-img">
           <!-- eslint-disable-next-line vue/no-v-html -- sanitised by renderMd (DOMPurify) -->
           <div v-else-if="rendered && kind === 'md'" class="fv-md ac-md" @click="mdClick" v-html="mdHtml" />
@@ -134,10 +157,11 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; window.rem
           <pre v-else-if="text !== undefined"><span v-for="(l, i) in rows" :key="i" :class="['fv-l', { hit: marked(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span></pre>
           <p v-else-if="miss || !from" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
         </div>
-        <div class="fv-foot"><span>{{ imageSrc && !/\.\w+$/.test(path) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span>Esc closes</span></div>
+        <div class="fv-foot"><span>{{ dir ? "Folder" : imageSrc && !/\.\w+$/.test(path) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span>Esc closes</span></div>
       </div>
     </div>
   </Teleport>
+  <FocusView v-if="sub" :key="sub.path" :path="sub.path" :dir="sub.dir" :from="from" :image-src="sub.imageSrc" :video-src="sub.videoSrc" :origin="sub.origin" @close="sub = null" />
 </template>
 
 <style scoped>
@@ -190,6 +214,15 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-vid{display:block;width:100%;aspect-ratio:16/9;max-height:calc(90vh - 90px);background:#000;object-fit:contain}
 .fv.wait .fv-dlg{opacity:0}
 .fv-none{margin:0;padding:24px 16px;color:var(--muted);font-size:13px}
+/* A folder: one fixed size from the first frame, so the list arriving resizes nothing. Row radius 8 inside the 16 dialog (padding 8). */
+.fv-dlg.dir{width:min(720px,100%);height:min(720px,100%)}
+.fv-ls{margin:0;padding:8px;list-style:none}
+.fv-ls button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--ink);font:500 12.5px/1.4 var(--mono);text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.fv-ls span{min-width:0}
+.fv-ls svg{flex:none;color:var(--muted)}
+.fv-ls button:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.fv-ls button:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
+.fv-ls button:disabled{color:var(--muted);cursor:default}
 .fv-foot{display:flex;gap:12px;padding:8px 14px;border-top:1px solid var(--hair);color:var(--muted);font:500 11.5px/1.3 var(--mono)}
 @keyframes fv-in{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){.fv-scrim{animation:none}}

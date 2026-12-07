@@ -48,7 +48,6 @@ describe("reading a file for the chat", () => {
     expect(readChatFile(base, "Library/p.json")).toBeNull();
     expect(readChatFile(base, ".claude/s.json")).toBeNull();
     expect(readChatFile(base, "bin.json")).toBeNull();
-    expect(readChatFile(base, "src")).toBeNull();
     expect(readChatFile(base, "src/none.ts")).toBeNull();
     expect(readChatFile(base, "a.exe")).toBeNull();
     expect(readChatFile(null, "src/a.ts")).toBeNull();
@@ -58,6 +57,24 @@ describe("reading a file for the chat", () => {
     const r = readChatFile(base, "big.log");
     expect(r).toMatchObject({ kind: "text", truncated: true });
     if (r?.kind === "text") expect(r.text.length).toBeLessThanOrEqual(TEXT_MAX);
+  });
+});
+
+describe("reading a folder for the chat", () => {
+  const { base } = fixture();
+  test("a folder lists its content: folders first, secrets hidden, an unreadable type marked", () => {
+    writeFileSync(join(base, "a.bin"), "x");
+    const r = readChatFile(base, "./");
+    if (r?.kind !== "dir") throw new Error("not a folder");
+    const names = r.entries.map((e) => e.name);
+    expect(names.slice(0, 1)).toEqual(["src"]);
+    for (const s of [".env", "notes.pem", "app.sqlite", "Library", ".claude"]) expect(names).not.toContain(s);
+    expect(r.entries.find((e) => e.name === "shot.png")).toEqual({ name: "shot.png", dir: false, open: true });
+    expect(r.entries.find((e) => e.name === "a.bin")?.open).toBe(false);
+    expect(readChatFile(base, "src/")).toMatchObject({ kind: "dir", path: join(base, "src"), entries: [{ name: "a.ts" }] });
+  });
+  test("a folder outside, a linked folder and a secret folder are refused", () => {
+    for (const p of ["..", "dir", ".claude", "Library", "/"]) expect(readChatFile(base, p)).toBeNull();
   });
 });
 
