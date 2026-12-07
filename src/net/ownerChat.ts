@@ -238,7 +238,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     const w = whoIs(name), before = c.req.query("before") ?? "", n = Math.min(FEED_MAX, Math.max(1, Number(c.req.query("n")) || 100));
     const path = w ? transcriptOf(w.who) : null;
     if (!path) return c.json({ items: [], more: false });
-    const page = historyPage(hists, path, name, before, n);
+    const page = await historyPage(hists, path, name, before, n);
     return c.json({ ...page, items: c.get("auth") === "agent" ? page.items : await linked(page.items, name, 0) });
   });
 
@@ -334,14 +334,15 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
 }
 
 const HIST_WIN = 4_000_000, HIST_KEEP = 4, HIST_IDLE = 15 * 60_000;
-/** The `n` items before `before` in a transcript, read through a cached window parser (see the history route). */
-export function historyPage(cache: Map<string, { p: FeedParser; at: number }>, path: string, agent: string, before: string, n: number, win = HIST_WIN): { items: FeedItem[]; more: boolean } {
+/** The `n` items before `before` in a transcript, read through a cached window parser (see the history route). A window is
+ *  parsed a chunk at a time, with a loop turn between (G600). */
+export async function historyPage(cache: Map<string, { p: FeedParser; at: number }>, path: string, agent: string, before: string, n: number, win = HIST_WIN): Promise<{ items: FeedItem[]; more: boolean }> {
   const now = Date.now();
   for (const [k, v] of cache) if (now - v.at > HIST_IDLE) cache.delete(k);
   let h = cache.get(path);
-  if (h) h.p.update();
+  if (h) await h.p.updateYielding();
   for (let w = Math.max(win, h ? statSizeOf(path) - h.p.start : 0); ; w *= 4) {
-    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity), at: now }; h.p.update(); }
+    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity), at: now }; await h.p.updateYielding(); }
     const all = h.p.items, i = all.findIndex((it) => it.id === before), whole = h.p.start === 0;
     if (i >= n || whole) {
       cache.delete(path); cache.set(path, { p: h.p, at: now });

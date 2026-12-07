@@ -332,12 +332,12 @@ describe("history across a compact boundary", () => {
     ...Array.from({ length: 5 }, (_, i) => say(`post${i}`, `after the compact ${i}`)),
   ];
   writeFileSync(f, lines.join(""));
-  test("a page that starts after the boundary reaches the turns before it", () => {
+  test("a page that starts after the boundary reaches the turns before it", async () => {
     const cache = new Map();
-    const a = oc.historyPage(cache, f, "root", "post0:0", 20, 8_000);
+    const a = await oc.historyPage(cache, f, "root", "post0:0", 20, 8_000);
     expect(a.items.map((i) => i.id)).toContain("cb1");
     expect(a.items.some((i) => i.id.startsWith("pre"))).toBe(true);
-    const all = oc.historyPage(cache, f, "root", "post4:0", 100, 8_000);
+    const all = await oc.historyPage(cache, f, "root", "post4:0", 100, 8_000);
     expect(all.items.map((i) => i.id)).toEqual([...Array.from({ length: 30 }, (_, i) => `pre${i}:0`), "cb1", ...Array.from({ length: 4 }, (_, i) => `post${i}:0`)]);
   });
 });
@@ -346,22 +346,40 @@ describe("history page reads a window of the transcript, never the whole file", 
   const f = join(dir, "hist-win.jsonl");
   // 400 replies of about 1 kB each: a 40 kB window holds about 40 of them
   writeFileSync(f, Array.from({ length: 400 }, (_, i) => JSON.stringify({ type: "assistant", uuid: `h${i}`, timestamp: "2026-11-10T10:00:00Z", message: { content: [{ type: "text", text: `reply ${i} ${"x".repeat(1000)}` }] } }) + "\n").join(""));
-  test("first page, next page, end", () => {
+  test("first page, next page, end", async () => {
     const cache = new Map();
-    const p1 = oc.historyPage(cache, f, "a", "h390:0", 10, 40_000);
+    const p1 = await oc.historyPage(cache, f, "a", "h390:0", 10, 40_000);
     expect(p1.items.map((i) => i.id)).toEqual(Array.from({ length: 10 }, (_, k) => `h${380 + k}:0`));
     expect(p1.more).toBe(true);
-    const p2 = oc.historyPage(cache, f, "a", "h20:0", 10, 40_000); // far back: the window widens until it reaches it
+    const p2 = await oc.historyPage(cache, f, "a", "h20:0", 10, 40_000); // far back: the window widens until it reaches it
     expect(p2.items.map((i) => i.id)).toEqual(Array.from({ length: 10 }, (_, k) => `h${10 + k}:0`));
-    const end = oc.historyPage(cache, f, "a", "h5:0", 10, 40_000);
+    const end = await oc.historyPage(cache, f, "a", "h5:0", 10, 40_000);
     expect(end.items.map((i) => i.id)).toEqual(["h0:0", "h1:0", "h2:0", "h3:0", "h4:0"]);
     expect(end.more).toBe(false);
-    expect(oc.historyPage(cache, f, "a", "nope", 10, 40_000)).toEqual({ items: [], more: false });
+    expect(await oc.historyPage(cache, f, "a", "nope", 10, 40_000)).toEqual({ items: [], more: false });
   });
-  test("a page near the end parses only the window", () => {
+  test("a page near the end parses only the window", async () => {
     const cache = new Map<string, { p: { start: number }; at: number }>();
-    oc.historyPage(cache as never, f, "a", "h395:0", 10, 40_000);
+    await oc.historyPage(cache as never, f, "a", "h395:0", 10, 40_000);
     expect([...cache.values()][0]!.p.start).toBeGreaterThan(300_000);
+  });
+});
+
+describe("a long history read leaves the service loop free (G600)", () => {
+  const f = join(dir, "hist-long.jsonl");
+  // about 6 MB of replies with two-byte letters, and one reply longer than a read chunk
+  const text = (i: number) => `yanıt ${i} ${"ğ".repeat(i === 100 ? 2_000_000 : 500)}`;
+  writeFileSync(f, Array.from({ length: 2000 }, (_, i) => JSON.stringify({ type: "assistant", uuid: `l${i}`, timestamp: "2026-12-07T10:00:00Z", message: { content: [{ type: "text", text: text(i) }] } }) + "\n").join(""));
+  test("the loop turns while the whole file is parsed, and no letter breaks at a chunk edge", async () => {
+    let turns = 0, on = true;
+    const beat = () => { if (on) { turns++; setImmediate(beat); } };
+    setImmediate(beat);
+    const p = await oc.historyPage(new Map(), f, "a", "l1999:0", 2000, 40_000); // the whole file
+    on = false;
+    expect(turns).toBeGreaterThanOrEqual(5); // one turn for each megabyte at least
+    expect(p.items.length).toBe(1999);
+    expect(p.items.every((i, k) => i.id === `l${k}:0`)).toBe(true);
+    expect(p.items.some((i) => i.text!.includes("\uFFFD"))).toBe(false);
   });
 });
 
