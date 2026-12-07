@@ -173,7 +173,7 @@ if [ "$TESTS" = 1 ]; then
   # RADIUS_AUDIT_URL is unreachable on purpose, as in CI: that audit measures a running app, not this tree
   (cd "$PUBW" && bun install --frozen-lockfile > /dev/null) || die "checks: bun install"
   (cd "$PUBW" && bun run typecheck > /dev/null) || die "checks: typecheck"
-  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 RADIUS_AUDIT_URL=http://127.0.0.1:1 bun test > "$TMP/test.log" 2>&1) || { grep -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
+  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 RADIUS_AUDIT_URL=http://127.0.0.1:1 bun test --timeout 60000 > "$TMP/test.log" 2>&1) || { grep -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
   tail -5 "$TMP/test.log"
   (cd "$PUBW" && bun run web:check > /dev/null) || die "checks: web:check"
   echo "typecheck, bun test, web:check pass"

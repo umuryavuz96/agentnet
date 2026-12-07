@@ -22,7 +22,8 @@ describe("no test reaches the owner's gh login", () => {
   test("a shell, Bun.$ and child_process find the stub and the dummy tokens", async () => {
     const sh = text(Bun.spawnSync(["sh", "-c", "command -v gh; echo $GH_TOKEN; echo $GITHUB_TOKEN; ls -A \"$GH_CONFIG_DIR\" | wc -l"]).stdout).split("\n").map((x) => x.trim());
     expect(sh).toEqual([STUB, GH_DUMMY, GH_DUMMY, "0"]);
-    expect((await Bun.$`command -v gh`.text()).trim()).toBe(STUB);
+    // `which` is built into the Bun shell; `command` is not, and Linux has no program of that name
+    expect((await Bun.$`which gh`.text()).trim()).toBe(STUB);
     expect(execFileSync("sh", ["-c", "command -v gh"]).toString().trim()).toBe(STUB);
   });
   test("no real gh runner can be selected for a review", async () => {

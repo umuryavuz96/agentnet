@@ -18,7 +18,7 @@ const docListeners = new Map<string, (() => void)[]>();
 const doc = { hidden: true, createElement: () => ({}), addEventListener: (ev: string, fn: () => void) => docListeners.set(ev, [...(docListeners.get(ev) ?? []), fn]), removeEventListener() {} };
 const posts: { path: string; body: Record<string, unknown> }[] = [];
 const store = new Map<string, string>();
-Object.assign(globalThis, {
+const browser = {
   EventSource: FakeES,
   document: doc,
   location: { href: "http://127.0.0.1:3096/", origin: "http://127.0.0.1:3096", hash: "", assign() {} },
@@ -29,16 +29,25 @@ Object.assign(globalThis, {
     if (init?.method === "POST") posts.push({ path: String(u), body: JSON.parse(init.body ?? "{}") });
     return new Response(JSON.stringify(String(u).includes("hooks/nodes") ? { nodes: [] } : { ok: true }), { status: 200, headers: { "content-type": "application/json" } });
   },
-});
+};
 const setHidden = (h: boolean) => { doc.hidden = h; for (const fn of docListeners.get("visibilitychange") ?? []) fn(); };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const watches = () => posts.filter((p) => p.path.endsWith("v1/panel/watch")).map((p) => `${p.body.topic}:${p.body.on ? "on" : "off"}`);
 
-const warn = console.warn; console.warn = () => {}; // useChat outside a component: Vue warns about onBeforeUnmount
-const net = await import("./net");
-const { useChat } = await import("./next/chat/useChat");
-
 test("a page with the map, the hooks and one chat holds 1 EventSource when shown, 0 when hidden; hook-fire and feed frames arrive on v1/panel/stream", async () => {
+  // net.ts takes `document` once, when it is first loaded, and one test process shares it between all files:
+  // so the page runs in a process of its own, where no earlier file has loaded net.ts
+  if (!process.env.STREAM_BUDGET_PAGE) {
+    const page = Bun.spawnSync([process.execPath, "test", "./streamBudget.test.ts"], { cwd: import.meta.dir, env: { ...process.env, STREAM_BUDGET_PAGE: "1" } });
+    const out = page.stderr.toString();
+    expect(page.exitCode, out).toBe(0);
+    expect(out).toContain("1 pass");
+    return;
+  }
+  Object.assign(globalThis, browser);
+  console.warn = () => {}; // useChat outside a component: Vue warns about onBeforeUnmount
+  const net = await import("./net");
+  const { useChat } = await import("./next/chat/useChat");
   // the page loads in a hidden tab: nothing opens
   net.useAgentnet(); net.useAgentHooks();
   const chat = useChat("w-1");
@@ -66,5 +75,4 @@ test("a page with the map, the hooks and one chat holds 1 EventSource when shown
   expect(open().length).toBe(0);
   setHidden(false);
   expect(open().length).toBe(1);
-  console.warn = warn;
-});
+}, 60_000);
