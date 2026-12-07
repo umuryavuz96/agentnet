@@ -13,7 +13,7 @@ import { openOn, panels, questionsOpen } from "./questions";
 import { prefs } from "../../chatPrefs";
 import { answersAfter, dayLabel, emptyState, emptyWords, needsMore, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, sendingSince, typedReplies } from "./view";
 import { filter } from "./filter";
-import { glide, reduced, timing } from "./motion";
+import { glide, leave, reduced, timing } from "./motion";
 import type { KeyMap } from "../../chatLinks";
 import { keysOf } from "../../md";
 import type { ChatData } from "./useChat";
@@ -37,7 +37,9 @@ const layout = computed(() => {
 });
 const answers = computed(() => answersAfter(rows.value));
 /** Sidekick's "Track as a work?" rows, each after the row of the message that named the key (none while the service has no works routes). */
-const suggest = computed(() => placeAfter(rows.value, suggestionsOf(props.chat.name)));
+// `drawn` trails the store's list, so an answered card (from here or another window) is still on the page while it leaves
+const drawn = shallowRef(suggestionsOf(props.chat.name));
+const suggest = computed(() => placeAfter(rows.value, drawn.value));
 const replies = computed(() => typedReplies(rows.value, props.chat.asked.value, props.chat.answered.value));
 /** The row whose question the open panel is on: marked at its side. */
 const asking = computed(() => { const p = panels[props.chat.name]; const q = questionsOpen(props.chat.name) && p?.cur ? props.chat.asked.value.get(p.cur) : undefined; return q ? `a:${q.item}` : null; });
@@ -68,6 +70,20 @@ watch([rows, filter], () => {
     el?.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], timing(el, "row"));
   });
 }, { immediate: true });
+
+// ---------- suggestion cards that come and go ----------
+let turn = Promise.resolve();
+watch(() => suggestionsOf(props.chat.name).map((s) => s.id).join(), () => {
+  turn = turn.then(async () => {
+    const next = suggestionsOf(props.chat.name), stay = new Set(next.map((s) => s.id)), had = new Set(drawn.value.map((s) => s.id));
+    const apply = () => { drawn.value = next; };
+    if (!props.chat.loaded.value) return apply();
+    const card = (id: number) => inner.value?.querySelector<HTMLElement>(`[data-sg="${id}"]`);
+    const gone = [...had].filter((id) => !stay.has(id)).map(card).filter((e) => !!e);
+    await leave(list.value, gone, apply, () => { if (stuck.value) toEnd(); });
+    if (!reduced()) for (const s of next) if (!had.has(s.id)) { const el = card(s.id); el?.animate([{ opacity: 0 }, { opacity: 1 }], timing(el, "row")); }
+  }).catch((e) => console.error(e));
+});
 
 // ---------- folds ----------
 const turned = shallowRef(new Set<string>()); // folds the reader turned away from their default
