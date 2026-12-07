@@ -1,6 +1,6 @@
 // What a link chip in the chat shows beyond its address: the page's title and its icon.
-// GET /agentnet/link?url=<http(s) address> answers { title?, icon?, freshMs? }; no title or icon when the page cannot be
-// read, so the chip keeps the host name. Answers are kept for ten minutes (freshMs: what is left of them) and one read is
+// GET /agentnet/link?url=<http(s) address> answers { title?, icon?, missing?, freshMs? }; no title or icon when the page cannot be
+// read, so the chip keeps the host name. `missing`: a source says that it has no such thing. Answers are kept for ten minutes (freshMs: what is left of them) and one read is
 // shared by everyone who asks meanwhile.
 //
 // The address comes from chat text, so the read is fenced:
@@ -18,7 +18,7 @@ import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
 import { itemOf } from "../../plugin/hooks/links";
 import { placeholderTitle } from "../../plugin/hooks/providers";
 import { problem, type Env } from "../core/http";
-import { keptFor, linkCardFor, linkSites } from "./linkCards";
+import { keptFor, keptMissing, linkCardFor, linkSites } from "./linkCards";
 
 export interface LinkMeta { title?: string; icon?: string; /** how many milliseconds the cached answer stays good */ freshMs?: number }
 export const KEEP_MS = 10 * 60_000;
@@ -183,6 +183,6 @@ export function linkRoutes(api: Hono<Env>, read = linkReader()) {
     const card = await linkCardFor(url, c.req.query("agent"));
     if (card) return c.json({ ...card, mcp: true, freshMs: keptFor(url) }, 200, headers);
     const meta = await read(url);
-    return c.json(itemOf(url) ? { ...meta, freshMs: Math.min(meta.freshMs ?? MCP_RETRY_MS, MCP_RETRY_MS) } : meta, 200, headers);
+    return c.json(itemOf(url) ? { ...meta, ...(keptMissing(url) ? { missing: true } : {}), freshMs: Math.min(meta.freshMs ?? MCP_RETRY_MS, MCP_RETRY_MS) } : meta, 200, headers);
   });
 }

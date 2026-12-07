@@ -109,3 +109,9 @@ test("a pull request has its own read: it starts no retry timer", async () => {
   await wantLink("https://github.com/o/r/pull/905", "pm-1", get, () => 1_000, (fn) => { timers.push(fn); });
   expect(timers).toHaveLength(0);
 });
+
+test("the word that a thing is missing draws the chat again", async () => {
+  const at = "https://example.atlassian.net/browse/ABC-99999", v = linkVersion.value;
+  await wantLink(at, "pm-1", (async () => ({ missing: true })) as never, () => 1_000, () => 0);
+  expect([linkMetaOf(at)?.missing, linkVersion.value]).toEqual([true, v + 1]);
+});

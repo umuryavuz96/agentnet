@@ -651,7 +651,7 @@ paths:
             type: string
       responses:
         "200":
-          description: "OK: { title?, icon?, freshMs? }; no title or icon when the page cannot be read; freshMs is how long the cached answer stays good"
+          description: "OK: { title?, icon?, missing?, freshMs? }; no title or icon when the page cannot be read; missing: true when a source of the service has no such thing; freshMs is how long the cached answer stays good"
         "422":
           description: not an http or https address
   /v1/panel/link-sites:

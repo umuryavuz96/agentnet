@@ -52,7 +52,8 @@ export interface Source {
   /** on by default when this is true for the project (a connector is live, a tsconfig exists) */ detect?(project: string | null, env: SourceEnv): boolean;
   resolve?(ref: Ref, io: SourceIO): Promise<Resolved>;
   /** the card of a link of its provider, read by the service with its own settings (`read`: what the provider's parser read).
-   *  A source with this is asked before any agent. */ card?(read: Record<string, string>): Promise<Card | null>;
+   *  A source with this is asked before any agent. `false`: the source has no such thing; null or a throw: not known. */
+  card?(read: Record<string, string>): Promise<Card | null | false>;
   /** a self-hosted site the settings name: its host, and for each key prefix the address a bare key completes; null: none */
   site?(): Promise<{ host: string; keys: Record<string, string> } | null>;
   /** the frames under a link; a source with this and `boxes` gives the Design tab */ pictures?(scope: Ref, io: SourceIO): Promise<PictureInfo[]>;

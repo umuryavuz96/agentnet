@@ -39,7 +39,7 @@ export function linkId(href: string): string {
   return itemOf(href)?.key ?? href.split("#", 1)[0]!;
 }
 export const linkMetaOf = (href: string): LinkMeta | undefined => kept.get(linkId(href))?.meta;
-const changed = (a: LinkMeta, b?: LinkMeta) => (["title", "icon", "status", "owner", ...CARD_EXTRAS] as const).some((k) => a[k] !== b?.[k]);
+const changed = (a: LinkMeta, b?: LinkMeta) => (["title", "icon", "missing", "status", "owner", ...CARD_EXTRAS] as const).some((k) => a[k] !== b?.[k]);
 
 /** Keep the cards that came on feed items; call it before the items are shown. A pull request has its own read. */
 export function putLinks(items: readonly { links?: Record<string, Card> }[], now: () => number = Date.now): void {
