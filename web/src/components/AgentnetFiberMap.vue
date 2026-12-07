@@ -32,7 +32,7 @@ import TrailPeek from "./TrailPeek.vue";
 import { wheelNotches } from "../mapWheel";
 import { gridLook, linePath } from "../mapGrid";
 import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
-import { ledTeams } from "../mapTeams";
+import { ledTeams, treeParent } from "../mapTeams";
 import { clean, focusView, holdPlaces, holds, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
@@ -52,7 +52,7 @@ const people = computed<Person[]>(() => {
     const t = n === directorName() ? null : mine.find((x) => b && x.members.map(strip).includes(b)) ?? mine[0] ?? null;
     // a team's lead is the one its record names. Outside any team, a lead is whoever has reports.
     const lead = n !== directorName() && (t ? !!t.lead && strip(t.lead) === n : kids.has(n));
-    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: b, team: n === directorName() ? "director" : t?.id ?? "open" };
+    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: treeParent(n, b, t, strip), team: n === directorName() ? "director" : t?.id ?? "open" };
   });
 });
 const byId = computed(() => new Map(people.value.map((p) => [p.id, p])));

@@ -86,10 +86,10 @@ describe("copy spawn", () => {
     expect((await post("other-lead", "/spawn", copyBody("backend-61", t[4]!))).status).toBe(403);
     expect((await post("lead-a", "/spawn", copyBody("nobody-9", t[4]!))).status).toBe(404);
   });
-  test("root copies a lead: same line, lead_type, product and boss; not standing; lowest free k", async () => {
+  test("root copies a lead: same line, lead_type and product, the lead as boss; not standing; lowest free k", async () => {
     const r = await post("root", "/spawn", { copy_of: "lead-a", job: "second work", goal: "the second work is done", project: repo });
     expect(r.status).toBe(201);
-    expect(row("lead-a-c1")).toMatchObject({ copy_of: "lead-a#1", lead: 1, lead_type: "product-lead", product: repo, boss: "root" });
+    expect(row("lead-a-c1")).toMatchObject({ copy_of: "lead-a#1", lead: 1, lead_type: "product-lead", product: repo, boss: "lead-a" });
     expect(row("lead-a-c1").standing ?? 0).toBe(0);
   });
   test("root opens a second work on a busy lead: the server starts a copy through the launcher with goal_id, lead, lead_type and copy_of", async () => {

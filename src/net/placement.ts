@@ -100,7 +100,7 @@ const joinOrCreate = (id: string, lead: string, name: string, parent?: string): 
   return t ? { id, action: "join", lead, members: [...new Set([...t.members, lead, name])] } : { id, action: "create", lead, members: [...new Set([lead, name])], ...(parent ? { parent } : {}) };
 };
 /** Lead teams (hierarchy doc 5): a lead and its team go both ways. A top lead makes or joins its product team as lead; a sub-team lead makes
- *  or joins its sub-team under its boss's team; a copy of a lead joins the lead's team as a member; an agent whose boss is a lead or a copy
+ *  or joins its sub-team under its boss's team; a copy of a lead joins the lead's team as a member and reports to the lead; an agent whose boss is a lead or a copy
  *  joins the team its boss sits in, and keeps that boss. Read from rows and hierarchy.json, never from names. Null = no lead team applies. */
 function leadTeam(i: PlanInput, name: string, project: string | null, reasons: string[]): { team: TeamPlan; keepBoss: boolean } | null {
   if (i.lead && i.copyOf) {
@@ -108,7 +108,7 @@ function leadTeam(i: PlanInput, name: string, project: string | null, reasons: s
     const id = led?.id ?? productTeam(orig?.product ?? i.product ?? project);
     if (!orig || !id) return null;
     reasons.push(`team ${id}: a copy joins the team of ${orig.name}`);
-    return { team: joinOrCreate(id, orig.name, name), keepBoss: true };
+    return { team: joinOrCreate(id, orig.name, name), keepBoss: false }; // AGENT-743: the copy sits under the lead
   }
   if (i.lead) {
     const level = (i.leadType && hierarchyConfig().lead_types[i.leadType]?.level) || "top"; // a lead row without a type acts as a top lead
@@ -180,7 +180,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
     team = p.team; boss = i.boss ?? p.boss; keepBoss = !!lt?.keepBoss;
     if (i.boss) reasons.push(`boss ${i.boss}: explicit`);
   }
-  // A member of a team with a lead reports to that lead, whatever boss was asked for (the lead itself keeps its own boss). A lead team member keeps the boss that spawned it (a copy's member reports to the copy).
+  // A member of a team with a lead reports to that lead, whatever boss was asked for (the lead itself keeps its own boss). A member a lead or copy spawns keeps that boss (a copy's member reports to the copy).
   if (!keepBoss && team?.lead && team.lead !== name && boss !== team.lead) { reasons.push(`boss ${team.lead}: lead of team ${team.id}${i.boss ? ` (overrides explicit ${i.boss})` : ""}`); boss = team.lead; }
   const routed = await routeSpawn({ ...i, soul, name, brainName: brain?.name, noLog: !(opts.log ?? false) });
   if (i.model) reasons.push(`model ${i.model}: explicit`); else if (routed.model) reasons.push(`model ${routed.model}, effort ${routed.effort}: routed`);
