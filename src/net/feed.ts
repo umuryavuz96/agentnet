@@ -26,6 +26,11 @@ const URL_REF = /(?:https?:\/\/|(?<![\w./@-])(?:www\.)?github\.com\/)[^\s"'`<>()
 // Any other absolute file path (a video, a pdf, a log) is filtered one segment at a time, as a URL is: a token that is a whole segment is
 // still caught, but a long path is never read as one token ("/Users/me/out/v3/draft5.mp4" became "/•••.mp4", a chip with no file name).
 const FILE_REF = /(?<![\w./:@~-])\/(?:[^\s"'`<>()\[\]@?:\/]+\/)+[^\s"'`<>()\[\]@?:\/]+\.[A-Za-z0-9]{1,8}\b/g;
+// A folder path has no extension to end on. It is kept the same way, but only when it starts at "~" or a system root: a base64
+// secret can hold "/" and start with one, and must not be cut into short parts that each pass the filter.
+const ROOTED_REF = /(?<![\w./:@~-])(?:~|\/(?:Users|home|private|tmp|var|opt|Volumes))(?:\/[^\s"'`<>()\[\]@?:\/\u0000]+)+\/?/g;
+// A relative folder is kept only when it is a whole code span that ends in "/" (what the chat draws as a folder chip).
+const SPAN_DIR_REF = /(?<=`)(?:[^\s"'`<>()\[\]@?:\/\u0000+=]+\/)+(?=`)/g;
 const filterPath = (p: string) => p.split("/").map((seg) => redactSecrets(seg)).join("/");
 // Some ids the filter takes for secrets are the address itself (a GitHub commit id, the page id that ends a Notion
 // address). The provider registry says which; they are kept only in exactly that place.
@@ -49,7 +54,7 @@ function filterUrl(url: string): string {
 export function redactText(text: string): string {
   const kept: string[] = [];
   const keep = (m: string) => { kept.push(m); return `\u0000${kept.length - 1}\u0000`; };
-  const out = redactSecrets(text.replace(IMG_REF, keep).replace(URL_REF, (m) => keep(filterUrl(m))).replace(FILE_REF, (m) => keep(filterPath(m))));
+  const out = redactSecrets(text.replace(IMG_REF, keep).replace(URL_REF, (m) => keep(filterUrl(m))).replace(ROOTED_REF, (m) => keep(filterPath(m))).replace(FILE_REF, (m) => keep(filterPath(m))).replace(SPAN_DIR_REF, (m) => keep(filterPath(m))));
   return kept.length ? out.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)] ?? "") : out;
 }
 const IMG_FILE = /\.(png|jpe?g|gif|webp)$/i;
