@@ -11,6 +11,7 @@
 # 5. with --push only: push sync/<date>-<main sha>, open the pull request into develop, wait for its checks, merge commit
 # No version, tag or build here: a merge into main releases (.github/workflows/release.yml, docs/releasing.md).
 # Without --push nothing leaves this Mac. Every step stops the run at its first failure with one line.
+# Only one run at a time: a second run while the first holds the lock prints one line and exits 0.
 set -euo pipefail
 
 die() { printf '\nsync: FAILED at %s\n' "$*" >&2; exit 1; }
@@ -42,8 +43,31 @@ cleanup() {
   git -C "$PUB" worktree remove --force "$PUBW" > /dev/null 2>&1 || true
   [ "$PUSH" = 1 ] || git -C "$PUB" branch -q -D "$BRANCH" > /dev/null 2>&1 || true
   rm -rf "$TMP"
+  if [ "${LOCKED:-0}" = 1 ]; then rm -rf "$LOCK"; fi
 }
 trap cleanup EXIT
+
+# one run at a time, a hand run and the watcher alike: a lock dir in the git common dir, its pid in "pid"
+LOCK=$(git -C "$PRIV" rev-parse --path-format=absolute --git-common-dir)/sync-public.lock
+take_lock() {
+  local holder="" i
+  if ! mkdir "$LOCK" 2> /dev/null; then
+    for i in $(seq 20); do # a run that just took the lock may not have written its pid yet
+      holder=$(cat "$LOCK/pid" 2> /dev/null || true)
+      [ -z "$holder" ] || break
+      sleep 0.1
+    done
+    if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
+      echo "sync: lock held by pid $holder ($LOCK), this run exits"
+      exit 0
+    fi
+    rm -rf "$LOCK" # stale: the holder is gone
+    mkdir "$LOCK" 2> /dev/null || { echo "sync: lock taken by another run, this run exits"; exit 0; }
+  fi
+  echo $$ > "$LOCK/pid"
+  LOCKED=1
+}
+take_lock
 
 step "preflight"
 for tool in git node bun gh gitleaks tar perl; do command -v "$tool" > /dev/null || die "preflight: $tool is not on PATH"; done
