@@ -39,7 +39,7 @@ import { sameTeam, getTeam, addMember, leaveTeams, createTeam, updateTeam, liveA
 import { teamRoutes, sendTeam } from "./teamRoutes";
 import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
-import { approveProposal, listProposals, proposeLesson, proposeRule, proposeSkill, rejectProposal } from "./proposals";
+import { approveProposal, lessonCaller, listProposals, proposeLesson, proposeRule, proposeSkill, rejectProposal } from "./proposals";
 import { RouteBlocked } from "./autoroute";
 import { planSpawn, type PlanInput } from "./placement";
 import { fromBody as launchFromBody, saveLaunch, touchSession } from "./launchRecord";
@@ -1023,10 +1023,11 @@ export function agentnetRoutes(api: Hono<Env>) {
   };
   r.post("/propose-skill", propose("skill"));
   r.post("/propose-rule", propose("rule"));
-  r.post("/propose-lesson", async (c: Ctx) => { // agent: a candidate lesson into its own brain file, theme from the brain's list (SPEC-brain-evals.md 15.4); no line needed
-    const a = c.get("agent"), b = await body(c);
+  r.post("/propose-lesson", async (c: Ctx) => { // root: a candidate lesson into a named brain file, theme from the brain's list (SPEC-brain-evals.md 15.4; root only, owner 9254)
+    const b = await body(c), caller = lessonCaller(c.get("agent"), b);
+    if ("error" in caller) return problem(c, caller.status, caller.status === 403 ? "Forbidden" : "Can't do that", caller.error);
     let projects: string[] = []; try { projects = (scoreDb().query("SELECT DISTINCT project FROM job_scores WHERE project IS NOT NULL").all() as { project: string }[]).map((r) => r.project.split("/").pop() ?? "").filter(Boolean); } catch { /* no scores yet */ }
-    const out = proposeLesson({ brain: (a.soul ?? "").split("@")[0] || null, project: a.project }, b, { projects });
+    const out = proposeLesson(caller.who, b, { projects });
     if ("error" in out) return problem(c, out.status, "Can't do that", out.error);
     return c.json(out.ok, 201);
   });

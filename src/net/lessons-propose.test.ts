@@ -8,7 +8,7 @@ import { join } from "node:path";
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-lessons-"));
 const brains = mkdtempSync(join(tmpdir(), "an-brains-"));
 process.env.AGENTNET_BRAINS_DIR = brains;
-const { proposeLesson, projectNotesFile } = await import("./proposals");
+const { proposeLesson, projectNotesFile, lessonCaller } = await import("./proposals");
 
 const HEAD = `---\nname: web-dev\ndescription: "Front-end builder."\nversion: 8\nskills: [frontend-design]\n`;
 const L1 = `  - {"id":"web-dev-l1","text":"Before the report, re-run the gate.","theme":"proof","origin_line":"mm-fix-7","status":"kept","added":"2026-11-24"}`;
@@ -74,4 +74,13 @@ test("6: an exact duplicate text is refused", () => {
   expect(r).toMatchObject({ status: 409 });
   expect("error" in r && r.error).toContain("already");
   expect(lessons()).toHaveLength(1);
+});
+
+test("7: only root writes a lesson (owner 9254); root names the brain", () => {
+  const w = lessonCaller({ director: false, project: "/p/a" }, { brain: "web-dev", text: "x" });
+  expect("error" in w && w.status).toBe(403);
+  const r = lessonCaller({ director: true, project: "/p/root" }, { brain: "web-dev", project: "/Users/x/projects/example-app" });
+  expect("who" in r && r.who).toEqual({ brain: "web-dev", project: "/Users/x/projects/example-app" });
+  const n = lessonCaller({ director: true, project: null }, {});
+  expect("error" in n && n.status).toBe(422);
 });
