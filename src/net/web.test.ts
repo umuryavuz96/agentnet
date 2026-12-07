@@ -27,3 +27,20 @@ test("the shell holds no address and takes its document only from the page that 
   expect(SANDBOX_SHELL).not.toMatch(/https?:\/\//);
   expect(SANDBOX_SHELL).toContain("e.source!==parent");
 });
+
+test("a deep path goes to the app root as a hash route, so relative assets and API calls resolve there", async () => {
+  const to = async (path: string) => {
+    const r = await app.request(path);
+    expect(r.status).toBe(302);
+    const loc = r.headers.get("Location")!;
+    expect(loc.startsWith(".")).toBe(true); // relative: a host's path prefix survives
+    const u = new URL(loc, `http://h/pre${path}`);
+    return u.pathname + u.search + u.hash;
+  };
+  expect(await to("/works/W64")).toBe("/pre/#/works?work=w64");
+  expect(await to("/works/g591")).toBe("/pre/#/works?work=g591");
+  expect(await to("/works/")).toBe("/pre/#/works");
+  expect(await to("/a/b/c")).toBe("/pre/#/a/b/c");
+  expect(await to("/works/W64?theme=dark")).toBe("/pre/?theme=dark#/works?work=w64");
+  expect((await app.request("/assets/x/y.js")).status).toBe(404);
+});
