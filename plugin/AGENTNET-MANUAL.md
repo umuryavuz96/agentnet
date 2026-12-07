@@ -208,7 +208,7 @@ Report to your boss: a short summary and your state (progress, done, blocked, fa
 
 **Do not:** The report is not a step.
 
-The server adds your plan to the report.
+The server adds your plan to the report. A verify job that asks for rework reports state failed, also when its listed checks pass.
 
 Example: `{"summary":"Registry built, tests pass.","state":"progress"}`
 

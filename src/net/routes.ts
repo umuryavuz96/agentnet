@@ -59,7 +59,7 @@ import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
 import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } from "./ownerContext";
 import { bossGoals, goalById, goalNum, goalRequired, matchGoal, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
-import { closeBareTickets, goalsView, jobClosed, linkOpenedJob, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, stepGate, syncLinked } from "./ownerAsks";
+import { closeBareTickets, goalsView, jobClosed, linkOpenedJob, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, rootReopen, stepGate, syncLinked } from "./ownerAsks";
 import { joinOpenedJob } from "./works/workJobs";
 import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFields } from "./trails";
 import { activateLine, bootSection, eligible, forkLine, pickLine, retireLine, onSpawn, readLine, type Who } from "./lines";
@@ -110,7 +110,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|relate|split|assign))?|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign))?|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -793,6 +793,11 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
     const id = Number(String(c.req.param("id")).replace(/^G/i, "")), reason = String((await body(c)).reason ?? "");
     const out = c.req.param("op") === "done" ? rootDone(id, reason) : rootDrop(id, reason);
+    return "error" in out ? ownerErr(c, out) : c.json({ goal: out.id, status: out.status });
+  });
+  r.post("/goals/:id/reopen", async (c: Ctx) => { // `agentnet goal reopen G<n> ["<why>"]`
+    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
+    const out = rootReopen(Number(String(c.req.param("id")).replace(/^G/i, "")), a.name, String((await body(c)).reason ?? ""));
     return "error" in out ? ownerErr(c, out) : c.json({ goal: out.id, status: out.status });
   });
   r.post("/owner-goals/:id/:op", async (c: Ctx) => {

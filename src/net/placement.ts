@@ -143,7 +143,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   const cfg = placementConfig(), reasons: string[] = [];
   let project = normPath(i.project);
   let name = i.name, role: string;
-  if (name) { role = name.replace(/-\d+$/, ""); reasons.push(`name ${name}: explicit`); }
+  if (name) { role = name.replace(/-g?\d+(-.*)?$/i, ""); reasons.push(`name ${name}: explicit`); }
   else {
     if (i.role) { role = i.role; reasons.push(`role ${role}: explicit`); }
     else { const r = inferRole(i.job ?? "", cfg); role = r.role; reasons.push(r.why); }
