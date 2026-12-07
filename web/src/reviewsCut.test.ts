@@ -14,3 +14,19 @@ test("a Decided today row can shrink: grid with a shrinking middle column, the r
 test("the top bar does not rise above the page box, which clips", () => {
   expect(vue).toMatch(/\.rv-top\{[^}]*height:40px;margin:0 0 -4px\}/);
 });
+
+// G713: the folded rail put the version beside the dot, over the page content that starts at x=80.
+test("the folded rail shows the version under the dot, inside the rail", () => {
+  const side = readFileSync(new URL("./components/Sidebar.vue", import.meta.url), "utf8");
+  expect(side).toMatch(/\.cdot\{display:flex;flex-direction:column;align-items:center;/);
+  expect(side).toContain(".cver{font:500 10px/1 var(--mono);color:var(--muted);white-space:nowrap}");
+  expect(side).not.toContain("left:calc(100% + 6px);top:50%");
+});
+
+// G713: the list was open with no review waiting while the chevron said closed.
+test("the Decided today chevron, aria-expanded, list and click read one open state", () => {
+  expect(vue).toContain("todayOpen = ref<boolean | null>(null)");
+  expect(vue).toContain("todayShown = computed(() => todayOpen.value ?? !items.value.length)");
+  expect(vue).toContain(`:aria-expanded="todayShown" @click="todayOpen = !todayShown"><Icon :name="todayShown ? 'chevron-down' : 'chevron-right'"`);
+  expect(vue).toContain('<ul v-if="todayShown">');
+});
