@@ -22,7 +22,7 @@ import { keptFor, linkCardFor } from "./linkCards";
 
 export interface LinkMeta { title?: string; icon?: string; /** how many milliseconds the cached answer stays good */ freshMs?: number }
 export const KEEP_MS = 10 * 60_000;
-const MCP_RETRY_MS = 60_000;
+const MCP_RETRY_MS = 45_000; // under a minute: a chip drawn at a restart is typed within one
 const KEPT_MAX = 500, TIMEOUT_MS = 5_000, PAGE_MAX = 512 * 1024, ICON_MAX = 48 * 1024, HOPS = 3, TITLE_MAX = 200, URL_MAX = 2_000;
 
 const closed = new BlockList();

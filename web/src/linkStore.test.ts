@@ -59,34 +59,34 @@ test("a page is kept as long as the service says, under its address without the 
 test("a ticket read that found no card is asked again when it goes stale, and the card then fills the chip", async () => {
   const at = "https://example.atlassian.net/browse/ABC-901", v = linkVersion.value;
   let t = 5_000, calls = 0;
-  const get = (async () => (++calls < 3 ? { freshMs: 60_000 } : { title: "Late", status: "To Do", owner: "Sam", type: "Epic", mcp: true, freshMs: 60_000 })) as never;
+  const get = (async () => (++calls < 3 ? { freshMs: 45_000 } : { title: "Late", status: "To Do", owner: "Sam", type: "Epic", mcp: true, freshMs: 60_000 })) as never;
   const timers: { fn: () => void; ms: number }[] = [], later = (fn: () => void, ms: number) => { timers.push({ fn, ms }); };
   await wantLink(at, "pm-1", get, () => t, later);
   expect([calls, linkMetaOf(at)?.mcp, timers.length]).toEqual([1, undefined, 1]);
-  expect(timers[0]!.ms).toBeGreaterThanOrEqual(60_000);
+  expect(timers[0]!.ms).toBeGreaterThanOrEqual(45_000);
   for (let i = 0; i < 2; i++) { const { fn, ms } = timers.shift()!; t += ms; fn(); await Bun.sleep(5); }
   expect([calls, linkMetaOf(at)?.type, timers.length, linkVersion.value]).toEqual([3, "Epic", 0, v + 1]);
 });
 
-test("a ticket that misses five times still fills the chip when the card comes on the sixth read, with a growing wait", async () => {
+test("a ticket that misses five times still fills the chip when the card comes on the sixth read, with a wait of one minute at most", async () => {
   const at = "https://example.atlassian.net/browse/ABC-902", v = linkVersion.value;
   let t = 9_000, calls = 0;
   const timers: { fn: () => void; ms: number }[] = [];
-  const get = (async () => (++calls < 6 ? { freshMs: 60_000 } : { title: "After restart", type: "Story", mcp: true, freshMs: 60_000 })) as never;
+  const get = (async () => (++calls < 6 ? { freshMs: 45_000 } : { title: "After restart", type: "Story", mcp: true, freshMs: 60_000 })) as never;
   await wantLink(at, "pm-1", get, () => t, (fn, ms) => { timers.push({ fn, ms }); });
   const waits: number[] = [];
   for (let i = 0; i < 8 && timers.length; i++) { const { fn, ms } = timers.shift()!; waits.push(ms); t += ms; fn(); await Bun.sleep(5); }
   expect([calls, linkMetaOf(at)?.type, timers.length, linkVersion.value]).toEqual([6, "Story", 0, v + 1]);
-  expect(waits.map((w) => Math.round(w / 1000))).toEqual([60, 120, 240, 480, 600]);
+  expect(waits.map((w) => Math.round(w / 1000))).toEqual([45, 60, 60, 60, 60]);
 });
 
-test("a ticket read that fails while the service restarts is asked again after one minute, not ten", async () => {
+test("a ticket read that fails while the service restarts is asked again within a minute, not after ten", async () => {
   const at = "https://example.atlassian.net/browse/ABC-903";
   let t = 1_000, calls = 0;
   const timers: { fn: () => void; ms: number }[] = [];
   const get = (async () => { if (++calls === 1) throw new Error("no service"); return { title: "Back", type: "Bug", mcp: true, freshMs: 60_000 }; }) as never;
   await wantLink(at, "pm-1", get, () => t, (fn, ms) => { timers.push({ fn, ms }); });
-  expect(timers.map((x) => Math.round(x.ms / 1000))).toEqual([60]);
+  expect(timers.map((x) => Math.round(x.ms / 1000))).toEqual([45]);
   const { fn, ms } = timers.shift()!; t += ms; fn(); await Bun.sleep(5);
   expect([calls, linkMetaOf(at)?.type, timers.length]).toEqual([2, "Bug", 0]);
 });
@@ -95,11 +95,11 @@ test("a chip drawn again while it waits starts no second timer", async () => {
   const at = "https://example.atlassian.net/browse/ABC-904";
   let t = 1_000, calls = 0;
   const timers: { fn: () => void; ms: number }[] = [];
-  const get = (async () => { calls++; return { freshMs: 60_000 }; }) as never;
+  const get = (async () => { calls++; return { freshMs: 45_000 }; }) as never;
   const draw = () => wantLink(at, "pm-1", get, () => t, (fn, ms) => { timers.push({ fn, ms }); });
   await draw();
-  let { fn, ms } = timers.shift()!; t += ms; fn(); await Bun.sleep(5); // second miss: the wait is now two minutes
-  t += 61_000; await draw(); // the service's own minute is over, the wait is not
+  let { fn, ms } = timers.shift()!; t += ms; fn(); await Bun.sleep(5); // second miss: the wait is now a minute
+  t += 46_000; await draw(); // the service's own 45 s are over, the wait is not
   expect([calls, timers.length]).toEqual([2, 1]);
 });
 

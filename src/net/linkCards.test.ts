@@ -149,7 +149,7 @@ describe("GET /agentnet/link", () => {
   const get = async (url: string, auth?: string) => (await app(auth).request(`/api/v1/agentnet/link?url=${encodeURIComponent(url)}&agent=lc-1`)).json() as Promise<Record<string, unknown>>;
   test("the MCP card first; the page preview, kept only a minute, when there is none", async () => {
     await lc.linked([item(LINK)], "lc-1", 0);
-    expect(await get(LINK)).toEqual({ title: "Sign in", freshMs: 60_000 });
+    expect(await get(LINK)).toEqual({ title: "Sign in", freshMs: 45_000 });
     lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] });
     const got = await get(LINK);
     expect(got).toEqual({ ...CARD, mcp: true, freshMs: got.freshMs }); expect(got.freshMs).toBeGreaterThan(290_000);
