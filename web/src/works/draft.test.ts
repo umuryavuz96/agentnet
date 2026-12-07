@@ -41,6 +41,13 @@ test("Discard: the guessed head is dated now, so the ended draft keeps its heade
   expect(S.workHead(4)?.statusBy).toBe("owner");
   expect(S.putHead(head(4, { rev: 2, status: "open" }))).toBe(false);
 });
+test("a button that asks posts the owner's words with its id", async () => {
+  S.putHead(head(5));
+  const sent: unknown[] = [];
+  await D.askAction(5, "change", "shorter", (async (p: string, o: { body?: unknown }) => { sent.push([p, o.body]); return { draft: state(5, { rev: 2, status: "edited" }) }; }) as never);
+  expect(sent).toEqual([["v1/panel/works/5/draft/action", { action: "change", text: "shorter" }]]);
+  expect(S.workHead(5)?.status).toBe("edited");
+});
 test("the run line says running, done or failed", () => {
   const run = { action: "create", label: "Create tickets", note: null };
   expect(D.runLine({ status: "acting", run } as never)?.tone).toBe("run");

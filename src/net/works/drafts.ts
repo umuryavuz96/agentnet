@@ -12,7 +12,7 @@ import { ownerPush } from "../ownerPlugin";
 import { sourcesFor } from "../sources/index";
 import type { AnchorItem } from "../sources/types";
 import { emitWorks, nextRev } from "./events";
-import { checkContent, contentOf, isDraftKind, kindById, MAX_ACTIONS, MAX_ITEM_BYTES, MAX_ITEMS, openKinds, type Content, type DraftItem, type FieldError, type KindDef } from "./kinds";
+import { ASKS, MAX_ASK, checkContent, contentOf, isDraftKind, kindById, MAX_ACTIONS, MAX_ITEM_BYTES, MAX_ITEMS, openKinds, type Content, type DraftItem, type FieldError, type KindDef } from "./kinds";
 import type { Status } from "./model";
 import { addWorksDdl, addWorksMigration } from "./schema";
 import { bindArtifact } from "../artifacts/bind";
@@ -34,7 +34,7 @@ addWorksDdl(...DRAFT_DDL);
 addWorksMigration((d) => { if (!(d.query("PRAGMA table_info(works)").all() as { name: string }[]).some((c) => c.name === "goal_id")) d.run("ALTER TABLE works ADD COLUMN goal_id INTEGER"); });
 
 export type { DraftItem };
-export interface DraftAction { id: string; label: string; primary?: boolean }
+export interface DraftAction { id: string; label: string; primary?: boolean; /** set: the button asks the owner for words (kinds.ts ASKS) */ ask?: string }
 /** The last action. `state` is derived from the work's status for the page that still reads it; it is never stored. */
 export interface DraftRun { action: string; label: string; state: "running" | "done" | "failed"; note: string | null; at: number }
 /** A draft as the panel reads it: the head's status plus the content. `state` (open or closed) is derived for the page of today. */
@@ -102,7 +102,7 @@ const chipOf = (refId: string | null, title: string) => (refId ? `:ref[${refId} 
 /** The agent's buttons, else the kind's defaults for the content as it is now (a ticket count follows a removed ticket). */
 function actionsNow(r: Row): DraftAction[] {
   const own = JSON.parse(r.actions_json) as DraftAction[];
-  return own.length ? own : kindById(r.kind)?.actions?.(contentOfRow(r)) ?? [];
+  return (own.length ? own : kindById(r.kind)?.actions?.(contentOfRow(r)) ?? []).map((a) => (ASKS[a.id] ? { ...a, ask: ASKS[a.id] } : a));
 }
 function stateOf(r: Row, h: WorkHead): DraftState {
   return { id: r.work_id, agent: r.agent, kind: r.kind, title: h.title, meta: JSON.parse(r.meta_json), items: JSON.parse(r.items_json), body: r.body, actions: actionsNow(r),
@@ -256,6 +256,10 @@ function noteEdit(id: number, key: string) {
 export const actionPrompt = (d: DraftState, a: DraftAction) =>
   `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length })}\n${a.label} for draft ${d.id} (${d.title}). Read its final state with work_draft {op:"get", id:${d.id}}, do it, then report with work_draft {op:"result", id:${d.id}, action:"${a.id}", state:"done"|"failed", note}.`;
 
+/** The prompt of a button that asks (`ask`): the owner's words, and a new revision instead of a result. */
+export const askPrompt = (d: DraftState, a: DraftAction, words: string) =>
+  `[draft-action] ${JSON.stringify({ draft: d.id, action: a.id, label: a.label, rev: d.rev, items: d.items.length })}\n${a.label} for draft ${d.id} (${d.title}). The owner says:\n${words}\nRead the draft with work_draft {op:"get", id:${d.id}}, then post the new revision with work_draft {op:"update", id:${d.id}, ready:true, ...}. Do not report a result: the draft stays open.`;
+
 // ---------- [draft-needed]: a draft posted in the chat ----------
 const FENCE = /```ui[ \t]*\n([\s\S]*?)```/g;
 /** Does this reply post a draft as a chat block (a `draft` block, or a `tickets` block still in draft state)? Same reading as the chat's parser. */
@@ -344,16 +348,19 @@ export function draftRoutes(api: Hono<Env>) {
   api.post(`${P}/works/:id{[0-9]+}/draft/action`, async (c) => {
     const d = draftOr404(c);
     if (!d) return problem(c, 404, "Not Found", "no such draft");
-    const want = (await body(c)).action, a = d.actions.find((x) => x.id === want);
+    const b = await body(c), a = d.actions.find((x) => x.id === b.action);
     if (!a) return problem(c, 400, "Bad Request", `action: one of ${d.actions.map((x) => x.id).join(", ")}`);
     try {
       if (d.status === "acting") throw new Refused(`${d.run?.label ?? "an action"} is still running`, 409, { current: d.status });
       editable(d);
+      const words = a.ask ? str(b.text, MAX_ASK) : null;
+      if (a.ask && !words) return problem(c, 400, "Bad Request", `text: ${a.ask}`);
       flushEdits(d.id);   // the agent gets the edit line before the action, not after
       const now = Date.now();
-      writeContent(d.id, { run: { action: a.id, label: a.label, note: null, at: now } });
-      const n = finish(d.id, "acting", "owner", a.label, ["content"], now);
-      const text = actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
+      // words are an owner edit (`get` answers them) and the draft stays open; any other button starts a run
+      writeContent(d.id, words ? { run: null, edit: { key: a.id, fields: { text: words } } } : { run: { action: a.id, label: a.label, note: null, at: now } });
+      const n = finish(d.id, !words ? "acting" : d.status === "edited" ? null : "edited", "owner", a.label, ["content"], now);
+      const text = words ? askPrompt(n, a, words) : actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
       sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
       ownerPush(d.agent, { nonce, text, at: now });
       return c.json({ draft: n });

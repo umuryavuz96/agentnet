@@ -19,6 +19,12 @@ describe("WorkPanel", () => {
     expect(vue).toContain("tool: toolOf(h)");
     expect(menu).toContain('<Logo v-if="i.tool"');
   });
+  test("a button that asks opens the text box, never a bare action (AGENT-722)", () => {
+    expect(vue).toContain('@click="press(a)"');
+    expect(vue).toContain("<AskBox");
+    expect(vue).toContain("askAction(");
+    expect(readFileSync(join(import.meta.dir, "views/GraphView.vue"), "utf8")).toContain("<AskBox"); // one box, both places
+  });
   test("page 10 header, status line and footer (gap rows H1-H13)", () => {
     expect(vue).toContain("Back to the Sidekick home");            // a round back button, labelled
     expect(vue).toContain('class="wp-home"');                       // the home's title is plain: no chevron, no menu

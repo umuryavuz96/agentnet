@@ -45,6 +45,10 @@ const obj = (properties: Record<string, JsonSchema>, required: string[] = []): J
 const id = s("stable item id: 1 to 40 letters, digits, - _ .");
 /** The tool a draft goes to, for its logo (docs/plans/sidekick-architecture.md 15.12): a provider id of the registry. */
 const tool = (): JsonSchema => s("the tool it goes to, for its logo", { enum: PROVIDERS.map((p) => p.id) });
+/** Buttons that ask for a new revision, by id: the panel asks the owner for words with this line, the agent gets them, and the
+ *  draft stays open (no run, no result). An action's `ask` is what decides, for a kind's button and an agent's own alike. */
+export const ASKS: Record<string, string> = { change: "What to change", edit: "What to edit", another: "What the next one does differently" };
+export const MAX_ASK = 2000;
 /** The default buttons: the primary keeps the id "done", so an agent reads one id whatever the kind. */
 const acts = (go: string, ...more: [string, string][]) => [{ id: "done", label: go, primary: true }, ...more.map(([id, label]) => ({ id, label }))];
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
