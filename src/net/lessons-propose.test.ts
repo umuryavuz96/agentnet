@@ -84,3 +84,8 @@ test("7: only root writes a lesson (owner 9254); root names the brain", () => {
   const n = lessonCaller({ director: true, project: null }, {});
   expect("error" in n && n.status).toBe(422);
 });
+
+test("8: /agentnet/propose-lesson is an agent path, so the agent token check reaches the route", async () => {
+  const { agentPath } = await import("./routes");
+  expect(agentPath("/api/v1/agentnet/propose-lesson")).toBe(true);
+});
