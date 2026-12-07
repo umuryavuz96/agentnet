@@ -2,12 +2,12 @@
 // The Flow layout of the Design tab (the owner's Flow board): the same prints as the Pages layout, as nodes, and the work's
 // links as right-angle arrows, placed by the layered layout the Code tab uses. Pointing at a node lights its links. A place
 // outside the work is a dashed ghost. The map keeps its size while the layout runs and pans inside itself.
-import { computed, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { url } from "../../../ui/api";
 import MixBar from "../MixBar.vue";
 import { loadElk, place, type Placed } from "./graphLayout";
-import { FLOW_LAYOUT, fitZoom, flowModel, headOf, openZoom, pathOf, startAt, zoomStep, type FlowArrow, type FlowNode } from "../../../works/flowMap";
+import { FLOW_LAYOUT, fitZoom, flowModel, headOf, pathOf, startAt, zoomStep, type FlowArrow, type FlowNode } from "../../../works/flowMap";
 import { two, type FrameSummary } from "../../../works/pictures";
 
 const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[]; number: Map<number, number> }>();
@@ -22,10 +22,8 @@ watch(model, async (m) => {
   try {
     const p = await place(m, await loadElk(), 1, { ...FLOW_LAYOUT, direction: "RIGHT" });
     if (n !== run) return;
-    const first = !drawn.value;
+    // the map opens at 100 % from the top left; a re-read of the same work keeps the owner's zoom and place
     drawn.value = p; failed.value = false;
-    // a re-read of the same work keeps the owner's zoom and place
-    if (first) { await nextTick(); if (box.value) zoom.value = openZoom(p, box.value.clientWidth); }
   } catch { if (n === run) failed.value = true; }
 }, { immediate: true });
 
@@ -39,6 +37,8 @@ const links = computed(() => {
     return { id: e.id, from: e.from, to: e.to, label: l?.label ?? "", d: pathOf(points), head: headOf(points), lit: over.value === e.from || over.value === e.to, dim: !!over.value && over.value !== e.from && over.value !== e.to };
   });
 });
+/** A node is as wide as its print, and never narrower than the name lines; it stays centred on the print. */
+const at = (n: { x: number; y: number; w: number }) => { const w = Math.max(96, n.w); return { left: `${n.x + (n.w - w) / 2}px`, top: `${n.y}px`, width: `${w}px` }; };
 const pct = (f: FrameSummary) => (f.percent === null ? "not yet" : `${f.percent} %`);
 const src = (u: string) => url(u.replace(/^\//, ""));
 const mark = (m: { x: number; y: number; w: number; h: number }, s: { w: number; h: number }) => ({ left: `${(100 * m.x) / s.w}%`, top: `${(100 * m.y) / s.h}%`, width: `${(100 * m.w) / s.w}%`, height: `${(100 * m.h) / s.h}%` });
@@ -60,7 +60,7 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
           </svg>
           <template v-for="n in drawn.nodes" :key="n.id">
             <button
-              v-if="n.frame" type="button" :class="['flm-nd', { hv: over === n.id }]" :style="{ left: `${n.x + n.w / 2 - 48}px`, top: `${n.y}px` }"
+              v-if="n.frame" type="button" :class="['flm-nd', { hv: over === n.id }]" :style="at(n)"
               :aria-label="`${two(number.get(n.frame.id)!)} ${n.name}: ${pct(n.frame)}`" :title="n.name"
               @click="emit('open', n.frame.id)" @pointerenter="over = n.id" @pointerleave="over = null" @focus="over = n.id" @blur="over = null"
             >
@@ -72,7 +72,7 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
               <span class="flm-sub">{{ two(number.get(n.frame.id)!) }} · {{ pct(n.frame) }}</span>
               <MixBar :counts="n.frame.counts" thin class="flm-bar" />
             </button>
-            <div v-else class="flm-nd gh" :style="{ left: `${n.x + n.w / 2 - 48}px`, top: `${n.y}px` }" role="group" :aria-label="`${n.name}: a frame outside this work`" @pointerenter="over = n.id" @pointerleave="over = null">
+            <div v-else class="flm-nd gh" :style="at(n)" role="group" :aria-label="`${n.name}: a frame outside this work`" @pointerenter="over = n.id" @pointerleave="over = null">
               <span class="flm-th" :style="{ width: `${n.pw}px`, height: `${n.ph}px` }" aria-hidden="true" />
               <b>{{ n.name }}</b>
               <span class="flm-sub">outside</span>
@@ -108,14 +108,14 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
 .lit .flm-ah{fill:var(--ink)}
 .dim{opacity:.4}
 .flm-hit{stroke:transparent;stroke-width:10;pointer-events:stroke}
-.flm-nd{position:absolute;width:96px;display:flex;flex-direction:column;align-items:center;gap:4px;margin:0;padding:0;border:0;border-radius:7px;background:none;color:var(--ink);font:inherit;text-align:center}
+.flm-nd{position:absolute;display:flex;flex-direction:column;align-items:center;gap:4px;margin:0;padding:0;border:0;border-radius:7px;background:none;color:var(--ink);font:inherit;text-align:center}
 button.flm-nd{cursor:pointer}
 button.flm-nd:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .flm-th{position:relative;display:block;flex:none;margin-bottom:1px;border-radius:4px;overflow:hidden;background:color-mix(in srgb,var(--ink) 8%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)}
 .flm-th img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover}
 .flm-th i{position:absolute;box-sizing:border-box;border:1px solid rgb(122 127 139 / .85);border-radius:1.5px}
 .flm-nd.hv .flm-th{box-shadow:0 0 0 2px var(--ink)}
-.flm-nd b{max-width:96px;font:600 11px/15px var(--body);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.flm-nd b{max-width:100%;font:600 11px/15px var(--body);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .flm-sub{font:500 11px/14px var(--mono);color:var(--muted)}
 .flm-bar{width:52px}
 .flm-nd.gh .flm-th{background:none;box-shadow:none;outline:1px dashed color-mix(in srgb,var(--ink) 50%,transparent);outline-offset:-1px}

@@ -1,14 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { fitZoom, flowModel, headOf, openZoom, pathOf, printSize, startAt, zoomStep } from "./flowMap";
+import { fitZoom, flowModel, headOf, pathOf, printSize, startAt, zoomStep } from "./flowMap";
 import type { FlowArrow, FrameSummary } from "../../../src/net/works/pictureTypes";
 
 const frame = (id: number, state = "tracked") => ({ id, name: `s${id}`, size: { w: 390, h: 844 }, membership: { state } }) as unknown as FrameSummary;
 
 describe("flow map", () => {
-  test("a print keeps the frame's shape inside 96 x 112", () => {
+  test("a print is 112 high and follows the frame's aspect, at most 2.2 times as wide", () => {
     expect(printSize({ w: 390, h: 844 })).toEqual({ w: 52, h: 112 });
-    expect(printSize({ w: 1440, h: 900 })).toEqual({ w: 96, h: 60 });
+    expect(printSize({ w: 1920, h: 1080 })).toEqual({ w: 199, h: 112 });
+    expect(printSize({ w: 3000, h: 500 })).toEqual({ w: 246, h: 112 });
     expect(printSize({ w: 0, h: 0 })).toEqual({ w: 52, h: 112 });
+  });
+  test("a place outside the work takes the median shape of the work's frames", () => {
+    const wide = (id: number, w: number) => ({ ...frame(id), size: { w, h: 1000 } }) as FrameSummary;
+    const out: FlowArrow[] = [{ from: 1, to: null, toName: "Mail", label: "", box: null }];
+    const ghost = (frames: FrameSummary[]) => flowModel(frames, out).nodes.at(-1)!;
+    expect([ghost([wide(1, 500), wide(2, 2000), wide(3, 1000)]).pw, ghost([wide(1, 1000), wide(2, 2000)]).pw, ghost([frame(1)]).pw]).toEqual([112, 168, 52]);
+    expect(ghost([wide(1, 500)]).ph).toBe(112);
   });
   test("tracked frames are nodes, one ghost per outside name, the tapped box's middle scales to the print", () => {
     const flows: FlowArrow[] = [
@@ -33,8 +41,4 @@ describe("flow map", () => {
     expect([fitZoom({ w: 100, h: 100 }, { w: 600, h: 500 }), fitZoom({ w: 1200, h: 500 }, { w: 600, h: 500 }), fitZoom({ w: 9000, h: 1 }, { w: 600, h: 5 })]).toEqual([1, 0.5, 0.25]);
     expect([zoomStep(1, 1), zoomStep(0.6, -1), zoomStep(2, 1), zoomStep(0.25, -1)]).toEqual([1.25, 0.5, 2, 0.25]);
   });
-});
-
-test("on open the map is at 100 %, and smaller only for a drawing wider than the map", () => {
-  expect([openZoom({ w: 400 }, 527), openZoom({ w: 1054 }, 527)]).toEqual([1, 0.5]);
 });

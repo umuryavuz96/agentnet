@@ -4,13 +4,16 @@ import type { FlowArrow, FrameSummary } from "../../../src/net/works/pictureType
 import type { LayoutOpts, LEdge, LNode, Pt } from "../components/works/views/graphLayout";
 
 export type { FlowArrow };
-/** A print fits this box and keeps the frame's own shape; a place outside the work is a phone-shaped ghost. */
-export const PRINT_MAX = { w: 96, h: 112 }, GHOST = { w: 52, h: 112 };
-export function printSize(size: { w: number; h: number }): { w: number; h: number } {
-  if (!(size.w > 0 && size.h > 0)) return GHOST;
-  const k = Math.min(PRINT_MAX.w / size.w, PRINT_MAX.h / size.h);
-  return { w: Math.round(size.w * k), h: Math.round(size.h * k) };
-}
+/** Every print has the height of the board's portrait print; its width follows the frame's aspect, up to a cap. */
+export const PRINT_H = 112, MAX_ASPECT = 2.2;
+const PHONE = 390 / 844;
+const aspectOf = (size: { w: number; h: number }) => (size.w > 0 && size.h > 0 ? size.w / size.h : PHONE);
+const printOf = (aspect: number) => ({ w: Math.round(PRINT_H * Math.min(MAX_ASPECT, aspect)), h: PRINT_H });
+export const printSize = (size: { w: number; h: number }) => printOf(aspectOf(size));
+const median = (v: number[]) => {
+  const s = [...v].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
 
 export interface FlowNode extends LNode { frame: FrameSummary | null; pw: number; ph: number }
 export interface FlowLink extends LEdge { label: string; /** the tapped box's middle, from the top of the source print */ at: number | null }
@@ -20,12 +23,14 @@ const node = (id: string, name: string, frame: FrameSummary | null, p: { w: numb
 /** Every tracked frame is a node; each distinct outside name is one ghost; a link needs both ends. */
 export function flowModel(frames: readonly FrameSummary[], flows: readonly FlowArrow[]): { nodes: FlowNode[]; edges: FlowLink[] } {
   const nodes = frames.filter((f) => f.membership.state === "tracked").map((f) => node(`f${f.id}`, f.name, f, printSize(f.size)));
+  // a place outside the work has no picture: it takes the usual shape of the work's frames
+  const ghost = nodes.length ? printOf(median(nodes.map((n) => aspectOf(n.frame!.size)))) : printOf(PHONE);
   const byId = new Map(nodes.map((n) => [n.id, n])), ghosts = new Map<string, string>(), edges: FlowLink[] = [];
   flows.forEach((l, i) => {
     const from = byId.get(`f${l.from}`);
     if (!from) return;
     let to = l.to === null ? ghosts.get(l.toName ?? "") : byId.get(`f${l.to}`)?.id;
-    if (l.to === null && !to) { to = `o${ghosts.size}`; ghosts.set(l.toName ?? "", to); nodes.push(node(to, l.toName ?? "", null, GHOST)); }
+    if (l.to === null && !to) { to = `o${ghosts.size}`; ghosts.set(l.toName ?? "", to); nodes.push(node(to, l.toName ?? "", null, ghost)); }
     if (!to) return;
     const at = l.box && from.frame ? Math.round(((l.box.rect.y + l.box.rect.h / 2) / from.frame.size.h) * from.ph) : null;
     edges.push({ id: `e${i}`, from: from.id, to, look: "plain", n: 0, names: [], label: l.label, at });
@@ -82,6 +87,4 @@ export function headOf(points: readonly Pt[]): string {
 export const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 export const fitZoom = (drawing: { w: number; h: number }, box: { w: number; h: number }) =>
   Math.max(ZOOMS[0], Math.min(1, box.w / Math.max(1, drawing.w), box.h / Math.max(1, drawing.h)));
-/** The zoom on open: 100 %, or less only when the drawing is wider than the map. */
-export const openZoom = (drawing: { w: number }, width: number) => fitZoom({ w: drawing.w, h: 1 }, { w: width, h: 1 });
 export const zoomStep = (z: number, dir: 1 | -1) => (dir > 0 ? ZOOMS.find((s) => s > z + 0.001) ?? ZOOMS.at(-1)! : [...ZOOMS].reverse().find((s) => s < z - 0.001) ?? ZOOMS[0]);
