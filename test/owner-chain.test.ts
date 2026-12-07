@@ -267,3 +267,22 @@ test("spawn answers goal_ids, the goals its first job linked, so spawn-agent.sh 
   const none = await (await callJson("root", "/spawn", { name: "ch-spawned-2", job: "spawn with no goal" })).json() as any;
   expect(none.goal_ids).toEqual([]);
 });
+
+// AGENT-681: the goal read of the Sidekick built the whole goal once more for each shot (72 shots: 600 ms)
+test("goal read: the cost does not grow with the number of shots (one goal build per request)", async () => {
+  const { asksPanelRoutes } = await import("../src/net/asksPanel");
+  const { goalContext } = await import("../src/net/ownerContext");
+  const papp = new Hono<Env>(); const papi = new Hono<Env>(); asksPanelRoutes(papi); papp.route("/api/v1", papi);
+  const g = (await oa.ingest(msg("690", "the panel opens slowly on a goal with many screenshots"), cfg, T0))!;
+  const a = await agent(["shoot it"], `Goal: G${g}\n`);
+  const shots = Array.from({ length: 6 }, (_, i) => { const p = join(process.env.AGENTNET_HOME!, `perf-${i}.png`); writeFileSync(p, "PNG"); return p; });
+  expect((await callJson(a.name, "/steps/done", { evidence: shots.map((p) => `shot: ${p}`) })).status).toBe(200);
+  const d = db(), real = d.query; let n = 0;
+  d.query = ((sql: string) => { n++; return real.call(d, sql); }) as typeof d.query;
+  try {
+    goalContext(g); const once = n; n = 0;
+    const one = await (await papp.request(`/api/v1/agentnet-panel/goal-works/${g}`)).json() as any;
+    expect(one.shots.filter((x: any) => x.url).length).toBe(6);
+    expect(n).toBe(once);
+  } finally { d.query = real; }
+});
