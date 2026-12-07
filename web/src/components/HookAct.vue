@@ -3,12 +3,12 @@
 // A list of names that does not fit takes the chat's short form; the text is shortened in code, so the box never cuts it.
 // Every name is in the tooltip.
 import HookBolt from "../next/chat/HookBolt.vue";
-import { fitNames, type HookCard } from "../next/chat/hooks";
+import { fitNames, LINE_ROOM, type HookCard } from "../next/chat/hooks";
 import { shortenAt } from "../cardParts";
 
 defineProps<{ hook: Omit<HookCard, "bar"> }>();
 /** Characters the line holds at the narrow card width (280), and a hook's name in its chip. */
-const LINE = 36, NAME = 18;
+const LINE = LINE_ROOM, NAME = 18;
 </script>
 
 <template>

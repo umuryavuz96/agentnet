@@ -1,6 +1,7 @@
 // agentnet liveness: for mod agents the connection is the claude pid. Reachable = a poll is open;
 // exists = kill(pid, 0). Gone = bye, or no open poll and the pid dead. Service restart = `recovering` for 10 s from listen,
 // then one pid check per silent agent. No hello within HELLO_MS (180 s) of spawn = failed. No heartbeat, no `unreachable` state.
+import { held } from "../core/slowLog";
 import { logEvent } from "../core/logger";
 import { db } from "../core/db";
 import { isHeld } from "./restartHold";
@@ -112,6 +113,6 @@ function bgjobSync(now: number): number {
 export function startLiveness(now = Date.now()) {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: liveness off (AGENTNET_SWEEP=0)"); return; }
   listenedAt = now;
-  if (!timer) timer = setInterval(() => { try { sweep(); } catch { /* next sweep */ } }, SWEEP_MS);
+  if (!timer) timer = setInterval(() => { try { held("tick liveness", () => sweep()); } catch { /* next sweep */ } }, SWEEP_MS);
 }
 export const _reset = () => { bgAt = 0; _resetCost(); seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };

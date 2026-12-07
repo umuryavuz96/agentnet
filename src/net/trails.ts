@@ -4,6 +4,7 @@
 // Only prompts, file paths, ids and agent-written notes are indexed: no transcripts, no tool outputs.
 // Reindex is lazy and incremental (on search, at most every REINDEX_MS), so no cron or daemon is needed.
 // Design: docs/research/trail-tools-vetting.md, root approval agentnet #115 ("go fts5"), auto-inject #116.
+import { slowSql } from "../core/slowLog";
 import { Database } from "bun:sqlite";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -44,7 +45,7 @@ export function useTrailDb(d: Database | null) { handle = d; lastIndex = 0; if (
 function tdb(): Database {
   if (handle) return handle;
   mkdirSync(join(ROOT, "data"), { recursive: true });
-  handle = new Database(dbFile(), { create: true }); init(handle); return handle;
+  handle = slowSql(new Database(dbFile(), { create: true })); init(handle); return handle;
 }
 function init(d: Database) {
   d.run("PRAGMA journal_mode = WAL");

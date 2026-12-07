@@ -1,6 +1,7 @@
 // A gone or failed agent that nobody despawned (its session died, or it never said hello) stays on the board on purpose: presence.ts calls
 // it lost or failed, and its unread messages wait for a respawn. That wait is bounded. After GONE_KEEP_MS the row is retired, so Cards and
 // the live count show agents that run (docs/plans/agent-lifecycle-architecture.md). Standing, protected, singleton, scan and director rows stay.
+import { held } from "../core/slowLog";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { retireAgent, type AgentRow } from "./routes";
@@ -27,5 +28,5 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export function startAgeOut() {
   if (timer) return;
   const run = () => { try { ageOutGone(); } catch (e) { logEvent("warn", "agentnet: age-out failed", { error: String(e) }); } };
-  run(); timer = setInterval(run, AGEOUT_MS); timer.unref?.();
+  run(); timer = setInterval(() => held("tick ageout", run), AGEOUT_MS); timer.unref?.();
 }

@@ -3,6 +3,7 @@
 // verified proof, a goal when all its items are closed. A one-minute tick links, syncs, pings root about unlinked goals and runs the stall
 // ladder (agent 45 min, root 90, owner 135). Off unless AGENTNET_OWNER_ASKS=1 and the config file exists. The only model calls are the
 // classify call per owner message and one coverage call per goal (claude -p --model haiku on the subscription, redacted, capped per day).
+import { held } from "../core/slowLog";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -922,5 +923,5 @@ export async function scanTick(now = Date.now()) {
 let timer: ReturnType<typeof setInterval> | null = null;
 export function startOwnerTimer() {
   if (timer || !ownerAsksOn()) return;
-  timer = setInterval(() => { void (async () => { try { await scanTick(); await ownerTick(); } catch (e) { logEvent("warn", "owner tick failed", { error: String(e) }); } })(); }, 60_000); timer.unref?.();
+  timer = setInterval(() => { void (async () => { try { await held("tick owner-scan", () => scanTick()); await held("tick owner", () => ownerTick()); } catch (e) { logEvent("warn", "owner tick failed", { error: String(e) }); } })(); }, 60_000); timer.unref?.();
 }
