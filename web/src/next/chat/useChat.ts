@@ -18,7 +18,7 @@ import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
 import type { Permit } from "./shelf";
-import { answeredList, askedQuestions, isGone, openQuestions, rowOf, sendingSince, showWait, type Activity, type Answered, type Question } from "./view";
+import { answeredList, askedQuestions, isGone, openQuestions, pillSince, rowOf, showWait, type Activity, type Answered, type Question } from "./view";
 
 export interface Pic { id: string; src: string; path?: string; error?: string }
 export type OwnerRow = Extract<Row, { type: "owner" }>;
@@ -29,7 +29,7 @@ const newNonce = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) =
 
 /** What each open chat's activity line says runs now, by agent name: the chat header's state reads the same. */
 export const chatActivity = reactive<Record<string, Activity | null>>({});
-/** When each open chat's owner message is on its way (view.ts sendingSince), by agent name: the chat header's state reads it. */
+/** When each open chat's owner message is on its way (view.ts pillSince), by agent name: the chat header's state reads it. */
 export const chatSending = reactive<Record<string, number | null>>({});
 
 export function useChat(name: string) {
@@ -132,7 +132,7 @@ export function useChat(name: string) {
       // a run that holds only thoughts whose text the transcript did not keep says nothing
       .filter((r) => r.type !== "work" || r.steps > 0 || r.running || r.items.some((i) => !!i.text));
   const rows = computed(() => rowsOf(filter.value));
-  watch(() => sendingSince(rows.value, (n) => waits.value.has(n)), (s) => { chatSending[name] = s; }, { immediate: true });
+  watch(() => pillSince(rows.value, (n) => waits.value.has(n)), (s) => { chatSending[name] = s; }, { immediate: true });
   /** When the owner last spoke: a closed plan leaves the shelf after that. */
   const ownerAt = computed(() => { for (let i = all.value.length - 1; i >= 0; i--) if (all.value[i]!.kind === "owner") return all.value[i]!.ts; return null; });
 

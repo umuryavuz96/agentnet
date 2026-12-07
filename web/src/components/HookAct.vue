@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The action line of an agent card while a hook runs or has said no (design ".hm-act" and ".hm-hk"). 20 high.
-// The text is shortened in code, so the box never cuts it; the whole line is in the tooltip.
+// A list of names that does not fit takes the chat's short form; the text is shortened in code, so the box never cuts it.
+// Every name is in the tooltip.
 import HookBolt from "../next/chat/HookBolt.vue";
-import type { HookCard } from "../next/chat/hooks";
+import { fitNames, type HookCard } from "../next/chat/hooks";
 import { shortenAt } from "../cardParts";
 
 defineProps<{ hook: Omit<HookCard, "bar"> }>();
@@ -11,9 +12,9 @@ const LINE = 36, NAME = 18;
 </script>
 
 <template>
-  <span class="hkact" :class="hook.lineTone" :title="hook.line">
-    <HookBolt v-if="!hook.chip" :size="12" /><span class="label">{{ shortenAt(hook.line, LINE - (hook.time?.length ?? 0)) }}</span><span v-if="hook.time" class="t">{{ hook.time }}</span>
-    <span v-if="hook.chip" class="chip" :class="hook.chip.tone" :title="hook.chip.name"><HookBolt :size="10" /><span class="label">{{ shortenAt(hook.chip.name, NAME) }}</span><span class="t">{{ hook.chip.time }}</span></span>
+  <span class="hkact" :class="hook.lineTone" :title="hook.all ?? hook.line">
+    <HookBolt v-if="!hook.chip" :size="12" /><span class="label">{{ shortenAt(fitNames(hook.line, hook.short ?? hook.line, LINE - (hook.time?.length ?? 0)), LINE - (hook.time?.length ?? 0)) }}</span><span v-if="hook.time" class="t">{{ hook.time }}</span>
+    <span v-if="hook.chip" class="chip" :class="hook.chip.tone" :title="hook.chip.all"><HookBolt :size="10" /><span class="label">{{ shortenAt(fitNames(hook.chip.name, hook.chip.short, NAME), NAME) }}</span><span class="t">{{ hook.chip.time }}</span></span>
   </span>
 </template>
 

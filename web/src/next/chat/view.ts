@@ -2,7 +2,7 @@
 import { REVIEW_QID, splitBlocks, type Block } from "../../chatBlocks";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { aroundTool, SHOW_MS, type HookLive } from "./hooks";
+import { aroundTool, hookShort, SHOW_MS, type HookLive } from "./hooks";
 import { isDirectorName } from "../../director";
 
 export type Tone = "muted" | "pend" | "on" | "bad";
@@ -16,15 +16,17 @@ export function since(ms: number): string {
 export const isGone = (a: AgentRow | undefined): boolean => !a || a.life === "gone" || a.life === "failed";
 /** `act`: what the chat's activity line says runs now. A prompt hook runs before the turn starts, while the row still
  *  says idle: the state then says Working, as the line says the hook (G567), and so from the prompt's delivery (`turn`).
- *  `sending`: when a message of the owner's went out and the service has not taken it yet (sendingSince): Working too (G568). */
+ *  `sending`: when a message of the owner's went out and the transcript does not have it yet (pillSince): Working too (G568). */
 export function stateWord(a: AgentRow | undefined, now: number, act?: Activity | null, sending: number | null = null): StateWord {
   if (isGone(a)) return { text: "Closed", tone: "muted" };
   if (a!.life === "starting") return { text: "Starting", tone: "pend" };
   if (a!.state === "working") return { text: a!.waitingOn ?? "Working", tone: "on", for: since(now - a!.stateSince) };
   if (a!.state === "waiting") return { text: "Needs you", tone: "pend" };
   if (a!.state === "blocked") return { text: "Blocked", tone: "bad" };
-  if (act?.hook || act?.turn) return { text: "Working", tone: "on", for: since(now - act.since) };
-  if (sending !== null) return { text: "Working", tone: "on", for: since(now - sending) };
+  // the model's step can come before the row says working (G576)
+  if (act?.hook || act?.turn || SAID_BY_RUN.has(act?.kind ?? "")) return { text: "Working", tone: "on", for: since(now - act!.since) };
+  // an idle row that changed after the send: its turn ran and ended
+  if (sending !== null && !(a!.stateSince > sending)) return { text: "Working", tone: "on", for: since(now - sending) };
   return { text: "Idle", tone: "muted" };
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;
@@ -87,7 +89,13 @@ export function runLive(rows: Row[]): boolean {
   return false;
 }
 
-/** When a message of the owner's is on its way: the last row is its send, and the service has not held it. The chat's Sending line and the header read it. */
+/** The header's and the tabs' pill: the send's start, also after the service answered it ("sent"), so the pill holds
+ *  Working until the activity or the row speaks (G576). */
+export function pillSince(rows: Row[], held: (nonce: string) => boolean): number | null {
+  const last = rows.at(-1);
+  return last?.type === "owner" && (last.state === "sending" || last.state === "sent") && !held(last.nonce ?? "") ? last.at : null;
+}
+/** When a message of the owner's is on its way: the last row is its send, and the service has not held it. The chat's Sending line reads it. */
 export function sendingSince(rows: Row[], held: (nonce: string) => boolean): number | null {
   const last = rows.at(-1);
   return last?.type === "owner" && last.state === "sending" && !held(last.nonce ?? "") ? last.at : null;
@@ -139,7 +147,7 @@ export function liveLine(rows: Row[], now: Now): LiveLine | null {
 /** Why a prompt waits in the queue (Send now), in the owner's words: what the agent runs now, else only that it is in a turn. */
 export function queuedWhy(_agent: string, a: Activity | null): string {
   if (!a) return "Queued";
-  const what = a.hook ? `hook ${a.hook.names[0] ?? a.hook.event}${a.hook.names.length > 1 ? ` +${a.hook.names.length - 1}` : ""}` : a.text;
+  const what = a.hook ? `hook ${a.hook.names.length ? hookShort(a.hook.names) : a.hook.event}` : a.text;
   return `Queued · ${what}`;
 }
 
