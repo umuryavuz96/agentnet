@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-act-"));
-const { activityOf, clearActivity, configuredFor, lineOf, mapHookOf, onActivity, promptDropped, promptTaken, runningHooks, setActivity, under } = await import("../src/net/activity");
+const { activityOf, clearActivity, configuredFor, hooksOnce, lineOf, mapHookOf, onActivity, promptDropped, promptTaken, runningHooks, setActivity, under } = await import("../src/net/activity");
 type Span = import("../src/net/activity").Span;
 
 const none = () => [] as string[];
@@ -206,4 +206,11 @@ describe("the plugin's prompt hook span does not end the map card's taken line (
     expect(map()).toBeNull();
     clearActivity("act-7");
   });
+});
+
+test("hooksOnce loads each project one time", () => {
+  const asked: (string | null)[] = [];
+  const hooks = hooksOnce((p) => { asked.push(p); return HOOKS; });
+  expect([hooks(null), hooks("/a"), hooks(null), hooks("/a")]).toEqual([HOOKS, HOOKS, HOOKS, HOOKS]);
+  expect(asked).toEqual([null, "/a"]);
 });

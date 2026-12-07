@@ -20,7 +20,7 @@ import { streamSSE } from "hono/streaming";
 import { audit } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
-import { activeAgents, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
+import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { linked } from "./linkCards";
 import { JobFeed } from "./jobtail";
@@ -215,7 +215,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       stream.onAbort(() => { off(); wake?.(); });
       while (!stream.aborted) {
         const out: Record<string, MapHook> = {};
-        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null, undefined, undefined, r?.turn?.startedAt ?? null); if (h) out[name] = h; }
+        const hooks = hooksOnce(); // one hook list per pass (G717)
+        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null, undefined, hooks, r?.turn?.startedAt ?? null); if (h) out[name] = h; }
         const now = JSON.stringify(out);
         if (now !== said) { said = now; await stream.writeSSE({ event: "hooks", data: JSON.stringify({ now: Date.now(), agents: out }) }); }
         if (Date.now() - beat > 15_000) { beat = Date.now(); await stream.writeSSE({ event: "ping", data: "" }); }

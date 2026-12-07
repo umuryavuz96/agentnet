@@ -115,8 +115,17 @@ const seenStats = (name: string): { runs: number; failures: number; avgMs: numbe
   const t = seenOf(name);
   return t ? { ...t, recent: [] } : null;
 };
+const logCache = new Map<string, { mtimeMs: number; size: number; lines: LogLine[] }>();
+/** The last 400 lines of a hook log, parsed again only when the file changes. Callers must not change the array. */
 function readLog(file: string): LogLine[] {
-  try { return readFileSync(join(LOGS(), file), "utf8").split("\n").filter(Boolean).slice(-400).map((l) => { try { return JSON.parse(l) as LogLine; } catch { return {}; } }); } catch { return []; }
+  const path = join(LOGS(), file);
+  try {
+    const { mtimeMs, size } = statSync(path), hit = logCache.get(path);
+    if (hit?.mtimeMs === mtimeMs && hit.size === size) return hit.lines;
+    const lines = readFileSync(path, "utf8").split("\n").filter(Boolean).slice(-400).map((l) => { try { return JSON.parse(l) as LogLine; } catch { return {}; } });
+    logCache.set(path, { mtimeMs, size, lines });
+    return lines;
+  } catch { logCache.delete(path); return []; }
 }
 /** Logs hold "backend-1" (triage, auto-ack, usage-guard, pretrust) or "agentnet/backend-1" (task-guard); null when no agent. */
 const agentOf = (a?: unknown) => (typeof a === "string" && a ? a.replace(/^agentnet\//, "") : null);

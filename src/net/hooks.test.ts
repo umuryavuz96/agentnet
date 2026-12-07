@@ -273,3 +273,16 @@ test("a hook with no log file shows the runs the transcripts reported (silent ho
   expect(h.lastAt).toBeGreaterThan(0);
   process.env.AGENTNET_HOME = home0;
 });
+
+test("readHookLog keeps its lines until the log changes", async () => {
+  const { readHookLog } = await import("./hooks");
+  const logs = process.env.AGENTNET_HOOK_LOGS!, f = join(logs, "triage.jsonl");
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(f, '{"p":"one"}\n');
+  const first = readHookLog("triage.jsonl");
+  expect(readHookLog("triage.jsonl")).toBe(first);
+  appendFileSync(f, '{"p":"two"}\n');
+  expect(readHookLog("triage.jsonl").map((l) => l.p)).toEqual(["one", "two"]);
+  rmSync(f);
+  expect(readHookLog("triage.jsonl")).toEqual([]);
+});

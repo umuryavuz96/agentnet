@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach } from "bun:test";
+import { describe, expect, test, beforeEach, spyOn } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -304,4 +304,19 @@ describe("a background agent that outlives the first look", () => {
     expect(again).toMatchObject({ state: "working", waitingOn: "Waiting on 1 subagent" });
     expect(run(again, "BgUpdated", T0 + 30, { ...sa, state: "done" }).bg![0]!.endedAt).toBe(T0 + 30);
   });
+});
+
+test("onBoard drops retired agents with one agents statement", () => {
+  for (const id of ["retired", "kept", "lost", "bare"]) spawn(id);
+  for (const id of ["kept", "lost"]) st.emit({ agent: id, type: "AgentGone", data: { reason: "exit" }, source: "service" });
+  st.flush();
+  const row = db().query("INSERT INTO agents (id, name, gen, spawned_at, desired) VALUES (?, ?, 1, ?, ?)");
+  row.run("retired", "retired", T0, "retired");
+  row.run("kept", "kept", T0, "running"); // gone, but the row says running: stays
+  const query = spyOn(db(), "query");
+  const ids = st.onBoard().map((s) => s.id);
+  const asked = query.mock.calls.filter((c) => /FROM agents\b/.test(String(c[0]))).length;
+  query.mockRestore();
+  expect(ids).toEqual(["kept", "bare"]); // no row: "lost" is gone so it leaves, "bare" stays
+  expect(asked).toBe(1);
 });

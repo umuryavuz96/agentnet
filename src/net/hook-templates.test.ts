@@ -276,3 +276,17 @@ test("starter set: one write, one backup, idempotent, skips what is there or can
   const g = await (await a.request("/api/v1/agent-hooks/templates", {}, LOOP)).json() as { templates: { id: string; state: string; starter: boolean }[] };
   for (const id of j.added) expect(g.templates.find((t) => t.id === id)?.state).toBe("installed");
 });
+
+test("templates() keeps its list until the file changes", async () => {
+  const { templates } = await import("./hook-templates");
+  const entry = (name: string) => ({ id: "t1", name, about: "a", category: "c", event: "Stop", command: "true", risk: "read-only", requirements: [], source: { name: "s", url: "u" } });
+  const f = join(d, "templates.json");
+  process.env.AGENTNET_HOOK_TEMPLATES = f;
+  writeFileSync(f, JSON.stringify([entry("One")]));
+  const first = templates();
+  expect(templates()).toBe(first);
+  writeFileSync(f, JSON.stringify([entry("Second")]));
+  expect(templates().map((t) => t.name)).toEqual(["Second"]);
+  rmSync(f);
+  expect(templates()).toEqual([]);
+});
