@@ -3,20 +3,28 @@
 // it was opened from (260 ms in, 180 ms out; transform and opacity only). Focus is trapped, Esc and Close return it to the card.
 // A folder lists its content; a row opens this same view on top (a file reads, a folder lists), and Esc goes back one step.
 // The lines the agent named are marked; code gets the reply's syntax colours. Reduced motion: no grow, the view just appears.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import ToolTile from "./ToolTile.vue";
 import { fileUrl, loadFile, loadFolder, type FolderList } from "./fileApi";
 import { isVideoPath } from "../../chatBlocks";
 import { hlLine } from "../../chatMarkers";
+import { useSteps, type Item } from "./picFocus";
 import { renderMd } from "../../md";
 import "./chatText.css";
 
-const props = defineProps<{ path: string; lines?: string; /** the path is a folder */ dir?: boolean; content?: string; from?: string; imageSrc?: string | null; /** a video: the player replaces the picture */ videoSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null }>();
+const props = defineProps<{ path: string; lines?: string; /** the path is a folder */ dir?: boolean; content?: string; from?: string; imageSrc?: string | null; /** a video: the player replaces the picture */ videoSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null; /** the pictures and videos of one reply; two or more can be stepped through */ list?: Item[]; /** the one that was opened */ at?: number }>();
 const emit = defineEmits<{ close: [] }>();
 
+const steps = useSteps(() => props.list, () => props.at);
+// what the view shows: the list's current entry when there is a list to step, else what it was opened with
+const shownPath = computed(() => steps.item.value?.path ?? props.path);
+const picSrc = computed(() => (steps.item.value ? (steps.item.value.video ? null : steps.item.value.src) : props.imageSrc));
+const vidSrc = computed(() => (steps.item.value ? (steps.item.value.video ? steps.item.value.src : null) : props.videoSrc));
+const moved = ref(false); // a step fades the next one in; the first frame belongs to the grow
+watch(steps.at, () => { moved.value = true; });
+const ext = computed(() => (shownPath.value.split(".").pop() ?? "").toLowerCase());
 const LANG: Record<string, string> = { ts: "TypeScript", tsx: "TypeScript", js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", cjs: "JavaScript", vue: "Vue", json: "JSON", jsonl: "JSON lines", md: "Markdown", mdx: "Markdown", css: "CSS", scss: "SCSS", html: "HTML", yaml: "YAML", yml: "YAML", toml: "TOML", sh: "Shell", zsh: "Shell", py: "Python", rs: "Rust", go: "Go", swift: "Swift", sql: "SQL" };
-const ext = computed(() => (props.path.split(".").pop() ?? "").toLowerCase());
 const text = ref<string | undefined>(props.content);
 const miss = ref(false);
 const folder = ref<FolderList | null>(null);
@@ -74,12 +82,13 @@ function close() {
   const d = dlg.value;
   const done = () => { emit("close"); (opener as HTMLElement | null)?.focus?.({ preventScroll: true }); };
   if (!d || reduce) return done();
-  const o = props.origin, r = d.getBoundingClientRect();
+  const o = steps.at.value === (props.at ?? 0) ? props.origin : null, r = d.getBoundingClientRect();
   const to = o ? `translate(${o.x + o.w / 2 - (r.left + r.width / 2)}px,${o.y + o.h / 2 - (r.top + r.height / 2)}px) scale(${Math.max(.2, o.w / r.width)},${Math.max(.2, o.h / r.height)})` : "scale(.97)";
   d.animate([{ transform: "none", opacity: 1 }, { transform: to, opacity: 0 }], { duration: 180, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).onfinish = done;
 }
 function key(e: KeyboardEvent) {
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+  if (steps.key(e)) return;
   if (e.key !== "Tab" || !dlg.value) return;
   const f = [...dlg.value.querySelectorAll<HTMLElement>("button,[tabindex='0'],a[href]")].filter((x) => !x.hasAttribute("disabled"));
   if (!f.length) return;
@@ -130,12 +139,17 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
   <Teleport to="body">
     <div ref="root" :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
-      <div ref="dlg" :class="['fv-dlg', { dir, pic: imageSrc, vid: videoSrc, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="path">
+      <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="shownPath">
         <div class="fv-head">
-          <ToolTile :kind="imageSrc || videoSrc ? 'image' : 'read'" :icon="dir ? 'folder' : videoSrc ? 'play' : imageSrc ? 'image' : 'file-code'" />
-          <span class="fv-path" :title="imageSrc || videoSrc ? path : undefined">{{ imageSrc || videoSrc ? name(path) : path }}</span>
+          <ToolTile :kind="picSrc || vidSrc ? 'image' : 'read'" :icon="dir ? 'folder' : vidSrc ? 'play' : picSrc ? 'image' : 'file-code'" />
+          <span class="fv-path" :title="picSrc || vidSrc ? shownPath : undefined">{{ picSrc || vidSrc ? name(shownPath) : shownPath }}</span>
           <span v-if="lines" class="fv-lines">{{ lines.includes("-") ? "lines " + lines.replace("-", " to ") : "line " + lines }}</span>
-          <div v-if="kind && text !== undefined && !imageSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
+          <div v-if="kind && text !== undefined && !picSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
+          <div v-if="steps.item.value" class="fv-steps" role="group" aria-label="Pictures of this reply">
+            <button type="button" aria-label="Previous" :aria-disabled="steps.at.value === 0" @click="steps.go(-1)"><Icon name="chevron-left" :size="16" /></button>
+            <span class="fv-count" aria-live="polite">{{ steps.at.value + 1 }} / {{ steps.total.value }}</span>
+            <button type="button" aria-label="Next" :aria-disabled="steps.at.value === steps.total.value - 1" @click="steps.go(1)"><Icon name="chevron-right" :size="16" /></button>
+          </div>
           <button ref="closeBtn" type="button" class="fv-x" aria-label="Close" @click="close"><Icon name="x" :size="14" /><span>Close</span></button>
         </div>
         <div ref="body" class="fv-body" tabindex="0">
@@ -148,8 +162,8 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
             <p v-else-if="folder" class="fv-none">This folder is empty.</p>
             <p v-else-if="miss" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
           </template>
-          <video v-else-if="videoSrc" :src="videoSrc" class="fv-vid" controls playsinline preload="metadata" />
-          <img v-else-if="imageSrc" ref="img" :src="imageSrc" :alt="path" class="fv-img">
+          <video v-else-if="vidSrc" :key="vidSrc" :src="vidSrc" class="fv-vid" controls playsinline preload="metadata" />
+          <img v-else-if="picSrc" :key="picSrc" ref="img" :src="picSrc" :alt="shownPath" class="fv-img">
           <!-- eslint-disable-next-line vue/no-v-html -- sanitised by renderMd (DOMPurify) -->
           <div v-else-if="rendered && kind === 'md'" class="fv-md ac-md" @click="mdClick" v-html="mdHtml" />
           <p v-else-if="rendered && emptyFrame" class="fv-none">This html has nothing to show: no text, picture or control. Switch to Raw to read it.</p>
@@ -157,7 +171,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
           <pre v-else-if="text !== undefined"><span v-for="(l, i) in rows" :key="i" :class="['fv-l', { hit: marked(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span></pre>
           <p v-else-if="miss || !from" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
         </div>
-        <div class="fv-foot"><span>{{ dir ? "Folder" : imageSrc && !/\.\w+$/.test(path) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span>Esc closes</span></div>
+        <div class="fv-foot"><span>{{ dir ? "Folder" : picSrc && !/\.\w+$/.test(shownPath) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span v-if="steps.item.value">Arrow keys step</span><span>Esc closes</span></div>
       </div>
     </div>
   </Teleport>
@@ -212,6 +226,17 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-dlg.vid{width:min(1280px,90vw);max-height:90vh}
 .fv-dlg.vid .fv-body{overflow:hidden;background:#000}
 .fv-vid{display:block;width:100%;aspect-ratio:16/9;max-height:calc(90vh - 90px);background:#000;object-fit:contain}
+/* A set (one reply's pictures): one fixed box, so a step moves nothing; only the next picture's opacity changes. */
+.fv-dlg.set{width:90vw;max-width:90vw;height:90vh}
+.fv-dlg.set .fv-body{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;overflow:hidden}
+.fv-dlg.set .fv-img{max-width:100%;max-height:100%;min-width:0;min-height:0}
+.fv-dlg.set .fv-vid{width:100%;height:100%;max-height:100%;aspect-ratio:auto}
+.fv-dlg.set.moved :is(.fv-img,.fv-vid){animation:fv-in .16s var(--ease) both}
+.fv-steps{display:inline-flex;align-items:center;gap:2px}
+.fv-steps button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:7px;background:none;color:var(--ink);cursor:pointer}
+.fv-steps button[aria-disabled="true"]{color:var(--muted);opacity:.4;cursor:default}
+.fv-steps button:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
+.fv-count{min-width:6ch;text-align:center;color:var(--muted);font:500 12px/1 var(--mono);font-variant-numeric:tabular-nums}
 .fv.wait .fv-dlg{opacity:0}
 .fv-none{margin:0;padding:24px 16px;color:var(--muted);font-size:13px}
 /* A folder: one fixed size from the first frame, so the list arriving resizes nothing. Row radius 8 inside the 16 dialog (padding 8). */
@@ -225,6 +250,6 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-ls button:disabled{color:var(--muted);cursor:default}
 .fv-foot{display:flex;gap:12px;padding:8px 14px;border-top:1px solid var(--hair);color:var(--muted);font:500 11.5px/1.3 var(--mono)}
 @keyframes fv-in{from{opacity:0}}
-@media (prefers-reduced-motion:reduce){.fv-scrim{animation:none}}
+@media (prefers-reduced-motion:reduce){.fv-scrim,.fv-dlg.set.moved :is(.fv-img,.fv-vid){animation:none}}
 :root[data-theme="light"] .fv{--cd:#fbfbfc;--hair:rgba(0,0,0,.09)}
 </style>

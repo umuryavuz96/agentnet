@@ -106,7 +106,7 @@ watch(() => props.active, (on) => { if (on) composer.value?.focus(); }, { flush:
       <aside v-if="commit" class="commit an-glass" aria-label="Commit"><CommitDetail :agent="agent" :id="commit" @close="commit = null" /></aside>
     </Transition>
     <RefCard :card="refCard" @enter="refs.keep" @leave="refs.hideSoon" />
-    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :origin="pf.pic.value.origin" @close="pf.close" />
+    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :list="pf.pic.value.list" :at="pf.pic.value.at" :origin="pf.pic.value.origin" @close="pf.close" />
     <FocusView v-if="file" :path="file.path" :from="agent" :origin="file.origin" @close="file = null" />
     <ClosedCover v-if="covered" :agent="agent" @close="closeWindow" @keep="kept = true" />
   </div>

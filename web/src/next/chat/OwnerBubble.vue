@@ -49,7 +49,7 @@ const cut = computed(() => long.value && !props.open);
   <RowShell class="own">
     <article ref="bubble" class="bub an-glass" :class="{ failed: row.state === 'failed', sending: row.state === 'sending' }" :aria-label="row.state === 'sending' ? 'Your message, sending' : 'Your message'">
       <p v-if="parts.images.length" class="pics">
-        <a v-for="p in parts.images" :key="p" :href="ctx.picUrl(p)" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :title="p" @click="ctx.openPicture($event, ctx.picUrl(p), p)"><img :src="picSrc(p)" alt="Picture sent with this prompt" loading="lazy" @error="picFailed(p)" /></a>
+        <a v-for="p in parts.images" :key="p" :href="ctx.picUrl(p)" :data-pic="p" :data-src="ctx.picUrl(p)" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :title="p" @click="ctx.openPicture($event, ctx.picUrl(p), p)"><img :src="picSrc(p)" alt="Picture sent with this prompt" loading="lazy" @error="picFailed(p)" /></a>
       </p>
       <div v-if="parts.text" class="clip" :class="{ cut }" :style="cut ? { maxHeight: FOLD * line + 'px' } : undefined">
         <div ref="body" class="words"><AgentnetChatBody :text="parts.text" :keys="keys" :open="true" /></div>

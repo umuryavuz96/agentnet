@@ -7,7 +7,7 @@ import AgentChip from "./AgentChip.vue";
 import Logo from "./Logos/Logo.vue";
 import RowShell from "./RowShell.vue";
 import ToolDetails from "./ToolDetails.vue";
-import { connectorOf, figure, hasDetails, rowName, toolIcon, type ToolIcon, type ToolItem } from "./toolText";
+import { connectorOf, figure, filePath, hasDetails, rowName, toolIcon, type ToolIcon, type ToolItem } from "./toolText";
 
 const props = defineProps<{ item: ToolItem; open: boolean; /** where a picture the call read is served */ image?: string | null; /** the pending row: its icon, and the seconds it has run */ icon?: ToolIcon | "brain"; time?: string }>();
 const emit = defineEmits<{ toggle: [box: HTMLElement]; file: [path: string, at: MouseEvent]; picture: [e: MouseEvent] }>();
@@ -32,7 +32,7 @@ const toggle = (e: Event) => { if (detail.value) emit("toggle", (e.currentTarget
       <Icon v-if="detail" name="chevron-down" :size="14" class="cv" />
       <span v-else class="cv" />
     </div>
-    <a v-if="image" class="pic" :href="image" target="_blank" rel="noopener" @click="emit('picture', $event)"><img :src="image" alt="Picture the agent read" loading="lazy" /></a>
+    <a v-if="image" class="pic" :href="image" :data-pic="item.img ?? filePath(item)" :data-src="image" target="_blank" rel="noopener" @click="emit('picture', $event)"><img :src="image" alt="Picture the agent read" loading="lazy" /></a>
     <div v-if="open && detail" class="det"><ToolDetails :item="item" @file="(p, e) => emit('file', p, e)" /></div>
   </RowShell>
 </template>
