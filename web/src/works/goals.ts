@@ -37,13 +37,21 @@ const matchGoal = (g: GoalRow, q: string): boolean => {
 };
 /** The goals no tracked work is: a tracked work and its goal are one work, so one row. */
 const untracked = (ws: readonly WorkView[], gs: readonly GoalRow[]): GoalRow[] => { const own = new Set(ws.map((w) => w.goalId)); return gs.filter((g) => !own.has(g.id)); };
+/** The tracked work of each ticket that shows as a child row: ticket goal id to its work. That child row is the work's one row. */
+export function ticketWorks(ws: readonly WorkView[], gs: readonly GoalRow[]): Map<number, WorkView> {
+  const parents = new Set(gs.filter((g) => g.tickets).map((g) => g.id)), out = new Map<number, WorkView>();
+  for (const w of ws) { const t = gs.find((g) => g.id === w.goalId); if (t?.parent_id != null && parents.has(t.parent_id) && !out.has(t.id)) out.set(t.id, w); }
+  return out;
+}
 /** The Works list: works and goals in the same Active / Paused / Done groups, pinned works first, then the last change first. */
 export function workRows(ws: readonly WorkView[], gs: readonly GoalRow[], q: string, f: WorkFilter): { id: WorkView["state"]; label: string; list: ListRow[] }[] {
   // a ticket is a child row under its work (ticketRows), not a row of its own; a ticket whose work is not listed stays a row
   const ids = new Set(gs.map((g) => g.id));
   const top = (g: GoalRow) => g.parent_id == null || !ids.has(g.parent_id);
-  const hit = (g: GoalRow) => matchGoal(g, q) || gs.some((t) => t.parent_id === g.id && matchGoal(t, q));
-  const rows: ListRow[] = [...ws.map((w) => ({ kind: "work" as const, w, g: gs.find((g) => g.id === w.goalId) })).filter((r) => matchWork(r.w, q) || (!!r.g && hit(r.g))),
+  const kids = ticketWorks(ws, gs), nested = new Set(kids.values());
+  const kidHit = (t: GoalRow) => matchGoal(t, q) || (kids.has(t.id) && matchWork(kids.get(t.id)!, q));
+  const hit = (g: GoalRow) => matchGoal(g, q) || gs.some((t) => t.parent_id === g.id && kidHit(t));
+  const rows: ListRow[] = [...ws.filter((w) => !nested.has(w)).map((w) => ({ kind: "work" as const, w, g: gs.find((g) => g.id === w.goalId) })).filter((r) => matchWork(r.w, q) || (!!r.g && hit(r.g))),
     ...untracked(ws, gs).filter((g) => top(g) && hit(g)).map((g) => ({ kind: "goal" as const, g }))];
   const pinned = (r: ListRow) => Number(r.kind === "work" && r.w.state !== "done" && r.w.pinned);
   rows.sort((a, b) => pinned(b) - pinned(a) || rowAt(b) - rowAt(a));

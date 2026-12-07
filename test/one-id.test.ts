@@ -114,6 +114,14 @@ test("work_draft track from a new agent with no job: the Works list shows one ro
   expect(Object.values(web.rowCounts(works, gs)).reduce((a, b) => a + b)).toBe(all.length);
 });
 
+test("a second work_draft track with no key in one job answers the job's tracked work (G596)", async () => {
+  const a = await agent("no goal line here\n");
+  const track = async (title: string) => await (await post(a.name, "agentnet/works/draft", { op: "track", title })).json() as { id: number; goal: string };
+  const first = await track("Settings page"), second = await track("Settings page again");
+  expect([second.id, second.goal]).toEqual([first.id, first.goal]);
+  expect(db().query("SELECT count(*) AS n FROM works WHERE goal_id = ?").get(Number(first.goal.slice(1)))).toEqual({ n: 1 });
+});
+
 test("a brief line Work: W<n> resolves to the work's goal and links the job like Goal: G<n>", async () => {
   const g = newGoal(), w = ws.createWork("Benchmark", null, T0);
   db().run("UPDATE works SET goal_id = ? WHERE id = ?", [g.id, w.id]);

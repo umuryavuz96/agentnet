@@ -20,7 +20,7 @@ import { goalOfWork, trackGoal } from "../ownerAsks";
 import { Refused, created, emitWork, setStatus, sweep, workHead, type AgentLook } from "./status";
 import { addAnchor, anchorWork, attachChat, createWork, ensureSchema, makeRef, patchWork, setSuggestion, workById } from "./store";
 import type { WorkHead } from "./api";
-import { joinTracker } from "./workJobs";
+import { joinTracker, trackedOfJob } from "./workJobs";
 import { linkWork } from "./link";
 import { readWork } from "./workRead";
 
@@ -198,7 +198,8 @@ function bindDraft(agentId: string, id: number, kind: string, title: string, pr:
 }
 
 /** work_draft track: the owner's prompt asked for the work ("build ABC-123"). A key an enabled source knows joins its work, or
- *  makes one with that key; an open "Track it?" row for the key in this chat is answered yes. */
+ *  makes one with that key; an open "Track it?" row for the key in this chat is answered yes. With no key, a job that already
+ *  tracks a work gets that work. */
 export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): { id: number; chip: string | null; status: Status; rev: number; goal: string | null } {
   ensureSchema();
   const title = str(b.title, 200), key = str(b.key, 80);
@@ -210,7 +211,8 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
     if (hit) break;
     try { const h = rule.find(item, who).find((x) => x.key.toLowerCase() === key.toLowerCase()); if (h) hit = { source: src.id, kind: rule.kind, key: h.key, label: h.label }; } catch { /* a rule that throws finds nothing */ }
   }
-  let wid = hit ? anchorWork(hit.source, hit.kind, hit.key) : null;
+  // with no key the call names no other work: a job that already tracks one gets that work again
+  let wid = hit ? anchorWork(hit.source, hit.kind, hit.key) : key ? null : trackedOfJob(agent.id);
   if (wid === null) {
     wid = createWork(title, agent.project ?? null, now).id;
     if (hit) addAnchor({ workId: wid, source: hit.source, kind: hit.kind, key: hit.key, ref: { kind: hit.kind, source: hit.source, target: { key: hit.key }, label: hit.label }, at: now });
