@@ -55,4 +55,17 @@ export function buildCrew(members: string[], lead: string | null, rowOf: (n: str
   return roots;
 }
 
+/** The tree of running members plus the list of not-running ones. A running report of a not-running boss moves up to
+ * the nearest running boss: nobody running is ever hidden. */
+export function splitCrew(tree: CrewNode[]): { live: CrewNode[]; off: CrewNode[] } {
+  const off: CrewNode[] = [];
+  const walk = (t: CrewNode[]): CrewNode[] => t.flatMap((n) => {
+    const gone = n.state === "off" || n.state === "done";
+    if (gone) off.push(n);
+    const kids = walk(n.kids);
+    return gone ? kids : [{ ...n, kids }];
+  });
+  return { live: walk(tree), off };
+}
+
 export const flatCount = (t: CrewNode[]): number => t.reduce((s, n) => s + 1 + flatCount(n.kids), 0);

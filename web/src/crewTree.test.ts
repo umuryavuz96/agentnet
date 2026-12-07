@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildCrew, crewState, modelName, flatCount } from "./crewTree";
+import { readFileSync } from "node:fs";
+import { buildCrew, crewState, modelName, flatCount, splitCrew } from "./crewTree";
 import type { AgentRow } from "./net";
 
 const row = (name: string, boss: string | null, o: Partial<AgentRow> = {}) => ({ id: name, name, boss, life: "live", state: "idle", ...o }) as unknown as AgentRow;
@@ -55,4 +56,22 @@ test("modelName: the context suffix is dropped, a non-Anthropic model has no log
   expect(modelName("gpt-5")).toEqual({ text: "gpt-5", anthropic: false });
   expect(modelName("")).toBeNull();
   expect(modelName(null)).toBeNull();
+});
+
+test("splitCrew: live reports of a retired boss move up, so every live person stays in the tree", () => {
+  const { live, off } = splitCrew(buildCrew(["lead", "a", "b"], "lead", (n) => (n === "a" ? null : of(n)), { a: "lead" }));
+  expect(live.map((n) => n.name)).toEqual(["lead"]);
+  expect(live[0]!.kids.map((n) => n.name)).toEqual(["b"]);
+  expect(off.map((n) => n.name)).toEqual(["a"]);
+});
+
+test("one tree component draws the connector lines; People and Plans have no copy", () => {
+  const src = (f: string) => readFileSync(new URL(`./components/${f}`, import.meta.url), "utf8");
+  for (const f of ["AgentnetCrewRows.vue", "AgentnetTeamPanel.vue"]) {
+    expect(src(f)).toContain("<TreeList");
+    expect(src(f)).not.toContain("li.sub::before");
+  }
+  // a line down to the next sibling, and an elbow that reaches up over the row gap to the boss
+  expect(src("TreeList.vue")).toContain("li:not(:last-child)::after");
+  expect(src("TreeList.vue")).toContain("top:calc(-1 * var(--tl-gap))");
 });
