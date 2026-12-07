@@ -5,7 +5,7 @@ import Icon from "../ui/Icon.vue";
 import type { IconName } from "../ui/icons";
 import StateMark from "../ui/StateMark.vue";
 import { net, teams, useAgentnet, windowCall } from "../net";
-import { modelShort } from "../crewTree";
+import { modelName } from "../crewTree";
 import { PAGES } from "../router";
 import { pageOn } from "../pageGates";
 import { toast } from "../ui/api";
@@ -26,7 +26,7 @@ const match = (s: string) => !q.value.trim() || s.toLowerCase().includes(q.value
 const agents = computed(() => Object.values(net.agents).filter((a) => match(a.name + " " + (a.job ?? ""))).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 6));
 const sections = computed(() => {
   const out: { title: string; rows: Row[] }[] = [];
-  const ar = agents.value.map<Row>((a) => ({ key: "a:" + a.id, icon: "", state: a.state === "working" ? "working" : "idle", label: a.name, sub: [modelShort(a.model), a.boss].filter(Boolean).join(" · "), kbd: "↵ open", run: () => go(`#/agents?agent=${encodeURIComponent(a.name)}`) }));
+  const ar = agents.value.map<Row>((a) => ({ key: "a:" + a.id, icon: "", state: a.state === "working" ? "working" : "idle", label: a.name, sub: [modelName(a.model)?.text, a.boss].filter(Boolean).join(" · "), kbd: "↵ open", run: () => go(`#/agents?agent=${encodeURIComponent(a.name)}`) }));
   if (ar.length) out.push({ title: "Agents", rows: ar });
   const tr = teams.list.filter((t) => t.state === "active" && match(t.name + " " + t.id)).slice(0, 4).map<Row>((t) => ({ key: "t:" + t.id, icon: "users", label: t.name || t.id, sub: `lead ${t.lead ?? "none"} · ${t.members.length} members`, run: () => go(`#/agents?team=${encodeURIComponent(t.id)}`) }));
   if (tr.length) out.push({ title: "Teams", rows: tr });

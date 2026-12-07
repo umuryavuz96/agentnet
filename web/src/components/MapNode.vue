@@ -8,6 +8,7 @@ import MapTray from "./MapTray.vue";
 import FoldKey from "./FoldKey.vue";
 import Globe from "../next/pagekit/Globe.vue";
 import Icon from "../ui/Icon.vue";
+import { shortenAt, GOAL_MAX } from "../cardParts";
 import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
 
 const props = defineProps<{ id: string; kind: "dir" | "team" | "card" | "quiet" | "field" }>();
@@ -48,7 +49,7 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 <template>
   <!-- a team's field: a faint area in its colour that shows on hover and when picked -->
   <div v-if="kind === 'field'" :class="['frg', { open: rg === 'open', sel: picked, lit }]" :data-r="rg" :style="{ '--th': hue, ...size }" @click="m.pickTeam(rg)" />
-  <div v-else-if="kind === 'team' && head" :class="['frg-h', { open: rg === 'open' }]" :style="{ '--th': hue }" role="button" :tabindex="rg === 'open' ? -1 : 0" :aria-disabled="rg === 'open' ? 'true' : undefined" :aria-pressed="picked ? 'true' : 'false'" :aria-label="rg === 'open' ? undefined : `Team ${head.title}: open team`" @click.stop="rg !== 'open' && m.pickTeam(rg)" @keydown.enter.self.prevent="m.pickTeam(rg)" @keydown.space.self.prevent="m.pickTeam(rg)" @pointerenter="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, true)" @pointerleave="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span class="sr-only">{{ head.title }}</span><span v-for="(w, i) in head.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><template v-if="head.working"><em>{{ head.working }} working</em></template>{{ head.n }} {{ head.n === 1 ? "agent" : "agents" }}</span><FoldKey v-if="kids && rg !== 'open'" :n="kids" :folded="folded" noun="member" @fold="m.fold(id)" /><span v-if="head.goal" class="fgoal" :title="head.goal">{{ head.goal }}</span></div>
+  <div v-else-if="kind === 'team' && head" :class="['frg-h', { open: rg === 'open' }]" :style="{ '--th': hue }" role="button" :tabindex="rg === 'open' ? -1 : 0" :aria-disabled="rg === 'open' ? 'true' : undefined" :aria-pressed="picked ? 'true' : 'false'" :aria-label="rg === 'open' ? head.title : `Team ${head.title}: open team`" @click.stop="rg !== 'open' && m.pickTeam(rg)" @keydown.enter.self.prevent="m.pickTeam(rg)" @keydown.space.self.prevent="m.pickTeam(rg)" @pointerenter="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, true)" @pointerleave="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span v-for="(w, i) in head.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><template v-if="head.working"><em>{{ head.working }} working</em></template>{{ head.n }} {{ head.n === 1 ? "agent" : "agents" }}</span><FoldKey v-if="kids && rg !== 'open'" :n="kids" :folded="folded" noun="member" @fold="m.fold(id)" /><span v-if="head.goal" class="fgoal" :title="head.goal">{{ shortenAt(head.goal, GOAL_MAX) }}</span></div>
   <!-- the director: running, or (while other agents run without it) not running with Resume / Start fresh -->
   <!-- the card, and its background work to its right: the node reserves the tray's width (AgentnetFiberMap), so the card never resizes -->
   <div v-else-if="kind === 'dir' || (kind === 'card' && name)" class="cardwrap" :style="reserve ? { paddingRight: reserve + 'px' } : undefined">
@@ -84,7 +85,7 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 .fw:last-child{margin-right:0}
 .fcnt{font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap}
 .fcnt em{font-style:normal;color:var(--on);margin-right:8px}
-.fgoal{grid-column:1/-1;margin:0;color:var(--muted);font-size:12px;line-height:16px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.fgoal{grid-column:1/-1;margin:0;color:var(--muted);font-size:12px;line-height:16px;overflow-wrap:anywhere}
 .fquiet{width:var(--cw);box-sizing:border-box;border-radius:16px;padding:9px 12px;background:color-mix(in srgb,var(--cd) 55%,var(--cv));box-shadow:0 0 0 .75px var(--cdl);display:flex;flex-direction:column;gap:5px;font-size:12.5px;cursor:default}
 .fqh{font-weight:550;font-size:12px;line-height:1;color:var(--muted)}
 .fqr{display:flex;align-items:center;gap:8px}.fqr span:last-child{margin-left:auto;color:var(--muted)}

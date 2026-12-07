@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildCrew, crewState, modelName, modelShort, flatCount } from "./crewTree";
+import { buildCrew, crewState, modelName, flatCount } from "./crewTree";
 import type { AgentRow } from "./net";
 
 const row = (name: string, boss: string | null, o: Partial<AgentRow> = {}) => ({ id: name, name, boss, life: "live", state: "idle", ...o }) as unknown as AgentRow;
@@ -26,7 +26,6 @@ test("state and model names", () => {
   expect(crewState(row("a", null, { state: "working" }))).toBe("working");
   expect(crewState(row("a", null, { life: "gone" }))).toBe("done");
   expect(crewState(row("a", null, { reported: { blockedOn: "x" } as AgentRow["reported"] }))).toBe("blocked");
-  expect(modelShort("claude-sonnet-5-5")).toBe("sonnet"); expect(modelShort(null)).toBeNull();
 });
 test("retired member (no row) keeps its last known boss", () => {
   const t = buildCrew(["lead", "a", "w"], "lead", (n) => (n === "w" ? null : of(n)), { w: "a" });
@@ -37,6 +36,13 @@ test("modelName: a versioned Anthropic model shows family and version, with the 
   expect(modelName("claude-opus-5-5")).toEqual({ text: "Opus 5.5", anthropic: true });
   expect(modelName("claude-sonnet-5-5")).toEqual({ text: "Sonnet 5.5", anthropic: true });
   expect(modelName("claude-haiku-5-5")).toEqual({ text: "Haiku 5.5", anthropic: true });
+});
+
+test("modelName: fable is a family, a trailing date is not a version", () => {
+  expect(modelName("claude-fable-5-2")).toEqual({ text: "Fable 5.2", anthropic: true });
+  expect(modelName("claude-haiku-4-5-20251001")).toEqual({ text: "Haiku 4.5", anthropic: true });
+  expect(modelName("claude-haiku-4-5-20251001[1m]")).toEqual({ text: "Haiku 4.5", anthropic: true });
+  expect(modelName("fable")).toEqual({ text: "Fable", anthropic: true });
 });
 
 test("modelName: an alias shows the family only, no invented number", () => {

@@ -5,7 +5,8 @@ import { computed, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, ctxView } from "../net";
 import { phrase } from "../trail";
-import { brk, buildCrew, modelShort, type CrewNode } from "../crewTree";
+import { brk, buildCrew, type CrewNode } from "../crewTree";
+import ModelLabel from "./ModelLabel.vue";
 
 const props = defineProps<{ name: string; members: string[]; lead: string | null; archived?: boolean; bosses?: Record<string, string | null> }>();
 const emit = defineEmits<{ select: [id: string] }>();
@@ -36,7 +37,7 @@ const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting
             <i :class="['cr-dot', 's-' + n.state]" aria-hidden="true" />
             <b class="cr-nm">{{ brk(n.name) }}</b>
             <span v-if="n.lead" class="cr-chip ring">Lead</span>
-            <span v-if="modelShort(n.row?.model)" class="cr-chip">{{ modelShort(n.row?.model) }}</span>
+            <span v-if="n.row?.model" class="cr-chip"><ModelLabel :model="n.row.model" /></span>
             <span :class="['cr-w', 's-' + n.state]">{{ (n.state === "working" && n.row?.waitingOn) || WORD[n.state] || n.state }}</span>
           </span>
           <span class="cr-do">{{ line(n) }}</span>

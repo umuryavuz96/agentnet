@@ -8,7 +8,7 @@ const w = (models: ModelUse[], prev: ModelWindow["prev"] = null): ModelWindow =>
 describe("cost breakdown by model", () => {
   test("bars keep family order, newest version first, older version faded", () => {
     const b = breakdown(w([m("claude-haiku-5-5", 1), m("claude-sonnet-5-5", 2), m("claude-opus-5", 3), m("claude-fable-5-2", 4), m("claude-opus-5-5", 5)]), "cost");
-    expect(b.cols.map((c) => [c.label, c.hue, c.old])).toEqual([["opus 5.5", "opus", false], ["opus 5", "opus", true], ["fable 5.2", "fable", false], ["sonnet 5.5", "sonnet", false], ["haiku 5.5", "haiku", false]]);
+    expect(b.cols.map((c) => [c.label, c.hue, c.old])).toEqual([["Opus 5.5", "opus", false], ["Opus 5", "opus", true], ["Fable 5.2", "fable", false], ["Sonnet 5.5", "sonnet", false], ["Haiku 5.5", "haiku", false]]);
     expect(b.parts).toEqual(["Input", "Output", "Cache"]);
   });
   test("per-model costs are rounded to the cent and add up to the total; shares add up to 100", () => {
@@ -36,11 +36,11 @@ describe("cost breakdown by model", () => {
   test("more than 6 models: 5 bars plus the rest folded, the same columns in every measure", () => {
     const ms = [m("claude-opus-5-5", 380, { output: 9e6 }), m("claude-opus-5", 88, { output: 5e6 }), m("claude-fable-5-2", 142, { output: 8e6 }), m("claude-sonnet-5-5", 70, { output: 7e6 }), m("claude-sonnet-5", 6.2, { output: 1 }), m("claude-haiku-5-5", 21, { output: 6e6 }), m("claude-haiku-4-5", 3.6, { output: 2 })];
     const c = breakdown(w(ms), "cost"), t = breakdown(w(ms), "tokens");
-    expect(c.cols.map((x) => x.label)).toEqual(["opus 5.5", "opus 5", "fable 5.2", "sonnet 5.5", "haiku 5.5", "2 more"]);
+    expect(c.cols.map((x) => x.label)).toEqual(["Opus 5.5", "Opus 5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "2 more"]);
     expect(t.cols.map((x) => x.key)).toEqual(c.cols.map((x) => x.key));
     const fold = c.cols.at(-1)!;
     expect([fold.hue, fold.value]).toEqual(["more", 9.8]);
-    expect(foldTip(fold, c, "cost", "the week").share).toBe("sonnet 5 $6.20 · haiku 4.5 $3.60 · 1.4% of the week");
+    expect(foldTip(fold, c, "cost", "the week").share).toBe("Sonnet 5 $6.20 · Haiku 4.5 $3.60 · 1.4% of the week");
   });
   test("hover on a part: figure, share of the bar and the period, tokens and price", () => {
     const b = breakdown(w([m("claude-opus-5-5", 100), m("claude-fable-5-2", 100)]), "cost");

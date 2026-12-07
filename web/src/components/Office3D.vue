@@ -4,7 +4,7 @@
 // Selection is shared with the 2D map and the side panel.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { route } from "../router";
-import { modelShort } from "../crewTree";
+import { modelName } from "../crewTree";
 import { net, teams, layoutKey, teamsKey, placing, loadTeams } from "../net";
 import { isDirectorName } from "../director";
 import { api } from "../ui/api";
@@ -33,7 +33,7 @@ const sim = () => Number(route.value.query.sim) || 0;
 function plan(): Plan {
   const el = host.value!;
   const tl = teams.list.filter((t) => t.state === "active").map((t) => ({ id: t.id, name: t.name, lead: t.lead, members: t.members.map(strip), goal: cleanFn(t.goal) }));
-  const agents: { name: string; director?: boolean; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), director: !!a.director, model: modelShort(a.model), state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
+  const agents: { name: string; director?: boolean; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), director: !!a.director, model: modelName(a.model)?.text ?? null, state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
   // #/agents?sim=20 pads the office with sample people (measuring only, never in normal use)
   for (let i = 0, n = sim(); agents.length < n; i++) { const t = tl[i % Math.max(1, tl.length)]; const name = `sample-${i + 1}`; t?.members.push(name); agents.push({ name, model: "sonnet", state: (["working", "idle", "blocked"] as const)[i % 3], boss: null, doing: "sample" }); }
   const p = makePlanFn!({ agents, teams: tl, aspect: el.clientWidth / Math.max(1, el.clientHeight) });
@@ -72,7 +72,7 @@ const replan = () => { clearTimeout(timer); timer = window.setTimeout(() => { if
 const whoKey = computed(() => peopleKey(net.agents, placing));
 watch([layoutKey, teamsKey, whoKey], replan);
 const stateKey = computed(() => live().map((a) => `${strip(a.name)}:${stateOf(a)}:${a.model ?? ""}:${a.waitingOn ?? ""}`).join("|"));
-watch(stateKey, () => { if (office) office.setState(Object.fromEntries(live().map((a) => [strip(a.name), { state: stateOf(a), model: modelShort(a.model), wait: a.waitingOn }]))); });
+watch(stateKey, () => { if (office) office.setState(Object.fromEntries(live().map((a) => [strip(a.name), { state: stateOf(a), model: modelName(a.model)?.text ?? null, wait: a.waitingOn }]))); });
 
 // progress strips: an agent's own job steps on its monitor; a team's screen pools the current steps of all its live members
 // (done first, then active, then left), because the screen belongs to the room and the job steps are already live in the store

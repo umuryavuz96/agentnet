@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GRID } from "./mapGrid";
-import { busY, colsFor, focusView, layoutMap, lerpPlace, pinPlaces, places, subtree, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "./mapLayout";
+import { holdPlaces, holds, busY, colsFor, focusView, layoutMap, lerpPlace, pinPlaces, places, subtree, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt, PAD, type Team } from "./mapLayout";
 
 const card = (id: string, kids: LNode[] = [], h = 197): LNode => ({ id, w: 320, h, kids });
 const onGrid = (v: number) => Math.abs(v / GRID - Math.round(v / GRID)) < 1e-9;
@@ -182,5 +182,66 @@ describe("team fold: the team block shrinks to its name card, every other card s
     expect(shut.has("a1")).toBe(false);
     expect(shut.get("f:A")!.h).toBeLessThan(open.get("f:A")!.h);
     expect(shut.get("f:A")).toMatchObject({ x: open.get("f:A")!.x, y: open.get("f:A")!.y });
+  });
+});
+
+// Root 14205: while a card is folded, a join or leave moves no other card; the gap closes on the next unfold or Fit.
+describe("a join or leave while folded", () => {
+  const size = (id: string) => ({ w: 320, h: id.startsWith("rg:") ? 81 : 197 });
+  const tree = (b: string[], extra: Team[] = []): Team[] => [{ id: "A", root: card("rg:A", []) }, { id: "B", root: card("rg:B", b.map((i) => card(i))) }, ...extra];
+  const lay = (t: Team[]) => places(layoutMap(card("dir"), t, 3), size, "dir");
+  const ups = (t: Team[]) => {
+    const up = new Map<string, string>(), walk = (n: LNode) => n.kids.forEach((k) => { up.set(k.id, n.id); walk(k); });
+    for (const x of t) { up.set(x.root.id, "dir"); walk(x.root); }
+    return up;
+  };
+  const xy = (p: Place) => ({ x: p.x, y: p.y });
+  const hit = (a: Place, b: Place) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const shown = lay(tree(["b1", "b2"]));
+  const noOverlap = (out: Map<string, Place>) => {
+    const cards = [...out].filter(([id]) => !id.startsWith("f:"));
+    for (const [i, [a, p]] of cards.entries()) for (const [b, q] of cards.slice(i + 1)) expect([a, b, hit(p, q)]).toEqual([a, b, false]);
+  };
+
+  test("join in a team: every placed card stays, the new card goes under its block, inside the grown field", () => {
+    const t = tree(["b0", "b1", "b2"]), out = holdPlaces(lay(t), shown, ups(t));
+    for (const [id, p] of shown) expect([id, xy(out.get(id)!)]).toEqual([id, xy(p)]);
+    const n = out.get("b0")!, f = out.get("f:B")!;
+    expect(n.y).toBeGreaterThanOrEqual(shown.get("b2")!.y + shown.get("b2")!.h);
+    expect(n.x).toBe(shown.get("b2")!.x);
+    expect(f.y + f.h).toBeGreaterThanOrEqual(n.y + n.h + PAD);
+    noOverlap(out);
+  });
+  test("join of a new team and of a single agent: to the right of the map, no overlap", () => {
+    const t = tree(["b1", "b2"], [{ id: "C", root: card("rg:C", [card("c1")]) }, { id: "s:z", solo: true, root: card("z") }]);
+    const out = holdPlaces(lay(t), shown, ups(t)), right = Math.max(...[...shown.values()].map((p) => p.x + p.w));
+    for (const [id, p] of shown) expect([id, xy(out.get(id)!)]).toEqual([id, xy(p)]);
+    for (const id of ["rg:C", "c1", "f:C", "z"]) expect(out.get(id)!.x).toBeGreaterThan(right);
+    expect(out.get("z")!.vx).toBe(out.get("z")!.x + out.get("z")!.mid); // its trunk comes down on its own middle
+    noOverlap(out);
+  });
+  test("join under a block that has no room below: right of the map", () => {
+    const below = new Map(shown), b2 = shown.get("b2")!;
+    below.set("x", { ...b2, y: b2.y + b2.h + GRID });
+    const t = tree(["b1", "b2", "b3"], [{ id: "s:x", solo: true, root: card("x") }]), out = holdPlaces(lay(t), below, ups(t));
+    expect(out.get("b3")!.x).toBeGreaterThan(Math.max(...[...below.values()].map((p) => p.x + p.w)));
+  });
+  test("leave: every other card stays and the field keeps its size, so the gap stays", () => {
+    const t = tree(["b2"]), out = holdPlaces(lay(t), shown, ups(t));
+    for (const [id, p] of out) expect([id, xy(p)]).toEqual([id, xy(shown.get(id)!)]);
+    expect(out.has("b1")).toBe(false);
+    expect(out.get("f:B")).toEqual(shown.get("f:B")!);
+  });
+  test("a fold while held: only the folded team's field takes its new size", () => {
+    const t = [tree(["b1", "b2"])[0], { id: "B", root: card("rg:B") }], out = holdPlaces(lay(t), shown, ups(t), "f:B");
+    expect(out.get("f:B")!.h).toBeLessThan(shown.get("f:B")!.h);
+    expect(xy(out.get("f:B")!)).toEqual(xy(shown.get("f:B")!));
+  });
+  test("the hold starts with a tree change while folded and ends at an unfold or Fit (then the layout is the normal one)", () => {
+    expect(holds(false, true, true, false)).toBe(true); // a join or leave while folded
+    expect(holds(false, false, true, false)).toBe(false); // nothing folded: as before
+    expect(holds(false, true, false, false)).toBe(false); // nothing joined or left
+    expect(holds(true, false, false, false)).toBe(true); // it lasts through later layouts
+    expect(holds(true, true, true, true)).toBe(false); // unfold or Fit
   });
 });
