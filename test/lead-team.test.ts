@@ -77,6 +77,9 @@ describe("a lead has a team", () => {
     const t = tm.getTeam("agentnet")!;
     expect(t.lead).toBe("lead-x");
     expect(t.members).toContain(copy);
+    expect(boss(copy)).toBe("lead-x"); // AGENT-743: a member of the lead's team sits under the lead
+    const sent = await post(copy, "/send", { to: "lead-x", body: "done", kind: "report" });
+    expect(sent.status).toBeLessThan(300);
     const m = await post(copy, "/spawn", { name: "backend-75", job: "build a second ticket", goal: "the ticket check passes", goal_id: `G${ticket2}`, project: product });
     expect(m.status).toBe(201); await hello(m);
     expect(tm.getTeam("agentnet")!.members).toContain("backend-75");
