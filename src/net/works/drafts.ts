@@ -23,6 +23,7 @@ import type { WorkHead } from "./api";
 import { joinTracker, trackedOfJob } from "./workJobs";
 import { linkWork } from "./link";
 import { readWork } from "./workRead";
+import { COPY_SHOWS, panelShows } from "./panelShows";
 
 export const DRAFT_DDL = [
   `CREATE TABLE IF NOT EXISTS work_drafts (work_id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}',
@@ -424,7 +425,7 @@ export function draftRoutes(api: Hono<Env>) {
         const d = openDraft(who, b);
         return c.json({ id: d.id, chip: d.chip, status: d.status, rev: d.rev, next: "Reply with one line and this chip. Do not paste the list." });
       }
-      if (b.op === "track") return c.json({ ...trackWork(who, b), next: "Reply with one line and this chip." });
+      if (b.op === "track") { const t = trackWork(who, b); return c.json({ ...t, shows: panelShows(t.id), next: `Reply with one line and this chip. ${COPY_SHOWS}` }); }
       if (b.op === "link") return c.json(await linkWork(who, b));
       if (!["update", "get", "result", "close"].includes(String(b.op))) throw one("op", "enum", "op: open, update, get, result, close, track or link");
       const d = draftById(Number(b.id));

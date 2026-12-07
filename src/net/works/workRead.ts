@@ -9,6 +9,7 @@ import { Refused } from "./status";
 import { workById } from "./store";
 import { designLine } from "./link";
 import { markingOf, type Marking } from "./marking";
+import { COPY_SHOWS, panelShows, type PanelShows } from "./panelShows";
 
 export interface ReadFrame {
   id: number; name: string; source: string; page: string | null; state: string;
@@ -23,6 +24,7 @@ export interface ReadAnswer {
   work: { id: number; title: string; status: string };
   design: { frames: ReadFrame[]; shows: string };
   code: { rev: number; approved: boolean; graph: unknown } | null;
+  shows: PanelShows;
   next: string;
 }
 
@@ -48,6 +50,7 @@ export function readWork(who: { id: string }, id: number): ReadAnswer {
     work: { id: w.id, title: w.title, status: w.state },
     design: { frames, shows: designLine(w.id, 0) },
     code: p ? { rev: p.rev, approved: !!p.approvedAt, graph: p.graph } : null,
-    next: frames.length ? "Read each picture path with Read. Box rects are in picture pixels. Build to the approved plan." : "No frame yet: link one with op link.",
+    shows: panelShows(w.id),
+    next: `${frames.length ? "Read each picture path with Read. Box rects are in picture pixels. Build to the approved plan." : "No frame yet: link one with op link."} ${COPY_SHOWS}`,
   };
 }

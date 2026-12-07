@@ -16,6 +16,7 @@ import HomeView from "./views/HomeView.vue";
 import EarlierView from "./views/EarlierView.vue";
 import GoalView from "./views/GoalView.vue";
 import { goalOfKey, goals } from "../../works/goals";
+import { workLabel } from "../../../../src/net/works/workLabel";
 import { goalKeyOfWork, goalPanels, loadGoalPanel, setShownGoal } from "../../works/goalPanel";
 import Tile from "./Tile.vue";
 import AskBox from "./AskBox.vue";
@@ -105,7 +106,9 @@ const mark = computed(() => (head.value ? kindMark(head.value.kind) : null));
 const status = computed(() => (head.value ? statusWord(head.value) : null));
 const tool = computed(() => (head.value ? toolOf(head.value) : null));
 const goalName = computed(() => { const g = goalId.value; if (g === null) return null; const t = panel.value?.head.title ?? goals.list.find((x) => x.id === g)?.title ?? goals.detail[g]?.goal.text; return t ? `G${g} · ${t}` : `G${g}`; });
-const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : goalName.value ? goalName.value : isQ.value ? "Questions" : head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
+/** a tracked work's title starts with the id its answers name, as a goal's does; the id comes from the work row (a head has none) */
+const trackedName = computed(() => { const w = work.value; return w ? `${workLabel(w)} · ${head.value?.title ?? w.title}` : null; });
+const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : goalName.value ? goalName.value : isQ.value ? "Questions" : trackedName.value ?? head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
 // a tracked work's figures: the health word, the steps bar, who tracked it, how many agents
 const sum = computed(() => (id.value !== null ? summaries.value[id.value] ?? null : null));
 watch(() => [id.value, shape.value === "tracked", head.value?.rev] as const, ([i, t, r]) => { if (i !== null && t && r !== undefined) void loadSummary(i, r); }, { immediate: true });
