@@ -183,7 +183,7 @@ async function onClick(e: MouseEvent) {
 .ac-md .md-ch{display:flex;align-items:center;justify-content:space-between}
 .ac-md pre{padding:9px 11px;max-height:340px;overflow:auto;overscroll-behavior-x:contain}
 .ac-md pre code{padding:0;border-radius:0;background:none;font:500 .87em/1.55 var(--mono);white-space:pre;overflow-wrap:normal}
-.ac-md .md-table{max-width:100%;border:1px solid var(--hair,var(--line));border-radius:10px;overflow-x:auto;overscroll-behavior-x:contain}
+.ac-md .md-table{max-width:100%;border:1px solid var(--hair,var(--line));--an-r:10px;border-radius:var(--an-r);overflow-x:auto;overscroll-behavior-x:contain}
 .ac-md table{width:100%;border-collapse:collapse;font-size:.93em;line-height:1.4}
 .ac-md th,.ac-md td{padding:6px 10px;border-bottom:1px solid var(--hair,var(--line));text-align:left;vertical-align:top;overflow-wrap:break-word}
 .ac-md th{background:color-mix(in srgb,var(--ink) 10%,transparent);font-weight:650;white-space:nowrap}
