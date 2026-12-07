@@ -26,8 +26,8 @@ export const goalKey = (id: number): string => `g${id}`;
 export const goalOfKey = (key: string | null): number | null => { const m = /^g(\d+)$/.exec(key ?? ""); return m ? Number(m[1]) : null; };
 /** A goal sits in the Works page's state groups: open, doing and stuck are active; done and dropped are done. */
 export const goalState = (s: string): WorkView["state"] => (s === "done" || s === "dropped" ? "done" : "active");
-/** One row of the Works list: a tracked work, or a goal (an untracked work). */
-export type ListRow = { kind: "work"; w: WorkView } | { kind: "goal"; g: GoalRow };
+/** One row of the Works list: a tracked work (with the goal it is, when it has one), or a goal (an untracked work). */
+export type ListRow = { kind: "work"; w: WorkView; g?: GoalRow } | { kind: "goal"; g: GoalRow };
 const rowAt = (r: ListRow): number => (r.kind === "goal" ? r.g.updated_at : r.w.state === "done" ? r.w.doneAt ?? r.w.updatedAt : r.w.updatedAt);
 const rowState = (r: ListRow): WorkView["state"] => (r.kind === "goal" ? goalState(r.g.status) : r.w.state);
 /** A goal matches the search by its title, the owner's words or G<n>, any case. */
@@ -35,26 +35,30 @@ const matchGoal = (g: GoalRow, q: string): boolean => {
   const t = q.trim().toLowerCase();
   return !t || g.title.toLowerCase().includes(t) || g.text.toLowerCase().includes(t) || `g${g.id}` === t;
 };
+/** The goals no tracked work is: a tracked work and its goal are one work, so one row. */
+const untracked = (ws: readonly WorkView[], gs: readonly GoalRow[]): GoalRow[] => { const own = new Set(ws.map((w) => w.goalId)); return gs.filter((g) => !own.has(g.id)); };
 /** The Works list: works and goals in the same Active / Paused / Done groups, pinned works first, then the last change first. */
 export function workRows(ws: readonly WorkView[], gs: readonly GoalRow[], q: string, f: WorkFilter): { id: WorkView["state"]; label: string; list: ListRow[] }[] {
   // a ticket is a child row under its work (ticketRows), not a row of its own; a ticket whose work is not listed stays a row
   const ids = new Set(gs.map((g) => g.id));
   const top = (g: GoalRow) => g.parent_id == null || !ids.has(g.parent_id);
-  const rows: ListRow[] = [...ws.filter((w) => matchWork(w, q)).map((w) => ({ kind: "work" as const, w })),
-    ...gs.filter((g) => top(g) && (matchGoal(g, q) || gs.some((t) => t.parent_id === g.id && matchGoal(t, q)))).map((g) => ({ kind: "goal" as const, g }))];
+  const hit = (g: GoalRow) => matchGoal(g, q) || gs.some((t) => t.parent_id === g.id && matchGoal(t, q));
+  const rows: ListRow[] = [...ws.map((w) => ({ kind: "work" as const, w, g: gs.find((g) => g.id === w.goalId) })).filter((r) => matchWork(r.w, q) || (!!r.g && hit(r.g))),
+    ...untracked(ws, gs).filter((g) => top(g) && hit(g)).map((g) => ({ kind: "goal" as const, g }))];
   const pinned = (r: ListRow) => Number(r.kind === "work" && r.w.state !== "done" && r.w.pinned);
   rows.sort((a, b) => pinned(b) - pinned(a) || rowAt(b) - rowAt(a));
   return WORK_STATES.filter((s) => f === "all" || f === s).map((s) => ({ id: s, label: s[0]!.toUpperCase() + s.slice(1), list: rows.filter((r) => rowState(r) === s) }));
 }
 /** The tickets of a goal row (lead-layer spec 4), oldest first: each one a child row under it. */
-export const ticketRows = (r: ListRow, gs: readonly GoalRow[]): GoalRow[] => (r.kind === "goal" && r.g.tickets ? gs.filter((t) => t.parent_id === r.g.id).sort((a, b) => a.id - b.id) : []);
-/** The row's id, first on the row as plain text: W<n> for a tracked work, G<n> for a goal. */
-export const rowId = (r: ListRow): string => (r.kind === "goal" ? `G${r.g.id}` : `W${r.w.id}`);
+export const ticketRows = (r: ListRow, gs: readonly GoalRow[]): GoalRow[] => (r.g?.tickets ? gs.filter((t) => t.parent_id === r.g!.id).sort((a, b) => a.id - b.id) : []);
+/** The row's id, first on the row as plain text: G<n>; W<n> for a tracked work with no goal. */
+export const rowId = (r: ListRow): string => (r.kind === "goal" ? `G${r.g.id}` : r.w.goalId ? `G${r.w.goalId}` : `W${r.w.id}`);
 /** The agents who worked on the row: a work's chats, a goal's linked jobs (newest first), each name once. */
-export const rowAgents = (r: ListRow): string[] => [...new Set(r.kind === "goal" ? (r.g.agents?.length ? r.g.agents.map((a) => a.name) : r.g.jobs.map((j) => j.agent).reverse()) : r.w.chats.map((c) => c.agent))];
+const goalAgents = (g: GoalRow): string[] => (g.agents?.length ? g.agents.map((a) => a.name) : g.jobs.map((j) => j.agent).reverse());
+export const rowAgents = (r: ListRow): string[] => [...new Set([...(r.kind === "work" ? r.w.chats.map((c) => c.agent) : []), ...(r.g ? goalAgents(r.g) : [])])];
 /** The count of each state over works and goals together. */
 export const rowCounts = (ws: readonly WorkView[], gs: readonly GoalRow[]): Record<WorkView["state"], number> => {
-  const c = stateCounts(ws); for (const g of gs) c[goalState(g.status)]++; return c;
+  const c = stateCounts(ws); for (const g of untracked(ws, gs)) c[goalState(g.status)]++; return c;
 };
 
 let reading: Promise<void> | null = null;
