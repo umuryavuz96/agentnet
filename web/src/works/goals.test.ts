@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { goalKey, goalOfKey, goalState, loadGoals, goals, loadGoal, rowAgents, rowCounts, rowId, ticketRows, workRows } = await import("./goals");
+const { goalKey, goalOfKey, goalState, loadGoals, goals, loadGoal, rowAgents, rowCounts, rowId, ticketRows, ticketWorks, workRows } = await import("./goals");
 type Row = Parameters<typeof workRows>[1][number];
 type Work = Parameters<typeof workRows>[0][number];
 
@@ -59,6 +59,18 @@ describe("goal works in the Works list", () => {
     expect(ids(workRows([], gs, "ticket 2", "all"))[0]).toEqual(["active", ["G10"]]);
     // a ticket whose work is not in the list stays a row of its own
     expect(ids(workRows([], kids as Row[], "", "all")).flatMap(([, l]) => l as string[]).sort()).toEqual(["G11", "G12", "G13"]);
+  });
+  test("a ticket with a tracked work: one row, the child under its work, with no top row of its own (G596)", () => {
+    const parent = { ...row(10, "split me", "doing", 500), tickets: { done: 0, total: 1 } };
+    const ticket = { ...row(11, "ticket one", "doing", 400), parent_id: 10 };
+    const w = { ...work(70, "login page", "active", 600), goalId: 11 } as Work;
+    const gs = [parent, ticket] as Row[];
+    expect(ids(workRows([w], gs, "", "all"))[0]).toEqual(["active", ["G10"]]);
+    expect(ids(workRows([w], gs, "login", "all"))[0]).toEqual(["active", ["G10"]]); // the work's words keep the parent row
+    expect(ticketWorks([w], gs).get(11)?.id).toBe(70); // the child row carries the work
+    expect(rowCounts([w], gs).active).toBe(2);
+    // the parent is not listed: the work stays the ticket's one row
+    expect(ids(workRows([w], [ticket] as Row[], "", "all"))[0]).toEqual(["active", ["W70"]]);
   });
 });
 
