@@ -114,7 +114,7 @@ watch(() => props.active, (on) => { if (on) composer.value?.focus(); }, { flush:
 
 <style scoped>
 .body{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
-.commit{position:absolute;z-index:25;top:0;right:var(--chat-side);bottom:0;display:flex;flex-direction:column;width:min(420px,calc(100% - 2 * var(--chat-side)));overflow:auto;padding:var(--an-space-card-pad);border-radius:var(--an-radius-side);background:var(--an-glass-sheen),color-mix(in srgb,var(--an-panel) 94%,transparent)}
+.commit{position:absolute;z-index:25;top:0;right:var(--chat-side);bottom:0;display:flex;flex-direction:column;width:min(420px,calc(100% - 2 * var(--chat-side)));overflow:auto;padding:var(--an-space-card-pad);border-radius:var(--an-radius-side);background:var(--an-glass-sheen),var(--an-panel)}
 .drop-enter-active,.drop-leave-active{transition:opacity var(--an-dur-fold) var(--an-ease-fold),transform var(--an-dur-fold) var(--an-ease-fold)}
 .drop-enter-from,.drop-leave-to{opacity:0;transform:translateY(-6px)}
 </style>
