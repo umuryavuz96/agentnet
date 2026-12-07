@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// "Track ABC-123 as a work?" under the chat message that named the key: one row (icon, question, buttons) in the Sidekick's
-// green wash (AGENT-691). Any button answers it and the card leaves (Feed.vue closes the gap); Not now mutes that key in
+// "Track ABC-123 as a work?" in the to-do strip over the composer: one row (icon, question, buttons) in the Sidekick's
+// green wash (AGENT-691). Any button answers it and the row leaves (TodoStrip.vue closes the gap); Not now mutes that key in
 // this chat and the toast holds the Undo.
 import { ref } from "vue";
 import Icon from "../../ui/Icon.vue";
@@ -40,7 +40,7 @@ async function act(op: "yes" | "no") {
 
 <style scoped>
 /* concentric: card radius 16, padding 8, icon tile and buttons radius 8 */
-.sr{--th:150;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;max-width:580px;padding:8px;border-radius:16px;background:linear-gradient(105deg,hsl(var(--th) 70% 48% / .2),hsl(var(--th) 70% 48% / .07)),var(--tile);color:var(--ink)}
+.sr{--th:150;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px;border-radius:16px;background:linear-gradient(105deg,hsl(var(--th) 70% 48% / .2),hsl(var(--th) 70% 48% / .07)),var(--an-card);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 6px 14px color-mix(in srgb,var(--an-shade) 30%,transparent);color:var(--ink)}
 .sr-i{display:grid;flex:none;place-items:center;width:32px;height:32px;border-radius:8px;background:hsl(var(--th) 70% 48% / .22);color:hsl(var(--th) 85% 78%)}
 .sr-q{flex:1 1 180px;min-width:0;margin:0;font:600 14px/20px var(--body);overflow-wrap:anywhere}
 .sr-k{padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--ink) 10%,transparent);font:500 13.5px var(--mono)}
@@ -54,5 +54,7 @@ async function act(op: "yes" | "no") {
 .sr-b:disabled{opacity:.5;cursor:default}
 .sr-b:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .sr-b kbd{font:500 12px var(--mono);color:var(--muted)}
+/* a phone-wide strip keeps the question and its buttons on one line */
+@container (max-width:420px){.sr-i,.sr-b kbd{display:none}.sr-q{flex-basis:120px;padding-left:4px}.sr-b{padding:0 12px}}
 @media (prefers-reduced-motion:reduce){.sr-b{transition:none}}
 </style>
