@@ -55,9 +55,9 @@ describe("feed words", () => {
 
 test("an empty chat says why it is empty, and never asks to write to a retired agent", () => {
   expect(emptyWords(false, "next-c", false).line).toBe("Write below to message next-c.");
-  expect(emptyWords(false, "karpuz", true).line).toBe("karpuz is retired and left no messages.");
+  expect(emptyWords(false, "example-bot", true).line).toBe("example-bot is retired and left no messages.");
   expect(emptyWords(false, "root", true).line).toBe("Write below to message root.");
-  expect(emptyWords(true, "karpuz", true).title).toBe("No terminal activity yet");
+  expect(emptyWords(true, "example-bot", true).title).toBe("No terminal activity yet");
 });
 
 describe("one live indicator", () => {
@@ -172,7 +172,7 @@ describe("queuedWhy: why a prompt waits in the queue", () => {
   test("says what runs, a hook by its name, else only that the agent is in a turn", () => {
     expect(queuedWhy("root", null)).toBe("Queued");
     expect(queuedWhy("root", { kind: "tool", text: "Running Bash", since: 1 })).toBe("Queued · Running Bash");
-    expect(queuedWhy("root", { kind: "hook", text: "Hook: triage", since: 1, hook: { event: "UserPromptSubmit", names: ["triage", "knowhow"] } })).toBe("Queued · hook triage +1");
+    expect(queuedWhy("root", { kind: "hook", text: "Hook: triage", since: 1, hook: { event: "UserPromptSubmit", names: ["triage", "example-notes"] } })).toBe("Queued · hook triage +1");
   });
 });
 

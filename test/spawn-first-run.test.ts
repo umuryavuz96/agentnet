@@ -10,7 +10,7 @@ afterAll(() => servers.forEach((s) => s.stop()));
 
 function setup(tmuxScript: string) {
   const t = mkdtempSync(join(tmpdir(), "an-first-")), bin = join(t, "bin"); mkdirSync(bin);
-  const proj = join(t, "projects", "money-map"); mkdirSync(proj, { recursive: true });
+  const proj = join(t, "projects", "example-app"); mkdirSync(proj, { recursive: true });
   writeFileSync(join(t, "projects", ".mcp.json"), JSON.stringify({ mcpServers: { playwright: {}, other: {} } }));
   writeFileSync(join(t, ".claude.json"), JSON.stringify({ projects: {} }));
   writeFileSync(join(bin, "tmux"), tmuxScript); writeFileSync(join(bin, "claude"), "#!/bin/sh\n");
