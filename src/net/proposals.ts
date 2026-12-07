@@ -5,12 +5,14 @@
 // owner-only: root approves it only with the owner flag, and even then nothing is written (the owner applies house rules by hand).
 // This path never writes to claude/base/rules or ~/.claude.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import { ROOT } from "../core/config";
 import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
 import { redact } from "../core/redact";
 import { baseDir } from "./agent-config";
+import { brainsDir } from "./brains";
+import { DEFAULT_THEMES, projectSpecific, themeOf } from "./lesson-themes";
 import { allLines, lineDir, readLine, rewardOf, selfDir, tellRoot } from "./lines";
 import { scoreDb } from "./scores";
 
@@ -90,6 +92,47 @@ export function proposeRule(a: { name: string; gen: number }, b: Record<string, 
   logEvent("info", "rule proposed", { line: a.name, gen: a.gen, id, target });
   tellRoot(ownerOnly ? `${a.name} proposed a HOUSE rule (${id}), owner-only: forward it to the owner and approve with owner: true only on the owner's word. "${text}"` : `${a.name} proposed a line rule (${id}): "${text}". Approve or reject.`);
   return { ok: { id, state: "accepted for review", ownerOnly } };
+}
+
+/** propose_lesson (SPEC-brain-evals.md 15.4): a candidate lesson goes into the caller's brain file under `lessons:`, one JSON line.
+ *  The theme must be on the brain's list (frontmatter `themes:`, else DEFAULT_THEMES); otherwise the keyword rules pick it, then `other`.
+ *  A project-specific lesson goes to project_notes in the brain's data folder instead. No model call. */
+export const LESSON_CANDIDATE_CAP = 4;
+export const projectNotesFile = (brain: string) => join(ROOT, "brains", brain, "project_notes.jsonl");
+export type LessonOut = { id: string | null; theme: string; where: "brain" | "project_notes"; note: string };
+export function proposeLesson(who: { brain: string | null; project: string | null }, b: Record<string, unknown>, o: { projects?: string[]; now?: number } = {}): Out<LessonOut> {
+  const brain = who.brain ?? "", now = o.now ?? Date.now();
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(brain)) return { error: "agentnet: this agent has no brain, so it has no lessons", status: 409 };
+  const text = typeof b.text === "string" ? redact(b.text.replace(/\s+/g, " ").trim()) : "";
+  if (text.length < 20 || text.length > 300) return { error: `agentnet: text must be 20 to 300 characters (it has ${text.length})`, status: 422 };
+  const f = join(brainsDir(), `${brain}.md`);
+  let raw: string; try { raw = readFileSync(f, "utf8"); } catch { return { error: `agentnet: brain ${brain} not found`, status: 404 }; }
+  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(raw); if (!m) return { error: `agentnet: brain ${brain} has no frontmatter`, status: 422 };
+  let fm: Record<string, unknown>; try { fm = (Bun.YAML.parse(m[1]!) ?? {}) as Record<string, unknown>; } catch { return { error: `agentnet: brain ${brain} frontmatter does not parse`, status: 422 }; }
+  const lessons = (Array.isArray(fm.lessons) ? fm.lessons : []).filter((l): l is Record<string, unknown> => !!l && typeof l === "object");
+  const own = Array.isArray(fm.themes) ? fm.themes.filter((t): t is string => typeof t === "string" && !!t.trim()).map((t) => t.trim()) : [];
+  const themes = own.length ? own : DEFAULT_THEMES, asked = typeof b.theme === "string" ? b.theme.trim() : "";
+  const theme = themes.includes(asked) ? asked : themes.includes(themeOf(text)) ? themeOf(text) : "other";
+  const nf = projectNotesFile(brain), notes = existsSync(nf) ? readFileSync(nf, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l) as { text?: string }; } catch { return {}; } }) : [];
+  if (lessons.some((l) => l.text === text) || notes.some((n) => n.text === text)) return { error: "agentnet: this lesson is already in the brain or its project_notes", status: 409 };
+  const origin_project = who.project ? basename(who.project) : null, added = new Date(now).toISOString().slice(0, 10);
+  const projects = [...new Set([...(o.projects ?? []), ...(origin_project ? [origin_project] : [])])];
+  if (projectSpecific(text, projects)) {
+    assertInHome(nf, "project notes"); mkdirSync(dirname(nf), { recursive: true, mode: 0o700 });
+    writeFileSync(nf, `${notes.length ? readFileSync(nf, "utf8").replace(/\n?$/, "\n") : ""}${JSON.stringify({ text, theme, origin_project, added })}\n`, { mode: 0o600 });
+    logEvent("info", "lesson to project notes", { brain, theme });
+    return { ok: { id: null, theme, where: "project_notes", note: `project-specific (a path, a project name or a version): saved to ${brain}'s project_notes, not into the brain; it never enters the eval` } };
+  }
+  const candidates = lessons.filter((l) => l.status === "candidate").length;
+  if (candidates >= LESSON_CANDIDATE_CAP) return { error: `agentnet: brain ${brain} already has ${candidates} candidate lessons (cap ${LESSON_CANDIDATE_CAP}); the next eval batch keeps or removes them first`, status: 409 };
+  const n = Math.max(0, ...lessons.map((l) => Number(new RegExp(`^${brain}-l(\\d+)$`).exec(String(l.id ?? ""))?.[1] ?? 0))) + 1;
+  const id = `${brain}-l${n}`, line = `  - ${JSON.stringify({ id, text, theme, origin_project, status: "candidate", added })}`;
+  const fl = m[1]!.split("\n"), at = fl.findIndex((l) => /^lessons:\s*(\[\s*\])?\s*$/.test(l));
+  if (at < 0) fl.push("lessons:", line);
+  else { let end = at; while (end + 1 < fl.length && /^\s+\S/.test(fl[end + 1]!)) end++; fl[at] = "lessons:"; fl.splice(end + 1, 0, line); }
+  writeFileSync(`${f}.tmp`, `---\n${fl.join("\n")}\n---\n${m[2]}`); renameSync(`${f}.tmp`, f);
+  logEvent("info", "lesson proposed", { brain, id, theme });
+  return { ok: { id, theme, where: "brain", note: `added to brain ${brain} as candidate ${id} in theme ${theme}` } };
 }
 
 /** Root approves. Skill: copied into the line's current self or claude/base/skills (refused when that skill folder exists).

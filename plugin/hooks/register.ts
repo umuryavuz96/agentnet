@@ -73,6 +73,7 @@ export const SCHEMAS: Record<string, Json> = {
   work_plan: obj({ work: int("work id"), graph: { type: "object", description: "{nodes: [{name, kind?, group?, change?: add|change|keep, note?}], edges: [{from, to, label?}], flows?: [{name, entry}], notes?: [string]}" } }, ["work", "graph"]),
   propose_skill: obj({ name: str("skill folder name, e.g. ui-check-loop"), summary: str("what it does and when to use it"), files: { type: "array", description: "[{path, content}], e.g. [{path: \"SKILL.md\", content: \"...\"}]", items: obj({ path: str("relative path"), content: str("file text") }, ["path", "content"]) } }, ["name", "summary", "files"]),
   propose_rule: obj({ text: str("the rule"), target: { type: "string", enum: ["line", "house"] } }, ["text", "target"]),
+  propose_lesson: obj({ text: str("the lesson, one general sentence, 20-300 characters"), theme: str("one theme from your brain's list") }, ["text", "theme"]),
   owner_goals: obj({ since: int("ms epoch; default 7 days ago"), limit: int("goals per page, default 8, max 20"), cursor: str("next_cursor of the last answer"), goal: int("one goal number, whole text") }),
   owner_goal_link: obj({ goal: int("goal number, G12 = 12"), agent: str("agent name") }, ["goal", "agent"]),
   ticket_split: obj({ goal: str("the work to split, G<n>"), tickets: { type: "array", description: "1-7 tickets", items: obj({ title: str("the ticket in a few words"), description: str("optional, 2-4 sentences"), check: str("REQUIRED: the checkable line that means done"), team: str("optional sub-team name") }, ["title", "check"]) } }, ["goal", "tickets"]),
@@ -95,7 +96,7 @@ export const SCHEMAS: Record<string, Json> = {
 };
 /** A tool spec: the schema here, the description and load from the registry (capabilityOf throws for a tool without an entry). */
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
-const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
+const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan", "propose_lesson"].map(toolOf);
 const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
 const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
@@ -143,7 +144,7 @@ export const ROUTES: Record<string, (a: Json) => { method: string; path: string;
   adopt_facts: () => ({ method: "GET", path: "/adopt/facts" }), adopt_report: (a) => ({ method: "POST", path: "/adopt/report", body: a }), adopt_apply: (a) => ({ method: "POST", path: "/adopt/apply", body: a }),
   keep: (a) => ({ method: "POST", path: "/keep", body: a }), work_draft: (a) => ({ method: "POST", path: "/works/draft", body: a }), work_plan: (a) => ({ method: "POST", path: "/works/graph", body: { work: a.work, graph: a.graph } }), review_list: () => ({ method: "GET", path: "/review" }),
   confirm: (a) => { const { agent, ...rest } = a; return { method: "POST", path: `/agents/${encodeURIComponent(String(agent))}/confirm`, body: rest }; },
-  propose_skill: (a) => ({ method: "POST", path: "/propose-skill", body: a }), propose_rule: (a) => ({ method: "POST", path: "/propose-rule", body: a }),
+  propose_skill: (a) => ({ method: "POST", path: "/propose-skill", body: a }), propose_rule: (a) => ({ method: "POST", path: "/propose-rule", body: a }), propose_lesson: (a) => ({ method: "POST", path: "/propose-lesson", body: a }),
   spawn: (a) => ({ method: "POST", path: "/spawn", body: { ...a, launch: true } }), plan_spawn: (a) => ({ method: "POST", path: "/plan-spawn", body: a }), despawn: (a) => ({ method: "POST", path: "/despawn", body: a }),
 };
 /** Secrets typed in a command must not reach the event log: blank values after token/key/secret/password/authorization words and long hex or base64 runs. */
