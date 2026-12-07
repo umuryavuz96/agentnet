@@ -157,6 +157,14 @@ const SCAN = { on: false, roots: [] as string[], home: "" };
 const LINES = { on: false };
 /** `late`: a delivery appended to a running turn that the model has not taken a step after yet. If the turn ends first, nobody saw it: it is submitted again as a new turn. */
 const S = { base: DEFAULT_URL, token: "", session: "", busy: false, turnId: "", late: null as string | null, alive: true, looping: false, registered: false, versionWarned: false, caps: null as string[] | null, gateUntil: 0, downSince: 0, status: "" as string, chat: "", role: "worker" as CapRole, main: "" };
+/** Who put a prompt in (G728): `turn.start` finds its text here, so the service knows a turn the owner started from one that started by itself. */
+const SAID: { key: string; by: "typed" | "chat" }[] = [];
+const SAID_MAX = 20;
+/** A slash command's turn begins with <command-name> tags, not with the typed line: both sides are keyed by the command's name. */
+const saidKey = (text: string) => { const cmd = /<command-name>\/?([^<]+)<\/command-name>/.exec(text)?.[1] ?? /^\/([\w:-]+)(?=\s|$)/.exec(text)?.[1]; return cmd ? `/${cmd}` : text.trim(); };
+function said(key: string, by: "typed" | "chat") { if (key && SAID.push({ key, by }) > SAID_MAX) SAID.shift(); }
+/** The entry is used up. "other" = a task notification, a schedule, a continuation, a plugin delivery. */
+function startedBy(text: string) { const i = SAID.findIndex((s) => s.key === saidKey(text)); return i < 0 ? "other" : SAID.splice(i, 1)[0]!.by; }
 /** Only these end reasons mean the process is going away; anything else (clear, resume, ...) keeps the agent and its poll loop. */
 const FINAL_END = new Set(["prompt_input_exit", "logout", "other"]);
 async function api($: $, method: string, path: string, body?: Json) {
@@ -593,6 +601,7 @@ async function poll($: $) {
       // A send Claude Code drops (a stop in the terminal, a hook) is reported, so the page offers a retry.
       for (const o of (r.json?.owner ?? []) as { text?: unknown; nonce?: unknown }[]) if (typeof o.text === "string" && o.text) {
         const lost = () => { if (typeof o.nonce === "string") void api($, "POST", "/owner-drop", { nonce: o.nonce }).catch(() => {}); };
+        said(saidKey(o.text), "chat");
         void $.prompt.submit({ text: o.text, asUser: true }).then((res) => { if (res?.drop) lost(); }, lost);
       }
       // The owner's Stop or Send now, after the words above are queued. Not a keypress: Claude Code keeps and runs what it
@@ -814,7 +823,7 @@ export const register: Register = (on) => {
   on("turn.start", async ($, e, next) => {
     if (S.token && e.agentId) void bgPoll($); // a subagent, a forked skill or a woken agent runs, whatever started it
     // the model goes with every turn: a /model switch mid-session shows on the card from the next turn (hello sends it once)
-    if (!e.agentId) { ACT.spans.delete("block"); S.busy = true; S.turnId = e.turnId; const model = await $.session.model().catch(() => null); post($, [{ type: "TurnStarted", data: { turn: e.turnId, snippet: turnSnippet(e.text), ...(typeof model === "string" && model ? { model } : {}) }, dedup: `turn:${e.turnId}:start` }]); }
+    if (!e.agentId) { ACT.spans.delete("block"); S.busy = true; S.turnId = e.turnId; const model = await $.session.model().catch(() => null); post($, [{ type: "TurnStarted", data: { turn: e.turnId, by: startedBy(e.text), snippet: turnSnippet(e.text), ...(typeof model === "string" && model ? { model } : {}) }, dedup: `turn:${e.turnId}:start` }]); }
     return next(e);
   });
   on("turn.complete", async ($, e, next) => {
@@ -937,6 +946,7 @@ export const register: Register = (on) => {
   // A background shell or monitor ends with a task-notification (bgNotice). Both hooks are kept.
   on("prompt.submit", async ($, e, next) => {
     if (S.token && e.origin?.kind === "task-notification") bgNotice($, e.text);
+    if (e.origin?.kind === "composer" || e.origin?.kind === "bridge") said(e.command ? `/${e.command.name}` : saidKey(e.text), "typed");
     return next(e);
   });
   on("session.receive", async ($, e, next) => {

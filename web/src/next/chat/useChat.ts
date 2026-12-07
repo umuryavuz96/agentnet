@@ -12,7 +12,7 @@ import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
 import { net, watchFeed, type Msg } from "../../net";
 import { isDirectorName } from "../../director";
-import { api, url } from "../../ui/api";
+import { api, toast, url } from "../../ui/api";
 import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX } from "./compose";
 import { filter } from "./filter";
 import { draftOf } from "./drafts";
@@ -267,7 +267,7 @@ export function useChat(name: string) {
   async function stop() {
     if (stopping.value) return;
     stopping.value = true; error.value = "";
-    try { await api(base + "/stop", { method: "POST" }); } catch (e) { error.value = (e as Error).message; }
+    try { await api(base + "/stop", { method: "POST" }); toast(`Interrupted ${name}`); } catch (e) { error.value = (e as Error).message; }
     finally { stopping.value = false; }
   }
   /** The owner's earlier prompts, newest first, without the picture lines. */
