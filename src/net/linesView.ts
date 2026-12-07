@@ -14,12 +14,15 @@ const jobsOfLine = (line: string) => scoreDb().query("SELECT gen, job_id, closed
 const r2 = (x: number | null) => (x == null ? null : Math.round(x * 100) / 100);
 
 export interface LineRow { line: string; role: string; status: LineJson["status"]; current: number; baseline: number | null; parent: string | null; jobs: number; lastReward: number | null; lastPick: number | null }
-/** One row per line, by role then name. */
+/** One row per line, by role then name. Each table is read once: a query per line held the service loop (G613). */
 export function linesList(): LineRow[] {
+  const graded = scoreDb().query("SELECT agent, gen, job_id, closed_at, grade, provisional, verified, done, rework FROM job_scores WHERE grade IS NOT NULL ORDER BY closed_at, id").all() as (JobRow & { agent: string })[];
+  const jobsBy = Map.groupBy(graded, (j) => j.agent);
+  const picks = scoreDb().query("SELECT chosen, MAX(ts) AS ts FROM picks WHERE kind = 'line' GROUP BY chosen").all() as { chosen: string | null; ts: number }[];
+  const pickBy = new Map(picks.map((p) => [p.chosen, p.ts]));
   return allLines().map(({ line, json }) => {
-    const jobs = jobsOfLine(line), last = jobs.at(-1);
-    const pick = scoreDb().query("SELECT MAX(ts) AS ts FROM picks WHERE kind = 'line' AND chosen = ?").get(line) as { ts: number | null } | null;
-    return { line, role: json.role, status: json.status, current: json.current, baseline: json.baseline, parent: json.parent, jobs: jobs.length, lastReward: last ? rewardOf(last) : null, lastPick: pick?.ts ?? null };
+    const jobs = jobsBy.get(line) ?? [], last = jobs.at(-1);
+    return { line, role: json.role, status: json.status, current: json.current, baseline: json.baseline, parent: json.parent, jobs: jobs.length, lastReward: last ? rewardOf(last) : null, lastPick: pickBy.get(line) ?? null };
   }).sort((a, b) => a.role.localeCompare(b.role) || a.line.localeCompare(b.line, undefined, { numeric: true }));
 }
 
