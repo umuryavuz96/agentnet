@@ -266,6 +266,16 @@ describe("branch reference", () => {
     if (r.available && r.kind === "branch") expect(r.branch.url).toBeUndefined();
     expect(await refResolver()(d, "branch", "feat/none")).toMatchObject({ available: false, reason: "No such branch in the agent's project folder" });
   });
+  test("the latest commit subject of a branch is redacted like a commit card", async () => {
+    const d = mkdtempSync(join(tmpdir(), "chat-ref-branch-secret-"));
+    const token = "sk-ant-api03-FAKEfake0000";
+    await real(d, "init", "-q", "-b", "main");
+    await real(d, "commit", "-q", "--allow-empty", "-m", "start");
+    await real(d, "checkout", "-q", "-b", "feat/leak");
+    await real(d, "commit", "-q", "--allow-empty", "-m", `fix: rotate ${token} key`);
+    const r = await refResolver()(d, "branch", "feat/leak");
+    expect(r.available && r.kind === "branch" ? r.branch.latest.subject : "").not.toContain(token);
+  });
   test("a branch name can never be an option or a range", () => {
     for (const bad of ["-x", "--all", "a..b", "a b", "a;b", "a/"]) expect(REF_ID.branch.test(bad)).toBe(false);
     for (const good of ["main", "feat/chat-shell", "v1.2/x"]) expect(REF_ID.branch.test(good)).toBe(true);

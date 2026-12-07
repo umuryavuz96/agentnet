@@ -102,7 +102,7 @@ async function branchRef(dir: string, id: string, run: Run): Promise<RefAnswer> 
   if (!n || p.length < 5) return no("git could not read this branch");
   const web = pushed ? await originWeb(dir, run) : null;
   return { available: true, kind: "branch", id, repo: await repoName(dir, run), branch: {
-    name: id, base, behind: Number(n[1]), ahead: Number(n[2]), latest: { sha: p[0]!, short: p[1]!, author: p[2]!, date: p[3]!, subject: p[4]! },
+    name: id, base, behind: Number(n[1]), ahead: Number(n[2]), latest: { sha: p[0]!, short: p[1]!, author: p[2]!, date: p[3]!, subject: redactText(p[4]!) },
     ...(web ? { url: `${web}/tree/${id.split("/").map(encodeURIComponent).join("/")}` } : {}),
   } };
 }
