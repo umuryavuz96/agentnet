@@ -7,5 +7,7 @@ import { works } from "./works/store";
 const GATES: Record<(typeof GATED_PAGES)[number], () => boolean> = {
   /** Sidekick's works: only while GET /v1/panel/works answers */
   works: () => works.enabled === true,
+  /** one commit: reached by its link only, so no menu lists it */
+  commit: () => false,
 };
 export const pageOn = (p: Page): boolean => (GATES as Partial<Record<Page, () => boolean>>)[p]?.() ?? true;

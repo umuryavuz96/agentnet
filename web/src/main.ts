@@ -2,6 +2,7 @@
 // is fixed for the life of the page: an address that crosses to the other one reloads, so each starts clean.
 import { landing, startMode } from "./landing";
 import "./ambient";
+import { keptAddress } from "./afterLogin";
 
 const mode = startMode(location.hash);
 
@@ -13,6 +14,9 @@ function settle(e?: Event) {
 }
 addEventListener("hashchange", settle, true); // capture: the routers' own listeners then read the rewritten address
 settle(); // an old "#/next/<page>" link is rewritten before anything reads it
+
+const kept = keptAddress(location.hash);
+if (kept) location.replace(kept); // after a sign-in: the router follows the hashchange
 
 if (mode === "chat") void import("./next/main").then((m) => m.start());
 else void import("./oldMain").then((m) => m.start());

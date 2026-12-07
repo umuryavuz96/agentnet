@@ -49,19 +49,20 @@ const CACHE_MAX = 1000, FILES_MAX = 200, BRANCH_MAX = 20, BODY_MAX = 4000, OUT_M
 export interface RunResult { status: number; out: string; err: string }
 /** Runs one program with fixed arguments in `cwd`. `status` 127 = the program is not on this machine. */
 export type Run = (cmd: string[], cwd: string) => Promise<RunResult>;
+/** `max`: how much of the output to keep. */
 
 const which = (bin: string) => Bun.which(bin) ?? [`/opt/homebrew/bin/${bin}`, `/usr/local/bin/${bin}`, `/usr/bin/${bin}`].find((p) => existsSync(p)) ?? null;
-export const realRun: Run = async ([bin, ...args], cwd) => {
+export const realRun = async ([bin, ...args]: string[], cwd: string, max = OUT_MAX): Promise<RunResult> => {
   const path = which(bin!);
   if (!path) return { status: 127, out: "", err: "" };
   try {
     const p = Bun.spawn([path, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: TIMEOUT_MS, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" } });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    return { status: await p.exited, out: out.slice(0, OUT_MAX), err: err.slice(0, 4000) };
+    return { status: await p.exited, out: out.slice(0, max), err: err.slice(0, 4000) };
   } catch { return { status: 1, out: "", err: "" }; }
 };
 
-const GIT = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "--no-pager"];
+export const GIT = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "--no-pager"];
 
 /** The folder name of the repository around `dir` (a bare one has no top level: then the folder's own name). */
 const repoName = async (dir: string, run: Run) => basename((await run([...GIT, "rev-parse", "--show-toplevel"], dir)).out.trim() || dir);

@@ -947,6 +947,38 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/commits/{sha}:
+    parameters:
+      - name: sha
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: one commit of an indexed repository with its branch, "merged as" and diff
+      parameters:
+        - name: repo
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "{sha,short,subject,body,author,date,branches,files,filesChanged,insertions,deletions,repo,branch,mergedAs,diff,truncated}"
+        "404":
+          description: a sha that is not 7 to 40 hex, a repository that no indexed commit names, or no such commit
+  /v1/panel/work-commits/{ref}:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: the commits of work G<n> in every indexed repository
+      responses:
+        "200":
+          description: "{commits:[{repo,sha,subject,branch,mergedAs,path}]}"
   /v1/panel/agents/{name}/ref:
     parameters:
       - name: name
