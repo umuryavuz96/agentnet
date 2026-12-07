@@ -87,16 +87,14 @@ describe("a done report to a gone boss goes to the next boss up", () => {
 });
 
 describe("the team closes with its last member", () => {
-  test("the lead leaves: the team stays active while a member lives, and its lead gate lifts", async () => {
+  test("a member leaves: the team stays active while its lead lives", async () => {
     mk("tq-lead", "root"); mk("tq-m1", "tq-lead"); mk("tq-m2", "tq-lead");
     tm.createTeam({ id: "tq-team", name: "tq-team", goal: "last member", lead: "tq-lead", members: ["tq-lead", "tq-m1", "tq-m2"] });
-    despawn("tq-lead");
-    expect(tm.getTeam("tq-team")).toMatchObject({ state: "active", members: ["tq-m1", "tq-m2"] });
     despawn("tq-m1");
-    expect(tm.getTeam("tq-team")).toMatchObject({ state: "active", members: ["tq-m2"] });
+    expect(tm.getTeam("tq-team")).toMatchObject({ state: "active", members: ["tq-lead", "tq-m2"] });
   });
-  test("the last member goes: the team is archived", async () => {
-    despawn("tq-m2");
+  test("the lead leaves: the team is archived (G536: no team without a lead)", async () => {
+    despawn("tq-lead");
     expect(tm.getTeam("tq-team")).toMatchObject({ state: "archived", members: [] });
   });
   test("a later change of the team does not give the members back to the gone lead", async () => {

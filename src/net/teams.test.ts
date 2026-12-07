@@ -95,21 +95,21 @@ describe("teams close themselves", () => {
   const state = async (id: string) => (await j(await call("root", "GET", `/teams/${id}`))).body.team.state;
   const despawn = async (name: string) => j(await call("root", "POST", "/despawn", { agent: name }));
 
-  test("the last despawn archives the team; one live member keeps it open; a team with no agent yet stays open", async () => {
+  test("the last despawn (or the lead's) archives the team; one live member keeps it open; a team with no agent yet stays open", async () => {
     mk("ca-1"); mk("ca-2"); mk("ca-wl");
     expect((await j(await call("root", "POST", "/teams", { name: "Closer", goal: "close check", lead: "ca-1", members: ["ca-2"] }))).status).toBe(201);
     expect((await j(await call("root", "POST", "/teams", { name: "Waiting", goal: "agents join later", lead: "ca-wl", members: ["ca-later-1"] }))).status).toBe(201); // council.sh: team first, agents a moment later
-    const first = await despawn("ca-1"); expect(first.status).toBe(200); expect(first.body.teams_archived).toBeUndefined();
+    const first = await despawn("ca-2"); expect(first.status).toBe(200); expect(first.body.teams_archived).toBeUndefined();
     expect(await state("closer")).toBe("active");
-    const last = await despawn("ca-2"); expect(last.body.teams_archived).toEqual(["closer"]);
+    const last = await despawn("ca-1"); expect(last.body.teams_archived).toEqual(["closer"]); // G536: the lead leaves, so the team closes
     expect(await state("closer")).toBe("archived");
     expect(await state("waiting")).toBe("active");
     expect((await j(await call("root", "GET", "/teams"))).body.teams.map((t: { id: string }) => t.id)).not.toContain("closer");
   });
 
-  test("a team with a live channel bot (kind member) is not archived when the last agent leaves", async () => {
+  test("a team led by a live channel bot (kind member) is not archived when the last agent leaves", async () => {
     rt.createAgent({ name: "ca-chan", boss: "root", job: "t", by: "test", kind: "member" }); mk("ca-3");
-    await call("root", "POST", "/teams", { name: "Bot Team", goal: "bot check", lead: "ca-3", members: ["ca-chan"] });
+    await call("root", "POST", "/teams", { name: "Bot Team", goal: "bot check", lead: "ca-chan", members: ["ca-3"] });
     expect((await despawn("ca-3")).body.teams_archived).toBeUndefined();
     expect(await state("bot-team")).toBe("active");
   });
