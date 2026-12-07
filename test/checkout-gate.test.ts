@@ -53,7 +53,7 @@ test("tee, cp and mv elsewhere, reads from main, quotes and comments pass", () =
   for (const c of [
     `echo a | tee ${wt}/x`, `tee -a ${wt}/ok ${wt}/x`, `sudo tee ${wt}/x`, `cp a ${wt}/src/`, `cp -t ${wt} a b`, `mv a ${wt}/x`, `mv ${wt}/src/x.ts /tmp/x`,
     `cd ${wt} && cp /tmp/a b`, `if true; then cp a ${wt}/x; fi`, `cp ${main}/src/x.ts ${wt}/x`, `cp -R ${main}/web/dist /tmp/d`,
-    `cd ${main} && git mv a b`, `echo "cp a ${main}/x"`, `ls # cp a ${main}/x`, `# it's: cp a ${main}/x`, `echo a#b; ls ;# > ${main}/x`,
+    `echo "cp a ${main}/x"`, `ls # cp a ${main}/x`, `# it's: cp a ${main}/x`, `echo a#b; ls ;# > ${main}/x`,
   ]) passes(c, bash(c));
   refused("a # inside a word starts no comment", bash(`echo a#b > ${main}/x`));
 });
@@ -88,9 +88,31 @@ test("git reads, other git commands, quotes, comments and unknown paths pass in 
     "git merge-base a b", "git merge-tree a b", "git log --merges", "git diff", "git show HEAD", "git status", "git worktree list",
     `git worktree add ${wt} -b work/G1`, "git branch", "git branch -d a", "git branch --format='%(refname)'", "git fetch", "git stash list", "git stash show -p",
     'echo "git merge x"', "# git merge x", "ls # git merge x", 'git -C "$X" merge x', 'git -C "$X" -C src merge x', 'cd "$X" && git commit -m x',
-    "git update-ref a b", "git restore x", "git clean -fd", "git apply x", "git rm x", "git mv a b", "git --version",
+    "git update-ref a b", "git --version",
   ]) passes(c, bash(c, main));
   expect(checkoutGate("Bash", { command: "git merge x" }, "", main, home)).toBeNull(); // root and terminal sessions
+});
+
+// each of these changes files or the index in the checkout (G741)
+const treeWrites = [
+  "restore x", "restore --staged x", "clean -fd", "clean -f -e node_modules", "clean -fenode", "apply x.patch", "apply --3way x.patch",
+  "apply --stat --apply x.patch", "rm x", "rm --cached x", "mv a b",
+];
+
+test("restore, clean, apply, rm and mv are refused in main and pass in a worktree (G741)", () => {
+  for (const w of treeWrites) {
+    const sub = w.split(" ")[0]!;
+    expect([w, bash(`git ${w}`, main)]).toEqual([w, denied(sub)]);
+    expect([w, bash(`git -C ${main} ${w}`)]).toEqual([w, denied(sub)]);
+    for (const dir of [wt, `${main}/.claude/worktrees/a`]) { passes(w, bash(`git ${w}`, dir)); passes(w, bash(`git -C ${dir} ${w}`, main)); }
+  }
+});
+
+test("dry-run clean and check-only apply pass in main (G741)", () => {
+  for (const w of ["clean -n", "clean --dry-run", "clean -nd", "clean -fdn", "apply --check x.patch", "apply --stat x.patch", "apply --numstat x.patch", "apply --summary x.patch"]) {
+    passes(w, bash(`git ${w}`, main));
+    passes(w, bash(`git -C ${main} ${w}`));
+  }
 });
 
 test("a shell script that runs a git write in main is refused (G739)", () => {
