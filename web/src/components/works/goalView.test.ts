@@ -18,5 +18,5 @@ test("goal panel: a Related tile after the goal lists related goals as rows that
   const about = vue.indexOf('id="goal-about"'), rel = vue.indexOf('id="goal-related"'), owner = vue.indexOf('id="goal-owner"');
   expect(rel).toBeGreaterThan(about); expect(rel).toBeLessThan(owner);
   const tile = vue.slice(rel, owner);
-  expect(tile).toContain("d.related"); expect(tile).toContain("openWork(goalKey(r.id))"); expect(tile).toContain("G{{ r.id }}");
+  expect(tile).toContain("d.related"); expect(tile).toContain("openWork(goalKey(r.id), { deeper: true })"); expect(tile).toContain("G{{ r.id }}");
 });

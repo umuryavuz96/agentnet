@@ -26,7 +26,7 @@ describe("WorkPanel", () => {
     expect(readFileSync(join(import.meta.dir, "views/GraphView.vue"), "utf8")).toContain("<AskBox"); // one box, both places
   });
   test("page 10 header, status line and footer (gap rows H1-H13)", () => {
-    expect(vue).toContain("Back to the Sidekick home");            // a round back button, labelled
+    expect(vue).toContain('data-sidekick-back aria-label="Back"');     // a round back button, labelled: one level up
     expect(vue).toContain('class="wp-home"');                       // the home's title is plain: no chevron, no menu
     expect(vue).not.toContain("data-sidekick-more");                // no "…": the work's actions sit in the switcher
     expect(vue).toContain('class="wp-meta"');                       // one status line: word, bar, "4 / 11"

@@ -30,13 +30,13 @@ import { quietLine, type WorkHead } from "../../works/view";
 import { works, workById, workHead, loadUsage, loadWorks, revOf, ended, isDraftHead, ofChat, chatHeads } from "../../works/store";
 import { summaries, loadSummary } from "../../works/summaryStore";
 import { draftFoot } from "../../works/home";
-import { EARLIER, HOME, QUESTIONS, chatAgent, dismiss, focus, openWork } from "../../works/panel";
+import { EARLIER, HOME, QUESTIONS, chatAgent, dismiss, focus, openWork, setTab, up } from "../../works/panel";
 import { footerLine, statusWord, workWord } from "../../works/view";
 import { askAction, contentOf, discardDraft, editBody, editContent, loadContent, reopenDraft, runAction, runLine, tellAgent } from "../../works/draft";
 import { MIN, defaultOf, maxOf, resetWidth, setWidth, stepWidth } from "../../ui/panelResize";
 import Grip from "../../next/split/Grip.vue";
 import { api, toast } from "../../ui/api";
-import { toHash } from "../../router";
+import { route, toHash } from "../../router";
 
 const props = defineProps<{ /** the address's `work` value: a work id, "questions", or anything else (gone) */ target: string; sheet: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -219,8 +219,10 @@ const goalTabs = computed<Tab[]>(() => {
   return out;
 });
 const tabs = computed(() => (shape.value === "tracked" ? tabsFor(work.value?.tabs ?? []) : shape.value === "goal" ? goalTabs.value : []));
-const tab = ref<string | null>(null), pick = ref<Record<string, string>>({});
-watch(tabs, (ts) => { if (!ts.some((t) => t.id === tab.value)) tab.value = ts[0]?.id ?? null; }, { immediate: true });
+// the open tab is in the address (works/panel.ts), so Back leaves it; the first tab is the work's own level
+const tab = computed(() => (tabs.value.find((t) => t.id === route.value.query.wtab) ?? tabs.value[0])?.id ?? null);
+const showTab = (t: string) => setTab(t === tabs.value[0]?.id ? null : t);
+const pick = ref<Record<string, string>>({});
 const cur = computed(() => tabs.value.find((t) => t.id === tab.value) ?? null);
 const view = computed<ViewDef | null>(() => (cur.value ? cur.value.views.find((v) => v.id === pick.value[cur.value!.id]) ?? cur.value.views[0]! : null));
 /** the work the open view reads: the tracked work, or the one that shares the goal's id */
@@ -236,14 +238,14 @@ function onSay(s: ViewSay) {
   const { wide: w, tab: t, ...rest } = s;
   if (Object.keys(rest).length) viewSay.value = { ...viewSay.value, ...rest };
   if (w !== undefined && view.value?.wide) wide.value = w;
-  if (t && tabs.value.some((x) => x.id === t)) tab.value = t;
+  if (t && tabs.value.some((x) => x.id === t)) showTab(t);
 }
 function wideKey(e: KeyboardEvent) { if (e.key === "Escape" && wide.value && !e.defaultPrevented) { e.preventDefault(); wide.value = false; } }
 function tabKey(e: KeyboardEvent) {
   const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0, ts = tabs.value; if (!d || !ts.length) return;
   e.preventDefault();
   const i = ts.findIndex((t) => t.id === tab.value), n = ts[(i + d + ts.length) % ts.length]!.id;
-  tab.value = n; el.value?.querySelector<HTMLElement>(`[data-tab="${n}"]`)?.focus();
+  showTab(n); el.value?.querySelector<HTMLElement>(`[data-tab="${n}"]`)?.focus();
 }
 const foot = computed(() => footerLine(works.usage));
 // the quiet footer counts minutes: one tick a 30 s
@@ -311,7 +313,7 @@ defineExpose({ el });
       <button type="button" class="sk-ib" data-sidekick-close aria-label="Hide Sidekick" title="Hide Sidekick" @click="emit('close')"><Icon name="panel-right" :size="16" /></button>
     </header>
     <header v-else class="wp-hd">
-      <button type="button" class="sk-ib" data-sidekick-back aria-label="Back to the Sidekick home" title="Back to the Sidekick home" @click="openWork(HOME)"><Icon name="chevron-left" :size="16" /></button>
+      <button type="button" class="sk-ib" data-sidekick-back aria-label="Back" title="Back one level" @click="up()"><Icon name="chevron-left" :size="16" /></button>
       <h2 v-if="isEarlier || goalId !== null" ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
       <button v-else ref="title" type="button" class="wp-sw-btn" :class="{ on: switching }" aria-haspopup="menu" :aria-expanded="switching" :title="`${name}: switch`" @click="switchBtn = $event.currentTarget as HTMLElement; switching = !switching">
         <span v-if="tool || mark" class="sk-wi"><Logo v-if="tool" :server="tool" :size="16" /><Icon v-else-if="mark" :name="mark.icon" :size="18" /></span><span class="wp-nm">{{ name }}</span><Icon name="chevron-down" :size="14" class="wp-cv" />
@@ -325,7 +327,7 @@ defineExpose({ el });
       <span class="sk-n">{{ metaSteps }}</span>
     </div>
     <div v-if="tabs.length > 1" class="sk-seg" :class="{ many: shape === 'goal' }" role="tablist" aria-label="Work views" @keydown="tabKey">
-      <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ cur: tab === t.id }" @click="tab = t.id">{{ t.label }}<i v-if="t.count" :class="{ d: t.tone === 'bad' }">{{ t.count }}</i></button>
+      <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ cur: tab === t.id }" @click="showTab(t.id)">{{ t.label }}<i v-if="t.count" :class="{ d: t.tone === 'bad' }">{{ t.count }}</i></button>
     </div>
     <div class="wp-bd" :class="{ dimmed: switching }">
       <div :key="target" class="wp-in" :data-shape="shape">
