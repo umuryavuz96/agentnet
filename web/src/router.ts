@@ -1,11 +1,11 @@
 import { ref } from "vue";
 import { directorName } from "./director";
 
-export const PAGES = ["agents", "reviews", "works", "usage", "scores", "trails", "lines", "search", "activity", "hooks", "routing", "brains", "library", "evals", "settings"] as const;
+export const PAGES = ["agents", "reviews", "works", "usage", "scores", "trails", "lines", "search", "activity", "hooks", "routing", "brains", "library", "evals", "settings", "commit"] as const;
 export type Page = (typeof PAGES)[number];
 /** Pages that show only while the service offers them (their gates: pageGates.ts). Menus that cannot ask, such as the
  *  desktop app's Go menu, leave them out. */
-export const GATED_PAGES = ["works"] as const satisfies readonly Page[];
+export const GATED_PAGES = ["works", "commit"] as const satisfies readonly Page[];
 export interface Route { page: Page; query: Record<string, string> }
 
 /** The old screens' own prefix once the new screens are the default (landing.ts): "#/old/<page>". */

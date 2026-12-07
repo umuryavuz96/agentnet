@@ -5,6 +5,7 @@
 import { frames, helloed, onNewFrame, registerFrame } from "./frames";
 import { reactive, computed, watch } from "vue";
 import { api, url } from "./ui/api";
+import { keepAddress } from "./afterLogin";
 import { directorState } from "./director";
 
 export type Life = "starting" | "live" | "stopping" | "gone" | "failed";
@@ -196,7 +197,7 @@ function open() {
   es.addEventListener("error", () => { // EventSource reconnects by itself (the server re-sends `hello`); a stream closed for good (401, long outage) is reopened
     net.connected = false;
     // EventSource hides the status: ask the snapshot once; 401 = not signed in, go to the login page.
-    if (es?.readyState === EventSource.CLOSED) void fetch(url("v1/panel/snapshot")).then((r) => { if (r.status === 401) location.assign("/login"); }).catch(() => {});
+    if (es?.readyState === EventSource.CLOSED) void fetch(url("v1/panel/snapshot")).then((r) => { if (r.status === 401) { keepAddress(location.hash); location.assign("/login"); } }).catch(() => {});
     if (es?.readyState === EventSource.CLOSED && users > 0) setTimeout(() => { if (users > 0 && es?.readyState === EventSource.CLOSED) reopen(); }, 3_000);
   });
 }
