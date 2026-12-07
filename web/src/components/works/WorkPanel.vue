@@ -34,7 +34,7 @@ import { contentOf, discardDraft, editBody, editContent, loadContent, reopenDraf
 import { MIN, defaultOf, maxOf, resetWidth, setWidth, stepWidth } from "../../ui/panelResize";
 import Grip from "../../next/split/Grip.vue";
 import { api, toast } from "../../ui/api";
-import { route, toHash } from "../../router";
+import { toHash } from "../../router";
 
 const props = defineProps<{ /** the address's `work` value: a work id, "questions", or anything else (gone) */ target: string; sheet: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -132,7 +132,7 @@ const switchItems = computed<MenuItem[]>(() => {
     if (done.length) items.push({ label: "Earlier", icon: "history", hint: String(done.length), current: isEarlier.value, run: () => openWork(EARLIER) });
   }
   moreItems.value.forEach((m, k) => items.push({ ...m, sep: k === 0 }));
-  items.push({ label: "All works", icon: "layout-grid", sep: true, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; history.pushState(history.state, "", toHash(r)); route.value = r; } });
+  items.push({ label: "All works", icon: "layout-grid", sep: true, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; location.hash = toHash(r); } });
   return items;
 });
 // a work's own actions: Reopen for an ended draft (Discard sits in the draft's "Your call" tile); Mark done, Pause, Reopen for a

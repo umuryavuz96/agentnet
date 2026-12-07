@@ -5,7 +5,8 @@ import Icon from "./ui/Icon.vue";
 import OfflineBar from "./ui/OfflineBar.vue";
 import BannerStack from "./ui/BannerStack.vue";
 import type { IconName } from "./ui/icons";
-import { api, runToastAction, toastMsg } from "./ui/api";
+import { api } from "./ui/api";
+import Toast from "./ui/Toast.vue";
 import { isAgentnetHealth } from "./next/states/connection";
 import { PAGES, route, toHash, type Page } from "./router";
 import { noteHostHash, noteRoute, postRoute, readEmbed } from "./embed";
@@ -159,7 +160,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
     </nav>
     <PairSheet />
     <CommandPalette v-if="!em.embed" :open="palette" :nav="NAV" @close="palette = false" />
-    <Transition name="toast"><div v-if="toastMsg.text" class="toast" role="status">{{ toastMsg.text }}<button v-if="toastMsg.action" type="button" class="toast-act" @click="runToastAction">{{ toastMsg.action.label }}</button></div></Transition>
+    <Toast />
   </div>
 </template>
 
