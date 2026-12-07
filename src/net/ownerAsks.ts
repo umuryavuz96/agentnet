@@ -802,6 +802,7 @@ const REPORT_LINE = [/^(done )?report:?( (with|the|a))?( (commit|test|pass|fail|
 export async function coverageTick(now = Date.now()) {
   const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck', 'done') AND dup_of IS NULL AND parent_id IS NULL AND coverage_at IS NULL").all() as GoalRow[];
   for (const g of gs) {
+    if (g.status === "done") continue; // a done goal has nothing left to cover: no model call, no ping (G677)
     const tickets = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").all(g.id) as GoalRow[];
     const family = [g.id, ...tickets.map((t) => t.id)], links = family.flatMap(linksOf);
     if (!links.length || openTickets(g.id).length || links.some((l) => jobEnd(l.agent_id, l.job_id) === "open")) continue;
@@ -813,12 +814,14 @@ export async function coverageTick(now = Date.now()) {
     // a step that an owner item takes has no brief item (syncGoal), so the family's plans are read too
     const steps = links.flatMap((l) => jobOf(l.agent_id, l.job_id)?.steps.filter((x) => x.status !== "dropped").map((x) => x.text) ?? []);
     const items = [...new Set([...briefs, ...steps, ...tickets.map((t) => t.title ?? t.text)])];
+    // an owner item dropped with a reason (root's "no bug") is answered: a phrase of it is covered
+    const answered = family.flatMap(itemsOf).filter((x) => x.origin === "owner" && x.status === "dropped" && x.drop_reason).map((x) => x.text);
     if (!items.length) continue;
     const words = [g.text, ...itemsOf(g.id).filter((x) => kept(x) && x.origin === "owner").map((x) => x.text)].join("\n");
     const r = await ownerDeps.model(COVERAGE, `Owner's words:\n${redactText(words).slice(0, TEXT_CAP)}\n\nItems:\n${items.map((x) => `- ${x}`).join("\n")}`);
     db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('coverage', ?, ?, '', 'coverage', ?, ?, ?)", [`G${g.id}@${now}`, now, g.id, r?.tokens ?? 0, now]);
     const j = r ? jsonOf(r.text) : null, unc = (Array.isArray(j?.uncovered) ? j!.uncovered as unknown[] : []).map((x) => clip(String(x), 120))
-      .filter((p) => p && !items.some((x) => coverOf(p, x) >= 0.6) && !REPORT_LINE.some((re) => re.test(p)) && coverOf(p, words) >= 0.5).slice(0, 8);
+      .filter((p) => p && !items.some((x) => coverOf(p, x) >= 0.6) && !answered.some((x) => coverOf(p, x) >= 0.6) && !REPORT_LINE.some((re) => re.test(p)) && coverOf(p, words) >= 0.5).slice(0, 8);
     setGoal(g.id, { coverage: JSON.stringify(unc), coverage_at: now }, now);
     if (unc.length) toRoot(`Owner goal G${g.id}: no item covers ${unc.map((x) => `"${x}"`).join(", ")}. Add a step or a job, or tell the owner why not.`, `G${g.id}: not covered`);
   }
