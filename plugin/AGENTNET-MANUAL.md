@@ -178,6 +178,8 @@ Sidekick works: the chat draws no drafts. When the owner is to edit or approve s
 
 Call `agentnet_chat_guide` once before your first rich reply for the full syntax.
 
+Put text the owner must read exactly in your last message of the turn. Narration between tool calls may reach the chat only as a server summary.
+
 ## Tools every agent has
 
 #### Messages
