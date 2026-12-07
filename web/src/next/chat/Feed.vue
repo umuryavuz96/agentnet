@@ -11,7 +11,7 @@ import { suggestionsOf } from "../../works/store";
 import { placeAfter, rowOfItem } from "../../works/feedLink";
 import { openOn, panels, questionsOpen } from "./questions";
 import { prefs } from "../../chatPrefs";
-import { answersAfter, dayLabel, emptyState, emptyWords, needsMore, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, typedReplies } from "./view";
+import { answersAfter, dayLabel, emptyState, emptyWords, needsMore, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, sendingSince, typedReplies } from "./view";
 import { filter } from "./filter";
 import { glide, reduced, timing } from "./motion";
 import type { KeyMap } from "../../chatLinks";
@@ -45,7 +45,7 @@ const empty = computed(() => emptyWords(filter.value === "terminal", props.chat.
 const emptyNow = computed(() => emptyState(props.chat.fed.value, rows.value.length, props.chat.working.value || !!props.chat.activity.value));
 // the activity line under the last row; a running tool run shows its own live line, and holds the model's step until
 // the next call (view.ts liveLine, runPending)
-const sending = computed(() => { const l = rows.value.at(-1); return l?.type === "owner" && l.state === "sending" && !props.chat.waits.value.has(l.nonce ?? "") ? l.at : null; });
+const sending = computed(() => sendingSince(rows.value, (n) => props.chat.waits.value.has(n)));
 const now = computed(() => ({ activity: props.chat.activity.value, sending: sending.value, working: props.chat.working.value, gone: props.chat.gone.value }));
 const line = computed(() => liveLine(rows.value, now.value));
 const pending = computed(() => runPending(rows.value, now.value));

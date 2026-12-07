@@ -18,7 +18,7 @@ import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
 import type { Permit } from "./shelf";
-import { answeredList, askedQuestions, isGone, openQuestions, rowOf, showWait, type Activity, type Answered, type Question } from "./view";
+import { answeredList, askedQuestions, isGone, openQuestions, rowOf, sendingSince, showWait, type Activity, type Answered, type Question } from "./view";
 
 export interface Pic { id: string; src: string; path?: string; error?: string }
 export type OwnerRow = Extract<Row, { type: "owner" }>;
@@ -29,6 +29,8 @@ const newNonce = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) =
 
 /** What each open chat's activity line says runs now, by agent name: the chat header's state reads the same. */
 export const chatActivity = reactive<Record<string, Activity | null>>({});
+/** When each open chat's owner message is on its way (view.ts sendingSince), by agent name: the chat header's state reads it. */
+export const chatSending = reactive<Record<string, number | null>>({});
 
 export function useChat(name: string) {
   const base = `v1/panel/agents/${encodeURIComponent(name)}`;
@@ -89,7 +91,7 @@ export function useChat(name: string) {
   // the stream is down: the feed says both again when it is back
   const unconn = watch(() => net.connected, (up) => { if (!up) { clearTimeout(early); activity.value = null; permits.value = []; } });
   const arm = setTimeout(() => { loaded.value = true; }, 3000);
-  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); delete chatActivity[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
+  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); delete chatActivity[name]; delete chatSending[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
 
   const firstKey = () => items.value.keys().next().value as string | undefined;
   /** The page before the oldest item. `around` runs with the change, so the list can hold the reader's place. */
@@ -130,6 +132,7 @@ export function useChat(name: string) {
       // a run that holds only thoughts whose text the transcript did not keep says nothing
       .filter((r) => r.type !== "work" || r.steps > 0 || r.running || r.items.some((i) => !!i.text));
   const rows = computed(() => rowsOf(filter.value));
+  watch(() => sendingSince(rows.value, (n) => waits.value.has(n)), (s) => { chatSending[name] = s; }, { immediate: true });
   /** When the owner last spoke: a closed plan leaves the shelf after that. */
   const ownerAt = computed(() => { for (let i = all.value.length - 1; i >= 0; i--) if (all.value[i]!.kind === "owner") return all.value[i]!.ts; return null; });
 

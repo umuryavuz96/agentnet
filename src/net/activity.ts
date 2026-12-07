@@ -163,18 +163,21 @@ function psAll(): string {
   return look.out;
 }
 
+/** A taken prompt speaks from its delivery until its turn starts, unless a newer span speaks: the configured prompt hooks, or "Sending" with none. Clears the prompt when `turnAt` is its turn. Shared by the chat line and the map card. */
+function takenLine(agent: string, spans: Span[], turnAt: number | null, project: string | null, hooks: (p: string | null) => KnownHook[]): Line | null {
+  const at = taken.get(agent);
+  if (at !== undefined && turnAt !== null && turnAt >= at) taken.delete(agent);
+  if (taken.get(agent) === undefined || spans.some((s) => s.kind !== "block" && s.since >= at!)) return null;
+  const names = configuredFor("UserPromptSubmit", undefined, hooks(project));
+  if (!names.length) return { kind: "send", text: "Sending", since: at!, turn: true };
+  const line = lineOf([{ id: "prompt", kind: "hook", event: "UserPromptSubmit", since: at! }], () => names);
+  return line && { ...line, turn: true };
+}
 /** The agent's line now, or null when nothing runs. `turnAt`: when the agent's latest turn started. */
 export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): Line | null {
   const spans = state.get(agent)?.spans.filter((s) => s.kind !== "hook" || namesNow(agent, s, pid, project, ps, hooks).length) ?? [];
-  const at = taken.get(agent);
-  if (at !== undefined && turnAt !== null && turnAt >= at) taken.delete(agent);
-  // a taken prompt: a newer span speaks; else the configured prompt hooks (or the send) from the delivery
-  if (taken.has(agent) && !spans.some((s) => s.kind !== "block" && s.since >= at!)) {
-    const names = configuredFor("UserPromptSubmit", undefined, hooks(project));
-    if (!names.length) return { kind: "send", text: "Sending", since: at!, turn: true };
-    const line = lineOf([{ id: "prompt", kind: "hook", event: "UserPromptSubmit", since: at! }], () => names);
-    return line && { ...line, turn: true };
-  }
+  const prompt = takenLine(agent, spans, turnAt, project, hooks);
+  if (prompt) return prompt;
   return spans.length ? lineOf(spans, (event) => namesNow(agent, spans.filter((s) => s.kind === "hook" && s.event === event).at(-1)!, pid, project, ps, hooks)) : null;
 }
 /** The hooks of `event` seen running under the agent now, kept with its span for when it ends. */
@@ -193,8 +196,11 @@ function namesNow(agent: string, span: Span, pid: number | null, project: string
   return names;
 }
 /** The hook part of an agent's card: the newest running hook, else the last "no". null: nothing about hooks to say. */
-export function mapHookOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks): MapHook | null {
+export function mapHookOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): MapHook | null {
   const spans = state.get(agent)?.spans ?? [];
+  // a taken prompt: the same hook line the chat shows, from the delivery (G568 round 2); no configured hook, no map hook
+  const prompt = takenLine(agent, spans.filter((s) => s.kind !== "hook" || namesNow(agent, s, pid, project, ps, hooks).length), turnAt, project, hooks);
+  if (prompt) return prompt.hook ? { live: { ...prompt.hook, since: prompt.since } } : null;
   const run = spans.filter((s) => s.kind === "hook" && namesNow(agent, s, pid, project, ps, hooks).length).at(-1);
   if (run) {
     const line = lineOf([...spans.filter((s) => s.kind === "tool"), { ...run, since: Number.MAX_SAFE_INTEGER }], () => namesNow(agent, run, pid, project, ps, hooks));

@@ -15,14 +15,16 @@ export function since(ms: number): string {
 }
 export const isGone = (a: AgentRow | undefined): boolean => !a || a.life === "gone" || a.life === "failed";
 /** `act`: what the chat's activity line says runs now. A prompt hook runs before the turn starts, while the row still
- *  says idle: the state then says Working, as the line says the hook (G567), and so from the prompt's delivery (`turn`). */
-export function stateWord(a: AgentRow | undefined, now: number, act?: Activity | null): StateWord {
+ *  says idle: the state then says Working, as the line says the hook (G567), and so from the prompt's delivery (`turn`).
+ *  `sending`: when a message of the owner's went out and the service has not taken it yet (sendingSince): Working too (G568). */
+export function stateWord(a: AgentRow | undefined, now: number, act?: Activity | null, sending: number | null = null): StateWord {
   if (isGone(a)) return { text: "Closed", tone: "muted" };
   if (a!.life === "starting") return { text: "Starting", tone: "pend" };
   if (a!.state === "working") return { text: a!.waitingOn ?? "Working", tone: "on", for: since(now - a!.stateSince) };
   if (a!.state === "waiting") return { text: "Needs you", tone: "pend" };
   if (a!.state === "blocked") return { text: "Blocked", tone: "bad" };
   if (act?.hook || act?.turn) return { text: "Working", tone: "on", for: since(now - act.since) };
+  if (sending !== null) return { text: "Working", tone: "on", for: since(now - sending) };
   return { text: "Idle", tone: "muted" };
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;
@@ -85,6 +87,11 @@ export function runLive(rows: Row[]): boolean {
   return false;
 }
 
+/** When a message of the owner's is on its way: the last row is its send, and the service has not held it. The chat's Sending line and the header read it. */
+export function sendingSince(rows: Row[], held: (nonce: string) => boolean): number | null {
+  const last = rows.at(-1);
+  return last?.type === "owner" && last.state === "sending" && !held(last.nonce ?? "") ? last.at : null;
+}
 export interface Now { activity: Activity | null; /** a message on its way: when it was sent */ sending: number | null; working: boolean; gone: boolean }
 /** The model's step between two calls of one turn: the pending last row of the run box `key`. `since` 0: not counted. */
 export interface Pending { key: string; kind: string; text: string; since: number }

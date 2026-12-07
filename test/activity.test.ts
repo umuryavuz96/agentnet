@@ -170,3 +170,20 @@ describe("a taken prompt speaks from its delivery until its turn starts (G567 ro
     expect(read()).toBeNull();
   });
 });
+
+describe("the map card shows a taken prompt's hook from its delivery (G568 round 2)", () => {
+  // the chat showed the prompt hook from the delivery; the map card read only the plugin's late span and showed it for its life
+  const map = (turnAt: number | null = null, hooks = HOOKS) => mapHookOf("act-5", null, null, () => "", () => hooks, turnAt);
+  test("from delivery the map card names the configured prompt hook, until the turn starts", () => {
+    promptTaken("act-5", 1_000);
+    expect(map()).toMatchObject({ live: { event: "UserPromptSubmit", names: ["Triage each prompt", "Quick one"], since: 1_000 } });
+    expect(map(900)).toMatchObject({ live: { since: 1_000 } });
+    expect(map(1_500)).toBeNull();
+    clearActivity("act-5");
+  });
+  test("a taken prompt with no configured prompt hook gives no map hook", () => {
+    promptTaken("act-6", 1_000);
+    expect(mapHookOf("act-6", null, null, () => "", () => HOOKS.filter((h) => h.event !== "UserPromptSubmit"))).toBeNull();
+    clearActivity("act-6");
+  });
+});
