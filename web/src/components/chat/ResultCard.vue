@@ -13,6 +13,7 @@ import FocusView from "./FocusView.vue";
 import ToolTile, { type ToolKind } from "./ToolTile.vue";
 import { agentHue } from "./agentHue";
 import { fileUrl } from "./fileApi";
+import { usePicFocus } from "./picFocus";
 import { esc, refChip } from "../../chatMarkers";
 
 type ResultBlock = Extract<Block, { type: "result" }>;
@@ -32,8 +33,8 @@ const hue = computed(() => agentHue(props.block.by ?? props.from));
 const tile = computed(() => TILE[props.block.kind]);
 const tint = computed(() => (props.block.kind === "done" ? "var(--on)" : `hsl(${hue.value} 78% 62%)`));
 const pic = computed(() => (props.block.image?.startsWith("/") && props.from ? fileUrl(props.from, props.block.image) : null));
-const broken = ref(false), open = ref(false), origin = ref<{ x: number; y: number; w: number; h: number } | null>(null), thumb = ref<HTMLElement | null>(null);
-function show() { const r = thumb.value?.getBoundingClientRect(); origin.value = r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null; open.value = true; }
+const broken = ref(false);
+const pf = usePicFocus(); // opens with the other pictures of its reply
 </script>
 
 <template>
@@ -45,7 +46,7 @@ function show() { const r = thumb.value?.getBoundingClientRect(); origin.value =
       <span v-if="block.ref" class="rc-ref">{{ block.ref }}</span>
     </div>
     <div v-if="block.kind === 'shot' && (pic || block.path || block.tags.length)" class="rc-shot">
-      <button v-if="pic && !broken" ref="thumb" type="button" class="rc-th" data-lift :aria-label="`Open ${block.image}`" @click="show"><img :src="pic" alt="" loading="lazy" decoding="async" @error="broken = true"></button>
+      <button v-if="pic && !broken" type="button" class="rc-th" data-lift :aria-label="`Open ${block.image}`" @click="pf.open($event, pic, block.image!)"><img :src="pic" :data-pic="block.image" :data-src="pic" alt="" loading="lazy" decoding="async" @error="broken = true"></button>
       <span class="rc-side"><code v-if="block.path">{{ block.path }}</code><span v-if="block.tags.length" class="rc-tags"><Chip v-for="t in block.tags" :key="t" :text="t" :strong="false" /></span></span>
     </div>
     <code v-else-if="block.path" class="rc-path">{{ block.path }}</code>
@@ -61,7 +62,7 @@ function show() { const r = thumb.value?.getBoundingClientRect(); origin.value =
     </ul>
     <p v-if="block.foot" class="rc-foot">{{ block.foot }}</p>
     <p v-if="block.by" class="rc-by"><Globe :name="block.by" :size="20" /><b>{{ block.by }}</b><span v-if="block.kind === 'done' && block.sub">{{ block.sub }}</span></p>
-    <FocusView v-if="open && block.image" :path="block.image" :from="from" :image-src="pic" :origin="origin" @close="open = false" />
+    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :list="pf.pic.value.list" :at="pf.pic.value.at" :origin="pf.pic.value.origin" @close="pf.close" />
   </section>
 </template>
 
