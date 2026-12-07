@@ -93,3 +93,13 @@ test("a docked panel dragged wide still leaves the page and the chat their minim
   expect(paneWidth(640, room - widest - (DETAILS_ROOM - 440))).toBe(440);
   expect(detailsDock(room - widest + 440, true)).toBe(true);
 });
+test("a deep link's pane stands at rest: it has no starting style and no cover fade, a later one keeps both", async () => {
+  const read = (f: string) => Bun.file(new URL(f, import.meta.url)).text();
+  const css = await read("./split.css"), dock = await read("../../components/ChatDock.vue");
+  const entries = css.match(/@starting-style\{[^{]*\{/g)!;
+  expect(entries).toHaveLength(2);
+  for (const rule of entries) expect(rule).toContain(".an-slot:not([data-still])");
+  expect(dock).toContain("const still = ref(!!props.agent)");
+  expect(dock).toContain(':data-still="still || undefined"');
+  expect(dock).toContain("> .cd-pane:not([data-still]){animation:cd-cover");
+});

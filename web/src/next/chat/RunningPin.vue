@@ -53,9 +53,9 @@ const none = computed(() => (s.value.state === "running" || s.value.state === "o
 .run.bad{--tone:var(--an-bad)}
 .run.warn{--tone:var(--an-pend)}
 .run.off{--tone:var(--an-muted)}
-.head{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:0;border:0;background:none;color:var(--an-muted);font:var(--an-font-small);text-align:left;cursor:pointer}
+.head{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:4px 0;border:0;background:none;color:var(--an-muted);font:var(--an-font-small);text-align:left;cursor:pointer}
 .ic{flex:none;color:var(--tone)}
-.name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--an-ink)}
+.name{min-width:0;overflow-wrap:anywhere;color:var(--an-ink)}
 .meta{flex:none;font:var(--an-font-meta);font-variant-numeric:tabular-nums}
 .word{color:var(--tone)}
 .dot{flex:none;width:6px;height:6px;margin:0 3px;border-radius:50%;background:var(--tone);box-shadow:0 0 0 3px color-mix(in srgb,var(--tone) 25%,transparent)}
