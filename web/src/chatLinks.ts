@@ -114,6 +114,12 @@ export function learnKeys(map: KeyMap, hrefs: readonly string[]): KeyMap {
   return out;
 }
 
+// the projects of the self-hosted sites the service named (linkStore.ts loadSites): known in every chat
+let siteKeys: KeyMap = {};
+export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };
+/** `map` over what the service's sites teach; an address a chat linked wins. */
+export const withSiteKeys = (map: KeyMap): KeyMap => ({ ...siteKeys, ...map });
+
 const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6}(?![\w-]|\.\d)/g;
 export type KeyPart = string | { key: string; href: string };
 /** A run of prose cut at the keys whose project has a known address; null when it holds none. */

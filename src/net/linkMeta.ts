@@ -18,7 +18,7 @@ import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
 import { itemOf } from "../../plugin/hooks/links";
 import { placeholderTitle } from "../../plugin/hooks/providers";
 import { problem, type Env } from "../core/http";
-import { keptFor, linkCardFor } from "./linkCards";
+import { keptFor, linkCardFor, linkSites } from "./linkCards";
 
 export interface LinkMeta { title?: string; icon?: string; /** how many milliseconds the cached answer stays good */ freshMs?: number }
 export const KEEP_MS = 10 * 60_000;
@@ -170,6 +170,11 @@ export function linkReader(get: Get = netGet(), now: () => number = Date.now) {
 /** What an agent's MCP server says wins over the page's own title; without it the page preview, asked again soon for an
  *  address an MCP could still fill. */
 export function linkRoutes(api: Hono<Env>, read = linkReader()) {
+  void linkSites(); // the hosts are known before the first chat is read
+  api.get("/agentnet/link-sites", async (c) => {
+    if (c.get("auth") === "agent") return problem(c, 403, "Not allowed", "the panel only");
+    return c.json(await linkSites(), 200, { "Cache-Control": "private, no-cache" });
+  });
   api.get("/agentnet/link", async (c) => {
     const url = c.req.query("url") ?? "";
     if (!/^https?:\/\//i.test(url) || url.length > URL_MAX) return problem(c, 422, "Can't do that", "url must be an http or https address");

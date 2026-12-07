@@ -5,7 +5,7 @@
 import DOMPurify from "dompurify";
 import { Marked, Renderer, type Tokens } from "marked";
 import { markers, parseCallout, calloutHtml, codespanKind, esc, pathCode } from "./chatMarkers";
-import { isAvatarSrc, learnKeys, linkChip, splitKeys, type KeyMap, type LinkMeta } from "./chatLinks";
+import { isAvatarSrc, learnKeys, linkChip, splitKeys, withSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
 import { mentionExt, setMentionNames, unmention } from "./agentMention";
 import { splitCell } from "./tableCell";
 export { esc };
@@ -89,7 +89,7 @@ export function keysOf(src: string, base: KeyMap = {}): KeyMap {
 export interface LinkLookup { of: (href: string) => LinkMeta | undefined; /** changes when `of` has something new */ version: number }
 export function mdParse(src: string, agents: readonly string[] = [], known: KeyMap = keysOf(src), links?: LinkLookup): string {
   setMentionNames(agents);
-  keys = known;
+  keys = withSiteKeys(known);
   metaOf = links?.of ?? (() => undefined);
   try { return marked.parse(src, { async: false }) as string; } catch { return `<p>${esc(src)}</p>`; }
 }
@@ -97,7 +97,7 @@ export function mdParse(src: string, agents: readonly string[] = [], known: KeyM
 /** One cell of a `table` ui block: inline markdown with a table cell's layout (tableCell.ts). */
 export function mdCell(src: string, known: KeyMap = {}, links?: LinkLookup): string {
   setMentionNames([]);
-  keys = known;
+  keys = withSiteKeys(known);
   metaOf = links?.of ?? (() => undefined);
   inCell = true;
   try { return splitCell(marked.parseInline(src, { async: false }) as string); } catch { return esc(src); } finally { inCell = false; }
@@ -146,7 +146,7 @@ export function renderLink(href: string, links?: LinkLookup): string | null {
 /** Safe HTML for v-html. Cached by text, agent names, ticket addresses and what was read about links: the timeline
  *  re-renders on every feed frame. */
 export function renderMd(src: string, agents: readonly string[] = [], known: KeyMap = keysOf(src), links?: LinkLookup): string {
-  const ck = setMentionNames(agents) + "\n" + JSON.stringify(known) + "\n" + (links && src.includes("http") ? links.version : "") + "\n" + src;
+  const ck = setMentionNames(agents) + "\n" + JSON.stringify(known) + "\n" + (links && (src.includes("http") || splitKeys(src, withSiteKeys(known))) ? links.version : "") + "\n" + src;
   const hit = cache.get(ck);
   if (hit != null) return hit;
   let out: string;

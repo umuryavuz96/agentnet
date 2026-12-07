@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue
 import { held as heldRefs, takeRefs } from "../../works/refer";
 import { buildRows, feedItems, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
-import { putLinks } from "../../linkStore";
+import { loadSites, putLinks } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
 import { net, watchFeed, type Msg } from "../../net";
@@ -33,6 +33,7 @@ export const chatActivity = reactive<Record<string, Activity | null>>({});
 export const chatSending = reactive<Record<string, number | null>>({});
 
 export function useChat(name: string) {
+  void loadSites(); // the self-hosted sites, so their keys are links
   const base = `v1/panel/agents/${encodeURIComponent(name)}`;
   const items = shallowRef(new Map<string, FeedItem>());
   const serverPending = shallowRef<FeedItem[]>([]);

@@ -4,12 +4,13 @@
 // or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
 // A card (or a miss) is also a row of link_cards until its time ends, so a restart keeps it. Cards hold what one sign-in
 // can see: only the cleaned card is stored. Only links that appear in a chat are ever asked about.
-import { CARD_EXTRAS } from "../../plugin/hooks/providers";
+import { CARD_EXTRAS, setSiteHosts } from "../../plugin/hooks/providers";
 import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
 import { db, schema } from "../core/db";
 import { redactText } from "./bgsum";
 import type { FeedItem } from "./feed";
 import { polledLately } from "./liveness";
+import { SOURCES } from "./sources/index";
 
 /** The longest anyone waits for a card: the plugin's own limit and the way there and back. */
 const WAIT_MS = LOOKUP_MS + 500;
@@ -83,7 +84,7 @@ function cleanCard(raw: unknown): Card | null {
   const word = (v: unknown, max: number) => (typeof v === "string" ? redactText(v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max) : "");
   const title = word(c.title, 200), status = word(c.status, 40), owner = word(c.owner, 80);
   // the extra words (a ticket's type, priority, ...); a picture address must be https, the page only ever asks the service for it
-  const more = Object.fromEntries(CARD_EXTRAS.map((k) => [k, k === "avatar" ? (typeof c[k] === "string" && /^https:\/\/[^\s]{1,480}$/.test(c[k] as string) ? c[k] : "") : word(c[k], k === "parent" ? 120 : 80)]).filter(([, v]) => v));
+  const more = Object.fromEntries(CARD_EXTRAS.map((k) => [k, k === "avatar" ? (typeof c[k] === "string" && /^https:\/\/[^\s]{1,480}$/.test(c[k] as string) ? c[k] : "") : word(c[k], k === "comment" ? 200 : k === "parent" ? 120 : 80)]).filter(([, v]) => v));
   return title ? { title, ...(status ? { status } : {}), ...(owner ? { owner } : {}), ...more } : null;
 }
 const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, LIST_MAX) : []);
@@ -163,13 +164,37 @@ function inChat(url: string, key: string) {
   if (seen.has(key)) return true;
   try { return !!db().query("SELECT 1 FROM messages WHERE instr(body, ?) > 0 LIMIT 1").get(url); } catch { return false; }
 }
-/** The card of an address a chat shows: the one kept, else read now by the chat's agent or another that can. */
+/** The self-hosted sites the settings name: registers their hosts here and answers what the page needs to do the same. */
+export async function linkSites(): Promise<{ hosts: { provider: string; host: string }[]; keys: Record<string, string> }> {
+  const found = await Promise.all(SOURCES.map(async (s) => { const site = s.provider && s.site ? await s.site() : null; return site ? { provider: s.provider!, ...site } : null; }));
+  const sites = found.filter((s) => s !== null);
+  const hosts = sites.map((s) => ({ provider: s.provider, host: s.host }));
+  setSiteHosts(hosts);
+  return { hosts, keys: Object.assign({}, ...sites.map((s) => s.keys)) };
+}
+
+/** A read by a source of the service itself, with the service's own settings. */
+function sourceRead(url: string, ref: ItemRef, card: (read: Record<string, string>) => Promise<unknown>) {
+  const r = expect(ref.key);
+  card(ref.id).then(
+    (c) => { const kept = cleanCard(c); keep(ref.key, kept, Date.now() + (kept ? KEEP_MS : MISS_MS)); },
+    (e: Error) => { keep(ref.key, null, Date.now() + MISS_MS); missSink(`[link-card] no card for ${url}: ${redactText(e.message).slice(0, 300)}`); },
+  ).finally(() => r.settle());
+  return r;
+}
+
+/** The card of an address a chat shows: the one kept, else read now by a source that can, or by the chat's agent or another. */
 export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Promise<Card | null> {
   const ref = itemOf(url);
-  if (!ref || !inChat(url, ref.key)) return null;
+  if (!ref) return null;
+  // a source reads with the owner's own settings, and a bare key's address is in no text: only an agent's sign-in needs `inChat`
+  const source = SOURCES.find((s) => s.provider === ref.provider && s.card);
+  if (!source && !inChat(url, ref.key)) return null;
   const kept = fresh(ref.key);
   if (kept) return kept.card;
   let r = reading.get(ref.key);
+  if (!r && source) r = sourceRead(url, ref, (read) => source.card!(read));
+  if (source) { await until(r!.done, waitMs); return fresh(ref.key)?.card ?? null; }
   if (!r) {
     const who = [agent, ...capable.keys()].find((n) => can(n, ref.provider) && polledLately(capable.get(n)!));
     if (!who) {

@@ -654,6 +654,14 @@ paths:
           description: "OK: { title?, icon?, freshMs? }; no title or icon when the page cannot be read; freshMs is how long the cached answer stays good"
         "422":
           description: not an http or https address
+  /v1/panel/link-sites:
+    get:
+      summary: "the self-hosted sites the settings name: their hosts, and for each key prefix the address a bare key completes (no key or secret)"
+      responses:
+        "200":
+          description: "OK: { hosts: [{ provider, host }], keys: { PREFIX: address } }"
+        "403":
+          description: an agent asked
   /v1/panel/avatar:
     get:
       summary: "the picture of a person on a ticket card, read once by the service from a host the provider registry names and kept on disk (https only, PNG/JPEG/GIF/WebP by its bytes, 256 KB at most)"

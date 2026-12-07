@@ -6,8 +6,8 @@
 // the bodies that hold links draw again.
 import { shallowRef } from "vue";
 import { itemOf, KEEP_MS as CARD_MS, type Card } from "../../plugin/hooks/links";
-import { CARD_EXTRAS } from "../../plugin/hooks/providers";
-import { knownLink, type LinkMeta } from "./chatLinks";
+import { CARD_EXTRAS, setSiteHosts } from "../../plugin/hooks/providers";
+import { knownLink, setSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
 import { loadRef } from "./refLookup";
 import { api } from "./ui/api";
 
@@ -19,6 +19,17 @@ const tries = new Map<string, number>(); // reads that found no card, by item
 /** The first wait after a miss, and the longest one: a card that comes late shows within about a minute. */
 const MISS_WAIT_MS = 45_000, MISS_MAX_MS = 60_000;
 export const linkVersion = shallowRef(0);
+
+/** The self-hosted sites the service knows: their addresses become chips and their bare keys links. Chats draw again. */
+export async function loadSites(get: Get = api): Promise<void> {
+  try {
+    const { hosts, keys } = await get<{ hosts: { host: string; provider: string }[]; keys: KeyMap }>("v1/panel/link-sites");
+    if (!hosts.length) return;
+    setSiteHosts(hosts);
+    setSiteKeys(keys);
+    linkVersion.value++;
+  } catch { /* an older service or no network: no key links */ }
+}
 
 /** The id a link's data is kept under. */
 export function linkId(href: string): string {
