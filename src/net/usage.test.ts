@@ -83,3 +83,15 @@ test("the 5-hour window says whether the plan has one, so the page needs no seco
   writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { fetchedAt: NOW / 1000 - 60, windows: [week] } }));
   expect(usageByAgent(NOW).windows.fiveHour.inPlan).toBe(true);
 });
+
+// G587: this read ran as a full scan of every event and held the service up to 509 ms, so sends waited.
+test("the turns of the windows are read from an index alone, never by a scan of every event", async () => {
+  const { slowSql } = await import("../core/slowLog");
+  const ran: string[] = [], d = new Database(":memory:");
+  useDatabase(slowSql(d, 0, (s) => ran.push(s.sql))); st._reset(); spawn("a#1"); turn("a#1", 1, 5); ran.length = 0;
+  usageByAgent(NOW);
+  const reads = ran.filter((s) => s.includes("FROM agent_events"));
+  expect(reads.length).toBe(1);
+  const plan = (d.prepare(`EXPLAIN QUERY PLAN ${reads[0]!.replace("'?'", "'TurnEnded'")}`).all(0) as { detail: string }[]).map((r) => r.detail).join();
+  expect(plan).toContain("USING COVERING INDEX agent_events_turns");
+});
