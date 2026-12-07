@@ -213,7 +213,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       stream.onAbort(() => { off(); wake?.(); });
       while (!stream.aborted) {
         const out: Record<string, MapHook> = {};
-        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null); if (h) out[name] = h; }
+        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null, undefined, undefined, r?.turn?.startedAt ?? null); if (h) out[name] = h; }
         const now = JSON.stringify(out);
         if (now !== said) { said = now; await stream.writeSSE({ event: "hooks", data: JSON.stringify({ now: Date.now(), agents: out }) }); }
         if (Date.now() - beat > 15_000) { beat = Date.now(); await stream.writeSSE({ event: "ping", data: "" }); }

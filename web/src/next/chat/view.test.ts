@@ -24,6 +24,10 @@ describe("header words", () => {
   test("waiting on background work", () => {
     expect(stateWord(agent({ state: "working", waitingOn: "Waiting on 2 shells" }), 23_000)).toEqual({ text: "Waiting on 2 shells", tone: "on", for: "23 s" });
   });
+  test("a message on its way says Working from its click until the service delivers (G568 round 2)", () => {
+    expect(stateWord(agent(), 5_000, null, 1_000)).toEqual({ text: "Working", tone: "on", for: "4 s" });
+    expect(stateWord(agent(), 5_000, null, null).text).toBe("Idle");
+  });
   test("a prompt hook runs before the turn starts: the state says Working, as the activity line says the hook (G567)", () => {
     const hook = { text: "Hook: Prompt triage", since: 1_000, hook: { event: "UserPromptSubmit", names: ["Prompt triage"] } };
     expect(stateWord(agent(), 5_000, hook)).toEqual({ text: "Working", tone: "on", for: "4 s" });
