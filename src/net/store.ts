@@ -17,6 +17,8 @@ export function ensureSchema() {
   `CREATE TABLE IF NOT EXISTS agent_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, v INTEGER NOT NULL, type TEXT NOT NULL,
      schema INTEGER NOT NULL DEFAULT 1, ts INTEGER NOT NULL, source TEXT NOT NULL, corr TEXT, dedup TEXT UNIQUE, data TEXT NOT NULL, UNIQUE (agent_id, v))`,
   "CREATE INDEX IF NOT EXISTS agent_events_agent ON agent_events (agent_id, seq)",
+  // usage.ts reads the finished turns of the last weeks: from this index alone, not by a scan of every event (G587)
+  "CREATE INDEX IF NOT EXISTS agent_events_turns ON agent_events (ts, agent_id, data) WHERE type = 'TurnEnded'",
   "CREATE TABLE IF NOT EXISTS agent_status (agent_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, v INTEGER NOT NULL, json TEXT NOT NULL, updated_at INTEGER NOT NULL)",
   `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_agent TEXT NOT NULL, to_agent TEXT NOT NULL, body TEXT NOT NULL,
      kind TEXT NOT NULL DEFAULT 'info', subject TEXT, reply_to INTEGER, created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER, held_until INTEGER,
