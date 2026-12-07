@@ -3,9 +3,9 @@
 // only http/https/mailto links (every http(s) one a chip, chatLinks.ts), our own code and table wrappers. (2) DOMPurify with a short tag and attribute list.
 // Without a DOM (no DOMPurify) renderMd fails closed to escaped plain text; mdParse is the pure layer the tests cover.
 import DOMPurify from "dompurify";
-import { Marked, Renderer, type Tokens } from "marked";
+import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from "marked";
 import { markers, parseCallout, calloutHtml, codespanKind, esc, pathCode } from "./chatMarkers";
-import { isAvatarSrc, learnKeys, linkChip, splitKeys, withSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
+import { TICKET_MARK, isAvatarSrc, learnKeys, linkChip, splitKeys, ticketChip, withSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
 import { mentionExt, setMentionNames, unmention } from "./agentMention";
 import { splitCell } from "./tableCell";
 export { esc };
@@ -14,7 +14,7 @@ const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
 
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 /** The words of a link as plain text, for a chip's title. A chip marker inside them is the text the agent typed. */
-const plain = (tokens: Tokens.Generic[]): string => tokens.map((t) => (t.tokens ? plain(t.tokens) : t.type.startsWith("cx") ? t.raw : ((t.text as string | undefined) ?? " ").replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ENTITY[e]!))).join("");
+const plain = (tokens: Tokens.Generic[]): string => tokens.map((t) => (t.tokens ? plain(t.tokens) : t.type === "cxTicket" ? (t.key as string) : t.type.startsWith("cx") ? t.raw : ((t.text as string | undefined) ?? " ").replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ENTITY[e]!))).join("");
 
 // Bare ticket keys. They are found in the parsed tree: a text run outside links (code is no text run) is cut at the keys
 // whose project has a known address, and each of those becomes a link like any other.
@@ -31,10 +31,22 @@ function linkKeys(token: Tokens.Generic) {
   if (parts) token.tokens = parts.map((p) => (typeof p === "string" ? text(p) : { type: "link", raw: p.key, href: p.href, title: null, text: p.key, tokens: [text(p.key)] }));
 }
 
+// `:ticket[..]` (chatLinks.ts ticketChip): code is not read for it, and one that names no ticket is drawn as typed
+const TICKET_AT = new RegExp(`^${TICKET_MARK.source}`);
+const ticketExt: TokenizerAndRendererExtension = {
+  name: "cxTicket", level: "inline",
+  start: (s) => s.indexOf(":ticket["),
+  tokenizer(src) {
+    const m = TICKET_AT.exec(src);
+    if (m) return { type: "cxTicket", raw: m[0], tracker: m[1], key: m[2], address: m[3] };
+  },
+  renderer: (t) => ticketChip(t.tracker as string, t.key as string, t.address as string | undefined, keys, metaOf) ?? esc(t.raw),
+};
+
 let inCell = false;
 const marked = new Marked({ gfm: true, breaks: true });
 marked.use(markers);
-marked.use({ extensions: [mentionExt] });
+marked.use({ extensions: [mentionExt, ticketExt] });
 marked.use({
   walkTokens: (token) => linkKeys(token as Tokens.Generic),
   renderer: {
@@ -76,7 +88,10 @@ export function keysOf(src: string, base: KeyMap = {}): KeyMap {
   let hrefs = learnt.get(src);
   if (!hrefs) {
     const found: string[] = [];
-    marked.walkTokens(marked.lexer(src), (t) => { if (t.type === "link") found.push((t as Tokens.Link).href); });
+    marked.walkTokens(marked.lexer(src), (t) => {
+      const href = t.type === "link" ? (t as Tokens.Link).href : t.type === "cxTicket" ? (t as Tokens.Generic).address as string | undefined : undefined;
+      if (href) found.push(href);
+    });
     if (learnt.size >= CACHE_MAX) learnt.delete(learnt.keys().next().value!);
     learnt.set(src, (hrefs = found));
   }

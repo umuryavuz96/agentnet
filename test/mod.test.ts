@@ -317,10 +317,10 @@ test("the how-to note asks for every pull request as its full GitHub link", asyn
   const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
   expect(note).toContain("full GitHub link `https://github.com/<owner>/<repo>/pull/<n>`, never a bare `#n`");
 });
-test("the how-to note asks for a Jira key as a link to its ticket, with a made-up site", async () => {
+test("the how-to note asks for every ticket as a :ticket marker", async () => {
   const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
   const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
-  expect(note).toContain("write its key as a markdown link to it: `[ABC-123](https://example.atlassian.net/browse/ABC-123)`");
+  expect(note).toContain("Write every ticket as `:ticket[<tracker> <KEY>]`; add its https address as a third word when you know it.");
 });
 
 describe("chat guide tool", () => {
