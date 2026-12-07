@@ -164,7 +164,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     <template v-if="row">
       <span v-if="hook !== undefined || blockedOn || pl || doing" :class="['fact', { hooked }]" :data-map="hook !== undefined ? '' : undefined">
         <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
-        <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ shortenAt(pl.text, STEP_MAX - pl.no.length - 1) }}</span>
+        <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fstep fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>
         <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
         <span v-else-if="doing" :key="doing" class="fline fx" :title="doing">{{ shortenAt(doing, STEP_MAX) }}</span>
         <HookAct v-if="hooked" :hook="hooked" />
@@ -281,6 +281,8 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fline{color:color-mix(in srgb,var(--ink) 86%,var(--muted));font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .norow .fline{display:block;color:var(--muted)}
 .fline.bad{color:var(--bad)}
+/* a step text shows up to three lines in full; the clamp only cuts a fourth line */
+.fline.fstep{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
 .s-waiting .fline{color:var(--warn)}
 /* the action line's box. A hook line lies over the card's own line, which stays drawn but unseen, so nothing changes size;
    on the map the box is there without a line too */
