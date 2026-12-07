@@ -50,7 +50,8 @@ import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
 import { prepareConfig, usesOwnDir } from "./agent-config";
 import { showThinking } from "./thinking";
 import { activeStep, addError, briefSteps, cleanSteps, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
-import { artifactPosted, bindArtifact, bindEvidence } from "./artifacts/bind";
+import { artifactPosted, bindArtifact, bindEvidence, prepareEvidence } from "./artifacts/bind";
+import { gitPass } from "./artifacts/kinds";
 import { EVIDENCE_HELP, parseEvidence, verifyEvidence } from "./evidence";
 import { disciplineConfig, gateReason } from "./discipline";
 import { createCheck, listChecks } from "./checks";
@@ -483,10 +484,13 @@ export function agentnetRoutes(api: Hono<Env>) {
   // The checkout this service runs from (G685): its main checkout, also when it runs from a linked worktree. Null outside git.
   let mainCheckout: string | null | undefined;
   r.post("/hello", async (c: Ctx) => {
-    const a = c.get("agent"), b = await body(c), now = Date.now(), prev = get(a.id);
+    const a = c.get("agent"), b = await body(c), before = get(a.id);
+    // tmux answers with the loop free, so this comes first: everything below reads the rows as they are after the wait
+    const pane = before ? await paneAtHello(before, goodPid(b.pid)) : null; // where it runs now (paneOf.ts); kept when none is found
+    if (isRevoked((c.req.header("authorization") ?? "").slice(7).trim())) return problem(c, 401, "Unauthorized", "agentnet: revoked agent token"); // retired during the wait: never back to live
+    const now = Date.now(), prev = get(a.id);
     const session = typeof b.session === "string" ? b.session : null;
     helloFrom(a.id, goodPid(b.pid)); // a restarted agent is back: its mail flows again
-    const pane = prev ? paneAtHello(prev, goodPid(b.pid)) : null; // where it runs now (paneOf.ts); kept when none is found
     const plugin = typeof b.plugin === "string" ? b.plugin.slice(0, 40) : null;
     // A hello that reports another plugin than the row holds is never a duplicate: a session that reloads its plugin says
     // hello again with the same session and pid, and the row must take the version, or the old-plugin banner (pluginStale.ts) never clears.
@@ -550,7 +554,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   });
   // Channel B of the work id (docs/plans/work-id-spec-2026-12-06.md 3.3): a commit, file, test run or picture a tool call of the agent made.
   r.post("/artifacts", async (c: Ctx) => {
-    const out = artifactPosted(c.get("agent").id, await body(c));
+    const out = await artifactPosted(c.get("agent").id, await body(c));
     return "refused" in out ? problem(c, 422, "Unprocessable Content", out.refused) : c.json(out);
   });
   // Claude Code dropped an owner prompt the mod submitted (a stop in the terminal, a hook's refusal): the page shows it as not sent.
@@ -646,16 +650,23 @@ export function agentnetRoutes(api: Hono<Env>) {
     return c.json(planOut(a.id, { ...(chores.length ? { warnings: [`${chores.map((t) => `"${t}"`).join(", ")} ${chores.length > 1 ? "look" : "looks"} like a chore, not an outcome. The report closes the job by itself and reading or committing is part of a step: adjust the plan (one adjust is allowed) or leave it.`] } : {}), ...(trails ? { trails } : {}) }));
   });
   r.post("/steps/done", async (c: Ctx) => { // step_done: close the active step with its proof; the next step becomes active
-    const a = c.get("agent"), b = await body(c), snap = get(a.id), job = snap ? openJob(snap) : null, step = activeStep(job);
-    if (!job || !step) return refuse(c, a, "no-step", job ? "agentnet: no step is open. Every step is closed: send your report (state done) to close the job." : "agentnet: you have no open job with a plan. Set your plan first with mcp__agentnet__plan_set.");
+    const a = c.get("agent"), b = await body(c);
+    const open = () => { const snap = get(a.id), job = snap ? openJob(snap) : null; return { snap, job, step: activeStep(job) }; };
+    const noStep = (job: Job | null) => refuse(c, a, "no-step", job ? "agentnet: no step is open. Every step is closed: send your report (state done) to close the job." : "agentnet: you have no open job with a plan. Set your plan first with mcp__agentnet__plan_set.");
+    const was = open();
+    if (!was.job || !was.step) return noStep(was.job);
     const ev = parseEvidence(b.evidence);
     if ("error" in ev) return refuse(c, a, "evidence", ev.error, 422);
-    if (!ev.length) return refuse(c, a, "evidence", `agentnet: step_done needs proof that step ${job.id}.${step.n} is done. ${EVIDENCE_HELP}.`, 422);
-    const checked = verifyEvidence(ev, { id: a.id, project: snap!.project ?? a.project });
+    if (!ev.length) return refuse(c, a, "evidence", `agentnet: step_done needs proof that step ${was.job.id}.${was.step.n} is done. ${EVIDENCE_HELP}.`, 422);
+    // git answers off the loop; the plan is read again after it, so nothing awaits between that read and the close
+    const git = gitPass(), project = was.snap!.project ?? a.project;
+    const checked = await verifyEvidence(ev, { id: a.id, project }, git), prepared = await prepareEvidence(project, checked, git);
+    const { job, step } = open();
+    if (!job || !step) return noStep(job ?? null);
     const og = stepGate(a.id, job.id, step.n, checked); if (og) return refuse(c, a, "item-needs-proof", og, 422); // ownerAsks.ts: a step of the owner's goal needs proof that checks out
     emit({ agent: a.id, type: "StepClosed", data: { n: step.n, evidence: checked, note: typeof b.note === "string" ? b.note.slice(0, 300) : null }, source: "mcp" }); flush();
     syncLinked(a.id, job.id);
-    bindEvidence(a.id, job.id, step.n, snap!.project ?? a.project, checked); // artifacts.ts: proof binds on the job's goals at birth
+    bindEvidence(a.id, job.id, step.n, project, checked, Date.now(), prepared); // artifacts.ts: proof binds on the job's goals at birth
     const note = hasNoteFields(b) ? noteFor(a, step.text, b) : null, missing = checked.filter((e) => e.ok === false);
     return c.json(planOut(a.id, { closed: `${job.id}.${step.n}`, evidence: checked, ...(missing.length ? { warnings: [`not found: ${missing.map((e) => `${e.kind} ${e.value}`).join("; ")}. It is stored as given and shown as not verified.`] } : {}), ...(note ? { note } : {}) }));
   });
@@ -795,7 +806,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const b = await body(c), id = Number(c.req.param("id")), op = c.req.param("op");
     let out: ReturnType<typeof rootItemLink>;
     if (op === "link") out = rootItemLink(id, String(b.agent ?? ""), Number(b.step));
-    else if (op === "done") { const ev = parseEvidence(b.proof ?? b.evidence); out = "error" in ev ? { error: ev.error, status: 422 } : rootItemDone(id, verifyEvidence(ev, { id: a.id, project: a.project })); }
+    else if (op === "done") { const ev = parseEvidence(b.proof ?? b.evidence); out = "error" in ev ? { error: ev.error, status: 422 } : rootItemDone(id, await verifyEvidence(ev, { id: a.id, project: a.project })); }
     else out = { error: "op is link or done", status: 404 };
     return "error" in out ? ownerErr(c, out) : c.json({ item: out });
   });
