@@ -21,7 +21,7 @@ const store = new Map<string, string>();
 Object.assign(globalThis, {
   EventSource: FakeES,
   document: doc,
-  location: { href: "http://127.0.0.1:3096/", origin: "http://127.0.0.1:3096", assign() {} },
+  location: { href: "http://127.0.0.1:3096/", origin: "http://127.0.0.1:3096", hash: "", assign() {} },
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
   requestAnimationFrame: (fn: (t: number) => void) => { queueMicrotask(() => fn(0)); return 1; },
   cancelAnimationFrame() {},

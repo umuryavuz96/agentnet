@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Brings this (private) repository's committed HEAD to the public repository as a pull request into develop:
-#   scripts/sync-public.sh [--push] [--skip-tests]
-# 1. copy the tracked files, minus scripts/release-exclude.txt, onto develop of the public clone ($AGENTNET_PUBLIC_DIR,
-#    default ~/projects/agentnet-public; cloned once), deletions included, on a branch sync/<date>-<private sha>
-# 2. gitleaks and the private-name grep (patterns in scripts/release-private.txt: git-ignored, one regex per line)
-# 3. typecheck, tests and web check in the public tree, commit as the public repo's last (noreply) author
-# 4. with --push only: push the branch and open the pull request into develop
+# Brings this (private) repository's main to the public repository, one public commit per private first-parent commit:
+#   scripts/sync-public.sh [--push] [--skip-tests] [--from <sha>]
+# 1. start after <last>: --from, else the newest "Private-Commit:" trailer on origin/develop of the public clone
+#    ($AGENTNET_PUBLIC_DIR, default ~/projects/agentnet-public; cloned once) that main contains
+# 2. block when a commit made on the public develop itself is not in main (the copy would revert it)
+# 3. for each commit of <last>..main: copy its tree, minus scripts/release-exclude.txt, deletions included; no public change,
+#    no public commit. gitleaks and the private-name grep (scripts/release-private.txt: git-ignored, one regex per line) run on
+#    each tree and subject. Subject as in private, trailer "Private-Commit: <sha>", author as the public repo's last (noreply)
+# 4. typecheck, tests and web check once, on the last tree
+# 5. with --push only: push sync/<date>-<main sha>, open the pull request into develop, wait for its checks, merge commit
 # No version, tag or build here: a merge into main releases (.github/workflows/release.yml, docs/releasing.md).
 # Without --push nothing leaves this Mac. Every step stops the run at its first failure with one line.
 set -euo pipefail
@@ -13,14 +16,16 @@ set -euo pipefail
 die() { printf '\nsync: FAILED at %s\n' "$*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 
-PUSH=0 TESTS=1
-for a in "$@"; do
-  case "$a" in
+PUSH=0 TESTS=1 FROM=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --push) PUSH=1 ;;
     --skip-tests) TESTS=0 ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
-    *) die "arguments: unknown $a" ;;
+    --from) [ $# -gt 1 ] || die "arguments: --from needs a sha"; FROM=$2; shift ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) die "arguments: unknown $1" ;;
   esac
+  shift
 done
 
 PRIV=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,15 +46,14 @@ cleanup() {
 trap cleanup EXIT
 
 step "preflight"
-for tool in git node bun gh gitleaks tar; do command -v "$tool" > /dev/null || die "preflight: $tool is not on PATH"; done
+for tool in git node bun gh gitleaks tar perl; do command -v "$tool" > /dev/null || die "preflight: $tool is not on PATH"; done
 [ -f "$NAMES" ] || die "preflight: no private-name list at $NAMES (one regex per line, git-ignored)"
 git -C "$PRIV" check-ignore -q "$NAMES" || die "preflight: $NAMES is not git-ignored"
 node "$PRIV/scripts/release-version.mjs" > /dev/null || die "preflight: the version files differ (node scripts/release-version.mjs)"
 [ "$PUSH" = 0 ] || gh auth status > /dev/null 2>&1 || die "preflight: gh is not logged in"
-SHA=$(git -C "$PRIV" rev-parse --short HEAD)
+SHA=$(git -C "$PRIV" rev-parse --short main) || die "preflight: no main branch"
 BRANCH=sync/$(date +%Y-%m-%d)-$SHA
-if [ -n "$(git -C "$PRIV" status --porcelain --untracked-files=no)" ]; then echo "note: uncommitted changes are not synced, only HEAD $SHA"; fi
-echo "private $(git -C "$PRIV" branch --show-current) $SHA $(git -C "$PRIV" log -1 --format=%s)"
+echo "private main $SHA $(git -C "$PRIV" log -1 --format=%s main)"
 
 step "public clone"
 if [ ! -d "$PUB/.git" ]; then
@@ -59,59 +63,141 @@ if [ ! -d "$PUB/.git" ]; then
 fi
 git -C "$PUB" fetch -q --prune origin || die "public clone: git fetch"
 BASE=origin/develop
-git -C "$PUB" rev-parse -q --verify "$BASE" > /dev/null || { BASE=origin/main; echo "note: $REPO has no develop branch yet, the branch starts from main"; }
+git -C "$PUB" rev-parse -q --verify "$BASE" > /dev/null || die "public clone: $REPO has no develop branch"
+
+LAST=$FROM
+if [ -z "$LAST" ]; then
+  while read -r sha; do
+    if [ -n "$sha" ] && git -C "$PRIV" merge-base --is-ancestor "$sha" main 2> /dev/null; then LAST=$sha; break; fi
+  done < <(git -C "$PUB" log --topo-order --format='%(trailers:key=Private-Commit,valueonly)' "$BASE")
+fi
+[ -n "$LAST" ] || die "start: no Private-Commit trailer on $BASE, give --from <last synced private sha>"
+git -C "$PRIV" merge-base --is-ancestor "$LAST" main 2> /dev/null || die "start: $LAST is not a commit of main"
+COMMITS=$(git -C "$PRIV" rev-list --first-parent --reverse "$LAST..main")
+if [ -z "$COMMITS" ]; then echo "nothing to sync: main $SHA is already on $BASE"; exit 0; fi
+echo "$(printf '%s\n' "$COMMITS" | wc -l | tr -d ' ') private commits after $(git -C "$PRIV" rev-parse --short "$LAST")"
+if [ "$PUSH" = 1 ] && git -C "$PUB" for-each-ref --no-merged "$BASE" --format='%(refname)' refs/remotes/origin/sync | grep -q -- "-$SHA\$"; then
+  die "branch: a sync branch for main $SHA is already on the public repository and not merged (see its pull request)"
+fi
+
+step "public changes"
+# a commit made on develop itself (a release, an outside pull request) must be in main, or the copy would revert it
+ANCHOR=$(git -C "$PUB" log --topo-order --no-merges -1 --format=%H --grep='^Private-Commit: ' "$BASE")
+[ -n "$ANCHOR" ] || ANCHOR=$(git -C "$PUB" log --topo-order --no-merges -1 --format=%H --grep='^sync: ' "$BASE")
+MISSING=""
+for c in $(git -C "$PUB" rev-list --no-merges "$BASE" ${ANCHOR:+"^$ANCHOR"}); do
+  [ -z "$(git -C "$PUB" log -1 --format='%(trailers:key=Private-Commit,valueonly)' "$c")" ] || continue
+  while IFS=$'\t' read -r meta path; do
+    read -r _ _ _ blob status <<< "$meta"
+    if [ "$status" = D ]; then
+      git -C "$PRIV" cat-file -e "main:$path" 2> /dev/null || continue
+    else
+      [ -z "$(git -C "$PRIV" log -1 --format=%h --full-history -m --find-object="$blob" main -- "$path" 2> /dev/null)" ] || continue
+    fi
+    MISSING="$MISSING $path"
+  done < <(git -C "$PUB" -c core.quotePath=false diff-tree -r --root --no-renames --no-commit-id --no-abbrev "$c")
+done
+[ -z "$MISSING" ] || die "public changes: on $BASE and not in main, bring them into main first:$MISSING"
+echo "main has every change made on $BASE"
+
 git -C "$PUB" worktree add -q -B "$BRANCH" "$PUBW" "$BASE" || die "public clone: worktree for $BRANCH"
 echo "$BRANCH from $BASE $(git -C "$PUBW" rev-parse --short HEAD)"
 
-step "copy"
+step "commits (gitleaks and private names on each tree and subject)"
 EXCLUDES=()
 while IFS= read -r line; do
   case "$line" in ''|'#'*) continue ;; esac
   EXCLUDES+=(":(exclude,glob)$line" ":(exclude,glob)$line/**")
 done < "$EXCLUDE"
-mkdir -p "$STAGE"
-git -C "$PRIV" archive HEAD -- . "${EXCLUDES[@]}" | tar -x -C "$STAGE" || die "copy: git archive"
-echo "$(find "$STAGE" -type f | wc -l | tr -d ' ') files"
+PATTERNS=$TMP/patterns
+grep -vE '^\s*(#|$)' "$NAMES" > "$PATTERNS" || die "private names: no pattern in $NAMES"
+# AGENTNET_BACKLOG_REPLACE="old=new;old2=new2": for one run over old commits that still hold a name main no longer has.
+# Plain text, case kept, in each staged tree and subject BEFORE the gates. A watcher never sets it.
+replace_in() { # folder
+  [ -n "${AGENTNET_BACKLOG_REPLACE:-}" ] || return 0
+  local pairs pair file
+  IFS=';' read -r -a pairs <<< "$AGENTNET_BACKLOG_REPLACE"
+  for pair in "${pairs[@]}"; do
+    case "$pair" in ?*=*) ;; *) die "replace: AGENTNET_BACKLOG_REPLACE needs old=new pairs, split by ;" ;; esac
+    while IFS= read -r -d '' file; do
+      FROM_TEXT=${pair%%=*} TO_TEXT=${pair#*=} perl -pi -e 's/\Q$ENV{FROM_TEXT}\E/$ENV{TO_TEXT}/g' "$file" || die "replace: $file"
+    done < <(grep -rlIF --null -e "${pair%%=*}" "$1")
+  done
+}
+scan() { # folder (a copy: it changes), what it is
+  if HITS=$(grep -rnIE -f "$PATTERNS" "$1" --exclude=LICENSE); then
+    printf '%s\n' "$HITS" | sed "s#^$1/##" | cut -c1-200 >&2
+    die "private names: $(printf '%s\n' "$HITS" | wc -l | tr -d ' ') lines in $2 match $NAMES (above)"
+  fi
+  if HITS=$(cd "$1" && find . | sed 's#^\./##' | grep -E -f "$PATTERNS"); then
+    printf '%s\n' "$HITS" | cut -c1-200 >&2
+    die "private names: $(printf '%s\n' "$HITS" | wc -l | tr -d ' ') paths in $2 match $NAMES (above)"
+  fi
+  # one reviewed ignore list for every tree: the one of the checkout that runs this script, never the copied tree's own
+  # (an old tree cannot get a later entry). gitleaks reads .gitleaksignore from the folder it runs in.
+  [ ! -f "$1/.gitleaksignore" ] || mv "$1/.gitleaksignore" "$1/.gitleaksignore.tree"
+  [ ! -f "$PRIV/.gitleaksignore" ] || cp "$PRIV/.gitleaksignore" "$1/.gitleaksignore"
+  (cd "$1" && gitleaks detect --no-git -s . --redact --no-banner > "$TMP/gitleaks.log" 2>&1) || { cat "$TMP/gitleaks.log" >&2; die "secrets: gitleaks found something in $2 (above)"; }
+}
+NAME=$(git -C "$PUB" log -1 --format=%an "$BASE") MAIL=$(git -C "$PUB" log -1 --format=%ae "$BASE")
+case "$MAIL" in *@users.noreply.github.com) ;; *) die "public commit: the last public author mail is not a noreply address" ;; esac
+MADE=0 SUBJECT=""
+for c in $COMMITS; do
+  short=$(git -C "$PRIV" rev-parse --short "$c")
+  rm -rf "$STAGE" "$TMP/subject"; mkdir -p "$STAGE" "$TMP/subject"
+  git -C "$PRIV" archive "$c" -- . "${EXCLUDES[@]}" | tar -x -C "$STAGE" || die "copy: git archive $short"
+  replace_in "$STAGE"
+  git -C "$PUBW" rm -rqf --ignore-unmatch . || die "public commit: clear the tracked files"
+  (cd "$STAGE" && tar -cf - .) | tar -x -C "$PUBW" || die "public commit: copy $short"
+  git -C "$PUBW" add -A
+  if git -C "$PUBW" diff --cached --quiet; then echo "$short no public change"; continue; fi
+  git -C "$PRIV" log -1 --format=%s "$c" > "$TMP/subject/subject.txt"
+  replace_in "$TMP/subject"
+  scan "$STAGE" "the tree of $short"
+  scan "$TMP/subject" "the subject of $short"
+  SUBJECT=$(cat "$TMP/subject/subject.txt")
+  git -C "$PUBW" -c user.name="$NAME" -c user.email="$MAIL" commit -q -m "$SUBJECT" -m "Private-Commit: $c" || die "public commit: $short"
+  MADE=$((MADE + 1))
+  echo "$short -> $(git -C "$PUBW" rev-parse --short HEAD) $SUBJECT"
+done
+if [ "$MADE" = 0 ]; then echo "nothing to sync: no public change in these commits"; exit 0; fi
+echo "$MADE public commits, no secrets, no private names ($(wc -l < "$PATTERNS" | tr -d ' ') patterns)"
 
-step "secrets and private names"
-# from inside the folder: gitleaks reads .gitleaksignore from there
-(cd "$STAGE" && gitleaks detect --no-git -s . --redact --no-banner) || die "secrets: gitleaks found something (above)"
-if HITS=$(grep -rnIE -f <(grep -vE '^\s*(#|$)' "$NAMES") "$STAGE" --exclude=LICENSE); then
-  printf '%s\n' "$HITS" | sed "s#^$STAGE/##" | cut -c1-200 >&2
-  die "private names: $(printf '%s\n' "$HITS" | wc -l | tr -d ' ') lines match $NAMES (above)"
-fi
-echo "no private names ($(grep -cvE '^\s*(#|$)' "$NAMES") patterns)"
+step "change against $BASE"
+git -C "$PUBW" diff --stat=160 --no-renames "$BASE" HEAD
+echo "deleted files:"
+git -C "$PUBW" diff --name-status --no-renames --diff-filter=D "$BASE" HEAD
 
-step "public commit"
-git -C "$PUBW" rm -rq --ignore-unmatch . || die "public commit: clear the tracked files"
-(cd "$STAGE" && tar -cf - .) | tar -x -C "$PUBW" || die "public commit: copy"
-git -C "$PUBW" add -A
-if git -C "$PUBW" diff --cached --quiet; then echo "nothing to sync: $BASE already has this tree"; exit 0; fi
-git -C "$PUBW" diff --cached --stat | tail -1
 if [ "$TESTS" = 1 ]; then
-  step "checks in the public tree"
+  step "checks in the last public tree"
+  # RADIUS_AUDIT_URL is unreachable on purpose, as in CI: that audit measures a running app, not this tree
   (cd "$PUBW" && bun install --frozen-lockfile > /dev/null) || die "checks: bun install"
   (cd "$PUBW" && bun run typecheck > /dev/null) || die "checks: typecheck"
-  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 bun test > "$TMP/test.log" 2>&1) || { grep -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
+  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 RADIUS_AUDIT_URL=http://127.0.0.1:1 bun test > "$TMP/test.log" 2>&1) || { grep -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
   tail -5 "$TMP/test.log"
   (cd "$PUBW" && bun run web:check > /dev/null) || die "checks: web:check"
   echo "typecheck, bun test, web:check pass"
 fi
-NAME=$(git -C "$PUB" log -1 --format=%an "$BASE") MAIL=$(git -C "$PUB" log -1 --format=%ae "$BASE")
-case "$MAIL" in *@users.noreply.github.com) ;; *) die "public commit: the last public author mail is not a noreply address" ;; esac
-SUBJECT=$(git -C "$PRIV" log -1 --format=%s)
-git -C "$PUBW" -c user.name="$NAME" -c user.email="$MAIL" commit -q -m "sync: $SUBJECT" || die "public commit"
-echo "public commit $(git -C "$PUBW" rev-parse --short HEAD) on $BRANCH, author noreply"
 
 if [ "$PUSH" = 0 ]; then
   step "stop before the push (no --push)"
-  echo "with --push: git push origin $BRANCH, then gh pr create --base ${BASE#origin/} --head $BRANCH"
-  echo "sync dry run OK: $BRANCH"
+  echo "with --push: git push origin $BRANCH, gh pr create --base develop --head $BRANCH, wait for the checks, merge commit"
+  echo "sync dry run OK: $BRANCH, $MADE commits"
   exit 0
 fi
 
 step "push and pull request"
 git -C "$PUBW" push -q -u origin "$BRANCH" || die "push: $BRANCH"
-gh pr create -R "$REPO" --base "${BASE#origin/}" --head "$BRANCH" --title "sync: $SUBJECT" \
-  --body "Private HEAD $SHA, copied by scripts/sync-public.sh: gitleaks and private-name scan clean, tests pass in the public tree." \
+URL=$(gh pr create -R "$REPO" --base develop --head "$BRANCH" --title "sync: $SUBJECT" \
+  --body "$MADE commits up to private $SHA, copied by scripts/sync-public.sh: gitleaks and private-name scan clean on each commit.") \
   || die "pull request: gh pr create"
+echo "$URL"
+
+step "checks on the pull request, then merge"
+# the checks appear some seconds after the pull request
+for _ in $(seq 30); do
+  case "$(gh pr checks "$BRANCH" -R "$REPO" 2>&1 || true)" in *"no checks reported"*) sleep 10 ;; *) break ;; esac
+done
+gh pr checks "$BRANCH" -R "$REPO" --watch --fail-fast || die "pull request checks: not passed, left open: $URL"
+gh pr merge "$BRANCH" -R "$REPO" --merge || die "merge: gh pr merge, left open: $URL"
+echo "sync OK: $MADE commits on develop, $URL"
