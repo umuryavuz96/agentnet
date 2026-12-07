@@ -7,7 +7,7 @@ import { db } from "../core/db";
 import { dir } from "../core/config";
 import { ensureSchema, live } from "./store";
 import { directorName, isDirector } from "./roles";
-import { listTeams, getTeam, TEAM_ID, NAME_RE } from "./teams";
+import { getTeam, liveAgent, TEAM_ID, NAME_RE } from "./teams";
 import { compactFor, windowTokens } from "./compact";
 import { routeSpawn, type RouteInput, type Routed } from "./autoroute";
 import { wsRoleSoul } from "./workspace";
@@ -83,42 +83,11 @@ export function nextName(role: string, pattern: string): string {
   for (let n = 1; ; n++) { const name = pattern.replace("{role}", role).replace("{n}", String(n)); if (!taken.has(name)) return name; }
 }
 
-/** The project's own archived lead-less team, reopened instead of a numbered new one (agentnet-dev-60, 2026-12-05). The one with the plain id first, else the newest. */
-function archivedOf(project: string, base: string) {
-  const old = listTeams(true).filter((t) => t.state === "archived" && !t.lead && t.project && normPath(t.project) === project);
-  return old.find((t) => t.id === base) ?? old.sort((a, b) => b.created - a.created)[0] ?? null;
-}
-
-function placeTeam(name: string, project: string | null, cfg: PlacementConfig, reasons: string[]): { boss: string; team: TeamPlan | null } {
-  if (!project) { reasons.push("no team: no project given; boss root"); return { boss: "root", team: null }; }
-  if (!cfg.team_by_project) { reasons.push("no team: team-by-project is off; boss root"); return { boss: "root", team: null }; }
-  // A team with a lead was formed on purpose (council, root) for one job: only an explicit --team joins it. Auto-join and
-  // auto-create use the lead-less project teams only, and leave members of led teams alone (designer-1 landed in the hooks
-  // gallery council for an unrelated logo job, 2026-11-09).
-  const teams = listTeams(), led = new Set(teams.filter((t) => t.lead).flatMap((t) => t.members));
-  const joined = teams.find((t) => !t.lead && t.project && normPath(t.project) === project);
-  if (joined) {
-    reasons.push(joined.lead ? `joins team ${joined.id} (same project); boss is its lead ${joined.lead}` : `joins team ${joined.id} (same project); it has no lead, boss root`);
-    return { boss: joined.lead ?? "root", team: { id: joined.id, action: "join", lead: joined.lead, members: [...joined.members, name] } };
-  }
-  const other = live().find((s) => s.name !== name && !isDirector(s) && !led.has(s.name) && s.project && normPath(s.project) === project);
-  if (other) {
-    const base = (basename(project).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") + cfg.team_suffix).slice(0, 40);
-    const old = archivedOf(project, base);
-    if (old) { reasons.push(`reopens team ${old.id}: its archived lead-less team on this project; ${other.name} already works here, no lead, boss root`); return { boss: "root", team: { id: old.id, action: "join", lead: null, members: [other.name, name] } }; }
-    let id = base, k = 2; while (!TEAM_ID.test(id) || getTeam(id)) id = `${base.slice(0, 36)}-${k++}`;
-    // No lead: whoever came first is not automatically fit to lead (a QA audit ended up leading a release job). Both keep
-    // their own boss and share the board; a lead exists only when someone names one (council spawn, root).
-    reasons.push(`new team ${id}: ${other.name} already works on this project; no lead, boss root`);
-    return { boss: "root", team: { id, action: "create", lead: null, members: [other.name, name] } };
-  }
-  // Every agent on a project is in that project's team, even alone: the first one creates it, lead-less.
-  const base = (basename(project).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") + cfg.team_suffix).slice(0, 40);
-  const old = archivedOf(project, base);
-  if (old) { reasons.push(`reopens team ${old.id}: its archived lead-less team on this project; no lead, boss root`); return { boss: "root", team: { id: old.id, action: "join", lead: null, members: [name] } }; }
-  let id = base, k = 2; while (!TEAM_ID.test(id) || getTeam(id)) id = `${base.slice(0, 36)}-${k++}`;
-  reasons.push(`new team ${id}: first agent on this project; no lead, boss root`);
-  return { boss: "root", team: { id, action: "create", lead: null, members: [name] } };
+/** No team is made or joined by project: a team always has a lead, and a project's agents have none to name. Every agent without an
+ *  explicit team hangs from root. A lead-less team of old data is left as it is and no new agent joins it. */
+function placeTeam(project: string | null, reasons: string[]): { boss: string; team: TeamPlan | null } {
+  reasons.push(project ? "no team: a team needs a lead, and none was named; boss root" : "no team: no project given; boss root");
+  return { boss: "root", team: null };
 }
 
 /** The plan. No side effects: nothing is created and the pick scripts do not log. Explicit inputs win and say so in `reasons`. */
@@ -143,19 +112,22 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   if (ws) { soul = ws.id; project = normPath(ws.project); reasons.push(`soul ${ws.id}: workspace soul from run ${ws.run}`, `project ${project}: the soul's repo`); }
   let boss: string, team: TeamPlan | null;
   if (i.team) {
-    const t = getTeam(i.team), lead = t?.lead && t.members.includes(t.lead) ? t.lead : null; // a lead that left (despawned) leads nobody
-    if (t) team = { id: t.id, action: "join", lead, members: [...t.members, name] };
-    else if (TEAM_ID.test(i.team)) {
-      // An explicit team that does not exist yet is created by this spawn (council and job teams are named at spawn time). A boss that is not
-      // root leads it; with root as boss it stays lead-less. An id that cannot be a team id (an old agmsg team name) is still ignored.
-      const bossName = i.boss && i.boss !== directorName() && NAME_RE.test(i.boss) ? i.boss : null;
-      team = { id: i.team, action: "create", lead: bossName, members: [...(bossName ? [bossName] : []), name] };
-    } else team = null;
+    const t = getTeam(i.team);
+    // A team is joined only through a lead that is live (or is this agent: a lead joins its own team as it starts). A lead that left (despawned) leads nobody.
+    const lead = t?.lead && t.members.includes(t.lead) && (t.lead === name || liveAgent(t.lead)) ? t.lead : null;
+    // An explicit team that does not exist yet is created by this spawn (council and job teams are named at spawn time) when a boss that is not
+    // root can lead it. With root as boss nobody can lead it, so no team is made. An id that cannot be a team id (an old agmsg team name) is ignored.
+    const bossName = i.boss && i.boss !== directorName() && NAME_RE.test(i.boss) ? i.boss : null;
+    let why = "";
+    if (t) { team = lead ? { id: t.id, action: "join", lead, members: [...t.members, name] } : null; if (!lead) why = `; ignored: it has no live lead`; }
+    else if (!TEAM_ID.test(i.team)) { team = null; why = " (not a valid team id, ignored)"; }
+    else if (bossName) { team = { id: i.team, action: "create", lead: bossName, members: [bossName, name] }; why = `; new team, lead ${bossName}`; }
+    else { team = null; why = "; not made: a team needs a lead and boss root cannot lead it"; }
     boss = i.boss ?? lead ?? "root";
-    reasons.push(`team ${i.team}: explicit${t ? "" : team ? `; new team, ${team.lead ? `lead ${team.lead}` : "no lead"}` : " (not a valid team id, ignored)"}`);
+    reasons.push(`team ${i.team}: explicit${why}`);
     if (i.boss) reasons.push(`boss ${i.boss}: explicit`);
   } else {
-    const p = placeTeam(name, project, cfg, reasons);
+    const p = placeTeam(project, reasons);
     team = p.team; boss = i.boss ?? p.boss;
     if (i.boss) reasons.push(`boss ${i.boss}: explicit`);
   }

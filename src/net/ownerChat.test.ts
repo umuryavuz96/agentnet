@@ -277,6 +277,27 @@ describe("a dropped send", () => {
   });
 });
 
+describe("history across a compact boundary", () => {
+  // Claude Code writes the /compact as a system line with parentUuid null, then a summary line; the turns before it stay in the file
+  const f = join(dir, "hist-compact.jsonl");
+  const say = (id: string, text: string) => JSON.stringify({ type: "assistant", uuid: id, timestamp: "2026-12-06T08:00:00Z", message: { content: [{ type: "text", text }] } }) + "\n";
+  const lines = [
+    ...Array.from({ length: 30 }, (_, i) => say(`pre${i}`, `before the compact ${i} ${"x".repeat(2000)}`)),
+    JSON.stringify({ type: "system", subtype: "compact_boundary", uuid: "cb1", parentUuid: null, timestamp: "2026-12-06T08:30:00Z" }) + "\n",
+    JSON.stringify({ type: "user", uuid: "sum1", isCompactSummary: true, timestamp: "2026-12-06T08:30:01Z", message: { role: "user", content: "summary" } }) + "\n",
+    ...Array.from({ length: 5 }, (_, i) => say(`post${i}`, `after the compact ${i}`)),
+  ];
+  writeFileSync(f, lines.join(""));
+  test("a page that starts after the boundary reaches the turns before it", () => {
+    const cache = new Map();
+    const a = oc.historyPage(cache, f, "root", "post0:0", 20, 8_000);
+    expect(a.items.map((i) => i.id)).toContain("cb1");
+    expect(a.items.some((i) => i.id.startsWith("pre"))).toBe(true);
+    const all = oc.historyPage(cache, f, "root", "post4:0", 100, 8_000);
+    expect(all.items.map((i) => i.id)).toEqual([...Array.from({ length: 30 }, (_, i) => `pre${i}:0`), "cb1", ...Array.from({ length: 4 }, (_, i) => `post${i}:0`)]);
+  });
+});
+
 describe("history page reads a window of the transcript, never the whole file", () => {
   const f = join(dir, "hist-win.jsonl");
   // 400 replies of about 1 kB each: a 40 kB window holds about 40 of them

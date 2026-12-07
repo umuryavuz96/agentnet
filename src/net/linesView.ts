@@ -4,7 +4,7 @@
 import type { Hono } from "hono";
 import { problem, type Env } from "../core/http";
 import { audit } from "../core/logger";
-import { activateLine, allLines, allProofsOf, bodyOf, ewma, forkLine, linesOn, readLine, retireLine, rewardOf, versionsOf, type LineJson } from "./lines";
+import { activateLine, allLines, ewma, forkLine, linesOn, readLine, retireLine, rewardOf, type LineJson } from "./lines";
 import { approveProposal, listProposals, proposalsOf, rejectProposal } from "./proposals";
 import { bad, body } from "./routes";
 import { scoreDb } from "./scores";
@@ -37,16 +37,13 @@ function picksFor(line: string, role: string, n = 50): PickView[] {
   return out;
 }
 
-/** A line's detail. `root`: every proof row (rejected claims with their reason); otherwise only verified proofs. */
+/** A line's detail: the line file, the reward series, its picks, and (root only) the proposals. */
 export function lineDetail(line: string, root: boolean) {
   const json = readLine(line); if (!json) return null;
-  const versions = versionsOf(line).map((v) => { const u = bodyOf(v); return { version: v.version, parentVersion: v.parent_version, gen: v.born_gen, status: v.status, text: u.text, scope: u.scope, check: u.check, reward: v.reward, adherence: v.adherence == null ? null : v.adherence === 1, baseline: v.baseline, lesson: v.lesson, created: v.created, settledAt: v.settled_at }; });
   const rewards: number[] = [];
   const baselineSeries = jobsOfLine(line).map((j) => { const r = rewardOf(j); rewards.push(r); return { gen: j.gen, job: j.job_id, at: j.closed_at, reward: r, baseline: r2(ewma(rewards)) }; });
-  // root: every proof row as stored (rejected claims, their reason and tool_use_id); others: verified proofs only, no claim details
-  const proofs = root ? allProofsOf(line) : allProofsOf(line).filter((p) => p.status === "verified").map((p) => ({ id: p.id, gen: p.gen, source: p.source, status: p.status, evidence: p.evidence, at: p.at }));
   // proposals are root fields (they carry what an agent asked for); the files list holds paths and sizes only
-  return { name: line, line: json, versions, baselineSeries, proofs, picks: picksFor(line, json.role), ...(root ? { proposals: proposalsOf(line) } : {}) };
+  return { name: line, line: json, baselineSeries, picks: picksFor(line, json.role), ...(root ? { proposals: proposalsOf(line) } : {}) };
 }
 
 /** Panel routes: GET list and detail, proposals; POST approve/reject and retire/fork/activate (root-only by the /agentnet-panel/ prefix). */

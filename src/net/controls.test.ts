@@ -183,8 +183,8 @@ describe("routes", () => {
   });
   test("Close: the last live member leaving archives its team, a team with a live member stays open", async () => {
     const { createTeam, getTeam } = await import("./teams");
-    createTeam({ id: "ctl-team", name: "ctl-team", members: ["ctl-agent"] });
-    createTeam({ id: "ctl-shared", name: "ctl-shared", members: ["ctl-agent", "lead-1"] });
+    createTeam({ id: "ctl-team", name: "ctl-team", lead: "ctl-agent" });
+    createTeam({ id: "ctl-shared", name: "ctl-shared", lead: "lead-1", members: ["ctl-agent"] });
     const r = (await (await req("POST", "/despawn")).json()) as { teams_archived?: string[] };
     expect(r.teams_archived).toEqual(["ctl-team"]);
     expect(getTeam("ctl-team")!.state).toBe("archived"); expect(getTeam("ctl-shared")!.state).toBe("active");

@@ -14,6 +14,7 @@ import { parsePlan, savePlan, latestPlan } from "./graph";
 import { overview, pictureById, putVersion, setMembership } from "./pictures";
 import { markVision } from "./picturesRoutes";
 import { noteFrames } from "./designNotes";
+import { linkObjects } from "./objects";
 import { Refused, emitWork } from "./status";
 import { addAnchor, workById, workFolder } from "./store";
 import { tabsFor } from "./views";
@@ -27,6 +28,7 @@ export interface LinkAnswer {
   work: number; tabs: string[];
   design?: { frames: { id: number; name: string; state: string }[]; added: number; removed: number; reading: string[]; failed: { frame: string; why: string }[]; shows: string };
   code?: { rev: number; approved: boolean; shows: string };
+  objects?: ReturnType<typeof linkObjects>;
   next: string;
 }
 interface Who { id: string; name: string; project?: string | null }
@@ -114,14 +116,14 @@ export function designLine(workId: number, reading: number): string {
   return `Design tab: ${parts.join(", ")}`;
 }
 
-/** work_draft {op: "link", id, design?: {add?, remove?}, plan?}. Only an agent whose chat is attached to the work may link. */
+/** work_draft {op: "link", id, design?: {add?, remove?}, plan?, objects?}. Only an agent whose chat is attached to the work may link. */
 export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK_WAIT_MS): Promise<LinkAnswer> {
   const w = workById(Number(b.id));
   if (!w) throw new Refused("no such work", 404);
   if (!db().query("SELECT 1 FROM work_chats WHERE work_id = ? AND agent_id = ?").get(w.id, who.id)) throw new Refused("your chat is not attached to this work: track it first (op track)", 403);
   const d = (b.design && typeof b.design === "object" ? b.design : {}) as Record<string, unknown>;
   const add = list(d.add, "design.add"), remove = list(d.remove, "design.remove");
-  if (!add.length && !remove.length && b.plan === undefined) throw new Refused("link: give design.add, design.remove or plan", 400);
+  if (!add.length && !remove.length && b.plan === undefined && b.objects === undefined) throw new Refused("link: give design.add, design.remove, plan or objects", 400);
   const plan = b.plan === undefined ? null : parsePlan(b.plan);
   if (typeof plan === "string") throw new Refused(`plan: ${plan.replace(/^graph\./, "")}`, 400);
   const project = workFolder(w.id) ?? w.project ?? who.project ?? null, out: LinkAnswer = { work: w.id, tabs: [], next: "" };
@@ -149,6 +151,8 @@ export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK
     out.code = { rev, approved: !!row.approvedAt, shows: `Code tab: plan rev ${rev} with ${plural(plan.nodes.length, "part")}; the owner sees "Waiting for your OK" and an Approve plan button. Code after the approval` };
     emitWork(w.id, ["graph"], sourcesFor(project));
   }
+  // the Objects tab: each element of a frame mapped to the object field behind it; checked against the frames as they are now
+  if (b.objects !== undefined) out.objects = linkObjects(w.id, b.objects, who.name);
   out.tabs = tabsFor(sourcesFor(project)).map((t) => t.id);
   out.next = out.design?.failed.length ? "Tell the owner which frames failed and why, in one line. Reply with one line, not the frame list." : "Reply with one line. Do not paste the frames or the plan.";
   return out;

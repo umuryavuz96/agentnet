@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HomeQuestion } from "../../../works/home";
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { homeSections, firstUse, sectionTone, earlierSum, endWord, byMonth, draftFoot, whenWord, CAPS } = await import("../../../works/home");
+const { homeSections, firstUse, sectionTone, earlierSum, endWord, byMonth, draftFoot, whenWord, CAPS, reviewsOfChat } = await import("../../../works/home");
 
 const head = (id: number, kind: string, status: string, statusAt = id) => ({ id, kind, title: "W" + id, agent: "root", chats: [{ agent: "root" }], status, statusBy: "agent", statusReason: null, statusAt, rev: 1, parent: null, needsOwner: false, chip: { label: "W" + id, questions: 0, percent: null }, run: null, hint: { tool: null, link: null, anchor: null } }) as never;
 const q = (n: number): HomeQuestion => ({ key: "q" + n, text: "Which one?", agent: "root", kind: "choice", at: n });
@@ -22,6 +22,25 @@ describe("home", () => {
     expect(v).toContain('class="sk-w"');           // a tracked work is a peer block: mark, title, status, its own bar
     expect(v).toContain('class="sk-r two"');       // a draft: logo, title, status word
     expect(v).toContain('fold="shut"');            // Earlier is a folded strip
+  });
+  test("reviews (owner 11947): listed in their own tile from the Reviews queue, once, not again under Drafts", () => {
+    const card = (id: number, agent: string) => ({ id, agent, title: "R" + id, risk: "high", unsure: 1, repo: "acme/api", number: id, preparing: null }) as never;
+    const heads = [head(1, "tracked", "open"), head(2, "review", "waiting"), head(3, "text", "waiting")];
+    const s = homeSections({ heads, questions: [], reviews: [card(2, "root"), card(4, "reviewer")] });
+    expect(s.map((x) => x.id)).toEqual(["tracked", "reviews", "drafts", "questions"]);
+    expect(s.find((x) => x.id === "reviews")!.all.map((c) => (c as { id: number }).id)).toEqual([2, 4]);
+    expect(s.find((x) => x.id === "drafts")!.all.map((h) => (h as { id: number }).id)).toEqual([3]);
+    // no review waits: no tile, the home is as before
+    expect(homeSections({ heads: [head(1, "tracked", "open")], questions: [] }).map((x) => x.id)).toEqual(["tracked", "drafts", "questions"]);
+    // the director's chat lists every agent's review; another chat its own
+    const all = [card(2, "root"), card(4, "reviewer")];
+    expect(reviewsOfChat(all, "root", true).map((c) => c.id)).toEqual([2, 4]);
+    expect(reviewsOfChat(all, "reviewer", false).map((c) => c.id)).toEqual([4]);
+    // no chat on screen (the Agents map): the owner's own Sidekick lists every review, as the director's chat does
+    expect(reviewsOfChat(all, null, false).map((c) => c.id)).toEqual([2, 4]);
+    const v = vue();
+    expect(v).toContain('data-section="reviews"');
+    expect(v).toContain("openWork(c.id)");
   });
   test("first use", () => {
     expect(firstUse(homeSections({ heads: [], questions: [] }))).toBe(true);

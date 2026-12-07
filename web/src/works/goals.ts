@@ -1,0 +1,79 @@
+// Owner goals as works (owner, Telegram voice 12073): every goal the owner asked is listed on the Works page next to the
+// tracked works, and opens read-only in the Sidekick panel under the address value `g<n>`. The service builds both
+// answers (src/net/asksPanel.ts, goal-works routes); this file reads them and keeps them for the page.
+import { reactive } from "vue";
+import { api } from "../ui/api";
+import { matchWork, stateCounts, WORK_STATES, type WorkFilter, type WorkView } from "./view";
+import type { ChainMsg, DesignPic, GoalContext, GoalSummary, ProofRef } from "../../../src/net/ownerContext";
+import type { GoalRow as GoalRowDb, OwnerFile } from "../../../src/net/ownerAsks";
+
+type Api = typeof api;
+export type GoalStatus = GoalRowDb["status"];
+export type GoalRow = GoalSummary;
+type Url = { url?: string };
+/** one goal whole, as the panel route answers it: pictures carry a panel url */
+export type GoalDetail = Omit<GoalContext, "owner" | "designs" | "shots"> & { owner: (Omit<ChainMsg, "files"> & { files: (OwnerFile & Url)[] })[]; designs: (DesignPic & Url)[]; shots: (ProofRef & Url)[] };
+
+export const goals = reactive({
+  /** null until the first read; false when the service has no goal-works route */
+  enabled: null as boolean | null,
+  list: [] as GoalRow[],
+  detail: {} as Record<number, GoalDetail>,
+});
+
+/** The panel's address value for goal `id`: `g12`. A work id stays a plain number. */
+export const goalKey = (id: number): string => `g${id}`;
+export const goalOfKey = (key: string | null): number | null => { const m = /^g(\d+)$/.exec(key ?? ""); return m ? Number(m[1]) : null; };
+/** A goal sits in the Works page's state groups: open, doing and stuck are active; done and dropped are done. */
+export const goalState = (s: string): WorkView["state"] => (s === "done" || s === "dropped" ? "done" : "active");
+/** One row of the Works list: a tracked work, or a goal (an untracked work). */
+export type ListRow = { kind: "work"; w: WorkView } | { kind: "goal"; g: GoalRow };
+const rowAt = (r: ListRow): number => (r.kind === "goal" ? r.g.updated_at : r.w.state === "done" ? r.w.doneAt ?? r.w.updatedAt : r.w.updatedAt);
+const rowState = (r: ListRow): WorkView["state"] => (r.kind === "goal" ? goalState(r.g.status) : r.w.state);
+/** A goal matches the search by its title, the owner's words or G<n>, any case. */
+const matchGoal = (g: GoalRow, q: string): boolean => {
+  const t = q.trim().toLowerCase();
+  return !t || g.title.toLowerCase().includes(t) || g.text.toLowerCase().includes(t) || `g${g.id}` === t;
+};
+/** The Works list: works and goals in the same Active / Paused / Done groups, pinned works first, then the last change first. */
+export function workRows(ws: readonly WorkView[], gs: readonly GoalRow[], q: string, f: WorkFilter): { id: WorkView["state"]; label: string; list: ListRow[] }[] {
+  // a ticket is a child row under its work (ticketRows), not a row of its own; a ticket whose work is not listed stays a row
+  const ids = new Set(gs.map((g) => g.id));
+  const top = (g: GoalRow) => g.parent_id == null || !ids.has(g.parent_id);
+  const rows: ListRow[] = [...ws.filter((w) => matchWork(w, q)).map((w) => ({ kind: "work" as const, w })),
+    ...gs.filter((g) => top(g) && (matchGoal(g, q) || gs.some((t) => t.parent_id === g.id && matchGoal(t, q)))).map((g) => ({ kind: "goal" as const, g }))];
+  const pinned = (r: ListRow) => Number(r.kind === "work" && r.w.state !== "done" && r.w.pinned);
+  rows.sort((a, b) => pinned(b) - pinned(a) || rowAt(b) - rowAt(a));
+  return WORK_STATES.filter((s) => f === "all" || f === s).map((s) => ({ id: s, label: s[0]!.toUpperCase() + s.slice(1), list: rows.filter((r) => rowState(r) === s) }));
+}
+/** The tickets of a goal row (lead-layer spec 4), oldest first: each one a child row under it. */
+export const ticketRows = (r: ListRow, gs: readonly GoalRow[]): GoalRow[] => (r.kind === "goal" && r.g.tickets ? gs.filter((t) => t.parent_id === r.g.id).sort((a, b) => a.id - b.id) : []);
+/** The row's id, first on the row as plain text: W<n> for a tracked work, G<n> for a goal. */
+export const rowId = (r: ListRow): string => (r.kind === "goal" ? `G${r.g.id}` : `W${r.w.id}`);
+/** The agents who worked on the row: a work's chats, a goal's linked jobs (newest first), each name once. */
+export const rowAgents = (r: ListRow): string[] => [...new Set(r.kind === "goal" ? (r.g.agents?.length ? r.g.agents.map((a) => a.name) : r.g.jobs.map((j) => j.agent).reverse()) : r.w.chats.map((c) => c.agent))];
+/** The count of each state over works and goals together. */
+export const rowCounts = (ws: readonly WorkView[], gs: readonly GoalRow[]): Record<WorkView["state"], number> => {
+  const c = stateCounts(ws); for (const g of gs) c[goalState(g.status)]++; return c;
+};
+
+let reading: Promise<void> | null = null;
+/** Reads every goal, page by page. One read at a time. */
+export function loadGoals(get: Api = api): Promise<void> {
+  return (reading ??= (async () => {
+    try {
+      const all: GoalRow[] = [];
+      let cursor: string | null = null;
+      do {
+        const r: { goals: GoalRow[]; next_cursor: string | null } = await get(`v1/panel/goal-works?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        all.push(...r.goals); cursor = r.next_cursor;
+      } while (cursor);
+      goals.list = all; goals.enabled = true;
+    } catch { if (goals.enabled === null) goals.enabled = false; }
+  })().finally(() => { reading = null; }));
+}
+
+/** Reads one goal's parts. Answers false when the read failed. */
+export async function loadGoal(id: number, get: Api = api): Promise<boolean> {
+  try { goals.detail[id] = await get<GoalDetail>(`v1/panel/goal-works/${id}`); return true; } catch { return false; }
+}

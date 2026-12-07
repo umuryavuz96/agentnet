@@ -10,9 +10,9 @@ const STATE = "agentnet:menu-state";
 /** The pages in sidebar order (web/src/next/shell/nav.ts; menu.test.js holds the two together). The first nine have
  *  ⌘1 to ⌘9, as the page's own shortcuts do (web/src/next/shell/keys.ts). */
 const PAGES = [
-  ["agents", "Agents"], ["activity", "Activity"], ["search", "Search"],
+  ["reviews", "Reviews"], ["agents", "Agents"], ["activity", "Activity"], ["search", "Search"],
   ["usage", "Usage"], ["scores", "Scores"], ["trails", "Trails"], ["lines", "Lines"], ["evals", "Evals"],
-  ["hooks", "Hooks"], ["routing", "Routing"], ["brains", "Brains"], ["settings", "Settings"],
+  ["hooks", "Hooks"], ["routing", "Routing"], ["brains", "Brains"], ["library", "Library"], ["settings", "Settings"],
 ];
 
 const sep = () => ({ type: "separator" });

@@ -7,7 +7,7 @@ import { audit } from "../core/logger";
 import { flush, ensureSchema } from "./store";
 import { ADMIN, BODY_MAX, body, bad, enqueueMessage, kindOf, nameMap, releaseBoss, resolveTo, subjectOf, syncBosses, type Ctx } from "./routes";
 import { isDirector } from "./roles";
-import { addMember, addTeamTask, archiveTeam, createTeam, getTeam, getTeamTask, isMember, listTeams, memberBosses, removeMember, setTeamTask, teamTasks, updateTeam, goalError, NAME_RE, type Team } from "./teams";
+import { addMember, addTeamTask, archiveTeam, createTeam, getTeam, getTeamTask, isMember, listTeams, memberBosses, removeMember, setTeamTask, teamTasks, updateTeam, goalError, liveAgent, LEAD_MSG, NAME_RE, type Team } from "./teams";
 
 type A = Parameters<typeof enqueueMessage>[0];
 const CHANNEL_KEEP = 80;
@@ -49,8 +49,11 @@ export function teamRoutes(r: Hono<Env>, actorOf: (c: Context) => A, base = "/te
     const no = guardRoot(c); if (no) return no;
     const b = await body(c);
     const ge = goalError(b.goal); if (ge) return bad(c, ge);
+    const lead = typeof b.lead === "string" ? b.lead : "";
+    if (!lead) return bad(c, LEAD_MSG);
+    if (!liveAgent(lead)) return bad(c, `lead ${lead} is not a live agent`);
     try {
-      const t = createTeam({ name: String(b.name ?? ""), goal: typeof b.goal === "string" ? b.goal : undefined, lead: typeof b.lead === "string" && b.lead ? b.lead : undefined, project: typeof b.project === "string" ? b.project : undefined, members: names(b.members), id: typeof b.id === "string" && b.id ? b.id : undefined });
+      const t = createTeam({ name: String(b.name ?? ""), goal: typeof b.goal === "string" ? b.goal : undefined, lead, project: typeof b.project === "string" ? b.project : undefined, members: names(b.members), id: typeof b.id === "string" && b.id ? b.id : undefined, parent: typeof b.parent === "string" && b.parent ? b.parent : undefined });
       syncBosses(t.id);
       audit(`agent:${actorOf(c).name}`, "agentnet.team-create", t.id, "ok", c.get("trace")); return c.json(detail(t), 201);
     } catch (e) { return bad(c, (e as Error).message); }

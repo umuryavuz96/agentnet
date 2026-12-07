@@ -1,18 +1,20 @@
 // The Sidekick home of a chat (docs/plans/sidekick-architecture.md 15.10; design page 10 "Home"): fixed tiles in a fixed order,
 // each with a cap and "+N more". Pure: the view passes in what the stores hold, so the rules are tested without a page.
 import type { WorkHead } from "../../../src/net/works/api";
+import type { ReviewCard } from "../../../src/net/works/reviews";
 import { ended, isDraftHead } from "./store";
 import { statusWord } from "./view";
 
 /** A question waiting on the owner: a `choices` block of the chat, or an owner check an agent asked. */
 export interface HomeQuestion { key: string; text: string; agent: string; kind: "choice" | "check"; at: number }
-export type SectionId = "tracked" | "drafts" | "questions" | "earlier";
+export type SectionId = "tracked" | "reviews" | "drafts" | "questions" | "earlier";
 export interface HomeSection<T = unknown> { id: SectionId; label: string; /** the rows under the cap */ items: T[]; /** every row ("+N more" opens them in place) */ all: T[]; total: number; /** "+1 more", "All 23": the words under the rows, when over the cap */ more: string | null }
-export interface HomeInput { heads: readonly WorkHead[]; questions: readonly HomeQuestion[] }
+/** `reviews`: the Reviews queue's rows for this chat (reviewsOfChat), in the queue's order (risk first, then oldest). */
+export interface HomeInput { heads: readonly WorkHead[]; questions: readonly HomeQuestion[]; reviews?: readonly Pick<ReviewCard, "id" | "agent">[] }
 
 /** How many rows a tile shows before its "+N more" (page 10 "Home": two drafts, the newest question, five earlier). */
-export const CAPS: Record<SectionId, number> = { tracked: 3, drafts: 2, questions: 1, earlier: 5 };
-const LABELS: Record<SectionId, string> = { tracked: "Tracked works", drafts: "Drafts", questions: "Questions", earlier: "Earlier" };
+export const CAPS: Record<SectionId, number> = { tracked: 3, reviews: 3, drafts: 2, questions: 1, earlier: 5 };
+const LABELS: Record<SectionId, string> = { tracked: "Tracked works", reviews: "Reviews", drafts: "Drafts", questions: "Questions", earlier: "Earlier" };
 
 function section(id: SectionId, all: readonly unknown[]): HomeSection {
   const cap = CAPS[id], over = all.length - cap;
@@ -24,12 +26,20 @@ function section(id: SectionId, all: readonly unknown[]): HomeSection {
  *  from here"). */
 export function homeSections(i: HomeInput): HomeSection[] {
   const live = i.heads.filter((h) => !ended(h)), done = i.heads.filter((h) => ended(h)).sort((a, b) => b.statusAt - a.statusAt);
+  // a review waiting on the owner is listed once, in Reviews (owner 11947); a review the queue does not list (sent back) is no one's call
+  const reviews = i.reviews ?? [];
   const s = [
     section("tracked", live.filter((h) => !isDraftHead(h)).sort((a, b) => a.id - b.id)),
-    section("drafts", live.filter((h) => isDraftHead(h)).sort((a, b) => b.id - a.id)),
+    ...(reviews.length ? [section("reviews", reviews)] : []),
+    section("drafts", live.filter((h) => isDraftHead(h) && h.kind !== "review").sort((a, b) => b.id - a.id)),
     section("questions", [...i.questions].sort((a, b) => b.at - a.at)),
   ];
   return done.length ? [...s, section("earlier", done)] : s;
+}
+/** The reviews a home lists: every agent's in the director's chat (as with owner checks) and with no chat on screen (the owner's
+ *  own Sidekick, beside a page), else the chat agent's own. */
+export function reviewsOfChat<T extends Pick<ReviewCard, "agent">>(items: readonly T[], agent: string | null, director: boolean): T[] {
+  return !agent || director ? [...items] : items.filter((c) => c.agent === agent);
 }
 /** Nothing tracked yet: the anchor tile asks the chat's agent to track its work (page 10 "First use"). */
 export const firstUse = (s: readonly HomeSection[]) => (s.find((x) => x.id === "tracked")?.total ?? 0) === 0;
@@ -42,7 +52,7 @@ export const sidekickBadge = (chips: number, questions: number): number => chips
  *  stuck; questions amber when one waits; drafts and earlier none. */
 export function sectionTone(id: SectionId, f: { total: number; stuck: boolean }): "green" | "amber" | "red" | null {
   if (id === "tracked") return f.stuck ? "red" : "green";
-  if (id === "questions") return f.total ? "amber" : null;
+  if (id === "questions" || id === "reviews") return f.total ? "amber" : null;
   return null;
 }
 /** What an empty tile says (page 10 "First use"). */

@@ -190,3 +190,28 @@ export function metricsRoute(api: Hono<Env>) {
     return c.json(metricsReport(unit, Number.isInteger(w) && w >= 1 && w <= 26 ? w : 8));
   });
 }
+
+/** The lead layer's weekly line (lead-layer spec 6 job 5, Appendix A queries A1, A9, A10) over spawns, goals and jobs since `since`.
+ *  A1 counts spawns whose boss row is a lead (lead = 1), not a name; spawned_by not the director is shown too (A3). */
+export interface LeadsReport { since: number; a1: { spawned: number; under_lead: number; share: number; by_lead: number }; a9: { done: number; median_h: number | null }; a10: { closed: number; graded: number; rework: number; rework_pct: number; mean_grade: number | null } }
+export function leadsReport(since: number, now = Date.now()): LeadsReport {
+  const one = <T>(sql: string, ...p: number[]) => db().query(sql).get(...p) as T;
+  const a1 = one<{ n: number; lead: number | null; by: number | null }>(`SELECT COUNT(*) AS n,
+    SUM(EXISTS (SELECT 1 FROM agents l WHERE l.name = a.boss AND l.lead = 1)) AS lead,
+    SUM(EXISTS (SELECT 1 FROM agents l WHERE l.name = a.spawned_by AND l.lead = 1)) AS by
+    FROM agents a WHERE origin = 'spawned' AND spawned_at > ? AND spawned_at <= ?`, since, now);
+  const hours = (db().query("SELECT (done_at - created_at) / 3600000.0 AS h FROM owner_goals WHERE status = 'done' AND done_at IS NOT NULL AND created_at > ? AND created_at <= ? ORDER BY h").all(since, now) as { h: number }[]).map((r) => r.h);
+  const mid = hours.length ? (hours.length % 2 ? hours[(hours.length - 1) / 2]! : (hours[hours.length / 2 - 1]! + hours[hours.length / 2]!) / 2) : null;
+  const j = scoreDb().query("SELECT COUNT(*) AS n, SUM(grade IS NOT NULL) AS g, SUM(rework > 0) AS rw, AVG(grade) AS avg FROM job_scores WHERE closed_at > ? AND closed_at <= ?").get(since, now) as { n: number; g: number | null; rw: number | null; avg: number | null };
+  const r1 = (x: number) => Math.round(x * 10) / 10, r2 = (x: number) => Math.round(x * 100) / 100;
+  return { since,
+    a1: { spawned: a1.n, under_lead: a1.lead ?? 0, share: a1.n ? r1((100 * (a1.lead ?? 0)) / a1.n) : 0, by_lead: a1.by ?? 0 },
+    a9: { done: hours.length, median_h: mid == null ? null : r2(mid) },
+    a10: { closed: j.n, graded: j.g ?? 0, rework: j.rw ?? 0, rework_pct: j.n ? r1((100 * (j.rw ?? 0)) / j.n) : 0, mean_grade: j.avg == null ? null : r2(j.avg) } };
+}
+export function formatLeads(r: LeadsReport): string {
+  return [`Lead layer since ${new Date(r.since).toISOString().slice(0, 16).replace("T", " ")} UTC (targets: lead-layer spec 6 job 5)`,
+    `A1  spawns under a lead: ${r.a1.under_lead} of ${r.a1.spawned} (${r.a1.share} %), spawned by a lead: ${r.a1.by_lead}   target >= 60 % on the led product`,
+    `A9  median time to done: ${r.a9.median_h ?? "-"} h over ${r.a9.done} done goals   target <= 1.2 h`,
+    `A10 rework: ${r.a10.rework} of ${r.a10.closed} closed jobs (${r.a10.rework_pct} %), ${r.a10.graded} graded, mean grade ${r.a10.mean_grade ?? "-"}   target <= 5.0 %`].join("\n");
+}

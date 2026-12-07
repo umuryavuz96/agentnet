@@ -24,7 +24,7 @@ export const agentnetCall = (it: FeedItem): string | null => (it.kind === "step"
 
 const NAMES: Record<string, string> = {
   inbox: "Read the inbox", plan_set: "Set the plan", step_add: "Added a step", step_drop: "Dropped a step", trail_search: "Searched past work",
-  self_upgrade: "Proposed an upgrade", upgrade_proof: "Proved the upgrade", ask_owner_check: "Asked the owner to check", team_tasks: "Team board",
+  ask_owner_check: "Asked the owner to check", team_tasks: "Team board",
   set_status: "Set the status", keep: "Kept a process", job_open: "Opened a job", propose_rule: "Proposed a rule", propose_skill: "Proposed a skill",
   task_add: "Added a task", task_start: "Started a task", task_done: "Finished a task",
 };

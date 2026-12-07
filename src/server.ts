@@ -23,6 +23,7 @@ import { closeStaleTeams } from "./net/teams";
 import { trailStatsRoute } from "./net/trailStats";
 import { agentnetStreamRoutes } from "./net/stream";
 import { worksRoutes } from "./net/works/routes";
+import { workPageRoute } from "./net/works/goalPanel";
 import { agentnetUsageRoutes } from "./net/usage";
 import { startLiveness } from "./net/liveness";
 import { startAgeOut } from "./net/ageout";
@@ -30,6 +31,7 @@ import { summaryRoute } from "./net/summary";
 import { bgjobRoutes } from "./net/bgjobs";
 import { arsenalRoutes } from "./net/arsenal";
 import { brainsRoutes } from "./net/brainsPanel";
+import { libraryRoutes } from "./net/libraryPanel";
 import { evalsRoutes } from "./net/evals";
 import { routingRoutes } from "./net/routing";
 import { compactRoutes } from "./net/compact";
@@ -55,6 +57,8 @@ import { setupRoutes } from "./net/setup";
 import { importRoutes, restartStanding } from "./net/agent-import";
 import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
+import { workMetricsRoutes } from "./net/artifacts/metrics";
+import { planeCommentRoutes } from "./net/artifacts/plane";
 import { bootSweep } from "./net/sweep";
 import { backfillLaunch } from "./net/launchBackfill";
 
@@ -69,12 +73,13 @@ export function buildApp(): Hono<Env> {
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
-  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api);
-  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); adoptRoutes(api); importRoutes(api);
+  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
+  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); adoptRoutes(api); importRoutes(api);
   loginApiRoutes(api); accountRoutes(api); pairPanelRoutes(api);
   agentnetRoutes(api);
   app.route("/api/v1", api);
   loginPageRoute(app);
+  workPageRoute(app); // before the SPA fallback
   webRoutes(app);
   app.notFound((c) => problem(c, 404, "Not Found", "no such route"));
   return app;

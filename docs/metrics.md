@@ -27,3 +27,29 @@ Root's grade is not used: it is root's own opinion. Owner rounds and complaints 
 agentnet metrics [--weeks N] [--tasks] [--json]
 GET /v1/panel/metrics?unit=job|task&weeks=1..26
 ```
+
+## Per work: `agentnet metrics works`
+
+One row per work G<n>, folded from the `work_events` log (src/net/artifacts/metrics.ts, spec docs/plans/work-id-spec-2026-12-06.md 5).
+A work is in the list when it has an event since `--since`; its row uses its whole history.
+
+| Column | From |
+|---|---|
+| jobs, agents | `job_linked` lines, distinct agents |
+| rework | `reopened` lines + owner corrections (`owner_msg` with role correction) + linked jobs root graded below 3 |
+| rounds | `owner_msg` lines with role detail or correction after the first `job_linked` |
+| repeats | `repeat` lines: the owner asked the same thing again |
+| 1st job min, done h | first `job_linked` and first `done` after `created` |
+| state | the last of `done`, `dropped`, `reopened` |
+| tests p/f | the last run of each test command (`work_artifacts` kind test): commands, then pass/fail summed |
+| cost $, grade | `job_scores` of the linked jobs; a provisional grade counts as none |
+
+The week table groups works by the week they were made (Monday, UTC).
+
+```
+agentnet metrics works [--since 30d|12h|2w|YYYY-MM-DD] [--json]
+GET /api/v1/agentnet-panel/metrics/works?since=30d
+bun scripts/work-events-backfill.ts [--apply]   lines from the rows that exist; dry run by default
+```
+
+`reopened` and `repeat` have no history before the log began (2026-12-06): they start at zero.

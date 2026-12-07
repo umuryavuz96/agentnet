@@ -13,10 +13,14 @@ export interface StopRes {
 }
 export const STOP_NAMES: Record<StopKey, string> = { five_hour: "5 hours", seven_day: "Week" };
 
+/** The last reply, shared by every visit to the page: a new visit shows it at once while it asks again. */
+const last = ref<StopRes | null>(null);
+export async function loadStopLines() { last.value = await api<StopRes>("v1/panel/stop-lines"); }
+
 export function useStopLines() {
-  const d = ref<StopRes | null>(null), err = ref(""), draft = ref<Partial<Record<StopKey, number>>>({});
+  const d = ref<StopRes | null>(last.value), err = ref(""), draft = ref<Partial<Record<StopKey, number>>>({});
   const state = ref<"idle" | "saving" | "saved" | "error">("idle");
-  async function load() { try { d.value = await api<StopRes>("v1/panel/stop-lines"); err.value = ""; } catch (e) { err.value = (e as Error).message; } }
+  async function load() { try { await loadStopLines(); d.value = last.value; err.value = ""; } catch (e) { err.value = (e as Error).message; } }
   let t: ReturnType<typeof setInterval> | undefined;
   onMounted(() => { void load(); t = setInterval(() => { if (state.value !== "saving") void load(); }, 60_000); });
   onBeforeUnmount(() => clearInterval(t));
@@ -33,7 +37,7 @@ export function useStopLines() {
     if (!dirty.value.length) return;
     state.value = "saving";
     try {
-      d.value = await api<StopRes>("v1/panel/stop-lines", { method: "PUT", body: Object.fromEntries(dirty.value.map((k) => [k, draft.value[k]])) });
+      d.value = last.value = await api<StopRes>("v1/panel/stop-lines", { method: "PUT", body: Object.fromEntries(dirty.value.map((k) => [k, draft.value[k]])) });
       draft.value = {}; state.value = "saved"; err.value = "";
     } catch (e) { state.value = "error"; err.value = (e as Error).message; }
   }

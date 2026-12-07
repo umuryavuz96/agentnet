@@ -41,6 +41,10 @@ export interface MapCtx {
   cardW: () => number;
   /** the width a node keeps free beside its card for its tray (0 without children) */
   reserveOf: (id: string) => number;
+  /** the reports under an agent card (every one, folded away or not), and whether the card has folded them */
+  kidsOf: (id: string) => number;
+  foldedOf: (id: string) => boolean;
+  fold: (id: string) => void;
   /** a click on a background child opens its chat call or its job (`id` is the agent's node id) */
   child: (id: string, link: ChildLink) => void;
   // lines

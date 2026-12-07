@@ -17,6 +17,16 @@ export function crewState(r: AgentRow | null): CrewState {
 /** A name never breaks before its trailing number: "agentnet-designer-1" may wrap at a hyphen, not as "designer-" + "1". */
 export const brk = (n: string) => n.replace(/-(\d+)$/, "-\u2060$1");
 export const modelShort = (m: string | null | undefined) => (m ? m.replace(/^claude-/, "").replace(/-\d+(-\d+)*$/, "").replace(/\[.*\]$/, "") : null);
+/** The model as the card shows it: "Opus 5.5" for claude-opus-5-5, "Sonnet" for the alias sonnet (no number is invented), and `anthropic` for the logo. A non-Anthropic model keeps its name and gets no logo. */
+export function modelName(m: string | null | undefined): { text: string; anthropic: boolean } | null {
+  if (!m) return null;
+  const raw = m.replace(/\[.*\]$/, "").trim();
+  const anthropic = /^claude-/.test(raw) || /^(opus|sonnet|haiku)(-|$)/.test(raw);
+  const fam = raw.replace(/^claude-/, "").match(/^(opus|sonnet|haiku)(?:-(\d+(?:-\d+)*))?$/);
+  if (!fam) return { text: anthropic ? modelShort(m) ?? raw : raw, anthropic };
+  const name = fam[1]!.charAt(0).toUpperCase() + fam[1]!.slice(1);
+  return { text: fam[2] ? `${name} ${fam[2].replace(/-/g, ".")}` : name, anthropic: true };
+}
 
 export function buildCrew(members: string[], lead: string | null, rowOf: (n: string) => AgentRow | null, bosses: Record<string, string | null> = {}): CrewNode[] {
   const set = new Set(members);

@@ -281,6 +281,13 @@ describe("outbox", () => {
     const p = await j(await call("sre-1", "GET", "/poll", undefined, "?wait=0"));
     expect(p.body.messages.map((m: { body: string }) => m.body)).toEqual(["wake up", "later"]);
   });
+  test("a ContextMeasured post carries the parts; a post without them drops the old ones", async () => {
+    await call("backend-1", "POST", "/events", { events: [{ type: "ContextMeasured", data: { tokens: 100, window: 1000, pct: 10, parts: [{ id: "system_prompt", name: "System prompt", tokens: 60 }, { id: "messages", name: "Messages", tokens: 40 }, { id: 5 }] } }] });
+    const a = await j(await call("backend-1", "GET", "/agents/backend-1"));
+    expect(a.body.agent.context.parts).toEqual([{ id: "system_prompt", name: "System prompt", tokens: 60 }, { id: "messages", name: "Messages", tokens: 40 }]);
+    await call("backend-1", "POST", "/events", { events: [{ type: "ContextMeasured", data: { tokens: 120, window: 1000, pct: 12 } }] });
+    expect((await j(await call("backend-1", "GET", "/agents/backend-1"))).body.agent.context.parts).toBeUndefined();
+  });
   test("events post folds status; reads: self only unless root", async () => {
     await call("backend-1", "POST", "/events", { events: [{ type: "TurnStarted", data: { turn: "t1", snippet: "hello" }, dedup: "turn:t1:start" }, { type: "ToolStarted", data: { tool: "Bash", target: "ls", tool_use_id: "u1" } }, { type: "ContextMeasured", data: { tokens: 50, window: 1000, pct: 5 } }] });
     const me = await j(await call("backend-1", "GET", "/agents/backend-1"));

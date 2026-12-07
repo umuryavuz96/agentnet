@@ -82,12 +82,6 @@ export const stateCounts = (ws: readonly WorkView[]): Record<WorkView["state"], 
   Object.fromEntries(WORK_STATES.map((s) => [s, ws.filter((w) => w.state === s).length])) as Record<WorkView["state"], number>;
 export const countLine = (c: Record<WorkView["state"], number>): string => WORK_STATES.map((s) => `${c[s]} ${s}`).join(", ");
 /** The page's groups in the board's order; active and paused as the panel orders them, done the last closed first. */
-export function workGroups(ws: readonly WorkView[], f: WorkFilter): { id: WorkView["state"]; label: string; list: WorkView[] }[] {
-  const cur = currentWorks(ws);
-  const by = { active: cur.filter((w) => w.state === "active"), paused: cur.filter((w) => w.state === "paused"), done: olderWorks(ws) };
-  return WORK_STATES.filter((s) => f === "all" || f === s).map((s) => ({ id: s, label: s[0]!.toUpperCase() + s.slice(1), list: by[s] }));
-}
-
 export const suggestText =(s: Pick<Suggestion, "label">): string => `Track ${s.label} as a work?`;
 
 /** The chat message a line cites, when it cites one: the agent and the feed item id. */
