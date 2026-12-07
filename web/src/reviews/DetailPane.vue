@@ -269,8 +269,7 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
         <span v-else-if="acting" class="rv-wait" role="status"><Icon name="clock" :size="14" />{{ waitLine }}</span>
         <button v-else-if="compact && posting" type="button" class="rv-btn pri" @click="undo"><Icon name="rotate-ccw" :size="14" />Undo</button>
         <span v-else-if="posting" class="rv-wait" role="status"><Icon name="send" :size="14" />Sending</span>
-        <span v-else-if="dry" class="rv-chip warn">Dry run</span>
-        <button v-else type="button" class="rv-btn pri" :disabled="holding || !!card.preparing" @click="post"><Icon name="send" :size="14" />{{ VERDICT_LABEL[st.verdict] }}<span class="rv-kc">P</span></button>
+        <button v-else-if="!dry" type="button" class="rv-btn pri" :disabled="holding || !!card.preparing" @click="post"><Icon name="send" :size="14" />{{ VERDICT_LABEL[st.verdict] }}<span class="rv-kc">P</span></button>
         <span class="rv-sub">{{ planLine }}</span>
         <button type="button" class="rv-btn" :disabled="holding || !focusItem" @click="startEdit"><Icon name="pen-line" :size="14" />Edit<span class="rv-kc">E</span></button>
         <button type="button" class="rv-btn" :disabled="holding" @click="startAdd"><Icon name="plus" :size="14" />Add<span class="rv-kc">N</span></button>
