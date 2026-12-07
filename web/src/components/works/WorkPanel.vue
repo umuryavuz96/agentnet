@@ -379,8 +379,11 @@ defineExpose({ el });
 .wp.side-panel.xl{position:fixed;inset:16px;z-index:60;width:auto;max-width:none}
 .wp.xl .wp-bd{overflow:hidden}
 .wp.xl .wp-in{height:100%;grid-template-rows:minmax(0,1fr)}
-.wp-edge{--grip-x:6px;--grip-ring:var(--panel);position:absolute;z-index:2;top:0;bottom:0;left:-4px;width:9px;cursor:ew-resize;outline:none}
-.wp-edge:focus-visible{outline:2px solid var(--an-grab);outline-offset:-2px}
+/* the edge is a grip host (Grip.vue) on the panel's own left border. The panel does not clip, so the grip crosses that line;
+   the shared 2 px lit edge of side-panel.css would thicken it, so the edge's own 1 px light replaces it. */
+.wp.side-panel:not(.sheet){overflow:visible}
+.wp.side-panel::after{display:none}
+.wp-edge{--grip-ring:var(--panel);cursor:ew-resize}
 /* page 10: the home's header "Sidekick" and hide; a work's header back, the title switcher, hide */
 .wp-hd{flex:none;display:flex;align-items:center;gap:4px;min-width:0;padding:12px 12px 0}
 .wp-hd.home{gap:8px;padding:14px 16px 4px}

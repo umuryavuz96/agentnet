@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { mcpJsonServers, preAnswerProject } from "./claude-trust";
 
 function fx() {
-  const t = mkdtempSync(join(tmpdir(), "an-trust-")), home = join(t, "home"), proj = join(home, "projects", "money-map");
+  const t = mkdtempSync(join(tmpdir(), "an-trust-")), home = join(t, "home"), proj = join(home, "projects", "example-app");
   mkdirSync(proj, { recursive: true });
   writeFileSync(join(home, ".mcp.json"), JSON.stringify({ mcpServers: { playwright: { command: "p" }, posthog: { command: "q" }, gaspedaal: { command: "r" } } }));
   const file = join(t, "claude.json");

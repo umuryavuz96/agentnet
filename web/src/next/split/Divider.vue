@@ -39,8 +39,6 @@ function key(e: KeyboardEvent) {
 </template>
 
 <style scoped>
-.div{position:absolute;z-index:2;top:0;bottom:0;left:-1px;width:1px;background:var(--an-ink-8);cursor:col-resize;touch-action:none;outline:none;-webkit-app-region:no-drag}
-.div::before{content:"";position:absolute;top:0;bottom:0;left:-4px;width:9px}
-.div::after{content:"";position:absolute;top:0;bottom:0;left:0;width:1px;background:var(--an-grab);opacity:0;pointer-events:none;transition:opacity var(--an-dur-hover) var(--an-ease-hover)}
-.div.on::after,.div:focus-visible::after{opacity:1}
+/* the line's place and size, its grab area and its lit state are Grip.vue's, for every grip host */
+.div{background:var(--an-ink-8);cursor:col-resize;-webkit-app-region:no-drag}
 </style>
