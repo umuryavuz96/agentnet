@@ -40,8 +40,10 @@ async function act(op: "yes" | "no") {
 
 <style scoped>
 /* concentric: card radius 16, padding 8, icon tile and buttons radius 8 */
-.sr{--th:150;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px;border-radius:16px;background:linear-gradient(105deg,hsl(var(--th) 70% 48% / .2),hsl(var(--th) 70% 48% / .07)),var(--an-card);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 6px 14px color-mix(in srgb,var(--an-shade) 30%,transparent);color:var(--ink)}
-.sr-i{display:grid;flex:none;place-items:center;width:32px;height:32px;border-radius:8px;background:hsl(var(--th) 70% 48% / .22);color:hsl(var(--th) 85% 78%)}
+.sr{--th:150;--thl:78%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px;border-radius:16px;background:linear-gradient(105deg,hsl(var(--th) 70% 48% / .2),hsl(var(--th) 70% 48% / .07)),var(--an-card);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 6px 14px color-mix(in srgb,var(--an-shade) 30%,transparent);color:var(--ink)}
+.sr-i{display:grid;flex:none;place-items:center;width:32px;height:32px;border-radius:8px;background:hsl(var(--th) 70% 48% / .22);color:hsl(var(--th) 85% var(--thl))}
+/* light: the glyph is pale on a pale tile at 78 %, so it takes the dark lightness (34 %, the agent hue in light) */
+:root[data-theme="light"] .sr{--thl:34%}
 .sr-q{flex:1 1 180px;min-width:0;margin:0;font:600 14px/20px var(--body);overflow-wrap:anywhere}
 .sr-k{padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--ink) 10%,transparent);font:500 13.5px var(--mono)}
 .sr-acts{display:flex;gap:6px;margin-left:auto}
