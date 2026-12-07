@@ -23,7 +23,7 @@ import { summarize as summarizeBg, enabled as bgSumEnabled } from "./bgsum";
 import { emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type AgentOrigin, type Snapshot, type Source } from "./store";
 import { pollOpened, pollClosed } from "./liveness";
 import { sent } from "./feed";
-import { clearActivity, setActivity } from "./activity";
+import { clearActivity, promptDropped, setActivity } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
@@ -519,6 +519,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/owner-drop", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     if (typeof b.nonce === "string") sent.fail(a.name, b.nonce);
+    promptDropped(a.name);
     audit(`agent:${a.name}`, "agentnet.owner-drop", a.id, "ok", c.get("trace"));
     return c.body(null, 204);
   });
