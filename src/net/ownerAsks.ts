@@ -414,11 +414,13 @@ function matchDone(text: string, now: number): GoalRow | null {
 }
 
 // ---------- linking jobs ----------
-/** Which goal a new job is for, by explicit link only: `goal_id` on the call, a brief line `Goal: G12`, or a brief line `Work: W42` of a
- *  work bound to a goal (works.goal_id: one id, work-id spec 2.2). Never by matching words or a message id in free text. */
+/** Which goal a new job is for, by explicit link only: `goal_id` on the call, a brief line `Goal: G12`, a brief line `Work: W42` of a
+ *  work bound to a goal (works.goal_id: one id, work-id spec 2.2), or a brief line `Work: G12` (that goal). Never by matching words
+ *  or a message id in free text. */
 export function goalFor(brief: string, explicit: unknown): { id: number; how: string } | null {
   ensureSchema();
-  const ex = goalNum(explicit) || Number(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/im.exec(brief)?.[1] ?? NaN) || goalOfWork(Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN));
+  const ex = goalNum(explicit) || Number(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/im.exec(brief)?.[1] ?? NaN) || goalOfWork(Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN))
+    || Number(/^\s*work:\s*G(\d+)\b/im.exec(brief)?.[1] ?? NaN);
   return ex && goalById(ex) ? { id: ex, how: "cited" } : null;
 }
 /** The goal a Sidekick work W<n> is bound to (works.goal_id), else 0. */
