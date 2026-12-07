@@ -10,7 +10,8 @@ import Seg from "../next/ui/Seg.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
 import ModelBreakdown from "../next/pagekit/ModelBreakdown.vue";
 import { useStopLines, type StopKey } from "../next/pagekit/stopLines";
-import { atText, fiveNote, modelName, resetText, shareText, tokensText, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
+import { atText, fiveNote, resetText, shareText, tokensText, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
+import { modelName } from "../crewTree";
 import { vMore } from "../next/pagekit/more";
 import { api } from "../ui/api";
 import { net, usage, useUsage, type UsageAgent } from "../net";
@@ -182,7 +183,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
               <div v-for="r in listed" :key="r.a.agent" class="sx-r pg-l row" :class="{ small: r.share < FOLD }">
                 <span class="pg-rk">{{ r.rank }}</span>
                 <span class="pg-nm"><AgentRef :name="r.a.agent" /><StateMark v-if="r.a.live" :state="stOf(r.a)" :title="stOf(r.a)" class="state" /></span>
-                <span class="pg-mc"><span class="chip mono">{{ modelName(r.a.model) }}</span></span>
+                <span class="pg-mc"><span class="chip mono">{{ modelName(r.a.model)?.text ?? "–" }}</span></span>
                 <div class="pg-bar" role="img" :aria-label="`${r.a.agent}: ${small1(r.share)} of tracked work`"><b :style="{ transform: scale(r.share) }" /></div>
                 <span class="pg-m c-sh">{{ small1(r.share) }}</span>
                 <span class="pg-m d c-tk">{{ tokensText(r.total) }}</span>

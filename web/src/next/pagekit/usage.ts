@@ -10,7 +10,6 @@ export interface Mode { mode: string; thresholds: { careful: number; eco: number
 const done = (t: { input: number; output: number; cacheWrite: number }) => t.input + t.output + t.cacheWrite;
 export const tokensText = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/0$/, "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 export const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export const modelName = (m: string | null) => (m ? m.replace(/^claude-/, "").replace(/-(\d+)-(\d+)(-\d{8})?$/, " $1.$2").replace(/-/g, " ") : "–");
 
 /** The mode in words, as the Mac app says it. */
 export function modeRule(m: Mode | null): string {

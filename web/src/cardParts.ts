@@ -37,6 +37,26 @@ export function pushTool(marks: ToolMark[], tool: string | null | undefined, max
 /** The marks of a row's stored recent tools: the last `max` different marks, newest last. */
 export const marksOf = (tools: readonly string[] | null | undefined, max = 3): ToolMark[] => (tools ?? []).reduce<ToolMark[]>((m, t) => pushTool(m, t, max), []);
 
+/** The map clips no text: a box shows what it is given, so a long text is shortened here, at a word. The whole text stays in
+ *  the element's title (and the hover panel). */
+export function shortenAt(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max), sp = cut.lastIndexOf(" ");
+  return (sp >= max / 2 ? cut.slice(0, sp) : cut.slice(0, max - 1)).replace(/[\s,.;:]+$/, "") + "…";
+}
+/** `text` as `lines` lines of `per` characters at most, broken at words (a longer word is split); the last is shortened. */
+export function wrapWords(text: string, per: number, lines: number): string[] {
+  const out: string[] = [];
+  let rest = text.trim();
+  while (rest.length > per && out.length < lines - 1) {
+    const sp = rest.lastIndexOf(" ", per), at = sp > 0 ? sp : per;
+    out.push(rest.slice(0, at)); rest = rest.slice(at).trimStart();
+  }
+  return [...out, shortenAt(rest, per)];
+}
+/** Characters the card's step line and a team's goal line hold in three lines or fewer at the narrow card width (280). */
+export const STEP_MAX = 105, GOAL_MAX = 110;
+
 /** Ids hidden by a fold: every node under a folded one. */
 export function hiddenUnder(nodes: { id: string; kids: unknown[] }[], folded: ReadonlySet<string>): Set<string> {
   const out = new Set<string>();

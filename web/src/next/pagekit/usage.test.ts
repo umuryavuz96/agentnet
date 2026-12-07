@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { atText, clampLine, fiveNote, liveCosts, markLefts, modelName, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
+import { atText, clampLine, fiveNote, liveCosts, markLefts, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
 import type { UsageAgent } from "../../net";
 
 const t = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0, turns: 1 });
@@ -16,9 +16,6 @@ describe("usage", () => {
     const c = liveCosts([a("x", 1, { costNow: 0.105 }), a("y", 1, { costNow: 0.204 }), a("z", 1, { live: false, costNow: 9 })]);
     expect(c.rows.map((r) => r.name)).toEqual(["y", "x"]);
     expect(usd(c.total)).toBe("$0.31");
-  });
-  test("model name", () => {
-    expect(modelName("claude-sonnet-5-5")).toBe("sonnet 5.5");
   });
   test("the reserve mark is the week's stop line", () => {
     const m = { mode: "eco", thresholds: { careful: 30, eco: 50, reserve: 90 }, stop: { seven_day: 85 } };
