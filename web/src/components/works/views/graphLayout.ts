@@ -49,11 +49,13 @@ export const NODE_H = 46, GROUP_PAD = 28;
 export const nodeW = (n: Pick<LNode, "name" | "sub">) => Math.round(Math.min(260, Math.max(128, Math.max(n.name.length * 7.6, n.sub.length * 6.4) + 28)));
 
 interface ElkIn { id: string; width?: number; height?: number; children?: ElkIn[]; edges?: { id: string; sources: string[]; targets: string[] }[]; layoutOptions?: Record<string, string>; labels?: { text: string }[] }
+/** What another drawing of the same layout may change: each node's size and elk's own options. */
+export interface LayoutOpts<N extends LNode = LNode> { size?: (n: N) => { width: number; height: number }; layout?: Record<string, string> }
 /** The layout input: groups as boxes holding their nodes, all edges at the root, positions measured from the root. */
-export function elkInput(m: Pick<Model, "nodes" | "edges">, direction: "DOWN" | "RIGHT" = "DOWN"): ElkIn {
-  const groups = new Map<string, LNode[]>();
+export function elkInput<N extends LNode>(m: { nodes: N[]; edges: LEdge[] }, direction: "DOWN" | "RIGHT" = "DOWN", opts: LayoutOpts<N> = {}): ElkIn {
+  const groups = new Map<string, N[]>();
   for (const n of m.nodes) (groups.get(n.group) ?? groups.set(n.group, []).get(n.group)!).push(n);
-  const leaf = (n: LNode): ElkIn => ({ id: n.id, width: nodeW(n), height: NODE_H });
+  const leaf = (n: N): ElkIn => ({ id: n.id, ...(opts.size?.(n) ?? { width: nodeW(n), height: NODE_H }) });
   const children = groups.size <= 1 ? m.nodes.map(leaf) : [...groups].map(([g, ns]) => ({
     id: `group::${g}`, labels: [{ text: g || "other" }], children: ns.map(leaf),
     layoutOptions: { "elk.padding": `[top=${GROUP_PAD},left=12,bottom=12,right=12]` },
@@ -67,6 +69,7 @@ export function elkInput(m: Pick<Model, "nodes" | "edges">, direction: "DOWN" | 
       "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST",
       "elk.layered.spacing.nodeNodeBetweenLayers": "36", "elk.spacing.nodeNode": "20", "elk.edgeRouting": "ORTHOGONAL",
       "elk.json.shapeCoords": "ROOT", "elk.json.edgeCoords": "ROOT", "elk.padding": "[top=8,left=8,bottom=8,right=8]",
+      ...opts.layout,
     },
     children,
     edges: m.edges.map((e) => ({ id: e.id, sources: [e.from], targets: [e.to] })),
@@ -74,7 +77,7 @@ export function elkInput(m: Pick<Model, "nodes" | "edges">, direction: "DOWN" | 
 }
 
 export interface Pt { x: number; y: number }
-export interface Placed { w: number; h: number; groups: { id: string; label: string; x: number; y: number; w: number; h: number }[]; nodes: (LNode & { x: number; y: number; w: number; h: number })[]; edges: (LEdge & { points: Pt[] })[] }
+export interface Placed<N extends LNode = LNode> { w: number; h: number; groups: { id: string; label: string; x: number; y: number; w: number; h: number }[]; nodes: (N & { x: number; y: number; w: number; h: number })[]; edges: (LEdge & { points: Pt[] })[] }
 
 interface ElkOut { id: string; x?: number; y?: number; width?: number; height?: number; children?: ElkOut[]; labels?: { text: string }[]; edges?: { id: string; sections?: { startPoint: Pt; endPoint: Pt; bendPoints?: Pt[] }[] }[] }
 export type Elk = { layout(g: ElkIn): Promise<ElkOut> };
@@ -82,12 +85,14 @@ export type Elk = { layout(g: ElkIn): Promise<ElkOut> };
 /** Runs the layout both ways and keeps the drawing whose width/height is closer to the box's (`shape`), then reads
  *  every place back from elkjs's answer. Many unlinked boxes in one folder spread sideways going down, a chain grows
  *  tall: the box decides, no graph is special-cased. */
-export async function place(m: Pick<Model, "nodes" | "edges">, elk: Elk, shape = 1): Promise<Placed> {
-  const [down, right] = await Promise.all([elk.layout(elkInput(m, "DOWN")), elk.layout(elkInput(m, "RIGHT"))]);
+export async function place<N extends LNode>(m: { nodes: N[]; edges: LEdge[] }, elk: Elk, shape = 1, opts: LayoutOpts<N> & { direction?: "DOWN" | "RIGHT" } = {}): Promise<Placed<N>> {
+  const run = (d: "DOWN" | "RIGHT") => elk.layout(elkInput(m, d, opts));
   const off = (o: ElkOut) => Math.abs(Math.log(Math.max(1, o.width ?? 1) / Math.max(1, o.height ?? 1) / shape));
-  const out = off(right) < off(down) ? right : down;
+  let out: ElkOut;
+  if (opts.direction) out = await run(opts.direction);
+  else { const [down, right] = await Promise.all([run("DOWN"), run("RIGHT")]); out = off(right) < off(down) ? right : down; }
   const byId = new Map(m.nodes.map((n) => [n.id, n]));
-  const placed: Placed = { w: out.width ?? 0, h: out.height ?? 0, groups: [], nodes: [], edges: [] };
+  const placed: Placed<N> = { w: out.width ?? 0, h: out.height ?? 0, groups: [], nodes: [], edges: [] };
   const walk = (k: ElkOut) => {
     for (const c of k.children ?? []) {
       const n = byId.get(c.id);

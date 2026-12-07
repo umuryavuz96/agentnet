@@ -402,7 +402,7 @@ defineExpose({ el });
 /* the expanded mode (a view with wide): the panel fills the window, inset 16 px; its tabs and header stay as they are */
 .wp.side-panel.xl{position:fixed;inset:16px;z-index:60;width:auto;max-width:none}
 .wp.xl .wp-bd{overflow:hidden}
-.wp.xl .wp-in{height:100%;grid-template-rows:minmax(0,1fr)}
+.wp.xl .wp-in,.wp-in:has(.pv.fill){height:100%;grid-template-rows:minmax(0,1fr)}
 /* the edge is a grip host (Grip.vue) on the panel's own left border. The panel does not clip, so the grip crosses that line;
    the shared 2 px lit edge of side-panel.css would thicken it, so the edge's own 1 px light replaces it. */
 .wp.side-panel:not(.sheet){overflow:visible}

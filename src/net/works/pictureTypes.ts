@@ -21,8 +21,12 @@ export interface FrameSummary {
   id: number; sourceId: string; name: string; page: Page | null; order: number; size: { w: number; h: number }; thumbUrl: string; stripUrl: string; imageUrl: string;
   version: { id: string; at: number }; compared: null; stale: boolean; changedCount: number; counts: Counts; percent: number | null;
   membership: { state: Membership; by: string; reason: string | null }; appScreen: null; boxOrigin: Version["boxOrigin"]; links: never[];
+  /** the boxes not left out, in picture pixels: the marks of a small print */ marks: Rect[];
 }
-export interface Overview { frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number }
+/** An arrow of the app flow: picture ids of two frames, and the tapped box of the `from` frame in its newest version's pixels.
+ *  `to` is null for a place outside the work; `toName` names it. */
+export interface FlowArrow { from: number; to: number | null; toName?: string; label: string; box: { key: string; rect: Rect } | null }
+export interface Overview { flows: FlowArrow[]; frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number }
 
 export interface BoxView extends Box { changed: boolean; state: "unchecked" | "ignored"; uncertain: boolean }
 export interface FrameView {

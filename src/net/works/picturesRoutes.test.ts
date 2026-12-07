@@ -8,7 +8,7 @@ import { useDatabase } from "../../core/db";
 import type { Env } from "../../core/http";
 import { setReadDoor } from "../sources/index";
 import { decodePng } from "./png";
-import { setPicturesRoot } from "./pictures";
+import { saveFlows, setPicturesRoot } from "./pictures";
 import { picturesRoutes, setMarker } from "./picturesRoutes";
 import { fixtureDoor } from "./sourceRead";
 import { designSource } from "../sources/design";
@@ -73,5 +73,21 @@ describe("picture routes", () => {
     const pid = o.frames[0]!.id, f = await (await get(`/agentnet-panel/works/${w.id}/pictures/${pid}`)).json() as { boxes: { key: string }[] };
     expect((await send(`/agentnet-panel/works/${w.id}/pictures/${pid}/boxes/${encodeURIComponent(f.boxes[0]!.key)}`, "PATCH", { x: 3 })).status).toBe(409);
     expect((await send(`/agentnet-panel/works/${w.id}/pictures/${pid}/mark`, "POST", {})).status).toBe(409);
+  });
+  test("the overview carries the arrows with the box rect of the newest version; a removed frame takes its arrows", async () => {
+    const w = createWork("Flow", null);
+    for (const node of ["12:1", "12:2"]) await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node } }, sourceIO(designSource), { track: true });
+    const url = `/agentnet-panel/works/${w.id}/pictures`;
+    type O = { frames: { id: number }[]; flows: { from: number; to: number; label: string; box: { key: string; rect: Record<string, number> } | null }[] };
+    let o = await (await get(url)).json() as O;
+    expect(o.flows).toEqual([]);
+    expect((o.frames[0] as unknown as { marks: unknown[] }).marks.length).toBeGreaterThan(5); // the Flow node draws them
+    const [one, two] = o.frames.map((f) => f.id);
+    const box = (await (await get(`${url}/${one}`)).json() as { boxes: { key: string; x: number; y: number; w: number; h: number }[] }).boxes[1]!;
+    saveFlows(w.id, [{ from: one!, to: two!, box: box.key, label: "Tap" }, { from: two!, to: one!, box: null, label: "" }], "agent");
+    o = await (await get(url)).json() as O;
+    expect(o.flows).toEqual([{ from: one!, to: two!, label: "Tap", box: { key: box.key, rect: { x: box.x, y: box.y, w: box.w, h: box.h } } }, { from: two!, to: one!, label: "", box: null }]);
+    o = await (await send(url, "POST", { track: [two], state: "removed" })).json() as O;
+    expect(o.flows).toEqual([]);
   });
 });

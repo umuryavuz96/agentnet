@@ -9,8 +9,8 @@ import { dir } from "../../core/config";
 import { db } from "../../core/db";
 import { sniff } from "../imageType";
 import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
-import type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
-export type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
+import type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version, FlowArrow } from "./pictureTypes";
+export type { BoxView, Counts, FlowArrow, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
 import { addWorksDdl } from "./schema";
 import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
@@ -26,6 +26,8 @@ export const PICTURE_DDL = [
   `CREATE TABLE IF NOT EXISTS work_boxes (picture_id INTEGER NOT NULL, version_id TEXT NOT NULL, key TEXT NOT NULL, node_id TEXT, parent_key TEXT, x INTEGER NOT NULL, y INTEGER NOT NULL,
      w INTEGER NOT NULL, h INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 1,
      ignored INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (picture_id, version_id, key))`,
+  `CREATE TABLE IF NOT EXISTS work_design_flows (work_id INTEGER NOT NULL, ord INTEGER NOT NULL, from_picture INTEGER NOT NULL, to_picture INTEGER, to_name TEXT, box_key TEXT, label TEXT NOT NULL DEFAULT '',
+     by TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (work_id, ord))`,
 ];
 addWorksDdl(...PICTURE_DDL);
 
@@ -211,6 +213,25 @@ export function membershipOf(workId: number): Map<number, { state: Membership; b
   return m;
 }
 
+// ---------- the app flow: arrows between frames ----------
+/** Replaces the work's whole arrow list (work_draft link design.flows; the caller checked every end). */
+export function saveFlows(workId: number, flows: { from: number; to: number | null; toName?: string; box: string | null; label: string }[], by: string, now = Date.now()) {
+  ensureSchema();
+  db().transaction(() => {
+    db().run("DELETE FROM work_design_flows WHERE work_id = ?", [workId]);
+    const q = db().query("INSERT INTO work_design_flows (work_id, ord, from_picture, to_picture, to_name, box_key, label, by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    flows.forEach((f, i) => q.run(workId, i, f.from, f.to, f.toName ?? null, f.box, f.label, by, now));
+  })();
+}
+/** The arrows whose frame ends the tab shows; a box that the newest version no longer has is null. */
+function flowsOf(workId: number, shown: ReadonlySet<number>): FlowArrow[] {
+  const rows = db().query("SELECT from_picture, to_picture, to_name, box_key, label FROM work_design_flows WHERE work_id = ? ORDER BY ord").all(workId) as { from_picture: number; to_picture: number | null; to_name: string | null; box_key: string | null; label: string }[];
+  return rows.filter((r) => shown.has(r.from_picture) && (r.to_picture === null || shown.has(r.to_picture))).map((r) => {
+    const v = r.box_key ? latestVersion(r.from_picture) : null, b = v ? boxesOf(r.from_picture, v.id).find((x) => x.key === r.box_key) : undefined;
+    return { from: r.from_picture, to: r.to_picture, ...(r.to_picture === null ? { toName: r.to_name ?? "" } : {}), label: r.label, box: b ? { key: b.key, rect: { x: b.x, y: b.y, w: b.w, h: b.h } } : null };
+  });
+}
+
 // ---------- what the panel reads ----------
 const countsOf = (boxes: Box[]): Counts => ({ match: 0, differ: 0, missing: 0, unchecked: boxes.filter((b) => !b.ignored).length, extra: 0, ignored: boxes.filter((b) => b.ignored).length });
 /** match / (match + differ + missing + unchecked); null while nothing was compared (job 3: always). */
@@ -233,11 +254,12 @@ export function overview(workId: number): Overview {
   for (const p of pics) {
     const m = member.get(p.id), v = latestVersion(p.id);
     if (!m || m.state === "removed" || !v) continue;
-    const counts = countsOf(boxesOf(p.id, v.id)), ch = changeOf(p.id), u = `${base(workId, p.id)}/image?version=${v.id}`;
+    const boxes = boxesOf(p.id, v.id), counts = countsOf(boxes), ch = changeOf(p.id), u = `${base(workId, p.id)}/image?version=${v.id}`;
     frames.push({
       id: p.id, sourceId: p.sourceId, name: p.name, page: p.page, order: p.order, size: { w: v.w, h: v.h }, thumbUrl: `${u}&width=168`, stripUrl: `${u}&width=528`, imageUrl: u,
       version: { id: v.id, at: v.at }, compared: null, stale: false, changedCount: ch ? ch.changed + ch.gone + ch.added : 0, counts, percent: percentOf(counts),
       membership: { state: m.state, by: m.by, reason: m.reason }, appScreen: null, boxOrigin: v.boxOrigin, links: [],
+      marks: boxes.filter((b) => !b.ignored).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
     });
   }
   frames.sort((a, b) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id);
@@ -245,7 +267,7 @@ export function overview(workId: number): Overview {
   const counts = tracked.reduce<Counts>((s, f) => ({ match: s.match + f.counts.match, differ: s.differ + f.counts.differ, missing: s.missing + f.counts.missing, unchecked: s.unchecked + f.counts.unchecked, extra: s.extra + f.counts.extra, ignored: s.ignored + f.counts.ignored }),
     { match: 0, differ: 0, missing: 0, unchecked: 0, extra: 0, ignored: 0 });
   const pages = [...new Map(frames.filter((f) => f.page).map((f) => [f.page!.id, f.page!])).values()].sort((a, b) => a.order - b.order);
-  return { frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length };
+  return { flows: flowsOf(workId, new Set(frames.map((f) => f.id))), frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length };
 }
 
 // the Design tab shows the per cent of the tracked frames once something was compared
