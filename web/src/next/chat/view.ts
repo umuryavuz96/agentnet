@@ -14,12 +14,15 @@ export function since(ms: number): string {
   return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`;
 }
 export const isGone = (a: AgentRow | undefined): boolean => !a || a.life === "gone" || a.life === "failed";
-export function stateWord(a: AgentRow | undefined, now: number): StateWord {
+/** `act`: what the chat's activity line says runs now. A prompt hook runs before the turn starts, while the row still
+ *  says idle: the state then says Working, as the line says the hook (G567). */
+export function stateWord(a: AgentRow | undefined, now: number, act?: Activity | null): StateWord {
   if (isGone(a)) return { text: "Closed", tone: "muted" };
   if (a!.life === "starting") return { text: "Starting", tone: "pend" };
   if (a!.state === "working") return { text: a!.waitingOn ?? "Working", tone: "on", for: since(now - a!.stateSince) };
   if (a!.state === "waiting") return { text: "Needs you", tone: "pend" };
   if (a!.state === "blocked") return { text: "Blocked", tone: "bad" };
+  if (act?.hook) return { text: "Working", tone: "on", for: since(now - act.since) };
   return { text: "Idle", tone: "muted" };
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;

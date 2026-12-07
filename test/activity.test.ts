@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-act-"));
-const { activityOf, clearActivity, configuredFor, lineOf, mapHookOf, runningHooks, setActivity, under } = await import("../src/net/activity");
+const { activityOf, clearActivity, configuredFor, lineOf, mapHookOf, onActivity, runningHooks, setActivity, under } = await import("../src/net/activity");
 type Span = import("../src/net/activity").Span;
 
 const none = () => [] as string[];
@@ -96,5 +96,24 @@ describe("a configured hook shows from its first moment, with or without a proce
     expect(configuredFor("PreToolUse", "Write", cfg)).toEqual(["Edit guard"]);
     expect(configuredFor("PreToolUse", "WriteX", cfg)).toEqual([]);
     expect(configuredFor("UserPromptSubmit", undefined, cfg)).toEqual(["Triage each prompt", "Quick one"]);
+  });
+});
+
+describe("the process look never holds the service (G567)", () => {
+  // a look at the processes (ps) takes ~75 ms on a busy machine; read on each wake of each open stream, it held every
+  // other request, so a prompt hook reached the chat 0.5-2 s late
+  test("20 reads of a running hook answer at once; the look lands later and tells the agent", async () => {
+    setActivity("act-3", "b1", 1, [{ id: "hook:1", kind: "hook", event: "UserPromptSubmit", since: Date.now() }]);
+    let told = 0;
+    const off = onActivity("act-3", () => told++);
+    const t = performance.now();
+    for (let i = 0; i < 20; i++) {
+      expect(activityOf("act-3", process.pid, null, undefined, () => HOOKS)?.text).toStartWith("Hook: ");
+      expect(mapHookOf("act-3", process.pid, null, undefined, () => HOOKS)?.live?.event).toBe("UserPromptSubmit");
+    }
+    expect(performance.now() - t).toBeLessThan(50);
+    for (let i = 0; i < 100 && !told; i++) await Bun.sleep(20);
+    expect(told).toBeGreaterThan(0);
+    off(); clearActivity("act-3");
   });
 });

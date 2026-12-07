@@ -131,7 +131,25 @@ function knownHooks(project: string | null): KnownHook[] {
   }
   return list;
 }
-const psAll = () => { try { return Bun.spawnSync(["ps", "-axo", "pid=,ppid=,command="]).stdout.toString(); } catch { return ""; } };
+/** One look at the processes, shared by every reader. ps takes ~75 ms on a busy machine, and a blocking look on each
+ *  wake of each open stream held the whole service (G567: a prompt hook reached the chat 0.5-2 s late). So a reader never
+ *  waits: it gets the last look ("" before the first) and asks for a new one when that is older than PS_FRESH_MS. One
+ *  look runs at a time; when it lands, every agent with a running hook is told, so its streams read the names again. */
+const PS_FRESH_MS = 250;
+const look = { out: "", at: 0, busy: false };
+function psAll(): string {
+  if (!look.busy && Date.now() - look.at > PS_FRESH_MS) {
+    look.busy = true;
+    const at = Date.now();
+    void (async () => {
+      try { const p = Bun.spawn(["ps", "-axo", "pid=,ppid=,command="], { stdout: "pipe", stderr: "ignore" }); look.out = await new Response(p.stdout).text(); }
+      catch { look.out = ""; }
+      look.at = at; look.busy = false;
+      for (const [agent, s] of state) if (s.spans.some((x) => x.kind === "hook")) tell(agent);
+    })();
+  }
+  return look.out;
+}
 
 /** The agent's line now, or null when nothing runs. */
 export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks): Line | null {
@@ -142,13 +160,15 @@ export function activityOf(agent: string, pid: number | null, project: string | 
 function namesNow(agent: string, span: Span, pid: number | null, project: string | null, ps: () => string, hooks: (p: string | null) => KnownHook[]): string[] {
   const event = span.event ?? "", known = hooks(project);
   // the hook is named from the process it runs; with no process to see (a session the user started, or a hook that ended fast) every hook configured for this event and tool is named, so a hook is shown from its first moment
-  const names = (pid && pid > 1 ? runningHooks(event, under(ps(), pid), known) : []);
-  if (!names.length) names.push(...configuredFor(event, span.tool, known));
+  const looked = !!pid && pid > 1, found = looked ? runningHooks(event, under(ps(), pid), known) : [];
+  const names = found.length ? found : configuredFor(event, span.tool, known);
   const was = state.get(agent);
   if (!was) return names;
   const k = `${agent} ${was.boot} ${span.id}`, before = seen.get(k) ?? [];
   if (!names.length) return before;
-  seen.set(k, [...new Set([...before, ...names])]);
+  // a look that missed the hook (taken before it started, or after it ended) says nothing about which one ran
+  const keep = looked ? found : names;
+  if (keep.length) seen.set(k, [...new Set([...before, ...keep])]);
   return names;
 }
 /** The hook part of an agent's card: the newest running hook, else the last "no". null: nothing about hooks to say. */

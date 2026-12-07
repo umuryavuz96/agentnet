@@ -24,6 +24,12 @@ describe("header words", () => {
   test("waiting on background work", () => {
     expect(stateWord(agent({ state: "working", waitingOn: "Waiting on 2 shells" }), 23_000)).toEqual({ text: "Waiting on 2 shells", tone: "on", for: "23 s" });
   });
+  test("a prompt hook runs before the turn starts: the state says Working, as the activity line says the hook (G567)", () => {
+    const hook = { text: "Hook: Prompt triage", since: 1_000, hook: { event: "UserPromptSubmit", names: ["Prompt triage"] } };
+    expect(stateWord(agent(), 5_000, hook)).toEqual({ text: "Working", tone: "on", for: "4 s" });
+    expect(stateWord(agent(), 5_000, null).text).toBe("Idle");
+    expect(stateWord(agent({ state: "waiting" }), 5_000, hook).text).toBe("Needs you");
+  });
   test("model family", () => {
     expect([modelFamily("claude-sonnet-5-5"), modelFamily("opus[1m]"), modelFamily(null)]).toEqual(["sonnet", "opus", ""]);
   });
