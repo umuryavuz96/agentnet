@@ -1,0 +1,75 @@
+// A self-hosted tracker: the service registers its host from settings, reads a card with its own key, and names the key
+// prefixes that make bare keys links. All hosts here are examples; fetch is faked.
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "sd-plane-"));
+process.env.AGENTNET_HOME ??= dir;
+const envFile = join(dir, "tracker.env");
+writeFileSync(envFile, "PLANE_URL=https://plane.example.com/\nPLANE_WORKSPACE=acme\nPLANE_API_KEY=example-key-1\nOTHER=x\n");
+const was = process.env.AGENTNET_PLANE_ENV;
+process.env.AGENTNET_PLANE_ENV = envFile;
+
+const { itemOf } = await import("../../../plugin/hooks/links");
+const { parseLink } = await import("../../../plugin/hooks/providers");
+await import("../routes"); // first of the net modules, as the other tests do: no import cycle
+const lc = await import("../linkCards");
+
+const LINK = "https://plane.example.com/acme/browse/ABC-7";
+const asked: { url: string; key: string | null }[] = [];
+const answers: Record<string, unknown> = {
+  "issues/ABC-7/": { id: "i1", project: "p1", name: "Ship the card", priority: "high", state: "s2", assignees: ["u1"] },
+  "projects/p1/states/": { results: [{ id: "s1", name: "Todo" }, { id: "s2", name: "In Progress" }] },
+  "members/": [{ id: "u1", first_name: "Sam", last_name: "Doe", display_name: "sam", email: "sam@example.com" }, { id: "u2", first_name: "", last_name: "", display_name: "robo" }],
+  "projects/p1/issues/i1/comments/": { results: [
+    { created_at: "2026-01-01T10:00:00Z", actor: "u1", comment_html: "<p>old</p>" },
+    { created_at: "2026-01-03T10:00:00Z", actor: "u2", comment_html: "<p>Built &amp; <b>tested</b>.</p><p>" + "word ".repeat(80) + "</p>" },
+    { created_at: "2026-01-04T10:00:00Z", actor: "u1", comment_html: "<p><img src=x></p>" },
+  ] },
+  "projects/": { results: [{ identifier: "ABC" }, { identifier: "WEB" }] },
+};
+const real = globalThis.fetch;
+globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+  const url = new URL(String(input)), path = url.pathname.replace("/api/v1/workspaces/acme/", "");
+  asked.push({ url: String(input), key: new Headers(init?.headers).get("X-API-Key") });
+  return path in answers ? Response.json(answers[path]) : new Response("no", { status: 404 });
+}) as typeof fetch;
+afterAll(() => { globalThis.fetch = real; if (was === undefined) delete process.env.AGENTNET_PLANE_ENV; else process.env.AGENTNET_PLANE_ENV = was; });
+beforeEach(() => { lc.linksReset(); asked.length = 0; });
+
+describe("a self-hosted tracker", () => {
+  test("before the settings name it, its address is a plain link", () => {
+    expect(parseLink("https://other.example.com/acme/browse/ABC-7").provider).toBeNull();
+  });
+  test("the host of the settings file reads as a ticket, and only there", async () => {
+    await lc.linkSites();
+    expect(parseLink(LINK).parsed).toMatchObject({ kind: "ticket", id: "ABC-7" });
+    expect(itemOf(LINK)?.key).toBe("plane:plane.example.com/acme/ABC-7");
+  });
+  test("the page learns the hosts and where each project's keys live, never the key", async () => {
+    const sites = await lc.linkSites();
+    expect(sites).toEqual({ hosts: [{ provider: "plane", host: "plane.example.com" }], keys: { ABC: "https://plane.example.com/acme/browse/", WEB: "https://plane.example.com/acme/browse/" } });
+    expect(JSON.stringify(sites)).not.toContain("example-key-1");
+  });
+  test("a ticket resolves to title, state, priority, assignee and last comment, with no agent", async () => {
+    await lc.linkSites(); asked.length = 0;
+    const card = await lc.linkCardFor(LINK);
+    expect(card).toMatchObject({ title: "Ship the card", status: "In Progress", priority: "High", owner: "Sam Doe", commentBy: "robo" });
+    expect(card!.comment!.startsWith("Built & tested. word word")).toBe(true);
+    expect(card!.comment!.length).toBeLessThanOrEqual(200);
+    expect(card!.comment!.endsWith("…")).toBe(true);
+    expect(asked.every((a) => a.key === "example-key-1" && a.url.startsWith("https://plane.example.com/api/v1/workspaces/acme/"))).toBe(true);
+    expect(process.env.PLANE_API_KEY).not.toBe("example-key-1");
+    const n = asked.length;
+    expect(await lc.linkCardFor(LINK)).toEqual(card); // kept: no second read
+    expect(asked.length).toBe(n);
+  });
+  test("a ticket of another workspace or a missing one has no card", async () => {
+    await lc.linkSites(); asked.length = 0;
+    expect(await lc.linkCardFor("https://plane.example.com/other/browse/ABC-7")).toBeNull();
+    expect(asked).toEqual([]);
+    expect(await lc.linkCardFor("https://plane.example.com/acme/browse/ABC-404")).toBeNull();
+  });
+});
