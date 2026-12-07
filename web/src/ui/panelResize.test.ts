@@ -60,6 +60,9 @@ describe("one lit colour for the resize handles", () => {
     expect(div).toContain("<Grip />");
     expect(`${div}${wp}`).not.toContain('class="grip"');
   });
+  test("no focus ring beside the line: the shared rule outweighs `.an-app :focus-visible`; the lit 1 px line is the focus mark", () => {
+    expect(grip).toContain("[data-grip][data-grip]:focus-visible{outline:none}");
+  });
   test("one rule places the grip on the line: the host is the 1 px line, no host moves the grip", () => {
     expect(grip).toMatch(/\[data-grip\]\{[^}]*left:-1px;width:1px/);
     expect(grip).toMatch(/\.an-grip\{[^}]*left:-2px;width:5px/); // centre -2 + 2.5 = 0.5, the line's centre

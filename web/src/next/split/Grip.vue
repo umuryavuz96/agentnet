@@ -10,6 +10,7 @@
 
 <style>
 [data-grip]{position:absolute;z-index:2;top:0;bottom:0;left:-1px;width:1px;outline:none;touch-action:none}
+[data-grip][data-grip]:focus-visible{outline:none}
 [data-grip]::before{content:"";position:absolute;top:0;bottom:0;left:-4px;width:9px}
 [data-grip]::after{content:"";position:absolute;top:0;bottom:0;left:0;width:1px;background:var(--an-grab);opacity:0;pointer-events:none;transition:opacity var(--an-dur-hover) var(--an-ease-hover)}
 [data-grip]:is(.on,:focus-visible)::after,.side-panel.sp-drag [data-grip]::after{opacity:1}
