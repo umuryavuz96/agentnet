@@ -3,7 +3,7 @@
 // each link it found, so a link is always whole. A bare ticket key becomes a link only when the chat knows where its
 // project lives, like a GitHub autolink: prefix to address.
 import { itemOf } from "../../plugin/hooks/links";
-import { decode, parseLink, typeLook, type Card, type LinkKind } from "../../plugin/hooks/providers";
+import { decode, KEY, parseLink, providerById, typeLook, type Card, type LinkKind } from "../../plugin/hooks/providers";
 import { iconSvg } from "./chatIcons";
 import { esc } from "./chatMarkers";
 import { logoHtml } from "./next/chat/Logos/logoSheet";
@@ -135,4 +135,20 @@ export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
   if (!parts.length) return null;
   if (last < text.length) parts.push(text.slice(last));
   return parts;
+}
+
+/** `:ticket[<tracker> <KEY> <https address, optional>]`: the agent says that a word is a ticket and whose it is. */
+export const TICKET_MARK = /:ticket\[([a-z]+) ([^\s\]]+)(?: (https:\/\/[^\s\]]+))?\]/;
+/** The chip of a ticket marker, or null when it names no ticket: the marker then stays as typed. A written address must be
+ *  that tracker's page of that key. Without one, the project's known address (`map`) is used when it is that tracker's; with
+ *  none, the chip is no link. */
+export function ticketChip(tracker: string, key: string, address: string | undefined, map: KeyMap, meta: (href: string) => LinkMeta | undefined): string | null {
+  const provider = providerById(tracker);
+  if (!provider?.tickets || !KEY.test(key)) return null;
+  const prefix = key.slice(0, key.indexOf("-"));
+  const href = address ?? (Object.hasOwn(map, prefix) ? map[prefix]! + key : "");
+  const { provider: owner, parsed } = parseLink(href);
+  if (owner?.id === tracker && parsed?.kind === "ticket" && parsed.id === key) return linkChip(href, "", meta(href));
+  if (address) return null;
+  return `<span class="cx-chip cx-ref" title="${esc(provider.label ?? tracker)} ticket: no address known">${logoHtml(provider.logo ?? tracker)}<b>${key}</b></span>`;
 }

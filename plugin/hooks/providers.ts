@@ -41,6 +41,7 @@ export interface ProviderDef {
   id: string;
   /** the name people use; also a server's display name when the server is called exactly `id` or one of `names` */ label?: string;
   names?: string[];
+  /** it holds tickets: its id is a tracker word of the chat's `:ticket` marker */ tickets?: true;
   /** the brand colour of the mark; none: a black mark that takes the text colour */ brand?: string;
   /** the SVG `connector-<logo>.svg`; default `id` */ logo?: string;
   /** server keys (connectorKey spelling) that show this logo */ aliases?: string[];
@@ -164,7 +165,7 @@ export const PROVIDERS: ProviderDef[] = [
     card: (data) => card(obj(data).title),
   },
   {
-    id: "jira", label: "Jira", brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
+    id: "jira", label: "Jira", tickets: true, brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
     avatarHosts: ["atl-paas.net", "atlassian.net", "atlassian.com", "gravatar.com"],
     // Jira's own colours are the guide; the mark is the stroke path of a 24 px icon
     types: {
@@ -205,7 +206,7 @@ export const PROVIDERS: ProviderDef[] = [
   { id: "atlassian", brand: "#2684FF", aliases: ["jiraconfluence"] },
   {
     // self-hosted: it has no host of its own here; the service registers the one its settings name (setSiteHosts)
-    id: "plane", label: "Plane", brand: "#3F76FF", ownerLabel: "Assignee", ownerNone: "Unassigned",
+    id: "plane", label: "Plane", tickets: true, brand: "#3F76FF", ownerLabel: "Assignee", ownerNone: "Unassigned",
     parse: (u) => {
       const [ws = "", browse, key = ""] = u.seg;
       if (u.seg.length !== 3 || browse !== "browse" || !KEY.test(key)) return null;
@@ -239,7 +240,7 @@ export const PROVIDERS: ProviderDef[] = [
     card: (data) => card(obj(data).title), // a page's status says nothing a reader needs
   },
   {
-    id: "linear", label: "Linear", brand: "#5E6AD2", hosts: ["linear.app"], servers: ["linear"], connector: "claude.ai Linear", ownerLabel: "Assignee",
+    id: "linear", label: "Linear", tickets: true, brand: "#5E6AD2", hosts: ["linear.app"], servers: ["linear"], connector: "claude.ai Linear", ownerLabel: "Assignee",
     parse: (u) => {
       const key = (u.seg[2] ?? "").toUpperCase();
       if (u.seg[1] !== "issue" || !KEY.test(key)) return null;

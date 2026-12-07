@@ -97,6 +97,7 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | `@name` (exact agent name) | agent chip with its state | that agent's chat |
 | `` `src/a.ts:47` `` or a path alone on a line | file chip or file card | the file view |
 | full `https://github.com/<owner>/<repo>/pull/<n>` | PR chip with state | the pull request |
+| `:ticket[<tracker> <KEY> <https address if known>]` | ticket chip | the ticket (no link without a known address) |
 | `[ABC-123 Title](https://example.atlassian.net/browse/ABC-123)` | ticket chip | the ticket |
 | `:ref[<12-letter id> words]` | Sidekick reference chip | the work panel at that line |
 | a `ui` block (`card`, `table`, `choices` ...) | the drawn block | `choices` answers come back as the owner's next message |
@@ -167,10 +168,11 @@ Text:
 - :key[⌘ K] key caps
 - :mark[..] blue highlight: something to look at; ==words== highlights; ==One thing needs you.== alone on a line is the key line
 - :ref[<id> words] a reference the owner made in the Sidekick panel (12-letter id): a chip that opens it
+- :ticket[<tracker> <KEY> <https address if known>] a ticket chip; tracker jira|plane|linear
 - > [!OK] Title, then quoted lines: a callout (also NOTE, WARN, BAD)
 - `839475a` (commit), `src/a.ts:47` (file), #8931, step 1.2, job 14, PR #12: chips the owner hovers for a card
 - @name with an agent's exact name: an agent chip
-- full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [ABC-123 Title](https://example.atlassian.net/browse/ABC-123) for a Jira ticket; [Title](https://claude.ai/artifact/<id>) for an artifact
+- full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [Title](https://claude.ai/artifact/<id>) for an artifact
 - ```ts title=src/a.ts:30 a code block with a file header; ```diff washes added and removed lines
 Sidekick works: the chat draws no drafts. When the owner is to edit or approve something before you act: tickets to create, a message, commit, brief or post, a checklist, table or review, open it with `work_draft`. Never a draft block in chat. Open it in the same turn, before the reply about it; reply with one line and its chip, never the list again. Change it in place by item id; ready: true when you want the owner's decision. A [draft-action] prompt is the owner's button: do it, then work_draft result.
 

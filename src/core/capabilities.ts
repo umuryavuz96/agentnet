@@ -159,7 +159,7 @@ const chat = (id: string, kind: "chat-block" | "marker", summary: string): Capab
 export const CHAT_CAPABILITIES: Capability[] = [
   ...["card", "stats", "table", "checklist", "choices", "section", "steps", "image", "video", "file", "task", "draft", "result", "tickets", "review"].map((id) => chat(id, "chat-block", `Chat block \`${id}\`: a fenced \`ui\` block the chat draws.`)),
   ...["ui-html", "image-md", "callout", "refs", "agent", "links", "code"].map((id) => chat(id, "chat-block", `Chat text form \`${id}\`.`)),
-  ...["ok", "val", "tag", "key", "mark", "ref"].map((id) => chat(id, "marker", `Chat marker \`:${id}[..]\` drawn as a chip.`)),
+  ...["ok", "val", "tag", "key", "mark", "ref", "ticket"].map((id) => chat(id, "marker", `Chat marker \`:${id}[..]\` drawn as a chip.`)),
 ];
 export const ALL_CAPABILITIES: Capability[] = [...CAPABILITIES, ...CHAT_CAPABILITIES];
 
