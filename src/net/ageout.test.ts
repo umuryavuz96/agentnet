@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach } from "bun:test";
+import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,11 @@ await import("./director"); // load order: director first (routes <-> director i
 const { Database } = await import("bun:sqlite");
 const { useDatabase, db } = await import("../core/db");
 const st = await import("./store");
-const { ageOutGone, GONE_KEEP_MS } = await import("./ageout");
+const ao = await import("./ageout");
+const { ageOutGone, GONE_KEEP_MS } = ao;
+const oa = await import("./ownerAsks");
+const { createAgent, retireAgent } = await import("./routes");
+const { jobsOf } = await import("./jobs");
 
 const T0 = 1_700_000_000_000;
 beforeEach(() => { useDatabase(new Database(":memory:")); st._reset(); st.ensureSchema(); });
@@ -50,5 +54,55 @@ describe("ageOutGone: a gone or failed agent that nobody despawned leaves the bo
     expect(onBoard()).toEqual([]);
     expect(st.desiredOf("old-gone#1")).toBe("retired");
     expect(ageOutGone(T0 + 2 * GONE_KEEP_MS)).toEqual([]); // nothing left to do
+  });
+});
+
+describe("a job of a gone agent closes, so its goal does not stay doing", () => {
+  const MIN = 60_000;
+  let was: string | undefined;
+  beforeEach(() => { was = process.env.AGENTNET_OWNER_ASKS; process.env.AGENTNET_OWNER_ASKS = "1"; oa.ensureSchema(); });
+  afterEach(() => { if (was === undefined) delete process.env.AGENTNET_OWNER_ASKS; else process.env.AGENTNET_OWNER_ASKS = was; });
+
+  /** A goal with one open ticket, and an agent that holds the goal's one open job. */
+  function held(name: string, goneAt: number, cols: Record<string, number> = {}) {
+    const g = (oa.rootGoal(`work of ${name}`, T0) as { id: number }).id;
+    const t = (oa.ticketSplit(g, [{ title: "a part", check: "it passes" }], "lead", T0) as { tickets: { id: number }[] }).tickets[0]!.id;
+    const id = mk(name, null, 0, cols);
+    st.emit({ agent: id, type: "JobOpened", data: { by: "root", goal: "j" }, source: "service", ts: T0 });
+    st.emit({ agent: id, type: "PlanSet", data: { steps: ["one"], origin: "boss", by: "root" }, source: "service", ts: T0 }); st.flush();
+    oa.link(g, id, name, jobsOf(st.get(id)!).at(-1)!.id, "cited", T0);
+    st.emit({ agent: id, type: "AgentGone", data: { reason: "other" }, source: "mod", ts: goneAt }); st.flush();
+    return { g, t, id };
+  }
+  const job = (id: string) => jobsOf(st.get(id)!).at(-1)!;
+
+  test("gone for 10 minutes: the job is dropped, the goal is not doing, its ticket stays open", () => {
+    const h = held("lead-a", T0 + 1000);
+    expect(oa.goalById(h.g)!.status).toBe("doing");
+    expect(ao.closeGoneJobs(T0 + 1000 + 10 * MIN)).toEqual(["lead-a"]);
+    expect(job(h.id)).toMatchObject({ outcome: "dropped", steps: [{ status: "dropped", reason: "agent gone: unfinished" }] });
+    expect(oa.goalById(h.g)!.status).toBe("open");
+    expect(oa.goalById(h.t)!.status).toBe("open");
+  });
+  test("gone for less than 10 minutes, or a standing agent: the job stays open", () => {
+    const young = held("lead-b", T0 + 1000), standing = held("lead-c", T0 + 1000, { standing: 1 });
+    expect(ao.closeGoneJobs(T0 + 1000 + 10 * MIN - 1)).toEqual([]);
+    expect(job(young.id).closedAt).toBeNull();
+    expect(ao.closeGoneJobs(T0 + 60 * MIN)).toEqual(["lead-b"]);
+    expect(job(standing.id).closedAt).toBeNull();
+    expect(oa.goalById(standing.g)!.status).toBe("doing");
+  });
+  test("a retire that is not a despawn closes the open job at once: the row never comes back", () => {
+    const h = held("lead-d", T0 + 1000);
+    retireAgent(db().query("SELECT * FROM agents WHERE id = ?").get(h.id) as import("./routes").AgentRow, "exit", T0 + 2000);
+    expect(job(h.id)).toMatchObject({ outcome: "dropped", steps: [{ status: "dropped", reason: "agent gone: unfinished" }] });
+    expect(oa.goalById(h.g)!.status).toBe("open");
+    expect(oa.goalById(h.t)!.status).toBe("open");
+  });
+  test("a respawn of a gone name closes the old job before the 10 minutes", () => {
+    const h = held("lead-e", T0 + 1000);
+    createAgent({ name: "lead-e", job: "t", by: "test" }, T0 + 2000);
+    expect(job(h.id)).toMatchObject({ outcome: "dropped", steps: [{ status: "dropped", reason: "agent gone: unfinished" }] });
+    expect(oa.goalById(h.g)!.status).toBe("open");
   });
 });

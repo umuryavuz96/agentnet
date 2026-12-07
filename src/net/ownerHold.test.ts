@@ -1,5 +1,5 @@
 // G710: an owner's turn stop holds the agent until the owner types to it or presses Resume.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +29,8 @@ beforeEach(() => {
   rt.createAgent({ name: "lead-1", boss: "root", job: "t", by: "test" });
   rt.createAgent({ name: "ctl-agent", boss: "lead-1", job: "t", by: "test" });
 });
+
+afterAll(() => op.ownerReset()); // bun runs all test files in one process
 
 const row = (n: string) => rt.byName(n)!;
 const snap = () => st.get(row("ctl-agent").id)!;
@@ -114,5 +116,51 @@ describe("owner stop holds the agent", () => {
   test("Resume on an agent that is not held changes nothing", async () => {
     const r = await owner("/resume");
     expect(await r.json()).toMatchObject({ resumed: false });
+  });
+});
+
+describe("a turn that starts during a hold (G728)", () => {
+  const started = (data: Record<string, unknown>) => asAgent("POST", "/events", { events: [{ type: "TurnStarted", data: { turn: "t9", ...data }, dedup: "turn:t9:start" }] });
+  const abortAfter = async () => ((await (await asAgent("GET", "/poll?wait=0")).json()) as { abort?: string }).abort;
+  /** A plugin that can abort and polls, held by the owner, with the stop's own cut already fetched. */
+  const held = async () => {
+    await asAgent("POST", "/hello", { session: "s1", caps: ["owner-chat", "owner-abort"] });
+    await abortAfter(); // a poll: the plugin counts as polling
+    await owner("/stop");
+    await abortAfter();
+  };
+
+  test("a turn that starts by itself is aborted and the hold stays", async () => {
+    await held();
+    const id = say("held mail").id!;
+    await started({ by: "other" });
+    expect(await abortAfter()).toBe("t9");
+    expect(snap().ownerHoldAt).toBeGreaterThan(0);
+    expect(stateOf(id)).toBe("held");
+  });
+
+  test("a prompt typed in the terminal releases the hold", async () => {
+    await held();
+    const id = say("held mail").id!;
+    await started({ by: "typed" });
+    expect(snap().ownerHoldAt ?? null).toBeNull();
+    expect(stateOf(id)).toBe("queued");
+    expect(await abortAfter()).toBeUndefined();
+  });
+
+  test("owner chat, or an older plugin with no `by`: no abort, the hold stays", async () => {
+    for (const data of [{ by: "chat" }, {}]) {
+      await held();
+      await started(data);
+      expect(await abortAfter()).toBeUndefined();
+      expect(snap().ownerHoldAt).toBeGreaterThan(0);
+    }
+  });
+
+  test("an agent that is not held is never aborted", async () => {
+    await asAgent("POST", "/hello", { session: "s1", caps: ["owner-chat", "owner-abort"] });
+    await abortAfter();
+    await started({ by: "other" });
+    expect(await abortAfter()).toBeUndefined();
   });
 });

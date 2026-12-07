@@ -36,7 +36,7 @@ const useDatabaseRows = (to: string) => (dbh.query("SELECT m.* FROM messages m W
 const aid = (n: string) => st.live().find((s) => s.name === n)!.id;
 
 beforeEach(() => {
-  dbh = new Database(":memory:"); useDatabase(dbh); st._reset(); spawned.length = 0; keys.length = 0; sessions.clear(); sessions.add("agentnet-ctl-agent");
+  dbh = new Database(":memory:"); useDatabase(dbh); st._reset(); op.ownerReset(); spawned.length = 0; keys.length = 0; sessions.clear(); sessions.add("agentnet-ctl-agent");
   rt.createAgent({ name: "lead-1", boss: "root", job: "t", by: "test" });
   rt.createAgent({ name: "ctl-agent", boss: "lead-1", job: "t", by: "test" });
 });

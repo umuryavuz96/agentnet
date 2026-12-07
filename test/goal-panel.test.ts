@@ -110,7 +110,7 @@ test("a job that joins or closes on a work tells the open panel, so a new agent 
 test("a new bind tells the open panel which tab changed (work-artifact event with goal and tab)", async () => {
   const g = newGoal(), a = await agent(g.id), seen: unknown[] = [];
   const off = ev.onWorksEvent((e) => { if (e.type === "work-artifact") seen.push(e); });
-  bind.artifactPosted(a.id, { kind: "file", path: shot("b.ts"), created: true });
+  await bind.artifactPosted(a.id, { kind: "file", path: shot("b.ts"), created: true });
   off();
   expect(seen).toEqual([{ type: "work-artifact", goal: g.id, kind: "file", tab: "files" }]);
   expect(sqlCount(g.id, "files")).toBe(1);

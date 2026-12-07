@@ -157,6 +157,14 @@ const SCAN = { on: false, roots: [] as string[], home: "" };
 const LINES = { on: false };
 /** `late`: a delivery appended to a running turn that the model has not taken a step after yet. If the turn ends first, nobody saw it: it is submitted again as a new turn. */
 const S = { base: DEFAULT_URL, token: "", session: "", busy: false, turnId: "", late: null as string | null, alive: true, looping: false, registered: false, versionWarned: false, caps: null as string[] | null, gateUntil: 0, downSince: 0, status: "" as string, chat: "", role: "worker" as CapRole, main: "" };
+/** Who put a prompt in (G728): `turn.start` finds its text here, so the service knows a turn the owner started from one that started by itself. */
+const SAID: { key: string; by: "typed" | "chat" }[] = [];
+const SAID_MAX = 20;
+/** A slash command's turn begins with <command-name> tags, not with the typed line: both sides are keyed by the command's name. */
+const saidKey = (text: string) => { const cmd = /<command-name>\/?([^<]+)<\/command-name>/.exec(text)?.[1] ?? /^\/([\w:-]+)(?=\s|$)/.exec(text)?.[1]; return cmd ? `/${cmd}` : text.trim(); };
+function said(key: string, by: "typed" | "chat") { if (key && SAID.push({ key, by }) > SAID_MAX) SAID.shift(); }
+/** The entry is used up. "other" = a task notification, a schedule, a continuation, a plugin delivery. */
+function startedBy(text: string) { const i = SAID.findIndex((s) => s.key === saidKey(text)); return i < 0 ? "other" : SAID.splice(i, 1)[0]!.by; }
 /** Only these end reasons mean the process is going away; anything else (clear, resume, ...) keeps the agent and its poll loop. */
 const FINAL_END = new Set(["prompt_input_exit", "logout", "other"]);
 async function api($: $, method: string, path: string, body?: Json) {
@@ -593,6 +601,7 @@ async function poll($: $) {
       // A send Claude Code drops (a stop in the terminal, a hook) is reported, so the page offers a retry.
       for (const o of (r.json?.owner ?? []) as { text?: unknown; nonce?: unknown }[]) if (typeof o.text === "string" && o.text) {
         const lost = () => { if (typeof o.nonce === "string") void api($, "POST", "/owner-drop", { nonce: o.nonce }).catch(() => {}); };
+        said(saidKey(o.text), "chat");
         void $.prompt.submit({ text: o.text, asUser: true }).then((res) => { if (res?.drop) lost(); }, lost);
       }
       // The owner's Stop or Send now, after the words above are queued. Not a keypress: Claude Code keeps and runs what it
@@ -671,12 +680,18 @@ export function killGate(tool: string, ev: Json): string | null {
 const SHELL_PREFIX = new Set("sudo nohup time command exec env nice if then else elif do while until ! {".split(" "));
 /** A shell script a command runs, and the directory it runs in. */
 type Script = { path: string; dir: string | null };
+/** git's global options that take the next word when they have no `=`. */
+const GIT_VALUE_OPTS = new Set(["-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
+const GIT_WRITES = new Set("merge commit reset checkout switch rebase cherry-pick revert pull am stash branch restore clean apply rm mv".split(" "));
+/** A git command that changes a checkout, and the directory git runs in. */
+type GitWrite = { sub: string; dir: string };
 /** The files a shell command writes by redirect, `sed -i`, tee, cp or mv, as absolute paths. A path with an unknown variable is
- *  not judged. `scripts` gets the shell scripts the command runs.
+ *  not judged. `scripts` gets the shell scripts the command runs, `gits` the git writes.
  *  ponytail: reads quotes, comments, heredocs and `cd`, not a whole shell. These get through: python, node and other non-shell
- *  scripts, `bash -c`, a script written and run in the same command, unknown variables, other writers (rm, ln, rsync, install).
+ *  scripts, `bash -c`, a script written and run in the same command, unknown variables, other writers (rm, ln, rsync, install),
+ *  `--git-dir`/`--work-tree` paths, `git update-ref`.
  *  A real fence is a sandbox. */
-export function shellWrites(cmd: string, cwd: string | null, home: string, scripts: Script[] = []): string[] {
+export function shellWrites(cmd: string, cwd: string | null, home: string, scripts: Script[] = [], gits: GitWrite[] = []): string[] {
   let end = "";
   const text = cmd.split("\n").filter((line) => { // a heredoc body is data, not commands
     if (end) { if (line.trim() === end) end = ""; return false; }
@@ -686,7 +701,7 @@ export function shellWrites(cmd: string, cwd: string | null, home: string, scrip
   }).join("\n").replace(/\\\n/g, "");
   const out: string[] = [];
   let dir: string | null = cwd, words: string[] = [], redirect = false;
-  const abs = (w: string) => { const p = w.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home); return p.includes("$") || p.includes("`") ? null : p.startsWith("/") ? norm(p) : dir ? norm(`${dir}/${p}`) : null; };
+  const abs = (w: string, from = dir) => { const p = w.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home); return p.includes("$") || p.includes("`") ? null : p.startsWith("/") ? norm(p) : from ? norm(`${from}/${p}`) : null; };
   const write = (w: string) => { const p = abs(w); if (p) out.push(p); };
   const close = () => {
     let at = 0;
@@ -699,6 +714,19 @@ export function shellWrites(cmd: string, cwd: string | null, home: string, scrip
     const plain = args.filter((a) => a && !a.startsWith("-"));
     const script = (w = "") => { const path = abs(w); if (w && path) scripts.push({ path, dir }); };
     if (name === "cd") dir = abs(args[0] ?? home);
+    if (name === "git") {
+      let i = 0, at = dir;
+      for (; args[i]?.startsWith("-"); i++) {
+        if (args[i] === "-C") { const p = args[++i]; if (p) at = abs(p, at); }
+        else if (GIT_VALUE_OPTS.has(args[i]!)) i++;
+      }
+      const sub = args[i] ?? "", rest = args.slice(i + 1);
+      const has = (re: RegExp) => rest.some((a) => re.test(a));
+      const reads = (sub === "stash" && /^(list|show)$/.test(rest[0] ?? "")) || (sub === "branch" && !has(/^(--force$|-[a-zA-Z]*[fD])/))
+        || (sub === "clean" && has(/^(--dry-run$|-[a-df-zA-Z]*n)/)) // after -e the rest of the word is a pattern
+        || (sub === "apply" && has(/^--(check|stat|numstat|summary)$/) && !has(/^--apply$/));
+      if (at && GIT_WRITES.has(sub) && !reads) gits.push({ sub, dir: at });
+    }
     if ((name === "sed" || name === "gsed") && args.some((a) => /^(-[a-zA-Z]*i|--in-place)/.test(a))) {
       const files = args.filter((a, i) => a && !a.startsWith("-") && !/^-[a-zA-Z]*[ef]$/.test(args[i - 1] ?? ""));
       if (!args.some((a) => /^-[a-zA-Z]*[ef]$/.test(a))) files.shift(); // the first plain word is the script
@@ -739,19 +767,21 @@ export function shellWrites(cmd: string, cwd: string | null, home: string, scrip
   close();
   return out;
 }
+export const GIT_DENY = (main: string, sub: string) => `agentnet: refused: git ${sub} changes the main checkout ${main}. A spawned agent never does that. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and work there.`;
 export const CHECKOUT_DENY = (main: string, path: string) => `agentnet: refused: ${path} is in the main checkout ${main}. A spawned agent never writes there. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and write the same file under it.`;
-/** Null when the call may run, else the reason: a file tool or a shell write on a path inside `main` (G685).
+/** Null when the call may run, else the reason: a file tool or a shell write on a path inside `main` (G685), or a git write that runs there (G739, G741).
  *  The service names `main` in hello, for spawned agents only. Worktrees under .claude/worktrees pass. Lexical: no realpath.
  *  `texts` holds the scripts the command runs, by path; a script with no text is not judged. */
 export function checkoutGate(tool: string, ev: Json, main: string, cwd: string, home: string, texts: Record<string, string> = {}): string | null {
   if (!main) return null;
   const file = tool === "Edit" || tool === "Write" ? ev.file_path : tool === "NotebookEdit" ? ev.notebook_path : null;
-  const scripts: Script[] = [];
-  const paths = tool === "Bash" ? shellWrites(String(ev.command ?? ""), cwd, home, scripts) : typeof file === "string" ? [norm(file.startsWith("/") ? file : `${cwd}/${file}`)] : [];
+  const scripts: Script[] = [], gits: GitWrite[] = [];
+  const paths = tool === "Bash" ? shellWrites(String(ev.command ?? ""), cwd, home, scripts, gits) : typeof file === "string" ? [norm(file.startsWith("/") ? file : `${cwd}/${file}`)] : [];
   // ponytail: one level; a script that a script runs is not read
-  for (const s of scripts) if (texts[s.path] !== undefined) paths.push(...shellWrites(texts[s.path]!, s.dir, home));
-  const root = norm(main), hit = paths.find((p) => (p === root || p.startsWith(root + "/")) && !p.startsWith(root + "/.claude/worktrees/"));
-  return hit ? CHECKOUT_DENY(root, hit) : null;
+  for (const s of scripts) if (texts[s.path] !== undefined) paths.push(...shellWrites(texts[s.path]!, s.dir, home, [], gits));
+  const root = norm(main), inMain = (p: string) => (p === root || p.startsWith(root + "/")) && !p.startsWith(root + "/.claude/worktrees/");
+  const git = gits.find((g) => inMain(g.dir)), hit = paths.find(inMain);
+  return git ? GIT_DENY(root, git.sub) : hit ? CHECKOUT_DENY(root, hit) : null;
 }
 const ASK_TOOL = "AskUserQuestion";
 const ASK_DENY = "agentnet: the owner reads you in the agentnet chat, where this picker never shows. Ask in plain text instead; for a choice, reply with a ```ui block of {\"type\":\"choices\",\"options\":[...]} so the owner gets buttons.";
@@ -814,7 +844,7 @@ export const register: Register = (on) => {
   on("turn.start", async ($, e, next) => {
     if (S.token && e.agentId) void bgPoll($); // a subagent, a forked skill or a woken agent runs, whatever started it
     // the model goes with every turn: a /model switch mid-session shows on the card from the next turn (hello sends it once)
-    if (!e.agentId) { ACT.spans.delete("block"); S.busy = true; S.turnId = e.turnId; const model = await $.session.model().catch(() => null); post($, [{ type: "TurnStarted", data: { turn: e.turnId, snippet: turnSnippet(e.text), ...(typeof model === "string" && model ? { model } : {}) }, dedup: `turn:${e.turnId}:start` }]); }
+    if (!e.agentId) { ACT.spans.delete("block"); S.busy = true; S.turnId = e.turnId; const model = await $.session.model().catch(() => null); post($, [{ type: "TurnStarted", data: { turn: e.turnId, by: startedBy(e.text), snippet: turnSnippet(e.text), ...(typeof model === "string" && model ? { model } : {}) }, dedup: `turn:${e.turnId}:start` }]); }
     return next(e);
   });
   on("turn.complete", async ($, e, next) => {
@@ -937,6 +967,7 @@ export const register: Register = (on) => {
   // A background shell or monitor ends with a task-notification (bgNotice). Both hooks are kept.
   on("prompt.submit", async ($, e, next) => {
     if (S.token && e.origin?.kind === "task-notification") bgNotice($, e.text);
+    if (e.origin?.kind === "composer" || e.origin?.kind === "bridge") said(e.command ? `/${e.command.name}` : saidKey(e.text), "typed");
     return next(e);
   });
   on("session.receive", async ($, e, next) => {

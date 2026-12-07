@@ -85,10 +85,10 @@ const foldedOf = (id: string) => folded.value.has(id);
 /** The pinned card: one whose reports were just folded or unfolded, or one just tapped to open its chat. Every card keeps its place
  *  (owner 11926, 12012) through the layouts that follow (a card measured, a card that left, the map pane narrowed by the chat) until
  *  the tree changes in another way. `sig` is the tree it was first laid out for; `focus`: the tap pinned it, the chat closing frees it.
- *  While a card is folded, a join or leave starts a hold instead (holdPlaces) that lasts until an unfold or Fit. */
+ *  A join, or a leave while a card is folded, starts a hold instead (holdPlaces) that lasts until an unfold or Fit. */
 let pinned: { id: string; sig: string | null; focus?: boolean } | null = null;
-// `lastSig` and `wasFolded` are the tree and the fold state of the last layout; `held`: see holds() (mapLayout.ts)
-let held = false, wasFolded = false, lastSig: string | null = null;
+// `lastSig`, `wasFolded` and `known` are the tree, the fold state and the agents of the last layout; `held`: see holds() (mapLayout.ts)
+let held = false, wasFolded = false, lastSig: string | null = null, known = new Set<string>();
 const release = () => { held = false; lastSig = null; needFit = true; };
 const fold = (id: string) => {
   const n = new Set(folded.value), unfold = n.delete(id); if (!unfold) n.add(id); folded.value = n;
@@ -313,11 +313,15 @@ function relayout(glide = false) {
   }
   clearTimeout(waitT); waitT = 0; waitOver = false; glide ||= waitGlide; waitGlide = false;
   const ts = treeSig(), folding = pinned && !pinned.focus && pinned.sig === null ? pinned.id : null; // a fold's own change is no join or leave
-  held = holds(held, wasFolded, !folding && lastSig !== null && lastSig !== ts, false);
+  const joined = lastSig !== null && [...byId.value.keys()].some((id) => !known.has(id));
+  held = holds(held, wasFolded, !folding && lastSig !== null && lastSig !== ts, false, joined);
+  known = new Set(byId.value.keys());
   lastSig = ts; wasFolded = [...folded.value].some((id) => id === ROOT_ID() || byId.value.has(id) || (id.startsWith("rg:") && regionOf.value.has(id.slice(3))));
   if (pinned) { if (pinned.sig === null) pinned.sig = ts; else if (pinned.sig !== ts) pinned = null; }
   const pin = held ? ROOT_ID() : pinned?.id; // a held map keeps its camera too
-  if (held) for (const [id, p] of holdPlaces(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined)) next.set(id, p);
+  // the part of the stage on screen (under the map's controls, left of the chat): a card that joins a held map is put there (G721)
+  const c = vf.viewport.value, onScreen = { x: (L - c.x) / c.zoom, y: (TOP - c.y) / c.zoom, w: (W.value - (props.cover ?? 0) - L) / c.zoom, h: (H.value - BOT - TOP) / c.zoom };
+  if (held) for (const [id, p] of holdPlaces(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined, onScreen)) next.set(id, p);
   else if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
   size.value = pin ? { w: Math.max(size.value.w, m.w), h: Math.max(size.value.h, m.h) } : { w: m.w, h: m.h };
   const first = !booted, fresh = [...entering];

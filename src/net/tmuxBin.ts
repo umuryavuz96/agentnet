@@ -7,8 +7,9 @@ import { readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmuxSocketPrefix } from "../core/config";
 
-/** `list`: the same answer as `run` for a command that names no session, without holding the loop (the liveness tick). */
-export interface Tmux { run: (args: string[]) => { code: number; out: string }; list?: (args: string[]) => Promise<{ code: number; out: string }> }
+/** `list`: the same answer as `run` for a command that names no session, without holding the loop (the liveness tick).
+ *  `ask`: the same for any command (POST /hello). */
+export interface Tmux { run: (args: string[]) => { code: number; out: string }; list?: (args: string[]) => Promise<{ code: number; out: string }>; ask?: (args: string[]) => Promise<{ code: number; out: string }> }
 export interface Exec { code: number; out: string; err: string }
 /** True inside `bun test`: the entry file is a test file. NODE_ENV alone is not enough, a shell can export its own value. */
 export const underTest = () => process.env.NODE_ENV === "test" || /\.(test|spec)\.[cm]?[jt]sx?$/.test(Bun.main);
@@ -128,13 +129,21 @@ function joined(sockets: string[], answers: Exec[]): { code: number; out: string
   });
   return { code: ok ? 0 : code, out };
 }
+let turn: Promise<unknown> = Promise.resolve();
+/** One process start per loop turn, over all lists: `Bun.spawn` starts the process synchronously, so a burst of starts holds the loop. */
+const nextTurn = () => (turn = turn.then(() => new Promise(setImmediate)));
 /** `route` for a command about nothing, with every socket asked at the same time and nothing held while they answer. */
 async function listEverywhere(args: string[]): Promise<{ code: number; out: string }> {
   if (!tmuxBin()) return { code: 127, out: "" };
   const sockets = tmuxSockets();
-  return joined(sockets, await Promise.all(sockets.map((s) => runOnAsync(s, args))));
+  return joined(sockets, await Promise.all(sockets.map(async (s) => { await nextTurn(); return runOnAsync(s, args); })));
 }
-export const realTmux: Tmux = { run: route, list: listEverywhere };
+/** `route` with nothing held: one session or id through `readSession`, a command about nothing through the list. */
+const routeAsync = (args: string[]): Promise<{ code: number; out: string }> => {
+  const t = targetOf(args);
+  return t.session || t.id ? readSession(t.session ?? "", args) : listEverywhere(args);
+};
+export const realTmux: Tmux = { run: route, list: listEverywhere, ask: routeAsync };
 
 /** Which socket holds a live session: its own, else the shared one (a session from before the split), else its own (a start). */
 export function socketHolding(session: string, t: (socket: string) => boolean = (s) => runOn(s, ["has-session", "-t", `=${session}`]).code === 0): string | null {

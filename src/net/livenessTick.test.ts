@@ -31,16 +31,30 @@ const startServers = () => { for (const n of names) tb.runOn(pre + n, ["new-sess
       expect(lists(later as never)).toBeGreaterThan(0);
     } finally { lv._reset(); sync.mockRestore(); later.mockRestore(); }
   });
-  test("a list over every socket starts all of them before it waits for any", async () => {
+  test("a tick lets the loop run between two process starts", async () => {
     startServers();
-    const later = spyOn(Bun, "spawn");
+    const log: string[] = [];
+    let on = true; const turn = () => { log.push("loop"); if (on) setImmediate(turn); };
+    tb.setExec(() => { log.push("start"); return { code: 0, out: "", err: "" }; });
+    try { setImmediate(turn); await lv.tick(tb.realTmux, () => {}); } finally { on = false; tb.setExec(null); }
+    expect(log.filter((x) => x === "start").length).toBe(names.length * 2); // two lists on every socket
+    expect(log.join(" ")).not.toContain("start start");
+  });
+  test("a list over every socket does not wait for one process before it starts the next", async () => {
+    startServers();
+    const ask = () => tb.realTmux.list!(["list-sessions", "-F", "#{session_name}"]);
+    const open: (() => void)[] = [];
+    const later = spyOn(Bun, "spawn").mockImplementation((() => ({ stdout: "", stderr: "", exited: new Promise((ok) => open.push(() => ok(0))) })) as never);
     try {
-      const p = tb.realTmux.list!(["list-sessions", "-F", "#{session_name}"]);
-      expect(later.mock.calls.length).toBe(names.length);
-      const r = await p;
-      expect(r.code).toBe(0);
-      expect(r.out.split("\n").filter(Boolean).sort()).toEqual(names.map((n) => `agentnet-${n}`));
+      const p = ask();
+      for (let i = 0; i < names.length * 2; i++) await new Promise(setImmediate);
+      expect(open.length).toBe(names.length); // all started, none ended
+      for (const f of open) f();
+      await p;
     } finally { later.mockRestore(); }
+    const r = await ask();
+    expect(r.code).toBe(0);
+    expect(r.out.split("\n").filter(Boolean).sort()).toEqual(names.map((n) => `agentnet-${n}`));
   });
 });
 
