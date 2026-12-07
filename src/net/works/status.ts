@@ -10,7 +10,7 @@ import { emitWorks } from "./events";
 import { addWorksMigration } from "./schema";
 import { kindById } from "./kinds";
 import type { By, Status } from "./model";
-import { chatsOf, ensureSchema, workById, workFolder, workView } from "./store";
+import { chatsOf, ensureSchema, workById, workFolder, workChip } from "./store";
 import { tabsFor } from "./views";
 
 export type { By, Status };
@@ -59,7 +59,7 @@ const headRow = (id: number) => { ensureSchema(); return db().query("SELECT id, 
 export function workHead(id: number, sources?: Source[]): WorkHead | null {
   const r = headRow(id), w = workById(id);
   if (!r || !w) return null;
-  const chip = workView(w, sources ?? sourcesFor(workFolder(id))).chip;
+  const chip = workChip(w, sources ?? sourcesFor(workFolder(id)));
   const run = (db().query("SELECT run_json FROM work_drafts WHERE work_id = ?").get(id) as { run_json: string | null } | null)?.run_json;
   const rn = run ? JSON.parse(run) as { action: string; label: string; note?: string | null } : null;
   const metaJson = (db().query("SELECT meta_json FROM work_drafts WHERE work_id = ?").get(id) as { meta_json: string | null } | null)?.meta_json;

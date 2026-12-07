@@ -64,7 +64,7 @@ import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFie
 import { activateLine, bootSection, eligible, forkLine, pickLine, retireLine, onSpawn, readLine, type Who } from "./lines";
 import { chatGuide } from "./chatGuide";
 import { gitRun, recordOwned } from "./owned";
-import { applyCopy, copyWorktree, editsCode, lineName, type CopyPlan } from "./copies";
+import { applyCopy, copyWorktree, editsCode, lineName, repoOf, type CopyPlan } from "./copies";
 
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 const token = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -140,15 +140,16 @@ setMcpWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // the pe
 setLinkWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // a link another agent's chat cannot read (linkCards.ts)
 setSourceWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // a Sidekick source read (works/sourceRead.ts)
 const snippet = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 120);
-/** Queue one message; `state` tells the sender what happened. Gone by despawn/failed = refused; other gone = held 24 h (cap 100). */
+/** Queue one message; `state` tells the sender what happened. Gone by despawn/failed = refused; other gone = held 24 h (cap 100).
+ *  An agent the owner interrupted (ownerHoldAt) = held with no expiry and no cap, and not woken; only the owner's own words pass. */
 export function enqueueMessage(from: AgentRow, to: AgentRow, body: string, kind: Kind, replyTo: number | null, subject = subjectOf(undefined, body), now = Date.now()): { id: number | null; state: "queued" | "held" | "gone"; lost?: true } {
   const s = to.id === ADMIN.id ? null : get(to.id);
   if (to.id !== ADMIN.id && (!s || s.life === "failed" || (s.life === "gone" && s.goneReason === "despawn"))) return { id: null, state: "gone" };
   if (s?.life === "gone" && s.goneReason === "lost") return { id: null, state: "gone", lost: true }; // its tmux session ended: not stored, the caller falls back; unread messages from before are held for the respawn
-  const held = s?.life === "gone";
-  if (held && (db().query("SELECT COUNT(*) AS n FROM messages WHERE to_agent = ? AND state = 'held'").get(to.id) as { n: number }).n >= HOLD_CAP) return { id: null, state: "gone" };
+  const waits = !!s?.ownerHoldAt && from.id !== OWNER.id, held = waits || s?.life === "gone";
+  if (held && !waits && (db().query("SELECT COUNT(*) AS n FROM messages WHERE to_agent = ? AND state = 'held'").get(to.id) as { n: number }).n >= HOLD_CAP) return { id: null, state: "gone" };
   const r = db().run("INSERT INTO messages (from_agent, to_agent, body, kind, subject, reply_to, created_at, held_until, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    [from.id, to.id, body, kind, subject, replyTo, now, held ? now + HOLD_MS : null, held ? "held" : "queued"]);
+    [from.id, to.id, body, kind, subject, replyTo, now, held && !waits ? now + HOLD_MS : null, held ? "held" : "queued"]);
   const id = Number(r.lastInsertRowid);
   emit({ agent: from.id, type: "MessageSent", data: { msg_id: id, peer: to.name, kind, snippet: snippet(body), ...(replyTo ? { reply_to: replyTo } : {}) }, source: "service", ts: now }); // reply_to closes the ask it answers (jobs.ts)
   if (!held) { if (to.id !== ADMIN.id) emit({ agent: to.id, type: "MessageReceived", data: { msg_id: id, peer: from.name, ...(isDirector(from) ? { director: true } : {}), kind, subject, snippet: snippet(body) }, source: "service", ts: now }); wake(to.id); const live = directorRow<AgentRow>(); if (to.id === ADMIN.id && live) wake(live.id); }
@@ -211,10 +212,36 @@ export function handUpReports(boss: AgentRow, now = Date.now()): string[] {
   return moved;
 }
 
-/** A gone agent that comes back within 24 h gets its held messages in id order. */
+/** A gone agent that comes back within 24 h gets its held messages in id order. Nothing leaves while the owner holds the agent;
+ *  held_until NULL = held for the owner, so it never expires. */
 export function releaseHeld(agent: string, now = Date.now()) {
-  db().run("UPDATE messages SET state = 'queued', held_until = NULL WHERE to_agent = ? AND state = 'held' AND held_until > ?", [agent, now]);
+  if (get(agent)?.ownerHoldAt) return;
+  db().run("UPDATE messages SET state = 'queued', held_until = NULL WHERE to_agent = ? AND state = 'held' AND (held_until IS NULL OR held_until > ?)", [agent, now]);
   db().run("UPDATE messages SET state = 'expired' WHERE to_agent = ? AND state = 'held' AND held_until <= ?", [agent, now]);
+}
+
+// ---------- owner hold ----------
+/** The owner interrupted this agent's turn: it stays quiet until the owner speaks. What still waits for it is held too. */
+export function holdForOwner(a: AgentRow, now = Date.now()) {
+  emit({ agent: a.id, type: "OwnerHeld", data: {}, source: "service", ts: now });
+  flush();
+  db().run("UPDATE messages SET state = 'held', held_until = NULL WHERE to_agent = ? AND state = 'queued'", [a.id]);
+}
+/** The owner typed to the agent or pressed Resume: its held messages go in, in id order. False = it was not held. */
+export function releaseOwnerHold(name: string, now = Date.now()): boolean {
+  const a = byName(name); if (!a || !get(a.id)?.ownerHoldAt) return false;
+  emit({ agent: a.id, type: "OwnerReleased", data: {}, source: "service", ts: now });
+  flush();
+  if (get(a.id)!.life === "gone") return true; // its next hello hands them over
+  const rows = db().query("SELECT * FROM messages WHERE to_agent = ? AND state = 'held' AND held_until IS NULL ORDER BY id").all(a.id) as Msg[], names = nameMap();
+  releaseHeld(a.id, now);
+  for (const m of rows) {
+    const from = m.from_agent === ADMIN.id ? ADMIN : (db().query("SELECT * FROM agents WHERE id = ?").get(m.from_agent) as AgentRow | null);
+    emit({ agent: a.id, type: "MessageReceived", data: { msg_id: m.id, peer: names.get(m.from_agent) ?? m.from_agent, ...(from && isDirector(from) ? { director: true } : {}), kind: m.kind, subject: m.subject, snippet: snippet(m.body) }, source: "service", ts: now });
+  }
+  flush();
+  wake(a.id);
+  return true;
 }
 
 // ---------- identity ----------
@@ -444,6 +471,8 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (c.req.method === "POST" && /\/(events|send|tasks|report|plan|steps|done|drop|links|tool-image|artifacts)$/.test(c.req.path) && !isDirector(a) && !rateOk(a.id)) return problem(c, 429, "Too Many Requests", "agentnet: over 300 writes a minute");
     await next();
   });
+  // The checkout this service runs from (G685): its main checkout, also when it runs from a linked worktree. Null outside git.
+  let mainCheckout: string | null | undefined;
   r.post("/hello", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c), now = Date.now(), prev = get(a.id);
     const session = typeof b.session === "string" ? b.session : null;
@@ -460,7 +489,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
-    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
+    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Thinking and tool calls between two bubbles (agentnet-mac Sources/Chat/Feed/WorkRunView.swift). Running: one bare
 // line with the net mark in the gutter. Finished: the same line in a glass capsule (36). Open: one glass card, the line
-// (36, where it was) above a hairline, then one row per call; any call opens into one details panel under it. Between
+// (36, where it was; a long line wraps and is taller) above a hairline, then one row per call; any call opens into one details panel under it. Between
 // two calls of one turn the run stays live and the model's step is its pending last row (view.ts runPending).
 import { computed, inject, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
@@ -96,19 +96,19 @@ const picture = (i: ToolItem) => { const p = i.img ?? (i.tool === "read" && /\.(
 .runbox :deep(.letter){border-radius:var(--an-r-in)}
 /* the line keeps its place and height when the card opens around it, so a click moves nothing under the pointer */
 .runbox.open{--an-r:var(--an-radius-side);--an-inset:14px;width:auto;padding:0 6px 6px;border-radius:var(--an-r)}
-.head{display:flex;align-items:center;gap:8px;min-width:0;height:36px;cursor:pointer}
-.capsule > .head{padding:0 12px}
+.head{display:flex;align-items:center;gap:8px;min-width:0;min-height:36px;padding-block:4px;cursor:pointer}
+.capsule > .head{padding-inline:12px}
 .capsule > .head:hover{background:var(--an-ink-6)}
 .bare > .head{padding-right:4px}
-.open > .head{justify-content:space-between;padding:0 6px;border-bottom:1px solid var(--an-ink-8)}
+.open > .head{justify-content:space-between;padding-inline:6px;border-bottom:1px solid var(--an-ink-8)}
 .what{display:flex;align-items:center;gap:8px;min-width:0}
 .marks{display:flex;gap:3px}
 .ic{color:var(--an-muted)}
 .ic.live{color:var(--an-ink)}
-.verb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--an-font-button);line-height:1.45}
+.verb{min-width:0;overflow-wrap:anywhere;font:var(--an-font-button);line-height:1.45}
 .verb.mono{font:var(--an-font-code)}
 .ic.bad,.verb.bad{color:var(--an-bad)}
-.obj{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--an-font-tool);color:var(--an-muted)}
+.obj{min-width:0;overflow-wrap:anywhere;font:var(--an-font-tool);color:var(--an-muted)}
 .badge{display:flex;flex:none;height:18px;border-radius:999px;overflow:hidden}
 .badge b{display:grid;place-items:center;min-width:18px;padding:0 6px;font:var(--an-font-badge);color:var(--an-bg)}
 .badge .ok{background:var(--an-on)}

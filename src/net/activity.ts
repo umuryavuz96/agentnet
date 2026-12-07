@@ -143,6 +143,11 @@ function knownHooks(project: string | null): KnownHook[] {
   }
   return list;
 }
+/** The known hooks for one pass over many agents: each project is loaded one time. Do not keep it past the pass. */
+export function hooksOnce(load: (p: string | null) => KnownHook[] = knownHooks): (p: string | null) => KnownHook[] {
+  const got = new Map<string | null, KnownHook[]>();
+  return (p) => got.get(p) ?? got.set(p, load(p)).get(p)!;
+}
 /** One look at the processes, shared by every reader. ps takes ~75 ms on a busy machine, and a blocking look on each
  *  wake of each open stream held the whole service (G567: a prompt hook reached the chat 0.5-2 s late). So a reader never
  *  waits: it gets the last look ("" before the first) and asks for a new one when that is older than PS_FRESH_MS. One

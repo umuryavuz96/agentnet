@@ -10,11 +10,11 @@ export type SourceEnv = Record<string, string | undefined>;
 export interface RunResult { status: number; out: string; err: string }
 
 /** A chat line an anchor rule reads: the transcript's own item id, its kind and its redacted text. */
-export interface AnchorItem { id: string; kind: "owner" | "assistant" | "step"; text: string; ts: number }
+export interface AnchorItem { id: string; kind: "owner" | "assistant" | "step"; text: string; ts: number; /** the caller names this thing itself (work_draft track): a rule does not guess whether it is one */ named?: boolean }
 /** The chat the item came from: the agent row's facts, never its name. */
 export interface AnchorAgent { id: string; name: string; project: string | null; branch: string | null }
 /** `key` is the stable id of the thing (ABC-123, a branch, a design file id); `label` is what the owner reads. */
-export interface AnchorHit { key: string; label: string; target?: Record<string, string> }
+export interface AnchorHit { key: string; label: string; target?: Record<string, string>; /** the thing's own page, when known: no row is written while a source says it has no such thing */ url?: string }
 export interface AnchorRule { kind: string; find(item: AnchorItem, agent: AnchorAgent): AnchorHit[] }
 
 /** A kind of line a source adds to the Status tab. The extractor's prompt is built from `id`, `meaning` and `schema`. */

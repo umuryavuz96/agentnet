@@ -203,14 +203,15 @@ test("unlike: a pick equal to that agent's model is changed, by alias, for a fin
   expect(r.warnings.join("\n")).not.toContain("eco cap"); // normal mode: no cap to win over
 });
 
-test("unlike: haiku goes to sonnet, opus goes to sonnet, a different pick stays", async () => {
+test("unlike: haiku goes to sonnet, opus goes to sonnet, a stronger pick stays", async () => {
   usage(10); reader(10);
   agents(["small", "haiku"], ["big", "opus"]);
   const job = { name: "backend-1", job: "a small thing", risk: 0 };
   expect((await routeSpawn({ ...job, unlike: "small" })).model).toBe("sonnet");
-  const same = await routeSpawn({ ...job, unlike: "big" });
-  expect(same.model).toBe("haiku"); expect(same.audit).not.toContain("->");
+  expect((await routeSpawn({ ...job, unlike: "big" })).model).toBe("sonnet"); // haiku is weaker than opus
   reader(5000);
+  const stronger = await routeSpawn({ ...job, job: "a large thing", unlike: "small" });
+  expect(stronger.model).toBe("opus"); expect(stronger.audit).not.toContain("->");
   expect((await routeSpawn({ ...job, job: "a large thing", unlike: "big" })).model).toBe("sonnet");
 });
 
@@ -238,4 +239,29 @@ test("unlike refuses when no model is routed (a default model could be the same 
   process.env.AGENTNET_SCRIPTS_DIR = d;
   try { await expect(routeSpawn({ name: "backend-1", unlike: "builder-1" })).rejects.toThrow(/no model was routed/); }
   finally { delete process.env.AGENTNET_SCRIPTS_DIR; }
+});
+
+test("unlike: a pick weaker than that agent's model is raised, also over the eco cap", async () => {
+  usage(85); reader(10); // eco: a small job picks haiku
+  agents(["builder-1", "sonnet"], ["big", "opus"], ["top", "fable"]);
+  const job = { name: "backend-1", job: "a small thing", risk: 0 };
+  expect((await routeSpawn(job)).model).toBe("haiku");
+  const r = await routeSpawn({ ...job, unlike: "builder-1" });
+  expect(r.model).toBe("opus");
+  expect(r.audit).toContain("unlike builder-1 (sonnet): model haiku -> opus");
+  expect(r.warnings.join("\n")).toContain("wins over the eco cap");
+  expect((await routeSpawn({ ...job, unlike: "big" })).model).toBe("sonnet");
+  expect((await routeSpawn({ ...job, unlike: "top" })).model).toBe("opus");
+});
+
+test("unlike: a named model that is weaker than that agent's stays, with a warning", async () => {
+  usage(10);
+  agents(["builder-1", "sonnet"]);
+  for (const named of [{ model: "haiku" }, { ask: "please use haiku for this" }]) {
+    const r = await routeSpawn({ name: "backend-1", ...named, unlike: "builder-1" });
+    expect(r.model).toBe("haiku");
+    expect(r.warnings).toContain("unlike builder-1: haiku is weaker than its model (sonnet); the named model stays");
+  }
+  const stronger = await routeSpawn({ name: "backend-1", model: "opus", unlike: "builder-1" });
+  expect(stronger.warnings.join("\n")).not.toContain("weaker");
 });

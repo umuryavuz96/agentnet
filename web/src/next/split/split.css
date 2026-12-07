@@ -8,12 +8,13 @@
 @property --an-slot-out{syntax:"<number>";inherits:false;initial-value:0}
 .an-slot{margin-right:calc(var(--an-slot-rest,0px) - var(--an-slot-out) * var(--an-slot,0px));transition:--an-slot-out var(--an-dur-slide) var(--an-ease-slide)}
 .an-slot[data-leaving]{--an-slot-out:1}
-@starting-style{.an-slot{--an-slot-out:1}}
+/* a pane that is there from the first load (data-still, a deep link) stands in its place at once */
+@starting-style{.an-slot:not([data-still]){--an-slot-out:1}}
 /* Reduce Motion: no travel. A pane takes and leaves its place at once and fades (ChatSplit.swift crossfade). */
 @media (prefers-reduced-motion:reduce){
   .an-slot{transition:opacity .2s ease-in-out}
   .an-slot[data-leaving]{--an-slot-out:0;opacity:0}
-  @starting-style{.an-slot{--an-slot-out:0;opacity:0}}
+  @starting-style{.an-slot:not([data-still]){--an-slot-out:0;opacity:0}}
 }
 /* While the full chat comes or goes (below), the details panel right of it is drawn once, at its own size. */
 ::view-transition-group(an-split-insp){animation-duration:var(--an-dur-slide);animation-timing-function:var(--an-ease-slide);z-index:2}

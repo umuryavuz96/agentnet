@@ -1,6 +1,7 @@
 // Web side of `agentnet update`: status, a manual check, a run button, a progress stream, and the optional auto update.
 // agentnet has no login, so the run route is root only (this machine or the root agent), moves only to the release the
 // check reported, and starts a fixed command line. No ref, path or command from the request body reaches git or a shell.
+import { held } from "../core/slowLog";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -188,7 +189,7 @@ export function autoGate(o: { enabled: boolean; hour: number; nowDate: Date; ava
 export function startUpdateTimers(d: UpdateDeps = {}): void {
   const repo = d.repo ?? REPO, home = d.home ?? ROOT;
   const doCheck = d.checkFn ?? ((force: boolean) => check({ force, home, repo }));
-  const safe = (fn: () => Promise<unknown>) => () => { fn().catch((e) => logEvent("warn", "update timer failed", { error: String(e) })); };
+  const safe = (fn: () => Promise<unknown>) => () => { held("tick update", fn).catch((e) => logEvent("warn", "update timer failed", { error: String(e) })); };
   if (checkEnabled()) {
     setTimeout(safe(() => doCheck(false)), 30_000).unref();
     setInterval(safe(() => doCheck(false)), 10 * 60_000).unref();

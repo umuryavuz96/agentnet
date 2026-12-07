@@ -189,3 +189,30 @@ describe("a Jira link: the real Atlassian server's spellings", () => {
     expect(h.posts.find((p) => p.misses)!.misses[0].why.join("\n")).toContain("keys unexpected,other");
   });
 });
+
+describe("a ticket the tracker does not have", () => {
+  const ISSUE = "https://example.atlassian.net/browse/ABC-404";
+  const failed = (text: string) => ({ content: [{ type: "text", text }], isError: true });
+  const read = async (call: () => Promise<unknown>) => {
+    const h = await host({ connected: ["claude.ai Atlassian"], seen: ["claude.ai Atlassian"], call });
+    await h.reply(textChunks(ISSUE + " ")); await settle();
+    return h;
+  };
+  const GONE = '{"error":true,"message":"Issue does not exist or you do not have permission to see it."}';
+  test("is said as gone, and kept so: the next link is not read again", async () => {
+    const h = await read(async () => failed(GONE));
+    expect(h.cards()).toEqual([{ url: ISSUE, card: false }]);
+    const n = h.mcp.length;
+    await h.reply(textChunks(ISSUE + "?x=1 ")); await settle();
+    expect(h.mcp.length).toBe(n);
+    expect(h.cards().at(-1)).toEqual({ url: ISSUE + "?x=1", card: false });
+  });
+  test("a thrown error with that text says gone too", async () => {
+    const h = await read(async () => { throw new Error("Issue does not exist"); });
+    expect(h.cards()).toEqual([{ url: ISSUE, card: false }]);
+  });
+  test("any other failure is only no card", async () => {
+    const h = await read(async () => failed("Forbidden"));
+    expect(h.cards()).toEqual([{ url: ISSUE, card: null }]);
+  });
+});

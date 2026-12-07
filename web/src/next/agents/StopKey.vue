@@ -25,7 +25,7 @@ function key(e: KeyboardEvent) {
 async function stop() {
   const name = asked.value!;
   asked.value = null;
-  try { await api(`v1/panel/agents/${encodeURIComponent(name)}/stop`, { method: "POST" }); toast(`Stopped ${name}`); }
+  try { await api(`v1/panel/agents/${encodeURIComponent(name)}/stop`, { method: "POST" }); toast(`Interrupted ${name}`); }
   catch (e) { toast((e as Error).message); }
 }
 onMounted(() => addEventListener("keydown", key));

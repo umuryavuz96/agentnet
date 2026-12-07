@@ -121,7 +121,7 @@ export function mdCell(src: string, known: KeyMap = {}, links?: LinkLookup): str
 
 const PURIFY = {
   ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "code", "pre", "a", "hr", "table", "thead", "tbody", "tr", "th", "td", "div", "span", "button", "b", "img", "svg", "path", "circle", "rect", "line"],
-  ALLOWED_ATTR: ["href", "src", "alt", "data-logo", "data-fetch", "title", "class", "target", "rel", "type", "align", "start", "role", "aria-label", "data-n", "data-path", "data-pq", "data-ag", "data-ref", "data-id", "data-repo", "viewBox", "width", "height", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx", "ry", "aria-hidden"],
+  ALLOWED_ATTR: ["href", "src", "alt", "data-logo", "data-fetch", "title", "class", "target", "rel", "type", "align", "start", "role", "aria-label", "data-n", "data-path", "data-pq", "data-ag", "data-ref", "data-id", "data-repo", "data-own-radius", "viewBox", "width", "height", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx", "ry", "aria-hidden"],
   ALLOWED_URI_REGEXP: SAFE_URL,
   // DOMPurify drops any attribute value that fails ALLOWED_URI_REGEXP unless it is listed here; only href is a URL.
   ADD_URI_SAFE_ATTR: ["alt", "data-logo", "data-fetch", "start", "align", "type", "target", "rel", "data-n", "data-path", "data-pq", "data-ag", "data-ref", "data-id", "data-repo", "viewBox", "width", "height", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx", "ry", "aria-hidden"],
@@ -135,7 +135,7 @@ export const keepsAttr = (attr: string, value: string, tag: string, cls: string,
 let hooked = false;
 const cache = new Map<string, string>();
 
-function purify(html: string): string {
+export function purify(html: string): string {
   if (!hooked) {
     hooked = true;
     // two things the allow-lists above cannot say: a ticket type's hue (`--ty:#rrggbb` on its tile) and a person's photo from the

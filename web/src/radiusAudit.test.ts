@@ -45,3 +45,21 @@ test("review pill (rv-hold) with a button at its end: 4 px at the right, 20 - 4 
   expect(violates(c)).toBe(false);
   expect(violates({ ...c, gx: 8 })).toBe(true);
 });
+
+test("a chip in a table corner cell takes all its corners from the mechanism (md-table 10, md-table 14, ub-table 14)", async () => {
+  const css = readFileSync(new URL("./components/chat/chatText.css", import.meta.url), "utf8");
+  const body = readFileSync(new URL("./components/AgentnetChatBody.vue", import.meta.url), "utf8");
+  // each table radius rule also gives --an-r, so the rule that wins sets both
+  expect(body).toMatch(/\.ac-md \.md-table\{[^}]*--an-r:10px;border-radius:var\(--an-r\)/);
+  expect(css).toMatch(/\.ac-md \.md-table\{[^}]*--an-r:14px;border-radius:var\(--an-r\)/);
+  expect(css).toContain(".ub-table{--an-r:14px}");
+  expect(css).toContain(":is(.ac-md .md-table,.ub-table){--an-inset:17px}");
+  expect(css).toContain(":is(.ac-md .md-table,.ub-table) :is(th,td){--cx-corner:var(--an-r-in)}");
+  // all four corners, so a pill chip never has one corner that differs from the other three
+  expect(css).toContain(":is(.ac-md .md-table,.ub-table) :is(table > :first-child > tr:first-child,table > :last-child > tr:last-child) > :is(:first-child,:last-child) :is(.cx-chip,.agc){border-radius:var(--cx-corner)}");
+  expect(css).not.toMatch(/border-(top|bottom)-(left|right)-radius:var\(--cx-corner\)/);
+  const { violates } = await import("./radiusRule");
+  const c = { outer: 10, gx: 18, gy: 13, inner: 5, innerMin: 21 };
+  expect(violates(c)).toBe(false);
+  expect(violates({ ...c, inner: 6 })).toBe(true);
+});

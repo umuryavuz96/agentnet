@@ -133,11 +133,13 @@ scan() { # folder (a copy: it changes), what it is
     printf '%s\n' "$HITS" | cut -c1-200 >&2
     die "private names: $(printf '%s\n' "$HITS" | wc -l | tr -d ' ') paths in $2 match $NAMES (above)"
   fi
-  # one reviewed ignore list for every tree: the one of the checkout that runs this script, never the copied tree's own
-  # (an old tree cannot get a later entry). gitleaks reads .gitleaksignore from the folder it runs in.
-  [ ! -f "$1/.gitleaksignore" ] || mv "$1/.gitleaksignore" "$1/.gitleaksignore.tree"
+  # one reviewed config and ignore list for every tree: those of the checkout that runs this script, never the copied tree's
+  # own (an old tree cannot get a later entry). gitleaks reads .gitleaksignore from the folder it runs in.
+  local f config=()
+  for f in .gitleaksignore .gitleaks.toml; do [ ! -f "$1/$f" ] || mv "$1/$f" "$1/$f.tree"; done
   [ ! -f "$PRIV/.gitleaksignore" ] || cp "$PRIV/.gitleaksignore" "$1/.gitleaksignore"
-  (cd "$1" && gitleaks detect --no-git -s . --redact --no-banner > "$TMP/gitleaks.log" 2>&1) || { cat "$TMP/gitleaks.log" >&2; die "secrets: gitleaks found something in $2 (above)"; }
+  [ ! -f "$PRIV/.gitleaks.toml" ] || config=(--config "$PRIV/.gitleaks.toml")
+  (cd "$1" && gitleaks detect --no-git -s . ${config[@]+"${config[@]}"} --redact --no-banner > "$TMP/gitleaks.log" 2>&1) || { cat "$TMP/gitleaks.log" >&2; die "secrets: gitleaks found something in $2 (above)"; }
 }
 NAME=$(git -C "$PUB" log -1 --format=%an "$BASE") MAIL=$(git -C "$PUB" log -1 --format=%ae "$BASE")
 case "$MAIL" in *@users.noreply.github.com) ;; *) die "public commit: the last public author mail is not a noreply address" ;; esac

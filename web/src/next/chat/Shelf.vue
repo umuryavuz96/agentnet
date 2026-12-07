@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The pins over the composer (agentnet-mac Sources/Chat/Shelf/ShelfView.swift): permission prompts, open asks, running work and the plan,
 // stacked sheets that run down behind the box. Each pin opens and folds on its own; a new one slides up from behind it.
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { net } from "../../net";
 import AskPin from "./AskPin.vue";
@@ -31,11 +31,16 @@ const count = computed(() => split.value.shown.length + (split.value.more.length
 function toggle(key: string) { const s = new Set(open.value); if (!s.delete(key)) s.add(key); open.value = s; }
 // A pin comes out from behind the sheet in front (or the message box) and goes back under it (ShelfView.swift:78-85):
 // its bottom margin takes it from no height of its own to its place, so the chat above travels with it.
+// A pin that comes with the chat's first load is not new: it stands in its place at once. The watch runs after the
+// patch, so the pins of that same update still count as the first.
+const ready = () => c.loaded.value && !!c.agent.value;
+let settled = ready();
+watch(ready, (r) => { settled ||= r; }, { flush: "post" });
 function travel(el: Element, done: () => void, arriving: boolean) {
   const e = el as HTMLElement;
   const was = getComputedStyle(e), here = { marginBottom: was.marginBottom, opacity: was.opacity };
   for (const a of e.getAnimations()) a.cancel(); // turned back in mid-flight: go on from where it is
-  if (reduced()) return done();
+  if (reduced() || (arriving && !settled)) return done();
   const under = { marginBottom: `${-e.offsetHeight}px`, opacity: "0" }, rest = getComputedStyle(e).marginBottom;
   const frames = arriving ? [under, { marginBottom: rest, opacity: "1" }] : [here, under];
   e.animate(frames, { ...timing(e, "pin"), fill: arriving ? "none" : "forwards" }).finished.then(done, () => {});

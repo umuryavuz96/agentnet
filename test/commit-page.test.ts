@@ -1,6 +1,6 @@
 // The commit page's two reads: one commit of an indexed repository, and the commits of a work. A temp git repository carries the
 // cases: a merged work branch, a direct commit on main, an unmerged branch, and an index row that names the wrong goal.
-import { beforeAll, expect, test } from "bun:test";
+import { beforeAll, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ const { tracing } = await import("../src/core/http");
 type Env = import("../src/core/http").Env;
 const bind = await import("../src/net/artifacts/bind");
 const { commitRoutes } = await import("../src/net/commits");
+const { refResolver } = await import("../src/net/chatRefs");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); commitRoutes(api); app.route("/api/v1", api);
 
@@ -124,3 +125,25 @@ test("a very long line is hidden unread, so the filter cannot stall the service"
   const r = await one(sha);
   expect(r.body.diff).toContain("+••• long line hidden\n+short\n");
 }, 5_000);
+
+test("the chat's commit card: a token in the subject or the body is hidden", async () => {
+  const token = "sk-ant-api03-FAKEfake0000";
+  git("commit", "-q", "--allow-empty", "-m", `chore: drop ${token}`, "-m", `it was ${token} in the env file`);
+  const ref = await refResolver()(repo, "sha", git("rev-parse", "HEAD"));
+  if (!ref.available || ref.kind !== "sha") throw new Error("no commit");
+  expect([ref.commit.subject, ref.commit.body]).toEqual(["chore: drop •••", "it was ••• in the env file"]);
+});
+// G669: the index is read without a sync subprocess: a slow disk or a swapping machine holds only this request.
+test("a work's commits and one commit read a repository for the first time with no sync subprocess", async () => {
+  const tree = join(fx, "tree-g669");
+  git("worktree", "add", "-q", tree, "-b", "work/G12", "main");
+  const made = commit("t.txt", "tee\n", "feat: from a worktree", tree);
+  index(12, made, tree);
+  const spy = spyOn(Bun, "spawnSync");
+  let rows: Awaited<ReturnType<typeof list>> = [], page: Awaited<ReturnType<typeof one>>, sync = -1;
+  try { rows = await list(12); page = await one(made); sync = spy.mock.calls.length; } finally { spy.mockRestore(); }
+  expect(sync).toBe(0);
+  expect(of(rows)).toEqual({ [made]: ["work/G12", null] });
+  expect(rows[0]!.repo).toBe(repo);
+  expect(page!.status).toBe(200);
+});

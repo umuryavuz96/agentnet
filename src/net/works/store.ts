@@ -96,11 +96,15 @@ export const anchorKeys = (workId: number): string[] => { ensureSchema(); return
 const firstAnchor = (workId: number) => db().query("SELECT key FROM work_anchors WHERE work_id = ? ORDER BY at LIMIT 1").get(workId) as { key: string } | null;
 /** A work as the page shows it: chip figures, chats and the tabs its enabled sources give. `percent` stays null in job 1. */
 export function workView(w: Work, sources: Source[]): WorkView {
+  return { id: w.id, goalId: w.goalId, title: w.title, state: w.state, project: w.project, pinned: w.pinned, updatedAt: w.updatedAt, doneAt: w.doneAt,
+    chip: workChip(w, sources), chats: chatsOf(w.id).map((c) => ({ agent: c.agent })), tabs: tabsFor(sources, w.id) };
+}
+/** The chip alone: a head needs no tabs, and the tab counts are most of a view's statements (G669). */
+export function workChip(w: Work, sources: Source[]): WorkView["chip"] {
   ensureSchema();
   const open = new Map(sources.flatMap((s) => s.kinds.map((k) => [k.id, new Set(k.open ?? [])] as const)));
   const questions = currentItems(w.id).filter((i) => i.state !== null && open.get(i.kind)?.has(i.state)).length;
-  return { id: w.id, goalId: w.goalId, title: w.title, state: w.state, project: w.project, pinned: w.pinned, updatedAt: w.updatedAt, doneAt: w.doneAt,
-    chip: { label: firstAnchor(w.id)?.key ?? w.title, questions, percent: null }, chats: chatsOf(w.id).map((c) => ({ agent: c.agent })), tabs: tabsFor(sources, w.id) };
+  return { label: firstAnchor(w.id)?.key ?? w.title, questions, percent: null };
 }
 
 // ---------- where reading stopped in each chat ----------

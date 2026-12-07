@@ -125,6 +125,8 @@ export interface Snapshot {
   spawnedAt: number; session: string | null; pid: number | null; version: string | null; /** The agentnet plugin version this session loaded (hello); null = it predates the report, so it is old. */ plugin?: string | null; connectedAt: number | null;
   life: Life; lifeSince: number; goneReason: string | null;
   state: Activity; stateSince: number;
+  /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
+  ownerHoldAt?: number | null;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
   waitingOn?: string | null;
   turn: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns: number;
@@ -252,6 +254,8 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       break;
     }
     case "BossChanged": n.boss = str(d.boss); break;
+    case "OwnerHeld": n.ownerHoldAt = at; break;
+    case "OwnerReleased": n.ownerHoldAt = null; break;
     case "WindowChanged": n.window = { open: d.open === true }; break;
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;
     default: break;
@@ -304,7 +308,7 @@ export function desiredOf(id: string): Desired | null {
   return r?.desired ?? null;
 }
 /** A card leaves the board only when its agent is retired. A lost or failed one stays (presence.ts). A fold with no agents row keeps the old rule. */
-const isRemoved = (id: string, s: Snapshot): boolean => (desiredOf(id) ?? (s.life === "gone" || s.life === "failed" ? "retired" : "running")) === "retired";
+const isRemoved = (desired: Desired | null, s: Snapshot): boolean => (desired ?? (s.life === "gone" || s.life === "failed" ? "retired" : "running")) === "retired";
 /** Queue one event; the writer commits it within DRAIN_MS. `transient` applies to the fold in memory only (ToolStarted). */
 export function emit(p: Pending) { queue.push(p); timer ??= setTimeout(() => { timer = null; flush(); }, DRAIN_MS); }
 /** Commit the queue now (tests call this directly). Returns the patches it produced. */
@@ -331,7 +335,7 @@ export function flush(): Patch[] {
       next.seq = Number(r.lastInsertRowid); next.v = v;
       up.run(p.agent, next.seq, v, JSON.stringify(next), ts);
       status.set(p.agent, next);
-      patches.set(p.agent, { id: p.agent, snapshot: next, removed: isRemoved(p.agent, next) });
+      patches.set(p.agent, { id: p.agent, snapshot: next, removed: isRemoved(desiredOf(p.agent), next) });
     }
   })();
   const out = [...patches.values()];
@@ -350,7 +354,11 @@ export function get(agent: string): Snapshot | null { load(); return status.get(
 /** Agents on the live view: never gone or failed ("never hold an offline agent"). */
 export function live(): Snapshot[] { load(); return [...status.values()].filter((s) => s.life !== "gone" && s.life !== "failed"); }
 /** Agents on the board: everything not retired, a lost or failed one included (the web list reads this, message routing reads live()). */
-export function onBoard(): Snapshot[] { load(); return [...status.values()].filter((s) => !isRemoved(s.id, s)); }
+export function onBoard(): Snapshot[] {
+  load(); ensureSchema();
+  const want = new Map((db().query("SELECT id, desired FROM agents").all() as { id: string; desired: Desired }[]).map((r) => [r.id, r.desired]));
+  return [...status.values()].filter((s) => !isRemoved(want.get(s.id) ?? null, s));
+}
 export function all(): Snapshot[] { load(); return [...status.values()]; }
 export const lastSeq = (): number => (load(), Number((db().query("SELECT COALESCE(MAX(seq), 0) AS m FROM agent_events").get() as { m: number }).m));
 export function events(agent: string, after = 0, limit = 200): Event[] {

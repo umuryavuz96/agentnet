@@ -20,14 +20,14 @@ import { streamSSE } from "hono/streaming";
 import { audit } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
-import { activeAgents, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
+import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { linked } from "./linkCards";
 import { JobFeed } from "./jobtail";
 import { parsePermission, pressPermission, promptUp } from "./paneDialog";
 import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
-import { ADMIN, agentByToken, byName, NAME_RE, wakeByName } from "./routes";
+import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, type Snapshot } from "./store";
 import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
@@ -103,6 +103,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     // the text and Claude Code submits it when the agent's turn ends; without a connected plugin it stays queued, and the answer says so.
     sent.drop(name, nonce); sent.add(name, text, nonce); // a retry of the same nonce replaces the entry
     ownerPush(name, { nonce, text, at: Date.now() });
+    releaseOwnerHold(name); // the owner speaks: an interrupted agent gets its held mail
     // A director that went away still counts as able (its hello is remembered): its card says it is gone. A root.token director has no card.
     const connected = ownerCapable(name) && (!!row || !all().some((a) => a.name === name));
     audit(c.get("actor"), "agentnet.owner-prompt", name, "ok", c.get("trace"), { length: text.length, connected }); // length only, never the text
@@ -198,6 +199,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     if (!answerCapable(name)) return problem(c, 409, "Can't do that", "This agent's plugin cannot take an answer.", { code: "NO_ANSWER" });
     if (!addAnswer(name, { qid, question, answer })) return problem(c, 409, "Already answered", "This question has its answer.", { code: "ANSWERED" });
     wakeByName(name);
+    releaseOwnerHold(name);
     audit(c.get("actor"), "agentnet.question-answer", name, "ok", c.get("trace"), { length: answer.length }); // length only, never the text
     return c.json({ agent: name, qid, sent: true });
   });
@@ -213,7 +215,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       stream.onAbort(() => { off(); wake?.(); });
       while (!stream.aborted) {
         const out: Record<string, MapHook> = {};
-        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null, undefined, undefined, r?.turn?.startedAt ?? null); if (h) out[name] = h; }
+        const hooks = hooksOnce(); // one hook list per pass (G717)
+        for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null, undefined, hooks, r?.turn?.startedAt ?? null); if (h) out[name] = h; }
         const now = JSON.stringify(out);
         if (now !== said) { said = now; await stream.writeSSE({ event: "hooks", data: JSON.stringify({ now: Date.now(), agents: out }) }); }
         if (Date.now() - beat > 15_000) { beat = Date.now(); await stream.writeSSE({ event: "ping", data: "" }); }

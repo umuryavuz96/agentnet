@@ -4,6 +4,7 @@
 // entry of its kind in OWNED_KINDS: a clean worktree whose branch is merged (or deleted) is removed, an unmerged or dirty one older
 // than 7 days is listed once to root and never removed; a scratchpad is removed 3 days after its agent is gone. Nothing is removed
 // while a process holds a file in it. Every git call, file listing and delete goes through `OwnedDeps`, so tests never touch real ones.
+import { held } from "../core/slowLog";
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { db, schema } from "../core/db";
@@ -163,6 +164,6 @@ let gcTimer: ReturnType<typeof setInterval> | null = null;
 /** Every 6 hours, first run 2 minutes after start. AGENTNET_GC=0 turns it off. */
 export function startOwnedGc() {
   if (gcTimer || process.env.AGENTNET_GC === "0") return;
-  const tick = () => { runOwnedGc().catch((e) => logEvent("warn", "owned gc failed", { error: String(e) })); };
+  const tick = () => { held("tick owned-gc", () => runOwnedGc()).catch((e) => logEvent("warn", "owned gc failed", { error: String(e) })); };
   setTimeout(tick, 120_000).unref?.(); gcTimer = setInterval(tick, 6 * 3600_000); gcTimer.unref?.();
 }

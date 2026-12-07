@@ -4,7 +4,7 @@
 // or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
 // A card (or a miss) is also a row of link_cards until its time ends, so a restart keeps it. Cards hold what one sign-in
 // can see: only the cleaned card is stored. Only links that appear in a chat are ever asked about.
-import { CARD_EXTRAS, setSiteHosts } from "../../plugin/hooks/providers";
+import { CARD_EXTRAS, setSiteHosts, setSiteKeys } from "../../plugin/hooks/providers";
 import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
 import { db, schema } from "../core/db";
 import { redactText } from "./bgsum";
@@ -118,9 +118,10 @@ export function linkPosted(name: string, raw: unknown, now = Date.now()) {
     const ref = typeof c?.url === "string" ? itemOf(c.url) : null;
     if (!ref) continue;
     saw(ref.key);
-    const card = cleanCard(c.card);
+    const card = c.card === false ? false : cleanCard(c.card), had = fresh(ref.key, now)?.card;
     if (card) keep(ref.key, card, now + KEEP_MS);
-    else if (!fresh(ref.key, now)?.card) keep(ref.key, null, now + MISS_MS);
+    // a miss takes neither a card away nor a reader's word that there is no such thing
+    else if (!had && (card === false || had !== false)) keep(ref.key, card, now + MISS_MS);
     reading.get(ref.key)?.settle();
   }
 }
@@ -161,6 +162,8 @@ export async function linked<T extends FeedItem>(items: T[], agent: string, wait
   });
 }
 
+/** An address the caller read in a chat line, maybe before the feed showed it. */
+export const sawLink = (url: string) => { const ref = itemOf(url); if (ref) saw(ref.key); };
 /** In a chat: met in a feed or a reply, or in a message between agents. */
 function inChat(url: string, key: string) {
   if (seen.has(key)) return true;
@@ -172,7 +175,9 @@ export async function linkSites(): Promise<{ hosts: { provider: string; host: st
   const sites = found.filter((s) => s !== null);
   const hosts = sites.map((s) => ({ provider: s.provider, host: s.host }));
   setSiteHosts(hosts);
-  return { hosts, keys: Object.assign({}, ...sites.map((s) => s.keys)) };
+  const keys: Record<string, string> = Object.assign({}, ...sites.map((s) => s.keys));
+  setSiteKeys(keys);
+  return { hosts, keys };
 }
 
 /** A read by a source of the service itself, with the service's own settings. */

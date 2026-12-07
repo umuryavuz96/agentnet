@@ -127,6 +127,6 @@ export async function tick(tmux: Tmux = realTmux, run: (t: Tmux) => void = (t) =
 export function startLiveness(now = Date.now()) {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: liveness off (AGENTNET_SWEEP=0)"); return; }
   listenedAt = now;
-  if (!timer) timer = setInterval(() => { tick().catch(() => { /* next tick */ }); }, SWEEP_MS);
+  if (!timer) timer = setInterval(() => { held("tick liveness", () => tick()).catch(() => { /* next tick */ }); }, SWEEP_MS);
 }
 export const _reset = () => { ticking = false; bgAt = 0; _resetCost(); seenInTmux.clear(); missing.clear(); polls.clear(); lastPoll.clear(); listenedAt = 0; if (timer) clearInterval(timer); timer = null; };

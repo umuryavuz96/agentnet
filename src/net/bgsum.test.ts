@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _reset, askClaude, redact, setAsk, summarize, tidy } from "./bgsum";
+import { _reset, askClaude, redact, redactText, setAsk, summarize, tidy } from "./bgsum";
 
 afterEach(() => { setAsk(null); _reset(); });
 
@@ -22,6 +22,39 @@ describe("redact", () => {
   test("a long file name is not a token, a token is still caught", () => {
     expect(redact("Brief: BRIEF-queue-above-composer-2026-12-03.md")).toBe("Brief: BRIEF-queue-above-composer-2026-12-03.md");
     expect(redact("echo AbCdEf0123456789AbCdEf0123456789AbCd done")).not.toContain("AbCdEf0123456789AbCdEf0123456789AbCd");
+  });
+  test("code and plain words after a secret-like name stay", () => {
+    for (const line of [
+      "keys: UTF-8",
+      "export type KeyPart = string | { key: string; href: string };",
+      "const BARE_KEY = /(?<![\\w/.@#-])([A-Z][A-Z0-9]{1,9})-[1-9]\\d{0,6}(?![\\w-]|\\.\\d)/g;",
+      "export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };",
+      "let keys: KeyMap = {};",
+      "parts.push({ key: m[0], href: map[m[1]!]! + m[0] });",
+      "SITE_KEY=$OTHER",
+      "token.tokens = list",
+      "this.token = token",
+    ]) expect(redactText(line)).toBe(line);
+  });
+  test("a quoted, token-like or assigned value is still hidden", () => {
+    for (const [line, secret] of [
+      ["key: sk-ant-api03-FAKEfake0000", "FAKEfake"], ["sk-ant-api03-FAKEfake0000", "FAKEfake"], ["TOKEN=abcdefgh", "abcdefgh"],
+      ["PASSWORD=pa(ss)word", "pa(ss)word"], ['password: "hunter"', "hunter"], ["api_key: abc123def456", "abc123def456"],
+      ["token = `abc123def456`,", "abc123def456"], ['x={password:"pw-here"}', "pw-here"], ["session: a&token=zzzzzz", "zzzzzz"],
+      ["password: Ab12|cd34", "cd34"], ["password: Abc1:xyz9", "xyz9"], ["api_key: ghx9?q=1z", "q=1z"], ["password: çoközel123", "çoközel123"],
+      // after a secret key name the shape of the value does not matter
+      ["password: horsestaple", "horsestaple"], ["api_key: abcdefgh", "abcdefgh"], ["token: 83920174", "83920174"], ["secret: ab1c9", "ab1c9"],
+      ["passwd: abcdefgh", "abcdefgh"], ["pwd: abcdefgh", "abcdefgh"], ["apikey: abcdefgh", "abcdefgh"], ["client_secret: abcdefgh", "abcdefgh"],
+      ["private-key: abcdefgh", "abcdefgh"], ["password: 839201748392017483920174", "839201748392017483920174"], ['secret: {password: "pw-x"}', "pw-x"],
+      ["auth: Ab12cd34xyz", "Ab12cd34xyz"], ["auth: horsestaple", "horsestaple"], ["bearer: horsestaple", "horsestaple"], ["authorization: horsestaple", "horsestaple"],
+      // a name that only contains a secret key name
+      ...["secret_key", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN_X", "access-key", "password_hash", "passwd2", "apikey_prod", "private_key_pem"]
+        .map((name) => [`${name}: horsestaple`, "horsestaple"] as const),
+      ["GITHUB_TOKEN_X=horsestaple", "horsestaple"], ["spring.datasource.password: horsestaple", "horsestaple"], ["a.password=horsestaple", "horsestaple"],
+    ] as const) expect(redactText(line)).not.toContain(secret);
+  });
+  test("a very long run with no space is hidden whole, fast", () => {
+    expect(redactText("key:x;".repeat(30_000))).toBe("key:•••");
   });
   test("private key blocks are cut", () => { expect(redact("echo '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----'")).not.toContain("MIIabc"); });
 });

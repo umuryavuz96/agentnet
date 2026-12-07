@@ -3,7 +3,8 @@
 import type { WorkEvent, WorkSuggestEvent } from "./api";
 import type { WorkDraftEvent } from "./drafts";
 
-/** An artifact bound to work G<goal> (src/net/artifacts/bind.ts): the open panel reads that tab again. */
+/** Work G<goal> changed (src/net/artifacts/bind.ts): an artifact bound (kind and its tab), or a history line (kind = the event, tab
+ *  "work"). The open panel reads the work again. */
 export interface WorkArtifactEvent { type: "work-artifact"; goal: number; kind: string; tab: string }
 export type WorksEvent = WorkEvent | WorkSuggestEvent | WorkDraftEvent | WorkArtifactEvent;
 const subs = new Set<(e: WorksEvent) => void>();

@@ -39,6 +39,12 @@ const { shown: split, leaving, width, room: chatRoom } = useSplit(() => ({ onAge
 const held = computed(() => split.value.docked && !!split.value.details);
 const max = computed(() => detailsMax(room.value, !!props.agent));
 defineExpose({ docks, holdsBoth });
+// the address names a chat from the start: its pane does not come in. A pane that opens later does.
+const still = ref(!!props.agent);
+watch(() => split.value.mode, (mode) => { if (mode === "page") still.value = false; });
+// The split's mode is known only once the room is measured. Until that is on screen (data-fresh) the page's parts take
+// their places for it without motion (pages/Agents.vue).
+const fresh = ref(true);
 // a tab, "+" or an agent's name in the chat picks another agent
 watch(() => shell.chat?.agent, (a) => { if (a && a !== props.agent && here()) emit("show", a); });
 // the full chat button and its keys switch the shell; the address keeps it across a reload
@@ -51,17 +57,18 @@ let ro: ResizeObserver | undefined;
 onMounted(() => {
   const measure = () => { room.value = root.value!.clientWidth; shell.width = innerWidth; };
   ro = new ResizeObserver(measure); ro.observe(root.value!); measure();
+  requestAnimationFrame(() => requestAnimationFrame(() => { fresh.value = false; }));
 });
 onBeforeUnmount(() => { ro?.disconnect(); shell.chat = null; shell.inspector = null; });
 const covering = computed(() => split.value.mode === "pane");
 </script>
 
 <template>
-  <div ref="root" class="cd" :data-split="split.mode" :data-held="split.full || undefined" :data-insp="held || undefined" :style="{ '--insp-w': taken + 'px' }">
+  <div ref="root" class="cd" :data-split="split.mode" :data-held="split.full || undefined" :data-insp="held || undefined" :data-fresh="fresh || undefined" :style="{ '--insp-w': taken + 'px' }">
     <div class="cd-page" :inert="covering || undefined" :style="split.full ? { marginRight: held ? width + 20 + 'px' : `calc(${width + 20}px - var(--pad-r))` } : undefined">
       <slot :held="split.details" :docked="split.docked" :dock="split.docked ? insp?.$el : null" />
     </div>
-    <section v-if="split.mode !== 'page'" class="cd-pane an-slot an-app" :data-leaving="leaving.pane || undefined" :inert="leaving.pane || undefined" :style="split.mode === 'both' ? { width: width + 20 + 'px', '--pane-w': width + 'px' } : undefined" aria-label="Chat">
+    <section v-if="split.mode !== 'page'" class="cd-pane an-slot an-app" :data-still="still || undefined" :data-leaving="leaving.pane || undefined" :inert="leaving.pane || undefined" :style="split.mode === 'both' ? { width: width + 20 + 'px', '--pane-w': width + 'px' } : undefined" aria-label="Chat">
       <Divider v-if="split.mode === 'both'" :width="width" :room="chatRoom" />
       <ChatPane :agent="split.agent" :place="split.mode === 'both' ? 'pane' : 'main'" :full="split.full" @close="emit('close')" />
     </section>
@@ -102,7 +109,7 @@ const covering = computed(() => split.value.mode === "pane");
 .cd[data-insp] > .cd-pane{--an-slot:calc(var(--pane-w) + var(--pad-r))}
 .cd[data-insp][data-split="pane"] > .cd-pane{right:calc(var(--insp-w) - var(--pad-r))}
 /* a window too narrow for both fades the chat in; the full chat has its own transition (split.css) */
-.cd[data-split="pane"]:not([data-held]) > .cd-pane{animation:cd-cover .2s ease-in-out}
+.cd[data-split="pane"]:not([data-held]) > .cd-pane:not([data-still]){animation:cd-cover .2s ease-in-out}
 @keyframes cd-cover{from{opacity:0}}
 @media (max-width:760px){
   .cd{--pad-y:12px;--pad-r:12px}

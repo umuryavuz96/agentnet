@@ -375,12 +375,14 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 /* beside a chat the view switch and the two actions show their marks only; the words slide out under the pointer or the
    keys (canvas "MapSplit") */
 @media (min-width:761px){
-  :global(.cd:is([data-split="both"],[data-held]) .anv-h :is(.seg[aria-label="View"], .nt, .cl) .sl){display:inline-block;max-width:0;margin-left:-6px;overflow:hidden;opacity:0;white-space:nowrap;transition:max-width .22s cubic-bezier(.3,1.3,.5,1),margin-left .22s ease,opacity .15s ease}
-  :global(.cd:is([data-split="both"],[data-held]) .anv-h .seg[aria-label="View"] button:is(:hover,:focus-visible) .sl){max-width:64px;margin-left:0;opacity:1}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h :is(.seg[aria-label="View"], .nt, .cl) .sl){display:inline-block;max-width:0;margin-left:-6px;overflow:hidden;opacity:0;visibility:hidden;white-space:nowrap;transition:max-width .22s cubic-bezier(.3,1.3,.5,1),margin-left .22s ease,opacity .15s ease,visibility .22s}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .seg[aria-label="View"] button:is(:hover,:focus-visible) .sl){max-width:64px;margin-left:0;opacity:1;visibility:visible}
   :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl)){min-width:36px;justify-content:center;gap:0;padding:0 10px}
   :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl) .sl){margin-left:0}
-  :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl):is(:hover,:focus-visible) .sl){max-width:140px;margin-left:6px;opacity:1}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl):is(:hover,:focus-visible) .sl){max-width:140px;margin-left:6px;opacity:1;visibility:visible}
 }
+/* a deep link collapses the words at once: a word that fades out on load still counts as cut */
+:global(.cd[data-fresh] .anv-h .sl){transition:none !important}
 @media (prefers-reduced-motion:reduce){:global(.cd .anv-h .sl){transition:none !important}}
 .mode-enter-active,.mode-leave-active{transition:opacity .14s var(--ease)} /* page switch: 140 ms cross-fade */
 .mode-enter-from,.mode-leave-to{opacity:0}

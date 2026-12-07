@@ -4,12 +4,12 @@
 // The branch name decides the owner: work/G<n> or work/G<n>-<suffix> belongs to G<n>. The index alone can name the wrong work
 // (a job that merges another work's branch), so a row whose branch names another work is left out.
 import type { Hono } from "hono";
-import { existsSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { db } from "../core/db";
 import { problem, type Env } from "../core/http";
 import { ensureArtifactSchema } from "./artifacts/bind";
-import { canonicalRepo } from "./artifacts/kinds";
+import { COMMON_DIR, mainTree } from "./artifacts/kinds";
 import { GIT, REF_ID, realRun, refResolver } from "./chatRefs";
 import { redactText } from "./feed";
 
@@ -33,21 +33,32 @@ function redactDiff(diff: string): string {
 export const commitPath = (repo: string, sha: string) => `/#/commit?repo=${encodeURIComponent(repo)}&sha=${sha}`;
 
 interface IndexRow { goal: number | null; repo: string; sha: string }
-const canonical = new Map<string, { repo: string; until: number }>();
+const canonical = new Map<string, { repo: Promise<string>; until: number }>();
+/** The main working tree around a folder of the index, or "" for one that is gone or is not a repository. No call here is
+ *  synchronous: a sync git or stat per repository held the whole service for seconds on a slow disk (G669). */
+async function repositoryOf(raw: string): Promise<string> {
+  const top = await realpath(raw).catch(() => "");
+  if (!top) return "";
+  const common = await git(top, COMMON_DIR);
+  const main = mainTree(common.status === 0 ? common.out.trim() : null);
+  const repo = main ? await realpath(main).catch(() => main) : top;
+  return await stat(join(repo, ".git")).then(() => repo, () => "");
+}
 /** Every commit row of the index, by canonical repository; a folder that is gone or is not a repository is left out. */
-function indexRows(now = Date.now()): IndexRow[] {
+async function indexRows(now = Date.now()): Promise<IndexRow[]> {
   ensureArtifactSchema();
-  const rows = db().query("SELECT goal_id, key FROM work_artifacts WHERE kind = 'commit'").all() as { goal_id: number | null; key: string }[];
-  return rows.flatMap((r) => {
+  const rows = (db().query("SELECT goal_id, key FROM work_artifacts WHERE kind = 'commit'").all() as { goal_id: number | null; key: string }[]).flatMap((r) => {
     const at = r.key.lastIndexOf("@"), raw = r.key.slice(0, at), sha = r.key.slice(at + 1);
-    if (at < 1 || !REF_ID.sha.test(sha)) return [];
-    let c = canonical.get(raw);
-    if (!c || now >= c.until) {
-      const repo = existsSync(raw) ? canonicalRepo(raw) : "";
-      canonical.set(raw, c = { repo: repo && existsSync(join(repo, ".git")) ? repo : "", until: now + REPOS_MS });
-    }
-    return c.repo ? [{ goal: r.goal_id, repo: c.repo, sha }] : [];
+    return at < 1 || !REF_ID.sha.test(sha) ? [] : [{ goal: r.goal_id, raw, sha }];
   });
+  const repos = new Map<string, string>();
+  // one folder at a time: starting every git at once would be one long turn of the loop
+  for (const raw of new Set(rows.map((r) => r.raw))) {
+    let c = canonical.get(raw);
+    if (!c || now >= c.until) canonical.set(raw, c = { repo: repositoryOf(raw), until: now + REPOS_MS });
+    repos.set(raw, await c.repo);
+  }
+  return rows.flatMap((r) => { const repo = repos.get(r.raw); return repo ? [{ goal: r.goal, repo, sha: r.sha }] : []; });
 }
 
 interface Commit { parents: string[]; subject: string; time: number }
@@ -104,7 +115,7 @@ async function origin(repo: string, main: MainLine | null, sha: string, goal = 0
 
 export interface WorkCommit { repo: string; sha: string; subject: string; branch: string; mergedAs: string | null; path: string }
 export async function workCommits(goal: number): Promise<WorkCommit[]> {
-  const rows = indexRows(), found = new Map<string, WorkCommit & { time: number }>();
+  const rows = await indexRows(), found = new Map<string, WorkCommit & { time: number }>();
   for (const repo of new Set(rows.map((r) => r.repo))) {
     const main = await mainLine(repo);
     const add = (sha: string, c: { subject: string; time: number }, o: { branch: string; mergedAs: string | null }) => {
@@ -133,7 +144,7 @@ export function commitRoutes(api: Hono<Env>, resolve = refResolver()) {
     const sha = c.req.param("sha"), repo = c.req.query("repo") ?? "";
     const no = () => problem(c, 404, "Not Found", "no such commit in an indexed repository");
     // the repository must be one of the index's own strings: no sub-path, no "..", nothing to normalise
-    if (!REF_ID.sha.test(sha) || !indexRows().some((r) => r.repo === repo)) return no();
+    if (!REF_ID.sha.test(sha) || !(await indexRows()).some((r) => r.repo === repo)) return no();
     const ref = await resolve(repo, "sha", sha);
     if (!ref.available || ref.kind !== "sha") return no();
     const full = ref.commit.sha;
@@ -144,7 +155,7 @@ export function commitRoutes(api: Hono<Env>, resolve = refResolver()) {
     // Cut twice, both at a line end, so no token is cut in half: first what the filter reads, then what it made longer.
     const upTo = (t: string) => (t.length > DIFF_MAX ? t.slice(0, t.lastIndexOf("\n", DIFF_MAX) + 1) : t);
     const text = shown.out.replace(/^\n+/, ""), diff = upTo(redactDiff(upTo(text))), truncated = text.length > DIFF_MAX;
-    return c.json({ ...ref.commit, subject: redactText(ref.commit.subject), body: redactText(ref.commit.body), repo, ...from, diff, truncated }, 200, { "Cache-Control": "private, no-cache" });
+    return c.json({ ...ref.commit, repo, ...from, diff, truncated }, 200, { "Cache-Control": "private, no-cache" });
   });
   api.get("/agentnet/work-commits/:ref{[Gg][0-9]+}", async (c) =>
     c.json({ commits: await workCommits(Number(c.req.param("ref").slice(1))) }, 200, { "Cache-Control": "private, no-cache" }));

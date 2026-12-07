@@ -81,6 +81,25 @@ describe("posted cards", () => {
   });
 });
 
+describe("a reader's word that a thing is gone", () => {
+  test("is kept for a minute", () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: false }] }, 1_000);
+    expect(lc.keptMissing(ISSUE, 1_000 + 59_999)).toBe(true);
+    expect(lc.keptMissing(ISSUE, 1_000 + 60_000)).toBe(false);
+  });
+  test("is not undone by a later read that only failed", () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: false }] }, 1_000);
+    lc.linkPosted("lc-2", { cards: [{ url: ISSUE, card: null }] }, 2_000);
+    expect(lc.keptMissing(ISSUE, 3_000)).toBe(true);
+  });
+  test("does not take a fresh card away", () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] }, 1_000);
+    lc.linkPosted("lc-2", { cards: [{ url: ISSUE, card: false }] }, 2_000);
+    expect(lc.keptCard(ISSUE, 3_000)).toEqual(CARD);
+    expect(lc.keptMissing(ISSUE, 3_000)).toBe(false);
+  });
+});
+
 describe("cards across a restart", () => {
   test("a kept card is still there after a restart, and is gone after its time", () => {
     const now = Date.now();

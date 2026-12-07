@@ -100,9 +100,13 @@ const gitOut = (dir: string, ...args: string[]) => { try { const r = Bun.spawnSy
 /** The repo a commit's key names: the main working tree, so a linked worktree and its main repo give one key. A folder git does not
  *  know, or a bare repo, stays as given. */
 export function canonicalRepo(repo: string): string {
-  const top = realPath(repo) ?? repo, common = existsSync(top) ? gitOut(top, "rev-parse", "--path-format=absolute", "--git-common-dir") : null;
-  return common && basename(common) === ".git" ? realPath(dirname(common)) ?? dirname(common) : top;
+  const top = realPath(repo) ?? repo;
+  const main = mainTree(existsSync(top) ? gitOut(top, ...COMMON_DIR) : null);
+  return main ? realPath(main) ?? main : top;
 }
+/** The git question and the rule of canonicalRepo, for a reader that runs git off the loop (commits.ts). Neither reads the disk. */
+export const COMMON_DIR = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+export const mainTree = (common: string | null) => (common && basename(common) === ".git" ? dirname(common) : null);
 /** A commit's repo and its full sha: a short sha (a `commit:` proof line) resolves in the repo, so one commit has one key; one the repo
  *  cannot resolve keeps the short sha. */
 const commitOf = (r: Raw) => {

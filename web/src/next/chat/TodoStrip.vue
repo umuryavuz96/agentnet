@@ -19,7 +19,7 @@ const cap = ref<string>(), room = ref(0);
 function measure() {
   const b = box.value; if (!b) return;
   const rows = [...b.querySelectorAll<HTMLElement>("[data-sg]")];
-  cap.value = rows.length > SHOWN ? `${rows[SHOWN - 1]!.offsetTop + rows[SHOWN - 1]!.offsetHeight - rows[0]!.offsetTop + 8}px` : undefined;
+  cap.value = rows.length > SHOWN ? `${rows[SHOWN - 1]!.offsetTop + rows[SHOWN - 1]!.offsetHeight - rows[0]!.offsetTop + 14}px` : undefined; // 14: the top and bottom padding of .todo.many
   void nextTick(() => { const h = rows.length ? b.offsetHeight : 0; if (h !== room.value) emit("room", (room.value = h)); });
 }
 
@@ -57,6 +57,9 @@ onBeforeUnmount(() => ro?.disconnect());
 .todo{container-type:inline-size;position:absolute;left:var(--composer-side);right:var(--composer-side);bottom:0;display:flex;flex-direction:column;gap:6px;pointer-events:none}
 .todo>*{flex:none;pointer-events:auto}
 .todo:not(:empty){padding-bottom:8px}
-/* only a long list clips and scrolls: a short one lets a row glide past its edge */
-.todo.many{overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;pointer-events:auto}
+/* only a long list clips and scrolls: a short one lets a row glide past its edge. The padding holds the row shadows
+   inside the clip, and the box grows by the same 14px each side so the rows stay in place. The top padding equals the
+   row gap, so a scrolled-out row shows no sliver. A shadow reaches further down than the padding: the mask fades the top
+   and bottom padding, so the clip draws no hard line. */
+.todo.many{left:calc(var(--composer-side) - 14px);right:calc(var(--composer-side) - 14px);padding:6px 14px 8px;mask-image:linear-gradient(transparent,color-mix(in srgb,var(--an-shade) 20%,transparent) 6px,var(--an-shade) 6px,var(--an-shade) calc(100% - 8px),transparent);overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;pointer-events:auto}
 </style>

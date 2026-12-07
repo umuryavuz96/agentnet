@@ -798,6 +798,18 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/agents/{name}/resume:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: panel agents {name} resume
+      responses:
+        "200":
+          description: OK
   /v1/panel/agents/{name}/despawn:
     parameters:
       - name: name

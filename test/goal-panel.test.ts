@@ -97,6 +97,16 @@ test("W<n> of a tracked work bound to a goal lands on G<n>", async () => {
   }
 });
 
+test("a job that joins or closes on a work tells the open panel, so a new agent shows without a reload", () => {
+  const g = newGoal(), seen: unknown[] = [];
+  const off = ev.onWorksEvent((e) => { if (e.type === "work-artifact" && e.goal === g.id) seen.push(e); });
+  oa.link(g.id, "joiner#1", "joiner", 1, "cited", T0);
+  expect(seen).toContainEqual({ type: "work-artifact", goal: g.id, kind: "job_linked", tab: "work" });
+  oa.jobClosed("joiner#1", 1, "done", T0 + 1);
+  expect(seen).toContainEqual({ type: "work-artifact", goal: g.id, kind: "job_closed", tab: "work" });
+  off();
+});
+
 test("a new bind tells the open panel which tab changed (work-artifact event with goal and tab)", async () => {
   const g = newGoal(), a = await agent(g.id), seen: unknown[] = [];
   const off = ev.onWorksEvent((e) => { if (e.type === "work-artifact") seen.push(e); });

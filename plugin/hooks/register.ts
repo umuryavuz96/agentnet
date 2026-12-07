@@ -10,7 +10,7 @@ import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from
 import { providerById } from "./providers";
 import { partsOf } from "./ctxparts";
 import { localText, LOCAL_HEAD } from "./locallayer";
-import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
+import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, saysGone, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
 
 type $ = EngineInterface;
 type Json = Record<string, unknown>;
@@ -156,7 +156,7 @@ const SCAN = { on: false, roots: [] as string[], home: "" };
 /** Step 8a: whether the service runs lines (hello answers lines: true): then the line tools are registered. */
 const LINES = { on: false };
 /** `late`: a delivery appended to a running turn that the model has not taken a step after yet. If the turn ends first, nobody saw it: it is submitted again as a new turn. */
-const S = { base: DEFAULT_URL, token: "", session: "", busy: false, turnId: "", late: null as string | null, alive: true, looping: false, registered: false, versionWarned: false, caps: null as string[] | null, gateUntil: 0, downSince: 0, status: "" as string, chat: "", role: "worker" as CapRole };
+const S = { base: DEFAULT_URL, token: "", session: "", busy: false, turnId: "", late: null as string | null, alive: true, looping: false, registered: false, versionWarned: false, caps: null as string[] | null, gateUntil: 0, downSince: 0, status: "" as string, chat: "", role: "worker" as CapRole, main: "" };
 /** Only these end reasons mean the process is going away; anything else (clear, resume, ...) keeps the agent and its poll loop. */
 const FINAL_END = new Set(["prompt_input_exit", "logout", "other"]);
 async function api($: $, method: string, path: string, body?: Json) {
@@ -324,13 +324,13 @@ async function mcpReport($: $) {
 /** Link chips (plugin/hooks/links.ts): a link in a reply is read through this session's own MCP servers while the reply
  *  is written, and the card goes to the service. Beside the turn: nothing awaits it and nothing is said to the model.
  *  `cards`: what was read, by item. `busy`: the reads that run. `told`: the servers the service knows of. */
-const LINKS = { cards: new Map<string, { card: Card | null; until: number }>(), busy: new Map<string, Promise<Card | null>>(), told: "" };
-/** A read that found nothing is tried again sooner. */
+const LINKS = { cards: new Map<string, { card: Card | null | false; until: number }>(), busy: new Map<string, Promise<Card | null | false>>(), told: "" };
+/** A read that found nothing, or no such item, is tried again sooner. */
 const LINK_MISS_MS = 60_000;
 /** Servers join a while after the session starts: they are said twice. */
 const LINK_REPORT_MS = [3_000, 20_000];
 const linkSay = ($: $, body: Json) => api($, "POST", "/links", body).then(() => {}, () => {});
-function linkKeep(key: string, card: Card | null) {
+function linkKeep(key: string, card: Card | null | false) {
   LINKS.cards.delete(key); LINKS.cards.set(key, { card, until: Date.now() + (card ? KEEP_MS : LINK_MISS_MS) });
   if (LINKS.cards.size > 200) LINKS.cards.delete(LINKS.cards.keys().next().value!);
 }
@@ -344,10 +344,13 @@ async function linkServers($: $, provider?: Provider) {
   }
   return out;
 }
-/** The card of an item from the allowlisted read tool of a server, or null after LOOKUP_MS. A miss says why: `why` collects
+/** The card of an item from the allowlisted read tool of a server, or null after LOOKUP_MS. False: a server said there is no
+ *  such item and none gave a card. A miss says why: `why` collects
  *  one line per try, and linkLook posts it to the service log. */
 function linkRead($: $, ref: ItemRef, servers: string[], why: string[] = []) {
-  const late = new Promise<null>((res) => { $.clock.after(LOOKUP_MS, () => { why.push(`gave up after ${LOOKUP_MS} ms`); res(null); }); });
+  let miss: null | false = null;
+  const failed = (got: unknown) => { if (saysGone(ref.provider, got)) miss = false; };
+  const late = new Promise<null | false>((res) => { $.clock.after(LOOKUP_MS, () => { why.push(`gave up after ${LOOKUP_MS} ms`); res(miss); }); });
   const read = async () => {
     for (const server of servers) for (const def of TOOLS[ref.provider] ?? []) {
       const first = def.args(ref.id);
@@ -362,14 +365,15 @@ function linkRead($: $, ref: ItemRef, servers: string[], why: string[] = []) {
           args = patch ? { ...first, ...patch } : undefined;
         }
         if (!args) break;
-        const got = await $.mcp.call(server, def.name, args).catch((e: unknown) => { why.push(`${server} ${def.name}(${Object.keys(args!).map((k) => k === "cloudId" ? `cloudId=${String(args!.cloudId).slice(0, 40)}` : k).join(",")}): ${(e as Error)?.message ?? e}`); return undefined; });
+        const got = await $.mcp.call(server, def.name, args).catch((e: unknown) => { why.push(`${server} ${def.name}(${Object.keys(args!).map((k) => k === "cloudId" ? `cloudId=${String(args!.cloudId).slice(0, 40)}` : k).join(",")}): ${(e as Error)?.message ?? e}`); failed(e); return undefined; });
         if (got === undefined) continue;
         const card = cardOf(ref.provider, got, ref.id);
         if (card) return card;
+        failed(got);
         why.push(`${server} ${def.name}(cloudId=${String(args.cloudId ?? "").slice(0, 40)}): ${whyNot(got)}`);
       }
     }
-    return null;
+    return miss;
   };
   return Promise.race([read(), late]);
 }
@@ -545,6 +549,7 @@ async function hello($: $): Promise<boolean> {
   if (!S.versionWarned && olderThan(String(ver.version ?? ""), MIN_VERSION)) { S.versionWarned = true; $.ui.log(`agentnet: Claude Code ${ver.version} is older than ${MIN_VERSION}. Use ${MIN_VERSION} or later (${RECOMMENDED_VERSION}+ recommended); tools and messages may not work.`); }
   if (!h.ok) { status($, `agentnet: hello failed (${h.status || "no service"})`); return false; }
   LINES.on = h.json?.lines === true;
+  S.main = typeof h.json?.main_checkout === "string" ? h.json.main_checkout : "";
   if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
@@ -662,6 +667,92 @@ export function killGate(tool: string, ev: Json): string | null {
   if (KILL_BY_NAME.some((re) => re.test(cmd))) return KILL_DENY;
   return tmuxKill(cmd) ? TMUX_DENY : null;
 }
+/** Words that run the command after them. */
+const SHELL_PREFIX = new Set("sudo nohup time command exec env nice if then else elif do while until ! {".split(" "));
+/** A shell script a command runs, and the directory it runs in. */
+type Script = { path: string; dir: string | null };
+/** The files a shell command writes by redirect, `sed -i`, tee, cp or mv, as absolute paths. A path with an unknown variable is
+ *  not judged. `scripts` gets the shell scripts the command runs.
+ *  ponytail: reads quotes, comments, heredocs and `cd`, not a whole shell. These get through: python, node and other non-shell
+ *  scripts, `bash -c`, a script written and run in the same command, unknown variables, other writers (rm, ln, rsync, install).
+ *  A real fence is a sandbox. */
+export function shellWrites(cmd: string, cwd: string | null, home: string, scripts: Script[] = []): string[] {
+  let end = "";
+  const text = cmd.split("\n").filter((line) => { // a heredoc body is data, not commands
+    if (end) { if (line.trim() === end) end = ""; return false; }
+    if (/^\s*#/.test(line)) return true; // a `<<` in a comment opens no heredoc
+    end = /(?<!<)<<-?\s*\\?["']?([A-Za-z_]\w*)/.exec(line)?.[1] ?? "";
+    return true;
+  }).join("\n").replace(/\\\n/g, "");
+  const out: string[] = [];
+  let dir: string | null = cwd, words: string[] = [], redirect = false;
+  const abs = (w: string) => { const p = w.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home); return p.includes("$") || p.includes("`") ? null : p.startsWith("/") ? norm(p) : dir ? norm(`${dir}/${p}`) : null; };
+  const write = (w: string) => { const p = abs(w); if (p) out.push(p); };
+  const close = () => {
+    let at = 0;
+    for (let prefixed = false; at < words.length; at++) {
+      const w = words[at]!;
+      if (SHELL_PREFIX.has(w.split("/").pop()!)) prefixed = true;
+      else if (!/^\w+=/.test(w) && !(prefixed && w.startsWith("-"))) break;
+    }
+    const cmdWord = words[at] ?? "", name = cmdWord.split("/").pop()!, args = words.slice(at + 1);
+    const plain = args.filter((a) => a && !a.startsWith("-"));
+    const script = (w = "") => { const path = abs(w); if (w && path) scripts.push({ path, dir }); };
+    if (name === "cd") dir = abs(args[0] ?? home);
+    if ((name === "sed" || name === "gsed") && args.some((a) => /^(-[a-zA-Z]*i|--in-place)/.test(a))) {
+      const files = args.filter((a, i) => a && !a.startsWith("-") && !/^-[a-zA-Z]*[ef]$/.test(args[i - 1] ?? ""));
+      if (!args.some((a) => /^-[a-zA-Z]*[ef]$/.test(a))) files.shift(); // the first plain word is the script
+      files.forEach(write);
+    }
+    if (name === "tee" || name === "gtee") plain.forEach(write);
+    if (/^g?(cp|mv)$/.test(name)) {
+      let target: string | undefined;
+      const from: string[] = [];
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i]!;
+        if (/^(-[a-zA-Z]*t|--target-directory)$/.test(a)) target = args[++i];
+        else if (a.startsWith("--target-directory=")) target = a.slice(a.indexOf("=") + 1);
+        else if (a && !a.startsWith("-")) from.push(a);
+      }
+      if (target === undefined && from.length > 1) target = from.pop();
+      if (target !== undefined) { write(target); if (name.endsWith("mv")) from.forEach(write); } // mv removes its sources
+    }
+    if (/^(bash|sh|zsh)$/.test(name)) for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      if (/^-[a-zA-Z]*[cn]/.test(a)) break; // a command string or a syntax check runs no file
+      if (/^[-+][a-zA-Z]*[oO]$/.test(a)) i++; // `-o pipefail`
+      else if (!/^[-+]/.test(a)) { script(a); break; }
+    }
+    else if (name === "source" || name === ".") script(args[0]);
+    else if (cmdWord.includes("/") && /\.(sh|bash|zsh)$/.test(cmdWord)) script(cmdWord);
+    words = []; redirect = false;
+  };
+  for (const [t] of text.matchAll(/\d*>&\d*-?|&?>>?\|?|[;\n|&()<]|(?<![^\s;|&()<>])#[^\n]*|(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;|&()<>'"\\])+/g)) {
+    if (/^\d*>&/.test(t) || t.startsWith("#")) continue; // 2>&1 writes no file; a comment is no command
+    if (t.includes(">") && /^&?>>?\|?$/.test(t)) redirect = true;
+    else if (/^[;\n|&()<]$/.test(t)) close();
+    else {
+      const w = t.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g, (_m, a, b, c) => a ?? b ?? c);
+      if (redirect) { write(w); redirect = false; } else if (!/^\d+$/.test(w)) words.push(w);
+    }
+  }
+  close();
+  return out;
+}
+export const CHECKOUT_DENY = (main: string, path: string) => `agentnet: refused: ${path} is in the main checkout ${main}. A spawned agent never writes there. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and write the same file under it.`;
+/** Null when the call may run, else the reason: a file tool or a shell write on a path inside `main` (G685).
+ *  The service names `main` in hello, for spawned agents only. Worktrees under .claude/worktrees pass. Lexical: no realpath.
+ *  `texts` holds the scripts the command runs, by path; a script with no text is not judged. */
+export function checkoutGate(tool: string, ev: Json, main: string, cwd: string, home: string, texts: Record<string, string> = {}): string | null {
+  if (!main) return null;
+  const file = tool === "Edit" || tool === "Write" ? ev.file_path : tool === "NotebookEdit" ? ev.notebook_path : null;
+  const scripts: Script[] = [];
+  const paths = tool === "Bash" ? shellWrites(String(ev.command ?? ""), cwd, home, scripts) : typeof file === "string" ? [norm(file.startsWith("/") ? file : `${cwd}/${file}`)] : [];
+  // ponytail: one level; a script that a script runs is not read
+  for (const s of scripts) if (texts[s.path] !== undefined) paths.push(...shellWrites(texts[s.path]!, s.dir, home));
+  const root = norm(main), hit = paths.find((p) => (p === root || p.startsWith(root + "/")) && !p.startsWith(root + "/.claude/worktrees/"));
+  return hit ? CHECKOUT_DENY(root, hit) : null;
+}
 const ASK_TOOL = "AskUserQuestion";
 const ASK_DENY = "agentnet: the owner reads you in the agentnet chat, where this picker never shows. Ask in plain text instead; for a choice, reply with a ```ui block of {\"type\":\"choices\",\"options\":[...]} so the owner gets buttons.";
 /** A session that agentnet did not start (a terminal claude with this plugin loaded) joins with the owner's local credential:
@@ -748,6 +839,14 @@ export const register: Register = (on) => {
     if (!ev.agentId) S.late = null; // a step after the append: the model has the delivery in front of it
     if (S.token && e.tool === ASK_TOOL) return { deny: ASK_DENY };
     if (S.token) { const why = killGate(String(e.tool), ev); if (why) return { deny: why }; } // sub-agents too: their kills reach the same processes
+    if (S.token && S.main && ["Edit", "Write", "NotebookEdit", "Bash"].includes(String(e.tool))) { // sub-agents too
+      const cwd = await $.session.cwd().catch(() => ""), home = (await $.env.get("HOME").catch(() => null)) ?? "";
+      const scripts: Script[] = [], texts: Record<string, string> = {};
+      if (e.tool === "Bash") shellWrites(String(ev.command ?? ""), cwd, home, scripts);
+      for (const s of scripts) { if (s.path.startsWith("/dev/")) continue; const text = await $.fs.read(s.path).catch(() => null); if (text !== null) texts[s.path] = text; } // no read, no judgement; a device (/dev/stdin) is no script and its read can block
+      const why = checkoutGate(String(e.tool), ev, S.main, cwd, home, texts);
+      if (why) return { deny: why };
+    }
     if (SCAN.on && S.token && !ev.agentId) { const why = scanGate(String(e.tool), ev, SCAN.roots, SCAN.home); if (why) return { deny: why }; }
     // Work gate (docs/task-discipline.md): the service says no while this agent has no plan. The agentnet tools, ToolSearch and the tools that only read
     // (the agent must be able to read its brief to write the plan) are never asked; a service that does not answer lets the call through.

@@ -41,6 +41,8 @@ export interface AgentRow {
   life: Life; lifeSince: number; state: Activity; stateSince: number;
   /** No turn is open and background work still runs: the service's words for it. `state` is then "working". */
   waitingOn?: string | null;
+  /** The owner interrupted its turn: agent messages are held until the owner types to it or presses Resume. */
+  ownerHoldAt?: number | null;
   action: { tool: string; target: string | null; at: number } | null;
   reported: { doing: string | null; progress: number | null; phase: string | null; blockedOn: string | null; at: number } | null;
   tasks: Task[];

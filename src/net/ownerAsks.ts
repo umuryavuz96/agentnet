@@ -414,11 +414,13 @@ function matchDone(text: string, now: number): GoalRow | null {
 }
 
 // ---------- linking jobs ----------
-/** Which goal a new job is for, by explicit link only: `goal_id` on the call, a brief line `Goal: G12`, or a brief line `Work: W42` of a
- *  work bound to a goal (works.goal_id: one id, work-id spec 2.2). Never by matching words or a message id in free text. */
+/** Which goal a new job is for, by explicit link only: `goal_id` on the call, a brief line `Goal: G12`, a brief line `Work: W42` of a
+ *  work bound to a goal (works.goal_id: one id, work-id spec 2.2), or a brief line `Work: G12` (that goal). Never by matching words
+ *  or a message id in free text. */
 export function goalFor(brief: string, explicit: unknown): { id: number; how: string } | null {
   ensureSchema();
-  const ex = goalNum(explicit) || Number(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/im.exec(brief)?.[1] ?? NaN) || goalOfWork(Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN));
+  const ex = goalNum(explicit) || Number(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/im.exec(brief)?.[1] ?? NaN) || goalOfWork(Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN))
+    || Number(/^\s*work:\s*G(\d+)\b/im.exec(brief)?.[1] ?? NaN);
   return ex && goalById(ex) ? { id: ex, how: "cited" } : null;
 }
 /** The goal a Sidekick work W<n> is bound to (works.goal_id), else 0. */
@@ -800,6 +802,7 @@ const REPORT_LINE = [/^(done )?report:?( (with|the|a))?( (commit|test|pass|fail|
 export async function coverageTick(now = Date.now()) {
   const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck', 'done') AND dup_of IS NULL AND parent_id IS NULL AND coverage_at IS NULL").all() as GoalRow[];
   for (const g of gs) {
+    if (g.status === "done") continue; // a done goal has nothing left to cover: no model call, no ping (G677)
     const tickets = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").all(g.id) as GoalRow[];
     const family = [g.id, ...tickets.map((t) => t.id)], links = family.flatMap(linksOf);
     if (!links.length || openTickets(g.id).length || links.some((l) => jobEnd(l.agent_id, l.job_id) === "open")) continue;
@@ -811,12 +814,14 @@ export async function coverageTick(now = Date.now()) {
     // a step that an owner item takes has no brief item (syncGoal), so the family's plans are read too
     const steps = links.flatMap((l) => jobOf(l.agent_id, l.job_id)?.steps.filter((x) => x.status !== "dropped").map((x) => x.text) ?? []);
     const items = [...new Set([...briefs, ...steps, ...tickets.map((t) => t.title ?? t.text)])];
+    // an owner item dropped with a reason (root's "no bug") is answered: a phrase of it is covered
+    const answered = family.flatMap(itemsOf).filter((x) => x.origin === "owner" && x.status === "dropped" && x.drop_reason).map((x) => x.text);
     if (!items.length) continue;
     const words = [g.text, ...itemsOf(g.id).filter((x) => kept(x) && x.origin === "owner").map((x) => x.text)].join("\n");
     const r = await ownerDeps.model(COVERAGE, `Owner's words:\n${redactText(words).slice(0, TEXT_CAP)}\n\nItems:\n${items.map((x) => `- ${x}`).join("\n")}`);
     db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('coverage', ?, ?, '', 'coverage', ?, ?, ?)", [`G${g.id}@${now}`, now, g.id, r?.tokens ?? 0, now]);
     const j = r ? jsonOf(r.text) : null, unc = (Array.isArray(j?.uncovered) ? j!.uncovered as unknown[] : []).map((x) => clip(String(x), 120))
-      .filter((p) => p && !items.some((x) => coverOf(p, x) >= 0.6) && !REPORT_LINE.some((re) => re.test(p)) && coverOf(p, words) >= 0.5).slice(0, 8);
+      .filter((p) => p && !items.some((x) => coverOf(p, x) >= 0.6) && !answered.some((x) => coverOf(p, x) >= 0.6) && !REPORT_LINE.some((re) => re.test(p)) && coverOf(p, words) >= 0.5).slice(0, 8);
     setGoal(g.id, { coverage: JSON.stringify(unc), coverage_at: now }, now);
     if (unc.length) toRoot(`Owner goal G${g.id}: no item covers ${unc.map((x) => `"${x}"`).join(", ")}. Add a step or a job, or tell the owner why not.`, `G${g.id}: not covered`);
   }
@@ -831,13 +836,16 @@ function describeInput(g: GoalRow): string {
   return [`The owner's messages, oldest first:`, ...words, "", "Items:", ...(items.length ? items : ["(none)"]), "", "Jobs:", ...(jobs.length ? jobs : ["(none yet)"]),
     ...(g.title ? ["", `Title now: ${g.title}`] : [])].join("\n").slice(0, 3 * TEXT_CAP);
 }
+/** A done or dropped goal keeps the title and description it has: a late job (a probe, a check) never rewrites them. */
+const textKept = (g: GoalRow | null | undefined) => !g || (g.status === "done" || g.status === "dropped") && g.description != null;
 /** One describe call for goal `id`: writes the description, and the title unless root's title stands (an owner message ends it) or a job close
  *  only refreshes what is left. The tokens go on an owner_msgs row of `kind` (describe counts in today's tokens, backfill does not). */
 export async function describeGoal(id: number, now = Date.now(), kind: "describe" | "backfill" = "describe"): Promise<{ ok: boolean; tokens: number }> {
-  const g = goalById(id); if (!g) return { ok: false, tokens: 0 };
+  const g = goalById(id); if (!g || textKept(g)) return { ok: false, tokens: 0 };
   const r = await ownerDeps.model(DESCRIBE, describeInput(g));
   db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES (?, ?, ?, '', ?, ?, ?, ?)", [kind, `G${id}@${now}`, now, kind, id, r?.tokens ?? 0, now]);
   const d = described(r ? jsonOf(r.text) : null); if (!d.title) { logEvent("warn", "goal not described", { goal: id }); return { ok: false, tokens: r?.tokens ?? 0 }; }
+  if (textKept(goalById(id))) return { ok: false, tokens: r?.tokens ?? 0 }; // closed while the model answered
   const title = g.desc_due === 1 || !g.title || g.title_by !== "root" && kind === "backfill" ? d.title : g.title;
   const f = { title, title_by: title === d.title ? "model" : g.title_by ?? null, description: d.description, desc_at: now, desc_due: 0 };
   // a live describe follows a real change, so the row moves; the backfill names old goals and keeps their last change
@@ -852,6 +860,7 @@ export async function describeTick(now = Date.now(), max = 5) {
   let n = 0;
   for (const g of gs) {
     if (n >= max) return;
+    if (textKept(g)) continue; // not counted in `max`: it stays closed and would hold a place on every tick
     if (g.desc_due !== 1 && !linksOf(g.id).some((l) => { const c = jobOf(l.agent_id, l.job_id)?.closedAt; return c != null && c > g.desc_at!; })) continue;
     await describeGoal(g.id, now); n++;
   }

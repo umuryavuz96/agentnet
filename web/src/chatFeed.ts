@@ -15,6 +15,7 @@ export interface FeedItem {
   id: string; ts: number; kind: "owner" | "assistant" | "thinking" | "step" | "delivery" | "event" | "hookblock";
   /** the finished hooks of a step */ hooks?: HookRow[]; /** kind hookblock */ block?: HookBlock;
   /** an owner message that came in through a channel (Telegram) */ via?: string;
+  /** the text is a server summary of the agent's words */ summarized?: boolean;
   text?: string; nonce?: string; sending?: boolean; failed?: boolean; /** held by the service until the agent's turn ends: it shows in the queue above the composer, not in the chat */ held?: boolean; /** why a send failed, set by the page */ error?: string;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; msg?: number; /** what the call was given, short */ inp?: string;
   /** on a step that read an image file: the file's path, for a preview */ img?: string;
@@ -30,7 +31,7 @@ export type SendState = "sending" | "sent" | "shown" | "failed";
 export type Row =
   | { key: string; at: number; type: "msg"; m: Msg }
   | { key: string; at: number; type: "owner"; text: string; state: SendState; nonce?: string; error?: string; via?: string; /** the feed item id, also when the key is the nonce */ id?: string }
-  | { key: string; at: number; type: "assistant"; text: string }
+  | { key: string; at: number; type: "assistant"; text: string; summarized?: boolean }
   | { key: string; at: number; type: "work"; items: FeedItem[]; steps: number; thoughts: number; failed: number; running: boolean; ms: number; /** one call that waits for CI: it stands alone, as its own box */ wait?: boolean }
   | { key: string; at: number; type: "note"; text: string; body?: string }
   | { key: string; at: number; type: "hookblock"; block: HookBlock };
@@ -131,7 +132,7 @@ export function buildRows(msgs: Msg[], items: FeedItem[], filter: Filter): Row[]
     const sys = i.kind === "owner" ? harnessNote(i.text ?? "") : null;
     if (sys) out.push({ key: `e:${i.id}`, at: i.ts, type: "note", text: sys, body: i.text });
     else if (i.kind === "owner") out.push({ key: ownerKey(i), at: i.ts, type: "owner", text: ownerText(i.text ?? ""), state: sendState(i), nonce: i.nonce, error: i.error, ...(i.via ? { via: i.via } : {}), id: i.id });
-    else if (i.kind === "assistant") out.push({ key: `a:${i.id}`, at: i.ts, type: "assistant", text: i.text ?? "" });
+    else if (i.kind === "assistant") out.push({ key: `a:${i.id}`, at: i.ts, type: "assistant", text: i.text ?? "", ...(i.summarized ? { summarized: true } : {}) });
     else if (i.kind === "hookblock") { if (i.block) out.push({ key: `h:${i.id}`, at: i.ts, type: "hookblock", block: i.block }); }
     else if (i.kind === "delivery") out.push({ key: `d:${i.id}`, at: i.ts, type: "note", text: `message #${i.msg} delivered` });
     else out.push({ key: `e:${i.id}`, at: i.ts, type: "note", text: i.text ?? "" });

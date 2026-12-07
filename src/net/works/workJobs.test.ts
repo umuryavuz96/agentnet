@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-works-jobs-"));
 const { Database } = await import("bun:sqlite");
-const { useDatabase } = await import("../../core/db");
+const { useDatabase, db } = await import("../../core/db");
 const { useTrailDb, writeNote } = await import("../trails");
 const routes = await import("../routes");
 const store = await import("../store");
@@ -40,6 +40,25 @@ describe("work jobs", () => {
     expect(citedWork("Work: W" + d.id, null)).toBeNull();
     expect(citedWork("Work: W999", null)).toBeNull();
     expect(citedWork("a benchmark brief that names no work", null)).toBeNull();
+  });
+  test("a brief line Work: G<n> cites the open tracked work bound to goal G<n>", () => {
+    const w = createWork("Benchmark", null), d = createWork("Old", null);
+    db().run("UPDATE works SET goal_id = 633 WHERE id = ?", [w.id]);
+    db().run("UPDATE works SET goal_id = 634 WHERE id = ?", [d.id]);
+    setStatus(d.id, "done", "owner");
+    expect(citedWork("Title\nWork: G633\n", null)).toBe(w.id);
+    expect(citedWork("Work: G634", null)).toBeNull();
+    expect(citedWork("Work: G999", null)).toBeNull();
+  });
+  test("a job whose brief says Work: G633 joins the agent to that goal's work", async () => {
+    const w = createWork("Benchmark", null);
+    db().run("UPDATE works SET goal_id = 633 WHERE id = ?", [w.id]);
+    const a = agent("bench-g633");
+    const brief = join(mkdtempSync(join(tmpdir(), "an-brief-")), "brief.md");
+    writeFileSync(brief, "Title\nWork: G633\n");
+    routes.startJob(a.id, { by: "root", goal: "run", steps: ["plan"], brief });
+    store.flush();
+    expect(jobsOfWork(w.id).map((j) => [j.agent, j.how])).toEqual([["bench-g633", "cited"]]);
   });
   test("status: now per agent, next per job, steps done of total, decision notes with their step chip", () => {
     const w = createWork("Benchmark", null);

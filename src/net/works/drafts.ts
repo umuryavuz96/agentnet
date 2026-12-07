@@ -5,7 +5,7 @@
 import type { Context, Hono } from "hono";
 import { db } from "../../core/db";
 import { bearer, problem, type Env } from "../../core/http";
-import { ADMIN, agentByToken, body, byName, enqueueMessage } from "../routes";
+import { ADMIN, agentByToken, body, byName, enqueueMessage, releaseOwnerHold } from "../routes";
 import { all as snapshots, flush, get as snapshot } from "../store";
 import { sent } from "../feed";
 import { ownerPush } from "../ownerPlugin";
@@ -211,7 +211,7 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const title = str(b.title, 200), key = str(b.key, 80);
   if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
   const who = { id: agent.id, name: agent.name, project: agent.project ?? null, branch: null };
-  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key ?? "", ts: now };
+  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key ?? "", ts: now, named: true };
   let hit: { source: string; kind: string; key: string; label: string } | null = null;
   if (key) for (const src of sourcesFor(agent.project ?? null)) for (const rule of src.anchors) {
     if (hit) break;
@@ -290,6 +290,7 @@ export function startAction(d: DraftState, a: DraftAction, words: string | null 
   const text = words ? askPrompt(n, a, words, then) : actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
   sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
   ownerPush(d.agent, { nonce, text, at: now });
+  releaseOwnerHold(d.agent); // an owner's button is the owner speaking
   return n;
 }
 

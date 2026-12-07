@@ -188,10 +188,10 @@ const taskRecords = (where = "", ...args: string[]) => (sdb().query(`SELECT * FR
 const jobRows = (where = "", ...args: string[]) => sdb().query(`SELECT * FROM job_scores ${where} ORDER BY closed_at`).all(...args) as JobRow[];
 /** Every score record: the closed jobs, and the per-task records from before jobs existed. */
 const records = (where = "", ...args: string[]) => [...taskRecords(where, ...args), ...jobRows(where, ...args).map(jobRec)];
-/** Steps an agent has had in work for more than staleMs right now. */
-function staleOpen(name: string, now: number): number {
-  const cfg = scoreConfig(); let n = 0;
-  for (const s of all()) if (s.name === name && s.life !== "gone" && s.life !== "failed") for (const t of s.tasks) if (t.status === "in_progress" && t.startedAt != null && now - t.startedAt > cfg.staleMs) n++;
+/** Steps each agent has had in work for more than staleMs right now. One pass over every agent. */
+function staleOpen(now: number): Map<string, number> {
+  const cfg = scoreConfig(), n = new Map<string, number>();
+  for (const s of all()) if (s.life !== "gone" && s.life !== "failed") for (const t of s.tasks) if (t.status === "in_progress" && t.startedAt != null && now - t.startedAt > cfg.staleMs) n.set(s.name, (n.get(s.name) ?? 0) + 1);
   return n;
 }
 const slim = (r: TaskRecord) => ({ id: r.id, unit: r.unit ?? "task", ...(r.unit === "job" ? { agent_id: r.agentId, job: r.taskId } : { task_id: r.taskId, grade_raw: r.gradeRaw ?? r.grade, penalty: r.penalty ?? 0 }), text: r.text, grade: r.grade, note: r.note, rework: r.rework, owner_rounds: r.ownerRounds, done_at: r.doneAt, graded_at: r.gradedAt, cost_usd: r.costUsd });
@@ -205,8 +205,8 @@ const facts = (where = "WHERE legacy = 0", ...args: string[]) => jobRows(where, 
 export const agentDiscipline = (name: string) => disciplineOf(facts("WHERE legacy = 0 AND agent = ?", name));
 /** Per-day trend over every agent. */
 export const disciplineDays = (): DayRow[] => dailyRows(facts());
-export function disciplineSummary(now = Date.now()) {
-  const days = disciplineDays(), today = days.find((d) => d.day === dayOf(now)) ?? null, total = disciplineOf(facts());
+export function disciplineSummary(now = Date.now(), jobs = facts()) {
+  const days = dailyRows(jobs), today = days.find((d) => d.day === dayOf(now)) ?? null, total = disciplineOf(jobs);
   return { days: days.slice(-30), today, all: total.score, checks: total.checks, jobs: total.jobs, steps: total.steps };
 }
 /** Write today's (or `day`'s) line of <home>/data/discipline.jsonl, plus any earlier day that has no line yet. Returns the rows written. */
@@ -221,7 +221,7 @@ export function agentScore(name: string, now = Date.now()) {
   const cfg = scoreConfig(), mine = records("WHERE agent = ?", name), meds = roleMedians(records());
   const last = mine.filter((r) => r.grade != null).sort((a, b) => (b.gradedAt ?? 0) - (a.gradedAt ?? 0) || (b.id ?? 0) - (a.id ?? 0)).slice(0, 5);
   const lastRounds = last.filter((r) => r.ownerRounds != null).map((r) => r.ownerRounds!);
-  return { agent: name, role: roleOf(name), ...computeScore(mine, meds, cfg, staleOpen(name, now)), minGraded: cfg.minGraded, weights: cfg.weights, last: last.map(slim), lastAvgRounds: lastRounds.length ? lastRounds.reduce((a, b) => a + b, 0) / lastRounds.length : null, discipline: agentDiscipline(name) };
+  return { agent: name, role: roleOf(name), ...computeScore(mine, meds, cfg, staleOpen(now).get(name) ?? 0), minGraded: cfg.minGraded, weights: cfg.weights, last: last.map(slim), lastAvgRounds: lastRounds.length ? lastRounds.reduce((a, b) => a + b, 0) / lastRounds.length : null, discipline: agentDiscipline(name) };
 }
 
 export function allScores(now = Date.now()) {
@@ -232,15 +232,16 @@ export function allScores(now = Date.now()) {
     for (const r of recs) { const k = key(r); if (k != null) (by.get(k) ?? by.set(k, []).get(k)!).push(r); }
     return [...by].map(([k, v]) => ({ key: k, ...computeScore(v, meds, cfg) })).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.tasks - a.tasks);
   };
-  const names = [...new Set(recs.map((r) => r.agent))];
-  const agents = names.map((n) => { const mine = recs.filter((r) => r.agent === n), l = mine.reduce((a, b) => (b.doneAt >= a.doneAt ? b : a)); return { agent: n, role: l.role, model: l.model, soul: l.soul, project: l.project, ...computeScore(mine, meds, cfg, staleOpen(n, now)), discipline: agentDiscipline(n) }; })
+  // read and grouped once: a read and a scan of every record for each name held the loop (G669)
+  const jobs = facts(), jobsOf = Map.groupBy(jobs, (j) => j.agent), stale = staleOpen(now);
+  const agents = [...Map.groupBy(recs, (r) => r.agent)].map(([n, mine]) => { const l = mine.reduce((a, b) => (b.doneAt >= a.doneAt ? b : a)); return { agent: n, role: l.role, model: l.model, soul: l.soul, project: l.project, ...computeScore(mine, meds, cfg, stale.get(n) ?? 0), discipline: disciplineOf(jobsOf.get(n) ?? []) }; })
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.tasks - a.tasks);
   // brains: the soul column holds "<brain>@v<n>" since brains replaced personas; grouped by brain name, the versions seen listed
   const brainOf = (soul: string | null) => /^([a-z0-9][a-z0-9-]*)@v(\d+)$/.exec(soul ?? "");
   const vers = new Map<string, Set<number>>();
   for (const r of recs) { const m = brainOf(r.soul); if (m) (vers.get(m[1]!) ?? vers.set(m[1]!, new Set()).get(m[1]!)!).add(Number(m[2])); }
   const byBrain = group((r) => brainOf(r.soul)?.[1] ?? null).map((g) => ({ ...g, versions: [...(vers.get(g.key) ?? [])].sort((a, b) => a - b) }));
-  return { at: now, baseline: builderModel(), minGraded: cfg.minGraded, weights: cfg.weights, agents, byRole: group((r) => r.role), byModel: group((r) => r.model ?? "unknown"), bySoul: group((r) => r.soul ?? "none"), byBrain, discipline: disciplineSummary(now) };
+  return { at: now, baseline: builderModel(), minGraded: cfg.minGraded, weights: cfg.weights, agents, byRole: group((r) => r.role), byModel: group((r) => r.model ?? "unknown"), bySoul: group((r) => r.soul ?? "none"), byBrain, discipline: disciplineSummary(now, jobs) };
 }
 
 /** Panel-auth reads (same auth as /agentnet/usage). The grade POST is root-only and lives in routes.ts with the other admin routes. */

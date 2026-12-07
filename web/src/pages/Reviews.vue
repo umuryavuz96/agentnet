@@ -11,7 +11,7 @@ import DetailPane from "../reviews/DetailPane.vue";
 import { act, loadDetail, loadQueue, reviews, startReviews } from "../reviews/store";
 import { ageText, holdView, modelFamily, modelLabel, nextAfter, onTab, oldIsLate, paneId, RISK_LABEL, signedAdd, signedDel, TABS, tabCount, VERDICT_LABEL, visible, waitingOwner, withAgent, type ReviewCard, type Tab } from "../reviews/model";
 
-const tab = ref<Tab>("all"), openId = ref<number | null>(null), help = ref(false), todayOpen = ref(false);
+const tab = ref<Tab>("all"), openId = ref<number | null>(null), help = ref(false), todayOpen = ref<boolean | null>(null);
 const q = computed(() => reviews.queue), items = computed(() => visible(q.value));
 const list = computed(() => items.value.filter((c) => onTab(c, tab.value)));
 // openId stays null while only a review with its agent is shown, so the next review that can open still opens by itself
@@ -20,6 +20,8 @@ const card = computed(() => items.value.find((c) => c.id === shownId.value) ?? n
 const detail = computed(() => (shownId.value !== null ? reviews.details[shownId.value] ?? null : null));
 const held = computed(() => (q.value?.items ?? []).filter((c) => c.hold).sort((a, b) => b.hold!.until - b.hold!.ms - (a.hold!.until - a.hold!.ms)));
 const today = computed(() => q.value?.today ?? []);
+// Decided today: until the owner clicks, the list is open only when no review waits
+const todayShown = computed(() => todayOpen.value ?? !items.value.length);
 
 let stop: (() => void) | null = null, undoneTimer: ReturnType<typeof setTimeout> | undefined;
 onMounted(() => { stop = startReviews(); addEventListener("keydown", onKey); });
@@ -117,9 +119,9 @@ void api; void toast; void loadQueue; void posting;
           </li>
         </ul>
         <div v-if="today.length" class="rv-today">
-          <button type="button" class="hd" :aria-expanded="todayOpen" @click="todayOpen = !todayOpen"><Icon :name="todayOpen ? 'chevron-down' : 'chevron-right'" :size="13" />Decided today<i>{{ today.length }}</i></button>
-          <ul v-if="todayOpen || !items.length">
-            <li v-for="t in today" :key="t.id"><Icon :name="t.decision === 'posted' ? 'check' : 'rotate-ccw'" :size="13" /><span class="rv-grf"><Icon name="git-pull-request" :size="12" />{{ t.repo }}<i>#{{ t.number }}</i></span><span class="w">{{ t.decision === "posted" ? verdictOf(t.event) : `Sent back · ${t.reason}` }}</span><span class="grow" /><a v-if="t.url" :href="t.url" target="_blank" rel="noopener noreferrer" class="lk">View</a><span class="tm">{{ clock(t.at) }}</span></li>
+          <button type="button" class="hd" :aria-expanded="todayShown" @click="todayOpen = !todayShown"><Icon :name="todayShown ? 'chevron-down' : 'chevron-right'" :size="13" />Decided today<i>{{ today.length }}</i></button>
+          <ul v-if="todayShown">
+            <li v-for="t in today" :key="t.id"><Icon :name="t.decision === 'posted' ? 'check' : 'rotate-ccw'" :size="13" /><span class="c2"><span class="rv-grf" :title="`${t.repo} #${t.number}`"><Icon name="git-pull-request" :size="12" /><span class="rn">{{ t.repo }}</span><i>#{{ t.number }}</i></span><span class="w">{{ t.decision === "posted" ? verdictOf(t.event) : `Sent back · ${t.reason}` }}</span></span><a v-if="t.url" :href="t.url" target="_blank" rel="noopener noreferrer" class="lk">View</a><span class="tm">{{ clock(t.at) }}</span></li>
           </ul>
         </div>
         <div class="rv-qf"><span class="dot">●</span>Live: agents add reviews as they finish</div>
@@ -146,7 +148,7 @@ void api; void toast; void loadQueue; void posting;
 
 <style scoped>
 .rv{gap:12px}
-.rv-top{display:flex;align-items:center;gap:16px;flex:none;min-width:0;height:44px;margin:-8px 0 -4px}
+.rv-top{display:flex;align-items:center;gap:16px;flex:none;min-width:0;height:40px;margin:0 0 -4px}
 .rv-top h1{margin:0;font:700 26px/1.1 var(--body);letter-spacing:-.26px;white-space:nowrap}
 .grow{flex:1;min-width:0}
 .rv-prog{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted);white-space:nowrap}
@@ -200,8 +202,9 @@ void api; void toast; void loadQueue; void posting;
 .rv-today{flex:none;border-top:1px solid var(--line);padding:6px 8px;max-height:40%;overflow:auto}
 .rv-today .hd{display:flex;align-items:center;gap:6px;width:100%;height:30px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--muted);font:600 12.5px var(--body);cursor:pointer}
 .rv-today .hd i{font:600 11px/18px var(--mono);font-style:normal;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--ink) 9%,transparent)}
-.rv-today ul{margin:0;padding:0;list-style:none}.rv-today li{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;font-size:12.5px;color:var(--muted)}
-.rv-today .w{color:var(--ink)}.rv-today .lk{color:var(--sel);text-decoration:none;font-weight:600}.rv-today .tm{font:12px var(--mono)}
+.rv-today ul{margin:0;padding:0;list-style:none}.rv-today li{display:grid;grid-template-columns:13px minmax(0,1fr) auto auto;align-items:center;column-gap:8px;min-height:32px;padding:4px 8px;font-size:12.5px;color:var(--muted)}
+.rv-today .c2{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}.rv-today .rn{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:16px}.rv-today .rv-grf i{flex:none}
+.rv-today .w{color:var(--ink);overflow-wrap:anywhere}.rv-today .lk{color:var(--sel);text-decoration:none;font-weight:600}.rv-today .tm{grid-column:4;font:12px var(--mono)}
 .rv-qf{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 18px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);white-space:nowrap}.rv-qf .dot{color:var(--on)}
 .rv-help{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:rgba(0,0,0,.45)}
 .rv-help .box{display:flex;flex-direction:column;gap:14px;width:420px;padding:20px 22px;border-radius:14px;background:var(--panel);box-shadow:0 0 0 1px var(--line),0 20px 50px rgba(0,0,0,.5)}
