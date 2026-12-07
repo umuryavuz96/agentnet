@@ -10,7 +10,7 @@ import { inferRole, placementConfig } from "./placement";
 import { db } from "../core/db";
 import { ensureSchema } from "./store";
 
-export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a standing agent with a lead type takes its type's model, not the size of its boot brief */ standing?: boolean; leadType?: string; /** an agent name: route a model other than that agent's (a verifier of its work) */ unlike?: string }
+export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a standing agent with a lead type takes its type's model, not the size of its boot brief */ standing?: boolean; leadType?: string; /** an agent name: route a model other than that agent's, and no weaker pick where one step reaches higher (a verifier of its work) */ unlike?: string }
 export interface Routed { model?: string; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation. */
 export class RouteBlocked extends Error {}
@@ -83,13 +83,19 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
   if (other) {
     const routed = alias(res.model);
     if (!res.model) throw new Error(`unlike ${i.unlike}: no model was routed, so agentnet cannot make sure it differs: pass a model`);
-    if (routed === other) {
+    // `unlike` asks for a second pair of eyes: the same model or a weaker one takes one step. An unknown model id is left alone.
+    const at = MODELS.indexOf(other), was = routed ? MODELS.indexOf(routed) : -1;
+    const to = at < 2 ? at + 1 : at - 1; // one step up from the two light models, one step down from the others
+    if (was >= 0 && was <= at) {
       // A model the caller or the ask named is not changed in silence: the caller decides.
-      if (i.model || m.out.includes("explicit:")) throw new Error(`unlike ${i.unlike}: ${other} is the model of ${i.unlike}: name another model, or drop unlike`);
-      const at = MODELS.indexOf(other), to = at < 2 ? at + 1 : at - 1; // one step up from the two light models, one step down from the others
-      res.model = MODELS[to];
-      lines.push(`unlike ${i.unlike} (${other}): model ${routed} -> ${res.model}`);
-      res.warnings.push(`unlike ${i.unlike}: model ${routed} -> ${res.model}${m.out.startsWith("mode=eco") && to > at ? "; this wins over the eco cap" : ""}`);
+      if (i.model || m.out.includes("explicit:")) {
+        if (was === at) throw new Error(`unlike ${i.unlike}: ${other} is the model of ${i.unlike}: name another model, or drop unlike`);
+        res.warnings.push(`unlike ${i.unlike}: ${routed} is weaker than its model (${other}); the named model stays`);
+      } else if (to !== was) {
+        res.model = MODELS[to];
+        lines.push(`unlike ${i.unlike} (${other}): model ${routed} -> ${res.model}`);
+        res.warnings.push(`unlike ${i.unlike}: model ${routed} -> ${res.model}${m.out.startsWith("mode=eco") && to > was ? "; this wins over the eco cap" : ""}`);
+      }
     }
   }
   res.audit = lines.join("\n") || null;
