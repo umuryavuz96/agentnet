@@ -58,7 +58,7 @@ import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
 import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } from "./ownerContext";
 import { bossGoals, goalById, goalNum, goalRequired, matchGoal, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
-import { goalsView, jobClosed, linkOpenedJob, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, stepGate, syncLinked } from "./ownerAsks";
+import { closeBareTickets, goalsView, jobClosed, linkOpenedJob, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, stepGate, syncLinked } from "./ownerAsks";
 import { joinOpenedJob } from "./works/workJobs";
 import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFields } from "./trails";
 import { activateLine, bootSection, eligible, forkLine, pickLine, retireLine, onSpawn, readLine, type Who } from "./lines";
@@ -284,6 +284,7 @@ export function createAgent(i: SpawnInput, now = Date.now()): { id: string; toke
     } else {
       revoke(old.id, now);
       db().run("UPDATE agents SET token_hash = NULL, archived_at = ?, desired = 'retired' WHERE id = ?", [now, old.id]);
+      closeGoneJob(old, now); // archived without retireAgent: no later sweep sees this row
     }
   }
   const gen = ((db().query("SELECT COALESCE(MAX(gen), 0) AS g FROM agents WHERE name = ?").get(i.name) as { g: number }).g) + 1;
@@ -325,7 +326,15 @@ export function retireAgent(a: AgentRow, reason: string, now = Date.now(), kill:
   const closed = reason === "despawn" ? leaveTeams(a.name, (n) => isDirector(resolveTo(n))) : [];
   flush();
   if (reason === "despawn") { scoreJob(a); handUpReports(a, now); } // the despawn closed the open job (jobs.ts): nothing stays open on a gone agent; its reports move up
+  else closeGoneJob(a, now); // the row never comes back, so its job cannot stay open
   return closed;
+}
+/** Close the open job of an agent that is gone (the fold ends a job only on a despawn), so its goals do not stay doing. Closes no ticket. */
+export function closeGoneJob(a: AgentRow, now = Date.now()): boolean {
+  const s = get(a.id), job = s ? openJob(s) : null; if (!job) return false;
+  emit({ agent: a.id, type: "JobClosed", data: { outcome: "dropped", reason: "agent gone" }, source: "service", ts: now });
+  flush(); scoreJob(a); jobClosed(a.id, job.id, "dropped", now); syncLinked(a.id, job.id, now);
+  return true;
 }
 /** Write the score row of the agent's last job once it is closed (a second call for the same job changes nothing). */
 function scoreJob(a: AgentRow): Job | null {
@@ -596,7 +605,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const sent = closes && job && !job.legacy ? `${text}\n\n${planSummary(job, snap?.asks ?? [])}` : text;
     const asksAtReport = closes && snap ? openAsks(snap) : []; // the report closes them; finish.ts tells their senders
     const out = enqueueMessage(a, to, sent, k, Number(b.reply_to) || null, subjectOf(b.subject, text));
-    if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id }, source: "mcp" }); flush(); scoreJob(a); if (job) { jobClosed(a.id, job.id, b.state === "failed" ? "failed" : "done"); syncLinked(a.id, job.id); } } // the goals this job works on close now, not on the next tick
+    if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id }, source: "mcp" }); flush(); scoreJob(a); if (job) { jobClosed(a.id, job.id, b.state === "failed" ? "failed" : "done"); if (b.state === "done") closeBareTickets(a.id, job.id); syncLinked(a.id, job.id); } } // the goals this job works on close now, not on the next tick
     if (closes && job && b.state === "failed" && checksResult(a)) ticketVerifyFailed(a.id, job.id, hierarchyConfig().leads.fix_rounds); // a failed verify: a fix round of the ticket, past fix_rounds stuck
     if (kind === "report" && b.state === "done" && hasNoteFields(b)) noteFor(a, text.split("\n")[0]!.slice(0, 160), b);
     if (kind === "report") { emit({ agent: a.id, type: "Reported", data: { to: to.name, msg_id: out.id }, source: "mcp" }); if (b.state) emit({ agent: a.id, type: "StatusReported", data: { doing: text.slice(0, 120), phase: String(b.state), progress: null, blockedOn: b.state === "blocked" ? text.slice(0, 120) : null }, source: "mcp" }); }
