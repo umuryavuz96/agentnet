@@ -16,8 +16,8 @@ type Get = typeof api;
 const kept = new Map<string, { until: number; meta: LinkMeta }>();
 const asking = new Set<string>();
 const tries = new Map<string, number>(); // reads that found no card, by item
-/** The first wait after a miss; it doubles after each miss, up to KEEP_MS. */
-const MISS_WAIT_MS = 60_000;
+/** The first wait after a miss, and the longest one: a card that comes late shows within about a minute. */
+const MISS_WAIT_MS = 45_000, MISS_MAX_MS = 60_000;
 export const linkVersion = shallowRef(0);
 
 /** The id a link's data is kept under. */
@@ -74,11 +74,11 @@ export async function wantLink(href: string, agent: string, get: Get = api, now:
   if (changed(entry.meta, hit?.meta)) linkVersion.value++;
   // A thing an MCP server reads can miss while the server is slow (the plugin gives up after 3 s) or while no agent with the
   // server is live (after a restart): nothing redraws the chip then, so it would stay plain. Ask again when the miss has gone
-  // stale, and wait longer after each miss, up to ten minutes; the card then fills it in place.
+  // stale, a minute apart at most; the card then fills it in place.
   if (retries && !entry.meta.mcp) {
     const n = (tries.get(id) ?? 0) + 1;
     tries.set(id, n);
-    const wait = Math.min(KEEP_MS, Math.max(entry.until - now(), MISS_WAIT_MS * 2 ** (n - 1)));
+    const wait = Math.min(MISS_MAX_MS, Math.max(entry.until - now(), MISS_WAIT_MS * 2 ** (n - 1)));
     entry.until = now() + wait; // a chip drawn meanwhile does not ask: one timer for each item
     later(() => { void wantLink(href, agent, get, now, later); }, wait + 50);
   } else if (entry.meta.mcp) tries.delete(id);
