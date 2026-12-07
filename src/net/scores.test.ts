@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,4 +126,15 @@ describe("record, grade, score", () => {
     expect(r.byBrain).toEqual([expect.objectContaining({ key: "motion", versions: [3], graded: 1 })]);
     expect(r.bySoul.map((g: { key: string }) => g.key)).toContain("motion@v3");
   });
+});
+
+// G669: GET /agentnet/scores holds the loop: the statements it runs must not grow with the number of agent names.
+test("the scores read runs the same few statements for 2 names and for 60", () => {
+  const d = sc.scoreDb();
+  const count = () => { const spy = spyOn(d, "query"); try { sc.allScores(); return spy.mock.calls.length; } finally { spy.mockRestore(); } };
+  const before = count();
+  for (let i = 0; i < 60; i++) d.run(`INSERT INTO job_scores (agent, agent_id, gen, role, job_id, opened_at, closed_at, outcome, steps, done, cost_settled) VALUES (?, ?, 1, 'many', 1, 1, 2, 'done', 2, 1, 1)`, [`many-${i}`, `many-${i}#1`]);
+  expect(count()).toBe(before);
+  const row = sc.allScores().agents.find((a) => a.agent === "many-7")!;
+  expect(row.discipline).toEqual(sc.agentDiscipline("many-7"));
 });

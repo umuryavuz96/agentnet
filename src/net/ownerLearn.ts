@@ -1,6 +1,7 @@
 // Learning on owner events only (docs/internal/SPEC-asks-ledger.md (e)): rework, complaint, owner mark, praise. No model calls here.
 // A lesson goes on the line of each agent that worked on the goal (root's line for a mark on root's breakdown). Praise saves a liked
 // example under $AGENTNET_HOME/liked/<role>/ that the next agent of that role or project reads first, and raises the job's trail reward.
+import { held } from "../core/slowLog";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dir, ROOT } from "../core/config";
@@ -85,7 +86,7 @@ let wired = false;
 export function wireOwnerLearning() {
   if (wired) return; wired = true;
   learnFns.push((e) => { try { onOwnerEvent(e); } catch (err) { logEvent("warn", "owner learning failed", { error: String(err) }); } });
-  const t = setInterval(() => { if (linesOn()) void pruneTick(Date.now(), tellRoot).catch((err) => logEvent("warn", "rule prune failed", { error: String(err) })); }, 10 * 60_000); t.unref?.();
+  const t = setInterval(() => { if (linesOn()) void held("tick rule-prune", () => pruneTick(Date.now(), tellRoot)).catch((err) => logEvent("warn", "rule prune failed", { error: String(err) })); }, 10 * 60_000); t.unref?.();
 }
 
 // ---------- (f) the weekly rule prune ----------

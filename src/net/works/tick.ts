@@ -1,6 +1,7 @@
 // When to read (docs/plans/sidekick-plan.md 1.6 step 1). An agent's status patch (a turn started or ended) schedules a read
 // of its chat 5 seconds later; a 60 second tick catches what the events missed. Each chat keeps a cursor per reader, so no
 // message is read twice. Messages from before the server started are never read: no backfill (owner answer Q3).
+import { held } from "../../core/slowLog";
 import { db } from "../../core/db";
 import { FeedParser, sent, transcriptFor, type FeedItem } from "../feed";
 import { live, onPatch } from "../store";
@@ -89,9 +90,9 @@ export function startWorksTick(now = Date.now()) {
   started = true;
   const since = now, timers = new Map<string, ReturnType<typeof setTimeout>>();
   // like settle and the sweep: a failed pass (e.g. the store closed under a late timer) waits for the next one
-  const go = (id: string) => { try { const s = live().find((x) => x.id === id); processChat(id, liveReader, sourcesFor(s?.project ?? null), since).catch(() => { /* the next pass tries again */ }); } catch { /* the next pass tries again */ } };
+  const go = (id: string) => { try { const s = live().find((x) => x.id === id); held("tick works chat", () => processChat(id, liveReader, sourcesFor(s?.project ?? null), since)).catch(() => { /* the next pass tries again */ }); } catch { /* the next pass tries again */ } };
   // lines that no longer need the owner close at the start and every minute: a gone agent's chat has no event of its own
-  const settle = () => { try { settleAll(liveReader, (id) => sourcesFor(workFolder(id))); } catch { /* the next pass tries again */ } };
+  const settle = () => { try { held("tick works settle", () => settleAll(liveReader, (id) => sourcesFor(workFolder(id)))); } catch { /* the next pass tries again */ } };
   setTimeout(settle, 3_000).unref?.();
   onPatch((ps) => {
     for (const p of ps) {
@@ -102,5 +103,5 @@ export function startWorksTick(now = Date.now()) {
   });
   setInterval(() => { for (const s of live()) go(s.id); settle(); }, TICK_MS).unref?.();
   // the 60 s rule and gone agents (docs/plans/sidekick-architecture.md 4.2): checked every 10 s
-  setInterval(() => { try { sweepDrafts(); } catch { /* the next sweep tries again */ } }, SWEEP_MS).unref?.();
+  setInterval(() => { try { held("tick drafts", () => sweepDrafts()); } catch { /* the next sweep tries again */ } }, SWEEP_MS).unref?.();
 }

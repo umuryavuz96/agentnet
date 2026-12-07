@@ -50,3 +50,24 @@ test("a loop blocked line tells our own work from a wait", async () => {
   expect(wait!.duration_ms).toBeGreaterThanOrEqual(250);
   expect(wait!.cpu_ms).toBeLessThan(100);
 });
+
+const burn = (cpuMs: number) => { const end = process.cpuUsage().user + cpuMs * 1000; while (process.cpuUsage().user < end); };
+function burnAfterAwait() { burn(300); }
+
+test("a loop blocked line names the route and the code that ran after an await", async () => {
+  const told: Blocked[] = [], d = slowSql(new Database(":memory:"), 60_000), t = watchLoop((b) => told.push(b));
+  let open = () => {};
+  const idle = held("GET /idle", () => new Promise<void>((r) => { open = r; }), 60_000);
+  try {
+    await Bun.sleep(150);
+    told.length = 0;
+    await held("GET /busy", async () => { await Bun.sleep(5); d.query("SELECT 1").all(); burnAfterAwait(); }, 60_000);
+    await Bun.sleep(150);
+  } finally { clearInterval(t); open(); await idle; }
+  const b = told.find((x) => x.cpu_ms >= 250)!;
+  expect(b.running).toContain("GET /busy");
+  expect(b.running).toContain("GET /idle");
+  expect(b.sql_by!.join()).toContain("GET /busy");
+  expect(b.sql_by!.join()).not.toContain("GET /idle");
+  expect(b.code_sampled!.join()).toContain("burnAfterAwait core/slowLog.test.ts:");
+}, 20_000);

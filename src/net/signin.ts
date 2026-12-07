@@ -3,6 +3,7 @@
 // state and the plan name; no email or organisation).
 // signedIn: false only when Claude Code says so (or its login expired). Anything agentnet cannot read (claude missing, an old
 // version, a hang) is null = unknown, which never blocks a director start.
+import { held } from "../core/slowLog";
 import { logEvent } from "../core/logger";
 
 export interface SignIn { signedIn: boolean | null; authMethod: string | null; loginExpiresAt: number | null; error: string | null; plan?: string }
@@ -74,7 +75,7 @@ export function refreshSignIn(run: () => Promise<SignIn>, now: () => number = Da
 }
 /** One check now, then one every `everyMs` while not signed in and every `signedInMs` after (a sign-out is seen too). Returns a stop function. */
 export function startSignInWatch(run: () => Promise<SignIn>, everyMs = WATCH_MS, signedInMs = SIGNED_IN_WATCH_MS): () => void {
-  const tick = () => { void refreshSignIn(run).catch(() => { /* next tick */ }); };
+  const tick = () => { void held("tick sign-in", () => refreshSignIn(run)).catch(() => { /* next tick */ }); };
   tick();
   const timer = setInterval(() => { if (last?.signedIn !== true || Date.now() - checkedAt >= signedInMs) tick(); }, everyMs);
   timer.unref?.();
