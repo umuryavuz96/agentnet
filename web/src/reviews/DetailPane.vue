@@ -62,6 +62,8 @@ const hoverOut = () => { if (!tipByKey.value) tip.value = null; };
 const tipItem = computed(() => items.value.find((f) => f.id === tip.value?.key) ?? null);
 
 async function toggle(f: Record<string, unknown>) { if (!holding.value) await act(props.id, `/finding/${f.id}`, { post: !posted(f) }, "PATCH"); }
+// editEl sits inside v-for: a string ref there becomes an array, so the textarea is set by a function ref
+function setEditEl(el: unknown) { editEl.value = el as HTMLTextAreaElement | null; }
 function startEdit() { const f = focusItem.value; if (!f || holding.value) return; mode.value = "edit"; editText.value = s(f.text); tip.value = null; void nextTick(() => editEl.value?.focus()); }
 async function saveEdit() { const f = focusItem.value; if (!f || mode.value !== "edit") return; const t = editText.value.trim(); if (t && t !== s(f.text)) await act(props.id, `/finding/${f.id}`, { text: t }, "PATCH"); mode.value = "view"; }
 function startAdd() { if (holding.value) return; mode.value = "add"; addForm.value = { kind: "bug", file: "", line: "", text: "" }; void nextTick(() => addEl.value?.focus()); }
@@ -180,7 +182,7 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
             <template v-else-if="focus === f.id && !holding"><span class="rv-khint"><button type="button" class="rv-kc" aria-label="Edit finding" @click.stop="startEdit">E</button>edit</span><span class="rv-khint"><button type="button" class="rv-kc" aria-label="Reject finding" @click.stop="dropFocus">D</button>drop</span></template>
           </div>
           <template v-if="mode === 'edit' && focus === f.id">
-            <textarea ref="editEl" v-model="editText" class="rv-ta" rows="3" aria-label="Finding text" />
+            <textarea :ref="setEditEl" v-model="editText" class="rv-ta" rows="3" aria-label="Finding text" />
             <div class="rv-sub row"><span>The agent's text stays in the history.</span><span class="grow" /><button type="button" class="rv-khint btn" @click="dropFocus(); mode = 'view'"><span class="rv-kc">D</span>drop instead</button></div>
             <div class="rv-fa"><button type="button" class="rv-btn pri nk" @click="saveEdit"><Icon name="check" :size="13" />Save finding<span class="rv-kc">⌘↵</span></button><button type="button" class="rv-btn" @click="mode = 'view'">Cancel<span class="rv-kc">Esc</span></button><span class="rv-sub">Edits stay in the draft; nothing is posted.</span></div>
           </template>
