@@ -32,14 +32,16 @@ export const registerTabCount = (tab: string, f: (workId: number) => TabCount) =
 /** How many rows a tab's data has, by tab id (same owners as the counters): the page hides a tab at 0. A counter that throws gives none. */
 const rowCounters = new Map<string, (workId: number) => number>();
 export const registerTabRows = (tab: string, f: (workId: number) => number) => { rowCounters.set(tab, f); };
-/** The tabs for the enabled sources of a work's project; with a work id, each with its count. */
+/** The tabs for the enabled sources of a work's project; with a work id, each with its count. A tab whose data the work already
+ *  holds is there with no source too: what an agent saved is never hidden (AGENT-683: a plan for a folder no source reads). */
 export function tabsFor(sources: Source[], workId?: number): TabInfo[] {
-  return TABS.filter((t) => t.needs === null || sources.some((s) => has(s, t.needs!))).map((t) => {
+  return TABS.flatMap((t) => {
     let c: TabCount = null, rows: number | undefined;
     if (workId !== undefined && t.needs) {
       try { c = counters.get(t.id)?.(workId) ?? null; } catch { c = null; }
       try { rows = rowCounters.get(t.id)?.(workId); } catch { rows = undefined; }
     }
-    return { id: t.id, label: t.label, views: t.views, ...(c ? { count: c.count, tone: c.tone ?? null } : {}), ...(rows !== undefined ? { rows } : {}) };
+    if (t.needs !== null && !rows && !sources.some((s) => has(s, t.needs!))) return [];
+    return [{ id: t.id, label: t.label, views: t.views, ...(c ? { count: c.count, tone: c.tone ?? null } : {}), ...(rows !== undefined ? { rows } : {}) }];
   });
 }

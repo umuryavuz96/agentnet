@@ -65,9 +65,14 @@ export function applyArtifactEvent(e: { goal: number; tab: string }, get: Api = 
   due.set(e.goal, setTimeout(() => { due.delete(e.goal); void loadGoalPanel(e.goal, get); }, 250));
 }
 registerFrame("work-artifact", (d) => applyArtifactEvent(d as unknown as { goal: number; tab: string }));
-/** The stream is back (a `hello`): every panel whose read failed reads again. */
-export function retryFailedPanels(get: Api = api): void { for (const [id, f] of Object.entries(goalPanels.failed)) if (f) void loadGoalPanel(Number(id), get); }
-onHello(() => retryFailedPanels());
+/** The stream is back (a `hello`): no `work-artifact` event of the gap comes again. The shown goal and every panel whose read
+ *  failed read again; any other cached goal is dropped, so its next open reads it. */
+export function resyncPanels(get: Api = api): void {
+  for (const id of Object.keys(goalPanels.byId).map(Number)) if (id !== shown) delete goalPanels.byId[id];
+  if (shown !== null && goalPanels.byId[shown]) { const r = (goalPanels.rev[shown] ??= {}); r.work = (r.work ?? 0) + 1; void loadGoalPanel(shown, get); }
+  for (const [id, f] of Object.entries(goalPanels.failed)) if (f) void loadGoalPanel(Number(id), get);
+}
+onHello(() => resyncPanels());
 
 /** Root's triage list: index rows born with no goal (spec 4.4). */
 export const triage = reactive({ rows: [] as ArtifactRow[], read: false });
