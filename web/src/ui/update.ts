@@ -1,6 +1,8 @@
-// Client side of the update sheet: a pure state machine plus a small Markdown reader for release notes.
+// Client side of the update sheet: a pure state machine plus the reader for release notes.
 // The component feeds it actions (server status, stream events, health polls, clock ticks) and renders `phase`.
 // Nothing here touches the DOM, the network or the clock, so every state can be tested with a fake clock.
+
+import "./release-notes.js";
 
 export type StepId = "preflight" | "checkout" | "install" | "build" | "swap" | "restart" | "health" | "doctor";
 export interface Step { id: StepId; state: "pending" | "running" | "ok" | "failed" | "skipped"; detail?: string; ms?: number }
@@ -155,38 +157,9 @@ export function pill(m: Model, now: number): { text: string; kind: "update" | "b
   return null;
 }
 
-// ---- release notes: a small Markdown reader (headings, bullets, bold, inline code, https links). Output is data, never HTML. ----
+// ---- release notes: the reader is release-notes.js, shared with the desktop app's update window. ----
 export type Inline = { kind: "text" | "b" | "em" | "code" | "a"; text: string; href?: string };
 export type NoteBlock = { kind: "h" | "li" | "p"; level?: number; inline: Inline[] };
 
-export function inline(src: string): Inline[] {
-  const out: Inline[] = [];
-  const re = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https:\/\/[^\s)]+)\)|(?<![\w*])\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w*])|(?<![\w_])_([^_\s](?:[^_]*[^_\s])?)_(?![\w_])/g;
-  let last = 0, m: RegExpExecArray | null;
-  while ((m = re.exec(src))) {
-    if (m.index > last) out.push({ kind: "text", text: src.slice(last, m.index) });
-    if (m[1] !== undefined) out.push({ kind: "b", text: m[1] });
-    else if (m[2] !== undefined) out.push({ kind: "code", text: m[2] });
-    else if (m[5] !== undefined || m[6] !== undefined) out.push({ kind: "em", text: (m[5] ?? m[6])! });
-    else out.push({ kind: "a", text: m[3]!, href: m[4]! });
-    last = m.index + m[0].length;
-  }
-  if (last < src.length) out.push({ kind: "text", text: src.slice(last) });
-  return out;
-}
-
-export function notes(md: string): NoteBlock[] {
-  const out: NoteBlock[] = [];
-  let para: string[] = [];
-  const flush = () => { if (para.length) out.push({ kind: "p", inline: inline(para.join(" ")) }); para = []; };
-  for (const raw of md.replace(/\r/g, "").split("\n")) {
-    const line = raw.trimEnd();
-    const h = /^(#{1,6})\s+(.*)$/.exec(line), li = /^\s*[-*+]\s+(.*)$/.exec(line);
-    if (h) { flush(); out.push({ kind: "h", level: h[1]!.length, inline: inline(h[2]!) }); }
-    else if (li) { flush(); out.push({ kind: "li", inline: inline(li[1]!) }); }
-    else if (!line.trim()) flush();
-    else para.push(line.trim());
-  }
-  flush();
-  return out;
-}
+const reader = (globalThis as unknown as { releaseNotes: { inline(src: string): Inline[]; notes(md: string): NoteBlock[] } }).releaseNotes;
+export const { inline, notes } = reader;

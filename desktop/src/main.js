@@ -14,7 +14,7 @@ const windowState = require("./window-state");
 const { createChatWindows } = require("./chat-windows");
 const { CHANGED, LOCAL, createServers, serveServers } = require("./servers");
 const updates = require("./updater");
-const { createUpdateWindow } = require("./update-window");
+const { createUpdateWindow, isUpdatePage } = require("./update-window");
 
 const OFFLINE = path.join(__dirname, "offline.html");
 const RETRY = "agentnet-retry:";
@@ -219,6 +219,7 @@ function showWindow() {
 function guard(contents) {
   contents.on("will-attach-webview", (e) => e.preventDefault());
   const stay = (e, url) => {
+    if (isUpdatePage(contents.getURL())) return; // the update window handles its own links
     if (url.startsWith(RETRY) || url.startsWith(DO)) {
       e.preventDefault();
       if (!contents.getURL().startsWith("file:")) return;
@@ -281,7 +282,7 @@ function selfUpdate(quit) {
     updater.restart();
   };
   const prompt = createUpdateWindow({
-    BrowserWindow, install: restart, retry: () => void updater.check(),
+    BrowserWindow, install: restart, retry: () => void updater.check(), openExternal: openOutside,
     look: () => ({ backgroundColor: background(), webPreferences: { ...WEB_PREFERENCES, preload: undefined } }),
   });
   const offer = (state) => { if (state.phase === "ready") { offered = state.version; prompt.show(state); } };

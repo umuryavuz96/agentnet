@@ -28,7 +28,9 @@
       "src/**/*",
       "!src/**/*.test.js",
       "package.json",
-      "build/icon.png"
+      "build/icon.png",
+      { "from": "../web/src/next", "to": "shared", "filter": ["tokens.css"] },
+      { "from": "../web/src/ui", "to": "shared", "filter": ["release-notes.js"] }
     ],
     "electronDist": "node_modules/electron/dist",
     "publish": {

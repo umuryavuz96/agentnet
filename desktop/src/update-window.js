@@ -2,9 +2,13 @@
 // at once, it follows the check and the download, and a downloaded update opens it by itself. Later only closes it:
 // the downloaded update installs on quit.
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const PAGE = path.join(__dirname, "update.html");
 const DO = "agentnet-update:"; // the page's buttons are links
+const HERE = pathToFileURL(PAGE).href;
+/** The update page at any address: this window handles its own links (main.js leaves them alone). */
+const isUpdatePage = (url) => url.split(/[?#]/)[0] === HERE;
 
 /** A failure's reason in plain words; the updater's own line (`why`) shows under it. */
 const PLAIN = [
@@ -42,8 +46,9 @@ function updateView({ phase, running, version, percent = 0, notes = "", why = ""
   }
 }
 
-/** `look()` gives the window's colour and page settings; `install()` runs "Restart to update", `retry()` "Try again". */
-function createUpdateWindow({ BrowserWindow, look, install, retry }) {
+/** `look()` gives the window's colour and page settings; `install()` runs "Restart to update", `retry()` "Try again",
+ *  `openExternal(url)` opens a link of the release notes. */
+function createUpdateWindow({ BrowserWindow, look, install, retry, openExternal }) {
   let win = null, view = null, loaded = false;
   const push = () => { if (loaded) win?.webContents.executeJavaScript(`render(${JSON.stringify(view)})`).catch(() => {}); };
   /** A new state: an open window follows it, a closed one stays closed. */
@@ -69,8 +74,10 @@ function createUpdateWindow({ BrowserWindow, look, install, retry }) {
     // the first screen comes with the address, so the window never shows empty; what changed while it loaded follows
     win.webContents.on("did-finish-load", () => { loaded = true; push(); });
     win.webContents.on("will-navigate", (e, url) => {
+      if (isUpdatePage(url)) return;
+      e.preventDefault(); // the window never leaves its page
+      if (url.startsWith("https://")) return openExternal(url);
       if (!url.startsWith(DO)) return;
-      e.preventDefault();
       const action = url.slice(DO.length).replace(/\W/g, "");
       if (action === "retry") return retry();
       win?.close();
@@ -81,4 +88,4 @@ function createUpdateWindow({ BrowserWindow, look, install, retry }) {
   return { show, update };
 }
 
-module.exports = { DO, createUpdateWindow, updateView };
+module.exports = { DO, createUpdateWindow, isUpdatePage, updateView };
