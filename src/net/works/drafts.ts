@@ -5,7 +5,7 @@
 import type { Context, Hono } from "hono";
 import { db } from "../../core/db";
 import { bearer, problem, type Env } from "../../core/http";
-import { ADMIN, agentByToken, body, byName, enqueueMessage } from "../routes";
+import { ADMIN, agentByToken, body, byName, enqueueMessage, releaseOwnerHold } from "../routes";
 import { all as snapshots, flush, get as snapshot } from "../store";
 import { sent } from "../feed";
 import { ownerPush } from "../ownerPlugin";
@@ -290,6 +290,7 @@ export function startAction(d: DraftState, a: DraftAction, words: string | null 
   const text = words ? askPrompt(n, a, words, then) : actionPrompt(n, a), nonce = `draft-${d.id}-${n.rev}`;
   sent.drop(d.agent, nonce); sent.add(d.agent, text, nonce);
   ownerPush(d.agent, { nonce, text, at: now });
+  releaseOwnerHold(d.agent); // an owner's button is the owner speaking
   return n;
 }
 

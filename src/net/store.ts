@@ -125,6 +125,8 @@ export interface Snapshot {
   spawnedAt: number; session: string | null; pid: number | null; version: string | null; /** The agentnet plugin version this session loaded (hello); null = it predates the report, so it is old. */ plugin?: string | null; connectedAt: number | null;
   life: Life; lifeSince: number; goneReason: string | null;
   state: Activity; stateSince: number;
+  /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
+  ownerHoldAt?: number | null;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
   waitingOn?: string | null;
   turn: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns: number;
@@ -252,6 +254,8 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       break;
     }
     case "BossChanged": n.boss = str(d.boss); break;
+    case "OwnerHeld": n.ownerHoldAt = at; break;
+    case "OwnerReleased": n.ownerHoldAt = null; break;
     case "WindowChanged": n.window = { open: d.open === true }; break;
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;
     default: break;
