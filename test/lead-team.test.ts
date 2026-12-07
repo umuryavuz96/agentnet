@@ -90,6 +90,16 @@ describe("a lead has a team", () => {
     expect(tm.getTeam("card-game")).toMatchObject({ lead: "lead-old", state: "active" });
     expect(tm.getTeam("card-game")!.members).toEqual(expect.arrayContaining(["lead-old", "backend-76"]));
   });
+  test("a copy that started with no team: its next member joins the lead's team, and the copy joins with it", async () => {
+    const orig = db().query("SELECT id FROM agents WHERE name = 'lead-old' AND archived_at IS NULL").get() as { id: string };
+    await join_("lead-old-c1", { lead: true, lead_type: "product-lead", product: tm.getTeam("card-game")!.project ?? undefined, copy_of: orig.id }); await startWork("lead-old-c1", work);
+    expect(tm.getTeam("card-game")!.members).not.toContain("lead-old-c1");
+    const r = await post("lead-old-c1", "/spawn", { name: "backend-77", job: "build a second ticket", goal: "the ticket check passes", goal_id: `G${ticket2}`, project: tm.getTeam("card-game")!.project });
+    expect(r.status).toBe(201);
+    expect(tm.getTeam("card-game")).toMatchObject({ lead: "lead-old" });
+    expect(tm.getTeam("card-game")!.members).toEqual(expect.arrayContaining(["lead-old-c1", "backend-77"]));
+    expect(boss("backend-77")).toBe("lead-old-c1");
+  });
   test("a lead spawn that gets no team fails", async () => {
     // an explicit team id that cannot be a team: the plan drops it, so the lead would sit in no team
     const r = await post("root", "/spawn", { name: "lead-z", job: "standing product lead", goal: "each work comes back as one result", goal_id: `G${work}`, project: product, product, lead: true, lead_type: "product-lead", team: "X Bad Id" });

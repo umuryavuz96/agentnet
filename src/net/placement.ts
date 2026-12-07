@@ -126,10 +126,13 @@ function leadTeam(i: PlanInput, name: string, project: string | null, reasons: s
   const b = i.boss ? liveRow(i.boss) : null;
   if (!b || !(b.lead || b.copy_of)) return null;
   const mine = teamsOf(b.name), t = mine.find((x) => x.lead === b.name) ?? mine[0];
-  if (!t) { // a lead that started before lead teams has none: its first member makes its product team
-    const id = b.lead && !b.copy_of ? productTeam(b.product) : null; if (!id) return null;
+  if (!t) { // a lead (or its copy) that started before lead teams has none: its next member makes or joins the lead's product team, with the copy
+    const orig = b.copy_of ? db().query("SELECT name, lead, copy_of, product FROM agents WHERE id = ?").get(b.copy_of) as LeadRow | null : b;
+    const led = orig && orig !== b ? teamsOf(orig.name).find((x) => x.lead === orig.name) : undefined;
+    const id = led?.id ?? (orig?.lead ? productTeam(orig.product ?? b.product) : null); if (!orig || !id) return null;
     reasons.push(`team ${id}: the product team of boss ${b.name}`);
-    return { team: joinOrCreate(id, b.name, name), keepBoss: true };
+    const p = joinOrCreate(id, orig.name, name);
+    return { team: { ...p, members: [...new Set([...p.members, b.name])] }, keepBoss: true };
   }
   reasons.push(`team ${t.id}: the team of boss ${b.name}`);
   return { team: { id: t.id, action: "join", lead: t.lead, members: [...new Set([...t.members, name])] }, keepBoss: true };
