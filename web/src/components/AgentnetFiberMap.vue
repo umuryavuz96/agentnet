@@ -317,7 +317,9 @@ function relayout(glide = false) {
   lastSig = ts; wasFolded = [...folded.value].some((id) => id === ROOT_ID() || byId.value.has(id) || (id.startsWith("rg:") && regionOf.value.has(id.slice(3))));
   if (pinned) { if (pinned.sig === null) pinned.sig = ts; else if (pinned.sig !== ts) pinned = null; }
   const pin = held ? ROOT_ID() : pinned?.id; // a held map keeps its camera too
-  if (held) for (const [id, p] of holdPlaces(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined)) next.set(id, p);
+  // the part of the stage on screen (under the map's controls, left of the chat): a card that joins a held map is put there (G721)
+  const c = vf.viewport.value, onScreen = { x: (L - c.x) / c.zoom, y: (TOP - c.y) / c.zoom, w: (W.value - (props.cover ?? 0) - L) / c.zoom, h: (H.value - BOT - TOP) / c.zoom };
+  if (held) for (const [id, p] of holdPlaces(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined, onScreen)) next.set(id, p);
   else if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
   size.value = pin ? { w: Math.max(size.value.w, m.w), h: Math.max(size.value.h, m.h) } : { w: m.w, h: m.h };
   const first = !booted, fresh = [...entering];

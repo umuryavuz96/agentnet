@@ -154,10 +154,18 @@ export function pinPlaces(next: Map<string, Place>, now: ReadonlyMap<string, Pla
 export const holds = (held: boolean, folded: boolean, treeChanged: boolean, release: boolean) => !release && (held || (folded && treeChanged));
 
 const meets = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** True when a line of axis-parallel segments runs through the inside of any box. */
+const runsThrough = (pts: Pt[], boxes: Box[]) => pts.slice(1).some(([x, y], i) => {
+  const [px, py] = pts[i], seg = { x: Math.min(px, x), y: Math.min(py, y), w: Math.abs(x - px), h: Math.abs(y - py) };
+  return boxes.some((b) => meets(seg, b));
+});
+
 /** Free places for the nodes that joined a held map. A joined node and its joined reports move as one block: under the lowest
- *  card of its boss's subtree (its team block), else right of the map. `bossOf` is node to boss. Returns the joined nodes, and
- *  any kept team field that grew to take one in. */
-export function placeNew(kept: ReadonlyMap<string, Place>, added: ReadonlyMap<string, Place>, bossOf: ReadonlyMap<string, string>): Map<string, Place> {
+ *  card of its boss's subtree (its team block), else right of the map. When that place is not inside `view` (the part of the
+ *  stage on screen), the block takes the free place inside `view` nearest its boss, one a clear line reaches first (G721);
+ *  with no free room there it keeps the place off screen. `bossOf` is node to boss. Returns the joined nodes, and any kept
+ *  team field that grew to take one in. */
+export function placeNew(kept: ReadonlyMap<string, Place>, added: ReadonlyMap<string, Place>, bossOf: ReadonlyMap<string, string>, view?: Box): Map<string, Place> {
   const all = new Map(kept), out = new Map<string, Place>();
   const chain = (id: string): string[] => { const b = bossOf.get(id); return b ? [id, ...chain(b)] : [id]; };
   const nodeOf = (id: string) => (id.startsWith("f:") && added.has("rg:" + id.slice(2)) ? "rg:" + id.slice(2) : id);
@@ -170,29 +178,52 @@ export function placeNew(kept: ReadonlyMap<string, Place>, added: ReadonlyMap<st
   for (const [top, items] of groups) {
     const boss = bossOf.get(top), head = added.get(top)!, left = Math.min(...items.map(([, p]) => p.x));
     const moved = (dx: number, dy: number) => items.map(([id, p]): [string, Place] => [id, { ...p, x: p.x + dx, y: p.y + dy, vx: p.vx + dx, vy: p.vy + dy }]);
-    let at: [string, Place][] | null = null;
+    let at: [string, Place][] | null = null, inField = false; // a block right of the map is not taken into a field
+    const own = new Set(boss ? chain(boss).filter((id) => id.startsWith("rg:")).map((id) => "f:" + id.slice(3)) : []);
+    const mine = (id: string) => chain(id).some((c) => c.startsWith("rg:") && own.has("f:" + c.slice(3)));
+    const padded = (p: Box) => ({ x: p.x - PAD, y: p.y - PAD, w: p.w + 2 * PAD, h: p.h + 2 * PAD });
+    // its team's field grows around it, so the room is checked with the field's padding
+    const free = (to: [string, Place][]) => to.every(([, p]) => [...all].every(([id, q]) => own.has(id) || !meets(padded(p), q)));
+    const grown = (f: Place, to: [string, Place][]) => ({ ...f, w: Math.max(f.w, ...to.map(([, p]) => up(p.x + p.w) + PAD - f.x)), h: Math.max(f.h, ...to.map(([, p]) => up(p.y + p.h) + PAD - f.y)) });
+    // a trunk to a block out of the packed rows comes down on the head's own middle
+    const d = boss && !bossOf.has(boss) ? all.get(boss) : undefined;
+    const trunked = (to: [string, Place][]) => (d ? to.map(([id, p]): [string, Place] => [id, id === top ? { ...p, vx: p.x + p.mid, vy: busOf(d) } : p]) : to);
     // the director's own reports (a team, a single agent) have no column: they go right of the map
     if (boss && bossOf.has(boss) && all.has(boss)) {
       const under = [...all].filter(([id]) => !id.startsWith("f:") && chain(id).includes(boss));
       const sib = under.filter(([id]) => bossOf.get(id) === boss).sort((a, b) => b[1].y - a[1].y)[0]?.[1];
       const x = sib ? sib.x : all.get(boss)!.x + INDENT, y = up(Math.max(...under.map(([, p]) => p.y + p.h)) + ROW_GAP);
-      const tryAt = moved(x - head.x, y - head.y), own = new Set(chain(boss).filter((id) => id.startsWith("rg:")).map((id) => "f:" + id.slice(3)));
-      // its team's field grows around it, so the room is checked with the field's padding
-      const free = tryAt.every(([, p]) => [...all].every(([id, q]) => own.has(id) || !meets({ x: p.x - PAD, y: p.y - PAD, w: p.w + 2 * PAD, h: p.h + 2 * PAD }, q)));
-      if (free) {
-        at = tryAt;
-        for (const id of own) {
-          const f = all.get(id); if (!f) continue;
-          const g = { ...f, w: Math.max(f.w, ...tryAt.map(([, p]) => up(p.x + p.w) + PAD - f.x)), h: Math.max(f.h, ...tryAt.map(([, p]) => up(p.y + p.h) + PAD - f.y)) };
-          all.set(id, g); out.set(id, g);
-        }
-      }
+      const tryAt = moved(x - head.x, y - head.y);
+      if (free(tryAt)) { at = tryAt; inField = true; }
     }
-    if (!at) {
-      at = moved(up(Math.max(0, ...[...all.values()].map((p) => p.x + p.w)) + BLOCK_GAP) - left, 0);
-      // a trunk to a block out here comes down on the head's own middle
-      const d = boss && !bossOf.has(boss) ? all.get(boss) : undefined;
-      if (d) at = at.map(([id, p]) => [id, id === top ? { ...p, vx: p.x + p.mid, vy: busOf(d) } : p]);
+    at ??= trunked(moved(up(Math.max(0, ...[...all.values()].map((p) => p.x + p.w)) + BLOCK_GAP) - left, 0));
+    const seen = (to: [string, Place][]) => !view || to.every(([, p]) => p.x >= view.x && p.y >= view.y && p.x + p.w <= view.x + view.w && p.y + p.h <= view.y + view.h);
+    if (view && !seen(at)) {
+      const b = boss ? all.get(boss) : undefined, minX = Math.min(...items.map(([, p]) => p.x)), minY = Math.min(...items.map(([, p]) => p.y));
+      const w = Math.max(...items.map(([, p]) => p.x + p.w)) - minX, h = Math.max(...items.map(([, p]) => p.y + p.h)) - minY;
+      // a field grows right and down only, and over nothing that is not its team's
+      const fits = (to: [string, Place][]) => [...own].every((fid) => {
+        const f = all.get(fid); if (!f) return true;
+        if (to.some(([, p]) => p.x < f.x + PAD || p.y < f.y + PAD)) return false;
+        const g = grown(f, to);
+        return [...all].every(([id, q]) => id === fid || own.has(id) || (!id.startsWith("f:") && mine(id)) || !meets(g, q));
+      });
+      const cards = [...all].filter(([id]) => !id.startsWith("f:") && id !== boss).map(([, p]) => p);
+      let best: [string, Place][] | null = null, score = Infinity;
+      for (let y = up(view.y); y + h <= view.y + view.h; y += GRID) for (let x = up(view.x); x + w <= view.x + view.w; x += GRID) {
+        const to = trunked(moved(x - minX, y - minY));
+        if (!free(to) || !fits(to)) continue;
+        const n = to.find(([id]) => id === top)![1];
+        const line = !b ? null : d ? trunkRoute(b, n, n.vx, n.vy) : treeRoute(b, n);
+        const clear = !line || (!runsThrough(line, cards) && (d != null || n.y >= b!.y + b!.h));
+        const cost = (clear ? 0 : 1e9) + (b ? Math.hypot(n.x - b.x, n.y - b.y) : 0);
+        if (cost < score) { score = cost; best = to; }
+      }
+      if (best) { at = best; inField = true; }
+    }
+    for (const id of inField ? own : []) {
+      const f = all.get(id); if (!f) continue;
+      const g = grown(f, at); all.set(id, g); out.set(id, g);
     }
     for (const [id, p] of at) { all.set(id, p); out.set(id, p); }
   }
@@ -200,13 +231,13 @@ export function placeNew(kept: ReadonlyMap<string, Place>, added: ReadonlyMap<st
 }
 /** The places of a held map: a card the map placed keeps its place (with its new size), a team field keeps its box (so a
  *  gap stays inside it) unless it is `shrink`, the field of a team just folded, and joined cards get free places. */
-export function holdPlaces(next: ReadonlyMap<string, Place>, now: ReadonlyMap<string, Place>, bossOf: ReadonlyMap<string, string>, shrink?: string): Map<string, Place> {
+export function holdPlaces(next: ReadonlyMap<string, Place>, now: ReadonlyMap<string, Place>, bossOf: ReadonlyMap<string, string>, shrink?: string, view?: Box): Map<string, Place> {
   const kept = new Map<string, Place>(), added = new Map<string, Place>();
   for (const [id, p] of next) {
     const o = now.get(id);
     if (!o) added.set(id, p); else kept.set(id, id.startsWith("f:") && id !== shrink ? o : { ...o, w: p.w, h: p.h });
   }
-  return new Map([...kept, ...placeNew(kept, added, bossOf)]);
+  return new Map([...kept, ...placeNew(kept, added, bossOf, view)]);
 }
 
 /** The camera that puts the middle of `card` (stage px) on the middle of `area` (map pane px) at zoom `k`: a tapped card in
