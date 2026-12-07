@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,11 @@ const { Database } = await import("bun:sqlite");
 const { useDatabase, db } = await import("../../core/db");
 const { scanAnchors, answerSuggestion } = await import("./anchors");
 const { onWorksEvent } = await import("./events");
-const { chatsOf, listWorks } = await import("./store");
+const { chatsOf, listWorks, openSuggestions } = await import("./store");
+const { ticketsSource } = await import("../sources/tickets");
+const { planeSource } = await import("../sources/plane");
+const { linksReset } = await import("../linkCards");
+const { setSiteHosts, setSiteKeys } = await import("../../../plugin/hooks/providers");
 import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
 
 const KEY = /\b[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}\b/g;
@@ -69,5 +73,30 @@ describe("anchors", () => {
     const w = answerSuggestion(s.id, "yes", [src])!.work!;
     await Bun.sleep(0);
     expect(seen).toEqual([[w.id, "ABC-123"]]);
+  });
+});
+
+describe("a key of a site the service can read", () => {
+  const card = planeSource.card;
+  beforeEach(() => {
+    linksReset();
+    setSiteHosts([{ host: "plane.example.com", provider: "plane" }]);
+    setSiteKeys({ AGENT: "https://plane.example.com/acme/browse/" });
+    planeSource.card = async (read) => (read.key === "AGENT-99999" ? false : { title: "A real ticket" });
+  });
+  afterAll(() => { planeSource.card = card; setSiteHosts([]); setSiteKeys({}); });
+  test("no row when the lookup says missing; a row when the ticket exists", async () => {
+    const r = scanAnchors(agentA, [msg("m1", "AGENT-99999 and AGENT-760")], [ticketsSource]);
+    await r.later;
+    expect(openSuggestions().map((s) => s.key)).toEqual(["AGENT-760"]);
+    expect(events.map((e) => e.type)).toEqual(["work-suggest"]);
+    // the kept answer is used at once
+    await scanAnchors(agentB, [msg("m2", "AGENT-99999")], [ticketsSource]).later;
+    expect(openSuggestions().map((s) => s.key)).toEqual(["AGENT-760"]);
+  });
+  test("a lookup that fails still writes the row", async () => {
+    planeSource.card = async () => { throw new Error("the tracker answered 500"); };
+    await scanAnchors(agentA, [msg("m1", "AGENT-761")], [ticketsSource]).later;
+    expect(openSuggestions().map((s) => s.key)).toEqual(["AGENT-761"]);
   });
 });

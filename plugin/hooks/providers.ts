@@ -69,6 +69,29 @@ export interface ProviderDef {
 
 // ---------- helpers the entries share ----------
 export const KEY = /^[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}$/;
+/** Prefixes of encodings, standards, products and versions: they read like a key and name no ticket project. */
+const NOT_PROJECTS = new Set("AES ANSI BS COVID CRC CVE DIN ECMA EN ES FIPS GPT HTTP IEC IEEE IPV ISO MD MP NIST PEP RFC RS RSA SHA SSL TCP TLS UDP USB UTF WCAG X".split(" "));
+/** The one rule for a bare key, for chat chips and the service alike. `known`: its project has a known address, so it counts
+ *  always; any other needs two digits or more and a prefix that is no standard's name. */
+export function ticketKeyOk(key: string, known: boolean): boolean {
+  const [prefix = "", number = ""] = key.split("-");
+  return known || (number.length >= 2 && !NOT_PROJECTS.has(prefix));
+}
+/** `:ticket[<tracker> <KEY> <https address, optional>]`: the agent says that a word is a ticket and whose it is. */
+export const TICKET_MARK = /:ticket\[([a-z]+) ([^\s\]]+)(?: (https:\/\/[^\s\]]+))?\]/;
+/** Where each ticket project lives: "ABC" to "https://example.atlassian.net/browse/". */
+export type KeyMap = Readonly<Record<string, string>>;
+// the projects of the self-hosted sites the settings name: the service sets them from its sources, the page from the service
+let siteKeys: KeyMap = {};
+export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };
+export const knownSiteKeys = (): KeyMap => siteKeys;
+/** True when a ticket marker names a ticket: a ticket provider, a key, and a written address that is that tracker's page of it. */
+export function ticketMarkOk(tracker: string, key: string, address?: string): boolean {
+  if (!providerById(tracker)?.tickets || !KEY.test(key)) return false;
+  if (!address) return true;
+  const { provider, parsed } = parseLink(address);
+  return provider?.id === tracker && parsed?.kind === "ticket" && parsed.id === key;
+}
 const HEX16 = /^[0-9a-f]{16}$/, NUM = /^[1-9]\d{0,6}$/, SHA = /^[0-9a-f]{7,40}$/;
 const OWNER = /^[A-Za-z0-9][\w-]{0,38}$/, REPO = /^(?!\.\.?$)[A-Za-z0-9._][\w.-]{0,99}$/;
 /** First path parts of github.com that are not an owner. */

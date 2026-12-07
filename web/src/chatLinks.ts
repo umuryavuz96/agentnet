@@ -3,7 +3,7 @@
 // each link it found, so a link is always whole. A bare ticket key becomes a link only when the chat knows where its
 // project lives, like a GitHub autolink: prefix to address. With no known address it is a chip that is no link.
 import { itemOf } from "../../plugin/hooks/links";
-import { decode, KEY, parseLink, providerById, typeLook, type Card, type LinkKind } from "../../plugin/hooks/providers";
+import { decode, knownSiteKeys, parseLink, providerById, ticketKeyOk, ticketMarkOk, typeLook, type Card, type KeyMap, type LinkKind } from "../../plugin/hooks/providers";
 import { iconSvg } from "./chatIcons";
 import { esc } from "./chatMarkers";
 import { logoHtml } from "./next/chat/Logos/logoSheet";
@@ -100,8 +100,7 @@ export function linkChip(href: string, words: string, meta?: LinkMeta): string |
   return `<a class="cx-chip cx-ref" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-ref="${REF[kind] ?? "link"}" data-id="${esc(id)}"${repo ? ` data-repo="${esc(repo)}"` : ""}${fetch ? ` data-fetch="${fetch}"` : ""}>${mark}<b${SAME_NAMED.has(kind) ? ' class="cx-title"' : ""}>${esc(name)}</b>${title ? `<span class="cx-lt">${esc(title)}</span>` : ""}${card?.status ? `<span class="cx-st">${esc(card.status)}</span>` : ""}${card?.owner ? (card.type ? avatarHtml(card.owner, card.avatar) : `<span class="cx-own">${esc(card.owner)}</span>`) : ""}</a>`;
 }
 
-/** Where each ticket project lives: "ABC" to "https://example.atlassian.net/browse/". */
-export type KeyMap = Readonly<Record<string, string>>;
+export { setSiteKeys, TICKET_MARK, type KeyMap } from "../../plugin/hooks/providers";
 // a ticket's own page only: that is the address a bare key can be completed with
 const JIRA_PAGE = /^(https:\/\/[A-Za-z0-9-]+\.atlassian\.net\/browse\/)(([A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6})\/?$/;
 /** `map` plus what these addresses teach; a newer address wins. The same object when nothing is new. */
@@ -114,24 +113,18 @@ export function learnKeys(map: KeyMap, hrefs: readonly string[]): KeyMap {
   return out;
 }
 
-// the projects of the self-hosted sites the service named (linkStore.ts loadSites): known in every chat
-let siteKeys: KeyMap = {};
-export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };
-/** `map` over what the service's sites teach; an address a chat linked wins. */
-export const withSiteKeys = (map: KeyMap): KeyMap => ({ ...siteKeys, ...map });
+/** `map` over what the service's sites teach (linkStore.ts loadSites); an address a chat linked wins. */
+export const withSiteKeys = (map: KeyMap): KeyMap => ({ ...knownSiteKeys(), ...map });
 
 const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-([1-9]\d{0,6})(?![\w-]|\.\d)/g;
-// names of standards and products that read like a key
-const NOT_PROJECTS = new Set("AES ANSI COVID CRC DIN ECMA EN ES FIPS GPT HTTP IEC IEEE ISO MD NIST PEP RFC RS SHA TLS USB UTF WCAG".split(" "));
 export type KeyPart = string | { key: string; /** empty: the project has no known address */ href: string };
-/** A run of prose cut at its ticket keys; null when it holds none. A key of a project with a known address counts always;
- *  any other needs two digits or more and a prefix that is no standard's name. */
+/** A run of prose cut at its ticket keys (`ticketKeyOk`); null when it holds none. */
 export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
   const parts: KeyPart[] = [];
   let last = 0;
   for (const m of text.matchAll(BARE_KEY)) {
     const known = Object.hasOwn(map, m[1]!);
-    if (!known && (m[2]!.length < 2 || NOT_PROJECTS.has(m[1]!))) continue;
+    if (!ticketKeyOk(m[0], known)) continue;
     if (m.index > last) parts.push(text.slice(last, m.index));
     parts.push({ key: m[0], href: known ? map[m[1]!]! + m[0] : "" });
     last = m.index + m[0].length;
@@ -141,18 +134,15 @@ export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
   return parts;
 }
 
-/** `:ticket[<tracker> <KEY> <https address, optional>]`: the agent says that a word is a ticket and whose it is. */
-export const TICKET_MARK = /:ticket\[([a-z]+) ([^\s\]]+)(?: (https:\/\/[^\s\]]+))?\]/;
 /** The chip of a ticket marker, or null when it names no ticket: the marker then stays as typed. A written address must be
  *  that tracker's page of that key. Without one, the project's known address (`map`) is used when it is that tracker's; with
  *  none, the chip is no link. */
 export function ticketChip(tracker: string, key: string, address: string | undefined, map: KeyMap, meta: (href: string) => LinkMeta | undefined): string | null {
-  const provider = providerById(tracker);
-  if (!provider?.tickets || !KEY.test(key)) return null;
+  if (!ticketMarkOk(tracker, key, address)) return null;
+  const provider = providerById(tracker)!;
   const prefix = key.slice(0, key.indexOf("-"));
   const href = address ?? (Object.hasOwn(map, prefix) ? map[prefix]! + key : "");
   const { provider: owner, parsed } = parseLink(href);
   if (owner?.id === tracker && parsed?.kind === "ticket" && parsed.id === key) return linkChip(href, "", meta(href));
-  if (address) return null;
   return `<span class="cx-chip cx-ref" title="${esc(provider.label ?? tracker)} ticket: no address known">${logoHtml(provider.logo ?? tracker)}<b>${key}</b></span>`;
 }

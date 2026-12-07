@@ -211,7 +211,7 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const title = str(b.title, 200), key = str(b.key, 80);
   if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
   const who = { id: agent.id, name: agent.name, project: agent.project ?? null, branch: null };
-  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key ?? "", ts: now };
+  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key ?? "", ts: now, named: true };
   let hit: { source: string; kind: string; key: string; label: string } | null = null;
   if (key) for (const src of sourcesFor(agent.project ?? null)) for (const rule of src.anchors) {
     if (hit) break;
