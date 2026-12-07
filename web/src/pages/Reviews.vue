@@ -9,13 +9,15 @@ import { api, toast } from "../ui/api";
 import "../reviews/reviews.css";
 import DetailPane from "../reviews/DetailPane.vue";
 import { act, loadDetail, loadQueue, reviews, startReviews } from "../reviews/store";
-import { ageText, holdView, modelFamily, modelLabel, nextAfter, onTab, oldIsLate, RISK_LABEL, signedAdd, signedDel, TABS, tabCount, VERDICT_LABEL, visible, waitingOwner, withAgent, type ReviewCard, type Tab } from "../reviews/model";
+import { ageText, holdView, modelFamily, modelLabel, nextAfter, onTab, oldIsLate, paneId, RISK_LABEL, signedAdd, signedDel, TABS, tabCount, VERDICT_LABEL, visible, waitingOwner, withAgent, type ReviewCard, type Tab } from "../reviews/model";
 
 const tab = ref<Tab>("all"), openId = ref<number | null>(null), help = ref(false), todayOpen = ref(false);
 const q = computed(() => reviews.queue), items = computed(() => visible(q.value));
 const list = computed(() => items.value.filter((c) => onTab(c, tab.value)));
-const card = computed(() => items.value.find((c) => c.id === openId.value) ?? null);
-const detail = computed(() => (openId.value !== null ? reviews.details[openId.value] ?? null : null));
+// openId stays null while only a review with its agent is shown, so the next review that can open still opens by itself
+const shownId = computed(() => paneId(items.value, openId.value));
+const card = computed(() => items.value.find((c) => c.id === shownId.value) ?? null);
+const detail = computed(() => (shownId.value !== null ? reviews.details[shownId.value] ?? null : null));
 const held = computed(() => (q.value?.items ?? []).filter((c) => c.hold).sort((a, b) => b.hold!.until - b.hold!.ms - (a.hold!.until - a.hold!.ms)));
 const today = computed(() => q.value?.today ?? []);
 
@@ -28,9 +30,9 @@ watch([items, openId], () => {
   if (!items.value.length) { openId.value = null; return; }
   if (openId.value === null || !items.value.some((c) => c.id === openId.value)) openId.value = nextAfter(items.value, -1);
 }, { immediate: true });
-watch(openId, (id) => { if (id !== null) void loadDetail(id); }, { immediate: true });
+watch(shownId, (id) => { if (id !== null) void loadDetail(id); }, { immediate: true });
 // the queue moved (a work event or the poll): the open review is read again so its findings stay current
-watch(() => q.value, () => { if (openId.value !== null) void loadDetail(openId.value); });
+watch(() => q.value, () => { if (shownId.value !== null) void loadDetail(shownId.value); });
 
 const done = (id: number) => { openId.value = nextAfter(items.value, id); };
 const canSkip = computed(() => openId.value !== null && nextAfter(items.value, openId.value) !== null);
@@ -93,7 +95,7 @@ void api; void toast; void loadQueue; void posting;
         </div>
         <ul class="rv-list" aria-label="Reviews waiting">
           <li v-for="c in list" :key="c.id">
-            <button type="button" class="rv-row" :class="{ cur: c.id === openId, dim: c.skipped, prep: !!c.preparing }" :aria-current="c.id === openId ? 'true' : undefined" :disabled="!!c.preparing" @click="openId = c.id">
+            <button type="button" class="rv-row" :class="{ cur: c.id === shownId, dim: c.skipped, prep: !!c.preparing }" :aria-current="c.id === shownId ? 'true' : undefined" :disabled="!!c.preparing" @click="openId = c.id">
               <span class="l1"><span class="rp"><Icon name="git-pull-request" :size="12" /><b>{{ c.repo ?? "pull request" }}</b>{{ c.number ? " #" + c.number : "" }}</span><span v-if="c.skipped">· skipped</span><span class="age" :class="{ o: oldIsLate(reviews.now - c.createdAt) }">{{ ageText(reviews.now - c.createdAt) }}</span></span>
               <span class="ttl">{{ c.title }}</span>
               <span v-if="c.preparing" class="l3"><Icon name="loader" :size="13" class="spin" /><span class="agentn">{{ c.agent }}</span><span>{{ c.preparing }}</span></span>
@@ -126,7 +128,7 @@ void api; void toast; void loadQueue; void posting;
       <DetailPane v-if="card && detail" :id="card.id" :key="card.id" :card="card" :detail="detail" :can-skip="canSkip" :now="reviews.now" :hold-after="0" @done="done" @help="help = true" />
       <section v-else class="rv-pane rv-blank" aria-label="No review open">
         <template v-if="!items.length"><span class="ic"><Icon name="check" :size="26" /></span><b>All caught up</b><span class="m">{{ q.reviewedToday }} of {{ q.total }} reviewed today{{ q.reviewedToday ? ": " + today.filter((t) => t.decision === "posted").length + " posted, " + today.filter((t) => t.decision !== "posted").length + " sent back" : "" }}. New reviews come here.</span></template>
-        <template v-else><span class="m">Opening the first review…</span></template>
+        <template v-else><span class="m">{{ items.every((c) => c.preparing) ? "Your agents still prepare these reviews." : "Opening the first review…" }}</span></template>
       </section>
     </div>
 

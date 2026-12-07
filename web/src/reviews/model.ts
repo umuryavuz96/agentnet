@@ -41,6 +41,9 @@ export function nextAfter(items: readonly ReviewCard[], id: number): number | nu
   return (list.slice(at + 1).find(fresh) ?? list.slice(0, Math.max(at, 0)).find(fresh) ?? list.find(can))?.id ?? null;
 }
 
+/** The review the pane shows: the open one; with none to open, the first that is with its agent (read only). */
+export const paneId = (items: readonly ReviewCard[], openId: number | null): number | null => openId ?? items.find((c) => !c.hold && withAgent(c))?.id ?? null;
+
 /** The hold as the pill draws it: whole seconds left and the part of the ring still full. */
 export function holdView(h: { until: number; ms: number }, now: number): { secs: number; frac: number } {
   const left = Math.max(0, h.until - now);
