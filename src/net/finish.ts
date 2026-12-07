@@ -4,6 +4,7 @@
 // retireAgent, the onDespawn handlers and one AgentFinished event. Root reviews afterwards: the review bucket (auto grades not yet
 // confirmed) pings root's session every review_ping_min minutes while it is not empty, and never when it is empty.
 // Every process listing and signal goes through `Procs`, so tests never touch real processes.
+import { held } from "../core/slowLog";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dir, ROOT } from "../core/config";
@@ -298,4 +299,4 @@ export function reviewTick(now = Date.now()): boolean {
   return true;
 }
 let reviewTimer: ReturnType<typeof setInterval> | null = null;
-export function startReviewTimer() { if (!reviewTimer) { reviewTimer = setInterval(() => { try { reviewTick(); } catch (e) { logEvent("warn", "review tick failed", { error: String(e) }); } }, 60_000); reviewTimer.unref?.(); } }
+export function startReviewTimer() { if (!reviewTimer) { reviewTimer = setInterval(() => { try { held("tick review", () => reviewTick()); } catch (e) { logEvent("warn", "review tick failed", { error: String(e) }); } }, 60_000); reviewTimer.unref?.(); } }

@@ -34,6 +34,10 @@ export function hookShort(names: readonly string[]): string {
 }
 /** The list where it fits `room` characters, else the short form. */
 export const fitNames = (list: string, short: string, room: number): string => (list.length <= room ? list : short);
+/** Characters a hook line holds at its narrow width: the map card and the chat's working line. */
+export const LINE_ROOM = 36;
+/** The one name a line says for its hooks: the list where it fits, else the short form. */
+export const lineNames = (names: readonly string[]): string => fitNames(hookNames(names), hookShort(names), LINE_ROOM);
 export const aroundTool = (event: string): boolean => event === "PreToolUse" || event === "PostToolUse" || event === "PostToolUseFailure" || event === "PermissionRequest";
 const WHEN: Record<string, string> = {
   SessionStart: "at session start", UserPromptSubmit: "before your message", Stop: "after the reply", SubagentStop: "after a subagent", PreCompact: "before compaction",

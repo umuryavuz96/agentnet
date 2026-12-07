@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { held, watchLoop } from "./core/slowLog";
 import { startOwnedGc } from "./net/owned";
 import { HOST, PORT, ROOT, VERSION } from "./core/config";
 import { recordLaunch } from "./update/launch";
@@ -107,9 +108,10 @@ if (import.meta.main) {
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
+  watchLoop(); // names what holds the loop (core/slowLog.ts)
   startLiveness(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
-  const snap = () => { try { snapshotDiscipline(); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
+  const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);
   // A terminal plugin the owner installed from Settings follows the app (new version, moved folder); it never installs one by itself.
   if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./net/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();
