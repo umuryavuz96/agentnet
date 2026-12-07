@@ -1,6 +1,7 @@
 // The live terminal feed of one agent, read from Claude Code's own transcript (~/.claude/projects/<slug of cwd>/<session>.jsonl),
 // and the owner's typed prompts. Ported (not imported) from server-dash modules/bots/transcript.ts + dashsent.ts + botRoutes.ts.
 // The parser follows the file by byte offset and hands out only the items that changed. Reads only; every text is redacted.
+import { StringDecoder } from "node:string_decoder";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -173,10 +174,14 @@ export const sent = new Sent();
 // ---------- one tool call in plain words ----------
 const contentText = (c: unknown): string => typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => (b && (b as { type?: string }).type === "text" ? String((b as { text?: unknown }).text ?? "") : "")).join("\n") : "";
 
+/** Bytes parsed between two turns of the service loop (updateYielding). */
+const CHUNK = 1_000_000;
+
 export class FeedParser {
   items: FeedItem[] = [];
   private index = new Map<string, number>();
   private offset = 0; private rest = ""; private skipPartial = false; private seq = 0;
+  private utf8 = new StringDecoder("utf8"); // a chunk can end inside a letter
   private rev = new Map<string, number>();
   private stepAt = new Map<string, number>();
   private toolName = new Map<string, string>();
@@ -208,18 +213,27 @@ export class FeedParser {
   }
   /** Read what was appended since last time. */
   update() { this.read(); this.syncSpans(); }
-  private read() {
-    let size = 0; try { size = statSync(this.path).size; } catch { return; }
-    if (size < this.offset) { this.offset = 0; this.rest = ""; this.skipPartial = false; this.items = []; this.index.clear(); this.spanDone.clear(); }
-    if (size === this.offset) return;
-    const fd = openSync(this.path, "r"), buf = Buffer.alloc(size - this.offset);
+  /** The same, one chunk for each turn of the loop: a long read never holds the service. */
+  async updateYielding() {
+    while (this.read(CHUNK)) await new Promise<void>((res) => setImmediate(res));
+    this.syncSpans();
+  }
+  /** Parse up to `most` appended bytes; true when more is left. */
+  private read(most = Infinity): boolean {
+    let size = 0; try { size = statSync(this.path).size; } catch { return false; }
+    if (size < this.offset) { this.offset = 0; this.rest = ""; this.utf8 = new StringDecoder("utf8"); this.skipPartial = false; this.items = []; this.index.clear(); this.spanDone.clear(); }
+    if (size === this.offset) return false;
+    const fd = openSync(this.path, "r"), buf = Buffer.alloc(Math.min(size - this.offset, most));
     try { readSync(fd, buf, 0, buf.length, this.offset); } finally { closeSync(fd); }
-    this.offset = size;
-    const lines = (this.rest + buf.toString("utf8")).split("\n");
+    this.offset += buf.length;
+    const piece = this.utf8.write(buf);
+    if (!piece.includes("\n")) { this.rest += piece; return this.offset < size; } // a line longer than a chunk: split once, at its end
+    const lines = (this.rest + piece).split("\n");
     this.rest = lines.pop() ?? "";
     if (this.skipPartial) { lines.shift(); this.skipPartial = false; }
     for (const l of lines) if (l.trim()) this.line(l);
     if (this.items.length > this.max * 2) { this.items = this.items.slice(-this.max); this.index = new Map(this.items.map((it, i) => [it.id, i])); }
+    return this.offset < size;
   }
   /** Ids changed after `cursor`, for one reader (each SSE client keeps its own cursor). */
   changedSince(cursor: number): { items: FeedItem[]; cursor: number } {
