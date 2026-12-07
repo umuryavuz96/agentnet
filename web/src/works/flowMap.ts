@@ -1,11 +1,13 @@
 // Pure rules of the Flow layout of the Design tab (the owner's Flow board): which nodes and links to draw, the size of each
 // print, where a link leaves a tapped box, and the rounded right-angle path with its arrow head. No Vue, no requests.
 import type { FlowArrow, FrameSummary } from "../../../src/net/works/pictureTypes";
-import type { LayoutOpts, LEdge, LNode, Pt } from "../components/works/views/graphLayout";
+import { place, type Elk, type LayoutOpts, type LEdge, type LNode, type Pt } from "../components/works/views/graphLayout";
 
 export type { FlowArrow };
 /** Every print has the height of the board's portrait print; its width follows the frame's aspect, up to a cap. */
 export const PRINT_H = 112, MAX_ASPECT = 2.2;
+/** The name, the number line and the bar under a print. */
+export const CAPTION_H = 48;
 const PHONE = 390 / 844;
 const aspectOf = (size: { w: number; h: number }) => (size.w > 0 && size.h > 0 ? size.w / size.h : PHONE);
 const printOf = (aspect: number) => ({ w: Math.round(PRINT_H * Math.min(MAX_ASPECT, aspect)), h: PRINT_H });
@@ -40,7 +42,8 @@ export function flowModel(frames: readonly FrameSummary[], flows: readonly FlowA
 
 /** The layout of the board: print-sized nodes, with room under and between them for the name lines. */
 export const FLOW_LAYOUT: LayoutOpts<FlowNode> = {
-  size: (n) => ({ width: n.pw, height: n.ph }),
+  // going down, a link must leave below the name lines: they are part of the node
+  size: (n, direction) => ({ width: n.pw, height: n.ph + (direction === "DOWN" ? CAPTION_H : 0) }),
   layout: {
     "elk.layered.spacing.nodeNodeBetweenLayers": "64", "elk.spacing.nodeNode": "62", "elk.spacing.edgeNode": "52",
     "elk.layered.spacing.edgeNodeBetweenLayers": "24", "elk.spacing.edgeEdge": "10", "elk.layered.spacing.edgeEdgeBetweenLayers": "10",
@@ -48,11 +51,19 @@ export const FLOW_LAYOUT: LayoutOpts<FlowNode> = {
   },
 };
 
+type Size = { w: number; h: number };
+/** The map's box decides the layout: down or right; when neither shows whole, rows of left-to-right join the pick. */
+export async function layFlow(m: { nodes: FlowNode[]; edges: FlowLink[] }, elk: Elk, box: Size) {
+  const shape = Math.max(1, box.w) / Math.max(1, box.h), plain = await place(m, elk, shape, FLOW_LAYOUT), z = openZoom(plain, box);
+  return plain.w * z <= box.w && plain.h * z <= box.h ? plain : place(m, elk, shape, { ...FLOW_LAYOUT, wrap: true });
+}
+
 /** Moves the start of a right-angle route to height `y` (the tapped box); the rest of the route stays. */
 export function startAt(points: readonly Pt[], y: number): Pt[] {
   const [a, b, ...rest] = points;
-  if (!a || !b) return [...points];
-  if (rest.length) return a.y === b.y ? [{ x: a.x, y }, { x: b.x, y }, ...rest] : [...points];
+  // only a link that leaves sideways has a height to move
+  if (!a || !b || a.y !== b.y) return [...points];
+  if (rest.length) return [{ x: a.x, y }, { x: b.x, y }, ...rest];
   if (y === b.y) return [{ x: a.x, y }, b];
   const mid = (a.x + b.x) / 2;
   return [{ x: a.x, y }, { x: mid, y }, { x: mid, y: b.y }, b];
@@ -87,4 +98,7 @@ export function headOf(points: readonly Pt[]): string {
 export const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 export const fitZoom = (drawing: { w: number; h: number }, box: { w: number; h: number }) =>
   Math.max(ZOOMS[0], Math.min(1, box.w / Math.max(1, drawing.w), box.h / Math.max(1, drawing.h)));
+/** The zoom a map opens at: the largest that fits, at most 100 %, and never so small that a print is under 100 px high. */
+export const openZoom = (drawing: Size, box: Size) =>
+  Math.max(100 / PRINT_H, Math.min(1, box.w / Math.max(1, drawing.w), box.h / Math.max(1, drawing.h)));
 export const zoomStep = (z: number, dir: 1 | -1) => (dir > 0 ? ZOOMS.find((s) => s > z + 0.001) ?? ZOOMS.at(-1)! : [...ZOOMS].reverse().find((s) => s < z - 0.001) ?? ZOOMS[0]);

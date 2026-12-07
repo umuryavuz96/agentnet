@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { fitZoom, flowModel, headOf, pathOf, printSize, startAt, zoomStep } from "./flowMap";
+import { CAPTION_H, FLOW_LAYOUT, PRINT_H, fitZoom, flowModel, headOf, layFlow, openZoom, pathOf, printSize, startAt, zoomStep } from "./flowMap";
+import { loadElk, place } from "../components/works/views/graphLayout";
 import type { FlowArrow, FrameSummary } from "../../../src/net/works/pictureTypes";
 
 const frame = (id: number, state = "tracked") => ({ id, name: `s${id}`, size: { w: 390, h: 844 }, membership: { state } }) as unknown as FrameSummary;
@@ -41,4 +42,35 @@ describe("flow map", () => {
     expect([fitZoom({ w: 100, h: 100 }, { w: 600, h: 500 }), fitZoom({ w: 1200, h: 500 }, { w: 600, h: 500 }), fitZoom({ w: 9000, h: 1 }, { w: 600, h: 5 })]).toEqual([1, 0.5, 0.25]);
     expect([zoomStep(1, 1), zoomStep(0.6, -1), zoomStep(2, 1), zoomStep(0.25, -1)]).toEqual([1.25, 0.5, 2, 0.25]);
   });
+  const chain = () => {
+    const wide = (id: number) => ({ ...frame(id), size: { w: 1920, h: 1080 } }) as FrameSummary;
+    const link = (from: number, to: number | null): FlowArrow => ({ from, to, toName: to === null ? "Mail" : undefined, label: "", box: null });
+    return flowModel([1, 2, 3, 4].map(wide), [link(1, 2), link(2, 3), link(3, 4), link(4, null)]);
+  };
+  const columns = (p: { nodes: { x: number }[] }) => new Set(p.nodes.map((n) => n.x)).size;
+  test("with no forced direction the box's shape picks: a tall box DOWN, a wide box RIGHT", async () => {
+    const elk = await loadElk(), m = chain();
+    expect(columns(await place(m, elk, 527 / 629, FLOW_LAYOUT))).toBe(1);
+    expect(columns(await place(m, elk, 1800 / 629, FLOW_LAYOUT))).toBe(5);
+  });
+  test("the flow map shows the whole chain in the panel: wrapped rows, prints at least 100 px", async () => {
+    const elk = await loadElk(), tall = { w: 527, h: 629 };
+    const p = await layFlow(chain(), elk, tall), z = openZoom(p, tall);
+    expect(columns(p)).toBe(2);
+    expect([p.w * z <= tall.w, p.h * z <= tall.h, z * 112 >= 100]).toEqual([true, true, true]);
+    expect(columns(await layFlow(chain(), elk, { w: 1800, h: 629 }))).toBe(5);
+  });
+  test("the map opens at the largest zoom that fits, never over 100 % or under 100 px prints", () => {
+    const box = { w: 500, h: 500 };
+    expect([openZoom({ w: 100, h: 100 }, box), openZoom({ w: 530, h: 500 }, box), openZoom({ w: 2000, h: 100 }, box)]).toEqual([1, 500 / 530, 100 / 112]);
+  });
+  test("a link that leaves a print downward keeps its route", () => {
+    expect(startAt([{ x: 5, y: 112 }, { x: 5, y: 176 }], 10)).toEqual([{ x: 5, y: 112 }, { x: 5, y: 176 }]);
+  });
+  test("a link that goes down starts under the source's name lines, not through them", async () => {
+    const m = chain(), short = { nodes: m.nodes.slice(0, 2), edges: m.edges.slice(0, 1) };
+    const p = await layFlow(short, await loadElk(), { w: 527, h: 629 }), [a, b] = p.nodes;
+    expect([b!.x, p.edges[0]!.points[0]!.y - a!.y]).toEqual([a!.x, PRINT_H + CAPTION_H]);
+  });
 });
+

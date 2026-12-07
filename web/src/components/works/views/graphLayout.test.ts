@@ -102,3 +102,13 @@ describe("layout", () => {
     expect(wide.w).toBeGreaterThan(wide.h);
   });
 });
+
+test("without wrap, the Code tab's call asks elk for the same two layouts as before", async () => {
+  const asked: unknown[] = [];
+  const elk: Elk = { layout: async (g) => { asked.push(g); return { id: "root", width: 1, height: 1 }; } };
+  const m = { nodes: [{ id: "a", name: "A", kind: "type", group: "", look: "keep" as const, sub: "", n: 0 }], edges: [] };
+  await place(m, elk, 1.4);
+  expect(asked).toEqual([elkInput(m, "DOWN"), elkInput(m, "RIGHT")]);
+  expect(JSON.stringify(asked)).not.toContain("wrapping");
+});
+

@@ -2,12 +2,12 @@
 // The Flow layout of the Design tab (the owner's Flow board): the same prints as the Pages layout, as nodes, and the work's
 // links as right-angle arrows, placed by the layered layout the Code tab uses. Pointing at a node lights its links. A place
 // outside the work is a dashed ghost. The map keeps its size while the layout runs and pans inside itself.
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { url } from "../../../ui/api";
 import MixBar from "../MixBar.vue";
-import { loadElk, place, type Placed } from "./graphLayout";
-import { FLOW_LAYOUT, fitZoom, flowModel, headOf, pathOf, startAt, zoomStep, type FlowArrow, type FlowNode } from "../../../works/flowMap";
+import { loadElk, type Placed } from "./graphLayout";
+import { fitZoom, flowModel, headOf, layFlow, openZoom, pathOf, startAt, zoomStep, type FlowArrow, type FlowNode } from "../../../works/flowMap";
 import { two, type FrameSummary } from "../../../works/pictures";
 
 const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[]; number: Map<number, number> }>();
@@ -16,13 +16,28 @@ const emit = defineEmits<{ open: [number] }>();
 const model = computed(() => flowModel(props.frames, props.flows));
 const drawn = shallowRef<Placed<FlowNode> | null>(null), failed = ref(false), box = ref<HTMLElement | null>(null), zoom = ref(1), over = ref<string | null>(null);
 const fit = () => { const el = box.value, d = drawn.value; if (el && d) zoom.value = fitZoom(d, { w: el.clientWidth, h: el.clientHeight }); };
-let run = 0;
-watch(model, async (m) => {
+// the box's size, read again a moment after it stops changing
+const size = shallowRef<{ w: number; h: number } | null>(null);
+const measure = () => {
+  const el = box.value;
+  if (el?.clientWidth && el.clientHeight && (el.clientWidth !== size.value?.w || el.clientHeight !== size.value?.h)) size.value = { w: el.clientWidth, h: el.clientHeight };
+};
+let watcher: ResizeObserver | undefined, wait: ReturnType<typeof setTimeout> | undefined;
+onMounted(() => {
+  measure();
+  watcher = new ResizeObserver(() => { clearTimeout(wait); wait = setTimeout(measure, 150); });
+  watcher.observe(box.value!);
+});
+onBeforeUnmount(() => { watcher?.disconnect(); clearTimeout(wait); });
+let run = 0, opened: { w: number; h: number } | null = null;
+watch([model, size], async ([m, s]) => {
+  if (!s) return;
   const n = ++run;
   try {
-    const p = await place(m, await loadElk(), 1, { ...FLOW_LAYOUT, direction: "RIGHT" });
+    const p = await layFlow(m, await loadElk(), s);
     if (n !== run) return;
-    // the map opens at 100 % from the top left; a re-read of the same work keeps the owner's zoom and place
+    // a new box size sets the zoom again; a re-read of the same work keeps the owner's zoom and place
+    if (opened !== s) { zoom.value = openZoom(p, s); opened = s; }
     drawn.value = p; failed.value = false;
   } catch { if (n === run) failed.value = true; }
 }, { immediate: true });
@@ -49,7 +64,7 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
   <div class="flm" role="group" :aria-label="summary" :aria-busy="!drawn && !failed">
     <div ref="box" class="flm-pan">
       <p v-if="failed" class="flm-fail" role="alert">Could not lay out the flow. The Pages layout still shows the frames.</p>
-      <div v-else-if="drawn" class="flm-size" :style="{ width: `${drawn.w * zoom}px`, height: `${drawn.h * zoom}px` }">
+      <div v-else-if="drawn" :key="`${drawn.w}x${drawn.h}`" class="flm-size" :style="{ width: `${drawn.w * zoom}px`, height: `${drawn.h * zoom}px` }">
         <div class="flm-draw" :style="{ width: `${drawn.w}px`, height: `${drawn.h}px`, transform: `scale(${zoom})` }">
           <svg :width="drawn.w" :height="drawn.h">
             <g v-for="l in links" :key="l.id" :class="{ lit: l.lit, dim: l.dim }">
