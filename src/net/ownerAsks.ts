@@ -836,13 +836,16 @@ function describeInput(g: GoalRow): string {
   return [`The owner's messages, oldest first:`, ...words, "", "Items:", ...(items.length ? items : ["(none)"]), "", "Jobs:", ...(jobs.length ? jobs : ["(none yet)"]),
     ...(g.title ? ["", `Title now: ${g.title}`] : [])].join("\n").slice(0, 3 * TEXT_CAP);
 }
+/** A done or dropped goal keeps the title and description it has: a late job (a probe, a check) never rewrites them. */
+const textKept = (g: GoalRow | null | undefined) => !g || (g.status === "done" || g.status === "dropped") && g.description != null;
 /** One describe call for goal `id`: writes the description, and the title unless root's title stands (an owner message ends it) or a job close
  *  only refreshes what is left. The tokens go on an owner_msgs row of `kind` (describe counts in today's tokens, backfill does not). */
 export async function describeGoal(id: number, now = Date.now(), kind: "describe" | "backfill" = "describe"): Promise<{ ok: boolean; tokens: number }> {
-  const g = goalById(id); if (!g) return { ok: false, tokens: 0 };
+  const g = goalById(id); if (!g || textKept(g)) return { ok: false, tokens: 0 };
   const r = await ownerDeps.model(DESCRIBE, describeInput(g));
   db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES (?, ?, ?, '', ?, ?, ?, ?)", [kind, `G${id}@${now}`, now, kind, id, r?.tokens ?? 0, now]);
   const d = described(r ? jsonOf(r.text) : null); if (!d.title) { logEvent("warn", "goal not described", { goal: id }); return { ok: false, tokens: r?.tokens ?? 0 }; }
+  if (textKept(goalById(id))) return { ok: false, tokens: r?.tokens ?? 0 }; // closed while the model answered
   const title = g.desc_due === 1 || !g.title || g.title_by !== "root" && kind === "backfill" ? d.title : g.title;
   const f = { title, title_by: title === d.title ? "model" : g.title_by ?? null, description: d.description, desc_at: now, desc_due: 0 };
   // a live describe follows a real change, so the row moves; the backfill names old goals and keeps their last change
@@ -857,6 +860,7 @@ export async function describeTick(now = Date.now(), max = 5) {
   let n = 0;
   for (const g of gs) {
     if (n >= max) return;
+    if (textKept(g)) continue; // not counted in `max`: it stays closed and would hold a place on every tick
     if (g.desc_due !== 1 && !linksOf(g.id).some((l) => { const c = jobOf(l.agent_id, l.job_id)?.closedAt; return c != null && c > g.desc_at!; })) continue;
     await describeGoal(g.id, now); n++;
   }

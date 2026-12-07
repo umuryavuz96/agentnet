@@ -28,10 +28,12 @@ export function ensureArtifactSchema() {
 }
 
 export type WorkEventType = "created" | "job_linked" | "job_closed" | "owner_msg" | "reopened" | "repeat" | "done" | "dropped" | "merged" | "artifact";
-/** One line of a work's history (spec 5.1), next to the code that changes the work. */
+/** One line of a work's history (spec 5.1), next to the code that changes the work. It also tells the open panel to read the work
+ *  again (a joined agent, a closed job, a new status). An "artifact" line does not: its writer names the tab that changed. */
 export function workEvent(goal: number, type: WorkEventType, who: { agentId?: string | null; jobId?: number | null } = {}, data: Record<string, unknown> = {}, at = Date.now()) {
   ensureArtifactSchema();
   db().run("INSERT INTO work_events (goal_id, type, at, agent_id, job_id, data_json) VALUES (?, ?, ?, ?, ?, ?)", [goal, type, at, who.agentId ?? null, who.jobId ?? null, JSON.stringify(data)]);
+  if (type !== "artifact") emitWorks({ type: "work-artifact", goal, kind: type, tab: "work" });
 }
 
 /** Who made the artifact: an agent (its open job, else the job named) or an explicit goal (a cite; null = unbound, for root). */

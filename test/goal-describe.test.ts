@@ -111,6 +111,28 @@ test("describe: root's title wins on a job close; a new owner message replaces i
   classifyReply = '{"kind":"goal","list":[],"about":null,"follow_up":null,"title":"Dark mode for settings","description":"Add a dark theme to the settings page. Done when every settings screen follows the system theme."}';
 });
 
+test("describe: a done or dropped goal keeps its description byte for byte when a job closes on it", async () => {
+  for (const status of ["done", "dropped"]) {
+    const g = (await oa.ingest(msg(`530-${status}`, `settings page needs a dark mode (${status})`), T0))!;
+    const id = agentOn(g);
+    db().run("UPDATE owner_goals SET status = ?, desc_due = 1 WHERE id = ?", [status, g]);
+    const was = oa.goalById(g)!;
+    st.emit({ agent: id, type: "JobClosed", data: { outcome: "done", reason: "done", msg_id: null }, source: "service", ts: T0 + 60_000 }); st.flush();
+    await oa.describeTick(T0 + 120_000);
+    await oa.describeGoal(g, T0 + 130_000);
+    expect(oa.goalById(g)).toMatchObject({ title: was.title!, description: was.description! });
+    expect(inputs.length).toBe(0); // no model call, no tokens
+  }
+});
+
+test("describe: a goal that closes while the model answers keeps its description", async () => {
+  const g = (await oa.ingest(msg("540", "settings page needs a dark mode"), T0))!;
+  const was = oa.goalById(g)!.description;
+  oa.ownerDeps.model = async (system, input) => { db().run("UPDATE owner_goals SET status = 'done' WHERE id = ?", [g]); return fake(system, input); };
+  await oa.describeGoal(g, T0 + 60_000);
+  expect(oa.goalById(g)!.description).toBe(was!);
+});
+
 test("describe: root's `goal new` gets a title and description on the next tick", async () => {
   const T = T0 + 3 * 86_400_000;
   const g = oa.rootGoal("internal: move the trail index to the new folder", T);
