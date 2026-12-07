@@ -132,15 +132,96 @@ test("owner-asks: job links by Goal: line only (no msg-id guess, no word overlap
   expect(none.warnings.join(" ")).toContain("no owner goal linked");
 });
 
-test("owner-asks: coverage flags uncovered words to root once", async () => {
+/** Close every step with proof and report done: the job closes at the real clock. */
+async function finish(name: string, steps: number) {
+  const f = join(process.env.AGENTNET_HOME!, "done.txt"); writeFileSync(f, "x");
+  for (let i = 0; i < steps; i++) expect((await call(name, "POST", "/steps/done", { evidence: [`file: ${f}`] })).status).toBe(200);
+  expect((await call(name, "POST", "/report", { summary: "done", state: "done" })).status).toBe(200);
+  return Date.now();
+}
+const MIN = 60_000;
+let coverCalls = 0;
+const uncovered = (...phrases: string[]) => { coverCalls = 0; reply = (system) => {
+  if (!system.includes("to-do items")) return '{"kind":"goal","list":[],"about":null}';
+  coverCalls++; return JSON.stringify({ uncovered: phrases }); }; };
+const pings = () => toRoot().filter((m) => m.subject.includes("not covered"));
+const ticket = (g: number, title: string) => (oa.ticketSplit(g, [{ title, check: "the check passes" }], "lead", T0) as { tickets: { id: number }[] }).tickets[0]!.id;
+
+test("owner-asks: coverage flags uncovered words to root once, 10 min after the last job closed", async () => {
   const g = (await oa.ingest(msg("20", "fix the 3d desks and also the door and the lamp"), cfg, T0))!;
-  await agent(["desks", "door"], `Goal: G${g}\n`);
-  reply = (system) => system.includes("to-do items") ? '{"uncovered":["the lamp"]}' : '{"kind":"goal","list":[],"about":null}';
-  await oa.coverageTick(T0 + 60_000);
-  await oa.coverageTick(T0 + 120_000);
-  const r = toRoot().filter((m) => m.subject.includes("not covered"));
-  expect(r.length).toBe(1); expect(r[0]!.body).toContain('"the lamp"');
+  const a = await agent(["desks", "door"], `Goal: G${g}\n`);
+  uncovered("the lamp");
+  await oa.coverageTick(Date.now() + 60 * MIN);
+  expect(coverCalls).toBe(0); // the job is open
+  const end = await finish(a.name, 2);
+  await oa.coverageTick(end + 9 * MIN);
+  expect(coverCalls).toBe(0);
+  await oa.coverageTick(end + 11 * MIN);
+  await oa.coverageTick(end + 12 * MIN);
+  expect(coverCalls).toBe(1);
+  expect(pings().length).toBe(1); expect(pings()[0]!.body).toContain('"the lamp"');
   expect(JSON.parse(oa.goalById(g)!.coverage!)).toEqual(["the lamp"]);
+  const b = await agent(["lamp"], `Goal: G${g}\n`);
+  await oa.coverageTick((await finish(b.name, 1)) + 11 * MIN);
+  expect(coverCalls).toBe(1); // one call per goal
+});
+
+test("owner-asks: coverage skips a ticket, and waits for the family's jobs and tickets", async () => {
+  const g = (await oa.ingest(msg("21", "fix the desks and the lamp in the office"), cfg, T0))!;
+  const t = ticket(g, "Warm the lamp");
+  const a = await agent(["desks"], `Goal: G${g}\n`), end = await finish(a.name, 1);
+  const b = await agent(["warm it"], `Goal: G${t}\n`);
+  uncovered("the lamp");
+  await oa.coverageTick(end + 11 * MIN);
+  expect(coverCalls).toBe(0); // a ticket job is open
+  const bEnd = await finish(b.name, 1);
+  const open = ticket(g, "Move the desks");
+  await oa.coverageTick(bEnd + 11 * MIN);
+  expect(coverCalls).toBe(0); // a ticket is open; the done ticket itself gets no call
+  db().run("UPDATE owner_goals SET status = 'dropped' WHERE id = ?", [open]);
+  await oa.coverageTick(bEnd + 25 * 60 * MIN);
+  expect(coverCalls).toBe(0); // old history
+  await oa.coverageTick(bEnd + 11 * MIN);
+  expect(coverCalls).toBe(1);
+  expect(oa.goalById(t)!.coverage_at).toBeNull();
+});
+
+test("owner-asks: coverage drops item texts, report lines and phrases that are not his words", async () => {
+  const g = (await oa.ingest(msg("22", "rebuild the trail page, commit it on a work branch, report the commit hash and test lines, show the commit in the chat"), cfg, T0))!;
+  const a = await agent(["rebuild the trail page"], `Goal: G${g}\n`), end = await finish(a.name, 1);
+  uncovered("rebuild the trail page", "Commit on work/G561", "report commit hash", "report test PASS lines", "commit 3facbd8a", "paint the garage door");
+  await oa.coverageTick(end + 11 * MIN);
+  expect(coverCalls).toBe(1); expect(pings()).toEqual([]);
+  expect(JSON.parse(oa.goalById(g)!.coverage!)).toEqual([]);
+  db().run("UPDATE owner_goals SET coverage_at = NULL WHERE id = ?", [g]);
+  uncovered("show the commit in the chat");
+  await oa.coverageTick(end + 12 * MIN);
+  expect(pings().length).toBe(1);
+});
+
+test("owner-asks: a ticket's step or title covers a parent phrase", async () => {
+  const g = (await oa.ingest(msg("23", "fix the desks, warm the lamp and oil the door"), cfg, T0))!;
+  const t = ticket(g, "Oil the door");
+  const a = await agent(["desks"], `Goal: G${g}\n`); await finish(a.name, 1);
+  const b = await agent(["warm the lamp"], `Goal: G${t}\n`), end = await finish(b.name, 1);
+  let seen = ""; reply = (system, input) => { if (system.includes("to-do items")) seen = input; return '{"uncovered":["warm the lamp","oil the door"]}'; };
+  await oa.coverageTick(end + 11 * MIN);
+  expect(seen.split("Items:")[1]).toContain("warm the lamp"); expect(seen.split("Items:")[1]).toContain("Oil the door");
+  expect(pings()).toEqual([]);
+});
+
+test("owner-asks: coverage sees the text of a step that an owner item takes, once, and not of a dropped step", async () => {
+  const g = (await oa.ingest(msg("24", "fix the desks, warm the lamp and oil the door"), cfg, T0))!;
+  db().run("INSERT INTO owner_items (goal_id, origin, text, status, at) VALUES (?, 'owner', 'warm the lamp', 'open', ?)", [g, T0]);
+  const a = await agent(["desks", "warm the lamp with amber light", "oil the door"], `Goal: G${g}\n`);
+  expect(oa.itemsOf(g).filter((i) => i.step_n === 2).map((i) => i.origin)).toEqual(["owner"]); // no brief item for that step
+  expect((await call(a.name, "POST", "/steps/3/drop", { reason: "not needed" })).status).toBe(200);
+  const end = await finish(a.name, 2);
+  let seen = ""; reply = (system, input) => { if (system.includes("to-do items")) seen = input; return '{"uncovered":["warm the lamp"]}'; };
+  await oa.coverageTick(end + 11 * MIN);
+  const items = seen.split("Items:")[1]!.trim().split("\n");
+  expect(items).toEqual(["- desks", "- warm the lamp with amber light"]);
+  expect(pings()).toEqual([]);
 });
 
 test("owner-asks: step_done with only none: on an item step is refused; verified evidence closes the item", async () => {
@@ -274,9 +355,9 @@ test("owner-asks: a follow-up detail lands as an owner item on its open goal; co
   expect(goals().length).toBe(1);
   expect(oa.itemsOf(g).map((i) => [i.origin, i.text])).toEqual([["owner", "make the chart wider so support and resistance are not tight"]]);
   expect(calls[1]).toContain(`${g}: [open] set up the daily brief`);
-  await agent(["brief job", "charts"], `Goal: G${g}\n`);
+  const a = await agent(["brief job", "charts"], `Goal: G${g}\n`), end = await finish(a.name, 2);
   let seen = ""; reply = (system, input) => { if (system.includes("to-do items")) seen = input; return '{"uncovered":[]}'; };
-  await oa.coverageTick(Date.now() + 60_000);
+  await oa.coverageTick(end + 11 * MIN);
   expect(seen).toContain("make the chart wider"); expect(seen.split("Items:")[1]).not.toContain("make the chart wider");
 });
 test("owner-asks: an owner item added after the brief items never takes a step that has an item (no unique-key crash)", async () => {

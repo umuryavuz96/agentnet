@@ -183,7 +183,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   // A member of a team with a lead reports to that lead, whatever boss was asked for (the lead itself keeps its own boss). A member a lead or copy spawns keeps that boss (a copy's member reports to the copy).
   if (!keepBoss && team?.lead && team.lead !== name && boss !== team.lead) { reasons.push(`boss ${team.lead}: lead of team ${team.id}${i.boss ? ` (overrides explicit ${i.boss})` : ""}`); boss = team.lead; }
   const routed = await routeSpawn({ ...i, soul, name, brainName: brain?.name, noLog: !(opts.log ?? false) });
-  if (i.model) reasons.push(`model ${i.model}: explicit`); else if (routed.model) reasons.push(`model ${routed.model}, effort ${routed.effort}: routed`);
+  if (i.model) reasons.push(`model ${i.model}: explicit`); else if (routed.model) reasons.push(`model ${routed.model}, effort ${routed.effort}: routed${i.unlike ? `, unlike ${i.unlike}` : ""}`);
   if (soul && !ws) reasons.push(`soul ${soul}: explicit`);
   return { ...routed, warnings: [...warnings, ...routed.warnings], brain, ...(ws ? { workspaceProject: true as const } : {}), name, role, boss, project, team, reasons: [...reasons, `compact window ${compactFor(name)}`], compactWindow: windowTokens(compactFor(name)) };
 }

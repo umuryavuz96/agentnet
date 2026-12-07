@@ -796,21 +796,33 @@ export async function ownerTick(now = Date.now()): Promise<void> {
   await describeTick(now);
   flushNotify(); digestTick(now);
 }
-/** One coverage call per goal once it has items from a job (again when a second job links within 2 h). */
+/** Lines of a brief's report section, which the coverage model returns as asks. Narrow: "show the commit in the chat" stays. */
+const REPORT_LINE = [/^(done )?report:?( (with|the|a))?( (commit|test|pass|fail|shot|screenshot|result|hash|what|not[ -]tested)\b|$)/i, /\bcommit(ted)? (on|to) (branch )?work\//i,
+  /\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}\b/, /^(the )?commit hash(es)?$/i, /\bPASS(\/FAIL)? (lines?|table)\b/, /^(\S+ ){0,3}not tested\b/i, /\bshot paths?\b/i];
+/** One coverage call per goal (again after an owner follow-up resets coverage_at), once its work is quiet: the goal and its tickets
+ *  have no open job and no open ticket, and the newest job closed 10 min to 24 h ago. A ticket gets no call of its own. */
 export async function coverageTick(now = Date.now()) {
   const cap = ownerConfig()?.daily_token_cap ?? DEFAULT_CAP;
-  const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('doing', 'stuck') AND dup_of IS NULL").all() as GoalRow[];
+  const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck', 'done') AND dup_of IS NULL AND parent_id IS NULL AND coverage_at IS NULL").all() as GoalRow[];
   for (const g of gs) {
-    // his words = the goal plus his own items (explicit list, follow-ups, "missing"); compared with the items root's briefs made
-    const live = itemsOf(g.id).filter((x) => x.status !== "dropped" && x.mark !== "unwanted"), items = live.filter((x) => x.origin === "brief"), links = linksOf(g.id);
-    if (!links.length || !items.length) continue;
-    const words = [g.text, ...live.filter((x) => x.origin === "owner").map((x) => x.text)].join("\n");
-    const newest = Math.max(...links.map((l) => l.at));
-    if (g.coverage_at != null && (g.coverage_at >= newest || newest - links[0]!.at > 2 * 3_600_000)) continue;
+    const tickets = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").all(g.id) as GoalRow[];
+    const family = [g.id, ...tickets.map((t) => t.id)], links = family.flatMap(linksOf);
+    if (!links.length || openTickets(g.id).length || links.some((l) => jobEnd(l.agent_id, l.job_id) === "open")) continue;
+    const quiet = now - Math.max(...links.map((l) => jobOf(l.agent_id, l.job_id)?.closedAt ?? 0));
+    if (quiet < 10 * MIN || quiet > 24 * 60 * MIN) continue;
+    // his words = the goal plus his own items (explicit list, follow-ups, "missing"); compared with the family's brief items, plan steps and tickets
+    const kept = (x: ItemRow) => x.status !== "dropped" && x.mark !== "unwanted";
+    const briefs = family.flatMap(itemsOf).filter((x) => kept(x) && x.origin === "brief").map((x) => x.text);
+    // a step that an owner item takes has no brief item (syncGoal), so the family's plans are read too
+    const steps = links.flatMap((l) => jobOf(l.agent_id, l.job_id)?.steps.filter((x) => x.status !== "dropped").map((x) => x.text) ?? []);
+    const items = [...new Set([...briefs, ...steps, ...tickets.map((t) => t.title ?? t.text)])];
+    if (!items.length) continue;
+    const words = [g.text, ...itemsOf(g.id).filter((x) => kept(x) && x.origin === "owner").map((x) => x.text)].join("\n");
     if (tokensToday(now) >= cap) { overBudget(now); return; }
-    const r = await ownerDeps.model(COVERAGE, `Owner's words:\n${redactText(words).slice(0, TEXT_CAP)}\n\nItems:\n${items.map((x) => `- ${x.text}`).join("\n")}`);
+    const r = await ownerDeps.model(COVERAGE, `Owner's words:\n${redactText(words).slice(0, TEXT_CAP)}\n\nItems:\n${items.map((x) => `- ${x}`).join("\n")}`);
     db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('coverage', ?, ?, '', 'coverage', ?, ?, ?)", [`G${g.id}@${now}`, now, g.id, r?.tokens ?? 0, now]);
-    const j = r ? jsonOf(r.text) : null, unc = (Array.isArray(j?.uncovered) ? j!.uncovered as unknown[] : []).map((x) => clip(String(x), 120)).filter(Boolean).slice(0, 8);
+    const j = r ? jsonOf(r.text) : null, unc = (Array.isArray(j?.uncovered) ? j!.uncovered as unknown[] : []).map((x) => clip(String(x), 120))
+      .filter((p) => p && !items.some((x) => coverOf(p, x) >= 0.6) && !REPORT_LINE.some((re) => re.test(p)) && coverOf(p, words) >= 0.5).slice(0, 8);
     setGoal(g.id, { coverage: JSON.stringify(unc), coverage_at: now }, now);
     if (unc.length) toRoot(`Owner goal G${g.id}: no item covers ${unc.map((x) => `"${x}"`).join(", ")}. Add a step or a job, or tell the owner why not.`, `G${g.id}: not covered`);
   }

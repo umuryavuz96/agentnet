@@ -12,7 +12,7 @@ const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? String(
 /** Body of the spawn tool to the launcher's argv: one flag per field the launcher knows. `--no-wait`: the tool answers when tmux has the session, not when the agent is ready. */
 export function launchArgs(b: Json): string[] {
   const name = s(b.name) ?? (s(b.role) ? `@${s(b.role)}` : "");
-  const flags: [string, string | undefined][] = [["--project", s(b.project)], ["--model", s(b.model)], ["--risk", n(b.risk)], ["--need", s(b.need)], ["--ask", s(b.ask)],
+  const flags: [string, string | undefined][] = [["--project", s(b.project)], ["--model", s(b.model)], ["--unlike", s(b.unlike)], ["--risk", n(b.risk)], ["--need", s(b.need)], ["--ask", s(b.ask)],
     ["--job", s(b.job)], ["--goal", s(b.goal)], ["--boss", s(b.boss)], ["--brief", s(b.brief)], ["--max-steps", n(b.max_steps)], ["--team", s(b.team)], ["--permission-mode", s(b.permissionMode)],
     ["--goal-id", s(b.goal_id) ?? (n(b.goal_id) ? `G${n(b.goal_id)}` : undefined)], ["--lead-type", s(b.lead_type)], ["--product", s(b.product)], ["--copy-of", s(b.copy_of)],
     ["--edits-code", typeof b.edits_code === "boolean" ? (b.edits_code ? "yes" : "no") : undefined]]; // the lead layer fields (lead-layer spec 3.3, 3.4)

@@ -69,6 +69,11 @@ describe("spawn-agent.sh", async () => {
     const named = await run({}, ["--project", t], REPO);
     expect(named.exitCode).toBe(0); expect(named.stderr).toContain("is not a git repo"); expect(f.calls.at(-4)!.body).toMatchObject({ project_default: false }); expect(realpathSync(String((f.calls.at(-4)!.body as { project: string }).project))).toBe(realpathSync(t));
   });
+  test("--unlike goes to the service", async () => {
+    const { f, run } = setup();
+    expect((await run({}, ["--unlike", "web-dev-1"])).exitCode).toBe(0);
+    expect(f.calls[0]!.body).toMatchObject({ unlike: "web-dev-1" });
+  });
   test("pre-spawn check refuses", async () => {
     const { f, run } = setup();
     const r = await run({ AGENTNET_PRESPAWN_CHECK: "false" });
