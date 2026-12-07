@@ -370,6 +370,52 @@ describe.skipIf(!Bun.which("gitleaks"))("sync-public.sh with .gitleaks.toml", ()
   });
 });
 
+describe("sync-public.sh lock", () => {
+  const lockOf = (s: ReturnType<typeof setup>) => join(git(s.priv, "rev-parse", "--path-format=absolute", "--git-common-dir"), "sync-public.lock");
+  const holdLock = (s: ReturnType<typeof setup>, pid: number) => {
+    mkdirSync(lockOf(s));
+    writeFileSync(join(lockOf(s), "pid"), String(pid));
+  };
+
+  test("a second run while a live pid holds the lock prints one lock line, exits 0 and leaves the lock", () => {
+    const s = setup();
+    const holder = Bun.spawn(["sleep", "60"]);
+    try {
+      holdLock(s, holder.pid);
+      const r = s.run(["--from", s.base]);
+      expect(r.code).toBe(0);
+      const lines = r.out.trim().split("\n");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("lock held by pid");
+      expect(existsSync(lockOf(s))).toBe(true);
+      expect(readFileSync(join(lockOf(s), "pid"), "utf8")).toBe(String(holder.pid));
+      expect(s.gh()).toBe("");
+    } finally {
+      holder.kill();
+    }
+  });
+
+  test("a lock whose pid is gone is taken over, and released after the run", async () => {
+    const s = setup();
+    commit(s.priv, "feat: first", { "a.txt": "two\n" });
+    const dead = Bun.spawn(["true"]);
+    await dead.exited;
+    holdLock(s, dead.pid);
+    const r = s.run(["--from", s.base]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("dry run OK");
+    expect(existsSync(lockOf(s))).toBe(false);
+  });
+
+  test("a run that fails releases the lock it took", () => {
+    const s = setup();
+    commit(s.priv, "feat: first", { "a.txt": "two\n" });
+    const r = s.run(["--from", "0".repeat(40)]);
+    expect(r.code).toBe(1);
+    expect(existsSync(lockOf(s))).toBe(false);
+  });
+});
+
 // without targetRules, gitleaks 8.30 skips every file "paths" names: the whole file would pass
 test(".gitleaks.toml: each allowance is anchored values of one rule in one anchored file", () => {
   const config = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, "..", ".gitleaks.toml"), "utf8")) as { allowlists: Record<string, string | string[]>[] };

@@ -288,7 +288,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
    on the map the box is there without a line too */
 .fact{display:block}
 .fact[data-map]{min-height:20px}
-.fact > .fline{display:block}
+.fact > .fline:not(.fstep){display:block}
 .fact.hooked > .fline{visibility:hidden}
 .fact > .hkact{position:absolute;left:0;right:0;top:0}
 .fno{margin-right:6px;font:500 11.5px/18px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}

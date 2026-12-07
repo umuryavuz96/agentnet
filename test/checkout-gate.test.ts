@@ -32,7 +32,7 @@ test("Bash redirects and sed -i into the main checkout are refused", () => {
 test("Bash writes elsewhere, reads and quoted text pass", () => {
   for (const c of [
     `echo a > ${wt}/src/x.ts`, "echo a > x.ts", `cat ${main}/src/x.ts > out.txt`, `sed -n 1,5p ${main}/src/x.ts`, `sed -i '' 's/a/b/' src/x.ts`,
-    `cd ${main} && git merge work/G1 2>&1 >/dev/null`, `cd ${main} && grep -n "a > b" src/x.ts`, `cd ${main} && git log --format='%h -> %s'`,
+    `cd ${main} && grep -n "a > b" src/x.ts`, `cd ${main} && git log --format='%h -> %s'`,
     `cd ${main} && cat > /tmp/note <<EOF\na -> b\nEOF`, `cd "$S" && echo a > x`, "echo a > $OUT/x",
   ]) expect([c, bash(c)]).toEqual([c, null]);
 });
@@ -53,13 +53,73 @@ test("tee, cp and mv elsewhere, reads from main, quotes and comments pass", () =
   for (const c of [
     `echo a | tee ${wt}/x`, `tee -a ${wt}/ok ${wt}/x`, `sudo tee ${wt}/x`, `cp a ${wt}/src/`, `cp -t ${wt} a b`, `mv a ${wt}/x`, `mv ${wt}/src/x.ts /tmp/x`,
     `cd ${wt} && cp /tmp/a b`, `if true; then cp a ${wt}/x; fi`, `cp ${main}/src/x.ts ${wt}/x`, `cp -R ${main}/web/dist /tmp/d`,
-    `cd ${main} && git mv a b`, `echo "cp a ${main}/x"`, `ls # cp a ${main}/x`, `# it's: cp a ${main}/x`, `echo a#b; ls ;# > ${main}/x`,
+    `echo "cp a ${main}/x"`, `ls # cp a ${main}/x`, `# it's: cp a ${main}/x`, `echo a#b; ls ;# > ${main}/x`,
   ]) passes(c, bash(c));
   refused("a # inside a word starts no comment", bash(`echo a#b > ${main}/x`));
 });
 
 const runs = ["bash s.sh", "sh s.sh", "zsh -x s.sh", "bash -eo pipefail s.sh", "source s.sh", ". s.sh", "./s.sh", `bash ${wt}/s.sh`, `sudo bash s.sh`];
 const run = (c: string, text: string) => checkoutGate("Bash", { command: c }, main, wt, home, { [`${wt}/s.sh`]: text });
+
+const writes = [
+  "merge x", "commit -m x", "reset --hard", "checkout x", "switch x", "rebase x", "cherry-pick abc", "revert abc", "pull", "am x.patch",
+  "stash", "stash push", "stash pop", "stash drop", "branch --force a b", "branch -D a", "branch -f a b", "branch -fd a",
+];
+const denied = (sub: string) => `agentnet: refused: git ${sub} changes the main checkout ${main}. A spawned agent never does that. Make your own worktree (git -C ${main} worktree add ${main}-wt/<ticket> -b work/<ticket>) and work there.`;
+
+test("a git write in the main checkout is refused and the text names the command (G739)", () => {
+  for (const w of writes) expect([w, bash(`git ${w}`, main)]).toEqual([w, denied(w.split(" ")[0]!)]);
+  for (const c of [
+    `git -C ${main} merge x`, `cd ${main} && git merge --ff-only work/G1`, `cd ${main} && git merge work/G1 2>&1 >/dev/null`,
+    `git --no-pager -c a=b -C ${main} commit -m x`, `/usr/bin/git -C ${main} pull`, `git -C ${main}/src reset --hard`, "git -C ~/projects -C agentnet merge x",
+    `git -C ${main} -C src commit -m x`, `git --git-dir /tmp/g --work-tree /tmp --namespace n --config-env a=B -C ${main} commit`, `git --git-dir=/tmp/g -C ${main} commit`,
+    `git -C "$X" -C ${main} merge x`, `GIT_EDITOR=true sudo git -C ${main} rebase x`,
+  ]) refused(c, bash(c));
+  refused("relative -C from the parent of main", bash("git -C agentnet merge x", "/h/projects"));
+});
+
+test("a git write in a worktree passes (G739)", () => {
+  for (const w of writes) passes(w, bash(`git ${w}`));
+  for (const c of [`git -C ${wt} merge x`, `cd ${wt} && git commit -m x`, `git -C ${main}/.claude/worktrees/a commit -m x`]) passes(c, bash(c, main));
+});
+
+test("git reads, other git commands, quotes, comments and unknown paths pass in main (G739)", () => {
+  for (const c of [
+    "git merge-base a b", "git merge-tree a b", "git log --merges", "git diff", "git show HEAD", "git status", "git worktree list",
+    `git worktree add ${wt} -b work/G1`, "git branch", "git branch -d a", "git branch --format='%(refname)'", "git fetch", "git stash list", "git stash show -p",
+    'echo "git merge x"', "# git merge x", "ls # git merge x", 'git -C "$X" merge x', 'git -C "$X" -C src merge x', 'cd "$X" && git commit -m x',
+    "git update-ref a b", "git --version",
+  ]) passes(c, bash(c, main));
+  expect(checkoutGate("Bash", { command: "git merge x" }, "", main, home)).toBeNull(); // root and terminal sessions
+});
+
+// each of these changes files or the index in the checkout (G741)
+const treeWrites = [
+  "restore x", "restore --staged x", "clean -fd", "clean -f -e node_modules", "clean -fenode", "apply x.patch", "apply --3way x.patch",
+  "apply --stat --apply x.patch", "rm x", "rm --cached x", "mv a b",
+];
+
+test("restore, clean, apply, rm and mv are refused in main and pass in a worktree (G741)", () => {
+  for (const w of treeWrites) {
+    const sub = w.split(" ")[0]!;
+    expect([w, bash(`git ${w}`, main)]).toEqual([w, denied(sub)]);
+    expect([w, bash(`git -C ${main} ${w}`)]).toEqual([w, denied(sub)]);
+    for (const dir of [wt, `${main}/.claude/worktrees/a`]) { passes(w, bash(`git ${w}`, dir)); passes(w, bash(`git -C ${dir} ${w}`, main)); }
+  }
+});
+
+test("dry-run clean and check-only apply pass in main (G741)", () => {
+  for (const w of ["clean -n", "clean --dry-run", "clean -nd", "clean -fdn", "apply --check x.patch", "apply --stat x.patch", "apply --numstat x.patch", "apply --summary x.patch"]) {
+    passes(w, bash(`git ${w}`, main));
+    passes(w, bash(`git -C ${main} ${w}`));
+  }
+});
+
+test("a shell script that runs a git write in main is refused (G739)", () => {
+  for (const c of runs) refused(c, run(c, `git -C ${main} merge x`));
+  refused("the script runs in main", checkoutGate("Bash", { command: `cd ${main} && bash ${wt}/s.sh` }, main, wt, home, { [`${wt}/s.sh`]: "git merge x" }));
+  passes("the script runs in the worktree", run("bash s.sh", "git merge x"));
+});
 
 test("a shell script that writes into the main checkout is refused (G705)", () => {
   for (const text of [`echo a > ${main}/x`, `cp a ${main}/x`, `#!/bin/sh\n# <<EOF in a comment\ncp a ${main}/x`])
@@ -93,6 +153,8 @@ test("the hook refuses a spawned agent's Edit in the checkout that hello names, 
   const sh = (command: string) => handlers["tool.call"]!($, { tool: "Bash", command, tool_use_id: "b", agentId: "sub" }, Object.assign(async () => ({ result: "ran" }), { origin: undefined }));
   expect(await sh("bash s.sh")).toEqual({ deny: expect.stringContaining("main checkout") });
   expect(await sh("bash missing.sh")).toEqual({ result: "ran" });
+  expect(await sh(`git -C ${main} merge --ff-only work/G1`)).toEqual({ deny: expect.stringContaining("git merge changes the main checkout") });
+  expect(await sh(`git -C ${wt} merge x`)).toEqual({ result: "ran" });
 });
 
 test("hello names the main checkout to a spawned agent only", async () => {

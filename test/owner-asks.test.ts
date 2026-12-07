@@ -202,8 +202,8 @@ test("owner-asks: a dropped item with a reason counts as covered (no ping)", asy
 test("owner-asks: coverage skips a ticket, and waits for the family's jobs and tickets", async () => {
   const g = (await oa.ingest(msg("21", "fix the desks and the lamp in the office"), T0))!;
   const t = ticket(g, "Warm the lamp");
-  const a = await agent(["desks"], `Goal: G${g}\n`), end = await finish(a.name, 1);
-  const b = await agent(["warm it"], `Goal: G${t}\n`);
+  const a = await agent(["desks"], `Goal: G${g}\n`);
+  const b = await agent(["warm it"], `Goal: G${t}\n`), end = await finish(a.name, 1); // the ticket has its job before the parent's report: it stays open
   uncovered("the lamp");
   await oa.coverageTick(end + 11 * MIN);
   expect(coverCalls).toBe(0); // a ticket job is open
@@ -237,8 +237,9 @@ test("owner-asks: coverage drops item texts, report lines and phrases that are n
 test("owner-asks: a ticket's step or title covers a parent phrase", async () => {
   const g = (await oa.ingest(msg("23", "fix the desks, warm the lamp and oil the door"), T0))!;
   const t = ticket(g, "Oil the door");
-  const a = await agent(["desks"], `Goal: G${g}\n`); await finish(a.name, 1);
-  const b = await agent(["warm the lamp"], `Goal: G${t}\n`), end = await finish(b.name, 1);
+  const a = await agent(["desks"], `Goal: G${g}\n`);
+  const b = await agent(["warm the lamp"], `Goal: G${t}\n`); await finish(a.name, 1);
+  const end = await finish(b.name, 1);
   let seen = ""; reply = (system, input) => { if (system.includes("to-do items")) seen = input; return '{"uncovered":["warm the lamp","oil the door"]}'; };
   await oa.coverageTick(end + 11 * MIN);
   expect(seen.split("Items:")[1]).toContain("warm the lamp"); expect(seen.split("Items:")[1]).toContain("Oil the door");
@@ -450,4 +451,49 @@ test("owner-asks: root links an owner item to a step that already has its brief 
   const items = oa.itemsOf(g);
   expect(items.find((x) => x.id === owner.id)).toMatchObject({ agent: a.name, step_n: 2 });
   expect(items.filter((x) => x.step_n === 2).length).toBe(1);
+});
+
+test("owner-asks: a brief line that names an open ticket of the goal links the job to the ticket, not the parent", async () => {
+  const g = (await oa.ingest(msg("700", "ship the export feature"), T0))!, t = ticket(g, "export button");
+  const a = await agent(["button"], `# Brief\nGoal: G${t}\n`, g);
+  expect(oa.linksOf(t).map((l) => [l.agent, l.how])).toEqual([[a.name, "cited"]]);
+  expect(oa.linksOf(g)).toEqual([]);
+});
+
+test("owner-asks: a done report closes the open tickets that have no job, then the parent", async () => {
+  const g = (await oa.ingest(msg("701", "ship the import feature"), T0))!, t = ticket(g, "import button");
+  const a = await agent(["button"], undefined, g);
+  await finish(a.name, 1);
+  expect(oa.goalById(t)).toMatchObject({ status: "done", drop_reason: `with G${g}: no job of its own` });
+  expect(oa.goalById(t)!.done_at).not.toBeNull();
+  expect(oa.goalById(g)!.status).toBe("done");
+});
+
+test("owner-asks: a done report leaves a ticket open while another job on the parent is open", async () => {
+  const g = (await oa.ingest(msg("702", "ship the search feature"), T0))!, t = ticket(g, "search box");
+  const a = await agent(["box"], undefined, g);
+  await agent(["index"], undefined, g);
+  await finish(a.name, 1);
+  expect(oa.goalById(t)!.status).toBe("open");
+  expect(oa.goalById(g)!.status).not.toBe("done");
+});
+
+test("owner-asks: a failed report closes no ticket", async () => {
+  const g = (await oa.ingest(msg("703", "ship the print feature"), T0))!, t = ticket(g, "print view");
+  const a = await agent(["view"], undefined, g);
+  expect((await call(a.name, "POST", "/report", { summary: "it failed", state: "failed" })).status).toBe(200);
+  expect(oa.goalById(t)!.status).toBe("open");
+});
+
+test("owner-asks: a parent with an open ticket and no open job leaves doing (member done, lead gone)", async () => {
+  const ao = await import("../src/net/ageout");
+  const g = (await oa.ingest(msg("704", "ship the share feature"), T0))!, t = ticket(g, "share link");
+  const lead = await agent(["lead it"], undefined, g), member = await agent(["link"], undefined, g);
+  await finish(member.name, 1);
+  const goneAt = Date.now();
+  st.emit({ agent: lead.id, type: "AgentGone", data: { reason: "other" }, source: "mod", ts: goneAt }); st.flush();
+  expect(oa.goalById(g)!.status).toBe("doing");
+  expect(ao.closeGoneJobs(goneAt + ao.GONE_JOB_MS)).toContain(lead.name);
+  expect(oa.goalById(g)!.status).toBe("open");
+  expect(oa.goalById(t)!.status).toBe("open");
 });

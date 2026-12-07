@@ -528,7 +528,14 @@ export function linkOpenedJob(agentId: string, brief: string, explicit: unknown,
   if (!ownerAsksOn()) return null;
   const s = get(agentId), job = s ? jobsOf(s).at(-1) : undefined; if (!s || !job) return null;
   const g = goalFor(brief, explicit);
-  if (g) { link(g.id, agentId, s.name, job.id, g.how, now); return `linked to owner goal G${g.id} (${g.how})`; }
+  if (g) {
+    // a brief line that names an open ticket of the goal claims the ticket: the job works there, and the parent waits for it
+    const tickets = [...new Set([...brief.matchAll(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/gim)].map((m) => Number(m[1])))]
+      .filter((id) => { const t = goalById(id); return t?.parent_id === g.id && t.status !== "done" && t.status !== "dropped"; });
+    const ids = tickets.length ? tickets : [g.id], how = tickets.length ? "cited" : g.how;
+    for (const id of ids) link(id, agentId, s.name, job.id, how, now);
+    return `linked to owner goal ${ids.map((x) => `G${x}`).join(", ")} (${how})`;
+  }
   const gs = bossGoals(by); // else the goals of the boss's open job (roles.ts `director` row property: the director's are never passed on)
   for (const id of gs) link(id, agentId, s.name, job.id, "inherited", now);
   if (gs.length) return `linked to owner goal ${gs.map((x) => `G${x}`).join(", ")} (inherited from ${by})`;
@@ -581,10 +588,12 @@ export function syncGoal(goal: number, now = Date.now()) {
     if (status !== it.status) db().run("UPDATE owner_items SET status = ?, proof = ?, done_at = ? WHERE id = ?", [status, p ? `${p.kind}: ${p.value}` : null, p ? now : null, it.id]);
   }
   const items = itemsOf(goal), live = items.filter((x) => x.status !== "dropped");
-  if ((links.length && items.some((x) => x.status === "done") && live.every((x) => x.status === "done")) || jobsClose(goal)) {
+  const back = () => setGoal(goal, { status: "open", unlinked_pinged: 0, level_at: now }, now);
+  if (!openLink && g.status === "doing" && openTickets(goal).length) back(); // a parent with no open job waits for its tickets as open: setGoal refuses done
+  else if ((links.length && items.some((x) => x.status === "done") && live.every((x) => x.status === "done")) || jobsClose(goal)) {
     if (g.status !== "done") { setGoal(goal, { status: "done", done_at: now, stuck_level: 0, drop_reason: null }, now); notifyDone(goalById(goal)!); }
   } else if (g.status === "done") { if (openLink || g.drop_reason == null) setGoal(goal, { status: openLink ? "doing" : "open", done_at: null }, now); } // root's `goal done` (drop_reason set) stays unless new work opens
-  else if (!openLink && links.length && g.status === "doing") setGoal(goal, { status: "open", unlinked_pinged: 0, level_at: now }, now); // every linked job closed with items left: back to open
+  else if (!openLink && links.length && g.status === "doing") back(); // every linked job closed with items left: back to open
 }
 function notifyDone(g: GoalRow) {
   if (g.status !== "done") return; // a parent that waits for its tickets
@@ -602,6 +611,16 @@ export function jobClosed(agentId: string, job: number, outcome: string, now = D
   try { for (const l of linksOfJob(agentId, job)) workEvent(l.goal_id, "job_closed", { agentId, jobId: job }, { outcome }, now); } catch (e) { logEvent("warn", "job_closed not logged", { error: String(e) }); }
 }
 export function syncLinked(agentId: string, job: number, now = Date.now()) { if (!ownerAsksOn()) return; try { for (const l of linksOfJob(agentId, job)) syncGoal(l.goal_id, now); } catch (e) { logEvent("warn", "owner goal sync failed", { error: String(e) }); } }
+/** After a done report: when no job on a linked goal is still open, its open tickets that never had a job close with it. */
+export function closeBareTickets(agentId: string, job: number, now = Date.now()) {
+  if (!ownerAsksOn()) return;
+  try {
+    for (const { goal_id: p } of linksOfJob(agentId, job)) {
+      if (linksOf(p).some((l) => jobEnd(l.agent_id, l.job_id) === "open")) continue;
+      for (const t of openTickets(p)) if (!linksOf(t).length) setGoal(t, { status: "done", done_at: now, drop_reason: `with G${p}: no job of its own` }, now);
+    }
+  } catch (e) { logEvent("warn", "tickets not closed", { error: String(e) }); }
+}
 /** step_done: a step of a job linked to an owner goal needs a verified commit, check, shot or file line. Returns the refusal, or null. */
 export function stepGate(agentId: string, job: number, step: number, checked: Evidence[]): string | null {
   if (!ownerAsksOn()) return null;
