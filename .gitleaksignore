@@ -15,3 +15,4 @@ test/lifecycle-record.test.ts:generic-api-key:23
 # (line moved from 191). The public sync scans old trees with this list.
 src/net/feed.test.ts:generic-api-key:278
 src/net/linkCards.test.ts:generic-api-key:216
+src/net/blockKind.test.ts:generic-api-key:36
