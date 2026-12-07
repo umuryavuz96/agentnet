@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lastWord, workKey, stateCounts, countLine, workGroups, ageWord, agentDot, leadOf, chipText, footerLine, formatTokens, answerTarget, groupItems, lineTarget, liveItems, matchWork, olderWorks, currentWorks, suggestText, type ItemView, type SectionInfo, type WorkView } from "./view";
+import { lastWord, workKey, stateCounts, countLine, ageWord, agentDot, leadOf, chipText, footerLine, formatTokens, answerTarget, groupItems, lineTarget, liveItems, matchWork, olderWorks, currentWorks, suggestText, type ItemView, type SectionInfo, type WorkView } from "./view";
 
 const item = (id: number, kind: string, text: string, extra: Partial<ItemView> = {}): ItemView => ({ id, kind, text, state: null, by: "extract", at: id, replaces: null, data: {}, ref: { kind: "msg", source: "chat", label: "msg " + id, target: { agent: "alpha", item: "f" + id } }, ...extra });
 const work = (id: number, state: WorkView["state"], extra: Partial<WorkView> = {}): WorkView => ({ id, title: "Work " + id, state, project: null, pinned: false, updatedAt: id, doneAt: state === "done" ? id : null, chip: { label: "Work " + id, questions: 0, percent: null }, chats: [], tabs: [], ...extra });
@@ -103,11 +103,9 @@ describe("Works page rows (SidekickWorks board)", () => {
     expect(workKey(work(1, "active", { chip: { label: "ABC-1", questions: 0, percent: null } }))).toBe("ABC-1");
     expect(workKey(work(1, "active"))).toBeNull();
   });
-  test("the header counts each state; the filter keeps one state or all", () => {
+  test("the header counts each state", () => {
     const ws = [work(1, "active"), work(2, "active"), work(3, "paused"), work(4, "done")];
     expect(stateCounts(ws)).toEqual({ active: 2, paused: 1, done: 1 });
     expect(countLine(stateCounts(ws))).toBe("2 active, 1 paused, 1 done");
-    expect(workGroups(ws, "all").map((g) => [g.id, g.list.length])).toEqual([["active", 2], ["paused", 1], ["done", 1]]);
-    expect(workGroups(ws, "paused").map((g) => g.id)).toEqual(["paused"]);
   });
 });

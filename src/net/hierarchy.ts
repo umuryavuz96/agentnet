@@ -1,0 +1,68 @@
+// The default hierarchy as data (docs/plans/hierarchy-2026-12-06.md 4, 5, 7): lead types, member types, who spawns whom, team depth,
+// plus the lead layer limits (docs/plans/lead-layer-spec-2026-12-06.md 3.5). One loader, like placementConfig(); the repo example file is
+// the default. Code reads `level`, `members` and `subteam_leads`, never a type name. scripts/hierarchy-check.ts uses the same rule.
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { freemem } from "node:os";
+import { join } from "node:path";
+import { dir } from "../core/config";
+
+export type Level = "top" | "sub";
+export interface LeadType { does: string; brain: string; level: Level; members: string[]; subteam_leads?: string[] }
+export interface Team { name?: string; product?: string; lead: string; members: string[]; subteams?: Team[] }
+export interface Limits { max_parallel: number; max_agents: number; min_free_gb: number; fix_rounds: number; /** lead-layer spec 5: a root spawn outside cases 1-4 is named (warn) or refused (refuse) */ root_rule: RootRuleMode }
+export type RootRuleMode = "warn" | "refuse";
+export interface Hierarchy {
+  version: number; max_team_depth: number;
+  member_types: Record<string, { does: string; builds: boolean; checks_result?: boolean; spawns?: string[]; /** release, deploy and server work: root spawns it directly (lead-layer spec 5 case 2) */ ops?: boolean }>;
+  lead_types: Record<string, LeadType>;
+  director: { spawns_leads: string[]; spawns_members_directly_when: string[] };
+  products: Team[];
+  leads: Limits;
+  /** Who starts a copy and where it hangs (copies.ts): same_boss false would let the caller be its boss. */
+  copies?: { by: string; same_boss: boolean; adds_depth: boolean };
+}
+/** The caller of a spawn, as the server knows it from its row. */
+export type Caller = { kind: "director" } | { kind: "lead"; type: string; holdsWork: boolean } | { kind: "member"; type: string };
+export interface Verdict { ok: boolean; rule: string }
+
+export const LIMIT_DEFAULTS: Limits = { max_parallel: 3, max_agents: 14, min_free_gb: 3, fix_rounds: 2, root_rule: "warn" };
+export const EXAMPLE_FILE = join(import.meta.dir, "..", "..", "config", "hierarchy.example.json");
+const read = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Partial<Hierarchy>;
+/** $AGENTNET_HOME/config/hierarchy.json (env AGENTNET_HIERARCHY_FILE); a missing or broken file falls back to the repo example. */
+export function hierarchyConfig(): Hierarchy {
+  let f: Partial<Hierarchy>;
+  try { f = read(process.env.AGENTNET_HIERARCHY_FILE ?? join(dir("config"), "hierarchy.json")); } catch { f = read(EXAMPLE_FILE); }
+  const l: Partial<Limits> = f.leads ?? {}, leads = { ...LIMIT_DEFAULTS };
+  for (const k of ["max_parallel", "max_agents", "min_free_gb", "fix_rounds"] as const) if (typeof l[k] === "number" && l[k]! >= 0) leads[k] = l[k]!;
+  if (l.root_rule === "warn" || l.root_rule === "refuse") leads.root_rule = l.root_rule;
+  return { ...(f as Hierarchy), leads };
+}
+
+/** May `caller` spawn an agent of `child` type for this work? `directException`: one of director.spawns_members_directly_when holds. */
+export function spawnRule(h: Hierarchy, caller: Caller, child: string, work: { directException?: boolean } = {}): Verdict {
+  const lead = h.lead_types[child], member = h.member_types[child];
+  if (!lead && !member) return { ok: false, rule: `unknown type ${child}` };
+  if (caller.kind === "member") return { ok: false, rule: "a member spawns nobody" };
+  if (caller.kind === "director") {
+    if (lead) return h.director.spawns_leads.includes(child) ? { ok: true, rule: "director spawns a top lead" } : { ok: false, rule: `a ${child} is spawned by its top lead, not the director` };
+    return work.directException ? { ok: true, rule: "director spawns a member: no lead holds this work" } : { ok: false, rule: "assign the work to its lead" };
+  }
+  const t = h.lead_types[caller.type];
+  if (!t) return { ok: false, rule: `unknown lead type ${caller.type}` };
+  if (!caller.holdsWork) return { ok: false, rule: "a lead spawns only for a work it holds" };
+  if (member) return t.members.includes(child) ? { ok: true, rule: `${caller.type} spawns its member ${child}` } : { ok: false, rule: `${child} is not a member type of ${caller.type}` };
+  if (t.level !== "top") return { ok: false, rule: "a sub-team lead spawns its members only (no third level)" };
+  return (t.subteam_leads ?? []).includes(child) ? { ok: true, rule: `${caller.type} spawns sub-team lead ${child}` } : { ok: false, rule: `${child} is not a sub-team lead of ${caller.type}` };
+}
+
+/** Memory a new process can get, in GB. macOS: free + inactive + speculative + purgeable pages (os.freemem counts free pages only,
+ *  about 0.5 GB on a busy 16 GB machine with 4.8 GB to give). Elsewhere os.freemem(). */
+export function freeGb(): number {
+  if (process.platform === "darwin") try {
+    const out = execFileSync("vm_stat", { encoding: "utf8", timeout: 2000 }), page = Number(/page size of (\d+)/.exec(out)?.[1] ?? 16384);
+    const n = (k: string) => Number(new RegExp(`Pages ${k}:\\s+(\\d+)`).exec(out)?.[1] ?? 0);
+    return ((n("free") + n("inactive") + n("speculative") + n("purgeable")) * page) / 2 ** 30;
+  } catch { /* fall through */ }
+  return freemem() / 2 ** 30;
+}

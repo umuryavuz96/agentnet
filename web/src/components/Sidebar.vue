@@ -23,7 +23,7 @@ const props = defineProps<{
 const emit = defineEmits<{ find: []; toggle: [] }>();
 
 /** Counts that wait for the owner are filled (and badged on the folded icon); figures are quiet. */
-const HOT: Page[] = ["hooks"];
+const HOT: Page[] = ["hooks", "reviews"];
 const rail = computed(() => props.groups.flatMap((g) => g.pages.map((p, i) => ({ p, first: i === 0 }))));
 const label = (p: Page) => props.nav[p][0] + (props.counts[p] ? ` ${props.counts[p]}` : "");
 const status = computed(() => (props.health.ok ? "Service up" : "Not answering"));

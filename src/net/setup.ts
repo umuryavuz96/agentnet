@@ -7,7 +7,7 @@
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { Hono, MiddlewareHandler } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
 import { ROOT } from "../core/config";
 import { problem, type Env } from "../core/http";
 import { audit, logEvent } from "../core/logger";
@@ -254,17 +254,27 @@ export async function view(d: SetupDeps = setupSeams.deps): Promise<SetupView> {
   return { platform: d.platform, home: homedir(), firstRun: firstRun(), rows, ready: rows.every((r) => r.state === "done"), busy };
 }
 
-/** The owner on this machine: a real loopback peer with no proxy in between (a trusted proxy does not count here), and a
- *  credential of the owner, never another agent's token. Writes also pass rootOnly (mount.ts isPanelWrite). */
+/** The owner's credential, never another agent's token. */
+const ownerCred = (c: Context<Env>): boolean => { const k = c.get("auth"); return k === "token" || k === "session" || k === "loopback"; };
+/** A real loopback peer with no proxy in between (a trusted proxy does not count here). */
+const onThisMachine = (c: Context<Env>): boolean => isLoopbackAddr(peerOf(c)) && !hasProxyHeader(c);
+
+/** The owner on this machine, for writes: also passes rootOnly (mount.ts isPanelWrite). */
 export const guard: MiddlewareHandler<Env> = async (c, next) => {
-  if (!isLoopbackAddr(peerOf(c)) || hasProxyHeader(c)) return problem(c, 403, "Forbidden", "Set up this machine from the machine that runs agentnet.");
-  const k = c.get("auth");
-  if (k !== "token" && k !== "session" && k !== "loopback") return problem(c, 403, "Forbidden", "owner only");
+  if (!onThisMachine(c)) return problem(c, 403, "Forbidden", "Set up this machine from the machine that runs agentnet.");
+  if (!ownerCred(c)) return problem(c, 403, "Forbidden", "owner only");
   await next();
 };
 
+/** The page asks on every load, so a machine that cannot be set up from here is an answer, not an error: `{ available: false }`
+ *  (200, no rows). A 4xx would show in the browser console on every refresh. */
+export const NOT_HERE = { available: false } as const;
+
 export function setupRoutes(api: Hono<Env>): void {
-  api.get("/agent-setup", guard, async (c) => c.json(await view()));
+  api.get("/agent-setup", async (c) => {
+    if (!ownerCred(c)) return problem(c, 403, "Forbidden", "owner only");
+    return c.json(onThisMachine(c) ? await view() : NOT_HERE);
+  });
   api.post("/agent-setup/install", guard, async (c) => {
     const b = (await c.req.json().catch(() => null)) as { id?: unknown } | null;
     const id = b?.id;

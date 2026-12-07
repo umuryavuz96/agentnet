@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // The one agent card: the 2D map, the Cards view and the director (running, not running, first set-up) all draw this.
 // Anatomy: the agent's dotted globe, whose motion is the state (an amber or red edge when it needs you or is blocked);
-// name over the state word, context figure over model on the right; the line it works on; plan progress; the context window
+// name, chips, state ring and details button in one top row; the model and the context figure under it; the line it works on; plan progress; the context window
 // as a fill along the card's bottom edge. A working card carries a soft wash of its colour. A state change cross-fades the wash
-// and the globe's edge, sweeps one band of light up the card and rolls the word. Nothing changes size on a state, selection or hover change:
+// and the globe's edge, sweeps one band of light up the card and cross-fades the ring. Nothing changes size on a state, selection or hover change:
 // every effect is a layer whose transform or opacity moves.
 // Hover: every part reads one class (`hot`) and one token pair (--hv-d, --hv-e), so they start and end on the same frame.
 import { computed, ref, watch } from "vue";
@@ -16,7 +16,11 @@ import { net, windows, humanDoing, ctxView, type AgentRow } from "../net";
 import { curJob, endedText, planCount, planLine } from "../plan";
 import { short } from "../trailView";
 import { isBypass, modeText } from "../permissionMode";
-import { brk, crewState, modelShort } from "../crewTree";
+import { brk, crewState, modelName } from "../crewTree";
+import Logo from "../next/chat/Logos/Logo.vue";
+import RollText from "./RollText.vue";
+import FoldKey from "./FoldKey.vue";
+import { costText, marksOf, runText } from "../cardParts";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -26,8 +30,10 @@ const props = withDefaults(defineProps<{
   acts?: boolean; hadRoot?: boolean; last?: { dir: string | null; at: number } | null;
   /** Open found the director stopped: the card offers Resume or Start fresh instead of Open. */
   stopped?: boolean;
+  /** Reports under this card on the map, and whether the map has folded them away. */
+  kids?: number; folded?: boolean;
 }>(), { hot: undefined, lead: undefined });
-const emit = defineEmits<{ pick: []; details: []; hover: [on: boolean, el: HTMLElement]; open: []; close: []; resume: []; fresh: [] }>();
+const emit = defineEmits<{ pick: []; details: []; hover: [on: boolean, el: HTMLElement]; open: []; close: []; resume: []; fresh: []; fold: [] }>();
 
 const now = () => net.now || Date.now();
 const gone = computed(() => !!props.row && (props.row.life === "gone" || props.row.life === "failed"));
@@ -52,6 +58,8 @@ const rip = ref(0);
 watch(st, () => { rip.value++; });
 
 const ctxv = computed(() => ctxView(props.row));
+/** The model line: the family with its version, and whether an Anthropic logo goes before it. */
+const mn = computed(() => modelName(props.row?.model));
 const ctx = computed(() => (ctxv.value ? Math.round(ctxv.value.pct) : null));
 const tok = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "k");
 const win = computed(() => (ctxv.value ? tok(ctxv.value.window) : null));
@@ -71,8 +79,12 @@ const doing = computed(() => { const t = props.row ? humanDoing(props.row.doing)
 const ended = computed(() => { const p = pl.value; return p && !("no" in p) ? endedText(p, short(net.now - p.ended.closedAt!)) : ""; });
 const grew = computed(() => { const j = props.row ? curJob(props.row) : null; return !!j && !j.legacy && planCount(j).grew; });
 
-// background work (subagents, shells, monitors) the agent started itself
+// the foot: tools it used (the last three different ones), cost and time on one line, the reports under it
 // the clock is read only where a card shows a time, so a tick renders no other card
+const marks = computed(() => marksOf(props.row?.recentTools));
+const cost = computed(() => costText(props.row?.cost));
+const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
+const foot = computed(() => !!props.row && (!!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
 
 // a director that ran before and is gone: where it ran and when
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -96,7 +108,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 </script>
 
 <template>
-  <div ref="el" :class="['fcard', 'anc', 's-' + st, { dir: isRoot, sel, hot: isHot, near, norow: !row }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
+  <div ref="el" :class="['fcard', 'anc', 's-' + st, { dir: isRoot, sel, hot: isHot, near, norow: !row, ctxl: ctx != null }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
     @click="emit('pick')" @keydown.enter.self.prevent="emit('pick')" @keydown.space.self.prevent="emit('pick')" @pointerenter="onEnter" @pointerleave="onLeave" @pointermove="onMove">
     <i class="fsh" aria-hidden="true" />
     <span class="ffx" aria-hidden="true">
@@ -106,34 +118,30 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     </span>
     <i class="fsheen" aria-hidden="true" />
     <span v-if="ctx != null" :class="['fbar', { hi: ctx >= 80 }]" aria-hidden="true"><i :style="{ transform: `scaleX(${Math.max(0.02, Math.min(1, ctx / 100))})` }" /></span>
+    <span v-if="ctx != null" :class="['fcl', { hi: ctx >= 80 }]" :title="ctxTip"><b class="fctx">{{ ctx }}%</b></span>
+    <span v-if="ctx != null && win" class="fcr" :title="ctxTip">{{ win }}</span>
 
     <span class="fhd">
       <span class="fav" aria-hidden="true"><Globe :name="name" :size="32" :state="globe" /><Transition name="xf"><i v-if="st === 'waiting' || st === 'blocked'" :key="st" class="fring" :data-s="st" /></Transition></span>
       <span class="fid">
-        <span class="fr">
+        <span class="fr top">
           <span class="fch">
             <b class="fnm">{{ row ? brk(name) : hadRoot ? "Director" : "Set up your director" }}</b>
-            <span v-if="row && isRoot" class="fchip role">Director</span><span v-else-if="row && isLead" class="fchip role">Lead</span>
-            <span v-if="row && winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
-            <span v-if="row && grew" class="fchip grew" title="The plan grew by more than half of the brief's steps">Scope grew</span>
           </span>
-          <span v-if="ctx != null" :class="['fbn', { hi: ctx >= 80 }]" :title="ctxTip"><b class="fctx">{{ ctx }}%</b><template v-if="win"> of {{ win }}</template></span>
+          <span class="fslot" role="img" :aria-label="ctx != null ? `${word}, context ${ctx}% used` : word">
+            <Transition name="xf">
+              <i :key="st" :class="['fspin', { turn: st === 'working' || st === 'waiting' }]" :data-s="st" :title="word" />
+            </Transition>
+          </span>
           <!-- the card opens the chat; this small button opens the details panel instead (owner 8362) -->
           <button v-if="row" type="button" class="fdet" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop @pointerdown.stop><Icon name="panel-right" :size="14" /></button>
         </span>
-        <span class="fr">
-          <span class="fslot" role="img" :aria-label="ctx != null ? `${word}, context ${ctx}% used` : word">
-            <Transition name="roll">
-              <span :key="st" class="fpill" :data-s="st">
-                <svg v-if="st === 'waiting'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5" /><path d="M12 7v5l3 2" /></svg>
-                <svg v-else-if="st === 'blocked'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5" /><path d="M5.5 5.5l13 13" /></svg>
-                <i v-else class="fpd" />
-                <span class="fstw">{{ word }}</span>
-              </span>
-            </Transition>
-          </span>
-          <span v-if="row && isBypass(row.permissionMode)" class="fchip byp" :title="modeText(row.permissionMode)">Bypass</span>
-          <span v-if="row && modelShort(row.model)" class="fmd" :title="row.model ?? undefined">{{ modelShort(row.model) }}</span>
+        <span v-if="row" class="fr fmr">
+          <span v-if="mn" class="fmd" :title="row?.model ?? undefined"><svg v-if="mn.anthropic" class="fanth" viewBox="0 0 24 24" aria-hidden="true"><path fill="#D97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" /></svg>{{ mn.text }}</span>
+          <span v-if="isRoot" class="fchip role">Director</span><span v-else-if="isLead" class="fchip role">Lead</span>
+          <span v-if="winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
+          <span v-if="grew" class="fchip grew" title="The plan grew by more than half of the brief's steps">Scope grew</span>
+          <span v-if="isBypass(row.permissionMode)" class="fchip byp" :title="modeText(row.permissionMode)">Bypass</span>
         </span>
       </span>
     </span>
@@ -146,6 +154,11 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 
 
       <TrailLine :row="row" />
+      <span v-if="foot" class="fft">
+        <span v-if="cost || runTime" class="fcost"><RollText v-if="cost" :text="cost" :class="{ shim: st === 'working' }" /><template v-if="cost && runTime"> · </template>{{ runTime }}</span>
+        <span v-if="marks.length" class="ftl" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="15" /><Icon v-else :name="m.icon" :size="15" /></template></span>
+        <FoldKey v-if="kids" :n="kids" :folded="!!folded" noun="report" @fold="emit('fold')" />
+      </span>
       <span v-if="offer" class="acts" @click.stop @keydown.stop>
         <button type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
         <button type="button" class="fresh" @click="emit('fresh')">Start fresh</button>
@@ -221,20 +234,26 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fdet:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .fid{display:flex;flex-direction:column;gap:0;min-width:0;flex:1}
 .fr{display:flex;align-items:flex-start;gap:10px;min-width:0;min-height:16px}
-.fch{display:flex;align-items:center;gap:3px 6px;min-width:0;flex:1;flex-wrap:wrap}
-.fnm{font-weight:600;font-size:14px;line-height:18px;letter-spacing:-.005em;overflow-wrap:anywhere;min-width:0}
-.fmd{flex:none;font-size:12px;line-height:16px;color:var(--muted)}
+/* the name keeps 12 characters; the chips yield first (they shrink to nothing before the name) */
+.fch{display:flex;align-items:center;min-width:0;flex:0 1 auto}
+.fnm{flex:0 1 auto;min-width:12ch;margin-right:8px;font-weight:600;font-size:14px;line-height:18px;letter-spacing:-.005em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* top row: name, then the state ring, 8 px before the details button */
+.fr.top{gap:0}
+/* the model row: the Anthropic mark and model, then the chips; a chip is whole or not drawn */
+.fmr{min-height:16px;align-items:center;gap:4px}
+.fmd{flex:0 1 auto;min-width:0;display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fmr > .fchip{flex:none}
+.fanth{flex:none;width:11px;height:11px}
 /* the globe's slot; a still amber or red edge round it when the agent needs you or is blocked */
 .fav{position:relative;flex:none;width:32px;height:32px}
 .fring{position:absolute;inset:-2px;border-radius:50%;pointer-events:none;box-shadow:inset 0 0 0 1.5px var(--sc)}
-/* the state word: rolls in a slot of fixed height that takes the row's free width, so nothing beside it moves */
-.fslot{position:relative;flex:1;min-width:0;height:16px}
-.fpill{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:5px;height:16px;font-weight:600;font-size:12px;line-height:16px;white-space:nowrap;color:var(--pc,var(--muted))}
-.fpill[data-s="working"],.fpill[data-s="setup"]{--pc:var(--on)}.fpill[data-s="waiting"]{--pc:var(--warn)}.fpill[data-s="blocked"]{--pc:var(--bad)}
-.fpd{width:6px;height:6px;margin:0 2.5px;border-radius:50%;background:currentColor}
-.roll-enter-active,.roll-leave-active{transition:opacity .3s cubic-bezier(.23,1,.32,1),transform .3s cubic-bezier(.23,1,.32,1)}
-.roll-enter-from{opacity:0;transform:translateY(60%)}
-.roll-leave-to{opacity:0;transform:translateY(-60%)}
+/* the state word: a grid cell flush right; the roll leaves and enters in the same cell; a longer word ends in an ellipsis */
+/* the state: a fixed 14 px slot left of the details button; a ring in the state's colour, no word. Working and waiting rings turn (transform only); the others stay still. The word is the tooltip. */
+.fslot{flex:none;display:flex;align-items:center;justify-content:center;width:14px;height:16px;margin:0 8px 0 auto}
+.fspin{--pc:var(--muted);display:block;width:13px;height:13px;box-sizing:border-box;border-radius:50%;border:1.75px solid color-mix(in srgb,var(--pc) 26%,transparent);border-top-color:var(--pc)}
+.fspin.turn{animation:ac-spin .9s linear infinite}
+@keyframes ac-spin{to{transform:rotate(360deg)}}
+.fspin[data-s="working"],.fspin[data-s="setup"]{--pc:var(--on)}.fspin[data-s="waiting"]{--pc:var(--warn)}.fspin[data-s="blocked"]{--pc:var(--bad);border-color:var(--bad)}
 .xf-enter-active,.xf-leave-active{transition:opacity .45s ease}
 .xf-enter-from,.xf-leave-to{opacity:0}
 .fchip{display:inline-flex;align-items:center;gap:3px;height:16px;padding:0 5px;border-radius:5px;font-weight:550;font-size:10.5px;line-height:16px;color:var(--muted);background:color-mix(in srgb,var(--ink) 7%,transparent);white-space:nowrap}
@@ -249,20 +268,33 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fno{margin-right:6px;font:500 11.5px/18px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
 .fx{animation:ac-in .3s ease}
 @keyframes ac-in{from{opacity:0}to{opacity:1}}
-/* context: the card's bottom edge fills in the agent's colour (amber from 80%); the figure sits top right */
+/* context: the card's bottom edge fills in the agent's colour (amber from 80%); the figure sits in the bottom corners */
 .fbar{position:absolute;left:0;right:0;bottom:0;height:16px;border-radius:0 0 16px 16px;overflow:hidden;pointer-events:none;z-index:1}
 .fbar::before,.fbar i{content:"";position:absolute;left:0;right:0;bottom:0;height:3px}
 .fbar::before{background:var(--trk)}
 .fbar i{border-radius:0 2px 2px 0;background:var(--ac);transform-origin:0 50%;transition:transform .7s cubic-bezier(.23,1,.32,1)}
 .fbar.hi i{background:var(--warn)}
-.fbn{flex:none;font:500 11.5px/18px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
-.fbn b{font-weight:500}
-.fbn.hi b{color:var(--warn)}
+/* the context figure: two minimal labels on the bar, in the card's bottom padding (no row of its own) */
+/* owner (Telegram, 6 Dec): 4 px clear above the bar, 6 px clear below the last row; the card grows to make room */
+.fcard.ctxl{padding-bottom:24px}
+.fcl,.fcr{position:absolute;bottom:7px;z-index:1;pointer-events:none;font:500 10px/10px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.fcl{left:14px}
+.fcr{right:14px}
+.fcl.hi .fctx{color:var(--warn)}
 /* plan progress: thin beads; the bead in work shimmers while the agent works */
 .fcard :deep(.tr-segs:not(.none)){height:3px;gap:3px}
 .fcard :deep(.tr-seg){border-radius:2px}
 .fcard.s-working :deep(.tr-seg.cur .sw){animation:ac-shim 2.3s cubic-bezier(.65,0,.35,1) infinite}
 @keyframes ac-shim{0%{opacity:.9;transform:translateX(-100%)}60%,100%{opacity:0;transform:translateX(260%)}}
+/* the foot: cost · time on the left (a fixed width, so a rolling figure never moves the line), tools, then the reports and their arrow */
+.fft{position:relative;z-index:1;display:flex;align-items:center;gap:10px;min-height:20px;font-size:12px;line-height:20px}
+.fcost{flex:none;min-width:12ch;font:500 12px/20px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);white-space:pre}
+.ftl{display:inline-flex;align-items:center;gap:6px;margin-left:auto;color:var(--muted)}
+.fkid{margin:0 -4px 0 auto}
+.ftl + .fkid{margin-left:0}
+/* running: the state word and the cost carry a band of light (paint only, no size change) */
+.shim{-webkit-mask:linear-gradient(100deg,rgba(0,0,0,.5) 36%,#000 50%,rgba(0,0,0,.5) 64%) 100% 0/250% 100% no-repeat;mask:linear-gradient(100deg,rgba(0,0,0,.5) 36%,#000 50%,rgba(0,0,0,.5) 64%) 100% 0/250% 100% no-repeat;animation:ac-text 2.2s linear infinite}
+@keyframes ac-text{to{-webkit-mask-position:0 0;mask-position:0 0}}
 /* background work */
 /* actions */
 .acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-top:auto;padding-top:2px}
@@ -280,10 +312,10 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard::before,.fcard::after{bottom:calc(-2px - var(--mgrow,0px))}
 .fcard[data-short]{clip-path:inset(-60px -60px calc(0px - var(--mgrow) - 3px) -60px)}
 @media (prefers-reduced-motion:reduce){
-  .faura,.fx,.frip,.fsh::before{animation:none!important}
+  .faura,.fx,.frip,.fsh::before,.shim,.fspin.turn{animation:none!important}
+  .shim{-webkit-mask:none;mask:none}
   .frip{display:none}
   .fcard.s-working :deep(.tr-seg.cur .sw){animation:none}
-  .roll-enter-from,.roll-leave-to{transform:none}
   .fbar i{transition:none}
 }
 </style>

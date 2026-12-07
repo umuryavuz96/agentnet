@@ -89,8 +89,8 @@ describe("schemas and generation", () => {
     const withRoute = new Set(Object.keys(ROUTES));
     for (const n of registered) expect(withRoute.has(n) || n === "capabilities", `tool ${n} has no route`).toBe(true);
   });
-  /** Agent routes that are not tools: plugin plumbing, the web panel's own calls and admin routes. A route not here and not behind a tool fails. */
-  const INTERNAL = new Set(["hello", "bye", "poll", "ack", "owner-drop", "mcp", "links", "tool-image", "events", "bg", "activity", "gate", "permission", "trail", "refs", "source-read", "pick", "agent-lines", "agent", "works", "steps", "teams", "tasks", "adopt", "owner-items", "agents", "self-upgrade", "upgrade-proof", "review", "plan", "jobs", "events"]);
+  /** Agent routes that are not tools: plugin plumbing, the CLI (context, goals), the web panel's own calls and admin routes. A route not here and not behind a tool fails. */
+  const INTERNAL = new Set(["hello", "bye", "poll", "ack", "owner-drop", "mcp", "links", "tool-image", "artifacts", "events", "bg", "activity", "gate", "permission", "trail", "refs", "source-read", "pick", "agent-lines", "agent", "works", "steps", "teams", "tasks", "adopt", "owner-items", "agents", "review", "plan", "jobs", "events", "context", "goals"]);
   test("every route in agentPath is behind a tool or on the internal list", async () => {
     const { agentPath } = await import("../net/routes");
     const src = agentPath.toString(), body = /\\\/agentnet\\\/\(([\s\S]*)\)\$\//.exec(src)?.[1] ?? "";

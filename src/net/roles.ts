@@ -12,7 +12,7 @@ export const SCAN_AGENT = "setup-scan";
 
 export interface Roles { director: boolean; protected: boolean; singleton: boolean; standing: boolean; scan: boolean }
 type Flag = boolean | number | null | undefined;
-export interface HasRoles { director?: Flag; protected?: Flag; singleton?: Flag; scan?: Flag }
+export interface HasRoles { director?: Flag; protected?: Flag; singleton?: Flag; scan?: Flag; lead?: Flag }
 
 const DEFAULTS: Record<string, Partial<Roles>> = {
   [DIRECTOR_NAME]: { director: true, protected: true, singleton: true, standing: true },
@@ -29,6 +29,8 @@ export const isDirector = (a: HasRoles | null | undefined): boolean => !!a?.dire
 export const isProtected = (a: HasRoles | null | undefined): boolean => !!a?.protected;
 export const isSingleton = (a: HasRoles | null | undefined): boolean => !!a?.singleton;
 export const isScan = (a: HasRoles | null | undefined): boolean => !!a?.scan;
+/** A product lead or a lead copy (lead-layer spec 2): it spawns and grades members for the work its open job holds. */
+export const isLead = (a: HasRoles | null | undefined): boolean => !!a?.lead;
 
 /** The director's fold: the live one first, else the last one seen. Null when no director ever joined. */
 export function director(rows: Snapshot[] = all()): Snapshot | null {

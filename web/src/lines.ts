@@ -5,7 +5,6 @@ import type { IconName } from "./ui/icons";
 export type LineStatus = "active" | "probation" | "retired";
 export interface LineRow { line: string; role: string; status: LineStatus; current: number; baseline: number | null; parent: string | null; jobs: number; lastReward: number | null; lastPick: number | null }
 export interface LinesList { on?: boolean; lines: LineRow[] }
-export interface VersionView { version: number; parentVersion: number; gen: number; status: "pending" | "kept" | "reverted"; text: string; scope: string; check: Record<string, unknown>; reward: number | null; adherence: boolean | null; baseline: number | null; lesson: string | null; created: number; settledAt: number | null }
 export interface SeriesPoint { gen: number; job: number; at: number; reward: number; baseline: number | null }
 export interface PickView { id: number; ts: number; chosen: string | null; prob: number | null; p: number | null; fallback: boolean; candidates: { line: string; n: number; mean: number | null; p?: number }[] }
 export interface Proposal {
@@ -16,7 +15,7 @@ export interface Proposal {
 export interface LineDetail {
   name: string; root: boolean;
   line: { current: number; baseline: number | null; status: LineStatus; parent: string | null; role: string; created: number; parentVersion?: number; history?: { at: number; from: LineStatus; to: LineStatus; reason: string }[] };
-  versions: VersionView[]; baselineSeries: SeriesPoint[]; picks: PickView[]; proposals?: Proposal[];
+  baselineSeries: SeriesPoint[]; picks: PickView[]; proposals?: Proposal[];
 }
 
 /** Status is told by an icon and a word, never by colour alone. */
@@ -24,11 +23,6 @@ export const STATUS: Record<LineStatus, { icon: IconName; label: string }> = {
   active: { icon: "circle-check", label: "Active" },
   probation: { icon: "triangle-alert", label: "Probation" },
   retired: { icon: "circle-stop", label: "Retired" },
-};
-export const VSTATUS: Record<VersionView["status"], { icon: IconName; label: string }> = {
-  kept: { icon: "check", label: "Kept" },
-  reverted: { icon: "rotate-ccw", label: "Reverted" },
-  pending: { icon: "clock", label: "Running" },
 };
 export const PSTATUS: Record<Proposal["status"], { icon: IconName; label: string }> = {
   pending: { icon: "clock", label: "Waiting" },
@@ -61,17 +55,6 @@ export function agoMs(t: number | null | undefined, now = Date.now()): string {
   if (a < 129600) return `${Math.round(a / 3600)} h ago`;
   return `${Math.round(a / 86400)} d ago`;
 }
-/** The upgrade's check, as a person reads it. */
-export function checkText(c: Record<string, unknown> | null | undefined): string {
-  if (!c) return "";
-  if (typeof c.tool === "string") return `${c.tool} call containing "${String(c.command_includes ?? "")}"${c.output_includes ? `, output has "${String(c.output_includes)}"` : ""}`;
-  if (typeof c.file_glob === "string") return `a file matching ${c.file_glob}`;
-  if (typeof c.commit_msg_includes === "string") return `a commit message with "${c.commit_msg_includes}"`;
-  if (c.judgment) return "the agent's own word (judgment)";
-  return JSON.stringify(c);
-}
-export const SCOPE: Record<string, string> = { every_step: "every step", before_report: "before the report" };
-
 export interface ChartGeom { w: number; h: number; x0: number; x1: number; y0: number; y1: number; xs: number[]; yOf: (v: number) => number; path: string; ticks: number[] }
 /** Geometry for the baseline chart: x by job order, y on the fixed 1-5 reward scale (never auto-scaled, so lines compare). */
 export function chartGeom(series: SeriesPoint[], w: number, h: number, pad = { l: 28, r: 12, t: 10, b: 22 }): ChartGeom {

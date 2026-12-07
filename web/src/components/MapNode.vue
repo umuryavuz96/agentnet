@@ -5,6 +5,7 @@
 import { computed, inject } from "vue";
 import AgentCard from "./AgentCard.vue";
 import MapTray from "./MapTray.vue";
+import FoldKey from "./FoldKey.vue";
 import Globe from "../next/pagekit/Globe.vue";
 import Icon from "../ui/Icon.vue";
 import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
@@ -23,6 +24,8 @@ const lead = computed(() => !!person.value?.lead);
 const sel = computed(() => m.selected() === props.id);
 const hot = computed(() => m.hotId.value === props.id);
 const near = computed(() => !hot.value && m.hotKeys.value.has(props.id));
+const kids = computed(() => m.kidsOf(props.id));
+const folded = computed(() => m.foldedOf(props.id));
 const hadRoot = computed(() => m.hadRoot());
 const stopped = computed(() => m.stopped());
 const last = computed<{ dir: string | null; at: number } | null>((prev) => same(prev, m.last() ?? null));
@@ -45,13 +48,13 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 <template>
   <!-- a team's field: a faint area in its colour that shows on hover and when picked -->
   <div v-if="kind === 'field'" :class="['frg', { open: rg === 'open', sel: picked, lit }]" :data-r="rg" :style="{ '--th': hue, ...size }" @click="m.pickTeam(rg)" />
-  <button v-else-if="kind === 'team' && head" type="button" :class="['frg-h', { open: rg === 'open' }]" :style="{ '--th': hue }" :disabled="rg === 'open'" :aria-pressed="picked ? 'true' : 'false'" :aria-label="rg === 'open' ? undefined : `Team ${head.title}: open team`" @click.stop="m.pickTeam(rg)" @pointerenter="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, true)" @pointerleave="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span class="sr-only">{{ head.title }}</span><span v-for="(w, i) in head.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><template v-if="head.working"><em>{{ head.working }} working</em></template>{{ head.n }} {{ head.n === 1 ? "agent" : "agents" }}</span><span v-if="head.goal" class="fgoal" :title="head.goal">{{ head.goal }}</span></button>
+  <div v-else-if="kind === 'team' && head" :class="['frg-h', { open: rg === 'open' }]" :style="{ '--th': hue }" role="button" :tabindex="rg === 'open' ? -1 : 0" :aria-disabled="rg === 'open' ? 'true' : undefined" :aria-pressed="picked ? 'true' : 'false'" :aria-label="rg === 'open' ? undefined : `Team ${head.title}: open team`" @click.stop="rg !== 'open' && m.pickTeam(rg)" @keydown.enter.self.prevent="m.pickTeam(rg)" @keydown.space.self.prevent="m.pickTeam(rg)" @pointerenter="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, true)" @pointerleave="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span class="sr-only">{{ head.title }}</span><span v-for="(w, i) in head.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><template v-if="head.working"><em>{{ head.working }} working</em></template>{{ head.n }} {{ head.n === 1 ? "agent" : "agents" }}</span><FoldKey v-if="kids && rg !== 'open'" :n="kids" :folded="folded" noun="member" @fold="m.fold(id)" /><span v-if="head.goal" class="fgoal" :title="head.goal">{{ head.goal }}</span></div>
   <!-- the director: running, or (while other agents run without it) not running with Resume / Start fresh -->
   <!-- the card, and its background work to its right: the node reserves the tray's width (AgentnetFiberMap), so the card never resizes -->
   <div v-else-if="kind === 'dir' || (kind === 'card' && name)" class="cardwrap" :style="reserve ? { paddingRight: reserve + 'px' } : undefined">
-    <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :sel="sel" :hot="hot" :near="near"
-      @pick="m.pick(id)" @details="m.details(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
-    <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :sel="sel" :hot="hot" :near="near" @pick="m.pick(id)" @details="m.details(id)" @hover="(on, el) => m.onHover(id, on, el)" />
+    <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded"
+      @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
+    <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
     <MapTray v-if="row?.bg?.length" :agent="name ?? 'root'" :id="id" :bg="row.bg" />
   </div>
   <div v-else-if="kind === 'quiet' && quiet.length" class="fquiet" :data-q="id"><div class="fqh"><span>{{ quiet.length }} quiet</span></div><div v-for="q in quiet" :key="q.id" class="fqr"><Globe :name="q.name" :size="14" /><button type="button" @click="m.pick(q.id)">{{ q.name }}</button><span>{{ q.done ? "All done" : "No task list" }}</span></div></div>
@@ -66,12 +69,14 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 .frg.sel::before{opacity:1;box-shadow:inset 0 0 0 1.5px var(--sel)}
 .frg.open{cursor:default}
 .frg.open::before{display:none}
-.frg-h{--tc:hsl(var(--th,0) var(--ts) var(--tl));position:relative;isolation:isolate;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:3px 8px;margin:0;width:var(--cw);box-sizing:border-box;padding:9px 14px 10px;border:0;border-radius:16px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.frg-h{--tc:hsl(var(--th,0) var(--ts) var(--tl));position:relative;isolation:isolate;display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:3px 8px;margin:0;width:var(--cw);box-sizing:border-box;padding:9px 14px 10px;border:0;border-radius:16px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 .frg-h.open{--tc:var(--fiber)}
 /* its surface is a layer that ends where the map draws its bottom edge (--mgrow), as an agent card's does */
 .frg-h::before{content:"";position:absolute;inset:0;bottom:calc(0px - var(--mgrow,0px));z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--tc) 12%,var(--cd));box-shadow:0 0 0 .75px color-mix(in srgb,var(--tc) 22%,var(--cdl)),var(--nd)}
 .frg-h[data-short]{clip-path:inset(-60px -60px calc(0px - var(--mgrow) - 3px) -60px)}
-.frg-h:disabled{cursor:default}
+.frg-h[aria-disabled]{cursor:default}
+/* the fold key sits on the name row, after the count, as on an agent card's foot */
+.frg-h .fkid{margin:-2px -6px -2px 0}
 .frg-h:focus-visible{outline:2px solid var(--sel);outline-offset:3px}
 .fti{color:var(--tc)}
 .ftn{min-width:0;font-weight:600;font-size:14px;line-height:18px;overflow-wrap:anywhere}

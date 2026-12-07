@@ -45,7 +45,7 @@ export interface AgentRow {
   tasks: Task[];
   /** Every job of this agent, oldest first; the last one is the current job. Absent on agents folded before jobs existed: read `tasks`. */
   jobs?: Job[]; asks?: Ask[];
-  context: { tokens: number; window: number; pct: number } | null; cost: number | null;
+  context: { tokens: number; window: number; pct: number; parts?: { id: string; name: string; tokens: number }[] } | null; cost: number | null;
   lastMsg: { dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null;
   doing: string | null; seq: number; progressPct?: number | null;
   /** What "done" looks like for this agent (the outcome, not the job); absent on agents spawned before the rule. */
@@ -55,6 +55,8 @@ export interface AgentRow {
   plugin?: string | null; pluginStale?: boolean;
   turn?: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns?: number;
   lastTool?: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
+  /** The last distinct tools it finished, newest last (server fold of its stored events). */
+  recentTools?: string[];
   weekly?: { pct: number; resetsAt: string | null } | null;
   /** The auto-compact window this agent was spawned with, in tokens; absent for root and older agents (they keep the model window). */
   compactWindow?: number | null;
@@ -101,7 +103,7 @@ export async function answerCheck(id: number, option: string, note: string, own 
   } catch (e) { return (e as Error).message; }
 }
 
-/** The map holds the 2 s clock while its camera moves, so a timer's text is not repainted in the middle of a pan. */
+/** The one shared clock (net.now, a tick a second, so a running time shows its seconds: owner 11928). The map holds it while its camera moves, so a timer's text is not repainted in the middle of a pan. */
 export const clock = { heldUntil: 0 };
 
 const STALE_MS = 2 * 15_000 + 2_000; // two missed pings (ping every 15 s) plus a little slack
@@ -212,7 +214,7 @@ document.addEventListener("visibilitychange", onVisibility);
 
 /** Ref-counted: the first view to mount opens the stream, the last one to unmount closes it. */
 export function useAgentnet() {
-  if (users++ === 0) { if (!document.hidden) open(); tick = setInterval(() => { if (Date.now() >= clock.heldUntil) net.now = Date.now(); }, 2_000); }
+  if (users++ === 0) { if (!document.hidden) open(); tick = setInterval(() => { if (Date.now() >= clock.heldUntil) net.now = Date.now(); }, 1_000); }
   return () => { if (--users === 0) { close(); clearInterval(tick); } };
 }
 
@@ -315,8 +317,11 @@ export function useAgentHooks() {
 // ---------- usage per agent (GET /agentnet/usage): who spent the tokens in the 5-hour and weekly windows ----------
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number }
 export interface UsageAgent { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
-export interface UsageWindow { since: number; kind: string; accountPct: number | null; resetsAt: string | null }
-export interface UsageData { at: number; windows: { fiveHour: UsageWindow; weekly: UsageWindow }; account?: { readAt: number | null; reason: string | null }; agents: UsageAgent[] }
+export interface UsageWindow { since: number; kind: string; accountPct: number | null; resetsAt: string | null; /** false: the plan has no such window (5-hour on some plans) */ inPlan?: boolean }
+/** One model in a usage window (src/net/usage.ts ModelUse): tokens, turns and list-price dollars per part. */
+export interface ModelUse { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; turns: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null }
+export interface ModelWindow { models: ModelUse[]; prev: { cost: number | null; tokens: number; turns: number } | null }
+export interface UsageData { at: number; windows: { fiveHour: UsageWindow; weekly: UsageWindow }; account?: { readAt: number | null; reason: string | null }; agents: UsageAgent[]; models?: { weekly: ModelWindow; fiveHour: ModelWindow } }
 export const usage = reactive({ data: null as UsageData | null, err: "" });
 /** Work the agent did itself: input plus output tokens. Cache reads are re-reads of the same context and would drown everything else. */
 export const worked = (t: Tokens) => t.input + t.output;

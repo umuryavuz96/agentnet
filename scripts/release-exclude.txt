@@ -9,3 +9,6 @@ docs/council
 docs/design-refs
 docs/TEAM-*
 docs/UPDATE-SPEC.md
+docs/plans/hierarchy-2026-12-06.md
+docs/plans/lead-layer-spec-2026-12-06.md
+docs/plans/work-id-spec-2026-12-06.md

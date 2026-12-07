@@ -25,15 +25,13 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `work_draft` | sidekick | worker, director, scan | start | 0.8.0 | Open or change a Sidekick work beside the chat: tickets, text, list, table, review; link designs and a plan. |
 | `work_plan` | sidekick | worker, director, scan | deferred | 0.8.0 | Before coding a tracked work, send your plan as a graph: types to add, change or keep, calls between them, flows. |
 | `capabilities` | admin | worker, director, scan | start | 0.8.8 | List what agentnet can do and when to use each tool: search by words, group or id. |
-| `self_upgrade` | admin | worker, director, scan | start | 0.8.0 | Propose your one upgrade for this job: a rule you will follow and a check the hooks can see. |
-| `upgrade_proof` | admin | worker, director, scan | start | 0.8.0 | Say how you followed a judgment-check upgrade this time, one line. It counts half; two are needed. |
 | `propose_skill` | admin | worker, director, scan | deferred | 0.8.0 | Propose a skill for your line: name, summary and files [{path, content}], 64 KB in total. |
 | `propose_rule` | admin | worker, director, scan | deferred | 0.8.0 | Propose a rule (20-300 chars). target line: for your own line; target house: for every agent, the owner decides. |
 | `list_agents` | agents | director | start | 0.8.0 | Root: one compact row per agent (name, life, state, model, boss, goal, doing, cost), newest first. |
 | `get_status` | agents | director | start | 0.8.0 | Root: one live agent's whole status snapshot and its last events (at most 50). |
-| `spawn` | agents | director | start | 0.8.0 | Root: create a new agent and start it. Picks model, effort and persona when not given. |
+| `spawn` | agents | director, lead | start | 0.8.0 | Root, or a lead for a ticket of its own work: create a new agent and start it. Picks model, effort and persona. |
 | `plan_spawn` | agents | director | start | 0.8.0 | Root: where a new agent would land (name, boss, team, model, effort, persona), with no side effects. |
-| `grade` | agents | director | start | 0.8.0 | Root: grade a closed job of an agent (1-5) for its scorecard. |
+| `grade` | agents | director, lead | start | 0.8.0 | Root, or a lead for its own members: grade a closed job of an agent (1-5) for its scorecard. |
 | `despawn` | agents | director | start | 0.8.0 | Root: retire an agent (token revoked, session closed). |
 | `review_list` | agents | director | start | 0.8.0 | Root: the auto grades waiting for review. A done report gives a provisional grade. |
 | `confirm` | agents | director | start | 0.8.0 | Root: accept an agent's auto grade as your own; it leaves the review list. |
@@ -41,6 +39,7 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `list_checks` | owner | director | deferred | 0.8.0 | Root: owner checks (question, options, state pending/answered, answer). Default pending only, 25 per call. |
 | `owner_goals` | owner | director | deferred | 0.8.0 | Root: the owner's goals (messages that ask for work) with items, links and proof. 8 per call. |
 | `owner_goal_link` | owner | director | deferred | 0.8.0 | Root: link an agent's current job to owner goal G<n>; its plan steps become the goal's items. |
+| `ticket_split` | owner | director, lead | deferred | 0.8.0 | Root, or a lead for its own work: split work G<n> into child tickets, each with a check line and an optional sub-team. |
 | `owner_goal_drop` | owner | director | deferred | 0.8.0 | Root: drop an owner goal that is not work or no longer wanted. |
 | `owner_item_link` | owner | director | deferred | 0.8.0 | Root: point an item of the owner's own list at a step of an agent's current job. |
 | `owner_item_done` | owner | director | deferred | 0.8.0 | Root: close an item root did itself, with proof that checks out. |

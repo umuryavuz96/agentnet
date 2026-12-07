@@ -1,5 +1,62 @@
 # Changelog
 
+## Unreleased
+
+**Works and Sidekick**
+
+- One id per work. Every work carries its goal id, `G<n>`. Old `W<n>` links go to the same work.
+- Each work has one Sidekick panel with tabs: Work, Status, Screens, Code, Files, Tests, Reviews and Drafts. The tabs come from one list. A tab with nothing in it stays hidden. The panel updates live, with no reload.
+- One commit shows as one row, also when two jobs cite it.
+- Screens are grouped by page. Each shot of the same page is a new version, and a picker shows the older ones. The manual has a new section, "Sidekick: showing your work", and `docs/sidekick-standard.md` gives the long form.
+- The plugin finds the commits, files, test runs and shots an agent makes and ties each one to its work at once.
+- The Objects tab shows a screen next to the backend fields behind each element.
+- Reviews open in the Sidekick too.
+
+**Goals**
+
+- The owner's messages are goals with a title and a description that a small model writes. A new message joins the goal it belongs to. Related goals are linked.
+- A goal closes by itself when its jobs are done.
+- `agentnet context G<n>` prints the owner's words, the decisions, the features, the designs and the jobs of a goal. A new agent runs it first.
+- `agentnet metrics works` shows numbers per work, read from a new log of work events.
+
+**Leads**
+
+- Teams can have one level of sub-teams: a top lead, sub-team leads and members. The lead types and who may spawn whom live in `config/hierarchy.example.json`. Copy it to `$AGENTNET_HOME/config/hierarchy.json` to change it.
+- A lead splits its work into tickets. Each ticket is a child work with its own `G<n>`.
+- An agent can run as copies, named `<name>-c<k>`. A copy gets its own git worktree only on a conflict.
+- `agentnet goal assign G<n> <lead>` gives a work to a lead. When root spawns a member for a lead's work, it warns by default. Set `leads.root_rule` to `refuse` to stop it.
+- `agentnet metrics leads` prints the lead layer's weekly line.
+
+**Reviews**
+
+- A new Reviews page: a queue of pull request reviews that agents prepared, the findings on the diff lines, a verdict, and a held post that you can undo.
+
+**Library**
+
+- A new Library page with skills and stored prompts. Type `$` in the composer to pick one.
+
+**Usage and context**
+
+- The usage page splits the cost by model.
+- Agent cost and context come live from the transcript.
+- The composer has a context ring. Its popover shows what fills the context.
+
+**Map and agent cards**
+
+- Agent cards show the model under the name, a ring spinner while they work, the cost and the running time in seconds.
+- A tap centres the card. Team cards fold.
+- Reports move up to the next boss when their boss finishes.
+
+**Local instructions**
+
+- Put `*.md` files in `$AGENTNET_HOME/local/` to add text for this machine only to every agent's instructions. Without the folder nothing changes.
+
+**Upgrade notes**
+
+- New tables and columns are added when the service starts. You do not need to do anything for that.
+- Old works and old data do not move by themselves. To give them their `G<n>` and fill the new panels and metrics, run these once, in this order. Each one is a dry run first; add `--apply` to commit:
+  `bun scripts/one-id-migrate.ts`, `bun scripts/work-artifacts-backfill.ts`, `bun scripts/work-events-backfill.ts`.
+
 ## 0.8.9
 
 **Routing**
