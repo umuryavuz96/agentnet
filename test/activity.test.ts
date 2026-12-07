@@ -187,3 +187,23 @@ describe("the map card shows a taken prompt's hook from its delivery (G568 round
     clearActivity("act-6");
   });
 });
+
+describe("the plugin's prompt hook span does not end the map card's taken line (G576)", () => {
+  // the span lives 300-500 ms: the card fell back to it and went empty when it ended
+  const map = (turnAt: number | null = null) => mapHookOf("act-7", null, null, () => "", () => HOOKS, turnAt);
+  test("with the span, and after it, the line stands from the delivery until the turn", () => {
+    promptTaken("act-7", 1_000);
+    setActivity("act-7", "b1", 1, [{ id: "hook:1", kind: "hook", event: "UserPromptSubmit", since: 1_200 }]);
+    expect(map()).toMatchObject({ live: { since: 1_000, turn: true } });
+    setActivity("act-7", "b1", 2, []);
+    expect(map()).toMatchObject({ live: { since: 1_000, turn: true } });
+    expect(map(1_500)).toBeNull();
+    clearActivity("act-7");
+  });
+  test("a tool span ends it", () => {
+    promptTaken("act-7", 1_000);
+    setActivity("act-7", "b1", 1, [{ id: "tool:1", kind: "tool", tool: "Bash", since: 1_300 }]);
+    expect(map()).toBeNull();
+    clearActivity("act-7");
+  });
+});

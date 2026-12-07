@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, emptyState, needsMore, runPending, queuedWhy, showWait } from "./view";
+import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, emptyState, needsMore, runPending, queuedWhy, showWait, pillSince } from "./view";
 import { directorState } from "../../director";
 directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 
@@ -27,6 +27,16 @@ describe("header words", () => {
   test("a message on its way says Working from its click until the service delivers (G568 round 2)", () => {
     expect(stateWord(agent(), 5_000, null, 1_000)).toEqual({ text: "Working", tone: "on", for: "4 s" });
     expect(stateWord(agent(), 5_000, null, null).text).toBe("Idle");
+  });
+  test("the pill holds Working from the click across the send's answer, until the activity or the row speaks (G576)", () => {
+    const row = (state: "sending" | "sent" | "shown" | "failed"): Row => ({ key: "o", at: 1_000, type: "owner", text: "hi", state, nonce: "n" });
+    for (const s of ["sending", "sent"] as const) expect(pillSince([row(s)], () => false)).toBe(1_000);
+    for (const s of ["shown", "failed"] as const) expect(pillSince([row(s)], () => false)).toBeNull();
+    expect(pillSince([row("sent")], () => true)).toBeNull();
+    // the model's step came before the row's "working": still Working
+    expect(stateWord(agent(), 5_000, { kind: "think", text: "Thinking", since: 4_000 }).text).toBe("Working");
+    // the turn ran and ended after the send: the send is not on its way any more
+    expect(stateWord(agent({ stateSince: 2_000 }), 5_000, null, 1_000).text).toBe("Idle");
   });
   test("a prompt hook runs before the turn starts: the state says Working, as the activity line says the hook (G567)", () => {
     const hook = { text: "Hook: Prompt triage", since: 1_000, hook: { event: "UserPromptSubmit", names: ["Prompt triage"] } };

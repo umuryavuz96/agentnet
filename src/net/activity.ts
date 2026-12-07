@@ -17,7 +17,7 @@ export interface HookLive { event: string; names: string[]; usualMs?: number; to
 /** `turn`: the line stands until the agent's turn starts (a taken prompt), so the page shows it at once. */
 export interface Line { kind: Span["kind"] | "send"; text: string; since: number; hook?: HookLive; turn?: true }
 /** What the map card says about hooks: one runs, or one said no. */
-export interface MapHook { live?: HookLive & { since: number }; block?: { name: string; reason: string; since: number } }
+export interface MapHook { live?: HookLive & { since: number; /** a taken prompt: said at once */ turn?: true }; block?: { name: string; reason: string; since: number } }
 /** A hook as it is matched and named. */
 export interface KnownHook { event: string; command: string; name: string; matcher?: string | null; avgMs?: number | null }
 
@@ -199,8 +199,9 @@ function namesNow(agent: string, span: Span, pid: number | null, project: string
 export function mapHookOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): MapHook | null {
   const spans = state.get(agent)?.spans ?? [];
   // a taken prompt: the same hook line the chat shows, from the delivery (G568 round 2); no configured hook, no map hook
-  const prompt = takenLine(agent, spans.filter((s) => s.kind !== "hook" || namesNow(agent, s, pid, project, ps, hooks).length), turnAt, project, hooks);
-  if (prompt) return prompt.hook ? { live: { ...prompt.hook, since: prompt.since } } : null;
+  // the plugin's own prompt hook span is part of it and does not end it (G576): the card holds the line until the turn
+  const prompt = takenLine(agent, spans.filter((s) => s.kind !== "hook" || (namesNow(agent, s, pid, project, ps, hooks).length && s.event !== "UserPromptSubmit")), turnAt, project, hooks);
+  if (prompt) return prompt.hook ? { live: { ...prompt.hook, since: prompt.since, turn: true } } : null;
   const run = spans.filter((s) => s.kind === "hook" && namesNow(agent, s, pid, project, ps, hooks).length).at(-1);
   if (run) {
     const line = lineOf([...spans.filter((s) => s.kind === "tool"), { ...run, since: Number.MAX_SAFE_INTEGER }], () => namesNow(agent, run, pid, project, ps, hooks));
