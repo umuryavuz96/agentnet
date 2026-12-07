@@ -1,5 +1,5 @@
 // G710: an owner's turn stop holds the agent until the owner types to it or presses Resume.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +29,8 @@ beforeEach(() => {
   rt.createAgent({ name: "lead-1", boss: "root", job: "t", by: "test" });
   rt.createAgent({ name: "ctl-agent", boss: "lead-1", job: "t", by: "test" });
 });
+
+afterAll(() => op.ownerReset()); // bun runs all test files in one process
 
 const row = (n: string) => rt.byName(n)!;
 const snap = () => st.get(row("ctl-agent").id)!;
