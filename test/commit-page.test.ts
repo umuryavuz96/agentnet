@@ -104,3 +104,23 @@ test("a bad work ref is 404; a work with nothing is an empty list", async () => 
   expect((await app.request("/api/v1/agentnet/work-commits/7")).status).toBe(404);
   expect((await get("work-commits/G999")).body).toEqual({ commits: [] });
 });
+test("secrets are hidden in the diff, the message and the work's list; the diff keeps its lines", async () => {
+  git("checkout", "-q", "main"); git("checkout", "-qb", "work/G11");
+  const fake = `sk-ant-api03-${"FAKEfake0123".repeat(4)}`, keyBody = "onlylowercaselettersinthiskeyline";
+  const sha = commit("s.txt", `const k = "${fake}";\n-----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY-----\npassword:\nafter\n`, `feat: use ${fake}`);
+  index(11, sha);
+  const r = await one(sha), rows = await list(11);
+  git("checkout", "-q", "main");
+  expect(r.status).toBe(200);
+  expect(rows.map((x) => x.sha)).toContain(sha);
+  for (const answer of [r.body, rows]) { expect(JSON.stringify(answer)).not.toContain("FAKEfake"); expect(JSON.stringify(answer)).not.toContain(keyBody); }
+  expect(r.body.subject).toContain("•••");
+  expect(r.body.diff).toContain("•••");
+  expect(r.body.diff).toContain("\n+password:\n+after\n");
+});
+test("a very long line is hidden unread, so the filter cannot stall the service", async () => {
+  git("checkout", "-q", "main");
+  const sha = commit("long.txt", `${"a-".repeat(100_000)}\nshort\n`, "chore: one long line");
+  const r = await one(sha);
+  expect(r.body.diff).toContain("+••• long line hidden\n+short\n");
+}, 5_000);

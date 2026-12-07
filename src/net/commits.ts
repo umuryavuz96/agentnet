@@ -11,9 +11,23 @@ import { problem, type Env } from "../core/http";
 import { ensureArtifactSchema } from "./artifacts/bind";
 import { canonicalRepo } from "./artifacts/kinds";
 import { GIT, REF_ID, realRun, refResolver } from "./chatRefs";
+import { redactText } from "./feed";
 
-const DIFF_MAX = 300_000, LOG_MAX = 32 * 1024 * 1024, REPOS_MS = 30_000;
+const DIFF_MAX = 300_000, LINE_MAX = 5_000, LOG_MAX = 32 * 1024 * 1024, REPOS_MS = 30_000;
 const git = async (repo: string, args: string[], max?: number) => await realRun([...GIT, ...args], repo, max);
+
+/** The feed's secret filter, one line at a time: a match never takes the next line's +/- mark with it. A private key is
+ * many lines, so its whole block is hidden here (to its END line, or to the next file or hunk). The filter's time grows with
+ * the square of a line's length (minutes for one 200 000 character line), so a longer line is hidden unread. */
+function redactDiff(diff: string): string {
+  let key = false;
+  return diff.split("\n").map((l) => {
+    if (/^(diff --git |@@)/.test(l)) key = false;
+    if (key) { key = !/-----END [A-Z ]*PRIVATE KEY-----/.test(l); return key ? `${l.slice(0, 1)}•••` : l; }
+    key = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?!.*-----END )/.test(l);
+    return l.length > LINE_MAX ? `${l.slice(0, 1)}••• long line hidden` : redactText(l);
+  }).join("\n");
+}
 
 /** The address of a commit's page in the web app. */
 export const commitPath = (repo: string, sha: string) => `/#/commit?repo=${encodeURIComponent(repo)}&sha=${sha}`;
@@ -94,7 +108,7 @@ export async function workCommits(goal: number): Promise<WorkCommit[]> {
   for (const repo of new Set(rows.map((r) => r.repo))) {
     const main = await mainLine(repo);
     const add = (sha: string, c: { subject: string; time: number }, o: { branch: string; mergedAs: string | null }) => {
-      if (!found.has(sha)) found.set(sha, { repo, sha, subject: c.subject, ...o, path: commitPath(repo, sha), time: c.time });
+      if (!found.has(sha)) found.set(sha, { repo, sha, subject: redactText(c.subject), ...o, path: commitPath(repo, sha), time: c.time });
     };
     for (const sha of main?.line ?? []) {
       const merge = main!.commits.get(sha)!, branch = mergedBranch(merge);
@@ -127,8 +141,10 @@ export function commitRoutes(api: Hono<Env>, resolve = refResolver()) {
       mainLine(repo).then((m) => origin(repo, m, full)),
       git(repo, ["show", "--format=", "-p", "--no-color", "--no-renames", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", full]),
     ]);
-    const text = shown.out.replace(/^\n+/, ""), truncated = text.length > DIFF_MAX;
-    return c.json({ ...ref.commit, repo, ...from, diff: truncated ? text.slice(0, text.lastIndexOf("\n", DIFF_MAX) + 1) : text, truncated }, 200, { "Cache-Control": "private, no-cache" });
+    // Cut twice, both at a line end, so no token is cut in half: first what the filter reads, then what it made longer.
+    const upTo = (t: string) => (t.length > DIFF_MAX ? t.slice(0, t.lastIndexOf("\n", DIFF_MAX) + 1) : t);
+    const text = shown.out.replace(/^\n+/, ""), diff = upTo(redactDiff(upTo(text))), truncated = text.length > DIFF_MAX;
+    return c.json({ ...ref.commit, subject: redactText(ref.commit.subject), body: redactText(ref.commit.body), repo, ...from, diff, truncated }, 200, { "Cache-Control": "private, no-cache" });
   });
   api.get("/agentnet/work-commits/:ref{[Gg][0-9]+}", async (c) =>
     c.json({ commits: await workCommits(Number(c.req.param("ref").slice(1))) }, 200, { "Cache-Control": "private, no-cache" }));
