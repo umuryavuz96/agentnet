@@ -222,6 +222,11 @@ describe("install-service", () => {
     const bad = await cli(["install-service", "--dry-run"], { AGENTNET_SERVICE_LABEL: "a b" });
     expect(bad.code).toBe(1); expect(bad.err).toContain("may only contain");
   });
+  test("plist env keeps BUN_JSC_sampleInterval=10000 (G646 loop sampler)", async () => {
+    if (!mac) return;
+    const r = await cli(["install-service", "--dry-run"]);
+    expect(r.out).toMatch(/<key>BUN_JSC_sampleInterval<\/key>\s*<string>10000<\/string>/);
+  });
   test("ampersand in AGENTNET_HOME still lints", async () => {
     if (!mac) return;
     const home = join(tmp("an-"), "a&b");
