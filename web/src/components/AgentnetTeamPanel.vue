@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "../ui/Icon.vue";
 import AgentnetCrewRows from "./AgentnetCrewRows.vue";
 import TrailLine from "./TrailLine.vue";
+import TreeList from "./TreeList.vue";
 import { net, humanDoing, type TeamTask, type TeamMsg, type Team } from "../net";
 import { isDirectorName } from "../director";
 import { brk } from "../crewTree";
@@ -69,6 +70,14 @@ const plans = computed(() => members.value.map((m) => {
   const line = !r ? { no: "", text: "Not running" } : l && "no" in l ? l : { no: "", text: l ? endedText(l, short(net.now - l.ended.closedAt!)) : humanDoing(r.doing) ?? (v?.n ? v.word : "") };
   return { ...m, dot: dotOf(r), has: !!v?.n, line, asks: asks.length, oldest: asks.length ? Math.min(...asks.map((k) => k.at)) : 0, hasJobs: !!r?.jobs, jobId: r?.jobs?.at(-1)?.id ?? 0, jobs: r?.jobs?.length ?? 0 };
 }));
+// members sit under the lead (the list is sorted lead first)
+type PlanNode = (typeof plans.value)[number] & { kids: PlanNode[] };
+const planTree = computed(() => {
+  const rows: PlanNode[] = plans.value.map((m) => ({ ...m, kids: [] })), top = rows.find((m) => m.lead);
+  if (!top) return rows;
+  top.kids = rows.filter((m) => m !== top);
+  return [top];
+});
 const openBoard = ref(false);
 
 // ---- phone: drag the sheet down by its header to close it ----
@@ -127,16 +136,16 @@ defineExpose({ el });
         <!-- Plans -->
         <div v-else key="plans" class="tp-pn" role="tabpanel">
           <div v-if="!plans.some((m) => m.has)" class="tp-empty"><b>No plans yet</b><p>A member's plan shows here once its brief is read in. The crew is on the People tab.</p></div>
-          <ul v-else class="tp-pl" aria-label="Member plans">
-            <li v-for="m in plans" :key="m.name" :class="{ sub: !m.lead && !!team?.lead }">
+          <TreeList v-else :items="planTree" label="Member plans">
+            <template #default="{ item: m }">
               <button type="button" class="tp-pr" :disabled="!m.row" :title="m.row ? `Opens ${m.name}, Trail tab` : undefined" @click="m.row && emit('select', m.row.id, 'trail')">
                 <span class="tp-pt"><i :class="['tp-dot', 's-' + m.dot]" aria-hidden="true" /><b class="tp-pnm">{{ brk(m.name) }}</b><span v-if="m.lead" class="tp-pchip">Lead</span><span :class="['tp-pw', 's-' + m.dot]">{{ m.row?.waitingOn || WORD[m.dot] || m.dot }}</span></span>
                 <span v-if="m.line.text" :class="['tp-pd', { mut: !m.line.no }]"><span v-if="m.line.no" class="tp-no tp-num">{{ m.line.no }}</span>{{ m.line.text }}</span>
                 <TrailLine v-if="m.row" :row="m.row" />
                 <span v-if="m.hasJobs" class="tp-pm"><span v-if="m.asks"><b class="tp-num">{{ m.asks }}</b> open {{ m.asks === 1 ? "ask" : "asks" }} · oldest {{ short(net.now - m.oldest) }}</span><span v-else>No open asks</span><span v-if="m.jobs > 1" class="tp-num">job {{ m.jobId }} of {{ m.jobs }}</span></span>
               </button>
-            </li>
-          </ul>
+            </template>
+          </TreeList>
           <section v-if="board.length" class="tp-fold">
             <button type="button" class="tp-fh" :aria-expanded="openBoard" aria-controls="tp-board" @click="openBoard = !openBoard"><span>Team board (retired)</span><span class="tp-hint tp-num">{{ board.length }} {{ board.length === 1 ? "task" : "tasks" }}, read only</span><Icon name="chevron-down" :size="16" class="tp-cv" /></button>
             <div id="tp-board" class="tp-fb" :class="{ 'is-open': openBoard }" :inert="!openBoard || undefined"><div>
@@ -233,10 +242,7 @@ defineExpose({ el });
 .tp-send{flex:none;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:12px;background:var(--on);color:#06210f;cursor:pointer;transition:opacity .2s var(--ease),transform .2s var(--ease)}
 .tp-send:disabled{opacity:.35;cursor:default}
 .tp-err{margin:0;color:var(--bad);font-size:12.5px}
-/* plans: one row per member (the People row's box), reports indented under the lead */
-.tp-pl{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.tp-pl li.sub{margin-left:16px;position:relative}
-.tp-pl li.sub::before{content:"";position:absolute;left:-9px;top:0;bottom:50%;width:8px;border-left:1.5px solid color-mix(in srgb,var(--ink) 28%,transparent);border-bottom:1.5px solid color-mix(in srgb,var(--ink) 28%,transparent);border-radius:0 0 0 6px}
+/* plans: one row per member (the People row's box); TreeList indents reports under the lead */
 .tp-pr{display:grid;gap:6px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--ink) 3%,transparent);color:var(--ink);text-align:left;font:inherit;cursor:pointer;transition:background-color .2s var(--ease)}
 .tp-pr:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 7%,transparent)}
 .tp-pr:disabled{cursor:default;opacity:.6}

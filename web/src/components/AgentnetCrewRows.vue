@@ -5,18 +5,18 @@ import { computed, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, ctxView } from "../net";
 import { phrase } from "../trail";
-import { brk, buildCrew, type CrewNode } from "../crewTree";
+import { brk, buildCrew, splitCrew, type CrewNode } from "../crewTree";
 import ModelLabel from "./ModelLabel.vue";
+import TreeList from "./TreeList.vue";
 
 const props = defineProps<{ name: string; members: string[]; lead: string | null; archived?: boolean; bosses?: Record<string, string | null> }>();
 const emit = defineEmits<{ select: [id: string] }>();
 
 const rowOf = (n: string) => Object.values(net.agents).find((a) => a.name === n && a.life !== "gone") ?? Object.values(net.agents).find((a) => a.name === n) ?? null;
 const tree = computed(() => buildCrew(props.members, props.lead, rowOf, props.bosses));
-const isOff = (n: CrewNode) => n.state === "off" || n.state === "done";
-const flat = (t: CrewNode[], d = 0): { n: CrewNode; d: number }[] => t.flatMap((n) => (isOff(n) ? [] : [{ n, d }, ...flat(n.kids, d + 1)]));
-const liveRows = computed(() => flat(tree.value));
-const off = computed(() => { const o: CrewNode[] = []; const w = (t: CrewNode[]) => t.forEach((n) => { if (isOff(n)) o.push(n); w(n.kids); }); w(tree.value); return o; });
+const crew = computed(() => splitCrew(tree.value));
+const live = computed(() => crew.value.live);
+const off = computed(() => crew.value.off);
 const open = ref(false);
 const line = (n: CrewNode) => (!n.row ? "Not running" : n.state === "working" ? n.row.waitingOn || phrase(n.row.action ?? n.row.lastTool) || "Working" : n.state === "blocked" ? "Blocked" : n.state === "waiting" ? "Waiting for you" : "Idle");
 const usd = (n: number | null | undefined) => (n == null ? "" : "$" + n.toFixed(2));
@@ -25,13 +25,13 @@ const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting
 
 <template>
   <section class="cr" aria-label="People">
-    <div v-if="!liveRows.length" class="cr-empty">
+    <div v-if="!live.length" class="cr-empty">
       <Icon name="users" :size="20" />
       <b>No one from {{ name }} is running</b>
       <p>The team keeps its goal, channel and tasks. Add an agent to start it again; it joins with the goal above.</p>
     </div>
-    <ul v-else class="cr-l">
-      <li v-for="{ n, d } in liveRows" :key="n.name" :class="{ sub: d > 0 }" :style="{ '--d': d }">
+    <TreeList v-else :items="live">
+      <template #default="{ item: n }">
         <button type="button" class="cr-r" :disabled="!n.row" @click="n.row && emit('select', n.row.id)">
           <span class="cr-t">
             <i :class="['cr-dot', 's-' + n.state]" aria-hidden="true" />
@@ -47,11 +47,11 @@ const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting
             <span v-if="n.row?.cost != null" class="num">{{ usd(n.row.cost) }}</span>
           </span>
         </button>
-      </li>
-    </ul>
+      </template>
+    </TreeList>
     <div v-if="off.length" class="cr-off">
       <button type="button" class="cr-fold" :aria-expanded="open" @click="open = !open">
-        <Icon name="chevron-down" :size="15" :class="{ up: open }" /><b>{{ off.length }} {{ liveRows.length ? "not running" : "retired" }}</b><span>folded</span>
+        <Icon name="chevron-down" :size="15" :class="{ up: open }" /><b>{{ off.length }} {{ live.length ? "not running" : "retired" }}</b><span>folded</span>
       </button>
       <ul v-show="open" class="cr-chips"><li v-for="n in off" :key="n.name"><i class="cr-dot s-off" aria-hidden="true" />{{ n.name }}</li></ul>
     </div>
@@ -60,9 +60,6 @@ const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting
 
 <style scoped>
 .cr{display:grid;gap:12px}
-.cr-l{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.cr-l li.sub{margin-left:calc(var(--d) * 16px);position:relative}
-.cr-l li.sub::before{content:"";position:absolute;left:-9px;top:0;bottom:50%;width:8px;border-left:1.5px solid color-mix(in srgb,var(--ink) 28%,transparent);border-bottom:1.5px solid color-mix(in srgb,var(--ink) 28%,transparent);border-radius:0 0 0 6px}
 .cr-r{display:grid;gap:4px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--ink) 3%,transparent);color:var(--ink);text-align:left;font:inherit;cursor:pointer;transition:background-color .2s var(--ease)}
 .cr-r:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 7%,transparent)}
 .cr-r:focus-visible{outline:2px solid var(--on);outline-offset:1px}
