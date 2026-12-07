@@ -21,6 +21,8 @@ const sc = await import("../src/net/scores");
 const oa = await import("../src/net/ownerAsks");
 const ow = await import("../src/net/owned");
 const { launchArgs } = await import("../src/net/spawnLaunch");
+const { spawnLimit } = await import("../src/net/leads");
+const { hierarchyConfig } = await import("../src/net/hierarchy");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};
@@ -129,5 +131,29 @@ describe("merge and retire", () => {
   test("the next copy takes the lowest free k again", async () => {
     const j = await (await post("lead-a", "/spawn", copyBody("backend-61", t[4]!, { edits_code: false }))).json() as { name: string };
     expect(j.name).toBe("backend-61-c1");
+  });
+});
+
+describe("max_parallel", () => {
+  test("lead copies are not members: 9 copies + 3 builders leave room for a 4th member at 4; member copies count", () => {
+    const file = join(home, "hierarchy-g682.json"), old = process.env.AGENTNET_HIERARCHY_FILE;
+    writeFileSync(file, JSON.stringify({ ...hierarchyConfig(), leads: { max_parallel: 4, max_agents: 100, min_free_gb: 0 } }));
+    process.env.AGENTNET_HIERARCHY_FILE = file;
+    try {
+      const add = (name: string, i: Partial<SpawnInput> = {}) => rt.createAgent({ name, boss: "lead-b", job: "t", goal: "g", by: "root", ...i });
+      add("lead-b", { boss: "root", lead: true, product: join(repo, "b"), standing: true });
+      const limit = (mode = "normal") => spawnLimit(row("lead-b"), { freeGb: 100, mode })?.error ?? null;
+      for (let k = 1; k <= 9; k++) add(`lead-b-c${k}`, { lead: true, product: join(repo, "b"), copy_of: row("lead-b").id });
+      add("builder-1");
+      expect(limit("eco")).toBeNull(); // eco halves 4 to 2: 1 member
+      add("builder-2");
+      expect(limit("eco")).toContain("has 2 live members, the limit is 2 (halved in eco)");
+      add("builder-3");
+      expect(limit()).toBeNull(); // the 4th member passes
+      add("builder-1-c1", { copy_of: row("builder-1").id }); // a member copy has no limit of its own: it is a member
+      expect(limit()).toContain("has 4 live members, the limit is 4"); // the 5th is refused
+    } finally {
+      if (old == null) delete process.env.AGENTNET_HIERARCHY_FILE; else process.env.AGENTNET_HIERARCHY_FILE = old;
+    }
   });
 });
