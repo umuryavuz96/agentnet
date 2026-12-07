@@ -79,6 +79,8 @@ const SAME_NAMED = new Set<LinkKind>(["web", "page"]);
 export function linkChip(href: string, words: string, meta?: LinkMeta): string | null {
   const link = knownLink(href);
   if (!link) return null;
+  // the source has no such ticket: plain words, and a written address stays the plain link md.ts draws. linkStore asks again.
+  if (link.kind === "ticket" && meta?.missing && !meta.mcp) return isAddress(words) ? null : esc(words.trim() || link.id);
   const { kind, id, repo, logo } = link, said = linkTitle(words, link);
   const card = meta?.mcp ? meta : undefined;
   let name = link.name, title = said, fetch = "";

@@ -177,3 +177,35 @@ describe("a self-hosted tracker the service names", () => {
     expect(free.rows[0]).toEqual(["Assignee", "Unassigned"]);
   });
 });
+
+describe("a ticket the source does not have", () => {
+  const BASE = "https://example.atlassian.net/browse/", href = `${BASE}ABC-99999`;
+  const gone = (text: string, meta: object = { missing: true }) => mdParse(text, [], { ABC: BASE }, { of: () => meta, version: 1 });
+
+  test("a bare key, a marker and a markdown link are plain text", () => {
+    expect(gone("see ABC-99999 now")).toBe("<p>see ABC-99999 now</p>\n");
+    expect(gone("see :ticket[jira ABC-99999] now")).toBe("<p>see ABC-99999 now</p>\n");
+    expect(gone(`see :ticket[jira ABC-99999 ${href}] now`)).toBe("<p>see ABC-99999 now</p>\n");
+    expect(gone(`see [the <old> one](${href}) now`)).toBe("<p>see the &lt;old&gt; one now</p>\n");
+    expect(gone(`see ![the old one](${href}) now`)).toBe("<p>see the old one now</p>\n");
+  });
+  test("a written address stays a plain link", () => {
+    const html = gone(`see ${href}`);
+    expect(html).toContain(`<a href="${href}"`);
+    expect(html).not.toContain("cx-");
+    expect(html).not.toContain("data-");
+  });
+  test("a card from an MCP server wins over the miss", () => {
+    expect(gone("ABC-99999", { missing: true, mcp: true })).toContain("cx-ref");
+  });
+  test("a ticket made later becomes a chip again", async () => {
+    const at = `${BASE}ABC-99998`;
+    let t = 1_000, answer: object = { missing: true };
+    const timers: { fn: () => void; ms: number }[] = [];
+    await wantLink(at, "pm-1", (async () => answer) as never, () => t, (fn, ms) => { timers.push({ fn, ms }); });
+    expect(draw(`[later](${at})`)).toBe("<p>later</p>\n");
+    answer = { title: "Made now", mcp: true, freshMs: 60_000 };
+    const { fn, ms } = timers.shift()!; t += ms; fn(); await Bun.sleep(5);
+    expect(chip(draw(at))).toMatchObject({ name: "ABC-99998", title: "Made now" });
+  });
+});
