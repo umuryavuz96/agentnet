@@ -29,6 +29,8 @@ export const works = reactive({
   readAt: 0, behind: false,
   /** per work, per changed part ("items", "pictures", "graph", "content"): moves when that part changed, so an open view reads it again */
   rev: {} as Record<number, Record<string, number>>,
+  /** per work: moves when a list read finds a newer head than the page had (its `work` event never came), so every open view reads again */
+  missed: {} as Record<number, number>,
   /** works an agent opened while the panel showed something else (owner Q1): their header chip shows a "new" dot until opened */
   fresh: [] as number[],
   /** a reference chip asked for one Status line of a work: the list brings it into view and lights it; `n` makes the same ask count again */
@@ -38,7 +40,7 @@ export const works = reactive({
 });
 
 export function resetWorks() {
-  reading = null; works.enabled = null; works.list = []; works.byId = {}; works.content = {}; works.suggestions = []; works.usage = null; works.rev = {}; works.readAt = 0; works.behind = false;
+  reading = null; works.enabled = null; works.list = []; works.byId = {}; works.content = {}; works.suggestions = []; works.usage = null; works.rev = {}; works.missed = {}; works.readAt = 0; works.behind = false;
   works.fresh = []; works.line = null; works.cite = null; guessed.clear();
 }
 
@@ -52,14 +54,18 @@ export function loadWorks(get: Api = api): Promise<void> {
     try {
       const r = await get<WorksList>("v1/panel/works");
       works.list = r.works; if (r.suggestions) works.suggestions = r.suggestions;
-      if (r.heads) for (const h of r.heads) putHead(h);
+      if (r.heads) for (const h of r.heads) {
+        const had = works.byId[h.id]?.rev;
+        if (putHead(h) && had !== undefined && h.rev > had) works.missed[h.id] = (works.missed[h.id] ?? 0) + 1;
+      }
       works.enabled = true; works.readAt = Date.now(); works.behind = false;
     } catch { if (works.enabled === null) works.enabled = false; else works.behind = true; /* a later failed read keeps the last list */ }
   })().finally(() => { reading = null; }));
 }
 
-/** The stream is back (a `hello`): a list whose last read failed reads again. */
-onHello(() => { if (works.behind || works.enabled === false) void loadWorks(); });
+/** The stream is back (a `hello`). The server replays no `work` event of the gap (a hidden tab holds no stream, net.ts), so a page
+ *  that read the list reads it again. */
+onHello(() => { if (works.enabled !== null) void loadWorks(); });
 
 export async function loadUsage(get: Api = api): Promise<void> {
   try { works.usage = await get<Footer>("v1/panel/works/usage"); } catch { /* keeps the last number */ }
@@ -96,7 +102,7 @@ export const headerChips = (agent: string, since = 0): HeaderChip[] => chatHeads
 /** Tracked works a chat belongs to that are not done. */
 export const workChips = (agent: string): WorkView[] => (works.enabled ? works.list.filter((w) => w.state !== "done" && w.chats.some((c) => c.agent === agent)) : []);
 export const suggestionsOf = (agent: string): Suggestion[] => (works.enabled ? works.suggestions.filter((s) => s.agent === agent && s.state !== "yes") : []);
-export const revOf = (id: number, part: string): number => works.rev[id]?.[part] ?? 0;
+export const revOf = (id: number, part: string): number => (works.rev[id]?.[part] ?? 0) + (works.missed[id] ?? 0);
 
 /** Listeners for a work an agent just opened (web/src/works/panel.ts decides whether the panel goes to it). */
 const created = new Set<(h: WorkHead) => void>();

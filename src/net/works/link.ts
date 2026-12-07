@@ -153,7 +153,7 @@ export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK
   }
   // the Objects tab: each element of a frame mapped to the object field behind it; checked against the frames as they are now
   if (b.objects !== undefined) out.objects = linkObjects(w.id, b.objects, who.name);
-  out.tabs = tabsFor(sourcesFor(project)).map((t) => t.id);
+  out.tabs = tabsFor(sourcesFor(project), w.id).map((t) => t.id);
   out.next = out.design?.failed.length ? "Tell the owner which frames failed and why, in one line. Reply with one line, not the frame list." : "Reply with one line. Do not paste the frames or the plan.";
   return out;
 }

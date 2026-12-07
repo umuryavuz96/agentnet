@@ -119,3 +119,18 @@ describe("work_draft link", () => {
     expect(w.work.state).toBe("done");
   });
 });
+
+describe("a saved plan always has its Code tab (G578, AGENT-683)", () => {
+  // the owner's case: the chat's folder is no repository, so no source reads code. Plan revision 2 was saved and nothing showed.
+  test("with no code source for the folder, the work shows Code once a plan is saved, and the plan waits for approval", async () => {
+    agent = createAgent({ name: "nogit", by: "t", project: pics });
+    const id = await track();
+    const tabs = async () => ((await (await req("/agentnet-panel/works")).json()) as { works: { id: number; tabs: { id: string; rows?: number }[] }[] }).works.find((w) => w.id === id)!.tabs.filter((t) => t.rows !== 0).map((t) => t.id);
+    expect(await tabs()).not.toContain("code");
+    const a = await (await tool({ op: "link", id, plan: { nodes: [{ name: "SignInView", change: "add" }], edges: [] } })).json() as { tabs: string[] };
+    expect(a.tabs).toContain("code");
+    expect(await tabs()).toContain("code");
+    const g = await (await req(`/agentnet-panel/works/${id}/graph`)).json() as { plan: { rev: number; approvedAt: number | null }; diff: unknown };
+    expect([g.plan.rev, g.plan.approvedAt, g.diff]).toEqual([1, null, null]);
+  });
+});
