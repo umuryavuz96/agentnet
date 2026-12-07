@@ -75,3 +75,22 @@ describe("the ticket marker", () => {
     expect(turns(rows)[0]!.reply).toBe("Closed ABC-123 today");
   });
 });
+
+describe("a loosely written key", () => {
+  const bare = (key: string) => mdParse(`:ticket[jira ${key}]`).replace(/^<p>|<\/p>\n$/g, "");
+
+  test("in brackets, in parens or bare, with no known site, it is the marker's chip; the brackets stay text", () => {
+    expect(mdParse("[FAM-5726] Use Explore (ICM-3889) and AND-387")).toBe(`<p>[${bare("FAM-5726")}] Use Explore (${bare("ICM-3889")}) and ${bare("AND-387")}</p>\n`);
+    expect(mdParse("| t |\n|---|\n| fix (ICM-3889) |")).toContain(`(${bare("ICM-3889")})`);
+  });
+
+  test("a standard's name with a number stays text", () => {
+    for (const word of ["UTF-8", "UTF-16", "GPT-4", "ISO-8601", "SHA-256", "RFC-9110", "ES-2015", "COVID-19"])
+      expect(mdParse(`use (${word}) here`)).toBe(`<p>use (${word}) here</p>\n`);
+  });
+
+  test("code, a link's words and a one-digit number stay as they are", () => {
+    const html = mdParse("`FAM-5726` [see FAM-5726](https://example.com) XYZ-3");
+    expect(html).not.toContain("no address known");
+  });
+});

@@ -32,7 +32,7 @@ Code: `web/src/chatMarkers.ts` (markers), `web/src/chatLinks.ts` (links and tick
 
 - An agent: write `@ios` when you mean the agent. A bare name (`ios`, `root`) stays a plain word, and so does `@name` in backticks.
 - A pull request: write its full GitHub link `https://github.com/<owner>/<repo>/pull/<n>`, never a bare `#n` (that is a message number here). The chat reads the repository only from the link.
-- A ticket: write `:ticket[<tracker> <KEY>]`, and add its https address as a third word when you know it. The address must be that tracker's page of that key, else the marker stays as typed. To show your own title on the chip, write a markdown link instead, `[ABC-123 Title](https://example.atlassian.net/browse/ABC-123)`. A bare key is a chip only when this chat already links its project; else it is plain text.
+- A ticket: write `:ticket[<tracker> <KEY>]`, and add its https address as a third word when you know it. The address must be that tracker's page of that key, else the marker stays as typed. To show your own title on the chip, write a markdown link instead, `[ABC-123 Title](https://example.atlassian.net/browse/ABC-123)`. A bare key is a link chip when this chat already links its project; else it is a chip with no link.
 - A commit or branch: put it in backticks. A file: backticks with an optional line, `` `src/a.ts:47` ``. A file path or `![alt](path)` alone on a line becomes a file card.
 
 <!-- guide:skip -->
@@ -56,7 +56,7 @@ Page titles and site icons are read by the service, once per address and kept te
 
 The secret filter keeps a link whole: it reads an address one part at a time, and keeps a GitHub commit id and a Notion page id where the address holds them. A part it still takes for a secret shows as `•••`; the chip then names the site and says that part of the address is hidden.
 
-A bare key becomes a chip the way a GitHub autolink does: its project prefix must map to an address. The map comes from ticket links and `:ticket` addresses in the replies and prompts of this chat up to and including the message (the newest address wins), and from the sites the service names. A `:ticket` marker without an address uses the same map, and only when that address is its tracker's. There is no guessing: a key with an unknown prefix, and any key in a code span or block, stays text.
+A bare key becomes a link chip the way a GitHub autolink does: its project prefix must map to an address. The map comes from ticket links and `:ticket` addresses in the replies and prompts of this chat up to and including the message (the newest address wins), and from the sites the service names. A `:ticket` marker without an address uses the same map, and only when that address is its tracker's. There is no guessed address: a key with an unknown prefix is the chip of a `:ticket[jira KEY]` marker with no address, and no link. Such a key needs a number of two digits or more and a prefix that is not a standard's name (`UTF-16`, `ISO-8601`, `SHA-256` stay text; the list is `NOT_PROJECTS` in `web/src/chatLinks.ts`). Any key in a code span, a code block or a link's words stays as it is.
 
 ## Reference chips
 
