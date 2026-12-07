@@ -61,7 +61,7 @@ export function ensureSchema() {
     WHERE m.kind = 'goal' AND m.goal_id IS NOT NULL`);
 }
 
-export const MIN = 60_000, UNLINKED_MS = 30 * MIN, STALL_MS = 45 * MIN, DEDUP_DAYS = 7, AUTO_HOURS = 48, TEXT_CAP = 2000, DEFAULT_CAP = 450_000;
+export const MIN = 60_000, UNLINKED_MS = 30 * MIN, STALL_MS = 45 * MIN, DEDUP_DAYS = 7, AUTO_HOURS = 48, TEXT_CAP = 2000;
 export type GoalStatus = "open" | "doing" | "done" | "stuck" | "dropped";
 export interface GoalRow { id: number; source: string; msg_id: string; text: string; status: GoalStatus; created_at: number; updated_at: number; done_at: number | null;
   stuck_level: number; level_at: number | null; unlinked_pinged: number; dup_of: number | null; coverage: string | null; coverage_at: number | null; note: string | null; drop_reason: string | null;
@@ -92,13 +92,12 @@ export const isChat = (text: string) => { const t = text.trim(); return t.length
 /** Channel names read from `<channel source="...">` tags unless a source lists its own (owner-sources.json `channels`). */
 export const DEFAULT_CHANNELS = ["telegram"];
 export interface SourceCfg { name: string; glob: string; format: "telegram-channel" | "voice-prefix"; /** a `<channel source>` must contain one of these */ channels?: string[] }
-export interface OwnerCfg { owner_user_id: string | null; sources: SourceCfg[]; daily_token_cap: number }
+export interface OwnerCfg { owner_user_id: string | null; sources: SourceCfg[] }
 export function ownerConfig(): OwnerCfg | null {
   let j: Record<string, unknown>; try { j = JSON.parse(readFileSync(join(dir("config"), "owner-sources.json"), "utf8")) as Record<string, unknown>; } catch { return null; }
   const sources = (Array.isArray(j.sources) ? j.sources : []).flatMap((s) => { const r = (s ?? {}) as Record<string, unknown>;
     return typeof r.name === "string" && typeof r.glob === "string" && (r.format === "telegram-channel" || r.format === "voice-prefix") ? [{ name: r.name, glob: r.glob.replace(/^~(?=\/)/, homedir()), format: r.format, channels: Array.isArray(r.channels) && r.channels.length && r.channels.every((c) => typeof c === "string" && c) ? r.channels as string[] : DEFAULT_CHANNELS } as SourceCfg] : []; });
-  const cap = Number(j.daily_token_cap);
-  return { owner_user_id: typeof j.owner_user_id === "string" ? j.owner_user_id : null, sources, daily_token_cap: Number.isFinite(cap) && cap > 0 ? cap : DEFAULT_CAP };
+  return { owner_user_id: typeof j.owner_user_id === "string" ? j.owner_user_id : null, sources };
 }
 
 // ---------- reading the transcripts ----------
@@ -197,7 +196,7 @@ export const claudeModel: Model = async (system, input, model) => {
     const t = setTimeout(() => p.kill(), 40_000);
     const out = await new Response(p.stdout).text(); clearTimeout(t); await p.exited;
     const o = JSON.parse(out) as { result?: string; usage?: Record<string, number> }; const u = o.usage ?? {};
-    // a cache read is billed at a tenth of an input token, so it counts a tenth against the daily cap (the goal list is mostly cache)
+    // a cache read is billed at a tenth of an input token, so it counts a tenth in the token stats (the goal list is mostly cache)
     return { text: String(o.result ?? ""), tokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + Math.ceil((u.cache_read_input_tokens ?? 0) / 10) + (u.output_tokens ?? 0) };
   } catch { return null; }
 };
@@ -251,10 +250,10 @@ export function matchCandidates(at: number): Candidates { // strictly before `at
   const recent = rows.filter((g, i) => (i < RICH || g.id === prev) && all.includes(g));
   return { ids: all.map((g) => g.id), titles: [...all].sort((a, b) => a.id - b.id).map(head).join("\n"), recent: recent.map((g) => goalLine(g, at, prev)).join("\n"), at, prev };
 }
-/** `agentnet goal new`: the goal that already covers this work, by the classify call; null when none, over the cap or no answer.
- *  The tokens go on an owner_msgs row of kind 'match' (they count against the daily cap). */
+/** `agentnet goal new`: the goal that already covers this work, by the classify call; null when none or no answer.
+ *  The tokens go on an owner_msgs row of kind 'match' (they count in the token stats). */
 export async function matchGoal(text: string, now = Date.now()): Promise<{ goal: GoalRow | null; related: number[] }> {
-  ensureSchema(); if (tokensToday(now) >= (ownerConfig()?.daily_token_cap ?? DEFAULT_CAP)) return { goal: null, related: [] };
+  ensureSchema();
   const cands = matchCandidates(now); if (!cands.ids.length) return { goal: null, related: [] };
   const c = await classify(text, cands);
   db().run("INSERT INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('match', ?, ?, '', 'match', NULL, ?, ?)", [crypto.randomUUID(), now, c?.tokens ?? 0, now]);
@@ -295,7 +294,7 @@ export function usageByDay(days = 7, now = Date.now()) {
     const cl = q("<> 'coverage'"), cv = q("= 'coverage'");
     out.push({ day: `${a.getFullYear()}-${String(a.getMonth() + 1).padStart(2, "0")}-${String(a.getDate()).padStart(2, "0")}`, classify: cl.n, classify_calls: cl.c, coverage: cv.n, coverage_calls: cv.c, total: cl.n + cv.n });
   }
-  return { cap: ownerConfig()?.daily_token_cap ?? DEFAULT_CAP, days: out };
+  return { days: out };
 }
 export const tokensToday = (now = Date.now()) => { ensureSchema(); const d = new Date(now); d.setHours(0, 0, 0, 0);
   return (db().query("SELECT COALESCE(SUM(tokens), 0) AS n FROM owner_msgs WHERE at >= ? AND kind IS NOT 'backfill'").get(d.getTime()) as { n: number }).n; }; // the one-time backfill has its own run
@@ -327,7 +326,7 @@ export const learnFns: ((e: LearnEvent) => void)[] = [];
 export const learn = (e: LearnEvent) => { for (const f of learnFns) try { f(e); } catch (x) { logEvent("warn", "owner learn handler failed", { error: String(x) }); } };
 
 /** Store one owner message and classify it (at most one model call). Returns the goal id it made or touched, if any. */
-export async function ingest(m: OwnerMsg, cfg: Pick<OwnerCfg, "daily_token_cap">, now = Date.now()): Promise<number | null> {
+export async function ingest(m: OwnerMsg, now = Date.now()): Promise<number | null> {
   ensureSchema();
   if (db().query("SELECT 1 FROM owner_msgs WHERE source = ? AND msg_id = ?").get(m.source, m.msgId)) return null;
   // a message filed on a goal keeps its files under owner-files/G<n> and joins the goal's chain with its role
@@ -341,7 +340,6 @@ export async function ingest(m: OwnerMsg, cfg: Pick<OwnerCfg, "daily_token_cap">
     if (g) setGoal(g.id, { note: clip(`${g.note ? `${g.note} · ` : ""}${m.text}`, 500) }, now);
     put("chat", g?.id ?? null, 0, null, g && m.files?.length ? "detail" : null); return null; // a picture with a few words joins the chain
   }
-  if (tokensToday(now) >= cfg.daily_token_cap) { put("skip", null, 0, "over budget"); overBudget(now); return null; }
   // his open and recent goals go with the message, so a message about the same work joins its goal instead of making a new one
   const at = m.ts || now, c = await classify(m.text, matchCandidates(at));
   if (!c) { put("skip", null, 0, "not classified"); logEvent("warn", "owner message not classified", { source: m.source, msg: m.msgId }); return null; }
@@ -409,8 +407,6 @@ function shownLast(at: number): GoalRow | null {
   }
   return best ? goalById(best.g) : null;
 }
-let budgetDay = "";
-function overBudget(now: number) { const d = new Date(now).toDateString(); if (budgetDay === d) return; budgetDay = d; toRoot("Owner goals: today's model token cap is used up. New owner messages are stored unclassified until midnight.", "owner goals: token cap"); }
 /** The newest done goal (48 h) whose words overlap the text: what a praise or complaint is about. */
 function matchDone(text: string, now: number): GoalRow | null {
   const rows = db().query("SELECT * FROM owner_goals WHERE status = 'done' AND done_at >= ? ORDER BY done_at DESC").all(now - AUTO_HOURS * 3_600_000) as GoalRow[];
@@ -802,7 +798,6 @@ const REPORT_LINE = [/^(done )?report:?( (with|the|a))?( (commit|test|pass|fail|
 /** One coverage call per goal (again after an owner follow-up resets coverage_at), once its work is quiet: the goal and its tickets
  *  have no open job and no open ticket, and the newest job closed 10 min to 24 h ago. A ticket gets no call of its own. */
 export async function coverageTick(now = Date.now()) {
-  const cap = ownerConfig()?.daily_token_cap ?? DEFAULT_CAP;
   const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck', 'done') AND dup_of IS NULL AND parent_id IS NULL AND coverage_at IS NULL").all() as GoalRow[];
   for (const g of gs) {
     const tickets = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").all(g.id) as GoalRow[];
@@ -818,7 +813,6 @@ export async function coverageTick(now = Date.now()) {
     const items = [...new Set([...briefs, ...steps, ...tickets.map((t) => t.title ?? t.text)])];
     if (!items.length) continue;
     const words = [g.text, ...itemsOf(g.id).filter((x) => kept(x) && x.origin === "owner").map((x) => x.text)].join("\n");
-    if (tokensToday(now) >= cap) { overBudget(now); return; }
     const r = await ownerDeps.model(COVERAGE, `Owner's words:\n${redactText(words).slice(0, TEXT_CAP)}\n\nItems:\n${items.map((x) => `- ${x}`).join("\n")}`);
     db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('coverage', ?, ?, '', 'coverage', ?, ?, ?)", [`G${g.id}@${now}`, now, g.id, r?.tokens ?? 0, now]);
     const j = r ? jsonOf(r.text) : null, unc = (Array.isArray(j?.uncovered) ? j!.uncovered as unknown[] : []).map((x) => clip(String(x), 120))
@@ -838,7 +832,7 @@ function describeInput(g: GoalRow): string {
     ...(g.title ? ["", `Title now: ${g.title}`] : [])].join("\n").slice(0, 3 * TEXT_CAP);
 }
 /** One describe call for goal `id`: writes the description, and the title unless root's title stands (an owner message ends it) or a job close
- *  only refreshes what is left. The tokens go on an owner_msgs row of `kind` (describe counts against the daily cap, backfill does not). */
+ *  only refreshes what is left. The tokens go on an owner_msgs row of `kind` (describe counts in today's tokens, backfill does not). */
 export async function describeGoal(id: number, now = Date.now(), kind: "describe" | "backfill" = "describe"): Promise<{ ok: boolean; tokens: number }> {
   const g = goalById(id); if (!g) return { ok: false, tokens: 0 };
   const r = await ownerDeps.model(DESCRIBE, describeInput(g));
@@ -852,14 +846,13 @@ export async function describeGoal(id: number, now = Date.now(), kind: "describe
   return { ok: true, tokens: r?.tokens ?? 0 };
 }
 /** Goals the model must describe again: an owner message or root changed them (desc_due), or a linked job closed after the last description. */
-export async function describeTick(now = Date.now(), cap = ownerConfig()?.daily_token_cap ?? DEFAULT_CAP, max = 5) {
+export async function describeTick(now = Date.now(), max = 5) {
   ensureSchema();
   const gs = db().query("SELECT * FROM owner_goals WHERE status != 'dropped' AND dup_of IS NULL AND (desc_due = 1 OR desc_at IS NOT NULL) ORDER BY desc_due DESC, updated_at DESC").all() as GoalRow[];
   let n = 0;
   for (const g of gs) {
     if (n >= max) return;
     if (g.desc_due !== 1 && !linksOf(g.id).some((l) => { const c = jobOf(l.agent_id, l.job_id)?.closedAt; return c != null && c > g.desc_at!; })) continue;
-    if (tokensToday(now) >= cap) { overBudget(now); return; }
     await describeGoal(g.id, now); n++;
   }
 }
@@ -930,7 +923,7 @@ let scanning = false;
 /** Read new owner messages and ingest them one by one (one model call at a time). */
 export async function scanTick(now = Date.now()) {
   if (scanning) return; scanning = true;
-  try { const cfg = ownerConfig(); if (!cfg) return; for (const m of scanFiles(cfg, now)) await ingest(m, cfg, now); } finally { scanning = false; }
+  try { const cfg = ownerConfig(); if (!cfg) return; for (const m of scanFiles(cfg, now)) await ingest(m, now); } finally { scanning = false; }
 }
 let timer: ReturnType<typeof setInterval> | null = null;
 export function startOwnerTimer() {

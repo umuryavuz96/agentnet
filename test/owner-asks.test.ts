@@ -31,7 +31,6 @@ const notified: { kind: string; md: string }[] = [];
 oa.ownerDeps.notify = (kind, _g, md) => { notified.push({ kind, md }); };
 const T0 = Date.parse("2026-11-18T10:00:00Z");
 const msg = (id: string, text: string, ts = T0) => ({ source: "tg", msgId: id, ts, text });
-const cfg = { daily_token_cap: 250_000 };
 const toRoot = () => { const r = rt.byName("root")!; return db().query("SELECT * FROM messages WHERE to_agent IN (?, '@admin') AND from_agent = '@agentnet' ORDER BY id").all(r.id) as { body: string; subject: string }[]; };
 const toAgentMsgs = (id: string) => db().query("SELECT * FROM messages WHERE to_agent = ? AND from_agent = '@agentnet' ORDER BY id").all(id) as { body: string }[];
 
@@ -67,7 +66,7 @@ test("owner-asks: scan reads only owner messages, dedupes by msg id, keeps offse
   writeFileSync(f, [ch("100", "42", "make the office desks look real"), ch("101", "99", "someone else"), JSON.stringify({ type: "user", message: { content: [{ type: "text", text: `<channel source="plugin:telegram:telegram" chat_id="1" message_id="100" user="o" user_id="42" ts="2026-11-18T10:00:00.000Z">\nmake the office desks look real\n</channel>` }] } }), ch("100", "42", "make the office desks look real")].join("\n") + "\n");
   writeFileSync(join(voice, "v.jsonl"), [JSON.stringify({ type: "user", uuid: "u-1", timestamp: "2026-11-18T10:05:00Z", message: { content: "[Voice tr] ofis masalarını düzelt lütfen" } }),
     JSON.stringify({ type: "user", uuid: "u-2", timestamp: "2026-11-18T10:06:00Z", message: { content: "not a voice turn" } })].join("\n") + "\n");
-  const c: import("../src/net/ownerAsks").OwnerCfg = { owner_user_id: "42", daily_token_cap: 1, sources: [{ name: "tg", glob: join(main, "*.jsonl"), format: "telegram-channel" }, { name: "voice", glob: join(voice, "*.jsonl"), format: "voice-prefix" }] };
+  const c: import("../src/net/ownerAsks").OwnerCfg = { owner_user_id: "42", sources: [{ name: "tg", glob: join(main, "*.jsonl"), format: "telegram-channel" }, { name: "voice", glob: join(voice, "*.jsonl"), format: "voice-prefix" }] };
   const NOW = Date.parse("2026-11-18T12:00:00Z"), first = oa.scanFiles(c, NOW);
   expect(first.map((m) => `${m.source}:${m.msgId}`).sort()).toEqual(["tg:100", "tg:100", "tg:100", "voice:u-1"]); // queue row, user turn, repeat: ingest keeps one by (source, msg_id)
   expect(first.find((m) => m.source === "voice")!.text).toBe("ofis masalarını düzelt lütfen");
@@ -80,45 +79,45 @@ test("owner-asks: scan reads only owner messages, dedupes by msg id, keeps offse
 });
 
 test("owner-asks: pre-filter skips acks with no model call; classify makes one goal and his explicit list items, with tokens", async () => {
-  expect(await oa.ingest(msg("1", "ok"), cfg, T0)).toBeNull();
-  expect(await oa.ingest(msg("2", "tamam 👍"), cfg, T0)).toBeNull();
+  expect(await oa.ingest(msg("1", "ok"), T0)).toBeNull();
+  expect(await oa.ingest(msg("2", "tamam 👍"), T0)).toBeNull();
   expect(calls.length).toBe(0);
   reply = () => '{"kind":"goal","list":["fix the lamp","send shots at 390"],"about":null}';
-  const id = (await oa.ingest(msg("3", "Bot, two things: 1. fix the lamp 2. send shots at 390"), cfg, T0))!;
+  const id = (await oa.ingest(msg("3", "Bot, two things: 1. fix the lamp 2. send shots at 390"), T0))!;
   expect(calls.length).toBe(1);
-  expect(await oa.ingest(msg("3", "same id again"), cfg, T0)).toBeNull(); // dedupe by msg id: no second call
+  expect(await oa.ingest(msg("3", "same id again"), T0)).toBeNull(); // dedupe by msg id: no second call
   expect(calls.length).toBe(1);
   const g = oa.goalById(id)!;
   expect(g.text).toContain("two things"); expect(g.status).toBe("open"); expect(g.msg_id).toBe("3");
   expect(oa.itemsOf(id).map((x) => [x.origin, x.text])).toEqual([["owner", "fix the lamp"], ["owner", "send shots at 390"]]);
   expect(oa.tokensToday(T0)).toBe(767);
   reply = () => '{"kind":"chat","list":[],"about":null}';
-  expect(await oa.ingest(msg("4", "what is the disk usage right now?"), cfg, T0)).toBeNull();
+  expect(await oa.ingest(msg("4", "what is the disk usage right now?"), T0)).toBeNull();
   expect(goals().length).toBe(1);
 });
 
 test("owner-asks: repeat of an open goal is a dup; repeat of a done goal reopens it (rework)", async () => {
   const events: string[] = []; oa.learnFns.push((e) => events.push(e.type));
-  const id = (await oa.ingest(msg("10", "redesign the agent map in 2d with the new cards"), cfg, T0))!;
-  expect(await oa.ingest(msg("11", "redesign the agent map in 2d with the new cards please"), cfg, T0 + 1000)).toBe(id);
+  const id = (await oa.ingest(msg("10", "redesign the agent map in 2d with the new cards"), T0))!;
+  expect(await oa.ingest(msg("11", "redesign the agent map in 2d with the new cards please"), T0 + 1000)).toBe(id);
   expect(goals().length).toBe(1);
   expect(oa.goalById(id)!.note).toContain("again");
   db().run("UPDATE owner_goals SET status = 'done', done_at = ? WHERE id = ?", [T0 + 2000, id]);
-  expect(await oa.ingest(msg("12", "redesign the agent map in 2d with the new cards"), cfg, T0 + 3000)).toBe(id);
+  expect(await oa.ingest(msg("12", "redesign the agent map in 2d with the new cards"), T0 + 3000)).toBe(id);
   expect(oa.goalById(id)!.status).toBe("open");
   expect(events).toEqual(["rework"]);
   oa.learnFns.length = 0;
 });
 
 test("owner-asks: job links by Goal: line only (no msg-id guess, no word overlap); brief steps become items; step_add and step_drop follow", async () => {
-  const g1 = (await oa.ingest(msg("6260", "build the trail page exactly like the board"), cfg, T0))!;
-  const g2 = (await oa.ingest(msg("6261", "the boiler card shows the wrong temperature on the dashboard"), cfg, T0))!;
+  const g1 = (await oa.ingest(msg("6260", "build the trail page exactly like the board"), T0))!;
+  const g2 = (await oa.ingest(msg("6261", "the boiler card shows the wrong temperature on the dashboard"), T0))!;
   const a = await agent(["port the board", "match motion"], `# Brief\nGoal: G${g2}\nOwner msg 6260 said something.\n`);
   expect(oa.linksOf(g2).map((l) => l.how)).toEqual(["cited"]); // cited beats the msg id
   expect(a.warnings.join(" ")).toContain(`G${g2}`);
   const b = await agent(["port it"], "# Brief\nFrom Telegram msg 6260: the trail page.\n");
   expect(oa.linksOf(g1)).toEqual([]); expect(b.warnings.join(" ")).toContain("no owner goal linked");
-  const g3 = (await oa.ingest(msg("6262", "make the asks page show proof links for every finished goal"), cfg, T0))!;
+  const g3 = (await oa.ingest(msg("6262", "make the asks page show proof links for every finished goal"), T0))!;
   expect((await agent(["page"], "# Brief\nWe build an asks page that shows proof links for every finished goal, with push.\n")).warnings.join(" ")).toContain("no owner goal linked");
   const c = await agent(["page", "push"], `# Brief\nGoal: G${g3}\n`);
   expect(oa.linksOf(g3).map((l) => l.how)).toEqual(["cited"]);
@@ -148,7 +147,7 @@ const pings = () => toRoot().filter((m) => m.subject.includes("not covered"));
 const ticket = (g: number, title: string) => (oa.ticketSplit(g, [{ title, check: "the check passes" }], "lead", T0) as { tickets: { id: number }[] }).tickets[0]!.id;
 
 test("owner-asks: coverage flags uncovered words to root once, 10 min after the last job closed", async () => {
-  const g = (await oa.ingest(msg("20", "fix the 3d desks and also the door and the lamp"), cfg, T0))!;
+  const g = (await oa.ingest(msg("20", "fix the 3d desks and also the door and the lamp"), T0))!;
   const a = await agent(["desks", "door"], `Goal: G${g}\n`);
   uncovered("the lamp");
   await oa.coverageTick(Date.now() + 60 * MIN);
@@ -167,7 +166,7 @@ test("owner-asks: coverage flags uncovered words to root once, 10 min after the 
 });
 
 test("owner-asks: coverage skips a ticket, and waits for the family's jobs and tickets", async () => {
-  const g = (await oa.ingest(msg("21", "fix the desks and the lamp in the office"), cfg, T0))!;
+  const g = (await oa.ingest(msg("21", "fix the desks and the lamp in the office"), T0))!;
   const t = ticket(g, "Warm the lamp");
   const a = await agent(["desks"], `Goal: G${g}\n`), end = await finish(a.name, 1);
   const b = await agent(["warm it"], `Goal: G${t}\n`);
@@ -187,7 +186,7 @@ test("owner-asks: coverage skips a ticket, and waits for the family's jobs and t
 });
 
 test("owner-asks: coverage drops item texts, report lines and phrases that are not his words", async () => {
-  const g = (await oa.ingest(msg("22", "rebuild the trail page, commit it on a work branch, report the commit hash and test lines, show the commit in the chat"), cfg, T0))!;
+  const g = (await oa.ingest(msg("22", "rebuild the trail page, commit it on a work branch, report the commit hash and test lines, show the commit in the chat"), T0))!;
   const a = await agent(["rebuild the trail page"], `Goal: G${g}\n`), end = await finish(a.name, 1);
   uncovered("rebuild the trail page", "Commit on work/G561", "report commit hash", "report test PASS lines", "commit 3facbd8a", "paint the garage door");
   await oa.coverageTick(end + 11 * MIN);
@@ -200,7 +199,7 @@ test("owner-asks: coverage drops item texts, report lines and phrases that are n
 });
 
 test("owner-asks: a ticket's step or title covers a parent phrase", async () => {
-  const g = (await oa.ingest(msg("23", "fix the desks, warm the lamp and oil the door"), cfg, T0))!;
+  const g = (await oa.ingest(msg("23", "fix the desks, warm the lamp and oil the door"), T0))!;
   const t = ticket(g, "Oil the door");
   const a = await agent(["desks"], `Goal: G${g}\n`); await finish(a.name, 1);
   const b = await agent(["warm the lamp"], `Goal: G${t}\n`), end = await finish(b.name, 1);
@@ -211,7 +210,7 @@ test("owner-asks: a ticket's step or title covers a parent phrase", async () => 
 });
 
 test("owner-asks: coverage sees the text of a step that an owner item takes, once, and not of a dropped step", async () => {
-  const g = (await oa.ingest(msg("24", "fix the desks, warm the lamp and oil the door"), cfg, T0))!;
+  const g = (await oa.ingest(msg("24", "fix the desks, warm the lamp and oil the door"), T0))!;
   db().run("INSERT INTO owner_items (goal_id, origin, text, status, at) VALUES (?, 'owner', 'warm the lamp', 'open', ?)", [g, T0]);
   const a = await agent(["desks", "warm the lamp with amber light", "oil the door"], `Goal: G${g}\n`);
   expect(oa.itemsOf(g).filter((i) => i.step_n === 2).map((i) => i.origin)).toEqual(["owner"]); // no brief item for that step
@@ -225,7 +224,7 @@ test("owner-asks: coverage sees the text of a step that an owner item takes, onc
 });
 
 test("owner-asks: step_done with only none: on an item step is refused; verified evidence closes the item", async () => {
-  const g = (await oa.ingest(msg("30", "write the owner asks spec and commit it"), cfg, T0))!;
+  const g = (await oa.ingest(msg("30", "write the owner asks spec and commit it"), T0))!;
   const a = await agent(["spec"], `Goal: G${g}\n`);
   const no = await j(call(a.name, "POST", "/steps/done", { evidence: ["none: it is a doc"] }));
   expect(no.status).toBe(422); expect(no.body.detail).toContain(`G${g}`);
@@ -243,7 +242,7 @@ test("owner-asks: done report refused while an item has no proof; last item clos
   const a = await agent(["one", "two"]);
   for (let i = 0; i < 2; i++) expect((await call(a.name, "POST", "/steps/done", { evidence: ["none: before the goal"] })).status).toBe(200);
   process.env.AGENTNET_OWNER_ASKS = "1";
-  const g = (await oa.ingest(msg("40", "two outcomes for the release"), cfg, T0))!;
+  const g = (await oa.ingest(msg("40", "two outcomes for the release"), T0))!;
   expect(oa.rootLink(g, a.name)).toMatchObject({ id: g });
   const r = await j(call(a.name, "POST", "/report", { summary: "done", state: "done" }));
   expect(r.status).toBe(409); expect(r.body.detail).toContain("no proof");
@@ -260,8 +259,8 @@ test("owner-asks: done report refused while an item has no proof; last item clos
 
 test("owner-asks: unlinked open goal pings root once after 30 min; backfilled goals (before the first scan) never ping", async () => {
   writeFileSync(join(dir("data"), "owner-scan.json"), JSON.stringify({ _start: T0 - 3_600_000, _first: T0 - 60_000 }));
-  await oa.ingest(msg("49", "old ask from the backfill about the lamp colours", T0 - 30 * 60_000), cfg, T0);
-  await oa.ingest(msg("50", "set up the evening digest for the asks page"), cfg, T0);
+  await oa.ingest(msg("49", "old ask from the backfill about the lamp colours", T0 - 30 * 60_000), T0);
+  await oa.ingest(msg("50", "set up the evening digest for the asks page"), T0);
   await oa.ownerTick(T0 + 29 * 60_000);
   expect(toRoot().filter((m) => m.subject.includes("without a job")).length).toBe(0);
   await oa.ownerTick(T0 + 31 * 60_000);
@@ -271,7 +270,7 @@ test("owner-asks: unlinked open goal pings root once after 30 min; backfilled go
 });
 
 test("owner-asks: stall ladder agent 45, root 90, owner 135; a closed item resets", async () => {
-  const g = (await oa.ingest(msg("60", "port the 3d office monitors to every desk"), cfg, T0))!;
+  const g = (await oa.ingest(msg("60", "port the 3d office monitors to every desk"), T0))!;
   const a = await agent(["monitors", "shots"], `Goal: G${g}\n`);
   const L = oa.linksOf(g)[0]!.at; // link time is the clock start
   await oa.ownerTick(L + 44 * 60_000); expect(toAgentMsgs(a.id).length).toBe(0);
@@ -287,15 +286,13 @@ test("owner-asks: stall ladder agent 45, root 90, owner 135; a closed item reset
   expect(oa.goalById(g)).toMatchObject({ status: "doing", stuck_level: 0 });
 });
 
-test("owner-asks: daily token cap stores over-budget messages unclassified", async () => {
-  const small = { daily_token_cap: 500 }; // checked before each call: the first (0 used) runs, the second (767 used) does not
-  expect(await oa.ingest(msg("70", "first real request about the backup job"), small, T0)).not.toBeNull();
-  expect(await oa.ingest(msg("71", "second real request about the photos app"), small, T0)).toBeNull();
+test("owner-asks: a message is classified however many tokens the day used, and root gets no budget notice", async () => {
+  db().run("INSERT INTO owner_msgs (source, msg_id, ts, text, kind, tokens, at) VALUES ('tg', 'big', ?, '', 'chat', 5000000, ?)", [T0, T0]);
+  expect(oa.tokensToday(T0)).toBeGreaterThan(450_000);
+  expect(await oa.ingest(msg("70", "first real request about the backup job"), T0)).not.toBeNull();
   expect(calls.length).toBe(1);
-  const row = db().query("SELECT kind, about FROM owner_msgs WHERE msg_id = '71'").get() as { kind: string; about: string };
-  expect(row).toEqual({ kind: "skip", about: "over budget" });
-  expect(toRoot().filter((m) => m.subject.includes("token cap")).length).toBe(1);
-  void dir;
+  expect(db().query("SELECT kind FROM owner_msgs WHERE msg_id = '70'").get()).toEqual({ kind: "goal" });
+  expect(toRoot().filter((m) => /token.cap/.test(m.subject))).toEqual([]);
 });
 
 test("owner-asks: panel lists goals with items; owner marks wrong, not wanted and missing tell root; heart is a praise event", async () => {
@@ -303,7 +300,7 @@ test("owner-asks: panel lists goals with items; owner marks wrong, not wanted an
   const papi = new Hono<Env>(); asksPanelRoutes(papi); const panel = new Hono<Env>(); panel.route("/api/v1", papi);
   const P = (method: string, path: string, body?: unknown) => j(panel.request(`/api/v1/agentnet-panel${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }));
   const events: string[] = []; oa.learnFns.push((e) => events.push(`${e.type}:${e.mark ?? ""}`));
-  const g = (await oa.ingest(msg("80", "fix the desks and the lamp in the office"), cfg, T0))!;
+  const g = (await oa.ingest(msg("80", "fix the desks and the lamp in the office"), T0))!;
   await agent(["desks", "lamp", "monitors"], `Goal: G${g}\n`);
   const list = await P("GET", "/goals");
   expect(list.body.on).toBe(true);
@@ -340,7 +337,7 @@ test("owner-asks: pushes are batched per tick with one retry; the digest goes on
     expect(oa.digestTick(day, "21:30")).toBeNull(); // before the time
     expect(oa.digestTick(day + 31 * 60_000, "21:30")).toBeNull(); // nothing changed today
     const d2 = new Date(2026, 10, 19, 10, 0).getTime();
-    await oa.ingest(msg("90", "add a evening summary of the asks"), cfg, d2);
+    await oa.ingest(msg("90", "add a evening summary of the asks"), d2);
     const md = oa.digestTick(d2 + 12 * 3_600_000, "21:30")!;
     expect(md).toContain("1 without a job"); expect(md).toContain("evening summary");
     expect(oa.digestTick(d2 + 13 * 3_600_000, "21:30")).toBeNull(); // once a day
@@ -350,8 +347,8 @@ test("owner-asks: pushes are batched per tick with one retry; the digest goes on
 
 test("owner-asks: a follow-up detail lands as an owner item on its open goal; coverage compares his words with the brief items", async () => {
   reply = (sys, input) => (input = `${sys}\n${input}`).includes("His goals") ? `{"kind":"goal","list":[],"about":null,"follow_up":${/^(\d+):/m.exec(input.split(/His goals[^\n]*\n/)[1]!)![1]}}` : '{"kind":"goal","list":[],"about":null}';
-  const g = (await oa.ingest(msg("95", "set up the daily brief for the stock bot with charts"), cfg, T0))!;
-  expect(await oa.ingest(msg("96", "make the chart wider so support and resistance are not tight", T0 + 60_000), cfg, T0 + 60_000)).toBe(g);
+  const g = (await oa.ingest(msg("95", "set up the daily brief for the stock bot with charts"), T0))!;
+  expect(await oa.ingest(msg("96", "make the chart wider so support and resistance are not tight", T0 + 60_000), T0 + 60_000)).toBe(g);
   expect(goals().length).toBe(1);
   expect(oa.itemsOf(g).map((i) => [i.origin, i.text])).toEqual([["owner", "make the chart wider so support and resistance are not tight"]]);
   expect(calls[1]).toContain(`${g}: [open] set up the daily brief`);
@@ -361,7 +358,7 @@ test("owner-asks: a follow-up detail lands as an owner item on its open goal; co
   expect(seen).toContain("make the chart wider"); expect(seen.split("Items:")[1]).not.toContain("make the chart wider");
 });
 test("owner-asks: an owner item added after the brief items never takes a step that has an item (no unique-key crash)", async () => {
-  const g = (await oa.ingest(msg("97", "redraw the agents map with rounded cards and motion"), cfg, T0))!;
+  const g = (await oa.ingest(msg("97", "redraw the agents map with rounded cards and motion"), T0))!;
   await agent(["redraw the agents map with rounded cards", "motion on state change"], `Goal: G${g}\n`);
   expect(oa.itemsOf(g).map((i) => [i.origin, i.step_n])).toEqual([["brief", 1], ["brief", 2]]);
   const it = oa.ownerMissing(g, "redraw the agents map with rounded cards and soft lines");
@@ -371,19 +368,19 @@ test("owner-asks: an owner item added after the brief items never takes a step t
 });
 test("owner-asks: a message the model files on no goal starts a new goal; yesterday's open goal is still offered", async () => {
   reply = () => '{"kind":"goal","list":[],"about":null,"follow_up":null}';
-  const g = (await oa.ingest(msg("97", "https://x.com/someone/status/1 look at this tool"), cfg, T0))!;
-  const h = (await oa.ingest(msg("98", "cards almost borderless on the dashboard"), cfg, T0 + 60_000))!;
+  const g = (await oa.ingest(msg("97", "https://x.com/someone/status/1 look at this tool"), T0))!;
+  const h = (await oa.ingest(msg("98", "cards almost borderless on the dashboard"), T0 + 60_000))!;
   expect(h).not.toBe(g); expect(oa.itemsOf(g)).toHaveLength(0);
-  calls = []; await oa.ingest(msg("99", "make the office lamps warmer", T0 + 8 * 3_600_000), cfg, T0 + 8 * 3_600_000);
+  calls = []; await oa.ingest(msg("99", "make the office lamps warmer", T0 + 8 * 3_600_000), T0 + 8 * 3_600_000);
   expect(calls[0]).toContain(`${g}: [open]`); expect(calls[0]).toContain(`${h}: [open]`);
 });
 test("owner-asks: the page view shows proof lines without the home and projects prefix", async () => {
-  const g = (await oa.ingest(msg("120", "ship the trail page with real proof lines"), cfg, T0))!;
+  const g = (await oa.ingest(msg("120", "ship the trail page with real proof lines"), T0))!;
   db().run("INSERT INTO owner_items (goal_id, origin, text, status, proof, at) VALUES (?, 'brief', 'x', 'done', ?, ?)", [g, "commit: ab12cd3 /Users/someone/projects/app; shot: /home/u/projects/app/docs/a.png", T0]);
   expect(oa.goalsView().find((x) => x.id === g)!.items[0]!.proof).toBe("commit: ab12cd3 app; shot: app/docs/a.png");
 });
 test("owner-asks: a blocked report while the agent keeps calling tools does not jump the stall ladder; a real block does", async () => {
-  const g = (await oa.ingest(msg("130", "tune the card difficulty for four rounds"), cfg, T0))!;
+  const g = (await oa.ingest(msg("130", "tune the card difficulty for four rounds"), T0))!;
   const a = await agent(["tune", "rounds"], `Goal: G${g}\n`);
   const L = oa.linksOf(g)[0]!.at, ev = (type: string, data: Record<string, unknown>, ts: number) => { st.emit({ agent: a.id, type, data, source: "mcp", ts }); st.flush(); };
   ev("StatusReported", { phase: "blocked", blockedOn: "upgrade hook refused proof" }, L + 5 * 60_000);
@@ -395,7 +392,7 @@ test("owner-asks: a blocked report while the agent keeps calling tools does not 
   expect(toRoot().filter((m) => m.subject === `G${g} stalling`).length).toBe(1);
 });
 test("owner-asks: root links a finished (archived) agent's closed job", async () => {
-  const g = (await oa.ingest(msg("131", "write more drawn cards per company type"), cfg, T0))!;
+  const g = (await oa.ingest(msg("131", "write more drawn cards per company type"), T0))!;
   const a = await agent(["cards", "grid"]);
   db().run("UPDATE agents SET archived_at = ? WHERE id = ?", [T0 + 1, a.id]);
   expect((await call("root", "POST", `/owner-goals/${g}/link`, { agent: a.name })).status).toBe(200);
@@ -405,7 +402,7 @@ test("owner-asks: root links a finished (archived) agent's closed job", async ()
 
 test("owner-asks: root links an owner item to a step that already has its brief item (no unique-constraint 500)", async () => {
   reply = () => '{"kind":"goal","list":["make the limits adjustable in the app"],"about":null}';
-  const g = (await oa.ingest(msg("90", "make the limits adjustable in the app"), cfg, T0))!;
+  const g = (await oa.ingest(msg("90", "make the limits adjustable in the app"), T0))!;
   reply = () => '{"kind":"goal","list":[],"about":null}';
   const a = await agent(["config", "web control"]);
   expect(oa.rootLink(g, a.name)).toMatchObject({ id: g });

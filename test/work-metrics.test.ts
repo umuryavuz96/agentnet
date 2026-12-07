@@ -29,7 +29,6 @@ let reply = '{"kind":"goal","list":[],"about":null}';
 oa.ownerDeps.model = async () => ({ text: reply, tokens: 10 });
 oa.ownerDeps.notify = () => {};
 const H = 3_600_000, T0 = Date.now() - 48 * H; // inside a 30d window
-const cfg = { daily_token_cap: 250_000 };
 
 let n = 0;
 async function agent(goal: number, at: number) {
@@ -58,10 +57,10 @@ test("a closed job writes job_closed with its outcome on each goal of the job", 
 });
 
 test("the owner asking the same thing again writes repeat; on a done work it also writes reopened", async () => {
-  const g = (await oa.ingest({ source: "tg", msgId: "r1", ts: T0, text: "make the boiler card show the real water temperature" }, cfg, T0))!;
-  expect(await oa.ingest({ source: "tg", msgId: "r2", ts: T0 + 1000, text: "make the boiler card show the real water temperature please" }, cfg, T0 + 1000)).toBe(g);
+  const g = (await oa.ingest({ source: "tg", msgId: "r1", ts: T0, text: "make the boiler card show the real water temperature" }, T0))!;
+  expect(await oa.ingest({ source: "tg", msgId: "r2", ts: T0 + 1000, text: "make the boiler card show the real water temperature please" }, T0 + 1000)).toBe(g);
   oa.rootDone(g, "shipped", T0 + 2000);
-  expect(await oa.ingest({ source: "tg", msgId: "r3", ts: T0 + 3000, text: "make the boiler card show the real water temperature" }, cfg, T0 + 3000)).toBe(g);
+  expect(await oa.ingest({ source: "tg", msgId: "r3", ts: T0 + 3000, text: "make the boiler card show the real water temperature" }, T0 + 3000)).toBe(g);
   const types = (db().query("SELECT type FROM work_events WHERE goal_id = ? ORDER BY at, rowid").all(g) as { type: string }[]).map((r) => r.type);
   expect(types.filter((t) => t === "repeat").length).toBe(2);
   expect(types).toContain("reopened");

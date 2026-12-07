@@ -1,6 +1,6 @@
 // Goal title and description by the light model (brief: the model writes every goal's title and description). The classify call that
 // makes a goal returns both; a later owner message, a job close or root's `goal new` marks the goal due and one describe call rewrites
-// them on the next tick, under the daily cap. Root's `goal title` wins until a new owner message lands. A one-time backfill fills old goals.
+// them on the next tick. Root's `goal title` wins until a new owner message lands. A one-time backfill fills old goals.
 import { beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +25,6 @@ const callJson = (who: string, path: string, b: unknown) =>
   app.request(`/api/v1/agentnet${path}`, { method: "POST", headers: { authorization: `Bearer ${tok[who] ?? who}`, "content-type": "application/json" }, body: JSON.stringify(b) });
 
 const T0 = Date.parse("2026-11-18T10:00:00Z");
-const cfg = { daily_token_cap: 250_000 };
 const msg = (id: string, text: string, ts = T0) => ({ source: "tg", msgId: id, ts, text });
 let classifyReply = '{"kind":"goal","list":[],"about":null,"follow_up":null,"title":"Dark mode for settings","description":"Add a dark theme to the settings page. Done when every settings screen follows the system theme."}';
 let describeReply = '{"title":"Dark mode across the app","description":"Dark theme for settings and the chat. The settings part is done. Left: the chat page."}';
@@ -56,7 +55,7 @@ beforeEach(() => {
 });
 
 test("describe: the classify call that makes a goal gives its title and description; rows and context show them", async () => {
-  const g = (await oa.ingest(msg("500", "settings page needs a dark mode, it hurts my eyes at night"), cfg, T0))!;
+  const g = (await oa.ingest(msg("500", "settings page needs a dark mode, it hurts my eyes at night"), T0))!;
   const row = oa.goalById(g)!;
   expect(row.title).toBe("Dark mode for settings");
   expect(row.description).toContain("dark theme");
@@ -73,10 +72,10 @@ test("describe: the classify call that makes a goal gives its title and descript
 });
 
 test("describe: a follow-up marks the goal due; the tick rewrites title and description from all his messages, items and jobs", async () => {
-  const g = (await oa.ingest(msg("510", "settings page needs a dark mode"), cfg, T0))!;
+  const g = (await oa.ingest(msg("510", "settings page needs a dark mode"), T0))!;
   agentOn(g);
   classifyReply = `{"kind":"goal","list":[],"about":null,"follow_up":${g}}`;
-  await oa.ingest(msg("511", "the settings dark mode should also cover the chat page", T0 + 60_000), cfg, T0 + 60_000);
+  await oa.ingest(msg("511", "the settings dark mode should also cover the chat page", T0 + 60_000), T0 + 60_000);
   expect(oa.goalById(g)!.desc_due).toBe(1);
   await oa.describeTick(T0 + 120_000);
   const row = oa.goalById(g)!;
@@ -95,7 +94,7 @@ test("describe: a follow-up marks the goal due; the tick rewrites title and desc
 });
 
 test("describe: root's title wins on a job close; a new owner message replaces it", async () => {
-  const g = (await oa.ingest(msg("520", "settings page needs a dark mode"), cfg, T0))!;
+  const g = (await oa.ingest(msg("520", "settings page needs a dark mode"), T0))!;
   const id = agentOn(g);
   expect((await callJson("root", `/goals/G${g}/title`, { title: "Root names it" })).status).toBe(200);
   expect(oa.goalById(g)!.title_by).toBe("root");
@@ -106,26 +105,22 @@ test("describe: root's title wins on a job close; a new owner message replaces i
   await oa.describeTick(T0 + 180_000);
   expect(inputs.length).toBe(1); // a job closes once
   classifyReply = `{"kind":"goal","list":[],"about":null,"follow_up":${g}}`;
-  await oa.ingest(msg("521", "the settings dark mode should also cover the chat page", T0 + 200_000), cfg, T0 + 200_000);
+  await oa.ingest(msg("521", "the settings dark mode should also cover the chat page", T0 + 200_000), T0 + 200_000);
   await oa.describeTick(T0 + 240_000);
   expect(oa.goalById(g)).toMatchObject({ title: "Dark mode across the app", title_by: "model" });
   classifyReply = '{"kind":"goal","list":[],"about":null,"follow_up":null,"title":"Dark mode for settings","description":"Add a dark theme to the settings page. Done when every settings screen follows the system theme."}';
 });
 
-test("describe: root's `goal new` gets a title and description on the next tick; nothing runs over the daily cap", async () => {
-  const T = T0 + 3 * 86_400_000; // another day: the over-budget ping to root is once a day for the whole process
+test("describe: root's `goal new` gets a title and description on the next tick", async () => {
+  const T = T0 + 3 * 86_400_000;
   const g = oa.rootGoal("internal: move the trail index to the new folder", T);
   if ("error" in g) throw new Error(g.error);
   expect(oa.goalById(g.id)!.desc_due).toBe(1);
-  db().run("INSERT INTO owner_msgs (source, msg_id, ts, text, kind, tokens, at) VALUES ('tg', 'big', ?, '', 'chat', ?, ?)", [T, 300_000, T]);
-  await oa.describeTick(T + 60_000, cfg.daily_token_cap);
-  expect(inputs.length).toBe(0);
-  db().run("DELETE FROM owner_msgs WHERE msg_id = 'big'");
-  await oa.describeTick(T + 60_000, cfg.daily_token_cap);
+  await oa.describeTick(T + 60_000);
   expect(oa.goalById(g.id)).toMatchObject({ title: "Dark mode across the app", desc_due: 0 });
 });
 
-test("backfill: a dry run lists the goals with no description (dropped ones never); apply fills them; its tokens stay out of the daily cap", async () => {
+test("backfill: a dry run lists the goals with no description (dropped ones never); apply fills them; its tokens stay out of today's tokens", async () => {
   const mk = (text: string, status = "open") => Number(db().run("INSERT INTO owner_goals (source, msg_id, text, status, created_at, updated_at) VALUES ('tg', ?, ?, ?, ?, ?)", [`b${text}`, text, status, T0, T0]).lastInsertRowid);
   const a = mk("old goal one"), b = mk("old goal two", "done"); mk("dropped goal", "dropped");
   const dry = await oa.describeBackfill(false, T0);
