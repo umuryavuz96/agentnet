@@ -3,6 +3,7 @@
 // answers (src/net/asksPanel.ts, goal-works routes); this file reads them and keeps them for the page.
 import { reactive } from "vue";
 import { api } from "../ui/api";
+import { workLabel } from "../../../src/net/works/workLabel";
 import { matchWork, stateCounts, WORK_STATES, type WorkFilter, type WorkView } from "./view";
 import type { ChainMsg, DesignPic, GoalContext, GoalSummary, ProofRef } from "../../../src/net/ownerContext";
 import type { GoalRow as GoalRowDb, OwnerFile } from "../../../src/net/ownerAsks";
@@ -60,7 +61,7 @@ export function workRows(ws: readonly WorkView[], gs: readonly GoalRow[], q: str
 /** The tickets of a goal row (lead-layer spec 4), oldest first: each one a child row under it. */
 export const ticketRows = (r: ListRow, gs: readonly GoalRow[]): GoalRow[] => (r.g?.tickets ? gs.filter((t) => t.parent_id === r.g!.id).sort((a, b) => a.id - b.id) : []);
 /** The row's id, first on the row as plain text: G<n>; W<n> for a tracked work with no goal. */
-export const rowId = (r: ListRow): string => (r.kind === "goal" ? `G${r.g.id}` : r.w.goalId ? `G${r.w.goalId}` : `W${r.w.id}`);
+export const rowId = (r: ListRow): string => (r.kind === "goal" ? `G${r.g.id}` : workLabel(r.w));
 /** The agents who worked on the row: a work's chats, a goal's linked jobs (newest first), each name once. */
 const goalAgents = (g: GoalRow): string[] => (g.agents?.length ? g.agents.map((a) => a.name) : g.jobs.map((j) => j.agent).reverse());
 export const rowAgents = (r: ListRow): string[] => [...new Set([...(r.kind === "work" ? r.w.chats.map((c) => c.agent) : []), ...(r.g ? goalAgents(r.g) : [])])];

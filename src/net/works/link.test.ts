@@ -1,7 +1,7 @@
 // work_draft op link: an agent links design frames and a code plan to a tracked work with one call, and the answer says what the
 // Design and Code tabs now show. The owner's case (4 Dec): "make sure to add their designs to sidekick as well" after op track.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -120,6 +120,65 @@ describe("work_draft link", () => {
   });
 });
 
+describe("every tracked-work answer says what the panel draws (G634)", () => {
+  type Shows = { id: string; tabs: { id: string; label: string; count?: number; flows?: number }[]; line: string };
+  const ids = (s: Shows) => s.tabs.map((t) => t.id);
+  const graph = (b: unknown) => req("/agentnet/works/graph", json("POST", b, agent.token));
+
+  test("track, link, get and work_plan name the goal and only the drawn tabs, with their counts", async () => {
+    const t = await (await tool({ op: "track", title: "iOS sign-in" })).json() as { id: number; goal: string; shows: Shows; next: string };
+    expect(t.goal).toMatch(/^G\d+$/);
+    expect(t.shows).toMatchObject({ id: t.goal, line: `${t.goal}: no tab has data yet.` });
+    expect(ids(t.shows)).toEqual(["status"]);
+    expect(t.next).toContain("copy shows.line");
+
+    const a = await (await tool({ op: "link", id: t.id, design: { add: [URL1, URL2] } })).json() as { tabs?: unknown; shows: Shows; next: string };
+    expect(a.tabs).toBeUndefined();
+    expect(ids(a.shows)).toEqual(["status", "design"]); // no Code, no Objects: the page hides them at 0 rows
+    expect(a.shows.tabs.at(-1)).toEqual({ id: "design", label: "Design", count: 2 });
+    expect(a.shows.line).toBe(`${t.goal}: Design tab 2 frames.`);
+    expect(a.next).toContain("copy shows.line");
+
+    const p = await (await graph({ work: t.id, graph: { nodes: [{ name: "SignInView" }, { name: "AuthAPI" }], edges: [] } })).json() as { work: number; rev: number; shows: Shows; next: string };
+    expect(p).toMatchObject({ work: t.id, rev: 1 });
+    expect(p.shows.line).toBe(`${t.goal}: Design tab 2 frames; Code tab 2 parts.`);
+    expect(p.shows.tabs.find((x) => x.id === "code")).toEqual({ id: "code", label: "Code", count: 2, flows: 0 });
+    expect(p.next).toContain("copy shows.line");
+
+    const g = await (await tool({ op: "get", id: t.id })).json() as { shows: Shows; next: string };
+    expect(g.shows).toEqual(p.shows);
+    expect(g.next).toContain("copy shows.line");
+  });
+
+  test("two identical picture files share one frame, and the answer names the merge", async () => {
+    const id = await track(), one = join(FIX, "SAMPLEFILE/12-4.png"), copy = join(pics, "same-bytes.png"), third = join(pics, "third.png");
+    copyFileSync(one, copy); copyFileSync(one, third);
+    const a = await (await tool({ op: "link", id, design: { add: [one, copy] } })).json() as { design: { frames: { name: string }[]; merged: unknown[] }; shows: Shows };
+    expect(a.design.frames.map((f) => f.name)).toEqual(["12-4"]);
+    expect(a.design.merged).toEqual([{ frame: copy, same_as: one }]);
+    expect(a.shows.line).toContain("Design tab 1 frame.");
+    const b = await (await tool({ op: "link", id, design: { add: [third] } })).json() as { design: { frames: { name: string }[]; merged: unknown[] } };
+    expect(b.design.frames.map((f) => f.name)).toEqual(["12-4"]); // the first name stays
+    expect(b.design.merged).toEqual([{ frame: third, same_as: "12-4" }]);
+    const again = await (await tool({ op: "link", id, design: { add: [one] } })).json() as { design: { merged: unknown[] } };
+    expect(again.design.merged).toEqual([]);
+  });
+
+  test("a dropped flow is named; flows of a plan with no code read are saved and not on the tab yet", async () => {
+    const id = await track();
+    const plan = { nodes: [{ name: "SignInView" }], edges: [], flows: [{ name: "Sign in", entry: "SignInView" }, { name: "Sign out", entry: "Nope" }] };
+    type Code = { dropped?: unknown[]; shows: string };
+    const a = await (await tool({ op: "link", id, plan })).json() as { code: Code; shows: Shows };
+    expect(a.code.dropped).toEqual([{ name: "Sign out", entry: "Nope" }]);
+    expect(a.code.shows).toContain('flow "Sign out" dropped');
+    expect(a.code.shows).toContain("1 flow saved, not on the tab yet");
+    expect(a.shows.tabs.find((x) => x.id === "code")).toMatchObject({ count: 1, flows: 0 });
+    const p = await (await graph({ work: id, graph: plan })).json() as { flows: Code };
+    expect(p.flows.dropped).toEqual([{ name: "Sign out", entry: "Nope" }]);
+    expect(p.flows.shows).toContain("1 flow saved, not on the tab yet");
+  });
+});
+
 describe("a saved plan always has its Code tab (G578, AGENT-683)", () => {
   // the owner's case: the chat's folder is no repository, so no source reads code. Plan revision 2 was saved and nothing showed.
   test("with no code source for the folder, the work shows Code once a plan is saved, and the plan waits for approval", async () => {
@@ -127,8 +186,8 @@ describe("a saved plan always has its Code tab (G578, AGENT-683)", () => {
     const id = await track();
     const tabs = async () => ((await (await req("/agentnet-panel/works")).json()) as { works: { id: number; tabs: { id: string; rows?: number }[] }[] }).works.find((w) => w.id === id)!.tabs.filter((t) => t.rows !== 0).map((t) => t.id);
     expect(await tabs()).not.toContain("code");
-    const a = await (await tool({ op: "link", id, plan: { nodes: [{ name: "SignInView", change: "add" }], edges: [] } })).json() as { tabs: string[] };
-    expect(a.tabs).toContain("code");
+    const a = await (await tool({ op: "link", id, plan: { nodes: [{ name: "SignInView", change: "add" }], edges: [] } })).json() as { shows: { tabs: { id: string }[] } };
+    expect(a.shows.tabs.map((t) => t.id)).toContain("code");
     expect(await tabs()).toContain("code");
     const g = await (await req(`/agentnet-panel/works/${id}/graph`)).json() as { plan: { rev: number; approvedAt: number | null }; diff: unknown };
     expect([g.plan.rev, g.plan.approvedAt, g.diff]).toEqual([1, null, null]);

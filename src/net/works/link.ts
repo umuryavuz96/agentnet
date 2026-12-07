@@ -1,7 +1,7 @@
 // work_draft link: an agent links design frames and a code plan to a tracked work with one call (owner, 4 Dec: "make sure to add
 // their designs to sidekick as well"). A frame is a link an enabled source's anchor rule knows (that source reads it, as on the
 // owner's Yes), or an image file on this machine (stored like a pasted screenshot). The plan is the same graph work_plan takes.
-// The answer says what the Design and Code tabs now show. Nothing here names a product: the anchor rules decide what a link is.
+// The answer says what the Design and Code tabs now show, and what the whole panel draws (panelShows.ts). Nothing here names a product: the anchor rules decide what a link is.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, isAbsolute } from "node:path";
@@ -10,14 +10,14 @@ import { IMAGE_MAX } from "../chatImages";
 import { sniff } from "../imageType";
 import { sourceIO, sourcesFor } from "../sources/index";
 import type { AnchorItem } from "../sources/types";
-import { parsePlan, savePlan, latestPlan } from "./graph";
+import { flowReport, parsePlan, savePlan, latestPlan } from "./graph";
+import { COPY_SHOWS, panelShows, type PanelShows } from "./panelShows";
 import { overview, pictureById, putVersion, setMembership } from "./pictures";
 import { markVision } from "./picturesRoutes";
 import { noteFrames } from "./designNotes";
 import { linkObjects } from "./objects";
 import { Refused, emitWork } from "./status";
 import { addAnchor, workById, workFolder } from "./store";
-import { tabsFor } from "./views";
 
 /** How long the call waits for the source reads; a read still running then shows as `reading`. */
 export const LINK_WAIT_MS = 25_000;
@@ -25,13 +25,17 @@ const MAX_FRAMES = 20;
 const FILE_SOURCE = "screen";
 
 export interface LinkAnswer {
-  work: number; tabs: string[];
-  design?: { frames: { id: number; name: string; state: string }[]; added: number; removed: number; reading: string[]; failed: { frame: string; why: string }[]; shows: string };
-  code?: { rev: number; approved: boolean; shows: string };
+  work: number; shows?: PanelShows;
+  design?: { frames: { id: number; name: string; state: string }[]; added: number; removed: number; reading: string[]; failed: { frame: string; why: string }[];
+    /** picture files with the same bytes as another one: they are one frame */ merged: Merged[]; shows: string };
+  code?: { rev: number; approved: boolean; dropped?: { name: unknown; entry: unknown }[]; shows: string };
   objects?: ReturnType<typeof linkObjects>;
   next: string;
 }
 interface Who { id: string; name: string; project?: string | null }
+interface Merged { frame: string; same_as: string }
+/** The image files of one call by content, so a second file with the same bytes is named, not lost. */
+interface Seen { files: Map<string, string>; merged: Merged[] }
 
 const list = (v: unknown, path: string): string[] => {
   if (v === undefined) return [];
@@ -69,12 +73,16 @@ const readImage = (path: string): Uint8Array | string => {
 };
 const looksLikePath = (s: string) => s.startsWith("/") || s.startsWith("~");
 
-async function addOne(workId: number, s: string, who: Who, project: string | null, keys: readonly string[]): Promise<{ ok: true } | { ok: false; why: string }> {
+async function addOne(workId: number, s: string, who: Who, project: string | null, keys: readonly string[], seen: Seen): Promise<{ ok: true } | { ok: false; why: string }> {
   if (looksLikePath(s)) {
     const b = readImage(s);
     if (typeof b === "string") return { ok: false, why: b };
-    const n = overview(workId).frames.length, name = basename(s, extname(s));
-    const { picture } = putVersion({ workId, source: FILE_SOURCE, sourceId: fileId(b), name, order: n }, { tree: null, image: b });
+    const frames = overview(workId).frames, name = basename(s, extname(s)), sourceId = fileId(b);
+    const has = frames.find((f) => f.sourceId === sourceId), first = seen.files.get(sourceId) ?? (has && has.name !== name ? has.name : null);
+    if (first !== null && first !== s) seen.merged.push({ frame: s, same_as: first });
+    seen.files.set(sourceId, first ?? s);
+    // one frame per content, and it keeps its first name
+    const { picture } = putVersion({ workId, source: FILE_SOURCE, sourceId, name: has?.name ?? name, order: has?.order ?? frames.length }, { tree: null, image: b });
     setMembership(workId, picture.id, "tracked", "agent");
     void markVision(workId, picture.id);
     return { ok: true };
@@ -126,7 +134,7 @@ export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK
   if (!add.length && !remove.length && b.plan === undefined && b.objects === undefined) throw new Refused("link: give design.add, design.remove, plan or objects", 400);
   const plan = b.plan === undefined ? null : parsePlan(b.plan);
   if (typeof plan === "string") throw new Refused(`plan: ${plan.replace(/^graph\./, "")}`, 400);
-  const project = workFolder(w.id) ?? w.project ?? who.project ?? null, out: LinkAnswer = { work: w.id, tabs: [], next: "" };
+  const project = workFolder(w.id) ?? w.project ?? who.project ?? null, out: LinkAnswer = { work: w.id, next: "" };
 
   if (add.length || remove.length) {
     let removed = 0;
@@ -135,25 +143,27 @@ export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK
     noteFrames(w.id, gone, "removed", who.id);
     const failed: { frame: string; why: string }[] = [], reading: string[] = [], before = overview(w.id).tracked, had = new Set(overview(w.id).frames.map((f) => f.id));
     const keys = add.filter((s) => !looksLikePath(s)).map((s) => hitOf(s, who, project)?.hit.key).filter((k): k is string => !!k);
-    const runs = add.map((s) => ({ s, done: false, p: addOne(w.id, s, who, project, keys) }));
+    const seen: Seen = { files: new Map(), merged: [] };
+    const runs = add.map((s) => ({ s, done: false, p: addOne(w.id, s, who, project, keys, seen) }));
     runs.forEach((r) => r.p.then((x) => { r.done = true; if (!x.ok) failed.push({ frame: r.s, why: x.why }); }, (e) => { r.done = true; failed.push({ frame: r.s, why: String(e?.message ?? e) }); }));
     await Promise.race([Promise.allSettled(runs.map((r) => r.p)), new Promise((ok) => setTimeout(ok, wait))]);
     await Promise.resolve();
     for (const r of runs) if (!r.done) reading.push(r.s);
     failed.sort((a, z) => add.indexOf(a.frame) - add.indexOf(z.frame));
-    out.design = { frames: designShows(w.id), added: Math.max(0, overview(w.id).tracked - before), removed, reading, failed, shows: designLine(w.id, reading.length) };
+    out.design = { frames: designShows(w.id), added: Math.max(0, overview(w.id).tracked - before), removed, reading, failed, merged: seen.merged, shows: designLine(w.id, reading.length) };
     emitWork(w.id, ["pictures"], sourcesFor(project));
     // another agent attached to the work hears it; the caller is the actor and does not
     noteFrames(w.id, overview(w.id).frames.filter((f) => !had.has(f.id)).map((f) => f.id), "added", who.id);
   }
   if (plan) {
     const rev = savePlan(w.id, plan, who.name), row = latestPlan(w.id)!;
-    out.code = { rev, approved: !!row.approvedAt, shows: `Code tab: plan rev ${rev} with ${plural(plan.nodes.length, "part")}; the owner sees "Waiting for your OK" and an Approve plan button. Code after the approval` };
+    const flows = flowReport(w.id, b.plan, plan);
+    out.code = { rev, approved: !!row.approvedAt, ...(flows?.dropped ? { dropped: flows.dropped } : {}), shows: `Code tab: plan rev ${rev} with ${plural(plan.nodes.length, "part")}; the owner sees "Waiting for your OK" and an Approve plan button. Code after the approval${flows ? `. Flows: ${flows.shows}` : ""}` };
     emitWork(w.id, ["graph"], sourcesFor(project));
   }
   // the Objects tab: each element of a frame mapped to the object field behind it; checked against the frames as they are now
   if (b.objects !== undefined) out.objects = linkObjects(w.id, b.objects, who.name);
-  out.tabs = tabsFor(sourcesFor(project), w.id).map((t) => t.id);
-  out.next = out.design?.failed.length ? "Tell the owner which frames failed and why, in one line. Reply with one line, not the frame list." : "Reply with one line. Do not paste the frames or the plan.";
+  out.shows = panelShows(w.id);
+  out.next = `${out.design?.failed.length ? "Tell the owner which frames failed and why, in one line. Reply with one line, not the frame list." : "Reply with one line. Do not paste the frames or the plan."} ${COPY_SHOWS}`;
   return out;
 }

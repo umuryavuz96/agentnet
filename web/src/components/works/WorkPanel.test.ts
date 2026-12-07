@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { workLabel } from "../../../../src/net/works/workLabel";
 const vue = readFileSync(join(import.meta.dir, "WorkPanel.vue"), "utf8");
 const menu = readFileSync(join(import.meta.dir, "../../next/ui/Menu.vue"), "utf8");
 
@@ -13,6 +14,12 @@ describe("WorkPanel", () => {
     expect(vue).toContain('<header v-if="isHome"');
     expect(vue).toMatch(/items: MenuItem\[\] = \[\{ label: "Sidekick home"/);
     expect(vue).toContain('<HomeView v-if="shape === \'home\'"');
+  });
+  test("a tracked work's title starts with the id its answers name (G634)", () => {
+    expect(vue).toContain("`${workLabel(w)} · ${head.value?.title ?? w.title}`");
+    expect(workLabel({ id: 60, goalId: 11 })).toBe("G11");
+    expect(workLabel({ id: 60, goalId: null })).toBe("W60");
+    expect(readFileSync(join(import.meta.dir, "../../../../src/net/works/panelShows.ts"), "utf8")).toContain("id = workLabel(w)");
   });
   test("tool logo", () => {
     expect(vue).toContain('<Logo v-if="tool" :server="tool"');

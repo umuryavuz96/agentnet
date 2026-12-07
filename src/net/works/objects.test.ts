@@ -66,9 +66,9 @@ describe("work_draft link objects", () => {
     const [a, b, c] = boxes;
     const r = await tool({ op: "link", id, objects: mapping(frame, a!.key, b!.key, c!.key) });
     expect(r.status).toBe(200);
-    const ans = await r.json() as { objects: { shows: string }; tabs: string[] };
+    const ans = await r.json() as { objects: { shows: string }; shows: { tabs: { id: string }[] } };
     expect(ans.objects.shows).toContain("2 of");
-    expect(ans.tabs).toContain("objects");
+    expect(ans.shows.tabs.map((t) => t.id)).toContain("objects");
 
     const o = await read(id);
     expect(o.screens).toHaveLength(1);
