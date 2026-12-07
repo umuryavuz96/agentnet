@@ -11,11 +11,17 @@ import { elementsLine, elementsOf, groupFrames, heroOf, openLevel, pendingSugges
 import MixBar from "../MixBar.vue";
 import Tile from "../Tile.vue";
 import PictureFrame from "./PictureFrame.vue";
+import { setFrame, up } from "../../../works/panel";
+import { route } from "../../../router";
 import type { ViewProps, ViewSay } from "./registry";
 
 const props = defineProps<ViewProps>();
 const emit = defineEmits<{ say: [ViewSay] }>();
-const o = ref<OverviewAnswer | null>(null), failed = ref(false), pid = ref<number | null>(null);
+const o = ref<OverviewAnswer | null>(null), failed = ref(false);
+// the open frame is in the address (works/panel.ts), so Back leaves it; `only` is the one frame a one-frame work opens on
+const only = ref<number | null>(null);
+const pid = computed(() => { const p = Number(route.value.query.wframe) || only.value; return o.value?.frames.some((f) => f.id === p) ? p : null; });
+const allFrames = () => { if (route.value.query.wframe) up(); only.value = null; };
 let asked = 0, first = true;
 async function load() {
   const n = ++asked;
@@ -24,8 +30,7 @@ async function load() {
     const r = await api<OverviewAnswer>(`v1/panel/works/${props.workId}/pictures`);
     if (n !== asked) return;
     o.value = r; failed.value = false;
-    if (first) { first = false; pid.value = openLevel(r).frame; }
-    if (pid.value !== null && !r.frames.some((f) => f.id === pid.value)) pid.value = null;
+    if (first) { first = false; only.value = openLevel(r).frame; }
   } catch { if (n === asked) failed.value = true; }
 }
 
@@ -57,8 +62,8 @@ async function upload(f: File) {
     const r = await fetch(url(`v1/panel/works/${props.workId}/pictures`), { method: "POST", headers: { "Content-Type": f.type || "image/png" }, body: f });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error((j as { detail?: string }).detail ?? `HTTP ${r.status}`);
-    pid.value = (j as FrameAnswer).picture.id;
     await load();
+    setFrame((j as FrameAnswer).picture.id);
   } catch (e) { toast(`Could not add the screenshot: ${(e as Error).message}`); }
   sending.value = false;
 }
@@ -66,7 +71,7 @@ function paste(e: ClipboardEvent) {
   const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
   if (f) { e.preventDefault(); void upload(f); }
 }
-watch(() => props.workId, () => { o.value = null; pid.value = null; first = true; picking.value = false; void load(); }, { immediate: true });
+watch(() => props.workId, () => { o.value = null; only.value = null; first = true; picking.value = false; void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void upload(f); (e.target as HTMLInputElement).value = ""; }
 </script>
@@ -96,7 +101,7 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
         </Tile>
       </div>
 
-      <PictureFrame v-else-if="level === 'frame'" key="frame" :work-id="workId" :pid="pid!" :rev="rev" :frames="shown.some((f) => f.id === pid) ? shown : o!.frames.filter((f) => f.id === pid)" @back="pid = null" @open="pid = $event" />
+      <PictureFrame v-else-if="level === 'frame'" key="frame" :work-id="workId" :pid="pid!" :rev="rev" :frames="shown.some((f) => f.id === pid) ? shown : o!.frames.filter((f) => f.id === pid)" @back="allFrames" @open="setFrame($event)" />
 
       <div v-else key="frames" class="sk-grid">
         <Tile :label="heroLabel" :tone="hero?.tone ?? null" data-hero>
@@ -124,7 +129,7 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
               <button
                 type="button" class="pv-print" :aria-pressed="picking && f.membership.state === 'suggested' ? picked.has(f.id) : undefined"
                 :aria-label="`${two(g.number.get(f.id)!)} ${f.name}, ${printLine(f)}, ${elementsLine(elementsOf(f.counts))}`"
-                @click="picking && f.membership.state === 'suggested' ? toggle(f.id) : (pid = f.id)"
+                @click="picking && f.membership.state === 'suggested' ? toggle(f.id) : setFrame(f.id)"
               >
                 <span class="pv-img">
                   <img :src="src(f.thumbUrl)" alt="" loading="lazy" decoding="async" />
