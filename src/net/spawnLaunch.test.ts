@@ -25,9 +25,16 @@ describe("launchArgs", () => {
     expect(launchArgs({ name: "web-dev-1", job: "ui", goal: "the page passes the gate", project: "/p", permissionMode: "plan", brief: "/b.md", max_steps: 9 }))
       .toEqual(["web-dev-1", "--no-wait", "--project", "/p", "--job", "ui", "--goal", "the page passes the gate", "--brief", "/b.md", "--max-steps", "9", "--permission-mode", "plan"]);
     expect(launchArgs({ role: "backend", goal: "x" }).slice(0, 2)).toEqual(["@backend", "--no-wait"]);
+    expect(launchArgs({ name: "qa-1", unlike: "web-dev-1" })).toEqual(["qa-1", "--no-wait", "--unlike", "web-dev-1"]);
   });
 });
 describe("spawn with launch", () => {
+  test("unlike reaches the planner from the tool body: an unknown agent is refused before the launcher runs", async () => {
+    let ran = false; rt._setLauncher(async () => { ran = true; return { ok: true, output: "" }; });
+    const r = await spawn("root", { name: "qa-9", job: "j", goal: "a goal that is long enough", unlike: "nobody", launch: true });
+    expect(r.status).toBe(422); expect(JSON.stringify(await r.json())).toContain("no agent named nobody"); expect(ran).toBe(false);
+    rt._setLauncher(undefined);
+  });
   test("root: the launcher runs with the spawn fields and its answer comes back; nothing else registers the agent here", async () => {
     const calls: string[][] = [];
     rt._setLauncher(async (argv) => { calls.push(argv); return { ok: true, output: "agentnet-web-dev-1 started" }; });

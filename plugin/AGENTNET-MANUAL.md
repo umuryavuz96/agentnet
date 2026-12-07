@@ -420,7 +420,7 @@ Root, or a lead for a ticket of its own work: create a new agent and start it. P
 
 **Do not:** Run plan_spawn first when unsure where it would land: that changes nothing.
 
-A lead spawns only for a ticket (goal_id) of the work its open job holds; the boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn).
+A lead spawns only for a ticket (goal_id) of the work its open job holds; the boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>.
 
 Example: `{"name":"web-dev-1","job":"build the settings page","goal":"the settings page passes the UI gate at 390 and 1920"}`
 

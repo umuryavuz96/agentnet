@@ -111,7 +111,7 @@ async function planSpawn(args: string[]): Promise<number> {
   const body: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i += 2) {
     const k = args[i]?.replace(/^--/, ""), v = args[i + 1];
-    if (!k || v === undefined || !["permission-mode", "job", "project", "role", "name", "boss", "team", "model", "effort", "soul", "risk", "need", "ask", "goal"].includes(k)) { console.error("usage: agentnet plan-spawn --job TEXT [--goal TEXT] [--project DIR] [--role R] [--name N] [--boss B] [--team ID] [--model M] [--effort E] [--soul S] [--risk 0-3] [--need WORDS] [--ask TEXT] [--permission-mode MODE]"); return 2; }
+    if (!k || v === undefined || !["permission-mode", "job", "project", "role", "name", "boss", "team", "model", "unlike", "effort", "soul", "risk", "need", "ask", "goal"].includes(k)) { console.error("usage: agentnet plan-spawn --job TEXT [--goal TEXT] [--project DIR] [--role R] [--name N] [--boss B] [--team ID] [--model M] [--unlike AGENT] [--effort E] [--soul S] [--risk 0-3] [--need WORDS] [--ask TEXT] [--permission-mode MODE]"); return 2; }
     body[k === "permission-mode" ? "permissionMode" : k] = k === "risk" ? Number(v) : k === "project" ? resolve(tilde(v)) : v;
   }
   try {

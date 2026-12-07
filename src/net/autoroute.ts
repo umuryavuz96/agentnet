@@ -7,8 +7,10 @@ import { brainRole, isDefaultBrain } from "./brains";
 import { briefFacts, readBrief } from "./briefFacts";
 import { leadPick } from "./hierarchy";
 import { inferRole, placementConfig } from "./placement";
+import { db } from "../core/db";
+import { ensureSchema } from "./store";
 
-export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a standing agent with a lead type takes its type's model, not the size of its boot brief */ standing?: boolean; leadType?: string }
+export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a standing agent with a lead type takes its type's model, not the size of its boot brief */ standing?: boolean; leadType?: string; /** an agent name: route a model other than that agent's (a verifier of its work) */ unlike?: string }
 export interface Routed { model?: string; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation. */
 export class RouteBlocked extends Error {}
@@ -20,6 +22,19 @@ async function run(script: string, args: string[]): Promise<{ code: number; out:
   const p = Bun.spawn(["bash", join(SCRIPTS(), script), ...args], { stdout: "pipe", stderr: "pipe", env: process.env });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, out: out.trim().split("\n").pop() ?? "", err: err.trim() };
+}
+
+/** A full model id (claude-fable-5-2) counts as its alias. */
+const alias = (model?: string | null) => MODELS.find((m) => (model ?? "").includes(m));
+
+/** The model alias of an agent's newest run, finished or not. No answer is an error: `unlike` never falls back in silence. */
+function modelOf(name: string): string {
+  ensureSchema();
+  const row = db().query("SELECT model FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { model: string | null } | null;
+  if (!row) throw new Error(`unlike: no agent named ${name}`);
+  const m = alias(row.model);
+  if (!m) throw new Error(`unlike: agent ${name} has no model that agentnet knows (${row.model ?? "none"})`);
+  return m;
 }
 
 /** Roles to try in order: the name, the name with trailing dash parts dropped (web-dev-brains-1 → web-dev → web; the name itself already covers web-dev-brains),
@@ -39,12 +54,13 @@ export function roleCandidates(name: string, brain?: string, job?: string): stri
 /** Risk and ask default to the brief's facts (risk 1 without a brief); the picker reads the size of the job from the brief, or from the job and goal text. An explicit model/effort always wins (a soul is passed through untouched); the picker still runs so reserve mode can refuse. A name that is no role falls back along roleCandidates; a missing picker leaves the spawn unrouted (never an error). */
 export async function routeSpawn(i: RouteInput): Promise<Routed> {
   const res: Routed = { model: i.model, effort: i.effort, soul: i.soul, audit: null, warnings: [] };
+  const other = i.unlike ? modelOf(i.unlike) : null; // before the picker, so a bad name logs no pick
   // No risk/ask given: read them from the brief (an explicit value still wins, field by field).
   const md = i.risk == null || !i.ask ? readBrief(i.brief) : "";
   const bf = md ? briefFacts(md) : null;
   const risk = i.risk ?? bf?.risk, ask = i.ask || bf?.ask;
-  // A full model id (claude-fable-5-2) counts as its alias, so the picker logs it and warns when it overrides the routed model.
-  const explicit = MODELS.find((m) => i.model === m || (i.model ?? "").includes(m));
+  // The alias, so the picker logs it and warns when it overrides the routed model.
+  const explicit = alias(i.model);
   const lead = i.standing && i.leadType ? leadPick(i.leadType) : null;
   const lines: string[] = [];
   // Usage comes from the service's own reading (the same one the Routing page shows), so the picker never depends on the service's env.
@@ -64,6 +80,18 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     res.model ??= field(m.out, "model"); res.effort ??= field(m.out, "effort");
     res.warnings.push(...m.err.split("\n").filter(Boolean));
   } else if (m.err) res.warnings.push(`model not routed: ${m.err.split("\n")[0]}`);
+  if (other) {
+    const routed = alias(res.model);
+    if (!res.model) throw new Error(`unlike ${i.unlike}: no model was routed, so agentnet cannot make sure it differs: pass a model`);
+    if (routed === other) {
+      // A model the caller or the ask named is not changed in silence: the caller decides.
+      if (i.model || m.out.includes("explicit:")) throw new Error(`unlike ${i.unlike}: ${other} is the model of ${i.unlike}: name another model, or drop unlike`);
+      const at = MODELS.indexOf(other), to = at < 2 ? at + 1 : at - 1; // one step up from the two light models, one step down from the others
+      res.model = MODELS[to];
+      lines.push(`unlike ${i.unlike} (${other}): model ${routed} -> ${res.model}`);
+      res.warnings.push(`unlike ${i.unlike}: model ${routed} -> ${res.model}${m.out.startsWith("mode=eco") && to > at ? "; this wins over the eco cap" : ""}`);
+    }
+  }
   res.audit = lines.join("\n") || null;
   return res;
 }
