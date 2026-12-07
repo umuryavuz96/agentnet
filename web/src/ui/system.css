@@ -15,6 +15,7 @@
 
 /* the new team sheet's own two buttons are the same buttons; its picked chip is a choice (blue) */
 .tf.tf{--an-inset:16.75px}
+.tf.tf :is(input,textarea,.tf-chips button){border-radius:var(--an-r-in)}
 .tf.tf .tf-b button{min-height:36px;padding:0 14px;border:0;border-radius:var(--an-r-in);background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font:600 13px/1.45 var(--an-sans)}
 .tf.tf .tf-b button.tf-ok{background:var(--ink);color:var(--bg)}
 .tf.tf .tf-b button:active:not(:disabled){transform:scale(.97)}

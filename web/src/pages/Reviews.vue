@@ -160,6 +160,8 @@ void api; void toast; void loadQueue; void posting;
 .rv-hold .m{color:var(--muted)}
 .rv-hold.done{background:color-mix(in srgb,var(--on) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--on) 32%,transparent);padding-right:8px}.rv-hold.done>svg{color:var(--on)}
 .rv-hold.rej{background:color-mix(in srgb,var(--bad) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 30%,transparent);padding-right:14px}.rv-hold.rej>svg{color:var(--bad)}
+/* a button at the right end: 4 px as above and below it (40 high holds 32), so the two pills share one corner centre */
+.rv-hold:has(>.rv-btn:last-child){padding-right:4px}
 .rv-load{margin:0;color:var(--muted)}
 .rv-err{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:var(--bad-bg);color:var(--bad);font-weight:600}
 .rv-body{flex:1;min-height:0;display:grid;grid-template-columns:448px minmax(0,1fr);gap:16px}

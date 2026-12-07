@@ -34,6 +34,8 @@
 /* words a chip carries beside its name (state, owner): the chip is light in both themes, so they take its own ink */
 .cx-ref .cx-st{color:var(--chip-ink);background:rgba(0,0,0,.1);font-family:var(--an-sans)}
 .cx-ref .cx-own{color:var(--chip-dim);font-family:var(--an-sans)}
+.cx-ref:has(> .cx-st){--an-r:6px;--an-inset:7px} /* the state pill's corner: the same numbers as the work pill below */
+.cx-ref .cx-st{border-radius:var(--an-r-in)}
 /* a work's chip (workChip.ts): its live status, one pill as wide as the widest label so a change never resizes the chip */
 .cx-ref:has(> .cx-ws){--an-r:6px;--an-inset:7px} /* chip radius, and the pill's gap to the chip edge (right padding) */
 .cx-ref .cx-ws{display:inline-block;min-width:var(--ws-ch,9ch);padding:0 6px;border-radius:var(--an-r-in);font:600 10.5px/1.45 var(--an-sans);text-align:center;color:var(--chip-ink);background:rgba(0,0,0,.1);transition:background-color .16s ease,color .16s ease}
