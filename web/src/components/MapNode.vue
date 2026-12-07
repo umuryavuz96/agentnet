@@ -10,6 +10,7 @@ import Globe from "../next/pagekit/Globe.vue";
 import Icon from "../ui/Icon.vue";
 import { shortenAt, GOAL_MAX } from "../cardParts";
 import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
+import type { MapHook } from "../next/chat/hooks";
 
 const props = defineProps<{ id: string; kind: "dir" | "team" | "card" | "quiet" | "field" }>();
 const m = inject(MAP)!;
@@ -22,6 +23,7 @@ const name = computed(() => person.value?.name);
 const row = computed(() => person.value?.row ?? null);
 const reserve = computed(() => m.reserveOf(props.id));
 const lead = computed(() => !!person.value?.lead);
+const hook = computed<MapHook | null>((prev) => same(prev, (name.value && m.hookOf(name.value)) || null));
 const sel = computed(() => m.selected() === props.id);
 const hot = computed(() => m.hotId.value === props.id);
 const near = computed(() => !hot.value && m.hotKeys.value.has(props.id));
@@ -53,9 +55,9 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
   <!-- the director: running, or (while other agents run without it) not running with Resume / Start fresh -->
   <!-- the card, and its background work to its right: the node reserves the tray's width (AgentnetFiberMap), so the card never resizes -->
   <div v-else-if="kind === 'dir' || (kind === 'card' && name)" class="cardwrap" :style="reserve ? { paddingRight: reserve + 'px' } : undefined">
-    <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded"
+    <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded"
       @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
-    <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
+    <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
     <MapTray v-if="row?.bg?.length" :agent="name ?? 'root'" :id="id" :bg="row.bg" />
   </div>
   <div v-else-if="kind === 'quiet' && quiet.length" class="fquiet" :data-q="id"><div class="fqh"><span>{{ quiet.length }} quiet</span></div><div v-for="q in quiet" :key="q.id" class="fqr"><Globe :name="q.name" :size="14" /><button type="button" @click="m.pick(q.id)">{{ q.name }}</button><span>{{ q.done ? "All done" : "No task list" }}</span></div></div>

@@ -21,6 +21,10 @@ import ModelLabel from "./ModelLabel.vue";
 import Logo from "../next/chat/Logos/Logo.vue";
 import RollText from "./RollText.vue";
 import FoldKey from "./FoldKey.vue";
+import HookAct from "./HookAct.vue";
+import { hookCard, type MapHook } from "../next/chat/hooks";
+import { useNow } from "../next/chat/useNow";
+import { same } from "../mapCtx";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 
 const props = withDefaults(defineProps<{
@@ -33,7 +37,9 @@ const props = withDefaults(defineProps<{
   stopped?: boolean;
   /** Reports under this card on the map, and whether the map has folded them away. */
   kids?: number; folded?: boolean;
-}>(), { hot: undefined, lead: undefined });
+  /** Set by the map: what hooks-live says about this agent (null: nothing). Its line keeps a box a hook line fits in. */
+  hook?: MapHook | null;
+}>(), { hot: undefined, lead: undefined, hook: undefined });
 const emit = defineEmits<{ pick: []; details: []; hover: [on: boolean, el: HTMLElement]; open: []; close: []; resume: []; fresh: []; fold: [] }>();
 
 const now = () => net.now || Date.now();
@@ -77,6 +83,16 @@ const pl = computed(() => (props.row && st.value !== "notrunning" && !blockedOn.
 const doing = computed(() => { const t = props.row ? humanDoing(props.row.doing) ?? "" : ""; return t && t.toLowerCase() !== word.value.toLowerCase() && t.toLowerCase() !== st.value ? t : ""; });
 const ended = computed(() => { const p = pl.value; return p && !("no" in p) ? endedText(p, short(net.now - p.ended.closedAt!)) : ""; });
 const grew = computed(() => { const j = props.row ? curJob(props.row) : null; return !!j && !j.legacy && planCount(j).grew; });
+
+// a hook that runs, or said no, takes the action line's place; the clock counts only while one runs, and the card renders
+// only when the line's words change
+const clock = useNow(100, () => !!props.hook?.live);
+const hooked = computed<ReturnType<typeof hookCard>>((prev) => {
+  const c = props.row && !gone.value ? hookCard(props.hook ?? undefined, clock.value) : null;
+  if (!c) return null;
+  delete c.bar; // the card draws no bar, and it would change on every tick
+  return same(prev ?? undefined, c);
+});
 
 // the foot: tools it used (the last three different ones), cost and time on one line, the reports under it
 // the clock is read only where a card shows a time, so a tick renders no other card
@@ -146,11 +162,13 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     </span>
 
     <template v-if="row">
-      <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
-      <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ shortenAt(pl.text, STEP_MAX - pl.no.length - 1) }}</span>
-      <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
-      <span v-else-if="doing" :key="doing" class="fline fx" :title="doing">{{ shortenAt(doing, STEP_MAX) }}</span>
-
+      <span v-if="hook !== undefined || blockedOn || pl || doing" :class="['fact', { hooked }]" :data-map="hook !== undefined ? '' : undefined">
+        <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
+        <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ shortenAt(pl.text, STEP_MAX - pl.no.length - 1) }}</span>
+        <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
+        <span v-else-if="doing" :key="doing" class="fline fx" :title="doing">{{ shortenAt(doing, STEP_MAX) }}</span>
+        <HookAct v-if="hooked" :hook="hooked" />
+      </span>
 
       <TrailLine :row="row" />
       <span v-if="foot" class="fft">
@@ -226,7 +244,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard.hot .fsheen{opacity:1}
 .fcard.near:not(.hot) .fsheen{opacity:.5}
 /* content sits over the light */
-.fhd,.fline,.flast,.trl,.acts{position:relative;z-index:1}
+.fhd,.fline,.fact,.flast,.trl,.acts{position:relative;z-index:1}
 .fhd{display:flex;align-items:flex-start;gap:10px;min-width:0}
 .fdet{flex:none;display:grid;place-items:center;width:26px;height:26px;margin:-4px -6px -4px 0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;transition:background-color .15s var(--he),color .15s var(--he)}
 .fdet:hover{background:var(--trk);color:var(--ink)}
@@ -263,6 +281,13 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .norow .fline{display:block;color:var(--muted)}
 .fline.bad{color:var(--bad)}
 .s-waiting .fline{color:var(--warn)}
+/* the action line's box. A hook line lies over the card's own line, which stays drawn but unseen, so nothing changes size;
+   on the map the box is there without a line too */
+.fact{display:block}
+.fact[data-map]{min-height:20px}
+.fact > .fline{display:block}
+.fact.hooked > .fline{visibility:hidden}
+.fact > .hkact{position:absolute;left:0;right:0;top:0}
 .fno{margin-right:6px;font:500 11.5px/18px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
 .fx{animation:ac-in .3s ease}
 @keyframes ac-in{from{opacity:0}to{opacity:1}}
