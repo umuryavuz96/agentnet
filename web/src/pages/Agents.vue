@@ -204,7 +204,7 @@ const onPUp = (e: PointerEvent) => {
   const d = down; down = null;
   if (!sel.value || phone.value || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
   const t = e.target as Element | null;
-  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .cd-pane, .cd-insp, [role='dialog'], [data-sidekick-refer]")) return;
+  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .cd-pane, .cd-insp, .fv, [role='dialog'], [data-sidekick-refer]")) return;
   sel.value = null;
 };
 addEventListener("keydown", onKey); addEventListener("pointerdown", onPDown, true); addEventListener("pointerup", onPUp, true);

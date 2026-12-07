@@ -5,8 +5,11 @@
 // named by AGENTNET_TOKEN_FILE (0600, written by the service at spawn). Never asUser, except the owner's own chat text (src/net/ownerPlugin.ts). Without that env a session joins as one member row with the owner's local credential (joinHere, loopback only), else the mod is inert.
 import type { Register, EngineInterface, ToolSpec } from "claude-code";
 import { pictureLink } from "./pictures";
+import { detectArtifacts } from "./artifacts";
 import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from "./capabilities.gen";
 import { providerById } from "./providers";
+import { partsOf } from "./ctxparts";
+import { localText, LOCAL_HEAD } from "./locallayer";
 import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
 
 type $ = EngineInterface;
@@ -19,7 +22,7 @@ const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */
 const PLUGIN_VERSION = "0.8.9";
 /** The work kinds the agent tool opens and the content each takes: a copy of src/net/works/kinds.ts, written by scripts/sync-kinds.ts (a test keeps them equal). */
-const WORK_KINDS: Record<string, string> = {"tickets":"{items*: [{id, title*, description, type, points, parent}], meta: {project, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","checklist":"{items*: [{id, text*, done}]}","table":"{meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}","text":"{body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","review":"{meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}, items: [{id, kind*: bug|question|nit, text*, file, line}]}"};
+const WORK_KINDS: Record<string, string> = {"tickets":"{items*: [{id, title*, description, type, points, parent}], meta: {project, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","checklist":"{items*: [{id, text*, done}]}","table":"{meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}","text":"{body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","review":"{meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, risk: high|medium|low, riskWhy: [string], summary, author, add, del, files, ci: passed|failed|running, sources: [{label*, kind}], preparing}, items: [{id, kind*: bug|question|nit, text*, file, line, sure, note, evidence: {label*, detail}, diff: [{k*: ctx|add|del, n, t*}], mark}]}"};
 const olderThan = (v: string, min: string) => { const a = (/\d+(?:\.\d+){0,2}/.exec(v)?.[0] ?? "").split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) { const x = a[i] ?? 0; if (x !== b[i]) return x < b[i]!; } return false; };
 /** Does this host offer an event? Call it once with an argument that names nothing: a host without it throws a TypeError, and any other answer or error means it is there. (The engine only lets $ be spelled $.noun.event(...) at a call site, so a typeof read is refused.) */
 const offered = async (call: () => unknown) => { try { await call(); return true; } catch (e) { return !(e instanceof TypeError); } };
@@ -55,7 +58,7 @@ export const SCHEMAS: Record<string, Json> = {
   step_done: obj({ evidence: { type: "array", items: { type: "string" }, description: "proof lines, e.g. [\"commit: 3facbd8\", \"check: bun test 867 pass 0 fail\"]" }, note: str("one line on the outcome, optional"), ...NOTE_FIELDS }, ["evidence"]),
   step_add: obj({ text: str("the step, one line"), because: str("the boss message id (e.g. 6502), or \"self\"") }, ["text", "because"]),
   step_drop: obj({ n: int("the step number, e.g. 4 for step 1.4"), reason: str("why it is dropped") }, ["n", "reason"]),
-  job_open: obj({ agent: str("a report of yours"), goal: str("one line: what done looks like"), brief: str("absolute path of the brief .md, optional"), steps: { type: "array", items: { type: "string" }, description: "the plan, at most 7 steps, optional" }, max_steps: int("root only needs this for a long recipe: plan size up to 12"), work: int("a tracked Sidekick work this job is for (its id, e.g. 42); a brief line `Work: W42` does the same") }, ["agent", "goal"]),
+  job_open: obj({ agent: str("a report of yours"), goal: str("one line: what done looks like"), brief: str("absolute path of the brief .md, optional"), steps: { type: "array", items: { type: "string" }, description: "the plan, at most 7 steps, optional" }, max_steps: int("root only needs this for a long recipe: plan size up to 12"), work: int("a tracked Sidekick work this job is for (its id, e.g. 42); a brief line `Work: W42` does the same"), goal_id: str("the goal this job is for, G<n> (owner_goals lists them; `agentnet goal new` makes one). Needed unless the brief has a line `Goal: G<n>` or the boss\'s job has a goal") }, ["agent", "goal"]),
   task_add: obj({ titles: { type: "array", items: { type: "string" } }, agent: str("a report of yours; default yourself") }, ["titles"]),
   task_start: obj({ id: int("task id") }, ["id"]),
   task_done: obj({ id: int("task id"), ...NOTE_FIELDS }, ["id"]),
@@ -64,23 +67,22 @@ export const SCHEMAS: Record<string, Json> = {
   trail_search: obj({ query: str("what you are about to do, in a few words"), repo: str("absolute repo path to scope to, optional"), limit: int("1-3, default 3") }, ["query"]),
   ask_owner_check: obj({ question: str("a plain question to the owner, one sentence"), options: { type: "array", minItems: 2, maxItems: 4, description: "answer buttons, in order", items: { type: "object", properties: { label: str("short button text, max ~5 words"), tone: { type: "string", enum: ["good", "bad", "neutral"], description: "good = green, bad = red, neutral = grey" } }, required: ["label", "tone"] } }, detail: str("how to check it, optional") }, ["question"]),
   agentnet_chat_guide: obj({}),
-  work_draft: obj({ op: { type: "string", enum: ["open", "update", "get", "result", "close", "track", "link"] }, id: int("the work id (all ops but open and track)"), kind: { type: "string", enum: [...Object.keys(WORK_KINDS), "draft"], description: "open: the kind (draft is the old name of text)" }, title: str("open, update, track: the title"), items: { type: "array", items: { type: "object" }, description: "open: the items, each with a stable id" }, meta: { type: "object", description: "open, update: the kind's fields beside the list" }, body: str("open, update: the text kind's body"), ready: { type: "boolean", description: "open, update: true when the owner is to decide" }, key: str("track: the ticket key the owner named"), actions: { type: "array", items: { type: "object" }, description: "open: the buttons, e.g. [{id:\"create\",label:\"Create tickets\",primary:true}]" }, set: { type: "array", items: { type: "object" }, description: "update, result: items to add or change, by id" }, remove: { type: "array", items: { type: "string" }, description: "update: item ids to drop" }, order: { type: "array", items: { type: "string" }, description: "update: item ids in their new order" }, action: str("result: the action id"), state: { type: "string", enum: ["done", "failed"], description: "result" }, note: str("result, close: one line for the owner"), design: { type: "object", description: "link: {add?: [design link, \"<file>/<node>\", node id or absolute image path], remove?: [the same, or a frame id]}" }, plan: { type: "object", description: "link: the code plan, {nodes: [{name, kind?, group?, change?: add|change|keep, note?}], edges: [{from, to, label?}], flows?, notes?}" } }, ["op"]),
+  work_draft: obj({ op: { type: "string", enum: ["open", "update", "get", "result", "close", "track", "link"] }, id: int("the work id (all ops but open and track)"), kind: { type: "string", enum: [...Object.keys(WORK_KINDS), "draft"], description: "open: the kind (draft is the old name of text)" }, title: str("open, update, track: the title"), items: { type: "array", items: { type: "object" }, description: "open: the items, each with a stable id" }, meta: { type: "object", description: "open, update: the kind's fields beside the list" }, body: str("open, update: the text kind's body"), ready: { type: "boolean", description: "open, update: true when the owner is to decide" }, key: str("track: the ticket key the owner named"), actions: { type: "array", items: { type: "object" }, description: "open: the buttons, e.g. [{id:\"create\",label:\"Create tickets\",primary:true}]" }, set: { type: "array", items: { type: "object" }, description: "update, result: items to add or change, by id" }, remove: { type: "array", items: { type: "string" }, description: "update: item ids to drop" }, order: { type: "array", items: { type: "string" }, description: "update: item ids in their new order" }, action: str("result: the action id"), state: { type: "string", enum: ["done", "failed"], description: "result" }, note: str("result, close: one line for the owner"), design: { type: "object", description: "link: {add?: [design link, \"<file>/<node>\", node id or absolute image path], remove?: [the same, or a frame id]}" }, plan: { type: "object", description: "link: the code plan, {nodes: [{name, kind?, group?, change?: add|change|keep, note?}], edges: [{from, to, label?}], flows?, notes?}" }, objects: { type: ["object", "array"], description: "link: the Objects tab mapping of one frame (or a list), {screen: {frame, build?}, objects: [{id, source, fields: [{key, type, value}]}], maps: [{box, shown?, fields: [\"object.field\"], via?: [{fn, at}]}], static?, pending?, refs?}" } }, ["op"]),
   set_status: obj({ doing: str("what you are doing, one line"), progress: int("0-100"), phase: str("short phase name"), blocked_on: str("what you wait for, or omit") }),
   keep: obj({ pid: int("process id"), port: int("TCP port it listens on"), reason: str("why it must keep running") }, ["reason"]),
   work_plan: obj({ work: int("work id"), graph: { type: "object", description: "{nodes: [{name, kind?, group?, change?: add|change|keep, note?}], edges: [{from, to, label?}], flows?: [{name, entry}], notes?: [string]}" } }, ["work", "graph"]),
-  self_upgrade: obj({ text: str("the rule, 20-300 characters"), scope: { type: "string", enum: ["every_step", "before_report"] }, check: { type: "object", description: "{tool, command_includes, output_includes?} | {file_glob} | {commit_msg_includes} | {judgment: true}" } }, ["text", "scope", "check"]),
-  upgrade_proof: obj({ evidence: str("how you followed your upgrade, one line") }, ["evidence"]),
   propose_skill: obj({ name: str("skill folder name, e.g. ui-check-loop"), summary: str("what it does and when to use it"), files: { type: "array", description: "[{path, content}], e.g. [{path: \"SKILL.md\", content: \"...\"}]", items: obj({ path: str("relative path"), content: str("file text") }, ["path", "content"]) } }, ["name", "summary", "files"]),
   propose_rule: obj({ text: str("the rule"), target: { type: "string", enum: ["line", "house"] } }, ["text", "target"]),
   owner_goals: obj({ since: int("ms epoch; default 7 days ago"), limit: int("goals per page, default 8, max 20"), cursor: str("next_cursor of the last answer"), goal: int("one goal number, whole text") }),
   owner_goal_link: obj({ goal: int("goal number, G12 = 12"), agent: str("agent name") }, ["goal", "agent"]),
+  ticket_split: obj({ goal: str("the work to split, G<n>"), tickets: { type: "array", description: "1-7 tickets", items: obj({ title: str("the ticket in a few words"), description: str("optional, 2-4 sentences"), check: str("REQUIRED: the checkable line that means done"), team: str("optional sub-team name") }, ["title", "check"]) } }, ["goal", "tickets"]),
   owner_goal_drop: obj({ goal: int("goal number"), reason: str("why") }, ["goal", "reason"]),
   owner_item_link: obj({ item: int("item id"), agent: str("agent name"), step: int("step number") }, ["item", "agent", "step"]),
   owner_item_done: obj({ item: int("item id"), proof: str("one evidence line") }, ["item", "proof"]),
   list_checks: obj({ state: { type: "string", enum: ["pending", "answered"] }, limit: int("checks per page, default 25, max 100"), cursor: str("next_cursor of the last answer") }),
   list_agents: obj({ all: { type: "boolean", description: "include gone and failed agents" }, limit: int("rows per page, default 25, max 100"), cursor: str("next_cursor of the last answer"), since: int("only agents spawned at or after this ms epoch"), life: { type: "string", enum: ["starting", "live", "stopping", "gone", "failed"], description: "only this life; gone and failed need no all" }, boss: str("only agents that report to this boss") }),
   get_status: obj({ agent: str("agent name"), events: int("how many recent events, default 0, max 50"), jobs: { type: "string", enum: ["all"], description: "all: keep the evidence of every job" } }, ["agent"]),
-  spawn: obj({ permissionMode: PERMISSION_MODE, name: str("agent name, e.g. web-dev-1; omit for the next free <role>-N"), role: str("role when the name is omitted"), job: str("what it is for"), goal: str("REQUIRED, 8+ chars: the outcome that means this agent is done (what finished looks like), not what it does"), boss: str("its boss; omit to place by project"), model: str("model alias; omit to have agentnet pick it"), effort: str("effort; omit to have agentnet pick it"), soul: str("persona id; omit to have agentnet pick it"), risk: int("0-3, default 1: a floor under the model the job's size picks"), need: str("persona keywords"), ask: str("the owner's words (a model named there wins)"), project: str("project folder"), team: str("team id to join"), brief: str("absolute path of the brief .md: its `## Steps` section (numbered lines, at most 7) becomes the agent's plan"), max_steps: int("plan size for a long recipe, up to 12; default 7"), work: int("a tracked Sidekick work the first job is for (its id); a brief line `Work: W42` does the same") }, ["name", "job", "goal"]),
+  spawn: obj({ permissionMode: PERMISSION_MODE, name: str("agent name, e.g. web-dev-1; omit for the next free <role>-N"), role: str("role when the name is omitted"), job: str("what it is for"), goal: str("REQUIRED, 8+ chars: the outcome that means this agent is done (what finished looks like), not what it does"), boss: str("its boss; omit to place by project"), model: str("model alias; omit to have agentnet pick it"), effort: str("effort; omit to have agentnet pick it"), soul: str("persona id; omit to have agentnet pick it"), risk: int("0-3, default 1: a floor under the model the job's size picks"), need: str("persona keywords"), ask: str("the owner's words (a model named there wins)"), project: str("project folder"), team: str("team id to join"), brief: str("absolute path of the brief .md: its `## Steps` section (numbered lines, at most 7) becomes the agent's plan"), max_steps: int("plan size for a long recipe, up to 12; default 7"), work: int("a tracked Sidekick work the first job is for (its id); a brief line `Work: W42` does the same"), goal_id: str("the goal this job is for, G<n> (owner_goals lists them; `agentnet goal new` makes one). Needed unless the brief has a line `Goal: G<n>` or the boss\'s job has a goal") }, ["name", "job", "goal"]),
   plan_spawn: obj({ job: str("what it is for"), goal: str("the outcome that means it is done (needed by spawn, ignored here)"), project: str("project folder"), role: str("role, else inferred from the job"), name: str("fixed name, else the next free <role>-N"), boss: str("explicit boss"), team: str("explicit team id"), model: str("explicit model"), effort: str("explicit effort"), soul: str("explicit persona id"), risk: int("0-3, default 1"), need: str("persona keywords"), ask: str("the owner\'s words"), permissionMode: PERMISSION_MODE }, ["job"]),
   grade: obj({ agent: str("agent name"), job: int("the job number, e.g. 2 for the agent's second job; default the newest closed one"), gen: int("which run of that name (web-dev-2#3 is gen 3); default the newest"), grade: int("1-5"), note: str("short note; a 'rework:' prefix also marks rework"), rework: { type: "boolean", description: "a fix was requested on this job" }, owner_rounds: int("rounds the owner needed, 0 = right first time"), task_id: int("only for a per-task record from before jobs existed") }, ["agent", "grade"]),
   ask_close: obj({ agent: str("agent name"), id: int("the message id of the ask") }, ["agent", "id"]),
@@ -94,11 +96,13 @@ export const SCHEMAS: Record<string, Json> = {
 /** A tool spec: the schema here, the description and load from the registry (capabilityOf throws for a tool without an entry). */
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
 const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
-const LINE_TOOLS: ToolSpec[] = ["self_upgrade", "upgrade_proof", "propose_skill", "propose_rule"].map(toolOf);
-const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn"].map(toolOf);
+const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
+const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
+/** A lead row (lead-layer spec 2): spawn and grade, scoped by the server to the members of its own work. */
+const LEAD_TOOLS: ToolSpec[] = ["spawn", "grade", "ticket_split"].map(toolOf);
 /** The four tool lists, for the registry test. */
-export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS };
+export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS, lead: LEAD_TOOLS };
 /** No tool answer passes whole above this many bytes: it becomes a short notice that says how to page. inbox is the one exception (its answer is already capped on the service, and what it returns is marked read). */
 export const ANSWER_MAX = 60_000;
 const PAGE_HINT: Record<string, string> = { list_agents: "pass limit (max 100), cursor, since, life or boss", owner_goals: "pass limit (max 20), cursor or goal", list_checks: "pass limit (max 100) or cursor", get_status: "pass a smaller events (max 50); jobs defaults to the compact form" };
@@ -125,6 +129,7 @@ export const ROUTES: Record<string, (a: Json) => { method: string; path: string;
   ask_owner_check: (a) => ({ method: "POST", path: "/checks", body: { question: a.question, detail: a.detail, options: a.options } }),
   owner_goals: (a) => ({ method: "GET", path: `/owner-goals${qs({ ...a, compact: 1 }, ["compact", "since", "limit", "cursor", "goal"])}` }),
   owner_goal_link: (a) => ({ method: "POST", path: `/owner-goals/${Number(a.goal)}/link`, body: { agent: a.agent } }),
+  ticket_split: (a) => ({ method: "POST", path: `/goals/${String(a.goal).replace(/^G/i, "")}/split`, body: { tickets: a.tickets } }),
   owner_goal_drop: (a) => ({ method: "POST", path: `/owner-goals/${Number(a.goal)}/drop`, body: { reason: a.reason } }),
   owner_item_link: (a) => ({ method: "POST", path: `/owner-items/${Number(a.item)}/link`, body: { agent: a.agent, step: a.step } }),
   owner_item_done: (a) => ({ method: "POST", path: `/owner-items/${Number(a.item)}/done`, body: { proof: a.proof } }),
@@ -138,58 +143,17 @@ export const ROUTES: Record<string, (a: Json) => { method: string; path: string;
   adopt_facts: () => ({ method: "GET", path: "/adopt/facts" }), adopt_report: (a) => ({ method: "POST", path: "/adopt/report", body: a }), adopt_apply: (a) => ({ method: "POST", path: "/adopt/apply", body: a }),
   keep: (a) => ({ method: "POST", path: "/keep", body: a }), work_draft: (a) => ({ method: "POST", path: "/works/draft", body: a }), work_plan: (a) => ({ method: "POST", path: "/works/graph", body: { work: a.work, graph: a.graph } }), review_list: () => ({ method: "GET", path: "/review" }),
   confirm: (a) => { const { agent, ...rest } = a; return { method: "POST", path: `/agents/${encodeURIComponent(String(agent))}/confirm`, body: rest }; },
-  self_upgrade: (a) => ({ method: "POST", path: "/self-upgrade", body: a }), upgrade_proof: (a) => ({ method: "POST", path: "/upgrade-proof/agent", body: { evidence: a.evidence } }),
   propose_skill: (a) => ({ method: "POST", path: "/propose-skill", body: a }), propose_rule: (a) => ({ method: "POST", path: "/propose-rule", body: a }),
   spawn: (a) => ({ method: "POST", path: "/spawn", body: { ...a, launch: true } }), plan_spawn: (a) => ({ method: "POST", path: "/plan-spawn", body: a }), despawn: (a) => ({ method: "POST", path: "/despawn", body: a }),
 };
 /** Secrets typed in a command must not reach the event log: blank values after token/key/secret/password/authorization words and long hex or base64 runs. */
 const redact = (v: string) => v.replace(/\b(authorization\s*[=:]\s*)(?:bearer\s+)?\S+/gi, "$1***").replace(/\b(bearer\s+)\S+/gi, "$1***").replace(/\b([\w-]*(?:token|api[-_]?key|secret|passw(?:or)?d)[\w-]*\s*[=:]\s*)\S+/gi, "$1***").replace(/\b[A-Za-z0-9+_-]{32,}={0,2}/g, "***");
-// ---- copy start (keep equal to src/net/lines.ts) ----
-/** Heredoc bodies out (they are data, not commands), then one entry per simple command, env prefixes and openers stripped. */
-export function cmdSegments(cmd: string): string[] {
-  const noDoc = cmd.replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, "<<DOC");
-  return noDoc.split(/&&|\|\||;|\||\n/).map((s) => s.trim().replace(/^[({!\s]+/, "").replace(/^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "").trim()).filter(Boolean);
-}
-/** A command that only prints: echo, printf, true, `:` or `cat <<`. Its text proves nothing. */
-export const printOnly = (seg: string) => /^(?:echo|printf|true|:)(?:\s|$)/.test(seg) || /^cat\s*<</.test(seg);
-const globRe = (g: string) => new RegExp((g.startsWith("/") ? "^" : "(?:^|/)") + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, "(?:.*/)?") + "$");
-const around = (s: string, needle: string) => { const i = s.indexOf(needle); return (i < 0 ? s : s.slice(Math.max(0, i - 60), i + needle.length + 100)).replace(/\s+/g, " ").trim(); };
-const inputText = (input: Record<string, unknown>) => Object.values(input).filter((v): v is string => typeof v === "string").join("\n");
-/** The evidence (at most 200 chars) when `call` satisfies `check`, else null. A judgment check never matches a call. */
-export function matchCheck(check: Check, call: Call): string | null {
-  if ("judgment" in check || call.isError) return null;
-  const cmd = call.tool === "Bash" && typeof call.input.command === "string" ? call.input.command : null;
-  let ev: string | null = null;
-  if ("file_glob" in check) {
-    const p = call.input.file_path ?? call.input.notebook_path;
-    if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(call.tool) && typeof p === "string" && globRe(check.file_glob).test(p)) ev = `${call.tool} ${p}`;
-  } else if ("commit_msg_includes" in check) {
-    if (cmd && cmd.includes(check.commit_msg_includes) && cmdSegments(cmd).some((s) => !printOnly(s) && /\bgit\b[\s\S]*\bcommit\b/.test(s)) && /\[[^\]\n]+ [0-9a-f]{7,40}\]/.test(call.output)) ev = `git commit: ${around(cmd, check.commit_msg_includes)}`;
-  } else if (call.tool === check.tool) {
-    const text = cmd ?? inputText(call.input);
-    const seg = cmd ? cmdSegments(cmd).find((s) => !printOnly(s) && s.includes(check.command_includes)) : text.includes(check.command_includes) ? text : undefined;
-    if (seg != null) {
-      if (!check.output_includes) ev = `${call.tool}: ${around(seg, check.command_includes)}`;
-      else if (call.output.includes(check.output_includes) && !text.includes(check.output_includes)) ev = `${call.tool}: ${around(seg, check.command_includes)} => ${around(call.output, check.output_includes)}`;
-    }
-  }
-  return ev == null ? null : redact(ev).slice(0, 200);
-}
-// ---- copy end ----
-type Check = { tool: string; command_includes: string; output_includes?: string } | { file_glob: string } | { commit_msg_includes: string } | { judgment: true };
-interface Call { tool: string; input: Record<string, unknown>; output: string; isError?: boolean }
-/** The text of a tool result record: a string, or its string fields (stdout, stderr, output, content, text), else its JSON. */
-export function resultText(res: unknown): string {
-  if (typeof res === "string") return res;
-  if (res && typeof res === "object") { const o = res as Json, parts = ["stdout", "stderr", "output", "content", "text"].map((k) => o[k]).filter((v): v is string => typeof v === "string"); if (parts.length) return parts.join("\n"); }
-  try { return JSON.stringify(res) ?? ""; } catch { return ""; }
-}
 const target = (e: Json): string | null => { for (const k of ["command", "file_path", "pattern", "description", "subject", "query", "url"]) { const v = e[k]; if (typeof v === "string" && v) return redact(v.replace(/\s+/g, " ")).slice(0, 80); } return null; };
 
 // Module state (reset on a reload: the server owns the cursor, so nothing is lost). `$` goes only to top-level functions (validator rule).
 const SCAN = { on: false, roots: [] as string[], home: "" };
-/** Step 8a: this generation's accepted upgrade, fetched once (hello) or taken from the self_upgrade answer. */
-const UP = { on: false, id: 0, text: "", check: null as Check | null, turn: "" };
+/** Step 8a: whether the service runs lines (hello answers lines: true): then the line tools are registered. */
+const LINES = { on: false };
 /** `late`: a delivery appended to a running turn that the model has not taken a step after yet. If the turn ends first, nobody saw it: it is submitted again as a new turn. */
 const S = { base: DEFAULT_URL, token: "", session: "", busy: false, turnId: "", late: null as string | null, alive: true, looping: false, registered: false, versionWarned: false, caps: null as string[] | null, gateUntil: 0, downSince: 0, status: "" as string, chat: "", role: "worker" as CapRole };
 /** Only these end reasons mean the process is going away; anything else (clear, resume, ...) keeps the agent and its poll loop. */
@@ -297,7 +261,20 @@ async function manualPath($: $): Promise<string> {
   if (!mod) try { mod = decodeURIComponent(new URL("..", import.meta.url).pathname); } catch { /* no module URL */ }
   return mod ? `${mod.replace(/\/$/, "")}/${MANUAL_FILE}` : MANUAL_FILE;
 }
-async function note($: $) { let rule = ""; try { rule = readRule(await manualPath($)); } catch { /* never block session.start */ } const chat = S.chat, text = [NOTE, rule, chat].filter(Boolean).join("\n\n"); try { await $.session.append({ message: { type: "user", content: [{ type: "text", text }] } }); } catch { /* a session that refuses rows: the tool descriptions still carry the gist */ } }
+/** The local layer (G539): $AGENTNET_HOME/local/*.md for this session's kind. A spawned agent already has it in its instructions file (spawn-agent.sh): then nothing is added. No dir, no match or any failure: "". */
+async function localNote($: $): Promise<string> {
+  try {
+    const home = (await $.env.get("AGENTNET_HOME")) ?? `${(await $.env.get("HOME")) ?? ""}/.local/share/agentnet`, dir = `${home}/local`;
+    const ls = await $.process.run(["ls", "-1", dir]);
+    const names = ls.stdout.split("\n").map((n) => n.trim()).filter((n) => n.endsWith(".md"));
+    if (!names.length) return "";
+    const me = await $.env.get("AGENTNET_AGENT");
+    if (me) for (const d of ["souls", "run/souls"]) { try { if ((await $.fs.read(`${home}/${d}/agentnet-${me}.md`)).includes(LOCAL_HEAD)) return ""; } catch { /* no such file */ } }
+    const files = await Promise.all(names.map(async (name) => ({ name, text: await $.fs.read(`${dir}/${name}`) })));
+    return localText(files, { kind: S.role, roles: [], brains: [] });
+  } catch { return ""; }
+}
+async function note($: $) { let rule = ""; try { rule = readRule(await manualPath($)); } catch { /* never block session.start */ } const chat = S.chat, text = [NOTE, rule, await localNote($), chat].filter(Boolean).join("\n\n"); try { await $.session.append({ message: { type: "user", content: [{ type: "text", text }] } }); } catch { /* a session that refuses rows: the tool descriptions still carry the gist */ } }
 /** MCP servers of this session, switched off or on for it alone: nothing is written to any config file. Off takes the
  *  server's tools out through tool.list from the next turn; its connection stays open. Both lists live in $.state, so they
  *  outlive a reload of this module and end with the session. `seen`: every server name met (a failed one has no tools). */
@@ -432,6 +409,14 @@ function pictureFound($: $, tool: string, id: string, r: { result?: unknown; den
   const url = tool.startsWith("mcp__") && !tool.startsWith("mcp__agentnet__") && r.deny === undefined && r.isError !== true ? pictureLink(r.result) : null;
   if (url) void api($, "POST", "/tool-image", { tool_use_id: id, tool, url }).catch(() => {});
 }
+/** Channel B (docs/plans/work-id-spec-2026-12-06.md 3.3): what the finished call made (a commit, a file, a test run, a picture)
+ *  goes to the service, which binds it to the open job's works. Never awaited by the call; a service that does not answer drops it. */
+async function artifactsFound($: $, ev: Json, id: string, t0: number, r: { result?: unknown; text?: string; deny?: string; isError?: boolean }) {
+  if (!S.token || r.deny !== undefined) return;
+  const { tool, tool_use_id: _id, consent: _c, agentId: _a, ...input } = ev;
+  const cwd = tool === "Bash" ? await $.session.cwd().catch(() => null) : null;
+  for (const a of detectArtifacts({ tool: String(tool), input, result: r.result, text: typeof r.text === "string" ? r.text : "", failed: r.isError === true, id, t0, cwd })) void api($, "POST", "/artifacts", a).catch(() => {});
+}
 /** Which servers this session can read links with, to the service when that changed: it asks this session for the links
  *  of a chat whose own agent cannot. */
 async function linkReport($: $) {
@@ -442,21 +427,6 @@ async function linkReport($: $) {
   if (r.ok) LINKS.told = now;
 }
 function linkReportSoon($: $) { for (const ms of LINK_REPORT_MS) $.clock.after(ms, () => { void linkReport($).catch(() => {}); }); }
-/** Cache the accepted upgrade (GET /agent/upgrade). Quiet when the service has none or does not answer. */
-async function fetchUpgrade($: $) {
-  const r = await api($, "GET", "/agent/upgrade").catch(() => null);
-  const u = r?.ok ? (r.json?.upgrade as Json | null) : null;
-  if (u && typeof u.text === "string" && u.check && typeof u.check === "object") { UP.id = Number(u.id); UP.text = u.text; UP.check = u.check as Check; }
-}
-/** One line in context: the upgrade this generation promised to follow. */
-async function upgradeNote($: $) { if (UP.text) try { await $.session.append({ message: { type: "user", content: [{ type: "text", text: `Your upgrade: ${UP.text}` }] } }); } catch { /* refused rows */ } }
-/** Post-call matcher: a call that satisfies the upgrade's check posts proof (fire and forget). */
-function upgradeMatch($: $, ev: Json, r: { result?: unknown; deny?: string; isError?: boolean }) {
-  if (!UP.check || r.deny !== undefined) return;
-  const { tool: _t, tool_use_id: _id, consent: _c, agentId: _a, ...input } = ev;
-  const hit = matchCheck(UP.check, { tool: String(ev.tool), input, output: resultText(r.result), isError: r.isError === true });
-  if (hit && typeof ev.tool_use_id === "string") void api($, "POST", "/upgrade-proof", { upgrade_id: UP.id, tool_use_id: ev.tool_use_id, evidence: hit }).catch(() => {}); // a claim: the server checks the id against the transcript
-}
 /** What runs now, for the chat's activity line: the spans open in the main loop (hooks, the model's step, tools, a
  *  compaction). Every post carries the whole set and a rising number, so a late post never brings an ended span back. */
 const ACT = { spans: new Map<string, Json>(), boot: String(Date.now()), seq: 0, n: 0, told: "[]" };
@@ -573,9 +543,8 @@ async function hello($: $): Promise<boolean> {
   const { h, ver } = await helloPost($);
   if (!S.versionWarned && olderThan(String(ver.version ?? ""), MIN_VERSION)) { S.versionWarned = true; $.ui.log(`agentnet: Claude Code ${ver.version} is older than ${MIN_VERSION}. Use ${MIN_VERSION} or later (${RECOMMENDED_VERSION}+ recommended); tools and messages may not work.`); }
   if (!h.ok) { status($, `agentnet: hello failed (${h.status || "no service"})`); return false; }
-  UP.on = h.json?.lines === true;
-  if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true; S.role = root ? "director" : scan ? "scan" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(UP.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
-  if (UP.on && !UP.check) await fetchUpgrade($);
+  LINES.on = h.json?.lines === true;
+  if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
   await note($);
@@ -739,10 +708,8 @@ export const register: Register = (on) => {
       if (!S.token) return { deny: "agentnet: this session has no agentnet identity" };
       const { tool: _t, tool_use_id: _id, consent: _c, ...args } = e as unknown as Json;
       S.gateUntil = 0;
-      if (name === "report" || name === "step_done") await upgradeNote($);
       const r = await api($, ROUTES[name]!(args).method, ROUTES[name]!(args).path, ROUTES[name]!(args).body);
       if (!r.ok) return { deny: String(r.json?.detail ?? r.json?.error ?? `agentnet: HTTP ${r.status}`) };
-      if (name === "self_upgrade") { const u = r.json?.upgrade as Json | undefined; if (u && typeof u.text === "string") { UP.id = Number(u.id); UP.text = u.text; UP.check = u.check as Check; } }
       return { result: guardAnswer(name, typeof r.json?.guide === "string" ? r.json.guide : JSON.stringify(r.json)) }; // the chat guide is markdown: passed as text
     });
   }
@@ -755,7 +722,7 @@ export const register: Register = (on) => {
   on("turn.start", async ($, e, next) => {
     if (S.token && e.agentId) void bgPoll($); // a subagent, a forked skill or a woken agent runs, whatever started it
     // the model goes with every turn: a /model switch mid-session shows on the card from the next turn (hello sends it once)
-    if (!e.agentId) { ACT.spans.delete("block"); S.busy = true; S.turnId = e.turnId; const model = await $.session.model().catch(() => null); post($, [{ type: "TurnStarted", data: { turn: e.turnId, snippet: turnSnippet(e.text), ...(typeof model === "string" && model ? { model } : {}) }, dedup: `turn:${e.turnId}:start` }]); if (UP.text && UP.turn !== e.turnId) { UP.turn = e.turnId; await upgradeNote($); } }
+    if (!e.agentId) { ACT.spans.delete("block"); S.busy = true; S.turnId = e.turnId; const model = await $.session.model().catch(() => null); post($, [{ type: "TurnStarted", data: { turn: e.turnId, snippet: turnSnippet(e.text), ...(typeof model === "string" && model ? { model } : {}) }, dedup: `turn:${e.turnId}:start` }]); }
     return next(e);
   });
   on("turn.complete", async ($, e, next) => {
@@ -795,8 +762,8 @@ export const register: Register = (on) => {
     PERM.calls.set(id, { ran: false, ...(ev.agentId ? { agent: String(ev.agentId) } : {}) });
     try { r = await next(e); } finally { if (!ev.agentId) actEnd($, `tool:${id}`); permitDone($, id, String(e.tool)); PERM.calls.delete(id); }
     if (S.token) linkOwn(ev, r as { result?: unknown; deny?: string; isError?: boolean });
+    if (S.token) void artifactsFound($, ev, id, t0, r as { result?: unknown; text?: string; deny?: string; isError?: boolean }).catch(() => {}); // sub-agents too: they work for this agent's job
     if (ev.agentId) { bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean }); return r; }
-    upgradeMatch($, ev, r as { result?: unknown; deny?: string; isError?: boolean });
     if (S.token) pictureFound($, String(e.tool), id, r as { result?: unknown; deny?: string; isError?: boolean });
     const ok = r.deny === undefined && r.isError !== true, out: Json[] = [{ type: "ToolFinished", data: { tool: e.tool, target: t, tool_use_id: id, ok, ms: Date.now() - t0 }, dedup: `post:${S.session}:${id}` }];
     if (ok && e.tool === "TaskCreate") out.push({ type: "TaskAdded", data: { text: String(ev.subject ?? ev.description ?? "task").slice(0, 200) }, dedup: `task:${S.session}:${id}` });
@@ -878,14 +845,18 @@ export const register: Register = (on) => {
   });
   on("session.measure", async ($, e, next) => {
     const out: Json[] = [];
-    if (e.changed.includes("context")) out.push({ type: "ContextMeasured", data: { tokens: e.context.tokens ?? 0, window: e.context.window, pct: e.context.percent ?? 0 } });
+    if (e.changed.includes("context")) {
+      // what fills the window, from the engine's own breakdown; a failed call sends the figures without parts
+      const tokens = e.context.tokens ?? 0, parts = S.token && tokens ? partsOf((await $.session.usage({ breakdown: "summary" }).catch(() => null))?.context.breakdown, tokens) : [];
+      out.push({ type: "ContextMeasured", data: { tokens, window: e.context.window, pct: e.context.percent ?? 0, ...(parts.length ? { parts } : {}) } });
+    }
     if (e.changed.includes("cost") && e.cost) out.push({ type: "CostMeasured", data: { usd: e.cost.usd } });
     const week = e.rateLimits.find((w) => w.kind === "seven_day");
     if (e.changed.includes("rateLimits") && week) out.push({ type: "RateWindow", data: { kind: "seven_day", pct: week.percentUsed, resetsAt: week.resetsAt ?? null } });
     if (out.length) post($, out);
     return next(e);
   });
-  on("session.compact", async ($, e, next) => { actStart($, "compact", { kind: "compact" }); let r: Awaited<ReturnType<typeof next>>; try { r = await next(e); } finally { actEnd($, "compact"); } if (S.token) { await note($); await upgradeNote($); } return r; }); // a compaction can drop the note and the upgrade line
+  on("session.compact", async ($, e, next) => { actStart($, "compact", { kind: "compact" }); let r: Awaited<ReturnType<typeof next>>; try { r = await next(e); } finally { actEnd($, "compact"); } if (S.token) await note($); return r; }); // a compaction can drop the note
   on("session.end", async ($, e, next) => {
     if (!S.token) return next(e);
     if (e.reason === "clear") { // the process goes on under a new session id, no session.start: re-bind instead of bye

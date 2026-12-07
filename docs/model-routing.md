@@ -65,6 +65,7 @@ The audit line of every spawn carries `hours=` and `pct=`. The decision log keep
 
 ## Guards
 
+- **A standing lead takes the model of its lead type.** `model` and `effort` of the type in `hierarchy.json` `lead_types` (default `opus` / `medium`). The router does not read its boot brief for a size. A named model still wins. The reason says `lead type <type>: <model>/<effort>`.
 - **A named model wins.** `--explicit`, a model in `--model`, or a model the owner names in `--ask`. The effort is the one the hours gave, at least medium when the named model differs from the routed one. When the named model differs, the decision carries the warning `explicit model overrode routing: <routed> -> <explicit>` and the Routing page marks the pick. A full model id (`claude-fable-5-2`) counts as its alias.
 - **Risk floor.** Risk 0 none, 1 live UI or app, 2 live data, money or security, 3 irreversible. Risk 2 or more gets at least Sonnet at high (not in eco). Risk 3 gets at least Opus (eco caps it and warns). A spawn with `--brief` and no `--risk` takes the risk from words in the brief's title and steps ("live", "money", "delete", "irreversible"). The owner's quote in the brief (`Owner ...: "..."`) is the ask. The reason line shows the facts used (`brief: steps 2, words page`).
 - **Usage modes.** See below.

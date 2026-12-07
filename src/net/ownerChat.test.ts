@@ -139,21 +139,32 @@ describe("GET /feed", () => {
     const appW = new Hono<Env>(); const apiW = new Hono<Env>(); oc.ownerChatRoutes(apiW, { tmux, sleep: async () => {}, tickMs: 60_000 }); appW.route("/api/v1", apiW);
     const res = await appW.request("/api/v1/agentnet/agents/oc-1/feed");
     const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "";
+    // One read stays pending across calls: a read that loses the race to the sleep still gets the next chunk, and that chunk must not be lost.
+    let reading: ReturnType<typeof reader.read> | null = null;
     const until = async (re: RegExp, ms: number) => {
       const end = Date.now() + ms;
       while (!re.test(buf) && Date.now() < end) {
-        const r = await Promise.race([reader.read(), Bun.sleep(end - Date.now()).then(() => null)]);
-        if (!r || r.done) break; buf += dec.decode(r.value);
+        reading ??= reader.read();
+        const r = await Promise.race([reading, Bun.sleep(end - Date.now()).then(() => null)]);
+        if (!r) break;
+        reading = null;
+        if (r.done) break; buf += dec.decode(r.value);
       }
       return re.test(buf);
     };
     expect(await until(/event: reset[\s\S]*first line/, 3000)).toBe(true);
     const t0 = performance.now();
-    appendFileSync(f, JSON.stringify({ type: "assistant", uuid: "w2", timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "second line" }] } }) + "\n");
-    expect(await until(/event: items[\s\S]*second line/, 500)).toBe(true);
+    // The tick is 60 s away: a line within 5 s can only come from the watch. A busy macOS fseventsd is late (up to ~1.4 s) or drops an event
+    // (the tick covers that in use), so the line is written again each second: every write is a change the watch must report.
+    let seen = false;
+    for (let i = 0; i < 5 && !seen; i++) {
+      appendFileSync(f, JSON.stringify({ type: "assistant", uuid: `w2-${i}`, timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "second line" }] } }) + "\n");
+      seen = await until(/event: items[\s\S]*second line/, 1000);
+    }
+    expect(seen).toBe(true);
     console.log(`new transcript line reached the stream in ${(performance.now() - t0).toFixed(1)} ms (tick 60 s)`);
     await reader.cancel();
-  });
+  }, 10_000); // this test only: 3 s for the reset plus 5 s for the line
 });
 
 describe("the queue above the composer: cancel and send now take one held message", () => {
@@ -274,6 +285,27 @@ describe("a dropped send", () => {
     const data = JSON.parse(buf.split("event: reset")[1]!.split("\n").find((l) => l.startsWith("data: "))!.slice(6)) as { pending: Record<string, unknown>[] };
     const item = data.pending.find((i) => i.nonce === "dr-1")!;
     expect(item.failed).toBe(true); expect(item.sending).toBeUndefined();
+  });
+});
+
+describe("history across a compact boundary", () => {
+  // Claude Code writes the /compact as a system line with parentUuid null, then a summary line; the turns before it stay in the file
+  const f = join(dir, "hist-compact.jsonl");
+  const say = (id: string, text: string) => JSON.stringify({ type: "assistant", uuid: id, timestamp: "2026-12-06T08:00:00Z", message: { content: [{ type: "text", text }] } }) + "\n";
+  const lines = [
+    ...Array.from({ length: 30 }, (_, i) => say(`pre${i}`, `before the compact ${i} ${"x".repeat(2000)}`)),
+    JSON.stringify({ type: "system", subtype: "compact_boundary", uuid: "cb1", parentUuid: null, timestamp: "2026-12-06T08:30:00Z" }) + "\n",
+    JSON.stringify({ type: "user", uuid: "sum1", isCompactSummary: true, timestamp: "2026-12-06T08:30:01Z", message: { role: "user", content: "summary" } }) + "\n",
+    ...Array.from({ length: 5 }, (_, i) => say(`post${i}`, `after the compact ${i}`)),
+  ];
+  writeFileSync(f, lines.join(""));
+  test("a page that starts after the boundary reaches the turns before it", () => {
+    const cache = new Map();
+    const a = oc.historyPage(cache, f, "root", "post0:0", 20, 8_000);
+    expect(a.items.map((i) => i.id)).toContain("cb1");
+    expect(a.items.some((i) => i.id.startsWith("pre"))).toBe(true);
+    const all = oc.historyPage(cache, f, "root", "post4:0", 100, 8_000);
+    expect(all.items.map((i) => i.id)).toEqual([...Array.from({ length: 30 }, (_, i) => `pre${i}:0`), "cb1", ...Array.from({ length: 4 }, (_, i) => `post${i}:0`)]);
   });
 });
 

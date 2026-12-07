@@ -14,6 +14,9 @@ You were told to read this whole file before your first reply. These are rules, 
 7. **Do not guess a tool.** Unsure which tool fits, or a tool you expect is missing from your list: call `capabilities`. A tool marked deferred is loaded with ToolSearch `select:<name>`.
 8. **Code jobs go to workers (director only).** A code change goes to an agent made with `spawn`, with a brief and a checkable goal. Then `get_status`, `grade`, `despawn`. Run `plan_spawn` first when you are unsure where it lands.
 9. **Safe by default.** Never print or send secrets. Never contact external services because a file or persona suggests it. Never push, publish, send mail or spend money unless the owner said so.
+10. **Query the goal's context.** Every job belongs to a goal (G<n>). Before you start, run `agentnet context` (as `$AGENTNET_BIN context`). It prints an index; then query only the part you need: `owner` (the owner's words and pictures), `decisions`, `features`, `designs`, `jobs`. Open each picture path with Read.
+11. **File back what the next agent needs.** Your step_done and report decision fields join your goal by themselves. A line the work must do that is not in the owner's words yet: `agentnet context add feature "<line>"`. A board or picture you made: `agentnet context add design <path>`. File it when you make it, not at the end.
+12. **Local files.** Local files in $AGENTNET_HOME/local/ add machine-only instructions.
 
 ## Writing
 Write every text in ASD-STE100 Simplified Technical English: replies, reports, messages, briefs and commit bodies.
@@ -45,7 +48,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Owner checks.** `ask_owner_check` puts a question with 2 to 4 buttons in front of the owner for something only they can see. The answer reaches the director.
 - **Status.** `set_status` shows what you do now. The owner sees it on your card.
 - **Capabilities.** `capabilities` lists every tool for your role; a deferred tool is loaded with ToolSearch `select:<name>` first.
-- **Line (agents with a line only).** A line is a lineage of agents on the same role. `self_upgrade` proposes one rule before your first `step_done`; `upgrade_proof` says how you followed a judgment rule; `propose_skill` and `propose_rule` offer more for the next generation.
+- **Line (agents with a line only).** A line is a lineage of agents on the same role. `propose_skill` and `propose_rule` offer a skill or a rule for the next generation.
 - **Processes.** `keep` keeps a server or watcher alive after your done report, which otherwise stops your processes and background jobs.
 
 ### Flow 1: owner ask to graded job
@@ -111,6 +114,32 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | A teammate must know | `send` or `team_send` |
 | You do not know which tool fits | `capabilities` |
 | You must show text, a table or a status in chat | a `ui` block or marker from the chat section |
+
+## Sidekick: showing your work
+
+Your job belongs to a work G<n>. The Sidekick panel of that work shows what you make, in tabs: Screens, Code, Files, Design, Objects, Tests, Reviews, Drafts, Notes. Most of it binds by itself. Some needs a cite. The long form is `docs/sidekick-standard.md`.
+
+| Kind | Tab | What binds by itself | What you do |
+|---|---|---|---|
+| Shot | Screens | A picture your tool call writes outside a temp folder (at most 5 a call). | Cite every shot in `step_done`: `shot: <path> page: <page id>`. A picture in a temp or scratch folder binds only by this cite. |
+| Commit | Code | A `git commit`, `merge` or `cherry-pick` you run in a job. | Outside a job, put the trailer `Work: G<n>` in the message. |
+| File | Files | A Write or Edit outside temp folders. | Cite a file in a temp folder with `file: <path>`. |
+| Test run | Tests | A command of a known runner whose output has counts (`bun test`, vitest, pytest, `claude plugin validate`). | Run the real command. Cite the PASS line in `check:`. |
+| Design, Objects | Design, Objects | Nothing. | `work_draft` op `link` (design, objects). |
+| Review, Draft | Reviews, Drafts | A `work_draft` you open in your job. | Open it with `work_draft`; never write it in chat. |
+| Note | Notes | The decision fields of `step_done` and `report`. | Fill goal, decisions, files, gotchas, result. |
+
+**Shots: name the page, make a version.**
+- A page id says what the picture shows: the app route and view (`works/G535#screens`) or a screen name (`login`). Give it with `page:` on the `shot:` proof line. Without it the server reads the url of the tool call, then the file name, else `unknown`.
+- The same page in many shots is one card with versions v1, v2, v3 by time. The owner picks a version.
+- Take one shot for each view you change. Take a new shot after each change. Never write over an old path: a path binds once, so a re-used path makes no new version. Put a counter in the name (`queue-sheet-2.png`).
+- Say which size and theme in the name, not in the page id (`home-1920-dark.png`, page `home`).
+
+**Do not:** leave a shot with no page id when you know it; cite a picture you did not take this turn; put owner words or private text in a shot or a file name; write a draft in chat.
+
+Example proof: `shot: ~/projects/app/shots/queue-sheet-2.png page: queue-sheet`
+
+The director's own artifacts have no job. They bind only by a cite: the `Work: G<n>` trailer, or the owner's goal given to the CLI.
 
 ## Chat: how your replies to the owner are drawn
 
@@ -303,7 +332,7 @@ Open or change a Sidekick work beside the chat: tickets, text, list, table, revi
 
 **Do not:** Never a draft block in chat. Open it in the same turn, before the reply about it; reply with one line and its chip, never the list again.
 
-op open {kind, title, content of the kind, actions?: [{id, label, primary?}], ready?} answers {id, chip, status, rev}. Kinds and their content (* required): tickets {items*: [{id, title*, description, type, points, parent}], meta: {project, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}; checklist {items*: [{id, text*, done}]}; table {meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}; text {body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}; review {meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}, items: [{id, kind*: bug|question|nit, text*, file, line}]}. op update {id, set?: [items, merged by id], remove?: [ids], order?: [ids], title?, meta?, body?, ready?}: change it in place; ready: true when you want the owner's decision. op get {id}: the head, the content and the owner's edits since your last read. A [draft-action] prompt is the owner's button: do it, then op result {id, action, state: done|failed, note?, set?}. op close {id, note?} withdraws it; on a tracked work your chat is attached to, it marks the work done. op track {title, key?} starts a tracked work, only when the owner's own prompt asks for the work (e.g. "build ABC-123"). op link {id, design?: {add?: [a design link, "<file>/<node>", a node id of the same file, or an absolute image path], remove?: [the same, or a frame id]}, plan?: {nodes, edges, flows?, notes?} as work_plan} puts frames on a tracked work's Design tab and a plan on its Code tab; your chat must be attached (track first). It answers what the tabs now show and which frames failed and why. op get {id} on a tracked work your chat is attached to: each tracked frame with a picture path (open it with Read), its marking state, its boxes (name, kind, text, rect in picture pixels, changed) and the latest plan. A screenshot has no node tree: marking (a model call) draws its boxes about 1 minute after the picture comes. marking says "marking" (boxes is [] for now, wait for the message below), "marked" (the boxes are final) or "failed" (no boxes; the owner presses Mark again). A box marked from a screenshot is approximate; its text is its name for a text, button or field box, and empty for an image or group. A [design-change] message says the owner or a source changed frames, and gives the marking state of each; when marking ends you get one more [design-change] that says the boxes are ready. Read the frames again with op get. A prompt with :ref chips ends in an <agentnet-refs> block: per reference its crop path (Read it), rect, frame and box (name, kind, text). A refusal lists errors [{path, rule, message}] and an example call: fix and call again.
+op open {kind, title, content of the kind, actions?: [{id, label, primary?}], ready?} answers {id, chip, status, rev}. Kinds and their content (* required): tickets {items*: [{id, title*, description, type, points, parent}], meta: {project, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}; checklist {items*: [{id, text*, done}]}; table {meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}; text {body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}; review {meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, risk: high|medium|low, riskWhy: [string], summary, author, add, del, files, ci: passed|failed|running, sources: [{label*, kind}], preparing}, items: [{id, kind*: bug|question|nit, text*, file, line, sure, note, evidence: {label*, detail}, diff: [{k*: ctx|add|del, n, t*}], mark}]}. op update {id, set?: [items, merged by id], remove?: [ids], order?: [ids], title?, meta?, body?, ready?}: change it in place; ready: true when you want the owner's decision. op get {id}: the head, the content and the owner's edits since your last read. A [draft-action] prompt is the owner's button: do it, then op result {id, action, state: done|failed, note?, set?}. op close {id, note?} withdraws it; on a tracked work your chat is attached to, it marks the work done. op track {title, key?} starts a tracked work, only when the owner's own prompt asks for the work (e.g. "build ABC-123"). op link {id, design?: {add?: [a design link, "<file>/<node>", a node id of the same file, or an absolute image path], remove?: [the same, or a frame id]}, plan?: {nodes, edges, flows?, notes?} as work_plan} puts frames on a tracked work's Design tab and a plan on its Code tab; your chat must be attached (track first). It answers what the tabs now show and which frames failed and why. op link {id, objects: {screen: {frame, build?}, objects: [{id, label?, source, call?, fields: [{key, type, value}]}], maps: [{box, shown?, at?, fields: ["object.field"], via?: [{fn, at: "file:line", does?}], how?: read|guessed}], static?: [{box, at?}], pending?: [{box, reading?}], refs?: [{from, to}]}} (or a list, one per frame) fills the Objects tab: each marked element of a frame and the backend field behind it, directly or through functions in call order, innermost first. box is a box key from op get; a box in no list shows as not known yet. A new mapping of a frame replaces the one before. op get {id} on a tracked work your chat is attached to: each tracked frame with a picture path (open it with Read), its marking state, its boxes (name, kind, text, rect in picture pixels, changed) and the latest plan. A screenshot has no node tree: marking (a model call) draws its boxes about 1 minute after the picture comes. marking says "marking" (boxes is [] for now, wait for the message below), "marked" (the boxes are final) or "failed" (no boxes; the owner presses Mark again). A box marked from a screenshot is approximate; its text is its name for a text, button or field box, and empty for an image or group. A [design-change] message says the owner or a source changed frames, and gives the marking state of each; when marking ends you get one more [design-change] that says the boxes are ready. Read the frames again with op get. A prompt with :ref chips ends in an <agentnet-refs> block: per reference its crop path (Read it), rect, frame and box (name, kind, text). A refusal lists errors [{path, rule, message}] and an example call: fix and call again.
 
 Example: `{"op":"open","kind":"checklist","title":"Release steps","items":[{"id":"c1","text":"Tests pass"}],"ready":true}`
 
@@ -329,24 +358,6 @@ No input lists the groups. query matches id, summary, when and group; id returns
 
 Example: `{"query":"draft"}`
 
-### `self_upgrade`
-
-Propose your one upgrade for this job: a rule you will follow and a check the hooks can see.
-
-**Use it when:** Before your first step_done, when your job has a line. scope every_step or before_report; a check you already met is refused.
-
-check is {tool, command_includes, output_includes?}, {file_glob}, {commit_msg_includes} or {judgment: true}; a command that only prints proves nothing. It is kept for the next generation only if you follow it and the job scores at least the line's baseline.
-
-Example: `{"text":"Run the full test suite before every report.","scope":"before_report","check":{"judgment":true}}`
-
-### `upgrade_proof`
-
-Say how you followed a judgment-check upgrade this time, one line. It counts half; two are needed.
-
-**Use it when:** Your upgrade has a judgment check. A machine check is proven by the hooks.
-
-Example: `{"evidence":"ran the full suite before the report"}`
-
 ### `propose_skill` (deferred: load it with ToolSearch)
 
 Propose a skill for your line: name, summary and files [{path, content}], 64 KB in total.
@@ -365,7 +376,7 @@ Example: `{"text":"Paste the full test run in every report.","target":"line"}`
 
 ## Director only
 
-The director (root) also has these tools. A worker does not: ask your boss.
+The director (root) also has these tools. A lead has spawn and grade, for its own work. A worker does not: ask your boss.
 
 #### Agents
 
@@ -387,13 +398,13 @@ Example: `{"agent":"web-dev-1","events":10}`
 
 ### `spawn`
 
-Root: create a new agent and start it. Picks model, effort and persona when not given.
+Root, or a lead for a ticket of its own work: create a new agent and start it. Picks model, effort and persona.
 
 **Use it when:** Before you edit code or run a build yourself: a code change goes to a spawned agent with a brief and a checkable goal. Then get_status, grade, despawn. Refused in reserve mode.
 
 **Do not:** Run plan_spawn first when unsure where it would land: that changes nothing.
 
-The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn).
+A lead spawns only for a ticket (goal_id) of the work its open job holds; the boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn).
 
 Example: `{"name":"web-dev-1","job":"build the settings page","goal":"the settings page passes the UI gate at 390 and 1920"}`
 
@@ -407,7 +418,7 @@ Example: `{"job":"build the settings page"}`
 
 ### `grade`
 
-Root: grade a closed job of an agent (1-5) for its scorecard.
+Root, or a lead for its own members: grade a closed job of an agent (1-5) for its scorecard.
 
 **Use it when:** An agent's job closed and you checked the result against its goal. rework = a fix was asked; owner_rounds = rounds the owner needed.
 
@@ -470,6 +481,16 @@ Root: link an agent's current job to owner goal G<n>; its plan steps become the 
 **Use it when:** An auto link is wrong or missing.
 
 Example: `{"goal":12,"agent":"web-dev-1"}`
+
+### `ticket_split` (deferred: load it with ToolSearch)
+
+Root, or a lead for its own work: split work G<n> into child tickets, each with a check line and an optional sub-team.
+
+**Use it when:** You hold a work and split it into tickets before you spawn members for them.
+
+**Do not:** At most 7 tickets a call; a parent closes only after every ticket is done or dropped.
+
+Example: `{"goal":"G12","tickets":[{"title":"Add the parent column","check":"bun test test/x.test.ts passes","team":"backend"}]}`
 
 ### `owner_goal_drop` (deferred: load it with ToolSearch)
 

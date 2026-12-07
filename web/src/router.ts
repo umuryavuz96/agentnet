@@ -1,7 +1,7 @@
 import { ref } from "vue";
 import { directorName } from "./director";
 
-export const PAGES = ["agents", "works", "usage", "scores", "trails", "lines", "search", "activity", "hooks", "routing", "brains", "evals", "settings"] as const;
+export const PAGES = ["agents", "reviews", "works", "usage", "scores", "trails", "lines", "search", "activity", "hooks", "routing", "brains", "library", "evals", "settings"] as const;
 export type Page = (typeof PAGES)[number];
 /** Pages that show only while the service offers them (their gates: pageGates.ts). Menus that cannot ask, such as the
  *  desktop app's Go menu, leave them out. */

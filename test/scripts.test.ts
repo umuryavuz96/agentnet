@@ -143,4 +143,13 @@ describe("spawn-agent.sh", async () => {
     expect((await run({ AGENTNET_ROOT_TOKEN_FILE: kf })).exitCode).toBe(0);
     expect(f.calls[0]!.headers.authorization).toBe("Bearer k");
   });
+  test("token file alone becomes bearer header in spawn-agent.sh", async () => {
+    const { t, f } = setup();
+    const tf = join(t, "token.txt"); writeFileSync(tf, "tok-only");
+    const bin = join(t, "bin");
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: t, AGENTNET_HOME: join(t, "data"), ARSENAL_DIR: t, TMPDIR: t, STUB_LOG: join(t, "stub.log"), AGENTNET_URL: `${f.url}/api/v1/agentnet`, AGENTNET_TOKEN_FILE: tf };
+    const p = Bun.spawn(["bash", join(REPO, "scripts/spawn-agent.sh"), "t-2", "--job", "j", "--no-wait"], { env, cwd: REPO, stdout: "pipe", stderr: "pipe" });
+    await p.exited;
+    expect(f.calls[0]!.headers.authorization).toBe("Bearer tok-only");
+  });
 });

@@ -108,5 +108,8 @@
 [data-sidekick] .sk-seg button:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
 [data-sidekick] .sk-seg i{font:600 11.5px var(--mono);font-style:normal;color:var(--muted)}
 [data-sidekick] .sk-seg i.d{color:var(--bad)}
+[data-sidekick] .sk-seg.many{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+[data-sidekick] .sk-seg.many::-webkit-scrollbar{display:none}
+[data-sidekick] .sk-seg.many button{flex:1 0 auto;padding:0 12px;white-space:nowrap}
 [data-sidekick] .sk-seg.sm{margin:0;height:32px;align-self:flex-start;background:color-mix(in srgb,var(--ink) 8%,transparent)}
 @media (prefers-reduced-motion:reduce){[data-sidekick] .sk-w,[data-sidekick] .sk-r,[data-sidekick] .sk-bn,[data-sidekick] .sk-ib,[data-sidekick] .sk-seg button,[data-sidekick] .sk-l .cv{transition:none}}

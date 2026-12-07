@@ -88,7 +88,8 @@ export function startWorksTick(now = Date.now()) {
   if (started) return;
   started = true;
   const since = now, timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const go = (id: string) => { const s = live().find((x) => x.id === id); void processChat(id, liveReader, sourcesFor(s?.project ?? null), since); };
+  // like settle and the sweep: a failed pass (e.g. the store closed under a late timer) waits for the next one
+  const go = (id: string) => { try { const s = live().find((x) => x.id === id); processChat(id, liveReader, sourcesFor(s?.project ?? null), since).catch(() => { /* the next pass tries again */ }); } catch { /* the next pass tries again */ } };
   // lines that no longer need the owner close at the start and every minute: a gone agent's chat has no event of its own
   const settle = () => { try { settleAll(liveReader, (id) => sourcesFor(workFolder(id))); } catch { /* the next pass tries again */ } };
   setTimeout(settle, 3_000).unref?.();

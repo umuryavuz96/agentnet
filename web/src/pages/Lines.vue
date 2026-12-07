@@ -2,7 +2,7 @@
 // Lines (design file artboard "Lines"; docs/internal/one-folder/SPEC-step8b-picks.md): every agent line in two columns, by
 // role or best first, with its version, status, role, baseline, last reward, jobs and last pick.
 // Opening a line puts its detail in a panel next to the list (it pushes the list, never covers it;
-// on a phone a half sheet with no backdrop): versions with the upgrade text in full, the baseline chart, picks, and proposals.
+// on a phone a half sheet with no backdrop): the baseline chart, picks, and proposals.
 // Proposals and their approve / reject buttons exist only for root (the detail says `root`). Data: GET v1/panel/lines (every 30 s)
 // and v1/panel/lines/<line>; writes: POST v1/panel/lines/proposals/<id>/approve|reject.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -14,7 +14,7 @@ import { baselineTone, halves, ordered, ORDERS, roleNote, statusTone, type Order
 import { vMore } from "../next/pagekit/more";
 import { api, toast } from "../ui/api";
 import { route, toHash } from "../router";
-import { agoMs, chartGeom, checkText, kb, nearest, pickShare, PSTATUS, r1, SCOPE, STATUS, VSTATUS, type LineDetail, type LineRow, type LinesList, type Proposal } from "../lines";
+import { agoMs, chartGeom, kb, nearest, pickShare, PSTATUS, r1, STATUS, type LineDetail, type LineRow, type LinesList, type Proposal } from "../lines";
 
 const list = ref<LinesList | null>(null);
 const err = ref("");
@@ -45,7 +45,7 @@ const roleNotes = computed(() => {
 const picked = (t: number | null | undefined) => agoMs(t).replace(/ ago$/, "");
 const jobs = (n: number) => `${n} ${n === 1 ? "job" : "jobs"}`;
 const scale = (b: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0, (b ?? 0) / 5))})`;
-const STC: Record<string, string> = { kept: "ok", reverted: "", pending: "info", approved: "ok", rejected: "" };
+const STC: Record<string, string> = { approved: "ok", rejected: "" };
 const wrap = ref<HTMLElement | null>(null);
 /** The open line stays in sight when the list narrows for its panel, and when the address opens one. */
 const reveal = () => void nextTick(() => wrap.value?.querySelector(".sx-r.cur")?.scrollIntoView({ block: "nearest" }));
@@ -69,24 +69,23 @@ async function loadDetail(quiet = false) {
   catch (e) { if (n === dReq) dErr.value = (e as Error).message; }
   finally { if (n === dReq) dLoading.value = false; }
 }
-const tab = ref<"versions" | "picks" | "proposals">("versions");
+const tab = ref<"picks" | "proposals">("picks");
 const head = ref<HTMLElement | null>(null);
 watch(sel, (s, was) => {
   dErr.value = "";
   if (!s) { detail.value = null; return; }
   reveal();
-  if (!was) { tab.value = "versions"; void nextTick(() => head.value?.focus({ preventScroll: true })); }
+  if (!was) { tab.value = "picks"; void nextTick(() => head.value?.focus({ preventScroll: true })); }
   void loadDetail();
 });
 const row = computed<LineRow | null>(() => list.value?.lines.find((l) => l.line === sel.value) ?? null);
 const d = computed(() => (detail.value && detail.value.name === sel.value ? detail.value : null));
-const versions = computed(() => [...(d.value?.versions ?? [])].reverse());
 const pending = computed(() => (d.value?.proposals ?? []).filter((p) => p.status === "pending").length);
 const share = computed(() => pickShare(d.value?.picks ?? [], sel.value));
 const count = (label: string, n: number) => (n ? `${label} ${n}` : label);
-const TABS = computed(() => [["versions", count("Versions", d.value?.versions.length ?? 0)], ["picks", count("Picks", d.value?.picks.length ?? 0)], ...(d.value?.root ? [["proposals", count("Proposals", pending.value)] as const] : [])] as readonly (readonly ["versions" | "picks" | "proposals", string])[]);
+const TABS = computed(() => [["picks", count("Picks", d.value?.picks.length ?? 0)], ...(d.value?.root ? [["proposals", count("Proposals", pending.value)] as const] : [])] as readonly (readonly ["versions" | "picks" | "proposals", string])[]);
 watch(() => !!list.value, (ready) => { if (ready && sel.value) reveal(); });
-watch(() => d.value?.root, (r) => { if (r === false && tab.value === "proposals") tab.value = "versions"; });
+watch(() => d.value?.root, (r) => { if (r === false && tab.value === "proposals") tab.value = "picks"; });
 
 // ---------- chart (one line: baseline; dots: each job's reward). Fixed 1-5 scale. ----------
 const box = ref<HTMLElement | null>(null);
@@ -152,11 +151,11 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(slowT); ro?.disconnec
     </div>
     <div v-else-if="off" class="sx-card state">
       <h2 class="sx-h"><Icon name="circle-stop" :size="14" />Lines are off on this server</h2>
-      <p>A line keeps one agent name's upgrades, rewards and picks from one generation to the next. Start the service with <code>AGENTNET_LINES=1</code> to turn lines on.</p>
+      <p>A line keeps one agent name's rules, lessons, rewards and picks from one generation to the next. Start the service with <code>AGENTNET_LINES=1</code> to turn lines on.</p>
     </div>
     <div v-else-if="list && !list.lines.length" class="sx-card state">
       <h2 class="sx-h"><Icon name="layers" :size="14" />No lines yet</h2>
-      <p>A line starts the first time an agent is spawned with lines on. Its versions, rewards and picks show up here after its first graded job.</p>
+      <p>A line starts the first time an agent is spawned with lines on. Its rewards and picks show up here after its first graded job.</p>
     </div>
 
     <template v-else-if="list">
@@ -225,18 +224,6 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(slowT); ro?.disconnec
             </section>
 
             <Seg v-model="tab" :items="TABS" fill label="Line detail" />
-
-            <div v-show="tab === 'versions'" class="tl" role="tabpanel" aria-label="Versions">
-              <p v-if="!versions.length" class="rule">No upgrades yet. Each generation proposes one; it shows here with its reward once the job is graded.</p>
-              <article v-for="v in versions" :key="v.gen" class="ver" :class="v.status">
-                <div class="vh"><b>v{{ v.version }}</b><span class="mut">gen {{ v.gen }} · {{ SCOPE[v.scope] ?? v.scope }}</span><span class="grow" />
-                  <span class="stc" :class="STC[v.status]">{{ VSTATUS[v.status].label }}</span></div>
-                <p class="txt">{{ v.text }}</p>
-                <p class="mut sm">Check: {{ checkText(v.check) }}</p>
-                <div class="vf"><span>Reward <b class="num">{{ r1(v.reward) }}</b></span><span>Baseline then <b class="num">{{ r1(v.baseline) }}</b></span><span v-if="v.adherence != null">{{ v.adherence ? "Followed" : "Not followed" }}</span></div>
-                <p v-if="v.lesson" class="mut sm">Lesson: {{ v.lesson }}</p>
-              </article>
-            </div>
 
             <div v-show="tab === 'picks'" class="tl" role="tabpanel" aria-label="Picks">
               <p v-if="!d.picks.length" class="rule">Not picked yet. Picks start once lines of this role have 5 graded jobs each.</p>

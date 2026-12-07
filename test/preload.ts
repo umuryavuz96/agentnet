@@ -1,5 +1,6 @@
 // Old tests spawn agents and teams without a goal: the goal rule is off here. Tests of the rule set AGENTNET_REQUIRE_GOAL=1 themselves.
 process.env.AGENTNET_REQUIRE_GOAL = "0";
+process.env.AGENTNET_REQUIRE_GOAL_ID = "0"; // the goal id rule (ownerAsks.ts goalRequired) too; test/owner-chain.test.ts turns it on
 process.env.AGENTNET_TASK_STRICT = "0"; // strict task rules (docs/task-discipline.md) are off by default in tests; test/discipline.test.ts turns them on
 // Auth house flags (src/core/auth.ts) are off by default; a test that turns one on gets it cleared after itself.
 import { afterAll, afterEach, beforeEach } from "bun:test";
@@ -31,3 +32,12 @@ process.env.AGENTNET_AUTH_CHECK = "0";
 const NO_CLAUDE = "/nonexistent/agentnet-test-claude";
 process.env.AGENTNET_CLAUDE_BIN = NO_CLAUDE;
 beforeEach(() => { process.env.AGENTNET_CLAUDE_BIN ??= NO_CLAUDE; });
+// Tests never hit the lead layer limits (src/net/hierarchy.ts leads: max_agents 14, real free memory) unless a test points
+// AGENTNET_HIERARCHY_FILE at its own file: suites spawn more agents than that, and free memory differs per machine.
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const NO_LIMITS = join(mkdtempSync(join(tmpdir(), "an-hier-nolimits-")), "hierarchy.json");
+writeFileSync(NO_LIMITS, JSON.stringify({ ...JSON.parse(readFileSync(join(import.meta.dir, "..", "config", "hierarchy.example.json"), "utf8")), leads: { max_parallel: 1e6, max_agents: 1e6, min_free_gb: 0, fix_rounds: 2 } }));
+process.env.AGENTNET_HIERARCHY_FILE = NO_LIMITS;
+beforeEach(() => { process.env.AGENTNET_HIERARCHY_FILE ??= NO_LIMITS; });

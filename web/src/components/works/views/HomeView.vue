@@ -15,9 +15,12 @@ import { works, ofChat, loadWorks } from "../../../works/store";
 import { EARLIER, QUESTIONS, openWork } from "../../../works/panel";
 import { statusWord, workWord, type WorkHead } from "../../../works/view";
 import { tellAgent } from "../../../works/draft";
-import { homeSections, firstUse, sectionTone, earlierSum, endWord, EMPTY, type HomeQuestion, type SectionId } from "../../../works/home";
+import { homeSections, reviewsOfChat, firstUse, sectionTone, earlierSum, endWord, EMPTY, type HomeQuestion, type SectionId } from "../../../works/home";
 import { toolOf } from "../../../works/tool";
 import { summaries, loadSummary } from "../../../works/summaryStore";
+import { isDirectorName } from "../../../director";
+import { reviews } from "../../../reviews/store";
+import { RISK_LABEL, visible, type ReviewCard } from "../../../reviews/model";
 
 const props = defineProps<{ agent: string | null }>();
 
@@ -27,7 +30,10 @@ const questions = computed<HomeQuestion[]>(() => chatQuestions(props.agent));
 // declared first: `tracked` runs inside an immediate watch at setup, and a const declared below it is still in its dead zone
 const asHead = (x: unknown) => x as WorkHead;
 const asQ = (x: unknown) => x as HomeQuestion;
-const sections = computed(() => homeSections({ heads: heads.value, questions: questions.value }));
+const asR = (x: unknown) => x as ReviewCard;
+// the Reviews page's queue (one store, started by the app): this chat's open reviews
+const chatReviews = computed(() => reviewsOfChat(visible(reviews.queue), props.agent, isDirectorName(props.agent)));
+const sections = computed(() => homeSections({ heads: heads.value, questions: questions.value, reviews: chatReviews.value }));
 const sec = (id: SectionId) => sections.value.find((s) => s.id === id) ?? null;
 const tracked = computed(() => sec("tracked")?.all.map(asHead) ?? []);
 // a work's figures: read when the work shows, again when its revision moves
@@ -99,6 +105,15 @@ function openQ(q: HomeQuestion) {
           </button>
         </template>
         <button v-if="moreWord('tracked')" type="button" class="sk-more" @click="more('tracked')">{{ moreWord("tracked") }}</button>
+      </Tile>
+      <Tile v-if="sec('reviews')" label="Reviews" :count="sec('reviews')!.total" :tone="tone('reviews')" data-section="reviews">
+        <div class="sk-rs">
+          <button v-for="c in rows('reviews').map(asR)" :key="c.id" type="button" class="sk-r two" :data-work="c.id" :disabled="!!c.preparing" @click="openWork(c.id)">
+            <span class="sk-lg"><Icon name="git-pull-request" :size="16" /></span>
+            <span class="tx"><b>{{ c.title }}</b><span class="sk-st" :data-tone="c.risk === 'high' ? 'red' : c.risk === 'medium' ? 'amber' : 'grey'"><i aria-hidden="true" />{{ c.preparing ? "Preparing" : RISK_LABEL[c.risk] }}{{ c.repo ? ` · ${c.repo}${c.number ? " #" + c.number : ""}` : "" }}{{ c.unsure ? " · unsure" : "" }}</span></span>
+          </button>
+        </div>
+        <button v-if="moreWord('reviews')" type="button" class="sk-more" @click="more('reviews')">{{ moreWord("reviews") }}</button>
       </Tile>
       <Tile label="Drafts" :count="sec('drafts')!.total" :half="!open.drafts" data-section="drafts">
         <p v-if="!sec('drafts')!.total" class="sk-nil">{{ EMPTY.drafts }}</p>

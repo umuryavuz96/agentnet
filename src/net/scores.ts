@@ -35,7 +35,7 @@ function init(d: Database) {
   // step 7b: the server's own provisional grade at auto-finish (grade_source auto, provisional 1) until root confirms or regrades; the cost record of the run
   for (const col of ["grade_source TEXT NOT NULL DEFAULT 'root'", "provisional INTEGER NOT NULL DEFAULT 0", "tokens_in INTEGER", "tokens_out INTEGER", "cache_read INTEGER", "wall_ms INTEGER", "effort TEXT", "report TEXT"])
     try { d.run(`ALTER TABLE job_scores ADD COLUMN ${col}`); } catch { /* there already */ }
-  // step 8a (lines.ts): one row per upgrade a generation proposed, the proofs the hooks or the agent posted, and one row per spawn pick
+  // step 8a (lines.ts): old upgrade rows and their proofs stay readable (nothing writes to them any more); picks are one row per spawn pick
   d.run(`CREATE TABLE IF NOT EXISTS line_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL, version INTEGER NOT NULL, parent_version INTEGER NOT NULL, upgrade_json TEXT NOT NULL,
     born_gen INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', reward REAL, adherence INTEGER, baseline REAL, lesson TEXT, created INTEGER NOT NULL, settled_at INTEGER, UNIQUE (line, born_gen))`);
   // gate fix: one replace of the generation's upgrade while nothing used it; the gate warns once, then waives an unmet upgrade (waived_at)

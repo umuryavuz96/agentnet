@@ -9,6 +9,8 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { ROOT } from "../core/config";
+import { bindArtifact } from "./artifacts/bind";
+import { db as mainDb } from "../core/db";
 
 export interface TrailHit { id: string; kind: "note" | "commit" | "checkpoint" | "session" | "cass"; repo: string; date: string; agent: string; title: string; files: string[]; snippet: string; checkpoint: string; commit: string; score: number; matched: number;
   /** Step 8b graded memory (notes only): the job's reward 0-5 once it is settled, and the agent generation and job that wrote it. */
@@ -106,15 +108,15 @@ function indexNote(d: Database, file: string) {
 }
 /** The decision notes one job wrote (note_meta), oldest first: the step or report task, its decision lines, when. A Sidekick
  *  tracked work shows them under Decisions (docs/plans/sidekick-architecture.md 15.5). A file that is gone is skipped. */
-export function notesOfJob(agentId: string, job: number): { id: string; task: string; decisions: string[]; at: number }[] {
+export function notesOfJob(agentId: string, job: number): { id: string; task: string; decisions: string[]; gotchas: string[]; at: number }[] {
   const ids = (tdb().query("SELECT id FROM note_meta WHERE agent_id = ? AND job_id = ?").all(agentId, job) as { id: string }[]).map((r) => r.id);
-  const out: { id: string; task: string; decisions: string[]; at: number }[] = [];
+  const out: { id: string; task: string; decisions: string[]; gotchas: string[]; at: number }[] = [];
   for (const id of ids) {
     const file = join(trailsDir(), id.replace(/^note:/, ""));
     if (!existsSync(file)) continue;
     const { fm, body } = parseNote(readFileSync(file, "utf8"));
-    const decisions = (/## Decisions\n([\s\S]*?)(?:\n## |\s*$)/.exec(body)?.[1] ?? "").split("\n").map((l) => l.replace(/^\s*-\s*/, "").trim()).filter(Boolean);
-    out.push({ id, task: fm.task ?? "", decisions, at: Date.parse(fm.date ?? "") || 0 });
+    const section = (h: string) => (new RegExp(`## ${h}\\n([\\s\\S]*?)(?:\\n## |\\s*$)`).exec(body)?.[1] ?? "").split("\n").map((l) => l.replace(/^\s*-\s*/, "").trim()).filter(Boolean);
+    out.push({ id, task: fm.task ?? "", decisions: section("Decisions"), gotchas: section("Gotchas"), at: Date.parse(fm.date ?? "") || 0 });
   }
   return out.sort((a, b) => a.at - b.at);
 }
@@ -156,6 +158,11 @@ function readCp(repo: string, ref: string, sha: string): Cp {
   }
   return out;
 }
+/** A `Work: G<n>` trailer binds its commit to G<n> (docs/plans/work-id-spec-2026-12-06.md 3.4, how = trailer). Read once, when the
+ *  indexer first meets the commit. A bind that fails never stops the index. */
+function workTrailer(repo: string, sha: string, values: string) {
+  for (const m of values.matchAll(/\bG(\d+)\b/g)) try { if (mainDb().query("SELECT 1 FROM owner_goals WHERE id = ?").get(Number(m[1]))) bindArtifact("commit", { repo, sha }, { goal: Number(m[1]) }, "trailer"); } catch { /* no main db or no such commit */ }
+}
 function indexRepo(d: Database, repo: string, r: Resolver) {
   if (!existsSync(join(repo, ".git"))) return;
   const refs = new Map(git(repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/entire/checkpoints/").trim().split("\n").filter(Boolean)
@@ -163,13 +170,14 @@ function indexRepo(d: Database, repo: string, r: Resolver) {
   const cps = new Map<string, Cp>(), cpOf = (id: string) => { const x = refs.get(id); if (!x) return null; if (!cps.has(id)) cps.set(id, readCp(repo, x.ref, x.sha)); return cps.get(id)!; };
   const sessionsWithCp = new Set<string>(), usedCp = new Set<string>();
   // 1. Git history: one doc per commit on any branch. Title = commit subject; body = message + the checkpoint prompt.
-  const log = git(repo, "log", "--branches", "-n", String(COMMITS_MAX), "--name-only", "--format=%x1e%h%x1f%ct%x1f%s%x1f%b%x1f%(trailers:key=Entire-Checkpoint,valueonly,separator=%x2C)%x1f");
+  const log = git(repo, "log", "--branches", "-n", String(COMMITS_MAX), "--name-only", "--format=%x1e%h%x1f%ct%x1f%s%x1f%b%x1f%(trailers:key=Entire-Checkpoint,valueonly,separator=%x2C)%x1f%H%x1f%(trailers:key=Work,valueonly,separator=%x2C)%x1f");
   for (const rec of log.split("\x1e").slice(1)) {
-    const [h, ct, subject, rawBody, trailers, rest] = rec.split("\x1f") as [string, string, string, string, string, string];
+    const [h, ct, subject, rawBody, trailers, full, work, rest] = rec.split("\x1f") as [string, string, string, string, string, string, string, string];
     const cpIds = trailers.split(",").map((x) => x.trim()).filter((x) => refs.has(x));
     for (const id of cpIds) usedCp.add(id);
     const id = `commit:${h}`, key = `${h}:${cpIds.map((c) => refs.get(c)!.sha).join(",")}`;
     if (known(d, id, key)) { for (const s of (d.query("SELECT body FROM trail_fts WHERE id = ?").get(id) as { body: string } | null)?.body.matchAll(/session:(\S+)/g) ?? []) sessionsWithCp.add(s[1]!); continue; }
+    workTrailer(repo, full, work);
     const files = (rest ?? "").split("\n").map((x) => x.trim()).filter(Boolean), at = Number(ct) * 1000;
     const body = rawBody.split("\n").filter((l) => !TRAILER.test(l.trim())).join("\n").trim();
     const cp = cpIds.map(cpOf).filter((x): x is Cp => !!x);

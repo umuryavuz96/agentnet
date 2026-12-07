@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildCrew, crewState, modelShort, flatCount } from "./crewTree";
+import { buildCrew, crewState, modelName, modelShort, flatCount } from "./crewTree";
 import type { AgentRow } from "./net";
 
 const row = (name: string, boss: string | null, o: Partial<AgentRow> = {}) => ({ id: name, name, boss, life: "live", state: "idle", ...o }) as unknown as AgentRow;
@@ -31,4 +31,22 @@ test("state and model names", () => {
 test("retired member (no row) keeps its last known boss", () => {
   const t = buildCrew(["lead", "a", "w"], "lead", (n) => (n === "w" ? null : of(n)), { w: "a" });
   expect(t[0].name).toBe("lead"); expect(t[0].kids.map((k) => k.name)).toEqual(["a"]); expect(t[0].kids[0].kids.map((k) => k.name)).toEqual(["w"]);
+});
+
+test("modelName: a versioned Anthropic model shows family and version, with the logo", () => {
+  expect(modelName("claude-opus-5-5")).toEqual({ text: "Opus 5.5", anthropic: true });
+  expect(modelName("claude-sonnet-5-5")).toEqual({ text: "Sonnet 5.5", anthropic: true });
+  expect(modelName("claude-haiku-5-5")).toEqual({ text: "Haiku 5.5", anthropic: true });
+});
+
+test("modelName: an alias shows the family only, no invented number", () => {
+  expect(modelName("sonnet")).toEqual({ text: "Sonnet", anthropic: true });
+  expect(modelName("opus")).toEqual({ text: "Opus", anthropic: true });
+});
+
+test("modelName: the context suffix is dropped, a non-Anthropic model has no logo", () => {
+  expect(modelName("claude-opus-5-5[1m]")).toEqual({ text: "Opus 5.5", anthropic: true });
+  expect(modelName("gpt-5")).toEqual({ text: "gpt-5", anthropic: false });
+  expect(modelName("")).toBeNull();
+  expect(modelName(null)).toBeNull();
 });

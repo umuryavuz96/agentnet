@@ -39,6 +39,15 @@ export function emptyWords(terminal: boolean, agent: string, gone: boolean): { t
   return { title: "No messages yet", line: gone && !isDirectorName(agent) ? `${agent} is retired and left no messages.` : `Write below to message ${agent}.` };
 }
 
+/** What an empty list says. "wait": the service has not sent the chat yet, or a turn runs (its live line says the rest); "empty": the words of an empty chat. */
+export function emptyState(fed: boolean, rows: number, turn: boolean): "none" | "wait" | "empty" {
+  if (rows) return "none";
+  return fed && !turn ? "empty" : "wait";
+}
+
+/** The list is short enough that the reader cannot scroll to ask for an older page: the page must ask by itself. */
+export const needsMore = (scrollHeight: number, clientHeight: number): boolean => scrollHeight <= clientHeight * 1.5;
+
 /** A chat window covers itself when its agent has ended: the stream is on, knows some agents, and this one is gone. */
 export const closedCover = (connected: boolean, agents: Record<string, AgentRow>, name: string): boolean =>
   connected && Object.keys(agents).length > 0 && isGone(rowOf(agents, name));

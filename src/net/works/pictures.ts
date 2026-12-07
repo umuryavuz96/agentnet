@@ -16,7 +16,7 @@ import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
 import type { RefKindDef } from "./refs";
 import { addItem, ensureSchema, itemsOf } from "./store";
-import { registerTabCount } from "./views";
+import { registerTabCount, registerTabRows } from "./views";
 
 export const PICTURE_DDL = [
   `CREATE TABLE IF NOT EXISTS work_pictures (id INTEGER PRIMARY KEY AUTOINCREMENT, work_id INTEGER NOT NULL, source TEXT NOT NULL, source_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'design',
@@ -249,7 +249,8 @@ export function overview(workId: number): Overview {
 }
 
 // the Design tab shows the per cent of the tracked frames once something was compared
-registerTabCount("boxes", (workId) => { const p = overview(workId).percent; return p === null ? null : { count: `${p}%` }; });
+registerTabCount("design", (workId) => { const p = overview(workId).percent; return p === null ? null : { count: `${p}%` }; });
+registerTabRows("design", (workId) => overview(workId).frames.length);
 
 /** The Frame level: one frame's latest version with its boxes, what changed since the version before, and how many are uncertain. */
 export function frameView(workId: number, pid: number): FrameView | null {
