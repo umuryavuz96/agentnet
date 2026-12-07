@@ -13,7 +13,8 @@ import { db, schema } from "../core/db";
 import { logEvent } from "../core/logger";
 import { redactText } from "./bgsum";
 import { jobsOf, openJob, type Evidence, type Job } from "./jobs";
-import { rebindJob, workEvent } from "./artifacts/bind";
+import { ensureArtifactSchema, rebindJob, workEvent } from "./artifacts/bind";
+import { checksResult } from "./leads";
 import { lightModel } from "./routing";
 import { ADMIN, byName, enqueueMessage, resolveTo, type AgentRow } from "./routes";
 import { ensureSchema as storeSchema, get, live } from "./store";
@@ -305,17 +306,18 @@ export const itemsOf = (goal: number) => db().query("SELECT * FROM owner_items W
 export const linksOf = (goal: number) => db().query("SELECT * FROM owner_links WHERE goal_id = ? ORDER BY at").all(goal) as LinkRow[];
 /** The tickets of a work that are not done or dropped (lead-layer spec 3.2: a parent closes only after its children). */
 export const openTickets = (id: number) => (db().query("SELECT id FROM owner_goals WHERE parent_id = ? AND status NOT IN ('done', 'dropped') AND dup_of IS NULL ORDER BY id").all(id) as { id: number }[]).map((r) => r.id);
-const setGoal = (id: number, f: Partial<GoalRow>, now = Date.now()) => {
+const setGoal = (id: number, f: Partial<GoalRow>, now = Date.now(), reopen?: { by: string; reason?: string }) => {
   if (f.status === "done" && openTickets(id).length) { const { status: _s, done_at: _d, ...rest } = f; f = rest; } // every done path: the parent waits for its tickets
   const k = Object.keys(f); if (!k.length) return;
-  const was = f.status || f.dup_of ? goalById(id) : null; if (was) historyOf(id, was, f, now);
+  const was = f.status || f.dup_of ? goalById(id) : null; if (was) historyOf(id, was, f, now, reopen);
   db().run(`UPDATE owner_goals SET ${k.map((x) => `${x} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, [...k.map((x) => (f as Record<string, unknown>)[x] as string | number | null), now, id]); };
-/** The work_events line for a status change (spec 5.1): done, dropped, merged, or reopened (from done or dropped back to work). */
-function historyOf(id: number, was: GoalRow, f: Partial<GoalRow>, now: number) {
+/** The work_events line for a status change (spec 5.1): done, dropped, merged, or reopened (from done or dropped back to work).
+ *  `reopen` is root's `goal reopen`: its `reopened` line names who did it and why, from any status. */
+function historyOf(id: number, was: GoalRow, f: Partial<GoalRow>, now: number, reopen?: { by: string; reason?: string }) {
   if (f.dup_of && !was.dup_of) workEvent(id, "merged", {}, { into: f.dup_of }, now);
   const to = f.status; if (!to || to === was.status) return;
   if (to === "done" || to === "dropped") workEvent(id, to, {}, {}, now);
-  else if (was.status === "done" || was.status === "dropped") workEvent(id, "reopened", {}, { from: was.status, to }, now);
+  else if (reopen || was.status === "done" || was.status === "dropped") workEvent(id, "reopened", {}, { from: was.status, to, ...reopen }, now);
 }
 const SERVICE = (): AgentRow => ({ ...ADMIN, id: "@agentnet", name: "agentnet" });
 const toRoot = (body: string, subject: string) => { const r = resolveTo("root"); const s = r ? enqueueMessage(SERVICE(), r, body, "info", null, subject) : null; if (!s || s.state === "gone") enqueueMessage(SERVICE(), ADMIN, body, "info", null, subject); };
@@ -551,10 +553,24 @@ const jobEnd = (agentId: string, job: number): JobEnd => { const j = jobOf(agent
  *  `loose` also lets go of an owner item that never matched a step and has no mark (a line the classifier listed from the message). */
 const holding = (goal: number, loose = false) => itemsOf(goal).filter((x) => (x.status === "open" || x.status === "doing") && x.mark !== "unwanted"
   && !(x.agent_id && x.job_id != null && jobEnd(x.agent_id, x.job_id) !== "open") && !(loose && x.origin === "owner" && x.job_id == null && !x.mark));
-/** The auto-close rule: every linked job is closed, one of them done, and no item holds the goal. */
+/** The newest verify job of the goal (an agent whose type checks results) holds it while it is open or when it failed. */
+function verifyHolds(goal: number): boolean {
+  const v = linksOf(goal).filter((l) => { const a = db().query("SELECT soul FROM agents WHERE id = ?").get(l.agent_id) as AgentRow | null; return !!a && checksResult(a); }).at(-1);
+  const j = v ? jobOf(v.agent_id, v.job_id) : null;
+  return !!j && (j.closedAt == null || j.outcome === "failed");
+}
+/** The linked jobs that closed after root's newest `goal reopen`; null when root never reopened the goal. */
+function closedSinceReopen(goal: number): Job[] | null {
+  ensureArtifactSchema();
+  const e = db().query("SELECT at FROM work_events WHERE goal_id = ? AND type = 'reopened' AND json_extract(data_json, '$.by') IS NOT NULL ORDER BY at DESC LIMIT 1").get(goal) as { at: number } | null;
+  return e ? linksOf(goal).map((l) => jobOf(l.agent_id, l.job_id)).filter((j): j is Job => j?.closedAt != null && j.closedAt > e.at) : null;
+}
+/** No auto close: the verify job holds the goal, or no job closed done since root reopened it. */
+const noAutoClose = (goal: number) => verifyHolds(goal) || closedSinceReopen(goal)?.some((j) => j.outcome === "done") === false;
+/** The auto-close rule: every linked job is closed, one of them done, no item holds the goal, and nothing forbids it (noAutoClose). */
 function jobsClose(goal: number, loose = false): boolean {
   const ends = linksOf(goal).map((l) => jobEnd(l.agent_id, l.job_id));
-  return ends.length > 0 && !ends.includes("open") && ends.includes("done") && !holding(goal, loose).length;
+  return ends.length > 0 && !ends.includes("open") && ends.includes("done") && !holding(goal, loose).length && !noAutoClose(goal);
 }
 /** Items follow the linked jobs' plans: one item per step; a dropped step drops it; a step closed with verified proof closes it. */
 export function syncGoal(goal: number, now = Date.now()) {
@@ -588,11 +604,14 @@ export function syncGoal(goal: number, now = Date.now()) {
     if (status !== it.status) db().run("UPDATE owner_items SET status = ?, proof = ?, done_at = ? WHERE id = ?", [status, p ? `${p.kind}: ${p.value}` : null, p ? now : null, it.id]);
   }
   const items = itemsOf(goal), live = items.filter((x) => x.status !== "dropped");
-  const back = () => setGoal(goal, { status: "open", unlinked_pinged: 0, level_at: now }, now);
+  const held = noAutoClose(goal), waits = closedSinceReopen(goal)?.length === 0; // waits: reopened and no job closed since, so it stays doing
+  const back = () => { if (!waits) setGoal(goal, { status: "open", unlinked_pinged: 0, level_at: now }, now); };
   if (!openLink && g.status === "doing" && openTickets(goal).length) back(); // a parent with no open job waits for its tickets as open: setGoal refuses done
-  else if ((links.length && items.some((x) => x.status === "done") && live.every((x) => x.status === "done")) || jobsClose(goal)) {
+  else if ((!held && links.length && items.some((x) => x.status === "done") && live.every((x) => x.status === "done")) || jobsClose(goal)) {
     if (g.status !== "done") { setGoal(goal, { status: "done", done_at: now, stuck_level: 0, drop_reason: null }, now); notifyDone(goalById(goal)!); }
-  } else if (g.status === "done") { if (openLink || g.drop_reason == null) setGoal(goal, { status: openLink ? "doing" : "open", done_at: null }, now); } // root's `goal done` (drop_reason set) stays unless new work opens
+  } else if (g.status === "done") { // root's `goal done` (drop_reason set) stays unless new work opens; on a held goal only a job linked after that close is new work
+    const newWork = openLink && (!held || links.some((l) => l.at > (g.done_at ?? 0) && jobEnd(l.agent_id, l.job_id) === "open"));
+    if (newWork || g.drop_reason == null) setGoal(goal, { status: openLink ? "doing" : "open", done_at: null }, now); }
   else if (!openLink && links.length && g.status === "doing") back(); // every linked job closed with items left: back to open
 }
 function notifyDone(g: GoalRow) {
@@ -659,6 +678,15 @@ export function rootDone(goal: number, reason: string, now = Date.now()): GoalRo
   if (!reason.trim()) return { error: "a reason is required", status: 422 };
   const kids = openTickets(goal); if (kids.length) return { error: `G${goal} has open tickets: ${kids.map((k) => `G${k}`).join(", ")}. Close or drop them first.`, status: 409 };
   setGoal(goal, { status: "done", done_at: now, stuck_level: 0, drop_reason: clip(`by root: ${reason}`, 200) }, now); return goalById(goal)!;
+}
+/** `agentnet goal reopen G<n> ["<why>"]` (root): back to doing from any other status. The `reopened` event with `by` keeps
+ *  the auto close off until a job closes done after it. */
+export function rootReopen(goal: number, by: string, reason: string, now = Date.now()): GoalRow | Err {
+  const g = goalById(goal); if (!g) return { error: "no such goal", status: 404 };
+  if (g.dup_of) return { error: `G${goal} is merged into G${g.dup_of}. Reopen G${g.dup_of}.`, status: 409 };
+  if (g.status === "doing") return { error: `G${goal} is already doing`, status: 409 };
+  setGoal(goal, { status: "doing", done_at: null, drop_reason: null, stuck_level: 0, level_at: now }, now, { by, ...(reason.trim() ? { reason: clip(reason, 200) } : {}) });
+  return goalById(goal)!;
 }
 /** The one-time pass: apply the auto-close rule to goals that are still open, doing or stuck, and list the goals with no job older than 24 h
  *  for root to drop or keep. `held` lists goals that close only if `loose` lets go of owner items that matched no step. A dry run (apply = false) writes nothing. It never drops or deletes a goal, and it never notifies. */

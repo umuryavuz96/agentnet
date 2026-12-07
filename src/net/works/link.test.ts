@@ -13,7 +13,7 @@ const { createAgent } = await import("../routes");
 const { worksRoutes } = await import("./routes");
 const { setReadDoor } = await import("../sources/index");
 const { fixtureDoor } = await import("./sourceRead");
-const { overview, setPicturesRoot } = await import("./pictures");
+const { frameView, overview, setPicturesRoot } = await import("./pictures");
 const { setMarker } = await import("./picturesRoutes");
 const st = await import("../store");
 import type { Env } from "../../core/http";
@@ -191,5 +191,75 @@ describe("a saved plan always has its Code tab (G578, AGENT-683)", () => {
     expect(await tabs()).toContain("code");
     const g = await (await req(`/agentnet-panel/works/${id}/graph`)).json() as { plan: { rev: number; approvedAt: number | null }; diff: unknown };
     expect([g.plan.rev, g.plan.approvedAt, g.diff]).toEqual([1, null, null]);
+  });
+});
+
+describe("design.flows: arrows between the frames (G745)", () => {
+  type Design = { design: { shows: string; flows: { saved: number; dropped: { flow: number; why: string }[] } } };
+  const png = (n: number) => join(FIX, `SAMPLEFILE/12-${n}.png`);
+  const call = async (id: number, design: unknown) => (await tool({ op: "link", id, design })).json() as Promise<Design>;
+  const arrows = (id: number) => overview(id).flows.map((f) => [f.from, f.to, f.label, f.box?.key ?? null]);
+
+  test("one call adds three screenshots and joins them; a later list replaces it; [] clears it", async () => {
+    const id = await track();
+    const a = await call(id, { add: [png(1), png(2), png(3)], flows: [{ from: png(1), to: png(2), label: "Tap Sign in" }, { from: png(2), to: png(3) }] });
+    expect(a.design.flows).toEqual({ saved: 2, dropped: [] });
+    expect(a.design.shows).toEndWith("2 arrows between 3 screens");
+    const [one, two, three] = overview(id).frames.map((f) => f.id);
+    expect(arrows(id)).toEqual([[one!, two!, "Tap Sign in", null], [two!, three!, "", null]]);
+    const b = await call(id, { flows: [{ from: three, to: String(one), label: "Back" }] }); // only flows: a valid link
+    expect(b.design.flows).toEqual({ saved: 1, dropped: [] });
+    expect(b.design.shows).toEndWith("1 arrow between 2 screens");
+    expect(arrows(id)).toEqual([[three!, one!, "Back", null]]);
+    const c = await call(id, { flows: [] });
+    expect(c.design.flows).toEqual({ saved: 0, dropped: [] });
+    expect(arrows(id)).toEqual([]);
+  });
+
+  test("a box of the source frame is stored; a bad from, to, box or label is dropped with a reason", async () => {
+    const id = await track();
+    await tool({ op: "link", id, design: { add: [URL1, URL2] } });
+    const [one, two] = overview(id).frames.map((f) => f.id);
+    const key = frameView(id, one!)!.boxes[0]!.key, other = frameView(id, two!)!.boxes[0]!.key;
+    const a = await call(id, { flows: [
+      { from: URL1, to: URL2, box: key }, { from: "/no/such.png", to: URL2 }, { from: URL1, to: "999999" },
+      { from: URL1, to: URL2, box: other }, { from: URL1, to: URL1 }, { from: URL1, to: URL2, label: "x".repeat(81) }, "no",
+    ] });
+    expect(a.design.flows.saved).toBe(1);
+    expect(a.design.flows.dropped.map((d) => d.flow)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(a.design.flows.dropped.map((d) => d.why)).toEqual([
+      "from names no tracked frame", "to names no tracked frame", "box is not a box key of the from frame",
+      "from and to are the same frame", "label is text of at most 80 characters", "a flow is {from, to, box?, label?}",
+    ]);
+    expect(arrows(id)).toEqual([[one!, two!, "", key]]);
+  });
+
+  test("a name that matches more than one frame is dropped; a removed frame's arrows are gone", async () => {
+    const id = await track();
+    await tool({ op: "link", id, design: { add: ["SAMPLEFILE/0:1"] } });
+    const [one, two] = overview(id).frames.map((f) => f.id);
+    const a = await call(id, { flows: [{ from: "SAMPLEFILE/0:1", to: two }, { from: one, to: two }] });
+    expect(a.design.flows).toEqual({ saved: 1, dropped: [{ flow: 0, why: "from names more than one frame" }] });
+    await tool({ op: "link", id, design: { remove: [two] } });
+    expect(arrows(id)).toEqual([]);
+  });
+
+  test("a to that is no frame of the work is an outside place by its text; a path or an id that matches nothing is still dropped", async () => {
+    const id = await track();
+    await tool({ op: "link", id, design: { add: [png(1)] } });
+    const [one] = overview(id).frames.map((f) => f.id);
+    const a = await call(id, { flows: [{ from: one, to: "Mail app", label: "Open the link" }, { from: one, to: "x".repeat(61) }, { from: one, to: "/no/such.png" }, { from: one, to: 999999 }, { from: "Mail app", to: one }] });
+    expect(a.design.flows.saved).toBe(1);
+    expect(a.design.flows.dropped.map((d) => d.why)).toEqual(["an outside place is a name of at most 60 characters", "to names no tracked frame", "to names no tracked frame", "from names no tracked frame"]);
+    expect(overview(id).flows).toEqual([{ from: one!, to: null, toName: "Mail app", label: "Open the link", box: null }]);
+    expect(a.design.shows).toEndWith("1 arrow between 2 screens");
+    await tool({ op: "link", id, design: { remove: [one] } });
+    expect(overview(id).flows).toEqual([]);
+  });
+
+  test("flows that is not a list is a 400 and changes nothing", async () => {
+    const id = await track();
+    expect((await tool({ op: "link", id, design: { add: [png(1)], flows: "x" } })).status).toBe(400);
+    expect(overview(id).frames).toEqual([]);
   });
 });

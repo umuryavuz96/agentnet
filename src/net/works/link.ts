@@ -12,7 +12,7 @@ import { sourceIO, sourcesFor } from "../sources/index";
 import type { AnchorItem } from "../sources/types";
 import { flowReport, parsePlan, savePlan, latestPlan } from "./graph";
 import { COPY_SHOWS, panelShows, type PanelShows } from "./panelShows";
-import { overview, pictureById, putVersion, setMembership } from "./pictures";
+import { boxesOf, latestVersion, overview, pictureById, putVersion, saveFlows, setMembership } from "./pictures";
 import { markVision } from "./picturesRoutes";
 import { noteFrames } from "./designNotes";
 import { linkObjects } from "./objects";
@@ -22,18 +22,20 @@ import { addAnchor, workById, workFolder } from "./store";
 /** How long the call waits for the source reads; a read still running then shows as `reading`. */
 export const LINK_WAIT_MS = 25_000;
 const MAX_FRAMES = 20;
+const MAX_LABEL = 80, MAX_PLACE = 60;
 const FILE_SOURCE = "screen";
 
 export interface LinkAnswer {
   work: number; shows?: PanelShows;
   design?: { frames: { id: number; name: string; state: string }[]; added: number; removed: number; reading: string[]; failed: { frame: string; why: string }[];
-    /** picture files with the same bytes as another one: they are one frame */ merged: Merged[]; shows: string };
+    /** picture files with the same bytes as another one: they are one frame */ merged: Merged[]; flows?: FlowResult; shows: string };
   code?: { rev: number; approved: boolean; dropped?: { name: unknown; entry: unknown }[]; shows: string };
   objects?: ReturnType<typeof linkObjects>;
   next: string;
 }
 interface Who { id: string; name: string; project?: string | null }
 interface Merged { frame: string; same_as: string }
+interface FlowResult { saved: number; dropped: { flow: number; why: string }[] }
 /** The image files of one call by content, so a second file with the same bytes is named, not lost. */
 interface Seen { files: Map<string, string>; merged: Merged[] }
 
@@ -110,6 +112,35 @@ function idsOf(workId: number, s: string, who: Who, project: string | null): num
   return frames.filter((f) => f.sourceId === key || (i > 0 && f.sourceId.startsWith(scope) && f.page?.id === node)).map((f) => f.id);
 }
 
+/** design.flows: `from` names one tracked frame, in any form design.remove takes; so does `to`, else its text is a place outside
+ *  the work. A path or an id that matches nothing is a mistake, not a place. The good arrows replace the work's whole list. */
+function linkFlows(workId: number, flows: unknown[], who: Who, project: string | null): FlowResult {
+  const tracked = new Set(overview(workId).frames.filter((f) => f.membership.state === "tracked").map((f) => f.id));
+  const good: Parameters<typeof saveFlows>[1] = [], dropped: FlowResult["dropped"] = [];
+  const textOf = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+  const idsFor = (s: string) => (s ? idsOf(workId, s, who, project).filter((id) => tracked.has(id)) : []);
+  const wrong = (side: string, ids: number[]) => `${side} names ${ids.length ? "more than one frame" : "no tracked frame"}`;
+  const check = (x: unknown): Parameters<typeof saveFlows>[1][number] | string => {
+    if (!x || typeof x !== "object") return "a flow is {from, to, box?, label?}";
+    const f = x as { from?: unknown; to?: unknown; box?: unknown; label?: unknown };
+    const froms = idsFor(textOf(f.from));
+    if (froms.length !== 1) return wrong("from", froms);
+    const from = froms[0]!, name = textOf(f.to), tos = idsFor(name);
+    if (tos.length > 1 || (!tos.length && (!name || looksLikePath(name) || /^\d+$/.test(name)))) return wrong("to", tos);
+    const to = tos[0] ?? null;
+    if (to === null && name.length > MAX_PLACE) return `an outside place is a name of at most ${MAX_PLACE} characters`;
+    if (from === to) return "from and to are the same frame";
+    const box = f.box === undefined || f.box === null ? null : String(f.box), v = latestVersion(from);
+    if (box !== null && !(v && boxesOf(from, v.id).some((b) => b.key === box))) return "box is not a box key of the from frame";
+    const label = f.label === undefined || f.label === null ? "" : typeof f.label === "string" ? f.label.trim() : null;
+    if (label === null || label.length > MAX_LABEL) return `label is text of at most ${MAX_LABEL} characters`;
+    return { from, to, ...(to === null ? { toName: name } : {}), box, label };
+  };
+  flows.forEach((x, i) => { const r = check(x); if (typeof r === "string") dropped.push({ flow: i, why: r }); else good.push(r); });
+  saveFlows(workId, good, who.name);
+  return { saved: good.length, dropped };
+}
+
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 function designShows(workId: number): NonNullable<LinkAnswer["design"]>["frames"] {
   return overview(workId).frames.map((f) => ({ id: f.id, name: f.name, state: f.membership.state }));
@@ -121,22 +152,25 @@ export function designLine(workId: number, reading: number): string {
   if (o.suggested) parts.push(`${o.suggested} suggested for the owner`);
   if (reading) parts.push(`${reading} still reading`);
   parts.push(o.compared.n ? `${o.compared.n} of ${o.compared.of} compared` : "none compared with the app yet");
+  if (o.flows.length) parts.push(`${plural(o.flows.length, "arrow")} between ${plural(new Set(o.flows.flatMap((f) => [f.from, f.to ?? f.toName])).size, "screen")}`);
   return `Design tab: ${parts.join(", ")}`;
 }
 
-/** work_draft {op: "link", id, design?: {add?, remove?}, plan?, objects?}. Only an agent whose chat is attached to the work may link. */
+/** work_draft {op: "link", id, design?: {add?, remove?, flows?}, plan?, objects?}. Only an agent whose chat is attached to the work may link. */
 export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK_WAIT_MS): Promise<LinkAnswer> {
   const w = workById(Number(b.id));
   if (!w) throw new Refused("no such work", 404);
   if (!db().query("SELECT 1 FROM work_chats WHERE work_id = ? AND agent_id = ?").get(w.id, who.id)) throw new Refused("your chat is not attached to this work: track it first (op track)", 403);
   const d = (b.design && typeof b.design === "object" ? b.design : {}) as Record<string, unknown>;
   const add = list(d.add, "design.add"), remove = list(d.remove, "design.remove");
-  if (!add.length && !remove.length && b.plan === undefined && b.objects === undefined) throw new Refused("link: give design.add, design.remove, plan or objects", 400);
+  if (d.flows !== undefined && !Array.isArray(d.flows)) throw new Refused("design.flows: a list of {from, to, box?, label?}", 400);
+  const flows = d.flows as unknown[] | undefined;
+  if (!add.length && !remove.length && !flows && b.plan === undefined && b.objects === undefined) throw new Refused("link: give design.add, design.remove, design.flows, plan or objects", 400);
   const plan = b.plan === undefined ? null : parsePlan(b.plan);
   if (typeof plan === "string") throw new Refused(`plan: ${plan.replace(/^graph\./, "")}`, 400);
   const project = workFolder(w.id) ?? w.project ?? who.project ?? null, out: LinkAnswer = { work: w.id, next: "" };
 
-  if (add.length || remove.length) {
+  if (add.length || remove.length || flows) {
     let removed = 0;
     const gone: number[] = [];
     for (const s of remove) for (const pid of idsOf(w.id, s, who, project)) { if (pictureById(pid)?.workId === w.id) { setMembership(w.id, pid, "removed", "agent"); gone.push(pid); removed++; } }
@@ -150,15 +184,18 @@ export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK
     await Promise.resolve();
     for (const r of runs) if (!r.done) reading.push(r.s);
     failed.sort((a, z) => add.indexOf(a.frame) - add.indexOf(z.frame));
-    out.design = { frames: designShows(w.id), added: Math.max(0, overview(w.id).tracked - before), removed, reading, failed, merged: seen.merged, shows: designLine(w.id, reading.length) };
+    out.design = { frames: designShows(w.id), added: Math.max(0, overview(w.id).tracked - before), removed, reading, failed, merged: seen.merged, shows: "" };
+    // after add and remove, so one call can bring the screens and join them
+    if (flows) out.design.flows = linkFlows(w.id, flows, who, project);
+    out.design.shows = designLine(w.id, reading.length);
     emitWork(w.id, ["pictures"], sourcesFor(project));
     // another agent attached to the work hears it; the caller is the actor and does not
     noteFrames(w.id, overview(w.id).frames.filter((f) => !had.has(f.id)).map((f) => f.id), "added", who.id);
   }
   if (plan) {
     const rev = savePlan(w.id, plan, who.name), row = latestPlan(w.id)!;
-    const flows = flowReport(w.id, b.plan, plan);
-    out.code = { rev, approved: !!row.approvedAt, ...(flows?.dropped ? { dropped: flows.dropped } : {}), shows: `Code tab: plan rev ${rev} with ${plural(plan.nodes.length, "part")}; the owner sees "Waiting for your OK" and an Approve plan button. Code after the approval${flows ? `. Flows: ${flows.shows}` : ""}` };
+    const planFlows = flowReport(w.id, b.plan, plan);
+    out.code = { rev, approved: !!row.approvedAt, ...(planFlows?.dropped ? { dropped: planFlows.dropped } : {}), shows: `Code tab: plan rev ${rev} with ${plural(plan.nodes.length, "part")}; the owner sees "Waiting for your OK" and an Approve plan button. Code after the approval${planFlows ? `. Flows: ${planFlows.shows}` : ""}` };
     emitWork(w.id, ["graph"], sourcesFor(project));
   }
   // the Objects tab: each element of a frame mapped to the object field behind it; checked against the frames as they are now

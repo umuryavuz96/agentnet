@@ -29,6 +29,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   goal assign G<n> <lead> [--brief F]   root: hand a work to a lead (a job on it, or a copy when it is busy)
   goal done G<n> "<why>"    root: close a goal by hand (goals also close by themselves when their jobs are done)
   goal drop G<n> "<why>"    root: drop a goal that is not work or no longer wanted
+  goal reopen G<n> ["<why>"]   root: set a goal back to doing; it closes by itself again after a job closes done
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
   status                    health and agent list of the running server
@@ -459,13 +460,13 @@ async function context(args: string[]): Promise<number> {
 /** `agentnet goal new "<text>"` (root). */
 async function goalCmd(args: string[]): Promise<number> {
   if (args[0] === "title") return goalTitle(args.slice(1));
-  if (args[0] === "done" || args[0] === "drop") return goalClose(args[0], args.slice(1));
+  if (args[0] === "done" || args[0] === "drop" || args[0] === "reopen") return goalClose(args[0], args.slice(1));
   if (args[0] === "msg") return goalMsg(args.slice(1));
   if (args[0] === "relate") return goalRelate(args.slice(1));
   if (args[0] === "assign") return goalAssign(args.slice(1));
   const force = args.includes("--force"), rest = args.slice(1).filter((x) => x !== "--force"), at = rest.indexOf("--msg"), msgs = at >= 0 ? msgIds(rest.slice(at + 1, at + 2)) : [];
   const text = (at >= 0 ? [...rest.slice(0, at), ...rest.slice(at + 2)] : rest).join(" ").trim();
-  if (args[0] !== "new" || !text || (at >= 0 && !msgs.length)) { console.error('usage: agentnet goal new "<text>" [--msg <id>[,<id>]] [--force] | agentnet goal title G<n> "<title>" | agentnet goal msg G<n> <id>[,<id>] | agentnet goal relate G<a> G<b> | agentnet goal assign G<n> <lead> [--brief FILE.md] | agentnet goal done|drop G<n> "<why>"'); return 2; }
+  if (args[0] !== "new" || !text || (at >= 0 && !msgs.length)) { console.error('usage: agentnet goal new "<text>" [--msg <id>[,<id>]] [--force] | agentnet goal title G<n> "<title>" | agentnet goal msg G<n> <id>[,<id>] | agentnet goal relate G<a> G<b> | agentnet goal assign G<n> <lead> [--brief FILE.md] | agentnet goal done|drop G<n> "<why>" | agentnet goal reopen G<n> ["<why>"]'); return 2; }
   try {
     const r = await fetch(`${url()}/goals`, { method: "POST", headers: authed(), body: JSON.stringify({ text, ...(msgs.length ? { msgs } : {}), ...(force ? { force } : {}) }), signal: AbortSignal.timeout(60000) }); // a match is one model call
     const j = await r.json().catch(() => ({})) as any;
@@ -509,10 +510,10 @@ async function goalMsg(args: string[]): Promise<number> {
     console.log(`G${j.goal}: attached ${j.attached.join(", ")}`); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
-/** `agentnet goal done|drop G<n> "<why>"` (root only): close a goal by hand, or drop it. A reason is needed. */
-async function goalClose(op: "done" | "drop", args: string[]): Promise<number> {
+/** `agentnet goal done|drop|reopen G<n> "<why>"` (root only): close a goal by hand, drop it, or reopen it. done and drop need a reason. */
+async function goalClose(op: "done" | "drop" | "reopen", args: string[]): Promise<number> {
   const m = /^G?(\d+)$/i.exec(args[0] ?? ""), reason = args.slice(1).join(" ").trim();
-  if (!m || !reason) { console.error(`usage: agentnet goal ${op} G<n> "<why>"`); return 2; }
+  if (!m || (!reason && op !== "reopen")) { console.error(`usage: agentnet goal ${op} G<n> ${op === "reopen" ? '["<why>"]' : '"<why>"'}`); return 2; }
   try {
     const r = await fetch(`${url()}/goals/${m[1]}/${op}`, { method: "POST", headers: authed(), body: JSON.stringify({ reason }), signal: AbortSignal.timeout(10000) });
     const j = await r.json().catch(() => ({})) as any;

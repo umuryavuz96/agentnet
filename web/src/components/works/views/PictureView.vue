@@ -3,7 +3,8 @@
 // their element count before any compare), then one tile per page of the design file with a print per frame; then one frame
 // with its boxes (PictureFrame, S16 and S17). A work with one frame opens on it. A link to a page suggests its frames and waits
 // for "Track all" or "Pick". A screenshot pasted here (or added) becomes a frame marked from its pixels. An agent adds frames
-// with work_draft link. No per cent before a compare. The level switch is an opacity crossfade.
+// with work_draft link. No per cent before a compare. The level switch is an opacity crossfade. A work with links (design.flows)
+// gets a bar over the frames: Pages (the page tiles) or Flow (FlowMap), add frames, and read the design again.
 import { computed, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
@@ -11,6 +12,7 @@ import { elementsLine, elementsOf, groupFrames, heroOf, openLevel, pendingSugges
 import MixBar from "../MixBar.vue";
 import Tile from "../Tile.vue";
 import PictureFrame from "./PictureFrame.vue";
+import FlowMap from "./FlowMap.vue";
 import { setFrame, up } from "../../../works/panel";
 import { route } from "../../../router";
 import type { ViewProps, ViewSay } from "./registry";
@@ -54,6 +56,22 @@ async function track(ids: number[]) {
 }
 function toggle(id: number) { const s = new Set(picked.value); if (s.has(id)) s.delete(id); else s.add(id); picked.value = s; }
 
+// the Flow layout: only a work with links has it, and it opens on it
+const layout = ref<"flow" | "pages">("flow");
+const flows = computed(() => o.value?.flows ?? []);
+const inFlow = computed(() => !!flows.value.length && layout.value === "flow");
+const number = computed(() => groups.value[0]?.number ?? new Map<number, number>());
+const addFrames = () => { if (pend.value) picking.value = true, layout.value = "pages"; else file.value?.click(); };
+// only a frame with a design file behind it can be read again
+const readable = computed(() => shown.value.filter((f) => f.boxOrigin === "tree"));
+const reading = ref(false);
+async function readAgain() {
+  reading.value = true;
+  try { for (const f of readable.value) await api(`v1/panel/works/${props.workId}/pictures/${f.id}/compare`, { method: "POST" }); await load(); }
+  catch (e) { toast((e as Error).message); }
+  reading.value = false;
+}
+
 // a pasted or chosen screenshot becomes a frame of this work
 const file = ref<HTMLInputElement | null>(null), sending = ref(false);
 async function upload(f: File) {
@@ -71,13 +89,13 @@ function paste(e: ClipboardEvent) {
   const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
   if (f) { e.preventDefault(); void upload(f); }
 }
-watch(() => props.workId, () => { o.value = null; only.value = null; first = true; picking.value = false; void load(); }, { immediate: true });
+watch(() => props.workId, () => { o.value = null; only.value = null; first = true; picking.value = false; layout.value = "flow"; void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void upload(f); (e.target as HTMLInputElement).value = ""; }
 </script>
 
 <template>
-  <div class="pv" data-tiles tabindex="-1" aria-label="Design" @paste="paste">
+  <div :class="['pv', { fill: inFlow && level === 'frames' }]" data-tiles tabindex="-1" aria-label="Design" @paste="paste">
     <input ref="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="chosen" />
     <Transition name="pv-fade" mode="out-in">
       <div v-if="level === 'load'" key="load" class="sk-grid" aria-busy="true" aria-label="Loading">
@@ -104,6 +122,14 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
       <PictureFrame v-else-if="level === 'frame'" key="frame" :work-id="workId" :pid="pid!" :rev="rev" :frames="shown.some((f) => f.id === pid) ? shown : o!.frames.filter((f) => f.id === pid)" @back="allFrames" @open="setFrame($event)" />
 
       <div v-else key="frames" class="sk-grid">
+        <div v-if="flows.length" class="pv-bar">
+          <div class="sk-seg sm" role="group" aria-label="Lay out the frames">
+            <button type="button" :class="{ cur: layout === 'pages' }" :aria-pressed="layout === 'pages'" @click="layout = 'pages'">Pages</button>
+            <button type="button" :class="{ cur: layout === 'flow' }" :aria-pressed="layout === 'flow'" @click="layout = 'flow'">Flow</button>
+          </div>
+          <button type="button" class="sk-bn pv-addf" :disabled="sending" @click="addFrames"><Icon name="plus" :size="13" />Add frames</button>
+          <button v-if="readable.length" type="button" class="sk-ib" aria-label="Compare all frames again now" title="Compare all frames again now" :disabled="reading" @click="readAgain"><Icon name="refresh-cw" :size="14" /></button>
+        </div>
         <Tile :label="heroLabel" :tone="hero?.tone ?? null" data-hero>
           <template #label><span class="pv-of">{{ o!.compared.n }} of {{ o!.compared.of }} {{ o!.compared.of === 1 ? "frame" : "frames" }} compared</span></template>
           <p class="pv-big"><b>{{ hero!.big }}</b><span>{{ hero!.line }}</span></p>
@@ -123,7 +149,7 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
             </template>
           </div>
         </Tile>
-        <Tile v-for="g in groups" :key="g.page?.id ?? ''" :label="g.page?.name ?? (g.frames.every((f) => f.boxOrigin !== 'tree') ? 'Screenshots' : 'Frames')" :count="g.frames.length">
+        <Tile v-for="g in (inFlow ? [] : groups)" :key="g.page?.id ?? ''" :label="g.page?.name ?? (g.frames.every((f) => f.boxOrigin !== 'tree') ? 'Screenshots' : 'Frames')" :count="g.frames.length">
           <ul class="pv-grid">
             <li v-for="f in g.frames" :key="f.id" :class="{ sug: f.membership.state === 'suggested' }">
               <button
@@ -142,7 +168,8 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
             </li>
           </ul>
         </Tile>
-        <button type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
+        <FlowMap v-if="inFlow" :key="workId" :frames="o!.frames" :flows="flows" :number="number" @open="setFrame($event)" />
+        <button v-else type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
       </div>
     </Transition>
   </div>
@@ -150,6 +177,13 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 
 <style scoped>
 .pv{display:grid;min-width:0;outline:none}
+/* the Flow map fills the panel down to its footer */
+.pv.fill{grid-template-rows:minmax(0,1fr);min-height:0}
+.pv.fill > .sk-grid{display:flex;flex-direction:column;min-height:0}
+.pv.fill > .sk-grid > :not(.flm){flex:none}
+.pv-bar{grid-column:1 / -1;display:flex;align-items:center;gap:8px;min-width:0}
+.pv-bar .sk-seg button{padding:0 16px}
+.pv-addf{margin-left:auto}
 .pv-of{margin-left:auto;font:400 12.5px/16px var(--body);color:var(--muted)}
 .pv-big{display:flex;align-items:baseline;gap:12px;margin:2px 0 0}
 .pv-big b{font:700 34px/1 var(--body);letter-spacing:-.5px;color:var(--ink)}
