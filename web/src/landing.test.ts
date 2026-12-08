@@ -15,6 +15,7 @@ test("old bookmarks and deep links stay old: asks codes, pairing, the 3D office,
     expect(startMode(h)).toBe("old");
     expect(landing(h, "old")).toEqual(old(h));
   }
+  parseHash("#/agents"); // a pairing link keeps the last page; earlier tests in the same run may leave it elsewhere
   expect(parseHash("#/pair?code=BCDF-GHJK")).toEqual({ page: "agents", query: { pair: "BCDF-GHJK" } });
 });
 test("old-prefixed addresses open the old page", () => {
