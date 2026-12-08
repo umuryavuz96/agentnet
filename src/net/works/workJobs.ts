@@ -74,12 +74,12 @@ export function joinOpenedJob(agentId: string, brief: string, explicit: unknown,
   for (const w of ws) joinJob(w, agentId, s.name, job.id, "inherited", now);
   return ws.length ? `joined work ${ws.map((w) => "W" + w).join(", ")} (inherited from ${by})` : null;
 }
-/** The tracked work the agent's open job already works on (the first joined), else null: a job tracks one work. */
+/** The tracked work, not done or closed, that the agent's open job already works on (the first joined), else null: a job tracks one open work at a time. */
 export function trackedOfJob(agentId: string): number | null {
   ensureSchema();
   const s = get(agentId), j = s ? openJob(s) : null;
   if (!j) return null;
-  return (db().query("SELECT w.id FROM work_jobs j JOIN works w ON w.id = j.work_id WHERE j.agent_id = ? AND j.job_id = ? AND w.kind = 'tracked' AND w.merged_into IS NULL ORDER BY j.at, j.rowid LIMIT 1").get(agentId, j.id) as { id: number } | null)?.id ?? null;
+  return (db().query("SELECT w.id FROM work_jobs j JOIN works w ON w.id = j.work_id WHERE j.agent_id = ? AND j.job_id = ? AND w.kind = 'tracked' AND w.merged_into IS NULL AND w.status NOT IN ('done', 'closed') ORDER BY j.at, j.rowid LIMIT 1").get(agentId, j.id) as { id: number } | null)?.id ?? null;
 }
 /** `work_draft track`: the tracker's own open job joins the work, when it has one. */
 export function joinTracker(workId: number, agentId: string, now = Date.now()): boolean {
