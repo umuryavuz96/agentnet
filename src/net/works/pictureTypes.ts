@@ -29,7 +29,7 @@ export interface FrameSummary {
 /** An arrow of the app flow: picture ids of two frames, and the tapped box of the `from` frame in its newest version's pixels.
  *  `to` is null for a place outside the work; `toName` names it. */
 export interface FlowArrow { from: number; to: number | null; toName?: string; label: string; box: { key: string; rect: Rect } | null }
-export interface Overview { flows: FlowArrow[]; frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number; removed: number }
+export interface Overview { flows: FlowArrow[]; frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number; removed: number; /** tracked frames whose boxes are drawn (`n` of `of`), and those whose marking failed */ read: { n: number; of: number; failed: number } }
 
 /** Why the Add frames sheet offers a frame: it is in the work, a tracked frame links to it, it is on the page of a tracked
  *  frame, or a link only suggested it. */

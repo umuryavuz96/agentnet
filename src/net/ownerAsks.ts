@@ -673,11 +673,11 @@ export function rootDrop(goal: number, reason: string, now = Date.now()): GoalRo
   setGoal(goal, { status: "dropped", drop_reason: clip(reason, 200) }, now); return goalById(goal)!;
 }
 /** `agentnet goal done G<n> "<why>"` (root): close a goal by hand. The reason is kept in drop_reason; a later sync does not reopen it unless new work opens. */
-export function rootDone(goal: number, reason: string, now = Date.now()): GoalRow | Err {
+export function rootDone(goal: number, reason: string, now = Date.now(), by = "root"): GoalRow | Err {
   const g = goalById(goal); if (!g) return { error: "no such goal", status: 404 };
   if (!reason.trim()) return { error: "a reason is required", status: 422 };
   const kids = openTickets(goal); if (kids.length) return { error: `G${goal} has open tickets: ${kids.map((k) => `G${k}`).join(", ")}. Close or drop them first.`, status: 409 };
-  setGoal(goal, { status: "done", done_at: now, stuck_level: 0, drop_reason: clip(`by root: ${reason}`, 200) }, now); return goalById(goal)!;
+  setGoal(goal, { status: "done", done_at: now, stuck_level: 0, drop_reason: clip(`by ${by}: ${reason}`, 200) }, now); return goalById(goal)!;
 }
 /** `agentnet goal reopen G<n> ["<why>"]` (root): back to doing from any other status. The `reopened` event with `by` keeps
  *  the auto close off until a job closes done after it. */

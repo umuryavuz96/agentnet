@@ -51,7 +51,7 @@ export function footer(workId?: number, sources: Source[] = []): Footer {
   return { todayTokens: u.tokens, calls: u.calls, note, cap: null };
 }
 const itemView = (i: Item): ItemView => ({ id: i.id, kind: i.kind, text: i.text, state: i.state, by: i.by, at: i.at, replaces: i.replaces, data: i.data, ref: { id: i.ref.id, kind: i.ref.kind, source: i.ref.source, label: i.ref.label, target: i.ref.target } });
-const suggestEvent = (s: { id: number; agent: string; item: string; label: string; state: "open" | "yes" | "no" }): WorkSuggestEvent => ({ type: "work-suggest", id: s.id, agent: s.agent, item: s.item, label: s.label, state: s.state });
+const suggestEvent = (s: { id: number; agent: string; item: string; label: string; title: string | null; state: "open" | "yes" | "no" }): WorkSuggestEvent => ({ type: "work-suggest", id: s.id, agent: s.agent, item: s.item, label: s.label, title: s.title, state: s.state });
 
 export function worksRoutes(api: Hono<Env>) {
   ensureWorksSchema();

@@ -24,7 +24,7 @@ export interface Ref { id?: string; kind: string; source: string; target: Record
 
 export type SuggestionState = "open" | "yes" | "no";
 /** The "Track as a work?" row under a chat message. `no` mutes that key in that chat; Undo flips it back. */
-export interface Suggestion { id: number; agent: string; source: string; kind: string; key: string; item: string; label: string; state: SuggestionState; workId: number | null; at: number }
+export interface Suggestion { id: number; agent: string; source: string; kind: string; key: string; item: string; label: string; /** the short title the agent gave; the strip draws it under the question */ title: string | null; state: SuggestionState; workId: number | null; at: number }
 
 /** The numbers a chip shows. `percent` is null (not 0) while no frame has been compared. */
 export interface Chip { label: string; questions: number; percent: number | null }

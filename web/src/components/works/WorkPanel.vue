@@ -15,6 +15,7 @@ import type { DraftAction } from "../../../../src/net/works/drafts";
 import HomeView from "./views/HomeView.vue";
 import EarlierView from "./views/EarlierView.vue";
 import GoalView from "./views/GoalView.vue";
+import GoalState from "./GoalState.vue";
 import { goalOfKey, goals } from "../../works/goals";
 import { workLabel } from "../../../../src/net/works/workLabel";
 import { goalKeyOfWork, goalPanels, loadGoalPanel, setShownGoal } from "../../works/goalPanel";
@@ -109,6 +110,8 @@ const goalName = computed(() => { const g = goalId.value; if (g === null) return
 /** a tracked work's title starts with the id its answers name, as a goal's does; the id comes from the work row (a head has none) */
 const trackedName = computed(() => { const w = work.value; return w ? `${workLabel(w)} · ${head.value?.title ?? w.title}` : null; });
 const name = computed(() => (isHome.value ? "Sidekick" : isEarlier.value ? "Earlier" : goalName.value ? goalName.value : isQ.value ? "Questions" : trackedName.value ?? head.value?.title ?? work.value?.title ?? (id.value !== null ? `Work ${id.value}` : "Sidekick")));
+/** the goal G<n> whose state the owner may change here: a goal panel's, or a tracked work's own */
+const stateGoal = computed(() => (shape.value === "goal" ? goalId.value : shape.value === "tracked" ? work.value?.goalId ?? null : null));
 // a tracked work's figures: the health word, the steps bar, who tracked it, how many agents
 const sum = computed(() => (id.value !== null ? summaries.value[id.value] ?? null : null));
 watch(() => [id.value, shape.value === "tracked", head.value?.rev] as const, ([i, t, r]) => { if (i !== null && t && r !== undefined) void loadSummary(i, r); }, { immediate: true });
@@ -331,6 +334,7 @@ defineExpose({ el });
       <span class="sk-bar" aria-hidden="true"><b :style="{ width: (sum?.s?.percent ?? 0) + '%' }" /></span>
       <span class="sk-n">{{ metaSteps }}</span>
     </div>
+    <GoalState v-if="stateGoal !== null" :key="stateGoal" :goal="stateGoal" />
     <div v-if="tabs.length > 1" class="sk-seg" :class="{ many: shape === 'goal' }" role="tablist" aria-label="Work views" @keydown="tabKey">
       <button v-for="t in tabs" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ cur: tab === t.id }" @click="showTab(t.id)">{{ t.label }}<i v-if="t.count" :class="{ d: t.tone === 'bad' }">{{ t.count }}</i></button>
     </div>

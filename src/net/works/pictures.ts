@@ -11,6 +11,7 @@ import { sniff } from "../imageType";
 import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
 import type { BoxView, Counts, FrameOffer, FrameSummary, FrameView, Membership, OfferGroup, Overview, Page, Picture, Version, FlowArrow, FrameLink } from "./pictureTypes";
 export type { BoxView, Counts, FlowArrow, FrameLink, FrameOffer, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
+import { markingOf, type Marking } from "./marking";
 import { addWorksDdl } from "./schema";
 import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
@@ -317,6 +318,7 @@ const designPictures = (workId: number): Picture[] => (db().query("SELECT * FROM
 /** The order of the frames, and so their numbers: by page, then the source's order. */
 const inOrder = (a: Pick<Picture, "page" | "order" | "id">, b: Pick<Picture, "page" | "order" | "id">) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id;
 
+const readOf = (m: Marking[]) => ({ n: m.filter((x) => x === "marked").length, of: m.length, failed: m.filter((x) => x === "failed").length });
 /** The Frames level: every tracked and suggested frame of a work, with its counts; no boxes. */
 export function overview(workId: number): Overview {
   ensureSchema();
@@ -339,7 +341,7 @@ export function overview(workId: number): Overview {
   const counts = tracked.reduce<Counts>((s, f) => ({ match: s.match + f.counts.match, differ: s.differ + f.counts.differ, missing: s.missing + f.counts.missing, unchecked: s.unchecked + f.counts.unchecked, extra: s.extra + f.counts.extra, ignored: s.ignored + f.counts.ignored }),
     { match: 0, differ: 0, missing: 0, unchecked: 0, extra: 0, ignored: 0 });
   const pages = [...new Map(frames.filter((f) => f.page).map((f) => [f.page!.id, f.page!])).values()].sort((a, b) => a.order - b.order);
-  return { flows: flowsOf(workId, new Set(frames.map((f) => f.id))), frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length, removed };
+  return { flows: flowsOf(workId, new Set(frames.map((f) => f.id))), frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length, removed, read: readOf(tracked.map((f) => markingOf(f.id))) };
 }
 
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);

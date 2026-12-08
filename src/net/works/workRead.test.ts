@@ -201,26 +201,20 @@ describe("marking state of a frame", () => {
     finish(VISION);
     await idleMarking();
     flushDesignNotes();
-    const msgs = designMsgs();
-    expect(msgs.length).toBe(1);
-    expect(msgs[0]!.body).toContain('"marking":"marked"');
-    expect(msgs[0]!.body).toContain("boxes are ready");
-    expect(msgs[0]!.body).toContain("op get");
+    expect(designMsgs()).toEqual([]); // AGENT-994: the end of marking sends no notice
   });
 
-  test("a failed marking reaches the agent as one message that says failed", async () => {
+  test("a failed marking sends no notice; the overview counts it", async () => {
     const finish = slowMarker();
     const id = await track();
     await tool({ op: "link", id, design: { add: [SHOT] } });
     finish(null);
     await idleMarking();
     flushDesignNotes();
-    const msgs = designMsgs();
-    expect(msgs.length).toBe(1);
-    expect(msgs[0]!.body).toContain('"marking":"failed"');
+    expect(designMsgs()).toEqual([]);
   });
 
-  test("the owner's paste: the first message says marking, the second says the boxes are ready", async () => {
+  test("the owner's paste: one message says marking; the progress goes to the Design tab", async () => {
     const finish = slowMarker();
     const id = await track();
     const png = await Bun.file(SHOT).arrayBuffer();
@@ -228,12 +222,13 @@ describe("marking state of a frame", () => {
     flushDesignNotes();
     expect(designMsgs().length).toBe(1);
     expect(designMsgs()[0]!.body).toContain('"marking":"marking"');
+    const read = async () => ((await (await req(`/agentnet-panel/works/${id}/pictures`)).json()) as { read: unknown }).read;
+    expect(await read()).toEqual({ n: 0, of: 1, failed: 0 });
     finish(VISION);
     await idleMarking();
     flushDesignNotes();
-    expect(designMsgs().length).toBe(2);
-    expect(designMsgs()[1]!.body).toContain('"marking":"marked"');
-    expect(designMsgs()[1]!.body).toContain("boxes are ready");
+    expect(designMsgs().length).toBe(1);
+    expect(await read()).toEqual({ n: 1, of: 1, failed: 0 });
   });
 });
 
