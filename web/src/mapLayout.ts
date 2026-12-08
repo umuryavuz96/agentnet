@@ -212,6 +212,14 @@ export function holdPlaces(next: ReadonlyMap<string, Place>, now: ReadonlyMap<st
   return new Map([...kept, ...placeNew(kept, added, bossOf)]);
 }
 
+/** The held places (holdPlaces), or null when the hold cannot stand and the layout's own places are used: a card is not under
+ *  its boss, or the kept places are for another card width (`mid`), as after a first draw in a narrow pane (G721). */
+export function holdOrRelease(next: ReadonlyMap<string, Place>, now: ReadonlyMap<string, Place>, bossOf: ReadonlyMap<string, string>, shrink?: string): Map<string, Place> | null {
+  if ([...next].some(([id, p]) => now.has(id) && !id.startsWith("f:") && now.get(id)!.mid !== p.mid)) return null;
+  const out = holdPlaces(next, now, bossOf, shrink);
+  return [...bossOf].some(([id, boss]) => out.has(id) && out.has(boss) && out.get(id)!.y <= out.get(boss)!.y) ? null : out;
+}
+
 /** The camera that puts the middle of `card` (stage px) on the middle of `area` (map pane px) at zoom `k`: a tapped card in
  *  the part of the map that the chat leaves free (owner 12012). Only the camera moves; no place changes. */
 export function focusView(card: Box, k: number, area: { left: number; right: number; top: number; bottom: number }): { x: number; y: number; k: number } {

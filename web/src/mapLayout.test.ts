@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GRID } from "./mapGrid";
-import { holdPlaces, holds, busY, colsFor, focusView, layoutMap, lerpPlace, pinPlaces, places, subtree, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt, PAD, type Team } from "./mapLayout";
+import { holdOrRelease, holdPlaces, holds, busY, colsFor, focusView, layoutMap, lerpPlace, pinPlaces, places, subtree, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt, PAD, type Team } from "./mapLayout";
 
 const card = (id: string, kids: LNode[] = [], h = 197): LNode => ({ id, w: 320, h, kids });
 const onGrid = (v: number) => Math.abs(v / GRID - Math.round(v / GRID)) < 1e-9;
@@ -225,6 +225,21 @@ describe("a join or leave while folded", () => {
     below.set("x", { ...b2, y: b2.y + b2.h + GRID });
     const t = tree(["b1", "b2", "b3"], [{ id: "s:x", solo: true, root: card("x") }]), out = holdPlaces(lay(t), below, ups(t));
     expect(out.get("b3")!.x).toBeGreaterThan(Math.max(...[...below.values()].map((p) => p.x + p.w)));
+  });
+  // the page: the held places while the hold stands, else the layout's own (Fit)
+  const draw = (t: Team[], now: Map<string, Place>, next = lay(t)) => holdOrRelease(next, now, ups(t)) ?? next;
+  test("a held card above its boss releases the hold: every card goes under its boss, as Fit draws it", () => {
+    const t = tree(["b1", "b2"]), now = new Map(shown);
+    now.set("dir", { ...shown.get("dir")!, y: shown.get("rg:B")!.y + 220 });
+    expect(draw(t, now)).toEqual(lay(t));
+  });
+  test("places of another card width are not held: a first draw in a narrow pane does not stick", () => {
+    const t = tree(["b1", "b2"]), slim = places(layoutMap(card("dir"), t, 0.5, true), (id) => ({ ...size(id), w: 280 }), "dir");
+    expect(draw(t, slim)).toEqual(lay(t));
+  });
+  test("a good held map stays held", () => {
+    const t = tree(["b0", "b1", "b2"]);
+    expect(holdOrRelease(lay(t), shown, ups(t))).toEqual(holdPlaces(lay(t), shown, ups(t)));
   });
   test("leave: every other card stays and the field keeps its size, so the gap stays", () => {
     const t = tree(["b2"]), out = holdPlaces(lay(t), shown, ups(t));
