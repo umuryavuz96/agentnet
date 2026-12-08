@@ -191,7 +191,7 @@ function createWindow() {
   win = new BrowserWindow({
     ...bounds, minWidth: windowState.MIN.width, minHeight: windowState.MIN.height,
     title: "agentnet", backgroundColor: background(), show: false,
-    titleBarStyle: "hiddenInset", trafficLightPosition: { x: 20, y: 20 },
+    titleBarStyle: "hiddenInset", titleBarOverlay: true, trafficLightPosition: { x: 20, y: 20 },
     webPreferences: WEB_PREFERENCES,
   });
   if (maximized) win.maximize();

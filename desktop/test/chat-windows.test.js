@@ -81,7 +81,7 @@ describe("the window book", () => {
   test("options only for the chat route", () => {
     const { chats } = fake(data());
     expect(chats.options(`${origin}/#/next/agents`)).toBeUndefined();
-    expect(chats.options(chat("root")).overrideBrowserWindowOptions).toMatchObject({ width: 660, height: 800, minWidth: 520, minHeight: 420, titleBarStyle: "hiddenInset", backgroundColor: "#000" });
+    expect(chats.options(chat("root")).overrideBrowserWindowOptions).toMatchObject({ width: 660, height: 800, minWidth: 520, minHeight: 420, titleBarStyle: "hiddenInset", titleBarOverlay: true, backgroundColor: "#000" });
   });
 
   test("a chat window gets its own head styles on every load, over the main window's", () => {
@@ -156,5 +156,26 @@ describe("the window book", () => {
     const where = data();
     writeFileSync(join(where, "chat-windows.json"), "{");
     expect(fake(where).open("a").b.width).toBe(660);
+  });
+});
+
+// Window Controls Overlay: each header takes its room from env(titlebar-area-*), never from a number of its own.
+describe("room for the window buttons", () => {
+  const source = (f) => readFileSync(join(__dirname, "..", "..", f), "utf8");
+
+  test("the main window turns the overlay on", () => {
+    expect(source("desktop/src/main.js")).toContain('titleBarStyle: "hiddenInset", titleBarOverlay: true');
+  });
+
+  test("every header reads the overlay's area", () => {
+    for (const [file, rule] of [
+      ["desktop/src/preload.js", ".side .accts { padding-top: env(titlebar-area-height,"],
+      ["desktop/src/preload.js", ".crail { padding-top: env(titlebar-area-height,"],
+      ["desktop/src/preload.js", ".bar { padding-left: env(titlebar-area-x,"],
+      ["desktop/src/chat-windows.js", "margin-left: calc(env(titlebar-area-x,"],
+      ["web/src/next/SidekickWindow.vue", "padding-left:env(titlebar-area-x,12px)"],
+      ["web/src/components/works/WorkPanel.vue", "env(titlebar-area-x,0px) - 16px"],
+    ]) expect(source(file)).toContain(rule);
+    expect(source("web/src/next/SidekickWindow.vue")).not.toContain("in-app");
   });
 });

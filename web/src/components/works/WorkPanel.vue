@@ -425,6 +425,10 @@ defineExpose({ el });
 /* the expanded mode (a view with wide): the panel fills the window, inset 16 px; its tabs and header stay as they are */
 .wp.side-panel.xl{position:fixed;inset:16px;z-index:60;width:auto;max-width:none}
 .wp.xl .wp-bd{overflow:hidden}
+/* expanded over the window (a floating pane; a docked one stays in its column), its head reaches the desktop app's window
+   buttons: start past them (0 in a browser), 16 being the inset above */
+.sk-pane.float .wp.side-panel.xl .wp-hd{padding-left:max(12px,env(titlebar-area-x,0px) - 16px);-webkit-app-region:drag}
+.sk-pane.float .wp.side-panel.xl .wp-hd button{-webkit-app-region:no-drag}
 .wp.xl .wp-in,.wp-in:has(.pv.fill){height:100%;grid-template-rows:minmax(0,1fr)}
 /* the edge is a grip host (Grip.vue) on the panel's own left border. The panel does not clip, so the grip crosses that line;
    the shared 2 px lit edge of side-panel.css would thicken it, so the edge's own 1 px light replaces it. */

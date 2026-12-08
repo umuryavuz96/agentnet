@@ -35,22 +35,23 @@ contextBridge.exposeInMainWorld("agentnetDesktop", {
   platform: process.platform,
 });
 
-// The traffic lights keep their size when the page zooms, so their room is divided by the zoom factor.
+// The traffic lights keep their size when the page zooms. env(titlebar-area-*) (Window Controls Overlay) already
+// follows the zoom; a number of our own, also its fallback in full screen, is divided by the zoom factor.
 const px = (n) => `calc(${n}px / var(--desktop-zoom, 1))`;
 
 webFrame.insertCSS(`
   /* drag the window by the top edge and by the sidebar's head */
   body::before { content: ""; position: fixed; z-index: 0; top: 0; left: 0; right: 0; height: ${px(14)}; pointer-events: none; -webkit-app-region: drag; }
   .side .accts, .side .head, .bar { -webkit-app-region: drag; }
-  .crail::before { content: ""; position: absolute; top: 0; left: 0; width: ${px(80)}; height: ${px(44)}; -webkit-app-region: drag; }
+  .crail::before { content: ""; position: absolute; top: 0; left: 0; width: env(titlebar-area-x, ${px(80)}); height: env(titlebar-area-height, ${px(44)}); -webkit-app-region: drag; }
   a, button, input, textarea, select, summary, label, [role="button"], [role="dialog"], [role="menu"], [tabindex] { -webkit-app-region: no-drag; }
 
   /* room for the traffic lights: grown sidebar, folded icons, and the narrow top bar when zoomed far in */
-  .side .accts { padding-top: ${px(50)} !important; }
-  .crail { padding-top: ${px(50)} !important; }
+  .side .accts { padding-top: env(titlebar-area-height, ${px(50)}) !important; }
+  .crail { padding-top: env(titlebar-area-height, ${px(50)}) !important; }
   @media (max-height: 860px) { .crail { --d: 32px !important; --g: 3px !important; --grp: 5px !important; } }
   @media (max-height: 720px) { .crail { --d: 28px !important; --g: 2px !important; --grp: 3px !important; } }
-  @media (max-width: 760px) { .bar { padding-left: ${px(86)} !important; } }
+  @media (max-width: 760px) { .bar { padding-left: env(titlebar-area-x, ${px(86)}) !important; } }
 `);
 
 const zoom = () => document.documentElement?.style.setProperty("--desktop-zoom", String(webFrame.getZoomFactor()));
