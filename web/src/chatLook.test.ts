@@ -42,7 +42,21 @@ describe("plan pin", () => {
   const pin = read("./next/chat/ProgressPin.vue");
   test("the title shows whole, and the old and new title share one grid cell", () => {
     const rules = [...pin.matchAll(/^\.title[^{\n]*\{[^}]*\}/gm)].map((m) => m[0]).join("\n");
-    expect(rules).not.toMatch(/ellipsis|nowrap|[{;]height:|position:absolute/);
+    expect(rules).not.toMatch(/ellipsis|nowrap|[{;]height:(?!fit-content)/);
     expect(rules).toContain(".title span{grid-area:1/1;");
+  });
+  test("the leaving title is out of flow, so the new title alone sets the pin height", () => {
+    const leave = pin.match(/^\.title \.slide-leave-active\{([^}]*)\}/m)?.[1] ?? "";
+    expect(pin).toMatch(/^\.title\{position:relative;/m);
+    // centred on the new title's box and at least as high, so its slide takes it fully out of that box
+    for (const d of ["position:absolute", "inset:0", "height:fit-content", "min-height:100%", "margin-block:auto", "align-content:center"]) expect(leave.split(";")).toContain(d);
+    expect(pin).not.toMatch(/^\.count[^{\n]*slide[^{\n]*\{/m);
+    // keyframes run from the frame that swaps the titles; a class transition waits two frames, so the height moved first
+    expect(pin).toMatch(/^\.title \.slide-enter-active\{transition:none;animation:title-in /m);
+    expect(leave).toContain("transition:none;animation:title-out ");
+    // both ends are named: a missing end is read from Vue's -from and -to classes, which blanked one frame
+    expect(pin).toContain("@keyframes title-in{from{transform:translateY(100%)}to{transform:none}}");
+    expect(pin).toContain("@keyframes title-out{from{transform:none}to{transform:translateY(-100%)}}");
+    expect(pin).toContain(".title .slide-enter-active,.title .slide-leave-active{animation:none}");
   });
 });

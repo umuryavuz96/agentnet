@@ -105,9 +105,13 @@ const stopped = computed(() => props.job.state === "stopped");
 .mid{position:relative;font:var(--an-font-badge);color:var(--an-ink)}
 .ok{color:var(--an-on)}
 .no{color:var(--an-bad)}
-/* the title shows whole and wraps; old and new share one cell, as the count does */
-.title{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;overflow:hidden;color:var(--an-ink);font:var(--an-font-card-title);line-height:18px}
+/* the title shows whole and wraps; the leaving one is out of flow, so the new one alone sets the pin's height. It stays
+   centred on that box and is at least as high, so its slide takes it fully out. The title slides by keyframes, which
+   start in the frame of the swap (a class transition waits two frames) */
+.title{position:relative;display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;overflow:hidden;color:var(--an-ink);font:var(--an-font-card-title);line-height:18px}
 .title span{grid-area:1/1;overflow-wrap:anywhere}
+.title .slide-enter-active{transition:none;animation:title-in var(--an-dur-spring) var(--an-ease-row)}
+.title .slide-leave-active{transition:none;animation:title-out var(--an-dur-spring) var(--an-ease-row) forwards;position:absolute;inset:0;display:grid;align-content:center;height:fit-content;min-height:100%;margin-block:auto}
 .stopped .title{color:var(--an-bad)}
 .meta{flex:none;font:var(--an-font-meta);color:var(--an-muted);font-variant-numeric:tabular-nums}
 /* old and new count share one cell, so one slides out as the other slides in (SlidingText) */
@@ -128,5 +132,7 @@ li.dropped .t{text-decoration:line-through}
 .slide-enter-active,.slide-leave-active{transition:transform var(--an-dur-spring) var(--an-ease-row)}
 .slide-enter-from{transform:translateY(100%)}
 .slide-leave-to{transform:translateY(-100%)}
-@media (prefers-reduced-motion:reduce){.pulse{animation:none}.wave{display:none}.head,.fill,.slide-enter-active,.slide-leave-active{transition:none}}
+@keyframes title-in{from{transform:translateY(100%)}to{transform:none}}
+@keyframes title-out{from{transform:none}to{transform:translateY(-100%)}}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none}.wave{display:none}.head,.fill,.slide-enter-active,.slide-leave-active{transition:none}.title .slide-enter-active,.title .slide-leave-active{animation:none}}
 </style>
