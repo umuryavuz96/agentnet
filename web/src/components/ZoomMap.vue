@@ -8,7 +8,7 @@ import "@vue-flow/core/dist/style.css";
 import Icon from "../ui/Icon.vue";
 import FocusView from "./chat/FocusView.vue";
 import { openView, wheelView, zoomedAt, type View } from "../mapWheel";
-import { fitZoom, zoomStep, ZOOMS } from "../works/flowMap";
+import { fitZoom, largeBox, zoomStep, ZOOMS } from "../works/flowMap";
 import type { Origin } from "./chat/picFocus";
 
 const props = defineProps<{
@@ -41,13 +41,18 @@ const measure = () => {
   const el = stage.value;
   if (el?.clientWidth && el.clientHeight && (el.clientWidth !== size.value?.w || el.clientHeight !== size.value?.h)) size.value = { w: el.clientWidth, h: el.clientHeight };
 };
+// the large view is a picture's card: the map box has its size from the first frame, so the card grows at its real size
+const win = shallowRef(props.large ? { w: window.innerWidth, h: window.innerHeight } : null);
+const box = computed(() => { const b = win.value && largeBox({ w: props.w, h: props.h }, win.value); return b ? { width: `${b.w}px`, height: `${b.h}px` } : undefined; });
+const resized = () => { win.value = { w: window.innerWidth, h: window.innerHeight }; };
 let watcher: ResizeObserver | undefined, wait: ReturnType<typeof setTimeout> | undefined;
 onMounted(() => {
+  if (props.large) window.addEventListener("resize", resized);
   measure();
   watcher = new ResizeObserver(() => { clearTimeout(wait); wait = setTimeout(measure, size.value ? 150 : 0); });
   watcher.observe(stage.value!);
 });
-onBeforeUnmount(() => { watcher?.disconnect(); clearTimeout(wait); });
+onBeforeUnmount(() => { watcher?.disconnect(); clearTimeout(wait); window.removeEventListener("resize", resized); });
 
 const local = (e: { clientX: number; clientY: number }) => { const r = stage.value!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 function onWheel(e: WheelEvent) {
@@ -84,7 +89,7 @@ function onTap(e: MouseEvent) { if (!(e.target as Element).closest("button,[role
 
 <template>
   <div ref="host" :class="['zm', { large }]">
-    <div ref="stage" class="zm-stage" @wheel.capture="onWheel" @pointerdown.capture="moved = true" @focusin="onFocus" @scroll.capture="unscroll">
+    <div ref="stage" class="zm-stage" :style="box" @wheel.capture="onWheel" @pointerdown.capture="moved = true" @focusin="onFocus" @scroll.capture="unscroll">
       <VueFlow v-if="size" :id="id" :class="['zm-flow', { on: ready }]" :min-zoom="KMIN" :max-zoom="KMAX" :zoom-on-scroll="false" :pan-on-scroll="false" :zoom-on-double-click="false" :prevent-scrolling="true" :pane-click-distance="4" :nodes-draggable="false" :nodes-connectable="false" :elements-selectable="false" :disable-keyboard-a11y="true" :fit-view-on-init="false">
         <template #zoom-pane>
           <div class="zm-draw" :style="{ width: `${w}px`, height: `${h}px` }" @click.stop="onTap"><slot :close="close" :large="!!large" /></div>
@@ -116,6 +121,7 @@ function onTap(e: MouseEvent) { if (!(e.target as Element).closest("button,[role
 .zm{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
 .zm-stage{position:relative;flex:1;min-height:0;overflow:hidden;cursor:grab;touch-action:none}
 .zm-stage:active{cursor:grabbing}
+.zm.large .zm-stage{flex:0 1 auto;max-width:100%}
 /* shown once the first view is set, so no frame draws at the wrong place */
 .zm-flow{position:absolute;inset:0;opacity:0}
 .zm-flow.on{opacity:1;transition:opacity .18s var(--ease)}

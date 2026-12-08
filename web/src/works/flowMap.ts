@@ -123,4 +123,10 @@ export const fitZoom = (drawing: { w: number; h: number }, box: { w: number; h: 
 /** The zoom a map opens at: the largest that fits, at most 100 %, and never so small that a print is under 100 px high. */
 export const openZoom = (drawing: Size, box: Size) =>
   Math.max(100 / PRINT_H, Math.min(1, box.w / Math.max(1, drawing.w), box.h / Math.max(1, drawing.h)));
+/** The map box of the large view, by the chat picture's rule: inside 90 % of the window (less the card's 135 px of head and
+ *  feet), the drawing's own shape, at most 200 %. Under 75 % the words are lost: it stays there and pans. */
+export const largeBox = (drawing: Size, win: Size) => {
+  const w = win.w * 0.9 - 2, h = win.h * 0.9 - 135, k = Math.max(0.75, fitZoom(drawing, { w, h }, 2));
+  return { w: Math.round(Math.min(w, Math.max(320, drawing.w * k))), h: Math.round(Math.min(h, drawing.h * k)) };
+};
 export const zoomStep = (z: number, dir: 1 | -1) => (dir > 0 ? ZOOMS.find((s) => s > z + 0.001) ?? ZOOMS.at(-1)! : [...ZOOMS].reverse().find((s) => s < z - 0.001) ?? ZOOMS[0]);

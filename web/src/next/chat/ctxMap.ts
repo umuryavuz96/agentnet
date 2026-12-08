@@ -65,3 +65,16 @@ export function blockText(b: { w: number; h: number }, name = "", id = ""): { la
   const label = fits(name) ? name : SHORT[id] && fits(SHORT[id]!) ? SHORT[id]! : "";
   return { label, tokens: !!label && b.h >= 44 };
 }
+/** The padding of a block's label. A block with no label takes none: padding is a floor on a box's size, so a small
+ *  block drew larger than its slot and covered its neighbours (AGENT-1000). */
+export const blockPad = (b: { w: number; h: number }, name = "", id = "") => (blockText(b, name, id).label ? { x: 8, y: 6 } : { x: 0, y: 0 });
+
+/** The numbers of the panel part way (t 0..1) from the old values to the new ones; a new number counts from 0. */
+export const lerpNums = (from: Record<string, number>, to: Record<string, number>, t: number): Record<string, number> =>
+  Object.fromEntries(Object.entries(to).map(([k, v]) => { const a = from[k] ?? 0; return [k, a + (v - a) * t]; }));
+/** A counting figure in the unit and decimals of its target, so its width does not jump on the way. */
+export function countText(v: number, target: number): string {
+  const end = fmtTokens(target), unit = /[kM]$/.exec(end)?.[0];
+  if (v === target || !unit) return fmtTokens(v === target ? target : v);
+  return `${(v / (unit === "M" ? 1_000_000 : 1000)).toFixed(/\.(\d)/.test(end) ? 1 : 0)}${unit}`;
+}

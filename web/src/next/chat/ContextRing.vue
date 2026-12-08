@@ -2,11 +2,11 @@
 // The context ring in the composer bar and its popover: used of window, free, and the parts map. Parts come from the
 // engine's own breakdown (plugin/hooks/ctxparts.ts) and add up to the measured figure. Before / After of a compaction
 // is not drawn: agentnet does not read that data yet.
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Popover from "../ui/Popover.vue";
 import Icon from "../../ui/Icon.vue";
 import { ctxView } from "../../ctx";
-import { blockText, band, fmtTokens, pctText, popoverModel } from "./ctxMap";
+import { band, blockPad, blockText, countText, fmtTokens, lerpNums, pctText, popoverModel } from "./ctxMap";
 import type { ChatData } from "./useChat";
 
 const props = defineProps<{ chat: ChatData }>();
@@ -27,6 +27,47 @@ const tip = computed(() => {
   return { b, left, top: Math.max(0, Math.min(b.y, MAP_H - TIP_H)), ofUsed: b.kind === "free" ? null : (b.tokens / Math.max(1, v.tokens)) * 100, ofWindow: (b.tokens / Math.max(1, v.window)) * 100 };
 });
 const label = computed(() => (view.value ? `Context ${Math.round(view.value.pct)}% of ${fmtTokens(view.value.window)}` : "Context not measured yet"));
+// Motion (AGENT-1000). Figures count from what they show to the new value; they start at 0 on each open.
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const targets = computed(() => {
+  const v = view.value; if (!open.value || !v) return {} as Record<string, number>;
+  const out: Record<string, number> = { used: v.tokens, free: Math.max(0, v.window - v.tokens), pct: v.pct };
+  for (const b of model.value?.blocks ?? []) out["b:" + b.key] = b.tokens;
+  for (const k of model.value?.legend ?? []) out["k:" + k.kind] = k.tokens;
+  return out;
+});
+const nums = ref<Record<string, number>>({});
+let raf = 0;
+watch(() => JSON.stringify(targets.value), () => {
+  cancelAnimationFrame(raf);
+  const from = nums.value, to = targets.value;
+  if (!open.value || still()) { nums.value = to; return; }
+  nums.value = lerpNums(from, to, 0);
+  let t0 = 0;
+  const step = (now: number) => {
+    t0 ||= now; const t = Math.min(1, (now - t0) / 480);
+    nums.value = lerpNums(from, to, 1 - (1 - t) ** 3);
+    if (t < 1) raf = requestAnimationFrame(step); else nums.value = to;
+  };
+  raf = requestAnimationFrame(step);
+});
+onBeforeUnmount(() => cancelAnimationFrame(raf));
+const num = (key: string, target: number) => countText(nums.value[key] ?? target, target);
+// A new layout moves each block from where it shows now: the block translates, its ground scales, its words keep their shape.
+const map = ref<HTMLElement | null>(null);
+const grounds = () => new Map([...(map.value?.querySelectorAll<HTMLElement>("[data-k]") ?? [])].map((el) => [el.dataset.k!, { el, r: el.querySelector(".bg")!.getBoundingClientRect() }]));
+watch(() => (model.value?.blocks ?? []).map((b) => [b.key, b.x, b.y, b.w, b.h].join()).join(";"), async () => {
+  if (!open.value || still()) return;
+  const was = grounds(); // before the patch
+  await nextTick();
+  for (const { el } of was.values()) for (const n of [el, el.querySelector(".bg")!]) n.getAnimations().forEach((a) => { if (!(a as CSSAnimation).animationName) a.cancel(); });
+  for (const [key, { el, r }] of grounds()) {
+    const o = was.get(key)?.r; if (!o || !r.width || !r.height) continue;
+    const how = { duration: 360, easing: "cubic-bezier(.2,.8,.2,1)" };
+    el.animate([{ transform: `translate(${o.left - r.left}px,${o.top - r.top}px)` }, { transform: "none" }], how);
+    el.querySelector(".bg")!.animate([{ transform: `scale(${o.width / r.width},${o.height / r.height})` }, { transform: "none" }], how);
+  }
+});
 const dim = (key: string, kind: string) => (hov.value ? hov.value !== key : hovKind.value ? hovKind.value !== kind : false);
 </script>
 
@@ -39,15 +80,16 @@ const dim = (key: string, kind: string) => (hov.value ? hov.value !== key : hovK
     <div v-if="view" class="pop">
       <div class="h1"><h3>Context</h3><span class="chip">{{ chat.name }}</span><span class="grow" /><button type="button" class="x" aria-label="Close" @click="open = false"><Icon name="x" :size="13" /></button></div>
       <div class="fig">
-        <span class="big">{{ fmtTokens(view.tokens) }}</span><span class="of">of {{ fmtTokens(view.window) }} window</span><span class="grow" />
-        <span class="pc"><b :class="bandOf">{{ Math.round(view.pct) }}%</b><span>{{ fmtTokens(Math.max(0, view.window - view.tokens)) }} free{{ view.compact ? ` · compacts at ${fmtTokens(view.window)}` : "" }}</span></span>
+        <span class="big">{{ num("used", view.tokens) }}</span><span class="of">of {{ fmtTokens(view.window) }} window</span><span class="grow" />
+        <span class="pc"><b :class="bandOf">{{ Math.round(nums.pct ?? view.pct) }}%</b><span>{{ num("free", Math.max(0, view.window - view.tokens)) }} free{{ view.compact ? ` · compacts at ${fmtTokens(view.window)}` : "" }}</span></span>
       </div>
       <template v-if="model">
-        <div class="tm" :class="{ dimmed: hov || hovKind }" :style="{ width: MAP_W + 'px', height: MAP_H + 'px' }" @mouseleave="hov = null">
-          <div v-for="b in model.blocks" :key="b.key" class="b" :class="{ free: b.kind === 'free', hov: hov === b.key, dim: dim(b.key, b.kind) }" role="img" tabindex="0"
-            :aria-label="`${b.name}, ${fmtTokens(b.tokens)} tokens`" :style="{ left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px', '--c': b.kind === 'free' ? 'var(--an-muted)' : `var(--an-k-${b.kind})` }"
+        <div ref="map" class="tm" :class="{ dimmed: hov || hovKind }" :style="{ width: MAP_W + 'px', height: MAP_H + 'px' }" @mouseleave="hov = null">
+          <div v-for="(b, i) in model.blocks" :key="b.key" :data-k="b.key" class="b" :class="{ free: b.kind === 'free', hov: hov === b.key, dim: dim(b.key, b.kind) }" role="img" tabindex="0"
+            :aria-label="`${b.name}, ${fmtTokens(b.tokens)} tokens`" :style="{ left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px', '--i': i, '--c': b.kind === 'free' ? 'var(--an-muted)' : `var(--an-k-${b.kind})` }"
             @mouseenter="hov = b.key" @focus="hov = b.key" @blur="hov = null">
-            <template v-if="blockText(b, b.name, b.id).label"><b>{{ blockText(b, b.name, b.id).label }}</b><span v-if="blockText(b, b.name, b.id).tokens" class="mono">{{ fmtTokens(b.tokens) }}</span></template>
+            <i class="bg" />
+            <span v-if="blockText(b, b.name, b.id).label" class="tx" :style="{ padding: `${blockPad(b, b.name, b.id).y}px ${blockPad(b, b.name, b.id).x}px` }"><b>{{ blockText(b, b.name, b.id).label }}</b><span v-if="blockText(b, b.name, b.id).tokens" class="mono">{{ num("b:" + b.key, b.tokens) }}</span></span>
           </div>
           <div v-if="tip" class="tip" role="status" :style="{ left: tip.left + 'px', top: tip.top + 'px' }">
             <span class="th"><i :style="{ '--c': tip.b.kind === 'free' ? 'var(--an-muted)' : `var(--an-k-${tip.b.kind})` }" />{{ tip.b.name }}</span>
@@ -57,7 +99,7 @@ const dim = (key: string, kind: string) => (hov.value ? hov.value !== key : hovK
           </div>
         </div>
         <div class="lg">
-          <span v-for="k in model.legend" :key="k.kind" class="li" :style="{ '--c': `var(--an-k-${k.kind})` }" @mouseenter="hovKind = k.kind" @mouseleave="hovKind = null"><i />{{ k.label }}<span class="v mono">{{ fmtTokens(k.tokens) }}</span></span>
+          <span v-for="k in model.legend" :key="k.kind" class="li" :style="{ '--c': `var(--an-k-${k.kind})` }" @mouseenter="hovKind = k.kind" @mouseleave="hovKind = null"><i />{{ k.label }}<span class="v mono">{{ num("k:" + k.kind, k.tokens) }}</span></span>
         </div>
         <div class="ft"><span>Parts add up to the {{ fmtTokens(view.tokens) }} used. Sizes are estimates from Claude Code.</span></div>
       </template>
@@ -90,22 +132,27 @@ const dim = (key: string, kind: string) => (hov.value ? hov.value !== key : hovK
 .x{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:none;color:var(--an-muted);cursor:pointer}
 .x:hover{background:var(--an-ink-9);color:var(--an-ink)}
 .fig{display:flex;align-items:flex-end;gap:8px;height:34px}
-.big{font:var(--an-font-ctx-big);letter-spacing:-.5px}
+.big{font:var(--an-font-ctx-big);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
 .of{padding-bottom:3px;font-weight:600;font-size:var(--an-text-small);color:var(--an-muted)}
 .pc{display:flex;flex-direction:column;align-items:flex-end;gap:2px;text-align:right}
 .pc b{font:var(--an-font-ctx-pct)}
 .pc b.near{color:var(--an-pend)}.pc b.full{color:var(--an-bad)}
 .pc span{font-size:var(--an-text-aux);color:var(--an-muted)}
 .tm{position:relative;flex:none}
-.b{position:absolute;display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:6px;overflow:hidden;white-space:nowrap;background:color-mix(in srgb,var(--c) 20%,var(--an-card));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 42%,transparent);outline:none;transition:opacity var(--an-dur-hover) var(--an-ease-hover)}
-.b b{font-weight:600;font-size:var(--an-text-aux);line-height:15px;color:color-mix(in srgb,var(--c) 70%,var(--an-ink));overflow:hidden;text-overflow:ellipsis}
-.b span{font-size:var(--an-text-fine);line-height:14px;color:var(--an-muted)}
-.b.free{background:repeating-linear-gradient(135deg,var(--an-ink-5) 0 1px,transparent 1px 7px);box-shadow:inset 0 0 0 1px var(--an-ink-14)}
+.b{position:absolute;outline:none;transform-origin:0 0;transition:opacity var(--an-dur-hover) var(--an-ease-hover)}
+.bg{position:absolute;inset:0;border-radius:6px;transform-origin:0 0;background:color-mix(in srgb,var(--c) 20%,var(--an-card));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 42%,transparent);animation:grow 420ms cubic-bezier(.2,.8,.2,1) calc(var(--i) * 25ms) backwards}
+.tx{position:absolute;inset:0;display:flex;flex-direction:column;gap:1px;overflow:hidden;white-space:nowrap;animation:show 300ms ease-out calc(var(--i) * 25ms + 120ms) backwards}
+@keyframes grow{from{transform:scale(.3);opacity:0}}
+@keyframes show{from{opacity:0}}
+.tx b{font-weight:600;font-size:var(--an-text-aux);line-height:15px;color:color-mix(in srgb,var(--c) 70%,var(--an-ink));overflow:hidden;text-overflow:ellipsis}
+.tx span{font-size:var(--an-text-fine);line-height:14px;color:var(--an-muted)}
+.b.free .bg{background:repeating-linear-gradient(135deg,var(--an-ink-5) 0 1px,transparent 1px 7px);box-shadow:inset 0 0 0 1px var(--an-ink-14)}
 .b.free b{color:var(--an-muted);font-weight:500}
-.b.hov,.b:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--c) 90%,var(--an-ink));z-index:2}
+.b.hov,.b:focus-visible{z-index:2}
+.b.hov .bg,.b:focus-visible .bg{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--c) 90%,var(--an-ink))}
 .b.dim{opacity:.55}
 .mono{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-variant-numeric:tabular-nums}
-.lg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));column-gap:12px;row-gap:4px}
+.lg{display:grid;min-height:48px;align-content:start;grid-template-columns:repeat(4,minmax(0,1fr));column-gap:12px;row-gap:4px}
 .li{display:flex;align-items:center;gap:7px;height:22px;font-size:var(--an-text-note);white-space:nowrap}
 .li i{flex:none;width:10px;height:10px;border-radius:3px;background:color-mix(in srgb,var(--c) 55%,var(--an-card));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 70%,transparent)}
 .li .v{margin-left:auto;font-size:var(--an-text-fine);color:var(--an-muted)}
@@ -116,5 +163,5 @@ const dim = (key: string, kind: string) => (hov.value ? hov.value !== key : hovK
 .tip b.mono{font-size:var(--an-text-tip-fig);font-weight:650}
 .tip .tb{color:var(--an-muted)}
 .none{margin:0;padding:4px 0 10px;font-size:var(--an-text-small);color:var(--an-muted)}
-@media (prefers-reduced-motion:reduce){.ind,.b{transition:none}}
+@media (prefers-reduced-motion:reduce){.ind,.b{transition:none}.bg,.tx{animation:none}}
 </style>
