@@ -40,7 +40,7 @@ async function key(e: KeyboardEvent) {
 
 <template>
   <div class="fs">
-    <button v-if="many" type="button" class="fs-back" aria-label="Back to all frames" @click="emit('back')"><Icon name="chevron-left" :size="13" />Frames</button>
+    <button v-if="many" type="button" class="sk-back" aria-label="Back to all frames" @click="emit('back')"><Icon name="chevron-left" :size="13" />Frames</button>
     <div ref="rail" class="fs-ths" role="group" aria-label="Frames of this work" @keydown="key">
       <button
         v-for="f in frames" :key="f.id" type="button" :class="['fs-s', { cur: f.id === pid }]" :aria-pressed="f.id === pid" :tabindex="f.id === pid ? 0 : -1"
@@ -64,13 +64,11 @@ async function key(e: KeyboardEvent) {
 <style scoped>
 /* values of the board's skf-strip, sx-b, skf-ths, skf-s, skf-th, skf-sc and skf-cnt. Rail radius 7, padding 3: print button 4. */
 .fs{grid-column:1 / -1;display:flex;align-items:center;gap:8px;min-height:46px;min-width:0}
-.fs-back{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 8px;border:0;border-radius:999px;background:color-mix(in srgb,var(--ink) 11%,transparent);color:var(--ink);font:600 12.5px/1 var(--body);white-space:nowrap;cursor:pointer;transition:background-color .14s}
-.fs-back:hover{background:color-mix(in srgb,var(--ink) 18%,transparent)}
 .fs-ths{position:relative;flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:2px;min-height:46px;padding:3px;border-radius:7px;background:color-mix(in srgb,var(--ink) 9%,transparent);overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;scroll-behavior:smooth}
 .fs-s{flex:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:2px 4px;border:0;border-radius:4px;background:none;color:var(--ink);text-align:left;font:inherit;cursor:pointer;transition:background-color .14s}
 .fs-s:hover{background:color-mix(in srgb,var(--ink) 9%,transparent)}
 .fs-s.cur{padding:2px 10px 2px 4px;background:color-mix(in srgb,var(--ink) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 24%,transparent)}
-.fs-s:focus-visible,.fs-back:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+.fs-s:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 /* one height for every print; the width follows the frame (a phone frame is the board's 16 px) */
 .fs-th{flex:none;height:35px;width:calc(35px * var(--a));border-radius:2px}
 .fs-sc{display:grid;grid-template-columns:auto auto;align-items:baseline;gap:2px 8px;font-size:13px;line-height:15px;animation:fs-in .14s var(--ease)}
@@ -82,5 +80,5 @@ async function key(e: KeyboardEvent) {
 .fs-cnt{margin-left:auto;font:500 11.5px var(--mono);color:var(--muted);white-space:nowrap;text-align:right}
 .fs .fs-ib{width:28px;height:28px}
 .fs-ib:disabled{opacity:.35;cursor:default}
-@media (prefers-reduced-motion:reduce){.fs-back,.fs-s{transition:none}.fs-ths{scroll-behavior:auto}.fs-sc{animation:none}}
+@media (prefers-reduced-motion:reduce){.fs-s{transition:none}.fs-ths{scroll-behavior:auto}.fs-sc{animation:none}}
 </style>

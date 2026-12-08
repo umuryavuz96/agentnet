@@ -29,7 +29,16 @@ export interface FrameSummary {
 /** An arrow of the app flow: picture ids of two frames, and the tapped box of the `from` frame in its newest version's pixels.
  *  `to` is null for a place outside the work; `toName` names it. */
 export interface FlowArrow { from: number; to: number | null; toName?: string; label: string; box: { key: string; rect: Rect } | null }
-export interface Overview { flows: FlowArrow[]; frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number }
+export interface Overview { flows: FlowArrow[]; frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number; removed: number }
+
+/** Why the Add frames sheet offers a frame: it is in the work, a tracked frame links to it, it is on the page of a tracked
+ *  frame, or a link only suggested it. */
+export type OfferGroup = "in" | "link" | "page" | "suggested";
+export interface FrameOffer {
+  id: number; name: string; page: Page | null; size: { w: number; h: number }; thumbUrl: string; boxOrigin: BoxOrigin;
+  /** its number on the Frames level; a removed frame has none */ number?: number;
+  state: Membership; group: OfferGroup; why: string; at: number; by: string;
+}
 
 /** One link that leaves a frame: the tapped box (null: the frame as a whole) and its target. A frame target has its number in
  *  the work, name and per cent; a place outside the work has `to` and `number` null and only its name. */

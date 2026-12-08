@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { boxAt, boxRef, byKind, cropRef, changeLine, groupFrames, markedLine, openLevel, pendingSuggestion, place, readingOrder, rectFrom, spoken, toPicture, type BoxView, type FrameSummary } from "./pictures";
+import { boxAt, boxRef, byKind, cropRef, changeLine, groupFrames, markedLine, openLevel, pendingSuggestion, offerGroups, place, readingOrder, rectFrom, sheetChange, sourceLine, spoken, toPicture, type BoxView, type FrameOffer, type FrameSummary } from "./pictures";
 
 const frame = (id: number, page: string | null, state: "tracked" | "suggested" = "tracked", reason: string | null = null) => ({
   id, name: "F" + id, page: page ? { id: page, name: page, order: 0 } : null, membership: { state, by: "owner", reason },
@@ -160,4 +160,27 @@ test("the Design tab opens on Pages; the owner's last choice is kept per work", 
   expect([layoutOf(1), layoutOf(2)]).toEqual(["flow", "pages"]);
   keepLayout(1, "pages");
   expect(layoutOf(1)).toBe("pages");
+});
+
+const offer = (id: number, group: "in" | "link" | "page" | "suggested", extra: Record<string, unknown> = {}) => ({ id, group, state: group === "in" ? "tracked" : "suggested", page: null, boxOrigin: "tree", ...extra }) as unknown as FrameOffer;
+
+test("the sheet groups its rows in the board's order and drops an empty group", () => {
+  expect(offerGroups([offer(1, "page"), offer(2, "in"), offer(3, "in")]).map((g) => [g.title, g.rows.map((r) => r.id)]))
+    .toEqual([["In this work", [2, 3]], ["Same page in the design file", [1]]]);
+});
+test("the sheet's footer says what its button sends", () => {
+  const offers = [offer(1, "in"), offer(2, "in"), offer(3, "link"), offer(4, "page")];
+  expect(sheetChange(offers, new Map())).toEqual({ add: [], remove: [], button: "Save", line: "2 in this work" });
+  expect(sheetChange(offers, new Map([[3, true]]))).toEqual({ add: [3], remove: [], button: "Track 1 more frame", line: "2 in this work, 1 to add" });
+  expect(sheetChange(offers, new Map([[1, false]]))).toEqual({ add: [], remove: [1], button: "Save", line: "2 in this work, 1 to remove" });
+  expect(sheetChange(offers, new Map([[3, true], [4, true], [1, false]]))).toEqual({ add: [3, 4], remove: [1], button: "Track 2 more frames", line: "2 in this work, 2 to add, 1 to remove" });
+  // a tick put back to what it was changes nothing
+  expect(sheetChange(offers, new Map([[1, true], [3, false]])).button).toBe("Save");
+});
+test("the sheet's source line names the pages of the design file, or says screenshots", () => {
+  const page = { id: "0:1", name: "Sign in", order: 0 };
+  expect(sourceLine([offer(1, "in", { page }), offer(2, "page", { page })])).toBe("Sign in, design file");
+  expect(sourceLine([offer(1, "in")])).toBe("Design file");
+  expect(sourceLine([offer(1, "in", { boxOrigin: "vision" })])).toBe("Screenshots");
+  expect(sourceLine([])).toBe("");
 });

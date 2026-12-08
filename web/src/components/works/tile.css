@@ -78,6 +78,11 @@
 [data-sidekick] .sk-lr{display:flex;align-items:baseline;gap:12px}
 [data-sidekick] .sk-lr b{flex:1;min-width:0}
 [data-sidekick] .sk-t.half .sk-lr{flex-direction:column;gap:2px}
+/* back to the level above, inside a tab (one frame, the frame sheet) */
+[data-sidekick] .sk-back{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 8px;border:0;border-radius:999px;background:color-mix(in srgb,var(--ink) 11%,transparent);color:var(--ink);font:600 12.5px/1 var(--body);white-space:nowrap;cursor:pointer;transition:background-color .14s}
+[data-sidekick] .sk-back:hover{background:color-mix(in srgb,var(--ink) 18%,transparent)}
+[data-sidekick] .sk-back:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){[data-sidekick] .sk-back{transition:none}}
 /* answer buttons: the suggested one first, with ↩ */
 [data-sidekick] .sk-acts{display:flex;flex-wrap:wrap;gap:8px}
 [data-sidekick] .sk-bn{position:relative;display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 14px;border:0;border-radius:999px;background:color-mix(in srgb,var(--ink) 11%,transparent);color:var(--ink);font:600 13px/1 var(--body);cursor:pointer;transition:background .14s,transform .14s}

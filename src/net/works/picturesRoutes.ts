@@ -2,6 +2,7 @@
 // GET    /agentnet-panel/works/:id/pictures                 the Frames level: frames with counts, no boxes
 // POST   /agentnet-panel/works/:id/pictures                 an image body: a pasted screenshot, marked by the vision call;
 //                                                           JSON {track: [pid], state}: the owner tracks, suggests back or removes frames
+// GET    /agentnet-panel/works/:id/pictures/offers          the Add frames sheet: every known frame with its group and why
 // GET    /agentnet-panel/works/:id/pictures/:pid            the Frame level: one frame with its boxes and what changed
 // GET    /agentnet-panel/works/:id/pictures/:pid/image      ?version (required) &width (168 or 528) or the full picture
 // POST   /agentnet-panel/works/:id/pictures/:pid/compare    job 3: read the frame again from its source; answers the frame
@@ -21,7 +22,7 @@ import { noteFrames } from "./designNotes";
 import { markingEnds, markingStarts } from "./marking";
 import { emitWork } from "./status";
 import {
-  addOwnerBox, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
+  addOwnerBox, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, offersOf, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
 } from "./pictures";
 import { workById } from "./store";
 import { markPicture } from "./vision";
@@ -90,6 +91,12 @@ export function picturesRoutes(api: Hono<Env>) {
     const w = work(c);
     if (!w) return problem(c, 404, "Not Found", "agentnet: no such work");
     return c.json({ ...overview(w.id), note: pictureNote(w.id) });
+  });
+
+  api.get(`${P}/offers`, (c) => {
+    const w = work(c);
+    if (!w) return problem(c, 404, "Not Found", "agentnet: no such work");
+    return c.json({ offers: offersOf(w.id) });
   });
 
   api.post(P, async (c) => {

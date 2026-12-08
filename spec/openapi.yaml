@@ -1333,6 +1333,20 @@ paths:
           description: OK
         "404":
           description: no such work
+  /v1/panel/works/{id}/pictures/offers:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: 'panel work frame offers: every known frame of a work with its group and why (the Add frames sheet)'
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: no such work
   /v1/panel/works/{id}/pictures/{pid}:
     parameters:
       - name: id
