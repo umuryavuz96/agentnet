@@ -7,10 +7,10 @@ import { computed } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { url } from "../../../ui/api";
 import FramePrint from "../FramePrint.vue";
-import { elementsLine, elementsOf, groupFrames, holds, mixOf, noteOf, pageSum, printPath, two, type FrameSummary, type MixKey } from "../../../works/pictures";
+import { elementsLine, elementsOf, groupFrames, mixOf, noteOf, pageSum, printPath, two, type FrameSummary } from "../../../works/pictures";
 import type { FlowArrow } from "../../../works/flowMap";
 
-const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[]; off: ReadonlySet<MixKey> }>();
+const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[] }>();
 const emit = defineEmits<{ open: [number] }>();
 
 const groups = computed(() => groupFrames(props.frames).map((g) => ({
@@ -33,7 +33,7 @@ const src = (f: FrameSummary) => url(printPath(f));
     <section v-for="g in groups" :key="g.key" :aria-label="g.name">
       <h3 class="pgm-h">{{ g.name }}<b>{{ g.cells.length }}</b><span :title="`${g.sum.match} of ${g.sum.all} elements match`">{{ g.sum.match }} of {{ g.sum.all }}</span></h3>
       <ul class="pgm-grid">
-        <li v-for="c in g.cells" :key="c.f.id" :class="['pgm-cell', { wide: c.wide, sug: c.sug, hid: !c.sug && holds(c.f.counts, off) }]">
+        <li v-for="c in g.cells" :key="c.f.id" :class="['pgm-cell', { wide: c.wide, sug: c.sug }]">
           <button type="button" class="pgm-open" :aria-label="c.label" @click="emit('open', c.f.id)">
             <span class="pgm-slot">
               <FramePrint class="pgm-th" :style="{ '--a': c.f.size.w / c.f.size.h }" :src="src(c.f)" :size="c.f.size" :marks="c.sug ? [] : c.f.marks" />
@@ -63,9 +63,7 @@ const src = (f: FrameSummary) => url(printPath(f));
 .pgm-h b{font:600 11px var(--mono);color:var(--ink)}
 .pgm-h span{margin-left:auto;padding-right:4px;font:500 11.5px var(--mono)}
 .pgm-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 8px}
-.pgm-cell{position:relative;min-width:0;border-radius:7px;transition:background-color .14s,opacity .14s,visibility .14s}
-/* the legend has a state of this frame off: it keeps its place and fades */
-.pgm-cell.hid{opacity:0;visibility:hidden}
+.pgm-cell{position:relative;min-width:0;border-radius:7px;transition:background-color .14s}
 .pgm-cell:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
 .pgm-cell.wide{grid-column:span 2}
 .pgm-open{display:grid;grid-template-columns:84px minmax(0,1fr);grid-template-rows:182px 18px 14px;align-content:start;gap:6px 8px;width:100%;margin:0;padding:6px 6px 4px;border:0;border-radius:7px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}

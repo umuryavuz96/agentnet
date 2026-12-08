@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { useDatabase } from "../../core/db";
 import { createWork } from "./store";
 import { decodePng, encodePng, type Raster } from "./png";
-import { parseMetadata } from "./boxes";
+import { parseMetadata, parseScreen } from "./boxes";
 import {
   addOwnerBox, boxesOf, compareFrame, setPicturesRoot, cropFile, editBox, frameView, imageFile, latestVersion, markAgain, overview, PICTURE_REF_KINDS, putVersion, setMembership, versionsOf,
 } from "./pictures";
@@ -209,11 +209,35 @@ describe("references: crops and old versions", () => {
     expect(res.current!.rect).toEqual({ x: 24, y: 690, w: 342, h: 52 });
     expect(res.picture).toBe(path); // the old crop stays
   });
+  test("AGENT-998: a design-node ref with no box key is the whole screen: its picture, its name, no box", async () => {
+    const w = createWork("Login", null), a = putVersion(FRAME(w.id), { tree: null, image: png() }, { now: 1000 });
+    const kind = PICTURE_REF_KINDS.find((k) => k.id === "design-node")!;
+    const ref = { id: "abcdefabcdef", kind: "design-node", source: "design", label: "Login", target: { work: String(w.id), picture: String(a.picture.id) },
+      selector: { type: "rect" as const, x: 0, y: 0, w: 390, h: 844, of: { w: 390, h: 844 } }, version: { id: a.version.id, at: 1000 } };
+    const crop = decodePng(readFileSync((await kind.makeCrop!(ref))!))!;
+    expect([crop.w, crop.h]).toEqual([390, 844]);
+    expect((await kind.resolve!(ref)).current).toMatchObject({ changed: false });
+    const d = kind.details!(ref) as { frame: { name: string }; box?: unknown };
+    expect([d.frame.name, d.box]).toEqual(["Login", undefined]);
+  });
   test("a crop ref is a rectangle of the picture, clamped", () => {
     const w = createWork("Login", null);
     const a = putVersion(FRAME(w.id), { tree: null, image: png() });
     const p = cropFile(a.picture.id, a.version.id, { x: 380, y: 840, w: 50, h: 50 })!;
     expect(decodePng(readFileSync(p))!.w).toBe(10);
     expect(latestVersion(a.picture.id)!.id).toBe(a.version.id);
+  });
+});
+
+describe("AGENT-998: the screen's short description comes with its marking", () => {
+  test("read from the answer, kept on the frame, and a later marking without one keeps it", () => {
+    expect(parseScreen('```json\n{"screen":" Feed  with two offers ","boxes":[]}\n```')).toBe("Feed with two offers");
+    expect([parseScreen('{"boxes":[]}'), parseScreen("no json")]).toEqual(["", ""]);
+    const w = createWork("Login", null), a = putVersion({ ...FRAME(w.id), name: "02-login" }, { tree: null, image: png() });
+    setMembership(w.id, a.picture.id, "tracked", "agent");
+    expect(overview(w.id).frames[0]!.title).toBeUndefined();
+    markAgain(a.picture.id, Object.assign([], { screen: "Login with a Continue button" }));
+    markAgain(a.picture.id, []);
+    expect(overview(w.id).frames[0]).toMatchObject({ name: "02-login", title: "Login with a Continue button" });
   });
 });

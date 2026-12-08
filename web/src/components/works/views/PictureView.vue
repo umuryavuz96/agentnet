@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The Design tab (design page 10, S15; the owner's Pages board). Two levels: the coverage row of the tracked frames
-// (CoverageRow), then the frames by page of the design file (PagesMap); then one frame
+// The Design tab (design page 10, S15; the owner's Pages board). Two levels: the frames by page of the design file
+// (PagesMap), with no compare row or filter above them (AGENT-998); then one frame
 // with its boxes (PictureFrame, S16 and S17), or the sheet that chooses the frames (FramesSheet). A work with one frame opens on
 // it. A link to a page suggests its frames and waits for "Track all" or "Choose". A screenshot pasted here (or added) becomes a frame marked from its pixels. An agent adds frames
 // with work_draft link. No per cent before a compare. The level switch is one paint, with no fade: a fade out before a fade in left the body blank. The bar over the frames
@@ -8,8 +8,7 @@
 import { computed, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
-import { flip, groupFrames, keepLayout, layoutOf, openLevel, pendingSuggestion, type FrameAnswer, type Layout, type MixKey, type OverviewAnswer } from "../../../works/pictures";
-import CoverageRow from "../CoverageRow.vue";
+import { groupFrames, keepLayout, layoutOf, openLevel, pendingSuggestion, type FrameAnswer, type Layout, type OverviewAnswer } from "../../../works/pictures";
 import Tile from "../Tile.vue";
 import PictureFrame from "./PictureFrame.vue";
 import FramesSheet from "../FramesSheet.vue";
@@ -48,8 +47,6 @@ const adding = computed(() => route.value.query.wframe === "add");
 const level = computed(() => (!o.value ? (failed.value ? "failed" : "load") : adding.value ? "add" : pid.value !== null ? "frame" : o.value.frames.length ? "frames" : "empty"));
 const groups = computed(() => groupFrames(o.value?.frames ?? []));
 const pend = computed(() => pendingSuggestion(o.value?.frames ?? []));
-// the legend's states that are off: the frames that hold one are hidden in place
-const off = ref<Set<MixKey>>(new Set());
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 // the footer: when the design was read last (the newest version of a tracked frame). No build is stored with a read, so no sha.
 watch(o, (v) => { const t = Math.max(0, ...(v?.frames ?? []).map((f) => f.version.at)); emit("say", { foot: t ? "Design read" : null, at: t ? hm(t) : null }); });
@@ -96,7 +93,7 @@ function paste(e: ClipboardEvent) {
   const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
   if (f) { e.preventDefault(); void upload(f); }
 }
-watch(() => props.workId, () => { o.value = null; only.value = null; first = true; off.value = new Set(); layout.value = layoutOf(props.workId); applied = asked; void load(); }, { immediate: true });
+watch(() => props.workId, () => { o.value = null; only.value = null; first = true; layout.value = layoutOf(props.workId); applied = asked; void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void upload(f); (e.target as HTMLInputElement).value = ""; }
 </script>
@@ -142,7 +139,6 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
         <button type="button" class="sk-bn pv-addf" :disabled="sending" @click="addFrames"><Icon name="plus" :size="13" />Add frames</button>
         <button v-if="readable.length" type="button" class="sk-ib" aria-label="Compare all frames again now" title="Compare all frames again now" :disabled="reading" @click="readAgain"><Icon name="refresh-cw" :size="14" /></button>
       </div>
-      <CoverageRow class="pv-cov" :counts="o!.counts" :percent="o!.percent" :frames="o!.compared" :off="off" group="Show or hide frames by what they hold" @toggle="off = flip(off, $event)" />
       <p v-if="o!.note" class="sk-nil pv-note">{{ o!.note }}</p>
       <Tile v-if="pend" label="Suggested" :count="pend.count" tone="amber">
         <p class="sk-big sm">{{ pend.reason }}. Track them in this work?</p>
@@ -151,8 +147,8 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
           <button type="button" class="sk-bn" @click="addFrames">Choose</button>
         </div>
       </Tile>
-      <FlowMap v-if="inFlow" :key="workId" :frames="o!.frames" :flows="flows" :number="number" :off="off" @open="setFrame($event)" />
-      <PagesMap v-else :key="`p${workId}`" :frames="o!.frames" :flows="flows" :off="off" @open="setFrame($event)" />
+      <FlowMap v-if="inFlow" :key="workId" :work-id="workId" :frames="o!.frames" :flows="flows" :number="number" @open="setFrame($event)" />
+      <PagesMap v-else :key="`p${workId}`" :frames="o!.frames" :flows="flows" @open="setFrame($event)" />
       <button type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
     </div>
   </div>
@@ -167,7 +163,7 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 .pv-bar{grid-column:1 / -1;display:flex;align-items:center;gap:8px;min-width:0}
 .pv-bar .sk-seg button{padding:0 16px}
 .pv-addf{margin-left:auto}
-.pv-cov,.pv-note{grid-column:1 / -1}
+.pv-note{grid-column:1 / -1}
 .pv-read{grid-column:1 / -1;display:flex;align-items:center;gap:10px;min-width:0;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .pv-read progress{flex:1;min-width:0;height:4px;appearance:none;border:0;border-radius:2px;overflow:hidden;background:color-mix(in srgb,var(--ink) 12%,transparent)}
 .pv-read progress::-webkit-progress-bar{background:transparent}

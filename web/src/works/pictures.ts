@@ -114,6 +114,11 @@ export function boxRef(workId: number, f: FrameRef, b: Pick<BoxView, "key" | "no
   return { kind: "design-node", source: "design", workId, target, selector: { type: "rect", x: b.x, y: b.y, w: b.w, h: b.h, of: { w: f.version.w, h: f.version.h } },
     version: { id: f.version.id, at: f.version.at }, label: clip(`${f.picture.name} › ${b.name || b.text || b.kind}`) };
 }
+/** Refer in chat to a whole screen: the box's reference with no box key and the whole picture as its rect (AGENT-998). */
+export function frameRef(workId: number, f: { id: number; label: string; w: number; h: number; sourceId?: string; version: { id: string; at: number } }): RefMake {
+  return { kind: "design-node", source: "design", workId, target: { work: String(workId), picture: String(f.id), ...(f.sourceId ? { file: f.sourceId } : {}) },
+    selector: { type: "rect", x: 0, y: 0, w: f.w, h: f.h, of: { w: f.w, h: f.h } }, version: { id: f.version.id, at: f.version.at }, label: clip(f.label) };
+}
 /** Refer in chat to a dragged area of the picture. */
 export function cropRef(workId: number, f: FrameRef, r: Rect): RefMake {
   return { kind: "crop", source: "design", workId, target: { work: String(workId), picture: String(f.picture.id) }, selector: { type: "rect", ...r, of: { w: f.version.w, h: f.version.h } },
@@ -138,8 +143,6 @@ export function coverageOf(c: MixCounts, percent: number | null, frames?: { n: n
     : frames ? `${c.match} of ${all} elements built and matching, ${compared}` : `${c.match} of ${all} built and matching`;
   return { big: percent === null ? "–" : `${percent} %`, line, parts: mixOf(c) };
 }
-/** True when something of this frame is in a state the legend has off. */
-export const holds = (c: MixCounts, off: ReadonlySet<string>) => mixOf(c).some((p) => off.has(p.key));
 /** A new set with the key turned over. */
 export const flip = <T>(s: ReadonlySet<T>, k: T): Set<T> => { const out = new Set(s); if (!out.delete(k)) out.add(k); return out; };
 

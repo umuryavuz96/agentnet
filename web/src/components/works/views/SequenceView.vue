@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import Select from "../../../ui/Select.vue";
 import Skel from "../../../ui/Skel.vue";
+import ZoomMap from "../../ZoomMap.vue";
 import { ago as agoS } from "../../../ui/api";
 import { REFER_LABEL, referFrom, vRefer } from "../../../works/referMenu";
 import { codeNodeRef, readGraph, sequenceModel, type GraphAnswer } from "./graphApi";
@@ -44,7 +45,7 @@ const options = computed(() => [
 ]);
 const step = computed(() => seq.value?.rows.find((r) => r.n === sel.value) ?? null);
 
-// geometry from the model: equal lanes across the box's width (110 to 160 px each; more lanes scroll inside the box)
+// geometry from the model: equal lanes across the box's width (110 to 160 px each; more lanes are reached by panning, ZoomMap)
 const ROW = 46, TOP = 44;
 const box = ref<HTMLElement | null>(null), boxW = ref(520);
 const ro = new ResizeObserver(([e]) => { if (e) boxW.value = e.contentRect.width; });
@@ -53,6 +54,8 @@ onBeforeUnmount(() => ro.disconnect());
 const LANE = computed(() => Math.min(160, Math.max(110, Math.floor(boxW.value / Math.max(1, seq.value?.lanes.length ?? 1)))));
 const width = computed(() => Math.max(1, seq.value?.lanes.length ?? 1) * LANE.value);
 const height = computed(() => TOP + Math.max(1, seq.value?.rows.length ?? 0) * ROW + 16);
+// opens at 100 %, from the first lane and step
+const opens = () => 1;
 const cx = (i: number) => i * LANE.value + LANE.value / 2;
 // a step's label sits in the arrow's span after its number circle (12 px out, 9 px radius): 21 px, plus a gap
 const LABEL_GAP = 30, MONO_CH = 6.6; // MONO_CH: width of one 11 px mono character
@@ -78,7 +81,8 @@ defineExpose({ reload: load });
       <h3 class="sv-h">{{ flowName ?? (entry ? `From ${nameOf(entry)}` : "No action picked") }}<span class="sv-dim num">Read from the code at {{ sha(data.diff.version) }}</span></h3>
 
       <p v-if="seq && !seq.rows.length" class="sv-none">{{ nameOf(seq.lanes[0]!.id) }} calls no other type of this branch.</p>
-      <div v-else-if="seq" ref="box" class="sv-box">
+      <div v-else-if="seq" ref="box" class="sv-box" :style="{ height: `${height + 46}px` }">
+        <ZoomMap :w="width" :h="height" :title="flowName ?? 'Flow of the action'" :open="opens">
         <svg class="sv-svg" :width="width" :height="height" :viewBox="`0 0 ${width} ${height}`" role="group" aria-label="Sequence">
           <defs><marker id="sv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--ink)" /></marker>
             <marker id="sv-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--bad)" /></marker></defs>
@@ -96,6 +100,7 @@ defineExpose({ reload: load });
             <text class="sv-lbl" :x="(cx(r.fromLane) + cx(r.toLane)) / 2 + (r.toLane > r.fromLane ? 13 : -13)" :y="TOP + (r.n - 1) * ROW + 22">{{ fit(r.label, (Math.abs(cx(r.toLane) - cx(r.fromLane)) - LABEL_GAP) / MONO_CH) }}</text>
           </g>
         </svg>
+        </ZoomMap>
       </div>
 
       <section v-if="step" class="sv-detail" :aria-label="`Step ${step.n}`">
@@ -116,7 +121,7 @@ defineExpose({ reload: load });
 .sv-dim{color:var(--muted);font:500 11.5px/1.3 var(--mono)}
 .sv-pick{display:grid}
 .sv-h{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;color:var(--ink);font:600 13.5px/1.35 var(--body)}
-.sv-box{max-height:min(62vh,560px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;background:var(--panel-2)}
+.sv-box{display:flex;flex-direction:column;min-height:200px;max-height:min(62vh,606px);overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--panel-2)}
 .sv-sk{min-height:220px;background:linear-gradient(90deg,transparent,var(--track),transparent);background-size:200% 100%;animation:sv-sh 1.4s linear infinite}
 @keyframes sv-sh{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.sv-sk{animation:none}}
