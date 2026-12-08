@@ -31,9 +31,13 @@ export interface FrameSummary {
 export interface FlowArrow { from: number; to: number | null; toName?: string; label: string; box: { key: string; rect: Rect } | null }
 export interface Overview { flows: FlowArrow[]; frames: FrameSummary[]; counts: Counts; percent: number | null; compared: { n: number; of: number }; pages: Page[]; hasLinks: false; tracked: number; suggested: number }
 
+/** One link that leaves a frame: the tapped box (null: the frame as a whole) and its target. A frame target has its number in
+ *  the work, name and per cent; a place outside the work has `to` and `number` null and only its name. */
+export interface FrameLink { box: string | null; to: number | null; number: number | null; name: string; percent: number | null }
 export interface BoxView extends Box { changed: boolean; state: "unchecked" | "ignored"; uncertain: boolean }
 export interface FrameView {
   /** the version without its file paths: the wire never carries a path of this machine */
   picture: Picture; version: Omit<Version, "file" | "treeFile">; imageUrl: string; boxes: BoxView[]; gone: Box[]; counts: Counts; percent: number | null; boxOrigin: Version["boxOrigin"]; uncertain: number;
   change: { changed: number; gone: number; added: number; noticedAt: number; sinceAt: number } | null;
+  links: FrameLink[];
 }

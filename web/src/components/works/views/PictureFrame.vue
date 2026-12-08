@@ -6,12 +6,13 @@
 // a "?" when uncertain, handles to fix them). Hover lights a box and its row; the smallest nested box wins, Alt walks out
 // to its parent. Tab moves through the boxes in reading order, Enter opens the row. Right-click refers in chat or corrects
 // a box; dragging a rectangle refers to that area or adds it as an element. No per cent before a compare (job 4).
+// A frame with links (the owner's Level 2 board) tags each linking box with its target's number and lists them under "Goes to".
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
 import { REFER_LABEL, closeRefer, referFrom, referMenu, showRefer, vRefer, type ReferMark } from "../../../works/referMenu";
 import {
-  boxAt, boxRef, byKind, cropRef, elementsLine, heroOf, markedLine, place, readingOrder, rectFrom, spoken, toPicture,
+  boxAt, boxRef, byKind, cropRef, elementsLine, goRows, heroOf, markedLine, place, readingOrder, rectFrom, spoken, tagSide, toPicture,
   type BoxView, type FrameAnswer, type FrameSummary, type Rect,
 } from "../../../works/pictures";
 import MixBar from "../MixBar.vue";
@@ -46,6 +47,11 @@ const here = computed(() => props.frames.findIndex((x) => x.id === props.pid));
 const editable = (b: BoxView | null | undefined) => !!b && b.origin !== "tree";
 const byKey = (k: string | null) => (k ? f.value?.boxes.find((b) => b.key === k) ?? null : null);
 const src = (u: string) => url(u.replace(/^\//, ""));
+
+// where the frame's elements lead
+const goes = computed(() => (f.value ? goRows(f.value.links, f.value.boxes, f.value.picture.name) : []));
+const tags = computed(() => { const m = new Map<string, typeof goes.value>(); for (const g of goes.value) if (g.box) m.set(g.box, [...(m.get(g.box) ?? []), g]); return m; });
+const showTags = ref(true);
 
 // pointer: hover, select, drag a new area, move or resize a marked box
 const hot = ref<string | null>(null), sel = ref<string | null>(null), fig = ref<HTMLElement | null>(null);
@@ -181,9 +187,12 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
     </div>
     <div class="pf-two">
       <section class="sk-t pf-pic" aria-label="Picture">
-        <div class="sk-seg sm" role="group" aria-label="Picture">
-          <button type="button" class="cur" aria-pressed="true">Design</button>
-          <button type="button" disabled title="No app screen is paired with this frame yet">App</button>
+        <div class="pf-pt">
+          <div class="sk-seg sm" role="group" aria-label="Picture">
+            <button type="button" class="cur" aria-pressed="true">Design</button>
+            <button type="button" disabled title="No app screen is paired with this frame yet">App</button>
+          </div>
+          <button v-if="goes.length" type="button" :class="['sk-ib pf-lk', { on: showTags }]" :aria-pressed="showTags" aria-label="Show where this frame links to" title="Show where this frame links to" @click="showTags = !showTags"><Icon name="link" :size="15" /></button>
         </div>
         <div v-if="!f" class="pf-fig pf-sk" :style="{ aspectRatio: '390 / 844' }" aria-hidden="true" />
         <div v-else ref="fig" class="pf-fig" :style="{ aspectRatio: `${pic!.w} / ${pic!.h}` }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @pointerleave="hot = drag ? hot : null" @contextmenu.prevent="context">
@@ -197,6 +206,9 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
             >
               <i v-if="b.uncertain" class="pf-q" aria-hidden="true">?</i>
               <i v-else-if="b.changed" class="pf-q chg" aria-hidden="true"><Icon name="refresh-cw" :size="9" /></i>
+              <span v-if="tags.has(b.key)" :class="['pf-gos', tagSide(b, pic!), { off: !showTags }]" aria-hidden="true">
+                <i v-for="(g, n) in tags.get(b.key)" :key="n" :class="['pf-go', { ext: g.to === null }]"><Icon :name="g.to === null ? 'arrow-up-right' : 'arrow-right'" :size="10" />{{ g.number }}</i>
+              </span>
               <template v-if="sel === b.key && editable(b)"><i v-for="h in ['nw', 'ne', 'sw', 'se']" :key="h" class="pf-h" :data-h="h" aria-hidden="true" /></template>
             </button>
             <div v-if="outline" class="pf-drag" :style="place(outline, pic!)" aria-hidden="true" />
@@ -226,6 +238,20 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
                 <button type="button" class="sk-bn" @click="patch(b, { right: true })">Box is right</button>
                 <button type="button" class="sk-bn" @click="patch(b, { ignored: true })">Not an element</button>
               </div>
+            </li>
+          </ul>
+        </Tile>
+        <Tile v-if="goes.length" label="Goes to" :count="goes.length">
+          <ul class="pf-rows">
+            <li v-for="(g, n) in goes" :key="n" :class="{ hot: !!g.box && hot === g.box }">
+              <button type="button" class="pf-row pf-gr" :aria-label="g.label" :aria-disabled="g.to === null || undefined" @pointerenter="hot = g.box" @pointerleave="hot = null" @focus="hot = g.box" @blur="hot = null" @click="g.to !== null && emit('open', g.to)">
+                <span class="pf-ar" aria-hidden="true"><Icon :name="g.to === null ? 'arrow-up-right' : 'arrow-right'" :size="12" /></span>
+                <span class="pf-gm">
+                  <span class="pf-src">{{ g.source }}</span>
+                  <span :class="['pf-to', { mut: g.to === null }]"><i v-if="g.number">{{ g.number }}</i>{{ g.target }}</span>
+                </span>
+                <span :class="['pf-st', { mono: g.to !== null }]">{{ g.right }}</span>
+              </button>
             </li>
           </ul>
         </Tile>
@@ -268,6 +294,10 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-pic{gap:14px}
 .pf-pic .sk-seg button{padding:0 16px}
 .pf-pic .sk-seg button:disabled{opacity:.6;cursor:default;background:none}
+/* the picture's toolbar: as high as the switch, so the link button never moves the picture */
+.pf-pt{display:flex;align-items:center;justify-content:space-between;gap:6px;height:32px}
+.pf-pt .pf-lk{width:28px;height:28px}
+.pf-pt .pf-lk.on{background:color-mix(in srgb,var(--ink) 14%,transparent);color:var(--ink)}
 .pf-fig{position:relative;width:100%;border-radius:12px;overflow:hidden;background:color-mix(in srgb,var(--ink) 8%,transparent);touch-action:none;user-select:none;cursor:crosshair}
 @container (max-width:440px){.pf.tall .pf-fig{max-width:264px;margin:0 auto}}
 .pf-sk{animation:pf-sk 1.4s ease-in-out infinite}
@@ -290,6 +320,14 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-box:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 .pf-q{position:absolute;top:-7px;left:-7px;display:grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--pend);color:#111;font:700 9.5px/1 var(--body);font-style:normal;box-shadow:0 0 0 1.5px rgb(0 0 0 / .35)}
 .pf-q.chg{left:auto;right:-7px}
+/* links drawn on the frame: a tag with the number of the frame it goes to (the board's skf-go; the picture's own ink and paper) */
+.pf-gos{position:absolute;z-index:1;top:50%;margin-top:-8px;display:flex;gap:3px;pointer-events:none;transition:opacity .14s var(--ease)}
+.pf-gos.in{right:5px}
+.pf-gos.out{left:calc(100% + 10px)}
+.pf-gos.off{opacity:0}
+.pf-go{display:inline-flex;align-items:center;gap:2px;height:16px;padding:0 5px 0 3px;border-radius:8px;background:#14161c;color:#fff;font:600 10.5px/16px var(--mono);font-style:normal;white-space:nowrap;box-shadow:0 0 0 1px rgb(255 255 255 / .7)}
+.pf-go svg{stroke-width:2.6}
+.pf-go.ext{padding:0 3px;background:#fff;color:#14161c;box-shadow:0 0 0 1px #14161c}
 .pf-h{position:absolute;width:10px;height:10px;border-radius:2px;background:#fff;box-shadow:0 0 0 1.5px var(--accent);pointer-events:auto}
 .pf-h::before{content:"";position:absolute;inset:-8px}
 .pf-h[data-h=nw]{left:-5px;top:-5px;cursor:nwse-resize}.pf-h[data-h=se]{right:-5px;bottom:-5px;cursor:nwse-resize}
@@ -310,6 +348,15 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-nm{flex:1;min-width:0;font:600 14px/20px var(--body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pf-st{flex:none;color:var(--muted);font-size:12.5px}
 .pf-st.warn{color:var(--pend)}
+/* a "Goes to" row: arrow, element, numbered target, per cent. Long names wrap; nothing is cut off. */
+.pf-ar{flex:none;display:grid;place-items:center;width:12px;color:var(--muted)}
+.pf-gm{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;overflow-wrap:anywhere}
+.pf-src{font:600 14px/20px var(--body)}
+.pf-to{display:inline-flex;align-items:baseline;gap:5px;min-width:0;font:400 13.5px/20px var(--body)}
+.pf-to.mut{color:var(--muted)}
+.pf-to i{flex:none;font:500 11px var(--mono);font-style:normal;color:var(--muted)}
+.pf-st.mono{font:500 12px/20px var(--mono)}
+.pf-gr[aria-disabled]{cursor:default}
 .pf-ref{flex:none;display:grid;place-items:center;width:30px;height:30px;margin-right:2px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .15s var(--ease)}
 .pf-rows li:hover .pf-ref,.pf-rows li.sel .pf-ref,.pf-ref:focus-visible{opacity:1}
 @media (hover:none){.pf-ref{opacity:1}}
@@ -319,5 +366,5 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-cr span{flex:none;font-size:12.5px;color:var(--muted)}
 .pf-cr.gone b{color:var(--muted);text-decoration:line-through}
 .pf-cr.out b{color:var(--muted)}
-@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-rows li{transition:none}}
+@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-gos,.pf-rows li{transition:none}}
 </style>

@@ -4,11 +4,11 @@
 // with its boxes (PictureFrame, S16 and S17). A work with one frame opens on it. A link to a page suggests its frames and waits
 // for "Track all" or "Pick". A screenshot pasted here (or added) becomes a frame marked from its pixels. An agent adds frames
 // with work_draft link. No per cent before a compare. The level switch is an opacity crossfade. A work with links (design.flows)
-// gets a bar over the frames: Pages (PagesMap) or Flow (FlowMap), add frames, and read the design again.
+// gets a bar over the frames: Pages (PagesMap, the default) or Flow (FlowMap), add frames, and read the design again.
 import { computed, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
-import { elementsOf, groupFrames, heroOf, openLevel, pendingSuggestion, type FrameAnswer, type OverviewAnswer } from "../../../works/pictures";
+import { elementsOf, groupFrames, heroOf, keepLayout, layoutOf, openLevel, pendingSuggestion, type FrameAnswer, type Layout, type OverviewAnswer } from "../../../works/pictures";
 import MixBar from "../MixBar.vue";
 import Tile from "../Tile.vue";
 import PictureFrame from "./PictureFrame.vue";
@@ -56,8 +56,9 @@ async function track(ids: number[]) {
 }
 function toggle(id: number) { const s = new Set(picked.value); if (s.has(id)) s.delete(id); else s.add(id); picked.value = s; }
 
-// the Flow layout: only a work with links has it, and it opens on it
-const layout = ref<"flow" | "pages">("flow");
+// the Flow layout: only a work with links has it; the tab opens on Pages, and the owner's pick stays for the work
+const layout = ref<Layout>("pages");
+const pick = (v: Layout) => { layout.value = v; keepLayout(props.workId, v); };
 const flows = computed(() => o.value?.flows ?? []);
 const inFlow = computed(() => !!flows.value.length && layout.value === "flow");
 const number = computed(() => groups.value[0]?.number ?? new Map<number, number>());
@@ -89,7 +90,7 @@ function paste(e: ClipboardEvent) {
   const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
   if (f) { e.preventDefault(); void upload(f); }
 }
-watch(() => props.workId, () => { o.value = null; only.value = null; first = true; picking.value = false; layout.value = "flow"; void load(); }, { immediate: true });
+watch(() => props.workId, () => { o.value = null; only.value = null; first = true; picking.value = false; layout.value = layoutOf(props.workId); void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void upload(f); (e.target as HTMLInputElement).value = ""; }
 </script>
@@ -124,8 +125,8 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
       <div v-else key="frames" class="sk-grid">
         <div v-if="flows.length" class="pv-bar">
           <div class="sk-seg sm" role="group" aria-label="Lay out the frames">
-            <button type="button" :class="{ cur: layout === 'pages' }" :aria-pressed="layout === 'pages'" @click="layout = 'pages'">Pages</button>
-            <button type="button" :class="{ cur: layout === 'flow' }" :aria-pressed="layout === 'flow'" @click="layout = 'flow'">Flow</button>
+            <button type="button" :class="{ cur: layout === 'pages' }" :aria-pressed="layout === 'pages'" @click="pick('pages')">Pages</button>
+            <button type="button" :class="{ cur: layout === 'flow' }" :aria-pressed="layout === 'flow'" @click="pick('flow')">Flow</button>
           </div>
           <button type="button" class="sk-bn pv-addf" :disabled="sending" @click="addFrames"><Icon name="plus" :size="13" />Add frames</button>
           <button v-if="readable.length" type="button" class="sk-ib" aria-label="Compare all frames again now" title="Compare all frames again now" :disabled="reading" @click="readAgain"><Icon name="refresh-cw" :size="14" /></button>

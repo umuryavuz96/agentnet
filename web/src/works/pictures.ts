@@ -1,10 +1,10 @@
 // Pure rules of the Design tab (web side): which level opens, how prints group by page, which box is under the pointer, the
 // tab order of boxes, the list by kind and the words of the notices. No Vue and no requests. Wire shapes are the server's
 // (src/net/works/pictureTypes.ts), imported as types, never retyped.
-import type { BoxView, FlowArrow, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
+import type { BoxView, FlowArrow, FrameLink, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
 import type { RefMake } from "../../../src/net/works/api";
 
-export type { BoxView, FrameSummary, FrameView, Overview, Page };
+export type { BoxView, FrameLink, FrameSummary, FrameView, Overview, Page };
 export type OverviewAnswer = Overview & { note: string | null };
 export type FrameAnswer = FrameView & { note: string | null };
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -139,4 +139,31 @@ export function noteOf(
   }
   if (f.changedCount) return { text: "design changed", warn: true };
   return f.boxOrigin === "tree" && f.percent === null && !f.appScreen ? { text: "no app screen yet", warn: false } : null;
+}
+
+// ---------- the layout of the frames level ----------
+export type Layout = "pages" | "flow";
+const chosen = new Map<number, Layout>();
+/** Pages, unless the owner picked Flow for this work since the page loaded. */
+export const layoutOf = (workId: number): Layout => chosen.get(workId) ?? "pages";
+export const keepLayout = (workId: number, layout: Layout) => { chosen.set(workId, layout); };
+
+// ---------- one frame: where its elements lead (the owner's Level 2 board) ----------
+/** Shares of the picture's width: from this width a box holds its tag; and the room an outside tag needs beside a box. */
+const TAG_HOLDS = 0.6, TAG_ROOM = 0.17;
+export const tagSide = (b: Rect, pic: { w: number }): "in" | "out" => (b.w >= TAG_HOLDS * pic.w || pic.w - b.x - b.w < TAG_ROOM * pic.w ? "in" : "out");
+
+export interface GoRow { box: string | null; to: number | null; source: string; number: string | null; target: string; right: string; label: string }
+/** The rows of "Goes to". A link of the whole frame (or of a box this version has no more) names the frame as its source. */
+export function goRows(links: readonly FrameLink[], boxes: readonly Pick<BoxView, "key" | "name" | "text" | "kind">[], frame: string): GoRow[] {
+  return links.map((l) => {
+    const b = l.box ? boxes.find((x) => x.key === l.box) : undefined, source = b ? b.name || b.text || b.kind : frame;
+    const out = l.to === null, number = l.number === null ? null : two(l.number);
+    return {
+      box: b?.key ?? null, to: l.to, source, number, target: l.name,
+      right: out ? "not in this work" : l.percent === null ? "–" : `${l.percent} %`,
+      label: out ? `${source} goes to ${l.name}, a frame that is not in this work`
+        : `${source} goes to ${number} ${l.name}, ${l.percent === null ? "not compared yet" : `${l.percent} percent built`}`,
+    };
+  });
 }

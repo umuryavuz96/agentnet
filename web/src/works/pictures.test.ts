@@ -99,3 +99,42 @@ test("the note under a print: design changed, no app screen yet, linked from NN"
   expect(noteOf(sug, flows, number)).toEqual({ text: "linked from 05", warn: false });
   expect(noteOf(sug, [], number)).toBeNull();
 });
+
+test("a link's tag sits inside a wide box, outside a narrow one, and inside when the picture has no room beside it", async () => {
+  const { tagSide } = await import("./pictures");
+  const pic = { w: 390, h: 844 };
+  // the board: the main button (348 of 390) holds its tag; the trouble link (142) and the create line (218) carry it outside
+  expect(tagSide({ x: 21, y: 441, w: 348, h: 58 }, pic)).toBe("in");
+  expect(tagSide({ x: 124, y: 509, w: 142, h: 26 }, pic)).toBe("out");
+  expect(tagSide({ x: 86, y: 673, w: 218, h: 26 }, pic)).toBe("out");
+  expect(tagSide({ x: 300, y: 20, w: 80, h: 30 }, pic)).toBe("in"); // 10 px of picture beside it: an outside tag is cut off
+});
+
+test("a Goes to row: element, numbered target and per cent; an outside place; a link of the whole frame", async () => {
+  const { goRows } = await import("./pictures");
+  const boxes = [box("b1", 0, 0, 10, 10, { name: "Main button" }), box("b2", 0, 20, 10, 10, { name: "Create account" })];
+  const rows = goRows([
+    { box: "b1", to: 2, number: 2, name: "Check your email", percent: 0 },
+    { box: "b2", to: null, number: null, name: "Sign up", percent: null },
+    { box: null, to: 4, number: 4, name: "Reset password", percent: null },
+  ], boxes, "Login");
+  expect(rows.map((r) => [r.source, r.number, r.target, r.right, r.to, r.box])).toEqual([
+    ["Main button", "02", "Check your email", "0 %", 2, "b1"],
+    ["Create account", null, "Sign up", "not in this work", null, "b2"],
+    ["Login", "04", "Reset password", "–", 4, null],
+  ]);
+  expect(rows.map((r) => r.label)).toEqual([
+    "Main button goes to 02 Check your email, 0 percent built",
+    "Create account goes to Sign up, a frame that is not in this work",
+    "Login goes to 04 Reset password, not compared yet",
+  ]);
+});
+
+test("the Design tab opens on Pages; the owner's last choice is kept per work", async () => {
+  const { layoutOf, keepLayout } = await import("./pictures");
+  expect(layoutOf(1)).toBe("pages");
+  keepLayout(1, "flow");
+  expect([layoutOf(1), layoutOf(2)]).toEqual(["flow", "pages"]);
+  keepLayout(1, "pages");
+  expect(layoutOf(1)).toBe("pages");
+});

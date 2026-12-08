@@ -9,8 +9,8 @@ import { dir } from "../../core/config";
 import { db } from "../../core/db";
 import { sniff } from "../imageType";
 import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
-import type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version, FlowArrow } from "./pictureTypes";
-export type { BoxView, Counts, FlowArrow, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
+import type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version, FlowArrow, FrameLink } from "./pictureTypes";
+export type { BoxView, Counts, FlowArrow, FrameLink, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
 import { addWorksDdl } from "./schema";
 import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
@@ -232,6 +232,17 @@ function flowsOf(workId: number, shown: ReadonlySet<number>): FlowArrow[] {
   });
 }
 
+/** The links that leave one frame, each with its target's number, name and per cent. A frame number is its place in the overview. */
+function linksOf(workId: number, pid: number): FrameLink[] {
+  ensureSchema();
+  if (!db().query("SELECT 1 FROM work_design_flows WHERE work_id = ? AND from_picture = ?").get(workId, pid)) return []; // most frames: no overview to read
+  const { frames, flows } = overview(workId);
+  return flows.filter((l) => l.from === pid).map((l) => {
+    const i = frames.findIndex((f) => f.id === l.to), t = frames[i];
+    return { box: l.box?.key ?? null, to: l.to, number: t ? i + 1 : null, name: t?.name ?? l.toName ?? "", percent: t?.percent ?? null };
+  });
+}
+
 // ---------- what the panel reads ----------
 const countsOf = (boxes: Box[]): Counts => ({ match: 0, differ: 0, missing: 0, unchecked: boxes.filter((b) => !b.ignored).length, extra: 0, ignored: boxes.filter((b) => b.ignored).length });
 /** match / (match + differ + missing + unchecked); null while nothing was compared (job 3: always). */
@@ -284,6 +295,7 @@ export function frameView(workId: number, pid: number): FrameView | null {
   return {
     picture: p, version, imageUrl: `${base(workId, pid)}/image?version=${v.id}`, boxes: views, gone: ch?.goneBoxes ?? [], counts, percent: percentOf(counts), boxOrigin: v.boxOrigin,
     uncertain: views.filter((b) => b.uncertain).length, change: ch ? { changed: ch.changed, gone: ch.gone, added: ch.added, noticedAt: ch.noticedAt, sinceAt: ch.sinceAt } : null,
+    links: linksOf(workId, pid),
   };
 }
 

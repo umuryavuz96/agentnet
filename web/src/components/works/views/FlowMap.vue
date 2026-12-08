@@ -109,7 +109,8 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
 <style scoped>
 /* values of the board's skf- classes; radii 7 outer, 4 inner */
 .flm{position:relative;flex:1;min-height:240px;border-radius:7px;overflow:hidden;background:color-mix(in srgb,var(--ink) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 8%,transparent)}
-.flm-pan{position:absolute;inset:0 0 84px;overflow:auto;overscroll-behavior:contain}
+/* the map stops above the key and the zoom: their band is their own, so neither sits on a print */
+.flm-pan{position:absolute;inset:0 0 96px;overflow:auto;overscroll-behavior:contain;border-bottom:1px solid color-mix(in srgb,var(--ink) 10%,transparent)}
 .flm-size{position:relative;animation:flm-in .18s var(--ease)}
 @keyframes flm-in{from{opacity:0}}
 .flm-draw{position:absolute;left:0;top:0;transform-origin:0 0}
