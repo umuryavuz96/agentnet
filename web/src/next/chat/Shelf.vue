@@ -4,6 +4,7 @@
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { net } from "../../net";
+import { openTerminal } from "../agents/actions";
 import AskPin from "./AskPin.vue";
 import PermitPin from "./PermitPin.vue";
 import PinSheet from "./PinSheet.vue";
@@ -54,7 +55,7 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
   <div class="shelf">
     <TransitionGroup name="pin" :css="false" @enter="(el: Element, done: () => void) => travel(el, done, true)" @leave="(el: Element, done: () => void) => travel(el, done, false)">
       <PinSheet v-for="(p, i) in split.shown" :key="p.key" :depth="depth(i, count, open.has(p.key))" :tint="p.kind === 'ask' || p.kind === 'permit'" :last="i === count - 1" :data-pin="p.key">
-        <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string) => c.permit(p.permit.id, option)" />
+        <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string) => c.permit(p.permit.id, option)" :open-terminal="() => void openTerminal(c.name)" />
         <AskPin v-else-if="p.kind === 'ask'" :ask="p.ask" :open="open.has(p.key)" @toggle="toggle(p.key)" />
         <RunningPin v-else-if="p.kind === 'run'" :row="p.row" :job="p.job" :open="open.has(p.key)" @toggle="toggle(p.key)" />
         <ProgressPin v-else :job="p.job" :open="open.has(p.key)" :last="i === count - 1" @toggle="toggle(p.key)" />

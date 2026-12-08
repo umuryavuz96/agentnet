@@ -23,7 +23,10 @@ export const GONE_AFTER_MS = 1_000;
 const PER_AGENT = 20;
 const held = new Map<string, Held>();
 const subs = new Map<string, Set<() => void>>();
-const told = (agent: string) => { for (const f of subs.get(agent) ?? []) f(); };
+const anyone = new Set<() => void>();
+const told = (agent: string) => { for (const f of subs.get(agent) ?? []) f(); for (const f of anyone) f(); };
+/** Any agent's asks changed (the map's stream). */
+export function onAnyPermit(f: () => void): () => void { anyone.add(f); return () => { anyone.delete(f); }; }
 export function onPermits(agent: string, f: () => void): () => void {
   const set = subs.get(agent) ?? subs.set(agent, new Set()).get(agent)!;
   set.add(f);
@@ -93,6 +96,12 @@ export function permitsOf(agent: string, now = Date.now()): Permit[] {
     if (!h.waiting.size && now - h.polled > SILENT_MS) { held.delete(id); continue; }
     if (!h.decision) out.push(h.shown);
   }
+  return out;
+}
+/** The oldest waiting ask of each agent that has one. */
+export function waitingPermits(now = Date.now()): Record<string, Permit> {
+  const out: Record<string, Permit> = {};
+  for (const agent of new Set([...held.values()].map((h) => h.agent))) { const first = permitsOf(agent, now)[0]; if (first) out[agent] = first; }
   return out;
 }
 /** What the pane of a terminal notice shows now: a dialog, a prompt that cannot be read ("unread"), or none (null). A

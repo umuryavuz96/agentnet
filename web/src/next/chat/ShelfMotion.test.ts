@@ -61,12 +61,15 @@ afterAll(() => {
   for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else delete (globalThis as Record<string, unknown>)[k];
 });
 writeFileSync(join(dir, "stub.ts"), "export default { render: () => null };\nexport const net = { checks: {} };\n");
+// agents/actions loads ui/api and net at import (location, document); Shelf only needs its openTerminal, so it is stubbed too.
+writeFileSync(join(dir, "actions.ts"), "export const openTerminal = (_name: string) => {};\n");
 writeFileSync(join(dir, "sheet.ts"), `import { h } from ${JSON.stringify(Bun.resolveSync("vue", import.meta.dir))};
 export default { render() { return h("div", null, []); } };\n`);
 const file = join(import.meta.dir, "Shelf.vue");
 const compiled = compileScript(parse(readFileSync(file, "utf8"), { filename: file }).descriptor, { id: "t", inlineTemplate: true });
 writeFileSync(join(dir, "Shelf.ts"), compiled.content.replace(/from (["'])([^"']+)\1/g, (_, __, from: string) => {
   const to = from === "vue" ? Bun.resolveSync("vue", import.meta.dir)
+    : from === "../agents/actions" ? join(dir, "actions.ts")
     : from.endsWith("PinSheet.vue") ? join(dir, "sheet.ts")
     : from.endsWith(".vue") || from === "../../net" ? join(dir, "stub.ts")
     : Bun.resolveSync(from, import.meta.dir);

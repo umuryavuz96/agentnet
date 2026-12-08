@@ -1,0 +1,40 @@
+           Claude Code v2.1.339
+ ▐▛███▛█   Haiku 5.5
+▝▜██████▀  Claude Plan 
+ ▝▝   ▝▝   /…/scratchpad/proj
+
+
+❯ /clear
+
+❯ Write a new file notes.md that
+  contains the word hello
+
+⏺ Write(notes.md)
+
+────────────────────────────────────
+ Overwrite file
+ notes.md
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to overwrite notes.md?
+ ❯ 1. Yes
+   2. Yes, and switch to accept
+      edits (auto-approve file
+      edits and common file
+      commands) for this session
+      (shift+tab)
+   3. No
+
+ Tab to amend · Esc to cancel
+
+
+
+
+
+
+
+
+
+

@@ -1,7 +1,7 @@
 // A Claude Code dialog in a tmux pane: how a choice is pressed (launch.ts and permits share it), and how a permission
 // dialog is read. A pane holds any text the session prints, so a permission dialog counts only as the whole bottom of the
-// screen: a rule, its title, the question, numbered choices with one cursor, and "Esc to cancel" as the last line
-// (only the session's name rule may follow it).
+// screen: a rule, its title, the question, numbered choices with one cursor, and a footer with "Esc to cancel" as the
+// last line (only the session's name rule may follow it). A tall dialog starts in the scrollback: capture it too.
 
 export interface Keys { keys: (keys: string[]) => void; pause: () => void }
 /** Move the cursor from choice `from` to `to`, check on screen that it sits there (`cursor` = where it is on the same
@@ -27,14 +27,20 @@ const RULE = /^─{10,}\s*$/;
 /** The rule with the session's name that a named session (`claude -n`) draws under its dialog. */
 const NAME_RULE = /^─{10,} .+ ─+$/;
 const OPTION = /^\s*(❯)?\s*(\d+)\.\s+(\S.*?)\s*$/;
+const QUESTION = /^\s*(Do you want to |Would you like to proceed\?)/;
+/** A tall dialog's own scroll hint, drawn between its choices and the footer. */
+const MORE = /^\s*[↑↓] \d+ more lines?$/;
+/** The key hints under a dialog, parts joined by " · " in any order and set ("Tab to amend · … · Esc to cancel"). */
+const footer = (line: string) => line.trim().split(" · ").includes("Esc to cancel");
 export function parsePermission(text: string): PaneAsk | null {
-  const lines = text.split("\n").map((l) => l.trimEnd());
+  const lines = text.split("\n").map((l) => l.trimEnd()).filter((l) => !MORE.test(l));
   const trim = () => { while (lines.length && !lines.at(-1)) lines.pop(); };
   trim();
   if (NAME_RULE.test(lines.at(-1) ?? "")) { lines.pop(); trim(); }
-  if (!/^\s*Esc to cancel\b/.test(lines.at(-1) ?? "")) return null;
-  const asked = lines.findLastIndex((l) => /^\s*Do you want to /.test(l));
-  const rule = asked < 0 ? -1 : lines.slice(0, asked).findLastIndex((l) => RULE.test(l));
+  if (!footer(lines.at(-1) ?? "")) return null;
+  const asked = lines.findLastIndex((l) => QUESTION.test(l));
+  // the nearest rule with text under it: the plan dialog draws one more rule right above its question
+  const rule = lines.findLastIndex((l, j) => j < asked && RULE.test(l) && lines.slice(j + 1, asked).some((x) => x && !RULE.test(x)));
   if (rule < 0) return null;
   const question: string[] = [], options: PaneAsk["options"] = [];
   let i = asked;
@@ -49,21 +55,21 @@ export function parsePermission(text: string): PaneAsk | null {
     }
   }
   if (lines.slice(i, -1).some(Boolean) || options.length < 2 || options.filter((o) => o.selected).length !== 1) return null;
-  const body = lines.slice(rule + 1, asked).filter((l) => !/^╌+$/.test(l));
+  const body = lines.slice(rule + 1, asked).filter((l) => !/^[╌─]+\s*$/.test(l));
   const title = body.findIndex(Boolean);
   if (title < 0) return null;
   const detail = body.slice(title + 1).map((l) => l.replace(/^ (│ )?/, "")).join("\n")
     .replace(/^Tip: auto mode [\s\S]*?\bbelow$/m, "") // it points at the mode switch, which the chat does not offer
     .replace(/\n{3,}/g, "\n\n").trim();
-  const q = question.join(" "), name = body[title]!.trim();
+  const q = question.join(" "), name = body[title]!.trim().replace(/\s{2,}ctrl\+x r to report unwanted prompt$/, "");
   return { title: name, detail, question: q, options, hash: Bun.hash(JSON.stringify([name, detail, q, options.map((o) => o.label)])).toString(36) };
 }
 
 /** A prompt still waits at the bottom of the screen, read or not. */
-export const promptUp = (text: string) => text.split("\n").filter((l) => l.trim()).slice(-3).some((l) => /^\s*Esc to cancel\b/.test(l));
+export const promptUp = (text: string) => text.split("\n").filter((l) => l.trim()).slice(-3).some(footer);
 
 /** Choices that switch the permission mode. The chat never offers one (as with the hook's own prompts, permits.ts). */
-export const switchesMode = (label: string) => /auto mode|accept edits|allow all edits|bypass permissions|\(shift\+tab\)/i.test(label);
+export const switchesMode = (label: string) => /auto mode|accept edits|allow all edits|bypass permissions|shift\+tab/i.test(label);
 
 /** Press choice `n` (from 0) of the dialog `hash` names, if the pane still shows it. "" = pressed; else why not. */
 export function pressPermission(hash: string, n: number, d: Keys & { capture: () => string }): string {

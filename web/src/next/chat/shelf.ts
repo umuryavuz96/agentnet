@@ -49,6 +49,9 @@ export function jobPin(job: Job | null, asks: number, working: boolean, ownerAt:
 /** A permission prompt of the session, as the server sends it (src/net/permits.ts). */
 export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: { id: string; label: string }[]; terminal?: true; pane?: true; ask?: string; since: number }
 
+/** A terminal prompt whose choices are not read: it holds no answer but a No. The card says so and opens the terminal. */
+export const choicesUnread = (p: Pick<Permit, "terminal" | "options">): boolean => !!p.terminal && p.options.every((o) => /^no\b/i.test(o.label));
+
 export type Pin =
   | { key: string; kind: "permit"; permit: Permit }
   | { key: string; kind: "ask"; ask: Check }

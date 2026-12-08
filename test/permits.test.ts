@@ -256,6 +256,14 @@ describe("a terminal prompt read from the pane is answered in the chat", () => {
     card(t + 63_000);
     expect(card(t + 63_000 + GONE_AFTER_MS)).toBeUndefined(); // read once: it still ends with its prompt
   });
+  test("a tall dialog starts in the scrollback, so the pane is read with it", async () => {
+    await raise();
+    const full = dialog("v339-write-tall-scroll"), asked: string[][] = [];
+    const run = (a: string[]) => { asked.push(a); return { code: 0, out: a[0] !== "capture-pane" ? "" : a.includes("-S") ? full : dialog("v339-write-tall") }; };
+    lookAtPane("pm-1", { tmux: { run } }, Date.now());
+    expect(asked.some((a) => a[0] === "capture-pane" && a.includes("-S"))).toBe(true);
+    expect(p.permitsOf("pm-1")[0]!.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+  });
   test("an agent without a tmux session keeps the notice", async () => {
     await raise();
     lookAtPane("pm-1", { tmux: { run: () => ({ code: 1, out: "" }) } }, Date.now());
