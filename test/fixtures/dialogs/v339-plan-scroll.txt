@@ -1,0 +1,35 @@
+⏺ Updated plan
+  ⎿  /plan to preview
+
+────────────────────────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Plan: Add a one-line README
+
+ Context
+
+ The project at /private/tmp/claude-501/s/825980644384/scratchpad/proj has no
+ README. Add a minimal one containing a single line.
+
+ Steps
+
+ 1. Create README.md in the project root with one line: a title/description
+    (e.g. # proj).
+
+ Verification
+
+ - Confirm README.md exists and contains exactly one line (wc -l README.md).
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ↑ 8 more lines
+ ctrl+g to edit in Vim · …3b2012-5888-4208-a3b3-1834d504b51e.md · Esc to cancel
+

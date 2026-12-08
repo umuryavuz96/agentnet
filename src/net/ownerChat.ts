@@ -68,7 +68,7 @@ export function pendingOf(name: string): { text: string; nonce: string | null; a
 }
 export const UNKNOWN = "agentnet does not have this message (it restarted before keeping it). The page sends it again.";
 
-const paneText = (pane: string, t: Tmux): string | null => { const r = t.run(["capture-pane", "-p", "-t", pane]); return r.code === 0 ? r.out : null; };
+const paneText = (pane: string, t: Tmux): string | null => { const r = t.run(["capture-pane", "-p", "-S", "-2000", "-t", pane]); return r.code === 0 ? r.out : null; };
 /** Bring an agent's terminal notices up to what its pane shows now. Without a tmux pane they stay as they are. */
 export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now = Date.now()) {
   const notices = permitsOf(name).filter((p) => p.terminal);

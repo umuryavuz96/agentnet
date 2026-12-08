@@ -3,15 +3,17 @@
 // It is never folded: the owner reads what they say yes to. Nothing answers it but a tap here or in the terminal.
 // A `terminal` prompt takes No alone, unless the server read its dialog from the session's tmux pane (`pane`): then a tap
 // presses that choice there. The card follows the pane, so its choices can change under it; why a tap did not go stays.
+// With no choices read, No never stands alone: the card says so and offers the terminal.
 // Its head is the tool's own identity, read through the same functions as the tool row of that call (permitCall): the
 // mark, the action, the connector, and a short form of the input. The dialog's own text folds into "Details".
 import { computed, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Logo from "./Logos/Logo.vue";
-import type { Permit } from "./shelf";
+import { choicesUnread, type Permit } from "./shelf";
 import { connectorOf, permitCall, permitSummary, rowName, toolIcon } from "./toolText";
 
-const props = defineProps<{ permit: Permit; /** resolves to why it did not go through, "" when it did */ answer: (option: string) => Promise<string> }>();
+const props = defineProps<{ permit: Permit; /** resolves to why it did not go through, "" when it did */ answer: (option: string) => Promise<string>; openTerminal: () => void }>();
+const unread = computed(() => choicesUnread(props.permit));
 const sent = ref(""), error = ref("");
 async function tap(option: string) {
   if (sent.value) return;
@@ -51,11 +53,12 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
     </template>
     <p v-if="permit.clipped" class="why">Only the start is shown. The terminal has the whole call.</p>
     <p v-if="permit.reason" class="why">{{ permit.reason }}</p>
-    <p v-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
-    <p v-else-if="permit.terminal" class="why">Only this session's terminal can allow this. No presses Esc there.</p>
+    <p v-if="unread" class="why">agentnet cannot read the choices of this prompt. Answer it in the terminal. No presses Esc there.</p>
+    <p v-else-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
     <div class="all" role="group" :aria-label="question">
       <span class="ask">{{ question }}</span>
-      <button v-for="(o, n) in permit.options" :key="o.id" type="button" class="opt" :class="{ first: n === 0 }" :disabled="!!sent" :aria-busy="sent === o.id" :title="o.label" @click="tap(o.id)">{{ o.label }}</button>
+      <button v-if="unread" type="button" class="opt first" @click="openTerminal">Open terminal</button>
+      <button v-for="(o, n) in permit.options" :key="o.id" type="button" class="opt" :class="{ first: n === 0 && !unread }" :disabled="!!sent" :aria-busy="sent === o.id" :title="o.label" @click="tap(o.id)">{{ o.label }}</button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
   </section>
