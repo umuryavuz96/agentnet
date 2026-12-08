@@ -90,6 +90,9 @@
 [data-sidekick] .sk-bn.go{background:color-mix(in srgb,var(--ink) 26%,transparent)}
 [data-sidekick] .sk-bn:hover{background:color-mix(in srgb,var(--ink) 20%,transparent)}
 [data-sidekick] .sk-bn.go:hover{background:color-mix(in srgb,var(--ink) 36%,transparent)}
+/* the board's primary: solid ink. It stands after .sk-bn:hover, so a disabled one stays ink */
+[data-sidekick] .sk-bn.pri{background:var(--ink);color:var(--bg)}
+[data-sidekick] .sk-bn.pri:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 88%,var(--bg))}
 [data-sidekick] .sk-bn:active{transform:scale(.97)}
 [data-sidekick] .sk-bn:disabled{opacity:.5;cursor:default;transform:none}
 [data-sidekick] .sk-bn:focus-visible{outline:2px solid var(--sel);outline-offset:2px}

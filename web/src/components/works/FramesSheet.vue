@@ -62,7 +62,7 @@ async function send() {
       </section>
     </div>
     <div class="fsh-acts">
-      <button type="button" class="sk-bn go fsh-go" :disabled="sending || (!change.add.length && !change.remove.length)" @click="send">{{ change.button }}</button>
+      <button type="button" class="sk-bn pri fsh-go" :disabled="sending || (!change.add.length && !change.remove.length)" @click="send">{{ change.button }}</button>
       <button type="button" class="sk-bn" @click="emit('back')">Cancel</button>
       <span class="fsh-sum" aria-live="polite">{{ change.line }}</span>
     </div>
