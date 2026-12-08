@@ -185,11 +185,12 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 .sh-enter-from,.sh-leave-to{transform:translateY(100%);opacity:0}
 /* The page box spans the whole window in both states and only its left inset makes room for the fixed sidebar, so the
    fold transition slides the old and new picture from the same origin. Folded, the Agents map also runs to the window's
-   left edge under the floating icons, so nothing is cut beside them; its own fit and bottom strip keep clear (--bleed). */
+   left edge under the floating icons, so nothing is cut beside them; its own fit and bottom strip keep clear (--bleed). A page part takes that reach away with
+   --map-bleed:0px (ChatDock.vue). */
 @media (min-width:761px){
   .shell:not(.embed) > .body{padding-left:320px}
   .shell.folded:not(.embed) > .body{padding-left:80px}
-  .shell.folded .body :deep(.fm),.shell.folded .body :deep(.o3){--bleed:80px;margin-left:-80px;border-color:transparent;border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+  .shell.folded .body :deep(.fm),.shell.folded .body :deep(.o3){--bleed:var(--map-bleed,80px);margin-left:calc(-1 * var(--map-bleed,80px));border-color:transparent;border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
   /* the 2D canvas takes the page's own colour there: no edge runs under or beside the icons */
   .shell.folded .body :deep(.fm){--cv:var(--bg);background:var(--bg)}
   .folded .body :deep(.anv){overflow-clip-margin:80px !important}
