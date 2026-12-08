@@ -12,3 +12,7 @@ docs/UPDATE-SPEC.md
 docs/plans/hierarchy-2026-12-06.md
 docs/plans/lead-layer-spec-2026-12-06.md
 docs/plans/work-id-spec-2026-12-06.md
+docs/plans/G727-fix2.md
+docs/plans/G727-tickets-close.md
+docs/plans/reader-worker-spec-2026-12-07.md
+docs/plans/update-window-spec-2026-12-07.md
