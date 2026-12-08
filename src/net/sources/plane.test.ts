@@ -13,7 +13,7 @@ const was = process.env.AGENTNET_PLANE_ENV;
 process.env.AGENTNET_PLANE_ENV = envFile;
 
 const { itemOf } = await import("../../../plugin/hooks/links");
-const { parseLink } = await import("../../../plugin/hooks/providers");
+const { parseLink, setSiteHosts, setSiteKeys } = await import("../../../plugin/hooks/providers");
 await import("../routes"); // first of the net modules, as the other tests do: no import cycle
 const lc = await import("../linkCards");
 const oc = await import("../ownerChat");
@@ -47,7 +47,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   if (path === "issues/ABC-500/") return new Response("no", { status: 500 });
   return path in answers ? Response.json(answers[path]) : new Response("no", { status: 404 });
 }) as typeof fetch;
-afterAll(() => { globalThis.fetch = real; if (was === undefined) delete process.env.AGENTNET_PLANE_ENV; else process.env.AGENTNET_PLANE_ENV = was; });
+// the sites this file read live in module memory: later files of the same run must not see them
+afterAll(() => { lc.linksReset(); setSiteHosts([]); setSiteKeys({}); globalThis.fetch = real; if (was === undefined) delete process.env.AGENTNET_PLANE_ENV; else process.env.AGENTNET_PLANE_ENV = was; });
 beforeEach(() => { lc.linksReset(); asked.length = 0; });
 
 describe("a self-hosted tracker", () => {
