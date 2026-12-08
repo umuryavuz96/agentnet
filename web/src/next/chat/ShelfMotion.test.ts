@@ -120,14 +120,8 @@ describe("the shelf's pins", () => {
 });
 
 describe("the chat's first draw (G807)", () => {
-  test("the message list and the shelf draw in the same flush, with a late job look in it", async () => {
-    // net.ts takes `document` once and one test process shares it between files: the page runs in a process of its own
-    if (!process.env.FIRST_DRAW_PAGE) {
-      const run = Bun.spawnSync([process.execPath, "test", "./ShelfMotion.test.ts", "-t", "first draw"], { cwd: import.meta.dir, env: { ...process.env, FIRST_DRAW_PAGE: "1" } });
-      expect(run.exitCode, run.stderr.toString()).toBe(0);
-      expect(run.stderr.toString()).toContain("1 pass");
-      return;
-    }
+  /** One page from its mount to its first answer: what it drew, in each flush. `pending` is the reset's `jobsPending`. */
+  async function firstDraw(pending: boolean | undefined) {
     class FakeES {
       static last: FakeES;
       static CLOSED = 2;
@@ -166,15 +160,42 @@ describe("the chat's first draw (G807)", () => {
     await settle();
     await step("hello", { cid: "c1", seq: 1, agents: { "a#1": { name: "a", gen: 1, life: "live", state: "working", bg: [running("bg:old")] } }, messages: [], checks: [], closed: [], director: "root" });
     const feed = (event: string, data: unknown) => step("feed", { agent: "a", event, data, seq: 1, prev: 1 });
-    await feed("reset", { chat: "s1", items: [{ id: "i1", ts: 1, kind: "assistant", text: "hi" }], pending: [] });
-    await feed("job", { id: "bg:late", label: "late", startedAt: 0, state: "running", exit: null, endedAt: null });
+    const late = () => feed("job", { id: "bg:late", label: "late", startedAt: 0, state: "running", exit: null, endedAt: null });
+    if (pending === false) await late(); // the look answered: its events come before the reset
+    await feed("reset", { chat: "s1", items: [{ id: "i1", ts: 1, kind: "assistant", text: "hi" }], pending: [], ...(pending === undefined ? {} : { jobsPending: pending }) });
+    const atReset = [...drawn];
+    if (pending !== false) await late();
     const early = chat.fed.value;
     await new Promise((r) => setTimeout(r, BOOT_MS + 30));
     await settle();
     see();
-    expect(drawn).toEqual(["0 rows, 0 pins", "1 rows, 2 pins"]);
-    expect(early).toBe(false); // not "empty" while it waits
-    expect(chat.fed.value).toBe(true);
+    const fed = chat.fed.value;
     app.unmount();
+    return { atReset, drawn, early, fed };
+  }
+  /** net.ts takes `document` once and one test process shares it between files: each page runs in a process of its own. */
+  function page(title: string, pending: boolean | undefined, check: (r: Awaited<ReturnType<typeof firstDraw>>) => void) {
+    test(title, async () => {
+      if (!process.env.FIRST_DRAW_PAGE) {
+        const run = Bun.spawnSync([process.execPath, "test", "./ShelfMotion.test.ts", "-t", title], { cwd: import.meta.dir, env: { ...process.env, FIRST_DRAW_PAGE: "1" } });
+        expect(run.exitCode, run.stderr.toString()).toBe(0);
+        expect(run.stderr.toString()).toContain("1 pass");
+        return;
+      }
+      check(await firstDraw(pending));
+    });
+  }
+  const waited = (r: Awaited<ReturnType<typeof firstDraw>>) => {
+    expect(r.atReset).toEqual(["0 rows, 0 pins"]);
+    expect(r.drawn).toEqual(["0 rows, 0 pins", "1 rows, 2 pins"]);
+    expect(r.early).toBe(false); // not "empty" while it waits
+    expect(r.fed).toBe(true);
+  };
+  page("a pending job look: one flush, BOOT_MS after the reset, with the late job in it", true, waited);
+  page("a service that does not say: it waits as for a pending look", undefined, waited);
+  page("no pending job look: rows and pins come in the reset's flush, G819", false, (r) => {
+    expect(r.atReset).toEqual(["0 rows, 0 pins", "1 rows, 2 pins"]);
+    expect(r.drawn).toEqual(r.atReset);
+    expect(r.fed).toBe(true);
   });
 });

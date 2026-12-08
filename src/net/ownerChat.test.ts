@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ const wn = await import("./windows");
 const op = await import("./ownerPlugin");
 const lv = await import("./liveness");
 const { projectDir, sent } = await import("./feed");
+const { JobFeed, LOOK_WAIT_MS } = await import("./jobtail");
 
 const calls: string[][] = [], sessions = new Set<string>(["agentnet-oc-1"]);
 const tmux: import("./windows").Tmux = { run: (a) => {
@@ -165,6 +166,22 @@ describe("GET /feed", () => {
     console.log(`new transcript line reached the stream in ${(performance.now() - t0).toFixed(1)} ms (tick 60 s)`);
     await reader.cancel();
   }, 10_000); // this test only: 3 s for the reset plus 5 s for the line
+});
+
+describe("the reset says if a job look is pending (G819)", () => {
+  /** The data of the first `reset` frame, with the job look answering after `ms`. */
+  const reset = async (ms: number) => {
+    const look = spyOn(JobFeed.prototype, "look").mockImplementation(async () => { await Bun.sleep(ms); return []; });
+    try {
+      const res = await app.request("/api/v1/agentnet/agents/oc-1/feed");
+      const reader = res.body!.getReader(), dec = new TextDecoder(); let buf = "", m: RegExpMatchArray | null = null;
+      while (!(m = buf.match(/event: reset\ndata: (.*)\n/))) { const { value, done } = await reader.read(); if (done) break; buf += dec.decode(value); }
+      await reader.cancel();
+      return JSON.parse(m![1]!) as { jobsPending?: boolean };
+    } finally { look.mockRestore(); }
+  };
+  test("false when the look answered within LOOK_WAIT_MS", async () => { expect((await reset(0)).jobsPending).toBe(false); });
+  test("true when it did not", async () => { expect((await reset(LOOK_WAIT_MS + 200)).jobsPending).toBe(true); });
 });
 
 describe("the feed as a panel stream topic (G549)", () => {

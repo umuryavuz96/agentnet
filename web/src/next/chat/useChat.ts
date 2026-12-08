@@ -23,8 +23,8 @@ import { answeredList, askedQuestions, isGone, openQuestions, pillSince, rowOf, 
 export interface Pic { id: string; src: string; path?: string; error?: string }
 export type OwnerRow = Extract<Row, { type: "owner" }>;
 const PAGE = 200, STOP_WAIT = 350;
-/** The chat draws this long after the service's first answer, so a pin source that answers late (a slow job look) is in
- *  the same first picture: a pin that joins a drawn chat moves the messages and the older sheets (G807). */
+/** While a job look is pending (`reset.jobsPending`, or a service that does not say), the chat draws this long after the
+ *  service's first answer, so a pin source that answers late is in the same first picture: a pin that joins a drawn chat moves the messages and the older sheets (G807). */
 export const BOOT_MS = 250;
 
 /** Works on plain http too, where crypto.randomUUID is missing. */
@@ -45,7 +45,7 @@ export function useChat(name: string) {
   const waits = shallowRef(new Set<string>()); // sends held until the agent's plugin connects
   /** The one gate of the first draw: the message list, the questions and the shelf show nothing before it, then all draw in one flush. */
   const loaded = ref(false);
-  /** The service has answered with the chat (a `reset`). `loaded` turns true BOOT_MS after that, or after 3 s with no answer, so the list never hangs; only `fed` says the chat is empty. */
+  /** The service has answered with the chat (a `reset`). `loaded` turns true with it, or BOOT_MS later while a job look is pending, or after 3 s with no answer, so the list never hangs; only `fed` says the chat is empty. */
   const got = ref(false), fed = computed(() => loaded.value && got.value);
   let boot: ReturnType<typeof setTimeout> | undefined;
   const older = ref<"idle" | "busy" | "none">("idle");
@@ -73,11 +73,12 @@ export function useChat(name: string) {
   const kept = shallowRef<Answered[]>([]), mine = shallowRef<Answered[]>([]);
   const on: Record<string, (data: unknown) => void> = {
     reset: (data) => {
-      const d = data as { chat: string | null; items: FeedItem[]; pending: FeedItem[] };
+      const d = data as { chat: string | null; items: FeedItem[]; pending: FeedItem[]; jobsPending?: boolean };
       putLinks(d.items); // before the items show, so their chips are filled at once
       const v = resetChat({ chat, items: items.value, local: local.value }, d);
       chat = v.chat; items.value = v.items; local.value = v.local; serverPending.value = d.pending; got.value = true;
-      boot ??= setTimeout(() => { loaded.value = true; }, BOOT_MS);
+      if (d.jobsPending === false) loaded.value = true; // the job events came before this reset
+      else boot ??= setTimeout(() => { loaded.value = true; }, BOOT_MS);
       if (v.fresh) older.value = "idle";
     },
     items: (data) => { const m = new Map(items.value), got = data as FeedItem[]; putLinks(got); for (const i of got) m.set(i.id, i); items.value = m; },
