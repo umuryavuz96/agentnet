@@ -28,7 +28,7 @@ import {
 import { workById } from "./store";
 import { markPicture } from "./vision";
 
-/** A frame opened after this long is read from its source again (plan 3.3). */
+/** The least time between two reads for a frame that still has no stored picture. */
 export const RECHECK_MS = 10 * 60_000;
 const checked = new Map<number, number>(); // picture id -> last source read
 
@@ -143,7 +143,8 @@ export function picturesRoutes(api: Hono<Env>) {
   api.get(`${P}/:pid{[0-9]+}`, async (c) => {
     const p = pic(c);
     if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
-    if (Date.now() - (checked.get(p.id) ?? 0) > RECHECK_MS) await recheck(p.workId, p.id);
+    // a stored picture is drawn as it is (AGENT-996): only "compare again" reads the source for it
+    if (!latestVersion(p.id)?.file && Date.now() - (checked.get(p.id) ?? 0) > RECHECK_MS) await recheck(p.workId, p.id);
     return c.json(panelFrame(p.workId, p.id));
   });
 

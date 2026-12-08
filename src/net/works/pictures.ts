@@ -102,7 +102,29 @@ const setBase = (pid: number, vid: string) => db().run("INSERT INTO work_picture
 /** A new latest version: the marks on screen stay those of `prev`, unless an older base already waits for the owner. */
 const keepBase = (pid: number, prev: string) => db().run("INSERT OR IGNORE INTO work_picture_base (picture_id, version_id) VALUES (?, ?)", [pid, prev]);
 
-/** Stores what a source read for one frame. A version that is already the latest changes nothing; a new one writes the picture,
+/** Writes a version's picture and its thumbnails; null when the bytes are not a picture. */
+function writePicture(d: string, vid: string, image: Uint8Array | null, raster: ReturnType<typeof decodePng>): string | null {
+  const kind = image ? sniff(image) : null;
+  if (!image || !kind) return null;
+  mkdirSync(d, { recursive: true });
+  const file = join(d, `${vid}.${kind}`);
+  writeFileSync(file, image, { mode: 0o600 });
+  if (raster) for (const tw of THUMB_WIDTHS) writeFileSync(join(d, `${vid}.w${tw}.png`), encodePng(resizePng(raster, tw)), { mode: 0o600 });
+  return file;
+}
+
+/** A version stored without a picture takes the one a later read gives; its tree boxes are scaled to it. */
+function fillPicture(v: Version, c: FrameContent): Version {
+  const raster = c.image ? decodePng(c.image) : null;
+  const file = v.file ? null : writePicture(folder(v.pictureId), v.id, c.image, raster);
+  if (!file) return v;
+  const w = raster?.w ?? v.w, h = raster?.h ?? v.h;
+  db().run("UPDATE work_picture_versions SET file = ?, w = ?, h = ? WHERE picture_id = ? AND version_id = ?", [file, w, h, v.pictureId, v.id]);
+  if (c.tree) writeBoxes(v.pictureId, v.id, keepOwner(boxesOf(v.pictureId, v.id), treeToBoxes(c.tree, { w, h }, String(v.pictureId))));
+  return versionOf(v.pictureId, v.id)!;
+}
+
+/** Stores what a source read for one frame. A version that is already the latest changes nothing (but takes a picture it lacked); a new one writes the picture,
  *  its thumbnails, the tree and the boxes, and keeps the owner's boxes of the version before. */
 export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } = {}): { picture: Picture; version: Version; isNew: boolean } {
   ensureSchema();
@@ -113,7 +135,7 @@ export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } =
   const picture = picOf(db().query("SELECT * FROM work_pictures WHERE work_id = ? AND source = ? AND source_id = ? AND role = ?").get(f.workId, f.source, f.sourceId, role) as PicRow);
   const vid = c.tree ? treeHash(c.tree) : createHash("sha256").update(c.image ?? new Uint8Array()).digest("hex").slice(0, 16);
   const prev = latestVersion(picture.id);
-  if (prev?.id === vid) return { picture, version: prev, isNew: false };
+  if (prev?.id === vid) return { picture, version: fillPicture(prev, c), isNew: false };
   const old = versionOf(picture.id, vid);
   if (old) { // back to a version seen before: make it the latest again
     if (prev) keepBase(picture.id, prev.id);
@@ -124,13 +146,7 @@ export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } =
   mkdirSync(d, { recursive: true });
   const raster = c.image ? decodePng(c.image) : null;
   const w = raster?.w ?? c.tree?.w ?? 0, h = raster?.h ?? c.tree?.h ?? 0;
-  let file: string | null = null;
-  const kind = c.image ? sniff(c.image) : null;
-  if (c.image && kind) {
-    file = join(d, `${vid}.${kind}`);
-    writeFileSync(file, c.image, { mode: 0o600 });
-    if (raster) for (const tw of THUMB_WIDTHS) writeFileSync(join(d, `${vid}.w${tw}.png`), encodePng(resizePng(raster, tw)), { mode: 0o600 });
-  }
+  const file = writePicture(d, vid, c.image, raster);
   let treeFile: string | null = null;
   if (c.tree) { treeFile = join(d, `${vid}.tree.json`); writeFileSync(treeFile, JSON.stringify(c.tree), { mode: 0o600 }); }
   const before = prev ? boxesOf(picture.id, prev.id) : [];
