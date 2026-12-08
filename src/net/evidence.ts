@@ -8,13 +8,15 @@ import { findSha, gitPass, realPath, type Git } from "./artifacts/kinds";
 import { EVIDENCE_KINDS, type Evidence, type EvidenceKind } from "./jobs";
 
 export const EVIDENCE_HELP = 'evidence is a list of "kind: value": commit: <hash> | file: <path> | check: <the PASS line> | shot: <path> | msg: <message id> | none: <why there is no proof> | expected: <the failure this step meant to show>';
-/** "commit: abc123" or {kind, value} to kind and value. Error text when a line has no known kind or no value. */
+/** A bare template slot such as "<PASS line>" or "<hash>": the brief template text, not a proof. */
+const PLACEHOLDER = /^<[^<>]*>$/;
+/** "commit: abc123" or {kind, value} to kind and value. Error text when a line has no known kind, no value or a template placeholder. */
 export function parseEvidence(x: unknown): { kind: EvidenceKind; value: string }[] | { error: string } {
   const list = Array.isArray(x) ? x : x == null || x === "" ? [] : [x], out: { kind: EvidenceKind; value: string }[] = [];
   for (const it of list.slice(0, 6)) {
     const o = it && typeof it === "object" ? it as { kind?: unknown; value?: unknown } : null, m = o ? null : /^\s*([a-z]+)\s*[:=]\s*([\s\S]+)$/i.exec(String(it));
     const kind = String(o ? o.kind : m?.[1] ?? "").toLowerCase() as EvidenceKind, value = String(o ? o.value ?? "" : m?.[2] ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-    if (!EVIDENCE_KINDS.includes(kind) || !value) return { error: `agentnet: "${String(o ? JSON.stringify(it) : it).slice(0, 80)}" is not evidence. ${EVIDENCE_HELP}.` };
+    if (!EVIDENCE_KINDS.includes(kind) || !value || PLACEHOLDER.test(value)) return { error: `agentnet: "${String(o ? JSON.stringify(it) : it).slice(0, 80)}" is not evidence. ${EVIDENCE_HELP}.` };
     out.push({ kind, value });
   }
   return out;
