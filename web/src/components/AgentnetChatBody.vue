@@ -6,7 +6,7 @@
 // A `ui-html` fence runs as live UI in a sandboxed frame (ChatSandbox.vue).
 // With `fold`, a body taller than about 16 lines folds to about 12 with "Show more". Fenced code has a Copy button (works on
 // plain http too). The parent owns the open state so it survives re-renders.
-import { computed, h, onBeforeUnmount, onMounted, onUpdated, ref, render } from "vue";
+import { computed, h, onBeforeUnmount, onMounted, onUpdated, ref, render, useId } from "vue";
 import Icon from "../ui/Icon.vue";
 import ChatBlock from "./ChatBlock.vue";
 import FocusView from "./chat/FocusView.vue";
@@ -21,6 +21,7 @@ import { linkMetaOf, linkVersion, wantLink } from "../linkStore";
 import { checkFileChips } from "../chatMarkers";
 import { fileUrl } from "./chat/fileApi";
 import { copy } from "../ui/copy";
+import { toggleFold, vMdFolds } from "../mdFolds";
 import { parsePathRef, REVIEW_QID, splitBlocks, type Segment } from "../chatBlocks";
 
 const props = defineProps<{ text: string; open: boolean; fold?: boolean; blocks?: boolean; answer?: string | null; canSend?: boolean; /** who wrote it: named on a live-UI frame */ from?: string; /** the ticket addresses the conversation knows up to this text; else the text's own */ keys?: KeyMap; /** the reply's feed item id: its questions then take a tapped answer */ item?: string; /** the questions answered by a tap: question id -> answer */ tapped?: Record<string, string> }>();
@@ -59,6 +60,7 @@ function fullRow(blocks: { type: string }[]): boolean[] {
 const inner = ref<HTMLElement | null>(null);
 const full = ref(0);
 const long = computed(() => !!props.fold && full.value > FOLD + SLACK);
+const clipId = useId();
 let ro: ResizeObserver | null = null;
 // A path in the text is plain code until the service finds the file (recent working folders, project, home) (chatMarkers.ts checkFileChips).
 const probe = (path: string) => fetch(fileUrl(props.from!, path) + "&lines=1&probe=1").then((r) => (r.ok ? r.json() : null)).then((j) => (j?.found && typeof j.path === "string" ? (j.path as string) : null));
@@ -96,14 +98,7 @@ async function onClick(e: MouseEvent) {
   const chip = t.closest<HTMLElement>("[data-path]"), ref0 = !chip ? null : chip.dataset.dir !== undefined ? { path: chip.title.replace(/(?<=.)\/$/, ""), dir: true } : parsePathRef(chip.dataset.path ?? "");
   if (chip && ref0 && props.from) { const r = chip.getBoundingClientRect(); focus.value = { ...ref0, origin: { x: r.left, y: r.top, w: r.width, h: r.height } }; return; }
   const more = t.closest<HTMLButtonElement>(".md-more");
-  if (more) {
-    const box = more.closest(".md-code");
-    const n = box?.querySelectorAll(".cx-ln").length ?? 0;
-    const open = box?.classList.toggle("open");
-    const label = more.querySelector("span");
-    if (label) label.textContent = open ? "Show less" : `Show all ${n} lines`;
-    return;
-  }
+  if (more) { toggleFold(more); return; }
   const b = t.closest<HTMLButtonElement>(".md-copy");
   if (!b) return;
   const code = b.closest(".md-code")?.querySelector("code")?.textContent ?? "";
@@ -117,11 +112,11 @@ async function onClick(e: MouseEvent) {
 
 <template>
   <div :class="['cb', { long, open }]">
-    <div class="cb-clip" :style="long ? { maxHeight: (open ? full : FOLD) + 'px' } : undefined">
+    <div class="cb-clip" :id="clipId" :style="long ? { maxHeight: (open ? full : FOLD) + 'px' } : undefined">
       <div ref="inner" class="cb-parts" @click="onClick">
         <template v-for="(p, i) in parts" :key="i">
           <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-          <div v-if="p.kind === 'md'" class="ac-md" v-html="renderMd(p.text, mentionNames, known, links)" />
+          <div v-if="p.kind === 'md'" v-md-folds class="ac-md" v-html="renderMd(p.text, mentionNames, known, links)" />
           <ChatSandbox v-else-if="p.kind === 'html'" :html="p.html" :answer="answer" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" />
           <div v-else class="cb-ui">
             <ChatBlock v-for="(b, j) in p.blocks" :key="i + ':' + j" :keys="known" :class="{ 'cb-full': fullRow(p.blocks)[j] }" :block="b" :answer="answer" :qid="item ? qids.get(b) : undefined" :tapped="tapped?.[qids.get(b) ?? '']" @answer="(q, s) => emit('answer', q, s)" :can-send="canSend" :from="from" @pick="(t) => emit('pick', t)" @edit="(t) => emit('edit', t)" />
@@ -130,7 +125,7 @@ async function onClick(e: MouseEvent) {
       </div>
     </div>
     <FocusView v-if="focus" :path="focus.path" :lines="focus.lines" :dir="focus.dir" :from="from" :origin="focus.origin" @close="focus = null" />
-    <button v-if="long" type="button" class="cb-more" :aria-expanded="open" @click="emit('toggle')">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="14" /></button>
+    <button v-if="long" type="button" class="cb-more" :aria-expanded="open" :aria-controls="clipId" @click="emit('toggle')">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="14" /></button>
   </div>
 </template>
 

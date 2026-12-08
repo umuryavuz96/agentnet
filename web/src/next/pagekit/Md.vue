@@ -3,6 +3,7 @@
 // Code blocks copy and unfold as in the chat.
 import { computed } from "vue";
 import { renderMd } from "../../md";
+import { toggleFold, vMdFolds } from "../../mdFolds";
 import "../../components/chat/chatText.css";
 import "../chat/Logos/logoSheetInstall";
 
@@ -12,11 +13,7 @@ async function click(e: MouseEvent) {
   const t = e.target as HTMLElement, box = t.closest(".md-code");
   if (!box) return;
   const more = t.closest(".md-more");
-  if (more) {
-    const label = more.querySelector("span");
-    if (label) label.textContent = box.classList.toggle("open") ? "Show less" : `Show all ${box.querySelectorAll(".cx-ln").length} lines`;
-    return;
-  }
+  if (more) { toggleFold(more); return; }
   const b = t.closest(".md-copy"), label = b?.querySelector("span");
   if (!label) return;
   try { await navigator.clipboard.writeText(box.querySelector("code")?.textContent ?? ""); label.textContent = "Copied"; } catch { label.textContent = "Copy failed"; }
@@ -26,7 +23,7 @@ async function click(e: MouseEvent) {
 
 <template>
   <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-  <div class="pmd" @click="click" v-html="html" />
+  <div v-md-folds class="pmd" @click="click" v-html="html" />
 </template>
 
 <style scoped>
