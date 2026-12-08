@@ -96,7 +96,7 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 </script>
 
 <template>
-  <div :class="['pv', { fill: level === 'frames' }]" data-tiles tabindex="-1" aria-label="Design" @paste="paste">
+  <div :class="['pv', { fill: level === 'frames' || level === 'frame' }]" data-tiles tabindex="-1" aria-label="Design" @paste="paste">
     <input ref="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="chosen" />
     <Transition name="pv-fade" mode="out-in">
       <div v-if="level === 'load'" key="load" class="sk-grid" aria-busy="true" aria-label="Loading">
@@ -160,10 +160,10 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 
 <style scoped>
 .pv{display:grid;min-width:0;outline:none}
-/* the Flow map and the Pages layout fill the panel down to its footer, and scroll inside */
+/* the Flow map, the Pages layout and one frame's columns fill the panel down to its footer, and scroll inside */
 .pv.fill{grid-template-rows:minmax(0,1fr);min-height:0}
 .pv.fill > .sk-grid{display:flex;flex-direction:column;min-height:0}
-.pv.fill > .sk-grid > :not(.flm,.pgm){flex:none}
+.pv.fill > .sk-grid > :not(.flm,.pgm,.pf-two){flex:none}
 .pv-bar{grid-column:1 / -1;display:flex;align-items:center;gap:8px;min-width:0}
 .pv-bar .sk-seg button{padding:0 16px}
 .pv-addf{margin-left:auto}

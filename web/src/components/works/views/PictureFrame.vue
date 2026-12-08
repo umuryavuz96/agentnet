@@ -7,6 +7,7 @@
 // to its parent. Tab moves through the boxes in reading order, Enter opens the row. Right-click refers in chat or corrects
 // a box; dragging a rectangle refers to that area or adds it as an element. No per cent before a compare (job 4).
 // A frame with links (the owner's Level 2 board) tags each linking box with its target's number and lists them under "Goes to".
+// The view fills the panel: the picture stays in view and only the list beside it scrolls.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
@@ -52,6 +53,8 @@ const src = (u: string) => url(u.replace(/^\//, ""));
 const goes = computed(() => (f.value ? goRows(f.value.links, f.value.boxes, f.value.picture.name) : []));
 const tags = computed(() => { const m = new Map<string, typeof goes.value>(); for (const g of goes.value) if (g.box) m.set(g.box, [...(m.get(g.box) ?? []), g]); return m; });
 const showTags = ref(true);
+// a link of the whole frame draws no tag: with no tagged box there is nothing to hide
+const tagged = computed(() => live.value.some((b) => tags.value.has(b.key)));
 
 // pointer: hover, select, drag a new area, move or resize a marked box
 const hot = ref<string | null>(null), sel = ref<string | null>(null), fig = ref<HTMLElement | null>(null);
@@ -192,10 +195,10 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
             <button type="button" class="cur" aria-pressed="true">Design</button>
             <button type="button" disabled title="No app screen is paired with this frame yet">App</button>
           </div>
-          <button v-if="goes.length" type="button" :class="['sk-ib pf-lk', { on: showTags }]" :aria-pressed="showTags" aria-label="Show where this frame links to" title="Show where this frame links to" @click="showTags = !showTags"><Icon name="link" :size="15" /></button>
+          <button v-if="tagged" type="button" :class="['sk-ib pf-lk', { on: showTags }]" :aria-pressed="showTags" aria-label="Show where this frame links to" title="Show where this frame links to" @click="showTags = !showTags"><Icon name="link" :size="15" /></button>
         </div>
         <div v-if="!f" class="pf-fig pf-sk" :style="{ aspectRatio: '390 / 844' }" aria-hidden="true" />
-        <div v-else ref="fig" class="pf-fig" :style="{ aspectRatio: `${pic!.w} / ${pic!.h}` }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @pointerleave="hot = drag ? hot : null" @contextmenu.prevent="context">
+        <div v-else ref="fig" class="pf-fig" :style="{ aspectRatio: `${pic!.w} / ${pic!.h}`, '--pf-ratio': pic!.w / pic!.h }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @pointerleave="hot = drag ? hot : null" @contextmenu.prevent="context">
           <img :src="src(f.imageUrl)" :alt="`${f.picture.name}, the picture`" draggable="false" />
           <div ref="ov" class="pf-ov" role="group" :aria-label="`${f.picture.name}: ${elementsLine(live.length)}`">
             <button
@@ -225,6 +228,20 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
             <button type="button" class="sk-bn" :disabled="busy === 'mark'" @click="again('mark')">Mark again</button>
           </div>
         </Tile>
+        <Tile v-if="goes.length" label="Goes to" :count="goes.length">
+          <ul class="pf-rows">
+            <li v-for="(g, n) in goes" :key="n" :class="{ hot: !!g.box && hot === g.box }">
+              <button type="button" class="pf-row pf-gr" :aria-label="g.label" :aria-disabled="g.to === null || undefined" @pointerenter="hot = g.box" @pointerleave="hot = null" @focus="hot = g.box" @blur="hot = null" @click="g.to !== null && emit('open', g.to)">
+                <span class="pf-ar" aria-hidden="true"><Icon :name="g.to === null ? 'arrow-up-right' : 'arrow-right'" :size="12" /></span>
+                <span class="pf-gm">
+                  <span class="pf-src">{{ g.source }}</span>
+                  <span :class="['pf-to', { mut: g.to === null }]"><i v-if="g.number">{{ g.number }}</i>{{ g.target }}</span>
+                </span>
+                <span :class="['pf-st', { mono: g.to !== null }]">{{ g.right }}</span>
+              </button>
+            </li>
+          </ul>
+        </Tile>
         <Tile v-for="g in groups" :key="g.kind" :label="g.label" :count="g.boxes.length" :fold="groups.length > 2 ? 'open' : undefined" :sum="`${g.boxes.length} not compared`" :id="`pf-${pid}-${g.kind}`">
           <template v-if="g.uncertain" #label><span class="pf-unc"><i>?</i>{{ g.uncertain }} uncertain</span></template>
           <ul class="pf-rows">
@@ -238,20 +255,6 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
                 <button type="button" class="sk-bn" @click="patch(b, { right: true })">Box is right</button>
                 <button type="button" class="sk-bn" @click="patch(b, { ignored: true })">Not an element</button>
               </div>
-            </li>
-          </ul>
-        </Tile>
-        <Tile v-if="goes.length" label="Goes to" :count="goes.length">
-          <ul class="pf-rows">
-            <li v-for="(g, n) in goes" :key="n" :class="{ hot: !!g.box && hot === g.box }">
-              <button type="button" class="pf-row pf-gr" :aria-label="g.label" :aria-disabled="g.to === null || undefined" @pointerenter="hot = g.box" @pointerleave="hot = null" @focus="hot = g.box" @blur="hot = null" @click="g.to !== null && emit('open', g.to)">
-                <span class="pf-ar" aria-hidden="true"><Icon :name="g.to === null ? 'arrow-up-right' : 'arrow-right'" :size="12" /></span>
-                <span class="pf-gm">
-                  <span class="pf-src">{{ g.source }}</span>
-                  <span :class="['pf-to', { mut: g.to === null }]"><i v-if="g.number">{{ g.number }}</i>{{ g.target }}</span>
-                </span>
-                <span :class="['pf-st', { mono: g.to !== null }]">{{ g.right }}</span>
-              </button>
             </li>
           </ul>
         </Tile>
@@ -269,7 +272,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 </template>
 
 <style scoped>
-.pf{container-type:inline-size}
+.pf{container:pf / inline-size}
 .pf-nav{display:flex;align-items:center;gap:2px;margin-left:auto}
 .pf-of{font:400 12.5px/16px var(--body);color:var(--muted);white-space:nowrap}
 .pf-all{padding:4px 6px;border:0;border-radius:8px;background:none;cursor:pointer}
@@ -285,12 +288,19 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 @keyframes pf-spin{to{transform:rotate(360deg)}}
 
 .pf-two{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
-@container (max-width:440px){.pf-two{grid-template-columns:minmax(0,1fr)}}
 .pf-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+/* side by side, the two columns take the height that is left: the picture fits it, the list scrolls inside */
+@container pf (min-width:441px){
+  .pf-two{flex:1 1 0;min-height:240px;grid-template-rows:minmax(0,1fr);container-type:size}
+  .pf-side{align-self:stretch;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-radius:var(--sk-r)}
+  .pf-side > *{flex:none}
+  .pf-fig:not(.pf-sk){width:min(100%,calc((100cqh - 46px - 2 * var(--sk-pad)) * var(--pf-ratio)));margin:0 auto}
+}
+@container pf (max-width:440px){.pf-two{grid-template-columns:minmax(0,1fr);padding-bottom:16px}}
 .pf .pf-two > .sk-t,.pf .pf-side > .sk-t,.pf .pf-pair > .sk-t{grid-column:auto}
 .pf-pair{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
 .pf-pair[data-one]{grid-template-columns:minmax(0,1fr)}
-@container (max-width:440px){.pf-pair{grid-template-columns:minmax(0,1fr)}}
+@container pf (max-width:440px){.pf-pair{grid-template-columns:minmax(0,1fr)}}
 .pf-pic{gap:14px}
 .pf-pic .sk-seg button{padding:0 16px}
 .pf-pic .sk-seg button:disabled{opacity:.6;cursor:default;background:none}
@@ -299,7 +309,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-pt .pf-lk{width:28px;height:28px}
 .pf-pt .pf-lk.on{background:color-mix(in srgb,var(--ink) 14%,transparent);color:var(--ink)}
 .pf-fig{position:relative;width:100%;border-radius:12px;overflow:hidden;background:color-mix(in srgb,var(--ink) 8%,transparent);touch-action:none;user-select:none;cursor:crosshair}
-@container (max-width:440px){.pf.tall .pf-fig{max-width:264px;margin:0 auto}}
+@container pf (max-width:440px){.pf.tall .pf-fig{max-width:264px;margin:0 auto}}
 .pf-sk{animation:pf-sk 1.4s ease-in-out infinite}
 @keyframes pf-sk{50%{opacity:.5}}
 .pf-fig img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
