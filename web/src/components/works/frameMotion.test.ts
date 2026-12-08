@@ -10,3 +10,9 @@ test("the column animates only when the same frame loads again", () => {
   expect(src.match(/f\.value = r\b/g)).toHaveLength(1); // every answer goes through the one setter
   expect(src).toContain(`<TransitionGroup :name="moves ? 'pf-mv' : 'pf-now'" :css="moves" tag="div" class="pf-col">`);
 });
+
+// The head slides up into the banner's place. A banner that fades out there draws its text over the head's text.
+test("the leaving banner is not drawn: no fade over the list head", () => {
+  expect(src).toContain(".pf-mv-leave-active{display:none}");
+  expect(src).not.toContain(".pf-mv-leave-to");
+});

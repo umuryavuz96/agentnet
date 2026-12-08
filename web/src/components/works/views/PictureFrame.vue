@@ -302,7 +302,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 
 .pf-two{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
 .pf-col{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;overflow:clip;overflow-clip-margin:4px}
-/* the banner (the board's skf-ban): it fades, and what is under it slides to its new place */
+/* the banner (the board's skf-ban): it fades in and leaves at once, and what is under it slides to its new place */
 .pf-ban{flex:none;display:flex;flex-direction:column;gap:8px;padding:9px 10px 10px;border-radius:7px;background:color-mix(in srgb,var(--pend) 11%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pend) 34%,transparent);font:400 12.5px/18px var(--body)}
 .pf-ban b{font-weight:650}
 .pf-ban div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -311,8 +311,9 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-what:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent)}
 .pf-what:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .pf-mv-enter-active{transition:opacity .18s var(--ease)}
-.pf-mv-leave-active{position:absolute;top:0;left:0;right:0;transition:opacity .1s var(--ease)}
-.pf-mv-enter-from,.pf-mv-leave-to{opacity:0}
+/* no fade out: the head slides up into the banner's place, and the two texts would lie on each other */
+.pf-mv-leave-active{display:none}
+.pf-mv-enter-from{opacity:0}
 .pf-mv-move{transition:transform .18s var(--ease)}
 .pf-side{display:flex;flex-direction:column;gap:8px;min-width:0}
 /* side by side, the two columns take the height that is left: the picture fits it, the row stays and the list scrolls inside */
@@ -410,5 +411,5 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-cr span{flex:none;font-size:12.5px;color:var(--muted)}
 .pf-cr.gone b{color:var(--muted);text-decoration:line-through}
 .pf-cr.out b{color:var(--muted)}
-@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-gos,.pf-rows li,.pf-what,.pf-mv-enter-active,.pf-mv-leave-active,.pf-mv-move{transition:none}}
+@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-gos,.pf-rows li,.pf-what,.pf-mv-enter-active,.pf-mv-move{transition:none}}
 </style>
