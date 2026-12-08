@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 test("the Design tab's frame grid has 4 equal columns", () => {
-  const src = readFileSync(new URL("./PictureView.vue", import.meta.url), "utf8");
-  const rule = src.match(/\.pv-grid\{[^}]*\}/)?.[0] ?? "";
+  const src = readFileSync(new URL("./PagesMap.vue", import.meta.url), "utf8");
+  const rule = src.match(/\.pgm-grid\{[^}]*\}/)?.[0] ?? "";
   expect(rule).toContain("grid-template-columns:repeat(4,minmax(0,1fr))");
 });

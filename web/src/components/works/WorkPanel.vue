@@ -269,6 +269,8 @@ const footLeft = computed(() => {
   if ((shape.value === "draft" || shape.value === "loading") && head.value && draft.value) return draftFoot(head.value.kind, head.value);
   return foot.value.text;
 });
+// a view's footer line may carry its time (Design): only while that line is the one shown
+const footAt = computed(() => (shape.value === "tracked" && viewSay.value?.foot && footLeft.value === viewSay.value.foot ? viewSay.value.at ?? null : null));
 // the home reads the list again each time it opens: it shows what is true now, and a failed read shows "Sidekick is behind"
 watch(() => props.target, () => { void loadUsage(); if (isHome.value && works.enabled === true) void loadWorks(); }, { immediate: true });
 
@@ -390,7 +392,7 @@ defineExpose({ el });
         </template>
       </div>
     </div>
-    <footer v-if="footLeft" class="wp-ft" role="status">{{ footLeft }}<span v-if="foot.note && !works.behind" class="wp-note"> · {{ foot.note }}</span></footer>
+    <footer v-if="footLeft" :class="['wp-ft', { timed: footAt }]" role="status"><i v-if="footAt" class="wp-dot" aria-hidden="true" />{{ footLeft }}<span v-if="foot.note && !works.behind" class="wp-note"> · {{ foot.note }}</span><span v-if="footAt" class="wp-at">{{ footAt }}</span></footer>
     <Menu :open="switching" :anchor="switchBtn" :items="switchItems" :width="440" soft label="Switch Sidekick" @close="switching = false" />
     <ReferPopover :root="el" />
   </aside>
@@ -432,6 +434,10 @@ defineExpose({ el });
 @keyframes wp-spin{to{transform:rotate(360deg)}}
 /* one quiet line: what the panel reads */
 .wp-ft{flex:none;padding:0 20px 14px;font:400 12px/1.4 var(--body);color:color-mix(in srgb,var(--muted) 75%,transparent)}
+/* the board's sk-ft: a live dot, the line, the time in mono at the right */
+.wp-ft.timed{display:flex;align-items:center;gap:8px}
+.wp-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--on)}
+.wp-at{margin-left:auto;font:500 11.5px var(--mono)}
 .wp-note{color:var(--pend)}
 @media (prefers-reduced-motion:reduce){.wp-in,.wp-spin{animation:none}.wp-sw-btn,.wp-bd{transition:none}}
 </style>

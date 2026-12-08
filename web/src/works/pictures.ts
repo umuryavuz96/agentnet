@@ -1,10 +1,10 @@
 // Pure rules of the Design tab (web side): which level opens, how prints group by page, which box is under the pointer, the
 // tab order of boxes, the list by kind and the words of the notices. No Vue and no requests. Wire shapes are the server's
 // (src/net/works/pictureTypes.ts), imported as types, never retyped.
-import type { BoxView, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
+import type { BoxView, FlowArrow, FrameLink, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
 import type { RefMake } from "../../../src/net/works/api";
 
-export type { BoxView, FrameSummary, FrameView, Overview, Page };
+export type { BoxView, FrameLink, FrameSummary, FrameView, Overview, Page };
 export type OverviewAnswer = Overview & { note: string | null };
 export type FrameAnswer = FrameView & { note: string | null };
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -111,18 +111,67 @@ export function cropRef(workId: number, f: FrameRef, r: Rect): RefMake {
 
 // ---------- the tiles of the Design tab (design page 10, S15-S17) ----------
 export type MixCounts = Pick<FrameSummary["counts"], "match" | "differ" | "missing" | "unchecked">;
-const MIX = [["match", "match"], ["differ", "differ"], ["missing", "not built"], ["unchecked", "not compared"]] as const;
+const MIX = [["match", "match"], ["differ", "differ"], ["missing", "not built"], ["unchecked", "not checked"]] as const;
+export type MixKey = (typeof MIX)[number][0];
 /** The parts of a compare bar in their order, with the legend's words; a part with none is left out. */
-export function mixOf(c: MixCounts): { key: (typeof MIX)[number][0]; label: string; n: number }[] {
+export function mixOf(c: MixCounts): { key: MixKey; label: string; n: number }[] {
   return MIX.map(([key, label]) => ({ key, label, n: c[key] })).filter((p) => p.n > 0);
 }
-/** The big figure of a hero tile: the per cent and "26 of 50 elements" once something was compared, else the element count.
- *  Green from half matching, amber below; no wash before a compare. */
-export function heroOf(c: MixCounts, percent: number | null): { big: string; line: string; tone: "green" | "amber" | null } {
-  const all = elementsOf(c);
-  if (percent === null) return { big: String(all), line: `${all === 1 ? "element" : "elements"}, not compared yet`, tone: null };
-  return { big: `${percent}%`, line: `${c.match} of ${all} elements`, tone: percent >= 50 ? "green" : "amber" };
+/** The coverage row of both levels (the owner's board): the per cent (a dash before any compare), the line and the parts. `percent`
+ *  is the server's, from element sums. With `frames` it is the row of all frames; without, of one frame. */
+export function coverageOf(c: MixCounts, percent: number | null, frames?: { n: number; of: number }): { big: string; line: string; parts: ReturnType<typeof mixOf> } {
+  const all = elementsOf(c), compared = frames && `${frames.n} of ${n(frames.of, "frame")} compared`;
+  const line = percent === null
+    ? `${n(all, "element")}, ${compared ?? "not compared yet"}`
+    : frames ? `${c.match} of ${all} elements built and matching, ${compared}` : `${c.match} of ${all} built and matching`;
+  return { big: percent === null ? "–" : `${percent} %`, line, parts: mixOf(c) };
 }
-/** The line under a print: its per cent, "not compared", or "suggested". */
-export const printLine = (f: Pick<FrameSummary, "percent" | "membership" | "changedCount">) =>
-  f.membership.state === "suggested" ? "suggested" : f.changedCount ? "design changed" : f.percent === null ? "not compared" : `${f.percent}%`;
+/** True when something of this frame is in a state the legend has off. */
+export const holds = (c: MixCounts, off: ReadonlySet<string>) => mixOf(c).some((p) => off.has(p.key));
+/** A new set with the key turned over. */
+export const flip = <T>(s: ReadonlySet<T>, k: T): Set<T> => { const out = new Set(s); if (!out.delete(k)) out.add(k); return out; };
+
+// ---------- the Pages layout (the owner's Pages board) ----------
+/** The right side of a page's heading: matching elements of all elements of its tracked frames. A sum of elements, never an average. */
+export function pageSum(frames: readonly Pick<FrameSummary, "counts" | "membership">[]): { match: number; all: number } {
+  return frames.filter((f) => f.membership.state === "tracked").reduce((s, f) => ({ match: s.match + f.counts.match, all: s.all + elementsOf(f.counts) }), { match: 0, all: 0 });
+}
+/** The note under a print: the design changed, no app screen yet (a design frame nobody compared), or where a suggested frame is linked from. */
+export function noteOf(
+  f: Pick<FrameSummary, "id" | "membership" | "changedCount" | "percent" | "appScreen" | "boxOrigin">,
+  flows: readonly Pick<FlowArrow, "from" | "to">[], number: ReadonlyMap<number, number>,
+): { text: string; warn: boolean } | null {
+  if (f.membership.state === "suggested") {
+    const from = flows.find((l) => l.to === f.id)?.from;
+    return from === undefined ? null : { text: `linked from ${two(number.get(from)!)}`, warn: false };
+  }
+  if (f.changedCount) return { text: "design changed", warn: true };
+  return f.boxOrigin === "tree" && f.percent === null && !f.appScreen ? { text: "no app screen yet", warn: false } : null;
+}
+
+// ---------- the layout of the frames level ----------
+export type Layout = "pages" | "flow";
+const chosen = new Map<number, Layout>();
+/** Pages, unless the owner picked Flow for this work since the page loaded. */
+export const layoutOf = (workId: number): Layout => chosen.get(workId) ?? "pages";
+export const keepLayout = (workId: number, layout: Layout) => { chosen.set(workId, layout); };
+
+// ---------- one frame: where its elements lead (the owner's Level 2 board) ----------
+/** Shares of the picture's width: from this width a box holds its tag; and the room an outside tag needs beside a box. */
+const TAG_HOLDS = 0.6, TAG_ROOM = 0.17;
+export const tagSide = (b: Rect, pic: { w: number }): "in" | "out" => (b.w >= TAG_HOLDS * pic.w || pic.w - b.x - b.w < TAG_ROOM * pic.w ? "in" : "out");
+
+export interface GoRow { box: string | null; to: number | null; source: string; number: string | null; target: string; right: string; label: string }
+/** The rows of "Goes to". A link of the whole frame (or of a box this version has no more) names the frame as its source. */
+export function goRows(links: readonly FrameLink[], boxes: readonly Pick<BoxView, "key" | "name" | "text" | "kind">[], frame: string): GoRow[] {
+  return links.map((l) => {
+    const b = l.box ? boxes.find((x) => x.key === l.box) : undefined, source = b ? b.name || b.text || b.kind : frame;
+    const out = l.to === null, number = l.number === null ? null : two(l.number);
+    return {
+      box: b?.key ?? null, to: l.to, source, number, target: l.name,
+      right: out ? "not in this work" : l.percent === null ? "–" : `${l.percent} %`,
+      label: out ? `${source} goes to ${l.name}, a frame that is not in this work`
+        : `${source} goes to ${number} ${l.name}, ${l.percent === null ? "not compared yet" : `${l.percent} percent built`}`,
+    };
+  });
+}

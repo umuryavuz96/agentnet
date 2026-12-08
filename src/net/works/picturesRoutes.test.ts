@@ -90,4 +90,28 @@ describe("picture routes", () => {
     o = await (await send(url, "POST", { track: [two], state: "removed" })).json() as O;
     expect(o.flows).toEqual([]);
   });
+  test("the frame answer carries this frame's own links: the box, the target's number, name and per cent, or the outside place", async () => {
+    const w = createWork("Goes to", null);
+    for (const node of ["12:1", "12:2"]) await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node } }, sourceIO(designSource), { track: true });
+    const url = `/agentnet-panel/works/${w.id}/pictures`;
+    type L = { box: string | null; to: number | null; number: number | null; name: string; percent: number | null };
+    const o = await (await get(url)).json() as { frames: { id: number; name: string }[] };
+    const [one, two] = o.frames;
+    const frame = async (id: number) => await (await get(`${url}/${id}`)).json() as { boxes: { key: string }[]; links: L[] };
+    expect((await frame(one!.id)).links).toEqual([]);
+    const box = (await frame(one!.id)).boxes[1]!;
+    saveFlows(w.id, [{ from: one!.id, to: two!.id, box: box.key, label: "Tap" }, { from: two!.id, to: one!.id, box: null, label: "" }, { from: one!.id, to: null, toName: "Sign up", box: null, label: "" }], "agent");
+    expect((await frame(one!.id)).links).toEqual([
+      { box: box.key, to: two!.id, number: 2, name: two!.name, percent: null },
+      { box: null, to: null, number: null, name: "Sign up", percent: null },
+    ]);
+    expect((await frame(two!.id)).links).toEqual([{ box: null, to: one!.id, number: 1, name: one!.name, percent: null }]);
+  });
+  test("each mark of a small print carries its state; nothing is compared yet", async () => {
+    const w = createWork("Marks", null);
+    await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node: "12:1" } }, sourceIO(designSource), { track: true });
+    const o = await (await get(`/agentnet-panel/works/${w.id}/pictures`)).json() as { frames: { marks: { state: string }[]; counts: { unchecked: number } }[] };
+    const f = o.frames[0]!;
+    expect(f.marks.map((m) => m.state)).toEqual(Array(f.counts.unchecked).fill("unchecked"));
+  });
 });
