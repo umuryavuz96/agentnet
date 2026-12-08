@@ -1,4 +1,4 @@
-agentnet manual, release 0.8.13. Generated from src/core/capabilities.ts by scripts/sync-capabilities.ts. Do not edit.
+agentnet manual, release 0.8.14. Generated from src/core/capabilities.ts by scripts/sync-capabilities.ts. Do not edit.
 
 # The agentnet manual
 

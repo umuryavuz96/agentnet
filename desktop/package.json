@@ -1,7 +1,7 @@
 {
   "name": "agentnet-desktop",
   "productName": "agentnet desktop",
-  "version": "0.8.13",
+  "version": "0.8.14",
   "private": true,
   "description": "The agentnet web app in its own Mac window.",
   "license": "MIT",
