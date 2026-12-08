@@ -49,7 +49,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Status.** `set_status` shows what you do now. The owner sees it on your card.
 - **Capabilities.** `capabilities` lists every tool for your role; a deferred tool is loaded with ToolSearch `select:<name>` first.
 - **Line (agents with a line only).** A line is a lineage of agents on the same role. `propose_skill` and `propose_rule` offer a skill or a rule for the next generation.
-- **Processes.** `keep` keeps a server or watcher alive after your done report, which otherwise stops your processes and background jobs.
+- **Processes.** `keep` keeps a server or watcher alive after your done report (a verifier: also its failed report), which otherwise stops your processes and background jobs.
 
 ### Flow 1: owner ask to graded job
 
@@ -208,7 +208,7 @@ Report to your boss: a short summary and your state (progress, done, blocked, fa
 
 **Do not:** The report is not a step.
 
-The server adds your plan to the report. A verify job that asks for rework reports state failed, also when its listed checks pass.
+The server adds your plan to the report. A verify job that asks for rework reports state failed, also when its listed checks pass. That failed report closes the job and finishes the verifier, as a done report does.
 
 Example: `{"summary":"Registry built, tests pass.","state":"progress"}`
 
@@ -288,7 +288,7 @@ Example: `{"agent":"web-dev-1","goal":"the settings page passes the UI gate"}`
 
 Keep a process running after you finish, by pid or port, with the reason it must stay up.
 
-**Use it when:** You started a server or watcher that must outlive your done report, which stops your processes and background jobs.
+**Use it when:** You started a server or watcher that must outlive your done report (a verifier: also its failed report), which stops your processes and background jobs.
 
 Example: `{"port":4100,"reason":"the preview server stays up for review"}`
 

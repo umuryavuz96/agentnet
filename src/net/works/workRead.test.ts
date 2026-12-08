@@ -236,3 +236,31 @@ describe("marking state of a frame", () => {
     expect(designMsgs()[1]!.body).toContain("boxes are ready");
   });
 });
+
+describe("AGENT-955: Capture the app screen", () => {
+  const capture = (id: number, pid: number) => req(`/agentnet-panel/works/${id}/pictures/${pid}/capture`, { method: "POST" });
+  const read = async (id: number, pid: number) => await (await req(`/agentnet-panel/works/${id}/pictures/${pid}`)).json() as { captureBy: string | null };
+
+  test("the attached agent gets one message that names the frame", async () => {
+    const id = await track();
+    await tool({ op: "link", id, design: { add: [URL1, SHOT] } });
+    const [, second] = overview(id).frames;
+    expect((await read(id, second!.id)).captureBy).toBe("director");
+    const r = await capture(id, second!.id);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ agent: "director" });
+    expect(inbox().map((m) => m.body)).toEqual([`Capture the app screen for frame 02 ${second!.name} and link it to this work.`]);
+  });
+
+  test("no attached agent: 409 with the reason, and no message", async () => {
+    const id = await track();
+    await tool({ op: "link", id, design: { add: [URL1] } });
+    db().run("DELETE FROM work_chats WHERE work_id = ?", [id]);
+    const pid = overview(id).frames[0]!.id;
+    expect((await read(id, pid)).captureBy).toBeNull();
+    const r = await capture(id, pid);
+    expect(r.status).toBe(409);
+    expect((await r.json() as { detail: string }).detail).toBe("No agent is attached to this work.");
+    expect(inbox()).toEqual([]);
+  });
+});

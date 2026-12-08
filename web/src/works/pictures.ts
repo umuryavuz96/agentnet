@@ -6,7 +6,8 @@ import type { RefMake } from "../../../src/net/works/api";
 
 export type { BoxView, FrameLink, FrameOffer, FrameSummary, FrameView, Overview, Page };
 export type OverviewAnswer = Overview & { note: string | null };
-export type FrameAnswer = FrameView & { note: string | null };
+/** `captureBy`: the agent a "Capture the app screen" asks; null when none is attached. */
+export type FrameAnswer = FrameView & { note: string | null; captureBy: string | null };
 export interface Rect { x: number; y: number; w: number; h: number }
 
 /** The level a work opens on: one tracked frame opens that frame, more open the grid; none is the empty state. */
@@ -72,12 +73,22 @@ export function markedLine(f: Pick<FrameView, "boxOrigin" | "boxes" | "uncertain
   const live = f.boxes.filter((b) => !b.ignored).length;
   return `No design file. ${n(live, "box", "boxes")} ${live === 1 ? "was" : "were"} marked from the picture${f.uncertain ? `, ${f.uncertain} ${f.uncertain === 1 ? "is" : "are"} uncertain` : ""}.`;
 }
-/** The block that says the design changed since the read before; nothing is redrawn silently. */
+/** The banner of a design that changed since the read of the marks (the owner's Flow board): the bold words and the line after
+ *  them. A part that is 0 is left out; null when nothing changed. */
+export const CHANGE_HEAD = "The design changed.";
 export function changeLine(c: FrameView["change"]): string | null {
   if (!c || c.changed + c.gone + c.added === 0) return null;
-  const parts = [c.changed ? `${n(c.changed, "element")} changed` : "", c.gone ? `${c.gone} removed` : "", c.added ? `${c.added} added` : ""].filter(Boolean);
-  return `The design changed. Noticed ${hm(c.noticedAt)}: ${parts.join(", ")}. The marks before are from the read of ${hm(c.sinceAt)}.`;
+  const was = (k: number, what: string) => `${k} ${k === 1 ? "was" : "were"} ${what}`;
+  const parts = [c.changed ? `${n(c.changed, "element")} changed` : "", c.gone ? was(c.gone, "removed") : "", c.added ? was(c.added, "added") : ""].filter(Boolean);
+  return `Noticed at ${hm(c.noticedAt)}: ${parts.join(", ")}. The marks here are from the read of ${hm(c.sinceAt)}.`;
 }
+/** The list head of a frame with no app screen. */
+export const CAPTURE_WORDS = {
+  none: "Not compared yet: no app screen is paired with this picture.",
+  button: "Capture the app screen",
+  nobody: "No agent is attached to this work.",
+  asked: (agent: string) => `Asked ${agent} for the app screen`,
+} as const;
 /** The count under a frame that was not compared: elements, never a per cent. */
 export const elementsLine = (count: number) => n(count, "element");
 /** The elements of a frame: every box that is not left out. */

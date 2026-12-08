@@ -37,7 +37,9 @@ export interface Job {
 /** A follow-up ask: a task message from the boss or root. Open until the agent answers with reply_to, turns it into a step, or the job is reported. */
 export interface Ask { id: number; from: string; subject: string; at: number; closedAt: number | null; closedBy?: "reply" | "report" | "step" | "root"; step?: number }
 
-export const PLAN_MAX = 7, STEPS_MAX = 12, SELF_MAX = 2, TEXT_MAX = 200, ASKS_KEEP = 40;
+export const PLAN_MAX = 7, STEPS_MAX = 12, SELF_MAX = 2, TEXT_MAX = 2000, ASKS_KEEP = 40;
+/** A step text over the cap ends with `…`, so a cut is never silent. A second call changes nothing. */
+const clip = (t: string) => (t.length > TEXT_MAX ? t.slice(0, TEXT_MAX - 1) + "…" : t);
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const str = (x: unknown) => (typeof x === "string" && x ? x : null);
 const isWork = (tool: unknown) => typeof tool === "string" && !tool.startsWith("mcp__agentnet__") && tool !== "ToolSearch";
@@ -71,7 +73,7 @@ export function jobCounts(j: Job) {
 // ---------- the plan rules (the routes refuse with these messages) ----------
 /** A step that is ceremony, not an outcome: report, status, read the brief, commit. plan_set warns about these. */
 export const isCeremony = (text: string) => /^\s*(final\s+|send\s+(the\s+)?|write\s+(the\s+)?)?(report|status(\s+line)?|read\s+(the\s+)?(brief|rules?)|commit(\s+and\s+report)?)\b/i.test(text);
-export const cleanSteps = (x: unknown): string[] => (Array.isArray(x) ? x : []).map((t) => String((t && typeof t === "object" ? (t as { text?: unknown }).text : t) ?? "").replace(/\s+/g, " ").trim().slice(0, TEXT_MAX)).filter(Boolean);
+export const cleanSteps = (x: unknown): string[] => (Array.isArray(x) ? x : []).map((t) => String((t && typeof t === "object" ? (t as { text?: unknown }).text : t) ?? "").replace(/\s+/g, " ").trim()).map(clip).filter(Boolean);
 /** Why this plan cannot be set, or null. */
 export function planError(j: Job | null, steps: string[]): string | null {
   const max = j?.planMax ?? PLAN_MAX;
@@ -108,7 +110,7 @@ export function briefSteps(md: string): string[] {
   for (const l of lines.slice(at + 1)) {
     if (/^#{1,6}\s/.test(l.trim())) break;
     const m = /^\s*\d+[.)]\s+(.+)$/.exec(l);
-    if (m) out.push(m[1]!.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim().slice(0, TEXT_MAX));
+    if (m) out.push(clip(m[1]!.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim()));
   }
   return out.filter(Boolean);
 }
@@ -173,7 +175,7 @@ export function foldJob(n: Snapshot, e: Event): void {
       const id = num(e.type === "TaskAdded" ? d.id : d.n) ?? nextN();
       if (j!.steps.some((x) => x.n === id)) break;
       const act = activeStep(j), grown = !j!.legacy || j!.steps.some((x) => x.status === "done");
-      const step: Step = { n: id, text: String(d.text ?? "").slice(0, TEXT_MAX), origin: d.origin === "boss" || d.origin === "brief" ? d.origin : "self", originMsg: num(d.originMsg), status: "pending", evidence: [], addedAt: at, workCalls: 0,
+      const step: Step = { n: id, text: clip(String(d.text ?? "")), origin: d.origin === "boss" || d.origin === "brief" ? d.origin : "self", originMsg: num(d.originMsg), status: "pending", evidence: [], addedAt: at, workCalls: 0,
         ...(grown ? { added: true as const } : {}), ...(grown && act ? { after: act.n } : {}) };
       put(activate({ ...j!, plan: grown ? j!.plan : j!.plan + 1, steps: [...j!.steps, step] }, at));
       if (step.originMsg != null) n.asks = closeAsks(n.asks, at, "step", (a) => a.id === step.originMsg, id);

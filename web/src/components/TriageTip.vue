@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // A slim tip above the board. Shown only when a director exists and prompt triage is not working. The server decides (triageState):
 // no UserPromptSubmit triage hook at all (offer to add it), or the hook's last 5 log records are all "not_logged_in"/"no_claude" skips. Anything else shows nothing. "Not now" is remembered per tip in localStorage (may be blocked).
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import { api } from "../ui/api";
+import { bannerClearance } from "../ui/banners";
+import { bannerBox } from "../ui/useBanners";
 
 const props = defineProps<{ director: boolean; refresh: number }>();
-const emit = defineEmits<{ add: []; /** the height the shown tip covers, 0 when it is shut */ inset: [px: number] }>();
+const emit = defineEmits<{ add: []; /** how far down the shown tip reaches from its own place, 0 when it is shut */ inset: [px: number] }>();
 const KEY = { add: "anv-triage-tip", key: "anv-triage-key-tip" } as const;
 const triage = ref<string | null>(null), hidden = ref<Record<string, boolean>>({});
 const read = (k: string) => { try { return localStorage.getItem(k) === "1"; } catch { return false; } };
@@ -26,12 +28,27 @@ const card = ref<HTMLElement | null>(null), height = ref(0);
 let ro: ResizeObserver | undefined;
 onMounted(() => { ro = new ResizeObserver(() => { height.value = card.value?.offsetHeight ?? 0; }); ro.observe(card.value!); });
 onBeforeUnmount(() => ro?.disconnect());
-watch(() => (show.value ? height.value : 0), (px) => emit("inset", px));
+// the window's banner stack draws over the top: the tip moves below it, and back when it goes
+const root = ref<HTMLElement | null>(null), shift = ref(0);
+// margin-top glides only after an open has ended: an opening tip takes its place under the stack at once, never through it
+const settled = ref(false);
+function rowEnded(e: TransitionEvent) { if (e.target === e.currentTarget && e.propertyName === "grid-template-rows") settled.value = show.value; }
+function clearBanners() {
+  const el = root.value;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  // its own place, without the shift it has now (also in the middle of the move)
+  shift.value = show.value ? bannerClearance(bannerBox.value, { left: r.left, right: r.right, top: r.top - parseFloat(getComputedStyle(el).marginTop) }) : 0;
+}
+watch([bannerBox, show], clearBanners, { flush: "post" });
+onMounted(clearBanners); onUpdated(clearBanners); // a page that moves or narrows the tip re-renders it
+watch(() => (show.value ? height.value + shift.value : 0), (px) => emit("inset", px));
 function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]: true }; try { localStorage.setItem(KEY[k], "1"); } catch { /* not remembered */ } }
 </script>
 
 <template>
-  <div class="tt" :class="{ open: show }" :inert="!show || undefined">
+  <div class="tt" ref="root" :class="{ open: show, settled }" :style="{ marginTop: shift + 'px' }" :inert="!show || undefined"
+    @transitionend="rowEnded">
     <div class="tt-in">
       <section ref="card" class="tt-c" role="status" aria-label="Prompt triage">
         <Icon name="sparkles" :size="16" class="tt-i" />
@@ -49,7 +66,8 @@ function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]
 <style scoped>
 .tt{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
 .tt.open{grid-template-rows:1fr;opacity:1}
-.tt:not(.open){visibility:hidden;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease),visibility 0s .3s}
+.tt.settled{transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),margin-top .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
+.tt:not(.open){visibility:hidden;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),margin-top .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease),visibility 0s .3s}
 /* the opening reveal clips with clip-path, so the open tip never has an overflow box: its text wraps in full once the row has grown.
    Closed (row 0, hidden) keeps overflow:hidden so the folded text adds no scroll area. */
 .tt-in{min-height:0;clip-path:inset(0)}

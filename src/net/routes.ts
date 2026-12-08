@@ -15,6 +15,7 @@ import { db } from "../core/db";
 import { ROOT } from "../core/config";
 import { agentTokenFile, legacyTokenFile } from "../core/layout";
 import { assertInHome, inHome } from "../core/paths";
+import { ownsRow, ownsSession } from "./owns";
 import { isLoopback } from "../core/access";
 import { countLoopbackHit, isRootToken, loopbackRoot } from "../core/auth";
 import { audit, logEvent } from "../core/logger";
@@ -249,7 +250,7 @@ export function releaseOwnerHold(name: string, now = Date.now()): boolean {
 const revoke = (id: string, now: number) => db().run("INSERT OR IGNORE INTO revoked_tokens (hash, agent_id, at) SELECT token_hash, id, ? FROM agents WHERE id = ? AND token_hash IS NOT NULL", [now, id]);
 /** True when this token belonged to a retired agent. */
 export const isRevoked = (t: string): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM revoked_tokens WHERE hash = ?").get(sha(t)));
-export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on its done report (finish.ts). */ standing?: boolean; /** The owner's main session (roles.ts); its start name gets it by default. */ director?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string; permissionMode?: string; /** Lead layer (roles.ts isLead): a product lead or copy, its repo, the lead row a copy serves. */ lead?: boolean; product?: string; copy_of?: string; lead_type?: string; /** Does this agent edit code (copies.ts)? Unset = its type decides. */ edits_code?: boolean; /** A terminal session the owner started (paneOf.ts); the director's role makes it "director", else "spawned". */ origin?: "terminal" }
+export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on a report (finish.ts). */ standing?: boolean; /** The owner's main session (roles.ts); its start name gets it by default. */ director?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string; permissionMode?: string; /** Lead layer (roles.ts isLead): a product lead or copy, its repo, the lead row a copy serves. */ lead?: boolean; product?: string; copy_of?: string; lead_type?: string; /** Does this agent edit code (copies.ts)? Unset = its type decides. */ edits_code?: boolean; /** A terminal session the owner started (paneOf.ts); the director's role makes it "director", else "spawned". */ origin?: "terminal" }
 export const GHOST_MS = 60_000;
 export const ghostDeps = { pidAlive: (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } }, hasSession: (s: string) => hasSession(s) };
 /** A root (or setup-scan) row that will never be a director: it joined (got a token) but the plugin never said hello within GHOST_MS, or it did
@@ -321,8 +322,9 @@ export function retireAgent(a: AgentRow, reason: string, now = Date.now(), kill:
   if (inHome(tf)) { try { unlinkSync(tf); } catch { /* already gone */ } }
   else logEvent("warn", "retire: token_file outside the home, left in place", { agent: a.id, token_file: tf });
   const s = get(a.id);
-  if (a.kind !== "member") recordOwned(a, s?.session ?? null, gitRun, now); // its worktree and scratchpad: owned.ts removes them when safe
-  if (reason === "despawn" && a.kind !== "member") kill(s?.pid ?? null, a.placement ?? null, a.name);
+  const ours = a.kind !== "member" && ownsRow(a.id); // owns.ts: a copied row closes here and nothing of it is stopped or removed
+  if (ours) recordOwned(a, s?.session ?? null, gitRun, now); // its worktree and scratchpad: owned.ts removes them when safe
+  if (reason === "despawn" && ours) kill(s?.pid ?? null, a.placement ?? null, a.name);
   emit({ agent: a.id, type: "AgentGone", data: { reason }, source: "service", ts: now, dedup: reason === "despawn" ? `despawn:${a.id}` : goneKey(s ?? null, a.id) });
   const closed = reason === "despawn" ? leaveTeams(a.name, (n) => isDirector(resolveTo(n))) : [];
   flush();
@@ -377,11 +379,15 @@ const realKillDeps = (): KillDeps => ({
 export function killAgent(pid: number | null, placement: string | null, name?: string, d: KillDeps = realKillDeps()) {
   const session = placement && /^agentnet-/.test(placement) ? placement : name ? `agentnet-${name}` : null;
   const panes = () => session ? d.tmux.run(["list-panes", "-t", `=${session}:`, "-F", "#{pane_pid}"]).out.split("\n").map((x) => Number(x.trim())).filter((n) => n > 1) : [];
+  // The newest row of the name is the one being stopped: a session another home marked is not ours to signal or kill.
+  const row = name ? (db().query("SELECT id FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { id: string } | null) : null;
+  const ours = () => !session || !row || ownsSession(row.id, session, d.tmux);
+  if (!ours()) return;
   const p = goodPid(pid);
   if (p && inTree(p, panes(), d.ppid)) { d.signal(p, "SIGTERM"); d.later(() => { if (inTree(p, panes(), d.ppid)) d.signal(p, "SIGKILL"); }, 3000); }
   const id = placement?.match(/[%@]\d+$/)?.[0], created = session ? createdOf(session, d.tmux) : "";
   d.later(() => {
-    if (session) { if (createdOf(session, d.tmux) === created) d.tmux.run(["kill-session", "-t", `=${session}`]); }
+    if (session) { if (createdOf(session, d.tmux) === created && ours()) d.tmux.run(["kill-session", "-t", `=${session}`]); }
     else if (id) d.tmux.run([id.startsWith("@") ? "kill-window" : "kill-pane", "-t", id]);
   }, 3500);
 }
@@ -616,9 +622,10 @@ export function agentnetRoutes(api: Hono<Env>) {
     flush();
     if (out.lost) return problem(c, 409, "Conflict", `${to.name} is lost: its tmux session ended. Nothing stored. Respawn it.`, { state: "lost" });
     if (out.state === "gone") return problem(c, 410, "Gone", `${to.name} is gone; nothing stored`);
-    // step 7b: an accepted done report finishes a non-standing agent in this request (finish.ts). A failed finish leaves the report and the agent.
+    // step 7b: an accepted done report finishes a non-standing agent in this request (finish.ts). So does the failed report of an agent that
+    // checks results: it is never reused for the rework. A failed finish leaves the report and the agent.
     let finished: Awaited<ReturnType<typeof finishAgent>> = null;
-    if (closes && job && b.state === "done" && a.kind !== "member" && !isStanding(a)) {
+    if (closes && job && (b.state === "done" || checksResult(a)) && a.kind !== "member" && !isStanding(a)) {
       try { finished = await finishAgent(a, { report: text, gotchas: b.gotchas, asksAtReport }); } catch { /* finishAgent told root */ }
     }
     return c.json({ msg_id: out.id, to: to.name, state: out.state, ...(closes && job ? { job_closed: job.id } : {}), ...(finished ? { finished } : {}) });

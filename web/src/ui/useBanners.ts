@@ -1,19 +1,22 @@
 // Feeds the window's banner stack (banners.ts): the stream's state with a 1.5 s grace and a short "back" line, the
 // director's restart, sessions on an old plugin, and the desktop app's own update. One state for the whole window;
 // the new screens and the old ones mount the same stack (BannerStack.vue).
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { serviceDown } from "../agentClosed";
 import { net, retryStream } from "../net";
 import { directorName } from "../director";
 import { bridge, type AppUpdateState } from "../next/desktop";
 import { director } from "../next/agents/actions";
 import { reachable, reloadAll, reloading, rowText, stale } from "../next/agents/stale";
-import { bannerList, type Banner, type BannerAction, type BannerKind } from "./banners";
+import { bannerList, type Banner, type BannerAction, type BannerBox, type BannerKind } from "./banners";
 
 /** A drop shorter than this shows nothing, so a quick reconnect never flashes a banner. */
 export const DOWN_GRACE_MS = 1500;
 /** "Connection is back" stays this long. */
 export const BACK_MS = 3500;
+
+/** Where the window's stack is now (BannerStack.vue measures it). What it would cover moves below it (bannerClearance). */
+export const bannerBox = shallowRef<BannerBox | null>(null);
 
 /** Keys of banners the owner closed. A banner with a new key (another count, another version) is shown again. */
 export const dismissed = reactive(new Set<string>());

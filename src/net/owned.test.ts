@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { db } from "../core/db";
+import { createAgent } from "./routes";
 import { DAY_MS, gcOwned, gitRun, recordOwned, scratchDirOf, type OwnedDeps } from "./owned";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "an-owned-"))); // lsof reports real paths
@@ -18,7 +19,8 @@ function worktree(commit = false) {
   if (commit) { writeFileSync(join(wt, "f.txt"), "x"); sh(wt, "add", "."); sh(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "work"); }
   return { wt, br };
 }
-const agent = (project: string | null) => ({ id: `a${++n}`, name: `dev-${n}`, project });
+/** A row of this home: only its own rows are collected (owns.ts). */
+const agent = (project: string | null) => { const name = `dev-${++n}`; return { id: createAgent({ name, job: "t", by: "test" }).id, name, project }; };
 beforeEach(() => {
   db().run("DELETE FROM owned");
   if (!repo) { repo = join(base, "repo"); mkdirSync(repo); sh(repo, "init", "-q", "-b", "main"); writeFileSync(join(repo, "r.txt"), "r"); sh(repo, "add", "."); sh(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"); }

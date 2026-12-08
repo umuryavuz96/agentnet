@@ -14,6 +14,8 @@ export const TAIL_LINES = 200, LINE_MAX = 2_000;
 export const OPEN_MAX = 256 * 1024, READ_MAX = 128 * 1024;
 /** A job is looked at this often at most, however fast the transcript changes. */
 export const LOOK_MS = 400;
+/** The most a feed turn waits for a look: the first scan of a large transcript takes seconds, and `reset` must not (G787). */
+export const LOOK_WAIT_MS = 250;
 /** A job whose session is gone counts as still writing this long after its file last changed. */
 export const GROW_MS = 15_000;
 

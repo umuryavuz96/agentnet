@@ -26,3 +26,6 @@ desktop/build/server/
 desktop/build/server-src/
 desktop/build/publish/
 scripts/release-private.txt
+
+# verifier and builder screenshots: they go to ~/.agents/brains/briefs/, never into the repo
+/shots/

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spawn-agent.sh <name|@role> [--project DIR] [--model ID] [--brain NAME] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--goal-id G<n>] [--boss NAME]
+# spawn-agent.sh <name|@role> [--role ROLE] [--project DIR] [--model ID] [--brain NAME] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--goal-id G<n>] [--boss NAME]
 #                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--account ID] [--standing] [--print-boot] [--permission-mode MODE] [--lead] [--lead-type T] [--product DIR] [--copy-of NAME] [--edits-code yes|no] [--unlike NAME]
 # agentnet's spawner. Registers the agent with agentnet (POST /agentnet/spawn -> 0600 token file), then starts
 # claude in a DETACHED tmux session agentnet-<name> with --plugin-dir plugin. Brain + house rules go in via
@@ -20,6 +20,7 @@ case "$NAME$ROLE" in ''|*[!a-z0-9-]*|-*) die "name must be lowercase letters, di
 PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --role) ROLE="${2:?--role needs a role}"; shift 2 ;;   # the role of a named agent: the service picks the brain from it before the name
     --project) PROJECT="${2:?--project needs a path}"; PROJECT_SET=1; shift 2 ;;
     --model) MODEL_ID="${2:?--model needs an id}"; shift 2 ;;
     --unlike) UNLIKE="${2:?--unlike needs an agent name}"; shift 2 ;;   # route a model other than that agent's (a verifier of its work)
@@ -54,6 +55,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1" ;;
   esac
 done
+case "$ROLE" in *[!a-z0-9-]*|-*) die "role must be lowercase letters, digits, dashes: $ROLE" ;; esac
 PROJECT=$(cd "${PROJECT/#\~/$HOME}" 2>/dev/null && pwd) || die "project path invalid: $PROJECT"
 # The brief: --brief, else the first file named in the boot prompt that exists and has "brief" in its name (BRIEF-<job>.md).
 if [ -z "$BRIEF" ] && [ -n "$PROMPT" ]; then
@@ -319,10 +321,18 @@ S="agentnet-$NAME"
 # One tmux server per agent: socket agentnet-<name> (AGENTNET_TMUX_SOCKET_PREFIX replaces "agentnet-": a scratch service uses scratch-<pid>-).
 SOCK="${AGENTNET_TMUX_SOCKET_PREFIX:-agentnet-}$NAME"
 TMX=("$TMUXBIN" -L "$SOCK")
+# A session of this name marked with another token file belongs to another agentnet home: it is never ended from here (src/net/owns.ts).
+own_session() {  # <socket>
+  local mark; mark="$("$TMUXBIN" -L "$1" show-options -qv -t "=$S:" @agentnet_token 2>/dev/null || true)"
+  [ -z "$mark" ] || [ "$mark" = "$TOKEN_FILE" ] || die "tmux session $S (socket $1) was started by another agentnet home ($mark): not touched. Use another agent name, or set AGENTNET_TMUX_SOCKET_PREFIX."
+}
+[ -n "${AGENTNET_TMUX_SOCKET_PREFIX:-}" ] || own_session default
+own_session "$SOCK"
 # A session of this name from before the split sits on the shared socket: end it so the name is not twice alive (only on the normal prefix).
 [ -n "${AGENTNET_TMUX_SOCKET_PREFIX:-}" ] || "$TMUXBIN" -L default kill-session -t "=$S" 2>/dev/null || true
 "${TMX[@]}" kill-session -t "=$S" 2>/dev/null || true
 "${TMX[@]}" new-session -d -s "$S" -n "$NAME" -c "$PROJECT" "$BOOT" || die "tmux new-session -d -s $S failed"
+"${TMX[@]}" set-option -t "=$S:" @agentnet_token "$TOKEN_FILE" >/dev/null 2>&1 || true   # which home started it (src/net/owns.ts)
 "${TMX[@]}" set-option -t "=$S" remain-on-exit on >/dev/null 2>&1 || true   # keep the last screen readable when claude exits
 "${TMX[@]}" set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
 # The launch record (lifecycle spec 3.2): how it was started, so a lost agent can be started again. Env is an allowlist (the server drops the rest);

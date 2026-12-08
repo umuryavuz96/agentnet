@@ -12,6 +12,8 @@ import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabiliti
 import { HOST, PORT, ROOT } from "../core/config";
 import { soulsDir } from "../core/layout";
 import { problem, type Env } from "../core/http";
+import { db } from "../core/db";
+import { ownsRow } from "./owns";
 import { audit, logEvent } from "../core/logger";
 import { directorLauncher, launcherCommand, restartRoot, restarting, restartState } from "./rootRestart";
 import { all, flush, forgetByName, get, live } from "./store";
@@ -278,12 +280,16 @@ const realMove: MoveDeps = { pid: directorPid, cwd: (p) => cwdOf(p),stop: (pid) 
 export async function moveDirector(d: MoveDeps = realMove): Promise<StartResult> {
   const pid = d.pid();
   if (!pid || pid <= 1 || !alive(pid)) return { ok: false, code: "failed", detail: "The director is not running. Use Start director." };
+  if (!ownsDirector()) return { ok: false, code: "failed", detail: "The director was started by another agentnet home. Nothing was stopped." };
   const dir = d.cwd(pid) ?? defaultDirectorDir(), resume = d.session?.() ?? undefined;
   d.stop(pid);
   if (!(await d.gone(pid))) return { ok: false, code: "failed", detail: "The director did not stop. Close it in its own terminal, then use Start director." };
   logEvent("info", "director moved into tmux", { pid, dir, resume });
   return d.start(dir, resume);
 }
+
+/** Is the director's newest row ours (owns.ts)? A retired row counts: its leftover session is cleared after a reset too. */
+const ownsDirector = (): boolean => ownsRow((db().query("SELECT id FROM agents WHERE director = 1 ORDER BY spawned_at DESC LIMIT 1").get() as { id: string } | null)?.id ?? "");
 
 export interface ResetDeps {
   pid: () => number | null; session: (pid: number | null) => string | null;
@@ -314,7 +320,7 @@ const realReset: ResetDeps = {
  *  Never touches other agents, teams, tasks, transcripts or ~/.claude. */
 export async function resetDirector(d: ResetDeps = realReset, now = Date.now()): Promise<{ ok: boolean; stopped: boolean; detail?: string; cleaned?: string[] }> {
   const pid = d.pid(); let stopped = false;
-  if (pid) {
+  if (pid && ownsDirector()) {
     const s = d.session(pid);
     if (s) { d.killSession(s); stopped = true; }
     else if (pid > 1) { d.signal(pid); stopped = true; }
@@ -377,7 +383,7 @@ export function directorRoutes(api: Hono<Env>): void {
     const b = (await c.req.json().catch(() => ({}))) as { dir?: unknown; restart?: boolean; resume?: boolean };
     healRootSession();
     if (b.restart && !hasRoot()) {
-      if (hasSession()) killSession(SESSION); // Not running card: a leftover shell session of the dead director must not block the start
+      if (hasSession() && ownsDirector()) killSession(SESSION); // Not running card: a leftover shell session of the dead director must not block the start
       const stuck = directorRow<AgentRow>(); if (stuck && get(stuck.id)?.life === "starting") retireAgent(stuck, "launch failed"); // else the new join is refused for 60 s ("root is live already")
     }
     await refreshDirectorAuth();

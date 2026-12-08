@@ -12,7 +12,7 @@ import { hierarchyConfig } from "./hierarchy";
 import { compactFor, windowTokens } from "./compact";
 import { routeSpawn, type RouteInput, type Routed } from "./autoroute";
 import { wsRoleSoul } from "./workspace";
-import { pickBrain, type Brain } from "./brains";
+import { isDefaultBrain, pickBrain, type Brain } from "./brains";
 
 /** Keywords per role for inferring the role from a job. Key order = tie-break order. */
 export const ROLE_KEYWORDS: Record<string, string[]> = {
@@ -138,6 +138,17 @@ function leadTeam(i: PlanInput, name: string, project: string | null, reasons: s
   return { team: { id: t.id, action: "join", lead: t.lead, members: [...new Set([...t.members, name])] }, keepBoss: true };
 }
 
+/** The brain of a spawn: an explicit one, else the passed role, else the passed need (each only past the default brain), else the plan's role. */
+function spawnBrain(i: PlanInput, role: string): Brain | null {
+  if (i.brain) return pickBrain(role, i.brain);
+  for (const [from, value] of [["role", i.role], ["need", i.need]] as const) {
+    const b = value ? pickBrain(value) : null;
+    if (b && !isDefaultBrain(b.name)) return { ...b, why: `${b.why} (from ${from})` };
+  }
+  const b = pickBrain(role);
+  return b && { ...b, why: `${b.why} (from ${i.name ? "name" : i.role ? "role" : "job"})` };
+}
+
 /** The plan. No side effects: nothing is created and the pick scripts do not log. Explicit inputs win and say so in `reasons`. */
 export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Promise<Plan> {
   const cfg = placementConfig(), reasons: string[] = [];
@@ -151,7 +162,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   }
   // Brains replace the soul catalog: a catalog soul (explicit or picked) is no longer used. Only a workspace soul (ws/..., a repo's own
   // agent registered by an adopt run) still loads, after the brain, and starts the agent in its repo.
-  const brain = pickBrain(role, i.brain);
+  const brain = spawnBrain(i, role);
   if (brain) reasons.push(brain.why);
   const warnings: string[] = [];
   let soul = i.soul?.startsWith("ws/") ? i.soul : undefined;

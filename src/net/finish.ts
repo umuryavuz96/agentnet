@@ -1,4 +1,4 @@
-// Step 7b: the server finishes an agent on its accepted done report (docs/internal/one-folder/SPEC-step7b-despawn.md).
+// Step 7b: the server finishes an agent on its accepted done report, and an agent that checks results also on its failed report (docs/internal/one-folder/SPEC-step7b-despawn.md).
 // In the same request: a provisional auto grade with notes and the cost record, the handover file, cleanup of the agent's processes and
 // bg jobs (a keep-list is honoured, worktrees are only listed here; owned.ts removes them later), unfinished-work warnings, one message per dependent, despawn through
 // retireAgent, the onDespawn handlers and one AgentFinished event. Root reviews afterwards: the review bucket (auto grades not yet
@@ -14,6 +14,7 @@ import { logEvent } from "../core/logger";
 import { runLater } from "../core/run";
 import { ownedRunning, stopJob } from "./bgjobs";
 import { jobsOf, openAsks, openJob, openSteps, type Ask, type Job } from "./jobs";
+import { checksResult } from "./leads";
 import { ADMIN, byName, enqueueMessage, goodPid, inTree, resolveTo, retireAgent, type AgentRow } from "./routes";
 import { clearAutoGrade, reviewBucket, setAutoGrade, windowCost } from "./scores";
 /** Step 8a: root's grade or confirm replaced an auto grade (fired from scores.ts); lines.ts re-runs keep/revert on it. */
@@ -22,7 +23,8 @@ import { all, emit, flush, get } from "./store";
 import { clearPendingKill, markPendingKill } from "./sweep";
 import { gitLater, worktreesAfter } from "./owned";
 import { trailsDir } from "./trails";
-import { realTmux, underTest } from "./windows";
+import { realTmux, underTest, type Tmux } from "./windows";
+import { ownsRow, ownsSession } from "./owns";
 import { readSession } from "./tmuxBin";
 import { directorPid, homeSession } from "./paneOf";
 
@@ -41,13 +43,14 @@ const failed = (v: string) => /\bFAIL(ED|URE)?\b/.test(v) || /\b[1-9]\d* fail/i.
 /** A failed check line is named by an `expected:` line of its step: one contains the other (case-insensitive). A short `expected:`
  *  ("fail") names nothing, so it cannot blank every failed check. */
 const namedBy = (check: string, exp: string[]) => { const c = check.toLowerCase().trim(); return exp.some((x) => (x.length >= 6 && c.includes(x)) || (c.length >= 6 && x.includes(c))); };
-/** The signals of a closed job: its done steps, their proof, and the Refused events (not the work gate) since the job opened. */
-export function signalsOf(agentId: string, job: Job): Signals {
+/** The signals of a closed job: its done steps, their proof, and the Refused events (not the work gate) since the job opened.
+ *  `checker` (leads.ts checksResult): its FAIL check lines are its findings, so they are not failed checks. */
+export function signalsOf(agentId: string, job: Job, checker = false): Signals {
   const done = job.steps.filter((x) => x.status === "done");
   const refusals = (db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'Refused' AND ts >= ?").all(agentId, job.openedAt) as { data: string }[])
     .filter((r) => { try { const rule = (JSON.parse(r.data) as { rule?: string }).rule; return rule !== "gate"; } catch { return true; } }).length;
   let failedChecks = 0, expected = 0;
-  for (const x of done) {
+  for (const x of checker ? [] : done) {
     const exp = x.evidence.filter((e) => e.kind === "expected").map((e) => e.value.toLowerCase().trim());
     for (const e of x.evidence) if (e.kind === "check" && failed(e.value)) { if (namedBy(e.value, exp)) expected++; else failedChecks++; }
   }
@@ -56,7 +59,7 @@ export function signalsOf(agentId: string, job: Job): Signals {
 }
 
 // ---------- processes ----------
-export interface ProcRow { pid: number; ppid: number; command: string; /** AGENTNET_AGENT from its env; undefined when the env could not be read. */ agent?: string | null; keep?: boolean }
+export interface ProcRow { pid: number; ppid: number; command: string; /** AGENTNET_AGENT from its env; undefined when the env could not be read. */ agent?: string | null; /** AGENTNET_TOKEN_FILE from its env: which home started it. */ tokenFile?: string | null; keep?: boolean }
 export interface Procs {
   /** Same-user processes. The three reads may answer later: nothing holds the loop while the machine is listed. */
   table(): ProcRow[] | Promise<ProcRow[]>;
@@ -66,9 +69,12 @@ export interface Procs {
   alive(pid: number): boolean;
   later(fn: () => void, ms: number): void;
   killSession(session: string): void;
+  /** Reads the session's home mark (owns.ts); a machine without it reads none. */
+  tmux?: Tmux;
 }
 const text = async (cmd: string[]) => { const r = await runLater(cmd); return r.code === 0 ? r.out : ""; };
-const tagOf = (env: string) => ({ agent: /(?:^|\s|\0)AGENTNET_AGENT=([a-z0-9][a-z0-9-]*)(?=\s|\0|$)/.exec(env)?.[1] ?? null, keep: /(?:^|\s|\0)AGENTNET_KEEP=1(?=\s|\0|$)/.test(env) });
+/** `ps -E` separates variables by a space and a path may hold one: a value ends where the next `NAME=` starts. */
+export const tagOf = (env: string) => ({ tokenFile: /(?:^|\s|\0)AGENTNET_TOKEN_FILE=([^\0\n]*?)(?=\0|\n|\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)/.exec(env)?.[1] || null, agent: /(?:^|\s|\0)AGENTNET_AGENT=([a-z0-9][a-z0-9-]*)(?=\s|\0|$)/.exec(env)?.[1] ?? null, keep: /(?:^|\s|\0)AGENTNET_KEEP=1(?=\s|\0|$)/.test(env) });
 /** The real machine. Under `bun test` it sees nothing and signals nothing: a fixture named like a live agent must never reach it. */
 export function realProcs(inert: () => boolean = underTest): Procs {
   return {
@@ -93,6 +99,7 @@ export function realProcs(inert: () => boolean = underTest): Procs {
     alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
     later: (fn, ms) => { setTimeout(() => { try { fn(); } catch { /* gone */ } }, ms).unref?.(); },
     killSession: (session) => { if (!inert()) realTmux.run(["kill-session", "-t", `=${session}`]); },
+    tmux: realTmux,
   };
 }
 export const realGit = gitLater;
@@ -113,7 +120,8 @@ export async function look(a: AgentRow, d: Procs): Promise<Seen> {
   const [panes, held] = await Promise.all([read(sessions, (s) => d.panePids(s)), read(ports, (p) => d.portPids(p))]);
   return { rows, panes, ports: held };
 }
-/** Which processes belong to the agent (its pane tree + same-user processes tagged AGENTNET_AGENT=<name>), minus the ones never touched
+/** Which processes belong to the agent (its pane tree + same-user processes tagged AGENTNET_AGENT=<name> with the row's own
+ *  AGENTNET_TOKEN_FILE: a name alone also matches another home's agent), minus the ones never touched
  *  (the server, root, pid 1, other agents' pane trees), split into kept and to-stop. Pure over `seen`: nothing is signalled here. */
 export function collect(a: AgentRow, seen: Seen, serverPid = process.pid): { stop: Stopped[]; kept: Kept[] } {
   const rows = seen.rows, byPid = new Map(rows.map((r) => [r.pid, r])), ppid = (p: number) => byPid.get(p)?.ppid ?? null;
@@ -126,7 +134,7 @@ export function collect(a: AgentRow, seen: Seen, serverPid = process.pid): { sto
   for (const k of keepsOf(a)) { if (k.pid) keepPid.set(k.pid, k); if (k.port) for (const p of seen.ports.get(k.port) ?? []) keepPid.set(p, k); }
   const cands = new Map<number, ProcRow>();
   for (const p of own) cands.set(p, byPid.get(p) ?? { pid: p, ppid: 0, command: "" });
-  for (const r of rows) if (r.agent === a.name || inTree(r.pid, own, ppid)) cands.set(r.pid, r);
+  for (const r of rows) if ((r.agent === a.name && !!r.tokenFile && r.tokenFile === a.token_file) || inTree(r.pid, own, ppid)) cands.set(r.pid, r);
   const stop: Stopped[] = [], kept: Kept[] = [];
   for (const r of cands.values()) {
     if (never.has(r.pid) || !goodPid(r.pid) || (others.length && inTree(r.pid, others, ppid))) continue;
@@ -137,7 +145,10 @@ export function collect(a: AgentRow, seen: Seen, serverPid = process.pid): { sto
   return { stop, kept };
 }
 /** Stop what `collect` found and the agent's running bg jobs (bgjobs.ts stop path); SIGKILL after 5 s; the tmux session last. */
-export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number) {
+export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number): { stopped: Stopped[]; kept: Kept[] } {
+  if (!ownsRow(a.id)) return { stopped: [], kept: [] };
+  const home = homeSession(a), ours = () => !home || !d.tmux || ownsSession(a.id, home, d.tmux);
+  if (home && !ours()) seen.panes.set(home, []); // its panes are another home's processes
   const { stop, kept } = collect(a, seen, serverPid), keptPids = new Set(kept.map((k) => k.pid)), stopPids = new Set(stop.map((s) => s.pid));
   for (const s of stop) { d.signal(s.pid, "SIGTERM"); d.later(() => { if (d.alive(s.pid)) d.signal(s.pid, "SIGKILL"); }, STOP_GRACE_MS); }
   const never = new Set([1, serverPid]);
@@ -147,7 +158,7 @@ export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number) {
     if (stopJob(j.id, d, STOP_GRACE_MS)) stop.push({ pid: j.pid, command: j.desc, signal: "SIGTERM", bgjob: j.id });
   }
   markPendingKill(a.id, Date.now() + STOP_GRACE_MS + 500); // a restart before the timer fires: the boot sweep does the kill (sweep.ts)
-  d.later(() => { { const h = homeSession(a); if (h) d.killSession(h); } clearPendingKill(a.id); }, STOP_GRACE_MS + 500);
+  d.later(() => { if (home && ours()) d.killSession(home); clearPendingKill(a.id); }, STOP_GRACE_MS + 500);
   return { stopped: stop, kept };
 }
 /** Unfinished work, never blocking: one line per dirty repo in the project (the project itself, or the repos one level down), and open steps. */
@@ -202,7 +213,7 @@ export function handoverFor(name: string, max = 2000): string {
 const SERVICE = (): AgentRow => ({ ...ADMIN, id: "@agentnet", name: "agentnet" }); // lazy: routes.ts imports this module
 export const toRoot = (body: string, subject: string) => { const r = resolveTo("root"); const s = r ? enqueueMessage(SERVICE(), r, body, "info", null, subject) : null; if (!s || s.state === "gone") enqueueMessage(SERVICE(), ADMIN, body, "info", null, subject); };
 const lastCommit = (job: Job | null) => job?.steps.flatMap((x) => x.evidence).filter((e) => e.kind === "commit").at(-1)?.value.split(/\s/)[0] ?? "none";
-/** (a) Senders of asks that were open when the done report came in (the report closed them): one message each, the boss excluded (it has the report).
+/** (a) Senders of asks that were open when the closing report came in (the report closed them): one message each, the boss excluded (it has the report).
  *  (b) Live agents holding an open ask FROM this agent: the ask closes with reason "finished" and the holder is told no answer is needed.
  *  One message per agent, both reasons merged. Returns the names told. */
 function tellDependents(a: AgentRow, job: Job | null, report: string, asksAtReport: Ask[]): string[] {
@@ -258,13 +269,13 @@ export interface Finished { grade: number; provisional: true; stopped: Stopped[]
 export const finishDeps: { procs: Procs; git: typeof realGit; serverPid: number } = { procs: realProcs(), git: realGit, serverPid: process.pid };
 /** A standing agent is never auto-finished. */
 export const isStanding = (a: Pick<AgentRow, "standing">) => Number(a.standing ?? 0) === 1;
-/** Finish an agent whose done report was just accepted. The machine is read first, off the loop; everything that changes then runs
+/** Finish an agent whose closing report was just accepted (done, or the failed report of a checker). The machine is read first, off the loop; everything that changes then runs
  *  with no wait in it. null: the agent was retired or got a new job during the read, so nothing is done. On a throw the report stands, the agent stays live, the auto grade is undone and
  *  root gets one message; the error is rethrown to the caller. */
 export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, d = finishDeps, now = Date.now()): Promise<Finished | null> {
   const s = get(a.id), job = s ? jobsOf(s).filter((j) => j.closedAt != null).at(-1) ?? null : null;
   if (!s || !job) throw new Error(`${a.name} has no closed job to finish`);
-  const sig = signalsOf(a.id, job), grade = autoGrade(sig);
+  const sig = signalsOf(a.id, job, checksResult(a)), grade = autoGrade(sig);
   let graded = false;
   try {
     const [seen, warnings, left] = await Promise.all([look(a, d.procs), warningsOf(a, job, d.git), worktreesAfter(a.project, a.spawned_at, d.git)]);

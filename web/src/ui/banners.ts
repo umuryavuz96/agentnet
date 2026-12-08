@@ -68,3 +68,9 @@ export function bannerList(i: BannerInputs): Banner[] {
   }
   return out.filter((b) => !(b.dismissible && i.dismissed.has(b.key)) && !i.hide?.includes(b.kind));
 }
+
+/** The place the stack takes in the window; null when it shows nothing. */
+export interface BannerBox { left: number; right: number; bottom: number }
+/** How far down something at the top of the window moves so the stack does not cover it. 8 is the stack's own gap. */
+export const bannerClearance = (box: BannerBox | null, el: { left: number; right: number; top: number }): number =>
+  box && box.left < el.right && box.right > el.left ? Math.max(0, Math.ceil(box.bottom + 8 - el.top)) : 0;

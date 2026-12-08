@@ -1398,12 +1398,33 @@ paths:
         schema:
           type: string
     post:
-      summary: 'panel work picture compare: compare the frame again (job 4 later; job 3 answers the box count)'
+      summary: 'panel work picture compare: read the frame again and move the marks on to that read'
       responses:
         "200":
           description: OK
         "404":
           description: no such work
+  /v1/panel/works/{id}/pictures/{pid}/capture:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: pid
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel work picture capture: ask the attached agent for the app screen of this frame'
+      responses:
+        "200":
+          description: 'the name of the asked agent: {agent}'
+        "404":
+          description: no such picture
+        "409":
+          description: no agent is attached to this work
   /v1/panel/works/{id}/pictures/{pid}/mark:
     parameters:
       - name: id

@@ -94,6 +94,10 @@ const covering = computed(() => split.value.mode === "pane");
 /* the map runs to the divider (drawn on the page box's last 1 px), as the new screens' map does: the page's air there
    cut the cards short of the line and read as a bar (owner 9858). Its Fit button stays where it was. */
 .cd:is([data-split="both"],[data-held]) :deep(.anv-b > :is(.fm,.o3)){margin-right:calc(1px - var(--an-space-gap));border-right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+/* beside a chat the 2D map stays right of the folded sidebar's icons: a tapped card or a pan put cards under them
+   (G790). The edge moves with the pane, so no card jumps; a first load and a sidebar fold do not move it. */
+.cd:is([data-split="both"],[data-held]) :deep(.anv-b > .fm){--map-bleed:0px}
+:global(html:not([data-side-anim]) .cd:not([data-fresh]) .anv-b > .fm){transition:margin-left var(--an-dur-slide) var(--an-ease-slide)}
 /* the map's header band stops at the divider too, so the line runs through the toolbar and the two headers read apart (owner 10283) */
 .cd:is([data-split="both"],[data-held]) :deep(.anv:has(> .anv-h.ov))::before{right:calc(1px - var(--an-space-gap))}
 .cd:is([data-split="both"],[data-held]) :deep(.fm .fit){right:calc(11px + var(--an-space-gap) + var(--cover,0px))}

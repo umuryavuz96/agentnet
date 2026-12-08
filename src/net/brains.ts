@@ -1,7 +1,8 @@
 // Brains: a small, fixed inventory of agent definitions the owner keeps outside this repo (default ~/.agents/brains,
 // override AGENTNET_BRAINS_DIR). Each brain is a Claude Code subagent-format file `<name>.md` (YAML frontmatter + body)
 // with extra fields `version`, `reads` and `skills`. Selection is deterministic: an explicit brain, else the role in
-// index.json `roles`, else the role's last dash word, else index.json `default`. No index.json = brains are off.
+// index.json `roles`, else the role's last dash word, else the role's longest dash
+// prefix in `roles`, else index.json `default`. No index.json = brains are off.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -69,9 +70,11 @@ export function loadBrain(name: string): Omit<Brain, "why"> {
 export function pickBrain(role: string, explicit?: string): Brain | null {
   if (explicit) return { ...loadBrain(explicit), why: `brain ${explicit}: explicit` };
   const idx = index(); if (!idx) return null;
-  const last = role.split("-").pop() ?? role;
+  const parts = role.split("-"), last = parts.at(-1)!;
+  const prefix = parts.map((_, n) => parts.slice(0, -n - 1).join("-")).find((p) => idx.roles[p]);
   const [name, why] = idx.roles[role] ? [idx.roles[role]!, `role ${role}`]
     : idx.roles[last] ? [idx.roles[last]!, `role word ${last}`]
+    : prefix ? [idx.roles[prefix]!, `role prefix ${prefix}`]
     : idx.default ? [idx.default, "default"] : [null, ""];
   if (!name) return null;
   const b = loadBrain(name);

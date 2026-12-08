@@ -28,6 +28,8 @@ export const PICTURE_DDL = [
      ignored INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (picture_id, version_id, key))`,
   `CREATE TABLE IF NOT EXISTS work_design_flows (work_id INTEGER NOT NULL, ord INTEGER NOT NULL, from_picture INTEGER NOT NULL, to_picture INTEGER, to_name TEXT, box_key TEXT, label TEXT NOT NULL DEFAULT '',
      by TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (work_id, ord))`,
+  // the version whose marks the owner's Frame level shows until "Compare again"; no row: the version before the latest
+  `CREATE TABLE IF NOT EXISTS work_picture_base (picture_id INTEGER PRIMARY KEY, version_id TEXT NOT NULL)`,
 ];
 addWorksDdl(...PICTURE_DDL);
 
@@ -86,6 +88,19 @@ function visionBoxes(pid: number, vision: VisionBox[], before: Box[]): Box[] {
 export interface FrameIn { workId: number; source: string; sourceId: string; role?: string; name: string; page?: Page; order?: number }
 export interface FrameContent { tree: DesignNode | null; image: Uint8Array | null; sourceVersion?: string; vision?: VisionBox[] }
 
+/** The owner's say over the marks of `from` on the boxes of `into`: a box the owner added, moved or said is right stays as it is
+ *  (a marked box under it goes), and a box left out stays left out. */
+function keepOwner(from: Box[], into: Box[]): Box[] {
+  const owner = from.filter((b) => b.origin === "owner"), keys = new Set(owner.map((b) => b.key)), left = new Map(from.map((b) => [b.key, b.ignored]));
+  const rest = into.filter((b) => !keys.has(b.key) && !(b.origin === "vision" && owner.some((o) => overlapShare(o, b) > 0.5)));
+  return [...owner, ...rest.map((b) => (left.has(b.key) ? { ...b, ignored: left.get(b.key)! } : b))];
+}
+
+const storedBase = (pid: number) => (db().query("SELECT version_id FROM work_picture_base WHERE picture_id = ?").get(pid) as { version_id: string } | null)?.version_id ?? null;
+const setBase = (pid: number, vid: string) => db().run("INSERT INTO work_picture_base (picture_id, version_id) VALUES (?, ?) ON CONFLICT (picture_id) DO UPDATE SET version_id = excluded.version_id", [pid, vid]);
+/** A new latest version: the marks on screen stay those of `prev`, unless an older base already waits for the owner. */
+const keepBase = (pid: number, prev: string) => db().run("INSERT OR IGNORE INTO work_picture_base (picture_id, version_id) VALUES (?, ?)", [pid, prev]);
+
 /** Stores what a source read for one frame. A version that is already the latest changes nothing; a new one writes the picture,
  *  its thumbnails, the tree and the boxes, and keeps the owner's boxes of the version before. */
 export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } = {}): { picture: Picture; version: Version; isNew: boolean } {
@@ -100,6 +115,7 @@ export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } =
   if (prev?.id === vid) return { picture, version: prev, isNew: false };
   const old = versionOf(picture.id, vid);
   if (old) { // back to a version seen before: make it the latest again
+    if (prev) keepBase(picture.id, prev.id);
     db().run("UPDATE work_picture_versions SET at = ? WHERE picture_id = ? AND version_id = ?", [now, picture.id, vid]);
     return { picture, version: versionOf(picture.id, vid)!, isNew: true };
   }
@@ -118,7 +134,8 @@ export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } =
   if (c.tree) { treeFile = join(d, `${vid}.tree.json`); writeFileSync(treeFile, JSON.stringify(c.tree), { mode: 0o600 }); }
   const before = prev ? boxesOf(picture.id, prev.id) : [];
   const origin: Version["boxOrigin"] = c.tree ? "tree" : c.vision ? "vision" : "owner";
-  const boxes = c.tree ? treeToBoxes(c.tree, { w, h }, String(picture.id)) : c.vision ? visionBoxes(picture.id, c.vision, before) : before.filter((b) => b.origin === "owner");
+  const boxes = c.tree ? keepOwner(before, treeToBoxes(c.tree, { w, h }, String(picture.id))) : c.vision ? visionBoxes(picture.id, c.vision, before) : before.filter((b) => b.origin === "owner");
+  if (prev) keepBase(picture.id, prev.id);
   db().run("INSERT INTO work_picture_versions (picture_id, version_id, at, source_version, w, h, file, tree_file, box_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [picture.id, vid, now, c.sourceVersion ?? null, w, h, file, treeFile, origin]);
   writeBoxes(picture.id, vid, boxes);
@@ -135,10 +152,19 @@ export function markAgain(pid: number, vision: VisionBox[]): Box[] | null {
   return boxes;
 }
 
-/** The owner moves, resizes, renames, confirms or leaves out a box of the latest version. A tree box is exact: it can only be left
+/** "Compare again": the marks move on to the latest version, with the owner's say from the marks on screen. */
+export function compareFrame(pid: number): void {
+  const v = latestVersion(pid);
+  if (!v) return;
+  const was = baseVersion(pid);
+  if (was && was.id !== v.id) writeBoxes(pid, v.id, keepOwner(boxesOf(pid, was.id), boxesOf(pid, v.id)));
+  setBase(pid, v.id);
+}
+
+/** The owner moves, resizes, renames, confirms or leaves out a box of the version on screen. A tree box is exact: it can only be left
  *  out or confirmed, never moved. Null when there is no such box or the edit is not allowed. */
 export function editBox(pid: number, key: string, patch: OwnerPatch): Box | null {
-  const v = latestVersion(pid);
+  const v = shownVersion(pid);
   if (!v) return null;
   const boxes = boxesOf(pid, v.id), i = boxes.findIndex((b) => b.key === key);
   if (i < 0) return null;
@@ -153,7 +179,7 @@ export function editBox(pid: number, key: string, patch: OwnerPatch): Box | null
   return boxes[i]!;
 }
 export function addOwnerBox(pid: number, r: Rect, meta: { name?: string; kind?: BoxKind } = {}): Box | null {
-  const v = latestVersion(pid);
+  const v = shownVersion(pid);
   if (!v || !(r.w > 0 && r.h > 0)) return null;
   const box = applyOwnerEdit({ key: newKey(pid), nodeId: null, parentKey: null, x: 0, y: 0, w: 1, h: 1, kind: meta.kind ?? "group", name: meta.name ?? "", text: "", origin: "owner", confidence: 1, ignored: false },
     { x: r.x, y: r.y, w: r.w, h: r.h, ...(meta.name !== undefined ? { name: meta.name } : {}) }, { w: v.w, h: v.h });
@@ -253,11 +279,25 @@ export const percentOf = (c: Counts): number | null => (c.match + c.differ + c.m
 const base = (workId: number, pid: number) => `/v1/panel/works/${workId}/pictures/${pid}`;
 
 
+/** The version the marks were read from: the stored base, else the version before the latest. */
+function baseVersion(pid: number): Version | null {
+  ensureSchema();
+  const id = storedBase(pid);
+  return (id ? versionOf(pid, id) : null) ?? versionsOf(pid).at(-2) ?? null;
+}
+/** What the design changed since the base. The owner's boxes and the left-out ones are no design change. */
 function changeOf(pid: number) {
-  const vs = versionsOf(pid);
-  if (vs.length < 2) return null;
-  const now = vs.at(-1)!, was = vs.at(-2)!, d = diffBoxes(boxesOf(pid, was.id), boxesOf(pid, now.id));
-  return { changed: d.changed.length, gone: d.gone.length, added: d.added.length, noticedAt: now.at, sinceAt: was.at, keys: new Set(d.changed.map((b) => b.key)), goneBoxes: d.gone };
+  const now = latestVersion(pid), was = baseVersion(pid);
+  if (!now || !was || was.id === now.id) return null;
+  const before = boxesOf(pid, was.id), after = boxesOf(pid, now.id), d = diffBoxes(before, after);
+  const mine = new Set([...before, ...after].filter((b) => b.origin === "owner" || b.ignored).map((b) => b.key));
+  const changed = d.changed.filter((b) => !mine.has(b.key)), gone = d.gone.filter((b) => !mine.has(b.key)), added = d.added.filter((b) => !mine.has(b.key));
+  return { changed: changed.length, gone: gone.length, added: added.length, noticedAt: now.at, sinceAt: was.at, base: was, keys: new Set(changed.map((b) => b.key)), goneBoxes: gone };
+}
+/** The version the owner's Frame level shows: the base while a change waits for "Compare again", else the latest. */
+export function shownVersion(pid: number): Version | null {
+  const c = changeOf(pid);
+  return c && c.changed + c.gone + c.added > 0 ? c.base : latestVersion(pid);
 }
 
 const designPictures = (workId: number): Picture[] => (db().query("SELECT * FROM work_pictures WHERE work_id = ? AND role = 'design' ORDER BY ord, id").all(workId) as PicRow[]).map(picOf);
@@ -325,13 +365,15 @@ registerTabCount("design", (workId) => { const p = overview(workId).percent; ret
 // a work whose frames were all removed keeps the tab: the sheet brings them back
 registerTabRows("design", (workId) => { const o = overview(workId); return o.frames.length + o.removed; });
 
-/** The Frame level: one frame's latest version with its boxes, what changed since the version before, and how many are uncertain. */
-export function frameView(workId: number, pid: number): FrameView | null {
-  const p = pictureById(pid), v = p && p.workId === workId ? latestVersion(pid) : null;
+/** One frame with its boxes, what changed since the base, and how many are uncertain. An agent reads the latest version. With
+ *  `shown` (the owner's Frame level) a waiting change keeps the base's picture and marks; the removed ones are in `gone`. */
+export function frameView(workId: number, pid: number, opts: { shown?: boolean } = {}): FrameView | null {
+  const p = pictureById(pid), v = p && p.workId === workId ? (opts.shown ? shownVersion(pid) : latestVersion(pid)) : null;
   if (!p || !v) return null;
-  const ch = changeOf(pid), boxes = boxesOf(pid, v.id);
+  const ch = changeOf(pid), all = boxesOf(pid, v.id), removed = new Set(ch?.goneBoxes.map((b) => b.key));
+  const boxes = all.filter((b) => !removed.has(b.key));
   const views: BoxView[] = boxes.map((b) => ({ ...b, changed: !!ch?.keys.has(b.key), state: b.ignored ? "ignored" : "unchecked", uncertain: b.origin === "vision" && b.confidence < UNCERTAIN && !b.ignored }));
-  const counts = countsOf(boxes), { file: _f, treeFile: _t, ...version } = v;
+  const counts = countsOf(all), { file: _f, treeFile: _t, ...version } = v;
   return {
     picture: p, version, imageUrl: `${base(workId, pid)}/image?version=${v.id}`, boxes: views, gone: ch?.goneBoxes ?? [], counts, percent: percentOf(counts), boxOrigin: v.boxOrigin,
     uncertain: views.filter((b) => b.uncertain).length, change: ch ? { changed: ch.changed, gone: ch.gone, added: ch.added, noticedAt: ch.noticedAt, sinceAt: ch.sinceAt } : null,

@@ -18,7 +18,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Status.** `set_status` shows what you do now. The owner sees it on your card.
 - **Capabilities.** `capabilities` lists every tool for your role; a deferred tool is loaded with ToolSearch `select:<name>` first.
 - **Line (agents with a line only).** A line is a lineage of agents on the same role. `propose_skill` and `propose_rule` offer a skill or a rule for the next generation.
-- **Processes.** `keep` keeps a server or watcher alive after your done report, which otherwise stops your processes and background jobs.
+- **Processes.** `keep` keeps a server or watcher alive after your done report (a verifier: also its failed report), which otherwise stops your processes and background jobs.
 
 ### Flow 1: owner ask to graded job
 

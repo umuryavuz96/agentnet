@@ -55,5 +55,20 @@ function markingLine(frames: { id: number; what: FrameWhat; marking: Marking }[]
   ].filter(Boolean).join("");
 }
 
+/** The agent an ask of the owner goes to: the one that attached to the work last and is still there. */
+export function attachedAgent(workId: number): string | null {
+  const chats = db().query("SELECT agent FROM work_chats WHERE work_id = ? ORDER BY at DESC, rowid DESC").all(workId) as { agent: string }[];
+  return chats.find((c) => byName(c.agent))?.agent ?? null;
+}
+
+/** "Capture the app screen": one message to that agent. Null when no agent is attached. */
+export function askCapture(workId: number, frame: { number: number; name: string }): string | null {
+  const agent = attachedAgent(workId), to = agent ? byName(agent) : null;
+  if (!to) return null;
+  enqueueMessage(ADMIN, to, `Capture the app screen for frame ${String(frame.number).padStart(2, "0")} ${frame.name} and link it to this work.`, "info", null, `work ${workId}: capture the app screen`);
+  flush();
+  return agent;
+}
+
 /** Sends every gathered change now (tests, and a clean stop). */
 export function flushDesignNotes() { for (const id of [...pending.keys()]) sendNotes(id); }

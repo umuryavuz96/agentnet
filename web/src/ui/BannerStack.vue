@@ -2,20 +2,31 @@
 // The window's one banner stack (banners.ts): connection lost or back, the director restarting, sessions on an old
 // plugin, a new app version. Mounted once per window by the new screens (NextApp.vue) and the old ones (App.vue); a
 // chat window has its own. Draws over the top of the window under the title bar, above the page, the chat and the
-// split, so nothing under it moves. Fades only; reduced motion drops that too.
-import { ref } from "vue";
+// split, so the page does not reflow. It publishes its box (bannerBox), so a note it would cover can move below it.
+// Fades only; reduced motion drops that too.
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import type { BannerKind } from "./banners";
-import { dismiss, useBanners } from "./useBanners";
+import { bannerBox, dismiss, useBanners } from "./useBanners";
 
 const props = defineProps<{ hide?: readonly BannerKind[] }>();
 const { banners, act } = useBanners(() => props.hide ?? []);
 const open = ref<string | null>(null);
 const ICON = { warn: "triangle-alert", info: "loader", ok: "circle-check" } as const;
+
+const stack = ref<HTMLElement | null>(null);
+function measure() {
+  const r = stack.value?.getBoundingClientRect();
+  bannerBox.value = r?.height ? { left: r.left, right: r.right, bottom: r.bottom } : null;
+}
+let ro: ResizeObserver | undefined;
+// the size changes when a banner comes or goes; a window resize also moves the centred stack
+onMounted(() => { ro = new ResizeObserver(measure); ro.observe(stack.value!); addEventListener("resize", measure); });
+onBeforeUnmount(() => { ro?.disconnect(); removeEventListener("resize", measure); bannerBox.value = null; });
 </script>
 
 <template>
-  <div class="bs" aria-label="Notices">
+  <div ref="stack" class="bs" aria-label="Notices">
     <TransitionGroup name="bn">
       <div v-for="b in banners" :key="b.kind" class="bn" :class="b.tone" :data-kind="b.kind" role="status">
         <Icon :name="ICON[b.tone]" :size="16" />
