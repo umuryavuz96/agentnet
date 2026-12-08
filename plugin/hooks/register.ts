@@ -896,7 +896,7 @@ export const register: Register = (on) => {
     if (ev.agentId) { bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean }); return r; }
     if (S.token) pictureFound($, String(e.tool), id, r as { result?: unknown; deny?: string; isError?: boolean });
     const ok = r.deny === undefined && r.isError !== true, out: Json[] = [{ type: "ToolFinished", data: { tool: e.tool, target: t, tool_use_id: id, ok, ms: Date.now() - t0 }, dedup: `post:${S.session}:${id}` }];
-    if (ok && e.tool === "TaskCreate") out.push({ type: "TaskAdded", data: { text: String(ev.subject ?? ev.description ?? "task").slice(0, 200) }, dedup: `task:${S.session}:${id}` });
+    if (ok && e.tool === "TaskCreate") out.push({ type: "TaskAdded", data: { text: String(ev.subject ?? ev.description ?? "task") }, dedup: `task:${S.session}:${id}` });
     if (ok && e.tool === "TaskUpdate" && (ev.status === "in_progress" || ev.status === "completed")) out.push({ type: ev.status === "completed" ? "TaskDone" : "TaskStarted", data: { id: Number(ev.taskId) }, dedup: `task:${S.session}:${id}` });
     post($, out);
     bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean });
