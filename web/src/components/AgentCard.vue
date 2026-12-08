@@ -155,6 +155,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
         <span v-if="row" class="fr fmr">
           <ModelLabel v-if="row.model" class="fmd" :model="row.model" />
           <span v-if="isRoot" class="fchip role">Director</span><span v-else-if="isLead" class="fchip role">Lead</span>
+          <span v-if="row.standing && !isRoot" class="fchip" title="Standing: not finished or put to sleep">Standing</span>
           <span v-if="winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
           <span v-if="grew" class="fchip grew" title="The plan grew by more than half of the brief's steps">Scope grew</span>
           <span v-if="isBypass(row.permissionMode)" class="fchip byp" :title="modeText(row.permissionMode)">Bypass</span>

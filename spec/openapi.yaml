@@ -1054,6 +1054,12 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/standing:
+    post:
+      summary: panel standing
+      responses:
+        "200":
+          description: OK
   /v1/panel/teams:
     get:
       summary: panel teams

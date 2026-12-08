@@ -53,6 +53,7 @@ export function ensureSchema() {
   try { db().run("ALTER TABLE agents ADD COLUMN keep_list TEXT"); } catch { /* fresh or already added */ } // the agent's keep tool: [{pid?, port?, reason}]
   try { db().run("ALTER TABLE agents ADD COLUMN pending_kill_at INTEGER"); } catch { /* fresh or already added */ } // finish.ts: session kill due (sweep.ts)
   try { db().run("ALTER TABLE teams ADD COLUMN parent_id TEXT"); } catch { /* fresh or already added */ } // a sub-team's product team (hierarchy doc 5: depth 2)
+  try { db().run("ALTER TABLE teams ADD COLUMN standing INTEGER NOT NULL DEFAULT 0"); } catch { /* fresh or already added */ } // a standing team: each member is standing (teams.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN permission_mode TEXT"); } catch { /* fresh or already added */ } // claude --permission-mode it was spawned with; kept by a respawn
   // Roles are row properties (roles.ts). Added once; the first add backfills the rows that held a role by their start name until then.
   for (const col of ["protected", "singleton", "scan"]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* fresh or already added */ }

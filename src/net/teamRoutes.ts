@@ -7,7 +7,7 @@ import { audit } from "../core/logger";
 import { flush, ensureSchema } from "./store";
 import { ADMIN, BODY_MAX, body, bad, enqueueMessage, kindOf, nameMap, releaseBoss, resolveTo, subjectOf, syncBosses, type Ctx } from "./routes";
 import { isDirector } from "./roles";
-import { addMember, addTeamTask, archiveTeam, createTeam, getTeam, getTeamTask, isMember, listTeams, memberBosses, removeMember, setTeamTask, teamTasks, updateTeam, goalError, liveAgent, LEAD_MSG, NAME_RE, type Team } from "./teams";
+import { addMember, addTeamTask, archiveTeam, createTeam, getTeam, getTeamTask, isMember, listTeams, memberBosses, removeMember, markStanding, setTeamStanding, setTeamTask, teamTasks, updateTeam, goalError, liveAgent, LEAD_MSG, NAME_RE, type Team } from "./teams";
 
 type A = Parameters<typeof enqueueMessage>[0];
 const CHANNEL_KEEP = 80;
@@ -76,6 +76,17 @@ export function teamRoutes(r: Hono<Env>, actorOf: (c: Context) => A, base = "/te
     for (const m of names(b.remove)) { const before = getTeam(id)!; removeMember(id, m); releaseBoss(m, before); }
     syncBosses(id); // joiners report to the lead
     return c.json(detail(getTeam(id)!));
+  });
+  // One setting for one agent or a whole team: { agent | team, on }.
+  r.post(base.replace(/teams$/, "standing"), async (c) => {
+    const no = guardRoot(c); if (no) return no;
+    const b = await body(c), agent = typeof b.agent === "string" ? b.agent : "", team = typeof b.team === "string" ? b.team : "";
+    if (!agent === !team || typeof b.on !== "boolean") return bad(c, "give agent or team, and on: true or false");
+    if (team) { if (!setTeamStanding(team, b.on)) return problem(c, 404, "Not Found", "no such team"); }
+    else if (!liveAgent(agent)) return problem(c, 404, "Not Found", "no such live agent");
+    else if (!markStanding(agent, b.on)) return bad(c, `${agent}: the director, a channel member and a terminal session have no standing switch`);
+    audit(`agent:${actorOf(c).name}`, "agentnet.standing", team || agent, "ok", c.get("trace"), { kind: team ? "team" : "agent", on: b.on });
+    return c.json({ ...(team ? { team } : { agent }), standing: b.on });
   });
   r.post(`${base}/:id/messages`, async (c) => {
     const a = actorOf(c), b = await body(c), text = typeof b.body === "string" ? b.body : "";

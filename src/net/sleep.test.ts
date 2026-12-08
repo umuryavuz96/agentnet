@@ -181,6 +181,15 @@ describe("sleep", () => {
     expect(snap().asleepAt).toBeGreaterThan(0);
     expect(w.starts).toBe(0);
   });
+  test("a sleeping agent that is switched to standing wakes on the next tick", async () => {
+    const { deps } = world();
+    await sleep.sleepAgent("builder-one", deps);
+    db().run("UPDATE agents SET standing = 1 WHERE id = ?", [ids.id]);
+    sleep.tick();
+    store.flush();
+    expect(snap().asleepAt ?? null).toBeNull();
+    await sleep.settled();
+  });
   test("a process that does not stop is not called asleep", async () => {
     const { deps } = world({ dies: false });
     const r = await sleep.sleepAgent("builder-one", deps);

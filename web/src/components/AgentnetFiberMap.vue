@@ -59,7 +59,7 @@ const byId = computed(() => new Map(people.value.map((p) => [p.id, p])));
 const root = computed(() => people.value.find((p) => p.name === directorName()) ?? null);
 const regions = computed<Region[]>(() => {
   const tl = ledTeams(teams.list, new Set(people.value.map((p) => p.name)), strip);
-  const rs: Region[] = tl.map((t) => ({ id: t.id, title: t.name && !t.name.includes("/") ? t.name : t.id, goal: t.goal ?? "", list: people.value.filter((p) => p.team === t.id) })).filter((r) => r.list.length);
+  const rs: Region[] = tl.map((t) => ({ id: t.id, title: t.name && !t.name.includes("/") ? t.name : t.id, goal: t.goal ?? "", standing: !!t.standing, list: people.value.filter((p) => p.team === t.id) })).filter((r) => r.list.length);
   rs.sort((a, b) => b.list.length - a.list.length);
   return rs; // agents outside a team are single cards (the tree), not a region
 });

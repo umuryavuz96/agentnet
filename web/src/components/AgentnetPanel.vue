@@ -25,6 +25,7 @@ import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, type AgentR
 import { isDirectorName } from "../director";
 import { canStop, stopText, stopAgent as stopCall } from "../next/agents/despawn";
 import { api, toast } from "../ui/api";
+import StandingSwitch from "./StandingSwitch.vue";
 
 const props = defineProps<{ row: AgentRow | null; name: string; sheet: boolean; startTab?: "trail" }>();
 const emit = defineEmits<{ close: []; open: []; closeWin: []; chat: [] }>();
@@ -203,6 +204,7 @@ defineExpose({ el });
       <p v-if="r?.goal || r?.job || isRoot" class="goal-t">{{ r?.goal ?? r?.job ?? "Director of every agent · main session" }}</p>
       <TrailLine v-if="r && !isRoot" class="hdtl" :row="r" />
       <p v-if="r?.boss" class="boss">Reports to <a :href="'#/agents?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template><template v-if="r.permissionMode"> · Permissions: <span :class="{ byp: isBypass(r.permissionMode) }">{{ modeText(r.permissionMode) }}</span></template></p>
+      <StandingSwitch v-if="r?.standingSwitch && !gone" :on="!!r.standing" :agent="name" />
       </div></div>
       <div class="tabs" role="tablist" aria-label="Agent sections" @keydown="tabKey">
         <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span></button>

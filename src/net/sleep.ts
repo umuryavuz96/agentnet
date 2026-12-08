@@ -144,7 +144,7 @@ setSleepWaker((id) => { if (get(id)?.asleepAt) queueMicrotask(() => wakeIfMail(i
 export function tick(now = Date.now()) {
   const idleMs = sleepIdleMs();
   for (const s of live()) {
-    if (s.asleepAt) { wakeIfMail(s.id); continue; }
+    if (s.asleepAt) { if (byName(s.name)?.standing) wakeAgent(s.name); else wakeIfMail(s.id); continue; } // a standing agent never stays asleep
     if (idleMs && !running.size && !neverSleeps(s.name, idleMs, now)) void sleepAgent(s.name); // one stop at a time
   }
 }
