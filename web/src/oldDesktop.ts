@@ -15,7 +15,6 @@ import { writeRefused } from "./ui/api";
 export function useOldDesktop(page: { page(): Page; folded(): boolean; canFold(): boolean; toggleSide(): void; palette: Ref<boolean> }) {
   const app = bridge();
   if (!app) return;
-  document.documentElement.classList.add("in-app"); // ui/tokens.css: headers move the window
   const lastChat = ref<string | null>(null);
   watch(() => shell.chat?.agent, (a) => { if (a) lastChat.value = a; }, { immediate: true });
   const agent = computed(() => {

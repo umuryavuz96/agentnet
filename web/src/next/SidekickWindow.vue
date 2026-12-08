@@ -45,10 +45,4 @@ const closeWindow = () => window.close();
 <style scoped>
 .an-app{position:fixed;inset:0;display:flex}
 .an-app > :deep(.side-panel.side-panel){position:relative;inset:auto;flex:1;width:auto;max-width:none;border:0;border-radius:0;box-shadow:none}
-/* The desktop app moves the window by the panel's head; its buttons take clicks. The head starts past the system's window
-   buttons and is as high as their area (Window Controls Overlay, env(titlebar-area-*)); a browser has none of these, so
-   every value falls back to the panel's own. */
-.an-app :deep(.wp-hd){-webkit-app-region:drag;min-height:env(titlebar-area-height,0px);padding-top:max(0px,12px - env(titlebar-area-height,0px));padding-left:env(titlebar-area-x,12px)}
-.an-app :deep(.wp-hd.home){padding-top:max(0px,14px - env(titlebar-area-height,0px));padding-bottom:max(0px,4px - env(titlebar-area-height,0px));padding-left:env(titlebar-area-x,16px)}
-.an-app :deep(.wp-hd button){-webkit-app-region:no-drag}
 </style>

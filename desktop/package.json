@@ -30,7 +30,7 @@
       "package.json",
       "build/icon.png",
       { "from": "../web/src/next", "to": "shared", "filter": ["tokens.css"] },
-      { "from": "../web/src/ui", "to": "shared", "filter": ["release-notes.js"] }
+      { "from": "../web/src/ui", "to": "shared", "filter": ["release-notes.js", "titlebar.css"] }
     ],
     "electronDist": "node_modules/electron/dist",
     "protocols": [

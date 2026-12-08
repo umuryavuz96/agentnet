@@ -1,0 +1,21 @@
+/* The one title bar layer: room for the macOS window buttons and the drag area, in every window of the Mac app.
+   A browser page has no .mac-app class (titlebar.ts), so nothing here applies there. A header only marks itself:
+     data-titlebar="drag"    it moves the window (the shared page heads .sx-top and .ph do this with no mark)
+     data-titlebar="start"   it can reach the buttons: its first child starts past them. --titlebar-at says how far
+                             from the window's left edge that child would start (default 0: the full room)
+     data-titlebar="row"     it is the window's own head: as high as the buttons' area, its content level with them
+     data-titlebar="below"   a column under the buttons
+     data-titlebar="narrow"  the phone-width top bar of the main window
+   The overlay (env(titlebar-area-*)) wins. The one fallback is the same area, for a window without the overlay (an
+   older app) and in full screen; the buttons keep their size when the page zooms. */
+html.mac-app{--titlebar-x:env(titlebar-area-x,calc(100px / var(--desktop-zoom,1)));--titlebar-h:env(titlebar-area-height,calc(54px / var(--desktop-zoom,1)))}
+html.mac-app.an-next{--titlebar-h:env(titlebar-area-height,calc(50px / var(--desktop-zoom,1)))}
+html.mac-app :is([data-titlebar~="drag"],.sx-top,.ph){-webkit-app-region:drag}
+html.mac-app :is(a,button,input,textarea,select,summary,label,[role="button"],[role="tab"],[role="dialog"],[role="menu"],[tabindex]){-webkit-app-region:no-drag}
+html.mac-app [data-titlebar~="row"]{height:max(36px,var(--titlebar-h));padding-block:0!important}
+html.mac-app [data-titlebar~="start"] > :first-child{margin-left:max(0px,var(--titlebar-x) - var(--titlebar-at,0px))!important}
+html.mac-app [data-titlebar~="below"]{padding-top:var(--titlebar-h)!important}
+@media (max-width:760px){html.mac-app [data-titlebar~="narrow"]{padding-left:var(--titlebar-x)!important}}
+/* the folded icons make room for the buttons on a low window */
+@media (max-height:860px){html.mac-app .crail{--d:32px!important;--g:3px!important;--grp:5px!important}}
+@media (max-height:720px){html.mac-app .crail{--d:28px!important;--g:2px!important;--grp:3px!important}}

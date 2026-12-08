@@ -51,5 +51,5 @@ watch(() => shell.chat, (c) => { if (c) { shell.chat = null; if (agent.value !==
 .an-app{position:fixed;inset:0;display:flex}
 /* a chat window's own air (ChatScreen.swift): the composer 16 from the sides and 12 from the foot, the head 10 */
 .win{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;padding:0 4px 10px}
-.win :deep(.chat.window .hd){padding:0 6px}
+.win :deep(.chat.window .hd){padding:0 6px;--titlebar-at:10px}
 </style>
