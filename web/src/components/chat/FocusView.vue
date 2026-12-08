@@ -63,7 +63,7 @@ const leaving = ref(false);
 // A picture waits for its first decoded frame before the view shows and grows, so the grow starts at the picture's real
 // size (no blank or jumping frame). The thumbnail already loaded the same URL, so this is the browser cache.
 const waiting = ref(!!props.imageSrc);
-// the `map` slot: a map of the panel read large (ZoomMap.vue); it takes the body
+// the `map` slot: a map of the panel read large (ZoomMap.vue); it takes the body of a picture's card
 const slots = useSlots();
 const img = ref<HTMLImageElement | null>(null);
 const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -142,9 +142,9 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
   <Teleport to="body">
     <div ref="root" :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
-      <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined, map: slots.map }]" role="dialog" aria-modal="true" :aria-label="shownPath">
+      <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc || slots.map, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined, map: slots.map }]" role="dialog" aria-modal="true" :aria-label="shownPath">
         <div class="fv-head">
-          <ToolTile :kind="picSrc || vidSrc ? 'image' : 'read'" :icon="slots.map ? 'network' : dir ? 'folder' : vidSrc ? 'play' : picSrc ? 'image' : 'file-code'" />
+          <ToolTile :kind="picSrc || vidSrc || slots.map ? 'image' : 'read'" :icon="slots.map ? 'network' : dir ? 'folder' : vidSrc ? 'play' : picSrc ? 'image' : 'file-code'" />
           <span class="fv-path" :title="picSrc || vidSrc ? shownPath : undefined">{{ picSrc || vidSrc ? name(shownPath) : shownPath }}</span>
           <span v-if="lines" class="fv-lines">{{ lines.includes("-") ? "lines " + lines.replace("-", " to ") : "line " + lines }}</span>
           <div v-if="kind && text !== undefined && !picSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
@@ -242,8 +242,7 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-steps button:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
 .fv-count{min-width:6ch;text-align:center;color:var(--muted);font:500 12px/1 var(--mono);font-variant-numeric:tabular-nums}
 .fv.wait .fv-dlg{opacity:0}
-/* a map: one fixed large box, the map pans inside it */
-.fv-dlg.map{width:94vw;height:90vh}
+/* a map: a picture's card (it carries .pic too); ZoomMap sizes its box by the picture rule and the map pans inside it */
 .fv-dlg.map .fv-body{display:flex;flex-direction:column;overflow:hidden}
 .fv-none{margin:0;padding:24px 16px;color:var(--muted);font-size:13px}
 /* A folder: one fixed size from the first frame, so the list arriving resizes nothing. Row radius 8 inside the 16 dialog (padding 8). */
