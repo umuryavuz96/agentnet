@@ -63,7 +63,7 @@ test("a picture with a name and no extension reads as Image; a file keeps its ty
 test("a tap on the viewer does not dismiss the Agents page panel", () => {
   const agents = readFileSync(join(works, "..", "..", "pages", "Agents.vue"), "utf8");
   const ignored = /t\.closest\("([^"]+)"\)\) return;\s*\n\s*sel\.value = null;/.exec(agents)![1]!.split(",").map((x) => x.trim());
-  const root = /<div ref="root" :class="\['([a-z-]+)'/.exec(readFileSync(join(works, "..", "chat", "FocusView.vue"), "utf8"))![1];
+  const root = /ref="root" v-modal :class="\['([a-z-]+)'/.exec(readFileSync(join(works, "..", "chat", "FocusView.vue"), "utf8"))![1];
   expect(ignored).toContain(`.${root}`);
 });
 

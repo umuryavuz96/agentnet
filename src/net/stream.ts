@@ -11,6 +11,7 @@ import { bearer, type Env } from "../core/http";
 import { all, desiredOf, doing, progressPct, ensureSchema, lastSeq, onBoard, onPatch, type Patch, type Snapshot } from "./store";
 import { presence } from "./presence";
 import { heldView } from "./ownerAsks";
+import { notices } from "./notices";
 import { onCheck, visibleChecks, type Check } from "./checks";
 import { isStale } from "./pluginStale";
 import { VERSION } from "../core/config";
@@ -62,7 +63,7 @@ export function mergePatch(prev: Record<string, unknown> | null, next: Record<st
 
 export function agentnetStreamRoutes(api: Hono<Env>) {
   ensureSchema();
-  api.get("/agentnet/snapshot", (c) => c.json(snapshot()));
+  api.get("/agentnet/snapshot", (c) => c.json({ ...snapshot(), ...(c.get("auth") === "agent" ? {} : { notices: notices() }) }));
   api.post("/agentnet/watch", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { cid?: string; topic?: string; on?: boolean };
     const conn = b.cid ? conns.get(b.cid) : undefined;

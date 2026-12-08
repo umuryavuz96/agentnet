@@ -26,7 +26,7 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
 </script>
 
 <template>
-  <header class="hd" :class="place">
+  <header class="hd" :class="place" :data-titlebar="place === 'window' ? 'drag start row' : undefined">
     <div class="idp an-glass">
       <Globe :name="agent" :size="22" />
       <h1 :title="agent">{{ agent }}</h1>

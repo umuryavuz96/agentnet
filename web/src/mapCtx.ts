@@ -1,6 +1,7 @@
 // What the 2D map hands its nodes and lines. Every member is read through a computed in the node or line that needs it, so
 // a change re-renders only the parts whose own values changed (Vue Flow's and React Flow's rule: a node component reads
 // its own data, never the whole graph).
+import type { Permit } from "./next/chat/shelf";
 import type { ComputedRef, InjectionKey, Ref } from "vue";
 import type { AgentRow } from "./net";
 import type { CrewState } from "./crewTree";
@@ -37,6 +38,8 @@ export interface MapCtx {
   onRgHover: (id: string, on: boolean) => void;
   /** what hooks-live says about an agent, by name (mapHooks.ts) */
   hookOf: (name: string) => MapHook | undefined;
+  /** the permission prompt that waits for an agent, by name (hooks-live) */
+  permitOf: (name: string) => Permit | undefined;
   // background work
   /** the map's zoom: trays fold below 0.7 */
   zoom: () => number;

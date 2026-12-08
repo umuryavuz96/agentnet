@@ -111,7 +111,3 @@ button{font-family:inherit}
 /* Content-height rows for card lists whose cards collapse (Hooks). */
 .bento-auto{grid-auto-rows:auto}
 .bc.bc-flat{grid-row:auto}
-/* Desktop app (oldDesktop.ts sets .in-app): the window has no title bar, so the sidebar top and every page header move
-   the window, like a Mac title bar; what can be clicked in them stays clickable. */
-html.in-app .side .head,html.in-app .side .accts,html.in-app .crail,html.in-app .ph,html.in-app .sx-top,html.in-app header.tabs{-webkit-app-region:drag}
-html.in-app :is(.side .head,.side .accts,.crail,.ph,.sx-top,header.tabs) :is(a,button,input,select,textarea,label,[role=tab],[role=button],[tabindex]){-webkit-app-region:no-drag}

@@ -1,9 +1,11 @@
-// What the "Notifications" row of Settings, This Mac, says (desktop/src/notify.js status). Pure: state in, words out.
+// What the "Notifications" section of Settings says (desktop/src/notify.js status). Pure: state in, words out.
 export interface NotifyState {
   supported: boolean; running: boolean; closed?: boolean;
   /** the last look at the server's pending asks; http null = nothing answered */
   lastLook: { at: number; http: number | null; error?: string } | null;
   shown: number; lastShownAt: number | null; lastError: string | null;
+  /** one switch per kind; an older app has none */
+  kinds?: { id: string; label: string; on: boolean }[];
 }
 export interface TestResult { ok: boolean; error?: string }
 export type Tone = "ok" | "warn" | "bad" | "neutral";
@@ -18,6 +20,6 @@ export function notifyView(s: NotifyState | null): { tone: Tone; word: string; n
   if (s.lastLook.http === null) return { tone: "warn", word: "Server not answering", note: "The app cannot reach the server, so it cannot see new asks." };
   if (s.lastLook.http === 401 || s.lastLook.http === 403) return { tone: "bad", word: "Signed out", note: `The server refused the app's look (HTTP ${s.lastLook.http}), so no ask can notify. Pair this app again.` };
   if (s.lastLook.http >= 400) return { tone: "bad", word: "Server error", note: `The server answered HTTP ${s.lastLook.http} to the app's look, so no ask can notify.` };
-  return { tone: "ok", word: "On", note: "An ask, a finished job or a failed job shows a notification. Use the button to check that macOS shows it." };
+  return { tone: "ok", word: "On", note: "Each kind that is on shows one notification per event. Use the button to check that macOS shows it." };
 }
 export const testWords = (r: TestResult): string => (r.ok ? "Sent. If you saw nothing, check System Settings > Notifications > agentnet." : r.error ?? "The test did not show.");

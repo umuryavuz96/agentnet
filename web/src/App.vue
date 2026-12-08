@@ -138,7 +138,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 <template>
   <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: PAGES.includes(shownPage) }">
     <Sidebar v-if="!em.embed" :page="page" :folded="folded" :compact="compact" :nav="NAV" :groups="GROUPS" :counts="counts" :usage-pct="weekPct" :health="health" @find="palette = true" @toggle="toggleSide" />
-    <header v-if="!em.embed" class="bar">
+    <header v-if="!em.embed" class="bar" data-titlebar="drag narrow">
       <h1 class="ptitle">{{ NAV[page][0] }}</h1>
       <UpdatePill />
       <SidekickButton class="skbar" />

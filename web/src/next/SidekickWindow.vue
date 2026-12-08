@@ -45,8 +45,4 @@ const closeWindow = () => window.close();
 <style scoped>
 .an-app{position:fixed;inset:0;display:flex}
 .an-app > :deep(.side-panel.side-panel){position:relative;inset:auto;flex:1;width:auto;max-width:none;border:0;border-radius:0;box-shadow:none}
-/* the desktop app moves the window by the panel's head, past the system's close buttons; its buttons take clicks */
-.an-app :deep(.wp-hd){-webkit-app-region:drag}
-.an-app :deep(.wp-hd button){-webkit-app-region:no-drag}
-:global(html.in-app) .an-app :deep(.wp-hd){padding-top:34px}
 </style>

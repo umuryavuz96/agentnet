@@ -4,6 +4,9 @@
 // nothing about this node changed), so a change to one agent renders that agent's node and no other.
 import { computed, inject } from "vue";
 import AgentCard from "./AgentCard.vue";
+import MapAsk from "./MapAsk.vue";
+import { cardAsk } from "../cardAsk";
+import { net } from "../net";
 import MapTray from "./MapTray.vue";
 import FoldKey from "./FoldKey.vue";
 import Globe from "../next/pagekit/Globe.vue";
@@ -24,6 +27,8 @@ const row = computed(() => person.value?.row ?? null);
 const reserve = computed(() => m.reserveOf(props.id));
 const lead = computed(() => !!person.value?.lead);
 const hook = computed<MapHook | null>((prev) => same(prev, (name.value && m.hookOf(name.value)) || null));
+// what waits on the owner: the capsule under the card
+const ask = computed(() => (row.value ? cardAsk(row.value.name, m.permitOf(row.value.name), net.checks) : null));
 const sel = computed(() => m.selected() === props.id);
 const hot = computed(() => m.hotId.value === props.id);
 const near = computed(() => !hot.value && m.hotKeys.value.has(props.id));
@@ -58,6 +63,7 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
     <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded"
       @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
     <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
+    <MapAsk v-if="row" :agent="row.name" :ask="ask" @open="m.pick(id)" />
     <MapTray v-if="row?.bg?.length" :agent="name ?? 'root'" :id="id" :bg="row.bg" />
   </div>
   <div v-else-if="kind === 'quiet' && quiet.length" class="fquiet" :data-q="id"><div class="fqh"><span>{{ quiet.length }} quiet</span></div><div v-for="q in quiet" :key="q.id" class="fqr"><Globe :name="q.name" :size="14" /><button type="button" @click="m.pick(q.id)">{{ q.name }}</button><span>{{ q.done ? "All done" : "No task list" }}</span></div></div>
@@ -65,6 +71,8 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 
 <style scoped>
 .cardwrap{position:relative;display:flex;box-sizing:content-box}
+/* its capsule lies over what is under the card, so that node draws above the rest */
+:global(.vue-flow__node:has(.mapask)){z-index:4!important}
 /* a team's field: a faint area in its colour, shown on hover and when picked */
 .frg{--tc:hsl(var(--th,0) var(--ts) var(--tl));position:relative;border-radius:22px;cursor:pointer}
 .frg::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:color-mix(in srgb,var(--tc) 7%,transparent);opacity:0;transition:opacity var(--hv-d) var(--hv-e)}

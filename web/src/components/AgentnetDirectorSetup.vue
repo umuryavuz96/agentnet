@@ -14,6 +14,7 @@ import { net } from "../net";
 import { api } from "../ui/api";
 import type { Launch, Precheck } from "../adopt";
 import type { ImportItem, ImportPlan, ImportState, Proposal } from "../importView";
+import { vModal } from "../ui/modal";
 
 const emit = defineEmits<{ close: [] }>();
 interface Info { home: string; dir: string; dirError: string | null; tools: { bun: boolean; claude: boolean; tmux: boolean; python3: boolean }; root: boolean; session: boolean; sessionName: string; command: string; precheck?: Precheck; launch?: Launch }
@@ -239,7 +240,7 @@ const side = computed(() => SIDE[gcur.value]);
 </script>
 
 <template>
-  <div ref="el" class="ds" role="region" aria-label="Set up your director" @keydown.esc.stop="onEsc">
+  <dialog ref="el" v-modal class="ds" aria-label="Set up your director" @keydown.esc.stop.prevent="onEsc">
     <header class="ds-h">
       <h2>Set up your director</h2>
       <span class="ds-cnt num" aria-live="polite">Step {{ stepNo }} of {{ steps.length }} · {{ isImport ? "Import" : "Clean" }}</span>
@@ -392,7 +393,7 @@ const side = computed(() => SIDE[gcur.value]);
         </details>
       </aside>
     </div>
-  </div>
+  </dialog>
 </template>
 
 <style scoped>

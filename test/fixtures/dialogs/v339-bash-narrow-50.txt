@@ -1,0 +1,30 @@
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x
+
+⏺ Bash(mkdir -p
+      aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbb
+      bbbbbbbbbbbbbbbbbbbbbbbbbb/ccccccccccccccccc
+      ccccccccccccccccccccc/dddddddddddddddddddd
+      && touch aaaaaaaaaaa…)
+  ⎿  Waiting…
+
+──────────────────────────────────────────────────
+ Bash command
+ Create nested directories and touch file x
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ mkdir -p
+ │ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbb
+ │ bbbbbbbbbbbbbbbbbbbbbbbb/ccccccccccccccccccccc
+ │ ccccccccccccccccc/dddddddddddddddddddd &&
+ │ touch aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: mkdir *
+   3. Yes, and switch to auto mode · auto mode
+      handles these prompts for you
+   4. No
+
+ Tab to amend · Esc to cancel
+

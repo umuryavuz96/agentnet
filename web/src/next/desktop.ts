@@ -38,6 +38,8 @@ export interface UpdateBridge {
 export interface NotifyBridge {
   state(): Promise<import("./pages/settings/notify").NotifyState | null>;
   test(): Promise<(import("./pages/settings/notify").TestResult & { state?: import("./pages/settings/notify").NotifyState }) | null>;
+  /** an older app has none */
+  set?(kind: string, on: boolean): Promise<import("./pages/settings/notify").NotifyState | null>;
 }
 /** `window.agentnetDesktop`, as desktop/src/preload.js makes it. */
 export interface Bridge {

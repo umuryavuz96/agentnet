@@ -54,8 +54,8 @@ function fake(userData, book = { origin }) {
     constructor(o) {
       super();
       this.b = { x: o.x ?? 630, y: o.y ?? 140, width: o.width, height: o.height };
-      this.focused = 0; this.css = [];
-      this.webContents = Object.assign(new EventEmitter(), { insertCSS: (css) => { this.css.push(css); return Promise.resolve(); } });
+      this.focused = 0;
+      this.webContents = new EventEmitter();
       made.push(this); app.emit("browser-window-created", {}, this);
     }
     getNormalBounds() { return this.b; }
@@ -81,14 +81,7 @@ describe("the window book", () => {
   test("options only for the chat route", () => {
     const { chats } = fake(data());
     expect(chats.options(`${origin}/#/next/agents`)).toBeUndefined();
-    expect(chats.options(chat("root")).overrideBrowserWindowOptions).toMatchObject({ width: 660, height: 800, minWidth: 520, minHeight: 420, titleBarStyle: "hiddenInset", backgroundColor: "#000" });
-  });
-
-  test("a chat window gets its own head styles on every load, over the main window's", () => {
-    const w = fake(data()).open("root");
-    w.webContents.emit("dom-ready"); w.webContents.emit("dom-ready");
-    expect(w.css).toHaveLength(2);
-    expect(w.css[0]).toContain(".chat.window .bar { padding-left: 0 !important;");
+    expect(chats.options(chat("root")).overrideBrowserWindowOptions).toMatchObject({ width: 660, height: 800, minWidth: 520, minHeight: 420, titleBarStyle: "hiddenInset", titleBarOverlay: true, backgroundColor: "#000" });
   });
 
   test("a second open of one agent raises its window", () => {
@@ -156,5 +149,18 @@ describe("the window book", () => {
     const where = data();
     writeFileSync(join(where, "chat-windows.json"), "{");
     expect(fake(where).open("a").b.width).toBe(660);
+  });
+});
+
+// Window Controls Overlay on in every window; the headers' room is web/src/ui/titlebar.css (web/src/titlebar.test.ts).
+describe("room for the window buttons", () => {
+  const source = (f) => readFileSync(join(__dirname, "..", "..", f), "utf8");
+
+  test("the main window turns the overlay on", () => {
+    expect(source("desktop/src/main.js")).toContain('titleBarStyle: "hiddenInset", titleBarOverlay: true');
+  });
+
+  test("the update window turns the overlay on", () => {
+    expect(source("desktop/src/update-window.js")).toContain('titleBarStyle: "hiddenInset", titleBarOverlay: true');
   });
 });

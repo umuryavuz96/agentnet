@@ -42,7 +42,7 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
 </script>
 
 <template>
-  <header class="tabs">
+  <header class="tabs" data-titlebar="drag">
     <HeaderRound icon="arrow-right" :name="`Back to ${backTitle} (⌘[)`" flip @click="emit('back')" />
     <div class="strip an-glass">
       <TransitionGroup ref="row" name="tab" tag="div" class="row">

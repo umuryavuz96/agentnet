@@ -13,15 +13,6 @@ const ROUTE = "#/next/chat/";
 // The Sidekick's own window is kept the same way (one window, its place, restored on launch), under a key no agent can have.
 const SIDEKICK = "@sidekick";
 const SIDEKICK_ROUTE = "#/next/sidekick";
-// A chat window has no title bar: its head moves the window and leaves the traffic lights their room, so the name pill
-// starts at 82 (ChatScreen.swift); the page pads 10 there already. A margin, not padding on the head: the head's own
-// width decides what fits in it. The last rule takes back what the main window's styles (preload.js) put on every `.bar`.
-const STYLE = `
-  .chat.window .hd { -webkit-app-region: drag; }
-  .chat.window .hd > :first-child { margin-left: calc(82px / var(--desktop-zoom, 1) - 10px); }
-  .chat.window .bar { padding-left: 0 !important; -webkit-app-region: no-drag; }
-`;
-
 /** The agent of a chat window address (SIDEKICK for the Sidekick window's) on the app's own origin, else null. */
 function agentOf(url, origin) {
   if (!sameOrigin(url, origin)) return null;
@@ -87,7 +78,7 @@ function createChatWindows({ app, BrowserWindow, screen, origin, look, name = ()
     return {
       ...look(), ...place(read().bounds[agent], others, from, screen.getAllDisplays().map((d) => d.workArea)),
       minWidth: MIN.width, minHeight: MIN.height, title: agent === SIDEKICK ? "Sidekick" : agent, show: true,
-      titleBarStyle: "hiddenInset", trafficLightPosition: { x: 20, y: 18 }, // centre 25 from the top (Sidebar.swift TrafficLights)
+      titleBarStyle: "hiddenInset", titleBarOverlay: true, trafficLightPosition: { x: 20, y: 18 }, // centre 25 from the top (Sidebar.swift TrafficLights)
     };
   }
 
@@ -106,7 +97,6 @@ function createChatWindows({ app, BrowserWindow, screen, origin, look, name = ()
     if (!agent) return;
     windows.set(agent, win);
     last = win;
-    win.webContents.on("dom-ready", () => { win.webContents.insertCSS(STYLE).catch(() => {}); });
     // the saved places are written when a window closes, so the file holds where the owner left it
     win.on("focus", () => { if (windows.get(agent) === win) { windows.delete(agent); windows.set(agent, win); save(); } });
     win.on("close", save);

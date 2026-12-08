@@ -11,6 +11,7 @@ import { pageOn } from "../pageGates";
 import { toast } from "../ui/api";
 import { ended, works } from "../works/store";
 import { openWork } from "../works/panel";
+import { vModal } from "../ui/modal";
 
 const props = defineProps<{ open: boolean; nav: Record<string, [string, IconName]> }>();
 const emit = defineEmits<{ close: [] }>();
@@ -54,7 +55,7 @@ const scroll = () => void nextTick(() => field.value?.querySelector(".on")?.scro
 
 <template>
   <Transition name="pal">
-    <div v-if="open" class="pw" @mousedown.self="emit('close')">
+    <dialog v-if="open" v-modal class="pw" @mousedown.self="emit('close')">
       <div class="pal" role="dialog" aria-modal="true" aria-label="Command palette" @keydown="key">
         <label class="in"><Icon name="search" :size="18" /><input ref="inp" v-model="q" type="text" placeholder="Find an agent, team, work or page" autocomplete="off" spellcheck="false" aria-label="Search" /><button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="18" /></button></label>
         <div ref="field" class="list" role="listbox">
@@ -69,7 +70,7 @@ const scroll = () => void nextTick(() => field.value?.querySelector(".on")?.scro
         </div>
         <div class="foot"><span><kbd>↑↓</kbd>move</span><span><kbd>↵</kbd>open</span><span><kbd>esc</kbd>close</span></div>
       </div>
-    </div>
+    </dialog>
   </Transition>
 </template>
 

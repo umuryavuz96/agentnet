@@ -38,7 +38,7 @@ const card = () => {
   const ctx = {
     byId: computed(() => new Map([["a1", { id: "a1", name: "worker-1", row, state: "working", lead: false, boss: null, team: "open" }]])), root: computed(() => null),
     selected: () => null, hotId: computed(() => null), hotKeys: computed(() => new Set()), kidsOf: () => 0, foldedOf: () => false, hadRoot: () => false, stopped: () => false, last: () => null, reserveOf: () => 0,
-    hookOf: (name: string) => feed.hooks.value[name],
+    hookOf: (name: string) => feed.hooks.value[name], permitOf: () => undefined,
   };
   const app = createSSRApp(MapNode, { id: "a1", kind: "card" });
   app.provide(MAP, ctx as never);
