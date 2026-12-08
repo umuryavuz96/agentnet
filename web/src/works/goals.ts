@@ -4,7 +4,7 @@
 import { reactive } from "vue";
 import { api } from "../ui/api";
 import { workLabel } from "../../../src/net/works/workLabel";
-import { matchWork, stateCounts, WORK_STATES, type WorkFilter, type WorkView } from "./view";
+import { matchWork, WORK_STATES, type WorkFilter, type WorkView } from "./view";
 import type { ChainMsg, DesignPic, GoalContext, GoalSummary, ProofRef } from "../../../src/net/ownerContext";
 import type { GoalRow as GoalRowDb, OwnerFile } from "../../../src/net/ownerAsks";
 
@@ -65,10 +65,9 @@ export const rowId = (r: ListRow): string => (r.kind === "goal" ? `G${r.g.id}` :
 /** The agents who worked on the row: a work's chats, a goal's linked jobs (newest first), each name once. */
 const goalAgents = (g: GoalRow): string[] => (g.agents?.length ? g.agents.map((a) => a.name) : g.jobs.map((j) => j.agent).reverse());
 export const rowAgents = (r: ListRow): string[] => [...new Set([...(r.kind === "work" ? r.w.chats.map((c) => c.agent) : []), ...(r.g ? goalAgents(r.g) : [])])];
-/** The count of each state over works and goals together. */
-export const rowCounts = (ws: readonly WorkView[], gs: readonly GoalRow[]): Record<WorkView["state"], number> => {
-  const c = stateCounts(ws); for (const g of untracked(ws, gs)) c[goalState(g.status)]++; return c;
-};
+/** The count of each state: the length of each group of the whole list, so a ticket nested under its work adds nothing. */
+export const rowCounts = (ws: readonly WorkView[], gs: readonly GoalRow[]): Record<WorkView["state"], number> =>
+  Object.fromEntries(workRows(ws, gs, "", "all").map((g) => [g.id, g.list.length])) as Record<WorkView["state"], number>;
 
 let reading: Promise<void> | null = null;
 /** Reads every goal, page by page. One read at a time. */

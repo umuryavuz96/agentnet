@@ -24,6 +24,8 @@ const filter = ref<WorkFilter>("all");
 const unfold = ref(false);
 // works and the owner's goals (untracked works) in one list: the same groups, filter and search
 const counts = computed(() => rowCounts(works.list, goals.list));
+// no count and no list from half the data: both first reads answer first (G810)
+const ready = computed(() => works.enabled !== null && goals.enabled !== null);
 const groups = computed(() => workRows(works.list, goals.list, q.value, filter.value).filter((g) => g.list.length || filter.value !== "all"));
 // the panel's address value of a row: a work id, or g<n> for a goal
 const rowKey = (r: ListRow) => (r.kind === "goal" ? goalKey(r.g.id) : r.w.id);
@@ -79,7 +81,7 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
 
 <template>
   <div class="sx wk" :data-open="shownKey !== null || undefined">
-    <div class="sx-top"><h1>Works</h1><span class="grow" /><span class="wk-sum">{{ countLine(counts) }}</span></div>
+    <div class="sx-top"><h1>Works</h1><span class="grow" /><span class="wk-sum">{{ ready ? countLine(counts) : "" }}</span></div>
     <div class="wk-grid">
       <section class="wk-col" aria-label="Works">
         <div class="wk-top">
@@ -89,8 +91,8 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
         <div class="wk-hd" aria-hidden="true"><span class="wk-id">Id</span><span class="grow">Work</span><span class="wk-n">Open</span><span class="wk-p">Built</span><span class="wk-t">Last</span></div>
         <div class="wk-secs sx-fill">
           <p v-if="works.enabled === false" class="wk-none"><b>Works are not available.</b> This service does not answer the works routes: update it.</p>
-          <p v-else-if="works.enabled && !works.list.length && !goals.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: when a message names a ticket key, the chat asks "Track ABC-123 as a work?". Answer Yes and it shows here.</p>
-          <template v-else>
+          <p v-else-if="ready && !works.list.length && !goals.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: when a message names a ticket key, the chat asks "Track ABC-123 as a work?". Answer Yes and it shows here.</p>
+          <template v-else-if="ready">
             <p v-if="!groups.length" class="wk-empty">None match.</p>
             <section v-for="g in groups" :key="g.id" class="wk-sec" :aria-label="g.label">
               <h2 class="wk-h">{{ g.label }}<b>{{ g.list.length }}</b></h2>
