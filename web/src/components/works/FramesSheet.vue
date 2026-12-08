@@ -12,13 +12,13 @@ const props = defineProps<{ workId: number; rev: number }>();
 const emit = defineEmits<{ back: []; saved: [] }>();
 
 const base = () => `v1/panel/works/${props.workId}/pictures`;
-const offers = ref<FrameOffer[]>([]), failed = ref(false), sending = ref(false);
+const offers = ref<FrameOffer[]>([]), failed = ref(false), sending = ref(false), read = ref(false); // read: the first answer is here
 // only what the owner changed: a read while the sheet is open keeps it
 const ticks = ref<Map<number, boolean>>(new Map());
 let asked = 0;
 async function load() {
   const n = ++asked;
-  try { const r = await api<{ offers: FrameOffer[] }>(`${base()}/offers`); if (n === asked) { offers.value = r.offers; failed.value = false; } }
+  try { const r = await api<{ offers: FrameOffer[] }>(`${base()}/offers`); if (n === asked) { offers.value = r.offers; failed.value = false; read.value = true; } }
   catch { if (n === asked) failed.value = true; }
 }
 watch(() => [props.workId, props.rev], () => void load(), { immediate: true });
@@ -64,7 +64,7 @@ async function send() {
     <div class="fsh-acts">
       <button type="button" class="sk-bn pri fsh-go" :disabled="sending || (!change.add.length && !change.remove.length)" @click="send">{{ change.button }}</button>
       <button type="button" class="sk-bn" @click="emit('back')">Cancel</button>
-      <span class="fsh-sum" aria-live="polite">{{ change.line }}</span>
+      <span class="fsh-sum" aria-live="polite">{{ read ? change.line : "" }}</span>
     </div>
   </div>
 </template>

@@ -3,7 +3,7 @@
 // (CoverageRow), then the frames by page of the design file (PagesMap); then one frame
 // with its boxes (PictureFrame, S16 and S17), or the sheet that chooses the frames (FramesSheet). A work with one frame opens on
 // it. A link to a page suggests its frames and waits for "Track all" or "Choose". A screenshot pasted here (or added) becomes a frame marked from its pixels. An agent adds frames
-// with work_draft link. No per cent before a compare. The level switch is an opacity crossfade. The bar over the frames
+// with work_draft link. No per cent before a compare. The level switch is one paint, with no fade: a fade out before a fade in left the body blank. The bar over the frames
 // adds frames and reads the design again; a work with links (design.flows) also switches Pages (PagesMap, the default) or Flow (FlowMap).
 import { computed, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
@@ -99,55 +99,53 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 <template>
   <div :class="['pv', { fill: level === 'frames' || level === 'frame' || level === 'add' }]" data-tiles tabindex="-1" aria-label="Design" @paste="paste">
     <input ref="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="chosen" />
-    <Transition name="pv-fade" mode="out-in">
-      <div v-if="level === 'load'" key="load" class="sk-grid" aria-busy="true" aria-label="Loading">
-        <section class="sk-t"><i class="sk-skl" style="width:40%" /><i class="sk-skl" style="height:28px;width:30%" /><i class="sk-skl" /></section>
-        <section class="sk-t"><i class="sk-skl" style="width:20%" /><div class="pv-grid"><span v-for="n in 4" :key="n" class="pv-img pv-sk" /></div></section>
-      </div>
+    <div v-if="level === 'load'" key="load" class="sk-grid" aria-busy="true" aria-label="Loading">
+      <section class="sk-t"><i class="sk-skl" style="width:40%" /><i class="sk-skl" style="height:28px;width:30%" /><i class="sk-skl" /></section>
+      <section class="sk-t"><i class="sk-skl" style="width:20%" /><div class="pv-grid"><span v-for="n in 4" :key="n" class="pv-img pv-sk" /></div></section>
+    </div>
 
-      <div v-else-if="level === 'failed'" key="failed" class="sk-grid" role="alert">
-        <Tile label="Design" tone="red">
-          <p class="sk-big">Could not read the design of this work.</p>
-          <div class="sk-acts"><button type="button" class="sk-bn go" @click="load">Try again<kbd>↩</kbd></button></div>
-        </Tile>
-      </div>
+    <div v-else-if="level === 'failed'" key="failed" class="sk-grid" role="alert">
+      <Tile label="Design" tone="red">
+        <p class="sk-big">Could not read the design of this work.</p>
+        <div class="sk-acts"><button type="button" class="sk-bn go" @click="load">Try again<kbd>↩</kbd></button></div>
+      </Tile>
+    </div>
 
-      <div v-else-if="level === 'empty'" key="empty" class="sk-grid">
-        <Tile label="Design">
-          <p class="sk-big">No design in this work yet</p>
-          <p class="sk-nil">Ask the agent to link the frames (it uses <code>work_draft link</code>), link a design frame in the chat, or paste a screenshot here (<code>⌘ V</code>). A screenshot is marked from its pixels; its boxes are approximate.</p>
-          <div class="sk-acts"><button type="button" class="sk-bn go" :disabled="sending" @click="file?.click()">Add a screenshot<kbd>↩</kbd></button><button v-if="o!.removed" type="button" class="sk-bn" @click="addFrames">Add frames</button></div>
-          <p v-if="failed || o?.note" class="sk-nil">{{ o?.note ?? "Could not read the design of this work. It tries again on the next change." }}</p>
-        </Tile>
-      </div>
+    <div v-else-if="level === 'empty'" key="empty" class="sk-grid">
+      <Tile label="Design">
+        <p class="sk-big">No design in this work yet</p>
+        <p class="sk-nil">Ask the agent to link the frames (it uses <code>work_draft link</code>), link a design frame in the chat, or paste a screenshot here (<code>⌘ V</code>). A screenshot is marked from its pixels; its boxes are approximate.</p>
+        <div class="sk-acts"><button type="button" class="sk-bn go" :disabled="sending" @click="file?.click()">Add a screenshot<kbd>↩</kbd></button><button v-if="o!.removed" type="button" class="sk-bn" @click="addFrames">Add frames</button></div>
+        <p v-if="failed || o?.note" class="sk-nil">{{ o?.note ?? "Could not read the design of this work. It tries again on the next change." }}</p>
+      </Tile>
+    </div>
 
-      <FramesSheet v-else-if="level === 'add'" key="add" :work-id="workId" :rev="rev" @back="allFrames" @saved="saved" />
+    <FramesSheet v-else-if="level === 'add'" key="add" :work-id="workId" :rev="rev" @back="allFrames" @saved="saved" />
 
-      <PictureFrame v-else-if="level === 'frame'" key="frame" :work-id="workId" :pid="pid!" :rev="rev" :frames="shown.some((f) => f.id === pid) ? shown : o!.frames.filter((f) => f.id === pid)" @back="allFrames" @open="setFrame($event)" />
+    <PictureFrame v-else-if="level === 'frame'" key="frame" :work-id="workId" :pid="pid!" :rev="rev" :frames="shown.some((f) => f.id === pid) ? shown : o!.frames.filter((f) => f.id === pid)" @back="allFrames" @open="setFrame($event)" />
 
-      <div v-else key="frames" class="sk-grid">
-        <div class="pv-bar">
-          <div v-if="flows.length" class="sk-seg sm" role="group" aria-label="Lay out the frames">
-            <button type="button" :class="{ cur: layout === 'pages' }" :aria-pressed="layout === 'pages'" @click="pick('pages')">Pages</button>
-            <button type="button" :class="{ cur: layout === 'flow' }" :aria-pressed="layout === 'flow'" @click="pick('flow')">Flow</button>
-          </div>
-          <button type="button" class="sk-bn pv-addf" :disabled="sending" @click="addFrames"><Icon name="plus" :size="13" />Add frames</button>
-          <button v-if="readable.length" type="button" class="sk-ib" aria-label="Compare all frames again now" title="Compare all frames again now" :disabled="reading" @click="readAgain"><Icon name="refresh-cw" :size="14" /></button>
+    <div v-else key="frames" class="sk-grid">
+      <div class="pv-bar">
+        <div v-if="flows.length" class="sk-seg sm" role="group" aria-label="Lay out the frames">
+          <button type="button" :class="{ cur: layout === 'pages' }" :aria-pressed="layout === 'pages'" @click="pick('pages')">Pages</button>
+          <button type="button" :class="{ cur: layout === 'flow' }" :aria-pressed="layout === 'flow'" @click="pick('flow')">Flow</button>
         </div>
-        <CoverageRow class="pv-cov" :counts="o!.counts" :percent="o!.percent" :frames="o!.compared" :off="off" group="Show or hide frames by what they hold" @toggle="off = flip(off, $event)" />
-        <p v-if="o!.note" class="sk-nil pv-note">{{ o!.note }}</p>
-        <Tile v-if="pend" label="Suggested" :count="pend.count" tone="amber">
-          <p class="sk-big sm">{{ pend.reason }}. Track them in this work?</p>
-          <div class="sk-acts">
-            <button type="button" class="sk-bn go" @click="track(pend.ids)">Track all<kbd>↩</kbd></button>
-            <button type="button" class="sk-bn" @click="addFrames">Choose</button>
-          </div>
-        </Tile>
-        <FlowMap v-if="inFlow" :key="workId" :frames="o!.frames" :flows="flows" :number="number" :off="off" @open="setFrame($event)" />
-        <PagesMap v-else :key="`p${workId}`" :frames="o!.frames" :flows="flows" :off="off" @open="setFrame($event)" />
-        <button type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
+        <button type="button" class="sk-bn pv-addf" :disabled="sending" @click="addFrames"><Icon name="plus" :size="13" />Add frames</button>
+        <button v-if="readable.length" type="button" class="sk-ib" aria-label="Compare all frames again now" title="Compare all frames again now" :disabled="reading" @click="readAgain"><Icon name="refresh-cw" :size="14" /></button>
       </div>
-    </Transition>
+      <CoverageRow class="pv-cov" :counts="o!.counts" :percent="o!.percent" :frames="o!.compared" :off="off" group="Show or hide frames by what they hold" @toggle="off = flip(off, $event)" />
+      <p v-if="o!.note" class="sk-nil pv-note">{{ o!.note }}</p>
+      <Tile v-if="pend" label="Suggested" :count="pend.count" tone="amber">
+        <p class="sk-big sm">{{ pend.reason }}. Track them in this work?</p>
+        <div class="sk-acts">
+          <button type="button" class="sk-bn go" @click="track(pend.ids)">Track all<kbd>↩</kbd></button>
+          <button type="button" class="sk-bn" @click="addFrames">Choose</button>
+        </div>
+      </Tile>
+      <FlowMap v-if="inFlow" :key="workId" :frames="o!.frames" :flows="flows" :number="number" :off="off" @open="setFrame($event)" />
+      <PagesMap v-else :key="`p${workId}`" :frames="o!.frames" :flows="flows" :off="off" @open="setFrame($event)" />
+      <button type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
+    </div>
   </div>
 </template>
 
@@ -167,7 +165,5 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 .pv-sk{animation:pv-sk 1.4s ease-in-out infinite}
 @keyframes pv-sk{50%{opacity:.5}}
 .pv-add{display:inline-flex;align-items:center;gap:6px;padding:2px 4px}
-.pv-fade-enter-active,.pv-fade-leave-active{transition:opacity .14s var(--ease)}
-.pv-fade-enter-from,.pv-fade-leave-to{opacity:0}
-@media (prefers-reduced-motion:reduce){.pv-fade-enter-active,.pv-fade-leave-active{transition:none}.pv-sk{animation:none}}
+@media (prefers-reduced-motion:reduce){.pv-sk{animation:none}}
 </style>
