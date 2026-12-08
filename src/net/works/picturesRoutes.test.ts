@@ -15,6 +15,7 @@ import { fixtureDoor } from "./sourceRead";
 import { designSource } from "../sources/design";
 import { sourceIO } from "../sources/index";
 import { createWork } from "./store";
+import "./drafts"; // registers the work_drafts table: a work head reads it, and this file runs alone too
 
 const FIX = join(import.meta.dir, "../../../test/fixtures/design");
 const root = mkdtempSync(join(tmpdir(), "sk-routes-"));

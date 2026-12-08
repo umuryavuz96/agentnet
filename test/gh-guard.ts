@@ -20,7 +20,7 @@ const guarded = (env: Record<string, string | undefined>) => {
   return { ...env, ...KEYS, PATH: path.startsWith(`${GH_BIN}:`) ? path : `${GH_BIN}:${path}` };
 };
 // what a spawn without an env got before the wrap: the environment the run started with, not later changes to process.env
-const START = { ...process.env };
+export const START: Record<string, string | undefined> = { ...process.env };
 Object.assign(process.env, guarded(process.env));
 
 type Opts = { env?: Record<string, string | undefined> } & Record<string, unknown>;

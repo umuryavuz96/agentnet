@@ -109,12 +109,12 @@ test("the sweep sets window.open from tmux clients; the reaper kills only agentn
 const scratch = (sock: string): import("./windows").Tmux => ({ run: (a) => { const p = Bun.spawnSync(["tmux", "-L", sock, ...a]); return { code: p.exitCode, out: new TextDecoder().decode(p.stdout) }; } });
 const hasTmux = !!Bun.which("tmux");
 (hasTmux ? describe : describe.skip)("root session on a scratch tmux", () => {
-  const sock = `agentnet-test-${process.pid}`, t = scratch(sock), opened: string[][] = [];
+  const sock = `scratch-windows-${process.pid}`, t = scratch(sock), opened: string[][] = [];
   const o = (a: string[]) => opened.push(a);
   const mk = (name: string) => t.run(["new-session", "-d", "-s", name, "sleep", "300"]);
   const panePid = (name: string) => Number(t.run(["display-message", "-p", "-t", `=${name}:`, "#{pane_pid}"]).out.trim());
   beforeEach(() => { t.run(["kill-server"]); opened.length = 0; });
-  afterAll(() => { t.run(["kill-server"]); try { unlinkSync(join(socketDir()!, sock)); } catch { /* tmux removed it */ } }); // no stale agentnet-test-<pid> socket file stays behind (spec B3)
+  afterAll(() => { t.run(["kill-server"]); try { unlinkSync(join(socketDir()!, sock)); } catch { /* tmux removed it */ } }); // no stale scratch-windows-<pid> socket file stays behind (spec B3)
   test("the root session is found by its normal name", () => {
     mk("agentnet-root"); expect(wn.findRootSession(t, null)).toBe("agentnet-root");
     expect(wn.openWindow(dir(), t, o)).toEqual({ ok: true, opened: true });

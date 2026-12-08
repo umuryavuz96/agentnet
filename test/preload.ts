@@ -1,10 +1,5 @@
 // The GitHub guard comes first: no later import may see the owner's gh login.
-import "./gh-guard";
-// Old tests spawn agents and teams without a goal: the goal rule is off here. Tests of the rule set AGENTNET_REQUIRE_GOAL=1 themselves.
-process.env.AGENTNET_REQUIRE_GOAL = "0";
-process.env.AGENTNET_REQUIRE_GOAL_ID = "0"; // the goal id rule (ownerAsks.ts goalRequired) too; test/owner-chain.test.ts turns it on
-process.env.AGENTNET_TASK_STRICT = "0"; // strict task rules (docs/task-discipline.md) are off by default in tests; test/discipline.test.ts turns them on
-// Auth house flags (src/core/auth.ts) are off by default; a test that turns one on gets it cleared after itself.
+import { START } from "./gh-guard";
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { assertNotLive, isolateHome } from "./home-guard";
 // Every temp folder a test makes (mkdtemp under tmpdir(): an-home-*, an-data-*, ...) goes into one folder per run, removed when the
@@ -15,12 +10,19 @@ runTempDir();
 // AGENTNET_HOME is replaced), and the run fails at its end if the config was resolved to a live one anyway.
 const LIVE_HOMES = isolateHome();
 afterAll(async () => { assertNotLive((await import("../src/core/config")).ROOT, LIVE_HOMES); });
-delete process.env.AGENTNET_PANEL_LOGIN; delete process.env.AGENTNET_LOOPBACK_ROOT;
+// The caller's shell reaches no test: every inherited AGENTNET_ and tmux variable goes, also from the copy that a spawn without
+// an env gets (gh-guard.ts START). AGENTNET_SWEEP stays: CI and the release scripts set it for a whole run.
+for (const env of [process.env, START]) for (const k of Object.keys(env)) if (/^(AGENTNET_(?!HOME$|SWEEP$)|TMUX$|TMUX_PANE$)/.test(k)) delete env[k];
+START.AGENTNET_HOME = process.env.AGENTNET_HOME;
+// Old tests spawn agents and teams without a goal: the goal rule is off here. Tests of the rule set AGENTNET_REQUIRE_GOAL=1 themselves.
+process.env.AGENTNET_REQUIRE_GOAL = "0";
+process.env.AGENTNET_REQUIRE_GOAL_ID = "0"; // the goal id rule (ownerAsks.ts goalRequired) too; test/owner-chain.test.ts turns it on
+process.env.AGENTNET_TASK_STRICT = "0"; // strict task rules (docs/task-discipline.md) are off by default in tests; test/discipline.test.ts turns them on
+// Auth house flags (src/core/auth.ts): a test that turns one on gets it cleared after itself.
 afterEach(() => { delete process.env.AGENTNET_PANEL_LOGIN; delete process.env.AGENTNET_LOOPBACK_ROOT; });
 // Tests never read the live Claude usage of the shell they run in (an agent shell exports these; in reserve mode every routed spawn was a 409).
 // A test file that sets and then deletes USAGE_GUARD_FILE must not let the next file fall back to ~/.claude: it is put back before each test.
 const NO_USAGE = "/nonexistent/agentnet-test-usage.json";
-delete process.env.AGENTNET_USAGE_FILE; delete process.env.AGENTNET_USAGE_OVERRIDE;
 process.env.USAGE_GUARD_FILE ??= NO_USAGE;
 beforeEach(() => { process.env.USAGE_GUARD_FILE ??= NO_USAGE; });
 // Tests never load the owner's brains (~/.agents/brains): brains are off unless a test points AGENTNET_BRAINS_DIR at its own folder.
