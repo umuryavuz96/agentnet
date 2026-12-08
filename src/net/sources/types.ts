@@ -54,8 +54,10 @@ export interface Source {
   /** the card of a link of its provider, read by the service with its own settings (`read`: what the provider's parser read).
    *  A source with this is asked before any agent. `false`: the source has no such thing; null or a throw: not known. */
   card?(read: Record<string, string>): Promise<Card | null | false>;
-  /** a self-hosted site the settings name: its host, and for each key prefix the address a bare key completes; null: none */
-  site?(): Promise<{ host: string; keys: Record<string, string> } | null>;
+  /** a self-hosted site the settings name: its host, and for each key prefix the address a bare key completes (keys null: the read of them failed); null: none */
+  site?(): Promise<{ host: string; keys: Record<string, string> | null } | null>;
+  /** what the settings of `site` say now, with no network: another answer means the site is read again at once */
+  siteStamp?(): string;
   /** the frames under a link; a source with this and `boxes` gives the Design tab */ pictures?(scope: Ref, io: SourceIO): Promise<PictureInfo[]>;
   /** reads one frame before its version exists: the node tree (hashed into the version id), the picture bytes, the source's own version */
   frame?(frame: PictureInfo, io: SourceIO): Promise<{ tree: unknown | null; image: Bytes | null; sourceVersion?: string }>;

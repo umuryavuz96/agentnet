@@ -202,7 +202,8 @@ describe("the feed as a panel stream topic (G549)", () => {
     expect((await watch("feed:BAD_NAME", true)).status).toBe(422);
     expect((await watch("feed:oc-1", true)).status).toBe(200);
     expect(await until(/event: feed\ndata: .*panel hello.*\n/)).toBe(true);
-    const frame = JSON.parse(buf.match(/event: feed\ndata: (.*)/)![1]);
+    // a `sites` frame goes ahead of the reset once any read of the sites ended
+    const frame = JSON.parse(buf.match(/event: feed\ndata: (.*"event":"reset".*)/)![1]);
     expect(frame).toMatchObject({ agent: "oc-1", event: "reset", data: { chat: "sess-p", items: [expect.objectContaining({ text: "panel hello" })] } });
     appendFileSync(f, JSON.stringify({ type: "assistant", uuid: "p2", timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "panel second" }] } }) + "\n");
     expect(await until(/event: feed\ndata: .*"event":"items".*panel second/)).toBe(true);

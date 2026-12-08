@@ -1,13 +1,13 @@
 // One chat's live data: the feed, older pages and every send. The rows come from the pure modules in web/src
 // (chatFeed and friends), so every screen reads one agent the same way.
-//   the feed: topic feed:<name> of the page's one panel stream (net.ts watchFeed; reset, items, pending, job, activity, permits, answers, answered)
+//   the feed: topic feed:<name> of the page's one panel stream (net.ts watchFeed; sites, reset, items, pending, job, activity, permits, answers, answered)
 //   GET  .../history?before=&n=
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { held as heldRefs, takeRefs } from "../../works/refer";
 import { buildRows, feedItems, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
-import { loadSites, putLinks } from "../../linkStore";
+import { loadSites, putLinks, putSites, type Sites } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
 import { net, watchFeed, type Msg } from "../../net";
@@ -81,6 +81,7 @@ export function useChat(name: string) {
       else boot ??= setTimeout(() => { loaded.value = true; }, BOOT_MS);
       if (v.fresh) older.value = "idle";
     },
+    sites: (data) => putSites(data as Sites),
     items: (data) => { const m = new Map(items.value), got = data as FeedItem[]; putLinks(got); for (const i of got) m.set(i.id, i); items.value = m; },
     pending: (data) => { serverPending.value = data as FeedItem[]; },
     job: (data) => { const d = data as JobEvent; jobs.value = new Map(jobs.value).set(d.id, applyJob(jobs.value.get(d.id), d)); },

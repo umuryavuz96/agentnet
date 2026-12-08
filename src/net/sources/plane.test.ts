@@ -13,9 +13,13 @@ const was = process.env.AGENTNET_PLANE_ENV;
 process.env.AGENTNET_PLANE_ENV = envFile;
 
 const { itemOf } = await import("../../../plugin/hooks/links");
-const { parseLink } = await import("../../../plugin/hooks/providers");
+const { parseLink, setSiteHosts, setSiteKeys } = await import("../../../plugin/hooks/providers");
 await import("../routes"); // first of the net modules, as the other tests do: no import cycle
 const lc = await import("../linkCards");
+const oc = await import("../ownerChat");
+const st = await import("../store");
+const { Database } = await import("bun:sqlite");
+const { useDatabase } = await import("../../core/db");
 const { Hono } = await import("hono");
 const { linkRoutes } = await import("../linkMeta");
 /** What the page gets for an address (GET /agentnet/link); the page preview reads nothing. */
@@ -43,7 +47,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   if (path === "issues/ABC-500/") return new Response("no", { status: 500 });
   return path in answers ? Response.json(answers[path]) : new Response("no", { status: 404 });
 }) as typeof fetch;
-afterAll(() => { globalThis.fetch = real; if (was === undefined) delete process.env.AGENTNET_PLANE_ENV; else process.env.AGENTNET_PLANE_ENV = was; });
+// the sites this file read live in module memory: later files of the same run must not see them
+afterAll(() => { lc.linksReset(); setSiteHosts([]); setSiteKeys({}); globalThis.fetch = real; if (was === undefined) delete process.env.AGENTNET_PLANE_ENV; else process.env.AGENTNET_PLANE_ENV = was; });
 beforeEach(() => { lc.linksReset(); asked.length = 0; });
 
 describe("a self-hosted tracker", () => {
@@ -91,5 +96,48 @@ describe("a self-hosted tracker", () => {
     await lc.linkSites();
     expect((await answer("https://plane.example.com/acme/browse/ABC-500")).missing).toBeUndefined();
     expect((await answer("https://plane.example.com/other/browse/ABC-7")).missing).toBeUndefined();
+  });
+});
+
+describe("the sites a page needs are answered from the last good read", () => {
+  const KEYS = { ABC: "https://plane.example.com/acme/browse/", WEB: "https://plane.example.com/acme/browse/" };
+  const listed = () => asked.filter((a) => a.url.includes("/projects/?")).length;
+  test("a fresh answer asks the tracker nothing; an old one is returned at once and read again behind", async () => {
+    await lc.linkSites(1_000);
+    expect(listed()).toBe(1);
+    await lc.linkSites(2_000);
+    expect(listed()).toBe(1);
+    expect((await lc.linkSites(1_000 + 6 * 60_000)).keys).toEqual(KEYS);
+    expect(listed()).toBe(2);
+  });
+  test("a failed read keeps the keys of the last good one", async () => {
+    await lc.linkSites(1_000);
+    const was = answers["projects/"];
+    delete answers["projects/"];
+    try {
+      await lc.linkSites(1_000 + 6 * 60_000); await Bun.sleep(5);
+      expect((await lc.linkSites(1_000 + 6 * 60_000 + 1)).keys).toEqual(KEYS);
+    } finally { answers["projects/"] = was; }
+  });
+  test("a change of the settings is read at once", async () => {
+    await lc.linkSites();
+    writeFileSync(envFile, "PLANE_URL=https://tracker.example.org\nPLANE_WORKSPACE=acme\nPLANE_API_KEY=example-key-1\n");
+    try { expect((await lc.linkSites()).hosts).toEqual([{ provider: "plane", host: "tracker.example.org" }]); }
+    finally { writeFileSync(envFile, "PLANE_URL=https://plane.example.com/\nPLANE_WORKSPACE=acme\nPLANE_API_KEY=example-key-1\n"); }
+  });
+  test("a page's feed says the sites before its reset and asks the tracker nothing; an agent's token gets none", async () => {
+    useDatabase(new Database(":memory:")); st._reset(); // another test file may leave a store of its own
+    await lc.linkSites(); asked.length = 0;
+    const read = async (auth: "panel" | "agent") => {
+      const said: [string, unknown][] = [];
+      let done = false;
+      await oc.runFeed("no-such-agent", auth as never, { write: async (event, data) => { said.push([event, data]); done ||= event === "reset"; }, aborted: () => done, onAbort: () => {} }, { tmux: (() => ({ ok: false, out: "" })) as never, sleep: (ms) => Bun.sleep(ms), tickMs: 5 });
+      return said.filter(([e]) => e === "sites" || e === "reset");
+    };
+    const page = await read("panel");
+    expect(page.map(([e]) => e)).toEqual(["sites", "reset"]);
+    expect(page[0]![1]).toEqual({ hosts: [{ provider: "plane", host: "plane.example.com" }], keys: KEYS });
+    expect((await read("agent")).map(([e]) => e)).toEqual(["reset"]);
+    expect(asked).toEqual([]);
   });
 });

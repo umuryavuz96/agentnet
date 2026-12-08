@@ -196,16 +196,40 @@ function inChat(url: string, key: string) {
   if (seen.has(key)) return true;
   try { return !!db().query("SELECT 1 FROM messages WHERE instr(body, ?) > 0 LIMIT 1").get(url); } catch { return false; }
 }
-/** The self-hosted sites the settings name: registers their hosts here and answers what the page needs to do the same. */
-export async function linkSites(): Promise<{ hosts: { provider: string; host: string }[]; keys: Record<string, string> }> {
-  const found = await Promise.all(SOURCES.map(async (s) => { const site = s.provider && s.site ? await s.site() : null; return site ? { provider: s.provider!, ...site } : null; }));
-  const sites = found.filter((s) => s !== null);
-  const hosts = sites.map((s) => ({ provider: s.provider, host: s.host }));
-  setSiteHosts(hosts);
-  const keys: Record<string, string> = Object.assign({}, ...sites.map((s) => s.keys));
-  setSiteKeys(keys);
-  return { hosts, keys };
+type Sites = { hosts: { provider: string; host: string }[]; keys: Record<string, string> };
+/** A read of the sites stays good this long; one that failed is tried again sooner. */
+const SITES_MS = 5 * 60_000, SITES_RETRY_MS = 30_000;
+let sites: { stamp: string; until: number; value: Sites; by: Record<string, Record<string, string>> } | null = null;
+let sitesRead: { stamp: string; done: Promise<Sites> } | null = null;
+
+/** Reads the sites and registers their hosts here. A source whose read failed keeps the keys it had with these settings. */
+function readSites(stamp: string, now: number): Promise<Sites> {
+  if (sitesRead?.stamp === stamp) return sitesRead.done;
+  const run = { stamp, done: null as unknown as Promise<Sites> };
+  sitesRead = run;
+  run.done = (async () => {
+    const found = await Promise.all(SOURCES.map(async (s) => { const site = s.provider && s.site ? await s.site() : null; return site ? { provider: s.provider!, ...site } : null; }));
+    const had = sites?.stamp === stamp ? sites.by : {};
+    const all = found.filter((s) => s !== null), by = Object.fromEntries(all.map((s) => [s.provider, s.keys ?? had[s.provider] ?? {}]));
+    const value: Sites = { hosts: all.map((s) => ({ provider: s.provider, host: s.host })), keys: Object.assign({}, ...Object.values(by)) };
+    if (sitesRead !== run) return value; // the settings changed while this read ran
+    sites = { stamp, until: now + (all.some((s) => !s.keys) ? SITES_RETRY_MS : SITES_MS), value, by };
+    setSiteHosts(value.hosts);
+    setSiteKeys(value.keys);
+    return value;
+  })().finally(() => { if (sitesRead === run) sitesRead = null; });
+  return run.done;
 }
+/** The self-hosted sites the settings name, and what the page needs to register them too. Answered from the last read; an old
+ *  one is read again behind. Only the first read and one after a change of the settings are waited for. */
+export function linkSites(now = Date.now()): Promise<Sites> {
+  const stamp = JSON.stringify(SOURCES.map((s) => s.siteStamp?.() ?? ""));
+  if (sites?.stamp !== stamp) return readSites(stamp, now);
+  if (now >= sites.until) void readSites(stamp, now).catch(() => { /* the last read stays */ });
+  return Promise.resolve(sites.value);
+}
+/** The last read of the sites, with no read of its own; null before the first one ends. */
+export const lastSites = (): Sites | null => sites?.value ?? null;
 
 /** A read by a source of the service itself, with the service's own settings. */
 function sourceRead(url: string, ref: ItemRef, card: (read: Record<string, string>) => Promise<unknown>) {
@@ -246,6 +270,6 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
 }
 
 /** Tests only: what a restart of the service forgets. */
-export function linksRestart() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); }
+export function linksRestart() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); sites = null; sitesRead = null; }
 /** Tests only. */
 export function linksReset() { linksRestart(); db().run("DELETE FROM link_cards"); db().run("DELETE FROM link_old"); }

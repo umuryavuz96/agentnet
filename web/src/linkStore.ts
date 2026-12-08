@@ -13,22 +13,36 @@ import { api } from "./ui/api";
 
 export const KEEP_MS = 10 * 60_000;
 type Get = typeof api;
-const kept = new Map<string, { until: number; meta: LinkMeta }>();
+const kept = new Map<string, { href: string; until: number; meta: LinkMeta }>();
 const asking = new Set<string>();
 const tries = new Map<string, number>(); // reads that found no card, by item
 /** The first wait after a miss, and the longest one: a card that comes late shows within about a minute. */
 const MISS_WAIT_MS = 45_000, MISS_MAX_MS = 60_000;
 export const linkVersion = shallowRef(0);
 
-/** The self-hosted sites the service knows: their addresses become chips and their bare keys links. Chats draw again. */
+export type Sites = { hosts: { host: string; provider: string }[]; keys: KeyMap };
+let sitesSaid = "";
+/** The self-hosted sites the service knows: their addresses become chips and their bare keys links. Chats draw again when
+ *  they say something new. A card that came before its site was known moves to the id it is now read under. */
+export function putSites({ hosts, keys }: Sites): void {
+  if (!hosts.length) return;
+  setSiteHosts(hosts);
+  setSiteKeys(keys);
+  const said = JSON.stringify([hosts, keys]);
+  let news = said !== sitesSaid;
+  sitesSaid = said;
+  for (const [was, entry] of [...kept]) {
+    const id = linkId(entry.href);
+    if (id === was) continue;
+    kept.delete(was);
+    if (!kept.get(id)?.meta.mcp) kept.set(id, entry);
+    news = true;
+  }
+  if (news) linkVersion.value++;
+}
+/** The sites as the service says them now; a chat's feed also says them, ahead of its items. */
 export async function loadSites(get: Get = api): Promise<void> {
-  try {
-    const { hosts, keys } = await get<{ hosts: { host: string; provider: string }[]; keys: KeyMap }>("v1/panel/link-sites");
-    if (!hosts.length) return;
-    setSiteHosts(hosts);
-    setSiteKeys(keys);
-    linkVersion.value++;
-  } catch { /* an older service or no network: no key links */ }
+  try { putSites(await get<Sites>("v1/panel/link-sites")); } catch { /* an older service or no network: no key links */ }
 }
 
 /** The id a link's data is kept under. */
@@ -50,7 +64,7 @@ export function putLinks(items: readonly { links?: Record<string, Card> }[], now
       const id = linkId(href), meta: LinkMeta = { ...card, mcp: true };
       if (old && kept.get(id)?.meta.mcp) continue; // what is here is as new or newer
       news = changed(meta, kept.get(id)?.meta) || news;
-      kept.set(id, { until: old ? 0 : now() + CARD_MS, meta });
+      kept.set(id, { href, until: old ? 0 : now() + CARD_MS, meta });
     }
   }
   if (news) linkVersion.value++;
@@ -77,12 +91,12 @@ export async function wantLink(href: string, agent: string, get: Get = api, now:
   asking.add(id);
   // an MCP thing with no card yet is also asked again after a failed read (the service restarts): the wait below, not ten minutes
   const retries = !!itemOf(href) && knownLink(href)?.kind !== "pr"; // a pull request has its own read
-  let entry = { until: now() + (retries && !hit?.meta.mcp ? 0 : KEEP_MS), meta: hit?.meta ?? {} };
-  try { entry = await read(href, agent, get, now); } catch { /* an older service or no network: the chip keeps what it has */ }
+  let entry = { href, until: now() + (retries && !hit?.meta.mcp ? 0 : KEEP_MS), meta: hit?.meta ?? {} };
+  try { entry = { href, ...(await read(href, agent, get, now)) }; } catch { /* an older service or no network: the chip keeps what it has */ }
   asking.delete(id);
-  const have = kept.get(id)?.meta; // a feed item may have brought a card meanwhile
+  const at = linkId(href), have = kept.get(at)?.meta; // a feed item may have brought a card meanwhile, or the sites a new id
   if (have?.mcp && !entry.meta.mcp && !entry.meta.missing) entry = { ...entry, meta: have };
-  kept.set(id, entry);
+  kept.set(at, entry);
   if (changed(entry.meta, hit?.meta)) linkVersion.value++;
   // A thing an MCP server reads can miss while the server is slow (the plugin gives up after 3 s) or while no agent with the
   // server is live (after a restart): nothing redraws the chip then, so it would stay plain. Ask again when the miss has gone
