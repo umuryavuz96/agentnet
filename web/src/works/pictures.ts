@@ -1,10 +1,10 @@
 // Pure rules of the Design tab (web side): which level opens, how prints group by page, which box is under the pointer, the
 // tab order of boxes, the list by kind and the words of the notices. No Vue and no requests. Wire shapes are the server's
 // (src/net/works/pictureTypes.ts), imported as types, never retyped.
-import type { BoxView, FlowArrow, FrameLink, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
+import type { BoxView, FlowArrow, FrameLink, FrameOffer, FrameSummary, FrameView, OfferGroup, Overview, Page } from "../../../src/net/works/pictureTypes";
 import type { RefMake } from "../../../src/net/works/api";
 
-export type { BoxView, FrameLink, FrameSummary, FrameView, Overview, Page };
+export type { BoxView, FrameLink, FrameOffer, FrameSummary, FrameView, Overview, Page };
 export type OverviewAnswer = Overview & { note: string | null };
 export type FrameAnswer = FrameView & { note: string | null };
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -29,7 +29,7 @@ export function groupFrames(frames: readonly FrameSummary[]): PageGroup[] {
 }
 export const two = (n: number) => String(n).padStart(2, "0");
 
-/** The frames suggested by one page link, waiting for "Track all / Pick". */
+/** The frames suggested by one page link, waiting for "Track all" or "Choose". */
 export function pendingSuggestion(frames: readonly FrameSummary[]): { count: number; reason: string; ids: number[] } | null {
   const s = frames.filter((f) => f.membership.state === "suggested");
   return s.length ? { count: s.length, reason: s[0]!.membership.reason ?? `${s.length} frames suggested`, ids: s.map((f) => f.id) } : null;
@@ -113,6 +113,7 @@ export function cropRef(workId: number, f: FrameRef, r: Rect): RefMake {
 export type MixCounts = Pick<FrameSummary["counts"], "match" | "differ" | "missing" | "unchecked">;
 const MIX = [["match", "match"], ["differ", "differ"], ["missing", "not built"], ["unchecked", "not checked"]] as const;
 export type MixKey = (typeof MIX)[number][0];
+type MixCounted = { counts: MixCounts };
 /** The parts of a compare bar in their order, with the legend's words; a part with none is left out. */
 export function mixOf(c: MixCounts): { key: MixKey; label: string; n: number }[] {
   return MIX.map(([key, label]) => ({ key, label, n: c[key] })).filter((p) => p.n > 0);
@@ -174,4 +175,38 @@ export function goRows(links: readonly FrameLink[], boxes: readonly Pick<BoxView
         : `${source} goes to ${number} ${l.name}, ${l.percent === null ? "not compared yet" : `${l.percent} percent built`}`,
     };
   });
+}
+
+// ---------- one frame: the strip of the work's frames (the owner's Level 2 board) ----------
+/** The words beside the strip's current print, and the neighbors the arrows open. */
+export function stripOf(frames: readonly (MixCounted & Pick<FrameSummary, "id" | "percent">)[], pid: number) {
+  const at = frames.findIndex((f) => f.id === pid), f = frames[at];
+  return { index: `${at + 1} of ${frames.length}`, pct: f ? coverageOf(f.counts, f.percent).big : "–", prev: frames[at - 1]?.id ?? null, next: frames[at + 1]?.id ?? null };
+}
+/** The picture of a small print: the strip file for a frame wider than tall, else the thumb. */
+export const printPath = (f: Pick<FrameSummary, "size" | "stripUrl" | "thumbUrl">) => (f.size.w > f.size.h ? f.stripUrl : f.thumbUrl).replace(/^\//, "");
+
+// ---------- the Add frames sheet (the owner's Add frames board) ----------
+const OFFER_GROUPS: readonly [OfferGroup, string][] = [["in", "In this work"], ["link", "Linked from these frames"], ["page", "Same page in the design file"], ["suggested", "Suggested by a link"]];
+export function offerGroups(offers: readonly FrameOffer[]): { key: OfferGroup; title: string; rows: FrameOffer[] }[] {
+  return OFFER_GROUPS.map(([key, title]) => ({ key, title, rows: offers.filter((o) => o.group === key) })).filter((g) => g.rows.length);
+}
+/** What the ticks differ from the work: the ids to send, the words of the button and of the line beside it. */
+export function sheetChange(offers: readonly FrameOffer[], ticks: ReadonlyMap<number, boolean>): { add: number[]; remove: number[]; button: string; line: string } {
+  const add: number[] = [], remove: number[] = [];
+  let here = 0;
+  for (const o of offers) {
+    const is = o.state === "tracked", will = ticks.get(o.id) ?? is;
+    if (is) here++;
+    if (will !== is) (will ? add : remove).push(o.id);
+  }
+  return { add, remove, button: add.length ? `Track ${n(add.length, "more frame")}` : "Save",
+    line: [`${here} in this work`, add.length ? `${add.length} to add` : "", remove.length ? `${remove.length} to remove` : ""].filter(Boolean).join(", ") };
+}
+/** Where the offered frames come from: the pages of the design file, else screenshots. */
+export function sourceLine(offers: readonly Pick<FrameOffer, "page" | "boxOrigin">[]): string {
+  if (!offers.length) return "";
+  if (!offers.some((o) => o.page || o.boxOrigin === "tree")) return "Screenshots";
+  const pages = [...new Set(offers.flatMap((o) => o.page?.name ?? []))];
+  return pages.length ? `${pages.join(", ")}, design file` : "Design file";
 }

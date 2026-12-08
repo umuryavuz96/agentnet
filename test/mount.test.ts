@@ -21,6 +21,7 @@ describe("toLegacy", () => {
   test("sidekick routes map to the panel and agent prefixes", async () => {
     const { isPanelWrite } = await import("../src/net/mount");
     expect(toLegacy("/v1/panel/works")).toBe("/api/v1/agentnet-panel/works");
+    expect(toLegacy("/v1/panel/works/12/pictures/offers")).toBe("/api/v1/agentnet-panel/works/12/pictures/offers");
     expect(toLegacy("/v1/panel/works/12/pictures/3/boxes/3:4/match")).toBe("/api/v1/agentnet-panel/works/12/pictures/3/boxes/3:4/match");
     expect(toLegacy("/v1/panel/works/suggestions/5/undo")).toBe("/api/v1/agentnet-panel/works/suggestions/5/undo");
     expect(toLegacy("/v1/panel/works/12/../x")).toBeNull();

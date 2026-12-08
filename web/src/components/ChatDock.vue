@@ -42,6 +42,9 @@ defineExpose({ docks, holdsBoth });
 // the address names a chat from the start: its pane does not come in. A pane that opens later does.
 const still = ref(!!props.agent);
 watch(() => split.value.mode, (mode) => { if (mode === "page") still.value = false; });
+// the same for the details panel the address names (an agent's row may come after the first load)
+const stillPanel = ref(!!(props.details || route.value.query.agent || route.value.query.team));
+watch([held, () => props.details], ([h, d], [was]) => { if (!d || (was && !h)) stillPanel.value = false; });
 // The split's mode is known only once the room is measured. Until that is on screen (data-fresh) the page's parts take
 // their places for it without motion (pages/Agents.vue).
 const fresh = ref(true);
@@ -72,7 +75,7 @@ const covering = computed(() => split.value.mode === "pane");
       <Divider v-if="split.mode === 'both'" :width="width" :room="chatRoom" />
       <ChatPane :agent="split.agent" :place="split.mode === 'both' ? 'pane' : 'main'" :full="split.full" @close="emit('close')" />
     </section>
-    <DockSlot v-show="held" ref="insp" class="cd-insp" :data-leaving="leaving.panel || undefined" :inert="leaving.panel || undefined" :max="max" @width="taken = $event" />
+    <DockSlot v-show="held" ref="insp" class="cd-insp" :data-still="stillPanel || undefined" :data-leaving="leaving.panel || undefined" :inert="leaving.panel || undefined" :max="max" @width="taken = $event" />
     <StopKey :window-agent="null" />
   </div>
 </template>

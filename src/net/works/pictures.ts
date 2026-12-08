@@ -9,8 +9,8 @@ import { dir } from "../../core/config";
 import { db } from "../../core/db";
 import { sniff } from "../imageType";
 import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
-import type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version, FlowArrow, FrameLink } from "./pictureTypes";
-export type { BoxView, Counts, FlowArrow, FrameLink, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
+import type { BoxView, Counts, FrameOffer, FrameSummary, FrameView, Membership, OfferGroup, Overview, Page, Picture, Version, FlowArrow, FrameLink } from "./pictureTypes";
+export type { BoxView, Counts, FlowArrow, FrameLink, FrameOffer, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
 import { addWorksDdl } from "./schema";
 import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
@@ -205,11 +205,14 @@ export function setMembership(workId: number, pid: number, state: Membership, by
   addItem(workId, { kind: FRAME_KIND, text: p.name, state, by: by === "source" ? "source" : by, data: { picture: pid, ...(reason ? { reason } : {}) },
     ref: ref ?? { kind: "design-node", source: p.source, target: { work: String(workId), picture: String(pid) }, label: p.name } });
 }
-/** The last membership line per picture. */
-export function membershipOf(workId: number): Map<number, { state: Membership; by: string; reason: string | null; at: number }> {
-  const m = new Map<number, { state: Membership; by: string; reason: string | null; at: number }>();
-  for (const i of itemsOf(workId)) if (i.kind === FRAME_KIND && typeof i.data.picture === "number")
-    m.set(i.data.picture, { state: i.state as Membership, by: i.by, reason: typeof i.data.reason === "string" ? i.data.reason : null, at: i.at });
+/** The last membership line per picture. `since` is the first line of the run of that state (when and by whom it joined or
+ *  left); `said` is the last reason any line gave. */
+export function membershipOf(workId: number) {
+  const m = new Map<number, { state: Membership; by: string; reason: string | null; at: number; since: { at: number; by: string }; said: string | null }>();
+  for (const i of itemsOf(workId)) if (i.kind === FRAME_KIND && typeof i.data.picture === "number") {
+    const was = m.get(i.data.picture), state = i.state as Membership, reason = typeof i.data.reason === "string" ? i.data.reason : null;
+    m.set(i.data.picture, { state, by: i.by, reason, at: i.at, since: was?.state === state ? was.since : { at: i.at, by: i.by }, said: reason ?? was?.said ?? null });
+  }
   return m;
 }
 
@@ -257,13 +260,18 @@ function changeOf(pid: number) {
   return { changed: d.changed.length, gone: d.gone.length, added: d.added.length, noticedAt: now.at, sinceAt: was.at, keys: new Set(d.changed.map((b) => b.key)), goneBoxes: d.gone };
 }
 
+const designPictures = (workId: number): Picture[] => (db().query("SELECT * FROM work_pictures WHERE work_id = ? AND role = 'design' ORDER BY ord, id").all(workId) as PicRow[]).map(picOf);
+/** The order of the frames, and so their numbers: by page, then the source's order. */
+const inOrder = (a: Pick<Picture, "page" | "order" | "id">, b: Pick<Picture, "page" | "order" | "id">) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id;
+
 /** The Frames level: every tracked and suggested frame of a work, with its counts; no boxes. */
 export function overview(workId: number): Overview {
   ensureSchema();
   const member = membershipOf(workId), frames: FrameSummary[] = [];
-  const pics = (db().query("SELECT * FROM work_pictures WHERE work_id = ? AND role = 'design' ORDER BY ord, id").all(workId) as PicRow[]).map(picOf);
-  for (const p of pics) {
+  let removed = 0;
+  for (const p of designPictures(workId)) {
     const m = member.get(p.id), v = latestVersion(p.id);
+    if (m?.state === "removed" && v) removed++;
     if (!m || m.state === "removed" || !v) continue;
     const boxes = boxesOf(p.id, v.id), counts = countsOf(boxes), ch = changeOf(p.id), u = `${base(workId, p.id)}/image?version=${v.id}`;
     frames.push({
@@ -273,17 +281,49 @@ export function overview(workId: number): Overview {
       marks: boxes.filter((b) => !b.ignored).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, state: "unchecked" })), // no compare yet (countsOf says the same)
     });
   }
-  frames.sort((a, b) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id);
+  frames.sort(inOrder);
   const tracked = frames.filter((f) => f.membership.state === "tracked");
   const counts = tracked.reduce<Counts>((s, f) => ({ match: s.match + f.counts.match, differ: s.differ + f.counts.differ, missing: s.missing + f.counts.missing, unchecked: s.unchecked + f.counts.unchecked, extra: s.extra + f.counts.extra, ignored: s.ignored + f.counts.ignored }),
     { match: 0, differ: 0, missing: 0, unchecked: 0, extra: 0, ignored: 0 });
   const pages = [...new Map(frames.filter((f) => f.page).map((f) => [f.page!.id, f.page!])).values()].sort((a, b) => a.order - b.order);
-  return { flows: flowsOf(workId, new Set(frames.map((f) => f.id))), frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length };
+  return { flows: flowsOf(workId, new Set(frames.map((f) => f.id))), frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length, removed };
+}
+
+const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
+/** A page belongs to one design file: the part of a source id before its last "/". */
+const pageKey = (p: Picture) => (p.page ? `${p.source}/${p.sourceId.slice(0, p.sourceId.lastIndexOf("/"))}/${p.page.id}` : null);
+
+/** The Add frames sheet: every frame the work knows (tracked, suggested or removed), each with its group and why it is there. */
+export function offersOf(workId: number): FrameOffer[] {
+  ensureSchema();
+  const member = membershipOf(workId), name = new Map<number, string>(), number = new Map<number, number>();
+  const rows = designPictures(workId).sort(inOrder).flatMap((p) => {
+    const m = member.get(p.id), v = latestVersion(p.id);
+    if (!m || !v) return [];
+    name.set(p.id, p.name);
+    if (m.state !== "removed") number.set(p.id, number.size + 1);
+    return [{ p, m, v }];
+  });
+  const tracked = rows.filter((r) => r.m.state === "tracked"), ids = new Set(tracked.map((r) => r.p.id)), pages = new Set(tracked.flatMap((r) => pageKey(r.p) ?? []));
+  const from = new Map<number, number>(); // untracked frame -> the first tracked frame that links to it
+  for (const l of db().query("SELECT from_picture, to_picture FROM work_design_flows WHERE work_id = ? ORDER BY ord").all(workId) as { from_picture: number; to_picture: number | null }[])
+    if (l.to_picture !== null && ids.has(l.from_picture) && !from.has(l.to_picture)) from.set(l.to_picture, l.from_picture);
+  return rows.map(({ p, m, v }) => {
+    const src = from.get(p.id), key = pageKey(p);
+    const [group, why]: [OfferGroup, string] = m.state === "tracked" ? ["in", `${m.since.by === "owner" ? "ticked by you, " : ""}${hm(m.since.at)}`]
+      : src !== undefined ? ["link", `from ${String(number.get(src)).padStart(2, "0")} ${name.get(src)}`]
+      : key && pages.has(key) ? ["page", `page ${p.page!.name}`]
+      : ["suggested", m.said ?? `removed ${hm(m.since.at)}`];
+    const no = number.get(p.id);
+    return { id: p.id, name: p.name, page: p.page, size: { w: v.w, h: v.h }, thumbUrl: `${base(workId, p.id)}/image?version=${v.id}&width=168`, boxOrigin: v.boxOrigin,
+      ...(no ? { number: no } : {}), state: m.state, group, why, at: m.since.at, by: m.since.by };
+  });
 }
 
 // the Design tab shows the per cent of the tracked frames once something was compared
 registerTabCount("design", (workId) => { const p = overview(workId).percent; return p === null ? null : { count: `${p}%` }; });
-registerTabRows("design", (workId) => overview(workId).frames.length);
+// a work whose frames were all removed keeps the tab: the sheet brings them back
+registerTabRows("design", (workId) => { const o = overview(workId); return o.frames.length + o.removed; });
 
 /** The Frame level: one frame's latest version with its boxes, what changed since the version before, and how many are uncertain. */
 export function frameView(workId: number, pid: number): FrameView | null {

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // A slim tip above the board. Shown only when a director exists and prompt triage is not working. The server decides (triageState):
 // no UserPromptSubmit triage hook at all (offer to add it), or the hook's last 5 log records are all "not_logged_in"/"no_claude" skips. Anything else shows nothing. "Not now" is remembered per tip in localStorage (may be blocked).
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import { api } from "../ui/api";
 
 const props = defineProps<{ director: boolean; refresh: number }>();
-const emit = defineEmits<{ add: [] }>();
+const emit = defineEmits<{ add: []; /** the height the shown tip covers, 0 when it is shut */ inset: [px: number] }>();
 const KEY = { add: "anv-triage-tip", key: "anv-triage-key-tip" } as const;
 const triage = ref<string | null>(null), hidden = ref<Record<string, boolean>>({});
 const read = (k: string) => { try { return localStorage.getItem(k) === "1"; } catch { return false; } };
@@ -21,13 +21,19 @@ const kind = computed<"add" | "key" | null>(() => (!props.director ? null : tria
 const show = computed(() => !!kind.value && !hidden.value[kind.value]);
 const last = ref<"add" | "key">("add"); // keeps the text while the tip closes
 watch(kind, (k) => { if (k) last.value = k; }, { immediate: true });
+// the card keeps its full height while the row is shut, so the height is known in the same turn the tip opens
+const card = ref<HTMLElement | null>(null), height = ref(0);
+let ro: ResizeObserver | undefined;
+onMounted(() => { ro = new ResizeObserver(() => { height.value = card.value?.offsetHeight ?? 0; }); ro.observe(card.value!); });
+onBeforeUnmount(() => ro?.disconnect());
+watch(() => (show.value ? height.value : 0), (px) => emit("inset", px));
 function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]: true }; try { localStorage.setItem(KEY[k], "1"); } catch { /* not remembered */ } }
 </script>
 
 <template>
   <div class="tt" :class="{ open: show }" :inert="!show || undefined">
     <div class="tt-in">
-      <section class="tt-c" role="status" aria-label="Prompt triage">
+      <section ref="card" class="tt-c" role="status" aria-label="Prompt triage">
         <Icon name="sparkles" :size="16" class="tt-i" />
         <p v-if="last === 'add'">Prompt triage is off. It sorts each prompt and tells the director when to form a team and which model to use. Without it the director works alone.</p>
         <p v-else>Prompt triage is installed but Claude Code is not logged in, so it skips every prompt. Run claude once and log in.</p>

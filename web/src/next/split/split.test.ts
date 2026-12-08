@@ -103,3 +103,9 @@ test("a deep link's pane stands at rest: it has no starting style and no cover f
   expect(dock).toContain(':data-still="still || undefined"');
   expect(dock).toContain("> .cd-pane:not([data-still]){animation:cd-cover");
 });
+test("a deep link's details panel stands at rest too, and a panel that opens later slides (G759)", async () => {
+  const dock = await Bun.file(new URL("../../components/ChatDock.vue", import.meta.url)).text();
+  expect(dock).toContain("const stillPanel = ref(!!(props.details || route.value.query.agent || route.value.query.team))");
+  expect(dock).toContain(':data-still="stillPanel || undefined"');
+  expect(dock).toContain("watch([held, () => props.details], ([h, d], [was]) => { if (!d || (was && !h)) stillPanel.value = false; });");
+});

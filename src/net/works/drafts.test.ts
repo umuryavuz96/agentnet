@@ -247,6 +247,18 @@ describe("track", () => {
     expect(db().query("SELECT kind, status, status_by FROM works WHERE id = ?").get(a.id)).toEqual({ kind: "tracked", status: "open", status_by: "agent" });
     expect((await tool({ op: "track" })).status).toBe(400);
   });
+  test("in one job, a track after a close makes a new work, and the next track joins that one", async () => {
+    const { startJob } = await import("../routes");
+    startJob(agent.id, { by: "t", goal: "build two pages", steps: ["build"] });
+    const track = async (title: string) => (await (await tool({ op: "track", title })).json()) as { id: number; status: string };
+    const first = await track("Build the sign-in page");
+    expect((await track("Build the sign-in page")).id).toBe(first.id);
+    expect((await tool({ op: "close", id: first.id })).status).toBe(200);
+    const second = await track("Build the sign-up page");
+    expect(second.id).not.toBe(first.id);
+    expect(second.status).toBe("open");
+    expect((await track("Build the sign-up page")).id).toBe(second.id);
+  });
 });
 
 describe("chat brief rule", () => {

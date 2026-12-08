@@ -57,8 +57,8 @@ export function setTab(tab: string | null) {
   if (tab === null) { if (q.wframe) go({ ...outside(q), work: q.work! }, false, false); else up(); return; }
   go({ ...outside(q), work: q.work!, wtab: tab }, !q.wtab && !q.wframe, !q.wframe && (!q.wtab || hasBelow()));
 }
-/** The frame open inside the tab. */
-export function setFrame(frame: number) {
+/** The level open inside the tab: one frame, or "add", the sheet that chooses the frames. */
+export function setFrame(frame: number | "add") {
   const q = route.value.query;
   if (shownKey.value === null || q.wframe === String(frame)) return;
   go({ ...q, wframe: String(frame) }, !q.wframe, !q.wframe || hasBelow());

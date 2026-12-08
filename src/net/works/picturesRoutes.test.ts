@@ -8,7 +8,7 @@ import { useDatabase } from "../../core/db";
 import type { Env } from "../../core/http";
 import { setReadDoor } from "../sources/index";
 import { decodePng } from "./png";
-import { saveFlows, setPicturesRoot } from "./pictures";
+import { boxesOf, offersOf, putVersion, saveFlows, setMembership, setPicturesRoot, versionsOf } from "./pictures";
 import { picturesRoutes, setMarker } from "./picturesRoutes";
 import { fixtureDoor } from "./sourceRead";
 import { designSource } from "../sources/design";
@@ -113,5 +113,54 @@ describe("picture routes", () => {
     const o = await (await get(`/agentnet-panel/works/${w.id}/pictures`)).json() as { frames: { marks: { state: string }[]; counts: { unchecked: number } }[] };
     const f = o.frames[0]!;
     expect(f.marks.map((m) => m.state)).toEqual(Array(f.counts.unchecked).fill("unchecked"));
+  });
+  test("the offers of a work: in this work, linked from a tracked frame, the same page, suggested; each says why", async () => {
+    const w = createWork("Offers", null), png = readFileSync(join(FIX, "SAMPLEFILE/12-1.png"));
+    const page = { id: "0:1", name: "Sign in", order: 0 };
+    const put = (name: string, order: number, onPage = true) => putVersion({ workId: w.id, source: "design", sourceId: `F/${name}`, name, order, ...(onPage ? { page } : {}) }, { tree: null, image: png }).picture.id;
+    const [login, email, code, wrong, dark, signup] = ["Login", "Email", "Code", "Wrong", "Dark", "Signup"].map((n, i) => put(n, i));
+    const lone = put("Lone", 9, false);
+    setMembership(w.id, login!, "tracked", "agent");
+    setMembership(w.id, email!, "tracked", "source");
+    setMembership(w.id, code!, "tracked", "owner");
+    for (const id of [wrong, dark, signup]) setMembership(w.id, id!, "suggested", "source", undefined, "7 frames on this page");
+    setMembership(w.id, lone, "suggested", "source", undefined, "7 frames on this page");
+    // a link from a tracked frame offers its target; a link from an untracked one does not
+    saveFlows(w.id, [{ from: email!, to: wrong!, box: null, label: "" }, { from: dark!, to: signup!, box: null, label: "" }], "agent");
+    const by = (n: string) => offersOf(w.id).find((o) => o.name === n)!;
+    expect(Object.fromEntries(offersOf(w.id).map((o) => [o.name, o.group]))).toEqual({ Login: "in", Email: "in", Code: "in", Wrong: "link", Dark: "page", Signup: "page", Lone: "suggested" });
+    expect(by("Login").why).toMatch(/^\d\d:\d\d$/);
+    expect(by("Code").why).toMatch(/^ticked by you, \d\d:\d\d$/);
+    expect(by("Wrong").why).toBe(`from ${String(by("Email").number).padStart(2, "0")} Email`);
+    expect(by("Dark").why).toBe("page Sign in");
+    expect(by("Lone").why).toBe("7 frames on this page");
+    expect(by("Wrong").number).toBeGreaterThan(0);
+    // a removed frame is offered again, with no number
+    setMembership(w.id, wrong!, "removed", "owner");
+    expect([by("Wrong").group, by("Wrong").state, by("Wrong").number]).toEqual(["link", "removed", undefined]);
+    setMembership(w.id, lone, "removed", "owner");
+    expect([by("Lone").group, by("Lone").why]).toEqual(["suggested", "7 frames on this page"]);
+    // the join time is the first line of the run, not a later repeat
+    const at = by("Login").at;
+    await Bun.sleep(3);
+    setMembership(w.id, login!, "tracked", "agent");
+    expect(by("Login").at).toBe(at);
+    const r = await (await get(`/agentnet-panel/works/${w.id}/pictures/offers`)).json() as { offers: { name: string }[] };
+    expect(r.offers.length).toBe(7);
+    expect((await get("/agentnet-panel/works/999999/pictures/offers")).status).toBe(404);
+  });
+  test("untick then tick keeps the frame's versions and boxes", async () => {
+    const w = createWork("History", null);
+    await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node: "12:1" } }, sourceIO(designSource), { track: true });
+    const url = `/agentnet-panel/works/${w.id}/pictures`;
+    const pid = offersOf(w.id)[0]!.id, versions = versionsOf(pid), boxes = boxesOf(pid, versions.at(-1)!.id);
+    expect(boxes.length).toBeGreaterThan(5);
+    let o = await (await send(url, "POST", { track: [pid], state: "removed" })).json() as { tracked: number; removed: number };
+    expect([o.tracked, o.removed]).toEqual([0, 1]);
+    expect(offersOf(w.id)[0]!.state).toBe("removed");
+    o = await (await send(url, "POST", { track: [pid], state: "tracked" })).json() as typeof o;
+    expect([o.tracked, o.removed]).toEqual([1, 0]);
+    expect(versionsOf(pid)).toEqual(versions);
+    expect(boxesOf(pid, versions.at(-1)!.id)).toEqual(boxes);
   });
 });
