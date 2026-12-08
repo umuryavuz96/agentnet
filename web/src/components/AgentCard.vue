@@ -21,6 +21,7 @@ import ModelLabel from "./ModelLabel.vue";
 import Logo from "../next/chat/Logos/Logo.vue";
 import RollText from "./RollText.vue";
 import FoldKey from "./FoldKey.vue";
+import GoalLine from "./GoalLine.vue";
 import HookAct from "./HookAct.vue";
 import { hookCard, type MapHook } from "../next/chat/hooks";
 import { useNow } from "../next/chat/useNow";
@@ -162,6 +163,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     </span>
 
     <template v-if="row">
+      <GoalLine :held="row.held" />
       <span v-if="hook !== undefined || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
         <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
         <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fstep fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>

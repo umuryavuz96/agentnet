@@ -9,6 +9,8 @@ import { modelName } from "../crewTree";
 import { PAGES } from "../router";
 import { pageOn } from "../pageGates";
 import { toast } from "../ui/api";
+import { ended, works } from "../works/store";
+import { openWork } from "../works/panel";
 
 const props = defineProps<{ open: boolean; nav: Record<string, [string, IconName]> }>();
 const emit = defineEmits<{ close: [] }>();
@@ -30,6 +32,8 @@ const sections = computed(() => {
   if (ar.length) out.push({ title: "Agents", rows: ar });
   const tr = teams.list.filter((t) => t.state === "active" && match(t.name + " " + t.id)).slice(0, 4).map<Row>((t) => ({ key: "t:" + t.id, icon: "users", label: t.name || t.id, sub: `lead ${t.lead ?? "none"} · ${t.members.length} members`, run: () => go(`#/agents?team=${encodeURIComponent(t.id)}`) }));
   if (tr.length) out.push({ title: "Teams", rows: tr });
+  const wr = q.value.trim() ? Object.values(works.byId).filter((h) => !ended(h) && match(h.title)).slice(0, 5).map<Row>((h) => ({ key: "w:" + h.id, icon: "clipboard-list", label: h.title, sub: h.agent ?? h.chats[0]?.agent, run: () => { openWork(h.id); emit("close"); } })) : [];
+  if (wr.length) out.push({ title: "Works", rows: wr });
   const pr = PAGES.filter((p) => pageOn(p) && match(props.nav[p][0])).map<Row>((p) => ({ key: "p:" + p, icon: props.nav[p][1], label: props.nav[p][0], run: () => go("#/" + p) }));
   if (pr.length) out.push({ title: "Pages", rows: pr });
   const top = agents.value[0];
@@ -52,7 +56,7 @@ const scroll = () => void nextTick(() => field.value?.querySelector(".on")?.scro
   <Transition name="pal">
     <div v-if="open" class="pw" @mousedown.self="emit('close')">
       <div class="pal" role="dialog" aria-modal="true" aria-label="Command palette" @keydown="key">
-        <label class="in"><Icon name="search" :size="18" /><input ref="inp" v-model="q" type="text" placeholder="Find an agent, team or page" autocomplete="off" spellcheck="false" aria-label="Search" /><button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="18" /></button></label>
+        <label class="in"><Icon name="search" :size="18" /><input ref="inp" v-model="q" type="text" placeholder="Find an agent, team, work or page" autocomplete="off" spellcheck="false" aria-label="Search" /><button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="18" /></button></label>
         <div ref="field" class="list" role="listbox">
           <template v-for="s in sections" :key="s.title">
             <h6>{{ s.title }}</h6>

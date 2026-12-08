@@ -273,7 +273,7 @@ export const isStanding = (a: Pick<AgentRow, "standing">) => Number(a.standing ?
  *  with no wait in it. null: the agent was retired or got a new job during the read, so nothing is done. On a throw the report stands, the agent stays live, the auto grade is undone and
  *  root gets one message; the error is rethrown to the caller. */
 export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, d = finishDeps, now = Date.now()): Promise<Finished | null> {
-  const s = get(a.id), job = s ? jobsOf(s).filter((j) => j.closedAt != null).at(-1) ?? null : null;
+  const s = get(a.id), job = s ? jobsOf(s).filter((j) => j.closedAt != null).sort((x, y) => x.closedAt! - y.closedAt!).at(-1) ?? null : null; // the job closed last, not the newest id
   if (!s || !job) throw new Error(`${a.name} has no closed job to finish`);
   const sig = signalsOf(a.id, job, checksResult(a)), grade = autoGrade(sig);
   let graded = false;

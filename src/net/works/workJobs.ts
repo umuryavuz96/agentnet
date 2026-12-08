@@ -62,8 +62,8 @@ export const jobsOfWork = (workId: number): WorkJob[] => { ensureSchema(); retur
 const worksOfJob = (agentId: string, jobId: number): number[] => { ensureSchema(); return (db().query("SELECT work_id FROM work_jobs WHERE agent_id = ? AND job_id = ?").all(agentId, jobId) as { work_id: number }[]).map((r) => r.work_id); };
 
 /** startJob hook: joins the job just opened, cited first, else inherited from the boss's open job. Returns a warning line or null. */
-export function joinOpenedJob(agentId: string, brief: string, explicit: unknown, by: string, now = Date.now()): string | null {
-  const s = get(agentId), job = s ? jobsOf(s).at(-1) : undefined;
+export function joinOpenedJob(agentId: string, brief: string, explicit: unknown, by: string, now = Date.now(), jobId?: number): string | null {
+  const s = get(agentId), job = s ? jobsOf(s).find((j) => j.id === jobId) ?? jobsOf(s).at(-1) : undefined;
   if (!s || !job) return null;
   const cited = citedWork(brief, explicit);
   if (cited) { joinJob(cited, agentId, s.name, job.id, "cited", now); return `joined work W${cited}`; }

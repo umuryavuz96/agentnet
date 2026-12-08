@@ -36,6 +36,10 @@ import Commit from "./pages/Commit.vue";
 import UpdatePill from "./components/UpdatePill.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import { useOldDesktop } from "./oldDesktop";
+import SidekickPane from "./components/works/SidekickPane.vue";
+import TrackAsks from "./components/works/TrackAsks.vue";
+import SidekickButton from "./next/chat/SidekickButton.vue";
+import { startMain } from "./works/detached";
 
 const em = readEmbed(location.search);
 const COMPONENTS: Record<Page, Component> = { agents: Agents, reviews: Reviews, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, library: Library, evals: Evals, settings: Settings, commit: Commit };
@@ -68,7 +72,7 @@ async function loadRail() {
 }
 let railTimer: ReturnType<typeof setInterval> | undefined;
 let stopReviews: (() => void) | null = null;
-onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); stopReviews = startReviews(); void loadRail(); void loadWorks(); railTimer = setInterval(loadRail, 60_000); });
+onMounted(() => { stopNet = useAgentnet(); stopUsage = useUsage(); stopReviews = startReviews(); void loadRail(); void loadWorks(); startMain(); railTimer = setInterval(loadRail, 60_000); });
 onBeforeUnmount(() => { stopNet?.(); stopUsage?.(); stopReviews?.(); clearInterval(railTimer); });
 const weekPct = computed(() => usage.data?.windows.weekly.accountPct ?? null);
 const count = (p: Page): string | number =>
@@ -120,7 +124,7 @@ async function checkHealth() {
 let timer: ReturnType<typeof setInterval>;
 const menu = ref(false);
 const onKey = (e: KeyboardEvent) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette.value = !palette.value; }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); palette.value = !palette.value; }
   if (isFoldKey(e) && !em.embed) { e.preventDefault(); toggleSide(); }
   if (e.key === "Escape") menu.value = false;
 };
@@ -137,6 +141,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
     <header v-if="!em.embed" class="bar">
       <h1 class="ptitle">{{ NAV[page][0] }}</h1>
       <UpdatePill />
+      <SidekickButton class="skbar" />
       <button type="button" class="sbtn" aria-label="Search" @click="palette = true"><Icon name="search" :size="20" /></button>
       <span class="dot" :class="health.ok ? 'ok' : 'bad'" :title="health.title" role="status" :aria-label="health.ok ? 'agentnet is up' : 'agentnet is not answering'" />
     </header>
@@ -145,6 +150,8 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
       <OfflineBar v-if="!em.embed && page !== 'agents'" />
       <Transition name="pg" mode="out-in" @before-enter="shownPage = page"><component :is="current" :key="page" /></Transition>
     </div>
+    <SidekickPane :side="em.embed ? 0 : folded ? 80 : 320" />
+    <TrackAsks />
     <Transition name="sh">
       <div v-if="menu && !em.embed" class="more" role="dialog" aria-label="More pages">
         <div class="grab" aria-hidden="true" />
@@ -166,7 +173,9 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 </template>
 
 <style scoped>
-.shell{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+.shell{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 1fr}
+/* the Sidekick pane is the right column, top to bottom (components/works/SidekickPane.vue) */
+.shell > :deep(.sk-col){grid-column:2;grid-row:1 / -1;min-height:0;height:100%}
 .shell.fixed{height:100dvh;overflow:hidden}
 .cnt{margin-left:auto;min-width:20px;padding:2px 6px;border-radius:999px;background:var(--ink);color:var(--bg);font:600 11px/16px var(--mono);font-style:normal;text-align:center}
 .sbtn:focus-visible,.tabs a:focus-visible,.tabs button:focus-visible,.more a:focus-visible{outline:2px solid var(--on);outline-offset:1px}
@@ -196,10 +205,11 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 }
 /* phone: top bar + four bottom tabs, More is a half sheet with no backdrop */
 @media (max-width:760px){
-  .shell{grid-template-rows:auto 1fr auto}
+  .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto}
   .shell.embed{grid-template-rows:1fr}
   .bar{display:flex;align-items:center;gap:12px;grid-column:1;grid-row:1;height:var(--bar-h);padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel-2);position:sticky;top:0;z-index:50}
-  .bar .sbtn{all:unset;box-sizing:border-box;cursor:pointer;margin-left:auto;display:grid;place-items:center;width:44px;height:44px;border-radius:10px;color:var(--ink)}
+  .bar .skbar{margin-left:auto}
+  .bar .sbtn{all:unset;box-sizing:border-box;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;border-radius:10px;color:var(--ink)}
   .ptitle{margin:0;font:700 20px/1 var(--head,var(--body));color:var(--ink)}
   .body :deep(h1){display:none}
   .body{grid-column:1;grid-row:2;padding:12px}

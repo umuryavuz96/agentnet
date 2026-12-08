@@ -123,19 +123,18 @@ describe("goal assign G<n> <lead>", () => {
     expect((await post("root", `/goals/${work}/assign`, { lead: "devops-rel1" })).status).toBe(422);
     expect((await post("root", "/goals/999999/assign", { lead: "lead-x" })).status).toBe(404);
   });
-  test("a free lead gets a job on G<n>; a busy lead gets a copy started by the launcher", async () => {
+  test("a free lead gets a job on G<n>; a busy lead holds a second work as a paused job, and a work it holds is only a message", async () => {
     const r = await post("root", `/goals/${work}/assign`, { lead: "lead-x" });
     expect(r.status).toBe(201);
     const j = await r.json() as { agent: string; job: number };
     expect(j.agent).toBe("lead-x");
     expect(oa.bossGoals("lead-x")).toContain(work);
-    const argvs: string[][] = []; rt._setLauncher(async (argv) => { argvs.push(argv); return { ok: true, output: "started" }; });
-    try {
-      const r2 = await post("root", `/goals/${work}/assign`, { lead: "lead-x" });
-      expect(r2.status).toBe(201);
-      expect(await r2.json()).toMatchObject({ copy_of: "lead-x", started: true });
-      expect(argvs.length).toBe(1); expect(argvs[0]!.join(" ")).toContain("--copy-of lead-x");
-    } finally { rt._setLauncher(); }
+    const again = await post("root", `/goals/${work}/assign`, { lead: "lead-x" });
+    expect(await again.json()).toMatchObject({ job: null, goal: `G${work}` });
+    const second = (oa.rootGoal("a second work for lead x") as { id: number }).id;
+    expect(await (await post("root", `/goals/${second}/assign`, { lead: "lead-x" })).json()).toMatchObject({ agent: "lead-x", paused: true });
+    expect(oa.heldGoals("lead-x")).toEqual([work, second]);
+    expect(oa.bossGoals("lead-x")).toEqual([work]);
   });
 });
 

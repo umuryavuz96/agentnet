@@ -10,7 +10,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { ROOT } from "../core/config";
 import { logEvent } from "../core/logger";
 import { listChecks } from "./checks";
-import { jobsOf, openAsks } from "./jobs";
+import { openAsks, currentJob } from "./jobs";
 import { markLaunch } from "./launch";
 import { goalsView } from "./ownerAsks";
 import { ownsRow, ownsSession } from "./owns";
@@ -112,7 +112,7 @@ export function startScript(argv: string[], env: Record<string, string>): string
 export function fallbackHandoff(now = Date.now()): string {
   const out = [`# Director handoff (written by agentnet, ${new Date(now).toISOString()})`, "The old session wrote none in time. This is what agentnet knows.", "", "## Live agents"];
   for (const s of live()) {
-    const job = jobsOf(s).at(-1);
+    const job = currentJob(s);
     out.push(`- ${s.name} (${s.job ?? "no role"}, boss ${s.boss ?? "root"}, ${s.life}/${s.state}): ${(job?.goal ?? s.goal ?? "no goal").slice(0, 200)}`);
     if (job && job.closedAt == null) for (const st of job.steps) out.push(`  - [${st.status}] ${st.n}. ${st.text}`);
     for (const a of openAsks(s)) out.push(`  - open ask #${a.id} from ${a.from}: ${a.subject}`);

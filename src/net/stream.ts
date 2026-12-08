@@ -10,6 +10,7 @@ import { db } from "../core/db";
 import { bearer, type Env } from "../core/http";
 import { all, desiredOf, doing, progressPct, ensureSchema, lastSeq, onBoard, onPatch, type Patch, type Snapshot } from "./store";
 import { presence } from "./presence";
+import { heldView } from "./ownerAsks";
 import { onCheck, visibleChecks, type Check } from "./checks";
 import { isStale } from "./pluginStale";
 import { VERSION } from "../core/config";
@@ -39,7 +40,7 @@ export function messageRow(id: number): MsgRow | null { const m = db().query(`SE
 /** The page row: the fold plus what is wanted (`desired`) and `presence` (presence.ts), the one answer to "is it there". */
 export const row = (s: Snapshot) => {
   const desired = desiredOf(s.id) ?? "running", hasRecord = !!db().query("SELECT 1 FROM agent_launch WHERE agent_id = ?").get(s.id);
-  return { ...s, doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s), desired, presence: presence(desired, s, { hasRecord }) };
+  return { ...s, doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s), held: heldView(s), desired, presence: presence(desired, s, { hasRecord }) };
 };
 /** True once any agent row exists, a retired one too: a fresh install (false) shows Start director, an install that lost its agents does not. */
 export const everHadAgents = (): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM agents LIMIT 1").get());

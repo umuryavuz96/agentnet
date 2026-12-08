@@ -17,9 +17,9 @@ test("open writes work=<id> into the address, a switch replaces it, dismiss remo
   P.dismiss();
   expect([P.shownKey.value, route.value.query.chat]).toEqual([null, "alpha"]);
 });
-test("another page opens Sidekick on the Agents page", () => {
+test("another page opens Sidekick on that page", () => {
   route.value = { page: "usage", query: {} };
-  P.openWork(6); expect([route.value.page, P.shownWork.value]).toEqual(["agents", 6]);
+  P.openWork(6); expect([route.value.page, P.shownWork.value]).toEqual(["usage", 6]);
 });
 test("Q1: an agent's new work takes an empty panel in its own chat, without moving focus", () => {
   S.applyWorkEvent(ev(head(1, "alpha")));

@@ -20,7 +20,7 @@ import { isPanelWrite, toLegacy } from "./net/mount";
 import { agentnetTeamPanelRoutes } from "./net/teamRoutes";
 import { agentnetRoutes, agentnetPanelSendRoute, agentPath, trailsPanelRoute, resolveTo } from "./net/routes";
 import { isDirector } from "./net/roles";
-import { closeStaleTeams } from "./net/teams";
+import { closeStaleTeams, migrateLeads } from "./net/teams";
 import { trailStatsRoute } from "./net/trailStats";
 import { agentnetStreamRoutes } from "./net/stream";
 import { worksRoutes } from "./net/works/routes";
@@ -107,6 +107,7 @@ if (import.meta.main) {
   Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app), idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
+  try { migrateLeads(); } catch (e) { logEvent("warn", "lead flag migration failed", { error: String(e) }); } // after the sweep: agents.lead follows teams.lead
   try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone

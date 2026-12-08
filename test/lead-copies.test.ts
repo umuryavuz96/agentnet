@@ -94,16 +94,13 @@ describe("copy spawn", () => {
     expect(row("lead-a-c1")).toMatchObject({ copy_of: "lead-a#1", lead: 1, lead_type: "product-lead", product: repo, boss: "lead-a" });
     expect(row("lead-a-c1").standing ?? 0).toBe(0);
   });
-  test("root opens a second work on a busy lead: the server starts a copy through the launcher with goal_id, lead, lead_type and copy_of", async () => {
-    let argv: string[] = [];
-    rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "started" }; });
-    const r = await post("root", "/jobs", { agent: "lead-a", goal: "the third work is done", goal_id: `G${work}` });
-    rt._setLauncher();
+  test("root opens a second work on a busy lead: the lead holds it as a paused job, no copy (goal-handover spec 2)", async () => {
+    const first = await post("root", "/jobs", { agent: "lead-a", goal: "the third work is done", goal_id: `G${work}` });
+    expect([200, 201]).toContain(first.status);
+    const r = await post("root", "/jobs", { agent: "lead-a", goal: "a fourth work is done", goal_id: `G${(oa.rootGoal("a fourth work for the lead") as { id: number }).id}` });
     expect(r.status).toBe(201);
-    expect(await r.json()).toMatchObject({ agent: "lead-a-c2", copy_of: "lead-a", started: true });
-    expect(argv[0]).toBe("lead-a-c2");
-    for (const [f, v] of [["--copy-of", "lead-a"], ["--goal-id", `G${work}`], ["--lead-type", "product-lead"], ["--boss", "root"]]) expect(argv[argv.indexOf(f!) + 1]).toBe(v!);
-    expect(argv).toContain("--lead");
+    expect(await r.json()).toMatchObject({ agent: "lead-a", paused: true });
+    expect(row("lead-a-c2")).toBeFalsy();
   });
   test("launchArgs forwards goal_id, lead, lead_type, copy_of and edits_code; old fields stay", () => {
     const a = launchArgs({ name: "x-1", job: "j", goal_id: "G7", lead: true, lead_type: "web-lead", copy_of: "x", edits_code: false, product: "/r" });

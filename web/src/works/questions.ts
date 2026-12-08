@@ -6,6 +6,10 @@ import { chats } from "../next/chat/questions";
 import { homeQuestions, type HomeQuestion } from "./home";
 
 export function chatQuestions(agent: string | null): HomeQuestion[] {
-  if (!agent) return [];
+  // no agent: every chat's own questions that are loaded, and every agent's owner checks
+  if (!agent) return [
+    ...Object.entries(chats).flatMap(([a, c]) => homeQuestions({ agent: a, director: false, choices: c.questions.value, checks: [] }).filter((q) => q.kind === "choice")),
+    ...homeQuestions({ agent: "", director: true, choices: [], checks: pendingChecks.value }),
+  ];
   return homeQuestions({ agent, director: isDirectorName(agent), choices: chats[agent]?.questions.value ?? [], checks: pendingChecks.value });
 }
