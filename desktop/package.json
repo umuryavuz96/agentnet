@@ -33,6 +33,9 @@
       { "from": "../web/src/ui", "to": "shared", "filter": ["release-notes.js"] }
     ],
     "electronDist": "node_modules/electron/dist",
+    "protocols": [
+      { "name": "agentnet", "schemes": ["agentnet"] }
+    ],
     "publish": {
       "provider": "github",
       "owner": "umuryavuz96",
