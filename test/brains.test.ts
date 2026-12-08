@@ -18,6 +18,7 @@ beforeAll(() => { process.env.AGENTNET_BRAINS_DIR = bdir; });
 afterAll(() => { delete process.env.AGENTNET_BRAINS_DIR; });
 
 const { pickBrain, loadBrain, BrainError } = await import("../src/net/brains");
+const { planSpawn } = await import("../src/net/placement");
 const { buildApp, makeFetch } = await import("../src/server");
 { const { Database } = await import("bun:sqlite"); const { useDatabase } = await import("../src/core/db"); useDatabase(new Database(":memory:")); (await import("../src/net/store"))._reset(); }
 const f = await fetchAsRoot(makeFetch(buildApp()));
@@ -38,6 +39,43 @@ test("selection: explicit > role > last dash word > default; no index = off", ()
   process.env.AGENTNET_BRAINS_DIR = join(home, "none");
   try { expect(pickBrain("architect")).toBeNull(); } finally { process.env.AGENTNET_BRAINS_DIR = bdir; }
 });
+
+test("a name with a letter suffix gets the brain of its longest role prefix", async () => {
+  const dir = join(home, "prefix"); mkdirSync(dir);
+  for (const n of ["generalist", "web", "web-dev", "verifier"]) writeFileSync(join(dir, `${n}.md`), `---\nname: ${n}\nversion: 1\n---\n${n}\n`);
+  writeFileSync(join(dir, "index.json"), JSON.stringify({ default: "generalist", roles: { web: "web", "web-dev": "web-dev", verifier: "verifier" } }));
+  process.env.AGENTNET_BRAINS_DIR = dir;
+  try {
+    const brainOf = async (name: string) => (await planSpawn({ name, job: "x" })).brain?.id;
+    for (const n of ["verifier-954b", "verifier-g760-r2", "verifier-c8b"]) expect([n, await brainOf(n)]).toEqual([n, "verifier@v1"]);
+    for (const n of ["web-dev-954b", "web-dev-g759-r3"]) expect([n, await brainOf(n)]).toEqual([n, "web-dev@v1"]);
+    expect(pickBrain("web-dev-954b")?.why).toBe("brain web-dev@v1: role prefix web-dev");
+    expect(await brainOf("painter-954b")).toBe("generalist@v1");
+  } finally { process.env.AGENTNET_BRAINS_DIR = bdir; }
+}, 30_000);
+
+test("planSpawn: a passed role wins over a passed need, and both win over the name", async () => {
+  const dir = join(home, "passed"); mkdirSync(dir);
+  for (const n of ["generalist", "web-dev", "verifier", "backend"]) writeFileSync(join(dir, `${n}.md`), `---\nname: ${n}\nversion: 1\n---\n${n}\n`);
+  writeFileSync(join(dir, "index.json"), JSON.stringify({ default: "generalist", roles: { "web-dev": "web-dev", verifier: "verifier", backend: "backend" } }));
+  process.env.AGENTNET_BRAINS_DIR = dir;
+  try {
+    const pick = async (i: { name: string; role?: string; need?: string; brain?: string }) => {
+      const p = await planSpawn({ job: "x", ...i });
+      return [p.brain?.name, p.reasons.find((r) => r.startsWith("brain "))];
+    };
+    expect(await pick({ name: "verifier-954b", need: "verifier" })).toEqual(["verifier", "brain verifier@v1: role verifier (from need)"]);
+    expect(await pick({ name: "web-dev-954b", role: "web-dev" })).toEqual(["web-dev", "brain web-dev@v1: role web-dev (from role)"]);
+    expect(await pick({ name: "web-dev-g778-r2" })).toEqual(["web-dev", "brain web-dev@v1: role web-dev (from name)"]);
+    expect(await pick({ name: "backend-1", role: "verifier" })).toEqual(["verifier", "brain verifier@v1: role verifier (from role)"]);
+    expect(await pick({ name: "backend-1", need: "verifier" })).toEqual(["verifier", "brain verifier@v1: role verifier (from need)"]);
+    expect(await pick({ name: "backend-1", role: "web-dev", need: "verifier" })).toEqual(["web-dev", "brain web-dev@v1: role web-dev (from role)"]);
+    expect(await pick({ name: "backend-1", role: "painter", need: "verifier" })).toEqual(["verifier", "brain verifier@v1: role verifier (from need)"]);
+    expect(await pick({ name: "backend-1", need: "painter" })).toEqual(["backend", "brain backend@v1: role backend (from name)"]);
+    expect(await pick({ name: "backend-1", role: "verifier", brain: "web-dev" })).toEqual(["web-dev", "brain web-dev: explicit"]);
+    expect((await planSpawn({ job: "x", name: "backend-1", role: "verifier" })).role).toBe("backend");
+  } finally { process.env.AGENTNET_BRAINS_DIR = bdir; }
+}, 30_000);
 
 test("a missing or broken brain is an error, never a silent fallback", () => {
   expect(() => loadBrain("nope")).toThrow(BrainError);
