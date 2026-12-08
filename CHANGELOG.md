@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+**Comments on files**
+
+- You can add comments to a file that you open in preview. With one comment or more, a **Send** button sends them to the agent.
+
+**Sleep and standing**
+
+- An idle agent now sleeps after 15 minutes. A message wakes it in the same conversation. `config/sleep.json` sets the time (`idle_min`; 0 turns sleep off).
+- A standing switch keeps one agent or a whole team awake. A done report does not finish a standing agent.
+
+**Design frames**
+
+- A design frame in Sidekick can show a before and after picture of a change.
+
+**Agents map**
+
+- A button creates a new agent. The new agent starts without a boss, and its reports go to the director.
+- Drag a card to any place. A switch in the map settings turns auto placement on or off.
+- Drag from one dock to another to connect two agents. Hover a connected dock and click the X to remove the connection.
+- An agent gets a message when its boss or its reports change.
+
+**Restarts and updates**
+
+- Restart and Reload now wake a sleeping agent.
+- A wake after a service restart keeps the agent's settings.
+- Restart and wake use the current plugin.
+- After an app update, the update banner moves running sessions to the new plugin and keeps their conversations. Restart the director from its card.
+- Each agent gets one message after a version change, with the instruction to read the manual again.
+- The agent manual now describes sleep, standing, map connections and updates.
+
 ## 0.8.14
 
 **Windows and headers**
