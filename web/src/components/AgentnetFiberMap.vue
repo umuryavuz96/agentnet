@@ -225,7 +225,7 @@ const onMove = (e: PointerEvent) => {
 const onUp = () => { down = null; dragging = false; if (host.value) delete host.value.dataset.shield; if (panned) setTimeout(() => { panned = false; }, 60); };
 const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preventDefault(); } };
 const refit = () => { userView = false; release(); pinned = null; focusOn = null; relayout(true); };
-const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, .frg-h, [data-tray]")) refit(); };
+const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, [data-ask], .frg-h, [data-tray]")) refit(); };
 
 // ---------- layout and motion ----------
 // Places: target (from the layout) and cur (drawn now). A move tweens cur to target; every frame writes the nodes' positions
@@ -671,9 +671,9 @@ function child(id: string, link: ChildLink) {
   if (link.call) { const p = panelOf(link.agent); p.tool = { item: link.call, n: (p.tool?.n ?? 0) + 1 }; }
 }
 watch(selId, (id) => { if (marked.child && byId.value.get(id ?? "")?.name !== marked.child.agent) marked.child = null; });
-const hooks = useMapHooks();
+const { hooks, permits } = useMapHooks();
 provide(MAP, {
-  hookOf: (name) => hooks.value[name],
+  hookOf: (name) => hooks.value[name], permitOf: (name) => permits.value[name],
   selected: () => selId.value, hadRoot: () => props.hadRoot, stopped: () => !!props.stopped, last: () => props.last,
   byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
   zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold,

@@ -25,7 +25,7 @@ import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "./jobtail";
 import { parsePermission, pressPermission, promptUp } from "./paneDialog";
-import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
+import { answerPermit, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, type Snapshot } from "./store";
@@ -205,13 +205,14 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
   });
 
   // What the map cards say about hooks (activity.ts mapHookOf): `hooks` events with every agent that has something to say,
-  // by name. Never for an agent's token: a refusal's reason can quote the session.
+  // by name. `permits` events: the permission prompt that waits for each agent, for the card's capsule.
+  // Never for an agent's token: a refusal's reason can quote the session.
   api.get("/agentnet/hooks-live", (c) => {
     if (c.get("auth") === "agent") return problem(c, 403, "Forbidden", "only the owner's page reads hooks");
     return streamSSE(c, async (stream) => {
-      let dirty = false, wake: (() => void) | null = null, said = "", beat = Date.now();
+      let dirty = false, wake: (() => void) | null = null, said = "", asked = "{}", beat = Date.now();
       const poke = () => { dirty = true; wake?.(); };
-      const off = onAnyActivity(poke);
+      const offHooks = onAnyActivity(poke), offAsks = onAnyPermit(poke), off = () => { offHooks(); offAsks(); };
       stream.onAbort(() => { off(); wake?.(); });
       while (!stream.aborted) {
         const out: Record<string, MapHook> = {};
@@ -219,6 +220,9 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
         for (const name of activeAgents()) { const r = rowOf(name), h = mapHookOf(name, r?.pid ?? null, r?.project ?? null, undefined, hooks, r?.turn?.startedAt ?? null); if (h) out[name] = h; }
         const now = JSON.stringify(out);
         if (now !== said) { said = now; await stream.writeSSE({ event: "hooks", data: JSON.stringify({ now: Date.now(), agents: out }) }); }
+        for (const name of Object.keys(waitingPermits())) lookAtPane(name, d); // a terminal notice takes its pane's choices, as in the chat
+        const waits = JSON.stringify(waitingPermits());
+        if (waits !== asked) { asked = waits; await stream.writeSSE({ event: "permits", data: `{"agents":${waits}}` }); }
         if (Date.now() - beat > 15_000) { beat = Date.now(); await stream.writeSSE({ event: "ping", data: "" }); }
         await new Promise<void>((res) => {
           if (dirty) { dirty = false; return res(); }

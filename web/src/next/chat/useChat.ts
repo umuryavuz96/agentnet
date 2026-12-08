@@ -18,6 +18,7 @@ import { filter } from "./filter";
 import { draftOf } from "./drafts";
 import { applyJob, type JobEvent, type ShellJob } from "./tail";
 import type { Permit } from "./shelf";
+import { answerPermit } from "./permitAnswer";
 import { answeredList, askedQuestions, isGone, openQuestions, pillSince, rowOf, showWait, type Activity, type Answered, type Question } from "./view";
 
 export interface Pic { id: string; src: string; path?: string; error?: string }
@@ -251,10 +252,7 @@ export function useChat(name: string) {
   }
 
   /** The owner's tap on a permission prompt. "" when it went through; else why not. The stream takes the card away. */
-  async function permit(id: string, option: string): Promise<string> {
-    try { await api(base + "/permission", { body: { id, option } }); return ""; }
-    catch (e) { return e instanceof TypeError ? "agentnet did not answer" : (e as Error).message; }
-  }
+  const permit = (id: string, option: string) => answerPermit(name, id, option);
 
   // The queue above the composer: Send now ends the turn so this message goes in next; Cancel takes it out for good.
   const queueBusy = shallowRef(new Set<string>()), queueError = ref("");
