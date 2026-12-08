@@ -41,12 +41,16 @@ export const planeSource: Source = {
   anchors: [],
   kinds: [],
   detect: () => false, // it adds nothing to a work: only cards and key links
+  siteStamp() {
+    const s = settings();
+    return s ? `${s.base}/${s.ws}#${Bun.hash(s.key)}` : "";
+  },
   async site() {
     const s = settings();
     if (!s) return null;
     const browse = `${s.base}/${s.ws}/browse/`;
-    const projects = rows(await get(s, "projects/?per_page=100").catch(() => []));
-    return { host: s.host, keys: Object.fromEntries(projects.flatMap((p) => (/^[A-Z][A-Z0-9]{1,9}$/.test(p?.identifier) ? [[p.identifier as string, browse]] : []))) };
+    const projects = await get(s, "projects/?per_page=100").then(rows, () => null);
+    return { host: s.host, keys: projects && Object.fromEntries(projects.flatMap((p) => (/^[A-Z][A-Z0-9]{1,9}$/.test(p?.identifier) ? [[p.identifier as string, browse]] : []))) };
   },
   async card(read): Promise<Card | null | false> {
     const s = settings();

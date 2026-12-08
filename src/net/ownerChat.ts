@@ -22,7 +22,7 @@ import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
 import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
-import { linked } from "./linkCards";
+import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "./jobtail";
 import { parsePermission, pressPermission, promptUp } from "./paneDialog";
 import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
@@ -335,7 +335,11 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
       p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
       const pn = pend(); pending = JSON.stringify(pn);
       // `jobsPending`: a job look is still in flight, so its events follow; without it the page draws at once (G819)
-      await sink.write("reset", { chat, items: p ? await cards(p.recent(FEED_MAX)) : [], pending: pn, jobsPending: look !== null });
+      const items = p ? await cards(p.recent(FEED_MAX)) : [];
+      // the self-hosted sites ahead of the items, so their keys and cards are drawn at once; never to an agent's token
+      const sites = auth === "agent" ? null : lastSites();
+      if (sites) await sink.write("sites", sites);
+      await sink.write("reset", { chat, items, pending: pn, jobsPending: look !== null });
     }
     // what runs for the agent now; `now` lets a page on another clock count from the same start
     const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
