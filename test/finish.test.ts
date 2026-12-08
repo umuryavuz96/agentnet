@@ -38,11 +38,11 @@ beforeEach(() => { table = []; panes = {}; ports = {}; signals.length = 0; kille
 
 let n = 0;
 /** A fixture agent with one job of `steps` steps, live (hello), every step closed with the given proof. Returns its name and id. */
-async function agent(o: { standing?: boolean; boss?: string; project?: string; steps?: number; evidence?: (i: number) => string[]; pid?: number } = {}) {
-  const name = `fx-${++n}`, made = rt.createAgent({ name, boss: o.boss ?? "root", job: "t", goal: "g", by: "test", project: o.project, standing: o.standing }, Date.now() - 60_000);
+async function agent(o: { standing?: boolean; boss?: string; project?: string; steps?: number; evidence?: (i: number) => string[]; pid?: number; soul?: string; brief?: string } = {}) {
+  const name = `fx-${++n}`, made = rt.createAgent({ name, boss: o.boss ?? "root", job: "t", goal: "g", by: "test", project: o.project, standing: o.standing, soul: o.soul }, Date.now() - 60_000);
   tok[name] = made.token;
   await call(name, "POST", "/hello", { session: `s-${name}`, pid: o.pid ?? 40_000 + n });
-  rt.startJob(made.id, { by: "root", goal: "fixture job", steps: Array.from({ length: o.steps ?? 3 }, (_, i) => `outcome ${i + 1}`) });
+  rt.startJob(made.id, { by: "root", goal: "fixture job", brief: o.brief, steps: Array.from({ length: o.steps ?? 3 }, (_, i) => `outcome ${i + 1}`) });
   return { name, id: made.id };
 }
 async function closeSteps(name: string, steps = 3, evidence: (i: number) => string[] = () => ["check: bun test 9 pass 0 fail"]) {
@@ -339,4 +339,71 @@ test("handover: the boot prompt of the next spawn gets it after the trails", asy
   const ti = await j(call("root", "POST", "/trail/inject", { agent: a.name, text: "continue the parser" }));
   expect(ti.status).toBe(200); expect(ti.body.text ?? "").not.toContain("Notes for my successor"); // not added twice: spawn-agent.sh fetches it on its own
   expect(Buffer.byteLength(fin.handoverFor(a.name))).toBeLessThanOrEqual(2000);
+});
+
+// G782: a verifier asks for rework with state failed. That report finishes it too; a builder stays live for its rework job.
+const verifier = (o: Parameters<typeof agent>[0] = {}) => agent({ soul: "verifier@v1", ...o });
+const failedReport = (name: string) => report(name, "FAIL: 1 of 3 checks. See the table.", { state: "failed" });
+
+test("auto-finish: a verifier's failed report finishes it in the same request", async () => {
+  const a = await verifier(); await closeSteps(a.name); // all steps closed, then failed: the verify brief's flow
+  const r = await failedReport(a.name);
+  expect(r.status).toBe(200); expect(r.body.job_closed).toBe(1);
+  expect(r.body.finished).toMatchObject({ provisional: true });
+  expect(rt.byName(a.name)).toBeNull();
+  expect(killed).toContain(`agentnet-${a.name}`);
+});
+
+test("auto-finish: a verifier stays live on a blocked or progress report", async () => {
+  const a = await verifier(); await closeSteps(a.name);
+  for (const state of ["blocked", "progress"]) {
+    const r = await report(a.name, `still on it: ${state}`, { state });
+    expect(r.status).toBe(200); expect(r.body.finished).toBeUndefined();
+    expect(rt.byName(a.name)).not.toBeNull();
+  }
+});
+
+test("auto-finish: a builder stays live on a failed report and takes a new job", async () => {
+  const a = await agent({ soul: "backend@v1" }); await closeSteps(a.name);
+  const r = await failedReport(a.name);
+  expect(r.body.job_closed).toBe(1); expect(r.body.finished).toBeUndefined();
+  expect(rt.byName(a.name)).not.toBeNull();
+  expect((await j(call("root", "POST", "/jobs", { agent: a.name, goal: "rework the parser" }))).status).toBe(201);
+});
+
+test("auto-finish: a standing verifier stays live on a failed report", async () => {
+  const a = await verifier({ standing: true }); await closeSteps(a.name);
+  const r = await failedReport(a.name);
+  expect(r.body.job_closed).toBe(1); expect(r.body.finished).toBeUndefined();
+  expect(rt.byName(a.name)).not.toBeNull();
+});
+
+test("auto-finish: after a failed verify the ticket stays open with its fix round", async () => {
+  const oa = await import("../src/net/ownerAsks"), was = process.env.AGENTNET_OWNER_ASKS;
+  process.env.AGENTNET_OWNER_ASKS = "1";
+  try {
+    oa.ensureSchema();
+    const work = (oa.rootGoal("ship the export feature") as { id: number }).id, ticket = (oa.rootGoal("the export button of that feature") as { id: number }).id;
+    db().run("UPDATE owner_goals SET parent_id = ? WHERE id = ?", [work, ticket]);
+    const brief = join(mkdtempSync(join(tmpdir(), "an-finish-brief-")), "brief.md"); writeFileSync(brief, `Goal: G${ticket}\n`);
+    const builder = await agent({ brief, steps: 1 }), v = await verifier({ brief, steps: 1 });
+    await closeSteps(builder.name, 1); await report(builder.name); // one job of the ticket is done
+    await closeSteps(v.name, 1);
+    const r = await failedReport(v.name);
+    expect(r.body.finished).toBeDefined(); expect(rt.byName(v.name)).toBeNull();
+    oa.syncGoal(ticket); // the next tick, with the verifier gone
+    const g = oa.goalById(ticket)!;
+    expect(["open", "doing"]).toContain(g.status);
+    expect((g as unknown as { verify_fails: number }).verify_fails).toBe(1);
+  } finally { if (was === undefined) delete process.env.AGENTNET_OWNER_ASKS; else process.env.AGENTNET_OWNER_ASKS = was; }
+});
+
+test("auto grade: a checker's FAIL check lines are findings, not failed checks", async () => {
+  const lines = () => ["check: bun test 9 pass 0 fail", "check: FAIL the sheet cuts a long name"];
+  const v = await verifier(); await closeSteps(v.name, 3, lines);
+  await failedReport(v.name);
+  expect(rowOf(v.id)).toMatchObject({ grade: 5, note: "auto: 3/3 steps verified, 0 refusals, 0 failed checks" });
+  const b = await agent({ soul: "backend@v1" }); await closeSteps(b.name, 3, lines);
+  await report(b.name);
+  expect(rowOf(b.id)).toMatchObject({ grade: 3, note: "auto: 3/3 steps verified, 0 refusals, 3 failed checks" }); // a builder's FAIL still counts
 });

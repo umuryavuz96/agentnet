@@ -1,4 +1,4 @@
-// Step 7b: the server finishes an agent on its accepted done report (docs/internal/one-folder/SPEC-step7b-despawn.md).
+// Step 7b: the server finishes an agent on its accepted done report, and an agent that checks results also on its failed report (docs/internal/one-folder/SPEC-step7b-despawn.md).
 // In the same request: a provisional auto grade with notes and the cost record, the handover file, cleanup of the agent's processes and
 // bg jobs (a keep-list is honoured, worktrees are only listed here; owned.ts removes them later), unfinished-work warnings, one message per dependent, despawn through
 // retireAgent, the onDespawn handlers and one AgentFinished event. Root reviews afterwards: the review bucket (auto grades not yet
@@ -14,6 +14,7 @@ import { logEvent } from "../core/logger";
 import { runLater } from "../core/run";
 import { ownedRunning, stopJob } from "./bgjobs";
 import { jobsOf, openAsks, openJob, openSteps, type Ask, type Job } from "./jobs";
+import { checksResult } from "./leads";
 import { ADMIN, byName, enqueueMessage, goodPid, inTree, resolveTo, retireAgent, type AgentRow } from "./routes";
 import { clearAutoGrade, reviewBucket, setAutoGrade, windowCost } from "./scores";
 /** Step 8a: root's grade or confirm replaced an auto grade (fired from scores.ts); lines.ts re-runs keep/revert on it. */
@@ -41,13 +42,14 @@ const failed = (v: string) => /\bFAIL(ED|URE)?\b/.test(v) || /\b[1-9]\d* fail/i.
 /** A failed check line is named by an `expected:` line of its step: one contains the other (case-insensitive). A short `expected:`
  *  ("fail") names nothing, so it cannot blank every failed check. */
 const namedBy = (check: string, exp: string[]) => { const c = check.toLowerCase().trim(); return exp.some((x) => (x.length >= 6 && c.includes(x)) || (c.length >= 6 && x.includes(c))); };
-/** The signals of a closed job: its done steps, their proof, and the Refused events (not the work gate) since the job opened. */
-export function signalsOf(agentId: string, job: Job): Signals {
+/** The signals of a closed job: its done steps, their proof, and the Refused events (not the work gate) since the job opened.
+ *  `checker` (leads.ts checksResult): its FAIL check lines are its findings, so they are not failed checks. */
+export function signalsOf(agentId: string, job: Job, checker = false): Signals {
   const done = job.steps.filter((x) => x.status === "done");
   const refusals = (db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'Refused' AND ts >= ?").all(agentId, job.openedAt) as { data: string }[])
     .filter((r) => { try { const rule = (JSON.parse(r.data) as { rule?: string }).rule; return rule !== "gate"; } catch { return true; } }).length;
   let failedChecks = 0, expected = 0;
-  for (const x of done) {
+  for (const x of checker ? [] : done) {
     const exp = x.evidence.filter((e) => e.kind === "expected").map((e) => e.value.toLowerCase().trim());
     for (const e of x.evidence) if (e.kind === "check" && failed(e.value)) { if (namedBy(e.value, exp)) expected++; else failedChecks++; }
   }
@@ -202,7 +204,7 @@ export function handoverFor(name: string, max = 2000): string {
 const SERVICE = (): AgentRow => ({ ...ADMIN, id: "@agentnet", name: "agentnet" }); // lazy: routes.ts imports this module
 export const toRoot = (body: string, subject: string) => { const r = resolveTo("root"); const s = r ? enqueueMessage(SERVICE(), r, body, "info", null, subject) : null; if (!s || s.state === "gone") enqueueMessage(SERVICE(), ADMIN, body, "info", null, subject); };
 const lastCommit = (job: Job | null) => job?.steps.flatMap((x) => x.evidence).filter((e) => e.kind === "commit").at(-1)?.value.split(/\s/)[0] ?? "none";
-/** (a) Senders of asks that were open when the done report came in (the report closed them): one message each, the boss excluded (it has the report).
+/** (a) Senders of asks that were open when the closing report came in (the report closed them): one message each, the boss excluded (it has the report).
  *  (b) Live agents holding an open ask FROM this agent: the ask closes with reason "finished" and the holder is told no answer is needed.
  *  One message per agent, both reasons merged. Returns the names told. */
 function tellDependents(a: AgentRow, job: Job | null, report: string, asksAtReport: Ask[]): string[] {
@@ -258,13 +260,13 @@ export interface Finished { grade: number; provisional: true; stopped: Stopped[]
 export const finishDeps: { procs: Procs; git: typeof realGit; serverPid: number } = { procs: realProcs(), git: realGit, serverPid: process.pid };
 /** A standing agent is never auto-finished. */
 export const isStanding = (a: Pick<AgentRow, "standing">) => Number(a.standing ?? 0) === 1;
-/** Finish an agent whose done report was just accepted. The machine is read first, off the loop; everything that changes then runs
+/** Finish an agent whose closing report was just accepted (done, or the failed report of a checker). The machine is read first, off the loop; everything that changes then runs
  *  with no wait in it. null: the agent was retired or got a new job during the read, so nothing is done. On a throw the report stands, the agent stays live, the auto grade is undone and
  *  root gets one message; the error is rethrown to the caller. */
 export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, d = finishDeps, now = Date.now()): Promise<Finished | null> {
   const s = get(a.id), job = s ? jobsOf(s).filter((j) => j.closedAt != null).at(-1) ?? null : null;
   if (!s || !job) throw new Error(`${a.name} has no closed job to finish`);
-  const sig = signalsOf(a.id, job), grade = autoGrade(sig);
+  const sig = signalsOf(a.id, job, checksResult(a)), grade = autoGrade(sig);
   let graded = false;
   try {
     const [seen, warnings, left] = await Promise.all([look(a, d.procs), warningsOf(a, job, d.git), worktreesAfter(a.project, a.spawned_at, d.git)]);

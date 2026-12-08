@@ -55,7 +55,7 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "inbox", group: "messaging", load: "start", reason: "a delivery line is read with it", summary: "Read your waiting messages as JSON (id, from, kind, subject, body, reply_to) and mark them read.",
     when: "A delivery line `#id [kind] from: subject` arrives, or you wait for an answer.", example: { call: { limit: 5 } } }),
   t({ id: "report", group: "messaging", load: "start", reason: "every job ends with a report", summary: "Report to your boss: a short summary and your state (progress, done, blocked, failed).",
-    when: "A milestone is done or you are stuck. state done closes your job and is refused while a step is open.", not_when: "The report is not a step.", detail: "The server adds your plan to the report. A verify job that asks for rework reports state failed, also when its listed checks pass.", example: { call: { summary: "Registry built, tests pass.", state: "progress" } } }),
+    when: "A milestone is done or you are stuck. state done closes your job and is refused while a step is open.", not_when: "The report is not a step.", detail: "The server adds your plan to the report. A verify job that asks for rework reports state failed, also when its listed checks pass. That failed report closes the job and finishes the verifier, as a done report does.", example: { call: { summary: "Registry built, tests pass.", state: "progress" } } }),
   t({ id: "team_send", group: "messaging", load: "start", reason: "team members share one channel", summary: "Post to a team channel: every other member gets one delivery.",
     when: "The whole team must see it. You must be a member (team_tasks list shows your teams).", example: { call: { team: "t1", body: "Merged." } } }),
   t({ id: "team_tasks", group: "messaging", load: "start", reason: "the team board is the team's task list", summary: "The shared team board: list the team, its tasks and channel; add, claim, start or finish a team task.",
@@ -79,7 +79,7 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "task_start", group: "plan", summary: "Old name, kept for running agents: not needed, the next open step is active by itself.", when: "Never in new work.", example: { call: { id: 1 } } }),
   t({ id: "task_done", group: "plan", summary: "Old name, kept for running agents: use step_done, which takes the proof.", when: "Never in new work.", replaces: "step_done", example: { call: { id: 1 } } }),
   t({ id: "keep", group: "plan", summary: "Keep a process running after you finish, by pid or port, with the reason it must stay up.",
-    when: "You started a server or watcher that must outlive your done report, which stops your processes and background jobs.", example: { call: { port: 4100, reason: "the preview server stays up for review" } } }),
+    when: "You started a server or watcher that must outlive your done report (a verifier: also its failed report), which stops your processes and background jobs.", example: { call: { port: 4100, reason: "the preview server stays up for review" } } }),
   // ---- trail, owner, chat, sidekick
   t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits.",
     when: "Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.", not_when: "Hits may be stale: verify them.", example: { call: { query: "capability registry tool descriptions" } } }),
