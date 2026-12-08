@@ -104,10 +104,17 @@ const overlap = (a: Rect, b: Rect) => {
   return iw > 0 && ih > 0 ? (iw * ih) / Math.min(a.w * a.h, b.w * b.h) : 0;
 };
 
+const jsonOf = (text: string) => /```(?:json)?\s*([\s\S]*?)```/.exec(text)?.[1] ?? /\{[\s\S]*\}/.exec(text)?.[0] ?? "";
+/** The boxes of a marking, with the screen's short description when the answer had one. */
+export type Marked = VisionBox[] & { screen?: string };
+export function parseScreen(text: string): string {
+  try { const s = (JSON.parse(jsonOf(text)) as { screen?: unknown }).screen; return typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, 80) : ""; } catch { return ""; }
+}
+
 /** Boxes from a model's answer: `{boxes: [{x, y, w, h, kind, name, confidence}]}` on a 0 to 1000 grid, bare or in a code fence.
  *  Bad rows are dropped, rectangles are scaled to pixels and clamped, and of two boxes that overlap by more than half the weaker goes. */
 export function parseVision(text: string, size: Size): VisionBox[] {
-  const body = /```(?:json)?\s*([\s\S]*?)```/.exec(text)?.[1] ?? /\{[\s\S]*\}/.exec(text)?.[0] ?? "";
+  const body = jsonOf(text);
   let rows: unknown;
   try { rows = (JSON.parse(body) as { boxes?: unknown }).boxes; } catch { return []; }
   if (!Array.isArray(rows)) return [];

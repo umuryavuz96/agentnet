@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CAPTION_H, FLOW_LAYOUT, PRINT_H, fitZoom, flowModel, headOf, layFlow, openZoom, pathOf, printSize, startAt, zoomStep } from "./flowMap";
+import { FLOW_LAYOUT, captionH, captionLines, frameTitle, PRINT_H, fitZoom, flowModel, headOf, layFlow, openZoom, pathOf, printSize, startAt, zoomStep } from "./flowMap";
 import { loadElk, place } from "../components/works/views/graphLayout";
 import type { FlowArrow, FrameSummary } from "../../../src/net/works/pictureTypes";
 
@@ -40,7 +40,8 @@ describe("flow map", () => {
   });
   test("fit never passes 100 %; the zoom steps stop at both ends", () => {
     expect([fitZoom({ w: 100, h: 100 }, { w: 600, h: 500 }), fitZoom({ w: 1200, h: 500 }, { w: 600, h: 500 }), fitZoom({ w: 9000, h: 1 }, { w: 600, h: 5 })]).toEqual([1, 0.5, 0.25]);
-    expect([zoomStep(1, 1), zoomStep(0.6, -1), zoomStep(2, 1), zoomStep(0.25, -1)]).toEqual([1.25, 0.5, 2, 0.25]);
+    expect([zoomStep(1, 1), zoomStep(0.6, -1), zoomStep(4, 1), zoomStep(0.25, -1)]).toEqual([1.25, 0.5, 4, 0.25]);
+    expect(fitZoom({ w: 100, h: 100 }, { w: 600, h: 500 }, 2)).toBe(2);
   });
   const chain = () => {
     const wide = (id: number) => ({ ...frame(id), size: { w: 1920, h: 1080 } }) as FrameSummary;
@@ -64,13 +65,25 @@ describe("flow map", () => {
     const box = { w: 500, h: 500 };
     expect([openZoom({ w: 100, h: 100 }, box), openZoom({ w: 530, h: 500 }, box), openZoom({ w: 2000, h: 100 }, box)]).toEqual([1, 500 / 530, 100 / 112]);
   });
+  test("AGENT-998: a node's title is the screen's description, else the file name as words", () => {
+    expect(frameTitle({ name: "02-home-feed-saved-only" })).toBe("Home feed saved only");
+    expect(frameTitle({ name: "01a-home_feed.png" })).toBe("Home feed");
+    expect(frameTitle({ name: "Home - pending projects" })).toBe("Home - pending projects");
+    expect(frameTitle({ name: "02-x", title: "Feed with two saved offers" })).toBe("Feed with two saved offers");
+    expect(frameTitle({ name: "404" })).toBe("404");
+    expect(flowModel([{ ...frame(1), name: "09-about-projects-sheet" } as FrameSummary], []).nodes[0]!.name).toBe("About projects sheet");
+  });
+  test("AGENT-998: the layout keeps room for every line of a title: nothing is clamped", () => {
+    expect([captionLines("Sheet"), captionLines("Your projects list with pending invitations"), captionLines("x".repeat(40))]).toEqual([1, 4, 3]);
+    expect(captionH("Your projects list with pending invitations") - captionH("Sheet")).toBe(45);
+  });
   test("a link that leaves a print downward keeps its route", () => {
     expect(startAt([{ x: 5, y: 112 }, { x: 5, y: 176 }], 10)).toEqual([{ x: 5, y: 112 }, { x: 5, y: 176 }]);
   });
   test("a link that goes down starts under the source's name lines, not through them", async () => {
     const m = chain(), short = { nodes: m.nodes.slice(0, 2), edges: m.edges.slice(0, 1) };
     const p = await layFlow(short, await loadElk(), { w: 527, h: 629 }), [a, b] = p.nodes;
-    expect([b!.x, p.edges[0]!.points[0]!.y - a!.y]).toEqual([a!.x, PRINT_H + CAPTION_H]);
+    expect([b!.x, p.edges[0]!.points[0]!.y - a!.y]).toEqual([a!.x, PRINT_H + captionH(a!.name)]);
   });
 });
 

@@ -13,9 +13,10 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
+import { frameTitle } from "../../../works/flowMap";
 import { REFER_LABEL, closeRefer, referFrom, referMenu, showRefer, vRefer, type ReferMark } from "../../../works/referMenu";
 import {
-  CAPTURE_WORDS, CHANGE_HEAD, boxAt, boxRef, byKind, changeLine, cropRef, elementsLine, elementsOf, flip, goRows, markedLine, place, readingOrder, rectFrom, spoken, tagSide, toPicture,
+  CAPTURE_WORDS, CHANGE_HEAD, boxAt, boxRef, byKind, changeLine, cropRef, frameRef, elementsLine, elementsOf, flip, goRows, markedLine, place, readingOrder, rectFrom, spoken, tagSide, toPicture,
   type BoxView, type FrameAnswer, type FrameSummary, type MixKey, type Rect,
 } from "../../../works/pictures";
 import CaptureHead from "../CaptureHead.vue";
@@ -122,7 +123,8 @@ async function up(e: PointerEvent) {
 function context(e: MouseEvent) {
   if (!pic.value) return;
   const b = boxAt(seen(), ...xy(at(e)), e.altKey ? 1 : 0);
-  if (!b) return;
+  // no element under the pointer: the screen as a whole
+  if (!b) { showRefer(screenMark, e.clientX, e.clientY, null, fig.value); return; }
   sel.value = b.key;
   showRefer(boxMark(b), e.clientX, e.clientY, null, null);
 }
@@ -138,6 +140,7 @@ function boxMark(b: BoxView): ReferMark {
   };
 }
 const areaMark = (r: Rect): ReferMark => ({ make: () => (f.value ? cropRef(props.workId, f.value, r) : null), extra: () => [{ label: "Add as element", icon: "plus", run: () => void post("boxes", r) }] });
+const screenMark: ReferMark = { make: () => { const v = f.value; return v ? frameRef(props.workId, { id: v.picture.id, label: frameTitle(v.picture), sourceId: v.picture.sourceId, w: v.version.w, h: v.version.h, version: v.version }) : null; } };
 function menuFor(b: BoxView, el: HTMLElement) { const r = el.getBoundingClientRect(); sel.value = b.key; showRefer(boxMark(b), r.left + 8, r.bottom + 4, null, el); }
 
 // actions
@@ -195,6 +198,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
             <button type="button" class="cur" aria-pressed="true">Design</button>
             <button type="button" disabled title="No app screen is paired with this frame yet">App</button>
           </div>
+          <button v-if="f" v-refer="screenMark" type="button" class="sk-ib pf-rs" :aria-label="`${REFER_LABEL}: whole screen`" :title="`${REFER_LABEL}: whole screen`" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="15" /></button>
           <button v-if="tagged" type="button" :class="['sk-ib pf-lk', { on: showTags }]" :aria-pressed="showTags" aria-label="Show where this frame links to" title="Show where this frame links to" @click="showTags = !showTags"><Icon name="link" :size="15" /></button>
         </div>
         <div v-if="!f" class="pf-fig pf-sk" :style="{ aspectRatio: '390 / 844' }" aria-hidden="true" />
@@ -332,7 +336,8 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-pic .sk-seg button:disabled{opacity:.6;cursor:default;background:none}
 /* the picture's toolbar: as high as the switch, so the link button never moves the picture */
 .pf-pt{display:flex;align-items:center;justify-content:space-between;gap:6px;height:32px}
-.pf-pt .pf-lk{width:28px;height:28px}
+.pf-pt .pf-lk,.pf-pt .pf-rs{width:28px;height:28px}
+.pf-rs{margin-left:auto}
 .pf-pt .pf-lk.on{background:color-mix(in srgb,var(--ink) 14%,transparent);color:var(--ink)}
 .pf-fig{position:relative;width:100%;border-radius:12px;overflow:hidden;background:color-mix(in srgb,var(--ink) 8%,transparent);touch-action:none;user-select:none;cursor:crosshair}
 @container pf (max-width:440px){.pf.tall .pf-fig{max-width:264px;margin:0 auto}}

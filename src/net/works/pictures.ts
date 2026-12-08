@@ -8,11 +8,11 @@ import { join } from "node:path";
 import { dir } from "../../core/config";
 import { db } from "../../core/db";
 import { sniff } from "../imageType";
-import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
+import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type Marked, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
 import type { BoxView, Counts, FrameOffer, FrameSummary, FrameView, Membership, OfferGroup, Overview, Page, Picture, Version, FlowArrow, FrameLink } from "./pictureTypes";
 export type { BoxView, Counts, FlowArrow, FrameLink, FrameOffer, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
 import { markingOf, type Marking } from "./marking";
-import { addWorksDdl } from "./schema";
+import { addWorksDdl, addWorksMigration } from "./schema";
 import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
 import type { RefKindDef } from "./refs";
@@ -21,7 +21,7 @@ import { registerTabCount, registerTabRows } from "./views";
 
 export const PICTURE_DDL = [
   `CREATE TABLE IF NOT EXISTS work_pictures (id INTEGER PRIMARY KEY AUTOINCREMENT, work_id INTEGER NOT NULL, source TEXT NOT NULL, source_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'design',
-     name TEXT NOT NULL, page_json TEXT, ord INTEGER NOT NULL DEFAULT 0, links_json TEXT, at INTEGER NOT NULL, UNIQUE (work_id, source, source_id, role))`,
+     name TEXT NOT NULL, page_json TEXT, ord INTEGER NOT NULL DEFAULT 0, links_json TEXT, at INTEGER NOT NULL, title TEXT, UNIQUE (work_id, source, source_id, role))`,
   `CREATE TABLE IF NOT EXISTS work_picture_versions (picture_id INTEGER NOT NULL, version_id TEXT NOT NULL, at INTEGER NOT NULL, source_version TEXT, w INTEGER NOT NULL, h INTEGER NOT NULL,
      file TEXT, tree_file TEXT, box_origin TEXT NOT NULL, PRIMARY KEY (picture_id, version_id))`,
   `CREATE TABLE IF NOT EXISTS work_boxes (picture_id INTEGER NOT NULL, version_id TEXT NOT NULL, key TEXT NOT NULL, node_id TEXT, parent_key TEXT, x INTEGER NOT NULL, y INTEGER NOT NULL,
@@ -33,16 +33,18 @@ export const PICTURE_DDL = [
   `CREATE TABLE IF NOT EXISTS work_picture_base (picture_id INTEGER PRIMARY KEY, version_id TEXT NOT NULL)`,
 ];
 addWorksDdl(...PICTURE_DDL);
+// the screen's short description from its marking (AGENT-998)
+addWorksMigration((d) => { if (!(d.query("PRAGMA table_info(work_pictures)").all() as { name: string }[]).some((c) => c.name === "title")) d.run("ALTER TABLE work_pictures ADD COLUMN title TEXT"); });
 
 /** The two widths made once per version: the grid print and the strip / flow node. The overview never loads a full picture. */
 export const THUMB_WIDTHS = [168, 528] as const;
 export const FRAME_KIND = "design-frame";
 
 
-interface PicRow { id: number; work_id: number; source: string; source_id: string; role: string; name: string; page_json: string | null; ord: number; at: number }
+interface PicRow { title: string | null; id: number; work_id: number; source: string; source_id: string; role: string; name: string; page_json: string | null; ord: number; at: number }
 interface VerRow { picture_id: number; version_id: string; at: number; source_version: string | null; w: number; h: number; file: string | null; tree_file: string | null; box_origin: Version["boxOrigin"] }
 interface BoxRow { key: string; node_id: string | null; parent_key: string | null; x: number; y: number; w: number; h: number; kind: string; name: string; text: string; origin: Box["origin"]; confidence: number; ignored: number }
-const picOf = (r: PicRow): Picture => ({ id: r.id, workId: r.work_id, source: r.source, sourceId: r.source_id, role: r.role, name: r.name, page: r.page_json ? JSON.parse(r.page_json) : null, order: r.ord, at: r.at });
+const picOf = (r: PicRow): Picture => ({ id: r.id, workId: r.work_id, source: r.source, sourceId: r.source_id, role: r.role, name: r.name, page: r.page_json ? JSON.parse(r.page_json) : null, order: r.ord, at: r.at, ...(r.title ? { title: r.title } : {}) });
 const verOf = (r: VerRow): Version => ({ id: r.version_id, pictureId: r.picture_id, at: r.at, sourceVersion: r.source_version, w: r.w, h: r.h, file: r.file, treeFile: r.tree_file, boxOrigin: r.box_origin });
 const boxOf = (r: BoxRow): Box => ({ key: r.key, nodeId: r.node_id, parentKey: r.parent_key, x: r.x, y: r.y, w: r.w, h: r.h, kind: r.kind as BoxKind, name: r.name, text: r.text, origin: r.origin, confidence: r.confidence, ignored: !!r.ignored });
 
@@ -160,9 +162,10 @@ export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } =
 }
 
 /** "Mark again" on a picture marked from a picture: new vision boxes for the latest version; the owner's boxes stay as they are. */
-export function markAgain(pid: number, vision: VisionBox[]): Box[] | null {
+export function markAgain(pid: number, vision: Marked): Box[] | null {
   const v = latestVersion(pid);
   if (!v) return null;
+  if (vision.screen) db().run("UPDATE work_pictures SET title = ? WHERE id = ?", [vision.screen, pid]);
   const boxes = visionBoxes(pid, vision, boxesOf(pid, v.id));
   writeBoxes(pid, v.id, boxes);
   db().run("UPDATE work_picture_versions SET box_origin = 'vision' WHERE picture_id = ? AND version_id = ? AND box_origin = 'owner'", [pid, v.id]);
@@ -346,7 +349,7 @@ export function overview(workId: number): Overview {
     if (!m || m.state === "removed" || !v) continue;
     const boxes = boxesOf(p.id, v.id), counts = countsOf(boxes), ch = changeOf(p.id), u = `${base(workId, p.id)}/image?version=${v.id}`;
     frames.push({
-      id: p.id, sourceId: p.sourceId, name: p.name, page: p.page, order: p.order, size: { w: v.w, h: v.h }, thumbUrl: `${u}&width=168`, stripUrl: `${u}&width=528`, imageUrl: u,
+      id: p.id, sourceId: p.sourceId, name: p.name, ...(p.title ? { title: p.title } : {}), page: p.page, order: p.order, size: { w: v.w, h: v.h }, thumbUrl: `${u}&width=168`, stripUrl: `${u}&width=528`, imageUrl: u,
       version: { id: v.id, at: v.at }, compared: null, stale: false, changedCount: ch ? ch.changed + ch.gone + ch.added : 0, counts, percent: percentOf(counts),
       membership: { state: m.state, by: m.by, reason: m.reason }, appScreen: null, boxOrigin: v.boxOrigin, links: [],
       marks: boxes.filter((b) => !b.ignored).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, state: "unchecked" })), // no compare yet (countsOf says the same)

@@ -29,7 +29,7 @@ import { marked, reserveOf as trayReserve, type ChildLink } from "../next/agents
 import { panelOf } from "../next/chat/questions";
 import MapLines from "./MapLines.vue";
 import TrailPeek from "./TrailPeek.vue";
-import { wheelNotches } from "../mapWheel";
+import { wheelView } from "../mapWheel";
 import { gridLook, linePath } from "../mapGrid";
 import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
 import { ledTeams, treeParent } from "../mapTeams";
@@ -208,19 +208,11 @@ function glideTo(to: { x: number; y: number; k: number }, glide: boolean, durati
   camTween = gsap.to(cam, { ...to, duration, delay, ease: "power3.out", onUpdate: () => setView(cam.x, cam.y, cam.k), onComplete: () => { camTween = null; } });
   return true;
 }
-function zoomAt(f: number, cx: number, cy: number) {
-  const v = vf.viewport.value, k = Math.max(KMIN, Math.min(KMAX, v.zoom * f)), r = k / v.zoom;
-  userView = true; setView(cx - (cx - v.x) * r, cy - (cy - v.y) * r, k);
-}
 const local = (e: { clientX: number; clientY: number }) => { const r = host.value!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-/** A mouse wheel zooms at the cursor; a trackpad's two-finger scroll pans and its pinch (ctrl+wheel) zooms. Taken before Vue Flow sees it. */
+/** The wheel of the shared map camera (mapWheel.ts), taken before Vue Flow sees it. */
 const onWheel = (e: WheelEvent) => {
   e.preventDefault(); e.stopPropagation(); stopCam(); shield(); focusOn = null;
-  const m = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H.value : 1, dx = e.deltaX * m, dy = e.deltaY * m, p = local(e);
-  if (e.ctrlKey || e.metaKey) { zoomAt(Math.exp(-dy * 0.01), p.x, p.y); return; }
-  const n = wheelNotches(e as WheelEvent & { wheelDeltaY?: number });
-  if (n) { zoomAt(Math.exp(n * 0.15), p.x, p.y); return; }
-  const v = vf.viewport.value; userView = true; setView(v.x - dx, v.y - dy, v.zoom);
+  const to = wheelView(e, vf.viewport.value, local(e), H.value, KMIN, KMAX); userView = true; setView(to.x, to.y, to.zoom);
 };
 // a drag pans (Vue Flow); a click that ends a drag does not pick the card under it
 let down: { x: number; y: number } | null = null, panned = false, dragging = false;
