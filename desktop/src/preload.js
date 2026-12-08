@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld("agentnetDesktop", {
       return () => ipcRenderer.removeListener("agentnet:update", listener);
     },
   },
-  notify: { state: notify("state"), test: notify("test") },
+  notify: { state: notify("state"), test: notify("test"), set: (kind, on) => ipcRenderer.invoke("agentnet:notify", `${on ? "on" : "off"}:${kind}`) },
   platform: process.platform,
 });
 
