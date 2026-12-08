@@ -7,7 +7,7 @@ import { computed } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { url } from "../../../ui/api";
 import FramePrint from "../FramePrint.vue";
-import { elementsLine, elementsOf, groupFrames, holds, mixOf, noteOf, pageSum, two, type FrameSummary, type MixKey } from "../../../works/pictures";
+import { elementsLine, elementsOf, groupFrames, holds, mixOf, noteOf, pageSum, printPath, two, type FrameSummary, type MixKey } from "../../../works/pictures";
 import type { FlowArrow } from "../../../works/flowMap";
 
 const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[]; picking: boolean; picked: Set<number>; off: ReadonlySet<MixKey> }>();
@@ -25,7 +25,7 @@ const groups = computed(() => groupFrames(props.frames).map((g) => ({
     return { f, sug, no, note, parts, pct, wide: f.size.w > f.size.h, label: `${no} ${f.name}: ${said}${note ? `, ${note.text}` : ""}` };
   }),
 })));
-const src = (f: FrameSummary) => url((f.size.w > f.size.h ? f.stripUrl : f.thumbUrl).replace(/^\//, ""));
+const src = (f: FrameSummary) => url(printPath(f));
 const choose = (c: { f: FrameSummary; sug: boolean }) => (props.picking && c.sug ? emit("pick", c.f.id) : emit("open", c.f.id));
 </script>
 

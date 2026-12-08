@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The Frame level of the Design tab (design page 10, S16; S17 when the design changed since the last read): the frame's name,
-// the picture tile with Design/App, and beside it the coverage row (the owner's Level 2 board) over the element tiles.
+// The Frame level of the Design tab (design page 10, S16; S17 when the design changed since the last read): the strip of the
+// work's frames (FrameStrip, the owner's Level 2 board), the picture tile with Design/App, and beside it the coverage row (the owner's Level 2 board) over the element tiles.
 // One frame's picture with its boxes, and the list of its elements by kind. Boxes come
 // from the design file's layers (exact, cannot be moved) or were marked from the picture (approximate: corner brackets,
 // a "?" when uncertain, handles to fix them). Hover lights a box and its row; the smallest nested box wins, Alt walks out
@@ -17,6 +17,7 @@ import {
   type BoxView, type FrameAnswer, type FrameSummary, type MixKey, type Rect,
 } from "../../../works/pictures";
 import CoverageRow from "../CoverageRow.vue";
+import FrameStrip from "../FrameStrip.vue";
 import Tile from "../Tile.vue";
 
 const props = defineProps<{ workId: number; pid: number; rev: number; frames: readonly FrameSummary[] }>();
@@ -27,9 +28,17 @@ const base = () => `v1/panel/works/${props.workId}/pictures/${props.pid}`;
 let asked = 0;
 async function load() {
   const n = ++asked;
-  try { const r = await api<FrameAnswer>(base()); if (n === asked) { f.value = r; failed.value = false; } }
-  catch { if (n === asked) failed.value = true; }
+  try {
+    const r = await api<FrameAnswer>(base());
+    // the frame before stays until the next picture can paint, so a change of frame moves no box
+    if (f.value?.picture.id !== r.picture.id) { const i = new Image(); i.src = src(r.imageUrl); await i.decode().catch(() => {}); }
+    if (n !== asked) return;
+    if (f.value && f.value.picture.id !== r.picture.id && list.value) list.value.scrollTop = 0;
+    f.value = r; failed.value = false;
+  } catch { if (n === asked) { failed.value = true; if (stale.value) f.value = null; } }
 }
+/** the frame on screen is not yet the one asked for: it takes no input */
+const stale = computed(() => !!f.value && f.value.picture.id !== props.pid);
 
 const pic = computed(() => (f.value ? { w: f.value.version.w, h: f.value.version.h } : null));
 const tall = computed(() => !!pic.value && pic.value.h > pic.value.w);
@@ -47,7 +56,6 @@ const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 const changedTile = ref<HTMLElement | null>(null);
 const showChanges = () => changedTile.value?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 const marking = computed(() => !!f.value && f.value.boxOrigin !== "tree" && !f.value.boxes.length && Date.now() - f.value.version.at < 90_000);
-const here = computed(() => props.frames.findIndex((x) => x.id === props.pid));
 const editable = (b: BoxView | null | undefined) => !!b && b.origin !== "tree";
 const byKey = (k: string | null) => (k ? f.value?.boxes.find((b) => b.key === k) ?? null : null);
 const src = (u: string) => url(u.replace(/^\//, ""));
@@ -148,7 +156,7 @@ function review() {
   sel.value = b.key; rowInView(b.key);
   void nextTick(() => ov.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(b.key)}"]`)?.focus());
 }
-watch(() => props.pid, () => { f.value = null; hot.value = sel.value = null; off.value = new Set(); closeRefer(false); void load(); }, { immediate: true });
+watch(() => props.pid, () => { failed.value = false; hot.value = sel.value = null; off.value = new Set(); closeRefer(false); void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 const stateOf = (b: BoxView) => (b.uncertain ? "uncertain" : b.changed ? "changed" : b.origin === "owner" ? "by you" : "");
 const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text || b.kind;
@@ -156,6 +164,8 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 
 <template>
   <div :class="['sk-grid pf', { tall }]">
+    <FrameStrip :frames="frames" :pid="pid" @back="emit('back')" @open="emit('open', $event)" />
+
     <Tile v-if="change" label="Out of date" tone="amber" role="status">
       <p class="sk-big sm">The design changed at {{ hm(change.noticedAt) }}. The read before was at {{ hm(change.sinceAt) }}.</p>
       <div class="sk-acts">
@@ -164,16 +174,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
       </div>
     </Tile>
 
-    <Tile :label="f?.picture.name ?? frames[here]?.name ?? 'Frame'">
-      <template #label>
-        <span class="pf-nav">
-          <template v-if="frames.length > 1">
-            <button type="button" class="pf-of pf-all" :aria-label="`Frame ${here + 1} of ${frames.length}: all frames`" title="All frames" @click.stop="emit('back')">{{ here + 1 }} of {{ frames.length }}</button>
-            <button type="button" class="sk-ib pf-ib" aria-label="Previous frame" :disabled="here <= 0" @click.stop="emit('open', frames[here - 1]!.id)"><Icon name="chevron-left" :size="15" /></button>
-            <button type="button" class="sk-ib pf-ib" aria-label="Next frame" :disabled="here >= frames.length - 1" @click.stop="emit('open', frames[here + 1]!.id)"><Icon name="chevron-right" :size="15" /></button>
-          </template>
-        </span>
-      </template>
+    <Tile v-if="(!f && failed) || marking" label="Frame">
       <p v-if="!f && failed" class="sk-nil">Could not read this frame. It tries again on the next change.</p>
       <p v-if="marking" class="sk-nil pf-mk"><Icon name="loader" :size="14" class="pf-spin" />Marking boxes from the picture…</p>
     </Tile>
@@ -186,7 +187,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
         <ul class="sk-ls"><li v-for="b in f.gone" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b></li></ul>
       </Tile>
     </div>
-    <div class="pf-two">
+    <div class="pf-two" :inert="stale || undefined">
       <section class="sk-t pf-pic" aria-label="Picture">
         <div class="pf-pt">
           <div class="sk-seg sm" role="group" aria-label="Picture">
@@ -274,12 +275,6 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 
 <style scoped>
 .pf{container:pf / inline-size}
-.pf-nav{display:flex;align-items:center;gap:2px;margin-left:auto}
-.pf-of{font:400 12.5px/16px var(--body);color:var(--muted);white-space:nowrap}
-.pf-all{padding:4px 6px;border:0;border-radius:8px;background:none;cursor:pointer}
-.pf-all:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,transparent)}
-.pf-ib{width:26px;height:26px}
-.pf-ib:disabled{opacity:.35;cursor:default}
 .pf-mk{display:flex;align-items:center;gap:8px}
 .pf-spin{animation:pf-spin 1s linear infinite}
 @keyframes pf-spin{to{transform:rotate(360deg)}}

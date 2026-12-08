@@ -113,6 +113,7 @@ export function cropRef(workId: number, f: FrameRef, r: Rect): RefMake {
 export type MixCounts = Pick<FrameSummary["counts"], "match" | "differ" | "missing" | "unchecked">;
 const MIX = [["match", "match"], ["differ", "differ"], ["missing", "not built"], ["unchecked", "not checked"]] as const;
 export type MixKey = (typeof MIX)[number][0];
+type MixCounted = { counts: MixCounts };
 /** The parts of a compare bar in their order, with the legend's words; a part with none is left out. */
 export function mixOf(c: MixCounts): { key: MixKey; label: string; n: number }[] {
   return MIX.map(([key, label]) => ({ key, label, n: c[key] })).filter((p) => p.n > 0);
@@ -175,3 +176,12 @@ export function goRows(links: readonly FrameLink[], boxes: readonly Pick<BoxView
     };
   });
 }
+
+// ---------- one frame: the strip of the work's frames (the owner's Level 2 board) ----------
+/** The words beside the strip's current print, and the neighbors the arrows open. */
+export function stripOf(frames: readonly (MixCounted & Pick<FrameSummary, "id" | "percent">)[], pid: number) {
+  const at = frames.findIndex((f) => f.id === pid), f = frames[at];
+  return { index: `${at + 1} of ${frames.length}`, pct: f ? coverageOf(f.counts, f.percent).big : "–", prev: frames[at - 1]?.id ?? null, next: frames[at + 1]?.id ?? null };
+}
+/** The picture of a small print: the strip file for a frame wider than tall, else the thumb. */
+export const printPath = (f: Pick<FrameSummary, "size" | "stripUrl" | "thumbUrl">) => (f.size.w > f.size.h ? f.stripUrl : f.thumbUrl).replace(/^\//, "");
