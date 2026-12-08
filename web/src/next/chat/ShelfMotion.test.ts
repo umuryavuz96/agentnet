@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileScript, parse } from "vue/compiler-sfc";
-import { createRenderer, h, nextTick, ref, shallowRef } from "vue";
+import { createRenderer, h, nextTick, ref, shallowRef, watch } from "vue";
 import type { BgRow } from "../../net";
 
 const moves: string[] = [];
@@ -95,7 +95,7 @@ describe("the shelf's pins", () => {
   test("a pin that comes in the update that loads the chat stands in its place at once", async () => {
     moves.length = 0;
     const s = mount([running("bg:run"), ended("bg:end")]);
-    expect(s.pins()).toEqual(["run:bg:run"]);
+    expect(s.pins()).toEqual([]); // known from the agent's row, but the messages are not drawn yet
     s.loaded.value = true;
     await settle();
     expect(s.pins()).toEqual(["run:bg:run", "run:bg:end"]);
@@ -116,5 +116,65 @@ describe("the shelf's pins", () => {
     expect(moves).toEqual(["run:bg:new out"]);
     expect(s.pins()).toEqual(["run:bg:run"]);
     s.app.unmount();
+  });
+});
+
+describe("the chat's first draw (G807)", () => {
+  test("the message list and the shelf draw in the same flush, with a late job look in it", async () => {
+    // net.ts takes `document` once and one test process shares it between files: the page runs in a process of its own
+    if (!process.env.FIRST_DRAW_PAGE) {
+      const run = Bun.spawnSync([process.execPath, "test", "./ShelfMotion.test.ts", "-t", "first draw"], { cwd: import.meta.dir, env: { ...process.env, FIRST_DRAW_PAGE: "1" } });
+      expect(run.exitCode, run.stderr.toString()).toBe(0);
+      expect(run.stderr.toString()).toContain("1 pass");
+      return;
+    }
+    class FakeES {
+      static last: FakeES;
+      static CLOSED = 2;
+      readyState = 0;
+      on = new Map<string, (e: { data: string }) => void>();
+      constructor() { FakeES.last = this; }
+      addEventListener(ev: string, fn: (e: { data: string }) => void) { this.on.set(ev, fn); }
+      close() {}
+      emit(ev: string, data: unknown) { this.on.get(ev)!({ data: JSON.stringify(data) }); }
+    }
+    Object.assign(globalThis, {
+      EventSource: FakeES,
+      requestAnimationFrame: (fn: (t: number) => void) => { queueMicrotask(() => fn(0)); return 1; },
+      cancelAnimationFrame() {},
+      document: { hidden: false, createElement: () => ({}), addEventListener() {}, removeEventListener() {} },
+      location: { href: "http://127.0.0.1/", origin: "http://127.0.0.1", hash: "" },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      fetch: async () => new Response("{}", { headers: { "content-type": "application/json" } }),
+    });
+    const { useChat, BOOT_MS } = await import("./useChat");
+    let chat!: ReturnType<typeof useChat>;
+    const root = new El();
+    const pins = (at: El = root): number => (at.attrs["data-pin"] ? 1 : 0) + at.childNodes.reduce((n, c) => n + pins(c), 0);
+    const drawn: string[] = [];
+    const see = () => { const now = `${chat.rows.value.length} rows, ${pins()} pins`; if (drawn.at(-1) !== now) drawn.push(now); };
+    const app = createApp({
+      setup() {
+        chat = useChat("a");
+        watch(() => chat.rows.value.length, see, { flush: "post" }); // as the page is right after that flush
+        return () => h(Shelf, { chat });
+      },
+    });
+    app.mount(root);
+    see();
+    const step = async (event: string, data: unknown) => { FakeES.last.emit(event, data); await settle(); see(); };
+    await settle();
+    await step("hello", { cid: "c1", seq: 1, agents: { "a#1": { name: "a", gen: 1, life: "live", state: "working", bg: [running("bg:old")] } }, messages: [], checks: [], closed: [], director: "root" });
+    const feed = (event: string, data: unknown) => step("feed", { agent: "a", event, data, seq: 1, prev: 1 });
+    await feed("reset", { chat: "s1", items: [{ id: "i1", ts: 1, kind: "assistant", text: "hi" }], pending: [] });
+    await feed("job", { id: "bg:late", label: "late", startedAt: 0, state: "running", exit: null, endedAt: null });
+    const early = chat.fed.value;
+    await new Promise((r) => setTimeout(r, BOOT_MS + 30));
+    await settle();
+    see();
+    expect(drawn).toEqual(["0 rows, 0 pins", "1 rows, 2 pins"]);
+    expect(early).toBe(false); // not "empty" while it waits
+    expect(chat.fed.value).toBe(true);
+    app.unmount();
   });
 });
