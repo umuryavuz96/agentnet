@@ -88,13 +88,13 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
         <section class="sx-sec" :aria-label="`${brain.name} exam`">
           <h2 class="sx-h" style="--th:307"><Icon name="flask" :size="14" />{{ brain.name }} exam<b class="cnt2">{{ exams.length }}</b><span v-if="brain.smoke" class="chip">smoke only</span><span v-if="brain.due?.due" class="sx-st warn" :title="brain.due.why"><Icon name="clock" :size="13" />batch due</span></h2>
           <p v-if="!exams.length" class="sx-foot">No frozen tasks yet.</p>
-          <template v-else>
+          <div v-else class="ev-exam" :style="{ '--arms': cols.length }">
             <div class="pg-colh ev-colh"><span class="grow">{{ cols.length ? `Passed tries${tries.length === 1 ? " out of " + tries[0] : ""}, then quality · time · cost` : "Frozen tasks" }}</span><span v-for="c in cols" :key="c.key" class="pg-arm" :title="c.key">{{ c.label }}</span></div>
             <ul class="sx-card">
               <li v-for="e in exams" :key="e.id">
                 <component :is="e.steps.length ? 'button' : 'div'" :type="e.steps.length ? 'button' : undefined" class="sx-r pg-r ev-r" :class="{ tab: e.steps.length }" :aria-expanded="e.steps.length ? open.includes(e.id) : undefined" @click="e.steps.length && toggle(e.id)">
                   <span class="tx">
-                    <span class="k"><span class="ev-id">{{ e.id }}</span><span class="chip">{{ e.kind }}</span><span class="ev-meta">{{ meta(e) }}</span><Icon v-if="e.steps.length" name="chevron-down" :size="13" class="ev-chev" /></span>
+                    <span class="k"><span class="ev-id" :title="e.id">{{ e.id }}</span><span class="chip">{{ e.kind }}</span><span class="ev-meta">{{ meta(e) }}</span><Icon v-if="e.steps.length" name="chevron-down" :size="13" class="ev-chev" /></span>
                     <span class="s">{{ e.what }}</span>
                   </span>
                   <span v-if="cols.length" class="sx-v">
@@ -111,7 +111,7 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
                 <ol v-if="open.includes(e.id)" class="ev-steps"><li v-for="(st, i) in e.steps" :key="i">{{ st }}</li></ol>
               </li>
             </ul>
-          </template>
+          </div>
         </section>
         <section class="sx-sec" :aria-label="`${brain.name} lessons`">
           <h2 class="sx-h" style="--th:40"><Icon name="layers" :size="14" />Lessons<b class="cnt2">{{ lessons.length }}</b><i class="grow" /><span v-if="brain.due" class="ev-hint">{{ brain.due.why }}</span></h2>
@@ -168,7 +168,7 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
 </template>
 
 <style scoped>
-.fp{flex:1;min-height:0}
+.fp{flex:1;min-width:0;min-height:0}
 p,ul,ol,figure{margin:0;padding:0}ul{list-style:none}
 button:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
 code{font:var(--an-font-sx-mono);color:var(--an-ink)}
@@ -176,22 +176,26 @@ code{font:var(--an-font-sx-mono);color:var(--an-ink)}
 .vch{display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:6px;font:var(--an-font-chip);font-weight:650;white-space:nowrap;color:var(--an-bg);background:color-mix(in srgb,var(--an-ink) 80%,var(--an-bg))}
 .vch.up{color:color-mix(in srgb,var(--an-on) 40%,var(--an-bg))}.vch.dn{color:color-mix(in srgb,var(--an-bad) 65%,var(--an-bg))}
 .ev-none{align-items:center;gap:8px;padding:48px 20px;text-align:center;font:var(--an-font-sx-v);color:var(--an-sx-soft)}.ev-none b{color:var(--an-ink)}
-.ev-body{flex:1;display:flex;flex-direction:column;gap:16px}
+.ev-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:16px}
 .ev-body>*{flex:none}
 .ev-hint{font:var(--an-font-sx-tag)}
 .ev-colh{padding-right:12px}
-.ev-colh .grow{min-width:0}
+/* the task column keeps 320px; arm columns shrink to 150px, then the exam table scrolls inside its own box (AGENT-993) */
+.ev-exam{display:flex;flex-direction:column;gap:8px;min-width:0;overflow-x:auto}
+.ev-exam>*{flex:none;min-width:calc(348px + var(--arms) * 162px)}
+.ev-colh .grow,.ev-r>.tx{flex:1 1 0;min-width:320px}
+.ev-r.pg-r .sx-v{flex:0 1 auto}
 li+li>.ev-r{border-top:1px solid var(--an-sx-rule)}
 .ev-r{width:100%;border-radius:0}
 .ev-r.sx-r::before{display:none}
 li:first-child>.ev-r{border-radius:16px 16px 0 0}li:last-child>.ev-r:last-child{border-radius:0 0 16px 16px}
 .ev-r .k{flex-wrap:wrap;white-space:normal}
-.ev-id{overflow-wrap:anywhere}
+.ev-id{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ev-meta{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
-.ev-r .s{white-space:normal}
+.ev-r .s{white-space:normal;overflow-wrap:break-word}
 .ev-chev{color:var(--an-sx-soft);transition:transform var(--an-dur-hover)}.ev-r[aria-expanded="true"] .ev-chev{transform:rotate(180deg)}
 .ev-arm{display:none}
-.ev-colh .pg-arm,.ev-r .pg-arm{width:236px}
+.ev-colh .pg-arm,.ev-r .pg-arm{flex:0 1 236px;width:236px;min-width:150px;flex-wrap:wrap}
 .ev-steps{padding:4px 16px 12px 34px;font:var(--an-font-sx-v);color:var(--an-sx-soft2)}.ev-steps li{padding:2px 0}
 .ev-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 figure.sx-card{gap:8px;padding:14px 16px 10px}
@@ -210,7 +214,7 @@ figure circle{fill:var(--an-sel)}
 .ev-tb thead th{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
 .ev-tb tbody tr{border-top:1px solid var(--an-sx-rule)}
 .ev-tb tbody th{font:var(--an-font-sx-kb)}
-.sx-r>span:first-child{min-width:0}
+.ev-l>span:first-child{min-width:0}
 .ev-sv{min-width:220px;text-align:right}
 .ev-l .s{white-space:normal}
 .ev-l .k{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;white-space:normal}
@@ -219,9 +223,11 @@ figure circle{fill:var(--an-sel)}
 @media (max-width:760px){
   .ev-body{flex:none}
   .ev-colh .pg-arm{display:none}
+  .ev-exam>*{min-width:0}
+  .ev-colh .grow,.ev-r>.tx{flex:none;min-width:0}
   .ev-r{flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px}
   .ev-r .sx-v{flex-direction:column;align-items:stretch;gap:4px;margin:0}
-  .ev-r .pg-arm{width:auto}
+  .ev-r .pg-arm{flex:none;width:auto;min-width:0}
   .ev-arm{display:block;width:96px;font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
   .ev-sv{min-width:0;text-align:left}
   .ev-l{flex-direction:column;align-items:stretch;gap:6px}

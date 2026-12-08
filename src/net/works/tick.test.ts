@@ -8,7 +8,7 @@ const { Database } = await import("bun:sqlite");
 const { useDatabase } = await import("../../core/db");
 const { setLightCall, usageToday } = await import("../lightModel");
 const { processChat } = await import("./tick");
-const { answerSuggestion } = await import("./anchors");
+const { answerSuggestion, askTrack } = await import("./anchors");
 const { attachChat, addItem, createWork, currentItems, openSuggestions, listWorks } = await import("./store");
 const { setStatus } = await import("./status");
 const { chatSource } = await import("../sources/chat");
@@ -50,18 +50,18 @@ describe("tick", () => {
     await processChat(agent.id, read, sources, BOOT);
     expect(openSuggestions()).toEqual([]);
   });
-  test("a new key suggests; no model call happens before Yes", async () => {
+  test("a new key suggests nothing (AGENT-995) and calls no model", async () => {
     say("m1", "work on ABC-123", BOOT + 1);
     await processChat(agent.id, read, sources, BOOT);
-    expect(openSuggestions().map((s) => s.key)).toEqual(["ABC-123"]);
+    expect(openSuggestions()).toEqual([]);
     expect(calls).toBe(0);
     expect(usageToday("works-").calls).toBe(0);
   });
-  test("after Yes the chat is read from the anchor message on, and no message is read twice", async () => {
+  test("after Yes the chat is read from that moment on, and no message is read twice", async () => {
     say("m1", "work on ABC-123", BOOT + 1);
     await processChat(agent.id, read, sources, BOOT);
-    const s = openSuggestions()[0]!;
-    const w = answerSuggestion(s.id, "yes", sources, agent.id)!.work!;
+    const s = askTrack({ agent: agent.name, source: "toy", kind: "ticket", key: "ABC-123", label: "ABC-123", title: "T" }, BOOT + 1)!;
+    const w = answerSuggestion(s.id, "yes", sources, agent.id, BOOT + 1)!.work!;
     say("m2", "decide one-time codes only", BOOT + 2);
     await processChat(agent.id, read, sources, BOOT);
     expect(currentItems(w.id).map((i) => i.text)).toEqual(["one-time codes only"]);

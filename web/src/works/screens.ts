@@ -2,14 +2,14 @@
 // versions newest first. The page and version come from the server (src/net/works/goalPanel.ts shot reader).
 import type { ArtifactRow } from "./goalPanel";
 
-export interface ScreenVersion { row: ArtifactRow; version: number; url: string }
+export interface ScreenVersion { row: ArtifactRow; version: number; url: string | null }
 export interface ScreenPage { page: string; versions: ScreenVersion[] }
 
-/** Rows with a picture, grouped by page. A row with no picture on disk is left out (the tab says how many). */
+/** All rows grouped by page. A row with no picture on disk stays, with url null: the tab count equals what is drawn. */
 export function groupByPage(rows: ArtifactRow[]): ScreenPage[] {
   const by = new Map<string, ScreenVersion[]>();
   for (const row of rows) {
-    const url = typeof row.view?.url === "string" ? row.view.url : null; if (!url) continue;
+    const url = typeof row.view?.url === "string" ? row.view.url : null;
     const page = typeof row.view?.page === "string" && row.view.page ? row.view.page : "unknown";
     const version = typeof row.view?.version === "number" ? row.view.version : 1;
     (by.get(page) ?? by.set(page, []).get(page)!).push({ row, version, url });

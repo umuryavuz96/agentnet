@@ -42,6 +42,8 @@ async function load() {
 }
 
 const shown = computed(() => (o.value ? o.value.frames.filter((f) => f.membership.state === "tracked") : []));
+// the frames being read: shown until every tracked frame has its boxes; a change of the work reads it again (props.rev)
+const progress = computed(() => { const r = o.value?.read; return r && r.n < r.of ? r : null; });
 const adding = computed(() => route.value.query.wframe === "add");
 const level = computed(() => (!o.value ? (failed.value ? "failed" : "load") : adding.value ? "add" : pid.value !== null ? "frame" : o.value.frames.length ? "frames" : "empty"));
 const groups = computed(() => groupFrames(o.value?.frames ?? []));
@@ -128,6 +130,10 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
     <PictureFrame v-else-if="level === 'frame'" key="frame" :work-id="workId" :pid="pid!" :rev="rev" :frames="shown.some((f) => f.id === pid) ? shown : o!.frames.filter((f) => f.id === pid)" @back="allFrames" @open="setFrame($event)" />
 
     <div v-else key="frames" class="sk-grid">
+      <div v-if="progress" class="pv-read" role="status">
+        <span>{{ progress.n }}/{{ progress.of }} frames read<template v-if="progress.failed">, {{ progress.failed }} failed</template></span>
+        <progress :value="progress.n" :max="progress.of" :aria-label="`${progress.n} of ${progress.of} frames read`" />
+      </div>
       <div class="pv-bar">
         <div v-if="flows.length" class="sk-seg sm" role="group" aria-label="Lay out the frames">
           <button type="button" :class="{ cur: layout === 'pages' }" :aria-pressed="layout === 'pages'" @click="pick('pages')">Pages</button>
@@ -162,6 +168,10 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 .pv-bar .sk-seg button{padding:0 16px}
 .pv-addf{margin-left:auto}
 .pv-cov,.pv-note{grid-column:1 / -1}
+.pv-read{grid-column:1 / -1;display:flex;align-items:center;gap:10px;min-width:0;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pv-read progress{flex:1;min-width:0;height:4px;appearance:none;border:0;border-radius:2px;overflow:hidden;background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.pv-read progress::-webkit-progress-bar{background:transparent}
+.pv-read progress::-webkit-progress-value{background:var(--sel)}
 .pv-note{color:var(--pend)}
 .pv-grid{margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .pv-img{display:block;width:100%;aspect-ratio:1 / 1;border-radius:8px;background:color-mix(in srgb,var(--ink) 8%,transparent)}

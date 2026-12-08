@@ -10,8 +10,7 @@ import { frameView, pictureById } from "./pictures";
 /** How long changes gather before the message goes. */
 export const DESIGN_BURST_MS = 3_000;
 
-/** "marked": marking of the frame's boxes ended (its `marking` field says how). */
-export type FrameWhat = "added" | "changed" | "tracked" | "suggested" | "removed" | "marked";
+export type FrameWhat = "added" | "changed" | "tracked" | "suggested" | "removed";
 interface Note { id: number; name: string; what: FrameWhat; changed?: number; gone?: number; added?: number }
 const pending = new Map<number, { notes: (Note & { actor: string | null })[]; timer: ReturnType<typeof setTimeout> }>();
 
@@ -39,19 +38,18 @@ function sendNotes(workId: number) {
   for (const c of chats) {
     const frames = p.notes.filter((x) => x.actor !== c.agent_id).map(({ actor: _a, ...x }) => ({ ...x, marking: markingOf(x.id) })), n = frames.length, to = n ? byName(c.agent) : null;
     const text = `[design-change] ${JSON.stringify({ work: workId, frames })}\nThe design of work ${workId} changed (${n} frame${n === 1 ? "" : "s"}). Read it with work_draft op get {id: ${workId}}.${markingLine(frames)}`;
-    if (to) enqueueMessage(ADMIN, to, text, "info", null, `work ${workId}: ${frames.every((f) => f.what === "marked") ? "boxes " + (frames.some((f) => f.marking === "failed") ? "failed" : "ready") : "design changed"}`);
+    if (to) enqueueMessage(ADMIN, to, text, "info", null, `work ${workId}: design changed`);
   }
   flush();
 }
 
 /** What the agent must know about boxes that are not final: frames still being marked have boxes [] for now. */
-function markingLine(frames: { id: number; what: FrameWhat; marking: Marking }[]): string {
-  const ids = (m: Marking, f: (x: { what: FrameWhat }) => boolean = () => true) => frames.filter((x) => x.marking === m && f(x)).map((x) => x.id).join(", ");
-  const still = ids("marking"), failed = ids("failed"), ready = ids("marked", (x) => x.what === "marked");
+function markingLine(frames: { id: number; marking: Marking }[]): string {
+  const ids = (m: Marking) => frames.filter((x) => x.marking === m).map((x) => x.id).join(", ");
+  const still = ids("marking"), failed = ids("failed");
   return [
-    still && ` Frame ${still} is still being marked: its boxes are [] until a second message says the boxes are ready.`,
+    still && ` Frame ${still} is still being marked: its boxes are [] until marking ends. No message follows: read it again with op get.`,
     failed && ` Marking failed for frame ${failed}: it has no boxes; the owner can press Mark again.`,
-    ready && ` Marking ended: the boxes are ready for frame ${ready}.`,
   ].filter(Boolean).join("");
 }
 

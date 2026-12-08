@@ -16,7 +16,7 @@ export const WORKS_DDL = [
   // where the anchor scan and the extractor stopped in each chat (feed item id), so no message is read twice
   `CREATE TABLE IF NOT EXISTS work_cursors (agent_id TEXT NOT NULL, what TEXT NOT NULL, item_id TEXT, at INTEGER NOT NULL, PRIMARY KEY (agent_id, what))`,
   `CREATE TABLE IF NOT EXISTS work_suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, item TEXT NOT NULL,
-     label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', work_id INTEGER, at INTEGER NOT NULL)`,
+     label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', work_id INTEGER, at INTEGER NOT NULL, title TEXT)`,
   "CREATE UNIQUE INDEX IF NOT EXISTS work_suggestions_key ON work_suggestions (agent, source, kind, key)",
   `CREATE TABLE IF NOT EXISTS work_items (id INTEGER PRIMARY KEY AUTOINCREMENT, work_id INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, data_json TEXT NOT NULL DEFAULT '{}',
      state TEXT, ref_json TEXT NOT NULL, replaces INTEGER, by TEXT NOT NULL, at INTEGER NOT NULL)`,
@@ -47,3 +47,6 @@ export function ensureWorksSchema() {
   schema(...WORKS_DDL, ...more);
   for (const m of migrations) m(db());
 }
+
+// the title an agent gives with its track request (AGENT-995); a row without one came from the old key scan
+addWorksMigration((d) => { if (!(d.query("PRAGMA table_info(work_suggestions)").all() as { name: string }[]).some((c) => c.name === "title")) d.run("ALTER TABLE work_suggestions ADD COLUMN title TEXT"); });

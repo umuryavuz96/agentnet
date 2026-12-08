@@ -10,7 +10,7 @@ import { all as snapshots, flush, get as snapshot } from "../store";
 import { sent } from "../feed";
 import { ownerPush } from "../ownerPlugin";
 import { sourcesFor } from "../sources/index";
-import type { AnchorItem } from "../sources/types";
+import type { AnchorItem, Source } from "../sources/types";
 import { emitWorks, nextRev } from "./events";
 import { ASKS, MAX_ASK, checkContent, contentOf, isDraftKind, kindById, MAX_ACTIONS, MAX_ITEM_BYTES, MAX_ITEMS, openKinds, type Content, type DraftItem, type FieldError, type KindDef } from "./kinds";
 import type { Status } from "./model";
@@ -21,6 +21,7 @@ import { Refused, created, emitWork, setStatus, sweep, workHead, type AgentLook 
 import { addAnchor, anchorWork, attachChat, createWork, ensureSchema, makeRef, patchWork, setSuggestion, workById } from "./store";
 import type { WorkHead } from "./api";
 import { joinTracker, trackedOfJob } from "./workJobs";
+import { askTrack } from "./anchors";
 import { linkWork } from "./link";
 import { readWork } from "./workRead";
 import { COPY_SHOWS, panelShows } from "./panelShows";
@@ -203,6 +204,27 @@ function bindDraft(agentId: string, id: number, kind: string, title: string, pr:
   } catch { /* no goal tables yet: the draft stays unbound */ }
 }
 
+/** The enabled source that knows `key`, or null. */
+function keyHit(who: Parameters<Source["anchors"][number]["find"]>[1], key: string, now: number): { source: string; kind: string; key: string; label: string } | null {
+  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key, ts: now, named: true };
+  for (const src of sourcesFor(who.project)) for (const rule of src.anchors) {
+    try { const h = rule.find(item, who).find((x) => x.key.toLowerCase() === key.toLowerCase()); if (h) return { source: src.id, kind: rule.kind, key: h.key, label: h.label }; } catch { /* a rule that throws finds nothing */ }
+  }
+  return null;
+}
+
+/** work_draft track {ask: true}: the agent thinks tracking is worth it, and the owner decides (AGENT-995). Null when the key has a
+ *  work already: the caller joins it, with no question. */
+export function requestTrack(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): { asked: boolean; label: string } | null {
+  ensureSchema();
+  const title = str(b.title, 200), key = str(b.key, 80);
+  if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
+  const hit = key ? keyHit({ id: agent.id, name: agent.name, project: agent.project ?? null, branch: null }, key, now) : null;
+  if (hit && anchorWork(hit.source, hit.kind, hit.key) !== null) return null;
+  const s = hit ?? { source: "agent", kind: "track", key: key ?? title, label: key ?? title };
+  return { asked: !!askTrack({ ...s, agent: agent.name, title }, now), label: s.label };
+}
+
 /** work_draft track: the owner's prompt asked for the work ("build ABC-123"). A key an enabled source knows joins its work, or
  *  makes one with that key; an open "Track it?" row for the key in this chat is answered yes. With no key, a job that already
  *  tracks a work gets that work. */
@@ -211,12 +233,7 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const title = str(b.title, 200), key = str(b.key, 80);
   if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
   const who = { id: agent.id, name: agent.name, project: agent.project ?? null, branch: null };
-  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key ?? "", ts: now, named: true };
-  let hit: { source: string; kind: string; key: string; label: string } | null = null;
-  if (key) for (const src of sourcesFor(agent.project ?? null)) for (const rule of src.anchors) {
-    if (hit) break;
-    try { const h = rule.find(item, who).find((x) => x.key.toLowerCase() === key.toLowerCase()); if (h) hit = { source: src.id, kind: rule.kind, key: h.key, label: h.label }; } catch { /* a rule that throws finds nothing */ }
-  }
+  const hit = key ? keyHit(who, key, now) : null;
   // with no key the call names no other work: a job that already tracks one gets that work again
   let wid = hit ? anchorWork(hit.source, hit.kind, hit.key) : key ? null : trackedOfJob(agent.id);
   if (wid === null) {
@@ -225,9 +242,9 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
     attachChat(wid, agent.id, agent.name, null, now);
     created(wid, "open", "agent", "the owner's prompt asked for it", now);
   } else if (attachChat(wid, agent.id, agent.name, null, now)) emitWork(wid, ["meta"], undefined, now);
-  if (key) for (const s of db().query("SELECT id, item, label FROM work_suggestions WHERE agent = ? AND key = ? AND state = 'open'").all(agent.name, hit?.key ?? key) as { id: number; item: string; label: string }[]) {
+  if (key) for (const s of db().query("SELECT id, item, label, title FROM work_suggestions WHERE agent = ? AND key = ? AND state = 'open'").all(agent.name, hit?.key ?? key) as { id: number; item: string; label: string; title: string | null }[]) {
     setSuggestion(s.id, "yes", wid);
-    emitWorks({ type: "work-suggest", id: s.id, agent: agent.name, item: s.item, label: s.label, state: "yes" });
+    emitWorks({ type: "work-suggest", id: s.id, agent: agent.name, item: s.item, label: s.label, title: s.title, state: "yes" });
   }
   // one id (work-id spec 2.1): the work binds to a goal before the tracker's job joins it, so the join links the job to that goal too
   let goal: number | null = goalOfWork(wid) || null;
@@ -426,6 +443,8 @@ export function draftRoutes(api: Hono<Env>) {
         const d = openDraft(who, b);
         return c.json({ id: d.id, chip: d.chip, status: d.status, rev: d.rev, next: "Reply with one line and this chip. Do not paste the list." });
       }
+      const ask = b.op === "track" && b.ask === true ? requestTrack(who, b) : null;
+      if (ask) return c.json({ ...ask, next: ask.asked ? "The owner sees the question over the composer. Do not wait for the answer." : "This chat asked for this key before. Do not ask again." });
       if (b.op === "track") { const t = trackWork(who, b); return c.json({ ...t, shows: panelShows(t.id), next: `Reply with one line and this chip. ${COPY_SHOWS}` }); }
       if (b.op === "link") return c.json(await linkWork(who, b));
       if (!["update", "get", "result", "close"].includes(String(b.op))) throw one("op", "enum", "op: open, update, get, result, close, track or link");

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// "Track ABC-123 as a work?" in the to-do strip over the composer: one row (icon, question, buttons) in the Sidekick's
+// "Track ABC-123 as a work?" in the to-do strip over the composer: one row (icon, question with the title under it, buttons) in the Sidekick's
 // green wash (AGENT-691). Any button answers it and the row leaves (TodoStrip.vue closes the gap); Not now mutes that key in
 // this chat and the toast holds the Undo.
 import { ref } from "vue";
@@ -29,7 +29,10 @@ async function act(op: "yes" | "no") {
   <RowShell>
     <section class="sr" :data-sg="s.id" role="group" :aria-label="suggestText(s)">
       <span class="sr-i" aria-hidden="true"><Icon name="clipboard-list" :size="16" /></span>
-      <p class="sr-q">Track <span class="sr-k">{{ s.label }}</span> as a work?</p>
+      <div class="sr-t">
+        <p class="sr-q">Track <span class="sr-k">{{ s.label }}</span> as a work?</p>
+        <p v-if="s.title && s.title !== s.label" class="sr-d" :title="s.title">{{ s.title }}</p>
+      </div>
       <div class="sr-acts">
         <button type="button" class="sr-b go" :disabled="busy" @click="act('yes')">Track<kbd>↩</kbd></button>
         <button type="button" class="sr-b" :disabled="busy" @click="act('no')">Not now</button>
@@ -44,7 +47,9 @@ async function act(op: "yes" | "no") {
 .sr-i{display:grid;flex:none;place-items:center;width:32px;height:32px;border-radius:8px;background:hsl(var(--th) 70% 48% / .22);color:hsl(var(--th) 85% var(--thl))}
 /* light: the glyph is pale on a pale tile at 78 %, so it takes the dark lightness (34 %, the agent hue in light) */
 :root[data-theme="light"] .sr{--thl:34%}
-.sr-q{flex:1 1 180px;min-width:0;margin:0;font:600 14px/20px var(--body);overflow-wrap:anywhere}
+.sr-t{flex:1 1 180px;min-width:0}
+.sr-q{margin:0;font:600 14px/20px var(--body);overflow-wrap:anywhere}
+.sr-d{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 12.5px/18px var(--body);color:var(--muted)}
 .sr-k{padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--ink) 10%,transparent);font:500 13.5px var(--mono)}
 .sr-acts{display:flex;gap:6px;margin-left:auto}
 .sr-b{position:relative;display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 14px;border:0;border-radius:8px;background:color-mix(in srgb,var(--ink) 11%,transparent);color:var(--ink);font:600 13px/1 var(--body);cursor:pointer;transition:background .14s,transform .14s}
@@ -57,6 +62,6 @@ async function act(op: "yes" | "no") {
 .sr-b:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .sr-b kbd{font:500 12px var(--mono);color:var(--muted)}
 /* a phone-wide strip keeps the question and its buttons on one line */
-@container (max-width:420px){.sr-i,.sr-b kbd{display:none}.sr-q{flex-basis:120px;padding-left:4px}.sr-b{padding:0 12px}}
+@container (max-width:420px){.sr-i,.sr-b kbd{display:none}.sr-t{flex-basis:120px;padding-left:4px}.sr-b{padding:0 12px}}
 @media (prefers-reduced-motion:reduce){.sr-b{transition:none}}
 </style>

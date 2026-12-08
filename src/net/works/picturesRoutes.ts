@@ -77,7 +77,7 @@ export function resumeMarking(): number {
 }
 
 /** Marks a picture from its pixels (no tree) and stores the boxes; the owner's boxes stay. The frame says "marking" until this ends;
- *  the agents attached to the work then get one design-change message (marked, or failed). */
+ *  no agent gets a message when it ends: the Design tab shows the progress, an agent reads it with op get. */
 export function markVision(workId: number, pid: number): Promise<boolean> {
   const p = runMark(workId, pid);
   track(p);
@@ -90,8 +90,7 @@ async function runMark(workId: number, pid: number): Promise<boolean> {
   const boxes = await mark(v.file, workId).catch(() => null);
   if (boxes) markAgain(pid, boxes); else noteRead(workId, "marking the picture failed, try Mark again");
   markingEnds(pid, !!boxes);
-  changed(workId);
-  noteFrames(workId, [pid], "marked");
+  changed(workId); // the Design tab reads the progress again; no message to an agent (AGENT-994)
   return !!boxes;
 }
 
