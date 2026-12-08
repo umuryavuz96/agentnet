@@ -215,6 +215,13 @@ export function useChat(name: string) {
     prompt(body, cut, refs);
     return true;
   }
+  /** A message the page built, as the owner; the box keeps its draft. "" when it went out, else why not. */
+  function say(body: string): string {
+    if (off.value) return off.value;
+    if (new TextEncoder().encode(body).length > LIMIT) return "This is longer than 8 kB. Shorten or remove a comment.";
+    prompt(body, cutsTurn(turn.value, prefs.busy, false));
+    return "";
+  }
   /** A choice the owner picked in a reply: always as the owner. */
   const pick = (answer: string) => { if (!gone.value && answer.trim()) prompt(answer.trim(), cutsTurn(turn.value, prefs.busy, false)); };
   const questions = computed(() => (gone.value || !loaded.value ? [] : openQuestions(all.value, answers.value)));
@@ -284,7 +291,7 @@ export function useChat(name: string) {
     name, isRoot, agent, gone, working, activity, permits, permit, answers, questions, asked, answered, answer, job, jobs, loaded, fed, older, loadOlder, rows, ownerAt, waits,
     text, error, off, turn, bytes, stopping, stop,
     pics, picsBusy, addPics, dropPic, picUrl,
-    send, pick, retry, discard, queue, queueBusy, queueError, sendNow, cancel, history,
+    send, say, pick, retry, discard, queue, queueBusy, queueError, sendNow, cancel, history,
   };
 }
 export type ChatData = ReturnType<typeof useChat>;
