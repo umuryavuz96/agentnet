@@ -8,6 +8,7 @@ import Icon from "../ui/Icon.vue";
 import type { IconName } from "../ui/icons";
 import { STEP_LABEL, type Model, type Step } from "../ui/update";
 import UpdateNotes from "./UpdateNotes.vue";
+import { vModal } from "../ui/modal";
 
 const props = defineProps<{ open: boolean; m: Model; now: number; canCheck: boolean; checking: boolean }>();
 const emit = defineEmits<{ close: []; ask: []; cancel: []; start: []; check: []; dismiss: []; reload: [] }>();
@@ -56,7 +57,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="us-wrap" @keydown="key">
+    <dialog v-if="open" v-modal class="us-wrap" @keydown="key">
       <div class="us-scrim" @click="emit('close')"></div>
       <aside ref="sheet" class="us" role="dialog" aria-modal="true" aria-label="Update agentnet">
         <header class="us-h">
@@ -175,7 +176,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
           </BentoCard>
         </div>
       </aside>
-    </div>
+    </dialog>
   </Teleport>
 </template>
 

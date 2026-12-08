@@ -4,6 +4,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
+import { vModal } from "../ui/modal";
 
 interface Entry { id: string; name: string; repo: string; category: string; description: string; tags: string[]; stars: number }
 const props = defineProps<{ open: boolean; taken: string[] }>();
@@ -53,7 +54,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <Teleport to="body">
     <Transition name="bi">
-    <div v-if="open" class="bi-back" @click.self="emit('close')" @keydown.esc="emit('close')">
+    <dialog v-if="open" v-modal class="bi-back" @click.self="emit('close')" @keydown.esc="emit('close')">
       <div class="bi" role="dialog" aria-modal="true" aria-label="Add a brain from the persona catalog">
         <div class="grab" aria-hidden="true" />
         <header class="bh"><h3>Add a brain from the catalog</h3><span class="sp" /><button type="button" class="ico" aria-label="Close" @click="emit('close')"><Icon name="x" :size="17" /></button></header>
@@ -79,7 +80,7 @@ function onKey(e: KeyboardEvent) {
           <p v-if="err" class="hint bad" role="alert">{{ err }}</p>
         </footer>
       </div>
-    </div>
+    </dialog>
     </Transition>
   </Teleport>
 </template>
