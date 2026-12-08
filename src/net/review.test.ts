@@ -46,7 +46,7 @@ describe("H1: a reported pid is never trusted", () => {
   test("despawn signals a pid only when it sits inside the agent's own tmux pane", () => {
     const parent: Record<number, number> = { 30: 20, 20: 10, 500: 1 };
     const sent: [number, string][] = [], later: (() => void)[] = [];
-    const tmux: import("./windows").Tmux = { run: (a) => a[0] === "list-panes" ? { code: 0, out: "10\n" } : { code: 0, out: "1700000000\n" } };
+    const tmux: import("./windows").Tmux = { run: (a) => a[0] === "list-panes" ? { code: 0, out: "10\n" } : a[0] === "show-options" ? { code: 0, out: "" } : { code: 0, out: "1700000000\n" } }; // no home mark on the session
     const deps = { tmux, ppid: (p: number) => parent[p] ?? null, signal: (p: number, s: string) => { sent.push([p, s]); }, later: (fn: () => void) => { later.push(fn); } };
     rt.killAgent(500, null, "evil-1", deps);   // foreign pid (say the main bot's claude)
     rt.killAgent(-1, null, "evil-1", deps);    // kill(-1) would hit every process of the user

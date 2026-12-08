@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-offloop-"));
+const { agentTokenFile } = await import("../src/core/layout");
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { db, useDatabase } = await import("../src/core/db");
@@ -82,7 +83,7 @@ describe("agent-update", () => {
 describe("the finishing report", () => {
   test("it stops and keeps the same processes when the machine answers later", async () => {
     const signals: number[] = [], later = <T>(v: T) => Bun.sleep(5).then(() => v);
-    const row = (pid: number, ppid: number, agent: string | null = null, keep = false) => ({ pid, ppid, command: `cmd-${pid}`, agent, keep });
+    const row = (pid: number, ppid: number, agent: string | null = null, keep = false) => ({ pid, ppid, command: `cmd-${pid}`, agent, tokenFile: agent && agentTokenFile(agent), keep }); // a tagged process also carries its row's token file
     const real = fin.finishDeps.procs;
     const made = rt.createAgent({ name: "off-a", boss: "root", job: "t", goal: "g", by: "test" }), other = rt.createAgent({ name: "off-b", boss: "root", job: "t", goal: "g", by: "test" });
     tok["off-a"] = made.token; tok["off-b"] = other.token;

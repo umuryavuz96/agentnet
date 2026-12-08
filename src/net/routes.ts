@@ -15,6 +15,7 @@ import { db } from "../core/db";
 import { ROOT } from "../core/config";
 import { agentTokenFile, legacyTokenFile } from "../core/layout";
 import { assertInHome, inHome } from "../core/paths";
+import { ownsRow, ownsSession } from "./owns";
 import { isLoopback } from "../core/access";
 import { countLoopbackHit, isRootToken, loopbackRoot } from "../core/auth";
 import { audit, logEvent } from "../core/logger";
@@ -321,8 +322,9 @@ export function retireAgent(a: AgentRow, reason: string, now = Date.now(), kill:
   if (inHome(tf)) { try { unlinkSync(tf); } catch { /* already gone */ } }
   else logEvent("warn", "retire: token_file outside the home, left in place", { agent: a.id, token_file: tf });
   const s = get(a.id);
-  if (a.kind !== "member") recordOwned(a, s?.session ?? null, gitRun, now); // its worktree and scratchpad: owned.ts removes them when safe
-  if (reason === "despawn" && a.kind !== "member") kill(s?.pid ?? null, a.placement ?? null, a.name);
+  const ours = a.kind !== "member" && ownsRow(a.id); // owns.ts: a copied row closes here and nothing of it is stopped or removed
+  if (ours) recordOwned(a, s?.session ?? null, gitRun, now); // its worktree and scratchpad: owned.ts removes them when safe
+  if (reason === "despawn" && ours) kill(s?.pid ?? null, a.placement ?? null, a.name);
   emit({ agent: a.id, type: "AgentGone", data: { reason }, source: "service", ts: now, dedup: reason === "despawn" ? `despawn:${a.id}` : goneKey(s ?? null, a.id) });
   const closed = reason === "despawn" ? leaveTeams(a.name, (n) => isDirector(resolveTo(n))) : [];
   flush();
@@ -377,11 +379,15 @@ const realKillDeps = (): KillDeps => ({
 export function killAgent(pid: number | null, placement: string | null, name?: string, d: KillDeps = realKillDeps()) {
   const session = placement && /^agentnet-/.test(placement) ? placement : name ? `agentnet-${name}` : null;
   const panes = () => session ? d.tmux.run(["list-panes", "-t", `=${session}:`, "-F", "#{pane_pid}"]).out.split("\n").map((x) => Number(x.trim())).filter((n) => n > 1) : [];
+  // The newest row of the name is the one being stopped: a session another home marked is not ours to signal or kill.
+  const row = name ? (db().query("SELECT id FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { id: string } | null) : null;
+  const ours = () => !session || !row || ownsSession(row.id, session, d.tmux);
+  if (!ours()) return;
   const p = goodPid(pid);
   if (p && inTree(p, panes(), d.ppid)) { d.signal(p, "SIGTERM"); d.later(() => { if (inTree(p, panes(), d.ppid)) d.signal(p, "SIGKILL"); }, 3000); }
   const id = placement?.match(/[%@]\d+$/)?.[0], created = session ? createdOf(session, d.tmux) : "";
   d.later(() => {
-    if (session) { if (createdOf(session, d.tmux) === created) d.tmux.run(["kill-session", "-t", `=${session}`]); }
+    if (session) { if (createdOf(session, d.tmux) === created && ours()) d.tmux.run(["kill-session", "-t", `=${session}`]); }
     else if (id) d.tmux.run([id.startsWith("@") ? "kill-window" : "kill-pane", "-t", id]);
   }, 3500);
 }

@@ -10,6 +10,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { db, schema } from "../core/db";
 import { runLater } from "../core/run";
 import { logEvent } from "../core/logger";
+import { ownsRow } from "./owns";
 
 schema(`CREATE TABLE IF NOT EXISTS owned (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL,
@@ -121,7 +122,7 @@ export function gcOwned(d: OwnedDeps, now = Date.now(), dry = false): GcResult {
   const write = (sql: string, params: (string | number)[]) => { if (!dry) db().run(sql, params); };
   let open: string[] | null = null;
   for (const r of rows) {
-    const k = OWNED_KINDS[r.kind]; if (!k) { res.kept++; continue; }
+    const k = OWNED_KINDS[r.kind]; if (!k || !ownsRow(r.agent_id)) { res.kept++; continue; } // a copy must not remove real worktrees or scratchpads
     const v = k.decide(r, d, now);
     if ("gone" in v) { write("UPDATE owned SET removed_at = ?, note = ? WHERE id = ?", [now, "already gone", r.id]); continue; }
     if ("keep" in v) { res.kept++; continue; }

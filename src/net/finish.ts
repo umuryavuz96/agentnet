@@ -23,7 +23,8 @@ import { all, emit, flush, get } from "./store";
 import { clearPendingKill, markPendingKill } from "./sweep";
 import { gitLater, worktreesAfter } from "./owned";
 import { trailsDir } from "./trails";
-import { realTmux, underTest } from "./windows";
+import { realTmux, underTest, type Tmux } from "./windows";
+import { ownsRow, ownsSession } from "./owns";
 import { readSession } from "./tmuxBin";
 import { directorPid, homeSession } from "./paneOf";
 
@@ -58,7 +59,7 @@ export function signalsOf(agentId: string, job: Job, checker = false): Signals {
 }
 
 // ---------- processes ----------
-export interface ProcRow { pid: number; ppid: number; command: string; /** AGENTNET_AGENT from its env; undefined when the env could not be read. */ agent?: string | null; keep?: boolean }
+export interface ProcRow { pid: number; ppid: number; command: string; /** AGENTNET_AGENT from its env; undefined when the env could not be read. */ agent?: string | null; /** AGENTNET_TOKEN_FILE from its env: which home started it. */ tokenFile?: string | null; keep?: boolean }
 export interface Procs {
   /** Same-user processes. The three reads may answer later: nothing holds the loop while the machine is listed. */
   table(): ProcRow[] | Promise<ProcRow[]>;
@@ -68,9 +69,12 @@ export interface Procs {
   alive(pid: number): boolean;
   later(fn: () => void, ms: number): void;
   killSession(session: string): void;
+  /** Reads the session's home mark (owns.ts); a machine without it reads none. */
+  tmux?: Tmux;
 }
 const text = async (cmd: string[]) => { const r = await runLater(cmd); return r.code === 0 ? r.out : ""; };
-const tagOf = (env: string) => ({ agent: /(?:^|\s|\0)AGENTNET_AGENT=([a-z0-9][a-z0-9-]*)(?=\s|\0|$)/.exec(env)?.[1] ?? null, keep: /(?:^|\s|\0)AGENTNET_KEEP=1(?=\s|\0|$)/.test(env) });
+/** `ps -E` separates variables by a space and a path may hold one: a value ends where the next `NAME=` starts. */
+export const tagOf = (env: string) => ({ tokenFile: /(?:^|\s|\0)AGENTNET_TOKEN_FILE=([^\0\n]*?)(?=\0|\n|\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)/.exec(env)?.[1] || null, agent: /(?:^|\s|\0)AGENTNET_AGENT=([a-z0-9][a-z0-9-]*)(?=\s|\0|$)/.exec(env)?.[1] ?? null, keep: /(?:^|\s|\0)AGENTNET_KEEP=1(?=\s|\0|$)/.test(env) });
 /** The real machine. Under `bun test` it sees nothing and signals nothing: a fixture named like a live agent must never reach it. */
 export function realProcs(inert: () => boolean = underTest): Procs {
   return {
@@ -95,6 +99,7 @@ export function realProcs(inert: () => boolean = underTest): Procs {
     alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
     later: (fn, ms) => { setTimeout(() => { try { fn(); } catch { /* gone */ } }, ms).unref?.(); },
     killSession: (session) => { if (!inert()) realTmux.run(["kill-session", "-t", `=${session}`]); },
+    tmux: realTmux,
   };
 }
 export const realGit = gitLater;
@@ -115,7 +120,8 @@ export async function look(a: AgentRow, d: Procs): Promise<Seen> {
   const [panes, held] = await Promise.all([read(sessions, (s) => d.panePids(s)), read(ports, (p) => d.portPids(p))]);
   return { rows, panes, ports: held };
 }
-/** Which processes belong to the agent (its pane tree + same-user processes tagged AGENTNET_AGENT=<name>), minus the ones never touched
+/** Which processes belong to the agent (its pane tree + same-user processes tagged AGENTNET_AGENT=<name> with the row's own
+ *  AGENTNET_TOKEN_FILE: a name alone also matches another home's agent), minus the ones never touched
  *  (the server, root, pid 1, other agents' pane trees), split into kept and to-stop. Pure over `seen`: nothing is signalled here. */
 export function collect(a: AgentRow, seen: Seen, serverPid = process.pid): { stop: Stopped[]; kept: Kept[] } {
   const rows = seen.rows, byPid = new Map(rows.map((r) => [r.pid, r])), ppid = (p: number) => byPid.get(p)?.ppid ?? null;
@@ -128,7 +134,7 @@ export function collect(a: AgentRow, seen: Seen, serverPid = process.pid): { sto
   for (const k of keepsOf(a)) { if (k.pid) keepPid.set(k.pid, k); if (k.port) for (const p of seen.ports.get(k.port) ?? []) keepPid.set(p, k); }
   const cands = new Map<number, ProcRow>();
   for (const p of own) cands.set(p, byPid.get(p) ?? { pid: p, ppid: 0, command: "" });
-  for (const r of rows) if (r.agent === a.name || inTree(r.pid, own, ppid)) cands.set(r.pid, r);
+  for (const r of rows) if ((r.agent === a.name && !!r.tokenFile && r.tokenFile === a.token_file) || inTree(r.pid, own, ppid)) cands.set(r.pid, r);
   const stop: Stopped[] = [], kept: Kept[] = [];
   for (const r of cands.values()) {
     if (never.has(r.pid) || !goodPid(r.pid) || (others.length && inTree(r.pid, others, ppid))) continue;
@@ -139,7 +145,10 @@ export function collect(a: AgentRow, seen: Seen, serverPid = process.pid): { sto
   return { stop, kept };
 }
 /** Stop what `collect` found and the agent's running bg jobs (bgjobs.ts stop path); SIGKILL after 5 s; the tmux session last. */
-export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number) {
+export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number): { stopped: Stopped[]; kept: Kept[] } {
+  if (!ownsRow(a.id)) return { stopped: [], kept: [] };
+  const home = homeSession(a), ours = () => !home || !d.tmux || ownsSession(a.id, home, d.tmux);
+  if (home && !ours()) seen.panes.set(home, []); // its panes are another home's processes
   const { stop, kept } = collect(a, seen, serverPid), keptPids = new Set(kept.map((k) => k.pid)), stopPids = new Set(stop.map((s) => s.pid));
   for (const s of stop) { d.signal(s.pid, "SIGTERM"); d.later(() => { if (d.alive(s.pid)) d.signal(s.pid, "SIGKILL"); }, STOP_GRACE_MS); }
   const never = new Set([1, serverPid]);
@@ -149,7 +158,7 @@ export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number) {
     if (stopJob(j.id, d, STOP_GRACE_MS)) stop.push({ pid: j.pid, command: j.desc, signal: "SIGTERM", bgjob: j.id });
   }
   markPendingKill(a.id, Date.now() + STOP_GRACE_MS + 500); // a restart before the timer fires: the boot sweep does the kill (sweep.ts)
-  d.later(() => { { const h = homeSession(a); if (h) d.killSession(h); } clearPendingKill(a.id); }, STOP_GRACE_MS + 500);
+  d.later(() => { if (home && ours()) d.killSession(home); clearPendingKill(a.id); }, STOP_GRACE_MS + 500);
   return { stopped: stop, kept };
 }
 /** Unfinished work, never blocking: one line per dirty repo in the project (the project itself, or the repos one level down), and open steps. */

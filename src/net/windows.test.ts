@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-agentnet-"));
 const { Database } = await import("bun:sqlite");
-const { useDatabase } = await import("../core/db");
+const { db, useDatabase } = await import("../core/db");
+const { ROOT } = await import("../core/config");
 const st = await import("./store");
 const lv = await import("./liveness");
 const wn = await import("./windows");
@@ -97,6 +98,7 @@ test("the sweep sets window.open from tmux clients; the reaper kills only agentn
   f.sessions["agentnet-a1"] = 0; lv.sweep(Date.now(), () => true, f.t);
   expect(st.get("a1#1")?.window).toEqual({ open: false });
   expect(lv.sweep(Date.now(), () => true, f.t)).toBe(0); // no change, no event
+  db().run("INSERT INTO agents (id, name, gen, spawned_at, token_file, desired) VALUES ('a1#1', 'a1', 1, 0, ?, 'retired')", [join(ROOT, "agents", "a1", "token")]); // retired, a row of this home (owns.ts)
   const off = wn.startSessionReaper(f.t, 0);
   st.emit({ agent: "a1#1", type: "AgentGone", data: { reason: "exit" }, source: "mod" }); st.emit({ agent: "root#1", type: "AgentGone", data: { reason: "exit" }, source: "mod" }); st.flush();
   await Bun.sleep(20); off?.();

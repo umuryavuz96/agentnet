@@ -64,3 +64,18 @@ exit 0
   expect(r.stderr).toContain("| Do you trust the files in this folder?");
   expect(r.stderr).toContain("status=spawned-not-yet-live");
 });
+
+test("a session another home started is never ended: the launcher stops before it kills", async () => {
+  const tmux = `#!/bin/sh
+[ "$1" = "-L" ] && shift 2
+echo "$1" >> "$T/calls"
+[ "$1" = show-options ] && echo /other/home/token
+exit 0
+`;
+  const { t, run } = setup(tmux);
+  const r = await run(["--no-wait"]);
+  expect(r.exitCode).not.toBe(0);
+  expect(r.stderr).toContain("another agentnet home");
+  const calls = readFileSync(join(t, "calls"), "utf8");
+  expect(calls).not.toContain("kill-session"); expect(calls).not.toContain("new-session");
+});

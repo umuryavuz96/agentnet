@@ -61,7 +61,7 @@ import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
 import { workMetricsRoutes } from "./net/artifacts/metrics";
 import { planeCommentRoutes } from "./net/artifacts/plane";
-import { bootSweep } from "./net/sweep";
+import { bootSweep, markOwnSessions } from "./net/sweep";
 import { backfillLaunch } from "./net/launchBackfill";
 
 export function buildApp(): Hono<Env> {
@@ -106,6 +106,7 @@ if (import.meta.main) {
   Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app), idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
+  try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone

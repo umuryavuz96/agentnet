@@ -16,6 +16,7 @@ const rt = await import("../src/net/routes");
 const sc = await import("../src/net/scores");
 const fin = await import("../src/net/finish");
 const { openAsks } = await import("../src/net/jobs");
+const { agentTokenFile } = await import("../src/core/layout");
 type ProcRow = import("../src/net/finish").ProcRow;
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
@@ -29,7 +30,7 @@ let table: ProcRow[] = [], panes: Record<string, number[]> = {}, ports: Record<n
 const signals: [number, string][] = [], killed: string[] = [];
 let tableThrows = false;
 fin.finishDeps.procs = {
-  table: () => { if (tableThrows) throw new Error("injected: process table failed"); return table; },
+  table: () => { if (tableThrows) throw new Error("injected: process table failed"); return table.map((r) => (r.agent ? { tokenFile: agentTokenFile(r.agent), ...r } : r)); }, // a tagged process also carries its row's token file
   panePids: (s) => panes[s] ?? [], portPids: (p) => ports[p] ?? [],
   signal: (pid, sig) => { signals.push([pid, sig]); }, alive: () => true, later: (fn) => fn(), killSession: (s) => { killed.push(s); },
 };

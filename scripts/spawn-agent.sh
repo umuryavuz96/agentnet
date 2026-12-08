@@ -321,10 +321,18 @@ S="agentnet-$NAME"
 # One tmux server per agent: socket agentnet-<name> (AGENTNET_TMUX_SOCKET_PREFIX replaces "agentnet-": a scratch service uses scratch-<pid>-).
 SOCK="${AGENTNET_TMUX_SOCKET_PREFIX:-agentnet-}$NAME"
 TMX=("$TMUXBIN" -L "$SOCK")
+# A session of this name marked with another token file belongs to another agentnet home: it is never ended from here (src/net/owns.ts).
+own_session() {  # <socket>
+  local mark; mark="$("$TMUXBIN" -L "$1" show-options -qv -t "=$S:" @agentnet_token 2>/dev/null || true)"
+  [ -z "$mark" ] || [ "$mark" = "$TOKEN_FILE" ] || die "tmux session $S (socket $1) was started by another agentnet home ($mark): not touched. Use another agent name, or set AGENTNET_TMUX_SOCKET_PREFIX."
+}
+[ -n "${AGENTNET_TMUX_SOCKET_PREFIX:-}" ] || own_session default
+own_session "$SOCK"
 # A session of this name from before the split sits on the shared socket: end it so the name is not twice alive (only on the normal prefix).
 [ -n "${AGENTNET_TMUX_SOCKET_PREFIX:-}" ] || "$TMUXBIN" -L default kill-session -t "=$S" 2>/dev/null || true
 "${TMX[@]}" kill-session -t "=$S" 2>/dev/null || true
 "${TMX[@]}" new-session -d -s "$S" -n "$NAME" -c "$PROJECT" "$BOOT" || die "tmux new-session -d -s $S failed"
+"${TMX[@]}" set-option -t "=$S:" @agentnet_token "$TOKEN_FILE" >/dev/null 2>&1 || true   # which home started it (src/net/owns.ts)
 "${TMX[@]}" set-option -t "=$S" remain-on-exit on >/dev/null 2>&1 || true   # keep the last screen readable when claude exits
 "${TMX[@]}" set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
 # The launch record (lifecycle spec 3.2): how it was started, so a lost agent can be started again. Env is an allowlist (the server drops the rest);
