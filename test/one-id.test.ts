@@ -126,7 +126,7 @@ test("a brief line Work: W<n> resolves to the work's goal and links the job like
   const g = newGoal(), w = ws.createWork("Benchmark", null, T0);
   db().run("UPDATE works SET goal_id = ? WHERE id = ?", [g.id, w.id]);
   expect(oa.goalFor(`Title\nWork: W${w.id}\n`, null)).toEqual({ id: g.id, how: "cited" });
-  expect(oa.goalRequired(`Work: W${w.id}\n`, null, "root")).toBeNull();
+  expect(oa.goalRequired(`Work: W${w.id}\n`, null)).toBeNull();
   const a = await agent(`Work: W${w.id}\n`);
   expect(linked(g.id, a.id)).toBe(true);
   expect(wj.jobsOfWork(w.id).map((x) => x.agent)).toEqual([a.name]); // still joins the tracked work (its Status tab reads work_jobs)

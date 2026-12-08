@@ -46,8 +46,10 @@ export interface AgentRow {
   action: { tool: string; target: string | null; at: number } | null;
   reported: { doing: string | null; progress: number | null; phase: string | null; blockedOn: string | null; at: number } | null;
   tasks: Task[];
-  /** Every job of this agent, oldest first; the last one is the current job. Absent on agents folded before jobs existed: read `tasks`. */
+  /** Every job of this agent, oldest first; the current one is `activeJob`, else the last (plan.ts curJob). Absent on agents folded before jobs existed: read `tasks`. */
   jobs?: Job[]; asks?: Ask[];
+  /** The job in hand when a lead holds paused jobs; the goals of its open jobs, the active one first. */
+  activeJob?: number; held?: { goal: number; title: string }[];
   context: { tokens: number; window: number; pct: number; parts?: { id: string; name: string; tokens: number }[] } | null; cost: number | null;
   lastMsg: { dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null;
   doing: string | null; seq: number; progressPct?: number | null;

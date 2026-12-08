@@ -26,7 +26,9 @@ const HELP = `agentnet: a local network for Claude Code agents
   goal new "<text>"         root: make a goal for internal work that has no owner message; prints G<n>. Refuses work a goal covers
                             ("matches G<n>: <title>"); --force files it anyway
   goal relate G<a> G<b>     root: keep two goals together as related work (Works panel, context, owner_goals)
-  goal assign G<n> <lead> [--brief F]   root: hand a work to a lead (a job on it, or a copy when it is busy)
+  goal assign G<n> <lead> [--brief F]   root: hand a work to a lead (a job on it; a paused job when it is busy)
+  goal focus G<n> <lead>    root or the lead's boss: make a goal the lead holds its active goal
+  goal parent G<child> G<parent>   root: put a goal under another (repairs a flat goal; refuses a cycle)
   goal done G<n> "<why>"    root: close a goal by hand (goals also close by themselves when their jobs are done)
   goal drop G<n> "<why>"    root: drop a goal that is not work or no longer wanted
   goal reopen G<n> ["<why>"]   root: set a goal back to doing; it closes by itself again after a job closes done
@@ -465,9 +467,10 @@ async function goalCmd(args: string[]): Promise<number> {
   if (args[0] === "msg") return goalMsg(args.slice(1));
   if (args[0] === "relate") return goalRelate(args.slice(1));
   if (args[0] === "assign") return goalAssign(args.slice(1));
+  if (args[0] === "focus" || args[0] === "parent") return goalMove(args[0], args.slice(1));
   const force = args.includes("--force"), rest = args.slice(1).filter((x) => x !== "--force"), at = rest.indexOf("--msg"), msgs = at >= 0 ? msgIds(rest.slice(at + 1, at + 2)) : [];
   const text = (at >= 0 ? [...rest.slice(0, at), ...rest.slice(at + 2)] : rest).join(" ").trim();
-  if (args[0] !== "new" || !text || (at >= 0 && !msgs.length)) { console.error('usage: agentnet goal new "<text>" [--msg <id>[,<id>]] [--force] | agentnet goal title G<n> "<title>" | agentnet goal msg G<n> <id>[,<id>] | agentnet goal relate G<a> G<b> | agentnet goal assign G<n> <lead> [--brief FILE.md] | agentnet goal done|drop G<n> "<why>" | agentnet goal reopen G<n> ["<why>"]'); return 2; }
+  if (args[0] !== "new" || !text || (at >= 0 && !msgs.length)) { console.error('usage: agentnet goal new "<text>" [--msg <id>[,<id>]] [--force] | agentnet goal title G<n> "<title>" | agentnet goal msg G<n> <id>[,<id>] | agentnet goal relate G<a> G<b> | agentnet goal assign G<n> <lead> [--brief FILE.md] | agentnet goal focus G<n> <lead> | agentnet goal parent G<child> G<parent> | agentnet goal done|drop G<n> "<why>" | agentnet goal reopen G<n> ["<why>"]'); return 2; }
   try {
     const r = await fetch(`${url()}/goals`, { method: "POST", headers: authed(), body: JSON.stringify({ text, ...(msgs.length ? { msgs } : {}), ...(force ? { force } : {}) }), signal: AbortSignal.timeout(60000) }); // a match is one model call
     const j = await r.json().catch(() => ({})) as any;
@@ -477,7 +480,7 @@ async function goalCmd(args: string[]): Promise<number> {
     console.log(`G${j.goal}`); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
-/** `agentnet goal assign G<n> <lead> [--brief FILE.md]` (root only): open a job for the work on the lead, or start a copy of a busy lead. */
+/** `agentnet goal assign G<n> <lead> [--brief FILE.md]` (root only): open a job for the work on the lead (paused when it is busy). */
 async function goalAssign(args: string[]): Promise<number> {
   const m = /^G?(\d+)$/i.exec(args[0] ?? ""), lead = args[1], bi = args.indexOf("--brief"), brief = bi >= 0 ? args[bi + 1] : undefined;
   if (!m || !lead || lead.startsWith("--") || (bi >= 0 && !brief)) { console.error("usage: agentnet goal assign G<n> <lead> [--brief FILE.md]"); return 2; }
@@ -485,7 +488,18 @@ async function goalAssign(args: string[]): Promise<number> {
     const r = await fetch(`${url()}/goals/${m[1]}/assign`, { method: "POST", headers: authed(), body: JSON.stringify({ lead, ...(brief ? { brief: resolve(brief) } : {}) }), signal: AbortSignal.timeout(120000) }); // a copy runs the launcher
     const j = await r.json().catch(() => ({})) as any;
     if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
-    console.log(j.copy_of ? `G${m[1]}: ${j.copy_of} is busy; started copy ${j.agent}` : `G${m[1]}: job ${j.job} opened on ${j.agent}`); return 0;
+    console.log(j.job ? `G${m[1]}: job ${j.job} opened on ${j.agent}${j.paused ? " (paused)" : ""}` : `G${m[1]}: ${j.note}`); return 0;
+  } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+}
+/** `agentnet goal focus G<n> <lead>` and `agentnet goal parent G<child> G<parent>` (goal-handover spec 2 and 5). */
+async function goalMove(op: "focus" | "parent", args: string[]): Promise<number> {
+  const g = /^G?(\d+)$/i.exec(args[0] ?? ""), to = args[1];
+  if (!g || !to) { console.error(op === "focus" ? "usage: agentnet goal focus G<n> <lead>" : "usage: agentnet goal parent G<child> G<parent>"); return 2; }
+  try {
+    const r = await fetch(`${url()}/goals/${g[1]}/${op}`, { method: "POST", headers: authed(), body: JSON.stringify(op === "focus" ? { agent: to } : { parent: to }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({})) as any;
+    if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+    console.log(op === "focus" ? `${j.agent}: active goal G${g[1]} (job ${j.job})` : `${j.goal} is under ${j.parent}`); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
 /** `agentnet goal relate G<a> G<b>` (root only): keep two goals together as related work. */

@@ -113,9 +113,9 @@ export const CAPABILITIES: Capability[] = [
     when: "You need to see who runs, who is done or who is stuck. 25 rows per call; pass next_cursor as cursor.", example: { call: { limit: 10 } } }),
   t({ id: "get_status", group: "agents", roles: DIR, load: "start", reason: "the director checks one agent", summary: "Root: one live agent's whole status snapshot and its last events (at most 50).",
     when: "When the owner asks how a job goes, or before you grade it: read the agent live, not from memory.", example: { call: { agent: "web-dev-1", events: 10 } } }),
-  t({ id: "spawn", group: "agents", roles: LEAD, load: "start", reason: "the director starts the agents that do the work", summary: "Root, or a lead for a ticket of its own work: create a new agent and start it. Picks model, effort and persona.",
+  t({ id: "spawn", group: "agents", roles: LEAD, load: "start", reason: "the director starts the agents that do the work", summary: "Root, or a lead of a team for its own goals: create a new agent and start it. Picks model, effort and persona.",
     when: "Before you edit code or run a build yourself: a code change goes to a spawned agent with a brief and a checkable goal. Then get_status, grade, despawn. Refused in reserve mode.", not_when: "Run plan_spawn first when unsure where it would land: that changes nothing.",
-    detail: "A lead spawns only for a ticket (goal_id) of the work its open job holds; the boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>.",
+    detail: "The spawner sets the goal. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>.",
     example: { call: { name: "web-dev-1", job: "build the settings page", goal: "the settings page passes the UI gate at 390 and 1920" } } }),
   t({ id: "plan_spawn", group: "agents", roles: DIR, load: "start", reason: "a free preview before every spawn", summary: "Root: where a new agent would land (name, boss, team, model, effort, persona), with no side effects.",
     when: "You are unsure where a new agent would go. spawn uses the same plan for every field you leave out.", example: { call: { job: "build the settings page" } } }),
@@ -138,6 +138,9 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "ticket_split", group: "owner", roles: LEAD, summary: "Root, or a lead for its own work: split work G<n> into child tickets, each with a check line and an optional sub-team.",
     when: "You hold a work and split it into tickets before you spawn members for them.", not_when: "At most 7 tickets a call; a parent closes only after every ticket is done or dropped.",
     example: { call: { goal: "G12", tickets: [{ title: "Add the parent column", check: "bun test test/x.test.ts passes", team: "backend" }] } } }),
+  t({ id: "goal_switch", group: "owner", roles: LEAD, summary: "A lead that holds more than one goal: make one of them the active goal. Answers that job's plan.",
+    when: "Your next work belongs to another goal you hold, or your boss asks you to switch.", not_when: "A member holds one goal and never switches.", detail: "Each held goal is one open job. step_done and report act on the active job only. Root or a lead's boss passes agent.",
+    example: { call: { goal: "G12" } } }),
   t({ id: "owner_goal_drop", group: "owner", roles: DIR, summary: "Root: drop an owner goal that is not work or no longer wanted.",
     when: "A chat line was read as a goal by mistake.", example: { call: { goal: 12, reason: "not work" } } }),
   t({ id: "owner_item_link", group: "owner", roles: DIR, summary: "Root: point an item of the owner's own list at a step of an agent's current job.",
@@ -256,6 +259,16 @@ const WORK_RULES = `## Work rules
 11. **File back what the next agent needs.** Your step_done and report decision fields join your goal by themselves. A line the work must do that is not in the owner's words yet: \`agentnet context add feature "<line>"\`. A board or picture you made: \`agentnet context add design <path>\`. File it when you make it, not at the end.
 12. **Local files.** Local files in $AGENTNET_HOME/local/ add machine-only instructions.`;
 
+/** Root's rule for the goal of a lead (goal-handover spec 2). */
+const LEAD_GOAL_RULE = `### Which goal a lead gets
+Answer in this order. Stop at the first yes.
+1. Is the work part of a larger work that has a goal (an epic, a project, a running feature)? The lead's goal is the larger one.
+2. Does that larger goal have a live lead? Do not spawn. Send the ticket to that lead. If the ticket has no goal, run \`agentnet goal parent\` or let the lead make it.
+3. Is the larger goal without a lead, and is more work likely? Spawn a lead on the larger goal.
+4. Is it one closed piece of work? Spawn a plain agent on that goal.
+
+Never give a lead a ticket when its epic has a goal.`;
+
 const entry = (c: Capability): string => {
   const out = [`### \`${c.id}\`${c.load === "deferred" ? " (deferred: load it with ToolSearch)" : ""}`, c.summary, `**Use it when:** ${c.when}`];
   if (c.not_when) out.push(`**Do not:** ${c.not_when}`);
@@ -280,7 +293,7 @@ export function renderManual(version: string, chatBrief: string, flows: string, 
     flows.trim(),
     `## Chat: how your replies to the owner are drawn\n\n${chatBrief}\n\nCall \`agentnet_chat_guide\` once before your first rich reply for the full syntax.\n\nPut text the owner must read exactly in your last message of the turn. Narration between tool calls may reach the chat only as a server summary.`,
     section("Tools every agent has", worker),
-    `## Director only\n\nThe director (root) also has these tools. A lead has spawn and grade, for its own work. A worker does not: ask your boss.\n\n${section("Director tools", dir).replace(/^## Director tools\n\n/, "")}`,
-    `## Roles\n\n- **Director:** the owner's single point of contact. Answers chat and small jobs, sends code jobs to spawned agents, grades and retires them.\n- **Worker:** a spawned agent with a boss, a job and a plan. Does the job, reports to the boss, never spawns.`,
+    `## Director only\n\nThe director (root) also has these tools. A lead has spawn, grade, ticket_split and goal_switch, for its own work. Only an agent that leads a team spawns: otherwise ask your boss.\n\n${LEAD_GOAL_RULE}\n\n${section("Director tools", dir).replace(/^## Director tools\n\n/, "")}`,
+    `## Roles\n\n- **Director:** the owner's single point of contact. Answers chat and small jobs, sends code jobs to spawned agents, grades and retires them.\n- **Worker:** a spawned agent with a boss, a job and a plan. Does the job, reports to the boss, spawns only when it leads a team.`,
   ].join("\n\n") + "\n";
 }

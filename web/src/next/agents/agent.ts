@@ -1,5 +1,6 @@
 // What a card, the map popover and the inspector read from one agent row, with the Mac app's words (agentnet-mac
 // Screens/Agents/AgentTiles.swift:45-70, Screens/Support/Format.swift). Pure, so it is unit tested.
+import { curJob } from "../../plan";
 import type { AgentRow, BgKind, BgRow, Job, Step } from "../../net";
 import { ctxView } from "../../ctx";
 
@@ -27,7 +28,7 @@ export function stateColor(a: Pick<AgentRow, "life" | "state">): string {
   return a.state === "working" ? "var(--an-on)" : a.state === "waiting" ? "var(--an-pend)" : a.state === "blocked" ? "var(--an-bad)" : "var(--an-muted)";
 }
 
-export const currentJob = (a: Pick<AgentRow, "jobs">): Job | null => a.jobs?.at(-1) ?? null;
+export const currentJob = curJob;
 /** Done and counted steps of the current job; dropped steps do not count. null: no plan. */
 export function planOf(a: Pick<AgentRow, "jobs">): { done: number; total: number } | null {
   const j = currentJob(a);

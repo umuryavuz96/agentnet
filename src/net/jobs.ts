@@ -54,8 +54,12 @@ export function jobsOf(s: Pick<Snapshot, "jobs" | "tasks" | "goal" | "spawnedAt"
   return [{ id: 1, goal: s.goal ?? null, brief: null, openedBy: "old tool", openedAt: s.spawnedAt, closedAt: null, outcome: null, plan: steps.length, legacy: true, steps }];
 }
 const OLD_TOOL: Evidence = { kind: "none", value: "old tool", ok: null };
-/** The open job, or null. */
-export const openJob = (s: Pick<Snapshot, "jobs" | "tasks" | "goal" | "spawnedAt">): Job | null => { const l = jobsOf(s).at(-1); return l && l.closedAt == null ? l : null; };
+type Jobs = Pick<Snapshot, "jobs" | "tasks" | "goal" | "spawnedAt" | "activeJob">;
+/** The open job the agent works in, or null: the active one (`activeJob`, set by a pause or a switch), else the newest open one. Only a
+ *  lead has several open jobs (goal-handover spec 1). */
+export const openJob = (s: Jobs): Job | null => { const open = jobsOf(s).filter((j) => j.closedAt == null); return open.find((j) => j.id === s.activeJob) ?? open.at(-1) ?? null; };
+/** The job a call is about: the open one, else the newest. */
+export const currentJob = (s: Jobs): Job | undefined => openJob(s) ?? jobsOf(s).at(-1);
 export const activeStep = (j: Job | null): Step | null => j?.steps.find((x) => x.status === "active") ?? null;
 export const openSteps = (j: Job) => j.steps.filter((x) => x.status === "pending" || x.status === "active");
 export const openAsks = (s: Pick<Snapshot, "asks">): Ask[] => (s.asks ?? []).filter((a) => a.closedAt == null);
@@ -133,8 +137,8 @@ export function foldJob(n: Snapshot, e: Event): void {
   const d = e.data, at = e.ts;
   switch (e.type) {
     case "ToolFinished": { // work seen in the active step (cheap path: no job yet = nothing to count)
-      const j = n.jobs?.at(-1);
-      if (j && j.closedAt == null && isWork(d.tool) && j.steps.some((x) => x.status === "active")) n.jobs = [...n.jobs!.slice(0, -1), { ...j, steps: j.steps.map((x) => (x.status === "active" ? { ...x, workCalls: (x.workCalls ?? 0) + 1 } : x)) }];
+      const j = n.jobs && openJob(n);
+      if (j && isWork(d.tool) && j.steps.some((x) => x.status === "active")) n.jobs = n.jobs!.map((o) => (o.id === j.id ? { ...j, steps: j.steps.map((x) => (x.status === "active" ? { ...x, workCalls: (x.workCalls ?? 0) + 1 } : x)) } : o));
       return;
     }
     case "MessageReceived": { // an ask: a task message from the boss or the director (canAssign in roles.ts; `director` is set by the sender's row)
@@ -146,14 +150,15 @@ export function foldJob(n: Snapshot, e: Event): void {
     }
     case "MessageSent": { const to = num(d.reply_to); if (to != null) n.asks = closeAsks(n.asks, at, "reply", (a) => a.id === to); return; }
     case "AskClosed": { const id = num(d.id); n.asks = closeAsks(n.asks, at, "root", (a) => a.id === id); return; }
-    case "JobOpened": case "PlanSet": case "StepClosed": case "StepAdded": case "StepDropped": case "StepActivated": case "JobClosed": case "JobGraded":
+    case "JobOpened": case "JobFocused": case "PlanSet": case "StepClosed": case "StepAdded": case "StepDropped": case "StepActivated": case "JobClosed": case "JobGraded":
     case "TaskAdded": case "TaskStarted": case "TaskDone": case "AgentGone": break;
     default: return;
   }
   if (e.type === "AgentGone" && d.reason !== "despawn") return; // only a despawn ends the job: an agent that exits may come back
-  let jobs = jobsOf(n), j = jobs.at(-1) ?? null;
-  if (j && j.closedAt != null) j = null;
-  const put = (x: Job) => { jobs = j ? [...jobs.slice(0, -1), x] : [...jobs, x]; j = x; };
+  let jobs = jobsOf(n), j = openJob(n);
+  const named = e.type === "JobGraded" ? null : num(d.job); // an event may name a paused job (its plan, its end)
+  if (named != null && e.type !== "JobFocused") j = jobs.find((x) => x.id === named && x.closedAt == null) ?? null;
+  const put = (x: Job) => { jobs = j ? jobs.map((o) => (o.id === j!.id ? x : o)) : [...jobs, x]; j = x; };
   const open = (by: string, legacy: boolean, goal: string | null = n.goal ?? null, brief: string | null = null, planMax: number | null = null) =>
     put({ id: jobs.length + 1, goal, brief, openedBy: by, openedAt: at, closedAt: null, outcome: null, plan: 0, ...(planMax ? { planMax } : {}), ...(legacy ? { legacy: true as const } : {}), steps: [] });
   const nextN = () => Math.max(0, ...j!.steps.map((x) => x.n)) + 1;
@@ -162,7 +167,13 @@ export function foldJob(n: Snapshot, e: Event): void {
     n.asks = closeAsks(n.asks, at, "report", () => true);
   };
   switch (e.type) {
-    case "JobOpened": if (!j) open(str(d.by) ?? "root", d.legacy === true, str(d.goal) ?? n.goal ?? null, str(d.brief), num(d.planMax)); break;
+    case "JobOpened": {
+      const paused = d.paused === true && !!j;
+      if (paused) { n.activeJob = j!.id; j = null; } // a second work of a lead: the job in hand stays active
+      if (!j) open(str(d.by) ?? "root", d.legacy === true, str(d.goal) ?? n.goal ?? null, str(d.brief), num(d.planMax));
+      break;
+    }
+    case "JobFocused": if (jobs.some((x) => x.id === named && x.closedAt == null)) n.activeJob = named!; break;
     case "PlanSet": {
       if (!j) open(str(d.by) ?? n.name, false);
       const texts = cleanSteps(d.steps), origin: Origin = d.origin === "brief" || d.origin === "boss" ? d.origin : "self";
@@ -201,9 +212,9 @@ export function foldJob(n: Snapshot, e: Event): void {
       break;
     }
     case "JobClosed": if (j) { const o = str(d.outcome); close(o === "blocked" || o === "failed" || o === "dropped" ? o : "done", str(d.reason) ?? o ?? "closed"); } break;
-    case "AgentGone": if (j) { const ph = n.reported?.phase; close(ph === "blocked" || ph === "failed" ? ph : openSteps(j).length ? "dropped" : "done", "despawn"); } break; // close-out: nothing stays open on a gone agent
+    case "AgentGone": for (const o of jobs.filter((x) => x.closedAt == null)) { j = o; const ph = n.reported?.phase; close(ph === "blocked" || ph === "failed" ? ph : openSteps(o).length ? "dropped" : "done", "despawn"); } break; // close-out: nothing stays open on a gone agent
     case "JobGraded": { const id = num(d.job); jobs = jobs.map((x) => (x.id === id ? { ...x, grade: num(d.grade), gradeNote: str(d.note) } : x)); break; }
   }
   if (!jobs.length) return;
-  n.jobs = jobs; n.tasks = tasksOf(jobs.at(-1));
+  n.jobs = jobs; n.tasks = tasksOf(currentJob(n));
 }

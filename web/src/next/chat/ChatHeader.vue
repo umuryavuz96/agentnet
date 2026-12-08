@@ -12,6 +12,7 @@ import { modelFamily, stateWord, toneColor } from "./view";
 import { agentHue } from "../../components/chat/agentHue";
 import SessionMenu from "./SessionMenu.vue";
 import SidekickButton from "./SidekickButton.vue";
+import GoalLine from "../../components/GoalLine.vue";
 
 const props = defineProps<{ agent: string; row: AgentRow | undefined; place: "pane" | "window" }>();
 defineEmits<{ detach: []; close: [] }>();
@@ -30,6 +31,7 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
     <div class="idp an-glass">
       <Globe :name="agent" :size="22" />
       <h1 :title="agent">{{ agent }}</h1>
+      <GoalLine class="full" :held="row?.held" />
       <span v-if="place === 'pane' && model" class="chip full">{{ model }}</span>
       <span v-if="place === 'window'" class="state full"><i :style="{ background: toneColor(state.tone) }" />{{ state.text }}<span v-if="state.for" class="for">{{ state.for }}</span></span>
       <span class="bar" role="img" :aria-label="ctx" :title="ctx"><i :style="{ transform: `scaleX(${pct / 100})`, background: hue }" /></span>
