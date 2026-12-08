@@ -318,7 +318,7 @@ export function useAgentHooks() {
 }
 
 // ---------- chat feeds: the `feed:<agent>` topic of the panel stream (frame `feed` {agent, event, data}) ----------
-/** One feed event: reset, items, pending, job, activity, permits, answers, answered (src/net/ownerChat.ts runFeed). */
+/** One feed event: sites, reset, items, pending, job, activity, permits, answers, answered (src/net/ownerChat.ts runFeed). */
 export type FeedHandler = (event: string, data: unknown) => void;
 const feeds = new Map<string, Set<FeedHandler>>();
 registerFrame("feed", (d) => { for (const fn of feeds.get(String(d.agent)) ?? []) fn(String(d.event), d.data); });

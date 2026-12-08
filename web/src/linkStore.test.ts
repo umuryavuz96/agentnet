@@ -134,3 +134,23 @@ test("the answer that there is no such thing removes an old card", async () => {
   await wantLink(at, "pm-1", (async () => ({ missing: true, freshMs: 45_000 })) as never, Date.now, () => {});
   expect([linkMetaOf(at), linkVersion.value]).toEqual([{ missing: true }, v + 1]);
 });
+
+test("a card that came before the page knew its site is found once the sites arrive, by either way", async () => {
+  const { loadSites, putSites } = await import("./linkStore");
+  const { setSiteHosts, setSiteKeys } = await import("../../plugin/hooks/providers");
+  const sites = (host: string) => ({ hosts: [{ provider: "plane", host }], keys: {} });
+  const card = { title: "Early", status: "Todo" };
+  try {
+    for (const [host, say] of [["one.example.net", (h: string) => loadSites((async () => sites(h)) as never)], ["two.example.net", async (h: string) => putSites(sites(h))]] as const) {
+      const at = `https://${host}/acme/browse/ABC-7`;
+      putLinks([{ links: { [at]: card } }]);
+      const v = linkVersion.value;
+      await say(host);
+      expect(linkMetaOf(at)).toEqual({ ...card, mcp: true });
+      expect(linkVersion.value).toBeGreaterThan(v);
+      const same = linkVersion.value;
+      await say(host);
+      expect(linkVersion.value).toBe(same); // the same sites again draw nothing again
+    }
+  } finally { setSiteHosts([]); setSiteKeys({}); }
+});
