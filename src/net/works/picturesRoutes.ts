@@ -23,7 +23,7 @@ import { askCapture, attachedAgent, noteFrames } from "./designNotes";
 import { markingEnds, markingStarts } from "./marking";
 import { emitWork } from "./status";
 import {
-  addOwnerBox, compareFrame, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, offersOf, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
+  addOwnerBox, compareFrame, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, offersOf, overview, pictureById, pictureNote, putVersion, setMembership, unmarkedFrames, versionOf, type Membership,
 } from "./pictures";
 import { workById } from "./store";
 import { markPicture } from "./vision";
@@ -58,15 +58,29 @@ export async function recheck(workId: number, pid: number, now = Date.now()): Pr
 }
 
 const flights = new Set<Promise<unknown>>();
+const track = (p: Promise<unknown>) => { const done = () => { flights.delete(p); }; flights.add(p); p.then(done, done); };
 /** Resolves when no marking call is in flight (tests, and a clean stop). */
 export const idleMarking = async () => { while (flights.size) await Promise.all([...flights]); };
+
+/** At boot: marks every frame a restart left unmarked, one call after the other, in the background. Each queued frame reads
+ *  "marking" from now on. Answers how many frames it queued. */
+export function resumeMarking(): number {
+  const queue = unmarkedFrames();
+  for (const f of queue) markingStarts(f.pid);
+  track((async () => {
+    for (const f of queue) {
+      markingEnds(f.pid, true); // the queue's hold ends; markVision takes its own before any await
+      await markVision(f.workId, f.pid).catch(() => false); // one broken frame does not stop the rest
+    }
+  })());
+  return queue.length;
+}
 
 /** Marks a picture from its pixels (no tree) and stores the boxes; the owner's boxes stay. The frame says "marking" until this ends;
  *  the agents attached to the work then get one design-change message (marked, or failed). */
 export function markVision(workId: number, pid: number): Promise<boolean> {
-  const p = runMark(workId, pid), done = () => { flights.delete(p); };
-  flights.add(p);
-  p.then(done, done);
+  const p = runMark(workId, pid);
+  track(p);
   return p;
 }
 async function runMark(workId: number, pid: number): Promise<boolean> {

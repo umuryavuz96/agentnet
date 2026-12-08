@@ -152,6 +152,19 @@ export function markAgain(pid: number, vision: VisionBox[]): Box[] | null {
   return boxes;
 }
 
+/** Tracked frames whose latest picture has no tree and was never marked: a restart ended the marking call, or the call failed. */
+export function unmarkedFrames(): { workId: number; pid: number }[] {
+  ensureSchema();
+  const members = new Map<number, ReturnType<typeof membershipOf>>();
+  return (db().query("SELECT id, work_id FROM work_pictures WHERE role = 'design' ORDER BY id").all() as { id: number; work_id: number }[]).flatMap((r) => {
+    const v = latestVersion(r.id);
+    if (!v?.file || v.treeFile || v.boxOrigin !== "owner") return [];
+    const m = members.get(r.work_id) ?? membershipOf(r.work_id);
+    members.set(r.work_id, m);
+    return m.get(r.id)?.state === "tracked" ? [{ workId: r.work_id, pid: r.id }] : [];
+  });
+}
+
 /** "Compare again": the marks move on to the latest version, with the owner's say from the marks on screen. */
 export function compareFrame(pid: number): void {
   const v = latestVersion(pid);

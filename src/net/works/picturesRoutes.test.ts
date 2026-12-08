@@ -9,7 +9,8 @@ import type { Env } from "../../core/http";
 import { setReadDoor } from "../sources/index";
 import { decodePng } from "./png";
 import { boxesOf, offersOf, putVersion, saveFlows, setMembership, setPicturesRoot, versionsOf } from "./pictures";
-import { picturesRoutes, setMarker } from "./picturesRoutes";
+import { idleMarking, markVision, picturesRoutes, resumeMarking, setMarker } from "./picturesRoutes";
+import { _resetMarking, markingOf } from "./marking";
 import { fixtureDoor } from "./sourceRead";
 import { designSource } from "../sources/design";
 import { sourceIO } from "../sources/index";
@@ -27,6 +28,51 @@ const get = (p: string) => app.request(p);
 const send = (p: string, method: string, body: unknown) => app.request(p, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 describe("picture routes", () => {
+  test("boot: a never-marked tracked frame is marked, one call at a time; removed and marked frames get no call", async () => {
+    _resetMarking();
+    const w = createWork("Restart", null);
+    const add = (n: string, state: "tracked" | "removed", vision?: []) => {
+      const { picture } = putVersion({ workId: w.id, source: "screen", sourceId: n, name: n }, { tree: null, image: readFileSync(join(FIX, "SAMPLEFILE/12-1.png")), ...(vision ? { vision } : {}) });
+      setMembership(w.id, picture.id, state, "owner");
+      return picture.id;
+    };
+    const a = add("a", "tracked"), b = add("b", "tracked"), gone = add("gone", "removed"), done = add("done", "tracked", []);
+    let calls = 0, running = 0, most = 0;
+    setMarker(async () => {
+      calls++; most = Math.max(most, ++running);
+      await Bun.sleep(2);
+      running--;
+      return [{ x: 1, y: 1, w: 10, h: 10, kind: "button", name: "Go", confidence: 0.9 }];
+    });
+    expect(resumeMarking()).toBe(2);
+    expect([markingOf(a), markingOf(b), markingOf(gone), markingOf(done)]).toEqual(["marking", "marking", "marked", "marked"]); // a queued frame never reads "marked" with 0 boxes
+    await idleMarking();
+    expect([calls, most]).toEqual([2, 1]);
+    expect([a, b, gone, done].map((id) => boxesOf(id, versionsOf(id)[0]!.id).length)).toEqual([1, 1, 0, 0]);
+    expect([markingOf(a), markingOf(b)]).toEqual(["marked", "marked"]);
+    expect(resumeMarking()).toBe(0);
+  });
+  test("a restart stops a marking call mid-flight: the frame is marked once at boot, and a frame with no boxes never loops", async () => {
+    _resetMarking();
+    const w = createWork("Mid-flight", null);
+    const { picture } = putVersion({ workId: w.id, source: "screen", sourceId: "mid", name: "mid" }, { tree: null, image: readFileSync(join(FIX, "SAMPLEFILE/12-1.png")) });
+    const pid = picture.id;
+    setMembership(w.id, pid, "tracked", "owner");
+    let finishOld!: (v: null) => void;
+    setMarker(() => new Promise<null>((resolve) => { finishOld = resolve; })); // the old call never resolves before the restart
+    void markVision(w.id, pid); // no await: the server does not wait for it
+    _resetMarking(); // the restart: the flight stays in `flights`, the pending call is lost
+    let calls = 0;
+    setMarker(async () => { calls++; return []; }); // a picture with no elements
+    expect(resumeMarking()).toBe(1);
+    for (let i = 0; i < 400 && markingOf(pid) !== "marked"; i++) await Bun.sleep(5); // idleMarking would wait on the old flight
+    expect(calls).toBe(1);
+    expect(markingOf(pid)).toBe("marked");
+    expect(resumeMarking()).toBe(0);
+    finishOld(null); // the old call ends now and must not write boxes
+    await idleMarking();
+    expect(boxesOf(pid, versionsOf(pid)[0]!.id).length).toBe(0);
+  });
   test("unknown work: 404", async () => {
     expect((await get("/agentnet-panel/works/999999/pictures")).status).toBe(404);
   });
