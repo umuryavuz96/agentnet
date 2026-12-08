@@ -52,6 +52,7 @@ import { sweepStaleSockets } from "./net/tmuxBin";
 import { agentControlRoutes } from "./net/controls";
 import { startUpdateTimers, updateRoutes } from "./net/update";
 import { checksPanelRoutes } from "./net/checksPanel";
+import { mapPanelRoutes } from "./net/mapPanel";
 import { asksPanelRoutes } from "./net/asksPanel";
 import { linesPanelRoutes } from "./net/linesView";
 import { directorRoutes, startAuthWatch } from "./net/director";
@@ -77,7 +78,7 @@ export function buildApp(): Hono<Env> {
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
-  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
+  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); adoptRoutes(api); importRoutes(api);
   loginApiRoutes(api); accountRoutes(api); pairPanelRoutes(api);
   agentnetRoutes(api);

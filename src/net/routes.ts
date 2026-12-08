@@ -125,7 +125,7 @@ export function gateDenied(from: { name: string; boss?: string | null; director?
 export function canSend(from: AgentRow, to: AgentRow): boolean {
   if (gateDenied(from, to)) return false;
   if (isDirector(from)) return true;
-  return to.name === from.boss || to.boss === from.name || (!!from.boss && to.boss === from.boss) || sameTeam(from.name, to.name);
+  return to.name === (from.boss ?? directorName()) || to.boss === from.name || (!!from.boss && to.boss === from.boss) || sameTeam(from.name, to.name);
 }
 export const canTask = (by: AgentRow, target: AgentRow) => !gateDenied(by, target) && (isDirector(by) || by.id === target.id || target.boss === by.name);
 export const VIA_BOSS = "send it via your boss";
@@ -481,6 +481,15 @@ async function launchRoute(c: Ctx, b: Record<string, unknown>) {
   audit(`agent:${c.get("agent").name}`, "agentnet.spawn.launch", String(b.name ?? b.role ?? ""), r.ok ? "ok" : "failed", c.get("trace"));
   return r.ok ? c.json({ started: true, state: "started", output: r.output, ...(rr ? { root_rule: rr.rule } : {}) }) : problem(c, 502, "Not started", r.output || "the launcher failed");
 }
+/** The map's Create button: the owner spawns through the same plan, limits and launcher as the spawn tool. The agent starts with no
+ *  boss on the map (`orphan`); the router picks the model. */
+export async function ownerSpawn(b: Record<string, unknown>): Promise<{ ok: true; name: string } | { ok: false; name?: string; status: 409 | 422 | 429 | 502; error: string }> {
+  const home = directorRow<AgentRow>()?.project ?? undefined, input = { ...b, ...(home ? { project: home } : {}), orphan: true };
+  let plan; try { plan = await planSpawn(planInput(input)); } catch (e) { return { ok: false, status: e instanceof RouteBlocked ? 409 : 422, error: (e as Error).message }; }
+  const lim = spawnLimit(ADMIN, await spawnReading()); if (lim) return { ok: false, status: 429, error: lim.error };
+  const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: home ?? plan.project ?? join(import.meta.dir, "..", "..") }, launcher);
+  return r.ok ? { ok: true, name: plan.name } : { ok: false, name: plan.name, status: 502, error: r.output || "the launcher failed" };
+}
 export function agentnetRoutes(api: Hono<Env>) {
   installReadDoor(); // Sidekick source reads ride on these routes' polls
   ensureSchema();
@@ -611,7 +620,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!text.trim()) return bad(c, "body is empty");
     if (text.length > BODY_MAX) return bad(c, `body over ${BODY_MAX} characters`);
     if (kind === "report" && a.boss) { const up = liveBossFrom(a.boss); if (up !== a.boss) { setBoss(a.name, up); flush(); a.boss = up; } } // its boss is gone (data from before the hand-up): the report goes to the next boss up
-    const toName = kind === "report" ? a.boss : typeof b.to === "string" ? b.to : "";
+    const toName = kind === "report" ? a.boss ?? (a.name === directorName() ? null : directorName()) : typeof b.to === "string" ? b.to : ""; // no boss (not connected on the map yet): root takes the report
     if (!toName) return bad(c, kind === "report" ? "you have no boss on record" : "to is required");
     if (kind === "message" && toName.startsWith("team:")) { const t = sendTeam(a, toName.slice(5), text, kindOf(b.kind), subjectOf(b.subject, text)); return t.error ? problem(c, t.status, "Can't do that", t.error) : c.json(t); }
     const to = resolveTo(toName);
@@ -1097,7 +1106,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (kind === "agent" && isDirector(a)) { const gr = goalRequired(readBrief(str(b.brief) ?? undefined), b.goal_id); if (gr) return problem(c, 422, "Can't do that", gr); } // ownerAsks.ts: every job names its goal
       const edits = typeof b.edits_code === "boolean" ? b.edits_code : undefined, home = plan?.workspaceProject ? plan.project ?? undefined : str(b.project);
       const wt = cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // only when another of its family edits code in that repo
-      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: wt?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}) });
+      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: wt?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}) });
       if (plan && !isDirector(a) && ownerAsksOn()) { // the spawner sets the goal: made after the row, so a refused spawn leaves no goal behind
         const x = goalForChild(a, b, readBrief(str(b.brief) ?? undefined), cp?.type ?? plan.brain?.name ?? plan.role);
         if ("under" in x) b.goal_id = childGoal(x.under, str(b.job) ?? name, str(b.goal) ?? str(b.job) ?? name, a.name);

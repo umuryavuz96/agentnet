@@ -19,6 +19,9 @@ const props = defineProps<{ id: string; kind: "dir" | "team" | "card" | "quiet" 
 const m = inject(MAP)!;
 const rg = props.id.slice(props.id.indexOf(":") + 1); // a team's id, for a field or a name card
 
+// drag by hand is for a mouse or a pen: a finger on a card still pans the map
+const fine = typeof matchMedia === "function" && matchMedia("(hover: hover) and (pointer: fine)").matches;
+
 // ---------- agent card and director ----------
 // a card that is leaving the map keeps what it last showed: its line goes first, then the card
 const person = computed<Person | undefined>((prev) => (props.kind === "card" ? m.byId.value.get(props.id) ?? prev : props.kind === "dir" ? m.root.value ?? undefined : undefined));
@@ -56,10 +59,13 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 <template>
   <!-- a team's field: a faint area in its colour that shows on hover and when picked -->
   <div v-if="kind === 'field'" :class="['frg', { open: rg === 'open', sel: picked, lit }]" :data-r="rg" :style="{ '--th': hue, ...size }" @click="m.pickTeam(rg)" />
-  <div v-else-if="kind === 'team' && head" :class="['frg-h', { open: rg === 'open' }]" :style="{ '--th': hue }" role="button" :tabindex="rg === 'open' ? -1 : 0" :aria-disabled="rg === 'open' ? 'true' : undefined" :aria-pressed="picked ? 'true' : 'false'" :aria-label="rg === 'open' ? head.title : `Team ${head.title}: open team`" @click.stop="rg !== 'open' && m.pickTeam(rg)" @keydown.enter.self.prevent="m.pickTeam(rg)" @keydown.space.self.prevent="m.pickTeam(rg)" @pointerenter="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, true)" @pointerleave="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span v-for="(w, i) in head.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><i v-if="head.standing" class="fst" title="Standing team">Standing</i><template v-if="head.working"><em>{{ head.working }} working</em></template>{{ head.n }} {{ head.n === 1 ? "agent" : "agents" }}</span><FoldKey v-if="kids && rg !== 'open'" :n="kids" :folded="folded" noun="member" @fold="m.fold(id)" /><span v-if="head.goal" class="fgoal" :title="head.goal">{{ shortenAt(head.goal, GOAL_MAX) }}</span></div>
+  <div v-else-if="kind === 'team' && head" :class="['frg-h', { open: rg === 'open', nopan: fine }]" :style="{ '--th': hue }" role="button" :tabindex="rg === 'open' ? -1 : 0" :aria-disabled="rg === 'open' ? 'true' : undefined" :aria-pressed="picked ? 'true' : 'false'" :aria-label="rg === 'open' ? head.title : `Team ${head.title}: open team`" @click.stop="rg !== 'open' && m.pickTeam(rg)" @keydown.enter.self.prevent="m.pickTeam(rg)" @keydown.space.self.prevent="m.pickTeam(rg)" @pointerenter="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, true)" @pointerleave="(e) => e.pointerType === 'mouse' && m.onRgHover(rg, false)"><Icon name="users" :size="15" class="fti" /><b class="ftn"><span v-for="(w, i) in head.title.split(' ')" :key="i" class="fw" aria-hidden="true">{{ w }}</span></b><span class="fcnt"><i v-if="head.standing" class="fst" title="Standing team">Standing</i><template v-if="head.working"><em>{{ head.working }} working</em></template>{{ head.n }} {{ head.n === 1 ? "agent" : "agents" }}</span><FoldKey v-if="kids && rg !== 'open'" :n="kids" :folded="folded" noun="member" @fold="m.fold(id)" /><span v-if="head.goal" class="fgoal" :title="head.goal">{{ shortenAt(head.goal, GOAL_MAX) }}</span></div>
   <!-- the director: running, or (while other agents run without it) not running with Resume / Start fresh -->
   <!-- the card, and its background work to its right: the node reserves the tray's width (AgentnetFiberMap), so the card never resizes -->
-  <div v-else-if="kind === 'dir' || (kind === 'card' && name)" class="cardwrap" :style="reserve ? { paddingRight: reserve + 'px' } : undefined">
+  <div v-else-if="kind === 'dir' || (kind === 'card' && name)" :class="['cardwrap', { nopan: fine }]" :style="reserve ? { paddingRight: reserve + 'px' } : undefined">
+    <!-- docks: where a line enters this card, and where lines to its reports leave it. The map takes the pointer (AgentnetFiberMap) -->
+    <span v-if="fine && kind === 'card'" class="dock in" data-dock="in" title="Drag to a new boss. Drop on the empty map to remove the line." />
+    <span v-if="fine" class="dock out" data-dock="out" title="Drag to an agent to make it report here" />
     <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded"
       @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
     <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
@@ -71,6 +77,14 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 
 <style scoped>
 .cardwrap{position:relative;display:flex;box-sizing:content-box}
+/* a 24 px hit area with a 10 px dot, on the spots the lines use (mapLayout DOCK 40 down, SPINE 20 in); shown by opacity only */
+.dock{position:absolute;z-index:3;width:24px;height:24px;opacity:0;cursor:crosshair;transition:opacity var(--hv-d) var(--hv-e)}
+.dock::after{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--cd);box-shadow:0 0 0 2px var(--sel);transition:transform var(--hv-d) var(--hv-e)}
+.dock:hover::after{transform:scale(1.35)}
+.dock.in{left:-12px;top:28px}
+.dock.out{left:8px;bottom:calc(-12px - var(--mgrow,0px))}
+.cardwrap:hover .dock{opacity:1}
+@media (prefers-reduced-motion:reduce){.dock,.dock::after{transition:none}}
 /* its capsule lies over what is under the card, so that node draws above the rest */
 :global(.vue-flow__node:has(.mapask)){z-index:4!important}
 /* a team's field: a faint area in its colour, shown on hover and when picked */
