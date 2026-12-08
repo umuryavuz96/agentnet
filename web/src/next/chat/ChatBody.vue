@@ -51,6 +51,8 @@ watch([() => sidekick.cite?.n, () => chat.loaded.value], async () => {
 const pf = usePicFocus();
 const file = ref<{ path: string; origin: Origin | null } | null>(null), commit = ref<string | null>(null);
 provide(chatCtx, {
+  agent: props.agent,
+  say: chat.say,
   picUrl: chat.picUrl,
   openPicture: pf.open,
   asked: chat.asked,

@@ -3,6 +3,10 @@ import type { ComputedRef, InjectionKey } from "vue";
 import type { Asked } from "./view";
 
 export interface ChatCtx {
+  /** The chat's agent. */
+  agent: string;
+  /** Send a message the page built (the line comments of a file) as the owner. "" when it went out, else why not. */
+  say: (body: string) => string;
   /** Where the agent's picture of that path is served. */
   picUrl: (path: string) => string;
   /** Open a file the agent touched in the focus view. */

@@ -14,6 +14,9 @@ import { shell } from "../next/shell/state";
 import AgentnetTeamPanel from "../components/AgentnetTeamPanel.vue";
 import { works } from "../works/store";
 import AgentnetTeamForm from "../components/AgentnetTeamForm.vue";
+import MapCreate from "../components/MapCreate.vue";
+import MapSettings from "../components/MapSettings.vue";
+import AnButton from "../next/ui/AnButton.vue";
 import AgentnetDirectorSetup from "../components/AgentnetDirectorSetup.vue";
 import SetupModal from "../next/setup/SetupModal.vue";
 import { closeSetup, openSetup } from "../next/setup/useSetup";
@@ -243,7 +246,7 @@ async function moveRoot() {
 const openWin = (name: string) => win(`/agents/${encodeURIComponent(name)}/open`, `Opening ${name} in Terminal on the server Mac`);
 const closeWin = (name: string) => win(`/agents/${encodeURIComponent(name)}/close`, `Closed ${name}'s window; the agent keeps running`);
 const closeAll = () => win("/windows/close-all", "Closed every agent window; agents keep running");
-const newTeam = ref(false);
+const newTeam = ref(false), newAgent = ref(false), made = ref<string | null>(null);
 const TIP = "Terminal windows on the server Mac";
 </script>
 
@@ -263,6 +266,10 @@ const TIP = "Terminal windows on the server Mac";
         <button type="button" role="tab" :aria-selected="dim === '2d'" :class="{ on: dim === '2d' }" @click="setDim('2d')">2D</button>
         <button type="button" role="tab" :aria-selected="dim === '3d'" :class="{ on: dim === '3d' }" @click="setDim('3d')">3D</button>
       </div>
+      <template v-if="mode === 'map' && dim === '2d'">
+        <span class="ca"><AnButton small icon="plus" aria-label="Create agent" aria-haspopup="dialog" @click="newAgent = true"><span class="sl">Create agent</span></AnButton></span>
+        <MapSettings />
+      </template>
       <button type="button" class="btn sm ghost nt" aria-label="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
       <button type="button" class="btn sm ghost cl" aria-label="Close all windows" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
         <Icon name="x" :size="15" /><span class="sl">Close all windows</span>
@@ -276,7 +283,7 @@ const TIP = "Terminal windows on the server Mac";
     <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
       <Transition name="mode" mode="out-in">
       <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="ringed" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
-      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
+      <AgentnetFiberMap :reveal="made" v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
       <section v-else key="cards" class="grid-wrap" aria-label="Live agents">
         <div class="grp">
           <h2>Director</h2>
@@ -324,6 +331,7 @@ const TIP = "Terminal windows on the server Mac";
       <SetupModal :root-live="rootLive" @started="mode = 'map'" />
       <RestartSheet />
       <StopSheet />
+      <Teleport to="body"><MapCreate v-if="newAgent" @close="newAgent = false" @created="made = $event" /></Teleport>
       <Teleport to="body"><AgentnetTeamForm v-if="newTeam" @close="newTeam = false" @created="(id) => (sel = 'team:' + id)" /></Teleport>
       <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
       <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">

@@ -8,8 +8,8 @@ import type { CrewState } from "./crewTree";
 import type { ChildLink } from "./next/agents/children";
 import type { MapHook } from "./next/chat/hooks";
 
-export interface Person { id: string; name: string; row: AgentRow; state: CrewState; lead: boolean; boss: string | null; team: string }
-export interface Region { id: string; title: string; goal: string; list: Person[] }
+export interface Person { id: string; name: string; row: AgentRow; state: CrewState; lead: boolean; boss: string | null; team: string; /** no boss on its row: no line until the owner connects it */ orphan?: boolean }
+export interface Region { id: string; title: string; goal: string; standing?: boolean; list: Person[] }
 export interface Quiet { id: string; name: string; done: boolean }
 export interface Line { key: string; up: string; d: string; sel: boolean; hot: boolean; th: number | null; q: boolean }
 export interface Port { k: string; x: number; y: number; sel: boolean; hot: boolean; th: number | null }

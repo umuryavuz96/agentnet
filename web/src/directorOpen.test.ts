@@ -20,6 +20,7 @@ describe("the 2D map shows what Cards shows", () => {
   });
   test("other agents show only while live", () => {
     expect(mapShows({ name: "web-dev-1", life: "live" }, "root")).toBe(true);
+    expect(mapShows({ name: "web-dev-1", life: "starting" }, "root")).toBe(true);
     expect(mapShows({ name: "web-dev-1", life: "stopping" }, "root")).toBe(false);
     expect(mapShows({ name: "web-dev-1", life: "gone" }, "root")).toBe(false);
   });

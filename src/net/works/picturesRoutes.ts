@@ -5,6 +5,7 @@
 // GET    /agentnet-panel/works/:id/pictures/offers          the Add frames sheet: every known frame with its group and why
 // GET    /agentnet-panel/works/:id/pictures/:pid            the Frame level: one frame with its boxes and what changed
 // GET    /agentnet-panel/works/:id/pictures/:pid/image      ?version (required) &width (168 or 528) or the full picture
+// GET    .../pictures/:pid/pair/before|after                the before and after picture of the frame
 // POST   /agentnet-panel/works/:id/pictures/:pid/compare    job 3: read the frame again from its source; answers the frame
 // POST   /agentnet-panel/works/:id/pictures/:pid/mark       "Mark again": a new vision marking; the owner's boxes stay
 // POST   /agentnet-panel/works/:id/pictures/:pid/boxes      the owner adds a box {x, y, w, h, name?, kind?}
@@ -23,7 +24,7 @@ import { askCapture, attachedAgent, noteFrames } from "./designNotes";
 import { markingEnds, markingStarts } from "./marking";
 import { emitWork } from "./status";
 import {
-  addOwnerBox, compareFrame, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, offersOf, overview, pictureById, pictureNote, putVersion, setMembership, unmarkedFrames, versionOf, type Membership,
+  addOwnerBox, compareFrame, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, offersOf, overview, pairFile, pictureById, pictureNote, putVersion, setMembership, unmarkedFrames, versionOf, type Membership,
 } from "./pictures";
 import { workById } from "./store";
 import { markPicture } from "./vision";
@@ -156,6 +157,15 @@ export function picturesRoutes(api: Hono<Env>) {
     const bytes = readFileSync(file), kind = sniff(bytes);
     if (!kind) return problem(c, 404, "Not Found", "agentnet: not a picture");
     // a version never changes: the browser keeps it
+    return c.body(bytes, 200, { "Content-Type": kind === "jpg" ? "image/jpeg" : `image/${kind}`, "Cache-Control": "private, max-age=31536000, immutable" });
+  });
+
+  api.get(`${P}/:pid{[0-9]+}/pair/:side{before|after}`, (c) => {
+    const p = pic(c), file = p && pairFile(p.id, c.req.param("side") as "before" | "after");
+    if (!file) return problem(c, 404, "Not Found", "agentnet: this frame has no such picture");
+    const bytes = readFileSync(file), kind = sniff(bytes);
+    if (!kind) return problem(c, 404, "Not Found", "agentnet: not a picture");
+    // the URL names the file by its bytes (?v): the browser keeps it
     return c.body(bytes, 200, { "Content-Type": kind === "jpg" ? "image/jpeg" : `image/${kind}`, "Cache-Control": "private, max-age=31536000, immutable" });
   });
 

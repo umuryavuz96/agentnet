@@ -542,7 +542,7 @@ export async function restartStanding(o: { max?: number } = {}): Promise<string[
   const started: string[] = [];
   for (const a of rows) {
     if (started.length >= (o.max ?? RESTART_MAX)) { logEvent("warn", "standing restart: limit reached", { limit: o.max ?? RESTART_MAX, left: rows.length - started.length }); break; }
-    const s = get(a.id); if (!s || (s.life !== "live" && s.life !== "starting")) continue;
+    const s = get(a.id); if (!s || s.asleepAt || (s.life !== "live" && s.life !== "starting")) continue; // asleep: no pane is expected, the sleep tick wakes a standing one
     const session = a.placement && /^agentnet-/.test(a.placement) ? a.placement : `agentnet-${a.name}`;
     if (importSeams.hasSession(session)) continue;
     emit({ agent: a.id, type: "AgentGone", data: { reason: "server-restart" }, source: "service", ts: Date.now() }); flush();

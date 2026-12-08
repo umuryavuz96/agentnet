@@ -27,7 +27,7 @@ export function stateWord(a: AgentRow | undefined, now: number, act?: Activity |
   if (act?.hook || act?.turn || SAID_BY_RUN.has(act?.kind ?? "")) return { text: "Working", tone: "on", for: since(now - act!.since) };
   // an idle row that changed after the send: its turn ran and ended
   if (sending !== null && !(a!.stateSince > sending)) return { text: "Working", tone: "on", for: since(now - sending) };
-  return { text: "Idle", tone: "muted" };
+  return { text: a!.asleepAt ? "Asleep" : "Idle", tone: "muted" };
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;
 

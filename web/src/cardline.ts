@@ -86,7 +86,7 @@ export function cardLine(r: AgentRow, now: number, checks: Check[] = []): string
   const task = r.tasks?.find((k) => k.status === "in_progress")?.text;
   if (r.state === "idle" && now - r.stateSince > IDLE_SHOW_MS) {
     const what = last ?? task;
-    return what ? `Idle · last: ${what} ${ago(now - (tAt || r.stateSince))} ago` : null;
+    return what ? `${r.asleepAt ? "Asleep" : "Idle"} · last: ${what} ${ago(now - (tAt || r.stateSince))} ago` : null;
   }
   if (tAt && now - tAt < TOOL_FRESH_MS && last) return last;
   if (task) return task;

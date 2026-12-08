@@ -43,10 +43,13 @@ export interface FrameOffer {
 /** One link that leaves a frame: the tapped box (null: the frame as a whole) and its target. A frame target has its number in
  *  the work, name and per cent; a place outside the work has `to` and `number` null and only its name. */
 export interface FrameLink { box: string | null; to: number | null; number: number | null; name: string; percent: number | null }
+/** The app before and after a UI change of this frame, with one plain line on what changed ("" while none is given). */
+export interface FramePair { beforeUrl: string; afterUrl: string; summary: string; by: string; at: number }
 export interface BoxView extends Box { changed: boolean; state: "unchecked" | "ignored"; uncertain: boolean }
 export interface FrameView {
   /** the version without its file paths: the wire never carries a path of this machine */
   picture: Picture; version: Omit<Version, "file" | "treeFile">; imageUrl: string; boxes: BoxView[]; gone: Box[]; counts: Counts; percent: number | null; boxOrigin: Version["boxOrigin"]; uncertain: number;
   change: { changed: number; gone: number; added: number; noticedAt: number; sinceAt: number } | null;
   links: FrameLink[];
+  pair: FramePair | null;
 }
