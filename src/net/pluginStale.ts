@@ -9,9 +9,9 @@ import { reloadPlugins, type AgentDeps } from "./agentRestart";
 import { isTerminal } from "./paneOf";
 import { live, type Snapshot } from "./store";
 
-export type Who = Pick<Snapshot, "life" | "plugin" | "name" | "origin" | "director">;
-/** Is this session live and on another plugin version than the server's? */
-export const isStale = (s: Pick<Snapshot, "life" | "plugin">, current = VERSION): boolean => s.life === "live" && s.plugin !== current;
+export type Who = Pick<Snapshot, "life" | "plugin" | "name" | "origin" | "director" | "asleepAt">;
+/** Is this session live and on another plugin version than the server's? A sleeper runs none: its wake loads the current one. */
+export const isStale = (s: Pick<Snapshot, "life" | "plugin" | "asleepAt">, current = VERSION): boolean => s.life === "live" && !s.asleepAt && s.plugin !== current;
 
 export interface StaleRow { name: string; plugin: string | null; how: "reload" | "terminal" }
 export function staleList(rows: Who[] = live(), current = VERSION): { current: string; stale: StaleRow[] } {

@@ -50,3 +50,10 @@ test("the director command and a restart never pass the bundle's plugin folder t
   const argv = freshArgv(["claude", "--plugin-dir", join(bundle, "plugin")], "go");
   expect(argv.join(" ")).not.toContain(".app/Contents");
 });
+
+test("a copy of an older version becomes this version's folder: a restart or a wake then loads the new plugin", () => {
+  const home = join(tmp, "updated"), old = join(home, "plugin", "0.0.1"), repo = join(tmp, "checkout");
+  expect(outOfBundle(old, home, repo)).toBe(join(repo, "plugin"));
+  expect(outOfBundle(join(home, "plugin"), home, repo)).toBe(join(home, "plugin"));
+  expect(outOfBundle("/work/my-plugin", home, repo)).toBe("/work/my-plugin");
+});

@@ -14,6 +14,7 @@ import Icon from "../ui/Icon.vue";
 import { shortenAt, GOAL_MAX } from "../cardParts";
 import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
 import type { MapHook } from "../next/chat/hooks";
+import type { DockLinks } from "../mapPlaces";
 
 const props = defineProps<{ id: string; kind: "dir" | "team" | "card" | "quiet" | "field" }>();
 const m = inject(MAP)!;
@@ -37,6 +38,8 @@ const hot = computed(() => m.hotId.value === props.id);
 const near = computed(() => !hot.value && m.hotKeys.value.has(props.id));
 const kids = computed(() => m.kidsOf(props.id));
 const folded = computed(() => m.foldedOf(props.id));
+// the line on each dock: a connected dock is a button that turns into an X on hover and focus
+const links = computed<DockLinks>((prev) => same(prev, props.kind === "card" || props.kind === "dir" ? m.linksOf(props.id) : { in: null, out: null }));
 const hadRoot = computed(() => m.hadRoot());
 const stopped = computed(() => m.stopped());
 const last = computed<{ dir: string | null; at: number } | null>((prev) => same(prev, m.last() ?? null));
@@ -64,8 +67,10 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
   <!-- the card, and its background work to its right: the node reserves the tray's width (AgentnetFiberMap), so the card never resizes -->
   <div v-else-if="kind === 'dir' || (kind === 'card' && name)" :class="['cardwrap', { nopan: fine }]" :style="reserve ? { paddingRight: reserve + 'px' } : undefined">
     <!-- docks: where a line enters this card, and where lines to its reports leave it. The map takes the pointer (AgentnetFiberMap) -->
-    <span v-if="fine && kind === 'card'" class="dock in" data-dock="in" title="Drag to a new boss. Drop on the empty map to remove the line." />
-    <span v-if="fine" class="dock out" data-dock="out" title="Drag to an agent to make it report here" />
+    <component :is="links.in ? 'button' : 'span'" v-if="fine && kind === 'card'" :type="links.in ? 'button' : undefined" :class="['dock', 'in', { linked: links.in }]" data-dock="in" :aria-label="links.in ? `Remove connection to ${links.in}` : undefined"
+      :title="links.in ? `Click to remove the line to ${links.in}. Drag to a new boss.` : 'Drag to a new boss. Drop on the empty map to remove the line.'" @click.stop="m.unlink(id, 'in')"><Icon v-if="links.in" name="x" :size="12" /></component>
+    <component :is="links.out ? 'button' : 'span'" v-if="fine" :type="links.out ? 'button' : undefined" :class="['dock', 'out', { linked: links.out }]" data-dock="out" :aria-label="links.out ? `Remove connection to ${links.out}` : undefined"
+      :title="links.out ? `Click to remove the line to ${links.out}. Drag to add a report.` : 'Drag to an agent to make it report here'" @click.stop="m.unlink(id, 'out')"><Icon v-if="links.out" name="x" :size="12" /></component>
     <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded"
       @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
     <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
@@ -84,7 +89,14 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
 .dock.in{left:-12px;top:28px}
 .dock.out{left:8px;bottom:calc(-12px - var(--mgrow,0px))}
 .cardwrap:hover .dock{opacity:1}
-@media (prefers-reduced-motion:reduce){.dock,.dock::after{transition:none}}
+/* a connected dock is a button: on hover and focus its dot fills and grows by transform, and the X fades in over it */
+button.dock{margin:0;padding:0;border:0;background:none;color:var(--cd)}
+.dock svg{position:absolute;z-index:1;left:6px;top:6px;opacity:0;transform:scale(.6);transition:opacity var(--hv-d) var(--hv-e),transform var(--hv-d) var(--hv-e)}
+:global(.fm:not(.wiring) .cardwrap button.dock.linked:is(:hover,:focus-visible)){opacity:1}
+:global(.fm:not(.wiring) .cardwrap button.dock.linked:is(:hover,:focus-visible)::after){background:var(--sel);transform:scale(1.5)}
+:global(.fm:not(.wiring) .cardwrap button.dock.linked:is(:hover,:focus-visible) svg){opacity:1;transform:none}
+.dock:focus-visible{outline:2px solid var(--sel);outline-offset:1px;border-radius:50%}
+@media (prefers-reduced-motion:reduce){.dock,.dock::after,.dock svg{transition:none}}
 /* its capsule lies over what is under the card, so that node draws above the rest */
 :global(.vue-flow__node:has(.mapask)){z-index:4!important}
 /* a team's field: a faint area in its colour, shown on hover and when picked */

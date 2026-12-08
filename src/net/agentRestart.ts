@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
+import { outOfBundle } from "../core/pluginDir";
 import { clearActivity } from "./activity";
 import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
@@ -40,7 +41,7 @@ export const RESUME_PROMPT = "agentnet restarted your session: same conversation
 /** The argv the agent was started with, resuming `session`, with the model it runs now. The prompt goes first, so no
  *  variadic flag swallows it. */
 export function resumeArgv(argv: string[], session: string, model: string | null, prompt = RESUME_PROMPT): string[] {
-  const head = argvHead(argv), args = keptArgs(argv.slice(head));
+  const head = argvHead(argv), args = keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : a));
   if (model) {
     const i = args.findIndex((a) => a === "--model" || a.startsWith("--model="));
     if (i < 0) args.push("--model", model); else args.splice(i, args[i] === "--model" ? 2 : 1, "--model", model);
@@ -138,7 +139,8 @@ export async function startSession(o: { id: string; name: string; session: strin
   try {
     const dir = join(ROOT, "run", "restart"), script = join(dir, `${name}-${d.now()}.sh`);
     mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
-    writeFileSync(script, startScript(resumeArgv(o.launch.argv, o.conversation, o.model, o.prompt), o.launch.env), { mode: 0o600 });
+    const env = o.launch.env.AGENTNET_MOD ? { ...o.launch.env, AGENTNET_MOD: outOfBundle(o.launch.env.AGENTNET_MOD) } : o.launch.env; // the manual is read from there
+    writeFileSync(script, startScript(resumeArgv(o.launch.argv, o.conversation, o.model, o.prompt), env), { mode: 0o600 });
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
     const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", o.launch.cwd, "sh", "-c", command,

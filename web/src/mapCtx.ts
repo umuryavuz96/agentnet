@@ -7,6 +7,7 @@ import type { AgentRow } from "./net";
 import type { CrewState } from "./crewTree";
 import type { ChildLink } from "./next/agents/children";
 import type { MapHook } from "./next/chat/hooks";
+import type { DockLinks } from "./mapPlaces";
 
 export interface Person { id: string; name: string; row: AgentRow; state: CrewState; lead: boolean; boss: string | null; team: string; /** no boss on its row: no line until the owner connects it */ orphan?: boolean }
 export interface Region { id: string; title: string; goal: string; standing?: boolean; list: Person[] }
@@ -51,6 +52,9 @@ export interface MapCtx {
   kidsOf: (id: string) => number;
   foldedOf: (id: string) => boolean;
   fold: (id: string) => void;
+  /** the line on each dock of a card, and its X: a click removes that line */
+  linksOf: (id: string) => DockLinks;
+  unlink: (id: string, dock: "in" | "out") => void;
   /** a click on a background child opens its chat call or its job (`id` is the agent's node id) */
   child: (id: string, link: ChildLink) => void;
   // lines

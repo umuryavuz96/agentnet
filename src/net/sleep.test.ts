@@ -11,7 +11,7 @@ const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { useDatabase, db } = await import("../core/db");
 const { tracing } = await import("../core/http");
-const { dir } = await import("../core/config");
+const { dir, ROOT } = await import("../core/config");
 type Env = import("../core/http").Env;
 const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
@@ -284,6 +284,14 @@ describe("wake", () => {
     expect(y.w.script).toContain("CLAUDE_CODE_OAUTH_TOKEN='tok-from-file'");
     expect(y.w.script).not.toContain("service-only");
     expect(y.w.script).not.toContain("service-secret");
+  });
+  test("after a service restart it still has its agentnet home and command", async () => {
+    await sleep.sleepAgent("builder-one", world().deps);
+    sleep._reset();
+    const y = world(); y.w.sessions.clear(); sleep.useDeps(y.deps);
+    send(); await sleep.settled();
+    expect(y.w.script).toContain(`AGENTNET_HOME='${ROOT}'`);
+    expect(y.w.script).toMatch(/AGENTNET_BIN='[^']*\/bin\/agentnet'/);
   });
   test("a start that dies is a lost agent: its mail waits for a respawn", async () => {
     await asleep({ paneDead: true });

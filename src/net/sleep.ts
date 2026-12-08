@@ -5,7 +5,7 @@
 // record (no secrets on disk, see fromRecord).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dir } from "../core/config";
+import { dir, ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { inHome } from "../core/paths";
@@ -112,7 +112,7 @@ function fromRecord(id: string, account: string | null): Launch | null {
   if (!r?.argv.length || !r.cwd) return null;
   const argv = r.argv.map((a) => (existsSync(a) ? a : r.files.find((f) => f.orig === a)?.copy ?? a));
   const env: Record<string, string> = Object.fromEntries(BASIC_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
-  Object.assign(env, r.env);
+  Object.assign(env, r.env, { AGENTNET_HOME: ROOT, AGENTNET_BIN: join(import.meta.dir, "..", "..", "bin", "agentnet") }); // not in the record; the manual tells agents to run $AGENTNET_BIN
   const path = savedPath(id);
   if (path) env.PATH = path;
   const acc = r.env.CLAUDE_CONFIG_DIR ? accountFile(account) : null;

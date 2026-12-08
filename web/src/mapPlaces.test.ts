@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Spot } from "./mapPlaces";
 import type { Place } from "./mapLayout";
 
 (globalThis as { location?: unknown }).location ??= new URL("http://localhost/"); // ui/api.ts reads it at import
-const { bounds, dockDrop, handPlaces } = await import("./mapPlaces");
+const { bounds, dockDrop, dockLinks, handPlaces, unlink } = await import("./mapPlaces");
 
 const p = (x: number, y: number): Place => ({ x, y, w: 320, h: 200, bus: 20, mid: 160, vx: x, vy: y });
 const layout = () => new Map([["root", p(0, 0)], ["a", p(0, 300)], ["b", p(400, 300)]]);
@@ -49,5 +51,33 @@ describe("dock drag", () => {
     expect(dockDrop("in", a, "root")).toBeNull();
     expect(dockDrop("in", a, "a")).toBeNull();
     expect(dockDrop("in", { name: "a", boss: null }, null)).toBeNull();
+  });
+});
+
+describe("the X on a connected dock", () => {
+  const rows = [{ name: "root", boss: null }, { name: "lead", boss: "root" }, { name: "a", boss: "lead" }, { name: "b", boss: "lead" }, { name: "solo", boss: null }, { name: "mid", boss: "a" }];
+  test("only a connected dock has one, and it names the other agent", () => {
+    expect(dockLinks("a", rows)).toEqual({ in: "lead", out: "mid" });
+    expect(dockLinks("solo", rows)).toEqual({ in: null, out: null });
+    expect(dockLinks("mid", rows)).toEqual({ in: "a", out: null });
+  });
+  test("an out dock with more than one line has none: the X would not say which", () => {
+    expect(dockLinks("lead", rows).out).toBeNull();
+  });
+  test("a click removes that one line", () => {
+    expect(unlink("in", "a", dockLinks("a", rows))).toEqual({ agent: "a", boss: null });
+    expect(unlink("out", "a", dockLinks("a", rows))).toEqual({ agent: "mid", boss: null });
+    expect(unlink("in", "solo", dockLinks("solo", rows))).toBeNull();
+  });
+  test("a drag from a connected dock still moves the line", () => {
+    expect(dockDrop("in", { name: "a", boss: "lead" }, "b")).toEqual({ agent: "a", boss: "b" });
+    // the click after a drag is swallowed by the map, so a drag never also removes
+    const map = readFileSync(join(import.meta.dir, "components/AgentnetFiberMap.vue"), "utf8");
+    expect(map).toMatch(/if \(wire\.value\) \{[^\n]*panned = true/);
+    expect(map).toContain('@click.capture="swallow"');
+    const node = readFileSync(join(import.meta.dir, "components/MapNode.vue"), "utf8");
+    expect(node).toContain("Remove connection to ");
+    expect(node).toContain('@click.stop="m.unlink(id, \'in\')"');
+    expect(node).toContain('@click.stop="m.unlink(id, \'out\')"');
   });
 });
