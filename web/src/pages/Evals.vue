@@ -192,7 +192,7 @@ li:first-child>.ev-r{border-radius:16px 16px 0 0}li:last-child>.ev-r:last-child{
 .ev-r .k{flex-wrap:wrap;white-space:normal}
 .ev-id{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ev-meta{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
-.ev-r .s{white-space:normal}
+.ev-r .s{white-space:normal;overflow-wrap:break-word}
 .ev-chev{color:var(--an-sx-soft);transition:transform var(--an-dur-hover)}.ev-r[aria-expanded="true"] .ev-chev{transform:rotate(180deg)}
 .ev-arm{display:none}
 .ev-colh .pg-arm,.ev-r .pg-arm{flex:0 1 236px;width:236px;min-width:150px;flex-wrap:wrap}
@@ -214,7 +214,7 @@ figure circle{fill:var(--an-sel)}
 .ev-tb thead th{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
 .ev-tb tbody tr{border-top:1px solid var(--an-sx-rule)}
 .ev-tb tbody th{font:var(--an-font-sx-kb)}
-.sx-r>span:first-child{min-width:0}
+.ev-l>span:first-child{min-width:0}
 .ev-sv{min-width:220px;text-align:right}
 .ev-l .s{white-space:normal}
 .ev-l .k{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;white-space:normal}
