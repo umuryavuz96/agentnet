@@ -59,7 +59,7 @@ export function joinJob(workId: number, agentId: string, agent: string, jobId: n
 interface Row { work_id: number; agent_id: string; agent: string; job_id: number; how: JoinHow; at: number }
 const rowOf = (r: Row): WorkJob => ({ workId: r.work_id, agentId: r.agent_id, agent: r.agent, jobId: r.job_id, how: r.how, at: r.at });
 export const jobsOfWork = (workId: number): WorkJob[] => { ensureSchema(); return (db().query("SELECT * FROM work_jobs WHERE work_id = ? ORDER BY at, rowid").all(workId) as Row[]).map(rowOf); };
-const worksOfJob = (agentId: string, jobId: number): number[] => { ensureSchema(); return (db().query("SELECT work_id FROM work_jobs WHERE agent_id = ? AND job_id = ?").all(agentId, jobId) as { work_id: number }[]).map((r) => r.work_id); };
+export const worksOfJob = (agentId: string, jobId: number): number[] => { ensureSchema(); return (db().query("SELECT work_id FROM work_jobs WHERE agent_id = ? AND job_id = ?").all(agentId, jobId) as { work_id: number }[]).map((r) => r.work_id); };
 
 /** startJob hook: joins the job just opened, cited first, else inherited from the boss's open job. Returns a warning line or null. */
 export function joinOpenedJob(agentId: string, brief: string, explicit: unknown, by: string, now = Date.now(), jobId?: number): string | null {

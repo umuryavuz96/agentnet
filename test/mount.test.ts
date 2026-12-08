@@ -7,7 +7,7 @@ process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-mount-"));
 const { V1_PATHS, toLegacy } = await import("../src/net/mount");
 const { agentPath } = await import("../src/net/routes");
 
-const sample = (p: string) => p.replace("{id}", /^\/v1\/panel\/works|^\/v1\/panel\/refs\/|^\/v1\/agent\/refs\//.test(p) ? (p.includes("/refs/") ? "abcdefABC123" : "3") : p.startsWith("/v1/agent/tasks") || p.includes("/checks/") || p.includes("/goals/") || p.includes("/items/") || p.includes("/library/") || p.includes("/reviews/") ? "3" : "t-1").replace("{name}", "a-1").replace("{tid}", "3").replace("{n}", "3").replace("{msg}", "3").replace("{op}", p.includes("/suggestions/") ? "yes" : p.includes("/reviews/") ? "post" : p.startsWith("/v1/panel/works") ? "merge" : "start").replace("{pid}", "4").replace("{key}", "4:12").replace("{line}", "a-1");
+const sample = (p: string) => p.replace("{id}", /^\/v1\/panel\/works|^\/v1\/panel\/refs\/|^\/v1\/agent\/refs\//.test(p) ? (p.includes("/refs/") ? "abcdefABC123" : "3") : p.startsWith("/v1/agent/tasks") || p.includes("/checks/") || p.includes("/goals/") || p.includes("/items/") || p.includes("/library/") || p.includes("/reviews/") ? "3" : "t-1").replace("{name}", "a-1").replace("{tid}", "3").replace("{n}", "3").replace("{msg}", "3").replace("{op}", p.includes("/suggestions/") ? "yes" : p.includes("/reviews/") ? "post" : p.startsWith("/v1/panel/works") ? "merge" : "start").replace("{pid}", "4").replace("{key}", "4:12").replace("{line}", "a-1").replace("{side}", "after");
 describe("toLegacy", () => {
   test("every v1 path maps to an agent or panel route", () => {
     for (const p of V1_PATHS.filter((x) => x !== "/v1/health" && !x.startsWith("/v1/pair/"))) {

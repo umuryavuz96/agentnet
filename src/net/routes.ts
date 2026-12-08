@@ -62,6 +62,7 @@ import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } 
 import { bossGoals, goalById, goalFor, goalNum, goalParent, goalRequired, heldGoals, heldView, ownerAsksOn, matchGoal, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
 import { closeBareTickets, goalsView, jobClosed, linkOpenedJob, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, rootReopen, stepGate, syncLinked } from "./ownerAsks";
 import { joinOpenedJob } from "./works/workJobs";
+import { attachShots, fillPairs } from "./works/pairs";
 import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFields } from "./trails";
 import { activateLine, bootSection, eligible, forkLine, pickLine, retireLine, onSpawn, readLine, type Who } from "./lines";
 import { chatGuide } from "./chatGuide";
@@ -627,7 +628,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const sent = (closes && job && !job.legacy ? `${text}\n\n${planSummary(job, snap?.asks ?? [])}` : text) + (up ? `\n\nGoal: G${mine} (under G${up})` : "");
     const asksAtReport = closes && snap ? openAsks(snap) : []; // the report closes them; finish.ts tells their senders
     const out = enqueueMessage(a, to, sent, k, Number(b.reply_to) || null, subjectOf(b.subject, text));
-    if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id, ...(job ? { job: job.id } : {}) }, source: "mcp" }); flush(); scoreJob(a, job?.id); if (job) { jobClosed(a.id, job.id, b.state === "failed" ? "failed" : "done"); if (b.state === "done") closeBareTickets(a.id, job.id); syncLinked(a.id, job.id); } } // the goals this job works on close now, not on the next tick
+    if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id, ...(job ? { job: job.id } : {}) }, source: "mcp" }); flush(); scoreJob(a, job?.id); if (job) { jobClosed(a.id, job.id, b.state === "failed" ? "failed" : "done"); if (b.state === "done") { closeBareTickets(a.id, job.id); fillPairs(a.id, job.id, str(b.result) ?? text); } syncLinked(a.id, job.id); } } // the goals this job works on close now, not on the next tick
     if (closes && job && b.state === "failed" && checksResult(a)) ticketVerifyFailed(a.id, job.id, hierarchyConfig().leads.fix_rounds); // a failed verify: a fix round of the ticket, past fix_rounds stuck
     if (kind === "report" && b.state === "done" && hasNoteFields(b)) noteFor(a, text.split("\n")[0]!.slice(0, 160), b);
     if (kind === "report") { emit({ agent: a.id, type: "Reported", data: { to: to.name, msg_id: out.id }, source: "mcp" }); if (b.state) emit({ agent: a.id, type: "StatusReported", data: { doing: text.slice(0, 120), phase: String(b.state), progress: null, blockedOn: b.state === "blocked" ? text.slice(0, 120) : null }, source: "mcp" }); }
@@ -686,6 +687,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     emit({ agent: a.id, type: "StepClosed", data: { n: step.n, evidence: checked, note: typeof b.note === "string" ? b.note.slice(0, 300) : null }, source: "mcp" }); flush();
     syncLinked(a.id, job.id);
     bindEvidence(a.id, job.id, step.n, project, checked, Date.now(), prepared); // artifacts.ts: proof binds on the job's goals at birth
+    try { attachShots(a.id, job.id, project, checked, str(b.note) ?? str(b.result), a.name); } catch { /* a picture never stops a step */ }
     const note = hasNoteFields(b) ? noteFor(a, step.text, b) : null, missing = checked.filter((e) => e.ok === false);
     return c.json(planOut(a.id, { closed: `${job.id}.${step.n}`, evidence: checked, ...(missing.length ? { warnings: [`not found: ${missing.map((e) => `${e.kind} ${e.value}`).join("; ")}. It is stored as given and shown as not verified.`] } : {}), ...(note ? { note } : {}) }));
   });

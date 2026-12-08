@@ -1385,6 +1385,30 @@ paths:
           description: OK
         "404":
           description: no such work
+  /v1/panel/works/{id}/pictures/{pid}/pair/{side}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: pid
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: side
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: 'panel work picture pair: the before or after picture of a frame (side: before, after)'
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: no such picture
   /v1/panel/works/{id}/pictures/{pid}/compare:
     parameters:
       - name: id
