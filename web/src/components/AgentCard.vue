@@ -162,7 +162,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     </span>
 
     <template v-if="row">
-      <span v-if="hook !== undefined || blockedOn || pl || doing" :class="['fact', { hooked }]" :data-map="hook !== undefined ? '' : undefined">
+      <span v-if="hook !== undefined || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
         <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
         <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fstep fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>
         <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
@@ -277,21 +277,22 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fchip.byp{color:var(--bad);background:color-mix(in srgb,var(--bad) 15%,transparent)}
 .fchip.grew{color:var(--pend);background:color-mix(in srgb,var(--pend) 13%,transparent)}
 .fchip.win{color:var(--on);background:var(--on-bg)}
-/* what it works on: three lines at most, shortened in code (cardParts), so the box never clips; the whole text is in the tooltip and the peek */
+/* what it works on: a step shows whole; any other line is shortened in code (cardParts). The box never clips. */
 .fline{color:color-mix(in srgb,var(--ink) 86%,var(--muted));font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .norow .fline{display:block;color:var(--muted)}
 .fline.bad{color:var(--bad)}
-/* a step text shows up to three lines in full; the clamp only cuts a fourth line */
-.fline.fstep{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
 .s-waiting .fline{color:var(--warn)}
 /* the action line's box. A hook line lies over the card's own line, which stays drawn but unseen, so nothing changes size;
    on the map the box is there without a line too */
 .fact{display:block}
 .fact[data-map]{min-height:20px}
-.fact > .fline:not(.fstep){display:block}
+.fact > .fline{display:block}
+/* a step card keeps room for three lines, so a step change of one to three lines keeps the same box */
+.fact.stepped{min-height:54px}
 .fact.hooked > .fline{visibility:hidden}
 .fact > .hkact{position:absolute;left:0;right:0;top:0}
-.fno{margin-right:6px;font:500 11.5px/18px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
+/* line height 0: the number's own font adds nothing to the line box, so every step line is 18 px */
+.fno{margin-right:6px;font:500 11.5px/0 var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
 .fx{animation:ac-in .3s ease}
 @keyframes ac-in{from{opacity:0}to{opacity:1}}
 /* context: the card's bottom edge fills in the agent's colour (amber from 80%); the figure sits in the bottom corners */

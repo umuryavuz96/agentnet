@@ -124,7 +124,7 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
 </script>
 
 <template>
-  <section ref="root" class="rv-pane rv-dp" :class="{ compact }" :tabindex="compact ? -1 : undefined" :aria-label="`Review: ${card.title}`">
+  <section ref="root" class="rv-pane rv-dp" :class="{ compact }" :tabindex="compact ? -1 : undefined" :aria-label="`Review: ${card.title}`" :aria-describedby="compact && !canSkip ? `rv-noskip-${id}` : undefined">
     <header class="rv-rh">
       <div class="l1">
         <a v-if="card.pr" class="rv-grf" :href="card.pr" target="_blank" rel="noopener noreferrer" :aria-label="`Open pull request ${prLabel}${card.number ? ' #' + card.number : ''}`"><Icon name="git-pull-request" :size="13" />{{ prLabel }}<i v-if="card.number">#{{ card.number }}</i></a>
@@ -276,11 +276,11 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
         <button type="button" class="rv-btn" :disabled="holding || !focusItem" @click="startEdit"><Icon name="pen-line" :size="14" />Edit<span class="rv-kc">E</span></button>
         <button type="button" class="rv-btn" :disabled="holding" @click="startAdd"><Icon name="plus" :size="14" />Add<span class="rv-kc">N</span></button>
         <button type="button" class="rv-btn dng" :disabled="holding" @click="startReject"><Icon name="x" :size="14" />Reject<span class="rv-kc">R</span></button>
-        <button v-if="!compact" type="button" class="rv-btn" :disabled="holding || !canSkip" @click="skip"><Icon name="chevron-right" :size="14" />Skip<span class="rv-kc">S</span></button>
+        <button v-if="!compact" type="button" class="rv-btn" :disabled="holding || !canSkip" :aria-describedby="canSkip ? undefined : `rv-noskip-${id}`" @click="skip"><Icon name="chevron-right" :size="14" />Skip<span class="rv-kc">S</span></button>
         <span v-if="!compact" class="hint"><span class="rv-kc">J</span><span class="rv-kc">K</span>finding<button type="button" class="rv-kc" aria-label="All keys" @click="emit('help')">?</button>all keys</span>
       </template>
     </footer>
-    <p v-if="!canSkip && mode !== 'reject'" class="sr-only">Skip is off: nothing after this review.</p>
+    <p v-if="!canSkip && mode !== 'reject'" :id="`rv-noskip-${id}`" hidden>Skip is off: nothing after this review.</p>
   </section>
 </template>
 

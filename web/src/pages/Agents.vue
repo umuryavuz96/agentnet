@@ -91,7 +91,7 @@ function deepLink() {
 deepLink();
 watch(count, deepLink);
 watch(() => route.value, () => { applied = ""; deepLink(); });
-const setup = ref(/[?&]setup=1/.test(location.hash)), triageSheet = ref(false), tipN = ref(0);
+const setup = ref(/[?&]setup=1/.test(location.hash)), triageSheet = ref(false), tipN = ref(0), tipInset = ref(0);
 // A first run gets the checklist over the map (next/setup); "?setup=1" asks for the old sheet, so the checklist stays shut.
 if (setup.value) closeSetup(true);
 const rootLive = computed(() => rootRow.value?.life === "live");
@@ -172,6 +172,8 @@ onUnmounted(() => { stop(); stopTeams(); stopHooks?.(); });
 // Phone: the panel becomes a bottom sheet on <body> (the page transition transforms this view, which would trap a fixed sheet).
 const mq = matchMedia("(max-width:760px)");
 const phone = ref(mq.matches);
+/** On the map the controls row and the triage tip float over it, so neither takes room from the map's box. */
+const overMap = computed(() => mode.value === "map" && !phone.value);
 const onMq = () => { phone.value = mq.matches; };
 mq.addEventListener("change", onMq);
 onUnmounted(() => mq.removeEventListener("change", onMq));
@@ -257,7 +259,7 @@ const TIP = "Terminal windows on the server Mac";
 <template>
   <ChatDock ref="dock" v-slot="slot" :agent="chatName" :full="chatFull" :inspected="inspected" :details="sel" @show="showChat" @close="closeChat" @full="setChatFull" @details="chatDetails">
   <main class="anv" aria-label="Agents">
-    <header :class="['ph', 'anv-h', { ov: mode === 'map' && !phone }]" :style="{ '--cover': cover + 'px' }">
+    <header :class="['ph', 'anv-h', { ov: overMap }]" :style="{ '--cover': cover + 'px' }">
       <span v-if="net.lastFrameAt > 0" class="pill anv-pill num" :class="net.connected && !staleSince ? 'ok' : 'warn'" role="status">
         {{ !net.connected ? "Reconnecting…" : staleSince ? `Stale since ${time(staleSince)}` : `${liveCount} live` }}
       </span>
@@ -277,13 +279,13 @@ const TIP = "Terminal windows on the server Mac";
     </header>
 
     <CheckSheet />
-    <TriageTip :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" />
+    <TriageTip :class="{ ov: overMap }" :style="{ '--cover': cover + 'px' }" :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" @inset="tipInset = $event" />
     <HookAddSheet :open="triageSheet" template="agentnet-triage" @close="triageSheet = false" @added="triageAdded" />
 
     <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
       <Transition name="mode" mode="out-in">
       <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="ringed" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
-      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
+      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
       <section v-else key="cards" class="grid-wrap" aria-label="Live agents">
         <div class="grp">
           <h2>Director</h2>
@@ -359,6 +361,8 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 /* the map bar sits on the chat header's line: both center 30px below the window top (the page has 16px padding) */
 .anv-h.ov{position:absolute;top:-4px;left:10px;right:calc(78px + var(--cover,0px));z-index:5;margin:0;pointer-events:none}
 .anv-h.ov > *{pointer-events:auto}
+/* the triage tip floats under that row, between the same edges: the server's late answer never resizes the map */
+.anv > .tt.ov{position:absolute;top:40px;left:10px;right:calc(78px + var(--cover,0px));z-index:5}
 /* the map's header band: the chat header's own background (the page's) across the map, 60px like the chat toolbar, so cards pass under it */
 /* the header over the map: a fade the cards pass under, the same as the chat header (owner 10291); solid behind the pill row, no live blur */
 .anv:has(> .anv-h.ov)::before{content:"";position:absolute;z-index:4;top:-16px;left:-16px;right:-20px;height:calc(var(--an-space-toolbar,60px) + 28px);background:linear-gradient(var(--an-bg) 60%,color-mix(in srgb,var(--an-bg) 60%,transparent) 85%,transparent);-webkit-mask-image:linear-gradient(var(--an-shade) 75%,transparent);mask-image:linear-gradient(var(--an-shade) 75%,transparent);pointer-events:none}

@@ -14,7 +14,7 @@ const chars = computed(() => costChars(props.text));
 
 <style scoped>
 .rt{display:inline-flex;font-variant-numeric:tabular-nums;white-space:pre}
-.rc{position:relative;display:inline-block;overflow:hidden;line-height:inherit}
+.rc{position:relative;display:inline-block;clip-path:inset(0);line-height:inherit}
 .rs{visibility:hidden}
 .rv{position:absolute;left:0;top:0}
 .rr-enter-active,.rr-leave-active{transition:opacity .35s cubic-bezier(.23,1,.32,1),transform .35s cubic-bezier(.23,1,.32,1)}
