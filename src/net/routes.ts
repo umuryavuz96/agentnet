@@ -135,7 +135,10 @@ const waiters = new Map<string, Set<() => void>>();
 /** Every stored message, by id, the moment it is queued or held (the stream's `msg` frames come from here, whoever sent it). */
 const msgSubs = new Set<(id: number) => void>();
 export function onMessage(fn: (id: number) => void) { msgSubs.add(fn); return () => msgSubs.delete(fn); }
-const wake = (agent: string) => { for (const w of waiters.get(agent) ?? []) w(); };
+let sleeper: (agent: string) => void = () => {};
+/** Told of every wake of a poll: a sleeping agent has no poll, so sleep.ts starts its process again. */
+export const setSleepWaker = (fn: (agent: string) => void) => { sleeper = fn; };
+const wake = (agent: string) => { sleeper(agent); for (const w of waiters.get(agent) ?? []) w(); };
 setOwnerWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // owner chat via the plugin (ownerPlugin.ts)
 export const wakeByName = (name: string) => { const a = byName(name); if (a) wake(a.id); };
 setMcpWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // the per-session MCP switch (mcpControl.ts)
@@ -417,7 +420,7 @@ const LIVES = ["starting", "live", "stopping", "gone", "failed"];
 /** One compact row of list_agents: what root needs to pick an agent, about 400 bytes. The whole snapshot is get_status. */
 export const agentRow = (s: Snapshot) => {
   const st = activeStep(openJob(s));
-  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.state, ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s) };
+  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.asleepAt ? "asleep" : s.state, ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s) };
 };
 /** get_status without the weight: steps of closed jobs lose their evidence lines (only a count stays), long text is cut. `jobs=all` keeps it all. */
 export const compactStatus = (s: Snapshot, keepAll: boolean) => {
@@ -519,7 +522,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
-    if (isHeld(a.id)) return c.body(null, 204); // the process being restarted says goodbye: the agent stays
+    if (isHeld(a.id) || get(a.id)?.asleepAt) return c.body(null, 204); // the process being restarted or put to sleep says goodbye: the agent stays
     clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false); setSourceCapable(a.name, false);
     emit({ agent: a.id, type: "AgentGone", data: { reason: typeof b.reason === "string" ? b.reason.slice(0, 40) : "exit" }, source: "mod", dedup: goneKey(get(a.id), a.id) }); flush();
     if (isTerminal(a)) retireAgent(a, "exit"); // a terminal session that quit leaves no row behind

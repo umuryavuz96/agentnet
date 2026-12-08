@@ -67,7 +67,7 @@ const dot = computed(() => {
 const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", closed: "closed", failed: "failed", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
 const model = computed(() => r.value?.model?.replace(/^claude-/, "").replace(/-\d+(-\d+)*$/, "") ?? null);
 const modelChip = computed(() => (model.value ? model.value + (r.value?.effort ? " · " + r.value.effort : "") : null));
-const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? r.value.waitingOn ?? r.value.state : r.value.life === "gone" ? "closed" : r.value.life) : ""));
+const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? (r.value.asleepAt ? "asleep" : r.value.waitingOn ?? r.value.state) : r.value.life === "gone" ? "closed" : r.value.life) : ""));
 const stateFor = computed(() => (r.value ? since(r.value.life === "live" ? r.value.stateSince : r.value.lifeSince) : null));
 const ctx = computed(() => ctxView(r.value));
 const ctxPct = computed(() => (ctx.value ? Math.min(100, Math.round(ctx.value.pct)) : 0));

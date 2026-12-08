@@ -63,6 +63,7 @@ import { metricsRoute } from "./net/metrics";
 import { workMetricsRoutes } from "./net/artifacts/metrics";
 import { planeCommentRoutes } from "./net/artifacts/plane";
 import { bootSweep, markOwnSessions } from "./net/sweep";
+import { startSleep } from "./net/sleep";
 import { backfillLaunch } from "./net/launchBackfill";
 
 export function buildApp(): Hono<Env> {
@@ -114,7 +115,7 @@ if (import.meta.main) {
   try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
+  startLiveness(); startSleep(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

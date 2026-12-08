@@ -1,0 +1,311 @@
+// Idle agents sleep (process stopped, session kept) and wake in the same conversation. Scratch AGENTNET_HOME, in-memory
+// store, tmux is a stub: no real session is ever touched here.
+import { beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Tmux } from "./windows";
+
+process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sl-agentnet-"));
+const { Database } = await import("bun:sqlite");
+const { Hono } = await import("hono");
+const { useDatabase, db } = await import("../core/db");
+const { tracing } = await import("../core/http");
+const { dir } = await import("../core/config");
+type Env = import("../core/http").Env;
+const store = await import("./store");
+useDatabase(new Database(":memory:")); store._reset();
+const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
+const sleep = await import("./sleep");
+const hold = await import("./restartHold");
+const lv = await import("./liveness");
+const checks = await import("./checks");
+const { ownerPush, ownerReset } = await import("./ownerPlugin");
+const { accountsDir } = await import("./accounts");
+
+const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); routes.agentnetRoutes(api); app.route("/api/v1", api);
+const call = (token: string, method: string, path: string, body?: unknown) =>
+  app.request(`/api/v1/agentnet${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+
+const MIN = 60_000, LATER = () => Date.now() + 20 * MIN;
+let ids: { id: string; token: string };
+const connect = (id: string) => { store.emit({ agent: id, type: "AgentConnected", data: { session: "sid-1", pid: 500, model: "claude-sonnet-x" }, source: "mod" }); store.flush(); };
+const emit = (type: string, data: Record<string, unknown> = {}) => { store.emit({ agent: ids.id, type, data, source: "hook" }); store.flush(); };
+const snap = () => store.get(ids.id)!;
+const why = () => sleep.neverSleeps("builder-one", 15 * MIN, LATER());
+
+beforeEach(() => {
+  useDatabase(new Database(":memory:")); store._reset(); hold._reset(); lv._reset(); ownerReset(); sleep._reset();
+  routes.createAgent({ name: "root", job: "Director", by: "test" });
+  ids = routes.createAgent({ name: "builder-one", job: "Builder", boss: "root", by: "root" });
+  connect(ids.id);
+});
+
+describe("who may sleep", () => {
+  test("a live spawned agent with nothing to do, idle past the timeout", () => {
+    expect(why()).toBeNull();
+  });
+  test("not before the timeout", () => {
+    expect(sleep.neverSleeps("builder-one", 15 * MIN, Date.now() + 14 * MIN)).toBe("not idle long enough");
+  });
+});
+
+describe("who never sleeps", () => {
+  test("the director, a protected, standing or never-restart row, a member, a terminal session", () => {
+    expect(sleep.neverSleeps("root", MIN, LATER())).toBe("role");
+    for (const [col, v] of [["protected", 1], ["standing", 1], ["scan", 1], ["restart", "never"], ["kind", "member"], ["origin", "terminal"]] as const) {
+      const was = (db().query(`SELECT ${col} AS v FROM agents WHERE id = ?`).get(ids.id) as { v: string | number }).v;
+      db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [v, ids.id]);
+      expect([col, why()]).toEqual([col, "role"]);
+      db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [was, ids.id]);
+    }
+  });
+  test("a turn or a tool that runs", () => {
+    emit("TurnStarted", { turn: "t1" });
+    expect(why()).toBe("working");
+    emit("ToolStarted", { tool: "Bash" });
+    expect(why()).toBe("working");
+  });
+  test("a running background task, however old its last sign of life", () => {
+    emit("BgUpdated", { id: "b1", kind: "shell", state: "running", label: "tests" });
+    expect(sleep.neverSleeps("builder-one", 15 * MIN, Date.now() + 5 * 3600_000)).toBe("background task");
+  });
+  test("a session cron job: it would die with the process", () => {
+    emit("ScheduleUpdated", { id: "c1", cron: "7 * * * *", prompt: "check" });
+    expect(why()).toBe("background task");
+  });
+  test("waiting on the owner: a permission, a blocked report, a pending check, a held stop, an owner prompt", () => {
+    emit("AwaitingInput");
+    expect(why()).toBe("waiting on the owner");
+    emit("TurnEnded"); emit("StatusReported", { blockedOn: "the owner's login" });
+    expect(why()).toBe("waiting on the owner");
+    emit("StatusReported", { doing: "idle" }); emit("TurnEnded");
+    expect(why()).toBeNull();
+    checks.createCheck({ agent: "builder-one", question: "Does it work?", by: "builder-one" });
+    expect(why()).toBe("waiting on the owner");
+    db().run("DELETE FROM checks");
+    emit("OwnerHeld");
+    expect(why()).toBe("waiting on the owner");
+    emit("OwnerReleased");
+    ownerPush("builder-one", { nonce: "n1", text: "hello", at: Date.now() });
+    expect(why()).toBe("waiting on the owner");
+  });
+  test("an open job with open steps", () => {
+    emit("PlanSet", { steps: ["build it"], by: "root" });
+    expect(why()).toBe("open work");
+  });
+  test("unread mail", () => {
+    routes.enqueueMessage(routes.PANEL, routes.byName("builder-one")!, "read me", "info", null);
+    store.flush();
+    expect(why()).toBe("unread messages");
+  });
+  test("an agent that asked to keep a process", () => {
+    db().run("UPDATE agents SET keep_list = ? WHERE id = ?", [JSON.stringify([{ port: 4100, reason: "preview" }]), ids.id]);
+    expect(why()).toBe("keeps a process");
+  });
+  test("one that has no hello yet, is gone, or is asleep already", () => {
+    const other = routes.createAgent({ name: "starter", job: "Builder", boss: "root", by: "root" });
+    expect(sleep.neverSleeps("starter", MIN, LATER())).toBe("not live");
+    expect(other.id).toBeTruthy();
+    emit("AgentSlept");
+    expect(why()).toBe("asleep");
+  });
+});
+
+describe("the setting", () => {
+  test("15 minutes by default; config/sleep.json changes it; 0 turns it off", () => {
+    expect(sleep.sleepIdleMs()).toBe(15 * MIN);
+    mkdirSync(dir("config"), { recursive: true });
+    const file = join(dir("config"), "sleep.json");
+    writeFileSync(file, JSON.stringify({ idle_min: 0.5 }));
+    expect(sleep.sleepIdleMs()).toBe(30_000);
+    writeFileSync(file, JSON.stringify({ idle_min: 0 }));
+    expect(sleep.sleepIdleMs()).toBe(0);
+    writeFileSync(file, "{}");
+  });
+});
+
+// ---------- sleep and wake, over a fake tmux ----------
+function world(o: { dies?: boolean; hello?: boolean; paneDead?: boolean; transcript?: boolean } = {}) {
+  const sessions = new Map<string, number>([["agentnet-builder-one", 500]]);
+  const w = { calls: [] as string[][], starts: 0, script: "", sessions, alive: true, now: Date.now() };
+  const tmux: Tmux = { run: (args) => {
+    if (args[0] === "list-panes") return { code: 0, out: [...sessions].map(([n, p], i) => `${n} %${i} ${p}`).join("\n") };
+    if (args[0] === "has-session") return { code: sessions.has(args[2]!.replace(/^=/, "")) ? 0 : 1, out: "" };
+    w.calls.push(args);
+    const s = (args[args.indexOf("-t") + 1] ?? "").replace(/^=|:$/g, "");
+    if (args[0] === "kill-session") { sessions.delete(s); if (o.dies !== false) w.alive = false; return { code: 0, out: "" }; }
+    if (args[0] === "new-session") {
+      w.starts++; sessions.set(args[args.indexOf("-s") + 1]!, 900);
+      const file = /sh '([^']+)'$/.exec(args[args.indexOf("-c", args.indexOf("sh")) + 1] ?? "")?.[1];
+      if (file && existsSync(file)) w.script = readFileSync(file, "utf8");
+      return { code: 0, out: "" };
+    }
+    if (args[0] === "display-message") return { code: 0, out: o.paneDead ? "1 1\n" : "0 \n" };
+    return { code: 0, out: "" };
+  } };
+  const deps = {
+    tmux, ppid: () => null, alive: () => w.alive, force: () => {}, now: () => w.now,
+    proc: () => ({ argv: ["claude", "--model", "sonnet", "-n", "builder-one", "You are builder-one. Start the job now."], env: { AGENTNET_AGENT: "builder-one", AGENTNET_TOKEN_FILE: "/h/token", MY_API_KEY: "s3cr3t-value" } }),
+    cwd: () => "/work/project", transcript: () => o.transcript !== false,
+    sleep: async (ms: number) => {
+      w.now += ms;
+      if (o.hello !== false && w.starts && !o.paneDead) await call(ids.token, "POST", "/hello", { session: "sid-1", pid: 900, model: "claude-sonnet-x" });
+    },
+  };
+  return { w, deps };
+}
+const send = (text = "wake up") => { const r = routes.enqueueMessage(routes.PANEL, routes.byName("builder-one")!, text, "info", null); store.flush(); return r; };
+
+describe("sleep", () => {
+  test("stops the process, keeps the agent live and its session, and reads asleep", async () => {
+    const { w, deps } = world();
+    const r = await sleep.sleepAgent("builder-one", deps);
+    expect(r).toEqual({ ok: true });
+    expect(w.calls.filter((c) => c[0] === "kill-session")).toEqual([["kill-session", "-t", "=agentnet-builder-one"]]);
+    expect(w.starts).toBe(0);
+    expect(snap().life).toBe("live");
+    expect(snap().asleepAt).toBeGreaterThan(0);
+    expect(snap().session).toBe("sid-1");
+    expect(snap().pid).toBeNull();
+    expect(routes.agentRow(snap()).state).toBe("asleep");
+    expect(hold.isHeld(ids.id)).toBe(false);
+  });
+  test("the sweep leaves a sleeping agent alone, and its late goodbye too", async () => {
+    const { w, deps } = world();
+    await sleep.sleepAgent("builder-one", deps);
+    await call(ids.token, "POST", "/bye", { reason: "exit" });
+    lv.sweep(Date.now() + 5 * MIN, () => false, { run: () => ({ code: 0, out: "" }) });
+    store.flush();
+    expect(snap().life).toBe("live");
+    expect(snap().asleepAt).toBeGreaterThan(0);
+    expect(w.starts).toBe(0);
+  });
+  test("a process that does not stop is not called asleep", async () => {
+    const { deps } = world({ dies: false });
+    const r = await sleep.sleepAgent("builder-one", deps);
+    expect(r.ok).toBe(false);
+    expect(snap().asleepAt ?? null).toBeNull();
+  });
+  test("without a saved conversation nothing is stopped", async () => {
+    const { w, deps } = world({ transcript: false });
+    expect((await sleep.sleepAgent("builder-one", deps)).ok).toBe(false);
+    expect(w.calls.some((c) => c[0] === "kill-session")).toBe(false);
+  });
+  test("the launch record keeps no secret", async () => {
+    const { deps } = world();
+    await sleep.sleepAgent("builder-one", deps);
+    const row = db().query("SELECT * FROM agent_launch WHERE agent_id = ?").get(ids.id);
+    expect(JSON.stringify(row)).not.toContain("s3cr3t-value");
+    expect(JSON.stringify(row)).toContain("sid-1");
+  });
+  test("a message that lands while it stops wakes it at once", async () => {
+    const { w, deps } = world();
+    sleep.useDeps(deps);
+    const slow = { ...deps, alive: () => { if (!w.alive && !w.starts) send(); return w.alive; } };
+    await sleep.sleepAgent("builder-one", slow);
+    await sleep.settled();
+    expect(w.starts).toBe(1);
+  });
+});
+
+describe("wake", () => {
+  const asleep = async (o: Parameters<typeof world>[0] = {}) => {
+    const x = world(o);
+    await sleep.sleepAgent("builder-one", x.deps);
+    sleep.useDeps(x.deps);
+    return x;
+  };
+  test("a message resumes the SAME session and is then handed to the agent", async () => {
+    const { w } = await asleep();
+    const sent = send("the build is red");
+    expect(sent.state).toBe("queued");
+    await sleep.settled();
+    expect(w.starts).toBe(1);
+    expect(w.script).toContain("'--resume' 'sid-1'");
+    expect(w.script).toContain("MY_API_KEY"); // the same environment as before, from memory
+    expect(w.script).not.toContain("Start the job now");
+    expect(snap().asleepAt ?? null).toBeNull();
+    expect(snap().pid).toBe(900);
+    const poll = await (await call(ids.token, "GET", "/poll?wait=0")).json() as { messages: { id: number }[] };
+    expect(poll.messages.map((m) => m.id)).toEqual([sent.id!]);
+  });
+  test("the owner's chat words wake it", async () => {
+    const { w } = await asleep();
+    ownerPush("builder-one", { nonce: "n2", text: "are you there?", at: Date.now() });
+    await sleep.settled();
+    expect(w.starts).toBe(1);
+  });
+  test("two messages start one process", async () => {
+    const { w } = await asleep();
+    send("one"); send("two");
+    await sleep.settled();
+    expect(w.starts).toBe(1);
+  });
+  test("nothing to read: it stays asleep", async () => {
+    const { w } = await asleep();
+    routes.wakeByName("builder-one"); // a poll waker with no mail behind it
+    await sleep.settled();
+    expect(w.starts).toBe(0);
+  });
+  test("after a service restart it wakes from the launch record", async () => {
+    const { w } = await asleep();
+    sleep._reset(); sleep.useDeps(world().deps); // memory is gone
+    const y = world(); y.w.alive = false; y.w.sessions.clear(); sleep.useDeps(y.deps);
+    db().run("INSERT INTO messages (from_agent, to_agent, body, kind, created_at, state) VALUES ('@panel', ?, 'hi', 'info', ?, 'queued')", [ids.id, Date.now()]);
+    sleep.tick(Date.now());
+    await sleep.settled();
+    expect(y.w.starts).toBe(1);
+    expect(y.w.script).toContain("'--resume' 'sid-1'");
+    expect(w.starts).toBe(0);
+  });
+  test("after a service restart: the agent's PATH, its account's token read from the file, none of the service's own settings", async () => {
+    db().run("UPDATE agents SET account = 'sleeptest' WHERE id = ?", [ids.id]);
+    const acc = join(accountsDir(), "sleeptest");
+    mkdirSync(acc, { recursive: true }); writeFileSync(join(acc, "oauth-token"), "tok-from-file\n");
+    const x = world();
+    const proc = () => ({ argv: ["claude", "-n", "builder-one"], env: { PATH: "/guard/bin:/usr/bin", CLAUDE_CONFIG_DIR: "/h/cfg", CLAUDE_CODE_OAUTH_TOKEN: "tok-from-file" } });
+    await sleep.sleepAgent("builder-one", { ...x.deps, proc });
+    sleep._reset();
+    const y = world(); y.w.sessions.clear(); sleep.useDeps(y.deps);
+    process.env.AGENTNET_SLEEP_PROBE = "service-only"; process.env.SLEEP_PROBE_KEY = "service-secret";
+    send(); await sleep.settled();
+    delete process.env.AGENTNET_SLEEP_PROBE; delete process.env.SLEEP_PROBE_KEY; rmSync(acc, { recursive: true });
+    expect(y.w.script).toContain("PATH='/guard/bin:/usr/bin'");
+    expect(y.w.script).toContain("CLAUDE_CODE_OAUTH_TOKEN='tok-from-file'");
+    expect(y.w.script).not.toContain("service-only");
+    expect(y.w.script).not.toContain("service-secret");
+  });
+  test("a start that dies is a lost agent: its mail waits for a respawn", async () => {
+    await asleep({ paneDead: true });
+    const sent = send();
+    await sleep.settled();
+    expect(snap().life).toBe("gone");
+    expect(snap().asleepAt ?? null).toBeNull();
+    expect((db().query("SELECT state FROM messages WHERE id = ?").get(sent.id!) as { state: string }).state).toBe("held");
+  });
+});
+
+describe("closing a sleeper", () => {
+  test("a despawned sleeping agent is gone, not asleep, and nothing starts it", async () => {
+    const x = world(); sleep.useDeps(x.deps);
+    await sleep.sleepAgent("builder-one", x.deps);
+    routes.retireAgent(routes.byName("builder-one")!, "despawn");
+    store.flush(); await sleep.settled();
+    expect(snap().life).toBe("gone");
+    expect(snap().asleepAt ?? null).toBeNull();
+    expect(x.w.starts).toBe(0);
+  });
+});
+
+describe("the tick", () => {
+  test("puts an eligible agent to sleep, and leaves a busy one", async () => {
+    const x = world(); sleep.useDeps(x.deps);
+    emit("TurnStarted", { turn: "t1" });
+    sleep.tick(LATER()); await sleep.settled();
+    expect(x.w.calls.some((c) => c[0] === "kill-session")).toBe(false);
+    emit("TurnEnded");
+    sleep.tick(LATER()); await sleep.settled();
+    expect(snap().asleepAt).toBeGreaterThan(0);
+  });
+});

@@ -55,6 +55,8 @@ export interface AgentRow {
   doing: string | null; seq: number; progressPct?: number | null;
   /** What "done" looks like for this agent (the outcome, not the job); absent on agents spawned before the rule. */
   goal?: string | null;
+  /** Asleep since (server sleep.ts): the agent is live, no process runs, a message wakes it in the same conversation. */
+  asleepAt?: number | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
   /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
   plugin?: string | null; pluginStale?: boolean;

@@ -78,7 +78,7 @@ export function sweep(now = Date.now(), check: (pid: number) => boolean = alive,
   const ls = tmux ? tmux.run(LIST_SESSIONS) : null;
   const sessions = ls && ls.code === 0 ? new Set(ls.out.split("\n").map((l) => l.trim()).filter(Boolean)) : ls && ls.code !== 127 ? new Set<string>() : null; // no tmux server = no sessions; no tmux binary = unknown
   for (const s of live()) {
-    if (isHeld(s.id)) continue; // agentnet is restarting it: no process for a moment is expected
+    if (isHeld(s.id) || s.asleepAt) continue; // agentnet is restarting it, or it sleeps: no process is expected
     if (attached && s.life === "live") { const home = homeSession(s), open = !!home && attached.has(home); if (open !== (s.window?.open ?? false) || s.window === null) { emit({ agent: s.id, type: "WindowChanged", data: { open }, source: "service", ts: now }); n++; } }
     if (lostCheck(s, sessions, { polling: isPolling(s.id), same: () => (s.pid ? sameProcess(s.pid, s.connectedAt, check, start) : false) })) {
       holdUnread(s.id, now);

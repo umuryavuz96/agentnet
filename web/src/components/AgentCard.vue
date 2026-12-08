@@ -60,7 +60,7 @@ const st = computed<St>(() => {
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || WORD[st.value]);
+const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (st.value === "idle" && props.row?.asleepAt ? "Asleep" : WORD[st.value]));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });

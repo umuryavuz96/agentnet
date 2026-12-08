@@ -125,6 +125,8 @@ export interface Snapshot {
   spawnedAt: number; session: string | null; pid: number | null; version: string | null; /** The agentnet plugin version this session loaded (hello); null = it predates the report, so it is old. */ plugin?: string | null; connectedAt: number | null;
   life: Life; lifeSince: number; goneReason: string | null;
   state: Activity; stateSince: number;
+  /** Asleep since (sleep.ts): `life` stays live, no process runs, a message resumes the same conversation. */
+  asleepAt?: number | null;
   /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
   ownerHoldAt?: number | null;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
@@ -200,7 +202,10 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     n.reported = rep;
   }
   switch (e.type) {
+    case "AgentSlept": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; n.pid = null; n.asleepAt = at; state("idle"); break;
+    case "AgentWoke": n.asleepAt = null; break;
     case "AgentConnected": {
+      if (s.asleepAt) n.asleepAt = null;
       const pid = num(d.pid);
       if (s.pid && pid && pid !== s.pid) n.bg = endSession(n.bg, at); // a new process: what the old one ran is not watched any more
       else if (pid && pid === s.pid) n.bg = n.bg?.map(({ lost, ...b }) => (lost ? { ...b, state: "running", endedAt: null } : b)); // gone in error: the same process is back
@@ -208,7 +213,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     }
     case "AgentStopping": life("stopping"); break;
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
-    case "AgentGone": n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
+    case "AgentGone": if (s.asleepAt) n.asleepAt = null; n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
     case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; break;
     case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; n.model = str(d.model) ?? n.model; state("working"); break;
     case "ToolStarted": n.action = { tool: String(d.tool), target: str(d.target), at }; if (n.turn) n.turn.tools++; if (!n.reported?.blockedOn) state("working"); break;
