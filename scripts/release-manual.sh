@@ -37,7 +37,7 @@ trap 'rm -rf "$W"' EXIT
 export AGENTNET_SWEEP=0
 
 step "clean clone of $REPO main"
-git clone -q "https://github.com/$REPO.git" "$W/src"
+git clone -q --branch main "https://github.com/$REPO.git" "$W/src" # the default branch is develop
 cd "$W/src"
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
