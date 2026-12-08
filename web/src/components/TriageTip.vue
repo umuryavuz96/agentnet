@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from "vue
 import Icon from "../ui/Icon.vue";
 import { api } from "../ui/api";
 import { bannerClearance } from "../ui/banners";
-import { bannerBox } from "../ui/useBanners";
+import { bannerBox, keptBox } from "../ui/useBanners";
 
 const props = defineProps<{ director: boolean; refresh: number }>();
 const emit = defineEmits<{ add: []; /** how far down the shown tip reaches from its own place, 0 when it is shut */ inset: [px: number] }>();
@@ -24,31 +24,49 @@ const show = computed(() => !!kind.value && !hidden.value[kind.value]);
 const last = ref<"add" | "key">("add"); // keeps the text while the tip closes
 watch(kind, (k) => { if (k) last.value = k; }, { immediate: true });
 // the card keeps its full height while the row is shut, so the height is known in the same turn the tip opens
-const card = ref<HTMLElement | null>(null), height = ref(0);
-let ro: ResizeObserver | undefined;
-onMounted(() => { ro = new ResizeObserver(() => { height.value = card.value?.offsetHeight ?? 0; }); ro.observe(card.value!); });
-onBeforeUnmount(() => ro?.disconnect());
-// the window's banner stack draws over the top: the tip moves below it, and back when it goes
-const root = ref<HTMLElement | null>(null), shift = ref(0);
-// margin-top glides only after an open has ended: an opening tip takes its place under the stack at once, never through it
-const settled = ref(false);
-function rowEnded(e: TransitionEvent) { if (e.target === e.currentTarget && e.propertyName === "grid-template-rows") settled.value = show.value; }
-function clearBanners() {
-  const el = root.value;
-  if (!el) return;
-  const r = el.getBoundingClientRect();
-  // its own place, without the shift it has now (also in the middle of the move)
-  shift.value = show.value ? bannerClearance(bannerBox.value, { left: r.left, right: r.right, top: r.top - parseFloat(getComputedStyle(el).marginTop) }) : 0;
+const root = ref<HTMLElement | null>(null), card = ref<HTMLElement | null>(null), height = ref(0), shift = ref(0);
+// its own place, without the shift it has now (also in the middle of the close)
+function place() {
+  const el = root.value!, r = el.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top - parseFloat(getComputedStyle(el).marginTop) };
 }
-watch([bannerBox, show], clearBanners, { flush: "post" });
-onMounted(clearBanners); onUpdated(clearBanners); // a page that moves or narrows the tip re-renders it
+// the close of the row still runs (none with reduced motion)
+const closing = () => !!root.value?.getAnimations().some((a) => (a as CSSTransition).transitionProperty === "grid-template-rows");
+// the box the open tip takes, so a banner that comes later goes under it. A closing tip holds it until its row is shut,
+// so no banner moves through it.
+function keep() {
+  if (!show.value) { if (!closing()) keptBox.value = null; return; }
+  const h = card.value?.offsetHeight;
+  if (!root.value || !h) { keptBox.value = null; return; }
+  const p = place(), top = p.top + shift.value;
+  keptBox.value = { left: p.left, right: p.right, top, bottom: top + h, rise };
+}
+// the stack says that no banner is above the tip any more: back to its own top, at once
+function rise() { if (shift.value) { shift.value = 0; keep(); } }
+// The tip takes its place when it opens: under a banner that is there first. A later banner does not move it; it only
+// moves up, when the banners above it are gone.
+function settle() {
+  if (!root.value) return;
+  shift.value = show.value ? bannerClearance(bannerBox.value, place()) : 0;
+  keep();
+}
+watch(show, settle, { flush: "post" });
+let ro: ResizeObserver | undefined;
+onMounted(() => { ro = new ResizeObserver(() => { height.value = card.value?.offsetHeight ?? 0; keep(); }); ro.observe(card.value!); settle(); });
+onUpdated(keep); // a page that moves or narrows the tip re-renders it
+// On a page change Vue unmounts at once, but the old page still fades: the box is free when the tip leaves the DOM.
+onBeforeUnmount(() => {
+  ro?.disconnect();
+  const el = root.value, mine = keptBox.value;
+  const free = () => { if (el?.isConnected) requestAnimationFrame(free); else if (keptBox.value === mine) keptBox.value = null; };
+  free();
+});
 watch(() => (show.value ? height.value + shift.value : 0), (px) => emit("inset", px));
 function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]: true }; try { localStorage.setItem(KEY[k], "1"); } catch { /* not remembered */ } }
 </script>
 
 <template>
-  <div class="tt" ref="root" :class="{ open: show, settled }" :style="{ marginTop: shift + 'px' }" :inert="!show || undefined"
-    @transitionend="rowEnded">
+  <div class="tt" ref="root" :class="{ open: show }" :style="{ marginTop: shift + 'px' }" :inert="!show || undefined" @transitionend.self="keep">
     <div class="tt-in">
       <section ref="card" class="tt-c" role="status" aria-label="Prompt triage">
         <Icon name="sparkles" :size="16" class="tt-i" />
@@ -66,7 +84,6 @@ function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]
 <style scoped>
 .tt{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
 .tt.open{grid-template-rows:1fr;opacity:1}
-.tt.settled{transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),margin-top .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
 .tt:not(.open){visibility:hidden;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),margin-top .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease),visibility 0s .3s}
 /* the opening reveal clips with clip-path, so the open tip never has an overflow box: its text wraps in full once the row has grown.
    Closed (row 0, hidden) keeps overflow:hidden so the folded text adds no scroll area. */
@@ -82,5 +99,5 @@ function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]
 .tt-g{border:1px solid var(--line);background:transparent;color:var(--ink)}
 .tt-b button:focus-visible,.tt-c a:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 @media (max-width:520px){.tt-b{width:100%}.tt-b button{flex:1;min-height:44px}}
-@media (prefers-reduced-motion:reduce){.tt{transition:none}}
+@media (prefers-reduced-motion:reduce){.tt,.tt:not(.open){transition:none}}
 </style>

@@ -2,15 +2,18 @@
 // The window's one banner stack (banners.ts): connection lost or back, the director restarting, sessions on an old
 // plugin, a new app version. Mounted once per window by the new screens (NextApp.vue) and the old ones (App.vue); a
 // chat window has its own. Draws over the top of the window under the title bar, above the page, the chat and the
-// split, so the page does not reflow. It publishes its box (bannerBox), so a note it would cover can move below it.
+// split, so the page does not reflow. It publishes its box (bannerBox), so a note that opens later goes below it. A
+// banner that comes after an open note (keptBox) goes below the note. When a banner or the note leaves, the stack is
+// placed again (restack). Banners draw in arrival order.
 // Fades only; reduced motion drops that too.
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
-import type { BannerKind } from "./banners";
-import { bannerBox, dismiss, useBanners } from "./useBanners";
+import { arrivalOrder, dropBanner, restack, type Banner, type BannerKind } from "./banners";
+import { bannerBox, dismiss, keptBox, useBanners } from "./useBanners";
 
 const props = defineProps<{ hide?: readonly BannerKind[] }>();
 const { banners, act } = useBanners(() => props.hide ?? []);
+const drawn = computed<Banner[]>((shown) => arrivalOrder(shown ?? [], banners.value));
 const open = ref<string | null>(null);
 const ICON = { warn: "triangle-alert", info: "loader", ok: "circle-check" } as const;
 
@@ -19,6 +22,11 @@ function measure() {
   const r = stack.value?.getBoundingClientRect();
   bannerBox.value = r?.height ? { left: r.left, right: r.right, bottom: r.bottom } : null;
 }
+// Both run before the paint. A banner on screen never moves down: dropBanner only holds a new one off a kept box.
+// The box is also published at once, so a note that opens in the same turn already sees the banner.
+function entered(el: Element) { dropBanner(keptBox.value, el as HTMLElement); measure(); }
+function settle() { restack([...(stack.value?.querySelectorAll<HTMLElement>(".bn") ?? [])], () => keptBox.value); measure(); }
+watch(() => !keptBox.value, (gone) => { if (gone) settle(); });
 let ro: ResizeObserver | undefined;
 // the size changes when a banner comes or goes; a window resize also moves the centred stack
 onMounted(() => { ro = new ResizeObserver(measure); ro.observe(stack.value!); addEventListener("resize", measure); });
@@ -27,8 +35,8 @@ onBeforeUnmount(() => { ro?.disconnect(); removeEventListener("resize", measure)
 
 <template>
   <div ref="stack" class="bs" aria-label="Notices">
-    <TransitionGroup name="bn">
-      <div v-for="b in banners" :key="b.kind" class="bn" :class="b.tone" :data-kind="b.kind" role="status">
+    <TransitionGroup name="bn" @enter="entered" @after-leave="settle">
+      <div v-for="b in drawn" :key="b.kind" class="bn" :class="b.tone" :data-kind="b.kind" role="status">
         <Icon :name="ICON[b.tone]" :size="16" />
         <div class="tx">
           <button v-if="b.details?.length" type="button" class="hd" :aria-expanded="open === b.key" @click="open = open === b.key ? null : b.key"><b>{{ b.title }}</b></button>
