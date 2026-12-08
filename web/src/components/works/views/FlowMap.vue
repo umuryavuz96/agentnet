@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import Icon from "../../../ui/Icon.vue";
 import { url } from "../../../ui/api";
 import MixBar from "../MixBar.vue";
+import FramePrint from "../FramePrint.vue";
 import { loadElk, type Placed } from "./graphLayout";
 import { fitZoom, flowModel, headOf, layFlow, openZoom, pathOf, startAt, zoomStep, type FlowArrow, type FlowNode } from "../../../works/flowMap";
 import { two, type FrameSummary } from "../../../works/pictures";
@@ -56,7 +57,6 @@ const links = computed(() => {
 const at = (n: { x: number; y: number; w: number }) => { const w = Math.max(96, n.w); return { left: `${n.x + (n.w - w) / 2}px`, top: `${n.y}px`, width: `${w}px` }; };
 const pct = (f: FrameSummary) => (f.percent === null ? "not yet" : `${f.percent} %`);
 const src = (u: string) => url(u.replace(/^\//, ""));
-const mark = (m: { x: number; y: number; w: number; h: number }, s: { w: number; h: number }) => ({ left: `${(100 * m.x) / s.w}%`, top: `${(100 * m.y) / s.h}%`, width: `${(100 * m.w) / s.w}%`, height: `${(100 * m.h) / s.h}%` });
 const summary = computed(() => `Frames of this work as a flow, ${model.value.nodes.filter((n) => n.frame).length} frames, ${model.value.edges.length} links`);
 </script>
 
@@ -79,10 +79,7 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
               :aria-label="`${two(number.get(n.frame.id)!)} ${n.name}: ${pct(n.frame)}`" :title="n.name"
               @click="emit('open', n.frame.id)" @pointerenter="over = n.id" @pointerleave="over = null" @focus="over = n.id" @blur="over = null"
             >
-              <span class="flm-th" :style="{ width: `${n.pw}px`, height: `${n.ph}px` }" aria-hidden="true">
-                <img :src="src(n.frame.thumbUrl)" alt="" decoding="async" />
-                <i v-for="(m, i) in n.frame.marks" :key="i" :style="mark(m, n.frame.size)" />
-              </span>
+              <FramePrint class="flm-th" :style="{ width: `${n.pw}px`, height: `${n.ph}px` }" :src="src(n.frame.thumbUrl)" :size="n.frame.size" :marks="n.frame.marks" />
               <b>{{ n.name }}</b>
               <span class="flm-sub">{{ two(number.get(n.frame.id)!) }} · {{ pct(n.frame) }}</span>
               <MixBar :counts="n.frame.counts" thin class="flm-bar" />
@@ -126,14 +123,12 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
 .flm-nd{position:absolute;display:flex;flex-direction:column;align-items:center;gap:4px;margin:0;padding:0;border:0;border-radius:7px;background:none;color:var(--ink);font:inherit;text-align:center}
 button.flm-nd{cursor:pointer}
 button.flm-nd:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
-.flm-th{position:relative;display:block;flex:none;margin-bottom:1px;border-radius:4px;overflow:hidden;background:color-mix(in srgb,var(--ink) 8%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)}
-.flm-th img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover}
-.flm-th i{position:absolute;box-sizing:border-box;border:1px solid rgb(122 127 139 / .85);border-radius:1.5px}
+.flm-th{position:relative;display:block;flex:none;margin-bottom:1px}
 .flm-nd.hv .flm-th{box-shadow:0 0 0 2px var(--ink)}
 .flm-nd b{max-width:100%;font:600 11px/15px var(--body);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .flm-sub{font:500 11px/14px var(--mono);color:var(--muted)}
 .flm-bar{width:52px}
-.flm-nd.gh .flm-th{background:none;box-shadow:none;outline:1px dashed color-mix(in srgb,var(--ink) 50%,transparent);outline-offset:-1px}
+.flm-nd.gh .flm-th{border-radius:4px;outline:1px dashed color-mix(in srgb,var(--ink) 50%,transparent);outline-offset:-1px}
 .flm-nd.gh b{color:var(--muted)}
 .flm-key{position:absolute;left:10px;bottom:48px;display:flex;flex-direction:column;gap:5px;font:400 12px/16px var(--body);color:var(--muted);white-space:nowrap;pointer-events:none}
 .flm-key span{display:flex;align-items:center;gap:8px}

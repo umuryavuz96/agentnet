@@ -90,4 +90,11 @@ describe("picture routes", () => {
     o = await (await send(url, "POST", { track: [two], state: "removed" })).json() as O;
     expect(o.flows).toEqual([]);
   });
+  test("each mark of a small print carries its state; nothing is compared yet", async () => {
+    const w = createWork("Marks", null);
+    await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node: "12:1" } }, sourceIO(designSource), { track: true });
+    const o = await (await get(`/agentnet-panel/works/${w.id}/pictures`)).json() as { frames: { marks: { state: string }[]; counts: { unchecked: number } }[] };
+    const f = o.frames[0]!;
+    expect(f.marks.map((m) => m.state)).toEqual(Array(f.counts.unchecked).fill("unchecked"));
+  });
 });

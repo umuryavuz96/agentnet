@@ -69,11 +69,33 @@ test("a box ref carries picture, key, node, rect on its own version; a crop ref 
 });
 
 test("tiles: the mix keeps its order and drops empty parts; the hero shows a per cent only after a compare", async () => {
-  const { mixOf, heroOf, printLine } = await import("./pictures");
+  const { mixOf, heroOf } = await import("./pictures");
   expect(mixOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }).map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not compared"]);
   expect(mixOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }).map((p) => p.key)).toEqual(["unchecked"]);
   expect(heroOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }, null)).toEqual({ big: "14", line: "elements, not compared yet", tone: null });
   expect(heroOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }, 52)).toEqual({ big: "52%", line: "26 of 50 elements", tone: "green" });
-  expect(printLine({ percent: null, membership: { state: "suggested", by: "source", reason: null }, changedCount: 0 })).toBe("suggested");
-  expect(printLine({ percent: 64, membership: { state: "tracked", by: "agent", reason: null }, changedCount: 0 })).toBe("64%");
+});
+
+const tally = (match: number, differ: number, missing: number, unchecked: number, state = "tracked") =>
+  ({ counts: { match, differ, missing, unchecked, extra: 0, ignored: 3 }, membership: { state: state as "tracked", by: "agent", reason: null } });
+
+test("a page's sum counts elements of its tracked frames, never an average of per cents", async () => {
+  const { pageSum } = await import("./pictures");
+  // the board's "Sign in" page: 64, 0, 67 and 75 per cent average 52, the elements say 21 of 34
+  expect(pageSum([tally(9, 3, 2, 0), tally(0, 0, 3, 0), tally(6, 2, 1, 0), tally(6, 1, 1, 0)])).toEqual({ match: 21, all: 34 });
+  // the board's "Errors" page: a suggested frame adds nothing, a frame nobody compared adds its elements
+  expect(pageSum([tally(0, 0, 0, 9), tally(5, 1, 1, 0), tally(0, 0, 0, 4, "suggested")])).toEqual({ match: 5, all: 16 });
+});
+
+test("the note under a print: design changed, no app screen yet, linked from NN", async () => {
+  const { noteOf } = await import("./pictures");
+  const f = { id: 7, membership: { state: "tracked" as const, by: "agent", reason: null }, changedCount: 0, percent: null, appScreen: null, boxOrigin: "tree" as const };
+  const flows = [{ from: 5, to: 7 }], number = new Map([[5, 5], [7, 7]]);
+  expect(noteOf(f, flows, number)).toEqual({ text: "no app screen yet", warn: false });
+  expect(noteOf({ ...f, changedCount: 2 }, flows, number)).toEqual({ text: "design changed", warn: true });
+  expect(noteOf({ ...f, percent: 64 }, flows, number)).toBeNull();
+  expect(noteOf({ ...f, boxOrigin: "vision" }, flows, number)).toBeNull(); // a screenshot has no design to wait on
+  const sug = { ...f, membership: { state: "suggested" as const, by: "source", reason: null } };
+  expect(noteOf(sug, flows, number)).toEqual({ text: "linked from 05", warn: false });
+  expect(noteOf(sug, [], number)).toBeNull();
 });

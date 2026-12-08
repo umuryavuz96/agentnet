@@ -17,11 +17,14 @@ export interface Picture { id: number; workId: number; source: string; sourceId:
 export interface Version { id: string; pictureId: number; at: number; sourceVersion: string | null; w: number; h: number; file: string | null; treeFile: string | null; boxOrigin: BoxOrigin }
 export interface Counts { match: number; differ: number; missing: number; unchecked: number; extra: number; ignored: number }
 
+/** What the app did with one element: it matches, it differs, it is not built, or nobody compared it yet. */
+export type MarkState = "match" | "differ" | "missing" | "unchecked";
+export type Mark = Rect & { state: MarkState };
 export interface FrameSummary {
   id: number; sourceId: string; name: string; page: Page | null; order: number; size: { w: number; h: number }; thumbUrl: string; stripUrl: string; imageUrl: string;
   version: { id: string; at: number }; compared: null; stale: boolean; changedCount: number; counts: Counts; percent: number | null;
   membership: { state: Membership; by: string; reason: string | null }; appScreen: null; boxOrigin: Version["boxOrigin"]; links: never[];
-  /** the boxes not left out, in picture pixels: the marks of a small print */ marks: Rect[];
+  /** the boxes not left out, in picture pixels: the marks of a small print */ marks: Mark[];
 }
 /** An arrow of the app flow: picture ids of two frames, and the tapped box of the `from` frame in its newest version's pixels.
  *  `to` is null for a place outside the work; `toName` names it. */

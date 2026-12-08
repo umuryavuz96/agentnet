@@ -1,18 +1,19 @@
 <script setup lang="ts">
 // The Design tab in tiles (design page 10, S15). Two levels: a hero tile (per cent and the compare mix of the tracked frames, or
-// their element count before any compare), then one tile per page of the design file with a print per frame; then one frame
+// their element count before any compare), then the frames by page of the design file (PagesMap); then one frame
 // with its boxes (PictureFrame, S16 and S17). A work with one frame opens on it. A link to a page suggests its frames and waits
 // for "Track all" or "Pick". A screenshot pasted here (or added) becomes a frame marked from its pixels. An agent adds frames
 // with work_draft link. No per cent before a compare. The level switch is an opacity crossfade. A work with links (design.flows)
-// gets a bar over the frames: Pages (the page tiles) or Flow (FlowMap), add frames, and read the design again.
+// gets a bar over the frames: Pages (PagesMap) or Flow (FlowMap), add frames, and read the design again.
 import { computed, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
-import { elementsLine, elementsOf, groupFrames, heroOf, openLevel, pendingSuggestion, printLine, two, type FrameAnswer, type OverviewAnswer } from "../../../works/pictures";
+import { elementsOf, groupFrames, heroOf, openLevel, pendingSuggestion, type FrameAnswer, type OverviewAnswer } from "../../../works/pictures";
 import MixBar from "../MixBar.vue";
 import Tile from "../Tile.vue";
 import PictureFrame from "./PictureFrame.vue";
 import FlowMap from "./FlowMap.vue";
+import PagesMap from "./PagesMap.vue";
 import { setFrame, up } from "../../../works/panel";
 import { route } from "../../../router";
 import type { ViewProps, ViewSay } from "./registry";
@@ -46,7 +47,6 @@ const heroLabel = computed(() => (!o.value || o.value.percent === null ? "Not co
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 // the footer: when the design was read last (the newest version of a tracked frame)
 watch(o, (v) => { const t = Math.max(0, ...(v?.frames ?? []).map((f) => f.version.at)); emit("say", { foot: t ? `Design read at ${hm(t)}` : null }); });
-const src = (u: string) => url(u.replace(/^\//, ""));
 
 // Track all / Pick
 const picking = ref(false), picked = ref<Set<number>>(new Set());
@@ -95,7 +95,7 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 </script>
 
 <template>
-  <div :class="['pv', { fill: inFlow && level === 'frames' }]" data-tiles tabindex="-1" aria-label="Design" @paste="paste">
+  <div :class="['pv', { fill: level === 'frames' }]" data-tiles tabindex="-1" aria-label="Design" @paste="paste">
     <input ref="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="chosen" />
     <Transition name="pv-fade" mode="out-in">
       <div v-if="level === 'load'" key="load" class="sk-grid" aria-busy="true" aria-label="Loading">
@@ -149,27 +149,9 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
             </template>
           </div>
         </Tile>
-        <Tile v-for="g in (inFlow ? [] : groups)" :key="g.page?.id ?? ''" :label="g.page?.name ?? (g.frames.every((f) => f.boxOrigin !== 'tree') ? 'Screenshots' : 'Frames')" :count="g.frames.length">
-          <ul class="pv-grid">
-            <li v-for="f in g.frames" :key="f.id" :class="{ sug: f.membership.state === 'suggested' }">
-              <button
-                type="button" class="pv-print" :aria-pressed="picking && f.membership.state === 'suggested' ? picked.has(f.id) : undefined"
-                :aria-label="`${two(g.number.get(f.id)!)} ${f.name}, ${printLine(f)}, ${elementsLine(elementsOf(f.counts))}`"
-                @click="picking && f.membership.state === 'suggested' ? toggle(f.id) : setFrame(f.id)"
-              >
-                <span class="pv-img">
-                  <img :src="src(f.thumbUrl)" alt="" loading="lazy" decoding="async" />
-                  <i v-if="picking && f.membership.state === 'suggested'" :class="['pv-tick', { on: picked.has(f.id) }]" aria-hidden="true"><Icon v-if="picked.has(f.id)" name="check" :size="12" /></i>
-                </span>
-                <MixBar v-if="f.membership.state === 'tracked' && f.percent !== null" :counts="f.counts" thin />
-                <span class="pv-cap">{{ f.name }}</span>
-                <span :class="['pv-sub', { warn: f.changedCount }]">{{ printLine(f) }}</span>
-              </button>
-            </li>
-          </ul>
-        </Tile>
         <FlowMap v-if="inFlow" :key="workId" :frames="o!.frames" :flows="flows" :number="number" @open="setFrame($event)" />
-        <button v-else type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
+        <PagesMap v-else :key="`p${workId}`" :frames="o!.frames" :flows="flows" :picking="picking" :picked="picked" @open="setFrame($event)" @track="track([$event])" @pick="toggle" />
+        <button v-if="!flows.length" type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
       </div>
     </Transition>
   </div>
@@ -177,10 +159,10 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 
 <style scoped>
 .pv{display:grid;min-width:0;outline:none}
-/* the Flow map fills the panel down to its footer */
+/* the Flow map and the Pages layout fill the panel down to its footer, and scroll inside */
 .pv.fill{grid-template-rows:minmax(0,1fr);min-height:0}
 .pv.fill > .sk-grid{display:flex;flex-direction:column;min-height:0}
-.pv.fill > .sk-grid > :not(.flm){flex:none}
+.pv.fill > .sk-grid > :not(.flm,.pgm){flex:none}
 .pv-bar{grid-column:1 / -1;display:flex;align-items:center;gap:8px;min-width:0}
 .pv-bar .sk-seg button{padding:0 16px}
 .pv-addf{margin-left:auto}
@@ -189,21 +171,10 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 .pv-big b{font:700 34px/1 var(--body);letter-spacing:-.5px;color:var(--ink)}
 .pv-big span{font:500 13px/18px var(--body);color:var(--muted)}
 .pv-note{color:var(--pend)}
-.pv-grid{list-style:none;margin:0 -6px;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-.pv-print{display:flex;flex-direction:column;gap:8px;width:100%;padding:6px;border:0;border-radius:12px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer;transition:background-color .14s}
-.pv-print:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}
-.pv-print:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
-.pv-img{position:relative;display:block;width:100%;aspect-ratio:1 / 1;border-radius:8px;overflow:hidden;background:color-mix(in srgb,var(--ink) 8%,transparent)}
-.pv-img img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover;object-position:top center}
+.pv-grid{margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.pv-img{display:block;width:100%;aspect-ratio:1 / 1;border-radius:8px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
 .pv-sk{animation:pv-sk 1.4s ease-in-out infinite}
 @keyframes pv-sk{50%{opacity:.5}}
-.sug .pv-img{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 30%,transparent)}
-.sug .pv-img img{opacity:.35}
-.pv-tick{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:20px;height:20px;border-radius:6px;background:rgb(0 0 0 / .55);box-shadow:inset 0 0 0 1.5px #fff;color:#fff}
-.pv-tick.on{background:var(--accent);box-shadow:none}
-.pv-cap{font:600 13.5px/18px var(--body);overflow-wrap:anywhere}
-.pv-sub{margin-top:-6px;color:var(--muted);font-size:12.5px}
-.pv-sub.warn{color:var(--pend)}
 .pv-add{display:inline-flex;align-items:center;gap:6px;padding:2px 4px}
 .pv-fade-enter-active,.pv-fade-leave-active{transition:opacity .14s var(--ease)}
 .pv-fade-enter-from,.pv-fade-leave-to{opacity:0}

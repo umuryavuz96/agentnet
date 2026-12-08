@@ -259,7 +259,7 @@ export function overview(workId: number): Overview {
       id: p.id, sourceId: p.sourceId, name: p.name, page: p.page, order: p.order, size: { w: v.w, h: v.h }, thumbUrl: `${u}&width=168`, stripUrl: `${u}&width=528`, imageUrl: u,
       version: { id: v.id, at: v.at }, compared: null, stale: false, changedCount: ch ? ch.changed + ch.gone + ch.added : 0, counts, percent: percentOf(counts),
       membership: { state: m.state, by: m.by, reason: m.reason }, appScreen: null, boxOrigin: v.boxOrigin, links: [],
-      marks: boxes.filter((b) => !b.ignored).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
+      marks: boxes.filter((b) => !b.ignored).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, state: "unchecked" })), // no compare yet (countsOf says the same)
     });
   }
   frames.sort((a, b) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id);

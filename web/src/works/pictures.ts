@@ -1,7 +1,7 @@
 // Pure rules of the Design tab (web side): which level opens, how prints group by page, which box is under the pointer, the
 // tab order of boxes, the list by kind and the words of the notices. No Vue and no requests. Wire shapes are the server's
 // (src/net/works/pictureTypes.ts), imported as types, never retyped.
-import type { BoxView, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
+import type { BoxView, FlowArrow, FrameSummary, FrameView, Overview, Page } from "../../../src/net/works/pictureTypes";
 import type { RefMake } from "../../../src/net/works/api";
 
 export type { BoxView, FrameSummary, FrameView, Overview, Page };
@@ -123,6 +123,20 @@ export function heroOf(c: MixCounts, percent: number | null): { big: string; lin
   if (percent === null) return { big: String(all), line: `${all === 1 ? "element" : "elements"}, not compared yet`, tone: null };
   return { big: `${percent}%`, line: `${c.match} of ${all} elements`, tone: percent >= 50 ? "green" : "amber" };
 }
-/** The line under a print: its per cent, "not compared", or "suggested". */
-export const printLine = (f: Pick<FrameSummary, "percent" | "membership" | "changedCount">) =>
-  f.membership.state === "suggested" ? "suggested" : f.changedCount ? "design changed" : f.percent === null ? "not compared" : `${f.percent}%`;
+// ---------- the Pages layout (the owner's Pages board) ----------
+/** The right side of a page's heading: matching elements of all elements of its tracked frames. A sum of elements, never an average. */
+export function pageSum(frames: readonly Pick<FrameSummary, "counts" | "membership">[]): { match: number; all: number } {
+  return frames.filter((f) => f.membership.state === "tracked").reduce((s, f) => ({ match: s.match + f.counts.match, all: s.all + elementsOf(f.counts) }), { match: 0, all: 0 });
+}
+/** The note under a print: the design changed, no app screen yet (a design frame nobody compared), or where a suggested frame is linked from. */
+export function noteOf(
+  f: Pick<FrameSummary, "id" | "membership" | "changedCount" | "percent" | "appScreen" | "boxOrigin">,
+  flows: readonly Pick<FlowArrow, "from" | "to">[], number: ReadonlyMap<number, number>,
+): { text: string; warn: boolean } | null {
+  if (f.membership.state === "suggested") {
+    const from = flows.find((l) => l.to === f.id)?.from;
+    return from === undefined ? null : { text: `linked from ${two(number.get(from)!)}`, warn: false };
+  }
+  if (f.changedCount) return { text: "design changed", warn: true };
+  return f.boxOrigin === "tree" && f.percent === null && !f.appScreen ? { text: "no app screen yet", warn: false } : null;
+}
