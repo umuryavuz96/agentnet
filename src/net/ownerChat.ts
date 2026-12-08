@@ -23,7 +23,7 @@ import { isRootToken } from "../core/auth";
 import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { linked } from "./linkCards";
-import { JobFeed } from "./jobtail";
+import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "./jobtail";
 import { parsePermission, pressPermission, promptUp } from "./paneDialog";
 import { answerPermit, onPermits, permitsOf, showPane } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
@@ -287,6 +287,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
   const unwatch = () => { try { watcher?.close(); } catch { /* closed */ } watcher = null; watched = null; };
   const unact = onActivity(name, poke), unask = onPermits(name, poke), unanswer = onAnswers(name, poke);
   let given = "{}"; // the answered questions as last sent
+  let look: Promise<JobEvent[]> | null = null, slow = false; // the job look in flight (one at a time); `slow`: a turn went on without it
   let line = "null", asks = "[]"; // the activity line and the permission prompts as last sent
   sink.onAbort(() => { unact(); unask(); unanswer(); unwatch(); wake?.(); });
   // Sleep until the file changes or tickMs passes. A change during the work before it wakes the next nap at once.
@@ -308,12 +309,8 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     }
     if (path !== watched) { unwatch(); if (path) { try { watcher = watch(path, poke); watched = path; } catch { /* not there yet: the tick finds it */ } } }
     chat = path ? basename(path, ".jsonl") : r?.session ?? null; // a new session is named before its file is written
-    if (first || path !== before || chat !== was || (!p && path)) {
-      first = false;
-      p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
-      const pn = pend(); pending = JSON.stringify(pn);
-      await sink.write("reset", { chat, items: p ? await cards(p.recent(FEED_MAX)) : [], pending: pn });
-    } else {
+    const fresh = first || path !== before || chat !== was || (!p && path);
+    if (!fresh) {
       if (p) {
         p.update();
         const ch = p.changedSince(cursor); cursor = ch.cursor;
@@ -322,14 +319,26 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
       const pn = pend(), pj = JSON.stringify(pn); // also while the session has no file yet: a send can fail then
       if (pj !== pending) { pending = pj; await sink.write("pending", pn); }
     }
-    // what runs for the agent now; `now` lets a page on another clock count from the same start
     // a permission prompt that waits on the owner speaks over whatever else runs
     lookAtPane(name, d);
     const waits = permitsOf(name), now = JSON.stringify(waits);
     if (now !== asks) { asks = now; await sink.write("permits", waits); }
+    if (jobs) {
+      look ??= jobs.look();
+      const got = await Promise.race([look, new Promise<null>((res) => setTimeout(res, LOOK_WAIT_MS, null))]);
+      if (got) { look = null; slow = false; for (const j of got) await sink.write("job", j); }
+      else if (!slow) { slow = true; void look.then(poke, poke); } // a later turn sends what it finds, or throws what it threw
+    }
+    // `reset` after permits and jobs: the page is loaded at `reset`, and a pin that arrives later moves in as a new one (G787)
+    if (fresh) {
+      first = false;
+      p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
+      const pn = pend(); pending = JSON.stringify(pn);
+      await sink.write("reset", { chat, items: p ? await cards(p.recent(FEED_MAX)) : [], pending: pn });
+    }
+    // what runs for the agent now; `now` lets a page on another clock count from the same start
     const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
     if (said !== line) { line = said; await sink.write("activity", act ? { ...act, now: Date.now() } : null); }
-    for (const j of (await jobs?.look()) ?? []) await sink.write("job", j);
     if (Date.now() - beat > 15_000) { beat = Date.now(); await sink.write("ping", ""); }
     await nap();
   }
