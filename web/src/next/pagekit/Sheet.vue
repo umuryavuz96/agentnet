@@ -1,26 +1,22 @@
 <script setup lang="ts">
-// A modal sheet over the app. The app root goes inert while it is open, so focus stays here, and popovers and menus
-// (teleported to body, above the sheet) keep working inside it. Esc and a click outside close it. The caller gives the
-// Mac app's sheet size. Opens with scale + opacity on the pop curve, instant under Reduce Motion.
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+// A modal sheet over the app, a <dialog> in the top layer: the rest is inert, and popovers and menus go into the dialog.
+// Esc and a click outside close it. The caller gives the Mac app's sheet size. Opens with scale + opacity on the pop curve, instant under Reduce Motion.
+import { nextTick, ref, watch } from "vue";
+import { vModal } from "../../ui/modal";
 const p = defineProps<{ open: boolean; width: number; height: number; label: string }>();
 const emit = defineEmits<{ close: [] }>();
 const box = ref<HTMLElement | null>(null);
-let from: HTMLElement | null = null;
-const app = () => document.getElementById("app");
 watch(() => p.open, async (o) => {
-  if (o) { from = document.activeElement as HTMLElement | null; app()?.setAttribute("inert", ""); await nextTick(); if (!box.value?.contains(document.activeElement)) box.value?.focus(); }
-  else { app()?.removeAttribute("inert"); from?.focus(); }
+  if (o) { await nextTick(); if (!box.value?.contains(document.activeElement)) box.value?.focus(); }
 }, { immediate: true });
-onBeforeUnmount(() => { if (p.open) app()?.removeAttribute("inert"); });
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="an-sheet">
-      <div v-if="open" class="an-sheet-wrap an-app" @pointerdown.self="emit('close')" @keydown.esc.stop="emit('close')">
+      <dialog v-if="open" v-modal class="an-sheet-wrap an-app" @pointerdown.self="emit('close')" @keydown.esc.stop.prevent="emit('close')">
         <div ref="box" class="an-sheet" role="dialog" aria-modal="true" :aria-label="label" tabindex="-1" :style="{ '--w': width + 'px', '--h': height + 'px' }"><slot /></div>
-      </div>
+      </dialog>
     </Transition>
   </Teleport>
 </template>

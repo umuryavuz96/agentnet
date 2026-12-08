@@ -331,12 +331,12 @@ defineExpose({ el });
          :role="sheet ? 'dialog' : 'complementary'" :aria-modal="sheet || undefined" :aria-label="`Sidekick: ${name}`" tabindex="-1" @keydown="wideKey">
     <div v-if="!sheet && !wide && !full && !win" class="wp-edge" data-grip data-resize-edge role="separator" aria-orientation="vertical" :aria-controls="panelId" aria-label="Resize Sidekick"
          :aria-valuenow="width || undefined" :aria-valuemin="MIN" :aria-valuemax="maxW || undefined" tabindex="0" :title="`Drag to resize, double-click for ${el ? defaultOf(el) : 560} px`" @keydown="edgeKey"><Grip /></div>
-    <header v-if="isHome" class="wp-hd home">
+    <header v-if="isHome" class="wp-hd home" :data-titlebar="win ? 'drag start row' : wide ? 'drag start' : undefined">
       <h2 ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
       <button type="button" class="wp-scope" data-sidekick-scope aria-haspopup="menu" :aria-expanded="scoping" title="Whose works the home lists" @click="scopeBtn = $event.currentTarget as HTMLElement; scoping = !scoping">{{ scope ?? "All" }}<Icon name="chevron-down" :size="14" class="wp-cv" /></button>
       <PaneButtons :sheet="sheet" :full="full" :win="win" @close="emit('close')" @full="emit('full')" @detach="emit('detach')" @dock="emit('dock')" />
     </header>
-    <header v-else class="wp-hd">
+    <header v-else class="wp-hd" :data-titlebar="win ? 'drag start row' : wide ? 'drag start' : undefined">
       <button type="button" class="sk-ib" data-sidekick-back aria-label="Back" title="Back one level" @click="up()"><Icon name="chevron-left" :size="16" /></button>
       <h2 v-if="isEarlier || goalId !== null" ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
       <button v-else ref="title" type="button" class="wp-sw-btn" :class="{ on: switching }" aria-haspopup="menu" :aria-expanded="switching" :title="`${name}: switch`" @click="switchBtn = $event.currentTarget as HTMLElement; switching = !switching">
@@ -425,10 +425,10 @@ defineExpose({ el });
 /* the expanded mode (a view with wide): the panel fills the window, inset 16 px; its tabs and header stay as they are */
 .wp.side-panel.xl{position:fixed;inset:16px;z-index:60;width:auto;max-width:none}
 .wp.xl .wp-bd{overflow:hidden}
-/* expanded over the window (a floating pane; a docked one stays in its column), its head reaches the desktop app's window
-   buttons: start past them (0 in a browser), 16 being the inset above */
-.sk-pane.float .wp.side-panel.xl .wp-hd{padding-left:max(12px,env(titlebar-area-x,0px) - 16px);-webkit-app-region:drag}
-.sk-pane.float .wp.side-panel.xl .wp-hd button{-webkit-app-region:no-drag}
+/* expanded over the window (a floating pane, inset 16 plus the head's 12) its head reaches the window buttons of the Mac
+   app; a docked one stays in its column, far from them (ui/titlebar.css) */
+.wp.xl .wp-hd[data-titlebar="drag start"]{--titlebar-at:100vw}
+.sk-pane.float .wp.side-panel.xl .wp-hd[data-titlebar="drag start"]{--titlebar-at:28px}
 .wp.xl .wp-in,.wp-in:has(.pv.fill){height:100%;grid-template-rows:minmax(0,1fr)}
 /* the edge is a grip host (Grip.vue) on the panel's own left border. The panel does not clip, so the grip crosses that line;
    the shared 2 px lit edge of side-panel.css would thicken it, so the edge's own 1 px light replaces it. */
@@ -436,8 +436,8 @@ defineExpose({ el });
 .wp.side-panel::after{display:none}
 .wp-edge{--grip-ring:var(--panel);cursor:ew-resize}
 /* page 10: the home's header "Sidekick" and hide; a work's header back, the title switcher, hide */
-.wp-hd{flex:none;display:flex;align-items:center;gap:4px;min-width:0;padding:12px 12px 0}
-.wp-hd.home{gap:8px;padding:14px 16px 4px}
+.wp-hd{flex:none;display:flex;align-items:center;gap:4px;min-width:0;padding:12px 12px 0;--titlebar-at:12px}
+.wp-hd.home{gap:8px;padding:14px 16px 4px;--titlebar-at:16px}
 /* concentric: the control sits in no rounded box; 32 high, 44 to hit */
 .wp-scope{position:relative;flex:none;display:flex;align-items:center;gap:6px;max-width:50%;height:32px;margin-right:4px;padding:0 12px;border:0;border-radius:999px;background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink);font:600 13px/1 var(--body);white-space:nowrap;overflow:hidden;cursor:pointer}
 .wp-scope::after{content:"";position:absolute;inset:-6px 0}

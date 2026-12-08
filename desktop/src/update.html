@@ -8,6 +8,8 @@
 <!-- the shared files: the packed app holds them in shared/, the repo holds them in web/; the address that is not there fails silently -->
 <link rel="stylesheet" href="../shared/tokens.css">
 <link rel="stylesheet" href="../../web/src/next/tokens.css">
+<link rel="stylesheet" href="../shared/titlebar.css">
+<link rel="stylesheet" href="../../web/src/ui/titlebar.css">
 <script src="../shared/release-notes.js"></script>
 <script src="../../web/src/ui/release-notes.js"></script>
 <script>
@@ -15,6 +17,7 @@
 const light = matchMedia("(prefers-color-scheme: light)");
 const theme = () => { document.documentElement.dataset.theme = light.matches ? "light" : "dark"; };
 theme();
+document.documentElement.classList.add("mac-app"); // titlebar.css: this window exists on macOS only
 light.addEventListener("change", theme);
 </script>
 <style>
@@ -23,7 +26,7 @@ light.addEventListener("change", theme);
 [hidden]{display:none!important}
 /* the same rows in every state: nothing moves or resizes when the state changes */
 body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:var(--an-space-gap);padding:44px 20px 20px;background:var(--an-bg);color:var(--an-ink);font:var(--an-font-small);-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
-.drag{position:fixed;inset:0 0 auto;height:40px;-webkit-app-region:drag}
+.drag{position:fixed;inset:0 0 auto;height:40px}
 header{display:grid;grid-template-columns:48px minmax(0,1fr);align-items:center;gap:14px;height:56px}
 .mark{position:relative;width:48px;height:48px;display:grid;place-items:center}
 .mark img{width:32px;height:32px}
@@ -91,7 +94,7 @@ a:focus-visible,#notes:focus-visible{outline:2px solid var(--an-sel);outline-off
 </style>
 </head>
 <body>
-  <div class="drag"></div>
+  <div class="drag" data-titlebar="drag"></div>
   <header>
     <div class="mark">
       <img src="../build/icon.png" alt="">

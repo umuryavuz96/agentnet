@@ -1,0 +1,3 @@
+/* Takes the browser's <dialog> look away. Zero specificity: the wrapper's own class draws it. */
+:where(dialog[data-modal]){position:fixed;inset:0;box-sizing:border-box;display:block;width:100%;height:100%;max-width:100%;max-height:100%;margin:0;padding:0;border:0;background:transparent;color:inherit;overflow:visible;outline:0}
+dialog[data-modal]::backdrop{background:transparent}

@@ -3,6 +3,7 @@
 // the asking agent wrote, in order, coloured by tone. A note is optional and inline: no browser dialogs.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { net, checkUi, pendingChecks, answerCheck, type Check } from "../net";
+import { vModal } from "../ui/modal";
 
 const sheet = ref<HTMLElement | null>(null);
 const note = ref(""), noteOpen = ref(false), busy = ref(""), err = ref("");
@@ -48,9 +49,10 @@ onBeforeUnmount(() => { removeEventListener("keydown", onKey, true); document.do
 
 <template>
   <Teleport to="body">
-    <Transition name="cs-scrim"><div v-if="open" class="cs-scrim" @click="close" /></Transition>
-    <Transition name="cs">
-      <div v-if="open" ref="sheet" class="cs" role="dialog" aria-modal="true" :aria-label="one ? 'Question for you' : 'Waiting for you'" tabindex="-1">
+    <Transition name="cs" :duration="300">
+      <dialog v-if="open" v-modal class="cs-wrap">
+      <div class="cs-scrim" @click="close" />
+      <div ref="sheet" class="cs" role="dialog" aria-modal="true" :aria-label="one ? 'Question for you' : 'Waiting for you'" tabindex="-1">
         <template v-if="one && one.state === 'pending'">
           <button v-if="pendingChecks.length > 1" type="button" class="cs-back" @click="back">All waiting ({{ pendingChecks.length }})</button>
           <p class="cs-tag"><i /> Waiting for you</p>
@@ -73,12 +75,14 @@ onBeforeUnmount(() => { removeEventListener("keydown", onKey, true); document.do
         </template>
         <button type="button" class="cs-x" @click="close">Close</button>
       </div>
+      </dialog>
     </Transition>
   </Teleport>
 </template>
 
 <style scoped>
-.cs-scrim{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.5)}
+.cs-wrap{position:fixed;inset:0;z-index:70}
+.cs-scrim{position:absolute;inset:0;background:rgba(0,0,0,.5)}
 .cs{position:fixed;z-index:71;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow-y:auto;padding:20px;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.45);outline:none}
 .cs-tag{margin:0 0 8px;display:flex;align-items:center;gap:7px;color:var(--pend-ink);font:700 12px var(--body);letter-spacing:.06em;text-transform:uppercase}
 .cs-tag i{width:8px;height:8px;border-radius:50%;background:var(--pend);animation:csp 1.6s ease-in-out infinite}
@@ -107,13 +111,13 @@ onBeforeUnmount(() => { removeEventListener("keydown", onKey, true); document.do
 .cs-l{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .cs-l button{width:100%;min-height:56px;display:grid;gap:2px;text-align:left;padding:10px 12px;border:1px solid color-mix(in srgb,var(--pend) 55%,var(--line));border-radius:12px;background:var(--pend-bg);color:var(--ink);font:600 14px var(--body);cursor:pointer}
 .cs-l small{color:var(--muted);font-weight:500;font-size:12px}
-.cs-scrim-enter-active,.cs-scrim-leave-active{transition:opacity .22s var(--ease)}
-.cs-scrim-enter-from,.cs-scrim-leave-to{opacity:0}
-.cs-enter-active,.cs-leave-active{transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .22s var(--ease)}
-.cs-enter-from,.cs-leave-to{opacity:0;transform:translate(-50%,-46%)}
+.cs-enter-active,.cs-leave-active{transition:opacity .22s var(--ease)}
+.cs-enter-active .cs,.cs-leave-active .cs{transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+.cs-enter-from,.cs-leave-to{opacity:0}
+.cs-enter-from .cs,.cs-leave-to .cs{transform:translate(-50%,-46%)}
 @media (max-width:760px){
   .cs{left:0;right:0;top:auto;bottom:0;width:auto;transform:none;border-radius:18px 18px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}
-  .cs-enter-from,.cs-leave-to{transform:translateY(100%)}
+  .cs-enter-from .cs,.cs-leave-to .cs{transform:translateY(100%)}
 }
-@media (prefers-reduced-motion:reduce){.cs-tag i{animation:none}.cs-enter-active,.cs-leave-active{transition:opacity .15s}.cs-enter-from,.cs-leave-to{transform:translate(-50%,-50%)}@media (max-width:760px){.cs-enter-from,.cs-leave-to{transform:none}}.cs-o{transition:none}}
+@media (prefers-reduced-motion:reduce){.cs-tag i{animation:none}.cs-enter-active,.cs-leave-active{transition:opacity .15s}.cs-enter-active .cs,.cs-leave-active .cs{transition:none}.cs-enter-from .cs,.cs-leave-to .cs{transform:translate(-50%,-50%)}@media (max-width:760px){.cs-enter-from .cs,.cs-leave-to .cs{transform:none}}.cs-o{transition:none}}
 </style>

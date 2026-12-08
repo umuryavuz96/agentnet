@@ -54,8 +54,8 @@ function fake(userData, book = { origin }) {
     constructor(o) {
       super();
       this.b = { x: o.x ?? 630, y: o.y ?? 140, width: o.width, height: o.height };
-      this.focused = 0; this.css = [];
-      this.webContents = Object.assign(new EventEmitter(), { insertCSS: (css) => { this.css.push(css); return Promise.resolve(); } });
+      this.focused = 0;
+      this.webContents = new EventEmitter();
       made.push(this); app.emit("browser-window-created", {}, this);
     }
     getNormalBounds() { return this.b; }
@@ -82,13 +82,6 @@ describe("the window book", () => {
     const { chats } = fake(data());
     expect(chats.options(`${origin}/#/next/agents`)).toBeUndefined();
     expect(chats.options(chat("root")).overrideBrowserWindowOptions).toMatchObject({ width: 660, height: 800, minWidth: 520, minHeight: 420, titleBarStyle: "hiddenInset", titleBarOverlay: true, backgroundColor: "#000" });
-  });
-
-  test("a chat window gets its own head styles on every load, over the main window's", () => {
-    const w = fake(data()).open("root");
-    w.webContents.emit("dom-ready"); w.webContents.emit("dom-ready");
-    expect(w.css).toHaveLength(2);
-    expect(w.css[0]).toContain(".chat.window .bar { padding-left: 0 !important;");
   });
 
   test("a second open of one agent raises its window", () => {
@@ -159,7 +152,7 @@ describe("the window book", () => {
   });
 });
 
-// Window Controls Overlay: each header takes its room from env(titlebar-area-*), never from a number of its own.
+// Window Controls Overlay on in every window; the headers' room is web/src/ui/titlebar.css (web/src/titlebar.test.ts).
 describe("room for the window buttons", () => {
   const source = (f) => readFileSync(join(__dirname, "..", "..", f), "utf8");
 
@@ -167,15 +160,7 @@ describe("room for the window buttons", () => {
     expect(source("desktop/src/main.js")).toContain('titleBarStyle: "hiddenInset", titleBarOverlay: true');
   });
 
-  test("every header reads the overlay's area", () => {
-    for (const [file, rule] of [
-      ["desktop/src/preload.js", ".side .accts { padding-top: env(titlebar-area-height,"],
-      ["desktop/src/preload.js", ".crail { padding-top: env(titlebar-area-height,"],
-      ["desktop/src/preload.js", ".bar { padding-left: env(titlebar-area-x,"],
-      ["desktop/src/chat-windows.js", "margin-left: calc(env(titlebar-area-x,"],
-      ["web/src/next/SidekickWindow.vue", "padding-left:env(titlebar-area-x,12px)"],
-      ["web/src/components/works/WorkPanel.vue", "env(titlebar-area-x,0px) - 16px"],
-    ]) expect(source(file)).toContain(rule);
-    expect(source("web/src/next/SidekickWindow.vue")).not.toContain("in-app");
+  test("the update window turns the overlay on", () => {
+    expect(source("desktop/src/update-window.js")).toContain('titleBarStyle: "hiddenInset", titleBarOverlay: true');
   });
 });

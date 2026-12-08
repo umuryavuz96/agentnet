@@ -66,11 +66,11 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
 
 <template>
   <aside v-if="!folded" class="side" aria-label="agentnet">
-    <div class="accts">
+    <div class="accts" data-titlebar="drag below">
       <button type="button" class="acct" :title="host" :aria-label="`Account ${host}, current`" aria-haspopup="menu" :aria-expanded="!!menu" @click="openMenu">{{ initial }}</button>
     </div>
     <div class="snav">
-      <div class="head">
+      <div class="head" data-titlebar="drag">
         <a class="brand" href="#/agents" aria-label="agentnet home"><BrandLockup :height="22" /></a>
         <SidekickButton />
         <button type="button" class="colbtn" title="Collapse the sidebar (⌃⌘S)" aria-label="Collapse sidebar" aria-keyshortcuts="Control+Meta+S" @click="emit('toggle')"><Icon name="panel-left" :size="16" /></button>
@@ -90,7 +90,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
     </div>
   </aside>
 
-  <nav v-else class="crail" aria-label="Pages">
+  <nav v-else class="crail" data-titlebar="drag below" aria-label="Pages">
     <button v-if="!compact" type="button" class="ci" :style="{ '--i': 0 }" aria-label="Expand sidebar" aria-keyshortcuts="Control+Meta+S" @click="emit('toggle')">
       <span class="cap"><span class="ic"><Icon name="panel-left" :size="16" /></span><span class="lbl">Expand sidebar<span class="mono">⌃⌘S</span></span></span>
     </button>

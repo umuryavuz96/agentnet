@@ -13,6 +13,7 @@ import { useSteps, type Item } from "./picFocus";
 import { renderMd } from "../../md";
 import { toggleFold, vMdFolds } from "../../mdFolds";
 import "./chatText.css";
+import { vModal } from "../../ui/modal";
 
 const props = defineProps<{ path: string; lines?: string; /** the path is a folder */ dir?: boolean; content?: string; from?: string; imageSrc?: string | null; /** a video: the player replaces the picture */ videoSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null; /** the pictures and videos of one reply; two or more can be stepped through */ list?: Item[]; /** the one that was opened */ at?: number }>();
 const emit = defineEmits<{ close: [] }>();
@@ -140,7 +141,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
 
 <template>
   <Teleport to="body">
-    <div ref="root" :class="['fv', { leaving, wait: waiting }]" @keydown="key">
+    <dialog ref="root" v-modal :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
       <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc || slots.map, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined, map: slots.map }]" role="dialog" aria-modal="true" :aria-label="shownPath">
         <div class="fv-head">
@@ -177,7 +178,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
         </div>
         <div class="fv-foot"><span v-if="!slots.map">{{ dir ? "Folder" : picSrc && !/\.\w+$/.test(shownPath) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span v-if="steps.item.value">Arrow keys step</span><span>Esc closes</span></div>
       </div>
-    </div>
+    </dialog>
   </Teleport>
   <FocusView v-if="sub" :key="sub.path" :path="sub.path" :dir="sub.dir" :from="from" :image-src="sub.imageSrc" :video-src="sub.videoSrc" :origin="sub.origin" @close="sub = null" />
 </template>

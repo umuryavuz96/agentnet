@@ -5,6 +5,7 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from "vue";
 import { lists } from "../lists";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
+import { vModal } from "../ui/modal";
 
 interface Tpl { id: string; name: string; about: string; category: string; event: string; matcher: string | null; command: string; timeout: number; risk: "blocks" | "writes" | "network" | "read-only"; requirements: string[]; source: { name: string; url: string }; starter: boolean; own: boolean; state: "available" | "installed" | "switched-off"; missing: string[] }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -115,7 +116,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="hs-wrap" @keydown="key">
+    <dialog v-if="open" v-modal class="hs-wrap" @keydown="key">
       <div class="hs-scrim" @click="emit('close')"></div>
       <aside ref="sheet" class="hs" role="dialog" aria-modal="true" aria-label="Add a hook">
         <header class="hs-h">
@@ -234,7 +235,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
           </form>
         </div>
       </aside>
-    </div>
+    </dialog>
   </Teleport>
 </template>
 

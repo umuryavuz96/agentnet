@@ -11,6 +11,7 @@ import UpdateNotes from "../components/UpdateNotes.vue";
 import AgentnetImportAccount from "../components/AgentnetImportAccount.vue";
 import { bridge, type ServiceStatus } from "../next/desktop";
 import { serviceButtons, serviceTone, serviceWord, type Control } from "../next/pages/settings/service";
+import { notifyView, testWords, type NotifyState } from "../next/pages/settings/notify";
 import { directorState, folderText, releaseLine, vee, type Director, type Health } from "../next/pagekit/settings";
 import { LOCAL, remoteServer, rows, rowState, servers, shownServer, takeState, type ServerRow } from "../next/shell/servers";
 import Seg from "../next/ui/Seg.vue";
@@ -107,6 +108,19 @@ async function revoke(d: Device) {
 const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as const;
 const ONOFF = [["on", "On"], ["off", "Off"]] as const;
 const device = app?.platform === "darwin" ? "This Mac" : "This device";
+
+// ---- notifications (desktop app): what it can show, a test, one switch per kind ----
+const notices = ref<NotifyState | null>(null), tested = ref("");
+const noticeView = computed(() => notifyView(notices.value));
+onMounted(() => { void app?.notify?.state().then((s) => { notices.value = s; }, () => {}); });
+async function testNotice() {
+  const r = await app?.notify?.test().catch(() => null);
+  if (r?.state) notices.value = r.state;
+  tested.value = r ? testWords(r) : "The app did not answer.";
+}
+async function setNotice(kind: string, on: boolean) {
+  try { notices.value = (await app?.notify?.set?.(kind, on)) ?? notices.value; } catch (e) { toast((e as Error).message || "The app did not answer."); }
+}
 
 // ---- the service: this app's own one gets Start, Stop and Restart; a server elsewhere is looked after there ----
 const service = ref<ServiceStatus | null>(null), acting = ref(false), pressed = ref<Control | "">("");
@@ -281,6 +295,16 @@ async function copyDiagnostics() {
               <div class="sx-r"><span class="st-k"><span class="k">Theme</span></span><span class="sx-v"><Seg :model-value="themePref" :items="THEMES" label="Theme" @update:model-value="setThemePref($event as ThemePref)" /></span></div>
               <div class="sx-r"><span class="st-k"><span class="k">3D office blur</span><span class="s">Soft blur at the top and bottom of the 3D office</span></span><span class="sx-v"><Seg :model-value="officeBlur ? 'on' : 'off'" :items="ONOFF" label="3D office blur" @update:model-value="setOfficeBlur($event === 'on')" /></span></div>
               <div class="sx-r"><span class="st-k"><span class="k">Motion</span><span class="s">Follows Reduce Motion in the system settings</span></span><span class="sx-v">System</span></div>
+            </div>
+          </section>
+
+          <section v-if="app?.notify" class="sx-sec" aria-labelledby="st-ntf">
+            <h2 id="st-ntf" class="sx-h" style="--th:60"><Icon name="bell" :size="14" />Notifications</h2>
+            <div class="sx-card">
+              <div class="sx-r"><span class="st-k"><span class="k">This app</span><span class="s">{{ tested || noticeView.note }}</span></span>
+                <span class="sx-v"><span class="sx-st" :class="noticeView.tone === 'neutral' ? 'off' : noticeView.tone" role="status">{{ noticeView.word }}</span><button type="button" class="sx-b" @click="testNotice">Send test notification</button></span></div>
+              <div v-for="k in notices?.kinds ?? []" :key="k.id" class="sx-r"><span class="st-k"><span class="k">{{ k.label }}</span></span>
+                <span class="sx-v"><Switch :model-value="k.on" :label="k.label" @update:model-value="setNotice(k.id, $event)" /></span></div>
             </div>
           </section>
 

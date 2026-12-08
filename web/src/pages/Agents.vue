@@ -30,6 +30,7 @@ import { foldClosed, liveCount as countLive } from "../next/agents/agent";
 import { ringedId } from "../mapSelect";
 import { api, toast } from "../ui/api";
 import { route, toHash } from "../router";
+import { vModal } from "../ui/modal";
 
 const SPAWN_CMD = 'bin/agentnet spawn hello-1 --job "say hello" --goal "hello task done and reported" --boot-prompt "Add one task, mark it done, report to your boss."';
 const copied = ref(false);
@@ -312,13 +313,13 @@ const TIP = "Terminal windows on the server Mac";
 
       <MapState v-if="mode === 'map'" :count="count" :cmd="SPAWN_CMD" :failed3d="dim === '2d' ? failed3d : null" @try3d="setDim('3d')" />
 
-      <Teleport to="body"><div v-if="moveAsk" class="mv-scrim" @click.self="moveAsk = false" @keydown.esc="moveAsk = false">
+      <Teleport to="body"><dialog v-if="moveAsk" v-modal class="mv-scrim" @click.self="moveAsk = false" @keydown.esc="moveAsk = false">
         <div class="mv" role="alertdialog" aria-label="Move the director into an agentnet window?">
           <h3>Move the director into an agentnet window?</h3>
           <p>The director runs in a terminal agentnet cannot open. Agentnet can stop it and start it again in the same folder, inside its own window. Its current conversation ends; you can resume it with /resume.</p>
           <div class="mv-b"><button type="button" class="btn sm ghost" :disabled="moving" @click="moveAsk = false">Cancel</button>
             <button type="button" class="btn sm" :disabled="moving" @click="moveRoot">{{ moving ? "Moving…" : "Move director" }}</button></div>
-        </div></div></Teleport>
+        </div></dialog></Teleport>
       <Teleport to="body"><AgentnetDirectorSetup v-if="setup" @close="setup = false" /></Teleport>
       <SetupModal :root-live="rootLive" @started="mode = 'map'" />
       <RestartSheet />

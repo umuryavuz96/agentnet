@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actionsFor, createNotifier, fileStore, keyOf } from "../src/notify.js";
+import { actionsFor, createNotifier, fileStore, keyOf, KINDS } from "../src/notify.js";
 import { badgeText, createDock } from "../src/dock.js";
 
 const dir = mkdtempSync(join(tmpdir(), "agentnet-notify-"));
@@ -169,5 +169,137 @@ describe("notifications beyond asks", () => {
     expect(await none.notifier.test()).toMatchObject({ ok: false });
     expect(none.shown).toHaveLength(0);
     expect(none.notifier.status().supported).toBe(false);
+  });
+});
+
+// the server's notices (src/net/notices.ts): one notification per event, a switch per kind
+function world({ off = [], kept = [], post = 200 } = {}) {
+  const shown = [], opened = [], pages = [], posts = [], store = { list: kept }, prefs = { list: off }, w = { notices: [], jobs: [], snapshotStatus: 200 };
+  class Notification extends EventEmitter {
+    constructor(o) { super(); this.o = o; this.closed = false; }
+    show() { shown.push(this); }
+    close() { this.closed = true; }
+  }
+  const keep = (box) => ({ read: () => box.list, write: (l) => { box.list = l; } });
+  const fetch = async (url, init) => {
+    if (init?.method === "POST") { posts.push([url, JSON.parse(init.body), init.headers.origin]); return new Response("{}", { status: post }); }
+    if (!String(url).includes("/snapshot")) return Response.json({ checks: [] });
+    return Response.json({ agents: { a1: { name: "checker", jobs: w.jobs } }, notices: w.notices }, { status: w.snapshotStatus });
+  };
+  const make = () => createNotifier({ fetch, origin, Notification, openChat: (a) => opened.push(a), openPage: (p) => pages.push(p), onCount: () => {}, store: keep(store), prefs: keep(prefs) });
+  const notifier = make();
+  const poll = () => notifier.poll();
+  return { notifier, make, poll, w, shown, opened, pages, posts, store, prefs };
+}
+const note = (kind, extra = {}) => ({ kind, id: `${kind}-1`, title: `${kind} title`, body: `${kind} body`, ...(kind === "permit" || kind === "verdict" || kind === "stuck" ? { agent: "builder" } : { page: `#/${kind}` }), ...extra });
+/** A kind that is a fact from the past: the first look of a start only learns it. */
+const PAST = ["goal", "verdict", "release"];
+
+describe.each(["permit", "work", "goal", "stuck", "verdict", "release", "usage"])("notice kind %s", (kind) => {
+  test("one event shows one notification, and a click opens its place", async () => {
+    const f = world();
+    await f.poll();
+    f.w.notices = [note(kind)];
+    await f.poll(); await f.poll();
+    expect(f.shown.map((n) => [n.o.title, n.o.body])).toEqual([[`${kind} title`, `${kind} body`]]);
+    f.shown[0].emit("click");
+    expect([...f.opened, ...f.pages]).toEqual([note(kind).agent ?? note(kind).page]);
+  });
+
+  test("a reconnect or a restart does not show it again", async () => {
+    const f = world();
+    await f.poll();
+    f.w.notices = [note(kind)];
+    await f.poll();
+    f.notifier.close();
+    const next = f.make();
+    await next.poll(); await next.poll();
+    expect(f.shown).toHaveLength(1);
+  });
+
+  test("switched off: none, and switching it on shows no backlog", async () => {
+    const f = world({ off: [kind] });
+    await f.poll();
+    f.w.notices = [note(kind)];
+    await f.poll();
+    f.notifier.set(`on:${kind}`);
+    await f.poll();
+    expect(f.shown).toHaveLength(0);
+  });
+
+  test("already there at the first look of a start", async () => {
+    const f = world();
+    f.w.notices = [note(kind)];
+    await f.poll();
+    expect(f.shown).toHaveLength(PAST.includes(kind) ? 0 : 1);
+  });
+});
+
+describe("notices", () => {
+  test("a permit has Allow and Deny, answered through the permission route", async () => {
+    const f = world();
+    f.w.notices = [note("permit", { options: ["yes", "no"] })];
+    await f.poll();
+    expect(f.shown[0].o.actions).toEqual([{ type: "button", text: "Allow" }, { type: "button", text: "Deny", destructive: true }]);
+    f.shown[0].emit("action", { actionIndex: 1 }, 1);
+    await settle();
+    expect(f.posts).toEqual([[`${origin}/v1/panel/agents/builder/permission`, { id: "permit-1", option: "no" }, origin]]);
+    expect(f.opened).toEqual([]);
+  });
+
+  test("a refused answer opens the chat", async () => {
+    const f = world({ post: 409 });
+    f.w.notices = [note("permit", { options: ["no"] })];
+    await f.poll();
+    expect(f.shown[0].o.actions).toEqual([{ type: "button", text: "Deny", destructive: true }]);
+    f.shown[0].emit("action", { actionIndex: 0 }, 0);
+    await settle();
+    expect(f.opened).toEqual(["builder"]);
+  });
+
+  test("a state that ends takes its notification down, and a new one of it shows again; a failed look forgets nothing", async () => {
+    const f = world();
+    f.w.notices = [note("stuck")];
+    await f.poll();
+    f.w.snapshotStatus = 500;
+    f.w.notices = [];
+    await f.poll();
+    expect(f.shown[0].closed).toBe(false);
+    f.w.snapshotStatus = 200;
+    await f.poll();
+    expect(f.shown[0].closed).toBe(true);
+    f.w.notices = [note("stuck")];
+    await f.poll();
+    expect(f.shown).toHaveLength(2);
+  });
+
+  test("an answered ask does not forget a kept notice", async () => {
+    const f = world();
+    f.w.notices = [note("work")];
+    await f.poll(); await f.poll();
+    expect(f.store.list).toEqual(["ev:work:work-1"]);
+  });
+
+  test("a verifier's closed job shows its verdict only, not also finished", async () => {
+    const f = world();
+    await f.poll();
+    f.w.jobs = [job(1, { closedAt: 9, outcome: "done" })];
+    f.w.notices = [note("verdict", { id: "checker:1@5", title: "checker: PASS" })];
+    await f.poll();
+    expect(f.shown.map((n) => n.o.title)).toEqual(["checker: PASS"]);
+  });
+
+  test("the switches: every kind is listed and on; off is kept for the next start", async () => {
+    const f = world();
+    expect(f.notifier.status().kinds.map((k) => k.id)).toEqual(KINDS.map((k) => k.id));
+    expect(KINDS.map((k) => k.id)).toEqual(["ask", "permit", "work", "goal", "job", "verdict", "stuck", "release", "usage"]);
+    expect(f.notifier.status().kinds.every((k) => k.on && k.label)).toBe(true);
+    f.notifier.set("off:job"); f.notifier.set("off:nonsense"); f.notifier.set("test");
+    expect(f.prefs.list).toEqual(["job"]);
+    expect(f.make().status().kinds.find((k) => k.id === "job").on).toBe(false);
+    await f.poll();
+    f.w.jobs = [job(1, { closedAt: 9, outcome: "done" })];
+    await f.poll();
+    expect(f.shown).toHaveLength(0);
   });
 });

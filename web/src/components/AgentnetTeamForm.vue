@@ -5,6 +5,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, loadTeams } from "../net";
 import { api } from "../ui/api";
+import { vModal } from "../ui/modal";
 
 const emit = defineEmits<{ close: []; created: [id: string] }>();
 const name = ref(""), goal = ref(""), project = ref(""), lead = ref(""), picked = ref(new Set<string>()), busy = ref(false), err = ref("");
@@ -33,7 +34,7 @@ function trap(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="tf-scrim" @click.self="emit('close')">
+  <dialog v-modal class="tf-scrim" @click.self="emit('close')">
     <form ref="el" class="tf glass-strong" role="dialog" aria-modal="true" aria-label="New team" @submit.prevent="submit" @keydown="trap">
       <header class="tf-h"><h2>New team</h2><button type="button" class="tf-x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="20" /></button></header>
       <label class="tf-f"><span>Name</span><input v-model="name" type="text" maxlength="60" placeholder="e.g. Turntable" autocomplete="off" /></label>
@@ -48,7 +49,7 @@ function trap(e: KeyboardEvent) {
       <p v-if="err" class="tf-err" role="alert">{{ err }}</p>
       <footer class="tf-b"><button type="button" class="tf-c" @click="emit('close')">Cancel</button><button type="submit" class="tf-ok" :disabled="!can">{{ busy ? "Creating…" : "Create team" }}</button></footer>
     </form>
-  </div>
+  </dialog>
 </template>
 
 <style scoped>

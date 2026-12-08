@@ -12,6 +12,7 @@ const { createDock } = require("./dock");
 const links = require("./links");
 const windowState = require("./window-state");
 const { createChatWindows } = require("./chat-windows");
+const { createDeepLinks, fromArgv } = require("./deep-links");
 const { CHANGED, LOCAL, createServers, serveServers } = require("./servers");
 const updates = require("./updater");
 const { createUpdateWindow, isUpdatePage } = require("./update-window");
@@ -111,6 +112,7 @@ function connect() {
 function watchAsks() {
   notifier?.close(); // one notifier at a time: a second start must not leave the first one polling
   notifier = createNotifier({
+    openPage: (hash) => { showWindow(); void load(`${origin()}/${hash}`); }, prefs: fileStore(path.join(app.getPath("userData"), "notify-off.json")),
     fetch: (url, init) => session.defaultSession.fetch(url, init), origin: origin(), Notification, openChat, log,
     onCount: badge, store: fileStore(path.join(app.getPath("userData"), fileFor("notified-asks"))), onUnauthorized: () => void recheck(),
   });
@@ -196,6 +198,7 @@ function createWindow() {
   });
   if (maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
+  win.webContents.on("did-finish-load", () => deepLinks.flush({ loaded: true }));
   win.on("close", () => windowState.save(file, win));
   win.on("closed", () => { win = null; });
   win.webContents.on("did-fail-load", (_e, code, description, url, isMainFrame) => {
@@ -214,6 +217,8 @@ function showWindow() {
   win.show();
   win.focus();
 }
+
+const deepLinks = createDeepLinks({ app, origin, getWindow: () => win, showWindow: () => { app.focus({ steal: true }); showWindow(); } });
 
 /** Every page, in every window: the app's own origin stays inside, web and mail links go to the default apps. */
 function guard(contents) {
@@ -303,7 +308,7 @@ function selfUpdate(quit) {
     const url = e.senderFrame?.url ?? "";
     if (e.sender !== win?.webContents || !(url.startsWith("file:") || links.sameOrigin(url, localOrigin) || links.sameOrigin(url, origin()))) return null;
     if (!notifier) return { supported: Notification.isSupported(), lastLook: null, shown: 0, lastShownAt: null, lastError: null, running: false, closed: true };
-    return action === "test" ? { ...(await notifier.test()), state: notifier.status() } : notifier.status();
+    return action === "test" ? { ...(await notifier.test()), state: notifier.status() } : (notifier.set(action), notifier.status());
   });
   // the main window's page: Settings reads the state, looks again and restarts
   ipcMain.handle(updates.CHANNEL, (e, action) => {
@@ -364,7 +369,11 @@ function integrate() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => { if (app.isReady()) showWindow(); });
+  // macOS gives a link as `open-url`, also before ready (a cold start); elsewhere it is a second instance's argument
+  app.on("open-url", (e, url) => { e.preventDefault(); deepLinks.open(url); });
+  app.on("second-instance", (_e, argv) => { if (!deepLinks.open(fromArgv(argv)) && app.isReady()) showWindow(); });
+  // `npm start` is the bare Electron: it must not take the scheme from the installed app
+  if (app.isPackaged) app.setAsDefaultProtocolClient("agentnet");
   app.on("web-contents-created", (_e, contents) => guard(contents));
   app.whenReady().then(() => {
     const allowed = (permission, url) => ["clipboard-sanitized-write", "fullscreen", "notifications"].includes(permission) && links.sameOrigin(url, origin());

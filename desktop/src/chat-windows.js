@@ -13,16 +13,6 @@ const ROUTE = "#/next/chat/";
 // The Sidekick's own window is kept the same way (one window, its place, restored on launch), under a key no agent can have.
 const SIDEKICK = "@sidekick";
 const SIDEKICK_ROUTE = "#/next/sidekick";
-// A chat window has no title bar: its head moves the window and leaves the traffic lights their room, as high as the
-// overlay's area and with the name pill where that area starts (env(titlebar-area-*); the numbers are for full screen);
-// the page pads 10 there already. A margin, not padding on the head: the head's own width decides what fits in it.
-// The last rule takes back what the main window's styles (preload.js) put on every `.bar`.
-const STYLE = `
-  .chat.window .hd { -webkit-app-region: drag; height: max(36px, env(titlebar-area-height, var(--an-space-toolbar))); }
-  .chat.window .hd > :first-child { margin-left: calc(env(titlebar-area-x, calc(82px / var(--desktop-zoom, 1))) - 10px); }
-  .chat.window .bar { padding-left: 0 !important; -webkit-app-region: no-drag; }
-`;
-
 /** The agent of a chat window address (SIDEKICK for the Sidekick window's) on the app's own origin, else null. */
 function agentOf(url, origin) {
   if (!sameOrigin(url, origin)) return null;
@@ -107,7 +97,6 @@ function createChatWindows({ app, BrowserWindow, screen, origin, look, name = ()
     if (!agent) return;
     windows.set(agent, win);
     last = win;
-    win.webContents.on("dom-ready", () => { win.webContents.insertCSS(STYLE).catch(() => {}); });
     // the saved places are written when a window closes, so the file holds where the owner left it
     win.on("focus", () => { if (windows.get(agent) === win) { windows.delete(agent); windows.set(agent, win); save(); } });
     win.on("close", save);

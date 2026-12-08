@@ -66,7 +66,7 @@ function createUpdateWindow({ BrowserWindow, look, install, retry, openExternal 
     }
     view = updateView(state);
     win = new BrowserWindow({
-      width: 560, height: 480, minWidth: 420, minHeight: 400, show: false, title: "Software Update", titleBarStyle: "hiddenInset",
+      width: 560, height: 480, minWidth: 420, minHeight: 400, show: false, title: "Software Update", titleBarStyle: "hiddenInset", titleBarOverlay: true,
       minimizable: false, maximizable: false, fullscreenable: false, ...look(),
     });
     win.once("ready-to-show", () => win?.show());
