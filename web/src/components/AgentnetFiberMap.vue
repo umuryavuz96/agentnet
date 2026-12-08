@@ -18,7 +18,7 @@ import { VueFlow, useVueFlow, type Node } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
 import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, loadTeams, type AgentRow } from "../net";
 import { api, toast } from "../ui/api";
-import { bounds, dockDrop, fitFields, handPlaces, loadMapPrefs, mapPrefs, saveMapPrefs, snap, type Spot } from "../mapPlaces";
+import { bounds, dockDrop, dockLinks, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, saveMapPrefs, snap, type Spot } from "../mapPlaces";
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
 import { bearGlobes } from "../next/pagekit/globeHost";
@@ -233,7 +233,7 @@ const keyOf = (id: string): string | null => (id === ROOT_ID() ? directorName() 
 const savedOf = (id: string): Spot | undefined => { const k = keyOf(id); return k ? mapPrefs.positions[k] : undefined; };
 let handMoved = new Set<string>();
 let drag: { id: string; key: string; x: number; y: number; from: Place; on: boolean } | null = null;
-const wire = ref<{ dock: "in" | "out"; id: string; x0: number; y0: number; x: number; y: number } | null>(null);
+const wire = ref<{ dock: "in" | "out"; id: string; sx: number; sy: number; x0: number; y0: number; x: number; y: number } | null>(null);
 let dropEl: Element | null = null;
 const markDrop = (el: Element | null) => { if (el === dropEl) return; dropEl?.removeAttribute("data-drop"); el?.setAttribute("data-drop", ""); dropEl = el; };
 /** The agent under the pointer: a card, or a team's name card (its lead). */
@@ -249,7 +249,7 @@ function startHand(e: PointerEvent): boolean {
   const dock = t.closest<HTMLElement>("[data-dock]");
   if (dock) {
     const r = dock.getBoundingClientRect(), a = local({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }), p = local(e);
-    wire.value = { dock: dock.dataset.dock as "in" | "out", id, x0: a.x, y0: a.y, x: p.x, y: p.y };
+    wire.value = { dock: dock.dataset.dock as "in" | "out", id, sx: p.x, sy: p.y, x0: a.x, y0: a.y, x: p.x, y: p.y };
     e.preventDefault(); clearTimeout(hoverT); hover.value = null;
   } else {
     const key = keyOf(id), from = cur.get(id);
@@ -270,7 +270,7 @@ function setSpot(id: string, p: Place) {
   handMoved.add(id); frame.value++;
 }
 function handMove(e: PointerEvent) {
-  if (wire.value) { const p = local(e); wire.value = { ...wire.value, x: p.x, y: p.y }; const at = agentAt(e.clientX, e.clientY); markDrop(at && at.el.getAttribute("data-id") !== wire.value.id ? at.el : null); return; }
+  if (wire.value) { const p = local(e); if (Math.hypot(p.x - wire.value.sx, p.y - wire.value.sy) >= 5) panned = true; /* a drag, so its click removes nothing */ wire.value = { ...wire.value, x: p.x, y: p.y }; const at = agentAt(e.clientX, e.clientY); markDrop(at && at.el.getAttribute("data-id") !== wire.value.id ? at.el : null); return; }
   const d = drag; if (!d) return;
   const dx = e.clientX - d.x, dy = e.clientY - d.y;
   if (!d.on) {
@@ -312,7 +312,15 @@ async function setConnection(agent: string, boss: string | null) {
 async function connectBy(w: { dock: "in" | "out"; id: string }, on: string | null) {
   const name = keyOf(w.id); if (!name) return;
   const row = w.id === ROOT_ID() ? root.value?.row : byId.value.get(w.id)?.row;
-  const ch = dockDrop(w.dock, { name, boss: row?.boss ? strip(row.boss) : null }, on); if (!ch) return;
+  const ch = dockDrop(w.dock, { name, boss: row?.boss ? strip(row.boss) : null }, on); if (ch) await change(ch);
+}
+const linkRows = computed(() => people.value.map((p) => ({ name: p.name, boss: p.row.boss ? strip(p.row.boss) : null })));
+const linksOf = (id: string) => dockLinks(keyOf(id) ?? "", linkRows.value);
+/** The X on a connected dock: that line goes, by the same path as a drop on the empty map. */
+function unlinkBy(id: string, dock: "in" | "out") {
+  const ch = unlink(dock, keyOf(id) ?? "", linksOf(id)); if (ch) void change(ch);
+}
+async function change(ch: { agent: string; boss: string | null }) {
   try {
     const { was } = await setConnection(ch.agent, ch.boss);
     if (ch.boss) toast(`${ch.agent} now reports to ${ch.boss}`);
@@ -793,7 +801,7 @@ provide(MAP, {
   hookOf: (name) => hooks.value[name], permitOf: (name) => permits.value[name],
   selected: () => selId.value, hadRoot: () => props.hadRoot, stopped: () => !!props.stopped, last: () => props.last,
   byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
-  zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold,
+  zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold, linksOf, unlink: unlinkBy,
   pick, pickTeam, details: (id) => emit("details", id), resume: () => emit("resume"), fresh: () => emit("fresh"), onHover, onRgHover,
   paths, ports, ghosts, flight, beamD, beamCol, beamEls,
 });

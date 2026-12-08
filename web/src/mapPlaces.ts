@@ -74,3 +74,15 @@ export function dockDrop(dock: "in" | "out", from: { name: string; boss: string 
   if (on) return on === from.boss ? null : { agent: from.name, boss: on };
   return from.boss ? { agent: from.name, boss: null } : null;
 }
+/** The one line on each dock of an agent, as the other agent's name: `in` is its boss, `out` its only report. null: no X. A
+ *  dock with no line has none, and so has an out dock with several lines (the X would not say which one goes). */
+export interface DockLinks { in: string | null; out: string | null }
+export function dockLinks(name: string, rows: readonly { name: string; boss: string | null }[]): DockLinks {
+  const boss = rows.find((r) => r.name === name)?.boss ?? null, kids = rows.filter((r) => r.boss === name && r.name !== name);
+  return { in: boss !== name && rows.some((r) => r.name === boss) ? boss : null, out: kids.length === 1 ? kids[0]!.name : null };
+}
+/** What a click on a dock's X means: the line on that dock goes. */
+export function unlink(dock: "in" | "out", name: string, links: DockLinks): { agent: string; boss: null } | null {
+  const other = links[dock];
+  return other ? { agent: dock === "in" ? name : other, boss: null } : null;
+}
