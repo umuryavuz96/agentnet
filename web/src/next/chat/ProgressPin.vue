@@ -105,8 +105,9 @@ const stopped = computed(() => props.job.state === "stopped");
 .mid{position:relative;font:var(--an-font-badge);color:var(--an-ink)}
 .ok{color:var(--an-on)}
 .no{color:var(--an-bad)}
-.title{position:relative;flex:1;min-width:0;height:18px;overflow:hidden;color:var(--an-ink);font:var(--an-font-card-title);line-height:18px}
-.title span{position:absolute;inset:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* the title shows whole and wraps; old and new share one cell, as the count does */
+.title{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;overflow:hidden;color:var(--an-ink);font:var(--an-font-card-title);line-height:18px}
+.title span{grid-area:1/1;overflow-wrap:anywhere}
 .stopped .title{color:var(--an-bad)}
 .meta{flex:none;font:var(--an-font-meta);color:var(--an-muted);font-variant-numeric:tabular-nums}
 /* old and new count share one cell, so one slides out as the other slides in (SlidingText) */

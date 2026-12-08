@@ -37,3 +37,12 @@ describe("chat feed", () => {
     expect(read("./next/chat/Feed.vue")).not.toMatch(/backdrop-?filter/i); // no glass has one any more: noLiveBlur.test.ts
   });
 });
+
+describe("plan pin", () => {
+  const pin = read("./next/chat/ProgressPin.vue");
+  test("the title shows whole, and the old and new title share one grid cell", () => {
+    const rules = [...pin.matchAll(/^\.title[^{\n]*\{[^}]*\}/gm)].map((m) => m[0]).join("\n");
+    expect(rules).not.toMatch(/ellipsis|nowrap|[{;]height:|position:absolute/);
+    expect(rules).toContain(".title span{grid-area:1/1;");
+  });
+});
