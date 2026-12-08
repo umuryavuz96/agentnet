@@ -93,6 +93,8 @@ async function send() {
 .fsh-nm{min-width:0;overflow-wrap:anywhere}
 .fsh-why{flex:none;margin-left:auto;max-width:45%;text-align:right;font-size:12px;line-height:16px;color:var(--muted);overflow-wrap:break-word}
 .fsh-acts{flex:none;display:flex;align-items:center;gap:8px;min-width:0}
+/* the board's skf-acts: its buttons are 28 high; the shared .sk-bn stays 32 */
+.fsh-acts .sk-bn{height:28px}
 /* one width for both words of the button, so Cancel stays where it is when a tick changes them */
 .fsh-go{justify-content:center;min-width:184px}
 .fsh-sum{margin-left:auto;min-width:0;text-align:right;font-size:12px;line-height:16px;color:var(--muted)}

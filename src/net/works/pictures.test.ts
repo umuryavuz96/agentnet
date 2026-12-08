@@ -8,7 +8,7 @@ import { createWork } from "./store";
 import { decodePng, encodePng, type Raster } from "./png";
 import { parseMetadata } from "./boxes";
 import {
-  addOwnerBox, boxesOf, setPicturesRoot, cropFile, editBox, frameView, imageFile, latestVersion, markAgain, overview, PICTURE_REF_KINDS, putVersion, setMembership, versionsOf,
+  addOwnerBox, boxesOf, compareFrame, setPicturesRoot, cropFile, editBox, frameView, imageFile, latestVersion, markAgain, overview, PICTURE_REF_KINDS, putVersion, setMembership, versionsOf,
 } from "./pictures";
 
 const root = mkdtempSync(join(tmpdir(), "sk-pictures-"));
@@ -121,6 +121,70 @@ describe("vision boxes and the owner's edits", () => {
     const b = boxesOf(r.picture.id, r.version.id)[0]!;
     expect(editBox(r.picture.id, b.key, { x: 5 })).toBeNull();
     expect(editBox(r.picture.id, b.key, { ignored: true })!.ignored).toBe(true);
+  });
+});
+
+describe("AGENT-955: old marks stay until Compare again", () => {
+  const put = (w: number, title: string, btnY: number, now: number) => putVersion(FRAME(w), { tree: parseMetadata(XML(title, btnY))!, image: png() }, { now });
+  const noHint = (w: number, title: string, now: number) => putVersion(FRAME(w), { tree: parseMetadata(XML(title).replace(/<text id="12:6".*<\/text>/, ""))!, image: png() }, { now });
+  const shown = (w: number, pid: number) => frameView(w, pid, { shown: true })!;
+
+  test("a change is flagged on the old marks; Compare again shows the new read; a later change flags against that", () => {
+    const w = createWork("Login", null);
+    const a = put(w.id, "Welcome back", 700, 1000), pid = a.picture.id;
+    const b = noHint(w.id, "Hello", 2000);
+    let v = shown(w.id, pid);
+    expect(v.version.id).toBe(a.version.id); // nothing is redrawn
+    expect(v.imageUrl).toContain(a.version.id);
+    expect(v.change).toMatchObject({ changed: 1, gone: 1, added: 0, noticedAt: 2000, sinceAt: 1000 });
+    expect(v.boxes.filter((x) => x.changed).map((x) => x.nodeId)).toEqual(["12:2"]);
+    expect(v.boxes.map((x) => x.nodeId)).toEqual(["12:2", "12:5"]);
+    expect(v.gone.map((x) => x.nodeId)).toEqual(["12:6"]);
+    expect(frameView(w.id, pid)!.version.id).toBe(b.version.id); // an agent reads the new design
+    put(w.id, "Hello", 640, 3000); // a third read before the compare: the base stays
+    expect(shown(w.id, pid).change).toMatchObject({ sinceAt: 1000 });
+
+    compareFrame(pid);
+    v = shown(w.id, pid);
+    expect(v.change).toBeNull();
+    expect(v.gone).toEqual([]);
+    expect(v.version.id).toBe(latestVersion(pid)!.id);
+    expect(v.boxes.some((x) => x.changed)).toBe(false);
+    expect(overview(w.id).frames.length ? overview(w.id).frames[0]!.changedCount : 0).toBe(0);
+
+    put(w.id, "Hello", 600, 4000);
+    v = shown(w.id, pid);
+    expect(v.change).toMatchObject({ changed: 1, sinceAt: 3000, noticedAt: 4000 });
+  });
+
+  test("a box the owner added, and a box left out, survive a new read and a compare", () => {
+    const w = createWork("Login", null);
+    const a = put(w.id, "Welcome back", 700, 1000), pid = a.picture.id;
+    const mine = addOwnerBox(pid, { x: 130, y: 772, w: 130, h: 16 }, { name: "Mine", kind: "text" })!;
+    put(w.id, "Hello", 700, 2000);
+    let v = shown(w.id, pid);
+    expect(v.change).toMatchObject({ changed: 1, gone: 0 });
+    const later = addOwnerBox(pid, { x: 10, y: 10, w: 40, h: 40 }, { name: "Later" })!; // added while the change waits
+    editBox(pid, `${pid}:12:6`, { ignored: true });
+    v = shown(w.id, pid);
+    expect(v.change).toMatchObject({ changed: 1, gone: 0 }); // the owner's boxes are not a design change
+    compareFrame(pid);
+    v = shown(w.id, pid);
+    expect(v.boxes.filter((x) => x.origin === "owner").map((x) => x.key).sort()).toEqual([mine.key, later.key].sort());
+    expect(v.boxes.find((x) => x.nodeId === "12:6")!.ignored).toBe(true);
+  });
+
+  test("a marked box the owner said is right keeps its place through a new picture and a compare", () => {
+    const w = createWork("Paste", null);
+    const vision = [{ x: 24, y: 700, w: 342, h: 52, kind: "button" as const, name: "Continue", confidence: 0.3 }];
+    const a = putVersion(FRAME(w.id), { tree: null, image: png(), vision }, { now: 1000 }), pid = a.picture.id;
+    const key = boxesOf(pid, a.version.id)[0]!.key;
+    editBox(pid, key, { right: true });
+    putVersion(FRAME(w.id), { tree: null, image: png(390, 844, { x: 0, y: 0, w: 20, h: 20 }) }, { now: 2000 });
+    markAgain(pid, [{ ...vision[0]!, x: 30, confidence: 0.9 }]);
+    compareFrame(pid);
+    const v = shown(w.id, pid);
+    expect(v.boxes.map((x) => [x.key, x.origin, x.x])).toEqual([[key, "owner", 24]]);
   });
 });
 

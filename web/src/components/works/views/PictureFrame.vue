@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The Frame level of the Design tab (design page 10, S16; S17 when the design changed since the last read): the strip of the
+// The Frame level of the Design tab (design page 10, S16; a changed design and a missing app screen: the owner's Flow board): the strip of the
 // work's frames (FrameStrip, the owner's Level 2 board), the picture tile with Design/App, and beside it the coverage row (the owner's Level 2 board) over the element tiles.
 // One frame's picture with its boxes, and the list of its elements by kind. Boxes come
 // from the design file's layers (exact, cannot be moved) or were marked from the picture (approximate: corner brackets,
@@ -7,15 +7,18 @@
 // to its parent. Tab moves through the boxes in reading order, Enter opens the row. Right-click refers in chat or corrects
 // a box; dragging a rectangle refers to that area or adds it as an element. No per cent before a compare (job 4).
 // A frame with links (the owner's Level 2 board) tags each linking box with its target's number and lists them under "Goes to".
+// While a design change waits for "Compare again" the picture and its marks are those of the read before: changed boxes carry
+// an amber flag, removed ones are dotted and crossed out. An owner's box carries a pin.
 // The view fills the panel: the picture stays in view and only the list beside it scrolls.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
 import { REFER_LABEL, closeRefer, referFrom, referMenu, showRefer, vRefer, type ReferMark } from "../../../works/referMenu";
 import {
-  boxAt, boxRef, byKind, cropRef, elementsLine, flip, goRows, markedLine, place, readingOrder, rectFrom, spoken, tagSide, toPicture,
+  CAPTURE_WORDS, CHANGE_HEAD, boxAt, boxRef, byKind, changeLine, cropRef, elementsLine, elementsOf, flip, goRows, markedLine, place, readingOrder, rectFrom, spoken, tagSide, toPicture,
   type BoxView, type FrameAnswer, type FrameSummary, type MixKey, type Rect,
 } from "../../../works/pictures";
+import CaptureHead from "../CaptureHead.vue";
 import CoverageRow from "../CoverageRow.vue";
 import FrameStrip from "../FrameStrip.vue";
 import Tile from "../Tile.vue";
@@ -24,18 +27,25 @@ const props = defineProps<{ workId: number; pid: number; rev: number; frames: re
 const emit = defineEmits<{ back: []; open: [pid: number] }>();
 
 const f = ref<FrameAnswer | null>(null), failed = ref(false);
+/** the column moves only for a change on the frame already drawn: a first draw or another frame appears in place */
+const moves = ref(false);
 const base = () => `v1/panel/works/${props.workId}/pictures/${props.pid}`;
 let asked = 0;
 async function load() {
   const n = ++asked;
   try {
     const r = await api<FrameAnswer>(base());
-    // the frame before stays until the next picture can paint, so a change of frame moves no box
-    if (f.value?.picture.id !== r.picture.id) { const i = new Image(); i.src = src(r.imageUrl); await i.decode().catch(() => {}); }
+    await painted(r);
     if (n !== asked) return;
     if (f.value && f.value.picture.id !== r.picture.id && list.value) list.value.scrollTop = 0;
-    f.value = r; failed.value = false;
+    show(r); failed.value = false;
   } catch { if (n === asked) { failed.value = true; if (stale.value) f.value = null; } }
+}
+function show(r: FrameAnswer) { moves.value = f.value?.picture.id === r.picture.id; f.value = r; }
+/** the picture before stays until the next one can paint, so a change of frame or of version moves no box and never blinks */
+async function painted(r: FrameAnswer) {
+  if (f.value?.imageUrl === r.imageUrl) return;
+  const i = new Image(); i.src = src(r.imageUrl); await i.decode().catch(() => {});
 }
 /** the frame on screen is not yet the one asked for: it takes no input */
 const stale = computed(() => !!f.value && f.value.picture.id !== props.pid);
@@ -52,7 +62,8 @@ const changedBoxes = computed(() => (f.value ? readingOrder(f.value.boxes.filter
 const off = ref<Set<MixKey>>(new Set());
 const isOff = (b: BoxView) => (off.value as ReadonlySet<string>).has(b.state);
 const seen = () => f.value!.boxes.filter((b) => !isOff(b));
-const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
+const gone = computed(() => (f.value ? f.value.gone.filter((b) => !b.ignored) : []));
+const noApp = computed(() => !!f.value && !props.frames.find((x) => x.id === f.value!.picture.id)?.appScreen);
 const changedTile = ref<HTMLElement | null>(null);
 const showChanges = () => changedTile.value?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 const marking = computed(() => !!f.value && f.value.boxOrigin !== "tree" && !f.value.boxes.length && Date.now() - f.value.version.at < 90_000);
@@ -135,10 +146,16 @@ async function patch(b: BoxView, body: object) {
   catch (e) { toast((e as Error).message); }
 }
 async function post(path: string, body: unknown = {}) {
-  try { const r = await api<FrameAnswer | BoxView>(`${base()}/${path}`, { body }); if ("version" in r) f.value = r; else await load(); }
+  try { const r = await api<FrameAnswer | BoxView>(`${base()}/${path}`, { body }); if ("version" in r) { const n = ++asked; await painted(r); if (n === asked) show(r); } else await load(); }
   catch (e) { toast((e as Error).message); }
 }
-const busy = ref<"" | "mark" | "read">("");
+async function capture() {
+  busy.value = "capture";
+  try { const r = await api<{ agent: string }>(`${base()}/capture`, { body: {} }); toast(CAPTURE_WORDS.asked(r.agent)); }
+  catch (e) { toast((e as Error).message); await load(); } // no agent any more: the read says so and the button goes off
+  busy.value = "";
+}
+const busy = ref<"" | "mark" | "read" | "capture">("");
 async function again(kind: "mark" | "read") { busy.value = kind; await post(kind === "mark" ? "mark" : "compare"); busy.value = ""; }
 // keyboard: boxes are buttons in reading order; Enter opens the row; Review steps through the uncertain ones
 const list = ref<HTMLElement | null>(null), ov = ref<HTMLElement | null>(null);
@@ -166,27 +183,11 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
   <div :class="['sk-grid pf', { tall }]">
     <FrameStrip :frames="frames" :pid="pid" @back="emit('back')" @open="emit('open', $event)" />
 
-    <Tile v-if="change" label="Out of date" tone="amber" role="status">
-      <p class="sk-big sm">The design changed at {{ hm(change.noticedAt) }}. The read before was at {{ hm(change.sinceAt) }}.</p>
-      <div class="sk-acts">
-        <button type="button" class="sk-bn go" :disabled="busy === 'read'" @click="again('read')">Read again<kbd>↩</kbd></button>
-        <button type="button" class="sk-bn" @click="showChanges">What changed</button>
-      </div>
-    </Tile>
-
     <Tile v-if="(!f && failed) || marking" label="Frame">
       <p v-if="!f && failed" class="sk-nil">Could not read this frame. It tries again on the next change.</p>
       <p v-if="marking" class="sk-nil pf-mk"><Icon name="loader" :size="14" class="pf-spin" />Marking boxes from the picture…</p>
     </Tile>
 
-    <div v-if="change && (changedBoxes.length || f?.gone.length)" ref="changedTile" class="pf-pair" :data-one="!(changedBoxes.length && f?.gone.length) || undefined">
-      <Tile v-if="changedBoxes.length" label="Changed in the design" :count="changedBoxes.length">
-        <ul class="sk-ls"><li v-for="b in changedBoxes" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
-      </Tile>
-      <Tile v-if="f?.gone.length" label="Removed" :count="f.gone.length">
-        <ul class="sk-ls"><li v-for="b in f.gone" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b></li></ul>
-      </Tile>
-    </div>
     <div class="pf-two" :inert="stale || undefined">
       <section class="sk-t pf-pic" aria-label="Picture">
         <div class="pf-pt">
@@ -206,27 +207,47 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
               :style="place(b, pic!)" :aria-label="spoken(b)" :aria-pressed="sel === b.key"
               @focus="sel = b.key; hot = b.key" @blur="hot = null" @keydown="boxKey($event, b)"
             >
-              <i v-if="b.uncertain" class="pf-q" aria-hidden="true">?</i>
-              <i v-else-if="b.changed" class="pf-q chg" aria-hidden="true"><Icon name="refresh-cw" :size="9" /></i>
+              <i v-if="b.uncertain" :class="['pf-q', { r: b.changed }]" aria-hidden="true">?</i>
+              <i v-if="b.changed" class="pf-fl chg" aria-hidden="true"><Icon name="refresh-cw" :size="9" /></i>
+              <i v-if="b.origin === 'owner'" class="pf-fl pin" aria-hidden="true"><Icon name="pin" :size="9" /></i>
               <span v-if="tags.has(b.key)" :class="['pf-gos', tagSide(b, pic!), { off: !showTags }]" aria-hidden="true">
                 <i v-for="(g, n) in tags.get(b.key)" :key="n" :class="['pf-go', { ext: g.to === null }]"><Icon :name="g.to === null ? 'arrow-up-right' : 'arrow-right'" :size="10" />{{ g.number }}</i>
               </span>
               <template v-if="sel === b.key && editable(b)"><i v-for="h in ['nw', 'ne', 'sw', 'se']" :key="h" class="pf-h" :data-h="h" aria-hidden="true" /></template>
             </button>
+            <div v-for="b in gone" :key="b.key" class="pf-gone" :style="place(b, pic!)" role="img" :aria-label="`${nameOf(b)}, ${b.kind}: removed from the design`" />
             <div v-if="outline" class="pf-drag" :style="place(outline, pic!)" aria-hidden="true" />
           </div>
         </div>
       </section>
 
-      <div class="pf-col">
-        <CoverageRow v-if="f" :class="{ was: change }" :counts="f.counts" :percent="f.percent" :off="off" group="Show or hide boxes" @toggle="off = flip(off, $event)" />
-      <div ref="list" class="pf-side">
+      <TransitionGroup :name="moves ? 'pf-mv' : 'pf-now'" :css="moves" tag="div" class="pf-col">
+        <div v-if="change" key="ban" class="pf-ban" role="status">
+          <span><b>{{ CHANGE_HEAD }}</b> {{ changeLine(change) }}</span>
+          <div>
+            <button type="button" class="sk-bn pri pf-cmp" :disabled="busy === 'read'" @click="again('read')"><Icon name="refresh-cw" :size="13" />Compare again</button>
+            <button v-if="changedBoxes.length || gone.length" type="button" class="pf-what" @click="showChanges">what changed<Icon name="arrow-up-right" :size="11" /></button>
+          </div>
+        </div>
+        <div v-if="f" key="head">
+          <CaptureHead v-if="noApp" :count="elementsOf(f.counts)" :agent="f.captureBy" :busy="busy === 'capture'" @capture="capture" />
+          <CoverageRow v-else :class="{ was: change }" :counts="f.counts" :percent="f.percent" :off="off" group="Show or hide boxes" @toggle="off = flip(off, $event)" />
+        </div>
+      <div key="side" ref="list" class="pf-side">
+        <div v-if="change && (changedBoxes.length || gone.length)" ref="changedTile" class="pf-pair">
+          <Tile v-if="changedBoxes.length" label="Changed in the design" :count="changedBoxes.length">
+            <ul class="sk-ls"><li v-for="b in changedBoxes" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
+          </Tile>
+          <Tile v-if="gone.length" label="Removed" :count="gone.length">
+            <ul class="sk-ls"><li v-for="b in gone" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
+          </Tile>
+        </div>
         <template v-if="!f"><section class="sk-t"><i class="sk-skl" style="width:40%" /><i class="sk-skl" /><i class="sk-skl" /></section></template>
         <Tile v-if="marked" label="Marked from the picture" :tone="f!.uncertain ? 'amber' : null">
           <p class="sk-nil">{{ marked }}</p>
           <div class="sk-acts">
             <button v-if="f!.uncertain" type="button" class="sk-bn go" @click="review">Review {{ f!.uncertain }}<kbd>↩</kbd></button>
-            <button type="button" class="sk-bn" :disabled="busy === 'mark'" @click="again('mark')">Mark again</button>
+            <button type="button" class="sk-bn" :disabled="busy === 'mark' || !!change" :title="change ? 'Press Compare again first' : undefined" @click="again('mark')">Mark again</button>
           </div>
         </Tile>
         <Tile v-if="goes.length" label="Goes to" :count="goes.length">
@@ -268,7 +289,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
           <ul class="sk-ls"><li v-for="b in f.gone" :key="b.key" class="pf-cr gone"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
         </Tile>
       </div>
-      </div>
+      </TransitionGroup>
     </div>
   </div>
 </template>
@@ -280,7 +301,19 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 @keyframes pf-spin{to{transform:rotate(360deg)}}
 
 .pf-two{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
-.pf-col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.pf-col{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;overflow:clip;overflow-clip-margin:4px}
+/* the banner (the board's skf-ban): it fades, and what is under it slides to its new place */
+.pf-ban{flex:none;display:flex;flex-direction:column;gap:8px;padding:9px 10px 10px;border-radius:7px;background:color-mix(in srgb,var(--pend) 11%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pend) 34%,transparent);font:400 12.5px/18px var(--body)}
+.pf-ban b{font-weight:650}
+.pf-ban div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.pf-ban .pf-cmp{gap:6px;height:24px;padding:0 10px;font-size:12px}
+.pf-what{display:inline-flex;align-items:center;gap:4px;height:20px;margin-left:auto;padding:0 4px 0 6px;border:0;border-radius:4px;background:none;color:var(--muted);font:500 11.5px/1 var(--mono);white-space:nowrap;cursor:pointer;transition:background-color .14s,color .14s}
+.pf-what:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent)}
+.pf-what:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+.pf-mv-enter-active{transition:opacity .18s var(--ease)}
+.pf-mv-leave-active{position:absolute;top:0;left:0;right:0;transition:opacity .1s var(--ease)}
+.pf-mv-enter-from,.pf-mv-leave-to{opacity:0}
+.pf-mv-move{transition:transform .18s var(--ease)}
 .pf-side{display:flex;flex-direction:column;gap:8px;min-width:0}
 /* side by side, the two columns take the height that is left: the picture fits it, the row stays and the list scrolls inside */
 @container pf (min-width:441px){
@@ -292,9 +325,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 }
 @container pf (max-width:440px){.pf-two{grid-template-columns:minmax(0,1fr);padding-bottom:16px}}
 .pf .pf-two > .sk-t,.pf .pf-side > .sk-t,.pf .pf-pair > .sk-t{grid-column:auto}
-.pf-pair{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
-.pf-pair[data-one]{grid-template-columns:minmax(0,1fr)}
-@container pf (max-width:440px){.pf-pair{grid-template-columns:minmax(0,1fr)}}
+.pf-pair{display:flex;flex-direction:column;gap:8px}
 .pf-pic{gap:14px}
 .pf-pic .sk-seg button{padding:0 16px}
 .pf-pic .sk-seg button:disabled{opacity:.6;cursor:default;background:none}
@@ -311,7 +342,6 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 /* not compared: a neutral grey that reads on light and dark frames (green, amber and hatched stay for match, differ, not built) */
 .pf-box{position:absolute;padding:0;border:0;border-radius:3px;background:rgb(120 130 150 / .12);pointer-events:none;box-shadow:0 0 0 1.5px rgb(120 130 150 / .85);transition:box-shadow .12s var(--ease),background-color .12s var(--ease),opacity .14s var(--ease),visibility .14s}
 .pf-box.hid{opacity:0;visibility:hidden}
-.pf-box.chg{background:color-mix(in srgb,var(--pend) 16%,transparent);box-shadow:0 0 0 1.5px var(--pend)}
 .pf-box.vision,.pf-box.owner{box-shadow:none;background-color:transparent;
   --c:rgb(255 255 255 / .8);
   background-image:linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),linear-gradient(var(--c),var(--c)),
@@ -324,7 +354,15 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-box.moving{opacity:.25}
 .pf-box:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 .pf-q{position:absolute;top:-7px;left:-7px;display:grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--pend);color:#111;font:700 9.5px/1 var(--body);font-style:normal;box-shadow:0 0 0 1.5px rgb(0 0 0 / .35)}
-.pf-q.chg{left:auto;right:-7px}
+.pf-q.r{left:auto;right:-7px}
+/* the board's skf-fl: an amber flag on a box the design changed, a pin on the owner's */
+.pf-fl{position:absolute;z-index:1;display:grid;place-items:center;width:14px;height:14px;border-radius:50%;font-style:normal;box-shadow:0 0 0 1px rgb(0 0 0 / .3);pointer-events:none}
+.pf-fl svg{stroke-width:3}
+.pf-fl.chg{left:-7px;top:-7px;background:var(--pend);color:var(--bg)}
+.pf-fl.pin{right:-7px;bottom:-7px;background:var(--ink);color:var(--bg)}
+/* a removed element at its old place (the board's skf-gone): dotted, crossed out */
+.pf-gone{position:absolute;border:1.5px dotted rgb(120 130 150);border-radius:3px;opacity:.75;pointer-events:none;
+  background:linear-gradient(to top right,transparent calc(50% - .75px),rgb(120 130 150) calc(50% - .75px),rgb(120 130 150) calc(50% + .75px),transparent calc(50% + .75px))}
 /* links drawn on the frame: a tag with the number of the frame it goes to (the board's skf-go; the picture's own ink and paper) */
 .pf-gos{position:absolute;z-index:1;top:50%;margin-top:-8px;display:flex;gap:3px;pointer-events:none;transition:opacity .14s var(--ease)}
 .pf-gos.in{right:5px}
@@ -372,5 +410,5 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-cr span{flex:none;font-size:12.5px;color:var(--muted)}
 .pf-cr.gone b{color:var(--muted);text-decoration:line-through}
 .pf-cr.out b{color:var(--muted)}
-@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-gos,.pf-rows li{transition:none}}
+@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-gos,.pf-rows li,.pf-what,.pf-mv-enter-active,.pf-mv-leave-active,.pf-mv-move{transition:none}}
 </style>

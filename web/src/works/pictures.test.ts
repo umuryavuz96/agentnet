@@ -46,7 +46,9 @@ test("the notices: marked from the picture, design changed; nothing for a tree w
   expect(markedLine({ boxOrigin: "vision", boxes: [box("a", 0, 0, 1, 1), box("b", 0, 0, 1, 1)], uncertain: 1 })).toBe("No design file. 2 boxes were marked from the picture, 1 is uncertain.");
   expect(markedLine({ boxOrigin: "tree", boxes: [], uncertain: 0 })).toBeNull();
   const at = new Date(2026, 11, 2, 14, 2).getTime(), since = new Date(2026, 11, 2, 13, 20).getTime();
-  expect(changeLine({ changed: 2, gone: 1, added: 0, noticedAt: at, sinceAt: since })).toBe("The design changed. Noticed 14:02: 2 elements changed, 1 removed. The marks before are from the read of 13:20.");
+  expect(changeLine({ changed: 2, gone: 1, added: 0, noticedAt: at, sinceAt: since })).toBe("Noticed at 14:02: 2 elements changed, 1 was removed. The marks here are from the read of 13:20.");
+  expect(changeLine({ changed: 0, gone: 2, added: 1, noticedAt: at, sinceAt: since })).toBe("Noticed at 14:02: 2 were removed, 1 was added. The marks here are from the read of 13:20.");
+  expect(changeLine({ changed: 0, gone: 0, added: 0, noticedAt: at, sinceAt: since })).toBeNull();
   expect(changeLine(null)).toBeNull();
 });
 
