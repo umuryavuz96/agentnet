@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { band, blockText, fmtTokens, kindOf, pctText, popoverModel, treemap } from "./ctxMap";
+import { band, blockPad, blockText, countText, fmtTokens, kindOf, lerpNums, pctText, popoverModel, treemap } from "./ctxMap";
+import { closesOnScroll } from "../ui/popoverScroll";
 
 const parts = [{ id: "system_prompt", name: "System prompt", tokens: 6000 }, { id: "system_tools", name: "System tools", tokens: 12000 }, { id: "memory_files", name: "Memory files", tokens: 2000 },
   { id: "msg_tool_results", name: "Tool results", tokens: 40000 }, { id: "msg_assistant", name: "Assistant text", tokens: 14000 }, { id: "msg_user", name: "Your messages", tokens: 9000 }];
@@ -40,4 +41,37 @@ test("block text: the name when it fits, else a short label, else none; the figu
 test("treemap with one item fills the box", () => {
   const [b] = treemap([{ key: "a", id: "a", name: "A", tokens: 5, kind: "sys" }], 100, 50);
   expect([b!.x, b!.y, b!.w, b!.h]).toEqual([1.5, 1.5, 97, 47]);
+});
+
+// AGENT-1000: a small block drew larger than its slot (its padding was a floor on its size) and covered its neighbours.
+test("AGENT-1000: drawn blocks never overlap", () => {
+  const p = (id: string, tokens: number) => ({ id, name: id, tokens });
+  const parts = [p("system_prompt", 1500), p("system_tools", 6000), p("mcp_tools", 9100), p("memory_files", 2600), p("skills", 3600),
+    p("msg_tool_results", 145000), p("msg_tool_calls", 3000), p("msg_attachments", 43400), p("msg_assistant", 6000), p("msg_user", 2600)];
+  const drawn = popoverModel(parts, 222800, 1_000_000, 528, 212).blocks.map((b) => {
+    const pad = blockPad(b, b.name, b.id);
+    return { x: b.x, y: b.y, w: Math.max(b.w, 2 * pad.x), h: Math.max(b.h, 2 * pad.y) };
+  });
+  const hits = drawn.flatMap((a, i) => drawn.slice(i + 1).filter((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h));
+  expect(hits).toEqual([]);
+});
+
+// AGENT-1000: a context update scrolls the chat feed; that scroll closed the panel.
+test("AGENT-1000: only a scroll that moves the anchor closes a popover", () => {
+  const node = (...inside: object[]) => { const n = { contains: (x: unknown) => x === n || inside.includes(x as object) }; return n; };
+  const anchor = node(), feed = node(), page = node(anchor, feed);
+  expect(closesOnScroll(feed as never, anchor as never)).toBe(false);
+  expect(closesOnScroll(page as never, anchor as never)).toBe(true);
+  expect(closesOnScroll(feed as never, null)).toBe(true);
+});
+
+test("AGENT-1000: counted numbers go from the old value to the new one in the new value's format", () => {
+  expect(lerpNums({ a: 10 }, { a: 20, b: 8 }, 0)).toEqual({ a: 10, b: 0 });
+  expect(lerpNums({ a: 10 }, { a: 20, b: 8 }, 0.5)).toEqual({ a: 15, b: 4 });
+  expect(lerpNums({ a: 10 }, { a: 20 }, 1)).toEqual({ a: 20 });
+  expect(countText(0, 223_000)).toBe("0k");
+  expect(countText(0, 43_400)).toBe("0.0k");
+  expect(countText(223_000, 223_000)).toBe(fmtTokens(223_000));
+  expect(countText(2_600, 2_600)).toBe(fmtTokens(2_600));
+  expect(countText(500, 840)).toBe("500");
 });
