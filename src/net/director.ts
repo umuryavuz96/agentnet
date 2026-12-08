@@ -31,6 +31,7 @@ import { acceptTrust, preAnswerProject } from "./claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
 import { thinkingSettings } from "./thinking";
+import { pluginDir } from "../core/pluginDir";
 import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "./signin";
 
 export const REPO = join(import.meta.dir, "..", "..");
@@ -59,7 +60,7 @@ export const SCAN_PROMPT = "Begin the scan.";
 export function directorCommand(dir: string, o: CommandOpts = {}): string {
   const { mode, repo = REPO, port = PORT, host = HOST, resume, promptFile, home = join(ROOT, "director"), roots, rootToken = join(ROOT, "run", "root.token") } = o;
   // The join must carry run/root.token: without it /spawn answers 401 and the pane dies (the Resume / Start fresh buttons did nothing, owner msg 8154).
-  const url = `AGENTNET_ROOT_TOKEN_FILE=${sq(rootToken)} ` + `AGENTNET_URL=${sq(`http://${host}:${port}/api/v1/agentnet`)} `;
+  const mod = pluginDir(repo), url = (mod === join(repo, "plugin") ? "" : `AGENTNET_MOD_DIR=${sq(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${sq(rootToken)} ` + `AGENTNET_URL=${sq(`http://${host}:${port}/api/v1/agentnet`)} `;
   // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
   const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${sq(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${sq(p)})" && [ -n "$AGENTNET_MOD" ]`;
   // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.

@@ -9,7 +9,7 @@ const { Database } = await import("bun:sqlite");
 const { useDatabase } = await import("../../core/db");
 const { createAgent } = await import("../routes");
 const { worksRoutes, nowNext } = await import("./routes");
-const { scanAnchors } = await import("./anchors");
+const { askTrack } = await import("./anchors");
 const { addItem, attachChat, createWork } = await import("./store");
 const { setLightCall, askLight } = await import("../lightModel");
 const { SOURCES } = await import("../sources/index");
@@ -32,10 +32,10 @@ describe("works routes", () => {
     expect((await req("/agentnet-panel/works/usage")).status).toBe(200);
   });
   test("the list carries works and the open suggestion rows; Yes answers the new work", async () => {
-    scanAnchors({ id: "id-a", name: "a", project: null, branch: null }, [{ id: "m1", kind: "owner", text: "ABC-123", ts: 1 }], SOURCES);
+    askTrack({ agent: "a", source: "tickets", kind: "ticket", key: "ABC-123", label: "ABC-123", title: "ABC-123" }, 1);
     let l = await (await req("/agentnet-panel/works")).json() as { works: unknown[]; suggestions: { id: number; label: string; agent: string; item: string }[] };
     expect(l.works).toEqual([]);
-    expect(l.suggestions.map((s) => [s.label, s.agent, s.item])).toEqual([["ABC-123", "a", "m1"]]);
+    expect(l.suggestions.map((s) => [s.label, s.agent, s.item])).toEqual([["ABC-123", "a", "ask-1"]]);
     const r = await req(`/agentnet-panel/works/suggestions/${l.suggestions[0]!.id}/yes`, { method: "POST" });
     const a = await r.json() as { state: string; work: { id: number; chip: { label: string; questions: number; percent: number | null } } };
     expect(a.state).toBe("yes"); expect(a.work.chip).toEqual({ label: "ABC-123", questions: 0, percent: null });

@@ -75,18 +75,20 @@ export const chatsOf = (workId: number): WorkChat[] => {
 export const worksOfChat = (agentId: string): number[] => { ensureSchema(); return (db().query("SELECT work_id FROM work_chats WHERE agent_id = ? ORDER BY work_id").all(agentId) as { work_id: number }[]).map((r) => r.work_id); };
 
 // ---------- suggestions ----------
-interface SuggestionRow { id: number; agent: string; source: string; kind: string; key: string; item: string; label: string; state: SuggestionState; work_id: number | null; at: number }
-const suggestionOf = (r: SuggestionRow): Suggestion => ({ id: r.id, agent: r.agent, source: r.source, kind: r.kind, key: r.key, item: r.item, label: r.label, state: r.state, workId: r.work_id, at: r.at });
-/** One row per (chat, key): null when that chat already has a row for the key, whatever its state (No is the mute). */
+interface SuggestionRow { id: number; agent: string; source: string; kind: string; key: string; item: string; label: string; title: string | null; state: SuggestionState; work_id: number | null; at: number }
+const suggestionOf = (r: SuggestionRow): Suggestion => ({ id: r.id, agent: r.agent, source: r.source, kind: r.kind, key: r.key, item: r.item, label: r.label, title: r.title, state: r.state, workId: r.work_id, at: r.at });
+/** One row per (chat, key): null when that chat already has an answered or asked row for the key (No is the mute). */
 export function addSuggestion(s: Omit<Suggestion, "id" | "state" | "workId">): Suggestion | null {
   ensureSchema();
-  const r = db().query("INSERT OR IGNORE INTO work_suggestions (agent, source, kind, key, item, label, state, at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?) RETURNING *")
-    .get(s.agent, s.source, s.kind, s.key, s.item, s.label, s.at) as SuggestionRow | null;
+  const r = db().query(`INSERT INTO work_suggestions (agent, source, kind, key, item, label, title, state, at) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
+    ON CONFLICT (agent, source, kind, key) DO UPDATE SET title = excluded.title, item = excluded.item, at = excluded.at WHERE title IS NULL AND state = 'open' RETURNING *`)
+    .get(s.agent, s.source, s.kind, s.key, s.item, s.label, s.title, s.at) as SuggestionRow | null;
   return r ? suggestionOf(r) : null;
 }
 export const suggestionById = (id: number): Suggestion | null => { ensureSchema(); const r = db().query("SELECT * FROM work_suggestions WHERE id = ?").get(id) as SuggestionRow | null; return r ? suggestionOf(r) : null; };
 export const setSuggestion = (id: number, state: SuggestionState, workId: number | null) => { ensureSchema(); db().run("UPDATE work_suggestions SET state = ?, work_id = ? WHERE id = ?", [state, workId, id]); };
-export const openSuggestions = (): Suggestion[] => { ensureSchema(); return (db().query("SELECT * FROM work_suggestions WHERE state = 'open' ORDER BY id").all() as SuggestionRow[]).map(suggestionOf); };
+/** Only what an agent asked for (it has a title): the app suggests nothing by itself. */
+export const openSuggestions = (): Suggestion[] => { ensureSchema(); return (db().query("SELECT * FROM work_suggestions WHERE state = 'open' AND title IS NOT NULL ORDER BY id").all() as SuggestionRow[]).map(suggestionOf); };
 
 // ---------- what the page gets ----------
 /** Items that a later item replaces are hidden. */

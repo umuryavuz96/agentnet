@@ -10,7 +10,13 @@ test("one card per page, newest page first, versions newest first", () => {
   expect(g.map((p) => p.page)).toEqual(["home", "queue"]);
   expect(g[0]!.versions.map((v) => v.version)).toEqual([3, 2, 1]);
 });
-test("a row with no picture is left out; a row with no page is unknown", () => {
-  const g = groupByPage([r(1, 10, null, 1), r(2, 20, "x", 1, null)]);
-  expect(g.map((p) => p.page)).toEqual(["unknown"]);
+test("a row with no page is unknown", () => {
+  expect(groupByPage([r(1, 10, null, 1)]).map((p) => p.page)).toEqual(["unknown"]);
+});
+// AGENT-991: the badge said 3 and the tab drew nothing
+test("a row whose file is gone is drawn: every counted row is a version", () => {
+  const gone = (id: number, page: string): ArtifactRow => ({ ...r(id, id, page, 1), view: { url: null, page, version: 1 } });
+  const g = groupByPage([gone(1, "a"), gone(2, "b"), r(3, 30, "x", 1, null)]);
+  expect(g.reduce((n, p) => n + p.versions.length, 0)).toBe(3);
+  expect(g.flatMap((p) => p.versions.map((v) => v.url))).toEqual([null, null, null]);
 });

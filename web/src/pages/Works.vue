@@ -91,7 +91,7 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
         <div class="wk-hd" aria-hidden="true"><span class="wk-id">Id</span><span class="grow">Work</span><span class="wk-n">Open</span><span class="wk-p">Built</span><span class="wk-t">Last</span></div>
         <div class="wk-secs sx-fill">
           <p v-if="works.enabled === false" class="wk-none"><b>Works are not available.</b> This service does not answer the works routes: update it.</p>
-          <p v-else-if="ready && !works.list.length && !goals.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: when a message names a ticket key, the chat asks "Track ABC-123 as a work?". Answer Yes and it shows here.</p>
+          <p v-else-if="ready && !works.list.length && !goals.list.length" class="wk-none"><b>No works yet.</b> A work starts in a chat: an agent asks "Track ABC-123 as a work?" when tracking is worth it. Answer Track and it shows here.</p>
           <template v-else-if="ready">
             <p v-if="!groups.length" class="wk-empty">None match.</p>
             <section v-for="g in groups" :key="g.id" class="wk-sec" :aria-label="g.label">

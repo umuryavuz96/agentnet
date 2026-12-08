@@ -20,6 +20,7 @@ import { enqueueMessage, PANEL, resolveTo } from "./routes";
 import { flush, live } from "./store";
 import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, type Tmux } from "./windows";
 import { directorPid } from "./paneOf";
+import { outOfBundle } from "../core/pluginDir";
 
 export const HANDOFF_WAIT_MS = 90_000;
 const POLL_MS = 1_000, STOP_MS = 15_000, FORCED_MS = 3_000, SETTLE_MS = 3_000;
@@ -51,7 +52,8 @@ export const argvHead = (argv: string[]): number => (/^(node|bun|sh|bash|zsh)$/.
  *  variadic ones (--add-dir, --channels, --allowed-tools) would swallow it. */
 export function freshArgv(argv: string[], prompt: string): string[] {
   const head = argvHead(argv);
-  return [...argv.slice(0, head), prompt, ...keptArgs(argv.slice(head))];
+  const kept = keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : a));
+  return [...argv.slice(0, head), prompt, ...kept];
 }
 
 export interface Proc { argv: string[]; env: Record<string, string> }

@@ -56,4 +56,4 @@ export interface WorkHead {
  *  "meta". `rev` is the work's own; a page drops an event whose rev is not above the one it has. */
 export interface WorkEvent { type: "work"; id: number; rev: number; changed: string[]; chip: Chip; head: WorkHead; tabs?: TabInfo[] }
 /** The "Track as a work?" row for the feed item `item` of `agent`. */
-export interface WorkSuggestEvent { type: "work-suggest"; id: number; agent: string; item: string; label: string; state: "open" | "yes" | "no" }
+export interface WorkSuggestEvent { type: "work-suggest"; id: number; agent: string; item: string; label: string; title: string | null; state: "open" | "yes" | "no" }

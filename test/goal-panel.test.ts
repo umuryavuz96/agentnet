@@ -227,3 +227,16 @@ test("GET goal-works with 5 held tickets under 2 leads runs the picker once and 
     expect([picks(sync), picks(later as never)]).toEqual([0, 1]);
   } finally { sync.mockRestore(); later.mockRestore(); setSystemTime(); }
 });
+
+// AGENT-992: the owner closes and reopens a work from its panel
+test("the owner's state route: done, reopen, drop use the goal paths", async () => {
+  const g = newGoal("state by hand");
+  const set = async (op: string) => req(`agentnet-panel/works/G${g.id}/state`, { method: "POST", body: { op } });
+  const status = () => oa.goalById(g.id)!.status;
+  expect((await set("done")).status).toBe(200); expect(status()).toBe("done");
+  expect(oa.goalById(g.id)!.drop_reason).toStartWith("by owner:");
+  expect((await set("reopen")).status).toBe(200); expect(status()).toBe("doing");
+  expect((await set("drop")).status).toBe(200); expect(status()).toBe("dropped");
+  expect((await set("pause")).status).toBe(400);
+  expect((await app.request(`/api/v1/agentnet-panel/works/G999999/state`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"op":"done"}' })).status).toBe(404);
+});

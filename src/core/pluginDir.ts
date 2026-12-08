@@ -1,0 +1,48 @@
+// The plugin folder a claude session gets as --plugin-dir. Claude Code writes into that folder (.claude-plugin/types), and a
+// file added inside a signed .app breaks its seal: macOS then calls the app damaged (AGENT-990). So an app bundle never hands
+// out its own folder: it hands out a copy under AGENTNET_HOME, one per version. A checkout keeps its own folder.
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { ROOT } from "./config";
+
+const REPO = join(import.meta.dir, "..", "..");
+const IN_BUNDLE = /\.app\/Contents(\/|$)/;
+const STAMP = ".source-hash";
+const written = (path: string): boolean => /\.claude-plugin\/types(\/|$)/.test(path); // what Claude Code adds itself
+
+function hashOf(dir: string): string {
+  const h = new Bun.CryptoHasher("sha256");
+  for (const name of readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()) {
+    const file = join(dir, name);
+    if (!written(file) && statSync(file).isFile()) h.update(`${relative(dir, file)}\0`).update(readFileSync(file));
+  }
+  return h.digest("hex");
+}
+const stampOf = (dir: string): string => { try { return readFileSync(join(dir, STAMP), "utf8"); } catch { return ""; } };
+
+/** `<repo>/plugin`, or for an app bundle its copy `<home>/plugin/<version>`, made when it is missing or stale. */
+export function pluginDir(repo: string = REPO, home: string = ROOT): string {
+  const source = join(repo, "plugin");
+  if (!IN_BUNDLE.test(repo)) return source;
+  const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string };
+  const dest = join(home, "plugin", version), hash = hashOf(source);
+  if (stampOf(dest) === hash) return dest;
+  const next = `${dest}.tmp-${process.pid}`;
+  mkdirSync(dirname(dest), { recursive: true });
+  rmSync(next, { recursive: true, force: true });
+  cpSync(source, next, { recursive: true, filter: (from) => !written(from) });
+  writeFileSync(join(next, STAMP), hash);
+  rmSync(dest, { recursive: true, force: true });
+  try { renameSync(next, dest); }
+  catch (e) { // another process put its copy there first
+    rmSync(next, { recursive: true, force: true });
+    if (!existsSync(join(dest, STAMP))) throw e;
+  }
+  return dest;
+}
+
+/** A plugin path from an older session or setting: one inside an app bundle becomes the copy. */
+export function outOfBundle(path: string, home: string = ROOT): string {
+  const m = /^(.*\.app\/Contents\/.*)\/plugin\/?$/.exec(path);
+  return m ? pluginDir(m[1]!, home) : path;
+}

@@ -73,12 +73,13 @@ const readToken = (f: string): string => { try { return readFileSync(f, "utf8").
 const tokenFile = (): string => process.env.AGENTNET_TOKEN_FILE || process.env.AGENTNET_ROOT_TOKEN_FILE || ROOT_TOKEN();
 /** JSON headers plus the bearer above: the server needs a token on every API route. */
 const authed = (): Record<string, string> => { const t = readToken(tokenFile()); return { "content-type": "application/json", ...(t ? { authorization: `Bearer ${t}` } : {}) }; };
-const pluginDir = () => join(REPO, "plugin");
+// loaded on demand: core/config reads the env file, which the CLI loads itself first
+const pluginDir = async (): Promise<string> => (await import("./core/pluginDir")).pluginDir(REPO, ROOT);
 const version = (): string => JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version;
 
 async function runScript(script: string, args: string[]): Promise<never> {
   const env: Record<string, string | undefined> = { ...process.env };
-  const defaults: Record<string, string> = { AGENTNET_HOME: ROOT, AGENTNET_URL: url(), AGENTNET_MOD_DIR: pluginDir(), AGENTNET_BIN: join(REPO, "bin", "agentnet") };
+  const defaults: Record<string, string> = { AGENTNET_HOME: ROOT, AGENTNET_URL: url(), AGENTNET_MOD_DIR: await pluginDir(), AGENTNET_BIN: join(REPO, "bin", "agentnet") };
   if (existsSync(ROOT_TOKEN())) defaults.AGENTNET_ROOT_TOKEN_FILE = ROOT_TOKEN(); // the scripts send it as the bearer
   for (const [k, v] of Object.entries(defaults)) if (env[k] === undefined) env[k] = v;
   if (env.AGENTNET_TOKEN_FILE) env.AGENTNET_ROOT_TOKEN_FILE = env.AGENTNET_TOKEN_FILE; // inside an agent the scripts carry its own token, not root.token
@@ -604,7 +605,7 @@ async function main(): Promise<number> {
     case "version": console.log(version()); return 0;
     case "home": console.log(ROOT); return 0;
     case "url": console.log(url()); return 0;
-    case "plugin-dir": console.log(pluginDir()); return 0;
+    case "plugin-dir": console.log(await pluginDir()); return 0;
     case "plugin": return pluginCmd(rest);
     case "serve": {
       if (rest.includes("--help") || rest.includes("-h")) { console.log("usage: agentnet serve   run the server in the foreground (port from AGENTNET_PORT)"); return 0; }

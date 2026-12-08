@@ -19,7 +19,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/checks((?:\/\d+\/resolve)?)$/, (m) => "/api/v1/agentnet-panel/checks" + m[1]],
   [/^\/v1\/panel\/(goals(?:\/usage|\/\d+\/(?:missing|heart))?|goal-works(?:\/\d+(?:\/file)?)?|items\/\d+\/mark)$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
   [/^\/v1\/panel\/(works(?:\/usage|\/drafts|\/suggestions\/\d+\/(?:yes|no|undo)|\/\d+(?:\/(?:items|merge|split|draft(?:\/(?:action|close))?|graph(?:\/approve)?|objects(?:\/check)?|pictures(?:\/offers|\/\d+(?:\/(?:image|compare|mark|capture|boxes(?:\/[^/]{1,200}(?:\/match)?)?))?)?))?)?|refs(?:\/[A-Za-z0-9]{12}(?:\/crop)?)?|projects\/sources)$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
-  [/^\/v1\/panel\/(works\/(?:[GgWw]\d+(?:\/tab\/[a-z]+|\/artifact\/\d+)?|unbound(?:\/\d+\/bind)?))$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
+  [/^\/v1\/panel\/(works\/(?:[GgWw]\d+(?:\/tab\/[a-z]+|\/artifact\/\d+|\/state)?|unbound(?:\/\d+\/bind)?))$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
   [/^\/v1\/panel\/((?:commits\/[^/]{1,80}|work-commits\/[^/]{1,20}))$/, (m) => A + m[1]],
   [/^\/v1\/panel\/trails\/(search|stats)$/, (m) => "/api/v1/trails/" + m[1]],
   [/^\/v1\/panel\/(bgjobs(?:\/[A-Za-z0-9._-]+(?:\/file)?)?)$/, (m) => "/api/v1/" + m[1]],

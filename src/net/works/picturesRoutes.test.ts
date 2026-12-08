@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,6 +77,51 @@ describe("picture routes", () => {
   test("unknown work: 404", async () => {
     expect((await get("/agentnet-panel/works/999999/pictures")).status).toBe(404);
   });
+  /** A design source that counts its reads; `slow` is the time one connector read takes, `shot` false: no screenshot in the answer. */
+  const counting = (o: { slow?: number; shot?: boolean } = {}) => {
+    const reads: string[] = [], fix = fixtureDoor(FIX);
+    setReadDoor(async (p, t, a) => {
+      reads.push(t);
+      await Bun.sleep(o.slow ?? 0);
+      return t === "get_screenshot" && o.shot === false ? { content: [] } : fix(p, t, a);
+    });
+    return reads;
+  };
+  const addFrame = async () => {
+    const w = createWork("Open", null);
+    const r = await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node: "12:1" } }, sourceIO(designSource), { track: true });
+    return { w, url: `/agentnet-panel/works/${w.id}/pictures/${r!.pictures[0]}` };
+  };
+  /** Opens a frame long after the last read of it, so that no recent read hides a new one. */
+  const openLater = async (url: string, hours: number) => {
+    setSystemTime(new Date(Date.now() + hours * 3_600_000));
+    try {
+      const at = performance.now();
+      const f = await (await get(url)).json() as { imageUrl: string };
+      return { ms: Math.round(performance.now() - at), image: await get(f.imageUrl.replace("/v1/panel/", "/agentnet-panel/")) };
+    } finally { setSystemTime(); }
+  };
+
+  test("a frame with a stored picture opens with no source read", async () => {
+    const { url } = await addFrame();
+    const reads = counting({ slow: 300 });
+    const o = await openLater(url, 1);
+    console.log(`open of a stored frame: ${o.ms} ms, source reads: ${reads.join(", ") || "none"}`);
+    expect(reads).toEqual([]);
+    expect(o.image.status).toBe(200);
+  });
+
+  test("a frame with no stored picture gets one at its first open, and is not read again", async () => {
+    counting({ shot: false });
+    const { url } = await addFrame(); // the source gave the tree but no picture
+    let reads = counting();
+    expect((await openLater(url, 2)).image.status).toBe(200);
+    expect(reads).toEqual(["get_metadata", "get_screenshot"]);
+    reads = counting();
+    expect((await openLater(url, 3)).image.status).toBe(200);
+    expect(reads).toEqual([]);
+  });
+
   test("page link: suggested frames, Track all, thumbnails of 168, one frame with boxes", async () => {
     const w = createWork("Auth", null);
     await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node: "0:1" } }, sourceIO(designSource));

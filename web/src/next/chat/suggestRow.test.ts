@@ -30,7 +30,7 @@ const fake = (log: string[]) => ({ animate: (frames: Keyframe[]) => { log.push("
 describe("suggest card", () => {
   test("only an open suggestion draws a card: both answers dismiss it", () => {
     resetWorks(); works.enabled = true;
-    works.suggestions = (["open", "no", "yes"] as const).map((state, id) => ({ id, agent: "a", item: "i", label: "ABC-1", state }));
+    works.suggestions = (["open", "no", "yes"] as const).map((state, id) => ({ id, agent: "a", item: "i", label: "ABC-1", title: "One", state }));
     expect(suggestionsOf("a").map((s) => s.id)).toEqual([0]);
   });
   test("a leaving part fades before the page changes; reduced motion keeps the fade only", async () => {
@@ -60,10 +60,13 @@ describe("suggest card", () => {
   test("an open suggestion draws in the strip over the composer, not in the stream", async () => {
     const { default: TodoStrip } = await import("./TodoStrip.vue");
     resetWorks(); works.enabled = true;
-    works.suggestions = [{ id: 7, agent: "a", item: "not-loaded", label: "ABC-7", state: "open" }];
+    works.suggestions = [{ id: 7, agent: "a", item: "not-loaded", label: "ABC-7", title: "Fix the login", state: "open" }, { id: 8, agent: "a", item: "i", label: "ABC-8", title: "Next one", state: "open" }];
     const html = await renderToString(createSSRApp(TodoStrip, { agent: "a" }));
     expect(html).toContain('data-sg="7"');
     expect(html).toContain("ABC-7");
+    expect(html).toContain("Fix the login"); // AGENT-995: the title under the question
+    expect(html).not.toContain('data-sg="8"'); // one card; the others wait behind it
+    expect(html).toContain("1 of 2");
     expect(src("Feed.vue")).not.toMatch(/SuggestRow|suggestionsOf/);
     expect(src("ChatBody.vue")).toMatch(/<Feed [^>]*\/>\s*<TodoStrip [^\n]*\/>\s*<Composer /);
   });

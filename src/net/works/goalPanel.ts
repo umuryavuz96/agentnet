@@ -9,7 +9,7 @@ import { db } from "../../core/db";
 import { problem, type Env } from "../../core/http";
 import { ensureArtifactSchema, workEvent } from "../artifacts/bind";
 import { kindById, pageOfShot, PANEL_TABS, readRow, registerKindReader, type ArtifactRow, type PanelTab } from "../artifacts/kinds";
-import { goalById, linksOf } from "../ownerAsks";
+import { goalById, linksOf, rootDone, rootDrop, rootReopen } from "../ownerAsks";
 import { agentsOf, jobsOfGoal, queueLimit, ticketsOf, type PanelAgent, type PastJob, type TicketLine } from "../ownerContext";
 import { spawnReading, type SpawnReading } from "../leads";
 export type { PanelAgent };
@@ -17,7 +17,7 @@ import { body } from "../routes";
 import { emitWorks } from "./events";
 import { latestVersion } from "./pictures";
 import { reviewDetail } from "./reviews";
-import { workHead } from "./status";
+import { Refused, setStatus, workHead } from "./status";
 
 export const PAGE = 50;
 export interface GoalHead { id: number; title: string; description: string | null; status: string; created_at: number; updated_at: number;
@@ -106,7 +106,8 @@ function shotVersions(goal: number): Map<number, number> {
   }
   versions.set(goal, { sig: sig.s, of }); return of;
 }
-registerKindReader("shot", (row, goal) => (pictureOf(row) ? { url: fileUrl(goal, row), page: pageOfRow(row.key, row.data), version: shotVersions(goal).get(row.id) ?? 1 } : null));
+// a shot whose file is gone keeps its page and version, with url null: the tab draws it as a missing file
+registerKindReader("shot", (row, goal) => ({ url: pictureOf(row) ? fileUrl(goal, row) : null, page: pageOfRow(row.key, row.data), version: shotVersions(goal).get(row.id) ?? 1 }));
 registerKindReader("design", (row, goal) => {
   const m = /^picture:(\d+)$/.exec(row.key);
   if (!m) return pictureOf(row) ? { url: fileUrl(goal, row) } : null;
@@ -131,6 +132,12 @@ export function workPageRoute(app: Hono<Env>) {
   app.get("/agentnet-panel/works/:ref{[GgWw][0-9]+}", (c) => c.redirect(`../../#/works?work=${c.req.param("ref").toLowerCase()}`, 302));
 }
 
+const STATE_OPS = {
+  done: { goal: (id: number) => rootDone(id, "closed in Sidekick", Date.now(), "owner"), work: "done" },
+  drop: { goal: (id: number) => rootDrop(id, "dropped by the owner in Sidekick"), work: "closed" },
+  reopen: { goal: (id: number) => rootReopen(id, "owner", "reopened in Sidekick"), work: "open" },
+} as const;
+
 export function goalPanelRoutes(api: Hono<Env>) {
   const P = "/agentnet-panel/works";
   const goalOf = (ref: string) => Number(ref.slice(1));
@@ -146,6 +153,18 @@ export function goalPanelRoutes(api: Hono<Env>) {
     const r = db().query("SELECT id, kind, key, agent, job_id, step_n, how, at, data_json FROM work_artifacts WHERE id = ? AND goal_id = ?").get(Number(c.req.param("id")), goalOf(c.req.param("ref"))) as Db | null;
     const p = r ? pictureOf(rowOf(r)) : null;
     return p ? new Response(Bun.file(p)) : problem(c, 404, "Not Found", "no such picture");
+  });
+  // the owner closes and reopens a work by hand: the same functions as `agentnet goal done|drop|reopen`
+  api.post(`${P}/:ref{[Gg][0-9]+}/state`, async (c) => {
+    const id = goalOf(c.req.param("ref")), op = String((await body(c)).op ?? "") as keyof typeof STATE_OPS;
+    if (!Object.hasOwn(STATE_OPS, op)) return problem(c, 400, "Bad Request", "op: done, drop or reopen");
+    const out = STATE_OPS[op].goal(id);
+    if ("error" in out) return problem(c, out.status, out.status === 404 ? "Not Found" : "Conflict", out.error);
+    // a tracked work of this goal shows the same state
+    for (const w of db().query("SELECT id FROM works WHERE goal_id = ?").all(id) as { id: number }[]) {
+      try { setStatus(w.id, STATE_OPS[op].work, "owner", `goal ${op}`); } catch (e) { if (!(e instanceof Refused)) throw e; } // already there
+    }
+    return c.json({ goal: out.id, status: out.status });
   });
   api.get(`${P}/unbound`, (c) => c.json({ rows: unboundRows() }));
   api.post(`${P}/unbound/:id{[0-9]+}/bind`, async (c) => {

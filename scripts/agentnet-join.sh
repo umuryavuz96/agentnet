@@ -10,6 +10,8 @@ fail() { mkdir -p "$(dirname "$LOG")" 2>/dev/null; printf '%s %s: %s\n' "$(date 
 name="$1"; job="${2:-channel bot}"; project="${3:-$PWD}"
 url="${AGENTNET_URL:-http://127.0.0.1:${AGENTNET_PORT:-3096}/api/v1/agentnet}"
 mod="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin" && pwd)}"
+# Claude Code writes into --plugin-dir: never hand it a folder inside a signed app (src/core/pluginDir.ts)
+case "$mod" in *.app/Contents/*) mod="$(env -u AGENTNET_MOD_DIR "$(dirname "$0")/../bin/agentnet" plugin-dir)" ;; esac
 keyf="${AGENTNET_ROOT_TOKEN_FILE:-}"
 # A corporate http_proxy/HTTPS_PROXY would send this loopback call to the proxy and it fails silently. Skip proxies for loopback.
 case "$url" in http://127.0.0.1[:/]*|http://localhost[:/]*|http://\[::1\]*) np="--noproxy 127.0.0.1,localhost,::1" ;; *) np="" ;; esac

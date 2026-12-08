@@ -94,6 +94,8 @@ fi
 
 URL="${AGENTNET_URL:-http://127.0.0.1:${AGENTNET_PORT:-3096}/api/v1/agentnet}"
 MOD="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin" && pwd)}"
+# Claude Code writes into --plugin-dir: never hand it a folder inside a signed app (src/core/pluginDir.ts)
+case "$MOD" in *.app/Contents/*) MOD="$(env -u AGENTNET_MOD_DIR "$(dirname "$0")/../bin/agentnet" plugin-dir)" ;; esac
 [ -f "$MOD/.claude-plugin/plugin.json" ] || die "agentnet mod not found at $MOD"
 KEYF="${AGENTNET_ROOT_TOKEN_FILE:-${AGENTNET_TOKEN_FILE:-}}"
 AUTH=(); if [ -n "$KEYF" ] && [ -r "$KEYF" ]; then AUTH=(-H "Authorization: Bearer $(cat "$KEYF")"); fi
