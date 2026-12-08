@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+**Desktop app**
+
+- Agent sessions no longer write files into the app. Such a write broke the signature of the app, and macOS could then call it damaged. The app now gives sessions a copy of the plugin in its data folder.
+
+**Works and Sidekick**
+
+- The work panel has **Mark done** and **Drop**, and **Reopen** for an ended work.
+- A shot whose file is gone now shows as a "File not on disk" card. The count on the Screens tab matches the list.
+- A request to track a work now comes only when an agent asks for it. A ticket key in a chat no longer makes one.
+- Track requests show as one stacked card with the title of the work.
+
+**Design tab**
+
+- Opening a design frame shows its stored picture at once; it no longer waits on Figma. **Compare again** still checks the design.
+- Reading the frames posts no chat notice for each frame. The Design tab shows how many frames are read.
+
+**Evals**
+
+- The task column of the exam table keeps its width when there are many arms.
+
+**Upgrade notes**
+
+- Restart agent sessions that you started before this update. They still use the plugin folder inside the app.
+- If macOS says that the app is damaged, download it again and replace the app. Your data stays.
+- A new column, `title` in the `work_suggestions` table, is added when the service starts. You do not need to do anything for that.
+- Old track suggestions that came from a ticket key in a chat are no longer shown.
+
 ## 0.8.11
 
 **Design tab**
