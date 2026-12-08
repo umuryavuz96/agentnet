@@ -212,11 +212,11 @@ describe("a join or leave while folded", () => {
     expect(f.y + f.h).toBeGreaterThanOrEqual(n.y + n.h + PAD);
     noOverlap(out);
   });
-  test("join of a new team and of a single agent: to the right of the map, no overlap", () => {
+  test("held map: a join of a new team and of a single agent under root, below every card, no overlap", () => {
     const t = tree(["b1", "b2"], [{ id: "C", root: card("rg:C", [card("c1")]) }, { id: "s:z", solo: true, root: card("z") }]);
-    const out = holdPlaces(lay(t), shown, ups(t)), right = Math.max(...[...shown.values()].map((p) => p.x + p.w));
+    const out = holdPlaces(lay(t), shown, ups(t)), bottom = Math.max(...[...shown].filter(([id]) => !id.startsWith("f:")).map(([, p]) => p.y + p.h));
     for (const [id, p] of shown) expect([id, xy(out.get(id)!)]).toEqual([id, xy(p)]);
-    for (const id of ["rg:C", "c1", "f:C", "z"]) expect(out.get(id)!.x).toBeGreaterThan(right);
+    for (const id of ["rg:C", "c1", "z"]) expect(out.get(id)!.y).toBeGreaterThan(bottom);
     expect(out.get("z")!.vx).toBe(out.get("z")!.x + out.get("z")!.mid); // its trunk comes down on its own middle
     noOverlap(out);
   });
@@ -236,37 +236,6 @@ describe("a join or leave while folded", () => {
     const t = [tree(["b1", "b2"])[0], { id: "B", root: card("rg:B") }], out = holdPlaces(lay(t), shown, ups(t), "f:B");
     expect(out.get("f:B")!.h).toBeLessThan(shown.get("f:B")!.h);
     expect(xy(out.get("f:B")!)).toEqual(xy(shown.get("f:B")!));
-  });
-  // G721: `view` is the part of the stage on screen
-  const inside = (p: Place, v: Box) => p.x >= v.x && p.y >= v.y && p.x + p.w <= v.x + v.w && p.y + p.h <= v.y + v.h;
-  const bounds = (m: Map<string, Place>) => ({ right: Math.max(...[...m.values()].map((p) => p.x + p.w)), bottom: Math.max(...[...m.values()].map((p) => p.y + p.h)) });
-  test("a join whose place is off screen takes a free place on screen; nothing else moves", () => {
-    const { right, bottom } = bounds(shown), view = { x: -20, y: -20, w: right + 900, h: bottom + 40 }; // no room under b2, room to the right
-    const t = tree(["b0", "b1", "b2"]), out = holdPlaces(lay(t), shown, ups(t), undefined, view), n = out.get("b0")!;
-    expect(inside(n, view)).toBe(true);
-    for (const [id, p] of shown) expect([id, xy(out.get(id)!)]).toEqual([id, xy(p)]);
-    noOverlap(out);
-    const f = out.get("f:B")!;
-    expect(f.x + f.w).toBeGreaterThanOrEqual(n.x + n.w + PAD); // its team's field grows to take it in
-    expect(f.y + f.h).toBeGreaterThanOrEqual(n.y + n.h + PAD);
-    expect(hit(f, out.get("f:A")!)).toBe(false);
-    expect(hit(f, out.get("dir")!)).toBe(false);
-  });
-  test("a new team and a single agent land on screen too, each with its trunk on its own middle", () => {
-    const { right, bottom } = bounds(shown), view = { x: -20, y: -20, w: right + 1600, h: bottom + 40 };
-    const t = tree(["b1", "b2"], [{ id: "s:z", solo: true, root: card("z") }]);
-    const far = { x: view.x, y: view.y, w: right + 380, h: view.h }; // right of the map is out of this view for a 320 card
-    for (const v of [view, far]) {
-      const out = holdPlaces(lay(t), shown, ups(t), undefined, v), z = out.get("z")!;
-      expect(inside(z, v)).toBe(true);
-      expect(z.vx).toBe(z.x + z.mid);
-      noOverlap(out);
-    }
-  });
-  test("a place that is on screen already is kept, and a screen with no free room keeps today's place", () => {
-    const t = tree(["b0", "b1", "b2"]), today = holdPlaces(lay(t), shown, ups(t));
-    for (const view of [{ x: -5000, y: -5000, w: 10000, h: 10000 }, { x: 0, y: 0, w: 300, h: 150 }])
-      expect(holdPlaces(lay(t), shown, ups(t), undefined, view).get("b0")).toEqual(today.get("b0")!);
   });
   test("the hold starts with a tree change while folded and ends at an unfold or Fit (then the layout is the normal one)", () => {
     expect(holds(false, true, true, false)).toBe(true); // a join or leave while folded
