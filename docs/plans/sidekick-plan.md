@@ -456,8 +456,9 @@ code first and have the model only name and keep them. That is a change inside o
 - **Version id.** The design connector gives no version and no change feed (checked against its tool list). So the
   version id is a hash of the normalised node tree: ids, types, names, rectangles and text, in tree order. A source
   that does give a version (a REST file version) stores it beside the hash for display. The hash decides.
-- **When it is checked.** On "Compare again", when a frame is opened after more than ten minutes, and when a new
-  message links the frame. The check is one source read, no model.
+- **When it is checked.** On "Compare again" and when a new message links the frame. The check is one source read, no
+  model. Opening a frame draws the stored picture and reads no source; only a frame with no stored picture is read at
+  open, until it has one (AGENT-996).
 - **What a new version does.** A new picture row and new box rows are written; the old ones stay. Boxes are compared
   by key: changed (rectangle, text or name differs), gone, new. A hash tells when the change was noticed, not when
   it was made, so the frame's line says so: "The design changed. Noticed 14:02: 2 elements changed, 1 removed. Marks
