@@ -12,7 +12,10 @@ import { checkUi } from "../../../net";
 import { chatQuestions } from "../../../works/questions";
 import { kindMark } from "../kinds/registry";
 import { works, ofChat, loadWorks } from "../../../works/store";
-import { EARLIER, QUESTIONS, openWork } from "../../../works/panel";
+import { EARLIER, QUESTIONS, chatAgent, openWork } from "../../../works/panel";
+import { route } from "../../../router";
+import AgentRef from "../../../next/pagekit/AgentRef.vue";
+import SuggestRow from "../SuggestRow.vue";
 import { statusWord, workWord, type WorkHead } from "../../../works/view";
 import { tellAgent } from "../../../works/draft";
 import { homeSections, reviewsOfChat, firstUse, sectionTone, earlierSum, endWord, EMPTY, type HomeQuestion, type SectionId } from "../../../works/home";
@@ -24,7 +27,10 @@ import { RISK_LABEL, visible, type ReviewCard } from "../../../reviews/model";
 
 const props = defineProps<{ agent: string | null }>();
 
-const heads = computed(() => (props.agent ? Object.values(works.byId).filter((h) => ofChat(h, props.agent!)) : []));
+const heads = computed(() => Object.values(works.byId).filter((h) => !props.agent || ofChat(h, props.agent)));
+const ownerOf = (h: WorkHead) => h.agent ?? h.chats[0]?.agent ?? null;
+/** whom "Track this chat's work" asks: the scoped agent, else the chat on screen */
+const asker = computed(() => props.agent ?? chatAgent.value);
 // the director's home holds every agent's owner checks (the Asks page held them); another chat holds its own
 const questions = computed<HomeQuestion[]>(() => chatQuestions(props.agent));
 // declared first: `tracked` runs inside an immediate watch at setup, and a const declared below it is still in its dead zone
@@ -52,22 +58,27 @@ const rows = (id: SectionId) => { const s = sec(id); return s ? (open[id] ? s.al
 const moreWord = (id: SectionId) => (open[id] ? "Show less" : sec(id)?.more ?? null);
 const more = (id: SectionId) => { if (id === "earlier") openWork(EARLIER); else open[id] = !open[id]; };
 
+const asks = computed(() => works.suggestions.filter((s) => s.state === "open" && (!props.agent || s.agent === props.agent)));
 const first = computed(() => firstUse(sections.value));
 const tracking = reactive({ busy: false });
 async function trackThis() {
-  if (!props.agent || tracking.busy) return;
+  if (!asker.value || tracking.busy) return;
   tracking.busy = true;
-  try { await tellAgent(props.agent, "Track this chat's work"); } finally { tracking.busy = false; }
+  try { await tellAgent(asker.value, "Track this chat's work"); } finally { tracking.busy = false; }
 }
 const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 function openQ(q: HomeQuestion) {
-  if (q.kind === "check") { checkUi.id = Number(q.key.slice(1)); checkUi.list = false; return; }
+  if (q.kind === "check" && route.value.page === "agents") { checkUi.id = Number(q.key.slice(1)); checkUi.list = false; return; }
   openWork(QUESTIONS);
 }
 </script>
 
 <template>
   <div class="sk-grid" :aria-busy="works.enabled === null || undefined">
+    <!-- the track asks of every agent, as the shell's card shows them (TrackAsks.vue) -->
+    <Tile v-if="asks.length" label="Needs you" :count="asks.length" tone="amber" data-section="asks">
+      <div class="sk-ls"><SuggestRow v-for="s in asks" :key="s.id" :s="s" /></div>
+    </Tile>
     <!-- first read: the tiles with bars in place (page 10 "Loading") -->
     <template v-if="works.enabled === null">
       <section class="sk-t works" aria-label="Tracked works"><h3 class="sk-l">Tracked works</h3><i class="sk-skl" /><i class="sk-skl" /><div class="sk-div" /><i class="sk-skl" /><i class="sk-skl" /></section>
@@ -87,8 +98,8 @@ function openQ(q: HomeQuestion) {
     </template>
     <template v-else>
       <Tile v-if="first" label="Nothing tracked yet" tone="green" data-section="tracked">
-        <p class="sk-big">Ask {{ agent ?? "the agent" }} to track something and it shows here.</p>
-        <div class="sk-acts"><button type="button" class="sk-bn go" :disabled="tracking.busy || !agent" @click="trackThis">Track this chat's work<kbd>↩</kbd></button></div>
+        <p class="sk-big">Ask {{ asker ?? "an agent" }} to track something and it shows here.</p>
+        <div class="sk-acts"><button type="button" class="sk-bn go" :disabled="tracking.busy || !asker" @click="trackThis">Track this chat's work<kbd>↩</kbd></button></div>
       </Tile>
       <Tile v-else label="Tracked works" :count="sec('tracked')!.total" :tone="tone('tracked')" class="works" data-section="tracked">
         <template v-for="(h, k) in rows('tracked').map(asHead)" :key="h.id">
@@ -96,7 +107,7 @@ function openQ(q: HomeQuestion) {
           <button type="button" class="sk-w" :data-work="h.id" :aria-label="`Open ${h.title}`" @click="openWork(h.id)">
             <span class="sk-wi"><Logo v-if="toolOf(h)" :server="toolOf(h)!" :size="16" /><Icon v-else :name="kindMark(h.kind).icon" :size="18" /></span>
             <span class="sk-wb">
-              <span class="sk-wh"><b>{{ h.title }}</b><span class="sk-ws">
+              <span class="sk-wh"><b>{{ h.title }}</b><span class="sk-ws"><AgentRef v-if="!agent && ownerOf(h)" :name="ownerOf(h)!" flat />
                 <span class="sk-st" :data-tone="health(h).tone"><i aria-hidden="true" />{{ health(h).label }}</span>
                 <span v-if="sum(h)?.needs" class="sk-st need" data-tone="amber"><i aria-hidden="true" />{{ sum(h)!.needs }} needs you</span>
               </span></span>
@@ -110,7 +121,7 @@ function openQ(q: HomeQuestion) {
         <div class="sk-rs">
           <button v-for="c in rows('reviews').map(asR)" :key="c.id" type="button" class="sk-r two" :data-work="c.id" :disabled="!!c.preparing" @click="openWork(c.id)">
             <span class="sk-lg"><Icon name="git-pull-request" :size="16" /></span>
-            <span class="tx"><b>{{ c.title }}</b><span class="sk-st" :data-tone="c.risk === 'high' ? 'red' : c.risk === 'medium' ? 'amber' : 'grey'"><i aria-hidden="true" />{{ c.preparing ? "Preparing" : RISK_LABEL[c.risk] }}{{ c.repo ? ` · ${c.repo}${c.number ? " #" + c.number : ""}` : "" }}{{ c.unsure ? " · unsure" : "" }}</span></span>
+            <span class="tx"><b>{{ c.title }}</b><span class="sk-st" :data-tone="c.risk === 'high' ? 'red' : c.risk === 'medium' ? 'amber' : 'grey'"><i aria-hidden="true" />{{ !agent && c.agent ? c.agent + " · " : "" }}{{ c.preparing ? "Preparing" : RISK_LABEL[c.risk] }}{{ c.repo ? ` · ${c.repo}${c.number ? " #" + c.number : ""}` : "" }}{{ c.unsure ? " · unsure" : "" }}</span></span>
           </button>
         </div>
         <button v-if="moreWord('reviews')" type="button" class="sk-more" @click="more('reviews')">{{ moreWord("reviews") }}</button>
@@ -120,7 +131,7 @@ function openQ(q: HomeQuestion) {
         <div v-else class="sk-rs">
           <button v-for="h in rows('drafts').map(asHead)" :key="h.id" type="button" class="sk-r two" :data-work="h.id" @click="openWork(h.id)">
             <span v-if="toolOf(h)" class="sk-lg"><Logo :server="toolOf(h)!" :size="16" /></span>
-            <span class="tx"><b>{{ h.title }}</b><span class="sk-st" :data-tone="statusWord(h).tone"><i aria-hidden="true" />{{ statusWord(h).label }}</span></span>
+            <span class="tx"><b>{{ h.title }}</b><span class="sk-st" :data-tone="statusWord(h).tone"><i aria-hidden="true" />{{ statusWord(h).label }}</span><AgentRef v-if="!agent && ownerOf(h)" :name="ownerOf(h)!" flat /></span>
           </button>
         </div>
         <button v-if="moreWord('drafts')" type="button" class="sk-more" @click="more('drafts')">{{ moreWord("drafts") }}</button>
@@ -128,7 +139,7 @@ function openQ(q: HomeQuestion) {
       <Tile label="Questions" :count="sec('questions')!.total" :tone="tone('questions')" :half="!open.questions" data-section="questions">
         <p v-if="!sec('questions')!.total" class="sk-nil">{{ EMPTY.questions }}</p>
         <div v-else class="sk-ls">
-          <button v-for="q in rows('questions').map(asQ)" :key="q.key" type="button" class="sk-q" @click="openQ(q)">{{ q.text }}</button>
+          <button v-for="q in rows('questions').map(asQ)" :key="q.key" type="button" class="sk-q" @click="openQ(q)">{{ q.text }}<AgentRef v-if="!agent && q.agent" :name="q.agent" flat /></button>
         </div>
         <button v-if="moreWord('questions')" type="button" class="sk-more" @click="more('questions')">{{ moreWord("questions") }}</button>
       </Tile>
@@ -136,7 +147,7 @@ function openQ(q: HomeQuestion) {
         <div class="sk-rs">
           <button v-for="h in rows('earlier').map(asHead)" :key="h.id" type="button" class="sk-r" :data-work="h.id" @click="openWork(h.id)">
             <span v-if="toolOf(h)" class="sk-lg"><Logo :server="toolOf(h)!" :size="16" /></span>
-            <b>{{ h.title }}</b><span class="sk-o">{{ endWord(statusWord(h).label, h.statusAt) }}</span>
+            <b>{{ h.title }}</b><AgentRef v-if="!agent && ownerOf(h)" :name="ownerOf(h)!" flat /><span class="sk-o">{{ endWord(statusWord(h).label, h.statusAt) }}</span>
           </button>
         </div>
         <button v-if="moreWord('earlier')" type="button" class="sk-more" @click="more('earlier')">{{ moreWord("earlier") }}</button>

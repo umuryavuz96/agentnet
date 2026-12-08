@@ -1,5 +1,5 @@
-// The "Track as a work?" card (AGENT-691): one horizontal row that leaves after any button. It is a to-do in the strip over
-// the composer, not a row of the stream (G611).
+// The "Track as a work?" card (AGENT-691): one horizontal row that leaves after any button. It is one card of the shell,
+// over the page, not a row of a chat (AGENT-1004).
 import { describe, expect, test } from "bun:test";
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
@@ -57,24 +57,30 @@ describe("suggest card", () => {
     await feed(); // a second turn of the same list takes over its own
     expect(cancelled).toEqual(["feed"]);
   });
-  test("an open suggestion draws in the strip over the composer, not in the stream", async () => {
-    const { default: TodoStrip } = await import("./TodoStrip.vue");
+  test("an open suggestion draws in the shell card, not in a chat", async () => {
+    // the card names its agent (AgentRef), whose module listens on `document` as it loads
+    const g = globalThis as { document?: unknown };
+    const had = "document" in g;
+    if (!had) g.document = { addEventListener() {}, removeEventListener() {}, hidden: false, hasFocus: () => true, documentElement: { dataset: {}, style: { setProperty() {} } }, querySelector: () => null };
+    const { default: TrackAsks } = await import("../../components/works/TrackAsks.vue");
+    if (!had) delete g.document;
     resetWorks(); works.enabled = true;
     works.suggestions = [{ id: 7, agent: "a", item: "not-loaded", label: "ABC-7", title: "Fix the login", state: "open" }, { id: 8, agent: "a", item: "i", label: "ABC-8", title: "Next one", state: "open" }];
-    const html = await renderToString(createSSRApp(TodoStrip, { agent: "a" }));
+    const html = await renderToString(createSSRApp(TrackAsks));
     expect(html).toContain('data-sg="7"');
     expect(html).toContain("ABC-7");
     expect(html).toContain("Fix the login"); // AGENT-995: the title under the question
     expect(html).not.toContain('data-sg="8"'); // one card; the others wait behind it
     expect(html).toContain("1 of 2");
     expect(src("Feed.vue")).not.toMatch(/SuggestRow|suggestionsOf/);
-    expect(src("ChatBody.vue")).toMatch(/<Feed [^>]*\/>\s*<TodoStrip [^\n]*\/>\s*<Composer /);
+    expect(src("ChatBody.vue")).not.toMatch(/TodoStrip|TrackAsks|SuggestRow/);
+    expect(src("../../App.vue")).toContain("<TrackAsks />");
   });
   test("one row in the shared shell, no second state, and the strip runs the leave", () => {
     const sr = src("../../components/works/SuggestRow.vue");
     expect(sr).toContain("<RowShell");
     expect(sr).not.toContain("flex-direction:column");
     expect(sr).not.toContain("999px");
-    expect(src("TodoStrip.vue")).toMatch(/leave\(box\.value/);
+    expect(src("../../components/works/TrackAsks.vue")).toMatch(/leave\(box\.value/);
   });
 });

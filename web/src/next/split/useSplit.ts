@@ -78,6 +78,7 @@ export function useSplit(input: () => Input, root: Ref<HTMLElement | null>) {
   });
 
   function key(e: KeyboardEvent) {
+    if ((e.target as Element | null)?.closest?.("[data-sidekick]")) return; // the focused pane takes ⌘⇧F and Esc
     const full = shown.value.full;
     if (full === undefined || e.repeat || e.defaultPrevented || !fullKey(e, full)) return;
     if (e.key !== "Escape") { e.preventDefault(); toggleFull(); return; }

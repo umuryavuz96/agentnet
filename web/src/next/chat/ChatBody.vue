@@ -15,7 +15,6 @@ import { net } from "../../net";
 import ClosedCover from "./ClosedCover.vue";
 import Composer from "./Composer.vue";
 import Feed from "./Feed.vue";
-import TodoStrip from "./TodoStrip.vue";
 import { chats, openOn, panelOf, questionsOpen } from "./questions";
 import { chatCtx } from "./ctx";
 import { useChat } from "./useChat";
@@ -88,9 +87,6 @@ const refCard = refs.card;
 // --ag: the speaking agent's hue, for the working mark and the other speaker colour in the chat
 const speaker = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--an-hue-l))`);
 
-/** px of the feed the to-do strip covers */
-const todo = ref(0);
-
 const kept = ref(false);
 const covered = computed(() => props.place === "window" && !kept.value && closedCover(net.connected, net.agents, props.agent));
 const closeWindow = () => window.close();
@@ -99,8 +95,7 @@ watch(() => props.active, (on) => { if (on) composer.value?.focus(); }, { flush:
 
 <template>
   <div ref="root" class="body" :style="{ '--ag': speaker }">
-    <Feed ref="feed" :chat="chat" :active="active" :room="todo" />
-    <TodoStrip :agent="agent" @room="(px: number) => (todo = px)" />
+    <Feed ref="feed" :chat="chat" :active="active" />
     <Composer ref="composer" :chat="chat" :active="active" />
     <Transition name="drop">
       <aside v-if="commit" class="commit an-glass" aria-label="Commit"><CommitDetail :agent="agent" :id="commit" @close="commit = null" /></aside>

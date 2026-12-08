@@ -12,9 +12,7 @@ import AgentnetPanel from "../components/AgentnetPanel.vue";
 import ChatDock from "../components/ChatDock.vue";
 import { shell } from "../next/shell/state";
 import AgentnetTeamPanel from "../components/AgentnetTeamPanel.vue";
-import WorkPanel from "../components/works/WorkPanel.vue";
 import { works } from "../works/store";
-import { dismiss, shownKey } from "../works/panel";
 import AgentnetTeamForm from "../components/AgentnetTeamForm.vue";
 import AgentnetDirectorSetup from "../components/AgentnetDirectorSetup.vue";
 import SetupModal from "../next/setup/SetupModal.vue";
@@ -72,11 +70,8 @@ const sel = ref<string | null>(null);
 // the panel draws the split's held id (ChatDock.vue), which lags `sel` while a slide takes its old picture
 const rowFor = (id: string | null) => (id === directorName() ? rootRow.value : id ? net.agents[id] ?? null : null);
 const dock = ref<InstanceType<typeof ChatDock> | null>(null);
-/** Sidekick's slot key: "work:<the address's work value>" (a work id, "questions", or a value that names no work). */
-const SK = "work:";
-const skTarget = (key: string | null | undefined): string | null => (key?.startsWith(SK) ? key.slice(SK.length) : null);
-/** A panel that is not an agent's: a team ("team:<id>") or Sidekick ("work:<...>"). */
-const notAgent = (id: string) => id.startsWith("team:") || id.startsWith(SK);
+/** A panel that is not an agent's: a team ("team:<id>"). */
+const notAgent = (id: string) => id.startsWith("team:");
 watch(() => sel.value && sel.value !== directorName() && !notAgent(sel.value) && !net.agents[sel.value], (missing) => { if (missing) sel.value = null; });
 // Deep links: #/agents?agent=<name> opens that agent's panel (waits for the stream's hello if needed); ?team=<id> opens the team panel.
 let applied = ""; // each link applies once, so closing the panel is not undone by the next stream update
@@ -113,8 +108,8 @@ const chatSel = computed(() => {
   if (n === directorName()) return directorName();
   return Object.keys(net.agents).find((k) => net.agents[k]?.name === n && net.agents[k]?.life !== "gone") ?? null;
 });
-/** The card ringed in either view: the open panel's agent, else the agent whose chat is open (Sidekick is no agent's panel). */
-const ringed = computed(() => ringedId(sel.value, chatSel.value, (id) => skTarget(id) !== null));
+/** The card ringed in either view: the open panel's agent, else the agent whose chat is open. */
+const ringed = computed(() => ringedId(sel.value, chatSel.value, () => false));
 let chatPushed = false, chatReturn: HTMLElement | null = null;
 watch(chatName, (n) => { if (!n) { chatPushed = false; const t = chatReturn; chatReturn = null; if (t?.isConnected) nextTick(() => t.focus({ preventScroll: true })); } });
 function showChat(name: string) {
@@ -146,10 +141,7 @@ function setChatFull(full: boolean) {
 }
 /** The row id of the agent in the side panel, as the chat's Details button knows it. */
 const inspected = computed(() => (sel.value === directorName() ? rootRow.value?.id ?? null : sel.value && !notAgent(sel.value) ? sel.value : null));
-// Sidekick: the address's `work` is the truth (works/panel.ts). It puts Sidekick in the panel slot; anything that takes the
-// slot away from Sidekick (Esc, a tap outside, another panel) dismisses it in the address. A Status line opens the chat it cites.
-watch(shownKey, (w) => { if (w !== null) { if (sel.value !== SK + w) sel.value = SK + w; } else if (skTarget(sel.value) !== null) sel.value = null; }, { immediate: true });
-watch(sel, (k, prev) => { if (skTarget(prev) !== null && skTarget(k) === null) dismiss(); });
+// a Status line of the Sidekick opens the chat it cites
 watch(() => works.cite?.n, () => { const c = works.cite; if (c && (openTabs.value.open ?? chatName.value) !== c.agent) showChat(c.agent); });
 /** The chat's Details button: the side panel right of the chat; in a window too narrow for both, a chat that covers
  *  the page makes way for it. */
@@ -186,17 +178,15 @@ let returnTo: HTMLElement | null = null, wantFocus = false;
 // a docked panel appears only once the slide has its old picture, so focus waits for the element itself
 watch(() => panel.value?.el, (el) => { if (el && wantFocus) { wantFocus = false; el.focus({ preventScroll: true }); } }, { flush: "post" });
 watch(sel, (id, prev) => {
-  if (id && !prev) { returnTo = document.activeElement as HTMLElement | null; wantFocus = skTarget(id) === null; /* Sidekick moves focus itself, and only on the owner's open */ }
+  if (id && !prev) { returnTo = document.activeElement as HTMLElement | null; wantFocus = true; }
   if (!id && prev) { const t = returnTo; returnTo = null; if (t?.isConnected) t.focus({ preventScroll: true }); }
   document.documentElement.style.overflow = id && phone.value && !half.value ? "hidden" : "";
 });
 // Esc, one layer a press: an open menu or popover takes it first (they stop it); a field being edited inside a panel drops
-// its edit; then the panel. Esc in the chat's composer does not dismiss Sidekick. ⌘⇧K dismisses Sidekick.
+// its edit; then the panel. The Sidekick pane takes its own Esc (components/works/SidekickPane.vue).
 const onKey = (e: KeyboardEvent) => {
-  if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && e.shiftKey && skTarget(sel.value) !== null) { e.preventDefault(); sel.value = null; return; }
-  if (e.key !== "Escape" || !sel.value || e.defaultPrevented) return;
+  if (e.key !== "Escape" || !sel.value || e.defaultPrevented || (e.target as Element | null)?.closest?.("[data-sidekick]")) return;
   const t = e.target as HTMLElement | null;
-  if (skTarget(sel.value) !== null && t?.closest?.(".cd-pane")) return;
   if (t?.closest?.(".side-panel") && t.matches("input, textarea, [contenteditable='true']")) { e.preventDefault(); t.blur(); return; }
   e.preventDefault(); sel.value = null;
 };
@@ -207,7 +197,7 @@ const onPUp = (e: PointerEvent) => {
   const d = down; down = null;
   if (!sel.value || phone.value || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
   const t = e.target as Element | null;
-  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .tt, .cd-pane, .cd-insp, .fv, [role='dialog'], [data-sidekick-refer]")) return;
+  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .tt, .cd-pane, .cd-insp, .fv, [role='dialog'], [data-sidekick], [data-sidekick-button], [data-sidekick-refer], .ta-asks")) return;
   sel.value = null;
 };
 addEventListener("keydown", onKey); addEventListener("pointerdown", onPDown, true); addEventListener("pointerup", onPUp, true);
@@ -337,8 +327,7 @@ const TIP = "Terminal windows on the server Mac";
       <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
       <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
       <Transition :name="phone ? 'sheet' : 'side'" :css="!slot.docked">
-        <WorkPanel v-if="skTarget(slot.held) !== null" ref="panel" :key="'w' + (phone ? 'sheet' : 'side')" :target="skTarget(slot.held)!" :sheet="phone" @close="sel = null" />
-        <AgentnetTeamPanel v-else-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
+        <AgentnetTeamPanel v-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
         <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === directorName() ? directorName() : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
           @close="sel = null" @chat="sel && openChat(sel)" @open="rowFor(sel) && openWin(rowFor(sel)!.name)" @close-win="rowFor(sel) && closeWin(rowFor(sel)!.name)" />
       </Transition>

@@ -3,6 +3,8 @@
 import { net } from "../../net";
 import { go, isNextHash, nextRoute } from "../router";
 import { shell } from "../shell/state";
+import { SIDEKICK_WINDOW } from "../../router";
+import { openChatWindow } from "../chat/windows";
 
 function onAgents(then: () => void) {
   if (nextRoute.value.kind === "page" && nextRoute.value.page === "agents") return then();
@@ -17,6 +19,6 @@ const onOld = (query: Record<string, string>) => { location.hash = "#/agents?" +
 const isOld = () => !isNextHash(location.hash);
 
 export const openAgent = (name: string) => (isOld() ? onOld({ agent: name }) : onAgents(() => { shell.inspector = { kind: "agent", id: idOf(name) }; }));
-export const openChat = (name: string) => (isOld() ? onOld({ chat: name, mode: "panel" }) : onAgents(() => { shell.chat = { agent: name, beside: true }; }));
+export const openChat = (name: string) => (SIDEKICK_WINDOW.test(location.hash) ? openChatWindow(name) : isOld() ? onOld({ chat: name, mode: "panel" }) : onAgents(() => { shell.chat = { agent: name, beside: true }; }));
 /** An old screen ("#/old/..."): pairing approval and paired devices stay there. */
 export const openOld = (hash: string) => { location.hash = hash; };

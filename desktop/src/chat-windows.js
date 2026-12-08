@@ -10,6 +10,9 @@ const SIZE = { width: 660, height: 800 };
 const MIN = { width: 520, height: 420 };
 const CASCADE = 22;
 const ROUTE = "#/next/chat/";
+// The Sidekick's own window is kept the same way (one window, its place, restored on launch), under a key no agent can have.
+const SIDEKICK = "@sidekick";
+const SIDEKICK_ROUTE = "#/next/sidekick";
 // A chat window has no title bar: its head moves the window and leaves the traffic lights their room, so the name pill
 // starts at 82 (ChatScreen.swift); the page pads 10 there already. A margin, not padding on the head: the head's own
 // width decides what fits in it. The last rule takes back what the main window's styles (preload.js) put on every `.bar`.
@@ -19,10 +22,11 @@ const STYLE = `
   .chat.window .bar { padding-left: 0 !important; -webkit-app-region: no-drag; }
 `;
 
-/** The agent of a chat window address on the app's own origin, else null. */
+/** The agent of a chat window address (SIDEKICK for the Sidekick window's) on the app's own origin, else null. */
 function agentOf(url, origin) {
   if (!sameOrigin(url, origin)) return null;
   const hash = new URL(url).hash;
+  if (hash.split("?")[0] === SIDEKICK_ROUTE) return SIDEKICK;
   if (!hash.startsWith(ROUTE)) return null;
   const part = hash.slice(ROUTE.length).split("?")[0];
   if (!part || part.includes("/")) return null;
@@ -82,7 +86,7 @@ function createChatWindows({ app, BrowserWindow, screen, origin, look, name = ()
     const from = last && !last.isDestroyed() ? last.getNormalBounds() : null;
     return {
       ...look(), ...place(read().bounds[agent], others, from, screen.getAllDisplays().map((d) => d.workArea)),
-      minWidth: MIN.width, minHeight: MIN.height, title: agent, show: true,
+      minWidth: MIN.width, minHeight: MIN.height, title: agent === SIDEKICK ? "Sidekick" : agent, show: true,
       titleBarStyle: "hiddenInset", trafficLightPosition: { x: 20, y: 18 }, // centre 25 from the top (Sidebar.swift TrafficLights)
     };
   }
@@ -116,7 +120,7 @@ function createChatWindows({ app, BrowserWindow, screen, origin, look, name = ()
     restored = true;
     for (const agent of read().open) {
       if (windows.has(agent)) continue;
-      const url = `${here()}/${ROUTE}${encodeURIComponent(agent)}`;
+      const url = `${here()}/${agent === SIDEKICK ? SIDEKICK_ROUTE : ROUTE + encodeURIComponent(agent)}`;
       const win = new BrowserWindow(windowOptions(agent));
       track(win, url);
       win.loadURL(url).catch(() => {});

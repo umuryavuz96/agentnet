@@ -36,3 +36,10 @@
 @keyframes an-side-in{from,25%{opacity:0}}
 @keyframes an-full-in{from{transform:translateX(var(--an-full-shift));opacity:0}15%{opacity:0}55%{opacity:1}}
 @keyframes an-full-out{15%{opacity:1}55%{opacity:0}to{transform:translateX(var(--an-full-shift));opacity:0}}
+/* The Sidekick pane's full screen (components/works/SidekickPane.vue) moves as the full chat does. */
+::view-transition-group(an-sk-side),::view-transition-group(an-sk-full){animation:none}
+::view-transition-group(an-sk-full){z-index:3}
+::view-transition-new(an-sk-side){animation:an-side-in var(--an-dur-slide) linear both}
+::view-transition-old(an-sk-side){animation:an-side-out var(--an-dur-slide) linear both}
+::view-transition-new(an-sk-full){animation:an-full-in var(--an-dur-slide) var(--an-ease-slide) both}
+::view-transition-old(an-sk-full){animation:an-full-out var(--an-dur-slide) var(--an-ease-slide) both}

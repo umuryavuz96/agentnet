@@ -2,6 +2,7 @@
 // Library (design boards Library, LibraryStates): the skills and prompts of the account in two panes. At the left the
 // index: one search, kind tabs, source chips, one row each. At the right the card of the picked item: a prompt is a form
 // with {blanks}, a skill shows where it comes from. Data: GET v1/panel/library; figures and search: next/pagekit/library.ts.
+import { setScope } from "../works/panel";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { api, toast } from "../ui/api";
 import Icon from "../ui/Icon.vue";
@@ -89,6 +90,7 @@ function useInChat(i: Item) {
   d.value = d.value.trim() ? d.value.replace(/\s+$/, "") + "\n" + t : t;
   if (i.prompt) void api(`v1/panel/library/prompts/${i.prompt.id}/use`, { method: "POST", body: { who: directorName() ?? "root", values: i === sel.value ? { ...vals } : {} } }).then(loadLibrary).catch(() => {});
   const chat = directorName();
+  if (chat) setScope(chat);
   location.hash = chat ? `#/agents?chat=${encodeURIComponent(chat)}&work=home` : "#/agents";
 }
 

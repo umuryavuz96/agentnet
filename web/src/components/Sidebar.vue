@@ -9,6 +9,7 @@ import type { Page } from "../router";
 import { accountInitial, capsulePath, ringColor } from "../sidebar";
 import BrandLockup from "../brand/BrandLockup.vue";
 import UpdatePill from "./UpdatePill.vue";
+import SidekickButton from "../next/chat/SidekickButton.vue";
 import AccountMenu from "../next/shell/AccountMenu.vue";
 import AddServer from "../next/shell/AddServer.vue";
 import { bridge } from "../next/desktop";
@@ -71,6 +72,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
     <div class="snav">
       <div class="head">
         <a class="brand" href="#/agents" aria-label="agentnet home"><BrandLockup :height="22" /></a>
+        <SidekickButton />
         <button type="button" class="colbtn" title="Collapse the sidebar (⌃⌘S)" aria-label="Collapse sidebar" aria-keyshortcuts="Control+Meta+S" @click="emit('toggle')"><Icon name="panel-left" :size="16" /></button>
       </div>
       <button type="button" class="find" aria-label="Find or run, Command K" @click="emit('find')"><Icon name="search" :size="15" /><span>Find or run</span><kbd>⌘K</kbd></button>
@@ -95,6 +97,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
     <button type="button" class="ci me" :style="{ '--i': 1 }" :aria-label="`Account ${host}, current`" aria-haspopup="menu" :aria-expanded="!!menu" @click="openMenu">
       <span class="cap"><span class="ic">{{ initial }}</span><span class="lbl">{{ host }}</span></span>
     </button>
+    <span class="ci" :style="{ '--i': 1.4 }"><SidekickButton /></span>
     <span class="csep" :style="{ '--i': 1.7 }" aria-hidden="true" />
     <button type="button" class="ci" :style="{ '--i': 2 }" aria-label="Find or run, Command K" @click="emit('find')">
       <span class="cap"><span class="ic"><Icon name="search" :size="16" /></span><span class="lbl">Find or run<span class="mono">⌘K</span></span></span>
@@ -142,6 +145,7 @@ button.acct{position:relative;cursor:pointer}
 .accts .acct::before{content:"";position:absolute;left:-11px;top:9px;width:3px;height:20px;border-radius:2px;background:var(--ink)}
 .snav{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:10px}
 .head{display:flex;align-items:center;justify-content:space-between;height:36px;margin-bottom:4px;padding-left:10px}
+.head .skb{margin-left:auto;margin-right:4px}
 .brand{display:inline-flex;color:var(--ink);border-radius:6px}
 .colbtn{all:unset;box-sizing:border-box;display:grid;place-items:center;width:36px;height:36px;border-radius:9px;color:var(--muted);cursor:pointer}
 .find{all:unset;box-sizing:border-box;display:flex;flex:none;align-items:center;gap:8px;height:38px;margin-bottom:6px;padding:0 10px;border-radius:10px;background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--muted);font:500 13.5px var(--body);cursor:pointer}

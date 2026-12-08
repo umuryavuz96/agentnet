@@ -1,18 +1,16 @@
 <script setup lang="ts">
 // Sidekick's Works page (side menu, Network, after Agents), drawn to the SidekickWorks board: the count of each state at the
-// top, search and a state filter, columns Work / Open / Built / Last, one card per state (done folds after 3 rows), and the
-// same panel as the chat beside the list. A click swaps the panel's content in place, with no close, open or resize.
-// #/works?work=<id> keeps it.
-import { computed, onMounted, onUnmounted, ref } from "vue";
+// top, search and a state filter, columns Work / Open / Built / Last, one card per state (done folds after 3 rows). A click
+// shows the work in the shell's Sidekick pane (components/works/SidekickPane.vue). #/works?work=<id> keeps it.
+import { computed, onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
 import Chip from "../components/chat/Chip.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
-import WorkPanel from "../components/works/WorkPanel.vue";
 import { works, loadUsage, loadWorks } from "../works/store";
 import { countLine, footerLine, lastWord, workKey, type WorkFilter, type WorkView } from "../works/view";
 import { toolOf } from "../works/tool";
-import { dismiss, openWork, shownKey, shownWork } from "../works/panel";
+import { openWork, shownKey, shownWork } from "../works/panel";
 import { bindTriage, loadTriage, triage } from "../works/goalPanel";
 import { toast } from "../ui/api";
 import { goalKey, goals, loadGoals, rowAgents, rowCounts, rowId, ticketRows, ticketWorks, workRows, type GoalRow, type ListRow } from "../works/goals";
@@ -70,17 +68,11 @@ const base = (p: string) => p.split("/").pop() ?? p;
 
 const open = shownWork;
 const pick = (r: ListRow) => openWork(rowKey(r));
-const close = () => dismiss();
-const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && shownKey.value !== null && !(e.target as Element | null)?.closest?.("input, textarea")) { e.preventDefault(); dismiss(); } };
-addEventListener("keydown", onKey);
-onUnmounted(() => removeEventListener("keydown", onKey));
-const mq = matchMedia("(max-width:760px)"), phone = ref(mq.matches);
-mq.addEventListener("change", () => { phone.value = mq.matches; });
 onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loadTriage(); });
 </script>
 
 <template>
-  <div class="sx wk" :data-open="shownKey !== null || undefined">
+  <div class="sx wk">
     <div class="sx-top"><h1>Works</h1><span class="grow" /><span class="wk-sum">{{ ready ? countLine(counts) : "" }}</span></div>
     <div class="wk-grid">
       <section class="wk-col" aria-label="Works">
@@ -163,11 +155,6 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
         </div>
         <p class="wk-ft"><i class="wk-fd" aria-hidden="true" /><span>{{ readLine }}</span><span class="grow" /><span class="mono">{{ foot.text }}</span></p>
       </section>
-      <Transition :name="phone ? 'wk-sheet' : 'wk-side'">
-        <div v-if="shownKey !== null" class="wk-pn">
-          <WorkPanel :target="shownKey" :sheet="phone" @close="close" />
-        </div>
-      </Transition>
     </div>
   </div>
 </template>
@@ -239,19 +226,10 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
 .wk-ft{flex:none;display:flex;align-items:center;gap:8px;height:20px;margin:0;padding:0 8px;font-size:12px;color:var(--an-muted);white-space:nowrap}
 .wk-ft .mono{font:11.5px var(--an-mono)}
 .wk-fd{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
-/* the panel: beside the list (it pushes it), the board's 620 wide, a bottom sheet on a phone */
-/* a fixed width of its own: the panel's width never follows its content, so switching works keeps the box */
-.wk-pn{flex:none;display:flex;width:min(620px,calc(100% - 420px));min-height:0;min-width:0}
-.wk-pn > :deep(.side-panel:not(.sheet)){position:relative;inset:auto;width:100%}
-.wk-side-enter-active,.wk-side-leave-active{transition:opacity .2s var(--an-ease-hover,ease),transform .26s cubic-bezier(.2,.8,.2,1)}
-.wk-side-enter-from,.wk-side-leave-to{opacity:0;transform:translateX(24px)}
-.wk-sheet-enter-active,.wk-sheet-leave-active{transition:transform .32s cubic-bezier(.2,.8,.2,1)}
-.wk-sheet-enter-from,.wk-sheet-leave-to{transform:translateY(100%)}
 @media (max-width:760px){
   .wk-top{flex-wrap:wrap}.wk-q{flex-basis:100%;height:44px}.wk-q input{font-size:16px}
   .wk-seg{width:100%;height:44px}.wk-seg :deep(button){flex:1 1 0;height:40px}.wk-seg :deep(.knob){height:40px}
   .wk-p,.wk-hd .wk-p{display:none}
-  .wk-pn{width:auto;position:absolute;inset:0;pointer-events:none}.wk-pn > *{pointer-events:auto}
 }
-@media (prefers-reduced-motion:reduce){.wk-side-enter-active,.wk-side-leave-active,.wk-sheet-enter-active,.wk-sheet-leave-active{transition:opacity .15s}.wk-side-enter-from,.wk-side-leave-to,.wk-sheet-enter-from,.wk-sheet-leave-to{transform:none;opacity:0}.sx-r.wk-r{transition:none}}
+@media (prefers-reduced-motion:reduce){.sx-r.wk-r{transition:none}}
 </style>

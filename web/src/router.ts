@@ -20,7 +20,9 @@ function withoutOld(hash: string): string {
   return `#/${page || "agents"}${search && `?${search}`}`;
 }
 
-/** A chat's own window ("#/next/chat/<agent>?q", landing.ts): to the panel's hosts it is the agents page with that chat. */
+/** The Sidekick's own window ("#/next/sidekick?q", next/SidekickWindow.vue). */
+export const SIDEKICK_WINDOW = /^#\/next\/sidekick(?:\?(.*))?$/;
+/** A chat's own window ("#/next/chat/<agent>?q", landing.ts): to the panel it is the agents page with that chat. */
 const CHAT_WINDOW = /^#\/next\/chat\/([^/?]+)(?:\?(.*))?$/;
 
 /** The page the owner was last on: where "#/pair?code=X" puts its sheet. */
@@ -31,6 +33,8 @@ let lastPage: Page = "agents";
  *  "#/asks" and "#/waiting" (the retired Asks page) → the director's chat home, "#/agents?chat=<director>&work=home" (no `chat` until the director is known);
  *  "#/pair?code=X" (an app's pairing link) → the page the owner was on, with { pair: X } (the pairing sheet opens over it). */
 export function parseHash(hash: string): Route {
+  const s = SIDEKICK_WINDOW.exec(hash);
+  if (s) return { page: "agents", query: Object.fromEntries(new URLSearchParams(s[1] ?? "")) };
   const w = CHAT_WINDOW.exec(hash);
   if (w) { try { return { page: "agents", query: { ...Object.fromEntries(new URLSearchParams(w[2] ?? "")), chat: decodeURIComponent(w[1]) } }; } catch { return { page: "agents", query: {} }; } }
   const m = /^#\/([a-z]+)(?:\?(.*))?$/.exec(withoutOld(hash));
@@ -40,11 +44,19 @@ export function parseHash(hash: string): Route {
     for (const [k, v] of new URLSearchParams(m[2] ?? "")) query[k] = v;
   } catch { return { page: "agents", query: {} }; }
   if (m[1] === "pair" || (m[1] === "asks" && query.code)) return { page: lastPage, query: { pair: query.code ?? "" } };
-  if (m[1] === "asks" || m[1] === "waiting") { const chat = directorName(); return { page: "agents", query: chat ? { chat, work: "home" } : { work: "home" } }; }
+  if (m[1] === "asks" || m[1] === "waiting") { const chat = directorName(); return { page: "agents", query: chat ? { chat, work: "home", scope: "all" } : { work: "home", scope: "all" } }; }
   const name = m[1] === "teams" ? "agents" : m[1] === "personas" ? "brains" : m[1];
   if (!(PAGES as readonly string[]).includes(name)) return { page: "agents", query: {} };
   lastPage = name as Page;
   return { page: name as Page, query };
+}
+
+/** The Sidekick pane's own parameters (works/panel.ts): a change of page keeps them, since every page shows the one pane. */
+const PANE = ["work", "wtab", "wframe", "sk"];
+export function carry(from: Route, to: Route): Route {
+  if (from.page === to.page || !from.query.work || to.query.work) return to;
+  const kept = Object.fromEntries(PANE.flatMap((k) => (from.query[k] ? [[k, from.query[k]!]] : [])));
+  return { page: to.page, query: { ...to.query, ...kept } };
 }
 
 /** "?k=v&…" (keys in insertion order, values encodeURIComponent), or "". */
@@ -57,6 +69,7 @@ export function pageQuery(query: Record<string, string>): string {
  *  own window the chat's address keeps its form too; another page's address leaves the window's chat. */
 export function toHash(r: Route): string {
   const { chat, ...rest } = r.query;
+  if (typeof location !== "undefined" && SIDEKICK_WINDOW.test(location.hash)) return `#/next/sidekick${pageQuery(r.query)}`;
   if (r.page === "agents" && chat && typeof location !== "undefined" && CHAT_WINDOW.test(location.hash)) return `#/next/chat/${encodeURIComponent(chat)}${pageQuery(rest)}`;
   const old = typeof location !== "undefined" && location.hash.startsWith(OLD_PREFIX + "/");
   return `${old ? OLD_PREFIX : "#"}/${r.page}${pageQuery(r.query)}`;
@@ -64,4 +77,8 @@ export function toHash(r: Route): string {
 
 /** Reactive current route; follows hashchange. */
 export const route = ref<Route>(typeof location === "undefined" ? { page: "agents", query: {} } : parseHash(location.hash));
-if (typeof addEventListener !== "undefined") addEventListener("hashchange", () => { route.value = parseHash(location.hash); });
+if (typeof addEventListener !== "undefined") addEventListener("hashchange", () => {
+  const to = parseHash(location.hash), next = carry(route.value, to);
+  if (next !== to) history.replaceState(history.state, "", toHash(next));
+  route.value = next;
+});

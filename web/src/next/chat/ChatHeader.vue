@@ -11,7 +11,6 @@ import { chatActivity, chatSending } from "./useChat";
 import { modelFamily, stateWord, toneColor } from "./view";
 import { agentHue } from "../../components/chat/agentHue";
 import SessionMenu from "./SessionMenu.vue";
-import SidekickButton from "./SidekickButton.vue";
 import GoalLine from "../../components/GoalLine.vue";
 
 const props = defineProps<{ agent: string; row: AgentRow | undefined; place: "pane" | "window" }>();
@@ -38,7 +37,6 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
     </div>
     <span class="space" />
     <span v-if="place === 'window' && model" class="model an-glass full">{{ model }}</span>
-    <SidekickButton :agent="agent" />
     <SessionMenu :agent="agent" small :detachable="place === 'pane'" @detach="$emit('detach')" />
     <HeaderRound v-if="place === 'pane'" icon="x" name="Close the chat pane" small @click="$emit('close')" />
   </header>

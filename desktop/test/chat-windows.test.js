@@ -16,6 +16,7 @@ const chat = (a) => `${origin}/#/next/chat/${a}`;
 test("only the chat route of the app's own origin is a chat window", () => {
   expect(agentOf(chat("root"), origin)).toBe("root");
   expect(agentOf(`${origin}/?r=1#/next/chat/a%20b?x=1`, origin)).toBe("a b");
+  expect(agentOf(`${origin}/#/next/sidekick?work=7`, origin)).toBe("@sidekick");
   for (const url of [`${origin}/#/next/agents`, `${origin}/#/chat/root`, `${origin}/#/next/chat/`, `${origin}/#/next/chat/a/b`, `${origin}/#/next/chat/%E0%A4`, "https://example.com/#/next/chat/root", "about:blank", ""]) {
     expect(agentOf(url, origin)).toBeNull();
   }

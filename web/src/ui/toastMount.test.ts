@@ -13,5 +13,5 @@ test("one component draws the toast", () => {
 });
 test("each window root mounts it once, and nothing else does", () => {
   const mounts = files.flatMap((f) => Array.from(read(f).matchAll(/<Toast\b/g), () => f));
-  expect(mounts).toEqual(["App.vue", "next/ChatWindow.vue"]);
+  expect(mounts).toEqual(["App.vue", "next/ChatWindow.vue", "next/SidekickWindow.vue"]);
 });
