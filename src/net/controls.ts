@@ -18,6 +18,7 @@ import { mcpSwitch, mcpView } from "./mcpControl";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "./pluginInstall";
 import { reloadPlugins, restartAgent, type AgentDeps, type Refusal } from "./agentRestart";
+import { wakeAgent } from "./sleep";
 
 export interface Schedule {
   id: string; kind: "session-cron" | "monitor" | "cron-job"; label: string; cron?: string; nextRunAt?: number; startedAt?: number;
@@ -109,18 +110,20 @@ const realRun: RunDeps = { tmux: realTmux, spawn: (command, onExit) => { const p
 /** all.cron escapes a literal % as \% (cron itself treats a bare % as a newline); the shell wants the plain character. */
 const unescapePct = (c: string) => c.replace(/\\%/g, "%");
 
-/** Reload plugins and Restart (agentRestart.ts). */
+/** Reload plugins and Restart (agentRestart.ts). A sleeper has no process for either: both wake it (sleep.ts), and the
+ *  wake loads the current plugin in the same conversation. */
 export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}) {
   const refused = (c: Context<Env>, r: Refusal) =>
     problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
+  const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session ? { ok: true as const, session } : null; };
   api.post("/agentnet/agents/:name/reload", async (c) => {
-    const name = String(c.req.param("name")), r = await reloadPlugins(name, deps);
+    const name = String(c.req.param("name")), r = woken(name) ?? await reloadPlugins(name, deps);
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.reload", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "reload", "") });
   });
   api.post("/agentnet/agents/:name/restart", (c) => {
-    const name = String(c.req.param("name")), r = restartAgent(name, c.get("actor") ?? "panel", deps);
+    const name = String(c.req.param("name")), r = woken(name) ?? restartAgent(name, c.get("actor") ?? "panel", deps);
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);

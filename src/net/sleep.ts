@@ -120,17 +120,19 @@ function fromRecord(id: string, account: string | null): Launch | null {
   return { argv, cwd: r.cwd, env };
 }
 
-/** Start a sleeping agent's process again, in the same conversation. Does nothing for one that is awake or already waking. */
-export function wakeAgent(name: string): void {
+/** Start a sleeping agent's process again, in the same conversation. Does nothing for one that is awake or already waking.
+ *  Answers the tmux session of the wake it started, else null. */
+export function wakeAgent(name: string): string | null {
   const a = byName(name), s = a ? get(a.id) : null;
-  if (!a?.token_file || !s?.asleepAt || s.life !== "live" || isHeld(a.id) || !inHome(a.token_file)) return;
+  if (!a?.token_file || !s?.asleepAt || s.life !== "live" || isHeld(a.id) || !inHome(a.token_file)) return null;
   const launch = launches.get(a.id) ?? fromRecord(a.id, (a as AgentRow & { account?: string | null }).account ?? null), session = getLaunch(a.id)?.tmux_session;
-  if (!launch || !session || !s.session) { logEvent("error", "agentnet: no record to wake from", { agent: name }); return; }
+  if (!launch || !session || !s.session) { logEvent("error", "agentnet: no record to wake from", { agent: name }); return null; }
   holdAgent(a.id, 0);
   emit({ agent: a.id, type: "AgentWoke", data: {}, source: "service", ts: deps.now() }); flush();
   logEvent("info", "agentnet: agent waking", { agent: name, session, conversation: s.session });
   void track(startSession({ id: a.id, name, session, tokenFile: a.token_file, conversation: s.session, model: s.model, launch, prompt: WAKE_PROMPT, by: "sleep" }, deps)
     .finally(() => launches.delete(a.id)));
+  return session;
 }
 
 function wakeIfMail(id: string) {

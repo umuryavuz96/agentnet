@@ -55,7 +55,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Boss changes.** The owner can move or remove a connection on the map. Each agent concerned gets one message from `agentnet` (`new boss: <name>`, `you have no boss now`, `new report: <name>`, `report left: <name>`). Report to the boss that the latest message names. With no boss, `report` goes to the director. A new agent from the map starts with no boss. When a boss finishes, its reports move to the next boss up.
 - **Preview comments.** The owner can comment on lines of a previewed file. One owner message starts with ``Comments on `<path>` (<n>):`` and gives each line range, the quoted lines and the comment. Act on every comment.
 - **Before and after.** To show a change on a design frame, cite two shots in one `step_done`: `shot: <name>-before.png page: <frame>` and `shot: <name>.png page: <frame>`. The file name `before` marks the old picture. The frame then shows the pair.
-- **Updates.** You read this manual at session start. A new release reaches your session only after a restart of your session (a source checkout: also after a plugin reload). A wake from sleep is a restart. After that, read this manual again before you use a tool in a new way.
+- **Updates.** You read this manual at session start. A new release reaches your session only after a restart of your session (a source checkout: also after a plugin reload). A wake from sleep is a restart. Then `agentnet` sends you one message with the new version and the path of its manual. Read that manual again before you use a tool in a new way.
 
 ### Flow 1: owner ask to graded job
 

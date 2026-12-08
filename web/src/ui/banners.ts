@@ -30,7 +30,7 @@ export interface BannerInputs {
   /** the director is restarting */
   restarting: boolean;
   /** sessions on an old plugin: how many, how many of them Reload all can reach, one line each, a reload in flight */
-  stale: { count: number; reachable: number; lines: string[]; busy: boolean };
+  stale: { count: number; reachable: number; lines: string[]; busy: boolean; words?: { label: string; busy: string; text?: string } };
   /** the desktop app's new version, once it is ready to install; null otherwise */
   appUpdate: { version: string } | null;
   /** banner keys the owner closed */
@@ -57,10 +57,11 @@ export function bannerList(i: BannerInputs): Banner[] {
   }
   if (i.restarting) out.push({ kind: "restart", key: "restart", tone: "info", dismissible: false, title: "The director is restarting", text: "It writes its handoff, then starts again. Chats pick up when it is back." });
   if (i.stale.count > 0) {
+    const words = i.stale.words ?? { label: "Reload all", busy: "Reloading" };
     out.push({
       kind: "plugin", key: `plugin:${i.stale.count}`, tone: "warn", dismissible: true,
-      title: staleHeadline(i.stale.count), details: i.stale.lines,
-      ...(i.stale.reachable > 0 ? { action: { id: "reload" as const, label: i.stale.busy ? "Reloading" : "Reload all", busy: i.stale.busy } } : {}),
+      title: staleHeadline(i.stale.count), details: i.stale.lines, ...(words.text ? { text: words.text } : {}),
+      ...(i.stale.reachable > 0 ? { action: { id: "reload" as const, label: i.stale.busy ? words.busy : words.label, busy: i.stale.busy } } : {}),
     });
   }
   if (i.appUpdate) {

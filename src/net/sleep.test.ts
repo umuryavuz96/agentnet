@@ -326,3 +326,22 @@ describe("the tick", () => {
     expect(snap().asleepAt).toBeGreaterThan(0);
   });
 });
+
+describe("Restart and Reload on a sleeper", () => {
+  for (const [action, status] of [["restart", 202], ["reload", 200]] as const) {
+    test(`${action} wakes it in the same conversation instead of 409`, async () => {
+      const x = world();
+      await sleep.sleepAgent("builder-one", x.deps);
+      sleep.useDeps(x.deps);
+      const controls = await import("./controls");
+      const panel = new Hono<Env>(); panel.use("*", tracing); controls.agentRestartRoutes(panel, x.deps);
+      const r = await panel.request(`/agentnet/agents/builder-one/${action}`, { method: "POST" });
+      expect(r.status).toBe(status);
+      expect(await r.json()).toMatchObject({ agent: "builder-one", session: "agentnet-builder-one" });
+      await sleep.settled();
+      expect(x.w.starts).toBe(1);
+      expect(x.w.script).toContain("'--resume' 'sid-1'");
+      expect(snap().asleepAt ?? null).toBeNull();
+    });
+  }
+});
