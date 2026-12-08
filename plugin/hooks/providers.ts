@@ -22,7 +22,7 @@ export interface Parsed {
 /** What an MCP server said about an item. The first four are every provider's; the rest are what a richer card (a ticket) adds:
  *  `type` the item's own kind name ("Story"), `avatar` an https picture address of the owner (shown through the service),
  *  `comment` the item's last comment as plain text and `commentBy` who wrote it. */
-export interface Card { title: string; status?: string; owner?: string; type?: string; priority?: string; reporter?: string; parent?: string; updated?: string; avatar?: string; comment?: string; commentBy?: string }
+export interface Card { title: string; status?: string; owner?: string; type?: string; priority?: string; reporter?: string; parent?: string; updated?: string; avatar?: string; comment?: string; commentBy?: string; /** past its time: the service says so on a feed item, the page reads it again */ old?: true }
 /** The extra card words, in order; the service and the page keep exactly these. */
 export const CARD_EXTRAS = ["type", "priority", "reporter", "parent", "updated", "avatar", "comment", "commentBy"] as const;
 /** How a kind of item looks: a hue and a mark (path data of a 24 px stroke icon). */
@@ -86,6 +86,23 @@ export type KeyMap = Readonly<Record<string, string>>;
 let siteKeys: KeyMap = {};
 export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };
 export const knownSiteKeys = (): KeyMap => siteKeys;
+const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-([1-9]\d{0,6})(?![\w-]|\.\d)/g;
+export type KeyPart = string | { key: string; /** empty: the project has no known address */ href: string };
+/** A run of prose cut at its ticket keys (`ticketKeyOk`); null when it holds none. */
+export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
+  const parts: KeyPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(BARE_KEY)) {
+    const known = Object.hasOwn(map, m[1]!);
+    if (!ticketKeyOk(m[0], known)) continue;
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push({ key: m[0], href: known ? map[m[1]!]! + m[0] : "" });
+    last = m.index + m[0].length;
+  }
+  if (!parts.length) return null;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
 /** True when a ticket marker names a ticket: a ticket provider, a key, and a written address that is that tracker's page of it. */
 export function ticketMarkOk(tracker: string, key: string, address?: string): boolean {
   if (!providerById(tracker)?.tickets || !KEY.test(key)) return false;

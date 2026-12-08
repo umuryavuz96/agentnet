@@ -45,11 +45,12 @@ const changed = (a: LinkMeta, b?: LinkMeta) => (["title", "icon", "missing", "st
 export function putLinks(items: readonly { links?: Record<string, Card> }[], now: () => number = Date.now): void {
   let news = false;
   for (const item of items) {
-    for (const [href, card] of Object.entries(item.links ?? {})) {
+    for (const [href, { old, ...card }] of Object.entries(item.links ?? {})) {
       if (knownLink(href)?.kind === "pr") continue;
       const id = linkId(href), meta: LinkMeta = { ...card, mcp: true };
+      if (old && kept.get(id)?.meta.mcp) continue; // what is here is as new or newer
       news = changed(meta, kept.get(id)?.meta) || news;
-      kept.set(id, { until: now() + CARD_MS, meta });
+      kept.set(id, { until: old ? 0 : now() + CARD_MS, meta });
     }
   }
   if (news) linkVersion.value++;
@@ -80,7 +81,7 @@ export async function wantLink(href: string, agent: string, get: Get = api, now:
   try { entry = await read(href, agent, get, now); } catch { /* an older service or no network: the chip keeps what it has */ }
   asking.delete(id);
   const have = kept.get(id)?.meta; // a feed item may have brought a card meanwhile
-  if (have?.mcp && !entry.meta.mcp) entry = { ...entry, meta: have };
+  if (have?.mcp && !entry.meta.mcp && !entry.meta.missing) entry = { ...entry, meta: have };
   kept.set(id, entry);
   if (changed(entry.meta, hit?.meta)) linkVersion.value++;
   // A thing an MCP server reads can miss while the server is slow (the plugin gives up after 3 s) or while no agent with the
