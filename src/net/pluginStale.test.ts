@@ -34,6 +34,13 @@ describe("stale detection", () => {
   });
 });
 
+describe("a sleeping agent", () => {
+  test("runs no plugin: it is not stale and Reload all leaves it out; its wake loads the current one", () => {
+    const asleep = { ...row("sleeper", "0.1.0"), asleepAt: 5 };
+    expect(ps.staleList([asleep, row("awake", "0.1.0")], "9.9.9").stale.map((s) => s.name)).toEqual(["awake"]);
+  });
+});
+
 describe("hello carries the plugin version into the snapshot row", () => {
   const spawned = { id: "id-1", name: "builder-one", gen: 1, job: "build", boss: "root", model: null, effort: null, soul: null, goal: null, audit: null, compactWindow: null, project: null };
   const ev = (type: string, data: Record<string, unknown>, ts: number) => ({ agent: "id-1", type, data, source: "mod", ts }) as Parameters<typeof store.reduce>[1];

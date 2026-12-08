@@ -50,6 +50,12 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Capabilities.** `capabilities` lists every tool for your role; a deferred tool is loaded with ToolSearch `select:<name>` first.
 - **Line (agents with a line only).** A line is a lineage of agents on the same role. `propose_skill` and `propose_rule` offer a skill or a rule for the next generation.
 - **Processes.** `keep` keeps a server or watcher alive after your done report (a verifier: also its failed report), which otherwise stops your processes and background jobs.
+- **Sleep.** An idle agent with nothing to do sleeps (default 15 minutes; `config/sleep.json` `{"idle_min": 0}` turns it off). Its process stops and its conversation stays. `list_agents` shows `asleep`. A message, a task or the owner's words wake it in the same conversation. A wake prompt says so: read what arrives and act on it. To reach a sleeping agent, send it a message. Do not respawn it. A session cron job, a running background task, a `keep` process, open steps and a pending owner check each keep you awake.
+- **Standing.** The owner can switch standing on for an agent or a team. A standing agent never sleeps, and a done report does not finish it.
+- **Boss changes.** The owner can move or remove a connection on the map. Each agent concerned gets one message from `agentnet` (`new boss: <name>`, `you have no boss now`, `new report: <name>`, `report left: <name>`). Report to the boss that the latest message names. With no boss, `report` goes to the director. A new agent from the map starts with no boss. When a boss finishes, its reports move to the next boss up.
+- **Preview comments.** The owner can comment on lines of a previewed file. One owner message starts with ``Comments on `<path>` (<n>):`` and gives each line range, the quoted lines and the comment. Act on every comment.
+- **Before and after.** To show a change on a design frame, cite two shots in one `step_done`: `shot: <name>-before.png page: <frame>` and `shot: <name>.png page: <frame>`. The file name `before` marks the old picture. The frame then shows the pair.
+- **Updates.** You read this manual at session start. A new release reaches your session only after a restart of your session (a source checkout: also after a plugin reload). A wake from sleep is a restart. After that, read this manual again before you use a tool in a new way.
 
 ### Flow 1: owner ask to graded job
 
