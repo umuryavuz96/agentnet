@@ -113,7 +113,7 @@ async function cassRun(ts: string[], n: number, repo?: string): Promise<TrailHit
 export interface SearchOpts { repo?: string; limit?: number; max?: number; cass?: boolean; fts?: boolean }
 /** FTS5 hits first, then cass fills up to `limit` (capped at `max`, default 3). `text` is the compact model block. */
 export async function trailSearch(query: string, o: SearchOpts = {}): Promise<{ hits: TrailHit[]; text: string }> {
-  try { reindex(makeResolver()); } catch { /* search the index as it is */ }
+  try { await reindex(makeResolver()); } catch { /* search the index as it is */ }
   const limit = Math.max(1, Math.min(o.max ?? 3, o.limit ?? 3));
   const hits = o.fts === false ? [] : search(query, { repo: o.repo, limit, max: o.max });
   if (o.cass !== false && hits.length < limit) hits.push(...await cassSearch(query, limit - hits.length, o.repo));

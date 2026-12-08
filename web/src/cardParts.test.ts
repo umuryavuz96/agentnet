@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { runText, marksOf, costChars, costLine, costText, hiddenUnder, pushTool, toolMark } from "./cardParts";
+import { shortenAt, wrapWords, runText, marksOf, costChars, costLine, costText, hiddenUnder, pushTool, toolMark } from "./cardParts";
 
 describe("cost line", () => {
   test("cost then time, one line", () => { expect(costLine(1.2344, "52s")).toBe("$1.234 · 52s"); });
@@ -46,4 +46,18 @@ describe("run time with seconds", () => {
   test("hours, minutes and seconds, two digits after the hour", () => { expect(runText((3600 + 4 * 60 + 9) * 1000)).toBe("1h 04m 09s"); });
   test("days: the hours keep counting", () => { expect(runText((26 * 3600 + 5) * 1000)).toBe("26h 00m 05s"); });
   test("a clock that lags the start reads 0s", () => { expect(runText(-500)).toBe("0s"); });
+});
+
+// G571: no clamp and no ellipsis on the map; the code shortens at a word and the box never clips.
+describe("shorten at a word", () => {
+  test("a short text stays whole", () => { expect(shortenAt("Run the suite", 20)).toBe("Run the suite"); });
+  test("a long text ends at a word with an ellipsis, within the budget", () => { expect(shortenAt("Run the full suite on a clean worktree", 20)).toBe("Run the full suite…"); });
+  test("one long word is cut at the budget", () => { expect(shortenAt("a".repeat(30), 10)).toBe("a".repeat(9) + "…"); });
+});
+describe("wrap by text length", () => {
+  test("one line when it fits", () => { expect(wrapWords("bun test", 21, 2)).toEqual(["bun test"]); });
+  test("breaks at words", () => { expect(wrapWords("Run the full bun test suite", 21, 2)).toEqual(["Run the full bun test", "suite"]); });
+  test("the last line is shortened", () => { const l = wrapWords("Run the full suite on a clean main worktree before the merge", 21, 2); expect(l.length).toBe(2); expect(l[1]!.endsWith("…")).toBe(true); expect(l.every((x) => x.length <= 21)).toBe(true); });
+  test("a word longer than a line is split, nothing is lost", () => { expect(wrapWords("x".repeat(30), 21, 2).join("")).toBe("x".repeat(30)); });
+  test("one line only: shortened", () => { expect(wrapWords("Run the full bun test suite", 21, 1)).toEqual(["Run the full bun…"]); });
 });

@@ -4,6 +4,7 @@
 // its syntax in one line, and for a text marker a probe the renderer must draw (`drawn` is the class it must put out).
 // Details (every field, limits, examples) stay in docs/CHAT-UI-BLOCKS.md and docs/CHAT-TEXT-MARKERS.md.
 
+import { PROVIDERS } from "../../plugin/hooks/providers";
 import { draftRule } from "./capabilities";
 
 export type KindGroup = "block" | "marker" | "text";
@@ -19,6 +20,8 @@ export interface ChatKind {
 const b = (id: string, syntax: string): ChatKind => ({ id, group: "block", syntax });
 const m = (id: string, syntax: string, probe: string, drawn: string): ChatKind => ({ id, group: "marker", syntax, probe, drawn });
 const t = (id: string, syntax: string, probe: string, drawn: string): ChatKind => ({ id, group: "text", syntax, probe, drawn });
+
+const TRACKERS = PROVIDERS.filter((p) => p.tickets).map((p) => p.id).join("|");
 
 /** A block goes in a fence with the language `ui`: JSON for one block, or a list of up to 12. */
 export const CHAT_KINDS: ChatKind[] = [
@@ -45,10 +48,11 @@ export const CHAT_KINDS: ChatKind[] = [
   m("key", ":key[⌘ K] key caps", ":key[⌘ K]", "cx-kbd"),
   m("mark", ":mark[..] blue highlight: something to look at; ==words== highlights; ==One thing needs you.== alone on a line is the key line", ":mark[look here]", "cx-hl look"),
   m("ref", ":ref[<id> words] a reference the owner made in the Sidekick panel (12-letter id): a chip that opens it", ":ref[abc123def456 Use port 4100]", 'data-ref="ref"'),
+  m("ticket", `:ticket[<tracker> <KEY> <https address if known>] a ticket chip; tracker ${TRACKERS}`, ":ticket[jira ABC-123]", "<b>ABC-123</b>"),
   t("callout", "> [!OK] Title, then quoted lines: a callout (also NOTE, WARN, BAD)", "> [!OK] Title\n> body", "cx-callout"),
   t("refs", "`839475a` (commit), `src/a.ts:47` (file), #8931, step 1.2, job 14, PR #12: chips the owner hovers for a card", "#8931, step 1.2, job 14, PR #12, `839475a`", "cx-ref"),
   { id: "agent", group: "text", syntax: "@name with an agent's exact name: an agent chip" },
-  t("links", "full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [ABC-123 Title](https://example.atlassian.net/browse/ABC-123) for a Jira ticket; [Title](https://claude.ai/artifact/<id>) for an artifact", "https://github.com/o/r/pull/12", 'data-repo="o/r"'),
+  t("links", "full https://github.com/<owner>/<repo>/pull/<n> for a pull request (never a bare #n); [Title](https://claude.ai/artifact/<id>) for an artifact", "https://github.com/o/r/pull/12", 'data-repo="o/r"'),
   t("code", "```ts title=src/a.ts:30 a code block with a file header; ```diff washes added and removed lines", "```diff\n+a\n-b\n```", "cx-add"),
 ];
 /** Every block the renderer reads, old ones included. */

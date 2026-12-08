@@ -127,7 +127,7 @@ export function chatTickets(texts: readonly string[]): Map<string, TicketFacts> 
 }
 
 /** The hover card of a ticket or an issue chip. Read from the chip and the chat; nothing is asked or made up. */
-export interface LinkCard { head: string; tag: string; state: StateChip | null; title: string | null; rows: [label: string, value: string, avatar?: { picture?: string }][]; /** the card's kind of item (a ticket's type): its tile in the header */ type?: { name: string; hue: string; mark: string }; line: string | null; foot: string; /** the chip's mark: a brand logo or the site's icon */ logo?: string; icon?: string }
+export interface LinkCard { head: string; tag: string; state: StateChip | null; title: string | null; rows: [label: string, value: string, avatar?: { picture?: string }][]; /** the card's kind of item (a ticket's type): its tile in the header */ type?: { name: string; hue: string; mark: string }; line: string | null; foot: string; /** the chip's mark: a brand logo or the site's icon */ logo?: string; icon?: string; /** the thing's last comment */ comment?: { by: string; text: string } }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const statusTone = (s: string): ChipTone => (/done|closed|resolved|released|merged/i.test(s) ? "ok" : /block|refused|won.t/i.test(s) ? "bad" : /review|test/i.test(s) ? "warn" : "info");
 const TAG: Partial<Record<LinkKind, string>> = { commit: "Commit", repo: "Repository" };
@@ -158,19 +158,24 @@ export function linkCard(kind: "ticket" | "issue", id: string, title: string, hr
 
 /** The same card with what an agent's MCP server read about the thing: its title, status and owner. */
 export function withCard(card: LinkCard, meta: LinkMeta | undefined, href: string): LinkCard {
-  if (!meta?.mcp) return card;
   const link = knownLink(href), kind = link?.kind;
-  const label = (link?.provider && providerById(link.provider)?.ownerLabel) || "Owner";
+  // the "Opens on" line gives way to the source's word that there is no such ticket
+  if (meta?.missing && kind === "ticket" && card.line) return { ...card, line: "Ticket not found" };
+  if (!meta?.mcp) return card;
+  const def = link?.provider ? providerById(link.provider) : undefined;
+  const label = def?.ownerLabel || "Owner";
   // the words a richer card adds, in the order a reader looks for them; a row the card has no word for is left out
   const when = meta.updated ? Date.parse(meta.updated) : NaN;
   const extra: [string, string | undefined][] = [["Priority", meta.priority], ["Reporter", meta.reporter], ["Parent", meta.parent], ["Updated", Number.isNaN(when) ? undefined : agoWords(Date.now() - when)]];
   const given = extra.filter((e): e is [string, string] => !!e[1]);
-  const own = new Set([...(meta.owner ? [label] : []), ...given.map(([l]) => l)]);
+  const owner = meta.owner || def?.ownerNone;
+  const own = new Set([...(owner ? [label] : []), ...given.map(([l]) => l)]);
   const look = meta.type ? typeLook(link?.provider, meta.type) : null;
   return {
     ...card, title: meta.title ?? card.title, state: meta.status ? { tone: statusTone(meta.status), text: meta.status } : card.state,
     ...(meta.type ? { tag: meta.type, ...(look ? { type: { name: meta.type, ...look } } : {}) } : {}),
-    rows: [...card.rows.filter(([l]) => !own.has(l)), ...(meta.owner ? [(meta.type || meta.avatar ? [label, meta.owner, { picture: meta.avatar }] : [label, meta.owner]) as LinkCard["rows"][number]] : []), ...given],
+    rows: [...card.rows.filter(([l]) => !own.has(l)), ...(owner ? [(meta.owner && (meta.type || meta.avatar) ? [label, owner, { picture: meta.avatar }] : [label, owner]) as LinkCard["rows"][number]] : []), ...given],
+    ...(meta.comment ? { comment: { by: meta.commentBy ?? "", text: meta.comment } } : {}),
     // a ticket's "Opens on" line stood in for the title
     line: kind === "ticket" && meta.title ? null : card.line,
   };

@@ -107,6 +107,15 @@ describe("the plan over the API", () => {
     expect(fake.status).toBe(200); expect(fake.body.evidence.map((e: { ok: unknown }) => e.ok)).toEqual([false, false, false]); expect(fake.body.warnings[0]).toContain("not found: commit deadbeef1234");
     expect(jb.jobCounts(job("be-1"))).toMatchObject({ done: 2, verified: 1, noWork: 1 });
   });
+  test("step_done refuses template placeholder proof text with 422", async () => {
+    spawn("ph-1", { project: REPO }); // its own agent: the refusals must not reach be-1's log
+    expect((await call("ph-1", "POST", "/plan", { steps: ["build the store"] })).status).toBe(200);
+    for (const line of ["check: <PASS line>", "commit: <hash>", "file: <path>", "shot: <path>", "msg: <message id>", "none: <why there is no proof>", "expected: <the failure this step meant to show>"]) {
+      const r = await j(await call("ph-1", "POST", "/steps/done", { evidence: [line] }));
+      expect(r.status).toBe(422); expect(r.body.detail).toContain("is not evidence");
+    }
+    expect(job("ph-1").steps[0]).toMatchObject({ status: "active" }); // the step stays open
+  });
   test("step_add: a boss message id or self; two of your own; the ask it came from is closed", async () => {
     const m = (await j(await call("root", "POST", "/send", { to: "be-1", body: "also add an export", kind: "task", subject: "export" }))).body.msg_id;
     const p = (await j(await call("peer-1", "POST", "/send", { to: "be-1", body: "do my thing", kind: "task" }))).body.msg_id;

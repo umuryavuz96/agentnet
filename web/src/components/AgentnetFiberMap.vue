@@ -20,9 +20,11 @@ import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, type AgentRow
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
 import { bearGlobes } from "../next/pagekit/globeHost";
-import { crewState, modelShort } from "../crewTree";
+import { crewState } from "../crewTree";
+import ModelLabel from "./ModelLabel.vue";
 import { agoWords } from "../trail";
 import MapNode from "./MapNode.vue";
+import { useMapHooks } from "../mapHooks";
 import { marked, reserveOf as trayReserve, type ChildLink } from "../next/agents/children";
 import { panelOf } from "../next/chat/questions";
 import MapLines from "./MapLines.vue";
@@ -30,11 +32,11 @@ import TrailPeek from "./TrailPeek.vue";
 import { wheelNotches } from "../mapWheel";
 import { gridLook, linePath } from "../mapGrid";
 import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
-import { ledTeams } from "../mapTeams";
-import { clean, focusView, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
+import { ledTeams, treeParent } from "../mapTeams";
+import { clean, focusView, holdPlaces, holds, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
-const props = defineProps<{ selected: string | null; cover?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null }>();
+const props = defineProps<{ selected: string | null; cover?: number; /** pixels at the top that something lies over: the camera keeps the cards below them */ inset?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null }>();
 const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: []; fresh: [] }>();
 
 const strip = (n: string) => n.replace(/#\d+$/, "");
@@ -50,7 +52,7 @@ const people = computed<Person[]>(() => {
     const t = n === directorName() ? null : mine.find((x) => b && x.members.map(strip).includes(b)) ?? mine[0] ?? null;
     // a team's lead is the one its record names. Outside any team, a lead is whoever has reports.
     const lead = n !== directorName() && (t ? !!t.lead && strip(t.lead) === n : kids.has(n));
-    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: b, team: n === directorName() ? "director" : t?.id ?? "open" };
+    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: treeParent(n, b, t, strip), team: n === directorName() ? "director" : t?.id ?? "open" };
   });
 });
 const byId = computed(() => new Map(people.value.map((p) => [p.id, p])));
@@ -82,9 +84,17 @@ const kidsOf = (id: string) => {
 const foldedOf = (id: string) => folded.value.has(id);
 /** The pinned card: one whose reports were just folded or unfolded, or one just tapped to open its chat. Every card keeps its place
  *  (owner 11926, 12012) through the layouts that follow (a card measured, a card that left, the map pane narrowed by the chat) until
- *  the tree changes in another way. `sig` is the tree it was first laid out for; `focus`: the tap pinned it, the chat closing frees it. */
+ *  the tree changes in another way. `sig` is the tree it was first laid out for; `focus`: the tap pinned it, the chat closing frees it.
+ *  A join, or a leave while a card is folded, starts a hold instead (holdPlaces) that lasts until an unfold or Fit. */
 let pinned: { id: string; sig: string | null; focus?: boolean } | null = null;
-const fold = (id: string) => { const n = new Set(folded.value); if (!n.delete(id)) n.add(id); folded.value = n; pinned = { id, sig: null }; };
+// `lastSig`, `wasFolded` and `known` are the tree, the fold state and the agents of the last layout; `held`: see holds() (mapLayout.ts)
+let held = false, wasFolded = false, lastSig: string | null = null, known = new Set<string>();
+const release = () => { held = false; lastSig = null; needFit = true; };
+const fold = (id: string) => {
+  const n = new Set(folded.value), unfold = n.delete(id); if (!unfold) n.add(id); folded.value = n;
+  if (unfold && held) { release(); pinned = null; } // the gap closes and joined cards go to their real places
+  else pinned = { id, sig: null };
+};
 /** The card the camera centres in the free map area: the one last tapped, until the map is panned, zoomed or fitted by hand. */
 let focusOn: string | null = null;
 const fullTree = computed(() => {
@@ -222,7 +232,7 @@ const onMove = (e: PointerEvent) => {
 };
 const onUp = () => { down = null; dragging = false; if (host.value) delete host.value.dataset.shield; if (panned) setTimeout(() => { panned = false; }, 60); };
 const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preventDefault(); } };
-const refit = () => { userView = false; needFit = true; pinned = null; focusOn = null; relayout(true); };
+const refit = () => { userView = false; release(); pinned = null; focusOn = null; relayout(true); };
 const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, .frg-h, [data-tray]")) refit(); };
 
 // ---------- layout and motion ----------
@@ -291,6 +301,8 @@ function relayout(glide = false) {
   const cw = CW.value, L = parseFloat(getComputedStyle(h).getPropertyValue("--bleed")) || 0;
   const ctl = narrow.value ? h.closest(".anv")?.querySelector<HTMLElement>(":scope > .anv-h.ov") : null;
   const M = 24, TOP = Math.max(60, ctl ? ctl.offsetTop + ctl.offsetHeight : 0), BOT = 0, aw = W.value - 2 * M - L, ah = H.value - TOP - BOT - 2 * M;
+  // the camera works under what lies over the top of the map; the card places do not change with it
+  const T = TOP + (props.inset ?? 0), fh = H.value - T - BOT - 2 * M;
   const ln = (t: TNode): LNode => ({ id: t.id, w: cw + reserveOf(t.id), card: cw, h: dims(t.id, t.kind), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
   const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw + reserveOf(ROOT_ID()), card: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
   const m = layoutMap(dir, tree.value.map((t) => ({ id: t.id, solo: t.solo, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
@@ -302,10 +314,17 @@ function relayout(glide = false) {
     return;
   }
   clearTimeout(waitT); waitT = 0; waitOver = false; glide ||= waitGlide; waitGlide = false;
-  const ts = treeSig();
+  const ts = treeSig(), folding = pinned && !pinned.focus && pinned.sig === null ? pinned.id : null; // a fold's own change is no join or leave
+  const joined = lastSig !== null && [...byId.value.keys()].some((id) => !known.has(id));
+  held = holds(held, wasFolded, !folding && lastSig !== null && lastSig !== ts, false, joined);
+  known = new Set(byId.value.keys());
+  lastSig = ts; wasFolded = [...folded.value].some((id) => id === ROOT_ID() || byId.value.has(id) || (id.startsWith("rg:") && regionOf.value.has(id.slice(3))));
   if (pinned) { if (pinned.sig === null) pinned.sig = ts; else if (pinned.sig !== ts) pinned = null; }
-  const pin = pinned?.id;
-  if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
+  const pin = held ? ROOT_ID() : pinned?.id; // a held map keeps its camera too
+  // the part of the stage on screen (under the map's controls, left of the chat): a card that joins a held map is put there (G721)
+  const c = vf.viewport.value, onScreen = { x: (L - c.x) / c.zoom, y: (T - c.y) / c.zoom, w: (W.value - (props.cover ?? 0) - L) / c.zoom, h: (H.value - BOT - T) / c.zoom };
+  if (held) for (const [id, p] of holdPlaces(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined, onScreen)) next.set(id, p);
+  else if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
   size.value = pin ? { w: Math.max(size.value.w, m.w), h: Math.max(size.value.h, m.h) } : { w: m.w, h: m.h };
   const first = !booted, fresh = [...entering];
   const inPlace = moveTo(next, first), moves = !first && !reduce && inPlace >= MOVE;
@@ -315,8 +334,8 @@ function relayout(glide = false) {
   void nextTick(() => { if (fresh.length) enter(fresh, enterAfter, !first); lit.value = true; });
   // camera: fit on open, resize and Fit; a live change keeps the camera, unless the user has not moved it and the map no
   // longer fits (a card grew or an agent joined, so the lowest card would slide off the bottom)
-  const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / m.w)) : Math.max(KMIN, Math.min(aw / m.w, ah / m.h, 1.6));
-  const fit = narrow.value ? { k: fk, x: L + M + (aw - m.w * fk) / 2, y: TOP + (ctl ? 8 : M) } : { k: fk, x: L + M + Math.max(0, (aw - m.w * fk) / 2), y: TOP + M + Math.max(0, (ah - m.h * fk) / 2) };
+  const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / m.w)) : Math.max(KMIN, Math.min(aw / m.w, fh / m.h, 1.6));
+  const fit = narrow.value ? { k: fk, x: L + M + (aw - m.w * fk) / 2, y: T + (ctl ? 8 : M) } : { k: fk, x: L + M + Math.max(0, (aw - m.w * fk) / 2), y: T + M + Math.max(0, (fh - m.h * fk) / 2) };
   const v = vf.viewport.value, spill = !userView && (v.y + m.h * v.zoom > H.value - BOT - M + 1 || v.zoom > fit.k + 0.01);
   let to = { x: v.x, y: v.y, k: v.zoom };
   if (!pin && !userView && (needFit || spill)) { if (spill && !needFit) glide = true; to = fit; }
@@ -325,18 +344,24 @@ function relayout(glide = false) {
   const sel = selId.value ? next.get(selId.value) : null;
   if (sel && !userView && !pin) {
     const sx = to.x + sel.x * to.k, sy = to.y + sel.y * to.k, sw = sel.w * to.k, sh = sel.h * to.k;
-    if (sx < L + M || sx + sw > W.value - (props.cover ?? 0) - M || sy < TOP + M || sy + sh > H.value - BOT) {
+    if (sx < L + M || sx + sw > W.value - (props.cover ?? 0) - M || sy < T + M || sy + sh > H.value - BOT) {
       to = { ...to, x: to.x + (L + (W.value - L - (props.cover ?? 0)) / 2 - (sx + sw / 2)), y: to.y + ((H.value - BOT) / 2 - (sy + sh / 2)) }; glide = true;
     }
   }
   // a tapped card: the camera brings the card's middle (its tray beside it left out) to the middle of the map area the chat leaves free, at the zoom it has (owner 12012)
   const fc = focusOn ? next.get(focusOn) : null;
-  if (fc) { to = focusView({ ...fc, w: CW.value }, v.zoom, { left: L, right: W.value - (props.cover ?? 0), top: TOP, bottom: H.value - BOT }); glide = true; }
+  if (fc) { to = focusView({ ...fc, w: CW.value }, v.zoom, { left: L, right: W.value - (props.cover ?? 0), top: T, bottom: H.value - BOT }); glide = true; }
   // a camera that follows a move of the cards travels with them: same time, same curve. A camera that travels to show a
   // new card is a move too: the card draws once the picture stands still.
   const hold = moves ? inPlace - MOVE : 0;
   if (glideTo(to, glide, moves || fresh.length ? MOVE / 1000 : undefined, hold / 1000) && fresh.length) enterAfter = Math.max(enterAfter, hold + MOVE);
   booted = true;
+}
+/** Node to boss, as the tree hangs now. */
+function upOfTree(): Map<string, string> {
+  const up = new Map<string, string>(), walk = (t: TNode) => t.kids.forEach((k) => { up.set(k.id, t.id); walk(k); });
+  for (const { head } of tree.value) { if (showDir.value) up.set(head.id, ROOT_ID()); walk(head); }
+  return up;
 }
 /** Adds new nodes (returned, to come in), keeps the rest, and lets gone ones leave at their last place before removal. */
 const gone = new Map<string, number>(), entering = new Set<string>();
@@ -476,8 +501,9 @@ const peek = computed(() => {
   const id = shown.value?.id; if (!id) return null; const p = byId.value.get(id); if (!p) return null;
   const r = p.row, c = ctxView(r), tasks = r.tasks ?? [], cur = tasks.find((t) => t.status === "in_progress"), done = tasks.filter((t) => t.status === "done").length, now = net.now || Date.now();
   const team = regions.value.find((x) => x.list.some((q) => q.id === id));
-  const rows: [string, string][] = [];
-  if (r.model) rows.push(["Model", [modelShort(r.model), r.effort].filter(Boolean).join(" · ")]);
+  // a row with `model` draws the model label before its text
+  const rows: [label: string, text: string, model?: string][] = [];
+  if (r.model) rows.push(["Model", r.effort ? ` · ${r.effort}` : "", r.model]);
   if (c) rows.push(["Context", `${Math.round(c.pct)}%`]);
   if (r.cost != null) rows.push(["Cost so far", `$${r.cost.toFixed(2)}`]);
   if (tasks.length) rows.push(["Task", `${done}/${tasks.length}${cur ? ` · ${cur.text}` : ""}`]);
@@ -632,6 +658,9 @@ const resized = () => {
 // glides: a selection that opens the chat lands here 120 ms in, and a plain relayout cut the split's camera glide short
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { relayout(true); }, 120); };
 watch([layoutKey, teamsKey, () => selId.value, () => props.cover], () => { if (booted) soon(); });
+// the tip over the top came or went: fit again, unless the user moved the camera. One that comes (during the open) sets the
+// camera at once, so nothing is on its way outside the view; one that goes lets the camera glide back.
+watch(() => props.inset, (inset) => { needFit = true; if (booted) relayout(!inset); });
 onMounted(() => { applyDots(); relayout(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
 onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(waitT); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
 /** A tap on a card opens its chat and centres the card in the free map area: the camera moves, no card moves (pinned). */
@@ -650,7 +679,9 @@ function child(id: string, link: ChildLink) {
   if (link.call) { const p = panelOf(link.agent); p.tool = { item: link.call, n: (p.tool?.n ?? 0) + 1 }; }
 }
 watch(selId, (id) => { if (marked.child && byId.value.get(id ?? "")?.name !== marked.child.agent) marked.child = null; });
+const hooks = useMapHooks();
 provide(MAP, {
+  hookOf: (name) => hooks.value[name],
   selected: () => selId.value, hadRoot: () => props.hadRoot, stopped: () => !!props.stopped, last: () => props.last,
   byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
   zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold,
@@ -677,7 +708,7 @@ provide(MAP, {
     <!-- the peek stays mounted with its last content and only its `on` class flips, so it leaves on the same frame as the rest -->
     <div v-if="shown && peek" ref="pop" :class="['fpop', { on: hover?.on }]" :style="{ left: shown.x + 'px', top: shown.y + 'px', '--ox': shown.ox }" role="tooltip" :aria-hidden="hover?.on ? undefined : 'true'" @pointerenter="popIn" @pointerleave="popOut">
       <TrailPeek :row="peek.row" />
-      <dl><template v-for="r in peek.rows" :key="r[0]"><dt>{{ r[0] }}</dt><dd>{{ r[1] }}</dd></template></dl>
+      <dl><template v-for="r in peek.rows" :key="r[0]"><dt>{{ r[0] }}</dt><dd><ModelLabel v-if="r[2]" :model="r[2]" />{{ r[1] }}</dd></template></dl>
     </div>
     <button type="button" class="fit" aria-label="Fit map to view" @click="refit">Fit</button>
   </section>
@@ -692,6 +723,7 @@ provide(MAP, {
 .fst{position:absolute;inset:0;width:100%;height:100%}
 /* the stage is one compositor layer: a pan or zoom moves it without painting the cards again */
 .fst :deep(.vue-flow__transformationpane){will-change:transform}
+.fst :deep(.vue-flow__transformationpane){width:0;height:0} /* the camera moves this box: with a size it overflows the viewport */
 .fst :deep(.vue-flow__node){cursor:default}
 .fshield{position:absolute;inset:0;z-index:2;display:none;cursor:grabbing}
 .fm[data-shield] .fshield{display:block}

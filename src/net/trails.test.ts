@@ -92,7 +92,7 @@ describe("git history and attribution", () => {
     run("init", "-q", "-b", "main"); writeFileSync(join(g, "web", "clock.vue"), "x"); run("add", "."); run("commit", "-q", "-m", "feat(web): kiosk clock widget\n\nRefresh aligned to the minute.\n\nCo-Authored-By: X <x@x>");
     writeFileSync(join(ROOT, "config", "trails.json"), JSON.stringify({ repos: [g] }));
     tr.useTrailDb(new Database(":memory:"));
-    tr.reindex({ session: () => "", commit: (_r, _at, files) => (files.includes("web/clock.vue") ? "web-dev-9" : "") }, true);
+    await tr.reindex({ session: () => "", commit: (_r, _at, files) => (files.includes("web/clock.vue") ? "web-dev-9" : "") }, true);
     const h = tr.search("kiosk clock minute");
     expect(h[0]).toMatchObject({ kind: "commit", title: "feat(web): kiosk clock widget", agent: "web-dev-9", files: ["web/clock.vue"] });
     expect(h[0]!.snippet).not.toContain("Co-Authored-By");

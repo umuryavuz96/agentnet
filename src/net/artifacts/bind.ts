@@ -5,7 +5,7 @@ import { db, schema } from "../../core/db";
 import { emitWorks } from "../works/events";
 import { jobsOf, openJob } from "../jobs";
 import { get } from "../store";
-import { ARTIFACT_KINDS, kindById, kindByEvidence } from "./kinds";
+import { ARTIFACT_KINDS, gitPass, kindById, kindByEvidence, type Git } from "./kinds";
 import type { Evidence } from "../jobs";
 
 export const ARTIFACT_DDL = [
@@ -28,10 +28,12 @@ export function ensureArtifactSchema() {
 }
 
 export type WorkEventType = "created" | "job_linked" | "job_closed" | "owner_msg" | "reopened" | "repeat" | "done" | "dropped" | "merged" | "artifact";
-/** One line of a work's history (spec 5.1), next to the code that changes the work. */
+/** One line of a work's history (spec 5.1), next to the code that changes the work. It also tells the open panel to read the work
+ *  again (a joined agent, a closed job, a new status). An "artifact" line does not: its writer names the tab that changed. */
 export function workEvent(goal: number, type: WorkEventType, who: { agentId?: string | null; jobId?: number | null } = {}, data: Record<string, unknown> = {}, at = Date.now()) {
   ensureArtifactSchema();
   db().run("INSERT INTO work_events (goal_id, type, at, agent_id, job_id, data_json) VALUES (?, ?, ?, ?, ?, ?)", [goal, type, at, who.agentId ?? null, who.jobId ?? null, JSON.stringify(data)]);
+  if (type !== "artifact") emitWorks({ type: "work-artifact", goal, kind: type, tab: "work" });
 }
 
 /** Who made the artifact: an agent (its open job, else the job named) or an explicit goal (a cite; null = unbound, for root). */
@@ -94,25 +96,38 @@ export function rebindJob(agentId: string, jobId: number, goal: number, now = Da
   return added;
 }
 
+/** The kind a proof line binds as: none for a line that is no artifact, or one the check did not find. */
+const boundKind = (e: Evidence) => { const kind = kindByEvidence(e.kind); return kind && (e.ok !== false || kind.keepsFailed) ? kind : null; };
+
+/** What the binds of these proof lines would ask a process for, read off the service loop. step_done hands it to bindEvidence. */
+export async function prepareEvidence(project: string | null, evidence: Evidence[], git: Git): Promise<Map<Evidence, Record<string, unknown>>> {
+  const out = new Map<Evidence, Record<string, unknown>>();
+  for (const e of evidence) {
+    const add = await boundKind(e)?.prepare?.({ value: e.value, project }, git).catch(() => null); // a failure here: the bind asks itself
+    if (add) out.set(e, add);
+  }
+  return out;
+}
+
 /** Channel A, step_done: each proof line whose kind the registry names binds on the job's goals; a path or commit that is not found
  *  binds nothing. A bind that fails never stops the step. */
-export function bindEvidence(agentId: string, jobId: number, step: number, project: string | null, evidence: Evidence[], now = Date.now()): BindOut[] {
+export function bindEvidence(agentId: string, jobId: number, step: number, project: string | null, evidence: Evidence[], now = Date.now(), prepared?: Map<Evidence, Record<string, unknown>>): BindOut[] {
   const out: BindOut[] = [];
   evidence.forEach((e, i) => {
-    const kind = kindByEvidence(e.kind); if (!kind || (e.ok === false && !kind.keepsFailed)) return;
+    const kind = boundKind(e); if (!kind) return;
     const raw = kind.proofRaw ? kind.proofRaw(e.value, { agentId, jobId, step, i, project }) : { value: e.value, path: e.value.split(/\s+/)[0], project, step };
-    try { out.push(bindArtifact(kind.id, raw, { agentId, jobId, step }, "job", now)); } catch { /* no key: nothing to bind */ }
+    try { out.push(bindArtifact(kind.id, { ...raw, ...prepared?.get(e) }, { agentId, jobId, step }, "job", now)); } catch { /* no key: nothing to bind */ }
   });
   return out;
 }
 
 /** Channel B, POST /agentnet/artifacts: a plugin detector's post, checked by its kind (fromTool), bound on the agent's open job.
  *  Returns the bind, or why it was refused. */
-export function artifactPosted(agentId: string, post: Record<string, unknown>, now = Date.now()): BindOut | { refused: string } {
+export async function artifactPosted(agentId: string, post: Record<string, unknown>, now = Date.now()): Promise<BindOut | { refused: string }> {
   const kind = typeof post.kind === "string" ? kindById(post.kind) : null;
   if (!kind?.fromTool) return { refused: `agentnet: no detector posts for kind "${String(post.kind)}"` };
   let raw: Record<string, unknown> | null;
-  try { raw = kind.fromTool(post); } catch { raw = null; }
+  try { const git = gitPass(); raw = await kind.fromTool(post, git); if (raw && kind.prepare) raw = { ...raw, ...(await kind.prepare(raw, git)) }; } catch { raw = null; }
   if (!raw) return { refused: `agentnet: ${kind.id} not found, not new, or in a temp folder` };
   try { return bindArtifact(kind.id, raw, { agentId }, "job", now); } catch (e) { return { refused: `agentnet: ${(e as Error).message}` }; }
 }

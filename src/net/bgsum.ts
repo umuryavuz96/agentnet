@@ -7,13 +7,38 @@ import { lightModel } from "./routing";
 
 const MAX_CMD = 400, MAX_WORDS = 12, MAX_CHARS = 70, TIMEOUT_MS = 40_000, PARALLEL = 2, CACHE_MAX = 300;
 
-/** Replace anything that looks like a credential. Cheap and greedy: a wrong hit only makes the sentence vaguer. */
+// NAME=value, where the name says "secret". A name that contains a secret key name (password, token, ...), or ends in
+// pwd, auth, authorization or bearer, hides any value; only an operator or a container is not a value. A dotted name
+// before a spaced "=" is code ("this.token = token") and does not count. Code has the same shape ("key: string"), so
+// after any other name the value decides: a quoted one is hidden; so is any value after a bare "=" (env, shell, query)
+// that is not code or a $variable; after ":" or a spaced "=" only a token-like one (6+ characters, a letter and a digit,
+// no brackets or quotes).
+const NAMED = /\b([A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTH|BEARER|CREDENTIAL|COOKIE|SESSION)[A-Za-z0-9_.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi;
+const CODE_VALUE = /^(?:[=>{(\[<]|\$[A-Za-z_{(])/, TOKEN_VALUE = /^(?=.*\p{L})(?=.*\d)[^\s()\[\]{}"'`]{6,}$/u;
+const SECRET_NAME = /secret|password|passwd|token|api[_-]?key|access[_-]?key|private[_-]?key|(?:pwd|auth|authorization|bearer)$/i, NOT_A_VALUE = /^[=>{\[(]/;
+// A very long value is hidden unread: that also bounds the cost of reading kept values again.
+const VALUE_MAX = 200;
+const hides = (name: string, sep: string, value: string) =>
+  value.length > VALUE_MAX || (SECRET_NAME.test(name) && !(name.includes(".") && /\s=/.test(sep)) ? !NOT_A_VALUE.test(value)
+    : /^["']/.test(value) || (sep === "=" ? !CODE_VALUE.test(value) : TOKEN_VALUE.test(value.replace(/^`|[`,;.)\]}]+$/g, ""))));
+// A value that stays is read again, from its start: it can hold a pair of its own (x={password:"..."}). A loop, not
+// recursion: a run with no space holds many names.
+function hideNamed(text: string): string {
+  let out = "", from = 0;
+  NAMED.lastIndex = 0;
+  for (let m: RegExpExecArray | null; (m = NAMED.exec(text)); ) {
+    const [, name, sep, value] = m as unknown as [string, string, string, string], at = NAMED.lastIndex - value.length;
+    if (hides(name, sep, value)) { out += `${text.slice(from, at)}•••`; from = NAMED.lastIndex; } else NAMED.lastIndex = at;
+  }
+  return out + text.slice(from);
+}
+
+/** Replace anything that looks like a credential. */
 export function redactText(cmd: string): string {
-  return cmd
+  return hideNamed(cmd
     .replace(/(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----)/g, "$1…$2")
     .replace(/\b(Authorization|Proxy-Authorization)(\s*[:=]\s*)(?:(Bearer|Basic|Token)\s+)?("[^"]*"|'[^']*'|[^\s"']+)/gi, "$1$2•••")
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g, "$1 •••")
-    .replace(/\b([A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTH|CREDENTIAL|COOKIE|SESSION)[A-Za-z0-9_.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi, "$1$2•••")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g, "$1 •••"))
     .replace(/(--?(?:password|passwd|pass|token|secret|api-?key|auth|cookie|bearer)[= ]+)("[^"]*"|'[^']*'|\S+)/gi, "$1•••")
     .replace(/(:\/\/)[^\s/:@]+:[^\s/@]+@/g, "$1•••@")
     .replace(/\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|glpat|xox[baprs]|AKIA|AIza|ya29|npm|hf)[-_][A-Za-z0-9_-]{8,}/g, "•••")

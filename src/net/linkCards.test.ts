@@ -1,6 +1,6 @@
 // The service's side of link chips: it keeps the cards the plugins post, puts them on chat items, and asks another live
 // agent for a link whose chat cannot read it.
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,8 @@ const lm = await import("./linkMeta");
 const oc = await import("./ownerChat");
 const lv = await import("./liveness");
 const { projectDir, redactText } = await import("./feed");
+const { setSiteKeys } = await import("../../plugin/hooks/providers");
+const { SOURCES } = await import("./sources/index");
 const routesWaker = lc.setLinkWaker(() => {}); afterAll(() => { lc.setLinkWaker(routesWaker); });
 
 const THREAD = "18c2f0a1b2c3d4e5", LINK = `https://mail.google.com/mail/u/0/#inbox/${THREAD}`, ISSUE = "https://example.atlassian.net/browse/ABC-1";
@@ -81,6 +83,113 @@ describe("posted cards", () => {
   });
 });
 
+const BROWSE = "https://example.atlassian.net/browse/";
+describe("tickets written without their address", () => {
+  beforeEach(() => setSiteKeys({ ABC: BROWSE }));
+  afterAll(() => setSiteKeys({}));
+  test("a bare key gets the card, under the address the page builds", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] });
+    expect((await lc.linked([item("Look at ABC-1.")], "lc-1", 0))[0]!.links).toEqual({ [ISSUE]: CARD });
+  });
+  test("a marker without an address gets it too; a key of an unknown project does not", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] });
+    const out = await lc.linked([item(":ticket[jira ABC-1]"), item("XYZ-1", { id: "a2" })], "lc-1", 0);
+    expect(out[0]!.links).toEqual({ [ISSUE]: CARD });
+    expect(out[1]!.links).toBeUndefined();
+  });
+});
+
+describe("an expired card", () => {
+  const ago = (ms: number) => Date.now() - ms, DAY = 24 * 60 * 60_000;
+  const sent = async () => (await lc.linked([item(ISSUE)], "lc-1", 0))[0]!.links?.[ISSUE];
+  test("is still sent, marked old, also after a restart and after another card is kept", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] }, ago(DAY));
+    expect(lc.keptCard(ISSUE)).toBeUndefined();
+    lc.linksRestart(); lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] });
+    expect(await sent()).toEqual({ ...CARD, old: true });
+  });
+  test("is not sent after 30 days", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] }, ago(31 * DAY));
+    expect(await sent()).toBeUndefined();
+  });
+  test("stays after a read that only failed, and goes when a reader says there is no such thing", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] }, ago(DAY));
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: null }] });
+    expect(await sent()).toEqual({ ...CARD, old: true });
+    lc.linksReset();
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] }, ago(DAY));
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: false }] });
+    expect(await sent()).toBeUndefined();
+  });
+});
+
+describe("a ticket the service can read itself", () => {
+  let reads = 0, delay = 0;
+  const source = { id: "t-cards", provider: "jira", anchors: [], kinds: [], card: async () => { reads++; await Bun.sleep(delay); return CARD; } };
+  beforeEach(() => { reads = 0; delay = 40; setSiteKeys({ ABC: BROWSE }); SOURCES.unshift(source); });
+  afterEach(() => { SOURCES.splice(SOURCES.indexOf(source), 1); setSiteKeys({}); });
+  test("with no kept card it is read and waited for, also when told not to wait", async () => {
+    const out = await lc.linked([item("ABC-1"), item("ABC-1 again", { id: "a2" })], "lc-1", 0);
+    expect(out.map((i) => i.links)).toEqual([{ [ISSUE]: CARD }, { [ISSUE]: CARD }]);
+    expect(reads).toBe(1);
+  });
+  test("a slow read holds the items 600 ms at most, whatever the wait asked", async () => {
+    delay = 2_000;
+    const t0 = Date.now(), out = await lc.linked([item("ABC-1")], "lc-1");
+    expect(out[0]!.links).toBeUndefined();
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(550); expect(Date.now() - t0).toBeLessThan(1_000);
+  });
+  test("an old card is sent at once, with no read here", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] }, Date.now() - 60 * 60_000);
+    expect((await lc.linked([item("ABC-1")], "lc-1", 0))[0]!.links).toEqual({ [ISSUE]: { ...CARD, old: true } });
+    expect(reads).toBe(0);
+  });
+});
+
+describe("a reader's word that a thing is gone", () => {
+  test("is kept for a minute", () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: false }] }, 1_000);
+    expect(lc.keptMissing(ISSUE, 1_000 + 59_999)).toBe(true);
+    expect(lc.keptMissing(ISSUE, 1_000 + 60_000)).toBe(false);
+  });
+  test("is not undone by a later read that only failed", () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: false }] }, 1_000);
+    lc.linkPosted("lc-2", { cards: [{ url: ISSUE, card: null }] }, 2_000);
+    expect(lc.keptMissing(ISSUE, 3_000)).toBe(true);
+  });
+  test("does not take a fresh card away", () => {
+    lc.linkPosted("lc-1", { cards: [{ url: ISSUE, card: CARD }] }, 1_000);
+    lc.linkPosted("lc-2", { cards: [{ url: ISSUE, card: false }] }, 2_000);
+    expect(lc.keptCard(ISSUE, 3_000)).toEqual(CARD);
+    expect(lc.keptMissing(ISSUE, 3_000)).toBe(false);
+  });
+});
+
+describe("cards across a restart", () => {
+  test("a kept card is still there after a restart, and is gone after its time", () => {
+    const now = Date.now();
+    lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] }, now);
+    lc.linksRestart();
+    expect(lc.keptCard(LINK, now + 1_000)).toEqual(CARD);
+    lc.linksRestart();
+    expect(lc.keptCard(LINK, now + 5 * 60_000)).toBeUndefined();
+    lc.linksRestart();
+    expect(lc.keptCard(LINK, now + 1_000)).toBeUndefined(); // the read past its time deleted the row
+  });
+  test("a miss is kept too: the link is not asked again right after a restart", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: LINK, card: null }] });
+    lc.linksRestart();
+    agent("lc-a"); await lc.linked([item(LINK)], "lc-a", 0);
+    expect(await lc.linkCardFor(LINK, "lc-a", 30)).toBeNull(); expect(woke).toEqual([]);
+  });
+  test("a new read after a kept miss is waited for", async () => {
+    lc.linkPosted("lc-1", { cards: [{ url: LINK, card: null }] });
+    lc.linkPosted("lc-1", { pending: [LINK] });
+    setTimeout(() => lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] }), 60);
+    expect((await lc.linked([item(LINK)], "lc-1", 2_000))[0]!.links).toEqual({ [LINK]: CARD });
+  });
+});
+
 describe("a link the chat's agent cannot read", () => {
   test("another live agent with that server is asked, and its answer is the card", async () => {
     agent("lc-own", ["claude.ai Atlassian"]); agent("lc-gone", ["claude.ai Gmail"], false); agent("lc-other");
@@ -124,7 +233,7 @@ describe("GET /agentnet/link", () => {
   const get = async (url: string, auth?: string) => (await app(auth).request(`/api/v1/agentnet/link?url=${encodeURIComponent(url)}&agent=lc-1`)).json() as Promise<Record<string, unknown>>;
   test("the MCP card first; the page preview, kept only a minute, when there is none", async () => {
     await lc.linked([item(LINK)], "lc-1", 0);
-    expect(await get(LINK)).toEqual({ title: "Sign in", freshMs: 60_000 });
+    expect(await get(LINK)).toEqual({ title: "Sign in", freshMs: 45_000 });
     lc.linkPosted("lc-1", { cards: [{ url: LINK, card: CARD }] });
     const got = await get(LINK);
     expect(got).toEqual({ ...CARD, mcp: true, freshMs: got.freshMs }); expect(got.freshMs).toBeGreaterThan(290_000);

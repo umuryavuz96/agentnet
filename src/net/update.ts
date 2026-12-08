@@ -1,6 +1,7 @@
 // Web side of `agentnet update`: status, a manual check, a run button, a progress stream, and the optional auto update.
 // agentnet has no login, so the run route is root only (this machine or the root agent), moves only to the release the
 // check reported, and starts a fixed command line. No ref, path or command from the request body reaches git or a shell.
+import { held } from "../core/slowLog";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -13,9 +14,9 @@ import { logEvent } from "../core/logger";
 import { check, checkEnabled, readCache, type CheckCache } from "../update/check";
 import { readLaunch } from "../update/launch";
 import { readLock } from "../update/lock";
-import { preflight, type RefuseCode } from "../update/preflight";
+import { preflightLater, type RefuseCode } from "../update/preflight";
 import type { JobResult } from "../update/run";
-import { detectMode, listenerPid, type Mode } from "../update/service";
+import { detectMode, listenerPidLater, type Mode } from "../update/service";
 import { cmp, fromPackage, parseTag } from "../update/version";
 import { live } from "./store";
 
@@ -72,10 +73,10 @@ const SKIP_IN_STATUS: RefuseCode[] = ["fetch", "diverged"];
 export function updateRoutes(api: Hono<Env>, d: UpdateDeps = {}): void {
   const repo = d.repo ?? REPO, home = d.home ?? ROOT;
   const spawnUpdater = d.spawnUpdater ?? realSpawn(repo, home);
-  let modeAt = 0, modeVal: Mode = "unknown";
-  const mode = async (): Promise<Mode> => {
+  let modeAt = 0, modeVal: Promise<Mode> | null = null;
+  const mode = (): Promise<Mode> => {
     if (d.mode) return d.mode();
-    if (Date.now() - modeAt > 30_000) { modeVal = await detectMode({ repo, host: HOST, port: PORT }, listenerPid(PORT)); modeAt = Date.now(); }
+    if (!modeVal || Date.now() - modeAt > 30_000) { modeAt = Date.now(); modeVal = listenerPidLater(PORT).then((pid) => detectMode({ repo, host: HOST, port: PORT }, pid)); }
     return modeVal;
   };
   const doCheck = d.checkFn ?? ((force: boolean) => check({ force, home, repo }));
@@ -87,7 +88,7 @@ export function updateRoutes(api: Hono<Env>, d: UpdateDeps = {}): void {
     if (m === "unknown") return { code: "no-service", hint: "agentnet is not running as a service, so the page cannot restart it. Run agentnet update in a terminal." };
     // Foreground: the updater restarts it from the launch record this process wrote at start.
     if (m === "foreground" && !(d.launchOk ? d.launchOk() : readLaunch(home)?.pid === process.pid)) return { code: "no-launch-record", hint: "agentnet does not know how it was started, so the page cannot restart it. Run agentnet update in a terminal." };
-    const pre = preflight(repo, { home, fetch: false, allowLocalOrigin: d.allowLocalOrigin });
+    const pre = await preflightLater(repo, { home, allowLocalOrigin: d.allowLocalOrigin });
     if (!pre.ok && !SKIP_IN_STATUS.includes(pre.reason)) return { code: pre.reason, hint: pre.hint };
     return null;
   };
@@ -188,7 +189,7 @@ export function autoGate(o: { enabled: boolean; hour: number; nowDate: Date; ava
 export function startUpdateTimers(d: UpdateDeps = {}): void {
   const repo = d.repo ?? REPO, home = d.home ?? ROOT;
   const doCheck = d.checkFn ?? ((force: boolean) => check({ force, home, repo }));
-  const safe = (fn: () => Promise<unknown>) => () => { fn().catch((e) => logEvent("warn", "update timer failed", { error: String(e) })); };
+  const safe = (fn: () => Promise<unknown>) => () => { held("tick update", fn).catch((e) => logEvent("warn", "update timer failed", { error: String(e) })); };
   if (checkEnabled()) {
     setTimeout(safe(() => doCheck(false)), 30_000).unref();
     setInterval(safe(() => doCheck(false)), 10 * 60_000).unref();
@@ -199,7 +200,7 @@ export function startUpdateTimers(d: UpdateDeps = {}): void {
 /** One auto-update decision; starts the same detached updater as the web button. Exported for tests. */
 export async function autoTick(d: UpdateDeps = {}): Promise<{ run: boolean; why: string }> {
   const repo = d.repo ?? REPO, home = d.home ?? ROOT;
-  const m = d.mode ? await d.mode() : await detectMode({ repo, host: HOST, port: PORT }, listenerPid(PORT));
+  const m = d.mode ? await d.mode() : await detectMode({ repo, host: HOST, port: PORT }, await listenerPidLater(PORT));
   const cache = readCache(home), latest = cache?.latest ?? null, lv = latest ? parseTag(latest.tag) : null, cur = fromPackage(VERSION);
   const st = (() => { try { return JSON.parse(readFileSync(join(home, "run", "update-state.json"), "utf8")) as { skipTag?: string; startedAt?: number; running?: boolean; outcome?: string; id?: string }; } catch { return null; } })();
   const lastRunAt = st?.id ? Number(/^upd-(\d+)$/.exec(st.id)?.[1]) || null : null;
@@ -208,7 +209,7 @@ export async function autoTick(d: UpdateDeps = {}): Promise<{ run: boolean; why:
     working: live().some((s) => s.state === "working" && !s.waitingOn), lastRunAt, skipTag: st?.skipTag ?? null, locked: !!readLock(home),
   });
   if (!g.run || !latest) return g;
-  const pre = preflight(repo, { home, fetch: false, allowLocalOrigin: d.allowLocalOrigin });
+  const pre = await preflightLater(repo, { home, allowLocalOrigin: d.allowLocalOrigin });
   if (!pre.ok) return { run: false, why: `blocked (${pre.reason})` };
   const id = `upd-${(d.now ?? Date.now)()}`;
   (d.spawnUpdater ?? realSpawn(repo, home))(updaterArgv(repo, id, latest.tag, "auto"), m, id);

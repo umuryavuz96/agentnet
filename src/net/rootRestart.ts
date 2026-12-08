@@ -13,6 +13,9 @@ import { listChecks } from "./checks";
 import { jobsOf, openAsks } from "./jobs";
 import { markLaunch } from "./launch";
 import { goalsView } from "./ownerAsks";
+import { ownsRow, ownsSession } from "./owns";
+import { directorRow } from "./roles";
+import { markSession } from "./sweep";
 import { enqueueMessage, PANEL, resolveTo } from "./routes";
 import { flush, live } from "./store";
 import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, type Tmux } from "./windows";
@@ -145,7 +148,7 @@ export const restartState = (): RestartState => cur;
 export const restarting = (): boolean => cur.state === "handoff" || cur.state === "stopping" || cur.state === "starting";
 export const _reset = (): void => { cur = { state: "idle", at: 0 }; };
 
-export type Restart = { ok: true; session: string; handoff: string; done: Promise<RestartState> } | { ok: false; code: "busy" | "not-running" | "not-in-tmux" | "failed"; detail: string };
+export type Restart = { ok: true; session: string; handoff: string; done: Promise<RestartState> } | { ok: false; code: "busy" | "not-running" | "not-in-tmux" | "foreign" | "failed"; detail: string };
 
 /** Check that the director can be restarted, then do it in the background: the caller may be the director itself, which
  *  must be free to write its handoff. `by` goes into the log. */
@@ -158,6 +161,8 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
   if (!session || (isAgentSession(session) && session !== LEGACY_ROOT && session !== "agentnet-root")) return { ok: false, code: "not-in-tmux", detail: "The director does not run in a tmux session of its own, so agentnet cannot restart it. Restart it in its terminal." };
   const launcher = d.launcher(), proc = d.proc(pid), cwd = d.cwd(pid) ?? (launcher ? homedir() : null);
   if ((!launcher && !proc) || !cwd) return { ok: false, code: "failed", detail: "Could not read how the director was started. Nothing was stopped." };
+  const row = directorRow<{ id: string; token_file: string | null }>();
+  if (!row || !ownsRow(row.id) || !ownsSession(row.id, session, d.tmux)) return { ok: false, code: "foreign", detail: "The director was started by another agentnet home. Nothing was stopped." };
 
   const dir = join(ROOT, "run", "handoff"), stamp = new Date(d.now()).toISOString().replace(/[:.]/g, "-");
   mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
@@ -205,6 +210,7 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
     const r = d.tmux.run(["new-session", "-d", "-s", session, "-x", "220", "-y", "55", "-c", cwd, "sh", "-c", command, ";", "set-option", "-t", `=${session}:`, "remain-on-exit", "on"]);
     const drop = () => { try { unlinkSync(script); } catch { /* none, or it removed itself */ } };
     if (r.code !== 0) { drop(); return end({ state: "failed", detail: `tmux could not start the session. Start the director again; the handoff is in ${handoff}.` }); }
+    markSession(session, row.token_file!, d.tmux); // ownsRow above: the row has a token file of this home
     markLaunch(session, d.now());
     await d.sleep(SETTLE_MS);
     // "0 …" is a live pane; a session that is already gone answers with empty fields

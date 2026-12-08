@@ -1,5 +1,5 @@
 // The one status writer (docs/plans/sidekick-architecture.md 4.2, 4.3, 5; checks A4 to A7 and A22).
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -171,4 +171,15 @@ describe("migration", () => {
     expect((d.query("SELECT status FROM works WHERE title = 'later'").get() as { status: string }).status).toBe("open");
     expect(d.query("SELECT status FROM works ORDER BY id").all().length).toBe(10);
   });
+});
+
+// G669: a head needs the chip only. The tab counts of a work are read for the tracked works of the list, not for every head.
+test("the works list reads no tab counts for a work that is not tracked", async () => {
+  at("checklist", "open"); at("text", "waiting");
+  const spy = spyOn(db(), "query");
+  let res: Response, sql: string[] = [];
+  try { res = await app.request("/api/v1/agentnet-panel/works"); sql = spy.mock.calls.map((c) => String(c[0])); } finally { spy.mockRestore(); }
+  const body = await res!.json() as { heads: { chip: unknown }[] };
+  expect(body.heads).toHaveLength(2);
+  expect(sql.filter((q) => /work_pictures|work_graphs/.test(q))).toEqual([]);
 });

@@ -1,9 +1,9 @@
 // Every http(s) link the chat shows is one chip (docs/CHAT-TEXT-MARKERS.md): the owner of the address by its logo or site
 // icon, a name and a title, never a raw or cut address. Pure: no DOM. md.ts parses the markdown first and asks here about
 // each link it found, so a link is always whole. A bare ticket key becomes a link only when the chat knows where its
-// project lives, like a GitHub autolink: prefix to address.
+// project lives, like a GitHub autolink: prefix to address. With no known address it is a chip that is no link.
 import { itemOf } from "../../plugin/hooks/links";
-import { decode, parseLink, typeLook, type Card, type LinkKind } from "../../plugin/hooks/providers";
+import { decode, knownSiteKeys, parseLink, providerById, ticketMarkOk, typeLook, type Card, type KeyMap, type LinkKind } from "../../plugin/hooks/providers";
 import { iconSvg } from "./chatIcons";
 import { esc } from "./chatMarkers";
 import { logoHtml } from "./next/chat/Logos/logoSheet";
@@ -22,7 +22,7 @@ export interface KnownLink {
 }
 /** What the service read about a link: a page's title and icon, or a pull request's title. `mcp`: a card an agent's MCP
  *  server read, which names the thing itself and may say its status and owner. */
-export interface LinkMeta extends Partial<Omit<Card, "title">> { title?: string; icon?: string; mcp?: boolean }
+export interface LinkMeta extends Partial<Omit<Card, "title">> { title?: string; icon?: string; mcp?: boolean; /** a source says that it has no such thing */ missing?: boolean }
 
 /** The address the page asks for a person's picture: the service's own copy, never the third-party host (src/net/avatars.ts). */
 /** True for the address `avatarSrc` makes: the service's own picture route and nothing else (md.ts lets only this src through). */
@@ -32,7 +32,7 @@ export const avatarSrc = (picture: string) => `${typeof location === "undefined"
 export const initials = (name: string) => [...name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]!)].join("").toUpperCase();
 /** A person as a round photo (their own words in the tooltip), or their initials in a circle when there is no photo. */
 export const avatarHtml = (name: string, picture?: string) =>
-  `<span class="cx-av" role="img" aria-label="${esc(name)}" title="${esc(name)}">${picture ? `<img src="${esc(avatarSrc(picture))}" alt="" loading="lazy" decoding="async">` : esc(initials(name))}</span>`;
+  `<span class="cx-av" data-own-radius role="img" aria-label="${esc(name)}" title="${esc(name)}">${picture ? `<img src="${esc(avatarSrc(picture))}" alt="" loading="lazy" decoding="async">` : esc(initials(name))}</span>`;
 /** The mark of a kind of item: a tile of its hue holding its stroke icon. Null when the provider has no table. */
 export function typeMarkHtml(provider: string | undefined, name: string): string | null {
   const look = typeLook(provider, name);
@@ -79,6 +79,8 @@ const SAME_NAMED = new Set<LinkKind>(["web", "page"]);
 export function linkChip(href: string, words: string, meta?: LinkMeta): string | null {
   const link = knownLink(href);
   if (!link) return null;
+  // the source has no such ticket: plain words, and a written address stays the plain link md.ts draws. linkStore asks again.
+  if (link.kind === "ticket" && meta?.missing && !meta.mcp) return isAddress(words) ? null : esc(words.trim() || link.id);
   const { kind, id, repo, logo } = link, said = linkTitle(words, link);
   const card = meta?.mcp ? meta : undefined;
   let name = link.name, title = said, fetch = "";
@@ -100,8 +102,7 @@ export function linkChip(href: string, words: string, meta?: LinkMeta): string |
   return `<a class="cx-chip cx-ref" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-ref="${REF[kind] ?? "link"}" data-id="${esc(id)}"${repo ? ` data-repo="${esc(repo)}"` : ""}${fetch ? ` data-fetch="${fetch}"` : ""}>${mark}<b${SAME_NAMED.has(kind) ? ' class="cx-title"' : ""}>${esc(name)}</b>${title ? `<span class="cx-lt">${esc(title)}</span>` : ""}${card?.status ? `<span class="cx-st">${esc(card.status)}</span>` : ""}${card?.owner ? (card.type ? avatarHtml(card.owner, card.avatar) : `<span class="cx-own">${esc(card.owner)}</span>`) : ""}</a>`;
 }
 
-/** Where each ticket project lives: "ABC" to "https://example.atlassian.net/browse/". */
-export type KeyMap = Readonly<Record<string, string>>;
+export { setSiteKeys, splitKeys, TICKET_MARK, type KeyMap, type KeyPart } from "../../plugin/hooks/providers";
 // a ticket's own page only: that is the address a bare key can be completed with
 const JIRA_PAGE = /^(https:\/\/[A-Za-z0-9-]+\.atlassian\.net\/browse\/)(([A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6})\/?$/;
 /** `map` plus what these addresses teach; a newer address wins. The same object when nothing is new. */
@@ -114,19 +115,18 @@ export function learnKeys(map: KeyMap, hrefs: readonly string[]): KeyMap {
   return out;
 }
 
-const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6}(?![\w-]|\.\d)/g;
-export type KeyPart = string | { key: string; href: string };
-/** A run of prose cut at the keys whose project has a known address; null when it holds none. */
-export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
-  const parts: KeyPart[] = [];
-  let last = 0;
-  for (const m of text.matchAll(BARE_KEY)) {
-    if (!Object.hasOwn(map, m[1]!)) continue;
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    parts.push({ key: m[0], href: map[m[1]!]! + m[0] });
-    last = m.index + m[0].length;
-  }
-  if (!parts.length) return null;
-  if (last < text.length) parts.push(text.slice(last));
-  return parts;
+/** `map` over what the service's sites teach (linkStore.ts loadSites); an address a chat linked wins. */
+export const withSiteKeys = (map: KeyMap): KeyMap => ({ ...knownSiteKeys(), ...map });
+
+/** The chip of a ticket marker, or null when it names no ticket: the marker then stays as typed. A written address must be
+ *  that tracker's page of that key. Without one, the project's known address (`map`) is used when it is that tracker's; with
+ *  none, the chip is no link. */
+export function ticketChip(tracker: string, key: string, address: string | undefined, map: KeyMap, meta: (href: string) => LinkMeta | undefined): string | null {
+  if (!ticketMarkOk(tracker, key, address)) return null;
+  const provider = providerById(tracker)!;
+  const prefix = key.slice(0, key.indexOf("-"));
+  const href = address ?? (Object.hasOwn(map, prefix) ? map[prefix]! + key : "");
+  const { provider: owner, parsed } = parseLink(href);
+  if (owner?.id === tracker && parsed?.kind === "ticket" && parsed.id === key) return linkChip(href, "", meta(href));
+  return `<span class="cx-chip cx-ref" title="${esc(provider.label ?? tracker)} ticket: no address known">${logoHtml(provider.logo ?? tracker)}<b>${key}</b></span>`;
 }

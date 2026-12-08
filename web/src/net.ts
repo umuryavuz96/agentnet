@@ -1,10 +1,11 @@
-// agentnet page state: one EventSource on /api/v1/agentnet/stream, nothing else. `hello` replaces the
+// agentnet page state: one EventSource on /api/v1/agentnet/stream, nothing else (the hooks and every shown chat ride it as watch topics, G549). `hello` replaces the
 // whole map (first frame and every reconnect), `agent` is an RFC 7386 merge patch of one row, `gone` drops the row at
 // once, `msg` appends to the thread list, `ping` keeps the "stale" badge away. A real gap (data.prev is not the seq of
 // the last frame applied) closes and reopens the stream, which answers with a fresh `hello`. No polling anywhere.
-import { frames, onNewFrame } from "./frames";
+import { frames, helloed, onNewFrame, registerFrame } from "./frames";
 import { reactive, computed, watch } from "vue";
 import { api, url } from "./ui/api";
+import { keepAddress } from "./afterLogin";
 import { directorState } from "./director";
 
 export type Life = "starting" | "live" | "stopping" | "gone" | "failed";
@@ -40,6 +41,8 @@ export interface AgentRow {
   life: Life; lifeSince: number; state: Activity; stateSince: number;
   /** No turn is open and background work still runs: the service's words for it. `state` is then "working". */
   waitingOn?: string | null;
+  /** The owner interrupted its turn: agent messages are held until the owner types to it or presses Resume. */
+  ownerHoldAt?: number | null;
   action: { tool: string; target: string | null; at: number } | null;
   reported: { doing: string | null; progress: number | null; phase: string | null; blockedOn: string | null; at: number } | null;
   tasks: Task[];
@@ -133,7 +136,7 @@ let es: EventSource | null = null;
 let cid = "";
 const topics = new Set<string>();
 const tell = (topic: string, on: boolean) => { if (cid) void api("v1/panel/watch", { method: "POST", body: { cid, topic, on } }).catch(() => {}); };
-/** Tell the server which page this client shows (Trails recomputes only while someone watches). Re-sent after every reconnect. */
+/** Tell the server what this client shows (src/net/topics.ts: trails, hooks, feed:<agent>). Re-sent after every reconnect, whose stream starts them fresh. */
 export function watchTopic(topic: string, on: boolean) { if (on) topics.add(topic); else topics.delete(topic); tell(topic, on); }
 let queue: Frame[] = [];
 let raf = 0;
@@ -153,6 +156,7 @@ function apply(f: Frame) {
     net.closed = (d.closed ?? []) as string[];
     directorState.hello = String(d.director ?? ""); directorState.agents = net.agents;
     net.checks = {}; for (const k of (d.checks ?? []) as Check[]) putCheck(k);
+    helloed();
     return;
   }
   if (f.event === "ping") return;
@@ -195,20 +199,20 @@ function open() {
   es.addEventListener("error", () => { // EventSource reconnects by itself (the server re-sends `hello`); a stream closed for good (401, long outage) is reopened
     net.connected = false;
     // EventSource hides the status: ask the snapshot once; 401 = not signed in, go to the login page.
-    if (es?.readyState === EventSource.CLOSED) void fetch(url("v1/panel/snapshot")).then((r) => { if (r.status === 401) location.assign("/login"); }).catch(() => {});
+    if (es?.readyState === EventSource.CLOSED) void fetch(url("v1/panel/snapshot")).then((r) => { if (r.status === 401) { keepAddress(location.hash); location.assign("/login"); } }).catch(() => {});
     if (es?.readyState === EventSource.CLOSED && users > 0) setTimeout(() => { if (users > 0 && es?.readyState === EventSource.CLOSED) reopen(); }, 3_000);
   });
 }
-function close() { es?.close(); es = null; queue = []; if (raf) cancelAnimationFrame(raf); raf = 0; net.connected = false; }
+function close() { es?.close(); es = null; cid = ""; queue = []; if (raf) cancelAnimationFrame(raf); raf = 0; net.connected = false; }
 function reopen() { close(); open(); }
 /** Retry button on the map states: drop the stream and open it again now. */
 export const retryStream = () => { if (users > 0) reopen(); };
 
-// A hidden tab holds no streams: Chrome allows 6 HTTP/1.1 connections per host, and every background tab with an open
-// EventSource eats one. On hide both streams close; on show they reopen and the stream's own `hello` resyncs the map.
+// A hidden tab holds no stream: Chrome allows 6 HTTP/1.1 connections per host, and every background tab with an open
+// EventSource eats one. On hide the stream closes; on show it reopens, its `hello` resyncs the map and the topics start again.
 function onVisibility() {
-  if (document.hidden) { if (users > 0) close(); if (hUsers > 0) closeHooks(); }
-  else { if (users > 0 && !es) open(); if (hUsers > 0 && !hes) openHooks(); }
+  if (document.hidden) { if (users > 0) close(); }
+  else { if (users > 0 && !es) open(); if (hUsers > 0) loadHookNodes(); }
 }
 document.addEventListener("visibilitychange", onVisibility);
 
@@ -298,20 +302,38 @@ export function humanDoing(s: string | null | undefined): string | null {
 export interface HookNode { script: string; name: string; events: string[]; enabled: boolean; live: boolean }
 export interface HookFire { script: string; name: string; agent?: string | null; at: number; ms: number | null; ok: boolean; skipped?: boolean; reason?: string }
 export const hooks = reactive({ nodes: [] as HookNode[], fires: [] as HookFire[], lastFire: {} as Record<string, number> });
-let hes: EventSource | null = null;
-let hUsers = 0;
-/** Ref-counted like useAgentnet: hook list from /agent-hooks/nodes, live fires from /agent-hooks/stream (last 30 kept). */
-function openHooks() {
+let hUsers = 0, hStream: (() => void) | null = null;
+function loadHookNodes() {
   fetch(url("v1/panel/hooks/nodes")).then((r) => r.json()).then((j: { nodes?: HookNode[] }) => { hooks.nodes = j.nodes ?? []; }).catch(() => { /* no hook lane */ });
-  hes = new EventSource(url("v1/panel/hooks/stream"));
-  hes.addEventListener("fire", (e) => {
-    try { const f = JSON.parse((e as MessageEvent).data) as HookFire; hooks.fires.unshift(f); if (hooks.fires.length > 30) hooks.fires.length = 30; if (!f.skipped) hooks.lastFire[f.script] = Date.now(); } catch { /* malformed */ }
-  });
 }
-function closeHooks() { hes?.close(); hes = null; }
+// live fires: the `hooks` topic of the panel stream (last 30 kept)
+registerFrame("hook-fire", (d) => {
+  const { seq: _s, prev: _p, ...f } = d as unknown as HookFire & { seq?: number; prev?: number };
+  hooks.fires.unshift(f); if (hooks.fires.length > 30) hooks.fires.length = 30; if (!f.skipped) hooks.lastFire[f.script] = Date.now();
+});
+/** Ref-counted like useAgentnet, whose stream it holds: hook list from /agent-hooks/nodes, live fires from the `hooks` topic. */
 export function useAgentHooks() {
-  if (hUsers++ === 0 && !document.hidden) openHooks();
-  return () => { if (--hUsers === 0) closeHooks(); };
+  if (hUsers++ === 0) { hStream = useAgentnet(); watchTopic("hooks", true); if (!document.hidden) loadHookNodes(); }
+  return () => { if (--hUsers === 0) { watchTopic("hooks", false); hStream?.(); hStream = null; } };
+}
+
+// ---------- chat feeds: the `feed:<agent>` topic of the panel stream (frame `feed` {agent, event, data}) ----------
+/** One feed event: sites, reset, items, pending, job, activity, permits, answers, answered (src/net/ownerChat.ts runFeed). */
+export type FeedHandler = (event: string, data: unknown) => void;
+const feeds = new Map<string, Set<FeedHandler>>();
+registerFrame("feed", (d) => { for (const fn of feeds.get(String(d.agent)) ?? []) fn(String(d.event), d.data); });
+/** Read one agent's feed while the returned function is not called. It holds the panel stream; it opens no connection of its own.
+ *  A second reader of the same agent starts the topic again, so it too gets a `reset`. */
+export function watchFeed(name: string, fn: FeedHandler): () => void {
+  const release = useAgentnet();
+  const set = feeds.get(name) ?? new Set<FeedHandler>();
+  feeds.set(name, set); set.add(fn);
+  watchTopic(`feed:${name}`, true);
+  return () => {
+    set.delete(fn);
+    if (!set.size) { feeds.delete(name); watchTopic(`feed:${name}`, false); }
+    release();
+  };
 }
 
 // ---------- usage per agent (GET /agentnet/usage): who spent the tokens in the 5-hour and weekly windows ----------

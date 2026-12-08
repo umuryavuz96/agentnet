@@ -3,6 +3,7 @@
 // verified proof, a goal when all its items are closed. A one-minute tick links, syncs, pings root about unlinked goals and runs the stall
 // ladder (agent 45 min, root 90, owner 135). Off unless AGENTNET_OWNER_ASKS=1 and the config file exists. The only model calls are the
 // classify call per owner message and one coverage call per goal (claude -p --model haiku on the subscription, redacted, capped per day).
+import { held } from "../core/slowLog";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -12,7 +13,8 @@ import { db, schema } from "../core/db";
 import { logEvent } from "../core/logger";
 import { redactText } from "./bgsum";
 import { jobsOf, openJob, type Evidence, type Job } from "./jobs";
-import { rebindJob, workEvent } from "./artifacts/bind";
+import { ensureArtifactSchema, rebindJob, workEvent } from "./artifacts/bind";
+import { checksResult } from "./leads";
 import { lightModel } from "./routing";
 import { ADMIN, byName, enqueueMessage, resolveTo, type AgentRow } from "./routes";
 import { ensureSchema as storeSchema, get, live } from "./store";
@@ -60,7 +62,7 @@ export function ensureSchema() {
     WHERE m.kind = 'goal' AND m.goal_id IS NOT NULL`);
 }
 
-export const MIN = 60_000, UNLINKED_MS = 30 * MIN, STALL_MS = 45 * MIN, DEDUP_DAYS = 7, AUTO_HOURS = 48, TEXT_CAP = 2000, DEFAULT_CAP = 450_000;
+export const MIN = 60_000, UNLINKED_MS = 30 * MIN, STALL_MS = 45 * MIN, DEDUP_DAYS = 7, AUTO_HOURS = 48, TEXT_CAP = 2000;
 export type GoalStatus = "open" | "doing" | "done" | "stuck" | "dropped";
 export interface GoalRow { id: number; source: string; msg_id: string; text: string; status: GoalStatus; created_at: number; updated_at: number; done_at: number | null;
   stuck_level: number; level_at: number | null; unlinked_pinged: number; dup_of: number | null; coverage: string | null; coverage_at: number | null; note: string | null; drop_reason: string | null;
@@ -91,13 +93,12 @@ export const isChat = (text: string) => { const t = text.trim(); return t.length
 /** Channel names read from `<channel source="...">` tags unless a source lists its own (owner-sources.json `channels`). */
 export const DEFAULT_CHANNELS = ["telegram"];
 export interface SourceCfg { name: string; glob: string; format: "telegram-channel" | "voice-prefix"; /** a `<channel source>` must contain one of these */ channels?: string[] }
-export interface OwnerCfg { owner_user_id: string | null; sources: SourceCfg[]; daily_token_cap: number }
+export interface OwnerCfg { owner_user_id: string | null; sources: SourceCfg[] }
 export function ownerConfig(): OwnerCfg | null {
   let j: Record<string, unknown>; try { j = JSON.parse(readFileSync(join(dir("config"), "owner-sources.json"), "utf8")) as Record<string, unknown>; } catch { return null; }
   const sources = (Array.isArray(j.sources) ? j.sources : []).flatMap((s) => { const r = (s ?? {}) as Record<string, unknown>;
     return typeof r.name === "string" && typeof r.glob === "string" && (r.format === "telegram-channel" || r.format === "voice-prefix") ? [{ name: r.name, glob: r.glob.replace(/^~(?=\/)/, homedir()), format: r.format, channels: Array.isArray(r.channels) && r.channels.length && r.channels.every((c) => typeof c === "string" && c) ? r.channels as string[] : DEFAULT_CHANNELS } as SourceCfg] : []; });
-  const cap = Number(j.daily_token_cap);
-  return { owner_user_id: typeof j.owner_user_id === "string" ? j.owner_user_id : null, sources, daily_token_cap: Number.isFinite(cap) && cap > 0 ? cap : DEFAULT_CAP };
+  return { owner_user_id: typeof j.owner_user_id === "string" ? j.owner_user_id : null, sources };
 }
 
 // ---------- reading the transcripts ----------
@@ -196,7 +197,7 @@ export const claudeModel: Model = async (system, input, model) => {
     const t = setTimeout(() => p.kill(), 40_000);
     const out = await new Response(p.stdout).text(); clearTimeout(t); await p.exited;
     const o = JSON.parse(out) as { result?: string; usage?: Record<string, number> }; const u = o.usage ?? {};
-    // a cache read is billed at a tenth of an input token, so it counts a tenth against the daily cap (the goal list is mostly cache)
+    // a cache read is billed at a tenth of an input token, so it counts a tenth in the token stats (the goal list is mostly cache)
     return { text: String(o.result ?? ""), tokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + Math.ceil((u.cache_read_input_tokens ?? 0) / 10) + (u.output_tokens ?? 0) };
   } catch { return null; }
 };
@@ -250,10 +251,10 @@ export function matchCandidates(at: number): Candidates { // strictly before `at
   const recent = rows.filter((g, i) => (i < RICH || g.id === prev) && all.includes(g));
   return { ids: all.map((g) => g.id), titles: [...all].sort((a, b) => a.id - b.id).map(head).join("\n"), recent: recent.map((g) => goalLine(g, at, prev)).join("\n"), at, prev };
 }
-/** `agentnet goal new`: the goal that already covers this work, by the classify call; null when none, over the cap or no answer.
- *  The tokens go on an owner_msgs row of kind 'match' (they count against the daily cap). */
+/** `agentnet goal new`: the goal that already covers this work, by the classify call; null when none or no answer.
+ *  The tokens go on an owner_msgs row of kind 'match' (they count in the token stats). */
 export async function matchGoal(text: string, now = Date.now()): Promise<{ goal: GoalRow | null; related: number[] }> {
-  ensureSchema(); if (tokensToday(now) >= (ownerConfig()?.daily_token_cap ?? DEFAULT_CAP)) return { goal: null, related: [] };
+  ensureSchema();
   const cands = matchCandidates(now); if (!cands.ids.length) return { goal: null, related: [] };
   const c = await classify(text, cands);
   db().run("INSERT INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('match', ?, ?, '', 'match', NULL, ?, ?)", [crypto.randomUUID(), now, c?.tokens ?? 0, now]);
@@ -294,7 +295,7 @@ export function usageByDay(days = 7, now = Date.now()) {
     const cl = q("<> 'coverage'"), cv = q("= 'coverage'");
     out.push({ day: `${a.getFullYear()}-${String(a.getMonth() + 1).padStart(2, "0")}-${String(a.getDate()).padStart(2, "0")}`, classify: cl.n, classify_calls: cl.c, coverage: cv.n, coverage_calls: cv.c, total: cl.n + cv.n });
   }
-  return { cap: ownerConfig()?.daily_token_cap ?? DEFAULT_CAP, days: out };
+  return { days: out };
 }
 export const tokensToday = (now = Date.now()) => { ensureSchema(); const d = new Date(now); d.setHours(0, 0, 0, 0);
   return (db().query("SELECT COALESCE(SUM(tokens), 0) AS n FROM owner_msgs WHERE at >= ? AND kind IS NOT 'backfill'").get(d.getTime()) as { n: number }).n; }; // the one-time backfill has its own run
@@ -305,17 +306,18 @@ export const itemsOf = (goal: number) => db().query("SELECT * FROM owner_items W
 export const linksOf = (goal: number) => db().query("SELECT * FROM owner_links WHERE goal_id = ? ORDER BY at").all(goal) as LinkRow[];
 /** The tickets of a work that are not done or dropped (lead-layer spec 3.2: a parent closes only after its children). */
 export const openTickets = (id: number) => (db().query("SELECT id FROM owner_goals WHERE parent_id = ? AND status NOT IN ('done', 'dropped') AND dup_of IS NULL ORDER BY id").all(id) as { id: number }[]).map((r) => r.id);
-const setGoal = (id: number, f: Partial<GoalRow>, now = Date.now()) => {
+const setGoal = (id: number, f: Partial<GoalRow>, now = Date.now(), reopen?: { by: string; reason?: string }) => {
   if (f.status === "done" && openTickets(id).length) { const { status: _s, done_at: _d, ...rest } = f; f = rest; } // every done path: the parent waits for its tickets
   const k = Object.keys(f); if (!k.length) return;
-  const was = f.status || f.dup_of ? goalById(id) : null; if (was) historyOf(id, was, f, now);
+  const was = f.status || f.dup_of ? goalById(id) : null; if (was) historyOf(id, was, f, now, reopen);
   db().run(`UPDATE owner_goals SET ${k.map((x) => `${x} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, [...k.map((x) => (f as Record<string, unknown>)[x] as string | number | null), now, id]); };
-/** The work_events line for a status change (spec 5.1): done, dropped, merged, or reopened (from done or dropped back to work). */
-function historyOf(id: number, was: GoalRow, f: Partial<GoalRow>, now: number) {
+/** The work_events line for a status change (spec 5.1): done, dropped, merged, or reopened (from done or dropped back to work).
+ *  `reopen` is root's `goal reopen`: its `reopened` line names who did it and why, from any status. */
+function historyOf(id: number, was: GoalRow, f: Partial<GoalRow>, now: number, reopen?: { by: string; reason?: string }) {
   if (f.dup_of && !was.dup_of) workEvent(id, "merged", {}, { into: f.dup_of }, now);
   const to = f.status; if (!to || to === was.status) return;
   if (to === "done" || to === "dropped") workEvent(id, to, {}, {}, now);
-  else if (was.status === "done" || was.status === "dropped") workEvent(id, "reopened", {}, { from: was.status, to }, now);
+  else if (reopen || was.status === "done" || was.status === "dropped") workEvent(id, "reopened", {}, { from: was.status, to, ...reopen }, now);
 }
 const SERVICE = (): AgentRow => ({ ...ADMIN, id: "@agentnet", name: "agentnet" });
 const toRoot = (body: string, subject: string) => { const r = resolveTo("root"); const s = r ? enqueueMessage(SERVICE(), r, body, "info", null, subject) : null; if (!s || s.state === "gone") enqueueMessage(SERVICE(), ADMIN, body, "info", null, subject); };
@@ -326,7 +328,7 @@ export const learnFns: ((e: LearnEvent) => void)[] = [];
 export const learn = (e: LearnEvent) => { for (const f of learnFns) try { f(e); } catch (x) { logEvent("warn", "owner learn handler failed", { error: String(x) }); } };
 
 /** Store one owner message and classify it (at most one model call). Returns the goal id it made or touched, if any. */
-export async function ingest(m: OwnerMsg, cfg: Pick<OwnerCfg, "daily_token_cap">, now = Date.now()): Promise<number | null> {
+export async function ingest(m: OwnerMsg, now = Date.now()): Promise<number | null> {
   ensureSchema();
   if (db().query("SELECT 1 FROM owner_msgs WHERE source = ? AND msg_id = ?").get(m.source, m.msgId)) return null;
   // a message filed on a goal keeps its files under owner-files/G<n> and joins the goal's chain with its role
@@ -340,7 +342,6 @@ export async function ingest(m: OwnerMsg, cfg: Pick<OwnerCfg, "daily_token_cap">
     if (g) setGoal(g.id, { note: clip(`${g.note ? `${g.note} · ` : ""}${m.text}`, 500) }, now);
     put("chat", g?.id ?? null, 0, null, g && m.files?.length ? "detail" : null); return null; // a picture with a few words joins the chain
   }
-  if (tokensToday(now) >= cfg.daily_token_cap) { put("skip", null, 0, "over budget"); overBudget(now); return null; }
   // his open and recent goals go with the message, so a message about the same work joins its goal instead of making a new one
   const at = m.ts || now, c = await classify(m.text, matchCandidates(at));
   if (!c) { put("skip", null, 0, "not classified"); logEvent("warn", "owner message not classified", { source: m.source, msg: m.msgId }); return null; }
@@ -408,8 +409,6 @@ function shownLast(at: number): GoalRow | null {
   }
   return best ? goalById(best.g) : null;
 }
-let budgetDay = "";
-function overBudget(now: number) { const d = new Date(now).toDateString(); if (budgetDay === d) return; budgetDay = d; toRoot("Owner goals: today's model token cap is used up. New owner messages are stored unclassified until midnight.", "owner goals: token cap"); }
 /** The newest done goal (48 h) whose words overlap the text: what a praise or complaint is about. */
 function matchDone(text: string, now: number): GoalRow | null {
   const rows = db().query("SELECT * FROM owner_goals WHERE status = 'done' AND done_at >= ? ORDER BY done_at DESC").all(now - AUTO_HOURS * 3_600_000) as GoalRow[];
@@ -417,11 +416,13 @@ function matchDone(text: string, now: number): GoalRow | null {
 }
 
 // ---------- linking jobs ----------
-/** Which goal a new job is for, by explicit link only: `goal_id` on the call, a brief line `Goal: G12`, or a brief line `Work: W42` of a
- *  work bound to a goal (works.goal_id: one id, work-id spec 2.2). Never by matching words or a message id in free text. */
+/** Which goal a new job is for, by explicit link only: `goal_id` on the call, a brief line `Goal: G12`, a brief line `Work: W42` of a
+ *  work bound to a goal (works.goal_id: one id, work-id spec 2.2), or a brief line `Work: G12` (that goal). Never by matching words
+ *  or a message id in free text. */
 export function goalFor(brief: string, explicit: unknown): { id: number; how: string } | null {
   ensureSchema();
-  const ex = goalNum(explicit) || Number(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/im.exec(brief)?.[1] ?? NaN) || goalOfWork(Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN));
+  const ex = goalNum(explicit) || Number(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/im.exec(brief)?.[1] ?? NaN) || goalOfWork(Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN))
+    || Number(/^\s*work:\s*G(\d+)\b/im.exec(brief)?.[1] ?? NaN);
   return ex && goalById(ex) ? { id: ex, how: "cited" } : null;
 }
 /** The goal a Sidekick work W<n> is bound to (works.goal_id), else 0. */
@@ -529,7 +530,14 @@ export function linkOpenedJob(agentId: string, brief: string, explicit: unknown,
   if (!ownerAsksOn()) return null;
   const s = get(agentId), job = s ? jobsOf(s).at(-1) : undefined; if (!s || !job) return null;
   const g = goalFor(brief, explicit);
-  if (g) { link(g.id, agentId, s.name, job.id, g.how, now); return `linked to owner goal G${g.id} (${g.how})`; }
+  if (g) {
+    // a brief line that names an open ticket of the goal claims the ticket: the job works there, and the parent waits for it
+    const tickets = [...new Set([...brief.matchAll(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/gim)].map((m) => Number(m[1])))]
+      .filter((id) => { const t = goalById(id); return t?.parent_id === g.id && t.status !== "done" && t.status !== "dropped"; });
+    const ids = tickets.length ? tickets : [g.id], how = tickets.length ? "cited" : g.how;
+    for (const id of ids) link(id, agentId, s.name, job.id, how, now);
+    return `linked to owner goal ${ids.map((x) => `G${x}`).join(", ")} (${how})`;
+  }
   const gs = bossGoals(by); // else the goals of the boss's open job (roles.ts `director` row property: the director's are never passed on)
   for (const id of gs) link(id, agentId, s.name, job.id, "inherited", now);
   if (gs.length) return `linked to owner goal ${gs.map((x) => `G${x}`).join(", ")} (inherited from ${by})`;
@@ -545,10 +553,24 @@ const jobEnd = (agentId: string, job: number): JobEnd => { const j = jobOf(agent
  *  `loose` also lets go of an owner item that never matched a step and has no mark (a line the classifier listed from the message). */
 const holding = (goal: number, loose = false) => itemsOf(goal).filter((x) => (x.status === "open" || x.status === "doing") && x.mark !== "unwanted"
   && !(x.agent_id && x.job_id != null && jobEnd(x.agent_id, x.job_id) !== "open") && !(loose && x.origin === "owner" && x.job_id == null && !x.mark));
-/** The auto-close rule: every linked job is closed, one of them done, and no item holds the goal. */
+/** The newest verify job of the goal (an agent whose type checks results) holds it while it is open or when it failed. */
+function verifyHolds(goal: number): boolean {
+  const v = linksOf(goal).filter((l) => { const a = db().query("SELECT soul FROM agents WHERE id = ?").get(l.agent_id) as AgentRow | null; return !!a && checksResult(a); }).at(-1);
+  const j = v ? jobOf(v.agent_id, v.job_id) : null;
+  return !!j && (j.closedAt == null || j.outcome === "failed");
+}
+/** The linked jobs that closed after root's newest `goal reopen`; null when root never reopened the goal. */
+function closedSinceReopen(goal: number): Job[] | null {
+  ensureArtifactSchema();
+  const e = db().query("SELECT at FROM work_events WHERE goal_id = ? AND type = 'reopened' AND json_extract(data_json, '$.by') IS NOT NULL ORDER BY at DESC LIMIT 1").get(goal) as { at: number } | null;
+  return e ? linksOf(goal).map((l) => jobOf(l.agent_id, l.job_id)).filter((j): j is Job => j?.closedAt != null && j.closedAt > e.at) : null;
+}
+/** No auto close: the verify job holds the goal, or no job closed done since root reopened it. */
+const noAutoClose = (goal: number) => verifyHolds(goal) || closedSinceReopen(goal)?.some((j) => j.outcome === "done") === false;
+/** The auto-close rule: every linked job is closed, one of them done, no item holds the goal, and nothing forbids it (noAutoClose). */
 function jobsClose(goal: number, loose = false): boolean {
   const ends = linksOf(goal).map((l) => jobEnd(l.agent_id, l.job_id));
-  return ends.length > 0 && !ends.includes("open") && ends.includes("done") && !holding(goal, loose).length;
+  return ends.length > 0 && !ends.includes("open") && ends.includes("done") && !holding(goal, loose).length && !noAutoClose(goal);
 }
 /** Items follow the linked jobs' plans: one item per step; a dropped step drops it; a step closed with verified proof closes it. */
 export function syncGoal(goal: number, now = Date.now()) {
@@ -582,10 +604,15 @@ export function syncGoal(goal: number, now = Date.now()) {
     if (status !== it.status) db().run("UPDATE owner_items SET status = ?, proof = ?, done_at = ? WHERE id = ?", [status, p ? `${p.kind}: ${p.value}` : null, p ? now : null, it.id]);
   }
   const items = itemsOf(goal), live = items.filter((x) => x.status !== "dropped");
-  if ((links.length && items.some((x) => x.status === "done") && live.every((x) => x.status === "done")) || jobsClose(goal)) {
+  const held = noAutoClose(goal), waits = closedSinceReopen(goal)?.length === 0; // waits: reopened and no job closed since, so it stays doing
+  const back = () => { if (!waits) setGoal(goal, { status: "open", unlinked_pinged: 0, level_at: now }, now); };
+  if (!openLink && g.status === "doing" && openTickets(goal).length) back(); // a parent with no open job waits for its tickets as open: setGoal refuses done
+  else if ((!held && links.length && items.some((x) => x.status === "done") && live.every((x) => x.status === "done")) || jobsClose(goal)) {
     if (g.status !== "done") { setGoal(goal, { status: "done", done_at: now, stuck_level: 0, drop_reason: null }, now); notifyDone(goalById(goal)!); }
-  } else if (g.status === "done") { if (openLink || g.drop_reason == null) setGoal(goal, { status: openLink ? "doing" : "open", done_at: null }, now); } // root's `goal done` (drop_reason set) stays unless new work opens
-  else if (!openLink && links.length && g.status === "doing") setGoal(goal, { status: "open", unlinked_pinged: 0, level_at: now }, now); // every linked job closed with items left: back to open
+  } else if (g.status === "done") { // root's `goal done` (drop_reason set) stays unless new work opens; on a held goal only a job linked after that close is new work
+    const newWork = openLink && (!held || links.some((l) => l.at > (g.done_at ?? 0) && jobEnd(l.agent_id, l.job_id) === "open"));
+    if (newWork || g.drop_reason == null) setGoal(goal, { status: openLink ? "doing" : "open", done_at: null }, now); }
+  else if (!openLink && links.length && g.status === "doing") back(); // every linked job closed with items left: back to open
 }
 function notifyDone(g: GoalRow) {
   if (g.status !== "done") return; // a parent that waits for its tickets
@@ -603,6 +630,16 @@ export function jobClosed(agentId: string, job: number, outcome: string, now = D
   try { for (const l of linksOfJob(agentId, job)) workEvent(l.goal_id, "job_closed", { agentId, jobId: job }, { outcome }, now); } catch (e) { logEvent("warn", "job_closed not logged", { error: String(e) }); }
 }
 export function syncLinked(agentId: string, job: number, now = Date.now()) { if (!ownerAsksOn()) return; try { for (const l of linksOfJob(agentId, job)) syncGoal(l.goal_id, now); } catch (e) { logEvent("warn", "owner goal sync failed", { error: String(e) }); } }
+/** After a done report: when no job on a linked goal is still open, its open tickets that never had a job close with it. */
+export function closeBareTickets(agentId: string, job: number, now = Date.now()) {
+  if (!ownerAsksOn()) return;
+  try {
+    for (const { goal_id: p } of linksOfJob(agentId, job)) {
+      if (linksOf(p).some((l) => jobEnd(l.agent_id, l.job_id) === "open")) continue;
+      for (const t of openTickets(p)) if (!linksOf(t).length) setGoal(t, { status: "done", done_at: now, drop_reason: `with G${p}: no job of its own` }, now);
+    }
+  } catch (e) { logEvent("warn", "tickets not closed", { error: String(e) }); }
+}
 /** step_done: a step of a job linked to an owner goal needs a verified commit, check, shot or file line. Returns the refusal, or null. */
 export function stepGate(agentId: string, job: number, step: number, checked: Evidence[]): string | null {
   if (!ownerAsksOn()) return null;
@@ -641,6 +678,15 @@ export function rootDone(goal: number, reason: string, now = Date.now()): GoalRo
   if (!reason.trim()) return { error: "a reason is required", status: 422 };
   const kids = openTickets(goal); if (kids.length) return { error: `G${goal} has open tickets: ${kids.map((k) => `G${k}`).join(", ")}. Close or drop them first.`, status: 409 };
   setGoal(goal, { status: "done", done_at: now, stuck_level: 0, drop_reason: clip(`by root: ${reason}`, 200) }, now); return goalById(goal)!;
+}
+/** `agentnet goal reopen G<n> ["<why>"]` (root): back to doing from any other status. The `reopened` event with `by` keeps
+ *  the auto close off until a job closes done after it. */
+export function rootReopen(goal: number, by: string, reason: string, now = Date.now()): GoalRow | Err {
+  const g = goalById(goal); if (!g) return { error: "no such goal", status: 404 };
+  if (g.dup_of) return { error: `G${goal} is merged into G${g.dup_of}. Reopen G${g.dup_of}.`, status: 409 };
+  if (g.status === "doing") return { error: `G${goal} is already doing`, status: 409 };
+  setGoal(goal, { status: "doing", done_at: null, drop_reason: null, stuck_level: 0, level_at: now }, now, { by, ...(reason.trim() ? { reason: clip(reason, 200) } : {}) });
+  return goalById(goal)!;
 }
 /** The one-time pass: apply the auto-close rule to goals that are still open, doing or stuck, and list the goals with no job older than 24 h
  *  for root to drop or keep. `held` lists goals that close only if `loose` lets go of owner items that matched no step. A dry run (apply = false) writes nothing. It never drops or deletes a goal, and it never notifies. */
@@ -795,21 +841,34 @@ export async function ownerTick(now = Date.now()): Promise<void> {
   await describeTick(now);
   flushNotify(); digestTick(now);
 }
-/** One coverage call per goal once it has items from a job (again when a second job links within 2 h). */
+/** Lines of a brief's report section, which the coverage model returns as asks. Narrow: "show the commit in the chat" stays. */
+const REPORT_LINE = [/^(done )?report:?( (with|the|a))?( (commit|test|pass|fail|shot|screenshot|result|hash|what|not[ -]tested)\b|$)/i, /\bcommit(ted)? (on|to) (branch )?work\//i,
+  /\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}\b/, /^(the )?commit hash(es)?$/i, /\bPASS(\/FAIL)? (lines?|table)\b/, /^(\S+ ){0,3}not tested\b/i, /\bshot paths?\b/i];
+/** One coverage call per goal (again after an owner follow-up resets coverage_at), once its work is quiet: the goal and its tickets
+ *  have no open job and no open ticket, and the newest job closed 10 min to 24 h ago. A ticket gets no call of its own. */
 export async function coverageTick(now = Date.now()) {
-  const cap = ownerConfig()?.daily_token_cap ?? DEFAULT_CAP;
-  const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('doing', 'stuck') AND dup_of IS NULL").all() as GoalRow[];
+  const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck', 'done') AND dup_of IS NULL AND parent_id IS NULL AND coverage_at IS NULL").all() as GoalRow[];
   for (const g of gs) {
-    // his words = the goal plus his own items (explicit list, follow-ups, "missing"); compared with the items root's briefs made
-    const live = itemsOf(g.id).filter((x) => x.status !== "dropped" && x.mark !== "unwanted"), items = live.filter((x) => x.origin === "brief"), links = linksOf(g.id);
-    if (!links.length || !items.length) continue;
-    const words = [g.text, ...live.filter((x) => x.origin === "owner").map((x) => x.text)].join("\n");
-    const newest = Math.max(...links.map((l) => l.at));
-    if (g.coverage_at != null && (g.coverage_at >= newest || newest - links[0]!.at > 2 * 3_600_000)) continue;
-    if (tokensToday(now) >= cap) { overBudget(now); return; }
-    const r = await ownerDeps.model(COVERAGE, `Owner's words:\n${redactText(words).slice(0, TEXT_CAP)}\n\nItems:\n${items.map((x) => `- ${x.text}`).join("\n")}`);
+    if (g.status === "done") continue; // a done goal has nothing left to cover: no model call, no ping (G677)
+    const tickets = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").all(g.id) as GoalRow[];
+    const family = [g.id, ...tickets.map((t) => t.id)], links = family.flatMap(linksOf);
+    if (!links.length || openTickets(g.id).length || links.some((l) => jobEnd(l.agent_id, l.job_id) === "open")) continue;
+    const quiet = now - Math.max(...links.map((l) => jobOf(l.agent_id, l.job_id)?.closedAt ?? 0));
+    if (quiet < 10 * MIN || quiet > 24 * 60 * MIN) continue;
+    // his words = the goal plus his own items (explicit list, follow-ups, "missing"); compared with the family's brief items, plan steps and tickets
+    const kept = (x: ItemRow) => x.status !== "dropped" && x.mark !== "unwanted";
+    const briefs = family.flatMap(itemsOf).filter((x) => kept(x) && x.origin === "brief").map((x) => x.text);
+    // a step that an owner item takes has no brief item (syncGoal), so the family's plans are read too
+    const steps = links.flatMap((l) => jobOf(l.agent_id, l.job_id)?.steps.filter((x) => x.status !== "dropped").map((x) => x.text) ?? []);
+    const items = [...new Set([...briefs, ...steps, ...tickets.map((t) => t.title ?? t.text)])];
+    // an owner item dropped with a reason (root's "no bug") is answered: a phrase of it is covered
+    const answered = family.flatMap(itemsOf).filter((x) => x.origin === "owner" && x.status === "dropped" && x.drop_reason).map((x) => x.text);
+    if (!items.length) continue;
+    const words = [g.text, ...itemsOf(g.id).filter((x) => kept(x) && x.origin === "owner").map((x) => x.text)].join("\n");
+    const r = await ownerDeps.model(COVERAGE, `Owner's words:\n${redactText(words).slice(0, TEXT_CAP)}\n\nItems:\n${items.map((x) => `- ${x}`).join("\n")}`);
     db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('coverage', ?, ?, '', 'coverage', ?, ?, ?)", [`G${g.id}@${now}`, now, g.id, r?.tokens ?? 0, now]);
-    const j = r ? jsonOf(r.text) : null, unc = (Array.isArray(j?.uncovered) ? j!.uncovered as unknown[] : []).map((x) => clip(String(x), 120)).filter(Boolean).slice(0, 8);
+    const j = r ? jsonOf(r.text) : null, unc = (Array.isArray(j?.uncovered) ? j!.uncovered as unknown[] : []).map((x) => clip(String(x), 120))
+      .filter((p) => p && !items.some((x) => coverOf(p, x) >= 0.6) && !answered.some((x) => coverOf(p, x) >= 0.6) && !REPORT_LINE.some((re) => re.test(p)) && coverOf(p, words) >= 0.5).slice(0, 8);
     setGoal(g.id, { coverage: JSON.stringify(unc), coverage_at: now }, now);
     if (unc.length) toRoot(`Owner goal G${g.id}: no item covers ${unc.map((x) => `"${x}"`).join(", ")}. Add a step or a job, or tell the owner why not.`, `G${g.id}: not covered`);
   }
@@ -824,13 +883,16 @@ function describeInput(g: GoalRow): string {
   return [`The owner's messages, oldest first:`, ...words, "", "Items:", ...(items.length ? items : ["(none)"]), "", "Jobs:", ...(jobs.length ? jobs : ["(none yet)"]),
     ...(g.title ? ["", `Title now: ${g.title}`] : [])].join("\n").slice(0, 3 * TEXT_CAP);
 }
+/** A done or dropped goal keeps the title and description it has: a late job (a probe, a check) never rewrites them. */
+const textKept = (g: GoalRow | null | undefined) => !g || (g.status === "done" || g.status === "dropped") && g.description != null;
 /** One describe call for goal `id`: writes the description, and the title unless root's title stands (an owner message ends it) or a job close
- *  only refreshes what is left. The tokens go on an owner_msgs row of `kind` (describe counts against the daily cap, backfill does not). */
+ *  only refreshes what is left. The tokens go on an owner_msgs row of `kind` (describe counts in today's tokens, backfill does not). */
 export async function describeGoal(id: number, now = Date.now(), kind: "describe" | "backfill" = "describe"): Promise<{ ok: boolean; tokens: number }> {
-  const g = goalById(id); if (!g) return { ok: false, tokens: 0 };
+  const g = goalById(id); if (!g || textKept(g)) return { ok: false, tokens: 0 };
   const r = await ownerDeps.model(DESCRIBE, describeInput(g));
   db().run("INSERT OR IGNORE INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES (?, ?, ?, '', ?, ?, ?, ?)", [kind, `G${id}@${now}`, now, kind, id, r?.tokens ?? 0, now]);
   const d = described(r ? jsonOf(r.text) : null); if (!d.title) { logEvent("warn", "goal not described", { goal: id }); return { ok: false, tokens: r?.tokens ?? 0 }; }
+  if (textKept(goalById(id))) return { ok: false, tokens: r?.tokens ?? 0 }; // closed while the model answered
   const title = g.desc_due === 1 || !g.title || g.title_by !== "root" && kind === "backfill" ? d.title : g.title;
   const f = { title, title_by: title === d.title ? "model" : g.title_by ?? null, description: d.description, desc_at: now, desc_due: 0 };
   // a live describe follows a real change, so the row moves; the backfill names old goals and keeps their last change
@@ -839,14 +901,14 @@ export async function describeGoal(id: number, now = Date.now(), kind: "describe
   return { ok: true, tokens: r?.tokens ?? 0 };
 }
 /** Goals the model must describe again: an owner message or root changed them (desc_due), or a linked job closed after the last description. */
-export async function describeTick(now = Date.now(), cap = ownerConfig()?.daily_token_cap ?? DEFAULT_CAP, max = 5) {
+export async function describeTick(now = Date.now(), max = 5) {
   ensureSchema();
   const gs = db().query("SELECT * FROM owner_goals WHERE status != 'dropped' AND dup_of IS NULL AND (desc_due = 1 OR desc_at IS NOT NULL) ORDER BY desc_due DESC, updated_at DESC").all() as GoalRow[];
   let n = 0;
   for (const g of gs) {
     if (n >= max) return;
+    if (textKept(g)) continue; // not counted in `max`: it stays closed and would hold a place on every tick
     if (g.desc_due !== 1 && !linksOf(g.id).some((l) => { const c = jobOf(l.agent_id, l.job_id)?.closedAt; return c != null && c > g.desc_at!; })) continue;
-    if (tokensToday(now) >= cap) { overBudget(now); return; }
     await describeGoal(g.id, now); n++;
   }
 }
@@ -917,10 +979,10 @@ let scanning = false;
 /** Read new owner messages and ingest them one by one (one model call at a time). */
 export async function scanTick(now = Date.now()) {
   if (scanning) return; scanning = true;
-  try { const cfg = ownerConfig(); if (!cfg) return; for (const m of scanFiles(cfg, now)) await ingest(m, cfg, now); } finally { scanning = false; }
+  try { const cfg = ownerConfig(); if (!cfg) return; for (const m of scanFiles(cfg, now)) await ingest(m, now); } finally { scanning = false; }
 }
 let timer: ReturnType<typeof setInterval> | null = null;
 export function startOwnerTimer() {
   if (timer || !ownerAsksOn()) return;
-  timer = setInterval(() => { void (async () => { try { await scanTick(); await ownerTick(); } catch (e) { logEvent("warn", "owner tick failed", { error: String(e) }); } })(); }, 60_000); timer.unref?.();
+  timer = setInterval(() => { void (async () => { try { await held("tick owner-scan", () => scanTick()); await held("tick owner", () => ownerTick()); } catch (e) { logEvent("warn", "owner tick failed", { error: String(e) }); } })(); }, 60_000); timer.unref?.();
 }

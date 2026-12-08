@@ -1,4 +1,5 @@
 // HTTP plumbing shared by every route: trace ids, request logging, RFC 9457 errors.
+import { held } from "./slowLog";
 import type { Context, MiddlewareHandler } from "hono";
 import { fromTraceparent, logEvent, traceparent, type Trace } from "./logger";
 
@@ -16,7 +17,7 @@ export const tracing: MiddlewareHandler<Env> = async (c, next) => {
   c.set("trace", trace);
   c.set("actor", "anonymous");
   const t0 = performance.now();
-  await next();
+  await held(`${c.req.method} ${c.req.path}`, () => next()); // names a handler that holds the loop (slowLog.ts)
   c.header("traceparent", traceparent(trace));
   const ms = Math.round(performance.now() - t0);
   // Mutations at info; reads only at debug (the apps poll), but always when they fail or are slow.

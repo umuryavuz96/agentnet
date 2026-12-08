@@ -45,6 +45,10 @@ const obj = (properties: Record<string, JsonSchema>, required: string[] = []): J
 const id = s("stable item id: 1 to 40 letters, digits, - _ .");
 /** The tool a draft goes to, for its logo (docs/plans/sidekick-architecture.md 15.12): a provider id of the registry. */
 const tool = (): JsonSchema => s("the tool it goes to, for its logo", { enum: PROVIDERS.map((p) => p.id) });
+/** Buttons that ask for a new revision, by id: the panel asks the owner for words with this line, the agent gets them, and the
+ *  draft stays open (no run, no result). An action's `ask` is what decides, for a kind's button and an agent's own alike. */
+export const ASKS: Record<string, string> = { change: "What to change", edit: "What to edit", another: "What the next one does differently" };
+export const MAX_ASK = 2000;
 /** The default buttons: the primary keeps the id "done", so an agent reads one id whatever the kind. */
 const acts = (go: string, ...more: [string, string][]) => [{ id: "done", label: go, primary: true }, ...more.map(([id, label]) => ({ id, label }))];
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -73,11 +77,13 @@ export const KINDS: KindDef[] = [
     content: obj({ body: text1("the text", MAX_BODY), meta: obj({ format: s("what it is", { enum: ["message", "commit", "brief", "post"] }), to: s("who it goes to"), reply: s("the words it answers, quoted above the draft"), limit: { type: "integer", description: "the most characters the place takes" }, tool: tool() }) }, ["body"]),
     example: { op: "open", kind: "text", title: "Release note", body: "..." },
     actions: (c) => acts(c.meta.reply ? "Post reply" : c.meta.format === "post" ? "Post" : c.meta.format === "commit" ? "Commit" : "Send", ["edit", "Edit"], ["another", "Ask for another"]) },
-  { id: "review", label: "Review", icon: "review", opens: "agent", states: DRAFT_STATES, labels: { done: "Sent" },
+  { id: "review", label: "Review", icon: "review", opens: "agent", states: DRAFT_STATES, labels: { done: "Posted" },
     content: obj({ meta: obj({ pr: text1("the pull request's full address", 300), what: s("what the change does"), why: s("why"), suggested: s("your verdict", { enum: ["comment", "changes", "approve"] }), tool: tool(),
       risk: s("how risky the change is, set by you", { enum: ["high", "medium", "low"] }), riskWhy: { type: "array", maxItems: 5, items: text1("one reason for the risk", 160) },
       summary: s("the review's top comment, posted as written", { maxLength: 2000 }), author: s("the pull request's author"), add: { type: "integer", description: "lines added" }, del: { type: "integer", description: "lines removed" }, files: { type: "integer", description: "files changed" },
       ci: s("the checks of the pull request", { enum: ["passed", "failed", "running"] }), sources: { type: "array", maxItems: 6, items: obj({ label: text1("chip text", 60), kind: s("ticket, ci, files, doc") }, ["label"]) },
+      head: s("the head commit SHA you reviewed; the post is refused when the pull request moved on", { maxLength: 64 }),
+      dryRun: { type: "boolean", description: "true for a rehearsal: the card has no post button and nothing is posted" },
       preparing: s("set while you still read the change: what you do now; the review cannot be opened until you clear it", { maxLength: 120 }) }, ["pr"]),
       items: list(obj({ id, kind: s("finding kind", { enum: ["bug", "question", "nit"] }), text: text1("the finding"), file: s("path"), line: { type: "integer" },
         sure: { type: "boolean", description: "false when you are unsure of this finding" }, note: s("your note on the marked code: the risk in plain words", { maxLength: 600 }),

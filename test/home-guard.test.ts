@@ -35,6 +35,15 @@ describe("no test touches the live data home", () => {
     expect(p.code).not.toBe(0);
     expect(p.out).toContain("a test resolved the live data home");
   }, 30_000);
+  test("the caller's AGENTNET_ and tmux variables reach neither a test nor its subprocess", () => {
+    const body = `const kid = Bun.spawnSync(["env"]).stdout.toString().split("\\n");
+for (const [who, keys] of [["test", Object.keys(process.env)], ["kid", kid.map((l) => l.split("=")[0])]]) console.log(who + "=" + keys.filter((k) => /^(AGENTNET_CALLER|AGENTNET_ROOT_SESSION$|AGENTNET_SWEEP$|TMUX)/.test(k)).sort().join(","));
+console.log("kidhome=" + kid.find((l) => l.startsWith("AGENTNET_HOME=")));`;
+    const p = probe(body, (h) => ({ AGENTNET_HOME: live(h), AGENTNET_CALLER: "1", AGENTNET_ROOT_SESSION: "x", AGENTNET_SWEEP: "0", TMUX: "/s,1,0", TMUX_PANE: "%1" }));
+    expect(p.out).toContain("test=AGENTNET_SWEEP\n"); // CI and the release scripts set it for a whole run
+    expect(p.out).toContain("kid=AGENTNET_SWEEP\n");
+    expect(/kidhome=.*an-test-home-/.test(p.out)).toBe(true);
+  }, 30_000);
   test("what counts as live", () => {
     expect(liveHomes({ HOME: "/h", AGENTNET_HOME: "/srv/an" })).toEqual(["/h/.local/share/agentnet", "/srv/an"]);
     expect(() => assertNotLive("/srv/an/data", ["/srv/an"])).toThrow();

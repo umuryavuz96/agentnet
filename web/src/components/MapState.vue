@@ -57,8 +57,8 @@ const rooms: [number, number, number, number][] = [[4, 6, 30, 40], [37, 6, 26, 4
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .cmd{display:flex;gap:8px;align-items:flex-start;max-width:100%}
 .cmd code{flex:1;min-width:0;overflow-wrap:anywhere;font:12px/1.5 var(--mono);color:var(--muted);padding:8px 10px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line)}
-.sk-room{position:absolute;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);background:color-mix(in srgb,var(--panel) 50%,transparent)}
-.sk{position:absolute;left:14px;top:14px;width:46%;height:16px;border-radius:6px;background:var(--track)}
+.sk-room{--an-r:16px;--an-inset:14px;position:absolute;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);background:color-mix(in srgb,var(--panel) 50%,transparent)}
+.sk{position:absolute;left:14px;top:14px;width:46%;height:16px;border-radius:var(--an-r-in);background:var(--track)}
 .slow{position:absolute;left:12px;right:12px;bottom:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;padding:10px 14px;border-radius:12px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);font-size:13px}
 .slow .b{margin-left:auto}
 </style>

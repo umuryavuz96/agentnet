@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,12 @@ const { Database } = await import("bun:sqlite");
 const { useDatabase, db } = await import("../../core/db");
 const { scanAnchors, answerSuggestion } = await import("./anchors");
 const { onWorksEvent } = await import("./events");
-const { chatsOf, listWorks } = await import("./store");
+const { chatsOf, listWorks, openSuggestions } = await import("./store");
+const { ticketsSource } = await import("../sources/tickets");
+const { planeSource } = await import("../sources/plane");
+const { linksReset, linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } = await import("../linkCards");
+const { pollOpened } = await import("../liveness");
+const { setSiteHosts, setSiteKeys } = await import("../../../plugin/hooks/providers");
 import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
 
 const KEY = /\b[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}\b/g;
@@ -69,5 +74,55 @@ describe("anchors", () => {
     const w = answerSuggestion(s.id, "yes", [src])!.work!;
     await Bun.sleep(0);
     expect(seen).toEqual([[w.id, "ABC-123"]]);
+  });
+});
+
+describe("a key of a site the service can read", () => {
+  const card = planeSource.card;
+  beforeEach(() => {
+    linksReset();
+    setSiteHosts([{ host: "plane.example.com", provider: "plane" }]);
+    setSiteKeys({ AGENT: "https://plane.example.com/acme/browse/" });
+    planeSource.card = async (read) => (read.key === "AGENT-99999" ? false : { title: "A real ticket" });
+  });
+  afterAll(() => { planeSource.card = card; setSiteHosts([]); setSiteKeys({}); });
+  test("no row when the lookup says missing; a row when the ticket exists", async () => {
+    const r = scanAnchors(agentA, [msg("m1", "AGENT-99999 and AGENT-760")], [ticketsSource]);
+    await r.later;
+    expect(openSuggestions().map((s) => s.key)).toEqual(["AGENT-760"]);
+    expect(events.map((e) => e.type)).toEqual(["work-suggest"]);
+    // the kept answer is used at once
+    await scanAnchors(agentB, [msg("m2", "AGENT-99999")], [ticketsSource]).later;
+    expect(openSuggestions().map((s) => s.key)).toEqual(["AGENT-760"]);
+  });
+  test("a lookup that fails still writes the row", async () => {
+    planeSource.card = async () => { throw new Error("the tracker answered 500"); };
+    await scanAnchors(agentA, [msg("m1", "AGENT-761")], [ticketsSource]).later;
+    expect(openSuggestions().map((s) => s.key)).toEqual(["AGENT-761"]);
+  });
+});
+
+describe("a tracker link only an agent can read", () => {
+  const LINK = "https://example.atlassian.net/browse/ABC-404";
+  beforeEach(() => linksReset());
+  /** A polling agent with the tracker's server that answers the ask with `card`. */
+  function reader(card: unknown) {
+    setLinkCapable("reader", "id-reader", true); linkPosted("reader", { servers: ["claude.ai Atlassian"] }); pollOpened("id-reader");
+    const was = setLinkWaker(() => queueMicrotask(() => { if (linkReady("reader")) linkPosted("reader", { cards: linkTake("reader")!.map((url) => ({ url, card })) }); }));
+    return () => { setLinkWaker(was); setLinkCapable("reader", "", false); };
+  }
+  const scan = async (text: string) => { await scanAnchors(agentA, [msg("m1", text)], [ticketsSource]).later; return openSuggestions().map((s) => s.key); };
+  test("no row when the reader answers that the ticket is gone", async () => {
+    const stop = reader(false);
+    try { expect(await scan(`look at ${LINK}`)).toEqual([]); } finally { stop(); }
+  });
+  test("a row when the read fails in another way", async () => {
+    const stop = reader(null);
+    try { expect(await scan(`look at ${LINK}`)).toEqual(["ABC-404"]); } finally { stop(); }
+  });
+  test("a row when no agent can read it", async () => { expect(await scan(`look at ${LINK}`)).toEqual(["ABC-404"]); });
+  test("a row for a bare key: it has no site to ask", async () => {
+    const stop = reader(false);
+    try { expect(await scan("look at ABC-404")).toEqual(["ABC-404"]); } finally { stop(); }
   });
 });

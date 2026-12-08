@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -113,6 +113,7 @@ test("pick-folder is a loopback-root panel write and rewritten", () => {
 describe("moveDirector (a hand-started director goes into agentnet-root)", () => {
   const { moveDirector } = require("./director") as typeof import("./director");
   const ok = { ok: true } as import("./director").StartResult;
+  beforeEach(() => { const rt = require("./routes") as typeof import("./routes"), { directorRow } = require("./roles") as typeof import("./roles"); if (!directorRow()) rt.createAgent({ name: "root", job: "t", by: "test", standing: true }); }); // a director of this home (owns.ts)
   test("stops the pid, waits, starts again in the folder it ran in", async () => {
     const calls: string[] = [];
     const r = await moveDirector({ pid: () => process.pid, cwd: () => "/work/x", stop: () => calls.push("stop"), gone: async () => true, start: (d) => (calls.push("start " + d), ok) });

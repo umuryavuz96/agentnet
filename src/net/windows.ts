@@ -12,6 +12,7 @@ import { problem, type Env } from "../core/http";
 import { NAME_RE } from "./agentName";
 import { inTree } from "./procTree";
 import { onPatch } from "./store";
+import { ownsRow, ownsSession } from "./owns";
 import { isDirector, SCAN_AGENT } from "./roles";
 import { homeSession, paneOf, whoIs, type Who } from "./paneOf";
 
@@ -61,7 +62,8 @@ export const hasSession = (s: string, t: Tmux = realTmux): boolean => {
   return true;
 };
 /** Sessions that have at least one attached client (one `tmux list-clients`, so a 1 s sweep is cheap). */
-export const attachedSessions = (t: Tmux = realTmux): Set<string> => new Set(t.run(["list-clients", "-F", "#{session_name}"]).out.split("\n").map((l) => l.trim()).filter(Boolean));
+export const LIST_CLIENTS = ["list-clients", "-F", "#{session_name}"];
+export const attachedSessions = (t: Tmux = realTmux): Set<string> => new Set(t.run(LIST_CLIENTS).out.split("\n").map((l) => l.trim()).filter(Boolean));
 export const detach = (s: string, t: Tmux = realTmux) => t.run(["detach-client", "-s", `=${s}`]).code === 0;
 /** When the session was created (tmux `session_created`), "" if there is none: tells two sessions of the same name apart. */
 export const createdOf = (s: string, t: Tmux = realTmux) => { const r = t.run(["display-message", "-p", "-t", `=${s}:`, "#{session_created}"]); return r.code === 0 ? r.out.trim() : ""; };
@@ -151,7 +153,7 @@ export function openWindow(who: Who, t: Tmux = realTmux, open: (args: string[]) 
  *  name, a moment after the gone frame, and only if it is still the session that existed at the gone frame. Never a session that is not agentnet-<name> (root's own session stays). */
 export function startSessionReaper(t: Tmux = realTmux, delayMs = 2000) {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: reaper off (AGENTNET_SWEEP=0)"); return; }
-  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = homeSession(p.snapshot); if (s && isAgentSession(s)) { const created = createdOf(s, t); setTimeout(() => { if (createdOf(s, t) === created) killSession(s, t); }, delayMs); } } });
+  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = homeSession(p.snapshot); if (s && isAgentSession(s) && ownsRow(p.snapshot.id)) { const created = createdOf(s, t); setTimeout(() => { if (createdOf(s, t) === created && ownsSession(p.snapshot.id, s, t)) killSession(s, t); }, delayMs); } } });
 }
 
 export function agentnetWindowRoutes(api: Hono<Env>) { // panel auth (not the agent token): the page's Open / Close buttons

@@ -14,6 +14,7 @@ import type { ItemView } from "../../../works/view";
 import { tellAgent } from "../../../works/draft";
 import { workById } from "../../../works/store";
 import Tile from "../Tile.vue";
+import AskBox from "../AskBox.vue";
 import { approvePlan, codeNodeRef, decisionsFor, layersOf, readGraph, type GraphAnswer } from "./graphApi";
 import { focusOf, graphModel, loadElk, place, planModel, type LNode, type Placed } from "./graphLayout";
 import type { ViewProps, ViewSay } from "./registry";
@@ -104,13 +105,14 @@ const chipLook = (n: LNode) => (pending.value ? (n.look === "keep" ? "keep" : "p
 const agent = computed(() => workById(props.workId)?.chats[0]?.agent ?? null);
 const told = ref<"" | "fix" | "accept" | "change">("");
 async function tell(kind: "fix" | "accept" | "change", text: string) {
-  if (!agent.value || !(await tellAgent(agent.value, text))) return;
+  if (!agent.value || !(await tellAgent(agent.value, text))) return false;
   told.value = kind;
+  return true;
 }
 const askFix = () => tell("fix", `Fix the ${items$.value.length} differences from the plan I approved (Code tab of work ${props.workId}): ${items$.value.map((i) => `${i.n}. ${i.label}${i.on === "node" ? (i.diff === "missing" ? " is in the plan, not in the code" : " is in the code, not in the plan") : ""}`).join("; ")}.`);
 const accept = () => tell("accept", `Accept as built: the code of work ${props.workId} is right. Send the plan again to match it, with work_draft link {id: ${props.workId}, plan}.`);
-const changing = ref(false), change = ref("");
-async function sendChange() { if (change.value.trim()) { await tell("change", `Change the plan of work ${props.workId}: ${change.value.trim()}`); change.value = ""; changing.value = false; } }
+const changing = ref(false);
+async function sendChange(text: string) { if (await tell("change", `Change the plan of work ${props.workId}: ${text}`)) changing.value = false; }
 const showDiagram = () => { const t = box.value?.closest("section"); t?.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
 // what the panel says while this tab is open: the plan waits for the owner, or when the code was read
 watch([data, pending], () => {
@@ -127,7 +129,7 @@ defineExpose({ reload: load });
       <section class="sk-t" aria-busy="true"><i class="sk-skl" style="width:40%" /><i class="sk-skl" /><i class="sk-skl" style="width:70%" /></section>
       <section class="sk-t"><i class="sk-skl" style="width:25%" /><i class="sk-skl" /></section>
     </template>
-    <Tile v-else-if="failed && !data" label="Code" tone="red"><p class="sk-big sm">Could not read the code graph. It tries again on the next change.</p></Tile>
+    <Tile v-else-if="failed && !data" label="Code" tone="red"><p class="sk-big sm">Could not read the code graph. It tries again on the next change.</p><div class="sk-acts"><button type="button" class="sk-bn go" @click="load">Try again<kbd>↩</kbd></button></div></Tile>
     <template v-else-if="data">
       <!-- S18: the code against the plan the owner approved -->
       <Tile v-if="model?.mode === 'code' && data.approved && items$.length" label="Differs from the plan" :count="items$.length" tone="red" data-differs>
@@ -177,10 +179,7 @@ defineExpose({ reload: load });
           <button type="button" class="sk-bn go" :disabled="busy" @click="approve">Approve plan<kbd>↩</kbd></button>
           <button type="button" class="sk-bn" :disabled="!agent" :aria-expanded="changing" @click="changing = !changing">{{ told === "change" ? "Sent, change again…" : "Change…" }}</button>
         </div>
-        <form v-if="changing" class="gv-chg" @submit.prevent="sendChange">
-          <textarea v-model="change" rows="2" placeholder="What to change in the plan" aria-label="What to change in the plan" @keydown.enter.exact.prevent="sendChange" />
-          <button type="submit" class="sk-bn go" :disabled="!change.trim()">Send<kbd>↩</kbd></button>
-        </form>
+        <AskBox v-if="changing" ask="What to change in the plan" @send="sendChange" @cancel="changing = false" />
       </Tile>
 
       <Tile v-if="data.flows.length" label="Flow" :count="data.flows.length" fold="shut" :sum="data.flows.map((f) => f.name).join(', ')" :id="`gv-${workId}-flow`">
@@ -271,9 +270,6 @@ defineExpose({ reload: load });
 .gv-c.new i{background:var(--pend)}
 .gv-c.plan{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 30%,transparent);color:color-mix(in srgb,var(--ink) 80%,transparent)}
 .gv-st{display:flex;align-items:baseline;gap:10px;font:600 14px/20px var(--body);color:var(--ink)}
-.gv-chg{display:flex;align-items:flex-end;gap:8px}
-.gv-chg textarea{flex:1;min-width:0;resize:vertical;padding:8px 10px;border:0;border-radius:10px;background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink);font:400 13.5px/1.4 var(--body)}
-.gv-chg textarea:focus-visible{outline:2px solid var(--sel);outline-offset:0}
 .gv-detail{gap:10px}
 .gv-dim{color:var(--muted);font-size:12.5px;font-weight:400}
 .gv-notes{margin:0;padding-left:18px;display:grid;gap:4px;color:var(--ink);font-size:13px;line-height:1.4}

@@ -11,7 +11,7 @@ export interface Team { id: string; name: string; goal: string | null; lead: str
 export interface TeamTask { id: number; team: string; text: string; owner: string | null; status: "pending" | "in_progress" | "done"; created: number; updated: number }
 interface TRow { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created_at: number; state: string; parent_id?: string | null }
 
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 const names = (id: string, left: boolean) => (db().query(`SELECT agent FROM team_members WHERE team_id = ? AND left_at IS ${left ? "NOT " : ""}NULL ORDER BY added_at, agent`).all(id) as { agent: string }[]).map((r) => r.agent);
 const members = (id: string) => names(id, false);
 const toTeam = (r: TRow): Team => ({ id: r.id, name: r.name, goal: r.goal, lead: r.lead, project: r.project, created: r.created_at, state: r.state === "archived" ? "archived" : "active", parent_id: r.parent_id ?? null, members: members(r.id), past: names(r.id, true) });
@@ -71,7 +71,8 @@ export function addMember(id: string, agent: string, now = Date.now()) {
   db().run("INSERT INTO team_members (team_id, agent, added_at) VALUES (?, ?, ?) ON CONFLICT (team_id, agent) DO UPDATE SET left_at = NULL, added_at = excluded.added_at WHERE left_at IS NOT NULL", [id, agent, now]); // a name that left and comes back is a new seat
   db().run("UPDATE teams SET state = 'active' WHERE id = ? AND state = 'archived'", [id]);
 }
-export function removeMember(id: string, agent: string) { db().run("DELETE FROM team_members WHERE team_id = ? AND agent = ?", [id, agent]); const t = getTeam(id); if (t?.lead === agent) db().run("UPDATE teams SET lead = NULL WHERE id = ?", [id]); }
+/** A team never stays without a lead: when its lead is removed, the team is archived (a new spawn of a lead brings it back). */
+export function removeMember(id: string, agent: string) { db().run("DELETE FROM team_members WHERE team_id = ? AND agent = ?", [id, agent]); const t = getTeam(id); if (t?.lead === agent) archiveTeam(id); }
 /** Active teams an agent sits in. */
 export function teamsOf(agent: string): Team[] { ensureSchema(); return (db().query("SELECT t.* FROM teams t JOIN team_members m ON m.team_id = t.id WHERE m.agent = ? AND m.left_at IS NULL AND t.state = 'active' ORDER BY t.created_at").all(agent) as TRow[]).map(toTeam); }
 /** The message rule: two agents may talk, whoever their boss is, when they share an active team (the lead is a member). */
@@ -84,10 +85,11 @@ const everAgent = (name: string) => !!db().query("SELECT 1 FROM agents WHERE nam
 /** A name that had an agent and has none live now. A name never spawned is not gone. */
 export const goneAgent = (name: string) => everAgent(name) && !liveAgent(name);
 type Director = (name: string) => boolean;
-/** Archive the active team when no live member is left (an unarchived agent row counts as live, so channel bots keep their team open;
+/** Archive the active team when its lead has left for good (no team without a lead) or no live member is left (an unarchived agent row counts as live, so channel bots keep their team open;
  *  `isDirector` names the director, which is always live and so never keeps a team open alone). Returns whether it was archived. */
 function closeIfDead(t: Team, isDirector: Director): boolean {
-  if (t.state !== "active" || t.members.some((m) => !isDirector(m) && liveAgent(m))) return false;
+  const leadGone = !t.lead || !t.members.includes(t.lead) || goneAgent(t.lead);
+  if (t.state !== "active" || (!leadGone && t.members.some((m) => !isDirector(m) && liveAgent(m)))) return false;
   archiveTeam(t.id); return true;
 }
 /** After `agent` was despawned: it leaves every active team it sat in (the name moves to `past`, so an agent that reuses the name starts
@@ -112,10 +114,10 @@ export function closeStaleTeams(isDirector: Director = () => false, opts: { dry?
       if (t.members.length) { if (!opts.dry) archiveTeam(t.id, now); out.push({ team: t.id, left: t.members, archived: true, was: "archived" }); }
       continue;
     }
-    const gone = t.members.filter((m) => everAgent(m) && !liveAgent(m));
-    if (!gone.length) continue;
+    const gone = t.members.filter((m) => everAgent(m) && !liveAgent(m)), leadless = !t.lead || gone.includes(t.lead); // no team without a lead
+    if (!gone.length && !leadless) continue;
     const rest = t.members.filter((m) => !gone.includes(m));
-    const archived = !rest.some((m) => !isDirector(m) && liveAgent(m));
+    const archived = leadless || !rest.some((m) => !isDirector(m) && liveAgent(m));
     if (!opts.dry) {
       for (const m of gone) db().run("UPDATE team_members SET left_at = ? WHERE team_id = ? AND agent = ? AND left_at IS NULL", [now, t.id, m]);
       if (archived) archiveTeam(t.id);

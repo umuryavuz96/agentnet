@@ -50,7 +50,6 @@ describe("one lit colour for the resize handles", () => {
   const token = src("../next/tokens.css"), grip = src("../next/split/Grip.vue"), div = src("../next/split/Divider.vue"), wp = src("../components/works/WorkPanel.vue"), sp = src("./side-panel.css");
   test("one token, defined once", () => expect(token.match(/--an-grab:/g)?.length).toBe(1));
   test("the divider line, the grip and the Sidekick edge read it", () => {
-    expect(div).toContain("background:var(--an-grab)");
     expect(grip).toContain("background:var(--an-grab)");
     expect(sp).toMatch(/\.side-panel::after\{[^}]*background:var\(--an-grab\)/);
   });
@@ -60,5 +59,15 @@ describe("one lit colour for the resize handles", () => {
     expect(wp).toContain("<Grip />");
     expect(div).toContain("<Grip />");
     expect(`${div}${wp}`).not.toContain('class="grip"');
+  });
+  test("no focus ring beside the line: the shared rule outweighs `.an-app :focus-visible`; the lit 1 px line is the focus mark", () => {
+    expect(grip).toContain("[data-grip][data-grip]:focus-visible{outline:none}");
+  });
+  test("one rule places the grip on the line: the host is the 1 px line, no host moves the grip", () => {
+    expect(grip).toMatch(/\[data-grip\]\{[^}]*left:-1px;width:1px/);
+    expect(grip).toMatch(/\.an-grip\{[^}]*left:-2px;width:5px/); // centre -2 + 2.5 = 0.5, the line's centre
+    expect(`${grip}${div}${wp}`).not.toContain("--grip-x:");
+    expect(wp.match(/\.wp-edge\{[^}]*\}/)![0]).not.toMatch(/left|width|position/);
+    expect(div.match(/\.div\{[^}]*\}/)![0]).not.toMatch(/left|width|position/);
   });
 });

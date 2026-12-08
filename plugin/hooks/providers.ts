@@ -20,10 +20,11 @@ export interface Parsed {
   key?: string; read?: Record<string, string>;
 }
 /** What an MCP server said about an item. The first four are every provider's; the rest are what a richer card (a ticket) adds:
- *  `type` the item's own kind name ("Story"), `avatar` an https picture address of the owner (shown through the service). */
-export interface Card { title: string; status?: string; owner?: string; type?: string; priority?: string; reporter?: string; parent?: string; updated?: string; avatar?: string }
+ *  `type` the item's own kind name ("Story"), `avatar` an https picture address of the owner (shown through the service),
+ *  `comment` the item's last comment as plain text and `commentBy` who wrote it. */
+export interface Card { title: string; status?: string; owner?: string; type?: string; priority?: string; reporter?: string; parent?: string; updated?: string; avatar?: string; comment?: string; commentBy?: string; /** past its time: the service says so on a feed item, the page reads it again */ old?: true }
 /** The extra card words, in order; the service and the page keep exactly these. */
-export const CARD_EXTRAS = ["type", "priority", "reporter", "parent", "updated", "avatar"] as const;
+export const CARD_EXTRAS = ["type", "priority", "reporter", "parent", "updated", "avatar", "comment", "commentBy"] as const;
 /** How a kind of item looks: a hue and a mark (path data of a 24 px stroke icon). */
 export interface TypeLook { hue: string; mark: string }
 type Json = Record<string, unknown>;
@@ -40,6 +41,7 @@ export interface ProviderDef {
   id: string;
   /** the name people use; also a server's display name when the server is called exactly `id` or one of `names` */ label?: string;
   names?: string[];
+  /** it holds tickets: its id is a tracker word of the chat's `:ticket` marker */ tickets?: true;
   /** the brand colour of the mark; none: a black mark that takes the text colour */ brand?: string;
   /** the SVG `connector-<logo>.svg`; default `id` */ logo?: string;
   /** server keys (connectorKey spelling) that show this logo */ aliases?: string[];
@@ -55,17 +57,59 @@ export interface ProviderDef {
   /** titles its pages carry for everyone, signed in or not (a private page answers with these): they name the site, never the page */ placeholderTitles?: string[];
   /** the claude.ai connector name, asked for before the session has met it */ connector?: string;
   tools?: ToolDef[];
+  /** the text of a read tool's error that says there is no such item */ gone?: RegExp;
   /** more read-only MCP tools a Sidekick source may call through SourceIO.read; `tools` names are allowed too */ reads?: string[];
   /** the fields that name an item inside an answer (`key`, `number`, ...): the general reader (`itemIn`) finds the node whose
    *  field equals a value of the requested item, wherever it sits in the answer */ idFields?: string[];
   /** the card of the item node `itemIn` found (the whole answer when it is text) */ card?: (node: unknown) => Card | null;
   /** what the card calls the person on it; default "Owner" */ ownerLabel?: string;
+  /** what a read card says when nobody is on it; none: no row */ ownerNone?: string;
   /** hosts the pictures of its people may come from (https only; their subdomains too); the service keeps a copy */ avatarHosts?: string[];
   /** how each kind of item looks, by `typeKey` of the kind's name; `typeFallback` for any other name */ types?: Record<string, TypeLook>; typeFallback?: TypeLook;
 }
 
 // ---------- helpers the entries share ----------
 export const KEY = /^[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}$/;
+/** Prefixes of encodings, standards, products and versions: they read like a key and name no ticket project. */
+const NOT_PROJECTS = new Set("AES ANSI BS COVID CRC CVE DIN ECMA EN ES FIPS GPT HTTP IEC IEEE IPV ISO MD MP NIST PEP RFC RS RSA SHA SSL TCP TLS UDP USB UTF WCAG X".split(" "));
+/** The one rule for a bare key, for chat chips and the service alike. `known`: its project has a known address, so it counts
+ *  always; any other needs two digits or more and a prefix that is no standard's name. */
+export function ticketKeyOk(key: string, known: boolean): boolean {
+  const [prefix = "", number = ""] = key.split("-");
+  return known || (number.length >= 2 && !NOT_PROJECTS.has(prefix));
+}
+/** `:ticket[<tracker> <KEY> <https address, optional>]`: the agent says that a word is a ticket and whose it is. */
+export const TICKET_MARK = /:ticket\[([a-z]+) ([^\s\]]+)(?: (https:\/\/[^\s\]]+))?\]/;
+/** Where each ticket project lives: "ABC" to "https://example.atlassian.net/browse/". */
+export type KeyMap = Readonly<Record<string, string>>;
+// the projects of the self-hosted sites the settings name: the service sets them from its sources, the page from the service
+let siteKeys: KeyMap = {};
+export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };
+export const knownSiteKeys = (): KeyMap => siteKeys;
+const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-([1-9]\d{0,6})(?![\w-]|\.\d)/g;
+export type KeyPart = string | { key: string; /** empty: the project has no known address */ href: string };
+/** A run of prose cut at its ticket keys (`ticketKeyOk`); null when it holds none. */
+export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
+  const parts: KeyPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(BARE_KEY)) {
+    const known = Object.hasOwn(map, m[1]!);
+    if (!ticketKeyOk(m[0], known)) continue;
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push({ key: m[0], href: known ? map[m[1]!]! + m[0] : "" });
+    last = m.index + m[0].length;
+  }
+  if (!parts.length) return null;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+/** True when a ticket marker names a ticket: a ticket provider, a key, and a written address that is that tracker's page of it. */
+export function ticketMarkOk(tracker: string, key: string, address?: string): boolean {
+  if (!providerById(tracker)?.tickets || !KEY.test(key)) return false;
+  if (!address) return true;
+  const { provider, parsed } = parseLink(address);
+  return provider?.id === tracker && parsed?.kind === "ticket" && parsed.id === key;
+}
 const HEX16 = /^[0-9a-f]{16}$/, NUM = /^[1-9]\d{0,6}$/, SHA = /^[0-9a-f]{7,40}$/;
 const OWNER = /^[A-Za-z0-9][\w-]{0,38}$/, REPO = /^(?!\.\.?$)[A-Za-z0-9._][\w.-]{0,99}$/;
 /** First path parts of github.com that are not an owner. */
@@ -162,8 +206,9 @@ export const PROVIDERS: ProviderDef[] = [
     card: (data) => card(obj(data).title),
   },
   {
-    id: "jira", label: "Jira", brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
+    id: "jira", label: "Jira", tickets: true, brand: "#2684FF", hosts: ["*.atlassian.net"], servers: ["atlassian", "jira"], connector: "claude.ai Atlassian", ownerLabel: "Assignee",
     avatarHosts: ["atl-paas.net", "atlassian.net", "atlassian.com", "gravatar.com"],
+    gone: /issue does not exist/i, // the REST error's own words
     // Jira's own colours are the guide; the mark is the stroke path of a 24 px icon
     types: {
       story: { hue: "#36B37E", mark: "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" },
@@ -202,6 +247,15 @@ export const PROVIDERS: ProviderDef[] = [
   },
   { id: "atlassian", brand: "#2684FF", aliases: ["jiraconfluence"] },
   {
+    // self-hosted: it has no host of its own here; the service registers the one its settings name (setSiteHosts)
+    id: "plane", label: "Plane", tickets: true, brand: "#3F76FF", ownerLabel: "Assignee", ownerNone: "Unassigned",
+    parse: (u) => {
+      const [ws = "", browse, key = ""] = u.seg;
+      if (u.seg.length !== 3 || browse !== "browse" || !KEY.test(key)) return null;
+      return { kind: "ticket", id: key, key: `${u.host}/${ws}/${key}`, read: { host: u.host, ws, key } };
+    },
+  },
+  {
     id: "figma", label: "Figma", brand: "#F24E1E", hosts: ["figma.com"], assetHosts: ["figma.com"], servers: ["figma"], connector: "claude.ai Figma", reads: ["get_screenshot"],
     parse: (u) => {
       const [what = "", file = "", slugSeg] = u.seg;
@@ -228,7 +282,7 @@ export const PROVIDERS: ProviderDef[] = [
     card: (data) => card(obj(data).title), // a page's status says nothing a reader needs
   },
   {
-    id: "linear", label: "Linear", brand: "#5E6AD2", hosts: ["linear.app"], servers: ["linear"], connector: "claude.ai Linear", ownerLabel: "Assignee",
+    id: "linear", label: "Linear", tickets: true, brand: "#5E6AD2", hosts: ["linear.app"], servers: ["linear"], connector: "claude.ai Linear", ownerLabel: "Assignee",
     parse: (u) => {
       const key = (u.seg[2] ?? "").toUpperCase();
       if (u.seg[1] !== "issue" || !KEY.test(key)) return null;
@@ -293,7 +347,13 @@ export const PROVIDERS: ProviderDef[] = [
 // ---------- lookups ----------
 const at = (pattern: string, host: string) => (pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) : host === pattern);
 /** Every entry that owns this host (lower case, no `www.`), in registry order. */
-export const providersAt = (host: string): ProviderDef[] => PROVIDERS.filter((p) => p.hosts?.some((h) => at(h, host)));
+export const providersAt = (host: string): ProviderDef[] => PROVIDERS.filter((p) => p.hosts?.some((h) => at(h, host)) || siteHosts.get(host) === p.id);
+const siteHosts = new Map<string, string>(); // host -> provider id
+/** The hosts of self-hosted sites, known only at run time (the service's settings; the page asks the service). Replaces the list. */
+export function setSiteHosts(sites: readonly { host: string; provider: string }[]): void {
+  siteHosts.clear();
+  for (const s of sites) siteHosts.set(s.host, s.provider);
+}
 export const providerAt = (host: string): ProviderDef | null => providersAt(host)[0] ?? null;
 /** True when `title` is only what the host's own provider puts on every page (a private page's stand-in), not a page title. */
 export const placeholderTitle = (href: string, title: string): boolean => {

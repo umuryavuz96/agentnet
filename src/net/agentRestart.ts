@@ -10,6 +10,7 @@ import { logEvent } from "../core/logger";
 import { clearActivity } from "./activity";
 import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
+import { ownsRow, ownsSession } from "./owns";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
 import { argvHead, keptArgs, readProc, startScript, type Proc } from "./rootRestart";
@@ -61,19 +62,21 @@ const real: AgentDeps = {
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
 
-export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "failed"; detail: string }
+export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "foreign" | "failed"; detail: string }
 const no = (code: Refusal["code"], detail: string): Refusal => ({ ok: false, code, detail });
 
 /** The live agent, its process and its pane (paneOf.ts), when that pane holds the process. */
 function target(name: string, d: AgentDeps) {
   const row = NAME_RE.test(name) ? byName(name) : null, snap = row ? get(row.id) : null;
   if (!row || !snap || snap.life !== "live") return no("not-found", "No live agent by that name.");
+  if (!ownsRow(row.id)) return no("foreign", `${name} was started by another agentnet home. Nothing was touched.`);
   if (isHeld(row.id)) return no("busy", `${name} is restarting already.`);
   const pid = snap.pid;
   if (!pid || pid <= 1 || !d.alive(pid)) return no("not-running", `${name} has no running process.`);
   const pane = paneOf(snap, d.tmux, d.ppid);
   if (!pane || paneByPid(pid, d.tmux, d.ppid)?.session !== pane.session) return no("not-in-tmux", `${name} does not run in a tmux session of its own, so agentnet cannot reach it.`);
-  return { ok: true as const, id: row.id, snap, pid, session: pane.session, pane: pane.target };
+  if (!ownsSession(row.id, pane.session, d.tmux)) return no("foreign", `The session ${pane.session} was started by another agentnet home. Nothing was touched.`);
+  return { ok: true as const, id: row.id, tokenFile: row.token_file!, snap, pid, session: pane.session, pane: pane.target };
 }
 
 /** Type /reload-plugins into the agent's running session. Mid-turn, Claude Code queues it until the turn ends. */
@@ -98,7 +101,7 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
   if (isDirector(byName(name))) return no("director", "The director has its own restart (Restart fresh).");
   const d: AgentDeps = { ...real, ...deps }, t = target(name, d);
   if (!t.ok) return t;
-  const { id, pid, session } = t, conversation = t.snap.session, proc = d.proc(pid), cwd = d.cwd(pid);
+  const { id, pid, session, tokenFile } = t, conversation = t.snap.session, proc = d.proc(pid), cwd = d.cwd(pid);
   if (!proc || !cwd) return no("failed", "Could not read how the agent was started. Nothing was stopped.");
   if (!conversation || !d.transcript(proc.env, cwd, conversation)) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
 
@@ -136,7 +139,7 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
     const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", cwd, "sh", "-c", command,
-      ";", "set-option", "-t", target, "remain-on-exit", "on", ";", "set-option", "-w", "-t", target, "automatic-rename", "off"]);
+      ";", "set-option", "-t", target, "remain-on-exit", "on", ";", "set-option", "-t", target, "@agentnet_token", tokenFile, ";", "set-option", "-w", "-t", target, "automatic-rename", "off"]);
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
     if (r.code !== 0) { drop(); return lost("tmux could not start the session."); }
 

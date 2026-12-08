@@ -9,6 +9,7 @@ import "../next/tokens.css";
 import "../next/split/split.css";
 import ChatPane from "../next/chat/ChatPane.vue";
 import Divider from "../next/split/Divider.vue";
+import DockSlot from "../next/split/DockSlot.vue";
 import StopKey from "../next/agents/StopKey.vue";
 import { shell } from "../next/shell/state";
 import { useSplit } from "../next/split/useSplit";
@@ -31,13 +32,22 @@ watch(() => [props.agent, props.full] as const, ([agent, full]) => {
 
 // The side panel is the split's right pane where it fits (the slot teleports it into `.cd-insp`); `taken` follows its
 // width, which the owner can drag.
-const root = ref<HTMLElement | null>(null), insp = ref<HTMLElement | null>(null), room = ref(0), taken = ref(DETAILS_ROOM);
+const root = ref<HTMLElement | null>(null), insp = ref<InstanceType<typeof DockSlot> | null>(null), room = ref(0), taken = ref(DETAILS_ROOM);
 const docks = computed(() => detailsDock(room.value, !!props.agent));
 const holdsBoth = computed(() => detailsDock(room.value, true));
 const { shown: split, leaving, width, room: chatRoom } = useSplit(() => ({ onAgents: true, room: room.value, details: props.details, docked: docks.value, taken: taken.value, holdsBoth: holdsBoth.value }), root);
 const held = computed(() => split.value.docked && !!split.value.details);
 const max = computed(() => detailsMax(room.value, !!props.agent));
 defineExpose({ docks, holdsBoth });
+// the address names a chat from the start: its pane does not come in. A pane that opens later does.
+const still = ref(!!props.agent);
+watch(() => split.value.mode, (mode) => { if (mode === "page") still.value = false; });
+// the same for the details panel the address names (an agent's row may come after the first load)
+const stillPanel = ref(!!(props.details || route.value.query.agent || route.value.query.team));
+watch([held, () => props.details], ([h, d], [was]) => { if (!d || (was && !h)) stillPanel.value = false; });
+// The split's mode is known only once the room is measured. Until that is on screen (data-fresh) the page's parts take
+// their places for it without motion (pages/Agents.vue).
+const fresh = ref(true);
 // a tab, "+" or an agent's name in the chat picks another agent
 watch(() => shell.chat?.agent, (a) => { if (a && a !== props.agent && here()) emit("show", a); });
 // the full chat button and its keys switch the shell; the address keeps it across a reload
@@ -46,28 +56,26 @@ watch(() => shell.chat?.beside, (beside) => { if (beside !== undefined && beside
 watch(() => props.inspected, (id) => { if ((shell.inspector?.id ?? null) !== id) shell.inspector = id ? { kind: "agent", id } : null; }, { immediate: true });
 watch(() => shell.inspector, (t) => { if ((t?.id ?? null) !== props.inspected) emit("details", t?.id ?? null, split.value.mode === "pane" && !holdsBoth.value); });
 
-let ro: ResizeObserver | undefined, inspRo: ResizeObserver | undefined;
+let ro: ResizeObserver | undefined;
 onMounted(() => {
   const measure = () => { room.value = root.value!.clientWidth; shell.width = innerWidth; };
   ro = new ResizeObserver(measure); ro.observe(root.value!); measure();
-  // a hidden pane measures 0: the last width stays
-  inspRo = new ResizeObserver(() => { const w = insp.value?.offsetWidth; if (w) taken.value = w; });
-  inspRo.observe(insp.value!);
+  requestAnimationFrame(() => requestAnimationFrame(() => { fresh.value = false; }));
 });
-onBeforeUnmount(() => { ro?.disconnect(); inspRo?.disconnect(); shell.chat = null; shell.inspector = null; });
+onBeforeUnmount(() => { ro?.disconnect(); shell.chat = null; shell.inspector = null; });
 const covering = computed(() => split.value.mode === "pane");
 </script>
 
 <template>
-  <div ref="root" class="cd" :data-split="split.mode" :data-held="split.full || undefined" :data-insp="held || undefined" :style="{ '--insp-w': taken + 'px' }">
+  <div ref="root" class="cd" :data-split="split.mode" :data-held="split.full || undefined" :data-insp="held || undefined" :data-fresh="fresh || undefined" :style="{ '--insp-w': taken + 'px' }">
     <div class="cd-page" :inert="covering || undefined" :style="split.full ? { marginRight: held ? width + 20 + 'px' : `calc(${width + 20}px - var(--pad-r))` } : undefined">
-      <slot :held="split.details" :docked="split.docked" :dock="split.docked ? insp : null" />
+      <slot :held="split.details" :docked="split.docked" :dock="split.docked ? insp?.$el : null" />
     </div>
-    <section v-if="split.mode !== 'page'" class="cd-pane an-slot an-app" :data-leaving="leaving.pane || undefined" :inert="leaving.pane || undefined" :style="split.mode === 'both' ? { width: width + 20 + 'px', '--pane-w': width + 'px' } : undefined" aria-label="Chat">
+    <section v-if="split.mode !== 'page'" class="cd-pane an-slot an-app" :data-still="still || undefined" :data-leaving="leaving.pane || undefined" :inert="leaving.pane || undefined" :style="split.mode === 'both' ? { width: width + 20 + 'px', '--pane-w': width + 'px' } : undefined" aria-label="Chat">
       <Divider v-if="split.mode === 'both'" :width="width" :room="chatRoom" />
       <ChatPane :agent="split.agent" :place="split.mode === 'both' ? 'pane' : 'main'" :full="split.full" @close="emit('close')" />
     </section>
-    <div v-show="held" ref="insp" class="cd-insp an-slot" :data-leaving="leaving.panel || undefined" :inert="leaving.panel || undefined" :data-max="max" :style="{ '--dock-max': max + 'px' }" />
+    <DockSlot v-show="held" ref="insp" class="cd-insp" :data-still="stillPanel || undefined" :data-leaving="leaving.panel || undefined" :inert="leaving.panel || undefined" :max="max" @width="taken = $event" />
     <StopKey :window-agent="null" />
   </div>
 </template>
@@ -86,6 +94,10 @@ const covering = computed(() => split.value.mode === "pane");
 /* the map runs to the divider (drawn on the page box's last 1 px), as the new screens' map does: the page's air there
    cut the cards short of the line and read as a bar (owner 9858). Its Fit button stays where it was. */
 .cd:is([data-split="both"],[data-held]) :deep(.anv-b > :is(.fm,.o3)){margin-right:calc(1px - var(--an-space-gap));border-right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+/* beside a chat the 2D map stays right of the folded sidebar's icons: a tapped card or a pan put cards under them
+   (G790). The edge moves with the pane, so no card jumps; a first load and a sidebar fold do not move it. */
+.cd:is([data-split="both"],[data-held]) :deep(.anv-b > .fm){--map-bleed:0px}
+:global(html:not([data-side-anim]) .cd:not([data-fresh]) .anv-b > .fm){transition:margin-left var(--an-dur-slide) var(--an-ease-slide)}
 /* the map's header band stops at the divider too, so the line runs through the toolbar and the two headers read apart (owner 10283) */
 .cd:is([data-split="both"],[data-held]) :deep(.anv:has(> .anv-h.ov))::before{right:calc(1px - var(--an-space-gap))}
 .cd:is([data-split="both"],[data-held]) :deep(.fm .fit){right:calc(11px + var(--an-space-gap) + var(--cover,0px))}
@@ -93,15 +105,10 @@ const covering = computed(() => split.value.mode === "pane");
 /* covering: the page keeps its place and size under the chat, out of sight */
 .cd[data-split="pane"] > .cd-page{opacity:0;pointer-events:none}
 .cd[data-split="pane"] > .cd-pane{position:absolute;z-index:25;inset:calc(-1 * var(--pad-y)) calc(-1 * var(--pad-r)) calc(-1 * var(--pad-y)) 0;margin:0;padding:0 var(--pad-r) var(--pad-y) 0}
-/* the details panel's pane: right of the page, or of the chat, at the window's right edge */
-.cd-insp{flex:none;display:flex;min-width:0;min-height:0;--an-slot-rest:calc(-1 * var(--pad-r));--an-slot:calc(var(--insp-w) - var(--pad-r));padding-right:12px}
-.cd-insp > :deep(.side-panel.side-panel){position:relative;inset:auto;width:var(--sp-w,440px);max-width:var(--dock-max);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
-/* a panel that declares itself flush (data-surface) is not a card: it continues the chat's surface from the chat's right
-   edge to the window's, top to bottom, with a hairline between (it has no gap, radius, shadow or close box of its own;
-   the chat header's chip closes it). Agent and team panels do not declare it and keep their card. */
-.cd-insp:has(> .side-panel[data-surface="flush"]){margin-block:calc(-1 * var(--pad-y));padding:0} /* margin-right stays the slot's own, so its slide still moves it */
-.cd-insp > :deep(.side-panel.side-panel[data-surface="flush"]){border:0;border-left:1px solid var(--an-ink-8);border-radius:0;background:var(--an-bg);box-shadow:none}
-.cd-insp > :deep(.side-panel[data-surface="flush"] [data-close]){display:none}
+/* the details panel's pane (next/split/DockSlot.vue): right of the page, or of the chat, at the window's right edge */
+.cd-insp{--an-slot-rest:calc(-1 * var(--pad-r));--an-slot:calc(var(--insp-w) - var(--pad-r))}
+/* a card panel's lit top edge (a flush one has no shadow: next/split/DockSlot.vue) */
+.cd-insp > :deep(.side-panel.side-panel:not([data-surface="flush"])){box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
 .cd[data-insp][data-split="page"] > .cd-page{padding-right:12px}
 /* right of a chat the panel stands off the chat's own reach to the window's edge, so neither moves when the other
    comes or goes: each then travels that much more */
@@ -109,7 +116,7 @@ const covering = computed(() => split.value.mode === "pane");
 .cd[data-insp] > .cd-pane{--an-slot:calc(var(--pane-w) + var(--pad-r))}
 .cd[data-insp][data-split="pane"] > .cd-pane{right:calc(var(--insp-w) - var(--pad-r))}
 /* a window too narrow for both fades the chat in; the full chat has its own transition (split.css) */
-.cd[data-split="pane"]:not([data-held]) > .cd-pane{animation:cd-cover .2s ease-in-out}
+.cd[data-split="pane"]:not([data-held]) > .cd-pane:not([data-still]){animation:cd-cover .2s ease-in-out}
 @keyframes cd-cover{from{opacity:0}}
 @media (max-width:760px){
   .cd{--pad-y:12px;--pad-r:12px}

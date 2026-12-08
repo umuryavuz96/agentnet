@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { BgRow } from "../../net";
-import { RESERVE, reserveOf, CHILD_WORD, childLink, childTime, childrenOf, foldOf, linkOf, markStays, routeOf, rowY, tipOf, toneWord, traySlots, trayOpen, toggleTray, folded } from "./children";
+import { RESERVE, reserveOf, CHILD_WORD, childLink, childTime, childrenOf, foldOf, linkOf, markStays, routeOf, rowY, tipOf, toneWord, traySlots, trayRows, trayOpen, toggleTray, folded } from "./children";
 import { bgKind } from "./agent";
 
 const T = 1_700_000_000_000;
@@ -79,4 +79,13 @@ test("a card reserves the tray's width on the map only while it has children to 
   expect(reserveOf([], T)).toBe(0);
   expect(reserveOf([row("bg:1")], T + 6000)).toBe(RESERVE);
   expect(reserveOf([row("bg:2", { state: "done", endedAt: T + 1000 })], T + 365 * 86_400_000)).toBe(0); // old finished rows are not drawn
+});
+
+// G571: a long label takes a second grid row only while the tray has a free row; the tray never grows past TRAY_MAX rows.
+test("tray rows: long labels wrap into free grid rows", () => {
+  const long = "Run the full suite on a clean main worktree";
+  expect(trayRows([long, "bun test", long], false)).toEqual({ lines: [2, 1, 2], at: [0, 2, 3], units: 5 });
+  expect(trayRows([long, long, long, long, long, long], false)).toEqual({ lines: [1, 1, 1, 1, 1, 1], at: [0, 1, 2, 3, 4, 5], units: 6 });
+  expect(trayRows([long, long, long, long, long], true)).toEqual({ lines: [1, 1, 1, 1, 1], at: [0, 1, 2, 3, 4], units: 6 });
+  expect(trayRows([long, long, long, long], false)).toEqual({ lines: [2, 2, 1, 1], at: [0, 2, 4, 5], units: 6 });
 });

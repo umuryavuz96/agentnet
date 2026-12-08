@@ -10,7 +10,7 @@ afterAll(() => servers.forEach((s) => s.stop()));
 
 function setup(tmuxScript: string) {
   const t = mkdtempSync(join(tmpdir(), "an-first-")), bin = join(t, "bin"); mkdirSync(bin);
-  const proj = join(t, "projects", "money-map"); mkdirSync(proj, { recursive: true });
+  const proj = join(t, "projects", "example-app"); mkdirSync(proj, { recursive: true });
   writeFileSync(join(t, "projects", ".mcp.json"), JSON.stringify({ mcpServers: { playwright: {}, other: {} } }));
   writeFileSync(join(t, ".claude.json"), JSON.stringify({ projects: {} }));
   writeFileSync(join(bin, "tmux"), tmuxScript); writeFileSync(join(bin, "claude"), "#!/bin/sh\n");
@@ -63,4 +63,19 @@ exit 0
   expect(r.stderr).toContain("last lines of the session");
   expect(r.stderr).toContain("| Do you trust the files in this folder?");
   expect(r.stderr).toContain("status=spawned-not-yet-live");
+});
+
+test("a session another home started is never ended: the launcher stops before it kills", async () => {
+  const tmux = `#!/bin/sh
+[ "$1" = "-L" ] && shift 2
+echo "$1" >> "$T/calls"
+[ "$1" = show-options ] && echo /other/home/token
+exit 0
+`;
+  const { t, run } = setup(tmux);
+  const r = await run(["--no-wait"]);
+  expect(r.exitCode).not.toBe(0);
+  expect(r.stderr).toContain("another agentnet home");
+  const calls = readFileSync(join(t, "calls"), "utf8");
+  expect(calls).not.toContain("kill-session"); expect(calls).not.toContain("new-session");
 });

@@ -28,6 +28,7 @@ const fakeTmux = (sessions: string[]) => {
 const noKill = () => {};
 const retire = (name: string, at: number) => rt.retireAgent(rt.byName(name)!, "despawn", at, noKill);
 
+const NONE = { rows: [], panes: new Map(), ports: new Map() }; // a machine with no process
 beforeAll(() => { st._reset(); rt.createAgent({ name: "root", job: "t", by: "test", standing: true }); });
 
 test("sweep: boot kills agentnet session of a retired agent, never bot-* or live ones", () => {
@@ -47,7 +48,7 @@ test("sweep: pending kill survives a restart", () => {
   const row = rt.byName("pend-1")!;
   // finish's cleanup writes the pending kill, then the server dies before its in-memory timer fires
   const later: (() => void)[] = [];
-  fin.cleanup(row, { table: () => [], panePids: () => [], portPids: () => [], signal: () => {}, alive: () => false, later: (fn) => { later.push(fn); }, killSession: () => {} }, 1);
+  fin.cleanup(row, NONE, { table: () => [], panePids: () => [], portPids: () => [], signal: () => {}, alive: () => false, later: (fn) => { later.push(fn); }, killSession: () => {} }, 1);
   const pending = () => (db().query("SELECT pending_kill_at FROM agents WHERE id = ?").get(a.id) as { pending_kill_at: number | null }).pending_kill_at;
   expect(pending()).toBeGreaterThan(0);
   retire("pend-1", now);
@@ -61,7 +62,7 @@ test("sweep: pending kill survives a restart", () => {
 test("sweep: the timer path clears the pending kill", () => {
   const a = rt.createAgent({ name: "timer-1", boss: "root", job: "t", goal: "g", by: "test" });
   const killed: string[] = [];
-  fin.cleanup(rt.byName("timer-1")!, { table: () => [], panePids: () => [], portPids: () => [], signal: () => {}, alive: () => false, later: (fn) => fn(), killSession: (s) => { killed.push(s); } }, 1);
+  fin.cleanup(rt.byName("timer-1")!, NONE, { table: () => [], panePids: () => [], portPids: () => [], signal: () => {}, alive: () => false, later: (fn) => fn(), killSession: (s) => { killed.push(s); } }, 1);
   expect(killed).toEqual(["agentnet-timer-1"]);
   expect((db().query("SELECT pending_kill_at FROM agents WHERE id = ?").get(a.id) as { pending_kill_at: number | null }).pending_kill_at).toBeNull();
 });
@@ -69,7 +70,7 @@ test("sweep: the timer path clears the pending kill", () => {
 test("sweep: restart inside the grace window still kills after the remaining time", () => {
   const now = Date.now();
   const a = rt.createAgent({ name: "quick-1", boss: "root", job: "t", goal: "g", by: "test" });
-  fin.cleanup(rt.byName("quick-1")!, { table: () => [], panePids: () => [], portPids: () => [], signal: () => {}, alive: () => false, later: () => {}, killSession: () => {} }, 1);
+  fin.cleanup(rt.byName("quick-1")!, NONE, { table: () => [], panePids: () => [], portPids: () => [], signal: () => {}, alive: () => false, later: () => {}, killSession: () => {} }, 1);
   retire("quick-1", now - 3_000); // the server restarts 3 s after the retire: finish.ts's timer is gone
   const timers: { fn: () => void; ms: number }[] = [];
   let clock = now;

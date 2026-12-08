@@ -2,7 +2,8 @@
 // in family order, three parts (input, output, cache), a period total with its change, a switch between cost, tokens and
 // requests. Figures come from the usage feed's `models` block (src/net/usage.ts); nothing here prices or estimates.
 import type { ModelUse, ModelWindow } from "../../net";
-import { modelName, tokensText, usd } from "./usage";
+import { modelName } from "../../crewTree";
+import { tokensText, usd } from "./usage";
 
 export type Measure = "cost" | "tokens" | "requests";
 export const MEASURES: readonly (readonly [Measure, string])[] = [["cost", "Cost"], ["tokens", "Tokens"], ["requests", "Requests"]];
@@ -15,6 +16,7 @@ export interface Part { name: string; value: number; tone: string }
 export interface Col { key: string; label: string; title: string; hue: string; old: boolean; fold: string[] | null; parts: Part[]; value: number; share: number; models: ModelUse[] }
 export interface Breakdown { total: number; cols: Col[]; parts: string[]; axis: number[] }
 
+const nameOf = (m: string) => modelName(m)?.text ?? "–";
 const famOf = (m: string) => FAMILIES.find((f) => m.toLowerCase().includes(f)) ?? null;
 /** "claude-opus-5-5" -> [5, 5]: a newer version sorts first in its family. */
 const ver = (m: string) => (/(\d+)-(\d+)(?:-\d{8})?$/.exec(m) ?? /(\d+)(?:-\d{8})?$/.exec(m))?.slice(1).map(Number) ?? [0];
@@ -59,8 +61,8 @@ export function breakdown(w: ModelWindow | null | undefined, measure: Measure): 
   for (const m of models) { const f = famOf(m.model); if (f && !newest.has(f)) newest.set(f, m.model); }
   const cols: Col[] = models.filter((m) => keep.has(m.model)).map((m) => {
     const f = famOf(m.model), parts = partsOf(m, measure);
-    const label = modelName(m.model);
-    return { key: m.model, label, title: label.charAt(0).toUpperCase() + label.slice(1), hue: f ?? "more", old: !!f && newest.get(f) !== m.model, fold: null, parts, value: 0, share: 0, models: [m] };
+    const label = nameOf(m.model);
+    return { key: m.model, label, title: label, hue: f ?? "more", old: !!f && newest.get(f) !== m.model, fold: null, parts, value: 0, share: 0, models: [m] };
   });
   const rest = models.filter((m) => !keep.has(m.model));
   if (rest.length) {
@@ -111,6 +113,6 @@ export function partTip(c: Col, i: number, b: Breakdown, measure: Measure, perio
 }
 /** The hover on the fold: each folded model with its figure, and the fold's share of the period. */
 export function foldTip(c: Col, b: Breakdown, measure: Measure, period: string) {
-  const each = c.models.map((m) => `${modelName(m.model)} ${valueText(measure === "cost" ? cents(sum(partsOf(m, "cost"))) : sum(partsOf(m, measure)), measure)}`).join(" · ");
+  const each = c.models.map((m) => `${nameOf(m.model)} ${valueText(measure === "cost" ? cents(sum(partsOf(m, "cost"))) : sum(partsOf(m, measure)), measure)}`).join(" · ");
   return { head: c.title, value: valueText(c.value, measure), share: `${each} · ${(b.total ? (c.value / b.total) * 100 : 0).toFixed(1)}% of ${period}`, foot: "" };
 }

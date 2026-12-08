@@ -37,10 +37,16 @@ const trackedOpen = (id: number): boolean => {
   const r = db().query("SELECT kind, status FROM works WHERE id = ? AND merged_into IS NULL").get(id) as { kind: string; status: string } | null;
   return !!r && r.kind === "tracked" && r.status !== "done" && r.status !== "closed";
 };
-/** The work a new job names: `work` given on the call, else a brief line `Work: W42`. Only a tracked work that is not done. */
+/** The work a new job names: `work` given on the call, a brief line `Work: W42`, or a brief line `Work: G42` (the open tracked work
+ *  bound to goal G42, newest first). Only a tracked work that is not done. */
 export function citedWork(brief: string, explicit: unknown): number | null {
   const n = Number(explicit) || Number(/^\s*work:\s*W?(\d+)\b/im.exec(brief)?.[1] ?? NaN);
-  return Number.isInteger(n) && n > 0 && trackedOpen(n) ? n : null;
+  if (Number.isInteger(n) && n > 0) return trackedOpen(n) ? n : null;
+  const g = Number(/^\s*work:\s*G(\d+)\b/im.exec(brief)?.[1] ?? NaN);
+  if (!Number.isInteger(g) || g <= 0) return null;
+  ensureSchema();
+  const r = db().query("SELECT id FROM works WHERE goal_id = ? AND kind = 'tracked' AND merged_into IS NULL AND status NOT IN ('done', 'closed') ORDER BY id DESC LIMIT 1").get(g) as { id: number } | null;
+  return r?.id ?? null;
 }
 /** Records that this job works on the work, and links it to the work's goal (one id, work-id spec 2.2: every work_jobs row is in
  *  owner_links). False when the job already works on the work. */
@@ -67,6 +73,13 @@ export function joinOpenedJob(agentId: string, brief: string, explicit: unknown,
   const ws = boss && bj ? worksOfJob(boss.id, bj.id) : [];
   for (const w of ws) joinJob(w, agentId, s.name, job.id, "inherited", now);
   return ws.length ? `joined work ${ws.map((w) => "W" + w).join(", ")} (inherited from ${by})` : null;
+}
+/** The tracked work, not done or closed, that the agent's open job already works on (the first joined), else null: a job tracks one open work at a time. */
+export function trackedOfJob(agentId: string): number | null {
+  ensureSchema();
+  const s = get(agentId), j = s ? openJob(s) : null;
+  if (!j) return null;
+  return (db().query("SELECT w.id FROM work_jobs j JOIN works w ON w.id = j.work_id WHERE j.agent_id = ? AND j.job_id = ? AND w.kind = 'tracked' AND w.merged_into IS NULL AND w.status NOT IN ('done', 'closed') ORDER BY j.at, j.rowid LIMIT 1").get(agentId, j.id) as { id: number } | null)?.id ?? null;
 }
 /** `work_draft track`: the tracker's own open job joins the work, when it has one. */
 export function joinTracker(workId: number, agentId: string, now = Date.now()): boolean {

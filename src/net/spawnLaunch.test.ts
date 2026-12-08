@@ -1,8 +1,9 @@
 // The spawn tool starts the agent (docs/plans/agent-capability-discovery.md 2.6): the server runs the launcher, root only.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fakeServer, json } from "../../test/fake";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-launch-"));
 const { Database } = await import("bun:sqlite");
@@ -25,9 +26,30 @@ describe("launchArgs", () => {
     expect(launchArgs({ name: "web-dev-1", job: "ui", goal: "the page passes the gate", project: "/p", permissionMode: "plan", brief: "/b.md", max_steps: 9 }))
       .toEqual(["web-dev-1", "--no-wait", "--project", "/p", "--job", "ui", "--goal", "the page passes the gate", "--brief", "/b.md", "--max-steps", "9", "--permission-mode", "plan"]);
     expect(launchArgs({ role: "backend", goal: "x" }).slice(0, 2)).toEqual(["@backend", "--no-wait"]);
+    expect(launchArgs({ name: "qa-1", unlike: "web-dev-1" })).toEqual(["qa-1", "--no-wait", "--unlike", "web-dev-1"]);
   });
 });
+describe("a role with a name", () => {
+  test("launchArgs and spawn-agent.sh send both to the plan; the name stays", async () => {
+    const t = mkdtempSync(join(tmpdir(), "an-role-")), bin = join(t, "bin"), repo = resolve(import.meta.dir, "..", ".."); mkdirSync(bin);
+    for (const n of ["tmux", "claude"]) { writeFileSync(join(bin, n), "#!/bin/sh\n"); chmodSync(join(bin, n), 0o755); }
+    const s = fakeServer({ "POST /api/v1/agentnet/spawn": () => json({ token_file: join(t, "t.token"), agent: "backend-1#1", state: "starting" }, 201) });
+    try {
+      const argv = launchArgs({ name: "backend-1", role: "verifier", job: "J" });
+      const env = { PATH: `${bin}:${process.env.PATH}`, HOME: t, AGENTNET_HOME: join(t, "data"), ARSENAL_DIR: t, TMPDIR: t, AGENTNET_URL: `${s.url}/api/v1/agentnet` };
+      const p = Bun.spawn([join(repo, "scripts", "spawn-agent.sh"), ...argv, "--project", repo, "--print-boot"], { env, cwd: repo, stdout: "pipe", stderr: "pipe" });
+      expect([await p.exited, await new Response(p.stderr).text()]).toEqual([0, expect.any(String)]);
+      expect(s.calls.find((c) => c.method === "POST")?.body).toMatchObject({ name: "backend-1", role: "verifier" });
+    } finally { s.stop(); }
+  }, 30_000);
+});
 describe("spawn with launch", () => {
+  test("unlike reaches the planner from the tool body: an unknown agent is refused before the launcher runs", async () => {
+    let ran = false; rt._setLauncher(async () => { ran = true; return { ok: true, output: "" }; });
+    const r = await spawn("root", { name: "qa-9", job: "j", goal: "a goal that is long enough", unlike: "nobody", launch: true });
+    expect(r.status).toBe(422); expect(JSON.stringify(await r.json())).toContain("no agent named nobody"); expect(ran).toBe(false);
+    rt._setLauncher(undefined);
+  });
   test("root: the launcher runs with the spawn fields and its answer comes back; nothing else registers the agent here", async () => {
     const calls: string[][] = [];
     rt._setLauncher(async (argv) => { calls.push(argv); return { ok: true, output: "agentnet-web-dev-1 started" }; });

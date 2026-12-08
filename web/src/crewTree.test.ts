@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildCrew, crewState, modelName, modelShort, flatCount } from "./crewTree";
+import { readFileSync } from "node:fs";
+import { buildCrew, crewState, modelName, flatCount, splitCrew } from "./crewTree";
 import type { AgentRow } from "./net";
 
 const row = (name: string, boss: string | null, o: Partial<AgentRow> = {}) => ({ id: name, name, boss, life: "live", state: "idle", ...o }) as unknown as AgentRow;
@@ -26,7 +27,6 @@ test("state and model names", () => {
   expect(crewState(row("a", null, { state: "working" }))).toBe("working");
   expect(crewState(row("a", null, { life: "gone" }))).toBe("done");
   expect(crewState(row("a", null, { reported: { blockedOn: "x" } as AgentRow["reported"] }))).toBe("blocked");
-  expect(modelShort("claude-sonnet-5-5")).toBe("sonnet"); expect(modelShort(null)).toBeNull();
 });
 test("retired member (no row) keeps its last known boss", () => {
   const t = buildCrew(["lead", "a", "w"], "lead", (n) => (n === "w" ? null : of(n)), { w: "a" });
@@ -39,6 +39,13 @@ test("modelName: a versioned Anthropic model shows family and version, with the 
   expect(modelName("claude-haiku-5-5")).toEqual({ text: "Haiku 5.5", anthropic: true });
 });
 
+test("modelName: fable is a family, a trailing date is not a version", () => {
+  expect(modelName("claude-fable-5-2")).toEqual({ text: "Fable 5.2", anthropic: true });
+  expect(modelName("claude-haiku-4-5-20251001")).toEqual({ text: "Haiku 4.5", anthropic: true });
+  expect(modelName("claude-haiku-4-5-20251001[1m]")).toEqual({ text: "Haiku 4.5", anthropic: true });
+  expect(modelName("fable")).toEqual({ text: "Fable", anthropic: true });
+});
+
 test("modelName: an alias shows the family only, no invented number", () => {
   expect(modelName("sonnet")).toEqual({ text: "Sonnet", anthropic: true });
   expect(modelName("opus")).toEqual({ text: "Opus", anthropic: true });
@@ -49,4 +56,22 @@ test("modelName: the context suffix is dropped, a non-Anthropic model has no log
   expect(modelName("gpt-5")).toEqual({ text: "gpt-5", anthropic: false });
   expect(modelName("")).toBeNull();
   expect(modelName(null)).toBeNull();
+});
+
+test("splitCrew: live reports of a retired boss move up, so every live person stays in the tree", () => {
+  const { live, off } = splitCrew(buildCrew(["lead", "a", "b"], "lead", (n) => (n === "a" ? null : of(n)), { a: "lead" }));
+  expect(live.map((n) => n.name)).toEqual(["lead"]);
+  expect(live[0]!.kids.map((n) => n.name)).toEqual(["b"]);
+  expect(off.map((n) => n.name)).toEqual(["a"]);
+});
+
+test("one tree component draws the connector lines; People and Plans have no copy", () => {
+  const src = (f: string) => readFileSync(new URL(`./components/${f}`, import.meta.url), "utf8");
+  for (const f of ["AgentnetCrewRows.vue", "AgentnetTeamPanel.vue"]) {
+    expect(src(f)).toContain("<TreeList");
+    expect(src(f)).not.toContain("li.sub::before");
+  }
+  // a line down to the next sibling, and an elbow that reaches up over the row gap to the boss
+  expect(src("TreeList.vue")).toContain("li:not(:last-child)::after");
+  expect(src("TreeList.vue")).toContain("top:calc(-1 * var(--tl-gap))");
 });

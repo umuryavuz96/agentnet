@@ -14,13 +14,14 @@ describe("toLegacy", () => {
       const l = toLegacy(sample(p));
       expect(l, p).not.toBeNull();
       const bare = l!.replace(/^\/api\/v1/, "");
-      const panel = /^\/(agentnet\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|avatar|hooks-live|summary|windows\/close-all|agents\/[a-z0-9-]+\/(score|tasks|message|open|close|schedules|stop|despawn|run-schedule|prompt|send-now|cancel|feed|image|file|ref|history|mcp|permission|answer|reload|restart))|agentnet-panel\/(works.*|reviews.*|refs.*|projects\/sources|teams.*|checks(\/\d+\/resolve)?|goals(\/usage|\/\d+\/(missing|heart))?|items\/\d+\/mark|lines(\/.*)?)|trails\/(search|stats)|bgjobs(\/[A-Za-z0-9._-]+(\/file)?)?|arsenal(\/(agent|roles))?|brains(\/import)?|library(\/prompts(\/\d+(\/use)?)?|\/sources)?|agent-routing|usage\/stop-lines|agent-compact|agent-thinking|evals\/summary|agent-hooks(\/.*)?|agent-update(\/.*)?|agent-director(\/(start|move|restart|pick-folder|reset|answer))?|agent-setup(\/install)?|agent-adopt(\/(scan|cancel|plan|apply|rollback|clean))?|agent-import(\/(proposal|scan|cancel|decide|preview|apply|rollback|stream))?|accounts(\/[a-z0-9-]+)?|pair\/(requests|approve|deny|devices(\/[A-Za-z0-9_-]+)?))$/.test(bare);
+      const panel = /^\/(agentnet\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|link-sites|avatar|hooks-live|summary|windows\/close-all|commits\/[^/]+|work-commits\/[^/]+|agents\/[a-z0-9-]+\/(score|tasks|message|open|close|schedules|stop|resume|despawn|run-schedule|prompt|send-now|cancel|feed|image|file|ref|history|mcp|permission|answer|reload|restart))|agentnet-panel\/(works.*|reviews.*|refs.*|projects\/sources|teams.*|checks(\/\d+\/resolve)?|goals(\/usage|\/\d+\/(missing|heart))?|items\/\d+\/mark|lines(\/.*)?)|trails\/(search|stats)|bgjobs(\/[A-Za-z0-9._-]+(\/file)?)?|arsenal(\/(agent|roles))?|brains(\/import)?|library(\/prompts(\/\d+(\/use)?)?|\/sources)?|agent-routing|usage\/stop-lines|agent-compact|agent-thinking|evals\/summary|agent-hooks(\/.*)?|agent-update(\/.*)?|agent-director(\/(start|move|restart|pick-folder|reset|answer))?|agent-setup(\/install)?|agent-adopt(\/(scan|cancel|plan|apply|rollback|clean))?|agent-import(\/(proposal|scan|cancel|decide|preview|apply|rollback|stream))?|accounts(\/[a-z0-9-]+)?|pair\/(requests|approve|deny|devices(\/[A-Za-z0-9_-]+)?))$/.test(bare);
       expect(agentPath(l!) || panel, `${p} -> ${l}`).toBe(true);
     }
   });
   test("sidekick routes map to the panel and agent prefixes", async () => {
     const { isPanelWrite } = await import("../src/net/mount");
     expect(toLegacy("/v1/panel/works")).toBe("/api/v1/agentnet-panel/works");
+    expect(toLegacy("/v1/panel/works/12/pictures/offers")).toBe("/api/v1/agentnet-panel/works/12/pictures/offers");
     expect(toLegacy("/v1/panel/works/12/pictures/3/boxes/3:4/match")).toBe("/api/v1/agentnet-panel/works/12/pictures/3/boxes/3:4/match");
     expect(toLegacy("/v1/panel/works/suggestions/5/undo")).toBe("/api/v1/agentnet-panel/works/suggestions/5/undo");
     expect(toLegacy("/v1/panel/works/12/../x")).toBeNull();

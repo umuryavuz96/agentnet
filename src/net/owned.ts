@@ -4,10 +4,13 @@
 // entry of its kind in OWNED_KINDS: a clean worktree whose branch is merged (or deleted) is removed, an unmerged or dirty one older
 // than 7 days is listed once to root and never removed; a scratchpad is removed 3 days after its agent is gone. Nothing is removed
 // while a process holds a file in it. Every git call, file listing and delete goes through `OwnedDeps`, so tests never touch real ones.
+import { held } from "../core/slowLog";
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { db, schema } from "../core/db";
+import { runLater } from "../core/run";
 import { logEvent } from "../core/logger";
+import { ownsRow } from "./owns";
 
 schema(`CREATE TABLE IF NOT EXISTS owned (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL,
@@ -16,6 +19,8 @@ schema(`CREATE TABLE IF NOT EXISTS owned (
 
 export interface OwnedRow { id: number; agent_id: string; agent: string; kind: OwnedKind; path: string; repo: string | null; branch: string | null; recorded_at: number; gone_at: number; removed_at: number | null; listed_at: number | null; note: string | null }
 export type Git = (args: string[], cwd: string) => string | null;
+/** A git that may answer later: the finishing report waits for it off the loop. */
+export type GitLater = (args: string[], cwd: string) => string | null | Promise<string | null>;
 export interface OwnedDeps {
   git: Git;
   /** Paths some process holds open (files and cwds), read once per gc run. */
@@ -33,6 +38,7 @@ export const LIST_UNMERGED_AFTER_MS = 7 * DAY_MS;
 export const SCRATCH_KEEP_MS = 3 * DAY_MS;
 
 export const gitRun: Git = (args, cwd) => { try { const p = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "ignore" }); return p.exitCode === 0 ? new TextDecoder().decode(p.stdout) : null; } catch { return null; } };
+export const gitLater: GitLater = async (args, cwd) => { const r = await runLater(["git", "-C", cwd, ...args]); return r.code === 0 ? r.out : null; };
 const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
 /** Claude Code's per-user temp root: <tmp>/claude-<uid>, where scratchpads live as <root>/<project slug>/<session>/. */
 export const claudeTmpRoot = (env = process.env) => env.AGENTNET_CLAUDE_TMP ?? join(real("/tmp"), `claude-${process.getuid?.() ?? 0}`);
@@ -49,9 +55,9 @@ export function linkedWorktree(p: string, git: Git): { repo: string; branch: str
   return { repo: dirname(abs(common)), branch: head && head !== "HEAD" ? head : null };
 }
 /** Linked worktrees of `project`'s repo made at or after `since` (their folder's birth time). */
-export function worktreesAfter(project: string | null, since: number, git: Git): string[] {
+export async function worktreesAfter(project: string | null, since: number, git: GitLater): Promise<string[]> {
   if (!project) return [];
-  const paths = (git(["worktree", "list", "--porcelain"], project) ?? "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).slice(1);
+  const paths = (await git(["worktree", "list", "--porcelain"], project) ?? "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).slice(1);
   return paths.filter((p) => { try { const st = statSync(p); return (st.birthtimeMs || st.ctimeMs) >= since; } catch { return false; } });
 }
 
@@ -116,7 +122,7 @@ export function gcOwned(d: OwnedDeps, now = Date.now(), dry = false): GcResult {
   const write = (sql: string, params: (string | number)[]) => { if (!dry) db().run(sql, params); };
   let open: string[] | null = null;
   for (const r of rows) {
-    const k = OWNED_KINDS[r.kind]; if (!k) { res.kept++; continue; }
+    const k = OWNED_KINDS[r.kind]; if (!k || !ownsRow(r.agent_id)) { res.kept++; continue; } // a copy must not remove real worktrees or scratchpads
     const v = k.decide(r, d, now);
     if ("gone" in v) { write("UPDATE owned SET removed_at = ?, note = ? WHERE id = ?", [now, "already gone", r.id]); continue; }
     if ("keep" in v) { res.kept++; continue; }
@@ -131,25 +137,23 @@ export function gcOwned(d: OwnedDeps, now = Date.now(), dry = false): GcResult {
   return res;
 }
 
-/** The real machine: lsof for open paths, rm -rf for folders, the store for live sessions. Under `bun test` it holds every path open. */
-export function realOwnedDeps(liveSessions: () => Set<string>, underTest: () => boolean): OwnedDeps {
-  return {
-    git: gitRun,
-    openPaths() {
-      if (underTest()) return ["/"];
-      try { const p = Bun.spawnSync(["lsof", "-n", "-F", "n"], { stderr: "ignore" }); return new TextDecoder().decode(p.stdout).split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1)); }
-      catch { return ["/"]; } // lsof missing: treat everything as held
-    },
-    rm: (p) => rmSync(p, { recursive: true, force: true }),
-    liveSessions,
-  };
+/** Every path some process holds, by lsof, with nothing held on the loop (a whole-machine lsof takes over 100 ms). */
+export async function openPathsNow(underTest: () => boolean): Promise<string[]> {
+  if (underTest()) return ["/"];
+  const r = await runLater(["lsof", "-n", "-F", "n"]);
+  if (r.code === 127) return ["/"]; // lsof missing: treat everything as held
+  return r.out.split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1));
+}
+/** The real machine: the open paths read before the run, rm -rf for folders, the store for live sessions. */
+export function realOwnedDeps(liveSessions: () => Set<string>, open: string[]): OwnedDeps {
+  return { git: gitRun, openPaths: () => open, rm: (p) => rmSync(p, { recursive: true, force: true }), liveSessions };
 }
 
 /** One gc run on the real machine; a worktree listed for the first time is told to root once (`tell`). */
 export async function runOwnedGc(now = Date.now(), dry = false): Promise<GcResult> {
   const { all } = await import("./store"), { underTest } = await import("./windows");
   const live = () => new Set(all().filter((s) => s.life !== "gone" && s.life !== "failed" && s.session).map((s) => s.session!));
-  const res = gcOwned(realOwnedDeps(live, underTest), now, dry);
+  const res = gcOwned(realOwnedDeps(live, await openPathsNow(underTest)), now, dry);
   const fresh = res.listed.filter((l) => l.first);
   if (fresh.length && !dry) {
     const { toRoot } = await import("./finish");
@@ -161,6 +165,6 @@ let gcTimer: ReturnType<typeof setInterval> | null = null;
 /** Every 6 hours, first run 2 minutes after start. AGENTNET_GC=0 turns it off. */
 export function startOwnedGc() {
   if (gcTimer || process.env.AGENTNET_GC === "0") return;
-  const tick = () => { runOwnedGc().catch((e) => logEvent("warn", "owned gc failed", { error: String(e) })); };
+  const tick = () => { held("tick owned-gc", () => runOwnedGc()).catch((e) => logEvent("warn", "owned gc failed", { error: String(e) })); };
   setTimeout(tick, 120_000).unref?.(); gcTimer = setInterval(tick, 6 * 3600_000); gcTimer.unref?.();
 }

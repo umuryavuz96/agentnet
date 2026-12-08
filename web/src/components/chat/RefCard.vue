@@ -69,7 +69,11 @@ const paths = (name: "git-branch" | "git-commit-horizontal") => iconPaths(name);
         <template v-if="card.link">
           <p v-if="card.link.title" class="rfc-t">{{ card.link.title }}</p>
           <div v-if="card.link.rows.length" class="rfc-k">
-            <template v-for="[label, value, who] in card.link.rows" :key="label"><span>{{ label }}</span><span><span v-if="who" class="cx-av" role="img" :aria-label="value" :title="value"><img v-if="who.picture" :src="avatarSrc(who.picture)" alt="" decoding="async" /><template v-else>{{ initials(value) }}</template></span><AgentChip v-if="isAgent(value)" :name="value" flat /><template v-else>{{ value }}</template></span></template>
+            <template v-for="[label, value, who] in card.link.rows" :key="label"><span>{{ label }}</span><span><span v-if="who" class="cx-av" data-own-radius role="img" :aria-label="value" :title="value"><img v-if="who.picture" :src="avatarSrc(who.picture)" alt="" decoding="async" /><template v-else>{{ initials(value) }}</template></span><AgentChip v-if="isAgent(value)" :name="value" flat /><template v-else>{{ value }}</template></span></template>
+          </div>
+          <div v-if="card.link.comment" class="rfc-c">
+            <span>Last comment{{ card.link.comment.by ? ` · ${card.link.comment.by}` : "" }}</span>
+            <p>{{ card.link.comment.text }}</p>
           </div>
           <p v-if="card.link.line" class="rfc-m">{{ card.link.line }}</p>
         </template>
@@ -141,6 +145,8 @@ const paths = (name: "git-branch" | "git-commit-horizontal") => iconPaths(name);
 .rfc-k > span:nth-child(odd){color:var(--muted)}
 .rfc-k > span:nth-child(even){display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;overflow-wrap:anywhere}
 .rfc-k :deep(.agc),.rfc-k .cx-chip,.rfc-h .cx-chip{margin:0;top:0}
+.rfc-c{display:flex;flex-direction:column;gap:3px;padding-top:9px;border-top:.75px solid var(--glass-b);font-size:12.5px}
+.rfc-c > span{color:var(--muted)}
 .rfc-load{margin-top:2px}
 .rfc-enter-active{transition:opacity .18s cubic-bezier(.2,.8,.2,1),transform .18s cubic-bezier(.2,.8,.2,1)}
 .rfc-leave-active{transition:opacity .12s ease,transform .12s ease;pointer-events:none}

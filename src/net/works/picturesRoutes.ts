@@ -2,12 +2,14 @@
 // GET    /agentnet-panel/works/:id/pictures                 the Frames level: frames with counts, no boxes
 // POST   /agentnet-panel/works/:id/pictures                 an image body: a pasted screenshot, marked by the vision call;
 //                                                           JSON {track: [pid], state}: the owner tracks, suggests back or removes frames
+// GET    /agentnet-panel/works/:id/pictures/offers          the Add frames sheet: every known frame with its group and why
 // GET    /agentnet-panel/works/:id/pictures/:pid            the Frame level: one frame with its boxes and what changed
 // GET    /agentnet-panel/works/:id/pictures/:pid/image      ?version (required) &width (168 or 528) or the full picture
 // POST   /agentnet-panel/works/:id/pictures/:pid/compare    job 3: read the frame again from its source; answers the frame
 // POST   /agentnet-panel/works/:id/pictures/:pid/mark       "Mark again": a new vision marking; the owner's boxes stay
 // POST   /agentnet-panel/works/:id/pictures/:pid/boxes      the owner adds a box {x, y, w, h, name?, kind?}
 // PATCH  /agentnet-panel/works/:id/pictures/:pid/boxes/:key the owner moves, resizes, confirms ("right") or leaves out a box
+// POST   /agentnet-panel/works/:id/pictures/:pid/capture    "Capture the app screen": asks the attached agent; 409 when none
 // PUT    .../boxes/:key/match                               job 4
 import type { Hono } from "hono";
 import { randomBytes } from "node:crypto";
@@ -17,11 +19,11 @@ import { IMAGE_MAX, sniff } from "../chatImages";
 import { SOURCES, sourceIO, sourcesFor } from "../sources/index";
 import type { BoxKind, DesignNode, OwnerPatch } from "./boxes";
 import { BOX_KINDS } from "./boxes";
-import { noteFrames } from "./designNotes";
+import { askCapture, attachedAgent, noteFrames } from "./designNotes";
 import { markingEnds, markingStarts } from "./marking";
 import { emitWork } from "./status";
 import {
-  addOwnerBox, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, overview, pictureById, pictureNote, putVersion, setMembership, versionOf, type Membership,
+  addOwnerBox, compareFrame, editBox, frameView, imageFile, latestVersion, markAgain, noteRead, offersOf, overview, pictureById, pictureNote, putVersion, setMembership, unmarkedFrames, versionOf, type Membership,
 } from "./pictures";
 import { workById } from "./store";
 import { markPicture } from "./vision";
@@ -56,15 +58,29 @@ export async function recheck(workId: number, pid: number, now = Date.now()): Pr
 }
 
 const flights = new Set<Promise<unknown>>();
+const track = (p: Promise<unknown>) => { const done = () => { flights.delete(p); }; flights.add(p); p.then(done, done); };
 /** Resolves when no marking call is in flight (tests, and a clean stop). */
 export const idleMarking = async () => { while (flights.size) await Promise.all([...flights]); };
+
+/** At boot: marks every frame a restart left unmarked, one call after the other, in the background. Each queued frame reads
+ *  "marking" from now on. Answers how many frames it queued. */
+export function resumeMarking(): number {
+  const queue = unmarkedFrames();
+  for (const f of queue) markingStarts(f.pid);
+  track((async () => {
+    for (const f of queue) {
+      markingEnds(f.pid, true); // the queue's hold ends; markVision takes its own before any await
+      await markVision(f.workId, f.pid).catch(() => false); // one broken frame does not stop the rest
+    }
+  })());
+  return queue.length;
+}
 
 /** Marks a picture from its pixels (no tree) and stores the boxes; the owner's boxes stay. The frame says "marking" until this ends;
  *  the agents attached to the work then get one design-change message (marked, or failed). */
 export function markVision(workId: number, pid: number): Promise<boolean> {
-  const p = runMark(workId, pid), done = () => { flights.delete(p); };
-  flights.add(p);
-  p.then(done, done);
+  const p = runMark(workId, pid);
+  track(p);
   return p;
 }
 async function runMark(workId: number, pid: number): Promise<boolean> {
@@ -79,6 +95,9 @@ async function runMark(workId: number, pid: number): Promise<boolean> {
   return !!boxes;
 }
 
+/** What the Frame level reads. `captureBy` is the agent a "Capture the app screen" would ask. */
+const panelFrame = (workId: number, pid: number) => ({ ...frameView(workId, pid, { shown: true }), captureBy: attachedAgent(workId), note: pictureNote(workId) });
+
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 export function picturesRoutes(api: Hono<Env>) {
@@ -90,6 +109,12 @@ export function picturesRoutes(api: Hono<Env>) {
     const w = work(c);
     if (!w) return problem(c, 404, "Not Found", "agentnet: no such work");
     return c.json({ ...overview(w.id), note: pictureNote(w.id) });
+  });
+
+  api.get(`${P}/offers`, (c) => {
+    const w = work(c);
+    if (!w) return problem(c, 404, "Not Found", "agentnet: no such work");
+    return c.json({ offers: offersOf(w.id) });
   });
 
   api.post(P, async (c) => {
@@ -105,7 +130,7 @@ export function picturesRoutes(api: Hono<Env>) {
       changed(w.id);
       noteFrames(w.id, [picture.id], "added");
       void markVision(w.id, picture.id);
-      return c.json(frameView(w.id, picture.id));
+      return c.json(frameView(w.id, picture.id, { shown: true }));
     }
     const b = (await c.req.json().catch(() => ({}))) as { track?: unknown; state?: unknown };
     const state = (["tracked", "suggested", "removed"] as const).find((s) => s === b.state) ?? "tracked";
@@ -120,7 +145,7 @@ export function picturesRoutes(api: Hono<Env>) {
     const p = pic(c);
     if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
     if (Date.now() - (checked.get(p.id) ?? 0) > RECHECK_MS) await recheck(p.workId, p.id);
-    return c.json({ ...frameView(p.workId, p.id), note: pictureNote(p.workId) });
+    return c.json(panelFrame(p.workId, p.id));
   });
 
   api.get(`${P}/:pid{[0-9]+}/image`, (c) => {
@@ -138,7 +163,9 @@ export function picturesRoutes(api: Hono<Env>) {
     const p = pic(c);
     if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
     await recheck(p.workId, p.id);
-    return c.json({ ...frameView(p.workId, p.id), note: pictureNote(p.workId) });
+    compareFrame(p.id);
+    changed(p.workId);
+    return c.json(panelFrame(p.workId, p.id));
   });
 
   api.post(`${P}/:pid{[0-9]+}/mark`, async (c) => {
@@ -146,7 +173,14 @@ export function picturesRoutes(api: Hono<Env>) {
     if (!p) return problem(c, 404, "Not Found", "agentnet: no such picture");
     if (latestVersion(p.id)?.treeFile) return problem(c, 409, "Conflict", "agentnet: this frame has a node tree; its boxes are exact");
     await markVision(p.workId, p.id);
-    return c.json({ ...frameView(p.workId, p.id), note: pictureNote(p.workId) });
+    return c.json(panelFrame(p.workId, p.id));
+  });
+
+  api.post(`${P}/:pid{[0-9]+}/capture`, (c) => {
+    const p = pic(c), n = p ? overview(p.workId).frames.findIndex((f) => f.id === p.id) : -1;
+    if (!p || n < 0) return problem(c, 404, "Not Found", "agentnet: no such picture");
+    const agent = askCapture(p.workId, { number: n + 1, name: p.name });
+    return agent ? c.json({ agent }) : problem(c, 409, "Conflict", "No agent is attached to this work.");
   });
 
   api.post(`${P}/:pid{[0-9]+}/boxes`, async (c) => {

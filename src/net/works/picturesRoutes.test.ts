@@ -8,12 +8,14 @@ import { useDatabase } from "../../core/db";
 import type { Env } from "../../core/http";
 import { setReadDoor } from "../sources/index";
 import { decodePng } from "./png";
-import { setPicturesRoot } from "./pictures";
-import { picturesRoutes, setMarker } from "./picturesRoutes";
+import { boxesOf, offersOf, putVersion, saveFlows, setMembership, setPicturesRoot, versionsOf } from "./pictures";
+import { idleMarking, markVision, picturesRoutes, resumeMarking, setMarker } from "./picturesRoutes";
+import { _resetMarking, markingOf } from "./marking";
 import { fixtureDoor } from "./sourceRead";
 import { designSource } from "../sources/design";
 import { sourceIO } from "../sources/index";
 import { createWork } from "./store";
+import "./drafts"; // registers the work_drafts table: a work head reads it, and this file runs alone too
 
 const FIX = join(import.meta.dir, "../../../test/fixtures/design");
 const root = mkdtempSync(join(tmpdir(), "sk-routes-"));
@@ -27,6 +29,51 @@ const get = (p: string) => app.request(p);
 const send = (p: string, method: string, body: unknown) => app.request(p, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 describe("picture routes", () => {
+  test("boot: a never-marked tracked frame is marked, one call at a time; removed and marked frames get no call", async () => {
+    _resetMarking();
+    const w = createWork("Restart", null);
+    const add = (n: string, state: "tracked" | "removed", vision?: []) => {
+      const { picture } = putVersion({ workId: w.id, source: "screen", sourceId: n, name: n }, { tree: null, image: readFileSync(join(FIX, "SAMPLEFILE/12-1.png")), ...(vision ? { vision } : {}) });
+      setMembership(w.id, picture.id, state, "owner");
+      return picture.id;
+    };
+    const a = add("a", "tracked"), b = add("b", "tracked"), gone = add("gone", "removed"), done = add("done", "tracked", []);
+    let calls = 0, running = 0, most = 0;
+    setMarker(async () => {
+      calls++; most = Math.max(most, ++running);
+      await Bun.sleep(2);
+      running--;
+      return [{ x: 1, y: 1, w: 10, h: 10, kind: "button", name: "Go", confidence: 0.9 }];
+    });
+    expect(resumeMarking()).toBe(2);
+    expect([markingOf(a), markingOf(b), markingOf(gone), markingOf(done)]).toEqual(["marking", "marking", "marked", "marked"]); // a queued frame never reads "marked" with 0 boxes
+    await idleMarking();
+    expect([calls, most]).toEqual([2, 1]);
+    expect([a, b, gone, done].map((id) => boxesOf(id, versionsOf(id)[0]!.id).length)).toEqual([1, 1, 0, 0]);
+    expect([markingOf(a), markingOf(b)]).toEqual(["marked", "marked"]);
+    expect(resumeMarking()).toBe(0);
+  });
+  test("a restart stops a marking call mid-flight: the frame is marked once at boot, and a frame with no boxes never loops", async () => {
+    _resetMarking();
+    const w = createWork("Mid-flight", null);
+    const { picture } = putVersion({ workId: w.id, source: "screen", sourceId: "mid", name: "mid" }, { tree: null, image: readFileSync(join(FIX, "SAMPLEFILE/12-1.png")) });
+    const pid = picture.id;
+    setMembership(w.id, pid, "tracked", "owner");
+    let finishOld!: (v: null) => void;
+    setMarker(() => new Promise<null>((resolve) => { finishOld = resolve; })); // the old call never resolves before the restart
+    void markVision(w.id, pid); // no await: the server does not wait for it
+    _resetMarking(); // the restart: the flight stays in `flights`, the pending call is lost
+    let calls = 0;
+    setMarker(async () => { calls++; return []; }); // a picture with no elements
+    expect(resumeMarking()).toBe(1);
+    for (let i = 0; i < 400 && markingOf(pid) !== "marked"; i++) await Bun.sleep(5); // idleMarking would wait on the old flight
+    expect(calls).toBe(1);
+    expect(markingOf(pid)).toBe("marked");
+    expect(resumeMarking()).toBe(0);
+    finishOld(null); // the old call ends now and must not write boxes
+    await idleMarking();
+    expect(boxesOf(pid, versionsOf(pid)[0]!.id).length).toBe(0);
+  });
   test("unknown work: 404", async () => {
     expect((await get("/agentnet-panel/works/999999/pictures")).status).toBe(404);
   });
@@ -73,5 +120,94 @@ describe("picture routes", () => {
     const pid = o.frames[0]!.id, f = await (await get(`/agentnet-panel/works/${w.id}/pictures/${pid}`)).json() as { boxes: { key: string }[] };
     expect((await send(`/agentnet-panel/works/${w.id}/pictures/${pid}/boxes/${encodeURIComponent(f.boxes[0]!.key)}`, "PATCH", { x: 3 })).status).toBe(409);
     expect((await send(`/agentnet-panel/works/${w.id}/pictures/${pid}/mark`, "POST", {})).status).toBe(409);
+  });
+  test("the overview carries the arrows with the box rect of the newest version; a removed frame takes its arrows", async () => {
+    const w = createWork("Flow", null);
+    for (const node of ["12:1", "12:2"]) await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node } }, sourceIO(designSource), { track: true });
+    const url = `/agentnet-panel/works/${w.id}/pictures`;
+    type O = { frames: { id: number }[]; flows: { from: number; to: number; label: string; box: { key: string; rect: Record<string, number> } | null }[] };
+    let o = await (await get(url)).json() as O;
+    expect(o.flows).toEqual([]);
+    expect((o.frames[0] as unknown as { marks: unknown[] }).marks.length).toBeGreaterThan(5); // the Flow node draws them
+    const [one, two] = o.frames.map((f) => f.id);
+    const box = (await (await get(`${url}/${one}`)).json() as { boxes: { key: string; x: number; y: number; w: number; h: number }[] }).boxes[1]!;
+    saveFlows(w.id, [{ from: one!, to: two!, box: box.key, label: "Tap" }, { from: two!, to: one!, box: null, label: "" }], "agent");
+    o = await (await get(url)).json() as O;
+    expect(o.flows).toEqual([{ from: one!, to: two!, label: "Tap", box: { key: box.key, rect: { x: box.x, y: box.y, w: box.w, h: box.h } } }, { from: two!, to: one!, label: "", box: null }]);
+    o = await (await send(url, "POST", { track: [two], state: "removed" })).json() as O;
+    expect(o.flows).toEqual([]);
+  });
+  test("the frame answer carries this frame's own links: the box, the target's number, name and per cent, or the outside place", async () => {
+    const w = createWork("Goes to", null);
+    for (const node of ["12:1", "12:2"]) await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node } }, sourceIO(designSource), { track: true });
+    const url = `/agentnet-panel/works/${w.id}/pictures`;
+    type L = { box: string | null; to: number | null; number: number | null; name: string; percent: number | null };
+    const o = await (await get(url)).json() as { frames: { id: number; name: string }[] };
+    const [one, two] = o.frames;
+    const frame = async (id: number) => await (await get(`${url}/${id}`)).json() as { boxes: { key: string }[]; links: L[] };
+    expect((await frame(one!.id)).links).toEqual([]);
+    const box = (await frame(one!.id)).boxes[1]!;
+    saveFlows(w.id, [{ from: one!.id, to: two!.id, box: box.key, label: "Tap" }, { from: two!.id, to: one!.id, box: null, label: "" }, { from: one!.id, to: null, toName: "Sign up", box: null, label: "" }], "agent");
+    expect((await frame(one!.id)).links).toEqual([
+      { box: box.key, to: two!.id, number: 2, name: two!.name, percent: null },
+      { box: null, to: null, number: null, name: "Sign up", percent: null },
+    ]);
+    expect((await frame(two!.id)).links).toEqual([{ box: null, to: one!.id, number: 1, name: one!.name, percent: null }]);
+  });
+  test("each mark of a small print carries its state; nothing is compared yet", async () => {
+    const w = createWork("Marks", null);
+    await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node: "12:1" } }, sourceIO(designSource), { track: true });
+    const o = await (await get(`/agentnet-panel/works/${w.id}/pictures`)).json() as { frames: { marks: { state: string }[]; counts: { unchecked: number } }[] };
+    const f = o.frames[0]!;
+    expect(f.marks.map((m) => m.state)).toEqual(Array(f.counts.unchecked).fill("unchecked"));
+  });
+  test("the offers of a work: in this work, linked from a tracked frame, the same page, suggested; each says why", async () => {
+    const w = createWork("Offers", null), png = readFileSync(join(FIX, "SAMPLEFILE/12-1.png"));
+    const page = { id: "0:1", name: "Sign in", order: 0 };
+    const put = (name: string, order: number, onPage = true) => putVersion({ workId: w.id, source: "design", sourceId: `F/${name}`, name, order, ...(onPage ? { page } : {}) }, { tree: null, image: png }).picture.id;
+    const [login, email, code, wrong, dark, signup] = ["Login", "Email", "Code", "Wrong", "Dark", "Signup"].map((n, i) => put(n, i));
+    const lone = put("Lone", 9, false);
+    setMembership(w.id, login!, "tracked", "agent");
+    setMembership(w.id, email!, "tracked", "source");
+    setMembership(w.id, code!, "tracked", "owner");
+    for (const id of [wrong, dark, signup]) setMembership(w.id, id!, "suggested", "source", undefined, "7 frames on this page");
+    setMembership(w.id, lone, "suggested", "source", undefined, "7 frames on this page");
+    // a link from a tracked frame offers its target; a link from an untracked one does not
+    saveFlows(w.id, [{ from: email!, to: wrong!, box: null, label: "" }, { from: dark!, to: signup!, box: null, label: "" }], "agent");
+    const by = (n: string) => offersOf(w.id).find((o) => o.name === n)!;
+    expect(Object.fromEntries(offersOf(w.id).map((o) => [o.name, o.group]))).toEqual({ Login: "in", Email: "in", Code: "in", Wrong: "link", Dark: "page", Signup: "page", Lone: "suggested" });
+    expect(by("Login").why).toMatch(/^\d\d:\d\d$/);
+    expect(by("Code").why).toMatch(/^ticked by you, \d\d:\d\d$/);
+    expect(by("Wrong").why).toBe(`from ${String(by("Email").number).padStart(2, "0")} Email`);
+    expect(by("Dark").why).toBe("page Sign in");
+    expect(by("Lone").why).toBe("7 frames on this page");
+    expect(by("Wrong").number).toBeGreaterThan(0);
+    // a removed frame is offered again, with no number
+    setMembership(w.id, wrong!, "removed", "owner");
+    expect([by("Wrong").group, by("Wrong").state, by("Wrong").number]).toEqual(["link", "removed", undefined]);
+    setMembership(w.id, lone, "removed", "owner");
+    expect([by("Lone").group, by("Lone").why]).toEqual(["suggested", "7 frames on this page"]);
+    // the join time is the first line of the run, not a later repeat
+    const at = by("Login").at;
+    await Bun.sleep(3);
+    setMembership(w.id, login!, "tracked", "agent");
+    expect(by("Login").at).toBe(at);
+    const r = await (await get(`/agentnet-panel/works/${w.id}/pictures/offers`)).json() as { offers: { name: string }[] };
+    expect(r.offers.length).toBe(7);
+    expect((await get("/agentnet-panel/works/999999/pictures/offers")).status).toBe(404);
+  });
+  test("untick then tick keeps the frame's versions and boxes", async () => {
+    const w = createWork("History", null);
+    await designSource.attached!(w.id, { kind: "design-node", source: "design", label: "x", target: { file: "SAMPLEFILE", node: "12:1" } }, sourceIO(designSource), { track: true });
+    const url = `/agentnet-panel/works/${w.id}/pictures`;
+    const pid = offersOf(w.id)[0]!.id, versions = versionsOf(pid), boxes = boxesOf(pid, versions.at(-1)!.id);
+    expect(boxes.length).toBeGreaterThan(5);
+    let o = await (await send(url, "POST", { track: [pid], state: "removed" })).json() as { tracked: number; removed: number };
+    expect([o.tracked, o.removed]).toEqual([0, 1]);
+    expect(offersOf(w.id)[0]!.state).toBe("removed");
+    o = await (await send(url, "POST", { track: [pid], state: "tracked" })).json() as typeof o;
+    expect([o.tracked, o.removed]).toEqual([1, 0]);
+    expect(versionsOf(pid)).toEqual(versions);
+    expect(boxesOf(pid, versions.at(-1)!.id)).toEqual(boxes);
   });
 });

@@ -66,3 +66,14 @@ test("without a transcript Claude Code's figure still shows", () => {
   expect(liveCostSync(T0 + 10_000, st.live(), true)).toBe(0);
   expect(st.get("n#1")!.cost).toBe(1.5);
 });
+
+// G613: the first tick after a restart read every transcript whole (295 MB, 716 ms) in one synchronous step.
+test("a first read of big transcripts is spread over ticks, and sends nothing until a transcript is read whole", () => {
+  const filler = JSON.stringify({ type: "user", text: "y".repeat(1_000_000) }) + "\n";
+  agent("big", call("m1", "claude-sonnet-5-5", U(2, 100, 1000, 5000)) + filler.repeat(40) + call("m2", "claude-sonnet-5-5", U(2, 300, 6000, 800)) + filler);
+  const sent: number[] = [];
+  for (let t = 0; t < 5; t++) { sent.push(liveCostSync(T0 + 10_000 + t * 1_000, st.live())); st.flush(); } // the sweep calls it once a second
+  expect(sent[0]).toBe(0); // 41 MB is more than one tick reads
+  expect(sent.reduce((a, b) => a + b, 0)).toBe(2); // then one cost and one context, from the whole file
+  expect(st.get("big#1")!.context?.tokens).toBe(2 + 300 + 6000 + 800);
+});

@@ -1,0 +1,63 @@
+# Secret scan of scripts/sync-public.sh: it uses this file, from the checkout that runs it, for every tree it copies.
+# Each allowance is one fake test value of one rule in one file, on any line. Never allow a rule or a whole file.
+# Keep targetRules: without it gitleaks 8.30 skips every file that "paths" names, whatever "condition" says.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+targetRules = ["curl-auth-header"]
+condition = "AND"
+paths = ['''^src/net/bgsum\.test\.ts$''']
+regexes = ['''^abcdefghijklmnop1234$''']
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^src/net/bgsum\.test\.ts$''']
+regexes = ['''^abc123def456$''']
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^src/net/blockKind\.test\.ts$''']
+regexes = ['''^sk-abcdef1234567890abcd$''']
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^src/net/feed\.test\.ts$''']
+regexes = [
+  '''^aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY$''',
+  '''^sk-abcdef1234567890abcd$''',
+]
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^src/net/fixtures/feed-session\.jsonl$''']
+regexes = ['''^sk-abcdef1234567890abcd$''']
+
+[[allowlists]]
+targetRules = ["aws-access-token"]
+condition = "AND"
+paths = ['''^src/net/hook-templates\.test\.ts$''']
+regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']
+
+[[allowlists]]
+targetRules = ["private-key"]
+condition = "AND"
+paths = ['''^src/net/jobtail\.test\.ts$''']
+regexes = ['''^-----BEGIN RSA PRIVATE KEY-----\\nMIIEowIBAAKCAQEA\\nshort\+body\\n"\);\n    expect\(f\.read\(\)!\.lines\)\.toEqual\(\["API_TOKEN=•••", "••• private key"\]\);\n    f\.add\("more\\n-----END RSA PRIVATE KEY-----$''']
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^src/net/linkCards\.test\.ts$''']
+regexes = ['''^abcdef123456$''']
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^test/lifecycle-record\.test\.ts$''']
+regexes = ['''^sk-live-0123456789abcdef$''']

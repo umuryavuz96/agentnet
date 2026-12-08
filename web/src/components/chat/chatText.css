@@ -7,14 +7,16 @@
 /* Chips (canvas "Chips" artboard): round for actors and states, square for things, mono for identifiers, colour means
    state. 21 px high, 19 px inside a tool call. The negative block margin keeps a line of text as tall as without a chip. */
 /* [class] puts the shape above a screen's own `button{font:inherit}` rule */
+/* a chip never breaks inside itself: it moves to the next line whole (so a table column is at least as wide as its chips),
+   and one wider than its place ends its words in an ellipsis */
 .cx-chip[class]{box-sizing:border-box;position:relative;top:-1px;display:inline-flex;align-items:center;gap:4px;min-height:21px;max-width:100%;margin:-2px 1px;padding:0 7px 0 5px;border:0;border-radius:6px;
-  vertical-align:middle;font:650 12px/1.25 var(--an-mono);color:var(--chip-ink);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--chip-edge);text-align:left;text-decoration:none;overflow-wrap:anywhere}
-.cx-chip > b{min-width:0;font-weight:inherit}
+  vertical-align:middle;font:650 12px/1.25 var(--an-mono);color:var(--chip-ink);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--chip-edge);text-align:left;text-decoration:none;white-space:nowrap}
+.cx-chip > b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:inherit}
 .cx-chip svg{flex:none;width:13px;height:13px;stroke-width:2.3}
 /* a file's folder and line number step back behind its name */
 .cx-chip b i{font-style:normal;color:var(--chip-dim)}
 /* a page's title and a link's words read as words; ids, keys and numbers stay in the mono face */
-.cx-chip > b.cx-title{font:700 12px/1.25 var(--an-sans);overflow-wrap:break-word}
+.cx-chip > b.cx-title{font:700 12px/1.25 var(--an-sans)}
 .cx-ref:has(> b.cx-title){padding:0 8px 0 6px;border-radius:999px;font:700 12px/1.25 var(--an-sans)}
 /* the words after a link chip's id: one line of 180 px; the chip's card shows them whole */
 .cx-lt{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 12px/1.25 var(--an-sans)}
@@ -24,14 +26,16 @@
 /* in a table a link chip stays one line like everywhere else: its title ends in an ellipsis (the hover card has it whole) */
 .ac-md td .cx-ref{flex-wrap:nowrap;max-width:100%;vertical-align:middle}
 .ac-md td .cx-ref > .cx-lt{min-width:0;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* what an MCP server read: the state and the owner, on a second line when the chip is narrow */
-.cx-ref:has(.cx-st,.cx-own){flex-wrap:wrap}
-.cx-ref:has(.cx-st,.cx-own) > b.cx-title{max-width:calc(100% - 18px)} /* a long title wraps beside its mark, not below it */
-.cx-st{max-width:100%;padding:0 5px;border-radius:6px;font:600 10.5px/1.45 var(--body);color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent)}
-.cx-own{min-width:0;font:500 11px/1.35 var(--body);color:var(--muted);overflow-wrap:anywhere}
+/* a page's title as the name: the same cap, so one long title does not widen its column without end */
+.ac-md td .cx-ref > b.cx-title{max-width:32ch}
+/* what an MCP server read: the state and the owner, on the chip's one line */
+.cx-st{max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0 5px;border-radius:6px;font:600 10.5px/1.45 var(--body);color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent)}
+.cx-own{min-width:0;overflow:hidden;text-overflow:ellipsis;font:500 11px/1.35 var(--body);color:var(--muted)}
 /* words a chip carries beside its name (state, owner): the chip is light in both themes, so they take its own ink */
 .cx-ref .cx-st{color:var(--chip-ink);background:rgba(0,0,0,.1);font-family:var(--an-sans)}
 .cx-ref .cx-own{color:var(--chip-dim);font-family:var(--an-sans)}
+.cx-ref:has(> .cx-st){--an-r:6px;--an-inset:7px} /* the state pill's corner: the same numbers as the work pill below */
+.cx-ref .cx-st{border-radius:var(--an-r-in)}
 /* a work's chip (workChip.ts): its live status, one pill as wide as the widest label so a change never resizes the chip */
 .cx-ref:has(> .cx-ws){--an-r:6px;--an-inset:7px} /* chip radius, and the pill's gap to the chip edge (right padding) */
 .cx-ref .cx-ws{display:inline-block;min-width:var(--ws-ch,9ch);padding:0 6px;border-radius:var(--an-r-in);font:600 10.5px/1.45 var(--an-sans);text-align:center;color:var(--chip-ink);background:rgba(0,0,0,.1);transition:background-color .16s ease,color .16s ease}
@@ -165,13 +169,19 @@ button.agc:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 
 /* Tables (design: Tables): rows breathe, the head is a quiet label, short ref chips sit in their own row over a plain
    title, and a state chip leads its column over a muted line (tableCell.ts makes the .refs, .ttl2 and .sub parts) */
-.ac-md .md-table{border:0;border-radius:14px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 10%,transparent)}
+.ac-md .md-table{border:0;--an-r:14px;border-radius:var(--an-r);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 10%,transparent)}
 .ac-md .md-table table,.ub-table table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.5}
 .ac-md .md-table th,.ub-table th{padding:10px 16px 8px;border-bottom:1px solid color-mix(in srgb,var(--ink) 10%,transparent);background:none;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap}
 .ac-md .md-table td,.ub-table td{padding:12px 16px;border-bottom:0;vertical-align:top;overflow-wrap:break-word}
 .ub-table th,.ub-table td{text-align:left}
 .ub-table td.right{white-space:nowrap}
 .ac-md .md-table tbody tr + tr > td,.ub-table tbody tr + tr > td{border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent)}
+/* a chip in a corner cell is concentric with the table's corner: --an-r is the table radius (.md-table sets it with its radius; .ub-table's radius
+   is in ChatBlock.vue), --an-inset the cell padding. The cell resolves the value, because a chip with a pill sets its own --an-r. */
+.ub-table{--an-r:14px}
+:is(.ac-md .md-table,.ub-table){--an-inset:17px}
+:is(.ac-md .md-table,.ub-table) :is(th,td){--cx-corner:var(--an-r-in)}
+:is(.ac-md .md-table,.ub-table) :is(table > :first-child > tr:first-child,table > :last-child > tr:last-child) > :is(:first-child,:last-child) :is(.cx-chip,.agc){border-radius:var(--cx-corner)}
 :is(.ac-md .md-table,.ub-table) td:first-child:has(> .refs){width:58%}
 :is(.ac-md .md-table,.ub-table) .refs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
 :is(.ac-md .md-table,.ub-table) .refs .cx-chip{top:0;margin:0}

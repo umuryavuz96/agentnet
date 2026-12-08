@@ -18,6 +18,7 @@ import ResultCard from "./chat/ResultCard.vue";
 import TaskCard from "./chat/TaskCard.vue";
 import ToolTile from "./chat/ToolTile.vue";
 import { renderCell, renderMd } from "../md";
+import { vMdFolds } from "../mdFolds";
 import { linkMetaOf, linkVersion } from "../linkStore";
 import type { KeyMap } from "../chatLinks";
 import { isLocalImage, type Block, type StepState, type Tone } from "../chatBlocks";
@@ -67,7 +68,7 @@ const uid = Math.random().toString(36).slice(2, 8);
     <div class="ub-cb">
       <h4 v-if="block.title">{{ block.title }}</h4>
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-      <div v-if="block.body" class="ac-md" v-html="renderMd(block.body, [], keys, links)" />
+      <div v-if="block.body" v-md-folds class="ac-md" v-html="renderMd(block.body, [], keys, links)" />
     </div>
   </section>
 
@@ -117,7 +118,7 @@ const uid = Math.random().toString(36).slice(2, 8);
     <button type="button" class="ub-sh" :aria-expanded="open" :aria-controls="'ub-' + uid" @click="open = !open"><Icon name="chevron-down" :size="16" class="ub-cv" /><span>{{ block.title }}</span></button>
     <div :id="'ub-' + uid" :class="['ub-fold', { open }]" :inert="!open || undefined">
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-      <div><div class="ac-md ub-sb" v-html="renderMd(block.body, [], keys, links)" /></div>
+      <div><div v-md-folds class="ac-md ub-sb" v-html="renderMd(block.body, [], keys, links)" /></div>
     </div>
   </section>
 
@@ -147,11 +148,11 @@ const uid = Math.random().toString(36).slice(2, 8);
   <VideoCard v-else-if="block.type === 'video'" :src="block.src" :caption="block.caption" :from="from" />
 
   <figure v-else-if="block.type === 'image'" class="ub ub-img">
-    <a v-if="imgSrc && !broken" :href="imgSrc + (tries ? `&r=${tries}` : '')" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :aria-label="`Open image: ${block.alt || block.src}`" @click="openPic" @keydown.space.prevent="openPic"><img :src="imgSrc + (tries ? `&r=${tries}` : '')" :alt="block.alt" loading="lazy" decoding="async" @error="broken = true"></a>
+    <a v-if="imgSrc && !broken" :href="imgSrc + (tries ? `&r=${tries}` : '')" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :aria-label="`Open image: ${block.alt || block.src}`" @click="openPic" @keydown.space.prevent="openPic"><img :src="imgSrc + (tries ? `&r=${tries}` : '')" :data-pic="block.src" :data-src="imgSrc + (tries ? `&r=${tries}` : '')" :alt="block.alt" loading="lazy" decoding="async" @error="broken = true"></a>
     <div v-else-if="imgSrc" class="ub-fail"><Icon name="image" :size="20" /><span>This picture did not load.<br><code>{{ block.src }}</code></span><button type="button" data-lift="pill" @click="retry"><Icon name="rotate-ccw" :size="14" />Try again</button></div>
     <p v-else class="ub-miss"><Icon name="image" :size="16" /><span>{{ block.alt || "A picture on the web" }}. The chat does not load pictures from other sites. <a :href="block.src" target="_blank" rel="noopener noreferrer">Open it in a new tab</a></span></p>
     <figcaption v-if="block.caption">{{ block.caption }}</figcaption>
-    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :origin="pf.pic.value.origin" @close="pf.close" />
+    <FocusView v-if="pf.pic.value" :path="pf.pic.value.path" :image-src="pf.pic.value.src" :list="pf.pic.value.list" :at="pf.pic.value.at" :origin="pf.pic.value.origin" @close="pf.close" />
   </figure>
 </template>
 

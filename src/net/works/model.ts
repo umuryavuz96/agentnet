@@ -7,7 +7,7 @@ export type WorkState = "active" | "paused" | "done";
 export type Status = "open" | "waiting" | "edited" | "acting" | "done" | "failed" | "closed";
 /** Who moved a status. */
 export type By = "owner" | "agent" | "service";
-export interface Work { id: number; title: string; state: WorkState; project: string | null; pinned: boolean; createdAt: number; updatedAt: number; doneAt: number | null; mergedInto: number | null }
+export interface Work { id: number; title: string; state: WorkState; project: string | null; pinned: boolean; createdAt: number; updatedAt: number; doneAt: number | null; mergedInto: number | null; /** the goal G<n> this work is (works.goal_id) */ goalId?: number | null }
 /** A known key that joins a chat to a work. Unique on (source, kind, key). */
 export interface Anchor { workId: number; source: string; kind: string; key: string; ref: Ref; at: number }
 export type ItemBy = "extract" | "source" | "owner" | "agent" | "service";
@@ -28,7 +28,7 @@ export interface Suggestion { id: number; agent: string; source: string; kind: s
 
 /** The numbers a chip shows. `percent` is null (not 0) while no frame has been compared. */
 export interface Chip { label: string; questions: number; percent: number | null }
-export interface WorkView { id: number; title: string; state: WorkState; project: string | null; pinned: boolean; updatedAt: number; doneAt: number | null; chip: Chip; chats: { agent: string }[]; tabs: TabInfo[] }
+export interface WorkView { id: number; /** the goal G<n> this work is: one Works row for both */ goalId?: number | null; title: string; state: WorkState; project: string | null; pinned: boolean; updatedAt: number; doneAt: number | null; chip: Chip; chats: { agent: string }[]; tabs: TabInfo[] }
 /** `count` is what the tab shows beside its label ("64%", "2"); `tone` "bad" draws it red (something differs). */
 export interface TabInfo { id: string; label: string; views: string[]; count?: string | null; tone?: "bad" | null; /** rows the tab's data has; the page hides a tab at 0 (absent: no figure, the tab shows) */ rows?: number }
 

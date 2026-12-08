@@ -18,7 +18,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Status.** `set_status` shows what you do now. The owner sees it on your card.
 - **Capabilities.** `capabilities` lists every tool for your role; a deferred tool is loaded with ToolSearch `select:<name>` first.
 - **Line (agents with a line only).** A line is a lineage of agents on the same role. `propose_skill` and `propose_rule` offer a skill or a rule for the next generation.
-- **Processes.** `keep` keeps a server or watcher alive after your done report, which otherwise stops your processes and background jobs.
+- **Processes.** `keep` keeps a server or watcher alive after your done report (a verifier: also its failed report), which otherwise stops your processes and background jobs.
 
 ### Flow 1: owner ask to graded job
 
@@ -66,6 +66,7 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | `@name` (exact agent name) | agent chip with its state | that agent's chat |
 | `` `src/a.ts:47` `` or a path alone on a line | file chip or file card | the file view |
 | full `https://github.com/<owner>/<repo>/pull/<n>` | PR chip with state | the pull request |
+| `:ticket[<tracker> <KEY> <https address if known>]` | ticket chip | the ticket (no link without a known address) |
 | `[ABC-123 Title](https://example.atlassian.net/browse/ABC-123)` | ticket chip | the ticket |
 | `:ref[<12-letter id> words]` | Sidekick reference chip | the work panel at that line |
 | a `ui` block (`card`, `table`, `choices` ...) | the drawn block | `choices` answers come back as the owner's next message |

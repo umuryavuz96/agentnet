@@ -8,7 +8,8 @@ import { join } from "node:path";
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-tabrows-"));
 const { Database } = await import("bun:sqlite");
 const { db, useDatabase } = await import("../../core/db");
-await import("./pictures"); await import("./graph"); await import("./objects"); // each registers its counters
+await import("./pictures"); await import("./graph"); // each registers its counters
+const { objectsAnswer } = await import("./objects");
 const { registerTabRows, tabsFor } = await import("./views");
 const gr = await import("./graph");
 import type { Source } from "../sources/types";
@@ -35,4 +36,5 @@ test("a stored plan gives the Code tab one row; a counter that throws leaves the
   expect(tabsFor([src], 7).find((x) => x.id === "code")!.rows).toBe(1);
   registerTabRows("objects", () => { throw new Error("x"); });
   expect(tabsFor([src], 7).find((x) => x.id === "objects")!.rows).toBeUndefined();
+  registerTabRows("objects", (id) => objectsAnswer(id).screens.length); // the registry is shared by every test file
 });

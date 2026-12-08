@@ -3,7 +3,7 @@
 // lessons, skills); line.json says which version is current. The boot section hands the rules and lessons to a new generation.
 // There is no upgrade gate any more: nothing asks an agent for an upgrade, and nothing writes to line_versions. Only the server
 // writes here; AGENTNET_LINES=1 turns the boot section on (off by default). Nothing here changes model weights: everything happens in context.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
@@ -34,13 +34,26 @@ export const linesDir = (root = ROOT) => join(root, "lines");
 export const lineDir = (line: string, root = ROOT) => { if (!LINE_RE.test(line)) throw new Error(`bad line name: ${line}`); return join(linesDir(root), line); };
 export const selfDir = (line: string, v: number, root = ROOT) => join(lineDir(line, root), "self", `v${v}`);
 const lineFile = (line: string) => join(lineDir(line), "line.json");
+const lineCache = new Map<string, { mtimeMs: number; size: number; json: LineJson | null }>();
+/** A line.json is read and parsed again only when the file changes. The caller gets its own copy. */
 export function readLine(line: string): LineJson | null {
-  try { const j = JSON.parse(readFileSync(lineFile(line), "utf8")) as LineJson; return j && Number.isInteger(j.current) ? j : null; } catch { return null; }
+  let path = "";
+  try {
+    path = lineFile(line);
+    const { mtimeMs, size } = statSync(path);
+    let hit = lineCache.get(path);
+    if (hit?.mtimeMs !== mtimeMs || hit.size !== size) {
+      const j = JSON.parse(readFileSync(path, "utf8")) as LineJson;
+      lineCache.set(path, (hit = { mtimeMs, size, json: j && Number.isInteger(j.current) ? j : null }));
+    }
+    return structuredClone(hit.json);
+  } catch { lineCache.delete(path); return null; }
 }
 export function writeLine(line: string, j: LineJson) {
   const f = lineFile(line); assertInHome(f, "line.json");
   mkdirSync(lineDir(line), { recursive: true, mode: 0o700 });
   writeFileSync(`${f}.tmp`, JSON.stringify(j, null, 2) + "\n", { mode: 0o600 }); renameSync(`${f}.tmp`, f);
+  lineCache.delete(f);
 }
 const put = (f: string, text: string) => { assertInHome(f, "line self"); writeFileSync(f, text, { mode: 0o600 }); };
 const readText = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -209,6 +209,32 @@ describe("GET /feed: job events", () => {
     appendFileSync(f, line({ type: "user", timestamp: new Date().toISOString(), message: { content: note("live1", "completed", "(exit code 0)") } }));
     expect(await s.until(() => s.jobs().some((j) => j.state === "done" && j.exit === 0))).toBe(true);
     await s.close();
+  });
+  test("the job events come before the reset, so a page that loads has its pins already", async () => {
+    run("early", put("early", "one\n"));
+    const s = await open();
+    expect(await s.until(() => s.text().includes("event: reset") && s.jobs().length > 0)).toBe(true);
+    expect(s.text().indexOf("event: job\n")).toBeLessThan(s.text().indexOf("event: reset\n"));
+    await s.close();
+  });
+  test("a slow look does not hold back the reset, runs alone, and its job events still arrive", async () => {
+    run("slow", put("slow", "one\n"));
+    const real = jt.JobFeed.prototype.look;
+    let busy = 0, most = 0, calls = 0;
+    const spy = spyOn(jt.JobFeed.prototype, "look").mockImplementation(async function (this: import("./jobtail").JobFeed) {
+      most = Math.max(most, ++busy);
+      if (!calls++) await Bun.sleep(1500);
+      try { return await real.call(this); } finally { busy--; }
+    });
+    try {
+      const s = await open();
+      expect(await s.until(() => s.text().includes("event: reset\n"), 1000)).toBe(true);
+      expect(s.jobs()).toEqual([]);
+      expect(await s.until(() => s.jobs().length > 0)).toBe(true);
+      expect(s.jobs()[0]).toMatchObject({ id: "bg:slow", output: { lines: ["one"] } });
+      expect(most).toBe(1);
+      await s.close();
+    } finally { spy.mockRestore(); }
   });
   test("a path outside the rules sends the state and not one byte of the file", async () => {
     run("evil", join(outside, "secret.txt"));

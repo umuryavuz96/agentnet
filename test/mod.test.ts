@@ -317,10 +317,10 @@ test("the how-to note asks for every pull request as its full GitHub link", asyn
   const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
   expect(note).toContain("full GitHub link `https://github.com/<owner>/<repo>/pull/<n>`, never a bare `#n`");
 });
-test("the how-to note asks for a Jira key as a link to its ticket, with a made-up site", async () => {
+test("the how-to note asks for every ticket as a :ticket marker", async () => {
   const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
   const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
-  expect(note).toContain("write its key as a markdown link to it: `[ABC-123](https://example.atlassian.net/browse/ABC-123)`");
+  expect(note).toContain("Write every ticket as `:ticket[<tracker> <KEY>]`; add its https address as a third word when you know it.");
 });
 
 describe("chat guide tool", () => {
@@ -653,4 +653,26 @@ test("the chat's kinds from hello ride in the session note, again after a compac
   const r2: string[] = []; (old.$.session as { append: (m: { message: { content: { text: string }[] } }) => Promise<void> }).append = async (m) => { r2.push(m.message.content[0]!.text); };
   await old.fire("session.start"); await settle();
   expect(r2[0]).toContain("your words are the chip."); expect(r2[0]).toContain("AGENTNET-MANUAL.md whole and follow it"); expect(r2[0]).not.toContain("by group"); // no chat kinds: the note and the manual rule stand alone
+});
+
+describe("G728: TurnStarted says who started the turn", () => {
+  test("typed, owner chat, and everything else", async () => {
+    let polls = 0;
+    const h = await host((p) => p === "/poll" ? (polls++ ? { ok: false, status: 401, text: "{}" } : ok({ messages: [], owner: [{ nonce: "n1", text: "from the chat" }] })) : ok({ root: false }), "2.1.331");
+    const by: string[] = [], fetch = h.$.http.fetch;
+    h.$.http.fetch = async (url, init) => { if (url.endsWith("/events")) for (const e of JSON.parse(init!.body!).events) if (e.type === "TurnStarted") by.push(e.data.by); return fetch(url, init); };
+    await h.fire("session.start"); await settle();
+    h.afters.splice(0).forEach((f) => f()); await settle(); // one poll: the chat text is submitted
+    let n = 0;
+    const turn = async (text: string) => { await h.fire("turn.start", { turnId: `t${++n}`, text }); await settle(); };
+    const submit = (text: string, kind: string, command?: { name: string; args: string }) => h.fire("prompt.submit", { text, origin: { kind }, wait: false, ...(command ? { command } : {}) });
+    await turn("from the chat");
+    await submit("fix it", "composer"); await turn("fix it");
+    await submit("from the phone", "bridge"); await turn("from the phone");
+    await submit("/review the diff", "composer", { name: "review", args: "the diff" }); await turn("<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the diff</command-args>");
+    await submit("<task-notification>done</task-notification>", "task-notification"); await turn("<task-notification>done</task-notification>");
+    await turn(""); // a continuation
+    await turn("fix it"); // the typed entry is used up: the same text from elsewhere is not typed
+    expect(by).toEqual(["chat", "typed", "typed", "typed", "other", "other", "other"]);
+  });
 });

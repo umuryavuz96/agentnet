@@ -5,9 +5,11 @@
 //   resolved) must stay inside the folder, a `..` segment is refused, and so are secrets: any `.env*`, `.git`, `.ssh`, `.aws`
 //   segment, key and certificate files. Only known text and code extensions, PNG, JPEG, GIF and WebP and MP4, WebM and MOV video are served; text must
 //   have no NUL byte, and at most TEXT_MAX bytes are read (the answer says `truncated`). Pictures are streamed with the type their
+//   A folder answers its entries (`kind: "dir"`, folders first, secrets left out, `open` false for a type that is not served); its probe path ends in `/`.
 //   bytes say (sniff), never SVG. A video (VIDEO_MAX, 2 GiB at most; the first bytes must say MP4, MOV or WebM) is streamed from disk with HTTP Range (206), so the player can seek; it is never read whole. GET only, panel auth like the other panel reads. 404 for anything refused, with no hint which.
 import type { Hono } from "hono";
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { problem, type Env } from "../core/http";
 import { inHome, realOf } from "../core/paths";
@@ -24,22 +26,35 @@ const IMG_TYPE: Record<string, string> = { png: "image/png", jpg: "image/jpeg", 
 const SECRET = /^(\.env.*|\.git|\.ssh|\.aws|\.gnupg|\.netrc|\.config|\.claude|\.local|Library|.*\.(pem|key|p12|pfx|crt|sqlite3?|db|db-wal|db-shm)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$/i;
 const extOf = (p: string) => (basename(p).split(".").pop() ?? "").toLowerCase();
 
-export type FileRead = { kind: "text"; path: string; total: number; from: number; to: number; text: string; truncated: boolean } | { kind: "image"; bytes: Uint8Array<ArrayBuffer>; type: string } | { kind: "video"; real: string; size: number; type: string };
+export type DirEntry = { name: string; dir: boolean; open: boolean };
+export const DIR_MAX = 500;
+export type FileRead = { kind: "dir"; path: string; entries: DirEntry[]; truncated: boolean } | { kind: "text"; path: string; total: number; from: number; to: number; text: string; truncated: boolean } | { kind: "image"; bytes: Uint8Array<ArrayBuffer>; type: string } | { kind: "video"; real: string; size: number; type: string };
 
-/** The file at `path` for an agent whose project folder is `base`, or null when it is missing, outside, a secret or not readable text or picture. */
+const served = (name: string) => { const e = extOf(name); return e in IMG_TYPE || e === "jpeg" || e in VIDEO_TYPES || TEXT_EXT.has(e); };
+
+/** The entries of a folder that already passed the path checks: folders first, then files, each by name. Secrets are not listed. */
+function readFolder(real: string, path: string): FileRead {
+  const all = readdirSync(real, { withFileTypes: true }).filter((d) => !SECRET.test(d.name))
+    .map((d) => { const dir = d.isDirectory(); return { name: d.name, dir, open: dir || served(d.name) }; })
+    .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+  return { kind: "dir", path, entries: all.slice(0, DIR_MAX), truncated: all.length > DIR_MAX };
+}
+
+/** The file or folder at `path` for an agent whose project folder is `base`, or null when it is missing, outside, a secret or not readable text or picture. */
 export function readChatFile(base: string | null, path: string, lines?: string): FileRead | null {
   if (!base || !path || path.length > 400 || path.includes("\0")) return null;
   const segs = path.split(/[\\/]/);
   if (segs.includes("..") || segs.some((s) => SECRET.test(s))) return null;
-  const abs = isAbsolute(path) ? resolve(path) : resolve(join(base, path));
+  const typed = path.replace(/^~(?=\/|$)/, homedir());
+  const abs = isAbsolute(typed) ? resolve(typed) : resolve(join(base, typed));
   if (!inHome(abs, base)) return null;
   const real = realOf(abs);
   if (!real || real.split(/[\\/]/).some((s) => SECRET.test(s))) return null;
   const ext = extOf(real), isImg = ext in IMG_TYPE || ext === "jpeg", isVid = ext in VIDEO_TYPES;
-  if (!isImg && !isVid && !TEXT_EXT.has(ext)) return null;
   try {
     const st = statSync(real);
-    if (!st.isFile()) return null;
+    if (st.isDirectory()) return readFolder(real, abs);
+    if (!st.isFile() || !served(real)) return null;
     if (isVid) {
       if (st.size < 12 || st.size > VIDEO_MAX) return null;
       const head = new Uint8Array(12), fd = openSync(real, "r");
@@ -81,7 +96,7 @@ export function chatFileRoutes(api: Hono<Env>) {
     try { transcript = r ? transcriptFor({ session: r.session, project: r.project, pid: r.pid, name }) : null; } catch { /* no transcript: project and home only */ }
     const hit = resolveChatFile(workFolders(transcript, r?.project ?? null), c.req.query("path") ?? "", c.req.query("lines") ?? undefined), f = hit?.file ?? null;
     // probe=1: the chat only asks whether the file is there (a path becomes a chip), so a miss is an answer, not a 404. `path` is the full path found, for the chip's hover.
-    if (c.req.query("probe") === "1") return c.json({ found: !!f, ...(hit ? { path: hit.full } : {}) }, 200, { "Cache-Control": "private, no-cache" });
+    if (c.req.query("probe") === "1") return c.json({ found: !!f, ...(hit ? { path: f?.kind === "dir" ? f.path.replace(/\/?$/, "/") : hit.full } : {}) }, 200, { "Cache-Control": "private, no-cache" });
     if (!f) return problem(c, 404, "Not Found", "no such file for this agent");
     if (f.kind === "image") return new Response(f.bytes, { headers: { "Content-Type": f.type, "Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" } });
     if (f.kind === "video") {

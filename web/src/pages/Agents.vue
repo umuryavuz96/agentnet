@@ -91,7 +91,7 @@ function deepLink() {
 deepLink();
 watch(count, deepLink);
 watch(() => route.value, () => { applied = ""; deepLink(); });
-const setup = ref(/[?&]setup=1/.test(location.hash)), triageSheet = ref(false), tipN = ref(0);
+const setup = ref(/[?&]setup=1/.test(location.hash)), triageSheet = ref(false), tipN = ref(0), tipInset = ref(0);
 // A first run gets the checklist over the map (next/setup); "?setup=1" asks for the old sheet, so the checklist stays shut.
 if (setup.value) closeSetup(true);
 const rootLive = computed(() => rootRow.value?.life === "live");
@@ -134,7 +134,8 @@ function openChat(id: string) {
 }
 function closeChat() {
   if (!chatName.value) return;
-  if (chatPushed) { chatPushed = false; history.back(); return; } // hashchange brings the route back
+  // a Sidekick entry above the chat's own (works/panel.ts marks it `sk`) would take the Back: then rewrite instead
+  if (chatPushed && !(history.state && "sk" in history.state)) { chatPushed = false; history.back(); return; } // hashchange brings the route back
   const query = { ...route.value.query }; delete query.chat; delete query.mode;
   const r = { page: route.value.page, query }; history.replaceState(null, "", toHash(r)); route.value = r;
 }
@@ -171,6 +172,8 @@ onUnmounted(() => { stop(); stopTeams(); stopHooks?.(); });
 // Phone: the panel becomes a bottom sheet on <body> (the page transition transforms this view, which would trap a fixed sheet).
 const mq = matchMedia("(max-width:760px)");
 const phone = ref(mq.matches);
+/** On the map the controls row and the triage tip float over it, so neither takes room from the map's box. */
+const overMap = computed(() => mode.value === "map" && !phone.value);
 const onMq = () => { phone.value = mq.matches; };
 mq.addEventListener("change", onMq);
 onUnmounted(() => mq.removeEventListener("change", onMq));
@@ -204,7 +207,7 @@ const onPUp = (e: PointerEvent) => {
   const d = down; down = null;
   if (!sel.value || phone.value || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
   const t = e.target as Element | null;
-  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .cd-pane, .cd-insp, .fv, [role='dialog'], [data-sidekick-refer]")) return;
+  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .tt, .cd-pane, .cd-insp, .fv, [role='dialog'], [data-sidekick-refer]")) return;
   sel.value = null;
 };
 addEventListener("keydown", onKey); addEventListener("pointerdown", onPDown, true); addEventListener("pointerup", onPUp, true);
@@ -256,7 +259,7 @@ const TIP = "Terminal windows on the server Mac";
 <template>
   <ChatDock ref="dock" v-slot="slot" :agent="chatName" :full="chatFull" :inspected="inspected" :details="sel" @show="showChat" @close="closeChat" @full="setChatFull" @details="chatDetails">
   <main class="anv" aria-label="Agents">
-    <header :class="['ph', 'anv-h', { ov: mode === 'map' && !phone }]" :style="{ '--cover': cover + 'px' }">
+    <header :class="['ph', 'anv-h', { ov: overMap }]" :style="{ '--cover': cover + 'px' }">
       <span v-if="net.lastFrameAt > 0" class="pill anv-pill num" :class="net.connected && !staleSince ? 'ok' : 'warn'" role="status">
         {{ !net.connected ? "Reconnecting…" : staleSince ? `Stale since ${time(staleSince)}` : `${liveCount} live` }}
       </span>
@@ -276,13 +279,13 @@ const TIP = "Terminal windows on the server Mac";
     </header>
 
     <CheckSheet />
-    <TriageTip :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" />
+    <TriageTip :class="{ ov: overMap }" :style="{ '--cover': cover + 'px' }" :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" @inset="tipInset = $event" />
     <HookAddSheet :open="triageSheet" template="agentnet-triage" @close="triageSheet = false" @added="triageAdded" />
 
     <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
       <Transition name="mode" mode="out-in">
       <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="ringed" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
-      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
+      <AgentnetFiberMap v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
       <section v-else key="cards" class="grid-wrap" aria-label="Live agents">
         <div class="grp">
           <h2>Director</h2>
@@ -358,6 +361,8 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 /* the map bar sits on the chat header's line: both center 30px below the window top (the page has 16px padding) */
 .anv-h.ov{position:absolute;top:-4px;left:10px;right:calc(78px + var(--cover,0px));z-index:5;margin:0;pointer-events:none}
 .anv-h.ov > *{pointer-events:auto}
+/* the triage tip floats under that row, between the same edges: the server's late answer never resizes the map */
+.anv > .tt.ov{position:absolute;top:40px;left:10px;right:calc(78px + var(--cover,0px));z-index:5}
 /* the map's header band: the chat header's own background (the page's) across the map, 60px like the chat toolbar, so cards pass under it */
 /* the header over the map: a fade the cards pass under, the same as the chat header (owner 10291); solid behind the pill row, no live blur */
 .anv:has(> .anv-h.ov)::before{content:"";position:absolute;z-index:4;top:-16px;left:-16px;right:-20px;height:calc(var(--an-space-toolbar,60px) + 28px);background:linear-gradient(var(--an-bg) 60%,color-mix(in srgb,var(--an-bg) 60%,transparent) 85%,transparent);-webkit-mask-image:linear-gradient(var(--an-shade) 75%,transparent);mask-image:linear-gradient(var(--an-shade) 75%,transparent);pointer-events:none}
@@ -374,12 +379,14 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 /* beside a chat the view switch and the two actions show their marks only; the words slide out under the pointer or the
    keys (canvas "MapSplit") */
 @media (min-width:761px){
-  :global(.cd:is([data-split="both"],[data-held]) .anv-h :is(.seg[aria-label="View"], .nt, .cl) .sl){display:inline-block;max-width:0;margin-left:-6px;overflow:hidden;opacity:0;white-space:nowrap;transition:max-width .22s cubic-bezier(.3,1.3,.5,1),margin-left .22s ease,opacity .15s ease}
-  :global(.cd:is([data-split="both"],[data-held]) .anv-h .seg[aria-label="View"] button:is(:hover,:focus-visible) .sl){max-width:64px;margin-left:0;opacity:1}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h :is(.seg[aria-label="View"], .nt, .cl) .sl){display:inline-block;max-width:0;margin-left:-6px;overflow:hidden;opacity:0;visibility:hidden;white-space:nowrap;transition:max-width .22s cubic-bezier(.3,1.3,.5,1),margin-left .22s ease,opacity .15s ease,visibility .22s}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .seg[aria-label="View"] button:is(:hover,:focus-visible) .sl){max-width:64px;margin-left:0;opacity:1;visibility:visible}
   :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl)){min-width:36px;justify-content:center;gap:0;padding:0 10px}
   :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl) .sl){margin-left:0}
-  :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl):is(:hover,:focus-visible) .sl){max-width:140px;margin-left:6px;opacity:1}
+  :global(.cd:is([data-split="both"],[data-held]) .anv-h .btn:is(.nt,.cl):is(:hover,:focus-visible) .sl){max-width:140px;margin-left:6px;opacity:1;visibility:visible}
 }
+/* a deep link collapses the words at once: a word that fades out on load still counts as cut */
+:global(.cd[data-fresh] .anv-h .sl){transition:none !important}
 @media (prefers-reduced-motion:reduce){:global(.cd .anv-h .sl){transition:none !important}}
 .mode-enter-active,.mode-leave-active{transition:opacity .14s var(--ease)} /* page switch: 140 ms cross-fade */
 .mode-enter-from,.mode-leave-to{opacity:0}

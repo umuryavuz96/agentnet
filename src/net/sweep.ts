@@ -3,6 +3,10 @@
 // The pending kill is now written to the DB (agents.pending_kill_at) and this sweep runs once at server start.
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
+import { ownsRow, ownsSession } from "./owns";
+import { homeSession, paneByPid } from "./paneOf";
+import type { AgentRow } from "./routes";
+import { get } from "./store";
 import { agentSession, agentSessions, isAgentSession, killSession, realTmux, type Tmux } from "./windows";
 
 export const SWEEP_MIN_AGE_MS = 10_000;
@@ -24,7 +28,7 @@ function verdict(name: string, now: number): { kill: true; row: Row } | { wait: 
   return now > due ? { kill: true, row: newest } : { wait: due - now + 1 };
 }
 const kill = (s: string, row: Row, t: Tmux): boolean => {
-  const ok = killSession(s, t);
+  const ok = ownsRow(row.id) && ownsSession(row.id, s, t) && killSession(s, t);
   clearPendingKill(row.id);
   if (ok) logEvent("info", "boot sweep: killed the session of a retired agent", { session: s, agent: row.id });
   return ok;
@@ -48,4 +52,19 @@ export function bootSweep(t: Tmux = realTmux, now = Date.now(), later: Later = r
   // pending kills of older retires are done (killed above) or moot (a live row owns the name now, or the session is already gone)
   try { db().run("UPDATE agents SET pending_kill_at = NULL WHERE pending_kill_at IS NOT NULL AND pending_kill_at < ? AND archived_at IS NOT NULL AND archived_at < ?", [now, now - SWEEP_MIN_AGE_MS]); } catch { /* old db */ }
   return killed;
+}
+/** Mark `session` as started by the home of `tokenFile` (owns.ts). A mark is never replaced. */
+export function markSession(session: string, tokenFile: string, t: Tmux = realTmux): void {
+  const mark = t.run(["show-options", "-qv", "-t", `=${session}:`, "@agentnet_token"]);
+  if (mark.code === 0 && !mark.out.trim()) t.run(["set-option", "-t", `=${session}:`, "@agentnet_token", tokenFile]);
+}
+/** A session started before the mark existed has none, so another home's same-name row could stop it. At boot, mark each of our
+ *  rows' home sessions that holds the row's pid and has no mark. */
+export function markOwnSessions(t: Tmux = realTmux): void {
+  for (const a of db().query("SELECT id, name, director, origin, token_file FROM agents WHERE archived_at IS NULL").all() as AgentRow[]) {
+    if (!ownsRow(a.id)) continue;
+    const home = homeSession(a), pid = get(a.id)?.pid;
+    if (!home || !pid || paneByPid(pid, t)?.session !== home) continue;
+    markSession(home, a.token_file!, t);
+  }
 }

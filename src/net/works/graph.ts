@@ -7,6 +7,7 @@ import { bearer, problem, type Env } from "../../core/http";
 import { agentByToken, body } from "../routes";
 import { SOURCES, sourceIO, sourcesFor } from "../sources";
 import type { Source } from "../sources/types";
+import { COPY_SHOWS, panelShows } from "./panelShows";
 import type { DiffEdge, DiffItem, DiffNode, DiffState, FullGraph, GEdge, GNode, GraphAnswer, GraphDiff, PlanGraph, PlanRow, SeqStep } from "./graphTypes";
 import { addWorksDdl } from "./schema";
 
@@ -48,6 +49,22 @@ export function parsePlan(v: unknown): PlanGraph | string {
   });
   const notes = (Array.isArray(o.notes) ? o.notes : []).map((x) => str(x, 300)).filter((x): x is string => !!x).slice(0, 20);
   return { nodes, edges, ...(flows.length ? { flows } : {}), ...(notes.length ? { notes } : {}) };
+}
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+/** What became of the flows an agent sent: those `parsePlan` dropped, by name, and whether the saved ones are on the tab. */
+export function flowReport(workId: number, sent: unknown, plan: PlanGraph): { dropped?: { name: unknown; entry: unknown }[]; shows: string } | null {
+  const raw = (sent as { flows?: unknown } | null)?.flows;
+  const dropped = (Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [])
+    .filter((f) => !plan.flows?.some((k) => k.name === str(f?.name, 120) && k.entry === str(f?.entry, 80)))
+    .map((f) => ({ name: f?.name ?? null, entry: f?.entry ?? null }));
+  const saved = plan.flows?.length ?? 0;
+  if (!saved && !dropped.length) return null;
+  const on = flowsDrawn(workId).flows;
+  const said = dropped.map((f) => `flow "${f.name}" dropped: its name or its entry "${f.entry}" is not valid (an entry is a node name of the plan)`);
+  if (saved > on) said.push(`${plural(saved - on, "flow")} saved, not on the tab yet: the tab draws a flow once the code with its entry is read`);
+  else if (saved) said.push(`${plural(saved, "flow")} on the tab`);
+  return { ...(dropped.length ? { dropped } : {}), shows: said.join("; ") };
 }
 
 // ---------- diff ----------
@@ -191,13 +208,22 @@ export async function graphAnswer(workId: number, entry: string | null, now = Da
     catch (e) { actual = lastActual(workId); note = `Code read failed: ${String((e as Error).message ?? e).slice(0, 120)}`; }
   }
   const diff = actual ? diffGraph(approved?.graph ?? null, actual) : null;
-  const flows = (approved ?? plan)?.graph.flows?.flatMap((f) => {
-    const id = diff?.nodes.find((n) => n.name === f.entry && n.diff !== "missing")?.id;
-    return id ? [{ name: f.name, entry: id }] : [];
-  }) ?? [];
+  const flows = flowsIn(approved ?? plan, diff);
   const start = entry ?? flows[0]?.entry ?? null;
   const sequence = diff && start ? { entry: start, steps: sequenceFrom(diff, start) } : null;
   return { plan, approved, diff, at: now, flows, sequence, note };
+}
+
+/** The flows of a plan that the read code has: the ones the Code tab draws, each at its code node. */
+const flowsIn = (plan: PlanRow | null, diff: GraphDiff | null): { name: string; entry: string }[] =>
+  plan?.graph.flows?.flatMap((f) => {
+    const id = diff?.nodes.find((n) => n.name === f.entry && n.diff !== "missing")?.id;
+    return id ? [{ name: f.name, entry: id }] : [];
+  }) ?? [];
+/** The Code tab's figures from what is stored: parts of the latest plan, flows it draws over the last code read (0 before one). */
+export function flowsDrawn(workId: number): { parts: number; flows: number } {
+  const plan = latestPlan(workId), approved = approvedPlan(workId), actual = lastActual(workId);
+  return { parts: plan?.graph.nodes.length ?? 0, flows: flowsIn(approved ?? plan, actual ? diffGraph(approved?.graph ?? null, actual) : null).length };
 }
 
 const told = (workId: number) => emitWork(workId, ["graph"], sources());
@@ -229,6 +255,7 @@ export function graphRoutes(api: Hono<Env>) {
     if (typeof plan === "string") return problem(c, 422, "Unprocessable Entity", plan);
     const rev = savePlan(w.id, plan, a.name);
     told(w.id);
-    return c.json({ work: w.id, rev });
+    const flows = flowReport(w.id, b.graph, plan);
+    return c.json({ work: w.id, rev, ...(flows ? { flows } : {}), shows: panelShows(w.id), next: COPY_SHOWS });
   });
 }

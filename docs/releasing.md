@@ -54,11 +54,33 @@ not release again. If `main` gets branch protection, allow GitHub Actions to pus
 
 ## The private repository
 
-The private repository has no remote. `scripts/sync-public.sh` copies its committed `HEAD`, minus the paths in
-`scripts/release-exclude.txt`, onto a `sync/<date>-<sha>` branch of the public clone (`~/projects/agentnet-public`,
-cloned on first use), deletions included. It stops at the first failure: gitleaks, a grep for the private names in
-`scripts/release-private.txt` (git-ignored, one regex per line), typecheck, tests or web check in the public tree.
-Without `--push` nothing leaves the machine; with `--push` it pushes the branch and opens a pull request into `develop`.
+The private repository has no remote. `scripts/sync-public.sh` brings its `main` to the public `develop`, one public
+commit for each private first-parent commit of `main`, with the same subject and the trailer
+`Private-Commit: <full private sha>`. A private commit with no public change makes no public commit.
+
+```
+scripts/sync-public.sh [--push] [--skip-tests] [--from <sha>]
+```
+
+- **Start.** After the newest `Private-Commit` trailer on public `develop` that `main` contains. `--from <sha>` names the
+  last synced private commit instead (needed once, while `develop` has no trailer).
+- **Public changes.** A commit made on `develop` itself (`chore(release)`, an outside pull request) must be in private
+  `main` first. Each file version it made must exist in the history of `main`, and a file it deleted must be gone from
+  `main`. Else nothing is pushed and the paths are named. Backport the change into private `main`, then run again.
+- **Copy.** Each commit's tree, minus the paths in `scripts/release-exclude.txt`, deletions included, on a branch
+  `sync/<date>-<main sha>` of the public clone (`~/projects/agentnet-public`, cloned on first use).
+- **Gates.** gitleaks and a grep for the private names in `scripts/release-private.txt` (git-ignored, one regex per
+  line) on every tree (contents and paths) and subject. gitleaks uses one config for every tree: `.gitleaks.toml` of the checkout
+  that runs the script, not the copied tree's own. Add an allowance there only for a reviewed fake value: one exact value
+  and its path, never a rule or a whole file. It then passes on any line. A `.gitleaksignore` of that checkout is also
+  used (pins by line number); none is needed now. Typecheck, tests and web check once, on the last tree. The run stops at the first
+  failure with one line and pushes nothing.
+- **Old names.** When old commits still hold a name that `main` no longer has, set
+  `AGENTNET_BACKLOG_REPLACE="old=new;old2=new2"` for that one run: plain text is replaced in each copied tree and subject
+  before the gates. The gates do not change. Do not set it for unattended runs.
+- **Push.** Only with `--push`: it pushes the branch, opens a pull request into `develop` (never `main`), waits for its
+  checks and merges it with a **merge commit**, so the public SHAs stay. When a check fails, the pull request stays open
+  and no second one is opened for the same `main` commit. Without `--push` nothing leaves the machine.
 
 ## One-time setup (not done yet)
 

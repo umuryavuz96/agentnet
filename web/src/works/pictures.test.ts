@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { boxAt, boxRef, byKind, cropRef, changeLine, groupFrames, markedLine, openLevel, pendingSuggestion, place, readingOrder, rectFrom, spoken, toPicture, type BoxView, type FrameSummary } from "./pictures";
+import { boxAt, boxRef, byKind, cropRef, changeLine, groupFrames, markedLine, openLevel, pendingSuggestion, offerGroups, place, readingOrder, rectFrom, sheetChange, sourceLine, spoken, toPicture, type BoxView, type FrameOffer, type FrameSummary } from "./pictures";
 
 const frame = (id: number, page: string | null, state: "tracked" | "suggested" = "tracked", reason: string | null = null) => ({
   id, name: "F" + id, page: page ? { id: page, name: page, order: 0 } : null, membership: { state, by: "owner", reason },
@@ -46,7 +46,9 @@ test("the notices: marked from the picture, design changed; nothing for a tree w
   expect(markedLine({ boxOrigin: "vision", boxes: [box("a", 0, 0, 1, 1), box("b", 0, 0, 1, 1)], uncertain: 1 })).toBe("No design file. 2 boxes were marked from the picture, 1 is uncertain.");
   expect(markedLine({ boxOrigin: "tree", boxes: [], uncertain: 0 })).toBeNull();
   const at = new Date(2026, 11, 2, 14, 2).getTime(), since = new Date(2026, 11, 2, 13, 20).getTime();
-  expect(changeLine({ changed: 2, gone: 1, added: 0, noticedAt: at, sinceAt: since })).toBe("The design changed. Noticed 14:02: 2 elements changed, 1 removed. The marks before are from the read of 13:20.");
+  expect(changeLine({ changed: 2, gone: 1, added: 0, noticedAt: at, sinceAt: since })).toBe("Noticed at 14:02: 2 elements changed, 1 was removed. The marks here are from the read of 13:20.");
+  expect(changeLine({ changed: 0, gone: 2, added: 1, noticedAt: at, sinceAt: since })).toBe("Noticed at 14:02: 2 were removed, 1 was added. The marks here are from the read of 13:20.");
+  expect(changeLine({ changed: 0, gone: 0, added: 0, noticedAt: at, sinceAt: since })).toBeNull();
   expect(changeLine(null)).toBeNull();
 });
 
@@ -68,12 +70,119 @@ test("a box ref carries picture, key, node, rect on its own version; a crop ref 
   expect(cropRef(3, f, { x: 1, y: 2, w: 30, h: 40 })).toMatchObject({ kind: "crop", target: { picture: "7" }, selector: { type: "rect", x: 1, w: 30 }, label: "Login › area 30×40" });
 });
 
-test("tiles: the mix keeps its order and drops empty parts; the hero shows a per cent only after a compare", async () => {
-  const { mixOf, heroOf, printLine } = await import("./pictures");
-  expect(mixOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }).map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not compared"]);
+test("the mix keeps its order and drops empty parts", async () => {
+  const { mixOf } = await import("./pictures");
+  expect(mixOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }).map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not checked"]);
   expect(mixOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }).map((p) => p.key)).toEqual(["unchecked"]);
-  expect(heroOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }, null)).toEqual({ big: "14", line: "elements, not compared yet", tone: null });
-  expect(heroOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }, 52)).toEqual({ big: "52%", line: "26 of 50 elements", tone: "green" });
-  expect(printLine({ percent: null, membership: { state: "suggested", by: "source", reason: null }, changedCount: 0 })).toBe("suggested");
-  expect(printLine({ percent: 64, membership: { state: "tracked", by: "agent", reason: null }, changedCount: 0 })).toBe("64%");
+});
+
+test("coverage row before any compare: a dash, the element count, 0 frames compared", async () => {
+  const { coverageOf } = await import("./pictures");
+  const c = { match: 0, differ: 0, missing: 0, unchecked: 14 };
+  expect(coverageOf(c, null, { n: 0, of: 4 })).toEqual({ big: "–", line: "14 elements, 0 of 4 frames compared", parts: [{ key: "unchecked", label: "not checked", n: 14 }] });
+  expect(coverageOf(c, null)).toMatchObject({ big: "–", line: "14 elements, not compared yet" });
+  expect(coverageOf({ ...c, unchecked: 1 }, null, { n: 0, of: 1 }).line).toBe("1 element, 0 of 1 frame compared");
+});
+
+test("coverage row after a compare: the board's words, four segments, both levels", async () => {
+  const { coverageOf } = await import("./pictures");
+  const r = coverageOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }, 52, { n: 5, of: 6 });
+  expect(r.big).toBe("52 %");
+  expect(r.line).toBe("26 of 50 elements built and matching, 5 of 6 frames compared");
+  expect(r.parts.map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not checked"]);
+  expect(coverageOf({ match: 9, differ: 3, missing: 2, unchecked: 0 }, 64)).toMatchObject({ big: "64 %", line: "9 of 14 built and matching" });
+});
+
+test("a legend button that is off hides what holds that state", async () => {
+  const { holds } = await import("./pictures");
+  const c = { match: 3, differ: 0, missing: 1, unchecked: 0 };
+  expect(holds(c, new Set())).toBe(false);
+  expect(holds(c, new Set(["missing"]))).toBe(true);
+  expect(holds(c, new Set(["differ", "unchecked"]))).toBe(false);
+});
+
+const tally = (match: number, differ: number, missing: number, unchecked: number, state = "tracked") =>
+  ({ counts: { match, differ, missing, unchecked, extra: 0, ignored: 3 }, membership: { state: state as "tracked", by: "agent", reason: null } });
+
+test("a page's sum counts elements of its tracked frames, never an average of per cents", async () => {
+  const { pageSum } = await import("./pictures");
+  // the board's "Sign in" page: 64, 0, 67 and 75 per cent average 52, the elements say 21 of 34
+  expect(pageSum([tally(9, 3, 2, 0), tally(0, 0, 3, 0), tally(6, 2, 1, 0), tally(6, 1, 1, 0)])).toEqual({ match: 21, all: 34 });
+  // the board's "Errors" page: a suggested frame adds nothing, a frame nobody compared adds its elements
+  expect(pageSum([tally(0, 0, 0, 9), tally(5, 1, 1, 0), tally(0, 0, 0, 4, "suggested")])).toEqual({ match: 5, all: 16 });
+});
+
+test("the note under a print: design changed, no app screen yet, linked from NN", async () => {
+  const { noteOf } = await import("./pictures");
+  const f = { id: 7, membership: { state: "tracked" as const, by: "agent", reason: null }, changedCount: 0, percent: null, appScreen: null, boxOrigin: "tree" as const };
+  const flows = [{ from: 5, to: 7 }], number = new Map([[5, 5], [7, 7]]);
+  expect(noteOf(f, flows, number)).toEqual({ text: "no app screen yet", warn: false });
+  expect(noteOf({ ...f, changedCount: 2 }, flows, number)).toEqual({ text: "design changed", warn: true });
+  expect(noteOf({ ...f, percent: 64 }, flows, number)).toBeNull();
+  expect(noteOf({ ...f, boxOrigin: "vision" }, flows, number)).toBeNull(); // a screenshot has no design to wait on
+  const sug = { ...f, membership: { state: "suggested" as const, by: "source", reason: null } };
+  expect(noteOf(sug, flows, number)).toEqual({ text: "linked from 05", warn: false });
+  expect(noteOf(sug, [], number)).toBeNull();
+});
+
+test("a link's tag sits inside a wide box, outside a narrow one, and inside when the picture has no room beside it", async () => {
+  const { tagSide } = await import("./pictures");
+  const pic = { w: 390, h: 844 };
+  // the board: the main button (348 of 390) holds its tag; the trouble link (142) and the create line (218) carry it outside
+  expect(tagSide({ x: 21, y: 441, w: 348, h: 58 }, pic)).toBe("in");
+  expect(tagSide({ x: 124, y: 509, w: 142, h: 26 }, pic)).toBe("out");
+  expect(tagSide({ x: 86, y: 673, w: 218, h: 26 }, pic)).toBe("out");
+  expect(tagSide({ x: 300, y: 20, w: 80, h: 30 }, pic)).toBe("in"); // 10 px of picture beside it: an outside tag is cut off
+});
+
+test("a Goes to row: element, numbered target and per cent; an outside place; a link of the whole frame", async () => {
+  const { goRows } = await import("./pictures");
+  const boxes = [box("b1", 0, 0, 10, 10, { name: "Main button" }), box("b2", 0, 20, 10, 10, { name: "Create account" })];
+  const rows = goRows([
+    { box: "b1", to: 2, number: 2, name: "Check your email", percent: 0 },
+    { box: "b2", to: null, number: null, name: "Sign up", percent: null },
+    { box: null, to: 4, number: 4, name: "Reset password", percent: null },
+  ], boxes, "Login");
+  expect(rows.map((r) => [r.source, r.number, r.target, r.right, r.to, r.box])).toEqual([
+    ["Main button", "02", "Check your email", "0 %", 2, "b1"],
+    ["Create account", null, "Sign up", "not in this work", null, "b2"],
+    ["Login", "04", "Reset password", "–", 4, null],
+  ]);
+  expect(rows.map((r) => r.label)).toEqual([
+    "Main button goes to 02 Check your email, 0 percent built",
+    "Create account goes to Sign up, a frame that is not in this work",
+    "Login goes to 04 Reset password, not compared yet",
+  ]);
+});
+
+test("the Design tab opens on Pages; the owner's last choice is kept per work", async () => {
+  const { layoutOf, keepLayout } = await import("./pictures");
+  expect(layoutOf(1)).toBe("pages");
+  keepLayout(1, "flow");
+  expect([layoutOf(1), layoutOf(2)]).toEqual(["flow", "pages"]);
+  keepLayout(1, "pages");
+  expect(layoutOf(1)).toBe("pages");
+});
+
+const offer = (id: number, group: "in" | "link" | "page" | "suggested", extra: Record<string, unknown> = {}) => ({ id, group, state: group === "in" ? "tracked" : "suggested", page: null, boxOrigin: "tree", ...extra }) as unknown as FrameOffer;
+
+test("the sheet groups its rows in the board's order and drops an empty group", () => {
+  expect(offerGroups([offer(1, "page"), offer(2, "in"), offer(3, "in")]).map((g) => [g.title, g.rows.map((r) => r.id)]))
+    .toEqual([["In this work", [2, 3]], ["Same page in the design file", [1]]]);
+});
+test("the sheet's footer says what its button sends", () => {
+  const offers = [offer(1, "in"), offer(2, "in"), offer(3, "link"), offer(4, "page")];
+  expect(sheetChange(offers, new Map())).toEqual({ add: [], remove: [], button: "Save", line: "2 in this work" });
+  expect(sheetChange(offers, new Map([[3, true]]))).toEqual({ add: [3], remove: [], button: "Track 1 more frame", line: "2 in this work, 1 to add" });
+  expect(sheetChange(offers, new Map([[1, false]]))).toEqual({ add: [], remove: [1], button: "Save", line: "2 in this work, 1 to remove" });
+  expect(sheetChange(offers, new Map([[3, true], [4, true], [1, false]]))).toEqual({ add: [3, 4], remove: [1], button: "Track 2 more frames", line: "2 in this work, 2 to add, 1 to remove" });
+  // a tick put back to what it was changes nothing
+  expect(sheetChange(offers, new Map([[1, true], [3, false]])).button).toBe("Save");
+});
+test("the sheet's source line names the pages of the design file, or says screenshots", () => {
+  const page = { id: "0:1", name: "Sign in", order: 0 };
+  expect(sourceLine([offer(1, "in", { page }), offer(2, "page", { page })])).toBe("Sign in, design file");
+  expect(sourceLine([offer(1, "in")])).toBe("Design file");
+  expect(sourceLine([offer(1, "in", { boxOrigin: "vision" })])).toBe("Screenshots");
+  expect(sourceLine([])).toBe("");
 });

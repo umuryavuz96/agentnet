@@ -4,7 +4,7 @@
 // Selection is shared with the 2D map and the side panel.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { route } from "../router";
-import { modelShort } from "../crewTree";
+import { modelName } from "../crewTree";
 import { net, teams, layoutKey, teamsKey, placing, loadTeams } from "../net";
 import { isDirectorName } from "../director";
 import { api } from "../ui/api";
@@ -33,7 +33,7 @@ const sim = () => Number(route.value.query.sim) || 0;
 function plan(): Plan {
   const el = host.value!;
   const tl = teams.list.filter((t) => t.state === "active").map((t) => ({ id: t.id, name: t.name, lead: t.lead, members: t.members.map(strip), goal: cleanFn(t.goal) }));
-  const agents: { name: string; director?: boolean; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), director: !!a.director, model: modelShort(a.model), state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
+  const agents: { name: string; director?: boolean; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), director: !!a.director, model: modelName(a.model)?.text ?? null, state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
   // #/agents?sim=20 pads the office with sample people (measuring only, never in normal use)
   for (let i = 0, n = sim(); agents.length < n; i++) { const t = tl[i % Math.max(1, tl.length)]; const name = `sample-${i + 1}`; t?.members.push(name); agents.push({ name, model: "sonnet", state: (["working", "idle", "blocked"] as const)[i % 3], boss: null, doing: "sample" }); }
   const p = makePlanFn!({ agents, teams: tl, aspect: el.clientWidth / Math.max(1, el.clientHeight) });
@@ -72,7 +72,7 @@ const replan = () => { clearTimeout(timer); timer = window.setTimeout(() => { if
 const whoKey = computed(() => peopleKey(net.agents, placing));
 watch([layoutKey, teamsKey, whoKey], replan);
 const stateKey = computed(() => live().map((a) => `${strip(a.name)}:${stateOf(a)}:${a.model ?? ""}:${a.waitingOn ?? ""}`).join("|"));
-watch(stateKey, () => { if (office) office.setState(Object.fromEntries(live().map((a) => [strip(a.name), { state: stateOf(a), model: modelShort(a.model), wait: a.waitingOn }]))); });
+watch(stateKey, () => { if (office) office.setState(Object.fromEntries(live().map((a) => [strip(a.name), { state: stateOf(a), model: modelName(a.model)?.text ?? null, wait: a.waitingOn }]))); });
 
 // progress strips: an agent's own job steps on its monitor; a team's screen pools the current steps of all its live members
 // (done first, then active, then left), because the screen belongs to the room and the job steps are already live in the store
@@ -125,14 +125,14 @@ onBeforeUnmount(() => { building++; clearInterval(teamPoll); clearTimeout(timer)
 .o3-fit{position:absolute;right:calc(10px + var(--cover,0px));top:10px;z-index:4;height:32px;padding:0 12px;border:0;border-radius:999px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer}
 .o3-fit:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 .o3-st{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:var(--muted);font:600 13px var(--body)}
-.o3 .lbl{position:absolute;left:0;top:0;will-change:transform;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:10px;background:color-mix(in srgb,var(--panel) 90%,transparent);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);font:600 12px/1.1 var(--body);white-space:nowrap}
+.o3 .lbl{position:absolute;left:0;top:0;will-change:transform;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:10px;background:var(--panel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);font:600 12px/1.1 var(--body);white-space:nowrap}
 .o3 .lbl em{font-style:normal;font-weight:500;color:var(--muted)}
 .o3 .lbl.room{font-size:13px;margin-top:-34px}
 .o3 .lbl.room.pick,.o3 .lbl.fig{pointer-events:auto;cursor:pointer}
 .o3 .lbl.fig{flex-direction:column;align-items:flex-start;gap:3px}
 .o3 .lbl.fig span{display:flex;align-items:center;gap:6px}
 .o3 .lbl.fig em{font-size:11px;padding-left:15px}
-.o3 .lbl.fig::after{content:"";position:absolute;left:50%;top:100%;width:8px;height:5px;margin-left:-4px;background:color-mix(in srgb,var(--panel) 90%,transparent);clip-path:polygon(0 0,100% 0,50% 100%)}
+.o3 .lbl.fig::after{content:"";position:absolute;left:50%;top:100%;width:8px;height:5px;margin-left:-4px;background:var(--panel);clip-path:polygon(0 0,100% 0,50% 100%)}
 .o3 .lbl.plot{flex-direction:column;gap:3px;align-items:center}
 .o3 .lbl.sel{box-shadow:0 0 0 2px var(--sel)}
 .o3 .lbl.dir b{font-weight:700}

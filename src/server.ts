@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { held, watchLoop } from "./core/slowLog";
 import { startOwnedGc } from "./net/owned";
 import { HOST, PORT, ROOT, VERSION } from "./core/config";
 import { recordLaunch } from "./update/launch";
@@ -24,6 +25,7 @@ import { trailStatsRoute } from "./net/trailStats";
 import { agentnetStreamRoutes } from "./net/stream";
 import { worksRoutes } from "./net/works/routes";
 import { workPageRoute } from "./net/works/goalPanel";
+import { resumeMarking } from "./net/works/picturesRoutes";
 import { agentnetUsageRoutes } from "./net/usage";
 import { startLiveness } from "./net/liveness";
 import { startAgeOut } from "./net/ageout";
@@ -42,6 +44,7 @@ import { ownerChatRoutes } from "./net/ownerChat";
 import { chatImageRoutes } from "./net/chatImages";
 import { chatFileRoutes } from "./net/chatFiles";
 import { chatRefRoutes } from "./net/chatRefs";
+import { commitRoutes } from "./net/commits";
 import { linkRoutes } from "./net/linkMeta";
 import { avatarRoutes } from "./net/avatars";
 import { agentnetWindowRoutes, healRootSession, startSessionReaper } from "./net/windows";
@@ -59,7 +62,7 @@ import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
 import { workMetricsRoutes } from "./net/artifacts/metrics";
 import { planeCommentRoutes } from "./net/artifacts/plane";
-import { bootSweep } from "./net/sweep";
+import { bootSweep, markOwnSessions } from "./net/sweep";
 import { backfillLaunch } from "./net/launchBackfill";
 
 export function buildApp(): Hono<Env> {
@@ -73,7 +76,7 @@ export function buildApp(): Hono<Env> {
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
-  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
+  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); adoptRoutes(api); importRoutes(api);
   loginApiRoutes(api); accountRoutes(api); pairPanelRoutes(api);
   agentnetRoutes(api);
@@ -104,12 +107,15 @@ if (import.meta.main) {
   Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app), idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
+  try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
+  try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
+  watchLoop(); // names what holds the loop (core/slowLog.ts)
   startLiveness(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
-  const snap = () => { try { snapshotDiscipline(); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
+  const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);
   // A terminal plugin the owner installed from Settings follows the app (new version, moved folder); it never installs one by itself.
   if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./net/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();

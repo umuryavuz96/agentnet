@@ -9,8 +9,8 @@ import { dir } from "../../core/config";
 import { db } from "../../core/db";
 import { sniff } from "../imageType";
 import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
-import type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
-export type { BoxView, Counts, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
+import type { BoxView, Counts, FrameOffer, FrameSummary, FrameView, Membership, OfferGroup, Overview, Page, Picture, Version, FlowArrow, FrameLink } from "./pictureTypes";
+export type { BoxView, Counts, FlowArrow, FrameLink, FrameOffer, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
 import { addWorksDdl } from "./schema";
 import type { Ref } from "./model";
 import { cropPng, decodePng, encodePng, resizePng } from "./png";
@@ -26,6 +26,10 @@ export const PICTURE_DDL = [
   `CREATE TABLE IF NOT EXISTS work_boxes (picture_id INTEGER NOT NULL, version_id TEXT NOT NULL, key TEXT NOT NULL, node_id TEXT, parent_key TEXT, x INTEGER NOT NULL, y INTEGER NOT NULL,
      w INTEGER NOT NULL, h INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 1,
      ignored INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (picture_id, version_id, key))`,
+  `CREATE TABLE IF NOT EXISTS work_design_flows (work_id INTEGER NOT NULL, ord INTEGER NOT NULL, from_picture INTEGER NOT NULL, to_picture INTEGER, to_name TEXT, box_key TEXT, label TEXT NOT NULL DEFAULT '',
+     by TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (work_id, ord))`,
+  // the version whose marks the owner's Frame level shows until "Compare again"; no row: the version before the latest
+  `CREATE TABLE IF NOT EXISTS work_picture_base (picture_id INTEGER PRIMARY KEY, version_id TEXT NOT NULL)`,
 ];
 addWorksDdl(...PICTURE_DDL);
 
@@ -84,6 +88,19 @@ function visionBoxes(pid: number, vision: VisionBox[], before: Box[]): Box[] {
 export interface FrameIn { workId: number; source: string; sourceId: string; role?: string; name: string; page?: Page; order?: number }
 export interface FrameContent { tree: DesignNode | null; image: Uint8Array | null; sourceVersion?: string; vision?: VisionBox[] }
 
+/** The owner's say over the marks of `from` on the boxes of `into`: a box the owner added, moved or said is right stays as it is
+ *  (a marked box under it goes), and a box left out stays left out. */
+function keepOwner(from: Box[], into: Box[]): Box[] {
+  const owner = from.filter((b) => b.origin === "owner"), keys = new Set(owner.map((b) => b.key)), left = new Map(from.map((b) => [b.key, b.ignored]));
+  const rest = into.filter((b) => !keys.has(b.key) && !(b.origin === "vision" && owner.some((o) => overlapShare(o, b) > 0.5)));
+  return [...owner, ...rest.map((b) => (left.has(b.key) ? { ...b, ignored: left.get(b.key)! } : b))];
+}
+
+const storedBase = (pid: number) => (db().query("SELECT version_id FROM work_picture_base WHERE picture_id = ?").get(pid) as { version_id: string } | null)?.version_id ?? null;
+const setBase = (pid: number, vid: string) => db().run("INSERT INTO work_picture_base (picture_id, version_id) VALUES (?, ?) ON CONFLICT (picture_id) DO UPDATE SET version_id = excluded.version_id", [pid, vid]);
+/** A new latest version: the marks on screen stay those of `prev`, unless an older base already waits for the owner. */
+const keepBase = (pid: number, prev: string) => db().run("INSERT OR IGNORE INTO work_picture_base (picture_id, version_id) VALUES (?, ?)", [pid, prev]);
+
 /** Stores what a source read for one frame. A version that is already the latest changes nothing; a new one writes the picture,
  *  its thumbnails, the tree and the boxes, and keeps the owner's boxes of the version before. */
 export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } = {}): { picture: Picture; version: Version; isNew: boolean } {
@@ -98,6 +115,7 @@ export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } =
   if (prev?.id === vid) return { picture, version: prev, isNew: false };
   const old = versionOf(picture.id, vid);
   if (old) { // back to a version seen before: make it the latest again
+    if (prev) keepBase(picture.id, prev.id);
     db().run("UPDATE work_picture_versions SET at = ? WHERE picture_id = ? AND version_id = ?", [now, picture.id, vid]);
     return { picture, version: versionOf(picture.id, vid)!, isNew: true };
   }
@@ -116,7 +134,8 @@ export function putVersion(f: FrameIn, c: FrameContent, opts: { now?: number } =
   if (c.tree) { treeFile = join(d, `${vid}.tree.json`); writeFileSync(treeFile, JSON.stringify(c.tree), { mode: 0o600 }); }
   const before = prev ? boxesOf(picture.id, prev.id) : [];
   const origin: Version["boxOrigin"] = c.tree ? "tree" : c.vision ? "vision" : "owner";
-  const boxes = c.tree ? treeToBoxes(c.tree, { w, h }, String(picture.id)) : c.vision ? visionBoxes(picture.id, c.vision, before) : before.filter((b) => b.origin === "owner");
+  const boxes = c.tree ? keepOwner(before, treeToBoxes(c.tree, { w, h }, String(picture.id))) : c.vision ? visionBoxes(picture.id, c.vision, before) : before.filter((b) => b.origin === "owner");
+  if (prev) keepBase(picture.id, prev.id);
   db().run("INSERT INTO work_picture_versions (picture_id, version_id, at, source_version, w, h, file, tree_file, box_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [picture.id, vid, now, c.sourceVersion ?? null, w, h, file, treeFile, origin]);
   writeBoxes(picture.id, vid, boxes);
@@ -133,10 +152,32 @@ export function markAgain(pid: number, vision: VisionBox[]): Box[] | null {
   return boxes;
 }
 
-/** The owner moves, resizes, renames, confirms or leaves out a box of the latest version. A tree box is exact: it can only be left
+/** Tracked frames whose latest picture has no tree and was never marked: a restart ended the marking call, or the call failed. */
+export function unmarkedFrames(): { workId: number; pid: number }[] {
+  ensureSchema();
+  const members = new Map<number, ReturnType<typeof membershipOf>>();
+  return (db().query("SELECT id, work_id FROM work_pictures WHERE role = 'design' ORDER BY id").all() as { id: number; work_id: number }[]).flatMap((r) => {
+    const v = latestVersion(r.id);
+    if (!v?.file || v.treeFile || v.boxOrigin !== "owner") return [];
+    const m = members.get(r.work_id) ?? membershipOf(r.work_id);
+    members.set(r.work_id, m);
+    return m.get(r.id)?.state === "tracked" ? [{ workId: r.work_id, pid: r.id }] : [];
+  });
+}
+
+/** "Compare again": the marks move on to the latest version, with the owner's say from the marks on screen. */
+export function compareFrame(pid: number): void {
+  const v = latestVersion(pid);
+  if (!v) return;
+  const was = baseVersion(pid);
+  if (was && was.id !== v.id) writeBoxes(pid, v.id, keepOwner(boxesOf(pid, was.id), boxesOf(pid, v.id)));
+  setBase(pid, v.id);
+}
+
+/** The owner moves, resizes, renames, confirms or leaves out a box of the version on screen. A tree box is exact: it can only be left
  *  out or confirmed, never moved. Null when there is no such box or the edit is not allowed. */
 export function editBox(pid: number, key: string, patch: OwnerPatch): Box | null {
-  const v = latestVersion(pid);
+  const v = shownVersion(pid);
   if (!v) return null;
   const boxes = boxesOf(pid, v.id), i = boxes.findIndex((b) => b.key === key);
   if (i < 0) return null;
@@ -151,7 +192,7 @@ export function editBox(pid: number, key: string, patch: OwnerPatch): Box | null
   return boxes[i]!;
 }
 export function addOwnerBox(pid: number, r: Rect, meta: { name?: string; kind?: BoxKind } = {}): Box | null {
-  const v = latestVersion(pid);
+  const v = shownVersion(pid);
   if (!v || !(r.w > 0 && r.h > 0)) return null;
   const box = applyOwnerEdit({ key: newKey(pid), nodeId: null, parentKey: null, x: 0, y: 0, w: 1, h: 1, kind: meta.kind ?? "group", name: meta.name ?? "", text: "", origin: "owner", confidence: 1, ignored: false },
     { x: r.x, y: r.y, w: r.w, h: r.h, ...(meta.name !== undefined ? { name: meta.name } : {}) }, { w: v.w, h: v.h });
@@ -203,12 +244,45 @@ export function setMembership(workId: number, pid: number, state: Membership, by
   addItem(workId, { kind: FRAME_KIND, text: p.name, state, by: by === "source" ? "source" : by, data: { picture: pid, ...(reason ? { reason } : {}) },
     ref: ref ?? { kind: "design-node", source: p.source, target: { work: String(workId), picture: String(pid) }, label: p.name } });
 }
-/** The last membership line per picture. */
-export function membershipOf(workId: number): Map<number, { state: Membership; by: string; reason: string | null; at: number }> {
-  const m = new Map<number, { state: Membership; by: string; reason: string | null; at: number }>();
-  for (const i of itemsOf(workId)) if (i.kind === FRAME_KIND && typeof i.data.picture === "number")
-    m.set(i.data.picture, { state: i.state as Membership, by: i.by, reason: typeof i.data.reason === "string" ? i.data.reason : null, at: i.at });
+/** The last membership line per picture. `since` is the first line of the run of that state (when and by whom it joined or
+ *  left); `said` is the last reason any line gave. */
+export function membershipOf(workId: number) {
+  const m = new Map<number, { state: Membership; by: string; reason: string | null; at: number; since: { at: number; by: string }; said: string | null }>();
+  for (const i of itemsOf(workId)) if (i.kind === FRAME_KIND && typeof i.data.picture === "number") {
+    const was = m.get(i.data.picture), state = i.state as Membership, reason = typeof i.data.reason === "string" ? i.data.reason : null;
+    m.set(i.data.picture, { state, by: i.by, reason, at: i.at, since: was?.state === state ? was.since : { at: i.at, by: i.by }, said: reason ?? was?.said ?? null });
+  }
   return m;
+}
+
+// ---------- the app flow: arrows between frames ----------
+/** Replaces the work's whole arrow list (work_draft link design.flows; the caller checked every end). */
+export function saveFlows(workId: number, flows: { from: number; to: number | null; toName?: string; box: string | null; label: string }[], by: string, now = Date.now()) {
+  ensureSchema();
+  db().transaction(() => {
+    db().run("DELETE FROM work_design_flows WHERE work_id = ?", [workId]);
+    const q = db().query("INSERT INTO work_design_flows (work_id, ord, from_picture, to_picture, to_name, box_key, label, by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    flows.forEach((f, i) => q.run(workId, i, f.from, f.to, f.toName ?? null, f.box, f.label, by, now));
+  })();
+}
+/** The arrows whose frame ends the tab shows; a box that the newest version no longer has is null. */
+function flowsOf(workId: number, shown: ReadonlySet<number>): FlowArrow[] {
+  const rows = db().query("SELECT from_picture, to_picture, to_name, box_key, label FROM work_design_flows WHERE work_id = ? ORDER BY ord").all(workId) as { from_picture: number; to_picture: number | null; to_name: string | null; box_key: string | null; label: string }[];
+  return rows.filter((r) => shown.has(r.from_picture) && (r.to_picture === null || shown.has(r.to_picture))).map((r) => {
+    const v = r.box_key ? latestVersion(r.from_picture) : null, b = v ? boxesOf(r.from_picture, v.id).find((x) => x.key === r.box_key) : undefined;
+    return { from: r.from_picture, to: r.to_picture, ...(r.to_picture === null ? { toName: r.to_name ?? "" } : {}), label: r.label, box: b ? { key: b.key, rect: { x: b.x, y: b.y, w: b.w, h: b.h } } : null };
+  });
+}
+
+/** The links that leave one frame, each with its target's number, name and per cent. A frame number is its place in the overview. */
+function linksOf(workId: number, pid: number): FrameLink[] {
+  ensureSchema();
+  if (!db().query("SELECT 1 FROM work_design_flows WHERE work_id = ? AND from_picture = ?").get(workId, pid)) return []; // most frames: no overview to read
+  const { frames, flows } = overview(workId);
+  return flows.filter((l) => l.from === pid).map((l) => {
+    const i = frames.findIndex((f) => f.id === l.to), t = frames[i];
+    return { box: l.box?.key ?? null, to: l.to, number: t ? i + 1 : null, name: t?.name ?? l.toName ?? "", percent: t?.percent ?? null };
+  });
 }
 
 // ---------- what the panel reads ----------
@@ -218,50 +292,105 @@ export const percentOf = (c: Counts): number | null => (c.match + c.differ + c.m
 const base = (workId: number, pid: number) => `/v1/panel/works/${workId}/pictures/${pid}`;
 
 
-function changeOf(pid: number) {
-  const vs = versionsOf(pid);
-  if (vs.length < 2) return null;
-  const now = vs.at(-1)!, was = vs.at(-2)!, d = diffBoxes(boxesOf(pid, was.id), boxesOf(pid, now.id));
-  return { changed: d.changed.length, gone: d.gone.length, added: d.added.length, noticedAt: now.at, sinceAt: was.at, keys: new Set(d.changed.map((b) => b.key)), goneBoxes: d.gone };
+/** The version the marks were read from: the stored base, else the version before the latest. */
+function baseVersion(pid: number): Version | null {
+  ensureSchema();
+  const id = storedBase(pid);
+  return (id ? versionOf(pid, id) : null) ?? versionsOf(pid).at(-2) ?? null;
 }
+/** What the design changed since the base. The owner's boxes and the left-out ones are no design change. */
+function changeOf(pid: number) {
+  const now = latestVersion(pid), was = baseVersion(pid);
+  if (!now || !was || was.id === now.id) return null;
+  const before = boxesOf(pid, was.id), after = boxesOf(pid, now.id), d = diffBoxes(before, after);
+  const mine = new Set([...before, ...after].filter((b) => b.origin === "owner" || b.ignored).map((b) => b.key));
+  const changed = d.changed.filter((b) => !mine.has(b.key)), gone = d.gone.filter((b) => !mine.has(b.key)), added = d.added.filter((b) => !mine.has(b.key));
+  return { changed: changed.length, gone: gone.length, added: added.length, noticedAt: now.at, sinceAt: was.at, base: was, keys: new Set(changed.map((b) => b.key)), goneBoxes: gone };
+}
+/** The version the owner's Frame level shows: the base while a change waits for "Compare again", else the latest. */
+export function shownVersion(pid: number): Version | null {
+  const c = changeOf(pid);
+  return c && c.changed + c.gone + c.added > 0 ? c.base : latestVersion(pid);
+}
+
+const designPictures = (workId: number): Picture[] => (db().query("SELECT * FROM work_pictures WHERE work_id = ? AND role = 'design' ORDER BY ord, id").all(workId) as PicRow[]).map(picOf);
+/** The order of the frames, and so their numbers: by page, then the source's order. */
+const inOrder = (a: Pick<Picture, "page" | "order" | "id">, b: Pick<Picture, "page" | "order" | "id">) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id;
 
 /** The Frames level: every tracked and suggested frame of a work, with its counts; no boxes. */
 export function overview(workId: number): Overview {
   ensureSchema();
   const member = membershipOf(workId), frames: FrameSummary[] = [];
-  const pics = (db().query("SELECT * FROM work_pictures WHERE work_id = ? AND role = 'design' ORDER BY ord, id").all(workId) as PicRow[]).map(picOf);
-  for (const p of pics) {
+  let removed = 0;
+  for (const p of designPictures(workId)) {
     const m = member.get(p.id), v = latestVersion(p.id);
+    if (m?.state === "removed" && v) removed++;
     if (!m || m.state === "removed" || !v) continue;
-    const counts = countsOf(boxesOf(p.id, v.id)), ch = changeOf(p.id), u = `${base(workId, p.id)}/image?version=${v.id}`;
+    const boxes = boxesOf(p.id, v.id), counts = countsOf(boxes), ch = changeOf(p.id), u = `${base(workId, p.id)}/image?version=${v.id}`;
     frames.push({
       id: p.id, sourceId: p.sourceId, name: p.name, page: p.page, order: p.order, size: { w: v.w, h: v.h }, thumbUrl: `${u}&width=168`, stripUrl: `${u}&width=528`, imageUrl: u,
       version: { id: v.id, at: v.at }, compared: null, stale: false, changedCount: ch ? ch.changed + ch.gone + ch.added : 0, counts, percent: percentOf(counts),
       membership: { state: m.state, by: m.by, reason: m.reason }, appScreen: null, boxOrigin: v.boxOrigin, links: [],
+      marks: boxes.filter((b) => !b.ignored).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, state: "unchecked" })), // no compare yet (countsOf says the same)
     });
   }
-  frames.sort((a, b) => (a.page?.order ?? 0) - (b.page?.order ?? 0) || a.order - b.order || a.id - b.id);
+  frames.sort(inOrder);
   const tracked = frames.filter((f) => f.membership.state === "tracked");
   const counts = tracked.reduce<Counts>((s, f) => ({ match: s.match + f.counts.match, differ: s.differ + f.counts.differ, missing: s.missing + f.counts.missing, unchecked: s.unchecked + f.counts.unchecked, extra: s.extra + f.counts.extra, ignored: s.ignored + f.counts.ignored }),
     { match: 0, differ: 0, missing: 0, unchecked: 0, extra: 0, ignored: 0 });
   const pages = [...new Map(frames.filter((f) => f.page).map((f) => [f.page!.id, f.page!])).values()].sort((a, b) => a.order - b.order);
-  return { frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length };
+  return { flows: flowsOf(workId, new Set(frames.map((f) => f.id))), frames, counts, percent: percentOf(counts), compared: { n: 0, of: tracked.length }, pages, hasLinks: false, tracked: tracked.length, suggested: frames.length - tracked.length, removed };
+}
+
+const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
+/** A page belongs to one design file: the part of a source id before its last "/". */
+const pageKey = (p: Picture) => (p.page ? `${p.source}/${p.sourceId.slice(0, p.sourceId.lastIndexOf("/"))}/${p.page.id}` : null);
+
+/** The Add frames sheet: every frame the work knows (tracked, suggested or removed), each with its group and why it is there. */
+export function offersOf(workId: number): FrameOffer[] {
+  ensureSchema();
+  const member = membershipOf(workId), name = new Map<number, string>(), number = new Map<number, number>();
+  const rows = designPictures(workId).sort(inOrder).flatMap((p) => {
+    const m = member.get(p.id), v = latestVersion(p.id);
+    if (!m || !v) return [];
+    name.set(p.id, p.name);
+    if (m.state !== "removed") number.set(p.id, number.size + 1);
+    return [{ p, m, v }];
+  });
+  const tracked = rows.filter((r) => r.m.state === "tracked"), ids = new Set(tracked.map((r) => r.p.id)), pages = new Set(tracked.flatMap((r) => pageKey(r.p) ?? []));
+  const from = new Map<number, number>(); // untracked frame -> the first tracked frame that links to it
+  for (const l of db().query("SELECT from_picture, to_picture FROM work_design_flows WHERE work_id = ? ORDER BY ord").all(workId) as { from_picture: number; to_picture: number | null }[])
+    if (l.to_picture !== null && ids.has(l.from_picture) && !from.has(l.to_picture)) from.set(l.to_picture, l.from_picture);
+  return rows.map(({ p, m, v }) => {
+    const src = from.get(p.id), key = pageKey(p);
+    const [group, why]: [OfferGroup, string] = m.state === "tracked" ? ["in", `${m.since.by === "owner" ? "ticked by you, " : ""}${hm(m.since.at)}`]
+      : src !== undefined ? ["link", `from ${String(number.get(src)).padStart(2, "0")} ${name.get(src)}`]
+      : key && pages.has(key) ? ["page", `page ${p.page!.name}`]
+      : ["suggested", m.said ?? `removed ${hm(m.since.at)}`];
+    const no = number.get(p.id);
+    return { id: p.id, name: p.name, page: p.page, size: { w: v.w, h: v.h }, thumbUrl: `${base(workId, p.id)}/image?version=${v.id}&width=168`, boxOrigin: v.boxOrigin,
+      ...(no ? { number: no } : {}), state: m.state, group, why, at: m.since.at, by: m.since.by };
+  });
 }
 
 // the Design tab shows the per cent of the tracked frames once something was compared
 registerTabCount("design", (workId) => { const p = overview(workId).percent; return p === null ? null : { count: `${p}%` }; });
-registerTabRows("design", (workId) => overview(workId).frames.length);
+// a work whose frames were all removed keeps the tab: the sheet brings them back
+registerTabRows("design", (workId) => { const o = overview(workId); return o.frames.length + o.removed; });
 
-/** The Frame level: one frame's latest version with its boxes, what changed since the version before, and how many are uncertain. */
-export function frameView(workId: number, pid: number): FrameView | null {
-  const p = pictureById(pid), v = p && p.workId === workId ? latestVersion(pid) : null;
+/** One frame with its boxes, what changed since the base, and how many are uncertain. An agent reads the latest version. With
+ *  `shown` (the owner's Frame level) a waiting change keeps the base's picture and marks; the removed ones are in `gone`. */
+export function frameView(workId: number, pid: number, opts: { shown?: boolean } = {}): FrameView | null {
+  const p = pictureById(pid), v = p && p.workId === workId ? (opts.shown ? shownVersion(pid) : latestVersion(pid)) : null;
   if (!p || !v) return null;
-  const ch = changeOf(pid), boxes = boxesOf(pid, v.id);
+  const ch = changeOf(pid), all = boxesOf(pid, v.id), removed = new Set(ch?.goneBoxes.map((b) => b.key));
+  const boxes = all.filter((b) => !removed.has(b.key));
   const views: BoxView[] = boxes.map((b) => ({ ...b, changed: !!ch?.keys.has(b.key), state: b.ignored ? "ignored" : "unchecked", uncertain: b.origin === "vision" && b.confidence < UNCERTAIN && !b.ignored }));
-  const counts = countsOf(boxes), { file: _f, treeFile: _t, ...version } = v;
+  const counts = countsOf(all), { file: _f, treeFile: _t, ...version } = v;
   return {
     picture: p, version, imageUrl: `${base(workId, pid)}/image?version=${v.id}`, boxes: views, gone: ch?.goneBoxes ?? [], counts, percent: percentOf(counts), boxOrigin: v.boxOrigin,
     uncertain: views.filter((b) => b.uncertain).length, change: ch ? { changed: ch.changed, gone: ch.gone, added: ch.added, noticedAt: ch.noticedAt, sinceAt: ch.sinceAt } : null,
+    links: linksOf(workId, pid),
   };
 }
 

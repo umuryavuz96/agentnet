@@ -19,6 +19,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename } from "node:path";
 import { problem, type Env } from "../core/http";
+import { redactText } from "./feed";
 import { NAME_RE } from "./routes";
 import { all } from "./store";
 import { terminalOf } from "./ownerChat";
@@ -49,19 +50,20 @@ const CACHE_MAX = 1000, FILES_MAX = 200, BRANCH_MAX = 20, BODY_MAX = 4000, OUT_M
 export interface RunResult { status: number; out: string; err: string }
 /** Runs one program with fixed arguments in `cwd`. `status` 127 = the program is not on this machine. */
 export type Run = (cmd: string[], cwd: string) => Promise<RunResult>;
+/** `max`: how much of the output to keep. */
 
 const which = (bin: string) => Bun.which(bin) ?? [`/opt/homebrew/bin/${bin}`, `/usr/local/bin/${bin}`, `/usr/bin/${bin}`].find((p) => existsSync(p)) ?? null;
-export const realRun: Run = async ([bin, ...args], cwd) => {
+export const realRun = async ([bin, ...args]: string[], cwd: string, max = OUT_MAX): Promise<RunResult> => {
   const path = which(bin!);
   if (!path) return { status: 127, out: "", err: "" };
   try {
     const p = Bun.spawn([path, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: TIMEOUT_MS, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" } });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    return { status: await p.exited, out: out.slice(0, OUT_MAX), err: err.slice(0, 4000) };
+    return { status: await p.exited, out: out.slice(0, max), err: err.slice(0, 4000) };
   } catch { return { status: 1, out: "", err: "" }; }
 };
 
-const GIT = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "--no-pager"];
+export const GIT = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "--no-pager"];
 
 /** The folder name of the repository around `dir` (a bare one has no top level: then the folder's own name). */
 const repoName = async (dir: string, run: Run) => basename((await run([...GIT, "rev-parse", "--show-toplevel"], dir)).out.trim() || dir);
@@ -100,7 +102,7 @@ async function branchRef(dir: string, id: string, run: Run): Promise<RefAnswer> 
   if (!n || p.length < 5) return no("git could not read this branch");
   const web = pushed ? await originWeb(dir, run) : null;
   return { available: true, kind: "branch", id, repo: await repoName(dir, run), branch: {
-    name: id, base, behind: Number(n[1]), ahead: Number(n[2]), latest: { sha: p[0]!, short: p[1]!, author: p[2]!, date: p[3]!, subject: p[4]! },
+    name: id, base, behind: Number(n[1]), ahead: Number(n[2]), latest: { sha: p[0]!, short: p[1]!, author: p[2]!, date: p[3]!, subject: redactText(p[4]!) },
     ...(web ? { url: `${web}/tree/${id.split("/").map(encodeURIComponent).join("/")}` } : {}),
   } };
 }
@@ -139,7 +141,7 @@ async function commitRef(dir: string, id: string, run: Run): Promise<RefAnswer> 
   // a commit on another remote only is not on origin's web pages
   const onWeb = web && remote.some((n) => n.startsWith("origin/"));
   return { available: true, kind: "sha", id, repo: await repoName(dir, run), commit: {
-    sha: p[0]!, short: p[1]!, author: p[2]!, date: p[3]!, subject: p[4]!, body: p.slice(5).join("\0").trim().slice(0, BODY_MAX),
+    sha: p[0]!, short: p[1]!, author: p[2]!, date: p[3]!, subject: redactText(p[4]!), body: redactText(p.slice(5).join("\0").trim().slice(0, BODY_MAX * 2)).slice(0, BODY_MAX),
     branches: [...local, ...remote].slice(0, BRANCH_MAX), files, filesChanged, insertions, deletions, pushed: remote.length > 0, hasRemote: !!remotes.out.trim(), ...(onWeb ? { url: `${web}/commit/${p[0]}` } : {}),
   } };
 }

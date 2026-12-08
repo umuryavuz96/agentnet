@@ -36,7 +36,7 @@ const useDatabaseRows = (to: string) => (dbh.query("SELECT m.* FROM messages m W
 const aid = (n: string) => st.live().find((s) => s.name === n)!.id;
 
 beforeEach(() => {
-  dbh = new Database(":memory:"); useDatabase(dbh); st._reset(); spawned.length = 0; keys.length = 0; sessions.clear(); sessions.add("agentnet-ctl-agent");
+  dbh = new Database(":memory:"); useDatabase(dbh); st._reset(); op.ownerReset(); spawned.length = 0; keys.length = 0; sessions.clear(); sessions.add("agentnet-ctl-agent");
   rt.createAgent({ name: "lead-1", boss: "root", job: "t", by: "test" });
   rt.createAgent({ name: "ctl-agent", boss: "lead-1", job: "t", by: "test" });
 });
@@ -135,8 +135,8 @@ describe("routes", () => {
     const r = await req("POST", "/stop"); expect(r.status).toBe(200);
     expect(keys).toContainEqual(["send-keys", "-t", "=agentnet-ctl-agent:", "Escape"]);
     expect(keys.filter((k) => k[0] === "send-keys")).toHaveLength(1);
-    expect(inbox(aid("lead-1")).at(-1)!).toMatchObject({ subject: "admin: stop ctl-agent", from_agent: "@panel" });
-    expect(inbox(aid("lead-1")).at(-1)!.body).toMatch(/^The owner stopped ctl-agent from the agentnet panel at /);
+    expect(inbox(aid("lead-1")).at(-1)!).toMatchObject({ subject: "admin: interrupt ctl-agent", from_agent: "@panel" });
+    expect(inbox(aid("lead-1")).at(-1)!.body).toMatch(/^The owner interrupted the turn of ctl-agent from the agentnet panel at /);
     expect(st.get(aid("ctl-agent"))!.life).not.toBe("gone");
     sessions.clear(); expect((await req("POST", "/stop")).status).toBe(404); // no session, nothing sent
   });
@@ -149,7 +149,7 @@ describe("routes", () => {
     expect(op.ownerTakeCut("ctl-agent")).toBe("t9");
     expect(keys.filter((k) => k[0] === "send-keys")).toEqual([]);
     expect(sent.pending("ctl-agent").find((e) => e.nonce === "stop-1")!.failed).toBeUndefined();
-    expect(inbox(aid("lead-1")).at(-1)!.subject).toBe("admin: stop ctl-agent");
+    expect(inbox(aid("lead-1")).at(-1)!.subject).toBe("admin: interrupt ctl-agent");
     op.ownerReset(); sent.drop("ctl-agent", "stop-1");
   });
   test("Stop by Escape (an older plugin) drops what the agent had queued: those sends show as failed", async () => {

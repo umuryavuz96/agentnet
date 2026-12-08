@@ -14,11 +14,9 @@
   --card:#1e1e21; /* a card lifted over the panel (chat trail, cards) */
   /* Sidekick tiles (page 10 "every state"): a tile on the panel, and what is lifted on a tile (the current tab, a menu) */
   --tile:#1c1c21; --tile-hi:#2d2d35;
-  /* glass (the Mac app's, canvas mac.css): sidebar panel, folded icons, header pills, sheets. A flat fill, no live blur
-     (noLiveBlur.test.ts): --glass-a is the one glass opacity, set so that muted text keeps 4.5:1 on glass that lies on
-     white (dark) or on black (light). Each glass colour is solved so that, over --bg, it shows what the 62 % glass showed. */
-  --glass-a:94%;
-  --glass:color-mix(in srgb,#18181c var(--glass-a),transparent); --glass-b:rgba(255,255,255,.12); --glass-hi:rgba(255,255,255,.1); --glass-sh:0 10px 30px -12px rgba(0,0,0,.7);
+  /* glass (the Mac app's, canvas mac.css): sidebar panel, folded icons, header pills, sheets. A solid fill, no live blur
+     (noLiveBlur.test.ts): nothing behind a surface shows. Each colour is what the 62 % glass showed over --bg. */
+  --glass:#17171b; --glass-b:rgba(255,255,255,.12); --glass-hi:rgba(255,255,255,.1); --glass-sh:0 10px 30px -12px rgba(0,0,0,.7);
   color-scheme:dark;
 }
 /* Server OS ships a dark theme only; this block is the same palette with the neutrals inverted and the status colours darkened for contrast. */
@@ -28,7 +26,7 @@
   --accent:#16161a; --sel:#1f6fd6; --track:#e3e3e8; --lock:#5b52c9; --chrome:#55585e;
   --pend:#9a5b00; --pend-bg:rgba(154,91,0,.12); --pend-ink:#7a4800;
   --floor:#e4e4e8; --wall:#d8d8de;
-  --glass:color-mix(in srgb,#fbfbfc var(--glass-a),transparent); --glass-b:rgba(22,22,26,.1); --glass-hi:rgba(255,255,255,.9); --glass-sh:0 10px 30px -14px rgba(22,22,26,.28);
+  --glass:#fbfbfc; --glass-b:rgba(22,22,26,.1); --glass-hi:rgba(255,255,255,.9); --glass-sh:0 10px 30px -14px rgba(22,22,26,.28);
   --card:#fbfbfc; --tile:#ffffff; --tile-hi:#fbfbfc; --fiber:#9fadcf; --lit:#3557c8; --head:#3557c8; --tr-track:rgba(40,70,170,.13);
   color-scheme:light;
 }
@@ -66,13 +64,13 @@ button{font-family:inherit}
 .sw.sm[aria-checked="true"]::after{transform:translateX(16px)}
 .sw:disabled{opacity:.5;cursor:default}
 .err{background:var(--bad-bg);color:var(--bad);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-weight:600}
-.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;padding:10px 16px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);z-index:90}
+.toast{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;padding:10px 16px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);z-index:1100}
 .toast{display:flex;align-items:center;gap:12px}
 .toast-act{margin:-12px -8px -12px 0;min-height:44px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .toast-act:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 .toast-enter-active{transition:transform .38s var(--spring),opacity .2s ease}
 .toast-leave-active{transition:transform .26s var(--ease),opacity .26s ease}
-.toast-enter-from,.toast-leave-to{transform:translate(-50%,calc(100% + 32px));opacity:0}
+.toast-enter-from,.toast-leave-to{transform:translate(-50%,calc(-100% - 32px));opacity:0}
 @media(prefers-reduced-motion:reduce){.toast-enter-active,.toast-leave-active{transition:opacity .15s ease}.toast-enter-from,.toast-leave-to{transform:translateX(-50%)}}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:var(--track);border-radius:6px;border:2px solid var(--bg)}

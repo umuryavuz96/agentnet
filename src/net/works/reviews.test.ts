@@ -1,31 +1,34 @@
-import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-works-reviews-"));
-process.env.AGENTNET_REVIEWS_DRY_RUN = "1"; // a test never posts to a real pull request
 const { Database } = await import("bun:sqlite");
 const { useDatabase, db } = await import("../../core/db");
 const { createAgent } = await import("../routes");
 const { worksRoutes } = await import("./routes");
-const { ownerReset } = await import("../ownerPlugin");
-const { setGhRunner, setHold, buildPost, formatParent, reviewQueue, RISK_ORDER } = await import("./reviews");
+const { ownerReset, ownerItems } = await import("../ownerPlugin");
+const { setHold, buildPost, reviewQueue, RISK_ORDER } = await import("./reviews");
 const st = await import("../store");
 import type { Env } from "../../core/http";
-import type { GhCall } from "./reviews";
 
 const app = new Hono<Env>(); const api = new Hono<Env>(); worksRoutes(api); app.route("/api/v1", api);
 const req = (path: string, init?: RequestInit) => app.request("/api/v1" + path, init);
 const json = (method: string, body: unknown, token?: string) => ({ method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
 const P = "/agentnet-panel/reviews";
-let agent: { id: string; token: string }; let calls: GhCall[]; let prN = 0;
+let agent: { id: string; token: string }; let prN = 0;
+// The review flow starts no process: each spawn is recorded, does not run, and fails the test.
+const REAL = { spawn: Bun.spawn, spawnSync: Bun.spawnSync };
+let spawns: unknown[] = [];
+const refuseSpawn = (cmd: unknown) => { spawns.push(cmd); throw new Error("a review test must not start a process"); };
+afterEach(() => { Object.assign(Bun, REAL); expect(spawns).toEqual([]); });
 beforeEach(() => {
+  spawns = []; Object.assign(Bun, { spawn: refuseSpawn, spawnSync: refuseSpawn });
   useDatabase(new Database(":memory:")); st._reset(); ownerReset();
   agent = createAgent({ name: "reviewer-api", by: "t" });
-  calls = []; prN = 0;
-  setGhRunner(async (c) => { calls.push(c); return { url: `${c.pr}#pullrequestreview-1` }; });
+  prN = 0;
   setHold({ normal: 40, high: 80 });
 });
 
@@ -104,7 +107,7 @@ describe("what gets posted", () => {
     d = await detail(id);
     expect(d.preview.event).toBe("APPROVE");
     expect(d.preview.counts).toEqual({ posted: 3, left: 1 });
-    expect(d.preview.comments.find((c) => c.path === "src/queue/config.ts")!.body).toContain("Keep 10? Raise it in infra.");
+    expect(d.preview.comments.find((c) => c.path === "src/queue/config.ts")!.body).toBe("Keep 10? Raise it in infra.");
     expect(d.draft.items.find((i) => i.id === "f2")).toMatchObject({ was: "Is maxAttempts 10 meant?" });
   });
   test("add a finding", async () => {
@@ -117,33 +120,110 @@ describe("what gets posted", () => {
   });
 });
 
-describe("post: the hold, undo, and the gh call", () => {
-  test("nothing is posted before the hold ends; undo cancels it", async () => {
+/** The [draft-action] prompts the owning agent got: the header line parsed, and the text after it. */
+const actions = () => ownerItems("reviewer-api").filter((i) => i.text.startsWith("[draft-action] ")).map((i) => {
+  const [head, ...rest] = i.text.split("\n");
+  return { head: JSON.parse(head!.slice("[draft-action] ".length)) as { draft: number; action: string; label: string; final: Record<string, unknown> }, text: rest.join("\n") };
+});
+const tool = (b: Record<string, unknown>) => req("/agentnet/works/draft", json("POST", b, agent.token));
+const statusOf = async (id: number) => ((await detail(id)).draft as unknown as { status: string }).status;
+const FINAL = (n: number, event: string) => ({
+  event, pr: `https://github.com/acme/billing-api/pull/${n}`, head: "abc123",
+  body: "Two blockers.\n\nGeneral remark without a line.",
+  comments: [
+    { path: "src/webhooks/deliver.ts", line: 39, side: "RIGHT", body: "Paused accounts have no endpoint." },
+    { path: "src/queue/config.ts", line: 8, side: "RIGHT", body: "Is maxAttempts 10 meant?" },
+    { path: "src/webhooks/deliver.test.ts", line: 52, side: "RIGHT", body: "The test name says 3 times." },
+  ],
+});
+
+describe("post: the hold, undo, and the action to the agent", () => {
+  test("nothing is sent before the hold ends; undo cancels it", async () => {
     const id = await open({ risk: "low" });
     const r = await post(`/${id}/post`);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { state: { hold: { ms: number } } }).state.hold.ms).toBe(40);
-    expect(calls.length).toBe(0);
+    expect(actions()).toEqual([]);
     expect((await post(`/${id}/undo`)).status).toBe(200);
     await sleep(80);
-    expect(calls.length).toBe(0);
+    expect(actions()).toEqual([]);
     expect((await detail(id)).state.hold).toBeNull();
     expect((await queue()).open).toBe(1);
   });
-  test("after the hold the runner gets the right body, the review leaves the queue and counts as reviewed", async () => {
+  for (const [verdict, event, label] of [["approve", "APPROVE", "Approve"], ["comment", "COMMENT", "Comment"], ["changes", "REQUEST_CHANGES", "Request changes"]] as const) {
+    test(`${label}: one [draft-action] with the final body and event, and the service starts no process`, async () => {
+      const id = await open({ risk: "low", head: "abc123" });
+      await post(`/${id}/verdict`, { verdict });
+      expect((await detail(id)).preview).toMatchObject(FINAL(4127, event));
+      await post(`/${id}/post`);
+      await sleep(120);
+      expect(spawns).toEqual([]);
+      const got = actions();
+      expect(got.length).toBe(1);
+      expect(got[0]!.head).toMatchObject({ draft: id, action: "done", label });
+      expect(got[0]!.head.final).toEqual(FINAL(4127, event));
+      expect(got[0]!.text).toContain("Add no text");
+      expect(got[0]!.text).toContain('op:"result"');
+    });
+  }
+  test("the card waits for the agent's result: in the queue, not in the count, not editable", async () => {
     const id = await open({ risk: "low" });
-    await post(`/${id}/verdict`, { verdict: "comment" });
     await post(`/${id}/post`);
     await sleep(120);
-    expect(calls.length).toBe(1);
-    expect(calls[0]).toMatchObject({ repo: "acme/billing-api", number: 4127, event: "COMMENT" });
-    expect(calls[0]!.comments.length).toBe(3);
-    expect(calls[0]!.body).toContain("Two blockers.");
     const q = await queue();
-    expect(q.open).toBe(0); expect(q.reviewedToday).toBe(1);
-    expect(q.today[0]).toMatchObject({ id, decision: "posted", event: "COMMENT", url: "https://github.com/acme/billing-api/pull/4127#pullrequestreview-1" });
-    expect((await detail(id)).state).toMatchObject({ decision: "posted" });
-    expect((await post(`/${id}/undo`)).status).toBe(409); // after the hold, undo is gone
+    expect(q.items[0]).toMatchObject({ id, status: "acting" });
+    expect(q.open).toBe(0); expect(q.reviewedToday).toBe(0);
+    expect((await detail(id)).state).toMatchObject({ decision: null, url: null, hold: null });
+    expect((await post(`/${id}/post`)).status).toBe(409);
+    expect((await post(`/${id}/verdict`, { verdict: "approve" })).status).toBe(409);
+    expect((await post(`/${id}/undo`)).status).toBe(409);
+  });
+  test("a second open for the same pull request while acting is refused and changes nothing", async () => {
+    const id = await open({ risk: "low" });
+    await post(`/${id}/post`);
+    await sleep(120);
+    const r = await tool({ op: "open", kind: "review", title: "Again", meta: { pr: "https://github.com/acme/billing-api/pull/4127" }, items: [] });
+    expect(r.status).toBe(409);
+    expect((await detail(id)).draft.items.length).toBe(4);
+  });
+  test("the agent's result done makes it posted, with the first https address of the note", async () => {
+    const id = await open({ risk: "low" });
+    await post(`/${id}/post`);
+    await sleep(120);
+    const r = await tool({ op: "result", id, action: "done", state: "done", note: "Posted: https://github.com/acme/billing-api/pull/4127#pullrequestreview-1 (and https://x.test)" });
+    expect(r.status).toBe(200);
+    const url = "https://github.com/acme/billing-api/pull/4127#pullrequestreview-1";
+    const q = await queue();
+    expect(q.items).toEqual([]); expect(q.reviewedToday).toBe(1);
+    expect(q.today[0]).toMatchObject({ id, decision: "posted", event: "REQUEST_CHANGES", url });
+    expect((await detail(id)).state).toMatchObject({ decision: "posted", url, postError: null });
+  });
+  test("a failed result keeps the card with the note, and the owner can press again", async () => {
+    const id = await open({ risk: "low" });
+    await post(`/${id}/post`);
+    await sleep(120);
+    await tool({ op: "result", id, action: "done", state: "failed", note: "line 39 is not in the diff" });
+    expect((await detail(id)).state).toMatchObject({ decision: null, postError: "line 39 is not in the diff" });
+    expect((await queue()).open).toBe(1);
+    expect((await post(`/${id}/post`)).status).toBe(200);
+    await sleep(120);
+    expect(actions().length).toBeGreaterThan(0);
+    expect(await statusOf(id)).toBe("acting");
+  });
+  test("result takes the running action even when the card does not list it", async () => {
+    const r = await tool({ op: "open", kind: "review", title: "Own buttons", meta: { pr: "https://github.com/acme/billing-api/pull/5", summary: "Fine." }, items: [], actions: [{ id: "approve", label: "Approve it" }], ready: true });
+    const id = ((await r.json()) as { id: number }).id;
+    await post(`/${id}/post`);
+    await sleep(120);
+    expect(actions()[0]!.head.action).toBe("done");
+    expect((await tool({ op: "result", id, action: "done", state: "done", note: "" })).status).toBe(200);
+    expect(await statusOf(id)).toBe("done");
+  });
+  test("an action id that names a verdict wins over the owner's verdict", async () => {
+    const r = await tool({ op: "open", kind: "review", title: "Own buttons", meta: { pr: "https://github.com/acme/billing-api/pull/6", suggested: "changes", summary: "Fine." }, items: [], actions: [{ id: "approve", label: "Approve it" }], ready: true });
+    const id = ((await r.json()) as { id: number }).id;
+    expect((await req(`/agentnet-panel/works/${id}/draft/action`, json("POST", { action: "approve" }))).status).toBe(200);
+    expect(actions()[0]!.head.final).toEqual({ event: "APPROVE", pr: "https://github.com/acme/billing-api/pull/6", head: null, body: "Fine.", comments: [] });
   });
   test("a high risk review holds longer", async () => {
     const id = await open();
@@ -151,70 +231,100 @@ describe("post: the hold, undo, and the gh call", () => {
     expect(s.hold.ms).toBe(80);
     await post(`/${id}/undo`);
   });
-  test("a failed gh call keeps the review in the queue with the error", async () => {
-    setGhRunner(async () => { throw new Error("gh: HTTP 422 line not in the diff"); });
-    const id = await open({ risk: "low" });
-    await post(`/${id}/post`);
-    await sleep(120);
-    const d = await detail(id);
-    expect(d.state).toMatchObject({ hold: null, decision: null, postError: "gh: HTTP 422 line not in the diff" });
-    expect((await queue()).open).toBe(1);
-  });
   test("an address that is not a GitHub pull request is refused", async () => {
     const id = await open({ pr: "https://example.com/x" });
     expect((await post(`/${id}/post`)).status).toBe(400);
   });
 });
 
+describe("a dry run card has no post action", () => {
+  test("post answers 409, the action route refuses, and only ask buttons are listed", async () => {
+    const id = await open({ dryRun: true, risk: "low" });
+    expect((await queue()).items[0]).toMatchObject({ id, dryRun: true });
+    expect((await post(`/${id}/post`)).status).toBe(409);
+    const d = (await detail(id)).draft as unknown as { actions: { id: string; ask?: string }[] };
+    expect(d.actions.map((a) => a.id)).toEqual(["change"]);
+    expect((await req(`/agentnet-panel/works/${id}/draft/action`, json("POST", { action: "done" }))).status).toBe(400);
+    await sleep(80);
+    expect(actions()).toEqual([]);
+  });
+});
+
 describe("reject and skip", () => {
-  test("reject sends the reason to the agent and the review leaves the queue until the agent updates it", async () => {
-    const id = await open();
-    const r = await post(`/${id}/reject`, { reason: 5, text: "Check the worker timeout in infra#377 first" });
+  test("reject sends one [draft-action] with the reason; the review leaves the queue until the agent sets it ready", async () => {
+    const id = await open({ head: "abc123" });
+    const r = await post(`/${id}/reject`, { reason: 5, text: "Check the worker timeout first" });
     expect(r.status).toBe(200);
-    const msgs = db().query("SELECT body FROM messages WHERE to_agent = ? ORDER BY id").all(agent.id) as { body: string }[];
-    expect(msgs.at(-1)!.body).toContain("Other: Check the worker timeout in infra#377 first");
-    expect(msgs.at(-1)!.body).toContain(`${id}`);
+    const got = actions();
+    expect(got.length).toBe(1);
+    expect(got[0]!.head).toMatchObject({ draft: id, action: "reject", label: "Reject", final: FINAL(4127, "REQUEST_CHANGES") });
+    expect(got[0]!.text).toContain("Other: Check the worker timeout first");
+    expect(got[0]!.text).toContain("Do not report a result");
+    expect(db().query("SELECT body FROM messages WHERE to_agent = ? AND body LIKE '[review-%'").all(agent.id)).toEqual([]);
     let q = await queue();
     expect(q.open).toBe(0); expect(q.today[0]).toMatchObject({ id, decision: "sent_back", reason: "Other" });
-    await req("/agentnet/works/draft", json("POST", { op: "update", id, set: [{ id: "f1", text: "Reworked." }], ready: true }, agent.token));
+    await tool({ op: "get", id }); // a read alone does not bring it back
+    expect((await queue()).open).toBe(0);
+    await tool({ op: "update", id, set: [{ id: "f1", text: "Reworked." }], ready: true });
     q = await queue();
     expect(q.open).toBe(1);
+    expect((await detail(id)).state.decision).toBeNull();
   });
+  const readies = {
+    update: (id: number) => tool({ op: "update", id, set: [{ id: "f1", text: "Reworked." }], ready: true }),
+    "second open": () => tool({ op: "open", kind: "review", title: "Again", meta: { pr: "https://github.com/acme/billing-api/pull/4127" }, items: FINDINGS, ready: true }),
+  };
+  for (const [how, ready] of Object.entries(readies)) {
+    test(`a returned review (${how}) stays in the queue through the owner's edits`, async () => {
+      const id = await open();
+      await post(`/${id}/reject`, { reason: 1 });
+      await tool({ op: "get", id });
+      expect((await ready(id)).status).toBe(200);
+      expect((await req(`${P}/${id}/finding/f1`, json("PATCH", { post: false }))).status).toBe(200);
+      expect(await statusOf(id)).toBe("edited");
+      const q = await queue();
+      expect(q.items.map((i) => i.id)).toEqual([id]);
+      expect(q.today).toEqual([]);
+      expect((await detail(id)).state.decision).toBeNull();
+    });
+  }
   test("a reason needs a number 1 to 5; Other needs a line", async () => {
     const id = await open();
     expect((await post(`/${id}/reject`, { reason: 9 })).status).toBe(400);
     expect((await post(`/${id}/reject`, { reason: 5 })).status).toBe(400);
+    expect(actions()).toEqual([]);
     expect((await post(`/${id}/reject`, { reason: 2 })).status).toBe(200);
   });
-  test("skip keeps the review in the queue and the count, flagged", async () => {
+  test("skip keeps the review in the queue, flagged, and sends one [draft-action]", async () => {
     const id = await open();
     await post(`/${id}/skip`, { skipped: true });
     let q = await queue();
     expect(q.items[0]).toMatchObject({ id, skipped: true }); expect(q.open).toBe(1);
+    expect(actions().map((a) => a.head.action)).toEqual(["skip"]);
+    expect(actions()[0]!.text).toContain("Do not report a result");
     await post(`/${id}/skip`, { skipped: false });
     q = await queue();
     expect(q.items[0]!.skipped).toBe(false);
+    expect(actions().length).toBe(1);
   });
 });
 
-describe("buildPost and the parent comment", () => {
-  test("only approved findings go out: a line makes an inline comment, no line goes into the parent", () => {
-    const p = buildPost({ pr: "https://github.com/o/r/pull/9", verdict: "comment", summary: "Hi.", items: [{ id: "a", kind: "bug", text: "T", file: "x.ts", line: 2, post: true }, { id: "b", kind: "nit", text: "U", post: true }, { id: "c", kind: "nit", text: "V", file: "y.ts", line: 1, post: false }, { id: "d", kind: "bug", text: "W", file: "z.ts", line: 4 }] });
-    expect(p.comments).toEqual([{ path: "x.ts", line: 2, side: "RIGHT", body: "**Bug.** T" }]);
-    expect(p.body).toContain("- **Nit.** U");
-    expect(p.body).not.toContain("**Nit.** V"); expect(p.body).not.toContain("**Bug.** W"); expect(p.body).not.toContain("z.ts");
-    expect(p.counts).toEqual({ posted: 2, left: 2 });
+test("the review flow holds no gh call and starts no process", async () => {
+  expect(readFileSync(join(import.meta.dir, "reviews.ts"), "utf8")).not.toMatch(/spawn|\bgh\b|child_process/);
+  const id = await open({ risk: "low" });
+  await post(`/${id}/post`);
+  await sleep(120);
+  await post(`/${id}/skip`, { skipped: true });
+  expect(spawns).toEqual([]);
+});
+
+describe("buildPost: the final answer", () => {
+  test("only approved findings go out, in the owner's words, with no heading or prefix", () => {
+    const p = buildPost({ pr: "https://github.com/o/r/pull/9", head: null, verdict: "comment", summary: "Hi.  ", items: [{ id: "a", kind: "bug", text: "T", file: "x.ts", line: 2, post: true }, { id: "b", kind: "nit", text: "U", post: true }, { id: "c", kind: "nit", text: "V", file: "y.ts", line: 1, post: false }, { id: "d", kind: "bug", text: "W", file: "z.ts", line: 4 }] });
+    expect(p).toEqual({ event: "COMMENT", pr: "https://github.com/o/r/pull/9", head: null, body: "Hi.  \n\nU", comments: [{ path: "x.ts", line: 2, side: "RIGHT", body: "T" }], counts: { posted: 2, left: 2 } });
   });
-  test("the parent comment has What, Why, Who, Findings, Verdict, in this order", () => {
-    const body = formatParent({ what: "Retries.", why: "Timeouts.", agent: "code-reviewer", model: "claude-opus-5-5", verdict: "changes", summary: "Two blockers.", kept: [{ id: "a", kind: "bug", text: "T", file: "x.ts", line: 2 }, { id: "b", kind: "question", text: "Q", file: "y.ts", line: 8 }], loose: [] });
-    expect(body).toBe("**What:** Retries.\n\n**Why:** Timeouts.\n\n**Who:** code-reviewer (claude-opus-5-5), reviewed for the owner\n\n**Findings:** 2 · Bug x.ts:2; Question y.ts:8\n\n**Verdict:** Request changes. Two blockers.");
-    const heads = [...body.matchAll(/\*\*(\w+):\*\*/g)].map((m) => m[1]);
-    expect(heads).toEqual(["What", "Why", "Who", "Findings", "Verdict"]);
-  });
-  test("no findings: the parent still has all five parts and no inline comment", () => {
-    const p = buildPost({ pr: "https://github.com/o/r/pull/9", verdict: "approve", summary: "", items: [], what: "W", why: "Y", agent: "a", model: null });
-    expect(p.comments).toEqual([]);
-    expect(p.body).toBe("**What:** W\n\n**Why:** Y\n\n**Who:** a, reviewed for the owner\n\n**Findings:** 0\n\n**Verdict:** Approve");
+  test("no summary and no finding: the body is empty", () => {
+    expect(buildPost({ pr: "p", head: null, verdict: "approve", summary: "", items: [] }).body).toBe("");
   });
 });
 

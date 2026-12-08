@@ -1,10 +1,10 @@
 // The Reviews page's state: the queue and the open review's detail, read from the routes of src/net/works/reviews.ts. The
 // queue is read again when a review work moves (the works store's heads carry a rev for each) and every 10 s, so the
-// sidebar's count and a hold that ended stay right. The service holds the post; this file only asks and shows.
+// sidebar's count and a hold that ended stay right. The service holds the send; this file only asks and shows.
 import { reactive, watch } from "vue";
 import { api, toast } from "../ui/api";
 import { works } from "../works/store";
-import { visible, type ReviewDetail, type ReviewQueue } from "./model";
+import { waitingOwner, type ReviewDetail, type ReviewQueue } from "./model";
 
 type Api = typeof api;
 export const reviews = reactive({
@@ -18,8 +18,8 @@ export const reviews = reactive({
   undone: null as { title: string; at: number } | null,
 });
 
-/** The sidebar's number: reviews that wait for the owner (a held one is already on its way). */
-export const openCount = () => visible(reviews.queue).length;
+/** The sidebar's number: reviews that wait for the owner (a held one or one with its agent does not). */
+export const openCount = () => waitingOwner(reviews.queue).length;
 
 let reading: Promise<void> | null = null;
 export function loadQueue(get: Api = api): Promise<void> {

@@ -1,6 +1,6 @@
 // Premade hook templates (config/hook-templates.json) and the checks every new hook goes through, template or custom.
 // Data only: nothing here is fetched at runtime, and a missing or broken file gives an empty gallery.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /** Every hook event, in the order the pages list them. The only copy: the API sends it as `events`. */
@@ -57,8 +57,15 @@ export function resolveCommand(command: string, root = installDir()): string {
 
 const FILE = () => process.env.AGENTNET_HOOK_TEMPLATES ?? join(import.meta.dir, "..", "..", "config", "hook-templates.json");
 const RISKS: Risk[] = ["blocks", "writes", "network", "read-only"];
-/** The shipped templates. A broken file or a bad entry is skipped, never thrown. */
+let cache: { key: string; list: HookTemplate[] } | null = null;
+/** The shipped templates, parsed again only when the file or the install dir changes. A broken file or a bad entry is skipped, never thrown. */
 export function templates(): HookTemplate[] {
+  let key = "";
+  try { const s = statSync(FILE()); key = [FILE(), s.mtimeMs, s.size, installDir()].join("\0"); } catch { cache = null; return []; }
+  if (cache?.key !== key) cache = { key, list: parseTemplates() };
+  return cache.list;
+}
+function parseTemplates(): HookTemplate[] {
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(FILE(), "utf8")); } catch { return []; }
   if (!Array.isArray(raw)) return [];

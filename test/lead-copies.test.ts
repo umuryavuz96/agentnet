@@ -21,6 +21,8 @@ const sc = await import("../src/net/scores");
 const oa = await import("../src/net/ownerAsks");
 const ow = await import("../src/net/owned");
 const { launchArgs } = await import("../src/net/spawnLaunch");
+const { spawnLimit } = await import("../src/net/leads");
+const { hierarchyConfig } = await import("../src/net/hierarchy");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};
@@ -86,10 +88,10 @@ describe("copy spawn", () => {
     expect((await post("other-lead", "/spawn", copyBody("backend-61", t[4]!))).status).toBe(403);
     expect((await post("lead-a", "/spawn", copyBody("nobody-9", t[4]!))).status).toBe(404);
   });
-  test("root copies a lead: same line, lead_type, product and boss; not standing; lowest free k", async () => {
+  test("root copies a lead: same line, lead_type and product, the lead as boss; not standing; lowest free k", async () => {
     const r = await post("root", "/spawn", { copy_of: "lead-a", job: "second work", goal: "the second work is done", project: repo });
     expect(r.status).toBe(201);
-    expect(row("lead-a-c1")).toMatchObject({ copy_of: "lead-a#1", lead: 1, lead_type: "product-lead", product: repo, boss: "root" });
+    expect(row("lead-a-c1")).toMatchObject({ copy_of: "lead-a#1", lead: 1, lead_type: "product-lead", product: repo, boss: "lead-a" });
     expect(row("lead-a-c1").standing ?? 0).toBe(0);
   });
   test("root opens a second work on a busy lead: the server starts a copy through the launcher with goal_id, lead, lead_type and copy_of", async () => {
@@ -129,5 +131,60 @@ describe("merge and retire", () => {
   test("the next copy takes the lowest free k again", async () => {
     const j = await (await post("lead-a", "/spawn", copyBody("backend-61", t[4]!, { edits_code: false }))).json() as { name: string };
     expect(j.name).toBe("backend-61-c1");
+  });
+});
+
+describe("max_parallel", () => {
+  test("lead copies are not members: 9 copies + 3 builders leave room for a 4th member at 4; member copies count", () => {
+    const file = join(home, "hierarchy-g682.json"), old = process.env.AGENTNET_HIERARCHY_FILE;
+    writeFileSync(file, JSON.stringify({ ...hierarchyConfig(), leads: { max_parallel: 4, max_agents: 100, min_free_gb: 0 } }));
+    process.env.AGENTNET_HIERARCHY_FILE = file;
+    try {
+      const add = (name: string, i: Partial<SpawnInput> = {}) => rt.createAgent({ name, boss: "lead-b", job: "t", goal: "g", by: "root", ...i });
+      add("lead-b", { boss: "root", lead: true, product: join(repo, "b"), standing: true });
+      const limit = (mode = "normal") => spawnLimit(row("lead-b"), { freeGb: 100, mode })?.error ?? null;
+      for (let k = 1; k <= 9; k++) add(`lead-b-c${k}`, { lead: true, product: join(repo, "b"), copy_of: row("lead-b").id });
+      add("builder-1");
+      expect(limit("eco")).toBeNull(); // eco halves 4 to 2: 1 member
+      add("builder-2");
+      expect(limit("eco")).toContain("has 2 live members, the limit is 2 (halved in eco)");
+      add("builder-3");
+      expect(limit()).toBeNull(); // the 4th member passes
+      add("builder-1-c1", { copy_of: row("builder-1").id }); // a member copy has no limit of its own: it is a member
+      expect(limit()).toContain("has 4 live members, the limit is 4"); // the 5th is refused
+    } finally {
+      if (old == null) delete process.env.AGENTNET_HIERARCHY_FILE; else process.env.AGENTNET_HIERARCHY_FILE = old;
+    }
+  });
+});
+
+describe("limits count live agents only", () => {
+  test("gone, failed and lead copy rows do not count; a new row with no hello counts", () => {
+    useDatabase(new Database(":memory:")); st._reset(); oa.ensureSchema();
+    const file = join(home, "hierarchy-g785.json"), old = process.env.AGENTNET_HIERARCHY_FILE;
+    writeFileSync(file, JSON.stringify({ ...hierarchyConfig(), leads: { max_parallel: 100, max_agents: 15, min_free_gb: 0 } }));
+    process.env.AGENTNET_HIERARCHY_FILE = file;
+    try {
+      const add = (name: string, i: Partial<SpawnInput> = {}) => rt.createAgent({ name, boss: "lead-c", job: "t", goal: "g", by: "root", ...i }).id;
+      const emit = (id: string, type: "AgentConnected" | "AgentGone" | "AgentFailed" | "AgentStopping") => { st.emit({ agent: id, type, data: {}, source: "service", ts: Date.now() }); st.flush(); };
+      const up = (name: string, i: Partial<SpawnInput> = {}) => { const id = add(name, i); emit(id, "AgentConnected"); return id; };
+      const lead = up("lead-c", { boss: "root", lead: true, product: join(repo, "c"), standing: true }); // a live standing row counts
+      for (let k = 1; k <= 13; k++) up(`live-${k}`); // 14 live agents with lead-c
+      for (let k = 1; k <= 3; k++) emit(up(`gone-${k}`), "AgentGone");
+      for (let k = 1; k <= 3; k++) emit(add(`failed-${k}`), "AgentFailed");
+      for (let k = 1; k <= 3; k++) up(`lead-c-c${k}`, { lead: true, product: join(repo, "c"), copy_of: lead });
+      const limit = () => spawnLimit(row("lead-c"), { freeGb: 100, mode: "normal" })?.error ?? null;
+      expect(limit()).toBeNull();
+      const fresh = add("starting-1"); // no hello yet: it holds its place
+      expect(limit()).toContain("limit max_agents: 15 live agents");
+      emit(fresh, "AgentStopping"); // still a process
+      expect(limit()).toContain("limit max_agents: 15 live agents");
+      writeFileSync(file, JSON.stringify({ ...hierarchyConfig(), leads: { max_parallel: 14, max_agents: 100, min_free_gb: 0 } }));
+      expect(limit()).toContain("has 14 live members"); // 13 live + 1 stopping; the 6 gone and failed members do not count
+      db().run("DELETE FROM agent_status WHERE agent_id = ?", [fresh]); st._reset();
+      expect(limit()).toContain("has 14 live members"); // a row with no snapshot counts
+    } finally {
+      if (old == null) delete process.env.AGENTNET_HIERARCHY_FILE; else process.env.AGENTNET_HIERARCHY_FILE = old;
+    }
   });
 });

@@ -24,7 +24,6 @@ const tok: Record<string, string> = {};
 const post = async (who: string, path: string, b: unknown) => { const r = await app.request(`/api/v1/agentnet${path}`, { method: "POST", headers: { authorization: `Bearer ${tok[who] ?? who}`, "content-type": "application/json" }, body: JSON.stringify(b) }); return { status: r.status, body: await r.json().catch(() => null) as any }; };
 
 const T0 = Date.parse("2026-11-20T10:00:00Z"), H = 3_600_000, D = 24 * H;
-const cfg = { daily_token_cap: 250_000 };
 const msg = (id: string, text: string, ts: number) => ({ source: "tg", msgId: id, ts, text });
 let inputs: string[] = [], reply: (input: string) => string = () => '{"kind":"goal","list":[],"about":null,"follow_up":null}';
 const goalReply = (follow: number | null, kind = "goal") => `{"kind":"${kind}","list":[],"about":null,"follow_up":${follow}}`;
@@ -60,7 +59,7 @@ beforeEach(() => {
 test("match: the classify call lists every goal by number, also older than 6 h and more than 5; the newest again with description, newest first", async () => {
   const old = goal("the wifi drops in the office", "Mesh Wi-Fi for the house", 3 * D);
   const newer = Array.from({ length: 7 }, (_, i) => goal(`thing ${i}`, `Other work ${i}`, (i + 1) * H));
-  await oa.ingest(msg("900", "which mesh kit should we buy for the upstairs rooms", T0), cfg, T0);
+  await oa.ingest(msg("900", "which mesh kit should we buy for the upstairs rooms", T0), T0);
   const ids = listed(inputs[0]!), rich = richIds(inputs[0]!);
   expect(ids).toEqual([old, ...newer].sort((a, b) => a - b)); // by number: a stable list the model call reads from its cache
   expect(rich[0]).toBe(newer[0]); expect(rich.at(-1)).toBe(old); // newest first
@@ -71,7 +70,7 @@ test("match: the model's pick joins the goal even with no shared word (no veto);
   const g = goal("set up the plane board for agentnet tickets", "Plane board for agent work", 2 * D);
   reply = (input) => input.includes("Plane board") ? goalReply(g) : goalReply(null);
   const before = count();
-  expect(await oa.ingest(msg("901", "these should show summaries, never my raw prompts", T0), cfg, T0)).toBe(g);
+  expect(await oa.ingest(msg("901", "these should show summaries, never my raw prompts", T0), T0)).toBe(g);
   expect(count()).toBe(before);
   expect(chain(g).map((c) => c.role)).toEqual(["ask", "detail"]);
   expect(oa.goalById(g)!.desc_due).toBe(1);
@@ -83,7 +82,7 @@ test("match: done goals are listed (also old ones) and a join reopens them; drop
   const dropped = goal("not work", "Dropped thing", D, { status: "dropped" });
   const merged = goal("a copy", "Copy of other", D, { dup_of: recent });
   reply = () => goalReply(recent);
-  expect(await oa.ingest(msg("902", "the row standard still misses who worked on it", T0), cfg, T0)).toBe(recent);
+  expect(await oa.ingest(msg("902", "the row standard still misses who worked on it", T0), T0)).toBe(recent);
   const ids = listed(inputs[0]!);
   expect(ids).toContain(recent); expect(ids).toContain(stale); expect(ids).not.toContain(dropped); expect(ids).not.toContain(merged);
   expect(inputs[0]).toContain(`${recent}: [done]`);
@@ -94,7 +93,7 @@ test("match: older goals show by title only; the newest and the goal his previou
   const prev = goal("the first big topic", "First big topic", 6 * D);
   const fill = Array.from({ length: 30 }, (_, i) => goal(`filler ${i}`, `Filler work ${i}`, (i + 1) * 60_000));
   db().run("INSERT INTO owner_msgs (source, msg_id, ts, text, kind, goal_id, tokens, at) VALUES ('tg', 'p1', ?, 'one more thing on the first topic', 'goal', ?, 10, ?)", [T0 - 30_000, prev, T0 - 30_000]);
-  await oa.ingest(msg("903", "and also the other part of it", T0), cfg, T0);
+  await oa.ingest(msg("903", "and also the other part of it", T0), T0);
   const ids = listed(inputs[0]!), rich = richIds(inputs[0]!), row = (g: number) => new RegExp(`^${g}: .*$`, "m").exec(inputs[0]!)![0];
   expect(ids).toHaveLength(31); expect(rich).toHaveLength(11); expect(rich.at(-1)).toBe(prev);
   expect(richRow(inputs[0]!, prev)).toContain("First big topic: the work."); expect(richRow(inputs[0]!, prev)).toContain("previous message");
@@ -106,7 +105,7 @@ test("match: a question about a goal's work is filed on that goal as chat; no ne
   const g = goal("buy a mesh wifi kit", "Mesh Wi-Fi for the house", 2 * H);
   reply = () => goalReply(g, "chat");
   const before = count();
-  expect(await oa.ingest(msg("904", "does the deco one support wired backhaul?", T0), cfg, T0)).toBe(g);
+  expect(await oa.ingest(msg("904", "does the deco one support wired backhaul?", T0), T0)).toBe(g);
   expect(count()).toBe(before);
   expect(chain(g)).toEqual([{ msg_id: expect.any(String), role: "ask" }, { msg_id: "904", role: "chat" }]);
   expect(oa.itemsOf(g)).toHaveLength(0); expect(oa.goalById(g)!.desc_due).toBe(0);
@@ -132,11 +131,11 @@ const relReply = (follow: number | null, related: number[], kind = "goal") => `{
 test("related: the classify call names up to 3 related goals; a new goal and a joined goal keep them both ways; unknown ids and itself are ignored", async () => {
   const a = goal("plane tracker for agentnet", "Plane tracker", 2 * D), b = goal("works tab rows", "Works tab rows", D), c = goal("goal titles by model", "Goal titles", H), d = goal("x", "Other", H);
   reply = () => relReply(null, [a, b, 9999, c, d]);
-  const n = (await oa.ingest(msg("910", "link related works together on plane and the works tab", T0), cfg, T0))!;
+  const n = (await oa.ingest(msg("910", "link related works together on plane and the works tab", T0), T0))!;
   expect(oa.relatedOf(n).map((r) => [r.id, r.kind])).toEqual([[a, "related"], [b, "related"], [c, "related"]]); // at most 3, listed ids only
   expect(oa.relatedOf(a).map((r) => r.id)).toEqual([n]);
   reply = () => relReply(c, [c, d]);
-  expect(await oa.ingest(msg("911", "also the goal titles should show in plane", T0 + 1000), cfg, T0 + 1000)).toBe(c);
+  expect(await oa.ingest(msg("911", "also the goal titles should show in plane", T0 + 1000), T0 + 1000)).toBe(c);
   expect(oa.relatedOf(c).map((r) => r.id).sort()).toEqual([d, n].sort()); // not itself
   expect(inputs[0]).toContain("The message:"); // the related ask rides on the same call
 });
@@ -204,12 +203,12 @@ test("match: a proposed join is checked by a second call on that goal alone; 'di
     if (sys.startsWith("You check")) { checks.push(input); return { text: `{"same":${same}}`, tokens: 7 }; }
     return { text: `{"kind":"goal","list":[],"about":null,"follow_up":${sim},"related":[],"title":"Other company types","description":"Make them playable."}`, tokens: 10 };
   };
-  const g = await oa.ingest(msg("n1", "make all other company types available", T0), { daily_token_cap: 1e9 }, T0);
+  const g = await oa.ingest(msg("n1", "make all other company types available", T0), T0);
   expect(g).not.toBe(sim); expect(oa.relatedOf(g!).map((r) => r.id)).toEqual([sim]);
   expect(checks[0]).toContain("Card Game avatars"); expect(checks[0]).toContain("Draw an avatar on each card."); expect(checks[0]).toContain("make all other company types available");
   expect((db().query("SELECT tokens FROM owner_msgs WHERE msg_id = 'n1'").get() as { tokens: number }).tokens).toBe(17); // both calls count
   same = true; checks = [];
-  expect(await oa.ingest(msg("n2", "avatars bigger please", T0 + 60_000), { daily_token_cap: 1e9 }, T0 + 60_000)).toBe(sim);
+  expect(await oa.ingest(msg("n2", "avatars bigger please", T0 + 60_000), T0 + 60_000)).toBe(sim);
   expect(checks).toHaveLength(1);
   // a joined ask is an open owner item on the goal: when the join was wrong, coverage flags it because no job covers it
   expect(oa.itemsOf(sim).map((i) => [i.origin, i.text, i.status])).toEqual([["owner", "avatars bigger please", "open"]]);

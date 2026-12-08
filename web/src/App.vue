@@ -5,7 +5,8 @@ import Icon from "./ui/Icon.vue";
 import OfflineBar from "./ui/OfflineBar.vue";
 import BannerStack from "./ui/BannerStack.vue";
 import type { IconName } from "./ui/icons";
-import { api, runToastAction, toastMsg } from "./ui/api";
+import { api } from "./ui/api";
+import Toast from "./ui/Toast.vue";
 import { isAgentnetHealth } from "./next/states/connection";
 import { PAGES, route, toHash, type Page } from "./router";
 import { noteHostHash, noteRoute, postRoute, readEmbed } from "./embed";
@@ -31,15 +32,16 @@ import Settings from "./pages/Settings.vue";
 import Sidebar from "./components/Sidebar.vue";
 import { foldTransition, isFoldKey, readCollapsed, writeCollapsed } from "./sidebar";
 import Evals from "./pages/Evals.vue";
+import Commit from "./pages/Commit.vue";
 import UpdatePill from "./components/UpdatePill.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import { useOldDesktop } from "./oldDesktop";
 
 const em = readEmbed(location.search);
-const COMPONENTS: Record<Page, Component> = { agents: Agents, reviews: Reviews, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, library: Library, evals: Evals, settings: Settings };
+const COMPONENTS: Record<Page, Component> = { agents: Agents, reviews: Reviews, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, library: Library, evals: Evals, settings: Settings, commit: Commit };
 const NAV: Record<Page, [string, IconName]> = {
   agents: ["Agents", "network"], reviews: ["Reviews", "git-pull-request"], works: ["Works", "clipboard-list"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
-  search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], library: ["Library", "library"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"],
+  search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], library: ["Library", "library"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"], commit: ["Commit", "git-commit-horizontal"],
 };
 /** Sidebar groups, in the Mac app's order (Evals is web only). */
 const ALL_GROUPS: { title: string; pages: Page[] }[] = [
@@ -130,7 +132,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 </script>
 
 <template>
-  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: shownPage === 'agents' || shownPage === 'reviews' || shownPage === 'works' || shownPage === 'usage' || shownPage === 'scores' || shownPage === 'trails' || shownPage === 'lines' || shownPage === 'search' || shownPage === 'activity' || shownPage === 'hooks' || shownPage === 'brains' || shownPage === 'library' || shownPage === 'evals' || shownPage === 'routing' || shownPage === 'settings' }">
+  <div class="shell" :class="{ embed: em.embed, folded: folded && !em.embed, fixed: PAGES.includes(shownPage) }">
     <Sidebar v-if="!em.embed" :page="page" :folded="folded" :compact="compact" :nav="NAV" :groups="GROUPS" :counts="counts" :usage-pct="weekPct" :health="health" @find="palette = true" @toggle="toggleSide" />
     <header v-if="!em.embed" class="bar">
       <h1 class="ptitle">{{ NAV[page][0] }}</h1>
@@ -159,7 +161,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
     </nav>
     <PairSheet />
     <CommandPalette v-if="!em.embed" :open="palette" :nav="NAV" @close="palette = false" />
-    <Transition name="toast"><div v-if="toastMsg.text" class="toast" role="status">{{ toastMsg.text }}<button v-if="toastMsg.action" type="button" class="toast-act" @click="runToastAction">{{ toastMsg.action.label }}</button></div></Transition>
+    <Toast />
   </div>
 </template>
 
@@ -183,11 +185,12 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
 .sh-enter-from,.sh-leave-to{transform:translateY(100%);opacity:0}
 /* The page box spans the whole window in both states and only its left inset makes room for the fixed sidebar, so the
    fold transition slides the old and new picture from the same origin. Folded, the Agents map also runs to the window's
-   left edge under the floating icons, so nothing is cut beside them; its own fit and bottom strip keep clear (--bleed). */
+   left edge under the floating icons, so nothing is cut beside them; its own fit and bottom strip keep clear (--bleed). A page part takes that reach away with
+   --map-bleed:0px (ChatDock.vue). */
 @media (min-width:761px){
   .shell:not(.embed) > .body{padding-left:320px}
   .shell.folded:not(.embed) > .body{padding-left:80px}
-  .shell.folded .body :deep(.fm),.shell.folded .body :deep(.o3){--bleed:80px;margin-left:-80px;border-color:transparent;border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+  .shell.folded .body :deep(.fm),.shell.folded .body :deep(.o3){--bleed:var(--map-bleed,80px);margin-left:calc(-1 * var(--map-bleed,80px));border-color:transparent;border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
   /* the 2D canvas takes the page's own colour there: no edge runs under or beside the icons */
   .shell.folded .body :deep(.fm){--cv:var(--bg);background:var(--bg)}
   .folded .body :deep(.anv){overflow-clip-margin:80px !important}

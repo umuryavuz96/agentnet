@@ -7,6 +7,7 @@
 import { computed, nextTick, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { renderMd } from "../../md";
+import { vMdFolds } from "../../mdFolds";
 import Chip from "./Chip.vue";
 import DotTile from "./DotTile.vue";
 import { pointsLabel, type TicketKind, type Ticket } from "../../chatTickets";
@@ -89,7 +90,7 @@ const statusTone = (s: string) => (/done|closed|resolved/i.test(s) ? "done" : /p
     <div :id="'jt-' + uid" :class="['jt-fold', { open }]" :inert="!open || undefined">
       <div class="jt-fold-in"><div class="jt-body">
         <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-        <div v-if="ticket.description" class="ac-md jt-desc" v-html="renderMd(ticket.description)" />
+        <div v-if="ticket.description" v-md-folds class="ac-md jt-desc" v-html="renderMd(ticket.description)" />
         <dl class="jt-f">
           <div v-for="f in fields" :key="f.label">
             <dt>{{ f.label }}</dt>

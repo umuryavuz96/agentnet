@@ -1,7 +1,9 @@
 // Where the Sidekick panel's state lives (docs/plans/sidekick-architecture.md 6.1): which work it shows is the page address
 // (`work=<id>`, `work=home` for the chat's Sidekick home, or `work=questions` for the Questions of the chat on screen), so a reload keeps it, Back dismisses it and a
 // link shares it. The width is per device (web/src/ui/panelResize.ts, key "sidekick"). The server never stores either.
-// `openWork` and `dismiss` are the only writers of the address's `work`; every host (Agents page, Works page) reads it.
+// `openWork`, `setTab`, `setFrame`, `up` and `dismiss` are the only writers of the panel's address; every host (Agents page,
+// Works page) reads it. One back stack, the browser's: a level deeper (`work`, then `wtab`, then `wframe`) pushes an entry
+// marked `sk: true`, a sideways move replaces it, and Back (the panel's or the browser's) goes one level up.
 import { computed, reactive } from "vue";
 import { route, toHash, type Route } from "../router";
 import { shell } from "../next/shell/state";
@@ -26,32 +28,59 @@ export const chatAgent = computed<string | null>(() => shell.chat?.agent ?? rout
 /** Focus: an owner's open moves focus to the panel's title; an agent's open never moves it. Read once by the host. */
 export const focus = reactive({ want: false });
 
-function go(query: Record<string, string>, push: boolean) {
+/** `sk`: true when the history entry below is the level above this one; false when it is not. */
+function go(query: Record<string, string>, push: boolean, sk: boolean) {
   const page = HOSTS.includes(route.value.page) ? route.value.page : "agents";
   const r: Route = { page, query };
-  if (typeof history !== "undefined") { if (push) history.pushState(history.state, "", toHash(r)); else history.replaceState(history.state, "", toHash(r)); }
+  if (typeof history !== "undefined") { const state = { ...history.state, sk }; if (push) history.pushState(state, "", toHash(r)); else history.replaceState(state, "", toHash(r)); }
   route.value = r;
 }
+const hasBelow = () => typeof history !== "undefined" && history.state?.sk === true;
+/** The address without the panel's levels. */
+const outside = (query: Record<string, string>) => { const { work: _w, wtab: _t, wframe: _f, ...rest } = query; return rest; };
 
-/** Show a work (or "questions") in the panel. A first open adds a history step, so Back dismisses; a switch replaces it. */
-export function openWork(id: number | string, opts: { line?: number; focus?: boolean } = {}) {
+/** Show a work (or "questions") in the panel. A first open adds a history step, so the browser's Back dismisses. A work opened
+ *  from a list (home, Earlier) or from inside a work (`deeper`) is a level down; any other switch replaces the entry. */
+export function openWork(id: number | string, opts: { line?: number; focus?: boolean; deeper?: boolean } = {}) {
   const key = String(id);
   works.fresh = works.fresh.filter((x) => String(x) !== key);
   if (typeof id === "number" && opts.line) lightLine(id, opts.line);
   focus.want = opts.focus !== false;
   if (shownKey.value === key) return;
-  go({ ...route.value.query, work: key }, shownKey.value === null);
+  const from = shownKey.value, down = from !== null && key !== HOME && (!!opts.deeper || from === HOME || from === EARLIER);
+  go({ ...outside(route.value.query), work: key }, from === null || down, down);
+}
+/** The tab of the work on screen; null is its first tab, which is the work's own level. */
+export function setTab(tab: string | null) {
+  const q = route.value.query;
+  if (shownKey.value === null || (q.wtab ?? null) === tab) return;
+  if (tab === null) { if (q.wframe) go({ ...outside(q), work: q.work! }, false, false); else up(); return; }
+  go({ ...outside(q), work: q.work!, wtab: tab }, !q.wtab && !q.wframe, !q.wframe && (!q.wtab || hasBelow()));
+}
+/** The level open inside the tab: one frame, or "add", the sheet that chooses the frames. */
+export function setFrame(frame: number | "add") {
+  const q = route.value.query;
+  if (shownKey.value === null || q.wframe === String(frame)) return;
+  go({ ...q, wframe: String(frame) }, !q.wframe, !q.wframe || hasBelow());
+}
+/** Back: one level up (frame, tab, work, the home list). The entry below is that level when we pushed it; else (a deep
+ *  link, a work opened from the chat) the address is rewritten to the level above. */
+export function up() {
+  if (shownKey.value === null) return;
+  if (hasBelow()) { history.back(); return; } // hashchange brings the route back
+  const q = { ...route.value.query };
+  if (q.wframe) delete q.wframe; else if (q.wtab) delete q.wtab; else if (q.work !== HOME) q.work = HOME; else return;
+  go(q, false, false);
 }
 /** The page address that opens the panel on a work: "Copy link" in the refer popover (page 10 S21). */
 export function workLink(id: number, base: Pick<Location, "origin" | "pathname"> = location): string {
   const page = HOSTS.includes(route.value.page) ? route.value.page : "agents";
-  return base.origin + base.pathname + toHash({ page, query: { ...route.value.query, work: String(id) } });
+  return base.origin + base.pathname + toHash({ page, query: { ...outside(route.value.query), work: String(id) } });
 }
 /** Hide the panel. The work does not change. */
 export function dismiss() {
   if (shownKey.value === null) return;
-  const query = { ...route.value.query }; delete query.work;
-  go(query, false);
+  go(outside(route.value.query), false, false);
 }
 /** The Sidekick button in the chat header: the home when the panel is closed, else it closes, whatever it shows. */
 export function toggleHome() { if (shownKey.value !== null) dismiss(); else openWork(HOME); }

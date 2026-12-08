@@ -78,13 +78,16 @@ test("fallback handoff names live agents, their steps, open asks, owner checks a
 
 let worlds = 0;
 /** A fake world: one tmux server with named sessions and pane pids, a root process, a clock that the sleeps advance. */
-function world(o: { session?: string; inTmux?: boolean; writes?: string | null; dies?: boolean; paneDead?: boolean; gone?: boolean; startCode?: number } = {}) {
+function world(o: { mark?: string; session?: string; inTmux?: boolean; writes?: string | null; dies?: boolean; paneDead?: boolean; gone?: boolean; startCode?: number } = {}) {
   const log: string[] = [], sessions = new Map<string, number>([[o.session ?? "agentnet-root", 500]]);
   let now = 1_000_000 + ++worlds * 10_000_000, alive = true, file = "";
   const tmux: Tmux = { run: (args) => {
     const s = (args[args.indexOf("-t") + 1] ?? "").replace(/^=|:$/g, "");
     if (args[0] === "list-panes") return { code: 0, out: [...sessions].map(([n, p]) => `${n} ${p}`).join("\n") };
     log.push(args[0]!);
+    // the @agentnet_token mark of a session: `o.mark` is one that the new session already holds
+    if (args[0] === "show-options") return { code: 0, out: w.started && o.mark ? `${o.mark}\n` : "" };
+    if (args[0] === "set-option") { w.marks.push(args.slice(2)); return { code: 0, out: "" }; }
     if (args[0] === "kill-session") { sessions.delete(s); if (o.dies !== false) alive = false; return { code: 0, out: "" }; }
     if (args[0] === "new-session") { w.started = args; if (o.startCode) return { code: o.startCode, out: "" }; sessions.set(args[args.indexOf("-s") + 1]!, 900); return { code: 0, out: "" }; }
     if (args[0] === "display-message") return { code: 0, out: o.gone ? " \n" : o.paneDead ? "1 1\n" : "0 \n" };
@@ -98,7 +101,7 @@ function world(o: { session?: string; inTmux?: boolean; writes?: string | null; 
     sleep: async (ms) => { now += ms; if (o.writes && file) writeFileSync(file, o.writes); }, now: () => now,
     force: () => { log.push("force"); }, launcher: () => null,
   };
-  const w = { log, sessions, deps, started: null as string[] | null, clock: () => now };
+  const w = { log, sessions, deps, started: null as string[] | null, marks: [] as string[][], clock: () => now };
   return w;
 }
 afterAll(() => rr._reset());
@@ -242,5 +245,43 @@ describe("route", () => {
     const get = await (await app.request("/agent-director")).json() as { restart: { state: string } };
     expect(get.restart.state).toBe("handoff");
     open(); await r.done;
+  });
+});
+
+describe("@agentnet_token on a (re)started director session", () => {
+  const tokenFile = () => (routes.byName("root") as { token_file: string }).token_file;
+  const restart = async (o: { mark?: string } = {}) => {
+    const w = world({ writes: "h", ...o });
+    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    expect((await r.done).state).toBe("done");
+    return w;
+  };
+  /** startDirector against a fake tmux that holds `mark` on the new session. */
+  const start = async (mark: string, opts: { mode?: "scan"; status?: number } = {}) => {
+    const { startDirector } = await import("./director");
+    const { rootSession } = await import("./windows");
+    const marks: string[][] = [], dir = mkdtempSync(join(tmpdir(), "rr-start-")), was = process.env.CLAUDE_CONFIG_DIR;
+    const tmux: Tmux = { run: (a) => { if (a[0] === "set-option") marks.push(a.slice(1)); return { code: 0, out: a[0] === "show-options" ? mark : "" }; } };
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    try {
+      const r = startDirector(dir, () => ({ status: opts.status ?? 0 }), { bun: true, claude: true, tmux: true, python3: true }, () => false, { tmux, root: dir, ...(opts.mode ? { mode: opts.mode } : {}) });
+      expect(r.ok).toBe(!opts.status);
+    } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
+    return marks.map(([t, at, ...rest]) => [t, at === `=${rootSession()}:` ? "root session" : at, ...rest]);
+  };
+  test("restart: the new session gets the director row's token file", async () => {
+    const w = await restart();
+    expect(w.marks).toEqual([["=agentnet-root:", "@agentnet_token", tokenFile()]]);
+  });
+  test("restart: a mark the new session already holds is kept", async () => {
+    expect((await restart({ mark: "/other/home/root.token" })).marks).toEqual([]);
+  });
+  test("start: the director session gets the mark; an existing one is kept", async () => {
+    expect(await start("")).toEqual([["-t", "root session", "@agentnet_token", tokenFile()]]);
+    expect(await start("/other/home/root.token\n")).toEqual([]);
+  });
+  test("start: no mark for the setup scan session or a failed start", async () => {
+    expect(await start("", { mode: "scan" })).toEqual([]);
+    expect(await start("", { status: 1 })).toEqual([]);
   });
 });

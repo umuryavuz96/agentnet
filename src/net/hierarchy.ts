@@ -2,10 +2,10 @@
 // plus the lead layer limits (docs/plans/lead-layer-spec-2026-12-06.md 3.5). One loader, like placementConfig(); the repo example file is
 // the default. Code reads `level`, `members` and `subteam_leads`, never a type name. scripts/hierarchy-check.ts uses the same rule.
 import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { freemem } from "node:os";
 import { join } from "node:path";
 import { dir } from "../core/config";
+import { runLater } from "../core/run";
 
 export type Level = "top" | "sub";
 export interface LeadType { does: string; brain: string; level: Level; members: string[]; subteam_leads?: string[]; /** The model and effort of a standing lead of this type (unset: LEAD_PICK_DEFAULT). */ model?: string; effort?: string }
@@ -65,11 +65,12 @@ export function spawnRule(h: Hierarchy, caller: Caller, child: string, work: { d
 
 /** Memory a new process can get, in GB. macOS: free + inactive + speculative + purgeable pages (os.freemem counts free pages only,
  *  about 0.5 GB on a busy 16 GB machine with 4.8 GB to give). Elsewhere os.freemem(). */
-export function freeGb(): number {
-  if (process.platform === "darwin") try {
-    const out = execFileSync("vm_stat", { encoding: "utf8", timeout: 2000 }), page = Number(/page size of (\d+)/.exec(out)?.[1] ?? 16384);
+export async function freeGb(): Promise<number> {
+  const r = process.platform === "darwin" ? await runLater(["vm_stat"], { timeout: 2000 }) : null;
+  if (r?.code === 0) {
+    const out = r.out, page = Number(/page size of (\d+)/.exec(out)?.[1] ?? 16384);
     const n = (k: string) => Number(new RegExp(`Pages ${k}:\\s+(\\d+)`).exec(out)?.[1] ?? 0);
     return ((n("free") + n("inactive") + n("speculative") + n("purgeable")) * page) / 2 ** 30;
-  } catch { /* fall through */ }
+  }
   return freemem() / 2 ** 30;
 }

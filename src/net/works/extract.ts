@@ -102,7 +102,7 @@ async function extractBatch(workId: number, agent: string, batch: AnchorItem[], 
   return { stored, dropped, reasons, calls: 1, tokens: ans.tokens, ok: true };
 }
 
-/** Splits new owner and assistant items into batches and reads them in order; tells the page once at the end. */
+/** Splits new owner and assistant items into batches and reads them in order; tells the page once at the end, when it stored something. */
 export async function extractChat(workId: number, agent: string, items: AnchorItem[], sources: Source[]): Promise<ExtractResult> {
   const todo = items.filter((i) => (i.kind === "owner" || i.kind === "assistant") && i.text.trim());
   const sum: ExtractResult = { stored: [], dropped: 0, reasons: [], calls: 0, tokens: 0, ok: true };
@@ -120,6 +120,6 @@ export async function extractChat(workId: number, agent: string, items: AnchorIt
   }
   await flush();
   const w = workById(workId);
-  if (w && sum.calls) emitWork(workId, ["items", "chip"], sources);
+  if (w && sum.stored.length) emitWork(workId, ["items", "chip"], sources);   // nothing stored: no revision, so each one has an item that names its writer
   return sum;
 }

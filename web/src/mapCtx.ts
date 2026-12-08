@@ -5,6 +5,7 @@ import type { ComputedRef, InjectionKey, Ref } from "vue";
 import type { AgentRow } from "./net";
 import type { CrewState } from "./crewTree";
 import type { ChildLink } from "./next/agents/children";
+import type { MapHook } from "./next/chat/hooks";
 
 export interface Person { id: string; name: string; row: AgentRow; state: CrewState; lead: boolean; boss: string | null; team: string }
 export interface Region { id: string; title: string; goal: string; list: Person[] }
@@ -34,6 +35,8 @@ export interface MapCtx {
   fresh: () => void;
   onHover: (id: string, on: boolean, el: HTMLElement) => void;
   onRgHover: (id: string, on: boolean) => void;
+  /** what hooks-live says about an agent, by name (mapHooks.ts) */
+  hookOf: (name: string) => MapHook | undefined;
   // background work
   /** the map's zoom: trays fold below 0.7 */
   zoom: () => number;

@@ -2,72 +2,90 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src file: 'unsafe-inline'; script-src file: 'unsafe-inline'">
 <meta name="color-scheme" content="dark light">
 <title>Software Update</title>
+<!-- the shared files: the packed app holds them in shared/, the repo holds them in web/; the address that is not there fails silently -->
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="../../web/src/next/tokens.css">
+<script src="../shared/release-notes.js"></script>
+<script src="../../web/src/ui/release-notes.js"></script>
+<script>
+// tokens.css picks light by attribute: set it before the first paint
+const light = matchMedia("(prefers-color-scheme: light)");
+const theme = () => { document.documentElement.dataset.theme = light.matches ? "light" : "dark"; };
+theme();
+light.addEventListener("change", theme);
+</script>
 <style>
-/* the app's colours (web/src/ui/tokens.css) and the design system's buttons and corners (web/src/ui/system.css) */
-:root{--bg:#0d0d0f;--panel:#151517;--line:#26262a;--ink:#f2f2f3;--muted:#9a9aa1;--on:#2fd38a;--bad:#ff3b45;--pend:#ffb21e;--sel:#5aa9ff;--on-ink:#04150d;--ease:cubic-bezier(.23,1,.32,1)}
-@media (prefers-color-scheme:light){:root{--bg:#f4f4f6;--panel:#fff;--line:#d9d9de;--ink:#16161a;--muted:#62626b;--on:#0e7550;--bad:#c8202b;--pend:#9a5b00;--sel:#1f6fd6;--on-ink:#fff}}
+/* colour, type, corners and motion come from tokens.css (--an-*); the buttons are the design system's small size */
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 /* the same rows in every state: nothing moves or resizes when the state changes */
-body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:16px;padding:44px 20px 20px;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;user-select:none;cursor:default}
+body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:var(--an-space-gap);padding:44px 20px 20px;background:var(--an-bg);color:var(--an-ink);font:var(--an-font-small);-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
 .drag{position:fixed;inset:0 0 auto;height:40px;-webkit-app-region:drag}
-header{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:14px;height:80px}
-.mark{position:relative;width:80px;height:80px;display:grid;place-items:center}
-.mark img{width:56px;height:56px}
-.ring{position:absolute;inset:0;width:80px;height:80px;fill:none;stroke-width:2.5;stroke-linecap:round;opacity:0;transition:opacity .2s var(--ease)}
-.ring .track{stroke:color-mix(in srgb,var(--ink) 10%,transparent)}
-.ring .arc{stroke:var(--sel);stroke-dasharray:60 173}
+header{display:grid;grid-template-columns:48px minmax(0,1fr);align-items:center;gap:14px;height:56px}
+.mark{position:relative;width:48px;height:48px;display:grid;place-items:center}
+.mark img{width:32px;height:32px}
+/* dark: the icon's fill is the window's colour, so a ring draws its edge; 7px is the corner of build/icon.png at 32px */
+:root[data-theme="dark"] .mark img{border-radius:7px;box-shadow:0 0 0 1px var(--an-line)}
+.ring{position:absolute;inset:0;width:48px;height:48px;fill:none;stroke-width:2;stroke-linecap:round;opacity:0;transition:opacity var(--an-dur-pop) var(--an-ease-pop)}
+.ring .track{stroke:var(--an-ink-11)}
+.ring .arc{stroke:var(--an-sel);stroke-dasharray:36 102.2}
 :is([data-phase="checking"],[data-phase="downloading"]) .ring{opacity:1;animation:turn 1.1s linear infinite}
-.badge{position:absolute;right:6px;bottom:6px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--on);color:var(--on-ink);box-shadow:0 0 0 3px var(--bg);opacity:0;transform:scale(.6);transition:opacity .2s var(--ease),transform .24s var(--ease)}
-.badge svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.badge{position:absolute;right:0;bottom:0;width:16px;height:16px;border-radius:50%;display:grid;place-items:center;background:var(--an-on);color:var(--an-bg);box-shadow:0 0 0 2px var(--an-bg);opacity:0;transform:scale(.6);transition:opacity var(--an-dur-pop) var(--an-ease-pop),transform var(--an-dur-fold) var(--an-ease-fold)}
+.badge svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
 :is([data-phase="current"],[data-phase="ready"],[data-phase="failed"]) .badge{opacity:1;transform:none}
 /* the colour goes with the sign, so a badge that fades out keeps both */
-.badge[data-sign="ready"]{background:var(--sel)}
-.badge[data-sign="failed"]{background:var(--bad)}
-h1{margin:0 0 3px;font-size:17px;font-weight:700;line-height:1.25;letter-spacing:-.005em}
+.badge[data-sign="ready"]{background:var(--an-sel)}
+.badge[data-sign="failed"]{background:var(--an-bad)}
+h1{margin:0 0 2px;font:var(--an-font-card-title-lg)}
 p{margin:0}
-#text{color:var(--muted);text-wrap:pretty}
+#text{color:var(--an-muted);font:var(--an-font-note);text-wrap:pretty}
 #body{min-height:0;display:flex;flex-direction:column;gap:10px}
-#warning{padding:8px 12px;border-radius:9px;background:color-mix(in srgb,var(--pend) 13%,transparent);color:var(--pend);font-weight:600;overflow-wrap:anywhere}
-.card{position:relative;flex:1;min-height:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}
+#warning{padding:8px 12px;border-radius:var(--an-radius-button);background:var(--an-soft-pend);color:var(--an-pend);font:var(--an-font-card-title);overflow-wrap:anywhere}
+.card{position:relative;flex:1;min-height:0;border:1px solid var(--an-line);border-radius:var(--an-radius-card);background:var(--an-panel);overflow:hidden}
 .pane{position:absolute;inset:0;display:flex;flex-direction:column;padding:14px 16px}
-h2{margin:0 0 8px;font-size:13px;font-weight:600}
-#notes{flex:1;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:auto}
+h2{margin:0 0 8px;font:var(--an-font-card-title);color:var(--an-muted)}
+#notes{flex:1;min-height:0;overflow:auto;font:var(--an-font-reading);overflow-wrap:anywhere;user-select:text;cursor:auto}
+#notes>*{margin:0 0 8px}
+#notes>h3{margin:14px 0 6px;font:var(--an-font-card-title)}
+#notes>:first-child{margin-top:0}
+#notes>:last-child{margin-bottom:0}
+#notes ul{padding-left:18px}
+#notes li+li{margin-top:4px}
+#notes code{padding:1px 4px;border-radius:calc(var(--an-radius-small) / 2);background:var(--an-track);font:var(--an-font-code);line-height:inherit}
+#notes a{color:var(--an-sel);cursor:pointer}
 #wait{gap:14px;padding-top:18px}
-#wait i{display:block;height:11px;border-radius:6px;background:color-mix(in srgb,var(--ink) 9%,transparent);animation:pulse 1.4s ease-in-out infinite}
+#wait i{display:block;height:11px;border-radius:var(--an-radius-seg);background:var(--an-ink-9);animation:pulse 1.4s ease-in-out infinite}
 #wait i:nth-child(1){width:38%}
 #wait i:nth-child(2){width:92%;animation-delay:.12s}
 #wait i:nth-child(3){width:78%;animation-delay:.24s}
 #wait i:nth-child(4){width:85%;animation-delay:.36s}
 #wait i:nth-child(5){width:56%;animation-delay:.48s}
 #progress{justify-content:center;align-items:stretch;gap:12px;padding:20px 28px;text-align:center}
-#percent{font:700 34px/1.1 ui-monospace,"SF Mono",Menlo,monospace;font-variant-numeric:tabular-nums}
-.bar{height:6px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--ink) 9%,transparent)}
-.bar i{display:block;height:100%;background:var(--sel);transform-origin:left;transform:scaleX(0);transition:transform .35s linear}
+#percent{font:var(--an-font-stat);font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:var(--an-radius-seg);overflow:hidden;background:var(--an-ink-9)}
+.bar i{display:block;height:100%;background:var(--an-sel);transform-origin:left;transform:scaleX(0);transition:transform var(--an-dur-bar) linear}
 .bar.busy i{width:35%;transform:none;transition:none;animation:slide 1.1s ease-in-out infinite alternate}
-#step{color:var(--muted)}
+#step{color:var(--an-muted)}
 #fail{justify-content:center;gap:12px;padding:20px 24px;overflow:auto}
-#reason{font-size:15px;line-height:1.45}
-#detail{color:var(--muted);font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;overflow-wrap:anywhere;user-select:text;cursor:auto;max-height:50%;overflow:auto}
-nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;min-height:36px}
-a{display:inline-flex;align-items:center;justify-content:center;min-width:88px;min-height:36px;padding:0 16px;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font-weight:600;text-decoration:none;cursor:default;-webkit-user-drag:none;transition:background-color .15s var(--ease),transform .15s var(--ease)}
-a:hover{background:color-mix(in srgb,var(--ink) 14%,transparent)}
-a:active{transform:scale(.97)}
-a.primary{background:var(--ink);color:var(--bg)}
-a.primary:hover{background:color-mix(in srgb,var(--ink) 88%,transparent)}
-a:focus-visible,#notes:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+#reason{font:var(--an-font-body)}
+#detail{color:var(--an-muted);font:var(--an-font-code);overflow-wrap:anywhere;user-select:text;cursor:auto;max-height:50%;overflow:auto}
+nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;min-height:32px}
+nav a{display:inline-flex;align-items:center;height:32px;padding:0 11px;border-radius:var(--an-radius-small);background:var(--an-ink-8);color:var(--an-ink);font:var(--an-font-button-sm);text-decoration:none;cursor:default;-webkit-user-drag:none;transition:background-color var(--an-dur-hover) var(--an-ease-hover),transform var(--an-dur-hover) var(--an-ease-hover)}
+nav a:hover{background:var(--an-ink-14)}
+nav a:active{transform:scale(var(--an-press))}
+nav a.primary{background:var(--an-ink);color:var(--an-bg)}
+nav a.primary:hover{background:color-mix(in srgb,var(--an-ink) 88%,transparent)}
+a:focus-visible,#notes:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
 @keyframes turn{to{transform:rotate(1turn)}}
 @keyframes pulse{50%{opacity:.4}}
 @keyframes slide{from{transform:translateX(0)}to{transform:translateX(185.7%)}}
 /* reduced motion: nothing moves or scales; what waits fades slowly */
 @media (prefers-reduced-motion:reduce){
   :is([data-phase="checking"],[data-phase="downloading"]) .ring{animation:pulse 2s ease-in-out infinite}
-  .badge,a{transition:opacity .2s;transform:none}
-  a:active{transform:none}
-  .bar i{transition:none}
+  .badge{transform:none}
   .bar.busy i{width:100%;animation:pulse 2s ease-in-out infinite}
 }
 </style>
@@ -77,7 +95,7 @@ a:focus-visible,#notes:focus-visible{outline:2px solid var(--sel);outline-offset
   <header>
     <div class="mark">
       <img src="../build/icon.png" alt="">
-      <svg class="ring" viewBox="0 0 80 80" aria-hidden="true"><circle class="track" cx="40" cy="40" r="37"/><circle class="arc" cx="40" cy="40" r="37"/></svg>
+      <svg class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle class="track" cx="24" cy="24" r="22"/><circle class="arc" cx="24" cy="24" r="22"/></svg>
       <span class="badge" id="badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path id="sign"/></svg></span>
     </div>
     <div class="fade" role="status"><h1 id="title"></h1><p id="text"></p></div>
@@ -105,6 +123,33 @@ const PANE = { checking: "wait", downloading: "progress", ready: "release", curr
 const SIGN = { current: "M5 12.5l4.5 4.5L19 7.5", ready: "M12 5v13M6.5 12.5L12 18l5.5-5.5", failed: "M12 6v7M12 17.5v.01" };
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let shown = ""; // the screen on show: a download's new percent keeps it
+const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+/** The release notes as nodes, never as HTML (the same grouping as web/src/components/UpdateNotes.vue). */
+function drawNotes(md) {
+  const blocks = releaseNotes.notes(md);
+  if (blocks[0]?.kind === "h" && blocks[0].level === 1) blocks.shift(); // it repeats the title
+  const block = (tag, parts) => {
+    const node = document.createElement(tag);
+    node.append(...parts.map((x) => {
+      if (x.kind === "text") return x.text;
+      const mark = document.createElement(x.kind); // b, em, code, a
+      mark.textContent = x.text;
+      if (x.href) mark.href = x.href;
+      return mark;
+    }));
+    return node;
+  };
+  const out = [];
+  let list = null;
+  for (const b of blocks) {
+    if (b.kind !== "li") { list = null; out.push(block(b.kind === "h" ? "h3" : "p", b.inline)); continue; }
+    if (!list) out.push(list = document.createElement("ul"));
+    list.append(block("li", b.inline));
+  }
+  el("notes").replaceChildren(...(out.length ? out : ["This version has no release notes."]));
+  el("notes").scrollTop = 0;
+}
 
 /** One screen of update-window.js's `updateView`. */
 function render(view) {
@@ -134,7 +179,7 @@ function render(view) {
   if (!fresh) return;
   if (PANE[view.phase] === "release") {
     el("notes-title").textContent = view.notesTitle;
-    el("notes").textContent = view.notes || "This version has no release notes.";
+    drawNotes(view.notes || "");
   }
   el("reason").textContent = view.reason ?? "";
   el("detail").textContent = view.detail ? `Details: ${view.detail}` : "";
@@ -150,7 +195,7 @@ function render(view) {
   if (first) return;
   // no empty frame: the card and the buttons stay, the new words and the card's content start partly there
   const from = { opacity: .4, transform: still.matches ? "none" : "translateY(4px)" };
-  for (const part of document.querySelectorAll(".fade, .pane:not([hidden])")) part.animate([from, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.23,1,.32,1)" });
+  for (const part of document.querySelectorAll(".fade, .pane:not([hidden])")) part.animate([from, { opacity: 1, transform: "none" }], { duration: parseFloat(token("--an-dur-fold")) * 1000, easing: token("--an-ease-fold") });
 }
 
 // Escape is the window's way out: Later when there is one, else Close

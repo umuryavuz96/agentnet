@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The pins over the composer (agentnet-mac Sources/Chat/Shelf/ShelfView.swift): permission prompts, open asks, running work and the plan,
 // stacked sheets that run down behind the box. Each pin opens and folds on its own; a new one slides up from behind it.
-import { computed, ref, shallowRef } from "vue";
+import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { net } from "../../net";
 import AskPin from "./AskPin.vue";
@@ -17,6 +17,7 @@ import type { ChatData } from "./useChat";
 const props = defineProps<{ chat: ChatData }>();
 const c = props.chat;
 const pins = computed(() => {
+  if (!c.loaded.value) return []; // the shelf draws with the message list (useChat: the first draw)
   const checks = Object.values(net.checks);
   const asks = checks.filter((k) => k.agent === c.name && k.state === "pending").length + c.permits.value.length;
   const shells = { jobs: c.jobs.value, ownerAt: c.loaded.value ? c.ownerAt.value : undefined };
@@ -26,16 +27,21 @@ const pins = computed(() => {
 });
 const open = shallowRef(new Set<string>()), all = ref(false);
 const split = computed(() => foldPins(pins.value, all.value));
-const queued = computed(() => c.queue.value.length > 0);
+const queued = computed(() => c.loaded.value && c.queue.value.length > 0);
 const count = computed(() => split.value.shown.length + (split.value.more.length ? 1 : 0) + (queued.value ? 1 : 0));
 function toggle(key: string) { const s = new Set(open.value); if (!s.delete(key)) s.add(key); open.value = s; }
 // A pin comes out from behind the sheet in front (or the message box) and goes back under it (ShelfView.swift:78-85):
 // its bottom margin takes it from no height of its own to its place, so the chat above travels with it.
+// A pin that comes with the chat's first load is not new: it stands in its place at once. Vue queues this watcher's job
+// before the patch queues the enter hooks of the same flush, so the shelf settles only when that flush has ended.
+const ready = () => c.loaded.value && !!c.agent.value;
+let settled = ready();
+watch(ready, (r) => { if (r) void nextTick(() => { settled = true; }); }, { flush: "post" });
 function travel(el: Element, done: () => void, arriving: boolean) {
   const e = el as HTMLElement;
   const was = getComputedStyle(e), here = { marginBottom: was.marginBottom, opacity: was.opacity };
   for (const a of e.getAnimations()) a.cancel(); // turned back in mid-flight: go on from where it is
-  if (reduced()) return done();
+  if (reduced() || (arriving && !settled)) return done();
   const under = { marginBottom: `${-e.offsetHeight}px`, opacity: "0" }, rest = getComputedStyle(e).marginBottom;
   const frames = arriving ? [under, { marginBottom: rest, opacity: "1" }] : [here, under];
   e.animate(frames, { ...timing(e, "pin"), fill: arriving ? "none" : "forwards" }).finished.then(done, () => {});

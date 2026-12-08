@@ -1,5 +1,5 @@
 // Agent controls on the panel: what an agent has scheduled (session crons, monitors, external cron jobs linked to it),
-// Run now, Stop (interrupt the turn) and Close (despawn). Every control tells the agent's boss with an admin message.
+// Run now, Stop (interrupt the turn; the agent then waits for the owner), Resume and Close (despawn). Every control tells the agent's boss with an admin message.
 // Panel auth (root-only writes, see mount.ts isPanelWrite); not the agent token.
 import { readFileSync, statSync } from "node:fs";
 import type { Context, Hono } from "hono";
@@ -7,9 +7,10 @@ import { audit, logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { emit, flush, get, type Snapshot } from "./store";
-import { byName, enqueueMessage, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
+import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
 import { hasSession, interrupt, realTmux, type Tmux } from "./windows";
 import { homeSession } from "./paneOf";
+import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
 import { guardProtected } from "./roles";
 import { cutTurn } from "./ownerPlugin";
@@ -88,15 +89,15 @@ export function schedulesOf(s: Snapshot, now = Date.now()): Schedule[] {
 export const stamp = (now: number) => new Date(now).toLocaleString("sv-SE"); // 2026-11-09 14:03:22, local time
 /** Tell the boss (and root, when the boss is someone else), put the action in the agent's event log. Returns who was told. */
 export function adminAction(target: AgentRow, action: "stop" | "close" | "run-now" | "reload" | "restart", detail: string, now = Date.now()): string[] {
-  const verb = action === "stop" ? "stopped" : action === "close" ? "closed" : action === "reload" ? "reloaded the plugins of" : action === "restart" ? "restarted" : `triggered job ${detail} on`;
+  const verb = action === "stop" ? "interrupted the turn of" : action === "close" ? "closed" : action === "reload" ? "reloaded the plugins of" : action === "restart" ? "restarted" : `triggered job ${detail} on`;
   const who = process.env.AGENTNET_OWNER_NAME?.trim() || "The owner";
-  const text = `${who} ${verb} ${target.name} from the agentnet panel at ${stamp(now)}.`;
+  const text = `${who} ${verb} ${target.name} from the agentnet panel at ${stamp(now)}.${action === "stop" ? ` ${target.name} waits for the owner.` : ""}`;
   emit({ agent: target.id, type: "AdminAction", data: { action, by: who, detail: detail || null }, source: "service", ts: now });
   const told: string[] = [];
   for (const n of new Set([target.boss ?? "root", "root"])) {
     if (n === target.name) continue;
     const to = resolveTo(n); if (!to) continue;
-    if (enqueueMessage(PANEL, to, text, "info", null, subjectOf(`admin: ${action} ${target.name}`, text), now).state !== "gone") told.push(to.name);
+    if (enqueueMessage(PANEL, to, text, "info", null, subjectOf(`admin: ${action === "stop" ? "interrupt" : action} ${target.name}`, text), now).state !== "gone") told.push(to.name);
   }
   flush();
   return told;
@@ -184,12 +185,21 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     if (!cutTurn(t.name, t.id, now?.turn?.id ?? "")) {
       const session = homeSession(t);
       if (!session || !hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
+      if (!ownsRow(t.id) || !ownsSession(t.id, session, deps.tmux ?? realTmux)) return problem(c, 409, "Can't do that", `${t.name} was started by another agentnet home. Nothing was typed.`);
       if (!interrupt(session, deps.tmux)) return problem(c, 500, "Stop failed", "tmux refused the keys");
       if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
     }
+    holdForOwner(t); // no new turn from agent or system messages until the owner speaks
     const told = adminAction(t, "stop", "");
     audit(c.get("actor"), "agentnet.stop", t.id, "ok", c.get("trace"));
     return c.json({ agent: t.name, stopped: true, wasWorking, told });
+  });
+  api.post("/agentnet/agents/:name/resume", (c) => {
+    const t = find(String(c.req.param("name")));
+    if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
+    const resumed = releaseOwnerHold(t.name);
+    audit(c.get("actor"), "agentnet.resume", t.id, "ok", c.get("trace"));
+    return c.json({ agent: t.name, resumed });
   });
   api.post("/agentnet/agents/:name/despawn", (c) => {
     const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "despawned");

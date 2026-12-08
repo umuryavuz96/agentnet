@@ -16,9 +16,11 @@ defineProps<{ depth: Depth; tint?: boolean; /** runs behind the composer by its 
 <style scoped>
 .sheet{position:relative;min-width:0;padding:6px 14px 24px;border-radius:18px 18px 0 0;background:linear-gradient(color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent),color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent)),linear-gradient(color-mix(in srgb,var(--an-sheen) 4%,transparent),transparent 80px),var(--an-card);box-shadow:inset 0 .75px 0 var(--an-ink-12),inset 1.5px 0 0 var(--an-ink-12),inset -1.5px 0 0 var(--an-ink-12),0 -3px 8px color-mix(in srgb,var(--an-shade) var(--an-sheet-shadow),transparent);margin-bottom:-18px;transition:margin-left var(--an-dur-pin) var(--an-ease-pin),margin-right var(--an-dur-pin) var(--an-ease-pin)}
 .sheet.tint{background:linear-gradient(color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent),color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent)),linear-gradient(color-mix(in srgb,var(--an-pend) 16%,transparent),color-mix(in srgb,var(--an-pend) 16%,transparent)),linear-gradient(color-mix(in srgb,var(--an-sheen) 4%,transparent),transparent 80px),var(--an-card)}
-/* the sheet runs on behind the ones in front, so no gap opens while a folding sheet travels down; the shelf clips it */
-.sheet::after{content:"";position:absolute;left:0;right:0;top:calc(100% - 1px);height:600px;background:linear-gradient(color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent),color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent)),var(--an-card);pointer-events:none}
-.sheet.tint::after{background:linear-gradient(color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent),color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),transparent)),linear-gradient(color-mix(in srgb,var(--an-pend) 16%,transparent),color-mix(in srgb,var(--an-pend) 16%,transparent)),var(--an-card)}
+/* the sheet runs on behind the ones in front, so no gap opens while a folding sheet travels down; the shelf clips it.
+   A border image's outset is paint only: it adds no scrollable overflow. */
+.sheet{--fill:var(--an-card)}
+.sheet.tint{--fill:color-mix(in srgb,var(--an-pend) 16%,var(--an-card))}
+.sheet::after{--run:color-mix(in srgb,var(--an-shade) calc(var(--dark) * var(--an-sheet-veil) * 100%),var(--fill));content:"";position:absolute;left:0;right:0;top:calc(100% - 1px);height:1px;border-image:linear-gradient(var(--run),var(--run)) fill 0 / 0 / 0 0 599px;pointer-events:none}
 /* the front sheet runs 20 down behind the composer */
 .sheet.last{padding-bottom:26px;margin-bottom:-20px}
 @media (prefers-reduced-motion:reduce){.sheet{transition:none}}

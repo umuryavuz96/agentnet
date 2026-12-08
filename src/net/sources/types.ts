@@ -1,6 +1,7 @@
 // The Source interface (docs/plans/sidekick-plan.md 1.5). A source is one file in src/net/sources/: the only server folder that
 // may name a product. What a source can do is read from which functions it has, never from its id. A source names a provider of
 // plugin/hooks/providers.ts by id for hosts, links, logo, card fields and read-only tools; it adds only what a work needs.
+import type { Card } from "../../../plugin/hooks/providers";
 import type { Box, Capture, Graph, GraphScope, PictureInfo, PictureVersion, Ref } from "../works/model";
 import type { RefKindDef } from "../works/refs";
 
@@ -9,11 +10,11 @@ export type SourceEnv = Record<string, string | undefined>;
 export interface RunResult { status: number; out: string; err: string }
 
 /** A chat line an anchor rule reads: the transcript's own item id, its kind and its redacted text. */
-export interface AnchorItem { id: string; kind: "owner" | "assistant" | "step"; text: string; ts: number }
+export interface AnchorItem { id: string; kind: "owner" | "assistant" | "step"; text: string; ts: number; /** the caller names this thing itself (work_draft track): a rule does not guess whether it is one */ named?: boolean }
 /** The chat the item came from: the agent row's facts, never its name. */
 export interface AnchorAgent { id: string; name: string; project: string | null; branch: string | null }
 /** `key` is the stable id of the thing (ABC-123, a branch, a design file id); `label` is what the owner reads. */
-export interface AnchorHit { key: string; label: string; target?: Record<string, string> }
+export interface AnchorHit { key: string; label: string; target?: Record<string, string>; /** the thing's own page, when known: no row is written while a source says it has no such thing */ url?: string }
 export interface AnchorRule { kind: string; find(item: AnchorItem, agent: AnchorAgent): AnchorHit[] }
 
 /** A kind of line a source adds to the Status tab. The extractor's prompt is built from `id`, `meaning` and `schema`. */
@@ -50,6 +51,13 @@ export interface Source {
   /** the kinds of line it adds */ kinds: KindDef[];
   /** on by default when this is true for the project (a connector is live, a tsconfig exists) */ detect?(project: string | null, env: SourceEnv): boolean;
   resolve?(ref: Ref, io: SourceIO): Promise<Resolved>;
+  /** the card of a link of its provider, read by the service with its own settings (`read`: what the provider's parser read).
+   *  A source with this is asked before any agent. `false`: the source has no such thing; null or a throw: not known. */
+  card?(read: Record<string, string>): Promise<Card | null | false>;
+  /** a self-hosted site the settings name: its host, and for each key prefix the address a bare key completes (keys null: the read of them failed); null: none */
+  site?(): Promise<{ host: string; keys: Record<string, string> | null } | null>;
+  /** what the settings of `site` say now, with no network: another answer means the site is read again at once */
+  siteStamp?(): string;
   /** the frames under a link; a source with this and `boxes` gives the Design tab */ pictures?(scope: Ref, io: SourceIO): Promise<PictureInfo[]>;
   /** reads one frame before its version exists: the node tree (hashed into the version id), the picture bytes, the source's own version */
   frame?(frame: PictureInfo, io: SourceIO): Promise<{ tree: unknown | null; image: Bytes | null; sourceVersion?: string }>;

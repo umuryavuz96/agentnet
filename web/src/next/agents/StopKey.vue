@@ -4,7 +4,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { net } from "../../net";
 import { api, toast } from "../../ui/api";
 import Confirm from "../pagekit/Confirm.vue";
-import Toast from "../pagekit/Toast.vue";
 import { openTabs } from "../chat/openTabs";
 import { shell } from "../shell/state";
 import { isGone } from "./agent";
@@ -26,7 +25,7 @@ function key(e: KeyboardEvent) {
 async function stop() {
   const name = asked.value!;
   asked.value = null;
-  try { await api(`v1/panel/agents/${encodeURIComponent(name)}/stop`, { method: "POST" }); toast(`Stopped ${name}`); }
+  try { await api(`v1/panel/agents/${encodeURIComponent(name)}/stop`, { method: "POST" }); toast(`Interrupted ${name}`); }
   catch (e) { toast((e as Error).message); }
 }
 onMounted(() => addEventListener("keydown", key));
@@ -35,5 +34,4 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
 
 <template>
   <Confirm :open="!!asked" :title="`Stop ${asked}?`" :note="`This interrupts what ${asked} is doing now.`" action="Stop" danger @yes="stop" @close="asked = null" />
-  <Toast v-if="windowAgent" />
 </template>

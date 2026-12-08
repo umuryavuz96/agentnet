@@ -158,6 +158,19 @@ describe("plan rules", () => {
     expect(jb.briefSteps(md)).toEqual(["Server and store", "Routes with step_done", "Plugin tools"]);
     expect(jb.briefSteps("# no steps here\n1. x")).toEqual([]);
   });
+  test("long step text stays whole up to the cap, and a cut ends with an ellipsis (G775)", () => {
+    const stored = (text: string) => {
+      const added = ev(plan(base(), 1), "StepAdded", { text, origin: "boss" }, T0 + 2);
+      const task = ev(base(), "TaskAdded", { id: 1, text }, T0 + 2);
+      const set = ev(plan(base(), 1), "PlanSet", { steps: [text] }, T0 + 2);
+      return [jb.cleanSteps([text])[0]!, jb.briefSteps(`## Steps\n1. ${text}\n`)[0]!, added.jobs![0]!.steps.at(-1)!.text, task.jobs![0]!.steps[0]!.text, set.jobs![0]!.steps[0]!.text];
+    };
+    for (const n of [260, 300, jb.TEXT_MAX]) { const t = "x".repeat(n); expect(stored(t)).toEqual(Array(5).fill(t)); }
+    const cut = "y".repeat(1999) + "…";
+    expect(cut).toHaveLength(2000);
+    expect(stored("y".repeat(2100))).toEqual(Array(5).fill(cut));
+    expect(stored(cut)).toEqual(Array(5).fill(cut)); // a second clip changes nothing
+  });
   test("the plan summary names every step, its proof and the open asks", () => {
     let s = ev(plan(base(), 2), "StepClosed", { evidence: [{ kind: "commit", value: "abc1234", ok: true }] }, T0 + 2);
     s = ev(s, "StepDropped", { n: 2, reason: "moved to job 2" }, T0 + 3);

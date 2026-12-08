@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
-import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, emptyState, needsMore, runPending, queuedWhy } from "./view";
+import { answersAfter, closedCover, dayLabel, latestPill, modelFamily, openQuestions, askedQuestions, answeredList, typedReplies, rowOf, stateWord, liveLine, emptyWords, emptyState, needsMore, runPending, queuedWhy, showWait, pillSince } from "./view";
 import { directorState } from "../../director";
 directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 
@@ -23,6 +23,35 @@ describe("header words", () => {
   });
   test("waiting on background work", () => {
     expect(stateWord(agent({ state: "working", waitingOn: "Waiting on 2 shells" }), 23_000)).toEqual({ text: "Waiting on 2 shells", tone: "on", for: "23 s" });
+  });
+  test("a message on its way says Working from its click until the service delivers (G568 round 2)", () => {
+    expect(stateWord(agent(), 5_000, null, 1_000)).toEqual({ text: "Working", tone: "on", for: "4 s" });
+    expect(stateWord(agent(), 5_000, null, null).text).toBe("Idle");
+  });
+  test("the pill holds Working from the click across the send's answer, until the activity or the row speaks (G576)", () => {
+    const row = (state: "sending" | "sent" | "shown" | "failed"): Row => ({ key: "o", at: 1_000, type: "owner", text: "hi", state, nonce: "n" });
+    for (const s of ["sending", "sent"] as const) expect(pillSince([row(s)], () => false)).toBe(1_000);
+    for (const s of ["shown", "failed"] as const) expect(pillSince([row(s)], () => false)).toBeNull();
+    expect(pillSince([row("sent")], () => true)).toBeNull();
+    // the model's step came before the row's "working": still Working
+    expect(stateWord(agent(), 5_000, { kind: "think", text: "Thinking", since: 4_000 }).text).toBe("Working");
+    // the turn ran and ended after the send: the send is not on its way any more
+    expect(stateWord(agent({ stateSince: 2_000 }), 5_000, null, 1_000).text).toBe("Idle");
+  });
+  test("a prompt hook runs before the turn starts: the state says Working, as the activity line says the hook (G567)", () => {
+    const hook = { text: "Hook: Prompt triage", since: 1_000, hook: { event: "UserPromptSubmit", names: ["Prompt triage"] } };
+    expect(stateWord(agent(), 5_000, hook)).toEqual({ text: "Working", tone: "on", for: "4 s" });
+    expect(stateWord(agent(), 5_000, null).text).toBe("Idle");
+    expect(stateWord(agent({ state: "waiting" }), 5_000, hook).text).toBe("Needs you");
+  });
+  test("a taken prompt with no hook stands until its turn: the state says Working from delivery (G567 round 2)", () => {
+    expect(stateWord(agent(), 5_000, { kind: "send", text: "Sending", since: 1_000, turn: true })).toEqual({ text: "Working", tone: "on", for: "4 s" });
+  });
+  test("a line that stands until the turn shows at once; a hook over another line waits SHOW_MS (G567 round 2)", () => {
+    const hook = { text: "Hook: Prompt triage", since: 1_000, hook: { event: "UserPromptSubmit", names: ["Prompt triage"] } };
+    expect(showWait({ ...hook, turn: true }, 1_050)).toBe(0);
+    expect(showWait(hook, 1_050)).toBe(250);
+    expect(showWait({ text: "Thinking", since: 1_000 }, 1_050)).toBe(0);
   });
   test("model family", () => {
     expect([modelFamily("claude-sonnet-5-5"), modelFamily("opus[1m]"), modelFamily(null)]).toEqual(["sonnet", "opus", ""]);
@@ -55,9 +84,9 @@ describe("feed words", () => {
 
 test("an empty chat says why it is empty, and never asks to write to a retired agent", () => {
   expect(emptyWords(false, "next-c", false).line).toBe("Write below to message next-c.");
-  expect(emptyWords(false, "karpuz", true).line).toBe("karpuz is retired and left no messages.");
+  expect(emptyWords(false, "example-bot", true).line).toBe("example-bot is retired and left no messages.");
   expect(emptyWords(false, "root", true).line).toBe("Write below to message root.");
-  expect(emptyWords(true, "karpuz", true).title).toBe("No terminal activity yet");
+  expect(emptyWords(true, "example-bot", true).title).toBe("No terminal activity yet");
 });
 
 describe("one live indicator", () => {
@@ -172,7 +201,7 @@ describe("queuedWhy: why a prompt waits in the queue", () => {
   test("says what runs, a hook by its name, else only that the agent is in a turn", () => {
     expect(queuedWhy("root", null)).toBe("Queued");
     expect(queuedWhy("root", { kind: "tool", text: "Running Bash", since: 1 })).toBe("Queued · Running Bash");
-    expect(queuedWhy("root", { kind: "hook", text: "Hook: triage", since: 1, hook: { event: "UserPromptSubmit", names: ["triage", "knowhow"] } })).toBe("Queued · hook triage +1");
+    expect(queuedWhy("root", { kind: "hook", text: "Hook: triage", since: 1, hook: { event: "UserPromptSubmit", names: ["triage", "example-notes"] } })).toBe("Queued · hook triage +1");
   });
 });
 

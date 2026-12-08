@@ -1,7 +1,7 @@
 // Work id job 4 (docs/plans/work-id-spec-2026-12-06.md 4) and lead layer job 4 (lead-layer spec 4): one Sidekick panel per work G<n>.
 // GET /agentnet-panel/works/G<n> answers the head and each tab of the registry that has rows, with its count from work_artifacts; a tab
 // pages by cursor; W<n> of a tracked work lands on its goal; a bind tells the panel which tab changed; tickets are child rows.
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,10 +97,20 @@ test("W<n> of a tracked work bound to a goal lands on G<n>", async () => {
   }
 });
 
+test("a job that joins or closes on a work tells the open panel, so a new agent shows without a reload", () => {
+  const g = newGoal(), seen: unknown[] = [];
+  const off = ev.onWorksEvent((e) => { if (e.type === "work-artifact" && e.goal === g.id) seen.push(e); });
+  oa.link(g.id, "joiner#1", "joiner", 1, "cited", T0);
+  expect(seen).toContainEqual({ type: "work-artifact", goal: g.id, kind: "job_linked", tab: "work" });
+  oa.jobClosed("joiner#1", 1, "done", T0 + 1);
+  expect(seen).toContainEqual({ type: "work-artifact", goal: g.id, kind: "job_closed", tab: "work" });
+  off();
+});
+
 test("a new bind tells the open panel which tab changed (work-artifact event with goal and tab)", async () => {
   const g = newGoal(), a = await agent(g.id), seen: unknown[] = [];
   const off = ev.onWorksEvent((e) => { if (e.type === "work-artifact") seen.push(e); });
-  bind.artifactPosted(a.id, { kind: "file", path: shot("b.ts"), created: true });
+  await bind.artifactPosted(a.id, { kind: "file", path: shot("b.ts"), created: true });
   off();
   expect(seen).toEqual([{ type: "work-artifact", goal: g.id, kind: "file", tab: "files" }]);
   expect(sqlCount(g.id, "files")).toBe(1);
@@ -194,4 +204,26 @@ test("Design tab: a picture of a tracked work has an address the image route ans
   expect(r.headers.get("content-type")).toBe("image/png");
   expect([...new Uint8Array(await r.arrayBuffer())]).toEqual([...png(2)]);
   pics.setPicturesRoot(null);
+});
+
+// G613: each parent with an unstarted ticket asked the usage mode again, and each ask ran pick-model.sh with spawnSync.
+test("GET goal-works with 5 held tickets under 2 leads runs the picker once and never with spawnSync", async () => {
+  const ap = await import("../src/net/asksPanel");
+  const read = new Hono<Env>(); ap.asksPanelRoutes(read);
+  const parents: number[] = [];
+  for (const n of [3, 2]) {
+    const g = newGoal(), lead = await agent(g.id);
+    db().run("UPDATE agents SET lead = 1 WHERE id = ?", [lead.id]);
+    const split = oa.ticketSplit(g.id, Array.from({ length: n }, (_, i) => ({ title: `held ${g.id}.${i}`, check: "check passes" })), "root", T0);
+    if ("error" in split) throw new Error(split.error);
+    parents.push(g.id);
+  }
+  setSystemTime(new Date(Date.now() + 60_000)); // past the short usage-mode cache an earlier test filled
+  const sync = spyOn(Bun, "spawnSync"), later = spyOn(Bun, "spawn");
+  const picks = (s: { mock: { calls: unknown[][] } }) => s.mock.calls.filter((c) => JSON.stringify(c).includes("--mode-json")).length;
+  try {
+    const body = await (await read.request("/agentnet-panel/goal-works?limit=200")).json() as { goals: { parent_id: number | null; ticket: unknown }[] };
+    expect(body.goals.filter((x) => parents.includes(x.parent_id!) && x.ticket).length).toBe(5);
+    expect([picks(sync), picks(later as never)]).toEqual([0, 1]);
+  } finally { sync.mockRestore(); later.mockRestore(); setSystemTime(); }
 });

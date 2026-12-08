@@ -4,8 +4,9 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createUpdater, EVERY_MS, feedBase, GITHUB, newer, RETRY_MS } from "../src/updater.js";
-import { createUpdateWindow, updateView } from "../src/update-window.js";
+import { createUpdateWindow, isUpdatePage, updateView } from "../src/update-window.js";
 import { template } from "../src/menu.js";
 
 const root = mkdtempSync(join(tmpdir(), "agentnet-update-"));
@@ -258,7 +259,7 @@ describe("the update window's screens", () => {
 
 describe("the update window", () => {
   function windows() {
-    const made = [], installs = [], retries = [];
+    const made = [], installs = [], retries = [], opened = [], stopped = [];
     class Window extends EventEmitter {
       constructor(options) {
         super();
@@ -272,13 +273,29 @@ describe("the update window", () => {
       close() { this.emit("closed"); }
       async loadFile(file, { query }) { this.loads.push([file.split("/").pop(), JSON.parse(query.view)]); }
     }
-    const prompt = createUpdateWindow({ BrowserWindow: Window, look: () => ({}), install: () => installs.push(1), retry: () => retries.push(1) });
-    const press = (url) => made.at(-1).webContents.emit("will-navigate", { preventDefault() {} }, url);
+    const prompt = createUpdateWindow({ BrowserWindow: Window, look: () => ({}), install: () => installs.push(1), retry: () => retries.push(1), openExternal: (url) => opened.push(url) });
+    const press = (url) => made.at(-1).webContents.emit("will-navigate", { preventDefault: () => stopped.push(url) }, url);
     const load = () => made.at(-1).webContents.emit("did-finish-load");
-    return { prompt, made, installs, retries, press, load };
+    return { prompt, made, installs, retries, opened, stopped, press, load };
   }
   const checking = { phase: "checking", running: "0.1.4" };
   const ready = { phase: "ready", version: "0.1.5", running: "0.1.4", notes: "fixes" };
+
+  test("a notes link opens outside and the window stays on its page", () => {
+    const { prompt, made, opened, stopped, press } = windows();
+    prompt.show(ready);
+    press("https://example.com/notes");
+    expect(opened).toEqual(["https://example.com/notes"]);
+    press("file:///etc/hosts");
+    press("http://example.com/");
+    expect(opened).toHaveLength(1); // only https leaves
+    expect(stopped).toEqual(["https://example.com/notes", "file:///etc/hosts", "http://example.com/"]);
+    const page = pathToFileURL(join(import.meta.dir, "../src/update.html")).href;
+    press(`${page}?view=%7B%7D`);
+    expect(stopped).toHaveLength(3); // the page itself may load
+    expect([isUpdatePage(`${page}?view=%7B%7D`), isUpdatePage("https://example.com/update.html")]).toEqual([true, false]);
+    expect(made).toHaveLength(1);
+  });
 
   test("opens on the state it is given and follows the next ones without loading again", () => {
     const { prompt, made, load } = windows();

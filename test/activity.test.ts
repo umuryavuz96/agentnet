@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-act-"));
-const { activityOf, clearActivity, configuredFor, lineOf, mapHookOf, runningHooks, setActivity, under } = await import("../src/net/activity");
+const { activityOf, clearActivity, configuredFor, hooksOnce, lineOf, mapHookOf, onActivity, promptDropped, promptTaken, runningHooks, setActivity, under } = await import("../src/net/activity");
 type Span = import("../src/net/activity").Span;
 
 const none = () => [] as string[];
@@ -97,4 +97,120 @@ describe("a configured hook shows from its first moment, with or without a proce
     expect(configuredFor("PreToolUse", "WriteX", cfg)).toEqual([]);
     expect(configuredFor("UserPromptSubmit", undefined, cfg)).toEqual(["Triage each prompt", "Quick one"]);
   });
+});
+
+describe("the process look never holds the service (G567)", () => {
+  // a look at the processes (ps) takes ~75 ms on a busy machine; read on each wake of each open stream, it held every
+  // other request, so a prompt hook reached the chat 0.5-2 s late
+  test("20 reads of a running hook answer at once; the look lands later and tells the agent", async () => {
+    setActivity("act-3", "b1", 1, [{ id: "hook:1", kind: "hook", event: "UserPromptSubmit", since: Date.now() }]);
+    let told = 0;
+    const off = onActivity("act-3", () => told++);
+    const t = performance.now();
+    for (let i = 0; i < 20; i++) {
+      expect(activityOf("act-3", process.pid, null, undefined, () => HOOKS)?.text).toStartWith("Hook: ");
+      expect(mapHookOf("act-3", process.pid, null, undefined, () => HOOKS)?.live?.event).toBe("UserPromptSubmit");
+    }
+    expect(performance.now() - t).toBeLessThan(50);
+    for (let i = 0; i < 100 && !told; i++) await Bun.sleep(20);
+    expect(told).toBeGreaterThan(0);
+    off(); clearActivity("act-3");
+  });
+});
+
+describe("a taken prompt speaks from its delivery until its turn starts (G567 round 2)", () => {
+  // the plugin's hook span came 156-507 ms after delivery (Claude Code writes the user row and starts the hooks first),
+  // and the line went empty between the hook's end and TurnStarted (1009 ms on one live send): the pill said Idle
+  const read = (turnAt: number | null = null, hooks = HOOKS) => activityOf("act-4", null, null, () => "", () => hooks, turnAt);
+  test("from delivery: the configured prompt hooks, at the delivery time, standing until the turn", () => {
+    let told = 0;
+    const off = onActivity("act-4", () => told++);
+    promptTaken("act-4", 1_000);
+    expect(told).toBe(1);
+    expect(read()).toMatchObject({ kind: "hook", text: "Hook: Triage each prompt +1", since: 1_000, turn: true, hook: { event: "UserPromptSubmit" } });
+    off();
+  });
+  test("the plugin's newer span speaks while it runs; when it ends the prompt line comes back, not nothing", () => {
+    setActivity("act-4", "b1", 1, [{ id: "hook:1", kind: "hook", event: "UserPromptSubmit", since: 1_200 }]);
+    expect(read()).toMatchObject({ since: 1_200, text: "Hook: Triage each prompt +1" });
+    setActivity("act-4", "b1", 2, []);
+    expect(read()).toMatchObject({ since: 1_000, turn: true });
+  });
+  test("a turn that started after the delivery ends it; an older turn does not", () => {
+    expect(read(900)).toMatchObject({ turn: true });
+    expect(read(1_000)).toBeNull();
+  });
+  test("no prompt hook configured: it says Sending", () => {
+    promptTaken("act-4", 1_000);
+    expect(read(null, HOOKS.filter((h) => h.event !== "UserPromptSubmit"))).toMatchObject({ text: "Sending", since: 1_000, turn: true });
+  });
+  test("a model step or a tool posted after the delivery ends it, whatever its start says", () => {
+    promptTaken("act-4", 1_000);
+    setActivity("act-4", "b1", 3, [{ id: "model", kind: "think", since: 900 }]);
+    expect(read()).toMatchObject({ text: "Thinking" });
+    setActivity("act-4", "b1", 4, []);
+    expect(read()).toBeNull();
+    promptTaken("act-4", 1_000);
+  });
+  test("a prompt hook that said no ends it: no turn comes, the line never stands for good", () => {
+    promptTaken("act-4", 1_000);
+    setActivity("act-4", "b1", 5, [{ id: "block", kind: "block", since: 1_500, event: "UserPromptSubmit", reason: "no" }]);
+    expect(read()?.turn).toBeUndefined();
+    setActivity("act-4", "b1", 6, []);
+    expect(read()).toBeNull();
+    promptTaken("act-4", 3_000);
+    setActivity("act-4", "b1", 7, [{ id: "block", kind: "block", since: 2_000, event: "UserPromptSubmit", reason: "old" }]);
+    expect(read()).toMatchObject({ turn: true }); // an older "no" says nothing about this prompt
+    setActivity("act-4", "b1", 8, []);
+  });
+  test("a prompt Claude Code dropped ends it", () => {
+    promptDropped("act-4");
+    expect(read()).toBeNull();
+    promptTaken("act-4", 2_000); clearActivity("act-4");
+    expect(read()).toBeNull();
+  });
+});
+
+describe("the map card shows a taken prompt's hook from its delivery (G568 round 2)", () => {
+  // the chat showed the prompt hook from the delivery; the map card read only the plugin's late span and showed it for its life
+  const map = (turnAt: number | null = null, hooks = HOOKS) => mapHookOf("act-5", null, null, () => "", () => hooks, turnAt);
+  test("from delivery the map card names the configured prompt hook, until the turn starts", () => {
+    promptTaken("act-5", 1_000);
+    expect(map()).toMatchObject({ live: { event: "UserPromptSubmit", names: ["Triage each prompt", "Quick one"], since: 1_000 } });
+    expect(map(900)).toMatchObject({ live: { since: 1_000 } });
+    expect(map(1_500)).toBeNull();
+    clearActivity("act-5");
+  });
+  test("a taken prompt with no configured prompt hook gives no map hook", () => {
+    promptTaken("act-6", 1_000);
+    expect(mapHookOf("act-6", null, null, () => "", () => HOOKS.filter((h) => h.event !== "UserPromptSubmit"))).toBeNull();
+    clearActivity("act-6");
+  });
+});
+
+describe("the plugin's prompt hook span does not end the map card's taken line (G576)", () => {
+  // the span lives 300-500 ms: the card fell back to it and went empty when it ended
+  const map = (turnAt: number | null = null) => mapHookOf("act-7", null, null, () => "", () => HOOKS, turnAt);
+  test("with the span, and after it, the line stands from the delivery until the turn", () => {
+    promptTaken("act-7", 1_000);
+    setActivity("act-7", "b1", 1, [{ id: "hook:1", kind: "hook", event: "UserPromptSubmit", since: 1_200 }]);
+    expect(map()).toMatchObject({ live: { since: 1_000, turn: true } });
+    setActivity("act-7", "b1", 2, []);
+    expect(map()).toMatchObject({ live: { since: 1_000, turn: true } });
+    expect(map(1_500)).toBeNull();
+    clearActivity("act-7");
+  });
+  test("a tool span ends it", () => {
+    promptTaken("act-7", 1_000);
+    setActivity("act-7", "b1", 1, [{ id: "tool:1", kind: "tool", tool: "Bash", since: 1_300 }]);
+    expect(map()).toBeNull();
+    clearActivity("act-7");
+  });
+});
+
+test("hooksOnce loads each project one time", () => {
+  const asked: (string | null)[] = [];
+  const hooks = hooksOnce((p) => { asked.push(p); return HOOKS; });
+  expect([hooks(null), hooks("/a"), hooks(null), hooks("/a")]).toEqual([HOOKS, HOOKS, HOOKS, HOOKS]);
+  expect(asked).toEqual([null, "/a"]);
 });

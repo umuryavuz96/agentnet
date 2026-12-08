@@ -49,11 +49,12 @@ export function codespanKind(s: string): "sha" | "branch" | "file" | null {
   if (s.length <= 120 && !/\s/.test(s) && PATH.test(s)) return "file";
   return null;
 }
-/** `full` is the path the service found it at: the hover shows it, so a match in another folder is visible. */
+/** A chip shows the base name. `full` is the path the service found it at (a folder's ends in `/`): the hover shows it, so the
+ *  folder of a file, and a match in another folder, stay visible. */
 export function fileChip(path: string, full?: string) {
-  const [, dir = "", name = path, line = ""] = /^(.*\/)?([^/]+?)(:\d+(?:-\d+)?)?$/.exec(path) ?? [];
-  const part = (s: string) => (s ? `<i>${esc(s)}</i>` : "");
-  return `<span class="cx-chip cx-ref" data-path="${esc(path)}"${full ? ` title="${esc(full)}"` : ""}>${iconSvg(REFS.file)}<b>${part(dir)}${esc(name)}${part(line)}</b></span>`;
+  const [, name = path, line = ""] = /([^/]*?)(:\d+(?:-\d+)?)?\/*$/.exec(path) ?? [];
+  const dir = !!full?.endsWith("/");
+  return `<span class="cx-chip cx-ref" data-path="${esc(path)}"${dir ? ' data-dir=""' : ""}${full ? ` title="${esc(full)}"` : ""}>${iconSvg(dir ? "folder" : REFS.file)}<b>${esc(name || path)}${dir ? "/" : ""}${line ? `<i>${esc(line)}</i>` : ""}</b></span>`;
 }
 /** A path the page has not checked yet: plain code (canvas Files: "No chip, no card, no error") until checkFileChips finds it. */
 export const pathCode = (path: string, label = path) => `<code class="cx-pq" data-pq="${esc(path)}">${esc(label)}</code>`;
@@ -170,7 +171,7 @@ export function codeHtml(text: string, info: string | undefined): string {
   }).join("");
   const cut = rows.length > FOLD_LINES;
   const name = file ? `<span class="cx-fn" data-path="${esc(file)}">${iconSvg("file-code", 13)}${esc(file)}${start != null ? `<i>:${start}</i>` : ""}</span>` : `<span class="cx-fn"></span>`;
-  return `<div class="md-code${num ? " cx-num" : ""}${cut ? " cut" : ""}"><div class="md-ch">${name}<span class="cx-lang">${esc(lang || "text")}</span><button type="button" class="md-copy">${iconSvg("copy", 12)}<span>Copy</span></button></div><pre><code>${lines}</code></pre>${cut ? `<button type="button" class="md-more">${iconSvg("chevron-down", 13)}<span>Show all ${rows.length} lines</span></button>` : ""}</div>\n`;
+  return `<div class="md-code${num ? " cx-num" : ""}${cut ? " cut" : ""}"><div class="md-ch">${name}<span class="cx-lang">${esc(lang || "text")}</span><button type="button" class="md-copy">${iconSvg("copy", 12)}<span>Copy</span></button></div><pre><code>${lines}</code></pre>${cut ? `<button type="button" class="md-more" aria-expanded="false">${iconSvg("chevron-down", 13)}<span>Show all ${rows.length} lines</span></button>` : ""}</div>\n`;
 }
 
 /** Everything md.ts hands to marked.use(). */

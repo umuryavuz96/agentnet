@@ -5,11 +5,12 @@
 import type { Component } from "vue";
 import type { IconName } from "../../../ui/icons";
 import type { TabInfo } from "../../../works/view";
+import { drawn } from "../../../../../src/net/works/tabRule";
 
 /** What the panel passes every view. `rev` moves when a `work` event names the view's part: read it again then. */
 export interface ViewProps { workId: number; rev: number; /** the panel is in its expanded mode (a view with `wide`) */ wide?: boolean }
 /** What a view may tell the panel with its `say` event: the footer line, and the meta word while it is open. */
-export interface ViewSay { foot?: string | null; meta?: { label: string; tone: "green" | "amber" | "grey" | "red" } | null;
+export interface ViewSay { foot?: string | null; /** the time of the footer line, drawn in mono at its right with a live dot */ at?: string | null; meta?: { label: string; tone: "green" | "amber" | "grey" | "red" } | null;
   /** a view with `wide` asks the panel into or out of its expanded mode */ wide?: boolean;
   /** open another tab of the work, by id */ tab?: string }
 export interface ViewDef { id: string; label: string; icon: IconName; component: Component; /** the `changed` part of a work event this view reads */ part?: string;
@@ -26,7 +27,7 @@ export function tabsFor(tabs: readonly TabInfo[]): Tab[] {
   const out: Tab[] = [];
   for (const t of tabs) {
     const vs = t.views.map((id) => views.get(id)).filter((v): v is ViewDef => !!v);
-    if (vs.length && t.rows !== 0) out.push({ id: t.id, label: t.label, views: vs, count: t.count ?? null, tone: t.tone ?? null });
+    if (vs.length && drawn(t)) out.push({ id: t.id, label: t.label, views: vs, count: t.count ?? null, tone: t.tone ?? null });
   }
   return out;
 }

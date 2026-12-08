@@ -11,7 +11,7 @@ describe("a tap centres the card, and no card moves", () => {
     expect(map).toContain('const pick = (id: string) => { if (panned) return; focusOn = id; pinned = { id, sig: null, focus: true };');
   });
   test("the camera centres the card itself (not its tray) in the area left of the chat or a cover", () => {
-    expect(map).toContain("focusView({ ...fc, w: CW.value }, v.zoom, { left: L, right: W.value - (props.cover ?? 0), top: TOP, bottom: H.value - BOT })");
+    expect(map).toContain("focusView({ ...fc, w: CW.value }, v.zoom, { left: L, right: W.value - (props.cover ?? 0), top: T, bottom: H.value - BOT })");
   });
   test("a hand on the camera, or Fit, ends the focus", () => {
     expect(map).toMatch(/const onDown = \(e: PointerEvent\) => \{ stopCam\(\); focusOn = null;/);

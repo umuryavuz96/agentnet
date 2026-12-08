@@ -123,7 +123,6 @@ test("owner-learn: usage sums classify and coverage tokens per day", () => {
   const ins = (id: string, kind: string, tokens: number, at: number) => db().run("INSERT INTO owner_msgs (source, msg_id, ts, text, kind, tokens, at) VALUES ('tg', ?, ?, '', ?, ?, ?)", [id, at, kind, tokens, at]);
   ins("a", "goal", 1200, T0); ins("b", "chat", 800, T0); ins("c", "coverage", 1500, T0); ins("d", "skip", 0, T0); ins("e", "goal", 999, T0 - 86_400_000);
   const u = oa.usageByDay(2, T0);
-  expect(u.cap).toBe(oa.DEFAULT_CAP);
   expect(u.days[0]).toMatchObject({ classify: 2000, classify_calls: 2, coverage: 1500, coverage_calls: 1, total: 3500 });
   expect(u.days[1]).toMatchObject({ classify: 999, total: 999 });
 });

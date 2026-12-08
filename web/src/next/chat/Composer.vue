@@ -12,6 +12,7 @@ import ContextRing from "./ContextRing.vue";
 import QuestionCard from "./QuestionCard.vue";
 import { questionsOpen } from "./questions";
 import Shelf from "./Shelf.vue";
+import OwnerHold from "./OwnerHold.vue";
 import { prefs } from "../../chatPrefs";
 import { LIMIT, keyAction, placeholder, recall, sendTitle, showsQueueHint } from "./compose";
 import type { ChatData } from "./useChat";
@@ -116,6 +117,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
 <template>
   <div class="composer">
     <p v-if="c.error.value" class="oops" role="alert"><Icon name="info" :size="14" />{{ c.error.value }}</p>
+    <OwnerHold v-if="c.agent.value?.ownerHoldAt && !c.gone.value" :agent="c.name" />
     <QuestionCard v-if="!questionsOpen(c.name)" :chat="c" @gone="box?.focus({ preventScroll: true })" />
     <div class="stack" @dragover="over" @dragenter="over" @dragleave="leave" @drop="drop">
       <LibraryPicker v-if="mention" ref="lib" :query="mention.query" @pick="chosen" @close="closed = mention!.start; mention = null" />

@@ -161,7 +161,7 @@ const line = (e: Event) => { if (!(e.target as Element).closest(".cx-ref")) togg
 .cmd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--an-font-code);color:var(--an-muted)}
 .out{max-height:200px;margin:0;padding:10px 12px;overflow:auto;border-radius:var(--an-radius-field);background:var(--an-sx-det);font:var(--an-font-code);white-space:pre-wrap;overflow-wrap:anywhere}
 .wtc{--an-r:18px;--an-inset:8px;display:flex;width:fit-content;align-items:center;gap:8px;max-width:100%;min-height:36px;padding:0 12px 0 8px;border-radius:999px;color:var(--an-sx-soft2);font:var(--an-font-tool);white-space:nowrap;cursor:pointer}
-.wtc:hover{--an-panel-glass:var(--an-ink-14)}
+.wtc:hover{--an-panel-glass:color-mix(in srgb,var(--an-ink) 14%,var(--an-bg))}
 .wtc b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--an-ink)}
 .wtc > :deep(svg){flex:none}
 .wtc-i{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:var(--an-r-in);background:var(--an-on);color:var(--an-bg)}

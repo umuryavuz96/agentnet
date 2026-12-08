@@ -4,7 +4,7 @@
 // server's (src/net/artifacts/kinds.ts PANEL_TABS); a tab draws when a view is registered for it.
 import { reactive } from "vue";
 import { api } from "../ui/api";
-import { registerFrame } from "../frames";
+import { onHello, registerFrame } from "../frames";
 import type { GoalPanel, PanelTabOut } from "../../../src/net/works/goalPanel";
 import type { ArtifactRow } from "../../../src/net/artifacts/kinds";
 
@@ -26,6 +26,7 @@ const reading = new Map<number, Promise<boolean>>();
 /** Reads goal `id`'s panel. One read at a time per goal; answers false when it failed. */
 export function loadGoalPanel(id: number, get: Api = api): Promise<boolean> {
   const was = reading.get(id); if (was) return was;
+  if (!goalPanels.byId[id]) goalPanels.failed[id] = false; // a new read shows loading, not the last error (api's deadline bounds it)
   const p = (async () => {
     try {
       const v = await get<GoalPanel>(`v1/panel/works/G${id}`);
@@ -64,6 +65,14 @@ export function applyArtifactEvent(e: { goal: number; tab: string }, get: Api = 
   due.set(e.goal, setTimeout(() => { due.delete(e.goal); void loadGoalPanel(e.goal, get); }, 250));
 }
 registerFrame("work-artifact", (d) => applyArtifactEvent(d as unknown as { goal: number; tab: string }));
+/** The stream is back (a `hello`): no `work-artifact` event of the gap comes again. The shown goal and every panel whose read
+ *  failed read again; any other cached goal is dropped, so its next open reads it. */
+export function resyncPanels(get: Api = api): void {
+  for (const id of Object.keys(goalPanels.byId).map(Number)) if (id !== shown) delete goalPanels.byId[id];
+  if (shown !== null && goalPanels.byId[shown]) { const r = (goalPanels.rev[shown] ??= {}); r.work = (r.work ?? 0) + 1; void loadGoalPanel(shown, get); }
+  for (const [id, f] of Object.entries(goalPanels.failed)) if (f) void loadGoalPanel(Number(id), get);
+}
+onHello(() => resyncPanels());
 
 /** Root's triage list: index rows born with no goal (spec 4.4). */
 export const triage = reactive({ rows: [] as ArtifactRow[], read: false });

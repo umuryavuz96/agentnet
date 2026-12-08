@@ -28,7 +28,6 @@ let reply: (system: string, input: string) => string = () => '{"kind":"goal","li
 oa.ownerDeps.model = async (system, input) => ({ text: reply(system, input), tokens: 10 });
 oa.ownerDeps.notify = () => {};
 const T0 = Date.parse("2026-11-18T10:00:00Z");
-const cfg = { daily_token_cap: 250_000 };
 const msg = (id: string, text: string, ts = T0, files?: import("../src/net/ownerAsks").OwnerFile[]) => ({ source: "tg", msgId: id, ts, text, ...(files ? { files } : {}) });
 const chain = (g: number) => db().query("SELECT msg_id, role FROM owner_goal_msgs WHERE goal_id = ? ORDER BY at, msg_id").all(g) as { msg_id: string; role: string }[];
 
@@ -66,7 +65,7 @@ test("chain: a telegram line keeps its image path and attachments", () => {
 test("chain: a new goal's picture is copied under owner-files/G<n> and the ask is the first chain row", async () => {
   const src = join(process.env.AGENTNET_HOME!, "inbox"); mkdirSync(src, { recursive: true });
   const pic = join(src, "shot.jpg"); writeFileSync(pic, "JPEGDATA");
-  const g = (await oa.ingest(msg("310", "build the prompts library like this screenshot", T0, [{ kind: "image", path: pic }]), cfg, T0))!;
+  const g = (await oa.ingest(msg("310", "build the prompts library like this screenshot", T0, [{ kind: "image", path: pic }]), T0))!;
   const row = db().query("SELECT files_json FROM owner_msgs WHERE msg_id = '310'").get() as { files_json: string };
   const files = JSON.parse(row.files_json) as { path: string; kind: string }[];
   expect(files[0]!.path).toBe(join(dir("data"), "owner-files", `G${g}`, "shot.jpg"));
@@ -76,22 +75,22 @@ test("chain: a new goal's picture is copied under owner-files/G<n> and the ask i
 
 test("chain: a follow-up is a detail row; an approval joins the goal whose job closed last and makes no goal", async () => {
   reply = (sys, input) => (input = `${sys}\n${input}`).includes("His goals") && input.includes("wider") ? `{"kind":"goal","list":[],"about":null,"follow_up":${/^(\d+):/m.exec(input.split(/His goals[^\n]*\n/)[1]!)![1]}}` : '{"kind":"goal","list":[],"about":null}';
-  const g1 = (await oa.ingest(msg("320", "design the library page with saved prompts"), cfg, T0))!;
-  const g2 = (await oa.ingest(msg("321", "make the agent card cost line live", T0 + 1000), cfg, T0 + 1000))!;
-  expect(await oa.ingest(msg("322", "make the cost line wider on the agent card", T0 + 2000), cfg, T0 + 2000)).toBe(g2);
+  const g1 = (await oa.ingest(msg("320", "design the library page with saved prompts"), T0))!;
+  const g2 = (await oa.ingest(msg("321", "make the agent card cost line live", T0 + 1000), T0 + 1000))!;
+  expect(await oa.ingest(msg("322", "make the cost line wider on the agent card", T0 + 2000), T0 + 2000)).toBe(g2);
   expect(chain(g2)).toEqual([{ msg_id: "321", role: "ask" }, { msg_id: "322", role: "detail" }]);
   const d = await agent(["board"], `Goal: G${g1}\n`);
   closeJob(d.id, T0 + 3000);
   reply = () => '{"kind":"approval","list":[],"about":null}';
   const before = (db().query("SELECT COUNT(*) AS c FROM owner_goals").get() as { c: number }).c;
-  expect(await oa.ingest(msg("323", "Good put these on implementation", T0 + 4000), cfg, T0 + 4000)).toBe(g1);
+  expect(await oa.ingest(msg("323", "Good put these on implementation", T0 + 4000), T0 + 4000)).toBe(g1);
   expect((db().query("SELECT COUNT(*) AS c FROM owner_goals").get() as { c: number }).c).toBe(before);
   expect(chain(g1)).toEqual([{ msg_id: "320", role: "ask" }, { msg_id: "323", role: "approval" }]);
 });
 
 test("chain: links are explicit only; no msg-id guess, no word overlap; a child inherits its boss's goal", async () => {
-  const g1 = (await oa.ingest(msg("6260", "build the trail page exactly like the board"), cfg, T0))!;
-  const g2 = (await oa.ingest(msg("6262", "make the asks page show proof links for every finished goal"), cfg, T0))!;
+  const g1 = (await oa.ingest(msg("6260", "build the trail page exactly like the board"), T0))!;
+  const g2 = (await oa.ingest(msg("6262", "make the asks page show proof links for every finished goal"), T0))!;
   await agent(["port it"], "# Brief\nFrom Telegram msg 6260: the trail page.\n");
   await agent(["page"], "# Brief\nWe build an asks page that shows proof links for every finished goal, with push.\n");
   expect(oa.linksOf(g1)).toEqual([]); expect(oa.linksOf(g2)).toEqual([]);
@@ -105,7 +104,7 @@ const callJson = (who: string, path: string, body: unknown) =>
   app.request(`/api/v1/agentnet${path}`, { method: "POST", headers: { authorization: `Bearer ${tok[who] ?? who}`, "content-type": "application/json" }, body: JSON.stringify(body) });
 test("context: an agent queries its own job's goal by part; any goal by id; files features and designs back", async () => {
   const pic = join(process.env.AGENTNET_HOME!, "inbox", "ref.png"); mkdirSync(join(process.env.AGENTNET_HOME!, "inbox"), { recursive: true }); writeFileSync(pic, "PNG");
-  const g = (await oa.ingest(msg("330", "build the prompt library with fill-in chips", T0, [{ kind: "image", path: pic }]), cfg, T0))!;
+  const g = (await oa.ingest(msg("330", "build the prompt library with fill-in chips", T0, [{ kind: "image", path: pic }]), T0))!;
   const past = await agent(["design it"], `Goal: G${g}\n`);
   st.emit({ agent: past.id, type: "StepClosed", data: { n: 1, evidence: [{ kind: "commit", value: "abc1234", ok: true }] }, source: "mcp", ts: T0 + 500 }); st.flush();
   closeJob(past.id, T0 + 1000);
@@ -164,7 +163,7 @@ test("panel: goal works list with counts, one goal whole with picture urls, file
   const { asksPanelRoutes } = await import("../src/net/asksPanel");
   const papp = new Hono<Env>(); const papi = new Hono<Env>(); asksPanelRoutes(papi); papp.route("/api/v1", papi);
   const pic = join(process.env.AGENTNET_HOME!, "inbox", "p.png"); mkdirSync(join(process.env.AGENTNET_HOME!, "inbox"), { recursive: true }); writeFileSync(pic, "PNGDATA");
-  const g = (await oa.ingest(msg("340", "a library page like this picture\nsecond line", T0, [{ kind: "image", path: pic }]), cfg, T0))!;
+  const g = (await oa.ingest(msg("340", "a library page like this picture\nsecond line", T0, [{ kind: "image", path: pic }]), T0))!;
   await agent(["build"], `Goal: G${g}\n`);
   const list = await (await papp.request("/api/v1/agentnet-panel/goal-works?limit=5")).json() as any;
   const row = list.goals.find((x: any) => x.id === g);
@@ -181,7 +180,7 @@ test("goal titles: root's title, else the newest job's line, else the message cu
   const { asksPanelRoutes } = await import("../src/net/asksPanel");
   const papp = new Hono<Env>(); const papi = new Hono<Env>(); asksPanelRoutes(papi); papp.route("/api/v1", papi);
   const long = "please make the works tab list every goal like the sidekick works do and give each one a short title";
-  const g = (await oa.ingest(msg("350", long), cfg, T0))!;
+  const g = (await oa.ingest(msg("350", long), T0))!;
   const title = async () => ((await (await papp.request("/api/v1/agentnet-panel/goal-works?limit=50")).json()) as any).goals.find((x: any) => x.id === g).title as string;
   const cut = await title();
   expect(cut.endsWith("…")).toBe(true);
@@ -202,8 +201,8 @@ test("goal titles: root's title, else the newest job's line, else the message cu
 });
 
 test("goal msgs: root files owner messages on a goal, the first one on an empty chain is the ask; unknown ids are refused", async () => {
-  const other = (await oa.ingest(msg("360", "a goal that took the message first"), cfg, T0))!;
-  await oa.ingest(msg("361", "and a follow-up line on it", T0 + 1000), cfg, T0 + 1000);
+  const other = (await oa.ingest(msg("360", "a goal that took the message first"), T0))!;
+  await oa.ingest(msg("361", "and a follow-up line on it", T0 + 1000), T0 + 1000);
   const made = await (await callJson("root", "/goals", { text: "Goal rows on the works tab", msgs: ["360"] })).json() as any;
   expect(chain(made.goal)).toEqual([{ msg_id: "360", role: "ask" }]);
   expect(chain(other).map((c) => c.msg_id)).not.toContain("360"); // a message sits on one goal
@@ -224,7 +223,7 @@ test("goal evidence: shots, commits with subject and files, and file paths come 
   git("add", "-A"); git("commit", "-q", "-m", "feat: rows for goals");
   const sha = new TextDecoder().decode(git("rev-parse", "HEAD").stdout).trim();
   const shot = join(repo, "shot.png"); writeFileSync(shot, "PNGSHOT"); const note = join(repo, "notes.md"); writeFileSync(note, "n");
-  const g = (await oa.ingest(msg("370", "show what the work made on the goal"), cfg, T0))!;
+  const g = (await oa.ingest(msg("370", "show what the work made on the goal"), T0))!;
   const made = rt.createAgent({ name: "ch-ev", boss: "root", job: "evidence job", goal: "g", project: repo, by: "test" }, T0); tok["ch-ev"] = made.token;
   await call("ch-ev", "POST", "/hello");
   const bp = join(process.env.AGENTNET_HOME!, "brief-ch-ev.md"); writeFileSync(bp, `Goal: G${g}\n`);
@@ -245,7 +244,7 @@ test("goal evidence: shots, commits with subject and files, and file paths come 
 });
 
 test("decisions: step_done and done-report decision fields show under the job's goal in `context decisions`", async () => {
-  const g = (await oa.ingest(msg("340", "make agents pull their goal context first"), cfg, T0))!;
+  const g = (await oa.ingest(msg("340", "make agents pull their goal context first"), T0))!;
   const a = await agent(["write the test", "make it pass"], `Goal: G${g}\n`);
   const proof = join(process.env.AGENTNET_HOME!, "proof-ctxfirst.txt"); writeFileSync(proof, "x");
   const stepRes = await callJson(a.name, "/steps/done", { evidence: [`file: ${proof}`], goal: "red test", decisions: [{ chosen: "STEPCHOICE one", rejected: "STEPREJECT two", why: "STEPWHY three" }], gotchas: ["STEPGOTCHA four"] });
@@ -260,10 +259,29 @@ test("decisions: step_done and done-report decision fields show under the job's 
 });
 
 test("spawn answers goal_ids, the goals its first job linked, so spawn-agent.sh can name them in the boot prompt", async () => {
-  const g = (await oa.ingest(msg("350", "every agent reads its goal first"), cfg, T0))!;
+  const g = (await oa.ingest(msg("350", "every agent reads its goal first"), T0))!;
   const brief = join(process.env.AGENTNET_HOME!, "brief-spawn-goal.md"); writeFileSync(brief, `# Brief\nGoal: G${g}\n## Steps\n1. one\n`);
   const r = await (await callJson("root", "/spawn", { name: "ch-spawned-1", job: "spawn with a goal", brief })).json() as any;
   expect(r.goal_ids).toEqual([g]);
   const none = await (await callJson("root", "/spawn", { name: "ch-spawned-2", job: "spawn with no goal" })).json() as any;
   expect(none.goal_ids).toEqual([]);
+});
+
+// AGENT-681: the goal read of the Sidekick built the whole goal once more for each shot (72 shots: 600 ms)
+test("goal read: the cost does not grow with the number of shots (one goal build per request)", async () => {
+  const { asksPanelRoutes } = await import("../src/net/asksPanel");
+  const { goalContext } = await import("../src/net/ownerContext");
+  const papp = new Hono<Env>(); const papi = new Hono<Env>(); asksPanelRoutes(papi); papp.route("/api/v1", papi);
+  const g = (await oa.ingest(msg("690", "the panel opens slowly on a goal with many screenshots"), T0))!;
+  const a = await agent(["shoot it"], `Goal: G${g}\n`);
+  const shots = Array.from({ length: 6 }, (_, i) => { const p = join(process.env.AGENTNET_HOME!, `perf-${i}.png`); writeFileSync(p, "PNG"); return p; });
+  expect((await callJson(a.name, "/steps/done", { evidence: shots.map((p) => `shot: ${p}`) })).status).toBe(200);
+  const d = db(), real = d.query; let n = 0;
+  d.query = ((sql: string) => { n++; return real.call(d, sql); }) as typeof d.query;
+  try {
+    goalContext(g); const once = n; n = 0;
+    const one = await (await papp.request(`/api/v1/agentnet-panel/goal-works/${g}`)).json() as any;
+    expect(one.shots.filter((x: any) => x.url).length).toBe(6);
+    expect(n).toBe(once);
+  } finally { d.query = real; }
 });
