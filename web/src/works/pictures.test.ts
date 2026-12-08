@@ -68,12 +68,35 @@ test("a box ref carries picture, key, node, rect on its own version; a crop ref 
   expect(cropRef(3, f, { x: 1, y: 2, w: 30, h: 40 })).toMatchObject({ kind: "crop", target: { picture: "7" }, selector: { type: "rect", x: 1, w: 30 }, label: "Login › area 30×40" });
 });
 
-test("tiles: the mix keeps its order and drops empty parts; the hero shows a per cent only after a compare", async () => {
-  const { mixOf, heroOf } = await import("./pictures");
-  expect(mixOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }).map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not compared"]);
+test("the mix keeps its order and drops empty parts", async () => {
+  const { mixOf } = await import("./pictures");
+  expect(mixOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }).map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not checked"]);
   expect(mixOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }).map((p) => p.key)).toEqual(["unchecked"]);
-  expect(heroOf({ match: 0, differ: 0, missing: 0, unchecked: 14 }, null)).toEqual({ big: "14", line: "elements, not compared yet", tone: null });
-  expect(heroOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }, 52)).toEqual({ big: "52%", line: "26 of 50 elements", tone: "green" });
+});
+
+test("coverage row before any compare: a dash, the element count, 0 frames compared", async () => {
+  const { coverageOf } = await import("./pictures");
+  const c = { match: 0, differ: 0, missing: 0, unchecked: 14 };
+  expect(coverageOf(c, null, { n: 0, of: 4 })).toEqual({ big: "–", line: "14 elements, 0 of 4 frames compared", parts: [{ key: "unchecked", label: "not checked", n: 14 }] });
+  expect(coverageOf(c, null)).toMatchObject({ big: "–", line: "14 elements, not compared yet" });
+  expect(coverageOf({ ...c, unchecked: 1 }, null, { n: 0, of: 1 }).line).toBe("1 element, 0 of 1 frame compared");
+});
+
+test("coverage row after a compare: the board's words, four segments, both levels", async () => {
+  const { coverageOf } = await import("./pictures");
+  const r = coverageOf({ match: 26, differ: 7, missing: 8, unchecked: 9 }, 52, { n: 5, of: 6 });
+  expect(r.big).toBe("52 %");
+  expect(r.line).toBe("26 of 50 elements built and matching, 5 of 6 frames compared");
+  expect(r.parts.map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built", "9 not checked"]);
+  expect(coverageOf({ match: 9, differ: 3, missing: 2, unchecked: 0 }, 64)).toMatchObject({ big: "64 %", line: "9 of 14 built and matching" });
+});
+
+test("a legend button that is off hides what holds that state", async () => {
+  const { holds } = await import("./pictures");
+  const c = { match: 3, differ: 0, missing: 1, unchecked: 0 };
+  expect(holds(c, new Set())).toBe(false);
+  expect(holds(c, new Set(["missing"]))).toBe(true);
+  expect(holds(c, new Set(["differ", "unchecked"]))).toBe(false);
 });
 
 const tally = (match: number, differ: number, missing: number, unchecked: number, state = "tracked") =>

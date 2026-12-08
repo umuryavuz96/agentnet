@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The Design tab in tiles (design page 10, S15). Two levels: a hero tile (per cent and the compare mix of the tracked frames, or
-// their element count before any compare), then the frames by page of the design file (PagesMap); then one frame
+// The Design tab (design page 10, S15; the owner's Pages board). Two levels: the coverage row of the tracked frames
+// (CoverageRow), then the frames by page of the design file (PagesMap); then one frame
 // with its boxes (PictureFrame, S16 and S17). A work with one frame opens on it. A link to a page suggests its frames and waits
 // for "Track all" or "Pick". A screenshot pasted here (or added) becomes a frame marked from its pixels. An agent adds frames
 // with work_draft link. No per cent before a compare. The level switch is an opacity crossfade. A work with links (design.flows)
@@ -8,8 +8,8 @@
 import { computed, ref, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
-import { elementsOf, groupFrames, heroOf, keepLayout, layoutOf, openLevel, pendingSuggestion, type FrameAnswer, type Layout, type OverviewAnswer } from "../../../works/pictures";
-import MixBar from "../MixBar.vue";
+import { flip, groupFrames, keepLayout, layoutOf, openLevel, pendingSuggestion, type FrameAnswer, type Layout, type MixKey, type OverviewAnswer } from "../../../works/pictures";
+import CoverageRow from "../CoverageRow.vue";
 import Tile from "../Tile.vue";
 import PictureFrame from "./PictureFrame.vue";
 import FlowMap from "./FlowMap.vue";
@@ -41,12 +41,11 @@ const shown = computed(() => (o.value ? o.value.frames.filter((f) => f.membershi
 const level = computed(() => (!o.value ? (failed.value ? "failed" : "load") : pid.value !== null ? "frame" : o.value.frames.length ? "frames" : "empty"));
 const groups = computed(() => groupFrames(o.value?.frames ?? []));
 const pend = computed(() => pendingSuggestion(o.value?.frames ?? []));
-const elements = computed(() => shown.value.reduce((s, f) => s + elementsOf(f.counts), 0));
-const hero = computed(() => (o.value ? heroOf(o.value.counts, o.value.percent) : null));
-const heroLabel = computed(() => (!o.value || o.value.percent === null ? "Not compared yet" : o.value.percent >= 50 ? "Built and matching" : "Built, not matching yet"));
+// the legend's states that are off: the frames that hold one are hidden in place
+const off = ref<Set<MixKey>>(new Set());
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
-// the footer: when the design was read last (the newest version of a tracked frame)
-watch(o, (v) => { const t = Math.max(0, ...(v?.frames ?? []).map((f) => f.version.at)); emit("say", { foot: t ? `Design read at ${hm(t)}` : null }); });
+// the footer: when the design was read last (the newest version of a tracked frame). No build is stored with a read, so no sha.
+watch(o, (v) => { const t = Math.max(0, ...(v?.frames ?? []).map((f) => f.version.at)); emit("say", { foot: t ? "Design read" : null, at: t ? hm(t) : null }); });
 
 // Track all / Pick
 const picking = ref(false), picked = ref<Set<number>>(new Set());
@@ -90,7 +89,7 @@ function paste(e: ClipboardEvent) {
   const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
   if (f) { e.preventDefault(); void upload(f); }
 }
-watch(() => props.workId, () => { o.value = null; only.value = null; first = true; picking.value = false; layout.value = layoutOf(props.workId); void load(); }, { immediate: true });
+watch(() => props.workId, () => { o.value = null; only.value = null; first = true; picking.value = false; off.value = new Set(); layout.value = layoutOf(props.workId); void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void upload(f); (e.target as HTMLInputElement).value = ""; }
 </script>
@@ -131,12 +130,8 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
           <button type="button" class="sk-bn pv-addf" :disabled="sending" @click="addFrames"><Icon name="plus" :size="13" />Add frames</button>
           <button v-if="readable.length" type="button" class="sk-ib" aria-label="Compare all frames again now" title="Compare all frames again now" :disabled="reading" @click="readAgain"><Icon name="refresh-cw" :size="14" /></button>
         </div>
-        <Tile :label="heroLabel" :tone="hero?.tone ?? null" data-hero>
-          <template #label><span class="pv-of">{{ o!.compared.n }} of {{ o!.compared.of }} {{ o!.compared.of === 1 ? "frame" : "frames" }} compared</span></template>
-          <p class="pv-big"><b>{{ hero!.big }}</b><span>{{ hero!.line }}</span></p>
-          <MixBar v-if="elements" :counts="o!.counts" legend />
-          <p v-if="o!.note" class="sk-nil pv-note">{{ o!.note }}</p>
-        </Tile>
+        <CoverageRow class="pv-cov" :counts="o!.counts" :percent="o!.percent" :frames="o!.compared" :off="off" group="Show or hide frames by what they hold" @toggle="off = flip(off, $event)" />
+        <p v-if="o!.note" class="sk-nil pv-note">{{ o!.note }}</p>
         <Tile v-if="pend" label="Suggested" :count="pend.count" tone="amber">
           <p class="sk-big sm">{{ pend.reason }}. Track them in this work?</p>
           <div class="sk-acts">
@@ -150,8 +145,8 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
             </template>
           </div>
         </Tile>
-        <FlowMap v-if="inFlow" :key="workId" :frames="o!.frames" :flows="flows" :number="number" @open="setFrame($event)" />
-        <PagesMap v-else :key="`p${workId}`" :frames="o!.frames" :flows="flows" :picking="picking" :picked="picked" @open="setFrame($event)" @track="track([$event])" @pick="toggle" />
+        <FlowMap v-if="inFlow" :key="workId" :frames="o!.frames" :flows="flows" :number="number" :off="off" @open="setFrame($event)" />
+        <PagesMap v-else :key="`p${workId}`" :frames="o!.frames" :flows="flows" :picking="picking" :picked="picked" :off="off" @open="setFrame($event)" @track="track([$event])" @pick="toggle" />
         <button v-if="!flows.length" type="button" class="sk-more pv-add" :disabled="sending" @click="file?.click()"><Icon name="plus" :size="13" />Add a screenshot (or paste one)</button>
       </div>
     </Transition>
@@ -167,10 +162,7 @@ function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0];
 .pv-bar{grid-column:1 / -1;display:flex;align-items:center;gap:8px;min-width:0}
 .pv-bar .sk-seg button{padding:0 16px}
 .pv-addf{margin-left:auto}
-.pv-of{margin-left:auto;font:400 12.5px/16px var(--body);color:var(--muted)}
-.pv-big{display:flex;align-items:baseline;gap:12px;margin:2px 0 0}
-.pv-big b{font:700 34px/1 var(--body);letter-spacing:-.5px;color:var(--ink)}
-.pv-big span{font:500 13px/18px var(--body);color:var(--muted)}
+.pv-cov,.pv-note{grid-column:1 / -1}
 .pv-note{color:var(--pend)}
 .pv-grid{margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .pv-img{display:block;width:100%;aspect-ratio:1 / 1;border-radius:8px;background:color-mix(in srgb,var(--ink) 8%,transparent)}

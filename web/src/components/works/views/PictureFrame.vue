@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The Frame level of the Design tab in tiles (design page 10, S16; S17 when the design changed since the last read): a hero tile
-// with the frame's figure and compare mix, the picture tile with Design/App, and the element tiles beside it.
+// The Frame level of the Design tab (design page 10, S16; S17 when the design changed since the last read): the frame's name,
+// the picture tile with Design/App, and beside it the coverage row (the owner's Level 2 board) over the element tiles.
 // One frame's picture with its boxes, and the list of its elements by kind. Boxes come
 // from the design file's layers (exact, cannot be moved) or were marked from the picture (approximate: corner brackets,
 // a "?" when uncertain, handles to fix them). Hover lights a box and its row; the smallest nested box wins, Alt walks out
@@ -13,10 +13,10 @@ import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
 import { REFER_LABEL, closeRefer, referFrom, referMenu, showRefer, vRefer, type ReferMark } from "../../../works/referMenu";
 import {
-  boxAt, boxRef, byKind, cropRef, elementsLine, goRows, heroOf, markedLine, place, readingOrder, rectFrom, spoken, tagSide, toPicture,
-  type BoxView, type FrameAnswer, type FrameSummary, type Rect,
+  boxAt, boxRef, byKind, cropRef, elementsLine, flip, goRows, markedLine, place, readingOrder, rectFrom, spoken, tagSide, toPicture,
+  type BoxView, type FrameAnswer, type FrameSummary, type MixKey, type Rect,
 } from "../../../works/pictures";
-import MixBar from "../MixBar.vue";
+import CoverageRow from "../CoverageRow.vue";
 import Tile from "../Tile.vue";
 
 const props = defineProps<{ workId: number; pid: number; rev: number; frames: readonly FrameSummary[] }>();
@@ -39,7 +39,10 @@ const groups = computed(() => (f.value ? byKind(f.value.boxes) : []));
 const marked = computed(() => (f.value ? markedLine(f.value) : null));
 const change = computed(() => { const c = f.value?.change; return c && c.changed + c.gone + c.added > 0 ? c : null; });
 const changedBoxes = computed(() => (f.value ? readingOrder(f.value.boxes.filter((b) => b.changed && !b.ignored)) : []));
-const hero = computed(() => (f.value ? heroOf(f.value.counts, f.value.percent) : null));
+// the legend's states that are off: their boxes fade out of the picture and take no pointer
+const off = ref<Set<MixKey>>(new Set());
+const isOff = (b: BoxView) => (off.value as ReadonlySet<string>).has(b.state);
+const seen = () => f.value!.boxes.filter((b) => !isOff(b));
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 const changedTile = ref<HTMLElement | null>(null);
 const showChanges = () => changedTile.value?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -83,7 +86,7 @@ function down(e: PointerEvent) {
 function move(e: PointerEvent) {
   if (!pic.value) return;
   const d = drag.value;
-  if (!d) { hot.value = boxAt(f.value!.boxes, ...xy(at(e)), e.altKey ? 1 : 0)?.key ?? null; return; }
+  if (!d) { hot.value = boxAt(seen(), ...xy(at(e)), e.altKey ? 1 : 0)?.key ?? null; return; }
   d.b = at(e);
   if (!d.moved && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) > 4) d.moved = true;
 }
@@ -92,14 +95,14 @@ async function up(e: PointerEvent) {
   const d = drag.value, r = preview.value;
   drag.value = null;
   if (!d) return;
-  if (!d.moved) { const b = boxAt(f.value!.boxes, ...xy(at(e)), e.altKey ? 1 : 0); sel.value = b?.key ?? null; if (b) rowInView(b.key); return; }
+  if (!d.moved) { const b = boxAt(seen(), ...xy(at(e)), e.altKey ? 1 : 0); sel.value = b?.key ?? null; if (b) rowInView(b.key); return; }
   if (!r || r.w < 4 || r.h < 4) return;
   if (d.mode === "new") { area.value = r; showRefer(areaMark(r), e.clientX, e.clientY, null, fig.value); return; }
   await patch(byKey(d.key)!, r);
 }
 function context(e: MouseEvent) {
   if (!pic.value) return;
-  const b = boxAt(f.value!.boxes, ...xy(at(e)), e.altKey ? 1 : 0);
+  const b = boxAt(seen(), ...xy(at(e)), e.altKey ? 1 : 0);
   if (!b) return;
   sel.value = b.key;
   showRefer(boxMark(b), e.clientX, e.clientY, null, null);
@@ -145,7 +148,7 @@ function review() {
   sel.value = b.key; rowInView(b.key);
   void nextTick(() => ov.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(b.key)}"]`)?.focus());
 }
-watch(() => props.pid, () => { f.value = null; hot.value = sel.value = null; closeRefer(false); void load(); }, { immediate: true });
+watch(() => props.pid, () => { f.value = null; hot.value = sel.value = null; off.value = new Set(); closeRefer(false); void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 const stateOf = (b: BoxView) => (b.uncertain ? "uncertain" : b.changed ? "changed" : b.origin === "owner" ? "by you" : "");
 const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text || b.kind;
@@ -161,7 +164,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
       </div>
     </Tile>
 
-    <Tile :label="f?.picture.name ?? frames[here]?.name ?? 'Frame'" :tone="change ? null : hero?.tone ?? null" data-hero>
+    <Tile :label="f?.picture.name ?? frames[here]?.name ?? 'Frame'">
       <template #label>
         <span class="pf-nav">
           <template v-if="frames.length > 1">
@@ -171,12 +174,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
           </template>
         </span>
       </template>
-      <template v-if="f">
-        <p :class="['pf-big', { was: change }]"><b>{{ hero!.big }}</b><span>{{ hero!.line }}</span></p>
-        <MixBar v-if="live.length" :counts="f.counts" legend />
-      </template>
-      <template v-else-if="failed"><p class="sk-nil">Could not read this frame. It tries again on the next change.</p></template>
-      <template v-else><i class="sk-skl" style="height:28px;width:30%" /><i class="sk-skl" /></template>
+      <p v-if="!f && failed" class="sk-nil">Could not read this frame. It tries again on the next change.</p>
       <p v-if="marking" class="sk-nil pf-mk"><Icon name="loader" :size="14" class="pf-spin" />Marking boxes from the picture…</p>
     </Tile>
 
@@ -203,7 +201,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
           <div ref="ov" class="pf-ov" role="group" :aria-label="`${f.picture.name}: ${elementsLine(live.length)}`">
             <button
               v-for="b in live" :key="b.key" type="button" :data-key="b.key"
-              :class="['pf-box', b.origin, { hot: hot === b.key, sel: sel === b.key, unc: b.uncertain, chg: b.changed, moving: drag?.key === b.key && !!preview }]"
+              :class="['pf-box', b.origin, { hot: hot === b.key, sel: sel === b.key, unc: b.uncertain, chg: b.changed, moving: drag?.key === b.key && !!preview, hid: isOff(b) }]"
               :style="place(b, pic!)" :aria-label="spoken(b)" :aria-pressed="sel === b.key"
               @focus="sel = b.key; hot = b.key" @blur="hot = null" @keydown="boxKey($event, b)"
             >
@@ -219,6 +217,8 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
         </div>
       </section>
 
+      <div class="pf-col">
+        <CoverageRow v-if="f" :class="{ was: change }" :counts="f.counts" :percent="f.percent" :off="off" group="Show or hide boxes" @toggle="off = flip(off, $event)" />
       <div ref="list" class="pf-side">
         <template v-if="!f"><section class="sk-t"><i class="sk-skl" style="width:40%" /><i class="sk-skl" /><i class="sk-skl" /></section></template>
         <Tile v-if="marked" label="Marked from the picture" :tone="f!.uncertain ? 'amber' : null">
@@ -267,6 +267,7 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
           <ul class="sk-ls"><li v-for="b in f.gone" :key="b.key" class="pf-cr gone"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
         </Tile>
       </div>
+      </div>
     </div>
   </div>
 </template>
@@ -279,20 +280,18 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-all:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,transparent)}
 .pf-ib{width:26px;height:26px}
 .pf-ib:disabled{opacity:.35;cursor:default}
-.pf-big{display:flex;align-items:baseline;gap:12px;margin:2px 0 0}
-.pf-big b{font:700 34px/1 var(--body);letter-spacing:-.5px;color:var(--ink)}
-.pf-big span{font:500 13px/18px var(--body);color:var(--muted)}
-.pf-big.was b{color:color-mix(in srgb,var(--ink) 60%,transparent)}
 .pf-mk{display:flex;align-items:center;gap:8px}
 .pf-spin{animation:pf-spin 1s linear infinite}
 @keyframes pf-spin{to{transform:rotate(360deg)}}
 
 .pf-two{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
+.pf-col{display:flex;flex-direction:column;gap:10px;min-width:0}
 .pf-side{display:flex;flex-direction:column;gap:8px;min-width:0}
-/* side by side, the two columns take the height that is left: the picture fits it, the list scrolls inside */
+/* side by side, the two columns take the height that is left: the picture fits it, the row stays and the list scrolls inside */
 @container pf (min-width:441px){
   .pf-two{flex:1 1 0;min-height:240px;grid-template-rows:minmax(0,1fr);container-type:size}
-  .pf-side{align-self:stretch;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-radius:var(--sk-r)}
+  .pf-col{align-self:stretch;min-height:0}
+  .pf-side{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-radius:var(--sk-r)}
   .pf-side > *{flex:none}
   .pf-fig:not(.pf-sk){width:min(100%,calc((100cqh - 46px - 2 * var(--sk-pad)) * var(--pf-ratio)));margin:0 auto}
 }
@@ -315,7 +314,8 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-fig img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 .pf-ov{position:absolute;inset:0}
 /* not compared: a neutral grey that reads on light and dark frames (green, amber and hatched stay for match, differ, not built) */
-.pf-box{position:absolute;padding:0;border:0;border-radius:3px;background:rgb(120 130 150 / .12);pointer-events:none;box-shadow:0 0 0 1.5px rgb(120 130 150 / .85);transition:box-shadow .12s var(--ease),background-color .12s var(--ease)}
+.pf-box{position:absolute;padding:0;border:0;border-radius:3px;background:rgb(120 130 150 / .12);pointer-events:none;box-shadow:0 0 0 1.5px rgb(120 130 150 / .85);transition:box-shadow .12s var(--ease),background-color .12s var(--ease),opacity .14s var(--ease),visibility .14s}
+.pf-box.hid{opacity:0;visibility:hidden}
 .pf-box.chg{background:color-mix(in srgb,var(--pend) 16%,transparent);box-shadow:0 0 0 1.5px var(--pend)}
 .pf-box.vision,.pf-box.owner{box-shadow:none;background-color:transparent;
   --c:rgb(255 255 255 / .8);
@@ -355,7 +355,8 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-rows li.sel{box-shadow:inset 2px 0 0 var(--accent)}
 .pf-row{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:34px;padding:4px 8px;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
 .pf-row:focus-visible,.pf-ref:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
-.pf-nm{flex:1;min-width:0;font:600 14px/20px var(--body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* an element name wraps and its row grows: never an ellipsis (AGENT-953) */
+.pf-nm{flex:1;min-width:0;font:600 14px/20px var(--body);overflow-wrap:anywhere}
 .pf-st{flex:none;color:var(--muted);font-size:12.5px}
 .pf-st.warn{color:var(--pend)}
 /* a "Goes to" row: arrow, element, numbered target, per cent. Long names wrap; nothing is cut off. */

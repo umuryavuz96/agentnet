@@ -9,9 +9,9 @@ import MixBar from "../MixBar.vue";
 import FramePrint from "../FramePrint.vue";
 import { loadElk, type Placed } from "./graphLayout";
 import { fitZoom, flowModel, headOf, layFlow, openZoom, pathOf, startAt, zoomStep, type FlowArrow, type FlowNode } from "../../../works/flowMap";
-import { two, type FrameSummary } from "../../../works/pictures";
+import { holds, two, type FrameSummary, type MixKey } from "../../../works/pictures";
 
-const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[]; number: Map<number, number> }>();
+const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[]; number: Map<number, number>; off: ReadonlySet<MixKey> }>();
 const emit = defineEmits<{ open: [number] }>();
 
 const model = computed(() => flowModel(props.frames, props.flows));
@@ -75,7 +75,7 @@ const summary = computed(() => `Frames of this work as a flow, ${model.value.nod
           </svg>
           <template v-for="n in drawn.nodes" :key="n.id">
             <button
-              v-if="n.frame" type="button" :class="['flm-nd', { hv: over === n.id }]" :style="at(n)"
+              v-if="n.frame" type="button" :class="['flm-nd', { hv: over === n.id, hid: holds(n.frame.counts, off) }]" :style="at(n)"
               :aria-label="`${two(number.get(n.frame.id)!)} ${n.name}: ${pct(n.frame)}`" :title="n.name"
               @click="emit('open', n.frame.id)" @pointerenter="over = n.id" @pointerleave="over = null" @focus="over = n.id" @blur="over = null"
             >
@@ -140,4 +140,7 @@ button.flm-nd:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .flm-pc{min-width:48px;text-align:center;font:500 11.5px var(--mono);color:var(--muted)}
 .flm-fail{margin:auto;padding:16px;font:500 13px/18px var(--body);color:var(--muted);text-align:center}
 @media (prefers-reduced-motion:reduce){.flm-size{animation:none}}
+.flm-nd{transition:opacity .14s,visibility .14s}
+.flm-nd.hid{opacity:0;visibility:hidden}
+@media (prefers-reduced-motion:reduce){.flm-nd{transition:none}}
 </style>

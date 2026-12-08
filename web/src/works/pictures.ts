@@ -111,18 +111,26 @@ export function cropRef(workId: number, f: FrameRef, r: Rect): RefMake {
 
 // ---------- the tiles of the Design tab (design page 10, S15-S17) ----------
 export type MixCounts = Pick<FrameSummary["counts"], "match" | "differ" | "missing" | "unchecked">;
-const MIX = [["match", "match"], ["differ", "differ"], ["missing", "not built"], ["unchecked", "not compared"]] as const;
+const MIX = [["match", "match"], ["differ", "differ"], ["missing", "not built"], ["unchecked", "not checked"]] as const;
+export type MixKey = (typeof MIX)[number][0];
 /** The parts of a compare bar in their order, with the legend's words; a part with none is left out. */
-export function mixOf(c: MixCounts): { key: (typeof MIX)[number][0]; label: string; n: number }[] {
+export function mixOf(c: MixCounts): { key: MixKey; label: string; n: number }[] {
   return MIX.map(([key, label]) => ({ key, label, n: c[key] })).filter((p) => p.n > 0);
 }
-/** The big figure of a hero tile: the per cent and "26 of 50 elements" once something was compared, else the element count.
- *  Green from half matching, amber below; no wash before a compare. */
-export function heroOf(c: MixCounts, percent: number | null): { big: string; line: string; tone: "green" | "amber" | null } {
-  const all = elementsOf(c);
-  if (percent === null) return { big: String(all), line: `${all === 1 ? "element" : "elements"}, not compared yet`, tone: null };
-  return { big: `${percent}%`, line: `${c.match} of ${all} elements`, tone: percent >= 50 ? "green" : "amber" };
+/** The coverage row of both levels (the owner's board): the per cent (a dash before any compare), the line and the parts. `percent`
+ *  is the server's, from element sums. With `frames` it is the row of all frames; without, of one frame. */
+export function coverageOf(c: MixCounts, percent: number | null, frames?: { n: number; of: number }): { big: string; line: string; parts: ReturnType<typeof mixOf> } {
+  const all = elementsOf(c), compared = frames && `${frames.n} of ${n(frames.of, "frame")} compared`;
+  const line = percent === null
+    ? `${n(all, "element")}, ${compared ?? "not compared yet"}`
+    : frames ? `${c.match} of ${all} elements built and matching, ${compared}` : `${c.match} of ${all} built and matching`;
+  return { big: percent === null ? "–" : `${percent} %`, line, parts: mixOf(c) };
 }
+/** True when something of this frame is in a state the legend has off. */
+export const holds = (c: MixCounts, off: ReadonlySet<string>) => mixOf(c).some((p) => off.has(p.key));
+/** A new set with the key turned over. */
+export const flip = <T>(s: ReadonlySet<T>, k: T): Set<T> => { const out = new Set(s); if (!out.delete(k)) out.add(k); return out; };
+
 // ---------- the Pages layout (the owner's Pages board) ----------
 /** The right side of a page's heading: matching elements of all elements of its tracked frames. A sum of elements, never an average. */
 export function pageSum(frames: readonly Pick<FrameSummary, "counts" | "membership">[]): { match: number; all: number } {
