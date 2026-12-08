@@ -171,7 +171,7 @@ export function codeHtml(text: string, info: string | undefined): string {
   }).join("");
   const cut = rows.length > FOLD_LINES;
   const name = file ? `<span class="cx-fn" data-path="${esc(file)}">${iconSvg("file-code", 13)}${esc(file)}${start != null ? `<i>:${start}</i>` : ""}</span>` : `<span class="cx-fn"></span>`;
-  return `<div class="md-code${num ? " cx-num" : ""}${cut ? " cut" : ""}"><div class="md-ch">${name}<span class="cx-lang">${esc(lang || "text")}</span><button type="button" class="md-copy">${iconSvg("copy", 12)}<span>Copy</span></button></div><pre><code>${lines}</code></pre>${cut ? `<button type="button" class="md-more">${iconSvg("chevron-down", 13)}<span>Show all ${rows.length} lines</span></button>` : ""}</div>\n`;
+  return `<div class="md-code${num ? " cx-num" : ""}${cut ? " cut" : ""}"><div class="md-ch">${name}<span class="cx-lang">${esc(lang || "text")}</span><button type="button" class="md-copy">${iconSvg("copy", 12)}<span>Copy</span></button></div><pre><code>${lines}</code></pre>${cut ? `<button type="button" class="md-more" aria-expanded="false">${iconSvg("chevron-down", 13)}<span>Show all ${rows.length} lines</span></button>` : ""}</div>\n`;
 }
 
 /** Everything md.ts hands to marked.use(). */

@@ -2,7 +2,7 @@
 // The owner's prompt (agentnet-mac Sources/Chat/Feed/FeedRowView.swift OwnerBubble): glass with one tight corner on the
 // right, a long one folded to 12 lines under a 44 fade, its time
 // under it.
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import AgentnetChatBody from "../../components/AgentnetChatBody.vue";
 import Icon from "../../ui/Icon.vue";
 import { splitImages } from "../../chatFeed";
@@ -34,6 +34,7 @@ const waiting = computed(() => props.row.state === "sending" || props.row.state 
 const FOLD = 12, LIMIT = 16;
 const body = ref<HTMLElement | null>(null), bubble = ref<HTMLElement | null>(null);
 const long = ref(false), line = ref(26.25);
+const clipId = useId();
 let ro: ResizeObserver | undefined;
 onMounted(() => {
   const el = body.value;
@@ -51,10 +52,10 @@ const cut = computed(() => long.value && !props.open);
       <p v-if="parts.images.length" class="pics">
         <a v-for="p in parts.images" :key="p" :href="ctx.picUrl(p)" :data-pic="p" :data-src="ctx.picUrl(p)" target="_blank" rel="noopener" role="button" aria-haspopup="dialog" :title="p" @click="ctx.openPicture($event, ctx.picUrl(p), p)"><img :src="picSrc(p)" alt="Picture sent with this prompt" loading="lazy" @error="picFailed(p)" /></a>
       </p>
-      <div v-if="parts.text" class="clip" :class="{ cut }" :style="cut ? { maxHeight: FOLD * line + 'px' } : undefined">
+      <div v-if="parts.text" class="clip" :id="clipId" :class="{ cut }" :style="cut ? { maxHeight: FOLD * line + 'px' } : undefined">
         <div ref="body" class="words"><AgentnetChatBody :text="parts.text" :keys="keys" :open="true" /></div>
       </div>
-      <button v-if="long" type="button" class="more" :aria-expanded="open" @click="emit('toggle', bubble!)">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="12" /></button>
+      <button v-if="long" type="button" class="more" :aria-expanded="open" :aria-controls="clipId" @click="emit('toggle', bubble!)">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="12" /></button>
     </article>
     <p v-if="row.via" class="sub">via {{ row.via }}</p>
     <p v-else-if="held && waiting" class="sub" aria-live="polite">{{ working ? (why ?? "Queued") : `Waiting for ${agent} to connect` }}</p>

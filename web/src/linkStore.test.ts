@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 // the page's request helper reads its own address when it is loaded
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { KEEP_MS, linkMetaOf, linkVersion, wantLink } = await import("./linkStore");
+const { KEEP_MS, linkMetaOf, linkVersion, putLinks, wantLink } = await import("./linkStore");
 const { knownRef } = await import("./refLookup");
 
 test("an address is asked once, kept ten minutes, and the version moves only when something new arrived", async () => {
@@ -114,4 +114,23 @@ test("the word that a thing is missing draws the chat again", async () => {
   const at = "https://example.atlassian.net/browse/ABC-99999", v = linkVersion.value;
   await wantLink(at, "pm-1", (async () => ({ missing: true })) as never, () => 1_000, () => 0);
   expect([linkMetaOf(at)?.missing, linkVersion.value]).toEqual([true, v + 1]);
+});
+
+test("an old card of a feed item fills the chip and is read again at once; the same words do not redraw", async () => {
+  const at = "https://example.atlassian.net/browse/ABC-911", asked: string[] = [];
+  putLinks([{ links: { [at]: { title: "Fix it", old: true } } }]);
+  const v = linkVersion.value;
+  expect(linkMetaOf(at)).toEqual({ title: "Fix it", mcp: true });
+  await wantLink(at, "pm-1", (async (path: string) => { asked.push(path); return { title: "Fix it", mcp: true, freshMs: 60_000 }; }) as never);
+  expect([asked.length, linkVersion.value]).toEqual([1, v]);
+  putLinks([{ links: { [at]: { title: "Older words", old: true } } }]); // a later page of history
+  expect([linkMetaOf(at)?.title, linkVersion.value]).toEqual(["Fix it", v]);
+});
+
+test("the answer that there is no such thing removes an old card", async () => {
+  const at = "https://example.atlassian.net/browse/ABC-912";
+  putLinks([{ links: { [at]: { title: "Removed", old: true } } }]);
+  const v = linkVersion.value;
+  await wantLink(at, "pm-1", (async () => ({ missing: true, freshMs: 45_000 })) as never, Date.now, () => {});
+  expect([linkMetaOf(at), linkVersion.value]).toEqual([{ missing: true }, v + 1]);
 });

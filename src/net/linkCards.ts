@@ -4,7 +4,9 @@
 // or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
 // A card (or a miss) is also a row of link_cards until its time ends, so a restart keeps it. Cards hold what one sign-in
 // can see: only the cleaned card is stored. Only links that appear in a chat are ever asked about.
-import { CARD_EXTRAS, setSiteHosts, setSiteKeys } from "../../plugin/hooks/providers";
+// The last card of an item also stays in link_old for OLD_MS, and goes on its items marked `old`, so a chip is filled the
+// first time it is drawn; the page then reads it again.
+import { CARD_EXTRAS, knownSiteKeys, setSiteHosts, setSiteKeys, splitKeys } from "../../plugin/hooks/providers";
 import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
 import { db, schema } from "../core/db";
 import { redactText } from "./bgsum";
@@ -18,9 +20,14 @@ const WAIT_MS = LOOKUP_MS + 500;
 const MISS_MS = 60_000;
 /** A reply just written waits this long for the plugin's word that it is reading its link. */
 const GRACE_MS = 300, FRESH_ITEM_MS = 5_000;
+/** The longest the items wait for a source of the service to read a thing that has no card yet. */
+const SOURCE_WAIT_MS = 600;
+/** How long past its time the last card of an item is still shown. */
+const OLD_MS = 30 * 24 * 60 * 60_000;
 const KEPT_MAX = 500, SEEN_MAX = 5_000, LIST_MAX = 20;
 
 schema("CREATE TABLE IF NOT EXISTS link_cards (key TEXT PRIMARY KEY, card TEXT, until INTEGER)"); // card NULL: a miss; "false": a source has no such thing
+schema("CREATE TABLE IF NOT EXISTS link_old (key TEXT PRIMARY KEY, card TEXT, until INTEGER)");
 
 const capable = new Map<string, string>(); // agent name -> id, of the plugins that said hello with caps "links"
 const servers = new Map<string, string[]>(); // agent name -> its connected link servers
@@ -61,6 +68,13 @@ function keep(key: string, card: Card | null | false, until: number) {
   hold(key, { card, until });
   db().run("DELETE FROM link_cards WHERE until <= ?", [Date.now()]);
   db().run("INSERT OR REPLACE INTO link_cards (key, card, until) VALUES (?, ?, ?)", [key, card === null ? null : JSON.stringify(card), until]);
+  // a read that only failed (null) says nothing about the card there was
+  if (card) { db().run("DELETE FROM link_old WHERE until <= ?", [Date.now() - OLD_MS]); db().run("INSERT OR REPLACE INTO link_old (key, card, until) VALUES (?, ?, ?)", [key, JSON.stringify(card), until]); }
+  else if (card === false) db().run("DELETE FROM link_old WHERE key = ?", [key]);
+}
+function oldCard(key: string): Card | undefined {
+  const row = db().query("SELECT card FROM link_old WHERE key = ? AND until > ?").get(key, Date.now() - OLD_MS) as { card: string } | null;
+  return row ? (JSON.parse(row.card) as Card) : undefined;
 }
 function drop(key: string) { cards.delete(key); db().run("DELETE FROM link_cards WHERE key = ?", [key]); }
 function saw(key: string) { seen.add(key); if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value!); }
@@ -150,14 +164,27 @@ async function settled(ref: ItemRef, item: FeedItem, agent: string, end: number)
   const r = reading.get(ref.key);
   if (r) await until(r.done, end - Date.now());
 }
-/** The items with `links`: the card of every address in their text that has one. Items without any are returned as they
- *  are. `waitMs` 0: only what is already here. */
+/** The addresses the page draws as links: the written ones, and those it builds for ticket keys (a `:ticket` mark without
+ *  an address holds such a key). */
+const drawn = (text: string) => new Set([...linksIn(text), ...(splitKeys(text, knownSiteKeys()) ?? []).flatMap((p) => (typeof p !== "string" && p.href ? [p.href] : []))]);
+const sourceOf = (provider: Provider) => SOURCES.find((s) => s.provider === provider && s.card);
+/** The items with `links`: the card of every address they draw that has one, an expired one marked `old`. Items without any
+ *  are returned as they are. `waitMs` 0: no wait for an agent's read. A thing with no card that a source of the service
+ *  can read is read here, and waited for SOURCE_WAIT_MS at most, whatever `waitMs` says. */
 export async function linked<T extends FeedItem>(items: T[], agent: string, waitMs = WAIT_MS): Promise<T[]> {
-  const found = items.map((item) => ({ item, refs: item.text ? linksIn(item.text).flatMap((url) => { const ref = itemOf(url); return ref ? [{ url, ref }] : []; }) : [] }));
+  const found = items.map((item) => ({ item, refs: item.text ? [...drawn(item.text)].flatMap((url) => { const ref = itemOf(url); return ref ? [{ url, ref }] : []; }) : [] }));
   for (const f of found) for (const { ref } of f.refs) saw(ref.key);
-  if (waitMs > 0) { const end = Date.now() + waitMs; await Promise.all(found.flatMap((f) => f.refs.map(({ ref }) => settled(ref, f.item, agent, end)))); }
+  const end = Date.now() + waitMs;
+  await Promise.all(found.flatMap((f) => f.refs.map(({ url, ref }) => {
+    if (sourceOf(ref.provider)) return fresh(ref.key) || oldCard(ref.key) ? undefined : linkCardFor(url, agent, SOURCE_WAIT_MS);
+    return waitMs > 0 ? settled(ref, f.item, agent, end) : undefined;
+  })));
   return found.map(({ item, refs }) => {
-    const links = refs.flatMap(({ url, ref }) => { const card = fresh(ref.key)?.card; return card ? [[url, card] as const] : []; });
+    const links = refs.flatMap(({ url, ref }) => {
+      const kept = fresh(ref.key), old = kept?.card || kept?.card === false ? undefined : oldCard(ref.key);
+      const card = kept?.card || (old && { ...old, old: true as const });
+      return card ? [[url, card] as const] : [];
+    });
     return links.length ? { ...item, links: Object.fromEntries(links) } : item;
   });
 }
@@ -195,7 +222,7 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
   const ref = itemOf(url);
   if (!ref) return null;
   // a source reads with the owner's own settings, and a bare key's address is in no text: only an agent's sign-in needs `inChat`
-  const source = SOURCES.find((s) => s.provider === ref.provider && s.card);
+  const source = sourceOf(ref.provider);
   if (!source && !inChat(url, ref.key)) return null;
   const kept = fresh(ref.key);
   if (kept) return kept.card || null;
@@ -221,4 +248,4 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
 /** Tests only: what a restart of the service forgets. */
 export function linksRestart() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); }
 /** Tests only. */
-export function linksReset() { linksRestart(); db().run("DELETE FROM link_cards"); }
+export function linksReset() { linksRestart(); db().run("DELETE FROM link_cards"); db().run("DELETE FROM link_old"); }

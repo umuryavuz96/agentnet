@@ -18,6 +18,7 @@ import ResultCard from "./chat/ResultCard.vue";
 import TaskCard from "./chat/TaskCard.vue";
 import ToolTile from "./chat/ToolTile.vue";
 import { renderCell, renderMd } from "../md";
+import { vMdFolds } from "../mdFolds";
 import { linkMetaOf, linkVersion } from "../linkStore";
 import type { KeyMap } from "../chatLinks";
 import { isLocalImage, type Block, type StepState, type Tone } from "../chatBlocks";
@@ -67,7 +68,7 @@ const uid = Math.random().toString(36).slice(2, 8);
     <div class="ub-cb">
       <h4 v-if="block.title">{{ block.title }}</h4>
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-      <div v-if="block.body" class="ac-md" v-html="renderMd(block.body, [], keys, links)" />
+      <div v-if="block.body" v-md-folds class="ac-md" v-html="renderMd(block.body, [], keys, links)" />
     </div>
   </section>
 
@@ -117,7 +118,7 @@ const uid = Math.random().toString(36).slice(2, 8);
     <button type="button" class="ub-sh" :aria-expanded="open" :aria-controls="'ub-' + uid" @click="open = !open"><Icon name="chevron-down" :size="16" class="ub-cv" /><span>{{ block.title }}</span></button>
     <div :id="'ub-' + uid" :class="['ub-fold', { open }]" :inert="!open || undefined">
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized in md.ts -->
-      <div><div class="ac-md ub-sb" v-html="renderMd(block.body, [], keys, links)" /></div>
+      <div><div v-md-folds class="ac-md ub-sb" v-html="renderMd(block.body, [], keys, links)" /></div>
     </div>
   </section>
 

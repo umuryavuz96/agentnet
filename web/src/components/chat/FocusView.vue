@@ -11,6 +11,7 @@ import { isVideoPath } from "../../chatBlocks";
 import { hlLine } from "../../chatMarkers";
 import { useSteps, type Item } from "./picFocus";
 import { renderMd } from "../../md";
+import { toggleFold, vMdFolds } from "../../mdFolds";
 import "./chatText.css";
 
 const props = defineProps<{ path: string; lines?: string; /** the path is a folder */ dir?: boolean; content?: string; from?: string; imageSrc?: string | null; /** a video: the player replaces the picture */ videoSrc?: string | null; origin?: { x: number; y: number; w: number; h: number } | null; /** the pictures and videos of one reply; two or more can be stepped through */ list?: Item[]; /** the one that was opened */ at?: number }>();
@@ -117,7 +118,7 @@ async function mdClick(e: MouseEvent) {
   const t = e.target as HTMLElement, box = t.closest(".md-code");
   if (!box) return;
   const more = t.closest(".md-more");
-  if (more) { const l = more.querySelector("span"); if (l) l.textContent = box.classList.toggle("open") ? "Show less" : `Show all ${box.querySelectorAll(".cx-ln").length} lines`; return; }
+  if (more) { toggleFold(more); return; }
   const l = t.closest(".md-copy")?.querySelector("span");
   if (!l) return;
   try { await navigator.clipboard.writeText(box.querySelector("code")?.textContent ?? ""); l.textContent = "Copied"; } catch { l.textContent = "Copy failed"; }
@@ -165,7 +166,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
           <video v-else-if="vidSrc" :key="vidSrc" :src="vidSrc" class="fv-vid" controls playsinline preload="metadata" />
           <img v-else-if="picSrc" :key="picSrc" ref="img" :src="picSrc" :alt="shownPath" class="fv-img">
           <!-- eslint-disable-next-line vue/no-v-html -- sanitised by renderMd (DOMPurify) -->
-          <div v-else-if="rendered && kind === 'md'" class="fv-md ac-md" @click="mdClick" v-html="mdHtml" />
+          <div v-else-if="rendered && kind === 'md'" v-md-folds class="fv-md ac-md" @click="mdClick" v-html="mdHtml" />
           <p v-else-if="rendered && emptyFrame" class="fv-none">This html has nothing to show: no text, picture or control. Switch to Raw to read it.</p>
           <iframe v-else-if="rendered" class="fv-frame" sandbox="" referrerpolicy="no-referrer" :srcdoc="frameDoc" title="Rendered file" />
           <pre v-else-if="text !== undefined"><span v-for="(l, i) in rows" :key="i" :class="['fv-l', { hit: marked(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span></pre>
