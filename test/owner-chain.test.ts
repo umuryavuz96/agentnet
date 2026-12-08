@@ -88,7 +88,7 @@ test("chain: a follow-up is a detail row; an approval joins the goal whose job c
   expect(chain(g1)).toEqual([{ msg_id: "320", role: "ask" }, { msg_id: "323", role: "approval" }]);
 });
 
-test("chain: links are explicit only; no msg-id guess, no word overlap; a child inherits its boss's goal", async () => {
+test("chain: links are explicit only; no msg-id guess, no word overlap; a child never inherits its boss's goal (the spawner names it)", async () => {
   const g1 = (await oa.ingest(msg("6260", "build the trail page exactly like the board"), T0))!;
   const g2 = (await oa.ingest(msg("6262", "make the asks page show proof links for every finished goal"), T0))!;
   await agent(["port it"], "# Brief\nFrom Telegram msg 6260: the trail page.\n");
@@ -97,7 +97,7 @@ test("chain: links are explicit only; no msg-id guess, no word overlap; a child 
   const boss = await agent(["lead"], `Goal: G${g1}\n`);
   expect(oa.linksOf(g1).map((l) => l.how)).toEqual(["cited"]);
   const child = await agent(["part"], "# Brief\nno goal line here\n", boss.name);
-  expect(oa.linksOf(g1).filter((l) => l.agent === child.name).map((l) => l.how)).toEqual(["inherited"]);
+  expect(oa.linksOf(g1).filter((l) => l.agent === child.name)).toEqual([]);
 });
 
 const callJson = (who: string, path: string, body: unknown) =>
@@ -138,18 +138,16 @@ test("context: an agent queries its own job's goal by part; any goal by id; file
   expect((await call(none.name, "GET", "/context?goal=99999")).status).toBe(404);
 });
 
-test("goal id: spawn and job_open need a goal (given, cited or inherited); root makes one with POST /goals", async () => {
+test("goal id: spawn and job_open need a goal (given or cited, never inherited); root makes one with POST /goals", async () => {
   process.env.AGENTNET_REQUIRE_GOAL_ID = "1";
   try {
     const made = await (await callJson("root", "/goals", { text: "clean up the old test folders" })).json() as any;
     expect(made.goal).toBeGreaterThan(0);
     expect((await callJson("root", "/goals", { text: "x" })).status).toBe(422);
-    expect(oa.goalRequired("# Brief\nno line\n", null, "root")).toContain("every job names its goal");
-    expect(oa.goalRequired("", `G${made.goal}`, "root")).toBeNull();
-    expect(oa.goalRequired(`Goal: G${made.goal}\n`, null, "root")).toBeNull();
-    expect(oa.goalRequired("", "G999999", "root")).toContain("no goal G999999");
-    const lead = await agent(["lead"], `Goal: G${made.goal}\n`);
-    expect(oa.goalRequired("", null, lead.name)).toBeNull(); // a child of a linked job inherits
+    expect(oa.goalRequired("# Brief\nno line\n", null)).toContain("every job names its goal");
+    expect(oa.goalRequired("", `G${made.goal}`)).toBeNull();
+    expect(oa.goalRequired(`Goal: G${made.goal}\n`, null)).toBeNull();
+    expect(oa.goalRequired("", "G999999")).toContain("no goal G999999");
     const w = await agent(["w"], `Goal: G${made.goal}\n`);
     st.emit({ agent: w.id, type: "JobClosed", data: { outcome: "done", reason: "done", msg_id: null }, source: "service" }); st.flush();
     const refused = await callJson("root", "/jobs", { agent: w.name, goal: "next job is done when x works" });

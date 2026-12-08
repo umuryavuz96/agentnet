@@ -7,6 +7,8 @@ import type { RefAnswer, RefMake } from "../../../src/net/works/api";
 import type { ItemView } from "./view";
 import { loadPanelRef, panelRefPlace } from "../refLookup";
 import { openWork } from "./panel";
+import { workHead } from "./store";
+import { openChat } from "../next/pagekit/open";
 
 type Api = typeof api;
 export interface Held { id: string; label: string; kind: string; /** the chip's kind word (page 10 S21), from the server's kind list */ tag: string }
@@ -14,6 +16,8 @@ export interface Held { id: string; label: string; kind: string; /** the chip's 
 export const held = reactive<Record<string, Held[]>>({});
 /** The chat a new reference goes to: the one on screen. Set by the chat pane. */
 export const referTarget = reactive({ agent: null as string | null });
+/** A window with no chat (the Sidekick's own) hands the reference to the main window (works/detached.ts). */
+export const elsewhere: { refer: ((make: RefMake, agent: string | null) => void) | null } = { refer: null };
 
 /** The reference for a Status line: the line itself (`item`), or the selected words in it (`text`, with the quote). */
 export function makeForItem(workId: number, i: Pick<ItemView, "id" | "text" | "ref">, quote: string | null): RefMake {
@@ -31,7 +35,13 @@ export function makeForRow(workId: number, row: string, label: string, quote: st
 const clip = (s: string, n = 48) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
 export async function refer(make: RefMake, agent: string | null = referTarget.agent, post: Api = api): Promise<Held | null> {
-  if (!agent) { toast("Open a chat first, then refer to this in it."); return null; }
+  if (!agent) {
+    // no chat on screen: the reference goes to the chat of the work's agent, which opens
+    const h = make.workId !== undefined ? workHead(make.workId) : null, own = h?.agent ?? h?.chats[0]?.agent ?? null;
+    if (elsewhere.refer) { elsewhere.refer(make, own); return null; }
+    if (!own) { toast("Open a chat first, then refer to this in it."); return null; }
+    openChat(own); agent = own;
+  }
   try {
     const r = await post<RefAnswer>("v1/panel/refs", { body: make });
     const h: Held = { id: r.ref.id, label: r.label, kind: r.ref.kind, tag: r.tag ?? r.ref.kind };

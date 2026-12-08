@@ -1,5 +1,5 @@
-// AGENT-721: Sidekick opens in a chat's own window. The window's address stays a chat-window address while the panel
-// opens and closes (a reload keeps both), and the window draws the panel.
+// AGENT-721, AGENT-1004: a chat's own window keeps its address, and draws no Sidekick: a work opened there opens the
+// Sidekick window (works/detached.ts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,10 +32,11 @@ describe("sidekick in a chat window", () => {
   test("another page leaves the chat window", () => {
     expect(toHash({ page: "works", query: {} })).toBe("#/works");
   });
-  test("the window draws the panel, its styles and the toast", () => {
+  test("the window draws no panel and hands a work to the Sidekick window", () => {
     const read = (f: string) => readFileSync(join(import.meta.dir, "..", f), "utf8");
     const win = read("ChatWindow.vue");
-    for (const part of ["<WorkPanel", "<Toast", "loadWorks("]) expect(win).toContain(part);
-    for (const part of ["side-panel.css", "system.css", "installPanelResize()"]) expect(read("main.ts")).toContain(part);
+    expect(win).not.toContain("<WorkPanel");
+    for (const part of ["<Toast", "loadWorks(", "startChatWindow()"]) expect(win).toContain(part);
+    for (const part of ["side-panel.css", "system.css", "installPanelResize()", "SidekickWindow"]) expect(read("main.ts")).toContain(part);
   });
 });

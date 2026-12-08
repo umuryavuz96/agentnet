@@ -47,7 +47,7 @@ describe("migrate-from-server-os", () => {
     const srcMax = q<{ m: number }>(srcDb, "SELECT MAX(seq) AS m FROM agent_events")[0]!.m;
     expect(srcMax).toBeGreaterThanOrEqual(50);
     expect(marks.maxSeq).toBe(srcMax);
-    expect(marks.maxMsgId).toBe(10);
+    expect(marks.maxMsgId).toBe(11); // 10 fixture messages, and the one that tells a-1 it leads its team
     expect(marks.maxTeamTaskId).toBe(1);
   });
 
@@ -142,7 +142,7 @@ describe("export-legacy (rollback)", () => {
     const done = exportLegacy({ from: to2, to: fx.dir, yes: true });
     expect(done.dryRun).toBe(false);
     expect(done.trails).toEqual(["c.md"]);
-    expect(q<{ n: number }>(srcDb, "SELECT COUNT(*) AS n FROM messages")[0]!.n).toBe(12);
+    expect(q<{ n: number }>(srcDb, "SELECT COUNT(*) AS n FROM messages")[0]!.n).toBe(13);
     expect(q<{ state: string }>(srcDb, "SELECT state FROM messages WHERE id = 1")[0]!.state).toBe("read");
     expect(q<{ n: number }>(srcDb, "SELECT COUNT(*) AS n FROM agent_events")[0]!.n).toBe(eventsBefore);
     expect(existsSync(join(fx.dir, "trails", "c.md"))).toBe(true);

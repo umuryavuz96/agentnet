@@ -23,13 +23,13 @@ test("personas alias opens the brains page", () => {
 });
 
 
-test("asks retired: #/asks and #/waiting open the director's chat home", () => {
+test("asks retired: #/asks and #/waiting open the director's chat with the Sidekick home over all agents", () => {
   const was = { ...directorState };
   directorState.hello = "";
   directorState.agents = { d1: { name: "boss-agent", director: true, life: "live" } } as never;
-  for (const h of ["#/asks", "#/waiting", "#/waiting?x=1", "#/asks?check=3"]) expect(parseHash(h)).toEqual({ page: "agents", query: { chat: "boss-agent", work: "home" } });
+  for (const h of ["#/asks", "#/waiting", "#/waiting?x=1", "#/asks?check=3"]) expect(parseHash(h)).toEqual({ page: "agents", query: { chat: "boss-agent", work: "home", scope: "all" } });
   directorState.agents = {};
-  expect(parseHash("#/asks")).toEqual({ page: "agents", query: { work: "home" } });
+  expect(parseHash("#/asks")).toEqual({ page: "agents", query: { work: "home", scope: "all" } });
   directorState.hello = was.hello; directorState.agents = was.agents;
 });
 test("asks retired: #/pair?code keeps the page and adds pair", () => {

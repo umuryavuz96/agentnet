@@ -12,12 +12,12 @@ import { dir } from "../core/config";
 import { db, schema } from "../core/db";
 import { logEvent } from "../core/logger";
 import { redactText } from "./bgsum";
-import { jobsOf, openJob, type Evidence, type Job } from "./jobs";
+import { currentJob, jobsOf, openJob, type Evidence, type Job } from "./jobs";
 import { ensureArtifactSchema, rebindJob, workEvent } from "./artifacts/bind";
 import { checksResult } from "./leads";
 import { lightModel } from "./routing";
 import { ADMIN, byName, enqueueMessage, resolveTo, type AgentRow } from "./routes";
-import { ensureSchema as storeSchema, get, live } from "./store";
+import { ensureSchema as storeSchema, get, live, type Snapshot } from "./store";
 
 export const ownerAsksOn = () => process.env.AGENTNET_OWNER_ASKS === "1";
 export const OWNER_DDL = [
@@ -438,12 +438,38 @@ export const bossGoals = (by: string | null): number[] => {
   const boss = by ? live().find((x) => x.name === by && !x.director) : undefined, bj = boss ? openJob(boss) : null;
   return boss && bj ? [...new Set(linksOfJob(boss.id, bj.id).map((l) => l.goal_id))] : [];
 };
-/** spawn and job_open: every job names its goal (goal_id, a brief line `Goal: G<n>`) or inherits its boss's. The refusal text, or null. */
-export function goalRequired(brief: string, explicit: unknown, by: string | null): string | null {
+/** The held set: the goals of every open job of the agent, the active job's first (goal-handover spec 1). None for the director. */
+export const heldGoals = (name: string): number[] => { const s = live().find((x) => x.name === name); return s ? heldOf(s) : []; };
+export const heldOf = (s: Snapshot): number[] => {
+  if (s.director) return [];
+  const active = openJob(s), open = jobsOf(s).filter((j) => j.closedAt == null).sort((x, y) => Number(y.id === active?.id) - Number(x.id === active?.id));
+  return [...new Set(open.flatMap((j) => linksOfJob(s.id, j.id).map((l) => l.goal_id)))];
+};
+/** The held goals with their titles: the card and header line, list_agents and get_status. */
+export const heldView = (s: Snapshot) => heldOf(s).map((goal) => { const g = goalById(goal); return { goal, title: g ? g.title || g.text.split("\n")[0]!.slice(0, 120) : "" }; });
+/** The distinct `Goal: G<n>` lines of a brief. */
+export const briefGoals = (brief: string): number[] => [...new Set([...brief.matchAll(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/gim)].map((m) => Number(m[1])))];
+/** The goals above `goal`, nearest first. */
+export function ancestorsOf(goal: number): number[] {
+  const out: number[] = [];
+  for (let p = goalById(goal)?.parent_id; p && p !== goal && !out.includes(p); p = goalById(p)?.parent_id) out.push(p);
+  return out;
+}
+/** `agentnet goal parent G<child> G<parent>`: repairs a goal that was made flat. The caller's right is checked by the route. */
+export function goalParent(child: number, parent: number, by: string, now = Date.now()): GoalRow | Err {
+  ensureSchema();
+  if (!goalById(child) || !goalById(parent)) return { error: `no goal G${goalById(child) ? parent : child}`, status: 404 };
+  if (child === parent || ancestorsOf(parent).includes(child)) return { error: `G${parent} is G${child} or sits under it: that makes a cycle`, status: 422 };
+  db().run("UPDATE owner_goals SET parent_id = ?, updated_at = ? WHERE id = ?", [parent, now, child]);
+  workEvent(child, "created", {}, { source: "parent", parent, by }, now);
+  return goalById(child)!;
+}
+/** spawn and job_open: every job names its goal (goal_id or a brief line `Goal: G<n>`); the spawner sets it (leads.ts goalForChild). The refusal text, or null. */
+export function goalRequired(brief: string, explicit: unknown): string | null {
   if (!ownerAsksOn() || process.env.AGENTNET_REQUIRE_GOAL_ID === "0") return null; // the ledger is off, or a test of something else (test/preload.ts)
   const n = goalNum(explicit);
   if (n && !goalById(n)) return `agentnet: there is no goal G${n}. List the goals with owner_goals, or make one with \`agentnet goal new "<text>"\`.`;
-  if (goalFor(brief, explicit) || bossGoals(by).length) return null;
+  if (goalFor(brief, explicit)) return null;
   return "agentnet: every job names its goal. Pass goal_id G<n> (spawn-agent.sh --goal-id G<n>), or put a line `Goal: G<n>` in the brief. For internal work with no owner message, make a goal first: `agentnet goal new \"<text>\"`.";
 }
 /** A goal root makes for internal work that has no owner message (source root). */
@@ -525,22 +551,18 @@ export function link(goal: number, agentId: string, agent: string, job: number, 
   const g = goalById(goal); if (g && (g.status === "open" || g.status === "stuck")) setGoal(goal, { status: "doing", level_at: now, stuck_level: 0 }, now);
   syncGoal(goal, now);
 }
-/** startJob hook: link the job that was just opened. Returns a line for the job_open warnings. */
-export function linkOpenedJob(agentId: string, brief: string, explicit: unknown, by: string | null = null, now = Date.now()): string | null {
+/** startJob hook: link the job that was just opened to its one goal. Returns a line for the job_open warnings. */
+export function linkOpenedJob(agentId: string, brief: string, explicit: unknown, jobId: number, now = Date.now()): string | null {
   if (!ownerAsksOn()) return null;
-  const s = get(agentId), job = s ? jobsOf(s).at(-1) : undefined; if (!s || !job) return null;
+  const s = get(agentId); if (!s) return null;
   const g = goalFor(brief, explicit);
   if (g) {
     // a brief line that names an open ticket of the goal claims the ticket: the job works there, and the parent waits for it
-    const tickets = [...new Set([...brief.matchAll(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/gim)].map((m) => Number(m[1])))]
-      .filter((id) => { const t = goalById(id); return t?.parent_id === g.id && t.status !== "done" && t.status !== "dropped"; });
-    const ids = tickets.length ? tickets : [g.id], how = tickets.length ? "cited" : g.how;
-    for (const id of ids) link(id, agentId, s.name, job.id, how, now);
-    return `linked to owner goal ${ids.map((x) => `G${x}`).join(", ")} (${how})`;
+    const ticket = briefGoals(brief).find((id) => { const t = goalById(id); return t?.parent_id === g.id && t.status !== "done" && t.status !== "dropped"; });
+    const id = ticket ?? g.id, how = ticket ? "cited" : g.how;
+    link(id, agentId, s.name, jobId, how, now); // one open job holds exactly one goal
+    return `linked to owner goal G${id} (${how})`;
   }
-  const gs = bossGoals(by); // else the goals of the boss's open job (roles.ts `director` row property: the director's are never passed on)
-  for (const id of gs) link(id, agentId, s.name, job.id, "inherited", now);
-  if (gs.length) return `linked to owner goal ${gs.map((x) => `G${x}`).join(", ")} (inherited from ${by})`;
   return brief.trim() ? "no owner goal linked; add a line `Goal: G<n>` to the brief if this job is for one" : null;
 }
 const PROVEN: Evidence["kind"][] = ["commit", "check", "shot", "file"];
@@ -661,9 +683,9 @@ export type Err = { error: string; status: 404 | 409 | 422 };
 export function rootLink(goal: number, agent: string, now = Date.now()): GoalRow | Err {
   const g = goalById(goal); if (!g) return { error: "no such goal", status: 404 };
   // a finished agent is archived: its newest run still holds the job root links (closed jobs count too)
-  const a = byName(agent) ?? (db().query("SELECT * FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(agent) as AgentRow | null), s = a ? get(a.id) : null, j = s ? jobsOf(s).at(-1) : undefined;
+  const a = byName(agent) ?? (db().query("SELECT * FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(agent) as AgentRow | null), s = a ? get(a.id) : null, j = s ? currentJob(s) : undefined;
   if (!a || !j) return { error: `${agent} has no job`, status: 404 };
-  db().run("DELETE FROM owner_links WHERE agent_id = ? AND job_id = ? AND goal_id != ? AND how = 'auto'", [a.id, j.id, goal]); // root's word replaces a wrong auto link
+  db().run("DELETE FROM owner_links WHERE agent_id = ? AND job_id = ? AND goal_id != ?", [a.id, j.id, goal]); // root's word replaces the one link of the job
   db().run("DELETE FROM owner_items WHERE agent_id = ? AND job_id = ? AND goal_id != ? AND origin = 'brief' AND goal_id NOT IN (SELECT goal_id FROM owner_links WHERE agent_id = ? AND job_id = ?)", [a.id, j.id, goal, a.id, j.id]);
   link(goal, a.id, a.name, j.id, "root", now); return goalById(goal)!;
 }
@@ -705,7 +727,7 @@ export function goalCleanup(apply: boolean, now = Date.now(), loose = false) {
 }
 export function rootItemLink(item: number, agent: string, step: number): ItemRow | Err {
   ensureSchema(); const it = db().query("SELECT * FROM owner_items WHERE id = ?").get(item) as ItemRow | null; if (!it) return { error: "no such item", status: 404 };
-  const a = byName(agent), s = a ? get(a.id) : null, j = s ? jobsOf(s).at(-1) : undefined;
+  const a = byName(agent), s = a ? get(a.id) : null, j = s ? currentJob(s) : undefined;
   if (!a || !j || !j.steps.some((x) => x.n === step)) return { error: `${agent} has no step ${step} in its job`, status: 404 };
   // The step's own brief item in this goal holds the same slot (unique goal/agent/job/step): the owner's item takes it over.
   db().run("DELETE FROM owner_items WHERE goal_id = ? AND agent_id = ? AND job_id = ? AND step_n = ? AND origin = 'brief' AND id != ?", [it.goal_id, a.id, j.id, step, item]);

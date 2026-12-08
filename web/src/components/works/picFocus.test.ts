@@ -1,12 +1,13 @@
 // Owner, 7 Dec: "All images from the works tab opens in another window. It should be able to do it as it happens in the chat images".
 // Works and Sidekick picture links use the chat's mechanism (picFocus + FocusView). The real href stays for middle/cmd-click.
 // No DOM harness here: the picture links are checked in the source; the viewer's picture header is server-rendered.
+import { largeBox } from "../../works/flowMap";
 import { expect, test } from "bun:test";
 import { plugin } from "bun";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { compileScript, parse } from "vue/compiler-sfc";
-import { createSSRApp } from "vue";
+import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 
 const works = import.meta.dir;
@@ -64,4 +65,20 @@ test("a tap on the viewer does not dismiss the Agents page panel", () => {
   const ignored = /t\.closest\("([^"]+)"\)\) return;\s*\n\s*sel\.value = null;/.exec(agents)![1]!.split(",").map((x) => x.trim());
   const root = /<div ref="root" :class="\['([a-z-]+)'/.exec(readFileSync(join(works, "..", "chat", "FocusView.vue"), "utf8"))![1];
   expect(ignored).toContain(`.${root}`);
+});
+
+// AGENT-998 r3, owner 8 Dec: the large map filled the app as a separate window. It opens as a chat picture does.
+test("a map read large is a picture's card, sized to its drawing inside 90 % of the window", async () => {
+  const { default: FocusView } = await import("../chat/FocusView.vue");
+  const ctx: { teleports?: Record<string, string> } = {};
+  await renderToString(createSSRApp({ render: () => h(FocusView, { path: "Flow" }, { map: () => h("i") }) }), ctx);
+  expect(/class="(fv-dlg[^"]*)"/.exec(ctx.teleports!.body!)![1]!.split(" ")).toContain("pic");
+  expect(readFileSync(join(works, "..", "chat", "FocusView.vue"), "utf8")).not.toContain("94vw");
+  const win = { w: 1920, h: 1080 };
+  // a tall drawing: as high as the picture rule allows, no wider than itself
+  expect(largeBox({ w: 508, h: 620 }, win)).toEqual({ w: 686, h: 837 });
+  // a small one stops at 200 %, a very wide one at the window (then it pans), a tiny one keeps the picture's least width
+  expect(largeBox({ w: 300, h: 100 }, win)).toEqual({ w: 600, h: 200 });
+  expect(largeBox({ w: 4000, h: 600 }, win)).toEqual({ w: 1726, h: 450 });
+  expect(largeBox({ w: 100, h: 100 }, win)).toEqual({ w: 320, h: 200 });
 });

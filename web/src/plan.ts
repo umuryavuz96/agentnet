@@ -3,9 +3,12 @@
 import type { AgentRow, Ask, Evidence, Job, Step } from "./net";
 
 /** The current job (the last one), or null on an agent that has none yet or was folded before jobs existed. */
-export const curJob = (a: Pick<AgentRow, "jobs">): Job | null => a.jobs?.at(-1) ?? null;
+export const curJob = (a: Pick<AgentRow, "jobs" | "activeJob">): Job | null => {
+  const open = (a.jobs ?? []).filter((j) => j.closedAt == null);
+  return open.find((j) => j.id === a.activeJob) ?? open.at(-1) ?? a.jobs?.at(-1) ?? null;
+};
 /** Jobs before the current one, newest first. */
-export const earlierJobs = (a: Pick<AgentRow, "jobs">): Job[] => (a.jobs ?? []).slice(0, -1).reverse();
+export const earlierJobs = (a: Pick<AgentRow, "jobs" | "activeJob">): Job[] => { const cur = curJob(a); return (a.jobs ?? []).filter((j) => j !== cur).reverse(); };
 export const openAsks = (a: Pick<AgentRow, "asks">): Ask[] => (a.asks ?? []).filter((k) => k.closedAt == null);
 
 export interface PlanCount {

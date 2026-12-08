@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Sidekick: the panel beside the chat (docs/plans/sidekick-architecture.md 6 and 7). One shell for every thing it shows: a
+// Sidekick: the pane at the right of every page (docs/plans/sidekick-architecture.md 6 and 7). One shell for every thing it shows: a
 // tracked work (its Status, Design and Code tabs), a draft of any kind (the kind's renderer draws the rows; this shell draws
-// the status, the banner and the action row, so every kind shows them the same way), or the Questions of the chat on screen.
+// the status, the banner and the action row, so every kind shows them the same way), or the waiting Questions. The home, Earlier and Questions list what the scope control names.
 // The top row is as tall as the chat's header: the switcher (the title is a button), the status, the "…" menu and the
 // collapse button, always drawn, so the panel can be dismissed from where it is. Which thing it shows lives in the address
 // (works/panel.ts); the width is the owner's (drag the left edge, or the keys on it: ui/panelResize.ts). Switching swaps the
@@ -32,7 +32,8 @@ import { quietLine, type WorkHead } from "../../works/view";
 import { works, workById, workHead, loadUsage, loadWorks, revOf, ended, isDraftHead, ofChat, chatHeads } from "../../works/store";
 import { summaries, loadSummary } from "../../works/summaryStore";
 import { draftFoot } from "../../works/home";
-import { EARLIER, HOME, QUESTIONS, chatAgent, dismiss, focus, openWork, setTab, up } from "../../works/panel";
+import { EARLIER, HOME, QUESTIONS, dismiss, focus, openWork, scope, setScope, setTab, up } from "../../works/panel";
+import PaneButtons from "./PaneButtons.vue";
 import { footerLine, statusWord, workWord } from "../../works/view";
 import { askAction, contentOf, discardDraft, editBody, editContent, loadContent, reopenDraft, runAction, runLine, tellAgent } from "../../works/draft";
 import { MIN, defaultOf, maxOf, resetWidth, setWidth, stepWidth } from "../../ui/panelResize";
@@ -40,8 +41,8 @@ import Grip from "../../next/split/Grip.vue";
 import { api, toast } from "../../ui/api";
 import { route, toHash } from "../../router";
 
-const props = defineProps<{ /** the address's `work` value: a work id, "questions", or anything else (gone) */ target: string; sheet: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{ /** the address's `work` value: a work id, "questions", or anything else (gone) */ target: string; sheet: boolean; /** it covers the content */ full?: boolean; /** it is the Sidekick window */ win?: boolean }>();
+const emit = defineEmits<{ close: []; full: []; detach: []; dock: [] }>();
 const el = ref<HTMLElement | null>(null), title = ref<HTMLElement | null>(null);
 const panelId = "sidekick-panel";
 
@@ -52,8 +53,14 @@ const head = computed(() => (id.value !== null ? workHead(id.value) : null));
 const work = computed(() => (id.value !== null ? workById(id.value) ?? null : null));
 const draft = computed(() => !!head.value && isDraftHead(head.value));
 const content = computed(() => (id.value !== null && draft.value ? contentOf(id.value) : null));
-/** the chat this panel belongs to: the one on screen, else the work's own */
-const agent = computed(() => chatAgent.value ?? head.value?.agent ?? head.value?.chats[0]?.agent ?? null);
+/** a work's own agent; the home, Earlier and Questions follow the scope control instead (null: all agents) */
+const agent = computed(() => (isHome.value || props.target === EARLIER || isQ.value ? scope.value : head.value?.agent ?? head.value?.chats[0]?.agent ?? null));
+// the scope control: All, or an agent that has something to list
+const scopeBtn = ref<HTMLElement | null>(null), scoping = ref(false);
+const scopeItems = computed<MenuItem[]>(() => {
+  const names = new Set([...Object.values(works.byId).flatMap((h) => [h.agent, ...h.chats.map((c) => c.agent)]), ...chatQuestions(null).map((q) => q.agent), scope.value].filter((a): a is string => !!a));
+  return [{ label: "All", current: scope.value === null, run: () => setScope(null) }, ...[...names].sort().map((a) => ({ label: a, current: scope.value === a, run: () => setScope(a) }))];
+});
 
 // a draft's content: read when shown, and again when the head says it changed
 const readFailed = ref(false);
@@ -136,11 +143,19 @@ const switchItems = computed<MenuItem[]>(() => {
     tracked.forEach((h, k) => items.push(row(h, k === 0 ? "Tracked works" : undefined)));
     drafts.forEach((h, k) => items.push(row(h, k === 0 ? "Drafts" : undefined)));
     const nq = chatQuestions(a).length;
-    items.push({ label: "Questions", icon: "circle-question", hint: nq ? `${nq} open` : undefined, current: isQ.value, group: "Questions", run: () => openWork(QUESTIONS) });
-    if (done.length) items.push({ label: "Earlier", icon: "history", hint: String(done.length), current: isEarlier.value, run: () => openWork(EARLIER) });
+    items.push({ label: "Questions", icon: "circle-question", hint: nq ? `${nq} open` : undefined, current: isQ.value, group: "Questions", run: () => { setScope(a); openWork(QUESTIONS); } });
+    if (done.length) items.push({ label: "Earlier", icon: "history", hint: String(done.length), current: isEarlier.value, run: () => { setScope(a); openWork(EARLIER); } });
   }
+  // every other live work, grouped by its goal
+  const goalOf = (h: WorkHead) => workById(h.id)?.goalId ?? null;
+  const others = Object.values(works.byId).filter((h) => !ended(h) && !(a && ofChat(h, a))).sort((x, y) => (goalOf(y) ?? 0) - (goalOf(x) ?? 0));
+  others.forEach((h, k) => {
+    const g = goalOf(h), group = k === 0 || goalOf(others[k - 1]!) !== g ? (g === null ? "Other works" : `Goal G${g}`) : undefined;
+    items.push({ label: h.title, tool: toolOf(h), icon: kindMark(h.kind).icon, hint: h.agent ?? h.chats[0]?.agent ?? undefined, current: id.value === h.id, group, run: () => openWork(h.id) });
+  });
   moreItems.value.forEach((m, k) => items.push({ ...m, sep: k === 0 }));
-  items.push({ label: "All works", icon: "layout-grid", sep: true, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; location.hash = toHash(r); } });
+  if (!props.sheet && !props.win) items.push({ label: "Open in its own window", icon: "external-link", sep: true, run: () => emit("detach") });
+  if (!props.win) items.push({ label: "All works", icon: "layout-grid", sep: true, run: () => { const r = { page: "works" as const, query: (id.value !== null ? { work: String(id.value) } : {}) as Record<string, string> }; location.hash = toHash(r); } });
   return items;
 });
 // a work's own actions: Reopen for an ended draft (Discard sits in the draft's "Your call" tile); Mark done, Pause, Reopen for a
@@ -280,7 +295,7 @@ watch(() => props.target, () => { void loadUsage(); if (isHome.value && works.en
 // the resize edge (WAI-ARIA window splitter): Left and Right move it 16 px, Home and End go to the ends, Enter to the default
 const width = ref(0), maxW = ref(0);
 // the widest the panel may be dragged or kept at: 880 px. Past that a draft, table or review line is too long to read (about 110
-// characters), and the chat keeps room beside it (the dock's own limit, ChatDock.vue, holds the chat at 440 px or more).
+// characters), and the page and the chat keep room beside it (the dock's own limit, next/split sidekickMax).
 const MAX_W = 880;
 let ro: ResizeObserver | undefined;
 onMounted(() => {
@@ -312,13 +327,14 @@ defineExpose({ el });
 </script>
 
 <template>
-  <aside :id="panelId" ref="el" :class="['wp', 'side-panel', 'glass-strong', { sheet, xl: wide }]" data-surface="flush" data-sidekick data-resize="sidekick" :data-resize-default="560" :data-resize-max="MAX_W"
+  <aside :id="panelId" ref="el" :class="['wp', 'side-panel', 'glass-strong', { sheet, xl: wide }]" data-surface="flush" data-sidekick :data-resize="full || win ? undefined : 'sidekick'" :data-resize-default="560" :data-resize-max="MAX_W"
          :role="sheet ? 'dialog' : 'complementary'" :aria-modal="sheet || undefined" :aria-label="`Sidekick: ${name}`" tabindex="-1" @keydown="wideKey">
-    <div v-if="!sheet && !wide" class="wp-edge" data-grip data-resize-edge role="separator" aria-orientation="vertical" :aria-controls="panelId" aria-label="Resize Sidekick"
+    <div v-if="!sheet && !wide && !full && !win" class="wp-edge" data-grip data-resize-edge role="separator" aria-orientation="vertical" :aria-controls="panelId" aria-label="Resize Sidekick"
          :aria-valuenow="width || undefined" :aria-valuemin="MIN" :aria-valuemax="maxW || undefined" tabindex="0" :title="`Drag to resize, double-click for ${el ? defaultOf(el) : 560} px`" @keydown="edgeKey"><Grip /></div>
     <header v-if="isHome" class="wp-hd home">
       <h2 ref="title" class="wp-home" tabindex="-1">{{ name }}</h2>
-      <button type="button" class="sk-ib" data-sidekick-close aria-label="Hide Sidekick" title="Hide Sidekick" @click="emit('close')"><Icon name="panel-right" :size="16" /></button>
+      <button type="button" class="wp-scope" data-sidekick-scope aria-haspopup="menu" :aria-expanded="scoping" title="Whose works the home lists" @click="scopeBtn = $event.currentTarget as HTMLElement; scoping = !scoping">{{ scope ?? "All" }}<Icon name="chevron-down" :size="14" class="wp-cv" /></button>
+      <PaneButtons :sheet="sheet" :full="full" :win="win" @close="emit('close')" @full="emit('full')" @detach="emit('detach')" @dock="emit('dock')" />
     </header>
     <header v-else class="wp-hd">
       <button type="button" class="sk-ib" data-sidekick-back aria-label="Back" title="Back one level" @click="up()"><Icon name="chevron-left" :size="16" /></button>
@@ -327,7 +343,7 @@ defineExpose({ el });
         <span v-if="tool || mark" class="sk-wi"><Logo v-if="tool" :server="tool" :size="16" /><Icon v-else-if="mark" :name="mark.icon" :size="18" /></span><span class="wp-nm">{{ name }}</span><Icon name="chevron-down" :size="14" class="wp-cv" />
       </button>
       <button v-if="(shape === 'tracked' || shape === 'goal') && view?.wide" type="button" class="sk-ib" data-sidekick-wide :aria-pressed="wide" :aria-label="wide ? 'Back to the panel' : 'Expand'" :title="wide ? 'Back to the panel (Esc)' : 'Expand to the window'" @click="wide = !wide"><Icon :name="wide ? 'minimize' : 'maximize'" :size="16" /></button>
-      <button type="button" class="sk-ib" data-sidekick-close aria-label="Hide Sidekick" title="Hide Sidekick" @click="emit('close')"><Icon name="panel-right" :size="16" /></button>
+      <PaneButtons :sheet="sheet" :full="full" :win="win" @close="emit('close')" @full="emit('full')" @detach="emit('detach')" @dock="emit('dock')" />
     </header>
     <div v-if="shape === 'tracked' && metaWord" class="wp-meta" role="status">
       <span class="sk-st" :data-tone="metaWord.tone"><i aria-hidden="true" />{{ metaWord.label }}</span>
@@ -397,6 +413,7 @@ defineExpose({ el });
       </div>
     </div>
     <footer v-if="footLeft" :class="['wp-ft', { timed: footAt }]" role="status"><i v-if="footAt" class="wp-dot" aria-hidden="true" />{{ footLeft }}<span v-if="foot.note && !works.behind" class="wp-note"> · {{ foot.note }}</span><span v-if="footAt" class="wp-at">{{ footAt }}</span></footer>
+    <Menu :open="scoping" :anchor="scopeBtn" :items="scopeItems" :width="240" soft label="Scope" @close="scoping = false" />
     <Menu :open="switching" :anchor="switchBtn" :items="switchItems" :width="440" soft label="Switch Sidekick" @close="switching = false" />
     <ReferPopover :root="el" />
   </aside>
@@ -417,6 +434,10 @@ defineExpose({ el });
 /* page 10: the home's header "Sidekick" and hide; a work's header back, the title switcher, hide */
 .wp-hd{flex:none;display:flex;align-items:center;gap:4px;min-width:0;padding:12px 12px 0}
 .wp-hd.home{gap:8px;padding:14px 16px 4px}
+/* concentric: the control sits in no rounded box; 32 high, 44 to hit */
+.wp-scope{position:relative;flex:none;display:flex;align-items:center;gap:6px;max-width:50%;height:32px;margin-right:4px;padding:0 12px;border:0;border-radius:999px;background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink);font:600 13px/1 var(--body);white-space:nowrap;overflow:hidden;cursor:pointer}
+.wp-scope::after{content:"";position:absolute;inset:-6px 0}
+.wp-scope:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .wp-home{flex:1;margin:0;font:650 16px/1.2 var(--body);color:var(--ink);outline:none}
 .wp-sw-btn{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:var(--ink);text-align:left;cursor:pointer;transition:background .14s}
 .wp-sw-btn:hover,.wp-sw-btn.on{background:color-mix(in srgb,var(--ink) 10%,transparent)}

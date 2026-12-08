@@ -24,7 +24,7 @@ function view() {
   const api = (path: string, init?: object) => new Promise((ok, no) => { reads.push({ path: init ? `POST ${path}` : path, ok: (n) => ok(answer(n)), fail: () => no(new Error("no")) }); });
   const stub = { default: {} };
   const deps: Record<string, unknown> = {
-    vue, "../../../ui/Icon.vue": stub, "../CoverageRow.vue": stub, "../Tile.vue": stub, "./PictureFrame.vue": stub, "../FramesSheet.vue": stub, "./FlowMap.vue": stub, "./PagesMap.vue": stub,
+    vue, "../../../ui/Icon.vue": stub, "../Tile.vue": stub, "./PictureFrame.vue": stub, "../FramesSheet.vue": stub, "./FlowMap.vue": stub, "./PagesMap.vue": stub,
     "../../../ui/api": { api, toast() {}, url: (p: string) => p },
     "../../../works/pictures": { flip: () => new Set(), groupFrames: () => [], keepLayout() {}, layoutOf: () => "pages", openLevel: () => ({ frame: null }), pendingSuggestion: () => null },
     "../../../works/panel": { setFrame() {}, up() {} },

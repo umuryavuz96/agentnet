@@ -4,7 +4,7 @@
 // and the diagram folded below: the types the branch changed, one level of untouched neighbours in grey, each difference with one
 // number that is the same in the list, on the diagram and in the detail. Drawn from the code only (the server reads it at a
 // commit); places come from elkjs. Before any code, the plan alone, with Your call (Approve plan, Change).
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import Skel from "../../../ui/Skel.vue";
 import { ago as agoS } from "../../../ui/api";
@@ -14,6 +14,7 @@ import type { ItemView } from "../../../works/view";
 import { tellAgent } from "../../../works/draft";
 import { workById } from "../../../works/store";
 import Tile from "../Tile.vue";
+import ZoomMap from "../../ZoomMap.vue";
 import AskBox from "../AskBox.vue";
 import { approvePlan, codeNodeRef, decisionsFor, layersOf, readGraph, type GraphAnswer } from "./graphApi";
 import { focusOf, graphModel, loadElk, place, planModel, type LNode, type Placed } from "./graphLayout";
@@ -38,7 +39,7 @@ async function load() {
 watch(() => props.workId, () => { data.value = null; loaded.value = false; sel.value = null; placed.value = null; void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 
-// the diagram keeps its natural size up to the panel's width; wider pictures shrink to 75 %, then scroll inside the box
+// the diagram pans and zooms on the 2D map's base (ZoomMap); it opens at its natural size, a wider one no smaller than 75 %
 const box = ref<HTMLElement | null>(null), boxW = ref(520);
 const ro = new ResizeObserver(([e]) => { if (e) boxW.value = e.contentRect.width; });
 watch(box, (el, old) => { if (old) ro.unobserve(old); if (el) ro.observe(el); });
@@ -53,15 +54,11 @@ watch(model, async (m) => {
   if (n === laid) placed.value = p;
 }, { immediate: true });
 
-const zoom = computed(() => (placed.value ? Math.max(0.75, Math.min(1, boxW.value / Math.max(1, placed.value.w))) : 1));
-// a new drawing bigger than the box opens on the touched boxes (focusOf), not on its top-left corner
-watch(placed, async (p) => {
-  await nextTick();
-  const el = box.value;
-  if (!p || !el) return;
-  const f = focusOf(p);
-  el.scrollTo({ left: f.x * zoom.value - el.clientWidth / 2, top: f.y * zoom.value - el.clientHeight / 2 });
-});
+const opens = (d: { w: number }, b: { w: number }) => Math.max(0.75, Math.min(1, b.w / Math.max(1, d.w)));
+// a drawing bigger than the box opens on the touched boxes (focusOf), not on its top-left corner
+const on = computed(() => (placed.value ? focusOf(placed.value) : null));
+// the box is as high as the drawing at its opening zoom, within its limits (the CSS holds them)
+const boxH = computed(() => (placed.value ? Math.ceil(placed.value.h * opens(placed.value, { w: boxW.value })) + 46 : 266));
 
 const diff = computed(() => data.value?.diff ?? null);
 const items$ = computed(() => diff.value?.items ?? []);
@@ -211,8 +208,9 @@ defineExpose({ reload: load });
       </section>
 
       <Tile v-if="model && model.mode !== 'empty'" label="Diagram" fold="shut" :sum="`${model.nodes.length} parts, ${model.edges.length} links`" :id="`gv-${workId}-diagram`">
-        <div ref="box" class="gv-box" :aria-label="model?.mode === 'plan' ? 'The plan as a diagram' : 'The code as a diagram'">
-          <svg v-if="placed" class="gv-svg" :width="placed.w * zoom" :height="placed.h * zoom" :viewBox="`0 0 ${placed.w} ${placed.h}`" role="group">
+        <div ref="box" class="gv-box" :style="{ height: `${boxH}px` }" :aria-label="model?.mode === 'plan' ? 'The plan as a diagram' : 'The code as a diagram'">
+          <ZoomMap v-if="placed" :w="placed.w" :h="placed.h" :title="model?.mode === 'plan' ? 'The plan as a diagram' : 'The code as a diagram'" :open="opens" :on="on">
+          <svg class="gv-svg" :width="placed.w" :height="placed.h" :viewBox="`0 0 ${placed.w} ${placed.h}`" role="group">
             <defs>
               <marker id="gv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="var(--muted)" /></marker>
               <marker id="gv-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="var(--bad)" /></marker>
@@ -235,6 +233,7 @@ defineExpose({ reload: load });
               <g v-if="e.n && e.look === 'unplanned'" class="gv-badge" :transform="`translate(${mid(e.points).x},${mid(e.points).y})`"><circle r="9" /><text dy="4">{{ e.n }}</text></g>
             </template>
           </svg>
+          </ZoomMap>
           <div v-else class="gv-sk" />
         </div>
         <div class="gv-legend">
@@ -274,7 +273,7 @@ defineExpose({ reload: load });
 .gv-dim{color:var(--muted);font-size:12.5px;font-weight:400}
 .gv-notes{margin:0;padding-left:18px;display:grid;gap:4px;color:var(--ink);font-size:13px;line-height:1.4}
 .gv-n{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--bad);color:#fff;font:700 11px/1 var(--mono)}
-.gv-box{min-height:220px;max-height:min(62vh,560px);overflow:auto;overscroll-behavior:contain;border-radius:12px;background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.gv-box{display:flex;flex-direction:column;min-height:266px;max-height:min(62vh,606px);overflow:hidden;border-radius:12px;background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .gv-sk{min-height:220px;background:linear-gradient(90deg,transparent,var(--track),transparent);background-size:200% 100%;animation:gv-sh 1.4s linear infinite}
 @keyframes gv-sh{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.gv-sk{animation:none}}

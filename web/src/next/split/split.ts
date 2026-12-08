@@ -33,9 +33,12 @@ export const detailsDock = (room: number, chat: boolean) =>
 export const detailsMax = (room: number, chat: boolean) =>
   room - (chat ? SPLIT.min + SPLIT.divider + SPLIT.pageMin : SPLIT.pageMin) - (DETAILS_ROOM - INSPECTOR_DEFAULT);
 
-/** A chat's own window: the panel takes room beside the chat where the chat keeps its minimum, else it floats. */
-export const windowDocks = (room: number) => room - DETAILS_ROOM >= SPLIT.min;
-export const windowDockMax = (room: number) => room - SPLIT.min;
+/** The Sidekick pane is the shell's right column where a chat's minimum stays beside it, else it floats over the right
+ *  side. It takes its width first: the Agents page splits what is left (details floats, then the chat covers the page). */
+export const SIDEKICK_MIN = SPLIT.min;
+export const sidekickDocks = (room: number) => room - SIDEKICK_MIN >= SPLIT.min;
+/** The widest it may be dragged: beside an open chat the page and the chat keep their minimum, else the page does. */
+export const sidekickMax = (room: number, chat: boolean) => Math.max(SIDEKICK_MIN, room - (chat ? SPLIT.pageMin + SPLIT.divider + SPLIT.min : SPLIT.pageMin));
 
 /** `page`: no chat. `both`: the chat beside the Agents page. `pane`: the chat covers the page. */
 export function splitMode(chat: { beside: boolean } | null, onAgents: boolean, room: number): SplitMode {

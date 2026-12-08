@@ -29,11 +29,11 @@ import { marked, reserveOf as trayReserve, type ChildLink } from "../next/agents
 import { panelOf } from "../next/chat/questions";
 import MapLines from "./MapLines.vue";
 import TrailPeek from "./TrailPeek.vue";
-import { wheelNotches } from "../mapWheel";
+import { wheelView } from "../mapWheel";
 import { gridLook, linePath } from "../mapGrid";
 import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
 import { ledTeams, treeParent } from "../mapTeams";
-import { clean, focusView, holdPlaces, holds, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
+import { clean, focusView, holdOrRelease, holds, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
 const props = defineProps<{ selected: string | null; cover?: number; /** pixels at the top that something lies over: the camera keeps the cards below them */ inset?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null }>();
@@ -85,7 +85,7 @@ const foldedOf = (id: string) => folded.value.has(id);
 /** The pinned card: one whose reports were just folded or unfolded, or one just tapped to open its chat. Every card keeps its place
  *  (owner 11926, 12012) through the layouts that follow (a card measured, a card that left, the map pane narrowed by the chat) until
  *  the tree changes in another way. `sig` is the tree it was first laid out for; `focus`: the tap pinned it, the chat closing frees it.
- *  A join, or a leave while a card is folded, starts a hold instead (holdPlaces) that lasts until an unfold or Fit. */
+ *  A join, or a leave while a card is folded, starts a hold instead (holdOrRelease) that lasts until an unfold or Fit. */
 let pinned: { id: string; sig: string | null; focus?: boolean } | null = null;
 // `lastSig`, `wasFolded` and `known` are the tree, the fold state and the agents of the last layout; `held`: see holds() (mapLayout.ts)
 let held = false, wasFolded = false, lastSig: string | null = null, known = new Set<string>();
@@ -208,19 +208,11 @@ function glideTo(to: { x: number; y: number; k: number }, glide: boolean, durati
   camTween = gsap.to(cam, { ...to, duration, delay, ease: "power3.out", onUpdate: () => setView(cam.x, cam.y, cam.k), onComplete: () => { camTween = null; } });
   return true;
 }
-function zoomAt(f: number, cx: number, cy: number) {
-  const v = vf.viewport.value, k = Math.max(KMIN, Math.min(KMAX, v.zoom * f)), r = k / v.zoom;
-  userView = true; setView(cx - (cx - v.x) * r, cy - (cy - v.y) * r, k);
-}
 const local = (e: { clientX: number; clientY: number }) => { const r = host.value!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-/** A mouse wheel zooms at the cursor; a trackpad's two-finger scroll pans and its pinch (ctrl+wheel) zooms. Taken before Vue Flow sees it. */
+/** The wheel of the shared map camera (mapWheel.ts), taken before Vue Flow sees it. */
 const onWheel = (e: WheelEvent) => {
   e.preventDefault(); e.stopPropagation(); stopCam(); shield(); focusOn = null;
-  const m = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H.value : 1, dx = e.deltaX * m, dy = e.deltaY * m, p = local(e);
-  if (e.ctrlKey || e.metaKey) { zoomAt(Math.exp(-dy * 0.01), p.x, p.y); return; }
-  const n = wheelNotches(e as WheelEvent & { wheelDeltaY?: number });
-  if (n) { zoomAt(Math.exp(n * 0.15), p.x, p.y); return; }
-  const v = vf.viewport.value; userView = true; setView(v.x - dx, v.y - dy, v.zoom);
+  const to = wheelView(e, vf.viewport.value, local(e), H.value, KMIN, KMAX); userView = true; setView(to.x, to.y, to.zoom);
 };
 // a drag pans (Vue Flow); a click that ends a drag does not pick the card under it
 let down: { x: number; y: number } | null = null, panned = false, dragging = false;
@@ -320,10 +312,10 @@ function relayout(glide = false) {
   known = new Set(byId.value.keys());
   lastSig = ts; wasFolded = [...folded.value].some((id) => id === ROOT_ID() || byId.value.has(id) || (id.startsWith("rg:") && regionOf.value.has(id.slice(3))));
   if (pinned) { if (pinned.sig === null) pinned.sig = ts; else if (pinned.sig !== ts) pinned = null; }
+  const kept = held ? holdOrRelease(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined) : null;
+  if (held && !kept) { held = false; pinned = null; needFit = true; } // a hold never keeps a card above its boss (G721)
   const pin = held ? ROOT_ID() : pinned?.id; // a held map keeps its camera too
-  // the part of the stage on screen (under the map's controls, left of the chat): a card that joins a held map is put there (G721)
-  const c = vf.viewport.value, onScreen = { x: (L - c.x) / c.zoom, y: (T - c.y) / c.zoom, w: (W.value - (props.cover ?? 0) - L) / c.zoom, h: (H.value - BOT - T) / c.zoom };
-  if (held) for (const [id, p] of holdPlaces(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined, onScreen)) next.set(id, p);
+  if (kept) for (const [id, p] of kept) next.set(id, p);
   else if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
   size.value = pin ? { w: Math.max(size.value.w, m.w), h: Math.max(size.value.h, m.h) } : { w: m.w, h: m.h };
   const first = !booted, fresh = [...entering];

@@ -3,7 +3,7 @@
 // it was opened from (260 ms in, 180 ms out; transform and opacity only). Focus is trapped, Esc and Close return it to the card.
 // A folder lists its content; a row opens this same view on top (a file reads, a folder lists), and Esc goes back one step.
 // The lines the agent named are marked; code gets the reply's syntax colours. Reduced motion: no grow, the view just appears.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import ToolTile from "./ToolTile.vue";
 import { fileUrl, loadFile, loadFolder, type FolderList } from "./fileApi";
@@ -63,6 +63,8 @@ const leaving = ref(false);
 // A picture waits for its first decoded frame before the view shows and grows, so the grow starts at the picture's real
 // size (no blank or jumping frame). The thumbnail already loaded the same URL, so this is the browser cache.
 const waiting = ref(!!props.imageSrc);
+// the `map` slot: a map of the panel read large (ZoomMap.vue); it takes the body of a picture's card
+const slots = useSlots();
 const img = ref<HTMLImageElement | null>(null);
 const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 let opener: Element | null = null;
@@ -140,9 +142,9 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
   <Teleport to="body">
     <div ref="root" :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
-      <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined }]" role="dialog" aria-modal="true" :aria-label="shownPath">
+      <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc || slots.map, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined, map: slots.map }]" role="dialog" aria-modal="true" :aria-label="shownPath">
         <div class="fv-head">
-          <ToolTile :kind="picSrc || vidSrc ? 'image' : 'read'" :icon="dir ? 'folder' : vidSrc ? 'play' : picSrc ? 'image' : 'file-code'" />
+          <ToolTile :kind="picSrc || vidSrc || slots.map ? 'image' : 'read'" :icon="slots.map ? 'network' : dir ? 'folder' : vidSrc ? 'play' : picSrc ? 'image' : 'file-code'" />
           <span class="fv-path" :title="picSrc || vidSrc ? shownPath : undefined">{{ picSrc || vidSrc ? name(shownPath) : shownPath }}</span>
           <span v-if="lines" class="fv-lines">{{ lines.includes("-") ? "lines " + lines.replace("-", " to ") : "line " + lines }}</span>
           <div v-if="kind && text !== undefined && !picSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
@@ -154,7 +156,8 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
           <button ref="closeBtn" type="button" class="fv-x" aria-label="Close" @click="close"><Icon name="x" :size="14" /><span>Close</span></button>
         </div>
         <div ref="body" class="fv-body" tabindex="0">
-          <template v-if="dir">
+          <slot v-if="slots.map" name="map" />
+          <template v-else-if="dir">
             <ul v-if="folder?.entries.length" class="fv-ls">
               <li v-for="e in folder.entries" :key="e.name">
                 <button type="button" :disabled="!e.open" :title="e.open ? undefined : 'No preview for this type'" @click="openRow($event, e)"><Icon :name="e.dir ? 'folder' : 'file-text'" :size="14" /><span>{{ e.name }}{{ e.dir ? "/" : "" }}</span></button>
@@ -172,7 +175,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
           <pre v-else-if="text !== undefined"><span v-for="(l, i) in rows" :key="i" :class="['fv-l', { hit: marked(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span></pre>
           <p v-else-if="miss || !from" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
         </div>
-        <div class="fv-foot"><span>{{ dir ? "Folder" : picSrc && !/\.\w+$/.test(shownPath) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span v-if="steps.item.value">Arrow keys step</span><span>Esc closes</span></div>
+        <div class="fv-foot"><span v-if="!slots.map">{{ dir ? "Folder" : picSrc && !/\.\w+$/.test(shownPath) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span v-if="steps.item.value">Arrow keys step</span><span>Esc closes</span></div>
       </div>
     </div>
   </Teleport>
@@ -239,6 +242,8 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-steps button:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
 .fv-count{min-width:6ch;text-align:center;color:var(--muted);font:500 12px/1 var(--mono);font-variant-numeric:tabular-nums}
 .fv.wait .fv-dlg{opacity:0}
+/* a map: a picture's card (it carries .pic too); ZoomMap sizes its box by the picture rule and the map pans inside it */
+.fv-dlg.map .fv-body{display:flex;flex-direction:column;overflow:hidden}
 .fv-none{margin:0;padding:24px 16px;color:var(--muted);font-size:13px}
 /* A folder: one fixed size from the first frame, so the list arriving resizes nothing. Row radius 8 inside the 16 dialog (padding 8). */
 .fv-dlg.dir{width:min(720px,100%);height:min(720px,100%)}

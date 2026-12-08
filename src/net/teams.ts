@@ -1,6 +1,7 @@
 // Teams v1: a real team record on top of the implicit "same boss" grouping. Data only (no routes): routes.ts imports sameTeam for the
 // message rule, teamRoutes.ts builds the HTTP surface. Members are agent NAMES, and only LIVE ones: a despawn moves the name to `past`
 // (team_members.left_at), so a later agent that reuses the name never inherits the seat. The lead is a member while it is live.
+import { basename } from "node:path";
 import { db } from "../core/db";
 import { ensureSchema } from "./store";
 import { hierarchyConfig } from "./hierarchy";
@@ -25,6 +26,31 @@ export function memberBosses(id: string): Record<string, string | null> {
 export function getTeam(id: string): Team | null { ensureSchema(); const r = db().query("SELECT * FROM teams WHERE id = ?").get(id) as TRow | null; return r ? toTeam(r) : null; }
 export function listTeams(all = false): Team[] { ensureSchema(); return (db().query(`SELECT * FROM teams ${all ? "" : "WHERE state = 'active'"} ORDER BY created_at, id`).all() as TRow[]).map(toTeam); }
 
+/** "Lead" is one fact (goal-handover spec 3): `teams.lead` of an active team. `agents.lead` is its stored copy, and this is its writer
+ *  after the spawn: 1 when the agent (or the original of this copy) leads an active team, else 0. A top product team also sets the lead's
+ *  product; no other team does. `onlySet` (the boot migration) clears nothing. A 0 to 1 change is told to `onPromoted`. */
+let promoted: (name: string, team: string) => void = () => {};
+export const onPromoted = (fn: typeof promoted) => { promoted = fn; };
+export function projectLead(name: string | null | undefined, onlySet = false): void {
+  if (!name) return;
+  type R = { id: string; name: string; lead: number | null; copy_of: string | null; director: number | null };
+  const a = db().query("SELECT id, name, lead, copy_of, director FROM agents WHERE name = ? AND archived_at IS NULL").get(name) as R | null;
+  if (!a || a.director) return;
+  const origin = a.copy_of ? (db().query("SELECT name FROM agents WHERE id = ?").get(a.copy_of) as { name: string } | null)?.name ?? a.name : a.name;
+  const led = db().query("SELECT * FROM teams WHERE lead = ? AND state = 'active' ORDER BY parent_id IS NOT NULL, created_at").all(origin) as TRow[];
+  if (!led.length && onlySet) return;
+  if (!!a.lead !== !!led.length) db().run("UPDATE agents SET lead = ? WHERE id = ?", [led.length ? 1 : 0, a.id]);
+  const top = led.find((t) => !t.parent_id && t.project && t.id === slug(basename(t.project)));
+  if (top && !a.copy_of) db().run("UPDATE agents SET product = ? WHERE id = ?", [top.project, a.id]);
+  if (!a.lead && led.length) promoted(a.name, led[0]!.id);
+  if (!a.copy_of) for (const c of db().query("SELECT name FROM agents WHERE copy_of = ? AND archived_at IS NULL").all(a.id) as { name: string }[]) projectLead(c.name, onlySet);
+}
+/** Boot, safe to run again: each lead of an active team gets its flag. It clears none. */
+export function migrateLeads(): void {
+  ensureSchema();
+  for (const r of db().query("SELECT DISTINCT lead FROM teams WHERE state = 'active' AND lead IS NOT NULL").all() as { lead: string }[]) projectLead(r.lead, true);
+}
+
 /** Every new agent and team needs a goal: the outcome that means it is done (not what it does). AGENTNET_REQUIRE_GOAL=0 turns the rule off for old callers. */
 export const GOAL_MIN = 8, GOAL_MSG = "goal is required: what does done look like?";
 export const goalRequired = () => process.env.AGENTNET_REQUIRE_GOAL !== "0";
@@ -48,6 +74,7 @@ export function createTeam(i: TeamInput, now = Date.now()): Team {
   }
   db().run("INSERT INTO teams (id, name, goal, lead, project, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, name, i.goal?.slice(0, 500) ?? null, i.lead ?? null, i.project ?? null, now, i.parent ?? null]);
   for (const m of new Set([...(i.lead ? [i.lead] : []), ...(i.members ?? [])])) if (NAME_RE.test(m)) addMember(id, m, now);
+  projectLead(i.lead);
   return getTeam(id)!;
 }
 export function updateTeam(id: string, p: { name?: string; goal?: string | null; lead?: string | null; project?: string | null }): Team | null {
@@ -57,19 +84,22 @@ export function updateTeam(id: string, p: { name?: string; goal?: string | null;
   if (!lead && t.members.length) throw new Error(LEAD_MSG); // a lead is replaced, never cleared, while members remain
   db().run("UPDATE teams SET name = ?, goal = ?, lead = ?, project = ? WHERE id = ?", [name, goal, lead, project, id]);
   if (lead) addMember(id, lead);
+  if (t.lead !== lead) projectLead(t.lead);
+  projectLead(lead);
   return getTeam(id);
 }
 /** An archived team has no members: whoever sat in it moves to `past`, so a name that is reused later never shows as a member of a finished team. */
 export function archiveTeam(id: string, now = Date.now()): Team | null {
-  if (!getTeam(id)) return null;
+  const t = getTeam(id); if (!t) return null;
   db().run("UPDATE teams SET state = 'archived' WHERE id = ?", [id]);
   db().run("UPDATE team_members SET left_at = ? WHERE team_id = ? AND left_at IS NULL", [now, id]);
+  projectLead(t.lead);
   return getTeam(id);
 }
 /** An agent joining an archived team brings it back (a finished team that gets new work is active again). */
 export function addMember(id: string, agent: string, now = Date.now()) {
   db().run("INSERT INTO team_members (team_id, agent, added_at) VALUES (?, ?, ?) ON CONFLICT (team_id, agent) DO UPDATE SET left_at = NULL, added_at = excluded.added_at WHERE left_at IS NOT NULL", [id, agent, now]); // a name that left and comes back is a new seat
-  db().run("UPDATE teams SET state = 'active' WHERE id = ? AND state = 'archived'", [id]);
+  if (db().run("UPDATE teams SET state = 'active' WHERE id = ? AND state = 'archived'", [id]).changes) projectLead(getTeam(id)?.lead); // a team that comes back has its lead again
 }
 /** A team never stays without a lead: when its lead is removed, the team is archived (a new spawn of a lead brings it back). */
 export function removeMember(id: string, agent: string) { db().run("DELETE FROM team_members WHERE team_id = ? AND agent = ?", [id, agent]); const t = getTeam(id); if (t?.lead === agent) archiveTeam(id); }

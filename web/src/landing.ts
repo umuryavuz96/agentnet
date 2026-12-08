@@ -11,7 +11,8 @@ export type App = "chat" | "old";
 export interface Landing { app: App; hash: string }
 
 const isUnder = (hash: string, prefix: string) => hash === prefix || [`${prefix}/`, `${prefix}?`].some((p) => hash.startsWith(p));
-const isChatWindow = (hash: string) => /^#\/next\/chat\/[^/?]+(\?|$)/.test(hash);
+/** A window of its own: a chat's, or the Sidekick's. Both start the same small app (next/main.ts). */
+const isChatWindow = (hash: string) => /^#\/next\/(chat\/[^/?]+|sidekick)(\?|$)/.test(hash);
 
 /** `mode` is the app the window started in (startMode). */
 export function landing(hash: string, _mode: App): Landing {

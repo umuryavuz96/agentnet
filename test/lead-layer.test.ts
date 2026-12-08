@@ -89,7 +89,7 @@ describe("spawn by a lead (the four cases)", () => {
     expect((await post("plain-1", "/spawn", spawnBody("mem-e", ticket))).status).toBe(403);
   });
   test("root spawns on a led product: named by the rule (leads.root_rule warn by default, refuse in lead-root-rule.test.ts); the lead itself (lead: true) passes", async () => {
-    const r = await post("root", "/spawn", spawnBody("root-b", ticket));
+    const r = await post("root", "/spawn", spawnBody("root-b", (oa.rootGoal("a work no lead holds") as { id: number }).id));
     expect(r.status).toBe(201);
     expect(JSON.stringify(await r.json())).toContain("assign G");
     expect((await post("root", "/spawn", spawnBody("lead-a-c2", work, { lead: true, product, copy_of: "lead-a#1" }))).status).toBe(201);

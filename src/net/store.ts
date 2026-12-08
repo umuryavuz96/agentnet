@@ -139,6 +139,8 @@ export interface Snapshot {
   tasks: Task[];
   /** Every job of this agent, oldest first; the last one is the current job. Absent on folds from before jobs existed (jobs.ts jobsOf reads those). */
   jobs?: Job[];
+  /** The job a lead with several open jobs works in (jobs.ts openJob). */
+  activeJob?: number;
   /** Follow-up asks: task messages from the boss or root, open until answered with reply_to. */
   asks?: Ask[];
   /** Background work under this agent; finished rows leave 2 min after they end. Absent on rows folded before this existed. */

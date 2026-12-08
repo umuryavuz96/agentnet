@@ -76,6 +76,7 @@ export const SCHEMAS: Record<string, Json> = {
   propose_lesson: obj({ brain: str("the brain the lesson goes into, e.g. web-dev"), text: str("the lesson, one general sentence, 20-300 characters"), theme: str("one theme from that brain's list"), project: str("optional: the project the lesson came from") }, ["brain", "text", "theme"]),
   owner_goals: obj({ since: int("ms epoch; default 7 days ago"), limit: int("goals per page, default 8, max 20"), cursor: str("next_cursor of the last answer"), goal: int("one goal number, whole text") }),
   owner_goal_link: obj({ goal: int("goal number, G12 = 12"), agent: str("agent name") }, ["goal", "agent"]),
+  goal_switch: obj({ goal: str("a goal you hold, G<n>"), agent: str("root or a boss only: the lead to switch; omit for yourself") }, ["goal"]),
   ticket_split: obj({ goal: str("the work to split, G<n>"), tickets: { type: "array", description: "1-7 tickets", items: obj({ title: str("the ticket in a few words"), description: str("optional, 2-4 sentences"), check: str("REQUIRED: the checkable line that means done"), team: str("optional sub-team name") }, ["title", "check"]) } }, ["goal", "tickets"]),
   owner_goal_drop: obj({ goal: int("goal number"), reason: str("why") }, ["goal", "reason"]),
   owner_item_link: obj({ item: int("item id"), agent: str("agent name"), step: int("step number") }, ["item", "agent", "step"]),
@@ -98,10 +99,10 @@ export const SCHEMAS: Record<string, Json> = {
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
 const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
 const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
-const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn", "propose_lesson"].map(toolOf);
+const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "goal_switch", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn", "propose_lesson"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
 /** A lead row (lead-layer spec 2): spawn and grade, scoped by the server to the members of its own work. */
-const LEAD_TOOLS: ToolSpec[] = ["spawn", "grade", "ticket_split"].map(toolOf);
+const LEAD_TOOLS: ToolSpec[] = ["spawn", "grade", "ticket_split", "goal_switch"].map(toolOf);
 /** The four tool lists, for the registry test. */
 export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS, lead: LEAD_TOOLS };
 /** No tool answer passes whole above this many bytes: it becomes a short notice that says how to page. inbox is the one exception (its answer is already capped on the service, and what it returns is marked read). */
@@ -130,6 +131,7 @@ export const ROUTES: Record<string, (a: Json) => { method: string; path: string;
   ask_owner_check: (a) => ({ method: "POST", path: "/checks", body: { question: a.question, detail: a.detail, options: a.options } }),
   owner_goals: (a) => ({ method: "GET", path: `/owner-goals${qs({ ...a, compact: 1 }, ["compact", "since", "limit", "cursor", "goal"])}` }),
   owner_goal_link: (a) => ({ method: "POST", path: `/owner-goals/${Number(a.goal)}/link`, body: { agent: a.agent } }),
+  goal_switch: (a) => ({ method: "POST", path: `/goals/${String(a.goal).replace(/^G/i, "")}/focus`, body: { agent: a.agent } }),
   ticket_split: (a) => ({ method: "POST", path: `/goals/${String(a.goal).replace(/^G/i, "")}/split`, body: { tickets: a.tickets } }),
   owner_goal_drop: (a) => ({ method: "POST", path: `/owner-goals/${Number(a.goal)}/drop`, body: { reason: a.reason } }),
   owner_item_link: (a) => ({ method: "POST", path: `/owner-items/${Number(a.item)}/link`, body: { agent: a.agent, step: a.step } }),
@@ -596,6 +598,8 @@ async function poll($: $) {
       // Back after the service was down (a restart forgets which plugins can take owner chat): say hello again, without the note.
       if (S.downSince) { LINKS.told = ""; void helloPost($).then(() => linkReport($)).catch(() => {}); }
       backoff = BACKOFF_MIN; S.downSince = 0; status($, undefined);
+      // Made lead after hello (a team update): the lead tools join this session now, before the message that says so is handed over.
+      if (r.json?.lead === true && S.role === "worker") { S.role = "lead"; await Promise.all(LEAD_TOOLS.map((t) => $.tool.register(t))); }
       // Owner chat: the owner's own words, submitted bare as theirs.
       // Not awaited: the engine holds it until the running turn ends, as it holds a prompt typed mid-turn.
       // A send Claude Code drops (a stop in the terminal, a hook) is reported, so the page offers a retry.

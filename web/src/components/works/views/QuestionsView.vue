@@ -10,6 +10,8 @@ import { chats, jumpTo } from "../../../next/chat/questions";
 import { chatQuestions } from "../../../works/questions";
 import { EMPTY, whenWord, type HomeQuestion } from "../../../works/home";
 import { toast } from "../../../ui/api";
+import { chatAgent } from "../../../works/panel";
+import { openChat } from "../../../next/pagekit/open";
 
 const props = defineProps<{ agent: string | null }>();
 const list = computed(() => chatQuestions(props.agent));
@@ -17,18 +19,18 @@ const chat = computed(() => (props.agent ? chats[props.agent] ?? null : null));
 const answered = computed(() => chat.value?.answered.value ?? []);
 
 /** a chat question's own record (its options and how to answer it), or an owner check's */
-const choiceOf = (q: HomeQuestion) => (q.kind === "choice" ? chat.value?.questions.value.find((x) => "c" + x.qid === q.key) ?? null : null);
+const choiceOf = (q: HomeQuestion) => (q.kind === "choice" ? chats[q.agent]?.questions.value.find((x) => "c" + x.qid === q.key) ?? null : null);
 const checkOf = (q: HomeQuestion) => (q.kind === "check" ? net.checks[Number(q.key.slice(1))] ?? null : null);
 const options = (q: HomeQuestion) => (choiceOf(q)?.options.map((o) => ({ label: o.label, send: o.send })) ?? checkOf(q)?.options.map((o) => ({ label: o.label, send: o.label })) ?? []);
 async function pick(q: HomeQuestion, send: string) {
   const c = choiceOf(q);
-  if (c) { void chat.value?.answer(c, send); return; }
+  if (c) { void chats[q.agent]?.answer(c, send); return; }
   const err = await answerCheck(Number(q.key.slice(1)), send, "");
   if (err) toast(err);
 }
 /** Reply…: the message that asked, in the chat, where the owner writes in their own words */
-const asked = (q: HomeQuestion) => { const c = choiceOf(q); return c ? chat.value?.asked.value.get(c.qid) ?? null : null; };
-const reply = (q: HomeQuestion) => { const a = asked(q); if (a && props.agent) jumpTo(props.agent, a.item); };
+const asked = (q: HomeQuestion) => { const c = choiceOf(q); return c ? chats[q.agent]?.asked.value.get(c.qid) ?? null : null; };
+const reply = (q: HomeQuestion) => { const a = asked(q); if (!a) return; if (chatAgent.value !== q.agent) openChat(q.agent); jumpTo(q.agent, a.item); };
 const meta = (q: HomeQuestion) => [q.agent !== props.agent ? q.agent : "", q.at ? whenWord(q.at) : ""].filter(Boolean).join(" · ");
 </script>
 
