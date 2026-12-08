@@ -20,3 +20,16 @@ test("the stack publishes its box and the tip uses it, with no page between them
   expect(read("components/TriageTip.vue")).toContain("bannerClearance(bannerBox.value");
   expect(read("pages/Agents.vue")).not.toContain("bannerBox");
 });
+
+// G778 rework: on the first open the tip is already under the banner's place. A margin-top glide would slide it through the banner.
+test("an opening tip has no margin-top transition; only a tip whose open has ended glides", () => {
+  const tip = read("components/TriageTip.vue");
+  const css = tip.split("<style scoped>")[1];
+  const transitionOf = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replaceAll(".", "\\.")}\\{[^}]*?transition:([^;}]*)`))?.[1] ?? "";
+  expect(transitionOf(".tt")).toContain("grid-template-rows");
+  expect(transitionOf(".tt")).not.toContain("margin-top");
+  expect(css).not.toMatch(/\.tt\.open\{[^}]*margin-top/);
+  expect(transitionOf(".tt.settled")).toContain("margin-top");
+  expect(tip).toMatch(/propertyName === "grid-template-rows"\) settled\.value = show\.value/);
+  expect(tip).toContain('@transitionend="rowEnded"');
+});

@@ -30,6 +30,9 @@ onMounted(() => { ro = new ResizeObserver(() => { height.value = card.value?.off
 onBeforeUnmount(() => ro?.disconnect());
 // the window's banner stack draws over the top: the tip moves below it, and back when it goes
 const root = ref<HTMLElement | null>(null), shift = ref(0);
+// margin-top glides only after an open has ended: an opening tip takes its place under the stack at once, never through it
+const settled = ref(false);
+function rowEnded(e: TransitionEvent) { if (e.target === e.currentTarget && e.propertyName === "grid-template-rows") settled.value = show.value; }
 function clearBanners() {
   const el = root.value;
   if (!el) return;
@@ -44,7 +47,8 @@ function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]
 </script>
 
 <template>
-  <div class="tt" ref="root" :class="{ open: show }" :style="{ marginTop: shift + 'px' }" :inert="!show || undefined">
+  <div class="tt" ref="root" :class="{ open: show, settled }" :style="{ marginTop: shift + 'px' }" :inert="!show || undefined"
+    @transitionend="rowEnded">
     <div class="tt-in">
       <section ref="card" class="tt-c" role="status" aria-label="Prompt triage">
         <Icon name="sparkles" :size="16" class="tt-i" />
@@ -60,8 +64,9 @@ function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]
 </template>
 
 <style scoped>
-.tt{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),margin-top .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
+.tt{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
 .tt.open{grid-template-rows:1fr;opacity:1}
+.tt.settled{transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),margin-top .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
 .tt:not(.open){visibility:hidden;transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1),margin-top .3s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease),visibility 0s .3s}
 /* the opening reveal clips with clip-path, so the open tip never has an overflow box: its text wraps in full once the row has grown.
    Closed (row 0, hidden) keeps overflow:hidden so the folded text adds no scroll area. */
