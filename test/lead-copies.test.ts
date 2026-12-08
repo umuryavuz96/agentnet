@@ -157,3 +157,34 @@ describe("max_parallel", () => {
     }
   });
 });
+
+describe("limits count live agents only", () => {
+  test("gone, failed and lead copy rows do not count; a new row with no hello counts", () => {
+    useDatabase(new Database(":memory:")); st._reset(); oa.ensureSchema();
+    const file = join(home, "hierarchy-g785.json"), old = process.env.AGENTNET_HIERARCHY_FILE;
+    writeFileSync(file, JSON.stringify({ ...hierarchyConfig(), leads: { max_parallel: 100, max_agents: 15, min_free_gb: 0 } }));
+    process.env.AGENTNET_HIERARCHY_FILE = file;
+    try {
+      const add = (name: string, i: Partial<SpawnInput> = {}) => rt.createAgent({ name, boss: "lead-c", job: "t", goal: "g", by: "root", ...i }).id;
+      const emit = (id: string, type: "AgentConnected" | "AgentGone" | "AgentFailed" | "AgentStopping") => { st.emit({ agent: id, type, data: {}, source: "service", ts: Date.now() }); st.flush(); };
+      const up = (name: string, i: Partial<SpawnInput> = {}) => { const id = add(name, i); emit(id, "AgentConnected"); return id; };
+      const lead = up("lead-c", { boss: "root", lead: true, product: join(repo, "c"), standing: true }); // a live standing row counts
+      for (let k = 1; k <= 13; k++) up(`live-${k}`); // 14 live agents with lead-c
+      for (let k = 1; k <= 3; k++) emit(up(`gone-${k}`), "AgentGone");
+      for (let k = 1; k <= 3; k++) emit(add(`failed-${k}`), "AgentFailed");
+      for (let k = 1; k <= 3; k++) up(`lead-c-c${k}`, { lead: true, product: join(repo, "c"), copy_of: lead });
+      const limit = () => spawnLimit(row("lead-c"), { freeGb: 100, mode: "normal" })?.error ?? null;
+      expect(limit()).toBeNull();
+      const fresh = add("starting-1"); // no hello yet: it holds its place
+      expect(limit()).toContain("limit max_agents: 15 live agents");
+      emit(fresh, "AgentStopping"); // still a process
+      expect(limit()).toContain("limit max_agents: 15 live agents");
+      writeFileSync(file, JSON.stringify({ ...hierarchyConfig(), leads: { max_parallel: 14, max_agents: 100, min_free_gb: 0 } }));
+      expect(limit()).toContain("has 14 live members"); // 13 live + 1 stopping; the 6 gone and failed members do not count
+      db().run("DELETE FROM agent_status WHERE agent_id = ?", [fresh]); st._reset();
+      expect(limit()).toContain("has 14 live members"); // a row with no snapshot counts
+    } finally {
+      if (old == null) delete process.env.AGENTNET_HIERARCHY_FILE; else process.env.AGENTNET_HIERARCHY_FILE = old;
+    }
+  });
+});
