@@ -147,10 +147,8 @@ export function coverageOf(c: MixCounts, percent: number | null, frames?: { n: n
 export const flip = <T>(s: ReadonlySet<T>, k: T): Set<T> => { const out = new Set(s); if (!out.delete(k)) out.add(k); return out; };
 
 // ---------- the Pages layout (the owner's Pages board) ----------
-/** The right side of a page's heading: matching elements of all elements of its tracked frames. A sum of elements, never an average. */
-export function pageSum(frames: readonly Pick<FrameSummary, "counts" | "membership">[]): { match: number; all: number } {
-  return frames.filter((f) => f.membership.state === "tracked").reduce((s, f) => ({ match: s.match + f.counts.match, all: s.all + elementsOf(f.counts) }), { match: 0, all: 0 });
-}
+/** The marks under a Pages print: match, differ and not built. Not checked is no mark (AGENT-998 round 2). */
+export const printedMix = (c: MixCounts) => mixOf(c).filter((p) => p.key !== "unchecked");
 /** The note under a print: the design changed, no app screen yet (a design frame nobody compared), or where a suggested frame is linked from. */
 export function noteOf(
   f: Pick<FrameSummary, "id" | "membership" | "changedCount" | "percent" | "appScreen" | "boxOrigin">,

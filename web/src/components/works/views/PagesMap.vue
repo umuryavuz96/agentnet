@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // The Pages layout of the Design tab (the owner's Pages board, level 1): one group per page of the design file, its frame
-// count and "<matching> of <elements>"; per frame the print with its boxes, the per cent and one count per state beside it,
+// count; per frame the print with its boxes, the per cent and one count per state beside it,
 // its number and name, and a note. A suggested frame is a dashed print. A wide frame takes two columns, so its
 // print stays readable. The groups scroll inside this box.
 import { computed } from "vue";
 import Icon from "../../../ui/Icon.vue";
 import { url } from "../../../ui/api";
 import FramePrint from "../FramePrint.vue";
-import { elementsLine, elementsOf, groupFrames, mixOf, noteOf, pageSum, printPath, two, type FrameSummary } from "../../../works/pictures";
+import { elementsLine, elementsOf, groupFrames, noteOf, printedMix, printPath, two, type FrameSummary } from "../../../works/pictures";
 import type { FlowArrow } from "../../../works/flowMap";
 
 const props = defineProps<{ frames: FrameSummary[]; flows: FlowArrow[] }>();
@@ -16,10 +16,9 @@ const emit = defineEmits<{ open: [number] }>();
 const groups = computed(() => groupFrames(props.frames).map((g) => ({
   key: g.page?.id ?? "",
   name: g.page?.name ?? (g.frames.every((f) => f.boxOrigin !== "tree") ? "Screenshots" : "Frames"),
-  sum: pageSum(g.frames),
   cells: g.frames.map((f) => {
     const sug = f.membership.state === "suggested", no = two(g.number.get(f.id)!), note = noteOf(f, props.flows, g.number);
-    const parts = sug ? [] : mixOf(f.counts);
+    const parts = sug ? [] : printedMix(f.counts);
     const pct = f.percent === null ? "–" : `${f.percent} %`;
     const said = sug ? "suggested" : f.percent === null ? `not compared, ${elementsLine(elementsOf(f.counts))}` : `${f.counts.match} of ${elementsOf(f.counts)} elements built and matching, ${f.percent} percent`;
     return { f, sug, no, note, parts, pct, wide: f.size.w > f.size.h, label: `${no} ${f.name}: ${said}${note ? `, ${note.text}` : ""}` };
@@ -31,7 +30,7 @@ const src = (f: FrameSummary) => url(printPath(f));
 <template>
   <div class="pgm">
     <section v-for="g in groups" :key="g.key" :aria-label="g.name">
-      <h3 class="pgm-h">{{ g.name }}<b>{{ g.cells.length }}</b><span :title="`${g.sum.match} of ${g.sum.all} elements match`">{{ g.sum.match }} of {{ g.sum.all }}</span></h3>
+      <h3 class="pgm-h">{{ g.name }}<b>{{ g.cells.length }}</b></h3>
       <ul class="pgm-grid">
         <li v-for="c in g.cells" :key="c.f.id" :class="['pgm-cell', { wide: c.wide, sug: c.sug }]">
           <button type="button" class="pgm-open" :aria-label="c.label" @click="emit('open', c.f.id)">
@@ -61,7 +60,6 @@ const src = (f: FrameSummary) => url(printPath(f));
 .pgm section{flex:none}
 .pgm-h{display:flex;align-items:center;gap:7px;height:24px;margin:0;padding:0 8px;font:600 12px/16px var(--body);color:var(--muted);white-space:nowrap}
 .pgm-h b{font:600 11px var(--mono);color:var(--ink)}
-.pgm-h span{margin-left:auto;padding-right:4px;font:500 11.5px var(--mono)}
 .pgm-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 8px}
 .pgm-cell{position:relative;min-width:0;border-radius:7px;transition:background-color .14s}
 .pgm-cell:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
@@ -82,8 +80,7 @@ const src = (f: FrameSummary) => url(printPath(f));
 .differ{--c:var(--pend)}
 .missing,.unchecked{--c:color-mix(in srgb,var(--ink) 46%,transparent)}
 .pgm-tal .missing i{border-style:dashed}
-.pgm-tal .unchecked i{border-width:1px;background:none}
-.pgm-nm{grid-column:1 / -1;display:block;min-width:0;font:600 12.5px/18px var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pgm-nm{grid-column:1 / -1;display:block;min-width:0;font:600 12.5px/18px var(--body);overflow-wrap:anywhere}
 .pgm-nm i{margin-right:6px;font:500 11px var(--mono);color:var(--muted)}
 .sug .pgm-nm{color:var(--muted)}
 .pgm-why{grid-column:1 / -1;margin-top:-4px;font:400 11.5px/14px var(--body);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

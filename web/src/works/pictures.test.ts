@@ -99,18 +99,19 @@ test("AGENT-998: the all-frames level has no compare row and no filter; one fram
   const view = read("../components/works/views/PictureView.vue");
   expect(view).not.toContain("<CoverageRow");
   expect(view + read("../components/works/views/FlowMap.vue") + read("../components/works/views/PagesMap.vue")).not.toMatch(/\boff\b|holds\(|<MixBar/);
+  // round 2: no compare bar under a frame, no "0 of N" header on a page, no "not checked" mark on a print
+  expect(read("../components/works/FrameStrip.vue")).not.toMatch(/<MixBar|fs-bar/);
+  expect(read("../components/works/views/PagesMap.vue")).not.toMatch(/pageSum|mixOf|g\.sum|<span :title="`\$\{g\.sum/);
   expect(read("../components/works/views/PictureFrame.vue")).toContain("<CoverageRow");
 });
 
 const tally = (match: number, differ: number, missing: number, unchecked: number, state = "tracked") =>
   ({ counts: { match, differ, missing, unchecked, extra: 0, ignored: 3 }, membership: { state: state as "tracked", by: "agent", reason: null } });
 
-test("a page's sum counts elements of its tracked frames, never an average of per cents", async () => {
-  const { pageSum } = await import("./pictures");
-  // the board's "Sign in" page: 64, 0, 67 and 75 per cent average 52, the elements say 21 of 34
-  expect(pageSum([tally(9, 3, 2, 0), tally(0, 0, 3, 0), tally(6, 2, 1, 0), tally(6, 1, 1, 0)])).toEqual({ match: 21, all: 34 });
-  // the board's "Errors" page: a suggested frame adds nothing, a frame nobody compared adds its elements
-  expect(pageSum([tally(0, 0, 0, 9), tally(5, 1, 1, 0), tally(0, 0, 0, 4, "suggested")])).toEqual({ match: 5, all: 16 });
+test("AGENT-998 round 2: a Pages print shows match, differ and not built, never not checked", async () => {
+  const { printedMix } = await import("./pictures");
+  expect(printedMix({ match: 26, differ: 7, missing: 8, unchecked: 33 }).map((p) => `${p.n} ${p.label}`)).toEqual(["26 match", "7 differ", "8 not built"]);
+  expect(printedMix({ match: 0, differ: 0, missing: 0, unchecked: 33 })).toEqual([]);
 });
 
 test("the note under a print: design changed, no app screen yet, linked from NN", async () => {

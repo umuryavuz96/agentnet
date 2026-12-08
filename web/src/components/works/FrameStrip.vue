@@ -1,12 +1,11 @@
 <script setup lang="ts">
 // The strip over one frame (the owner's Level 2 board, skf-strip): back to all frames, one small print per frame of the work in
-// the order of Pages, "1 of 6" and the arrows. The current print is wider: name, per cent and the bar of its states. The strip
+// the order of Pages, "1 of 6" and the arrows. The current print is wider: name and per cent. The strip
 // scrolls inside itself and keeps the current print in view. Left and Right move while a print has the focus.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { url } from "../../ui/api";
 import FramePrint from "./FramePrint.vue";
-import MixBar from "./MixBar.vue";
 import { printPath, stripOf, type FrameSummary } from "../../works/pictures";
 
 const props = defineProps<{ frames: readonly FrameSummary[]; pid: number }>();
@@ -49,7 +48,6 @@ async function key(e: KeyboardEvent) {
         <FramePrint class="fs-th" :style="{ '--a': f.size.w / f.size.h }" :src="url(printPath(f))" :size="f.size" :marks="[]" />
         <span v-if="f.id === pid" class="fs-sc">
           <b>{{ f.name }}</b><span class="fs-pct">{{ at.pct }}</span>
-          <MixBar class="fs-bar" :counts="f.counts" thin />
         </span>
       </button>
     </div>
@@ -75,7 +73,6 @@ async function key(e: KeyboardEvent) {
 /* the name shows whole. Two lines and the bar fit the 40 px print; a longer name makes the strip grow, with no animation */
 .fs-sc b{max-width:200px;font-weight:600;overflow-wrap:anywhere}
 .fs-pct{font:500 11.5px var(--mono);white-space:nowrap}
-.fs-bar{grid-column:1 / -1;width:96px}
 @keyframes fs-in{from{opacity:0}}
 .fs-cnt{margin-left:auto;font:500 11.5px var(--mono);color:var(--muted);white-space:nowrap;text-align:right}
 .fs .fs-ib{width:28px;height:28px}
