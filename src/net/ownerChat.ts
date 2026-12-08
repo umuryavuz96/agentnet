@@ -334,7 +334,8 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
       first = false;
       p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
       const pn = pend(); pending = JSON.stringify(pn);
-      await sink.write("reset", { chat, items: p ? await cards(p.recent(FEED_MAX)) : [], pending: pn });
+      // `jobsPending`: a job look is still in flight, so its events follow; without it the page draws at once (G819)
+      await sink.write("reset", { chat, items: p ? await cards(p.recent(FEED_MAX)) : [], pending: pn, jobsPending: look !== null });
     }
     // what runs for the agent now; `now` lets a page on another clock count from the same start
     const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);

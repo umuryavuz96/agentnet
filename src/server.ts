@@ -25,6 +25,7 @@ import { trailStatsRoute } from "./net/trailStats";
 import { agentnetStreamRoutes } from "./net/stream";
 import { worksRoutes } from "./net/works/routes";
 import { workPageRoute } from "./net/works/goalPanel";
+import { resumeMarking } from "./net/works/picturesRoutes";
 import { agentnetUsageRoutes } from "./net/usage";
 import { startLiveness } from "./net/liveness";
 import { startAgeOut } from "./net/ageout";
@@ -109,6 +110,7 @@ if (import.meta.main) {
   try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
+  try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
   startLiveness(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();

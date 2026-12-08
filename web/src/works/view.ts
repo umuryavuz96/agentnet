@@ -78,8 +78,6 @@ export function lastWord(at: number, now = Date.now()): string {
 }
 export const WORK_STATES = ["active", "paused", "done"] as const satisfies readonly WorkView["state"][];
 export type WorkFilter = "all" | WorkView["state"];
-export const stateCounts = (ws: readonly WorkView[]): Record<WorkView["state"], number> =>
-  Object.fromEntries(WORK_STATES.map((s) => [s, ws.filter((w) => w.state === s).length])) as Record<WorkView["state"], number>;
 export const countLine = (c: Record<WorkView["state"], number>): string => WORK_STATES.map((s) => `${c[s]} ${s}`).join(", ");
 /** The page's groups in the board's order; active and paused as the panel orders them, done the last closed first. */
 export const suggestText =(s: Pick<Suggestion, "label">): string => `Track ${s.label} as a work?`;

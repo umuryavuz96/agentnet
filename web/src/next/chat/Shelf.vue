@@ -17,6 +17,7 @@ import type { ChatData } from "./useChat";
 const props = defineProps<{ chat: ChatData }>();
 const c = props.chat;
 const pins = computed(() => {
+  if (!c.loaded.value) return []; // the shelf draws with the message list (useChat: the first draw)
   const checks = Object.values(net.checks);
   const asks = checks.filter((k) => k.agent === c.name && k.state === "pending").length + c.permits.value.length;
   const shells = { jobs: c.jobs.value, ownerAt: c.loaded.value ? c.ownerAt.value : undefined };
@@ -26,7 +27,7 @@ const pins = computed(() => {
 });
 const open = shallowRef(new Set<string>()), all = ref(false);
 const split = computed(() => foldPins(pins.value, all.value));
-const queued = computed(() => c.queue.value.length > 0);
+const queued = computed(() => c.loaded.value && c.queue.value.length > 0);
 const count = computed(() => split.value.shown.length + (split.value.more.length ? 1 : 0) + (queued.value ? 1 : 0));
 function toggle(key: string) { const s = new Set(open.value); if (!s.delete(key)) s.add(key); open.value = s; }
 // A pin comes out from behind the sheet in front (or the message box) and goes back under it (ShelfView.swift:78-85):

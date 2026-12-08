@@ -53,14 +53,18 @@ export function bootSweep(t: Tmux = realTmux, now = Date.now(), later: Later = r
   try { db().run("UPDATE agents SET pending_kill_at = NULL WHERE pending_kill_at IS NOT NULL AND pending_kill_at < ? AND archived_at IS NOT NULL AND archived_at < ?", [now, now - SWEEP_MIN_AGE_MS]); } catch { /* old db */ }
   return killed;
 }
+/** Mark `session` as started by the home of `tokenFile` (owns.ts). A mark is never replaced. */
+export function markSession(session: string, tokenFile: string, t: Tmux = realTmux): void {
+  const mark = t.run(["show-options", "-qv", "-t", `=${session}:`, "@agentnet_token"]);
+  if (mark.code === 0 && !mark.out.trim()) t.run(["set-option", "-t", `=${session}:`, "@agentnet_token", tokenFile]);
+}
 /** A session started before the mark existed has none, so another home's same-name row could stop it. At boot, mark each of our
- *  rows' home sessions that holds the row's pid and has no mark. A mark is never replaced. */
+ *  rows' home sessions that holds the row's pid and has no mark. */
 export function markOwnSessions(t: Tmux = realTmux): void {
   for (const a of db().query("SELECT id, name, director, origin, token_file FROM agents WHERE archived_at IS NULL").all() as AgentRow[]) {
     if (!ownsRow(a.id)) continue;
     const home = homeSession(a), pid = get(a.id)?.pid;
     if (!home || !pid || paneByPid(pid, t)?.session !== home) continue;
-    const mark = t.run(["show-options", "-qv", "-t", `=${home}:`, "@agentnet_token"]);
-    if (mark.code === 0 && !mark.out.trim()) t.run(["set-option", "-t", `=${home}:`, "@agentnet_token", a.token_file!]);
+    markSession(home, a.token_file!, t);
   }
 }

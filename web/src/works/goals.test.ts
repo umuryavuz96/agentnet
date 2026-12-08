@@ -68,9 +68,17 @@ describe("goal works in the Works list", () => {
     expect(ids(workRows([w], gs, "", "all"))[0]).toEqual(["active", ["G10"]]);
     expect(ids(workRows([w], gs, "login", "all"))[0]).toEqual(["active", ["G10"]]); // the work's words keep the parent row
     expect(ticketWorks([w], gs).get(11)?.id).toBe(70); // the child row carries the work
-    expect(rowCounts([w], gs).active).toBe(2);
+    expect(rowCounts([w], gs).active).toBe(1); // the nested child adds nothing (G810)
     // the parent is not listed: the work stays the ticket's one row
     expect(ids(workRows([w], [ticket] as Row[], "", "all"))[0]).toEqual(["active", ["W70"]]);
+  });
+  test("the header counts are the list's group lengths: a nested ticket with a tracked work adds nothing (G810)", () => {
+    const parent = { ...row(10, "split me", "doing", 500), tickets: { done: 1, total: 2 } };
+    const kids = [{ ...row(11, "ticket one", "doing", 400), parent_id: 10 }, { ...row(12, "ticket two", "done", 300), parent_id: 10 }];
+    const ws = [{ ...work(70, "login page", "active", 600), goalId: 11 } as Work, { ...work(71, "old page", "done", 200), goalId: 12 } as Work];
+    const gs = [parent, ...kids, row(20, "other", "done", 100)] as Row[];
+    expect(rowCounts(ws, gs)).toEqual({ active: 1, paused: 0, done: 1 });
+    expect(rowCounts(ws, gs)).toEqual(Object.fromEntries(workRows(ws, gs, "", "all").map((g) => [g.id, g.list.length])) as never);
   });
 });
 

@@ -14,6 +14,7 @@ import { soulsDir } from "../core/layout";
 import { problem, type Env } from "../core/http";
 import { db } from "../core/db";
 import { ownsRow } from "./owns";
+import { markSession } from "./sweep";
 import { audit, logEvent } from "../core/logger";
 import { directorLauncher, launcherCommand, restartRoot, restarting, restartState } from "./rootRestart";
 import { all, flush, forgetByName, get, live } from "./store";
@@ -199,7 +200,7 @@ export const hasRoot = (launch: () => Pick<Launch, "state"> = launchView): boole
 export interface StartResult { ok: boolean; resumed?: boolean; why?: string; code?: "no-tmux" | "no-claude" | "bad-dir" | "running" | "failed" | "not-signed-in"; detail?: string; session?: string; attach?: string }
 
 /** Start the director in a detached tmux session. `run` is replaceable so tests never spawn tmux. */
-export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]) => { status: number | null; stderr?: string } = (c, a) => { if (c === "tmux") { const s = targetOf(a).session, r = runOn(s ? socketOfSession(s) : null, a); return { status: r.code, stderr: r.err }; } const r = spawnSync(c, a, { encoding: "utf8" }); return { status: r.status, stderr: r.stderr }; }, t: Tools = tools(), exists: (() => boolean) | undefined = undefined, opts: { resume?: string; hasTranscript?: (dir: string, session: string) => boolean; mode?: DirectorMode; root?: string; repos?: string[]; souls?: string[]; roots?: string[] } = {}): StartResult {
+export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]) => { status: number | null; stderr?: string } = (c, a) => { if (c === "tmux") { const s = targetOf(a).session, r = runOn(s ? socketOfSession(s) : null, a); return { status: r.code, stderr: r.err }; } const r = spawnSync(c, a, { encoding: "utf8" }); return { status: r.status, stderr: r.stderr }; }, t: Tools = tools(), exists: (() => boolean) | undefined = undefined, opts: { resume?: string; hasTranscript?: (dir: string, session: string) => boolean; mode?: DirectorMode; root?: string; repos?: string[]; souls?: string[]; roots?: string[]; tmux?: Tmux } = {}): StartResult {
   if (!t.tmux) return { ok: false, code: "no-tmux", detail: "tmux is not installed. Copy the command and run it in a terminal." };
   if (!t.claude) return { ok: false, code: "no-claude", detail: "Claude Code (claude) is not installed. Install it, then copy the command." };
   const d = checkDir(rawDir);
@@ -243,6 +244,8 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   // remain-on-exit for this session only (never -g): when claude exits the pane stays, so the server can read why (windows.ts reapDead)
   const r = run("tmux", ["new-session", "-d", "-s", SES, "-c", cwd, "sh", "-c", cmd, ";", "set-option", "-t", `=${SES}:`, "remain-on-exit", "on"]);
   if (r.status !== 0) { const detail = (r.stderr ?? "").trim() || "tmux could not start the session."; markLaunch(SES, Date.now(), detail); return { ok: false, code: "failed", detail }; }
+  const row = SES === SESSION ? directorRow<{ id: string; token_file: string | null }>() : null; // no row yet (first start): the boot mark covers it
+  if (row && ownsRow(row.id)) markSession(SES, row.token_file!, opts.tmux ?? realTmux);
   markLaunch(SES, Date.now(), undefined, trusted);
   logEvent("info", "director started", { session: SES, dir: d.dir, mode: mode ?? "plain", resumed: !!resume });
   return { ok: true, session: SES, attach: attachCommand(SES), ...(opts.resume ? { resumed: !!resume, ...(why ? { why } : {}) } : {}) };

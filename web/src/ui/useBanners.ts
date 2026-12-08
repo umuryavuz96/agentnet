@@ -8,7 +8,7 @@ import { directorName } from "../director";
 import { bridge, type AppUpdateState } from "../next/desktop";
 import { director } from "../next/agents/actions";
 import { reachable, reloadAll, reloading, rowText, stale } from "../next/agents/stale";
-import { bannerList, type Banner, type BannerAction, type BannerBox, type BannerKind } from "./banners";
+import { bannerList, type Banner, type BannerAction, type BannerBox, type KeptBox, type BannerKind } from "./banners";
 
 /** A drop shorter than this shows nothing, so a quick reconnect never flashes a banner. */
 export const DOWN_GRACE_MS = 1500;
@@ -17,6 +17,8 @@ export const BACK_MS = 3500;
 
 /** Where the window's stack is now (BannerStack.vue measures it). What it would cover moves below it (bannerClearance). */
 export const bannerBox = shallowRef<BannerBox | null>(null);
+/** The box an open note keeps (TriageTip.vue sets it). A banner that comes later takes the place under it (bannerDrop). */
+export const keptBox = shallowRef<KeptBox | null>(null);
 
 /** Keys of banners the owner closed. A banner with a new key (another count, another version) is shown again. */
 export const dismissed = reactive(new Set<string>());

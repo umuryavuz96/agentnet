@@ -26,14 +26,17 @@ const o = ref<OverviewAnswer | null>(null), failed = ref(false);
 const only = ref<number | null>(null);
 const pid = computed(() => { const p = Number(route.value.query.wframe) || only.value; return o.value?.frames.some((f) => f.id === p) ? p : null; });
 const allFrames = () => { if (route.value.query.wframe) up(); only.value = null; };
-let asked = 0, first = true;
+// the reads asked, and the newest one on screen: an answer newer than the screen is applied even when a newer read is open,
+// so `await load()` ends on data at least as new as its own read (saved() leaves the sheet then)
+let asked = 0, applied = 0, first = true;
 async function load() {
   const n = ++asked;
   if (!o.value) failed.value = false; // a new first read shows loading, not the last error (api's deadline bounds it)
   try {
     const r = await api<OverviewAnswer>(`v1/panel/works/${props.workId}/pictures`);
-    if (n !== asked) return;
-    o.value = r; failed.value = false;
+    if (n <= applied) return;
+    applied = n; o.value = r;
+    if (n === asked) failed.value = false;
     if (first) { first = false; only.value = openLevel(r).frame; }
   } catch { if (n === asked) failed.value = true; }
 }
@@ -51,7 +54,7 @@ watch(o, (v) => { const t = Math.max(0, ...(v?.frames ?? []).map((f) => f.versio
 
 // "Track all" on the Suggested tile
 async function track(ids: number[]) {
-  try { o.value = { ...(await api<OverviewAnswer>(`v1/panel/works/${props.workId}/pictures`, { body: { track: ids, state: "tracked" } })), note: o.value?.note ?? null }; }
+  try { o.value = { ...(await api<OverviewAnswer>(`v1/panel/works/${props.workId}/pictures`, { body: { track: ids, state: "tracked" } })), note: o.value?.note ?? null }; applied = asked; }
   catch (e) { toast((e as Error).message); }
 }
 // the sheet sent its ticks: show the work as it is now, then leave the sheet
@@ -91,7 +94,7 @@ function paste(e: ClipboardEvent) {
   const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
   if (f) { e.preventDefault(); void upload(f); }
 }
-watch(() => props.workId, () => { o.value = null; only.value = null; first = true; off.value = new Set(); layout.value = layoutOf(props.workId); void load(); }, { immediate: true });
+watch(() => props.workId, () => { o.value = null; only.value = null; first = true; off.value = new Set(); layout.value = layoutOf(props.workId); applied = asked; void load(); }, { immediate: true });
 watch(() => props.rev, () => void load());
 function chosen(e: Event) { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void upload(f); (e.target as HTMLInputElement).value = ""; }
 </script>

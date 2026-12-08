@@ -65,7 +65,8 @@ test("a page with the map, the hooks and one chat holds 1 EventSource when shown
   es.emit("hook-fire", { script: "triage.py", name: "Prompt triage", agent: "w-1", at: 5, ms: 3, ok: true, seq: 1, prev: 1 });
   es.emit("feed", { agent: "w-1", event: "reset", data: { chat: "s-1", items: [{ id: "a1", ts: 1, kind: "assistant", text: "hi owner" }], pending: [] }, seq: 1, prev: 1 });
   es.emit("feed", { agent: "w-2", event: "reset", data: { chat: "s-9", items: [], pending: [] }, seq: 1, prev: 1 }); // another chat's frame: not this one's
-  await tick(); await tick();
+  const { BOOT_MS } = await import("./next/chat/useChat");
+  await new Promise((r) => setTimeout(r, BOOT_MS + 30)); // the chat's first draw
   expect(net.hooks.fires[0]).toMatchObject({ script: "triage.py", agent: "w-1" });
   expect(chat.fed.value).toBe(true);
   expect(chat.rows.value.some((r) => JSON.stringify(r).includes("hi owner"))).toBe(true);
