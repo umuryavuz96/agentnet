@@ -2,7 +2,7 @@
 // plus the lead layer limits (docs/plans/lead-layer-spec-2026-12-06.md 3.5). One loader, like placementConfig(); the repo example file is
 // the default. Code reads `level`, `members` and `subteam_leads`, never a type name. scripts/hierarchy-check.ts uses the same rule.
 import { readFileSync } from "node:fs";
-import { freemem } from "node:os";
+import { freemem, totalmem } from "node:os";
 import { join } from "node:path";
 import { dir } from "../core/config";
 import { runLater } from "../core/run";
@@ -27,6 +27,9 @@ export interface Hierarchy {
 export type Caller = { kind: "director" } | { kind: "lead"; type: string; holdsWork: boolean } | { kind: "member"; type: string };
 export interface Verdict { ok: boolean; rule: string }
 
+/** The default free-memory floor for a new agent: 15 % of this machine's RAM, at most 3 GB. An 8 GB Mac gets 1.2 GB, so it can start an agent;
+ *  a 16 GB Mac or larger gets 2.4 to 3 GB. A value in hierarchy.json is used exactly as written. */
+export const defaultMinFreeGb = (totalBytes: number = totalmem()): number => Math.min(3, Math.round((totalBytes / 2 ** 30) * 0.15 * 10) / 10);
 export const LIMIT_DEFAULTS: Limits = { max_parallel: 3, max_agents: 14, min_free_gb: 3, fix_rounds: 2, root_rule: "warn" };
 export const EXAMPLE_FILE = join(import.meta.dir, "..", "..", "config", "hierarchy.example.json");
 const read = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Partial<Hierarchy>;
@@ -34,7 +37,7 @@ const read = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Partial<Hiera
 export function hierarchyConfig(): Hierarchy {
   let f: Partial<Hierarchy>;
   try { f = read(process.env.AGENTNET_HIERARCHY_FILE ?? join(dir("config"), "hierarchy.json")); } catch { f = read(EXAMPLE_FILE); }
-  const l: Partial<Limits> = f.leads ?? {}, leads = { ...LIMIT_DEFAULTS };
+  const l: Partial<Limits> = f.leads ?? {}, leads = { ...LIMIT_DEFAULTS, min_free_gb: defaultMinFreeGb() };
   for (const k of ["max_parallel", "max_agents", "min_free_gb", "fix_rounds"] as const) if (typeof l[k] === "number" && l[k]! >= 0) leads[k] = l[k]!;
   if (l.root_rule === "warn" || l.root_rule === "refuse") leads.root_rule = l.root_rule;
   return { ...(f as Hierarchy), leads };

@@ -2,7 +2,7 @@
   "version": 1,
   "max_team_depth": 2,
   "model": "router",
-  "leads": { "max_parallel": 3, "max_agents": 14, "min_free_gb": 3, "fix_rounds": 2, "root_rule": "warn" },
+  "leads": { "max_parallel": 3, "max_agents": 14, "fix_rounds": 2, "root_rule": "warn" },
   "member_types": {
     "architect":     { "does": "plans, specs and plan reviews; writes the spec builders follow", "builds": false },
     "backend":       { "does": "services, data, APIs, scripts", "builds": true },

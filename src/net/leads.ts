@@ -129,6 +129,6 @@ export function spawnLimit(a: AgentRow, now: SpawnReading): Refusal | null {
     const eco = now.mode === "eco", max = eco ? Math.max(1, Math.floor(L.max_parallel / 2)) : L.max_parallel, mine = n("boss = ?", a.name);
     if (mine >= max) return refusal("max_parallel", `limit max_parallel: ${a.name} has ${mine} live members, the limit is ${max}${eco ? " (halved in eco)" : ""}`, "queue the ticket or do it yourself", 429);
   }
-  if (L.min_free_gb > 0) { const gb = now.freeGb; if (gb < L.min_free_gb) return refusal("min_free_gb", `limit min_free_gb: ${gb.toFixed(1)} GB free, the limit is ${L.min_free_gb} GB`, "queue the ticket or wait", 429); }
+  if (L.min_free_gb > 0) { const gb = now.freeGb; if (gb < L.min_free_gb) return refusal("min_free_gb", `limit min_free_gb: only ${gb.toFixed(1)} GB of free memory (RAM, not disk), the limit is ${L.min_free_gb} GB`, "queue the ticket or wait for memory; set leads.min_free_gb in config/hierarchy.json to change it", 429); }
   return null;
 }

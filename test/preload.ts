@@ -14,6 +14,7 @@ afterAll(async () => { assertNotLive((await import("../src/core/config")).ROOT, 
 // an env gets (gh-guard.ts START). AGENTNET_SWEEP stays: CI and the release scripts set it for a whole run.
 for (const env of [process.env, START]) for (const k of Object.keys(env)) if (/^(AGENTNET_(?!HOME$|SWEEP$)|TMUX$|TMUX_PANE$)/.test(k)) delete env[k];
 START.AGENTNET_HOME = process.env.AGENTNET_HOME;
+process.env.AGENTNET_ADOPT = "on"; // the hidden adopt and import routes (src/server.ts) stay under test; a test of the default deletes it
 // Old tests spawn agents and teams without a goal: the goal rule is off here. Tests of the rule set AGENTNET_REQUIRE_GOAL=1 themselves.
 process.env.AGENTNET_REQUIRE_GOAL = "0";
 process.env.AGENTNET_REQUIRE_GOAL_ID = "0"; // the goal id rule (ownerAsks.ts goalRequired) too; test/owner-chain.test.ts turns it on

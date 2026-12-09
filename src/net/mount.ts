@@ -37,6 +37,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/update$/, () => "/api/v1/agent-update"],
   [/^\/v1\/panel\/update\/(check|run|stream)$/, (m) => "/api/v1/agent-update/" + m[1]],
   [/^\/v1\/panel\/director(\/(?:start|move|restart|pick-folder|reset|answer))?$/, (m) => "/api/v1/agent-director" + (m[1] ?? "")],
+  [/^\/v1\/panel\/repos$/, () => "/api/v1/agent-repos"],
   [/^\/v1\/panel\/setup(\/install)?$/, (m) => "/api/v1/agent-setup" + (m[1] ?? "")],
   [/^\/v1\/panel\/adopt(\/(?:scan|cancel|plan|apply|rollback|clean))?$/, (m) => "/api/v1/agent-adopt" + (m[1] ?? "")],
   [/^\/v1\/panel\/summary$/, () => A + "summary"],
@@ -84,7 +85,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/update", "/v1/panel/update/check", "/v1/panel/update/run", "/v1/panel/update/stream",
   "/v1/panel/adopt", "/v1/panel/adopt/scan", "/v1/panel/adopt/cancel", "/v1/panel/adopt/plan", "/v1/panel/adopt/apply", "/v1/panel/adopt/rollback", "/v1/panel/adopt/clean",
   "/v1/panel/director", "/v1/panel/director/start", "/v1/panel/director/move", "/v1/panel/director/restart", "/v1/panel/director/pick-folder", "/v1/panel/director/reset", "/v1/panel/director/answer",
-  "/v1/panel/setup", "/v1/panel/setup/install",
+  "/v1/panel/setup", "/v1/panel/setup/install", "/v1/panel/repos",
   "/v1/panel/agent-import", ...["proposal", "scan", "cancel", "decide", "preview", "apply", "rollback", "stream"].map((x) => `/v1/panel/agent-import/${x}`),
   "/v1/panel/accounts", "/v1/panel/accounts/{id}",
   "/v1/pair/start", "/v1/pair/poll", "/v1/panel/pair/requests", "/v1/panel/pair/approve", "/v1/panel/pair/deny", "/v1/panel/devices", "/v1/panel/devices/{id}",
@@ -95,4 +96,4 @@ export const isPanelWrite = (method: string, path: string): boolean =>
   (method === "POST" || method === "PUT" || method === "PATCH") && (
     /^\/api\/v1\/agentnet\/(agents\/[a-z0-9-]+\/(message|open|close|stop|resume|despawn|run-schedule|prompt|send-now|cancel|image|mcp|permission|answer|reload|restart)|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/.test(path) ||
     path.startsWith("/api/v1/agentnet-panel/") ||
-    path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path.startsWith("/api/v1/library/") || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path === "/api/v1/agent-thinking" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));
+    path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path.startsWith("/api/v1/library/") || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path === "/api/v1/agent-thinking" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path === "/api/v1/agent-repos" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));
