@@ -31,7 +31,10 @@ export interface HookInfo {
 }
 
 /** The file the Hooks page edits: agentnet's own base settings in its home. CLAUDE_SETTINGS_FILE (owner-chosen) overrides it. */
-export const SETTINGS = () => allowOwnerPath("CLAUDE_SETTINGS_FILE") ?? join(ROOT, "claude", "base", "settings.json");
+/** The director folder's project settings: where agentnet's default hooks live. Nothing of agentnet's goes into the user's ~/.claude. */
+export const directorSettings = () => join(ROOT, "director", ".claude", "settings.json");
+/** The settings file agentnet's hooks page edits. An older install whose base the import filled keeps its base file; every other machine uses the director folder. */
+export const SETTINGS = () => allowOwnerPath("CLAUDE_SETTINGS_FILE") ?? (existsSync(join(ROOT, "claude", "base", ".complete")) ? join(ROOT, "claude", "base", "settings.json") : directorSettings());
 /** The user's own Claude Code settings. Its hooks are listed and can be switched off and on (backup first, same safe write). */
 const userHome = () => process.env.HOME || homedir();
 const USER_SETTINGS = () => join(userHome(), ".claude", "settings.json");

@@ -265,7 +265,7 @@ describe("@agentnet_token on a (re)started director session", () => {
     process.env.CLAUDE_CONFIG_DIR = dir;
     try {
       const r = startDirector(dir, () => ({ status: opts.status ?? 0 }), { bun: true, claude: true, tmux: true, python3: true }, () => false, { tmux, root: dir, ...(opts.mode ? { mode: opts.mode } : {}) });
-      expect(r.ok).toBe(!opts.status);
+      expect(r.ok).toBe(!opts.status && !opts.mode);
     } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
     return marks.map(([t, at, ...rest]) => [t, at === `=${rootSession()}:` ? "root session" : at, ...rest]);
   };
@@ -280,7 +280,7 @@ describe("@agentnet_token on a (re)started director session", () => {
     expect(await start("")).toEqual([["-t", "root session", "@agentnet_token", tokenFile()]]);
     expect(await start("/other/home/root.token\n")).toEqual([]);
   });
-  test("start: no mark for the setup scan session or a failed start", async () => {
+  test("start: no mark for a failed start or the switched-off scan session", async () => {
     expect(await start("", { mode: "scan" })).toEqual([]);
     expect(await start("", { status: 1 })).toEqual([]);
   });

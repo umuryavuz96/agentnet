@@ -68,6 +68,7 @@ import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFie
 import { activateLine, bootSection, eligible, forkLine, pickLine, retireLine, onSpawn, readLine, type Who } from "./lines";
 import { chatGuide } from "./chatGuide";
 import { gitRun, recordOwned } from "./owned";
+import { repoWorktree, joinRepoTeam } from "./repos";
 import { applyCopy, copyWorktree, editsCode, lineName, repoOf, type CopyPlan } from "./copies";
 
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
@@ -1124,7 +1125,8 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (kind === "agent" && isDirector(a)) { const gr = goalRequired(readBrief(str(b.brief) ?? undefined), b.goal_id); if (gr) return problem(c, 422, "Can't do that", gr); } // ownerAsks.ts: every job names its goal
       const edits = typeof b.edits_code === "boolean" ? b.edits_code : undefined, home = plan?.workspaceProject ? plan.project ?? undefined : str(b.project);
       const wt = cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // only when another of its family edits code in that repo
-      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: wt?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}) });
+      const rw = !wt && kind === "agent" && (edits ?? true) ? repoWorktree(name, home, b.standing === true, goalNum(b.goal_id) || null) : null; // a connected repo (repos.ts): a job agent gets its own worktree, a standing agent its fixed one
+      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: wt?.path ?? rw?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}) });
       if (plan && !isDirector(a) && ownerAsksOn()) { // the spawner sets the goal: made after the row, so a refused spawn leaves no goal behind
         const x = goalForChild(a, b, readBrief(str(b.brief) ?? undefined), cp?.type ?? plan.brain?.name ?? plan.role);
         if ("under" in x) b.goal_id = childGoal(x.under, str(b.job) ?? name, str(b.goal) ?? str(b.job) ?? name, a.name);
@@ -1133,6 +1135,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const tm = plan?.team;
       if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members, parent: tm.parent });
       else if (tm && getTeam(tm.id)) { for (const m of new Set([tm.lead, ...tm.members, name])) if (m && liveAgent(m)) addMember(tm.id, m); if (tm.lead && getTeam(tm.id)!.lead !== tm.lead) updateTeam(tm.id, { lead: tm.lead }); } // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
+      if (rw) joinRepoTeam(name, rw.repo.path); // the map shows the agent inside its repo team
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));

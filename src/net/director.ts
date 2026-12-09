@@ -4,7 +4,7 @@
 // The request body carries one thing, the project folder: it must be an existing absolute directory and is quoted
 // for the shell. No command text from a request ever reaches a shell.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { autoPrompt } from "../core/autoPrompts";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -24,7 +24,7 @@ import { director, directorRow, DIRECTOR_NAME, isDirector } from "./roles";
 import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootSession, type Tmux } from "./windows";
 import { attachCommand, runOn, socketOfSession, targetOf } from "./tmuxBin";
 import { directorPid } from "./paneOf";
-import { listHooks, readHookLog } from "./hooks";
+import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
 import { answerDialog, clearLaunch, launchView, markLaunch, type Launch } from "./launch";
@@ -67,7 +67,7 @@ export function directorCommand(dir: string, o: CommandOpts = {}): string {
   // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.
   const think = thinkingSettings(); // thinking text in the transcript (thinking.ts)
   const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion${think ? ` --settings ${sq(think)}` : ""}${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
-  if (mode === "clean") return `cd ${sq(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""} --add-dir ${sq(dir)}`;
+  if (mode === "clean") return `cd ${sq(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}${dir !== home ? ` --add-dir ${sq(dir)}` : ""}`;
   if (mode === "scan") return `cd ${sq(dir)} && export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS=${sq((roots?.length ? roots : [dir]).join(":"))} && ${join_(dir, `${SCAN_AGENT} ${sq(SCAN_JOB)}`)} && ${tail} --setting-sources user --strict-mcp-config -n scan ${sq(SCAN_PROMPT)}`;
   return `cd ${sq(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}`;
 }
@@ -97,13 +97,19 @@ export function writeDirectorPrompt(i: PromptInput, root = ROOT): string {
   renameSync(tmp, p);
   return p;
 }
-/** The clean director's home: a folder holding only a short CLAUDE.md. Never overwrites a CLAUDE.md the user edited. */
-const HOME_NOTE = "This folder is the agentnet Director's home. Projects are attached with --add-dir.\n";
+/** The director's home: its only working folder, always. Holds a short CLAUDE.md, the handoff folder and its own project settings
+ *  (.claude/settings.json) with agentnet's default hooks. Never overwrites a CLAUDE.md or settings the user edited. */
+const HOME_NOTE = "This folder is the agentnet Director's home. Connected repos are worked on by agents in their own worktrees.\n";
 export function ensureDirectorHome(root = ROOT): string {
   const h = join(root, "director");
-  mkdirSync(h, { recursive: true });
+  mkdirSync(join(h, "handoff"), { recursive: true });
   const f = join(h, "CLAUDE.md");
   if (!existsSync(f)) writeFileSync(f, HOME_NOTE);
+  // Seed the default hooks once. The hooks page can create an empty settings file first, so a marker tells "seeded" from "file exists".
+  const seeded = join(h, ".hooks-seeded");
+  if (!existsSync(seeded) && root === ROOT) {
+    try { const r = installSet({}); if (r.backup) unlinkSync(join(h, ".claude", r.backup)); writeFileSync(seeded, "1\n"); } catch (e) { logEvent("warn", "default hooks not written", { error: (e as Error).message }); } // the hooks page writes to this file (hooks.ts SETTINGS)
+  }
   return h;
 }
 
@@ -205,14 +211,16 @@ export interface StartResult { ok: boolean; resumed?: boolean; why?: string; cod
 export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]) => { status: number | null; stderr?: string } = (c, a) => { if (c === "tmux") { const s = targetOf(a).session, r = runOn(s ? socketOfSession(s) : null, a); return { status: r.code, stderr: r.err }; } const r = spawnSync(c, a, { encoding: "utf8" }); return { status: r.status, stderr: r.stderr }; }, t: Tools = tools(), exists: (() => boolean) | undefined = undefined, opts: { resume?: string; hasTranscript?: (dir: string, session: string) => boolean; mode?: DirectorMode; root?: string; repos?: string[]; souls?: string[]; roots?: string[]; tmux?: Tmux } = {}): StartResult {
   if (!t.tmux) return { ok: false, code: "no-tmux", detail: "tmux is not installed. Copy the command and run it in a terminal." };
   if (!t.claude) return { ok: false, code: "no-claude", detail: "Claude Code (claude) is not installed. Install it, then copy the command." };
-  const d = checkDir(rawDir);
-  if ("error" in d) return { ok: false, code: "bad-dir", detail: d.error };
-  const SES = opts.mode === "scan" ? scanSession() : SESSION;
+  if (opts.mode === "adopt" || opts.mode === "scan") return { ok: false, code: "failed", detail: "Adopt is switched off. The director always runs in its own folder." };
+  void rawDir; // the folder is not a choice: the director runs in its home (connect a repo to work on it)
+  const d = { dir: ensureDirectorHome(opts.root ?? ROOT) };
+  const SES = SESSION;
   const auth = lastSignIn(); // the routes ask claude again right before they call this
   if (auth?.signedIn === false) { const detail = auth.error ?? NOT_SIGNED_IN; markLaunch(SES, Date.now(), detail); return { ok: false, code: "not-signed-in", detail }; }
   if ((exists ?? (() => tmuxHas(SES)))()) { const detail = `A director session (${SES}) is still open from an earlier start. Press Retry to close it and start again.`; markLaunch(SES, Date.now(), detail); return { ok: false, code: "running", detail }; }
-  const mode = opts.mode, root = opts.root ?? ROOT;
-  const launcher = mode ? null : directorLauncher(root); // the setup modes need their own flags
+  const root = opts.root ?? ROOT;
+  const launcher = opts.mode ? null : directorLauncher(root); // the setup modes need their own flags
+  const mode: DirectorMode | undefined = opts.mode ?? (launcher ? undefined : "clean");
   let resume: string | undefined, why: string | undefined;
   if (opts.resume) {
     if (!SESSION_ID.test(opts.resume)) why = "The last session id is not valid.";
@@ -221,12 +229,9 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   }
   let cmd: string, cwd = d.dir;
   if (launcher) cmd = launcherCommand(launcher, resume ? ["--resume", resume] : []);
-  else if (!mode) cmd = directorCommand(d.dir, { resume });
   else {
-    const promptFile = writeDirectorPrompt({ mode, workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
-    const home = mode === "clean" ? ensureDirectorHome(root) : undefined;
-    if (home) cwd = home;
-    cmd = directorCommand(d.dir, { mode, resume, promptFile, roots: opts.roots, ...(home ? { home } : {}) });
+    const promptFile = writeDirectorPrompt({ mode: "clean", workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
+    cmd = directorCommand(d.dir, { mode: "clean", resume, promptFile, home: d.dir });
   }
   if (process.env.AGENTNET_NO_DIRECTOR_START) return { ok: true, session: SES, attach: attachCommand(SES) }; // scratch and screenshot runs: validate, write the prompt, never spawn
   clearDeath(SES);
@@ -259,7 +264,7 @@ const realPick: PickRun = async (cmd) => { const p = Bun.spawn(cmd, { stdout: "p
 /** Ask the server's own desktop for a folder: macOS osascript, Linux zenity. Returns the chosen absolute path (no trailing slash). */
 export async function pickFolder(run: PickRun = realPick, platform: string = process.platform, has: (b: string) => boolean = (b) => !!Bun.which(b)): Promise<PickResult> {
   let cmd: string[];
-  if (platform === "darwin") cmd = ["osascript", "-e", "POSIX path of (choose folder with prompt \"Choose the director's project folder\")"];
+  if (platform === "darwin") cmd = ["osascript", "-e", "POSIX path of (choose folder with prompt \"Choose a folder\")"];
   else if (has("zenity")) cmd = ["zenity", "--file-selection", "--directory"];
   else return { ok: false, code: "unsupported", detail: "No folder dialog on this machine. Type the path instead." };
   let r; try { r = await run(cmd); } catch { return { ok: false, code: "unsupported", detail: "No folder dialog on this machine. Type the path instead." }; }
@@ -309,6 +314,10 @@ export function cleanDirectorFiles(root = ROOT): string[] {
   clearLaunch(); clearDeath(SESSION); clearDeath(scanSession());
   const legacy = (m: DirectorMode) => join(root, "run", "souls", basename(promptPath(m, root))); // one-folder fallback: remove after 0.7
   for (const f of [...new Set([promptPath("adopt", root), promptPath("scan", root), legacy("adopt"), legacy("scan")]), scanMarkerPath(root)]) { try { if (existsSync(f)) { unlinkSync(f); out.push(f); } } catch { /* gone */ } }
+  const cdir = join(root, "director", ".claude"); // the default hooks and their backups: a reset is a first run, so the next start writes them again
+  try { for (const n of readdirSync(cdir)) if (n.startsWith("settings.json")) { unlinkSync(join(cdir, n)); out.push(join(cdir, n)); } rmdirSync(cdir); } catch { /* none, or the user keeps other files there */ }
+  try { unlinkSync(join(root, "director", ".hooks-seeded")); } catch { /* none */ }
+  try { rmdirSync(join(root, "director", "handoff")); } catch { /* has a handoff in it: keep */ }
   const note = join(root, "director", "CLAUDE.md");
   try { if (readFileSync(note, "utf8") === HOME_NOTE) { unlinkSync(note); out.push(note); } rmdirSync(join(root, "director")); } catch { /* edited, missing or not empty: leave it */ }
   return out;
@@ -367,9 +376,9 @@ export function directorRoutes(api: Hono<Env>): void {
   });
   api.get("/agent-director", async (c) => {
     if (c.req.query("check")) await refreshDirectorAuth(); else await pendingSignIn();
-    const q = c.req.query("dir"), home = homedir();
-    const d = checkDir(q ?? home);
-    const dir = "dir" in d ? d.dir : home;
+    const home = homedir();
+    const d: { dir: string } | { error: string } = { dir: join(ROOT, "director") }; // always its own folder; ?dir= is ignored
+    const dir = d.dir;
     const auth = lastSignIn();
     let launch = launchView();
     if (auth?.signedIn && (launch.error === NOT_SIGNED_IN || launch.error === EXPIRED)) launch = { ...launch, error: SIGNED_IN_NOW };
