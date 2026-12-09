@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { autoPrompt } from "../core/autoPrompts";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
@@ -36,7 +37,7 @@ export function inputReady(screen: string): boolean {
 
 /** The first prompt of a restarted agent. It must be there: resumed without one, Claude Code can stop at a question about
  *  the old, large context, and nobody sits at an agent's terminal. */
-export const RESUME_PROMPT = "agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.";
+export const RESUME_PROMPT = autoPrompt("restart", "agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.");
 
 /** The argv the agent was started with, resuming `session`, with the model it runs now. The prompt goes first, so no
  *  variadic flag swallows it. */
@@ -63,7 +64,7 @@ export const realDeps: AgentDeps = {
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
 
-export const WAKE_PROMPT = "agentnet woke your session: same conversation, same agent. You were asleep because you had nothing to do. Read what arrives now and act on it; if nothing arrives, wait.";
+export const WAKE_PROMPT = autoPrompt("wake", "agentnet woke your session: same conversation, same agent. You were asleep because you had nothing to do. Read what arrives now and act on it; if nothing arrives, wait.");
 
 export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "foreign" | "failed"; detail: string }
 const no = (code: Refusal["code"], detail: string): Refusal => ({ ok: false, code, detail });
