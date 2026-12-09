@@ -2,6 +2,10 @@
 
 ## 0.8.16
 
+- Maintenance release.
+
+## 0.8.16
+
 **Agents map**
 
 - Drag a team card and its members move with it.
