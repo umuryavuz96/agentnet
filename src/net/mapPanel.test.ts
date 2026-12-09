@@ -57,14 +57,23 @@ describe("dock connections", () => {
 });
 describe("card places", () => {
   test("saved, merged, forgotten with null; auto placement is on until switched off", async () => {
-    expect(await (await call("GET", "/agentnet-panel/map")).json()).toEqual({ auto: true, positions: {} });
+    expect(await (await call("GET", "/agentnet-panel/map")).json()).toEqual({ auto: true, positions: {}, pushed: {} });
     await call("PUT", "/agentnet-panel/map", { positions: { "alpha-1": { x: 40.4, y: 60 }, "rg:t-one": { x: 0, y: 0 } } });
     await call("PUT", "/agentnet-panel/map", { auto: false, positions: { "rg:t-one": null } });
-    expect(await (await call("GET", "/agentnet-panel/map")).json()).toEqual({ auto: false, positions: { "alpha-1": { x: 40, y: 60 } } });
+    expect(await (await call("GET", "/agentnet-panel/map")).json()).toEqual({ auto: false, positions: { "alpha-1": { x: 40, y: 60 } }, pushed: {} });
     expect((await call("PUT", "/agentnet-panel/map", { positions: { "../x": { x: 1, y: 1 } } })).status).toBe(422);
     expect((await call("PUT", "/agentnet-panel/map", { positions: { a: { x: "1", y: 1 } } })).status).toBe(422);
     await call("PUT", "/agentnet-panel/map", { auto: true, reset: true });
-    expect(mp.mapPrefs()).toEqual({ auto: true, positions: {} });
+    expect(mp.mapPrefs()).toEqual({ auto: true, positions: {}, pushed: {} });
+  });
+  test("the cards a team pushed are kept per team, replaced by the next push, forgotten with null", async () => {
+    const e = { from: { x: 0, y: 300.4 }, to: { x: 0, y: 460 }, saved: false };
+    await call("PUT", "/agentnet-panel/map", { pushed: { "rg:t-one": { "alpha-1": e }, "rg:t-two": { "beta-1": e } } });
+    await call("PUT", "/agentnet-panel/map", { pushed: { "rg:t-two": null } });
+    expect(mp.mapPrefs().pushed).toEqual({ "rg:t-one": { "alpha-1": { ...e, from: { x: 0, y: 300 } } } });
+    expect((await call("PUT", "/agentnet-panel/map", { pushed: { "rg:t-one": { "alpha-1": { from: 1 } } } })).status).toBe(422);
+    await call("PUT", "/agentnet-panel/map", { reset: true });
+    expect(mp.mapPrefs().pushed).toEqual({});
   });
 });
 describe("the Create button", () => {

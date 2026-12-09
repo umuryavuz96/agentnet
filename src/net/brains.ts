@@ -45,6 +45,19 @@ export function brainRole(name: string): string | null {
   try { const r = readBrain(name).fm.role; return typeof r === "string" && r.trim() ? r.trim() : null; } catch { return null; }
 }
 
+/** The names of the brain files in the brains dir (lowercase `<name>.md`). Empty when the dir is missing. */
+export function brainNames(): string[] {
+  try { return readdirSync(brainsDir()).filter((f) => f.endsWith(".md") && NAME.test(f.slice(0, -3))).map((f) => f.slice(0, -3)).sort(); } catch { return []; }
+}
+
+/** The member facts a brain's frontmatter gives: `description` (does), `builds`, `checks_result`. A missing or non-boolean flag is the default (builds true, checks_result false). Null when the brain cannot be read. */
+export function brainFacts(name: string): { does: string; builds: boolean; checks_result: boolean } | null {
+  try {
+    const { fm } = readBrain(name);
+    return { does: typeof fm.description === "string" ? fm.description : "", builds: typeof fm.builds === "boolean" ? fm.builds : true, checks_result: typeof fm.checks_result === "boolean" ? fm.checks_result : false };
+  } catch { return null; }
+}
+
 /** True when the brain is the index's `default`: the catch-all for a role nothing matched. It says nothing about the job, so routing takes no role from it. */
 export function isDefaultBrain(name: string): boolean {
   try { return index()?.default === name; } catch { return false; }

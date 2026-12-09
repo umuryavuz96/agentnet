@@ -6,7 +6,7 @@ import { db } from "../core/db";
 import { ancestorsOf, bossGoals, briefGoals, ensureSchema, goalById, goalFor, goalNum, heldGoals } from "./ownerAsks";
 import { teamsOf } from "./teams";
 import { isDirector, isLead } from "./roles";
-import { freeGb, hierarchyConfig, spawnRule } from "./hierarchy";
+import { freeGb, hierarchyConfig, memberFacts, spawnRule } from "./hierarchy";
 import { usageModeLater } from "./routing";
 import { get, live } from "./store";
 import type { AgentRow } from "./routes";
@@ -24,7 +24,7 @@ export type ChildGoal = { goal: number } | { under: number } | Refusal;
 export function goalForChild(a: AgentRow, b: Record<string, unknown>, brief: string, childType?: string): ChildGoal {
   ensureSchema();
   const asked = goalNum(b.goal_id), named = asked || (goalFor(brief, b.goal_id)?.id ?? 0), lead = b.lead === true;
-  const verifier = !!childType && !!hierarchyConfig().member_types[childType]?.checks_result;
+  const verifier = !!childType && !!memberFacts(childType)?.checks_result;
   const cited = briefGoals(brief);
   if (!lead && cited.length > 1) return refusal("one-goal", `the brief names ${gs(cited)}; a member holds one goal`, "name one goal in the brief", 422);
   if (isDirector(a)) {
@@ -108,7 +108,7 @@ export function maySpawn(a: AgentRow, b: Record<string, unknown>, project: strin
 }
 
 /** Does row `a` check results (a member type with checks_result in hierarchy.json, read from the brain id `<type>@v<n>` in its soul)? */
-export const checksResult = (a: AgentRow): boolean => !!hierarchyConfig().member_types[(a.soul ?? "").split("@")[0]!]?.checks_result;
+export const checksResult = (a: AgentRow): boolean => !!memberFacts((a.soul ?? "").split("@")[0]!)?.checks_result;
 
 /** What the limits read from the machine. Read it first, then call spawnLimit with no await before the agent is stored:
  *  the count and the insert then happen in one turn of the loop, so 2 spawns cannot both take the last place. */

@@ -20,7 +20,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 - **Line (agents with a line only).** A line is a lineage of agents on the same role. `propose_skill` and `propose_rule` offer a skill or a rule for the next generation.
 - **Processes.** `keep` keeps a server or watcher alive after your done report (a verifier: also its failed report), which otherwise stops your processes and background jobs.
 - **Sleep.** An idle agent with nothing to do sleeps (default 15 minutes; `config/sleep.json` `{"idle_min": 0}` turns it off). Its process stops and its conversation stays. `list_agents` shows `asleep`. A message, a task or the owner's words wake it in the same conversation. A wake prompt says so: read what arrives and act on it. To reach a sleeping agent, send it a message. Do not respawn it. A session cron job, a running background task, a `keep` process, open steps and a pending owner check each keep you awake.
-- **Standing.** The owner can switch standing on for an agent or a team. A standing agent never sleeps, and a done report does not finish it.
+- **Standing.** The owner can switch standing on for an agent or a team. A standing agent never sleeps, and a done report does not finish it. When root closes its goal with `goal done`, its job for that goal closes as done and the agent stays live with no open job. Its next work (`job_open` or `goal_switch`) opens a new job with its own plan.
 - **Boss changes.** The owner can move or remove a connection on the map. Each agent concerned gets one message from `agentnet` (`new boss: <name>`, `you have no boss now`, `new report: <name>`, `report left: <name>`). Report to the boss that the latest message names. With no boss, `report` goes to the director. A new agent from the map starts with no boss. When a boss finishes, its reports move to the next boss up.
 - **Preview comments.** The owner can comment on lines of a previewed file. One owner message starts with ``Comments on `<path>` (<n>):`` and gives each line range, the quoted lines and the comment. Act on every comment.
 - **Before and after.** To show a change on a design frame, cite two shots in one `step_done`: `shot: <name>-before.png page: <frame>` and `shot: <name>.png page: <frame>`. The file name `before` marks the old picture. The frame then shows the pair.
@@ -72,7 +72,7 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | `@name` (exact agent name) | agent chip with its state | that agent's chat |
 | `` `src/a.ts:47` `` or a path alone on a line | file chip or file card | the file view |
 | full `https://github.com/<owner>/<repo>/pull/<n>` | PR chip with state | the pull request |
-| `:ticket[<tracker> <KEY> <https address if known>]` | ticket chip | the ticket (no link without a known address) |
+| `:ticket[<tracker> <KEY> <https address if known>]` | ticket chip | the ticket (a key with no known address stays plain text) |
 | `[ABC-123 Title](https://example.atlassian.net/browse/ABC-123)` | ticket chip | the ticket |
 | `:ref[<12-letter id> words]` | Sidekick reference chip | the work panel at that line |
 | a `ui` block (`card`, `table`, `choices` ...) | the drawn block | `choices` answers come back as the owner's next message |

@@ -13,17 +13,19 @@ import { ownerAsksOn, rootDrop, rootGoal } from "./ownerAsks";
 import { flush, get } from "./store";
 
 // ---------- card places and the auto placement switch ----------
-export interface MapPrefs { auto: boolean; positions: Record<string, { x: number; y: number }> }
+type Spot = { x: number; y: number };
+/** `pushed`: per opened team, the cards its expand moved aside (spot before, spot after, whether the owner had placed it), so a collapse puts them back. */
+export interface MapPrefs { auto: boolean; positions: Record<string, Spot>; pushed: Record<string, Record<string, { from: Spot; to: Spot; saved: boolean }>> }
 const FILE = () => join(dir("config"), "map.json");
 const KEY = /^(rg:)?[a-z0-9][a-z0-9-]{0,63}$/, KEYS_MAX = 500, FAR = 1e6;
 export function mapPrefs(): MapPrefs {
-  try { const f = JSON.parse(readFileSync(FILE(), "utf8")) as Partial<MapPrefs>; return { auto: f.auto !== false, positions: f.positions ?? {} }; } catch { return { auto: true, positions: {} }; }
+  try { const f = JSON.parse(readFileSync(FILE(), "utf8")) as Partial<MapPrefs>; return { auto: f.auto !== false, positions: f.positions ?? {}, pushed: f.pushed ?? {} }; } catch { return { auto: true, positions: {}, pushed: {} }; }
 }
 /** A patch: `positions` sets a card's place, null forgets it; `reset` forgets every place first. Returns an error string for a bad patch. */
-export function saveMapPrefs(p: { auto?: unknown; positions?: unknown; reset?: unknown }): MapPrefs | string {
+export function saveMapPrefs(p: { auto?: unknown; positions?: unknown; pushed?: unknown; reset?: unknown }): MapPrefs | string {
   const now = mapPrefs();
   if (p.auto !== undefined) { if (typeof p.auto !== "boolean") return "auto must be true or false"; now.auto = p.auto; }
-  if (p.reset === true) now.positions = {};
+  if (p.reset === true) { now.positions = {}; now.pushed = {}; }
   if (p.positions !== undefined) {
     if (!p.positions || typeof p.positions !== "object" || Array.isArray(p.positions)) return "positions must be an object";
     for (const [k, v] of Object.entries(p.positions as Record<string, unknown>)) {
@@ -34,6 +36,23 @@ export function saveMapPrefs(p: { auto?: unknown; positions?: unknown; reset?: u
       now.positions[k] = { x: Math.round(x), y: Math.round(y) };
     }
     if (Object.keys(now.positions).length > KEYS_MAX) return `over ${KEYS_MAX} card places`;
+  }
+  if (p.pushed !== undefined) { // a team's pushes replace the team's earlier ones; null forgets them
+    if (!p.pushed || typeof p.pushed !== "object" || Array.isArray(p.pushed)) return "pushed must be an object";
+    const spot = (v: unknown): Spot | null => { const { x, y } = (v ?? {}) as { x?: unknown; y?: unknown }; return typeof x === "number" && typeof y === "number" && Math.abs(x) < FAR && Math.abs(y) < FAR ? { x: Math.round(x), y: Math.round(y) } : null; };
+    for (const [team, cards] of Object.entries(p.pushed as Record<string, unknown>)) {
+      if (!KEY.test(team)) return `bad team key ${team.slice(0, 70)}`;
+      if (cards === null) { delete now.pushed[team]; continue; }
+      if (typeof cards !== "object" || Array.isArray(cards)) return `bad pushes for ${team}`;
+      const mine: MapPrefs["pushed"][string] = {};
+      for (const [k, v] of Object.entries(cards as Record<string, unknown>)) {
+        const e = (v ?? {}) as { from?: unknown; to?: unknown; saved?: unknown }, from = spot(e.from), to = spot(e.to);
+        if (!KEY.test(k) || !from || !to || typeof e.saved !== "boolean") return `bad push for ${k.slice(0, 70)}`;
+        mine[k] = { from, to, saved: e.saved };
+      }
+      now.pushed[team] = mine;
+    }
+    if (Object.keys(now.pushed).length > KEYS_MAX) return `over ${KEYS_MAX} pushed teams`;
   }
   mkdirSync(dir("config"), { recursive: true });
   writeFileSync(FILE() + ".tmp", JSON.stringify(now, null, 2) + "\n"); renameSync(FILE() + ".tmp", FILE());

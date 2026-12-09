@@ -24,7 +24,7 @@ const lv = await import("./liveness");
 const { projectDir, redactText } = await import("./feed");
 const { setSiteKeys } = await import("../../plugin/hooks/providers");
 const { SOURCES } = await import("./sources/index");
-const routesWaker = lc.setLinkWaker(() => {}); afterAll(() => { lc.setLinkWaker(routesWaker); });
+const routesWaker = lc.setLinkWaker(() => {}); afterAll(() => { lc.setLinkWaker(routesWaker); lc.linksReset(); setSiteKeys({}); }); // the learnt keys are process-wide: no other test file may see them
 
 const THREAD = "18c2f0a1b2c3d4e5", LINK = `https://mail.google.com/mail/u/0/#inbox/${THREAD}`, ISSUE = "https://example.atlassian.net/browse/ABC-1";
 const CARD = { title: "Plan", status: "Unread", owner: "sam@example.com" };
@@ -291,6 +291,29 @@ test("the secret filter keeps the thread of a Gmail address whose account it hid
   expect(redactText("https://mail.google.com/mail/?authuser=a@example.com#all/thread-f:1782000000000000001"))
     .toBe("https://mail.google.com/mail/?authuser=•••#all/thread-f:1782000000000000001");
   expect(redactText("https://example.com/cb?x=1#access_token=abcdef123456&y=2")).toBe("https://example.com/cb?x=1#access_token=•••&y=2");
+});
+
+describe("a Jira site is learned from the pages chats show (G884)", () => {
+  const FAM = "https://fam.atlassian.net/browse/FAM-1";
+  test("a ticket page teaches its project; sites answers it with no host; a restart keeps it", async () => {
+    setSiteKeys({});
+    expect((await lc.linkSites()).keys.FAM).toBeUndefined();
+    lc.sawLink(FAM);
+    expect(lc.lastSites()!.keys.FAM).toBe("https://fam.atlassian.net/browse/");
+    expect((await lc.linkSites()).keys.FAM).toBe("https://fam.atlassian.net/browse/");
+    // a restart forgets memory, not the table
+    const { linksRestart } = lc;
+    linksRestart(); setSiteKeys({});
+    expect((await lc.linkSites()).keys.FAM).toBe("https://fam.atlassian.net/browse/");
+    // a page that is no ticket's own page teaches nothing
+    lc.sawLink("https://fam.atlassian.net/browse/FAM-1?x=1"); lc.sawLink("https://example.com/browse/ZED-9");
+    expect(Object.keys((await lc.linkSites()).keys)).toEqual(["FAM"]);
+  });
+  test("a link in a feed item teaches too", async () => {
+    setSiteKeys({});
+    await lc.linked([item(`see ${FAM}`)], "a");
+    expect((await lc.linkSites()).keys.FAM).toBe("https://fam.atlassian.net/browse/");
+  });
 });
 
 describe("misses are logged", () => {

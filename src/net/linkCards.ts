@@ -6,7 +6,7 @@
 // can see: only the cleaned card is stored. Only links that appear in a chat are ever asked about.
 // The last card of an item also stays in link_old for OLD_MS, and goes on its items marked `old`, so a chip is filled the
 // first time it is drawn; the page then reads it again.
-import { CARD_EXTRAS, knownSiteKeys, setSiteHosts, setSiteKeys, splitKeys } from "../../plugin/hooks/providers";
+import { CARD_EXTRAS, keyBaseOf, knownSiteKeys, setSiteHosts, setSiteKeys, splitKeys } from "../../plugin/hooks/providers";
 import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
 import { db, schema } from "../core/db";
 import { redactText } from "./bgsum";
@@ -26,6 +26,7 @@ const SOURCE_WAIT_MS = 600;
 const OLD_MS = 30 * 24 * 60 * 60_000;
 const KEPT_MAX = 500, SEEN_MAX = 5_000, LIST_MAX = 20;
 
+schema("CREATE TABLE IF NOT EXISTS link_keys (prefix TEXT PRIMARY KEY, base TEXT NOT NULL, at INTEGER NOT NULL)"); // a ticket project's address, learned from a page address any chat showed
 schema("CREATE TABLE IF NOT EXISTS link_cards (key TEXT PRIMARY KEY, card TEXT, until INTEGER)"); // card NULL: a miss; "false": a source has no such thing
 schema("CREATE TABLE IF NOT EXISTS link_old (key TEXT PRIMARY KEY, card TEXT, until INTEGER)");
 
@@ -131,6 +132,7 @@ export function linkPosted(name: string, raw: unknown, now = Date.now()) {
   for (const c of list(b.cards) as { url?: unknown; card?: unknown }[]) {
     const ref = typeof c?.url === "string" ? itemOf(c.url) : null;
     if (!ref) continue;
+    teach(c.url as string);
     saw(ref.key);
     const card = c.card === false ? false : cleanCard(c.card), had = fresh(ref.key, now)?.card;
     if (card) keep(ref.key, card, now + KEEP_MS);
@@ -173,7 +175,7 @@ const sourceOf = (provider: Provider) => SOURCES.find((s) => s.provider === prov
  *  can read is read here, and waited for SOURCE_WAIT_MS at most, whatever `waitMs` says. */
 export async function linked<T extends FeedItem>(items: T[], agent: string, waitMs = WAIT_MS): Promise<T[]> {
   const found = items.map((item) => ({ item, refs: item.text ? [...drawn(item.text)].flatMap((url) => { const ref = itemOf(url); return ref ? [{ url, ref }] : []; }) : [] }));
-  for (const f of found) for (const { ref } of f.refs) saw(ref.key);
+  for (const f of found) for (const { url, ref } of f.refs) { teach(url); saw(ref.key); }
   const end = Date.now() + waitMs;
   await Promise.all(found.flatMap((f) => f.refs.map(({ url, ref }) => {
     if (sourceOf(ref.provider)) return fresh(ref.key) || oldCard(ref.key) ? undefined : linkCardFor(url, agent, SOURCE_WAIT_MS);
@@ -189,8 +191,29 @@ export async function linked<T extends FeedItem>(items: T[], agent: string, wait
   });
 }
 
+/** The ticket projects whose address a ticket page taught, kept in `link_keys` so a restart keeps them. Loaded once; the
+ *  messages of the chats are read once for the pages they already hold. */
+let learnt: Record<string, string> | null = null;
+function learned(): Record<string, string> {
+  if (learnt) return learnt;
+  learnt = {};
+  try {
+    for (const r of db().query("SELECT prefix, base FROM link_keys").all() as { prefix: string; base: string }[]) learnt[r.prefix] = r.base;
+    if (!Object.keys(learnt).length)
+      for (const r of db().query("SELECT body FROM messages WHERE instr(body, '/browse/') > 0 ORDER BY rowid DESC LIMIT 300").all() as { body: string }[]) for (const u of linksIn(r.body)) teach(u);
+  } catch { /* no table yet: nothing is known */ }
+  return learnt;
+}
+/** A ticket page address teaches its project: the prefix and where its keys live. Whatever the chat or a card shows. */
+function teach(url: string) {
+  const k = keyBaseOf(url), known = learnt ?? learned();
+  if (!k || known[k.prefix] === k.base) return;
+  known[k.prefix] = k.base;
+  db().run("INSERT OR REPLACE INTO link_keys (prefix, base, at) VALUES (?, ?, ?)", [k.prefix, k.base, Date.now()]);
+  if (sites) { sites = { ...sites, value: { ...sites.value, keys: { ...known, ...sites.value.keys } } }; setSiteKeys(sites.value.keys); } else setSiteKeys({ ...known, ...knownSiteKeys() });
+}
 /** An address the caller read in a chat line, maybe before the feed showed it. */
-export const sawLink = (url: string) => { const ref = itemOf(url); if (ref) saw(ref.key); };
+export const sawLink = (url: string) => { teach(url); const ref = itemOf(url); if (ref) saw(ref.key); };
 /** In a chat: met in a feed or a reply, or in a message between agents. */
 function inChat(url: string, key: string) {
   if (seen.has(key)) return true;
@@ -211,7 +234,7 @@ function readSites(stamp: string, now: number): Promise<Sites> {
     const found = await Promise.all(SOURCES.map(async (s) => { const site = s.provider && s.site ? await s.site() : null; return site ? { provider: s.provider!, ...site } : null; }));
     const had = sites?.stamp === stamp ? sites.by : {};
     const all = found.filter((s) => s !== null), by = Object.fromEntries(all.map((s) => [s.provider, s.keys ?? had[s.provider] ?? {}]));
-    const value: Sites = { hosts: all.map((s) => ({ provider: s.provider, host: s.host })), keys: Object.assign({}, ...Object.values(by)) };
+    const value: Sites = { hosts: all.map((s) => ({ provider: s.provider, host: s.host })), keys: Object.assign({}, learned(), ...Object.values(by)) };
     if (sitesRead !== run) return value; // the settings changed while this read ran
     sites = { stamp, until: now + (all.some((s) => !s.keys) ? SITES_RETRY_MS : SITES_MS), value, by };
     setSiteHosts(value.hosts);
@@ -243,6 +266,7 @@ function sourceRead(url: string, ref: ItemRef, card: (read: Record<string, strin
 
 /** The card of an address a chat shows: the one kept, else read now by a source that can, or by the chat's agent or another. */
 export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Promise<Card | null> {
+  teach(url);
   const ref = itemOf(url);
   if (!ref) return null;
   // a source reads with the owner's own settings, and a bare key's address is in no text: only an agent's sign-in needs `inChat`
@@ -270,6 +294,6 @@ export async function linkCardFor(url: string, agent = "", waitMs = WAIT_MS): Pr
 }
 
 /** Tests only: what a restart of the service forgets. */
-export function linksRestart() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); sites = null; sitesRead = null; }
+export function linksRestart() { for (const r of reading.values()) r.settle(); capable.clear(); servers.clear(); asks.clear(); cards.clear(); reading.clear(); seen.clear(); misses.length = 0; noReader.clear(); learnt = null; sites = null; sitesRead = null; }
 /** Tests only. */
-export function linksReset() { linksRestart(); db().run("DELETE FROM link_cards"); db().run("DELETE FROM link_old"); }
+export function linksReset() { linksRestart(); db().run("DELETE FROM link_cards"); db().run("DELETE FROM link_old"); db().run("DELETE FROM link_keys"); }
