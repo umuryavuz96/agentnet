@@ -6,9 +6,10 @@ import { freemem } from "node:os";
 import { join } from "node:path";
 import { dir } from "../core/config";
 import { runLater } from "../core/run";
+import { brainFacts, brainNames } from "./brains";
 
 export type Level = "top" | "sub";
-export interface LeadType { does: string; brain: string; level: Level; members: string[]; subteam_leads?: string[]; /** The model and effort of a standing lead of this type (unset: LEAD_PICK_DEFAULT). */ model?: string; effort?: string }
+export interface LeadType { does: string; brain: string; level: Level; members: string[]; subteam_leads?: string[]; /** A top lead with any_brain also spawns every type that has a brain file (no config edit for a new brain). */ any_brain?: boolean; /** The model and effort of a standing lead of this type (unset: LEAD_PICK_DEFAULT). */ model?: string; effort?: string }
 export interface Team { name?: string; product?: string; lead: string; members: string[]; subteams?: Team[] }
 export interface Limits { max_parallel: number; max_agents: number; min_free_gb: number; fix_rounds: number; /** lead-layer spec 5: a root spawn outside cases 1-4 is named (warn) or refused (refuse) */ root_rule: RootRuleMode }
 export type RootRuleMode = "warn" | "refuse";
@@ -46,16 +47,25 @@ export function leadPick(type: string): string | null {
   return t ? `${t.model ?? LEAD_PICK_DEFAULT.model}/${t.effort ?? LEAD_PICK_DEFAULT.effort}` : null;
 }
 
+export interface MemberFacts { does: string; builds: boolean; checks_result?: boolean; ops?: boolean }
+/** The facts of a member type: its member_types entry, else its brain's frontmatter (defaults: builds true, checks_result false), else undefined. */
+export function memberFacts(type: string): MemberFacts | undefined {
+  return hierarchyConfig().member_types[type] ?? brainFacts(type) ?? undefined;
+}
+
 /** The types lead type `t` may spawn, and how to name them: a refusal carries this so the lead can retry with a valid name. */
 export function spawnable(h: Hierarchy, type: string): string {
   const t = h.lead_types[type];
-  const names = t ? [...t.members, ...(t.level === "top" ? t.subteam_leads ?? [] : [])] : [];
+  const names = t ? [...new Set([...t.members, ...(t.level === "top" && t.any_brain ? brainNames().filter((n) => !h.lead_types[n]) : []), ...(t.level === "top" ? t.subteam_leads ?? [] : [])])] : [];
   return `as ${type} you may spawn: ${names.join(", ")} (name an agent <type>-<n>, for example ${names[0] ?? "backend"}-1)`;
 }
 
 /** May `caller` spawn an agent of `child` type for this work? `directException`: one of director.spawns_members_directly_when holds. */
 export function spawnRule(h: Hierarchy, caller: Caller, child: string, work: { directException?: boolean } = {}): Verdict {
-  const lead = h.lead_types[child], member = h.member_types[child];
+  const lead = h.lead_types[child];
+  const t0 = caller.kind === "lead" ? h.lead_types[caller.type] : undefined;
+  const wide = t0?.level === "top" && !!t0.any_brain; // any_brain: every member type and every brain file
+  const member = h.member_types[child] ?? (wide && !lead && brainFacts(child) ? { does: "", builds: true } : undefined);
   if (!lead && !member) return { ok: false, rule: `unknown type ${child}${caller.kind === "lead" && h.lead_types[caller.type] ? `; ${spawnable(h, caller.type)}` : ""}` };
   if (caller.kind === "member") return { ok: false, rule: "a member spawns nobody" };
   if (caller.kind === "director") {
@@ -65,7 +75,7 @@ export function spawnRule(h: Hierarchy, caller: Caller, child: string, work: { d
   const t = h.lead_types[caller.type];
   if (!t) return { ok: false, rule: `unknown lead type ${caller.type}` };
   if (!caller.holdsWork) return { ok: false, rule: "a lead spawns only for a work it holds" };
-  if (member) return t.members.includes(child) ? { ok: true, rule: `${caller.type} spawns its member ${child}` } : { ok: false, rule: `${child} is not a member type of ${caller.type}; ${spawnable(h, caller.type)}` };
+  if (member) return t.members.includes(child) || wide ? { ok: true, rule: `${caller.type} spawns its member ${child}` } : { ok: false, rule: `${child} is not a member type of ${caller.type}; ${spawnable(h, caller.type)}` };
   if (t.level !== "top") return { ok: false, rule: "a sub-team lead spawns its members only (no third level)" };
   return (t.subteam_leads ?? []).includes(child) ? { ok: true, rule: `${caller.type} spawns sub-team lead ${child}` } : { ok: false, rule: `${child} is not a sub-team lead of ${caller.type}; ${spawnable(h, caller.type)}` };
 }

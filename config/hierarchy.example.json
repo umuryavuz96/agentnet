@@ -21,7 +21,7 @@
   "lead_types": {
     "product-lead": {
       "does": "holds one product; splits a work into tickets; merges ticket branches; spawns the verifier; reports one result per work",
-      "brain": "architect", "level": "top", "model": "opus", "effort": "medium",
+      "brain": "architect", "level": "top", "any_brain": true, "model": "opus", "effort": "medium",
       "members": ["architect", "backend", "designer", "generalist", "ios-dev", "researcher", "reviewer-qa", "verifier", "web-dev", "writer"],
       "subteam_leads": ["web-lead", "backend-lead", "ios-lead", "design-lead", "game-lead"]
     },

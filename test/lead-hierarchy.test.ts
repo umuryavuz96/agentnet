@@ -98,8 +98,8 @@ describe("a lead's refusal names the types it may spawn (G885)", () => {
     expect(v.rule).toContain("<type>-<n>");
   });
   test("a known type outside the lists: same list", () => {
-    const v = hi.spawnRule(h(), pl, "devops");
-    expect(v.rule).toContain("devops is not a member type of product-lead; as product-lead you may spawn: ");
+    const v = hi.spawnRule(h(), { kind: "lead", type: "ops-lead", holdsWork: true }, "web-dev");
+    expect(v.rule).toContain("web-dev is not a member type of ops-lead; as ops-lead you may spawn: ");
     expect(v.rule).toContain("<type>-<n>");
   });
   test("a sub-team lead's list has members and no lead types", () => {
@@ -110,13 +110,38 @@ describe("a lead's refusal names the types it may spawn (G885)", () => {
   test("the director's unknown-type refusal is unchanged", () => { expect(hi.spawnRule(h(), { kind: "director" }, "nope").rule).toBe("unknown type nope"); });
 });
 
+describe("a top lead spawns any type that has a brain (G890)", () => {
+  const h = () => hi.hierarchyConfig(), pl = { kind: "lead", type: "product-lead", holdsWork: true } as const, bl = { kind: "lead", type: "backend-lead", holdsWork: true } as const;
+  const bdir = mkdtempSync(join(tmpdir(), "an-brains-"));
+  const prev = process.env.AGENTNET_BRAINS_DIR;
+  beforeAll(() => {
+    process.env.AGENTNET_BRAINS_DIR = bdir;
+    writeFileSync(join(bdir, "android-dev.md"), "---\nversion: 1\ndescription: native Android apps\n---\nbody\n");
+    writeFileSync(join(bdir, "qa-bot.md"), "---\nversion: 1\ndescription: checks\nbuilds: false\nchecks_result: true\n---\nbody\n");
+  });
+  afterAll(() => { if (prev === undefined) delete process.env.AGENTNET_BRAINS_DIR; else process.env.AGENTNET_BRAINS_DIR = prev; });
+  test("a top lead spawns a brain type with no config edit", () => { expect(hi.spawnRule(h(), pl, "android-dev").ok).toBe(true); });
+  test("a sub-team lead stays narrow", () => { expect(hi.spawnRule(h(), bl, "android-dev").ok).toBe(false); });
+  test("a type with no brain and no member_types entry is still refused, and the list names the brains", () => {
+    const v = hi.spawnRule(h(), pl, "nope");
+    expect(v.ok).toBe(false); expect(v.rule).toContain("android-dev"); expect(v.rule).toContain("qa-bot");
+  });
+  test("a top lead without any_brain keeps its list", () => { expect(hi.spawnRule(h(), { kind: "lead", type: "ops-lead", holdsWork: true }, "android-dev").ok).toBe(false); });
+  test("facts: frontmatter, else defaults builds true and checks_result false; member_types wins", () => {
+    expect(hi.memberFacts("android-dev")).toEqual({ does: "native Android apps", builds: true, checks_result: false });
+    expect(hi.memberFacts("qa-bot")).toMatchObject({ builds: false, checks_result: true });
+    expect(hi.memberFacts("backend")?.builds).toBe(true);
+    expect(hi.memberFacts("zzz")).toBeUndefined();
+  });
+});
+
 describe("POST /spawn reads the matrix", () => {
   test("a top lead spawns a member type of its list: 201", async () => {
     expect((await post("top-lead", "/spawn", body("backend-21", ticket))).status).toBe(201);
   });
-  test("a top lead spawns a type outside its lists: 403 with the rule", async () => {
-    const r = await post("top-lead", "/spawn", body("devops-21", ticket));
-    expect(r.status).toBe(403); expect(await text(r)).toContain("not a member type of product-lead");
+  test("a top lead spawns a type that is no member type and has no brain: 403 with the rule", async () => {
+    const r = await post("top-lead", "/spawn", body("nope-21", ticket));
+    expect(r.status).toBe(403); expect(await text(r)).toContain("unknown type nope");
   });
   test("a top lead spawns a sub-team lead: 201, lead row with lead_type, boss = the top lead", async () => {
     expect((await post("top-lead", "/spawn", body("web-lead-21", ticket, { lead: true, lead_type: "web-lead" }))).status).toBe(201);

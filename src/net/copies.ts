@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { db } from "../core/db";
 import { loadBrain } from "./brains";
-import { hierarchyConfig } from "./hierarchy";
+import { hierarchyConfig, memberFacts } from "./hierarchy";
 import { mayManage } from "./leads";
 import { gitRun, linkedWorktree, type Git } from "./owned";
 import type { AgentRow } from "./routes";
@@ -21,7 +21,7 @@ export const typeOf = (a: { lead_type?: string | null; soul?: string | null }) =
 /** Does row `a` edit code? Its own edits_code when the spawn said so, else its type's `builds` in hierarchy.json. */
 export function editsCode(a: { edits_code?: number | null; lead_type?: string | null; soul?: string | null }): boolean {
   if (a.edits_code === 0 || a.edits_code === 1) return a.edits_code === 1;
-  const t = typeOf(a); return !!(t && hierarchyConfig().member_types[t]?.builds);
+  const t = typeOf(a); return !!(t && memberFacts(t)?.builds);
 }
 /** `<orig>-c<k>` with the lowest k no live agent holds. */
 export function copyName(orig: string): string {
