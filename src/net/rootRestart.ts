@@ -167,7 +167,7 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
   const row = directorRow<{ id: string; token_file: string | null }>();
   if (!row || !ownsRow(row.id) || !ownsSession(row.id, session, d.tmux)) return { ok: false, code: "foreign", detail: "The director was started by another agentnet home. Nothing was stopped." };
 
-  const dir = join(ROOT, "run", "handoff"), stamp = new Date(d.now()).toISOString().replace(/[:.]/g, "-");
+  const dir = join(ROOT, "director", "handoff") /* inside the director folder: its file rules never deny it (run/** is denied) */, stamp = new Date(d.now()).toISOString().replace(/[:.]/g, "-");
   mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
   const handoff = join(dir, `root-${stamp}.md`);
   cur = { state: "handoff", at: d.now(), session, handoff };

@@ -149,6 +149,7 @@ function createService({
     busy = "starting";
     try {
       fs.mkdirSync(stateDir, { recursive: true });
+      fs.mkdirSync(how.cwd, { recursive: true }); // launchd refuses a WorkingDirectory that is missing
       fs.writeFileSync(plistPath, plist({ label, args: [how.cmd, ...how.args], cwd: how.cwd, env: jobEnv(env, how.PATH, label), log: logPath }), { mode: 0o600 });
       fs.writeFileSync(logPath, "", { mode: 0o600 }); // this start's words only
       if (await loaded()) await unload(); // a dead leftover of ours

@@ -62,7 +62,7 @@ describe("service", () => {
     expect((await service.status()).state).toBe("stopped");
     const up = await service.start();
     expect(up).toMatchObject({ state: "running", owned: true, pid: 4242, version: "9.9.9", address: "http://127.0.0.1:3999" });
-    expect(readFileSync(service.plistPath, "utf8")).toContain("<string>src/server.ts</string>");
+    expect(readFileSync(service.plistPath, "utf8")).toContain("<string>--no-env-file</string>");
     expect(await service.owns()).toBe(true);
     expect((await service.stop()).state).toBe("stopped");
     expect(w.loaded).toBe(false);

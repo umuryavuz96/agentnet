@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ws = process.argv[2]!;
+process.env.AGENTNET_ADOPT = "on"; // adopt is hidden unless switched on; this child still proves its writes stay in the one folder
 const { ROOT } = await import("../../src/core/config");
 const { buildApp, makeFetch } = await import("../../src/server");
 { const { Database } = await import("bun:sqlite"); const { useDatabase } = await import("../../src/core/db"); useDatabase(new Database(":memory:")); }

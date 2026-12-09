@@ -30,6 +30,12 @@ These act on both sets of screens. On the old ones (the default) Show Inspector 
 - **Settings, This Mac** (only in the app, at `#/next/settings`): the service with Start, Stop, Restart and Open Logs, and the app
   version. A browser has none of this.
 
+## What the app leaves alone
+
+The service runs with its working folder set to the data folder (`AGENTNET_HOME`), not your home folder, and
+with Bun's `.env` autoload off. Your `~/.env` does not reach it. The director runs from `$AGENTNET_HOME/director`.
+The app does not write to your `~/.claude` or to a connected repo. See [director.md](director.md).
+
 ## Other servers
 
 The app can also show an agentnet server on another machine. The account list at the top of the sidebar and the

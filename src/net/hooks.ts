@@ -31,7 +31,10 @@ export interface HookInfo {
 }
 
 /** The file the Hooks page edits: agentnet's own base settings in its home. CLAUDE_SETTINGS_FILE (owner-chosen) overrides it. */
-export const SETTINGS = () => allowOwnerPath("CLAUDE_SETTINGS_FILE") ?? join(ROOT, "claude", "base", "settings.json");
+/** The director folder's project settings: where agentnet's default hooks live. Nothing of agentnet's goes into the user's ~/.claude. */
+export const directorSettings = () => join(ROOT, "director", ".claude", "settings.json");
+/** The settings file agentnet's hooks page edits. An older install whose base the import filled keeps its base file; every other machine uses the director folder. */
+export const SETTINGS = () => allowOwnerPath("CLAUDE_SETTINGS_FILE") ?? (existsSync(join(ROOT, "claude", "base", ".complete")) ? join(ROOT, "claude", "base", "settings.json") : directorSettings());
 /** The user's own Claude Code settings. Its hooks are listed and can be switched off and on (backup first, same safe write). */
 const userHome = () => process.env.HOME || homedir();
 const USER_SETTINGS = () => join(userHome(), ".claude", "settings.json");
@@ -386,7 +389,7 @@ export function installSet(input: { ids?: unknown; dryRun?: unknown }): { added:
   for (const id of ids) {
     const t = all.find((x) => x.id === id);
     if (!t) throw new HookInputError(`unknown template: ${id}`, 404);
-    const hid = hookId(t.event, t.matcher, t.command), missing = t.requirements.filter((r) => !Bun.which(r));
+    const hid = hookId(t.event, t.matcher, t.command), missing = t.requirements.filter((r) => !Bun.which(r, { PATH: process.env.PATH ?? "" }));
     if (live.has(hid)) { skipped.push({ id, reason: "already installed" }); continue; }
     if (parked.has(hid)) { skipped.push({ id, reason: "installed, switched off" }); continue; }
     if (missing.length) { skipped.push({ id, reason: `needs ${missing.join(", ")}` }); continue; }

@@ -65,7 +65,8 @@ describe("hierarchyConfig", () => {
     const prev = process.env.AGENTNET_HIERARCHY_FILE; process.env.AGENTNET_HIERARCHY_FILE = join(cfgDir, "missing.json");
     const d = hi.hierarchyConfig(); process.env.AGENTNET_HIERARCHY_FILE = prev;
     expect(d.max_team_depth).toBe(2); expect(Object.keys(d.lead_types)).toContain("product-lead");
-    expect(d.leads).toEqual({ max_parallel: 3, max_agents: 14, min_free_gb: 3, fix_rounds: 2, root_rule: "warn" });
+    expect(d.leads).toEqual({ max_parallel: 3, max_agents: 14, min_free_gb: hi.defaultMinFreeGb(), fix_rounds: 2, root_rule: "warn" }); // no value in the file: the floor scales with the RAM
+    expect(hi.defaultMinFreeGb(8 * 2 ** 30)).toBe(1.2); expect(hi.defaultMinFreeGb(16 * 2 ** 30)).toBe(2.4); expect(hi.defaultMinFreeGb(64 * 2 ** 30)).toBe(3);
   });
 });
 

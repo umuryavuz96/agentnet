@@ -1,8 +1,21 @@
 # Changelog
 
-## 0.8.17
+## 0.8.18
 
-- Maintenance release.
+**Setup**
+
+- The first run is four checks: Command Line Tools, tmux, Claude Code and sign in to Claude. Then the director starts.
+- The director runs in its own folder inside the agentnet data folder. There is no Adopt or import step. agentnet leaves your `~/.claude` and `~/.env` alone.
+- The server of the app runs from the agentnet data folder. It does not load any `.env` file.
+- The default hooks of agentnet go only into the folder of the director.
+- The director waits until the Claude sign-in works.
+- The memory limit for starting agents now says "free memory". It scales with your Mac: 15% of the RAM, at most 3 GB. An 8 GB Mac can start agents.
+
+**Repos**
+
+- Connect repo (button on the map): any git repo on your Mac becomes a team on the map.
+- A job agent works in its own git worktree of the repo. A standing agent gets its own fixed folder.
+- agentnet refuses the home folder and any folder that is not a git repo.
 
 ## 0.8.17
 
