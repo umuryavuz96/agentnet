@@ -56,9 +56,10 @@ import { mapPanelRoutes } from "./net/mapPanel";
 import { asksPanelRoutes } from "./net/asksPanel";
 import { linesPanelRoutes } from "./net/linesView";
 import { directorRoutes, startAuthWatch } from "./net/director";
-import { adoptRoutes } from "./net/adopt";
 import { setupRoutes } from "./net/setup";
 import { importRoutes, restartStanding } from "./net/agent-import";
+import { repoRoutes } from "./net/repos";
+import { adoptRoutes } from "./net/adopt";
 import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
 import { workMetricsRoutes } from "./net/artifacts/metrics";
@@ -79,7 +80,9 @@ export function buildApp(): Hono<Env> {
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
   trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
-  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); adoptRoutes(api); importRoutes(api);
+  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api);
+  // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
+  if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
   loginApiRoutes(api); accountRoutes(api); pairPanelRoutes(api);
   agentnetRoutes(api);
   app.route("/api/v1", api);

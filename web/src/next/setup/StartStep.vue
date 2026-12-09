@@ -1,38 +1,45 @@
 <script setup lang="ts">
 // The last step: pick the director's folder, start it with the existing director routes, and show the start live (tmux
 // session, Claude Code starting, its questions answered, hello). The server tracks the stages and builds every command.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
 import AnButton from "../ui/AnButton.vue";
+import RepoConnect from "./RepoConnect.vue";
 import { api } from "../../ui/api";
 import type { Launch } from "../../adopt";
 import { answersOf, startStages } from "./setup";
 
 const p = defineProps<{ rootLive: boolean; home: string; mac: boolean }>();
-interface Info { dir: string; dirError: string | null; session: boolean; launch?: Launch }
+interface Info { dir: string; dirError: string | null; session: boolean; launch?: Launch; auth?: { signedIn: boolean | null; error: string | null } | null }
 
-const dir = ref(p.home), info = ref<Info | null>(null), asked = ref(false), busy = ref(false), err = ref("");
+const info = ref<Info | null>(null), asked = ref(false), askedAt = ref(0), tick = ref(Date.now()), busy = ref(false), err = ref("");
 const launch = computed(() => (info.value?.launch && info.value.launch.state !== "idle" ? info.value.launch : null));
 const failed = computed(() => !p.rootLive && !busy.value && launch.value?.state === "failed");
-const running = computed(() => !p.rootLive && !failed.value && !err.value && (busy.value || asked.value || launch.value?.state === "starting" || launch.value?.state === "waiting"));
-const stages = computed(() => startStages(launch.value, p.rootLive, busy.value || asked.value));
+const running = computed(() => !p.rootLive && !failed.value && !err.value && (busy.value || (asked.value && tick.value - askedAt.value < 15_000) || launch.value?.state === "starting" || launch.value?.state === "waiting"));
+const stages = computed(() => startStages(launch.value, p.rootLive, busy.value || (asked.value && tick.value - askedAt.value < 15_000)));
 const dialog = computed(() => (p.rootLive || failed.value ? null : (launch.value?.dialog ?? null)));
 const answers = computed(() => answersOf(dialog.value));
-const problem = computed(() => err.value || (failed.value ? launch.value?.error || "The director did not start." : (info.value?.dirError ?? "")));
+const shown = computed(() => (info.value?.dir ?? "").replace(p.home, "~"));
+/** Claude Code is not signed in (its own `claude auth status` says so): the director cannot start, and the page says what to do. */
+const signedOut = computed(() => info.value?.auth?.signedIn === false);
+const problem = computed(() => err.value || (failed.value ? launch.value?.error || "The director did not start." : signedOut.value ? (info.value?.auth?.error ?? "Claude Code is not signed in.") : ""));
 const waiting = computed(() => (!problem.value && launch.value?.state === "waiting" ? (launch.value.error ?? "") : ""));
 const pane = computed(() => (!p.rootLive && !dialog.value && (failed.value || waiting.value) ? (launch.value?.pane ?? "") : ""));
 /** nothing to read or answer: one quiet line, no panel around it */
 const calm = computed(() => !problem.value && !waiting.value && !dialog.value && !pane.value);
 
+let lastCheck = 0;
 async function load() {
-  try { info.value = await api<Info>(`v1/panel/director?mode=clean${dir.value ? "&dir=" + encodeURIComponent(dir.value) : ""}`); }
+  const recheck = signedOut.value && Date.now() - lastCheck > 5000; // signed out: ask Claude Code again now and then, not every second
+  if (recheck) lastCheck = Date.now();
+  try { info.value = await api<Info>(`v1/panel/director${recheck ? "?check=1" : ""}`); tick.value = Date.now(); if (info.value.launch && info.value.launch.state !== "idle") asked.value = false; } // the server state wins over what this page asked
   catch { /* the next tick asks again */ }
 }
 async function start() {
   busy.value = true; err.value = "";
   try {
-    await api("v1/panel/director/start", { method: "POST", body: { dir: dir.value, mode: "clean", restart: true } }); // no live director here: a session left from an earlier start is closed, not reported
-    await load(); asked.value = true;
+    await api("v1/panel/director/start", { method: "POST", body: { restart: true } }); // no live director here: a session left from an earlier start is closed, not reported
+    await load(); asked.value = true; askedAt.value = Date.now();
   } catch (e) { err.value = (e as Error).message || "Could not start the director"; await load(); }
   finally { busy.value = false; }
 }
@@ -42,31 +49,19 @@ async function answer(option: string) {
   try { await api("v1/panel/director/answer", { method: "POST", body: { option } }); } catch (e) { err.value = (e as Error).message; }
   finally { await load(); answering.value = false; }
 }
-const picking = ref(false), pickNote = ref("");
-/** The folder window of the machine agentnet runs on. Cancel keeps the field. */
-async function pick() {
-  picking.value = true; pickNote.value = "";
-  try { const r = await api<{ dir: string | null }>("v1/panel/director/pick-folder", { method: "POST", body: {} }); if (r.dir) { dir.value = r.dir; err.value = ""; } }
-  catch (e) { pickNote.value = (e as Error).message; }
-  finally { picking.value = false; }
-}
-
-let typed: ReturnType<typeof setTimeout> | undefined, poll: ReturnType<typeof setInterval> | undefined;
-watch(dir, () => { err.value = ""; clearTimeout(typed); typed = setTimeout(load, 350); });
+let poll: ReturnType<typeof setInterval> | undefined;
 onMounted(() => { void load(); poll = setInterval(load, 1000); });
-onBeforeUnmount(() => { clearTimeout(typed); clearInterval(poll); });
+onBeforeUnmount(() => clearInterval(poll));
 </script>
 
 <template>
   <div class="su-start">
-    <label class="field">
-      <span>Folder the director works in</span>
-      <span class="line">
-        <input v-model="dir" type="text" spellcheck="false" autocomplete="off" :disabled="running || rootLive" :placeholder="home">
-        <AnButton v-if="mac" icon="folder-open" :disabled="picking || running || rootLive" @click="pick">Choose</AnButton>
-      </span>
-      <small v-if="pickNote" role="status">{{ pickNote }}</small>
-    </label>
+    <div class="field">
+      <span>The director works in its own folder</span>
+      <code class="dirline" :title="info?.dir">{{ shown }}</code>
+      <small>Your home folder and your ~/.claude stay untouched. Connect a repo later from the map.</small>
+    </div>
+    <RepoConnect :mac="mac" />
     <ol class="stages" aria-label="Start progress" aria-live="polite">
       <li v-for="(s, i) in stages" :key="s.id" :class="s.state" :data-stage="s.id" :data-state="s.state">
         <span class="mark" aria-hidden="true">
@@ -81,6 +76,7 @@ onBeforeUnmount(() => { clearTimeout(typed); clearInterval(poll); });
     </ol>
     <section class="more" :class="{ calm }" aria-label="Details">
       <p v-if="problem" class="bad" role="alert">{{ problem }}</p>
+      <p v-if="signedOut">Open a terminal and run <code>claude auth login</code>, or set <code>CLAUDE_CODE_OAUTH_TOKEN</code>. This page checks again by itself.</p>
       <p v-if="failed && launch?.hint">{{ launch.hint }}</p>
       <p v-if="waiting">{{ waiting }}</p>
       <template v-if="dialog">
@@ -88,18 +84,16 @@ onBeforeUnmount(() => { clearTimeout(typed); clearInterval(poll); });
         <div class="answers"><AnButton v-for="a in answers" :key="a.id" small :disabled="answering" @click="answer(a.id)">{{ a.label }}</AnButton></div>
       </template>
       <pre v-if="pane" tabindex="0" aria-label="Last lines of the director terminal">{{ pane }}</pre>
-      <p v-if="calm" class="quiet">{{ rootLive ? "It is on the map now." : running ? "agentnet answers Claude Code's first questions for you." : "Everything is ready. This starts Claude Code in that folder, in its own terminal session." }}</p>
+      <p v-if="calm" class="quiet">{{ rootLive ? "It is on the map now." : running ? "agentnet answers Claude Code's first questions for you." : "Everything is ready. This starts Claude Code in the director folder, in its own terminal session." }}</p>
     </section>
-    <div class="go"><AnButton kind="primary" :disabled="running || rootLive || !!info?.dirError" @click="start">{{ rootLive ? "Director is live" : running ? "Starting" : failed || err ? "Retry" : "Start director" }}</AnButton></div>
+    <div class="go"><AnButton kind="primary" :disabled="running || rootLive || signedOut" @click="start">{{ rootLive ? "Director is live" : running ? "Starting" : failed || err ? "Retry" : "Start director" }}</AnButton></div>
   </div>
 </template>
 
 <style scoped>
 .su-start{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto}
 .field{display:flex;flex-direction:column;gap:6px;flex:none;font:var(--an-font-button-sm)}
-.line{display:flex;gap:8px}
-input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:var(--an-radius-field);background:var(--an-bg);box-shadow:inset 0 0 0 .75px var(--an-ink-14);color:var(--an-ink);font:var(--an-font-cell-mono)}
-input:disabled{color:var(--an-muted)}
+.dirline{display:block;padding:9px 12px;border-radius:var(--an-radius-field);background:var(--an-bg);box-shadow:inset 0 0 0 .75px var(--an-ink-14);font:var(--an-font-cell-mono);overflow-wrap:anywhere}
 small{font:var(--an-font-small);color:var(--an-muted)}
 .stages{flex:none;margin:0;padding:0;list-style:none}
 .stages li{position:relative;display:flex;align-items:center;gap:12px;height:44px;padding:0 10px;font:var(--an-font-who)}

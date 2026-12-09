@@ -5,7 +5,6 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import Sheet from "../pagekit/Sheet.vue";
 import Icon from "../../ui/Icon.vue";
-import AgentnetDirectorSetup from "../../components/AgentnetDirectorSetup.vue";
 import SetupList from "./SetupList.vue";
 import StartStep from "./StartStep.vue";
 import { allDone, readyCount } from "./setup";
@@ -37,10 +36,6 @@ watch(() => [setup.open, p.rootLive] as const, ([open, live]) => {
 });
 onBeforeUnmount(() => { clearTimeout(closing); clearTimeout(moving); });
 
-// the old guided sheet keeps the import path: it opens in the checklist's place and gives the place back when it closes
-const importing = ref(false);
-function openImport() { closeSetup(); importing.value = true; }
-function importClosed() { importing.value = false; if (!p.rootLive) setup.open = true; }
 </script>
 
 <template>
@@ -57,11 +52,10 @@ function importClosed() { importing.value = false; if (!p.rootLive) setup.open =
       </Transition>
     </div>
     <footer class="foot">
-      <button type="button" class="link" @click="openImport">Import from existing workspace</button>
+      <span class="note">agentnet leaves your ~/.claude and ~/.env alone.</span>
       <span v-if="setup.lost" class="lost" role="status">agentnet does not answer. Trying again.</span>
     </footer>
   </Sheet>
-  <Teleport to="body"><AgentnetDirectorSetup v-if="importing" @close="importClosed" /></Teleport>
 </template>
 
 <style scoped>
@@ -76,10 +70,7 @@ p{margin:2px 0 0;font:var(--an-font-small);color:var(--an-muted)}
 .body{position:relative;flex:1;min-height:0}
 .body > *{position:absolute;inset:0}
 .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;min-height:24px}
-.link{position:relative;padding:0;border:0;background:none;font:var(--an-font-small);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.link::after{content:"";position:absolute;inset:-10px -6px}
-.an-sheet-wrap .link{color:var(--an-muted)}
-.link:hover{opacity:.8}
+.note{font:var(--an-font-small);color:var(--an-muted)}
 .lost{font:var(--an-font-small);color:var(--an-pend)}
 .su-swap-enter-active,.su-swap-leave-active{transition:opacity var(--an-dur-fold) var(--an-ease-fold),transform var(--an-dur-fold) var(--an-ease-fold)}
 .su-swap-enter-from{opacity:0;transform:translateY(8px)}
