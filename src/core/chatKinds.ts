@@ -48,7 +48,7 @@ export const CHAT_KINDS: ChatKind[] = [
   m("key", ":key[⌘ K] key caps", ":key[⌘ K]", "cx-kbd"),
   m("mark", ":mark[..] blue highlight: something to look at; ==words== highlights; ==One thing needs you.== alone on a line is the key line", ":mark[look here]", "cx-hl look"),
   m("ref", ":ref[<id> words] a reference the owner made in the Sidekick panel (12-letter id): a chip that opens it", ":ref[abc123def456 Use port 4100]", 'data-ref="ref"'),
-  m("ticket", `:ticket[<tracker> <KEY> <https address if known>] a ticket chip; tracker ${TRACKERS}`, ":ticket[jira ABC-123]", "<b>ABC-123</b>"),
+  m("ticket", `:ticket[<tracker> <KEY> <https address if known>] a ticket chip; tracker ${TRACKERS}`, ":ticket[jira ABC-123 https://example.atlassian.net/browse/ABC-123]", "<b>ABC-123</b>"),
   t("callout", "> [!OK] Title, then quoted lines: a callout (also NOTE, WARN, BAD)", "> [!OK] Title\n> body", "cx-callout"),
   t("refs", "`839475a` (commit), `src/a.ts:47` (file), #8931, step 1.2, job 14, PR #12: chips the owner hovers for a card", "#8931, step 1.2, job 14, PR #12, `839475a`", "cx-ref"),
   { id: "agent", group: "text", syntax: "@name with an agent's exact name: an agent chip" },
