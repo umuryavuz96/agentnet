@@ -320,7 +320,7 @@ test("the how-to note asks for every pull request as its full GitHub link", asyn
 test("the how-to note asks for every ticket as a :ticket marker", async () => {
   const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
   const note = src.split("\n").find((l) => l.startsWith("const NOTE = "))!;
-  expect(note).toContain("Write every ticket as `:ticket[<tracker> <KEY>]`; add its https address as a third word when you know it.");
+  expect(note).toContain("Write every ticket as `:ticket[<tracker> <KEY>]`; add its https address as a third word when you know it: a ticket you read through a Jira or Atlassian tool has one, so always write it.");
 });
 
 describe("chat guide tool", () => {

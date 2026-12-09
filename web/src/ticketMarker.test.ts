@@ -33,12 +33,9 @@ describe("the ticket marker", () => {
     setSiteHosts([]);
   });
 
-  test("no address: a chip with the logo and the key, and no link", () => {
+  test("no known address: the key is plain text, never a chip that links nowhere", () => {
     const html = mdParse("see :ticket[plane DEMO-7] now");
-    expect(html).toContain('<span class="cx-chip cx-ref" title="Plane ticket: no address known">');
-    expect(html).toContain('data-logo="plane"');
-    expect(html).toContain("<b>DEMO-7</b>");
-    expect(html).not.toContain("href");
+    expect(html).toBe("<p>see DEMO-7 now</p>\n");
   });
 
   test("what is no ticket stays as typed", () => {
@@ -77,20 +74,27 @@ describe("the ticket marker", () => {
 });
 
 describe("a loosely written key", () => {
-  const bare = (key: string) => mdParse(`:ticket[jira ${key}]`).replace(/^<p>|<\/p>\n$/g, "");
+  const SITE = "https://example.atlassian.net/browse/";
 
-  test("in brackets, in parens or bare, with no known site, it is the marker's chip; the brackets stay text", () => {
-    expect(mdParse("[FAM-5726] Use Explore (ICM-3889) and AND-387")).toBe(`<p>[${bare("FAM-5726")}] Use Explore (${bare("ICM-3889")}) and ${bare("AND-387")}</p>\n`);
-    expect(mdParse("| t |\n|---|\n| fix (ICM-3889) |")).toContain(`(${bare("ICM-3889")})`);
+  test("with no known site it stays plain text, in brackets, parens, tables or bare (G884)", () => {
+    for (const text of ["[FAM-5726] Use Explore (ICM-3889) and AND-387", "| t |\n|---|\n| fix (ICM-3889) |"]) {
+      const html = mdParse(text);
+      expect(html).not.toContain("cx-chip");
+      expect(html).not.toContain("<a");
+    }
+    expect(mdParse(":ticket[jira FAM-5726]")).toBe("<p>FAM-5726</p>\n");
+  });
+
+  test("with a known site the same key is a chip that links", () => {
+    setSiteKeys({ FAM: SITE });
+    const html = mdParse("[FAM-5726] and ICM-3889");
+    expect(html).toContain(`href="${SITE}FAM-5726"`);
+    expect(html).not.toContain("ICM-3889</b>");
+    setSiteKeys({});
   });
 
   test("a standard's name with a number stays text", () => {
     for (const word of ["UTF-8", "UTF-16", "GPT-4", "ISO-8601", "SHA-256", "RFC-9110", "ES-2015", "COVID-19"])
       expect(mdParse(`use (${word}) here`)).toBe(`<p>use (${word}) here</p>\n`);
-  });
-
-  test("code, a link's words and a one-digit number stay as they are", () => {
-    const html = mdParse("`FAM-5726` [see FAM-5726](https://example.com) XYZ-3");
-    expect(html).not.toContain("no address known");
   });
 });

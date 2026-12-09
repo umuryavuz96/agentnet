@@ -60,7 +60,8 @@ const st = computed<St>(() => {
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (st.value === "idle" && props.row?.asleepAt ? "Asleep" : WORD[st.value]));
+const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
+const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? "Asleep" : WORD[st.value]));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });
@@ -146,7 +147,8 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
           </span>
           <span class="fslot" role="img" :aria-label="ctx != null ? `${word}, context ${ctx}% used` : word">
             <Transition name="xf">
-              <i :key="st" :class="['fspin', { turn: st === 'working' || st === 'waiting' }]" :data-s="st" :title="word" />
+              <span v-if="st === 'idle'" :key="asleep ? 'asleep' : 'idle'" class="fglyph" :data-s="asleep ? 'asleep' : 'idle'" :title="word"><Icon :name="asleep ? 'moon' : 'pause'" :size="13" /></span>
+              <i v-else :key="st" :class="['fspin', { turn: st === 'working' || st === 'waiting' }]" :data-s="st" :title="word" />
             </Transition>
           </span>
           <!-- the card opens the chat; this small button opens the details panel instead (owner 8362) -->
@@ -271,6 +273,8 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 /* the state: a fixed 14 px slot left of the details button; a ring in the state's colour, no word. Working and waiting rings turn (transform only); the others stay still. The word is the tooltip. */
 .fslot{flex:none;display:flex;align-items:center;justify-content:center;width:14px;height:16px;margin:0 8px 0 auto}
 .fspin{--pc:var(--muted);display:block;width:13px;height:13px;box-sizing:border-box;border-radius:50%;border:1.75px solid color-mix(in srgb,var(--pc) 26%,transparent);border-top-color:var(--pc)}
+.fglyph{display:flex;align-items:center;justify-content:center;width:13px;height:13px;color:var(--muted)}
+.fglyph[data-s="asleep"]{color:var(--on)}
 .fspin.turn{animation:ac-spin .9s linear infinite}
 @keyframes ac-spin{to{transform:rotate(360deg)}}
 .fspin[data-s="working"],.fspin[data-s="setup"]{--pc:var(--on)}.fspin[data-s="waiting"]{--pc:var(--warn)}.fspin[data-s="blocked"]{--pc:var(--bad);border-color:var(--bad)}

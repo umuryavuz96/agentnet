@@ -120,13 +120,12 @@ export const withSiteKeys = (map: KeyMap): KeyMap => ({ ...knownSiteKeys(), ...m
 
 /** The chip of a ticket marker, or null when it names no ticket: the marker then stays as typed. A written address must be
  *  that tracker's page of that key. Without one, the project's known address (`map`) is used when it is that tracker's; with
- *  none, the chip is no link. */
+ *  none, the key is plain text. */
 export function ticketChip(tracker: string, key: string, address: string | undefined, map: KeyMap, meta: (href: string) => LinkMeta | undefined): string | null {
   if (!ticketMarkOk(tracker, key, address)) return null;
-  const provider = providerById(tracker)!;
   const prefix = key.slice(0, key.indexOf("-"));
   const href = address ?? (Object.hasOwn(map, prefix) ? map[prefix]! + key : "");
   const { provider: owner, parsed } = parseLink(href);
   if (owner?.id === tracker && parsed?.kind === "ticket" && parsed.id === key) return linkChip(href, "", meta(href));
-  return `<span class="cx-chip cx-ref" title="${esc(provider.label ?? tracker)} ticket: no address known">${logoHtml(provider.logo ?? tracker)}<b>${key}</b></span>`;
+  return key; // no known address: plain text, a chip always links
 }

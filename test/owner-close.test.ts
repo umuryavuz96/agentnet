@@ -13,6 +13,7 @@ const { db, useDatabase } = await import("../src/core/db");
 const { tracing } = await import("../src/core/http");
 type Env = import("../src/core/http").Env;
 const st = await import("../src/net/store");
+const { jobsOf } = await import("../src/net/jobs");
 const rt = await import("../src/net/routes");
 const sc = await import("../src/net/scores");
 const oa = await import("../src/net/ownerAsks");
@@ -28,8 +29,8 @@ const HOUR = 3_600_000;
 
 let n = 0;
 const newGoal = (text = "make the works tab list every goal as a row", at = T0) => oa.rootGoal(text, at) as import("../src/net/ownerAsks").GoalRow;
-async function agent(goal: number, steps = ["x"]) {
-  const name = `cl-${++n}`, made = rt.createAgent({ name, boss: "root", job: "t", goal: "g", by: "test" }, T0 - 60_000);
+async function agent(goal: number, steps = ["x"], standing = false) {
+  const name = `cl-${++n}`, made = rt.createAgent({ name, boss: "root", job: "t", goal: "g", by: "test", standing }, T0 - 60_000);
   tok[name] = made.token;
   await app.request("/api/v1/agentnet/hello", { method: "POST", headers: { authorization: `Bearer ${made.token}` } });
   const bp = join(process.env.AGENTNET_HOME!, `brief-${name}.md`); writeFileSync(bp, `Goal: G${goal}\n`);
@@ -148,4 +149,19 @@ test("one-time pass: a dry run lists what it would close and the no-job goals ol
   expect(status(freshNoJob.id)).toBe("open");
   expect(status(held.id)).toBe("doing"); // strict apply leaves it
   expect(db().query("SELECT COUNT(*) AS c FROM owner_goals").get()).toEqual({ c: 6 });
+});
+
+test("standing: goal done closes the open job of a standing agent; job_open then opens job 2 with an empty plan", async () => {
+  const g = newGoal("a standing agent works this goal to the end"), a = await agent(g.id, ["one", "two"], true);
+  const plain = await agent(g.id, ["x"], false);
+  expect((await callJson("root", `/goals/${g.id}/done`, { reason: "done by hand" })).status).toBe(200);
+  const jobs = jobsOf(st.get(a.id)!);
+  expect(jobs).toHaveLength(1); expect(jobs[0]!.closedAt).not.toBeNull(); expect(jobs[0]!.outcome).toBe("done");
+  expect(jobsOf(st.get(plain.id)!)[0]!.closedAt).toBeNull(); // a non-standing agent is unchanged
+  expect(rt.byName(a.name)).not.toBeNull(); // the agent stays live
+  const r = await callJson("root", "/jobs", { agent: a.name, goal: "next work" });
+  expect(r.status).toBe(201);
+  const after = jobsOf(st.get(a.id)!);
+  expect(after).toHaveLength(2); expect(after[1]!.closedAt).toBeNull(); expect(after[1]!.steps).toHaveLength(0);
+  expect(after[0]!.steps).toHaveLength(2); // job 1 stays readable
 });

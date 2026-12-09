@@ -111,9 +111,11 @@ describe("ticket and GitHub links in a message", () => {
 
 describe("bare ticket keys", () => {
   const known = { ABC: SITE };
-  test("with no known address a key is never a link; one digit or a standard's name is no chip", () => {
-    for (const text of ["Filed ABC-388 for the rail.", "see (ABC-412)"]) expect(mdParse(text)).not.toContain("<a");
-    for (const text of ["[ABC-9] later", "UTF-8, SHA-256, CVE-2024-1234"]) expect(mdParse(text)).not.toContain("cx-chip");
+  test("with no known address a key is plain text: no link and no chip (G884)", () => {
+    for (const text of ["Filed ABC-388 for the rail.", "see (ABC-412)", "[ABC-9] later", "UTF-8, SHA-256, CVE-2024-1234"]) {
+      expect(mdParse(text)).not.toContain("<a");
+      expect(mdParse(text)).not.toContain("cx-chip");
+    }
   });
   test("a link to the same project in the message makes it a chip with that address", () => {
     const h = mdParse(`ABC-2 blocks ${t("ABC-1")}, XYZ-3 does not.`);
