@@ -2,6 +2,10 @@
 
 ## 0.8.17
 
+- Maintenance release.
+
+## 0.8.17
+
 **App**
 
 - Scroll bars are thin and quiet across the app. They have no track. The bar is faint and gets darker when you point at it.
