@@ -65,10 +65,18 @@ test("default hooks are seeded even when the hooks page made an empty settings f
   const { readFileSync, rmSync } = await import("node:fs");
   const h = join(ROOT, "director"); rmSync(h, { recursive: true, force: true });
   mkdirSync(join(h, ".claude"), { recursive: true }); writeFileSync(join(h, ".claude", "settings.json"), "{}\n");
-  const path = process.env.PATH; process.env.PATH = join(ROOT, "no-tools"); // a machine without python3 or jq: nothing can be added
-  try { ensureDirectorHome(ROOT); } finally { process.env.PATH = path; }
-  expect(existsSync(join(h, ".hooks-seeded"))).toBe(false); // not marked, so a later start seeds once the tools are there
-  ensureDirectorHome(ROOT);
-  const hooks = Object.keys(JSON.parse(readFileSync(join(h, ".claude", "settings.json"), "utf8")).hooks ?? {}).length;
-  if (Bun.which("python3") && Bun.which("jq")) expect(hooks).toBeGreaterThan(0); // the starter hooks need these tools
+  // Other test files in the same bun process point CLAUDE_SETTINGS_FILE and the parked-hooks folder elsewhere: pin both here.
+  const keep = { PATH: process.env.PATH, CLAUDE_SETTINGS_FILE: process.env.CLAUDE_SETTINGS_FILE, AGENTNET_HOOKS_DATA: process.env.AGENTNET_HOOKS_DATA };
+  process.env.CLAUDE_SETTINGS_FILE = join(h, ".claude", "settings.json");
+  process.env.AGENTNET_HOOKS_DATA = mkdtempSync(join(ROOT, "hooks-data-"));
+  try {
+    process.env.PATH = join(ROOT, "no-tools"); // a machine without python3 or jq: nothing can be added
+    try { ensureDirectorHome(ROOT); } finally { process.env.PATH = keep.PATH; }
+    expect(existsSync(join(h, ".hooks-seeded"))).toBe(false); // not marked, so a later start seeds once the tools are there
+    ensureDirectorHome(ROOT);
+    const hooks = Object.keys(JSON.parse(readFileSync(join(h, ".claude", "settings.json"), "utf8")).hooks ?? {}).length;
+    if (Bun.which("python3") && Bun.which("jq")) expect(hooks).toBeGreaterThan(0); // the starter hooks need these tools
+  } finally {
+    for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
 });
