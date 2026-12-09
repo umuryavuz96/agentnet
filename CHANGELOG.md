@@ -2,6 +2,10 @@
 
 ## 0.8.18
 
+- Maintenance release.
+
+## 0.8.18
+
 **Setup**
 
 - The first run is four checks: Command Line Tools, tmux, Claude Code and sign in to Claude. Then the director starts.
