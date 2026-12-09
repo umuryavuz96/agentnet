@@ -34,6 +34,17 @@ describe("stale sessions", () => {
   });
 });
 
+describe("an app install", () => {
+  test("the row says how it moves: the button is Restart all and says the conversation stays", () => {
+    const list = st.staleSessions(world(row("a", { pluginMove: "restart" }), row("boss", { pluginMove: "director" })), {});
+    expect(list.map((s) => [s.name, s.how, st.rowText(s)])).toEqual([["a", "restart", "old plugin"], ["boss", "director", "restart the director from its card"]]);
+    expect(st.reachable(list)).toBe(1);
+    expect(st.actionWords(list)).toEqual({ label: "Restart all", busy: "Restarting", text: "Restart keeps each conversation. A running turn stops, then continues." });
+    expect(st.actionWords(st.staleSessions(world(row("a")), {}))).toEqual({ label: "Reload all", busy: "Reloading" });
+    expect(st.rowText(st.staleSessions(world(row("a", { pluginMove: "restart" })), { a: { ok: true } })[0]!)).toBe("restarting, waiting for it");
+  });
+});
+
 describe("Reload all", () => {
   test("one POST to the panel route; results fill the per-session state and the toast says how it went", async () => {
     const real = globalThis.fetch, seen: string[] = [];

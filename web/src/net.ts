@@ -59,7 +59,7 @@ export interface AgentRow {
   asleepAt?: number | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
   /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
-  plugin?: string | null; pluginStale?: boolean;
+  plugin?: string | null; pluginStale?: boolean; /** How it gets the new plugin (src/net/pluginStale.ts). */ pluginMove?: "reload" | "restart" | "director" | "terminal";
   turn?: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns?: number;
   lastTool?: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
   /** The last distinct tools it finished, newest last (server fold of its stored events). */

@@ -3,7 +3,8 @@
 import type { Hono, Context } from "hono";
 import { withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
-import { answerCapabilities } from "../core/capabilities";
+import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
+import { pluginDir } from "../core/pluginDir";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig } from "./hierarchy";
@@ -12,7 +13,7 @@ import { adoptApplyRoute, adoptFacts, adoptReportRoute } from "./adopt";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { db } from "../core/db";
-import { ROOT } from "../core/config";
+import { ROOT, VERSION } from "../core/config";
 import { agentTokenFile, legacyTokenFile } from "../core/layout";
 import { assertInHome, inHome } from "../core/paths";
 import { ownsRow, ownsSession } from "./owns";
@@ -524,7 +525,12 @@ export function agentnetRoutes(api: Hono<Env>) {
     const same = (prev?.plugin ?? null) === plugin;
     touchSession(a.id, session);
     emit({ agent: a.id, type: "AgentConnected", data: { session, pid: goodPid(b.pid), ...(pane ? { pane } : {}), version: b.version ?? null, plugin, model: b.model ?? null, client: b.client ?? "claude-code" }, source: "mod", ts: now, dedup: session && same ? `hello:${a.id}:${session}:${b.pid ?? ""}:${prev?.life === "gone" ? prev.lifeSince : 0}` : undefined });
-    releaseHeld(a.id, now); flush();
+    releaseHeld(a.id, now);
+    // One notice per version change: the row now holds the new version, so the next hello is no change. Only the version
+    // this service ships, because only its manual path is known.
+    if (prev?.plugin && plugin === VERSION && prev.plugin !== plugin)
+      enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, a, `agentnet is now ${plugin} (was ${prev.plugin}). Read the manual again: ${join(pluginDir(), MANUAL_FILE)}`, "info", null, `agentnet is now ${plugin}`, now);
+    flush();
     const caps: unknown[] = Array.isArray(b.caps) ? b.caps : [];
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
