@@ -72,8 +72,10 @@ button{font-family:inherit}
 .toast-leave-active{transition:transform .26s var(--ease),opacity .26s ease}
 .toast-enter-from,.toast-leave-to{transform:translate(-50%,calc(-100% - 32px));opacity:0}
 @media(prefers-reduced-motion:reduce){.toast-enter-active,.toast-leave-active{transition:opacity .15s ease}.toast-enter-from,.toast-leave-to{transform:translateX(-50%)}}
-::-webkit-scrollbar{width:10px;height:10px}
-::-webkit-scrollbar-thumb{background:var(--track);border-radius:6px;border:2px solid var(--bg)}
+::-webkit-scrollbar{width:6px;height:6px;background:transparent}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,currentColor 14%,transparent);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,currentColor 28%,transparent)}
 /* Bento grid: 1 col at 390, 6 at 768, 12 at 1280+. Tile sizes S 3x1, M 4x2, L 6x2, W 8x2, F 12x1 (BentoCard.vue). */
 .bento{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;grid-auto-rows:minmax(96px,auto);grid-auto-flow:dense;width:100%}
 .bc{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px}

@@ -20,12 +20,13 @@ import { enqueueMessage, PANEL, resolveTo } from "./routes";
 import { flush, live } from "./store";
 import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, type Tmux } from "./windows";
 import { directorPid } from "./paneOf";
+import { autoPrompt } from "../core/autoPrompts";
 import { outOfBundle } from "../core/pluginDir";
 
 export const HANDOFF_WAIT_MS = 90_000;
 const POLL_MS = 1_000, STOP_MS = 15_000, FORCED_MS = 3_000, SETTLE_MS = 3_000;
 export const PROMPT_MARK = "agentnet restarted you fresh.";
-export const handoffPrompt = (file: string): string => `${PROMPT_MARK} Read the handoff file ${file} before anything else, then carry on the work it lists.`;
+export const handoffPrompt = (file: string): string => autoPrompt("handoff", `${PROMPT_MARK} Read the handoff file ${file} before anything else, then carry on the work it lists.`);
 
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
 /** Claude Code flags that take exactly one value, and those that take every following word. */

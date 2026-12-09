@@ -16,6 +16,7 @@ export interface FeedItem {
   /** the finished hooks of a step */ hooks?: HookRow[]; /** kind hookblock */ block?: HookBlock;
   /** an owner message that came in through a channel (Telegram) */ via?: string;
   /** the text is a server summary of the agent's words */ summarized?: boolean;
+  /** an event line: the automatic prompt behind it, folded */ body?: string; /** kind delivery: it came in while a turn ran, so it did not start one */ mid?: boolean;
   text?: string; nonce?: string; sending?: boolean; failed?: boolean; /** held by the service until the agent's turn ends: it shows in the queue above the composer, not in the chat */ held?: boolean; /** why a send failed, set by the page */ error?: string;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; msg?: number; /** what the call was given, short */ inp?: string;
   /** on a step that read an image file: the file's path, for a preview */ img?: string;
@@ -107,6 +108,35 @@ export function queuedOutcome(route: "send-now" | "cancel", code: string | undef
 export const ownerKey = (i: FeedItem) => (i.nonce ? `o:n:${i.nonce}` : `o:${i.id}`);
 const sendState = (i: FeedItem): SendState => (i.failed ? "failed" : i.sending ? "sending" : i.id.startsWith("sending:") ? "sent" : "shown");
 
+/** Agent-to-agent traffic is not the owner's conversation. A turn that an agent message started (a delivery that began a turn, not
+ *  one that came in mid-turn) folds into one muted line: its deliveries, its thinking and its tool calls, up to the first line of
+ *  the agent's own words or the next owner prompt. The agent's words stay: they may be addressed to the owner. A turn the owner
+ *  started never folds, whatever arrives in it. `folded` = the message ids the line holds (their message rows leave the chat). */
+export function foldTraffic(items: FeedItem[], msgs: Msg[], agent = ""): { items: FeedItem[]; folded: Set<number> } {
+  const out: FeedItem[] = [], folded = new Set<number>();
+  let auto = false, run: FeedItem[] = [];
+  const close = () => {
+    if (!run.length) return;
+    const ds = run.filter((r) => r.kind === "delivery"), from = run[0]!.ts, to = run[run.length - 1]!.ts;
+    const sent = msgs.filter((m) => m.from === agent && m.at >= from && m.at <= to + 1000);
+    const n = ds.length + sent.length, steps = run.filter((r) => r.kind === "step").length;
+    for (const d of ds) if (d.msg != null) folded.add(d.msg);
+    for (const m of sent) if (m.id != null) folded.add(m.id);
+    const line = (m: Msg | undefined, id: number | null | undefined, how: string) => `${how} #${id ?? "?"}${m ? ` · ${m.from} to ${m.to} · ${m.kind}${m.subject ? `: ${m.subject}` : ""}` : ""}`;
+    const body = [...ds.map((d) => line(msgs.find((m) => m.id === d.msg), d.msg, "Delivered")), ...sent.map((m) => line(m, m.id, "Sent")), steps ? `${steps} ${steps === 1 ? "step" : "steps"} of handling` : ""].filter(Boolean).join("\n");
+    out.push({ id: `traffic:${ds[0]!.id}`, kind: "event", ts: from, text: `${n} agent ${n === 1 ? "message" : "messages"}`, body });
+    run = [];
+  };
+  for (const i of items) {
+    if (i.kind === "owner") { close(); auto = false; out.push(i); continue; }
+    if (i.kind === "delivery" && !i.mid) { auto = true; run.push(i); continue; }
+    if (auto && (i.kind === "delivery" || i.kind === "step" || i.kind === "thinking") && !isWait(i)) { if (run.length) run.push(i); else out.push(i); continue; }
+    close(); out.push(i);
+  }
+  close();
+  return { items: out, folded };
+}
+
 export function buildRows(msgs: Msg[], items: FeedItem[], filter: Filter): Row[] {
   const raw: { at: number; o: number; row: Row | FeedItem }[] = [];
   let o = 0;
@@ -135,7 +165,7 @@ export function buildRows(msgs: Msg[], items: FeedItem[], filter: Filter): Row[]
     else if (i.kind === "assistant") out.push({ key: `a:${i.id}`, at: i.ts, type: "assistant", text: i.text ?? "", ...(i.summarized ? { summarized: true } : {}) });
     else if (i.kind === "hookblock") { if (i.block) out.push({ key: `h:${i.id}`, at: i.ts, type: "hookblock", block: i.block }); }
     else if (i.kind === "delivery") out.push({ key: `d:${i.id}`, at: i.ts, type: "note", text: `message #${i.msg} delivered` });
-    else out.push({ key: `e:${i.id}`, at: i.ts, type: "note", text: i.text ?? "" });
+    else out.push({ key: `e:${i.id}`, at: i.ts, type: "note", text: i.text ?? "", ...(i.body ? { body: i.body } : {}) });
   }
   flush();
   return out;

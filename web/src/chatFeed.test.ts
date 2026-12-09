@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, queueOf, queuedOutcome, settleQueued, harnessNote, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
+import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, queueOf, queuedOutcome, settleQueued, harnessNote, foldTraffic, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
 import type { Msg } from "./net";
 
 const step = (n: number, status: FeedItem["status"] = "ok"): FeedItem => ({ id: `t${n}`, ts: 1000 + n, kind: "step", title: `Step ${n}`, status });
@@ -309,5 +309,28 @@ describe("settleQueued: the page's mid-turn mark ends when the server lists the 
   });
   test("the transcript has the send: the mark ends", () => {
     expect([...settleQueued(new Set(["C"]), [], new Set(["C"]))]).toEqual([]);
+  });
+});
+
+describe("agent traffic folds", () => {
+  const it = (id: string, kind: FeedItem["kind"], ts: number, x: Partial<FeedItem> = {}): FeedItem => ({ id, kind, ts, ...x });
+  const step = (id: string, ts: number) => it(id, "step", ts, { title: "Read", status: "ok" });
+  const mixed: FeedItem[] = [
+    it("o1", "owner", 1, { text: "do it" }), step("s1", 2), it("d0", "delivery", 3, { msg: 5, mid: true }), step("s2", 4), it("a1", "assistant", 5, { text: "done" }),
+    it("d1", "delivery", 10, { msg: 7 }), step("s3", 11), it("th", "thinking", 12), it("d2", "delivery", 13, { msg: 8, mid: true }), step("s4", 14),
+    it("d3", "delivery", 20, { msg: 9 }), step("s5", 21), it("a2", "assistant", 22, { text: "Owner, one thing for you" }),
+    it("o2", "owner", 30, { text: "ok" }),
+  ];
+  test("a run of turns that agent messages started folds into one line; owner turns and answers stay", () => {
+    const { items, folded } = foldTraffic(mixed, []);
+    expect(items.map((i) => i.id)).toEqual(["o1", "s1", "d0", "s2", "a1", "traffic:d1", "a2", "o2"]);
+    expect(items.find((i) => i.id === "traffic:d1")).toMatchObject({ kind: "event", text: "3 agent messages" });
+    expect([...folded].sort()).toEqual([7, 8, 9]);
+  });
+  test("a note with a body folds open; a wait or a hook block ends the run", () => {
+    const { items } = foldTraffic([it("d", "delivery", 1, { msg: 1 }), it("h", "hookblock", 2), step("s", 3)], []);
+    expect(items.map((i) => i.id)).toEqual(["traffic:d", "h", "s"]);
+    const rows = buildRows([], [it("e", "event", 1, { text: "Session restarted", body: "x" })], "all");
+    expect(rows[0]).toMatchObject({ type: "note", text: "Session restarted", body: "x" });
   });
 });

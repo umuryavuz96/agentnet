@@ -1,8 +1,15 @@
 # Changelog
 
-## 0.8.16
+## 0.8.17
 
-- Maintenance release.
+**App**
+
+- Scroll bars are thin and quiet across the app. They have no track. The bar is faint and gets darker when you point at it.
+
+**Chat**
+
+- The automatic texts of agentnet no longer show as your own messages. These are restart, wake, handoff, boot brief, scan start, button click and design note texts. They show as a small grey line, or they stay hidden.
+- A run of messages between agents folds into one line, for example "4 agent messages".
 
 ## 0.8.16
 

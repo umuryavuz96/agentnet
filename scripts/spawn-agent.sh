@@ -220,7 +220,7 @@ print("\n".join(out))' 2>/dev/null || true)"
 fi
 
 # Boot prompt: the plan rule appended
-FIRST="You are $NAME on the agentnet (boss: $BOSS). Before your first reply, read $MANUAL whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports."
+FIRST="[agentnet:boot] You are $NAME on the agentnet (boss: $BOSS). Before your first reply, read $MANUAL whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports."
 # The goals the job serves (the service answers goal_ids; an older service sends none, then the --goal-id flag): the second line of the boot prompt
 # is the command that reads them, so the agent knows the owner's words and the earlier decisions before it reads code.
 GOAL_IDS="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(" ".join(str(n) for n in json.load(sys.stdin).get("goal_ids") or []))' 2>/dev/null || true)"
