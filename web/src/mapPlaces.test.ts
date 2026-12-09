@@ -5,7 +5,7 @@ import type { Spot } from "./mapPlaces";
 import type { Place } from "./mapLayout";
 
 (globalThis as { location?: unknown }).location ??= new URL("http://localhost/"); // ui/api.ts reads it at import
-const { bounds, dockDrop, dockLinks, dockTargets, dragAlong, handPlaces, openUnder, pushAside, shiftSaved, unlink } = await import("./mapPlaces");
+const { bounds, dockDrop, dockLinks, dockTargets, dragAlong, handPlaces, openUnder, pushAside, shiftSaved, undoPush, unlink } = await import("./mapPlaces");
 
 const p = (x: number, y: number): Place => ({ x, y, w: 320, h: 200, bus: 20, mid: 160, vx: x, vy: y });
 const layout = () => new Map([["root", p(0, 0)], ["a", p(0, 300)], ["b", p(400, 300)]]);
@@ -137,5 +137,47 @@ describe("team expand", () => {
     expect(places.get("far")!.x).toBe(2000);
     const same = new Map([["rg:t", q(0, 0)], ["rg:u", q(0, 900)]]);
     expect(pushAside(same, new Set(["rg:t"]), up, 0).size).toBe(0);
+  });
+  describe("collapse puts the pushed cards back", () => {
+    const e = (fx: number, fy: number, tx: number, ty: number, saved = false) => ({ from: { x: fx, y: fy }, to: { x: tx, y: ty }, saved });
+    const size = () => ({ w: 320, h: 200 });
+    test("a card still where the push left it goes back; one saved before goes back as a saved spot, one laid out is forgotten", () => {
+      const cur = new Map([["u", { x: 0, y: 460 }], ["v", { x: 0, y: 700 }]]);
+      const r = undoPush({ u: e(0, 300, 0, 460), v: e(0, 600, 0, 700, true) }, (k) => cur.get(k), size, []);
+      expect(r).toEqual({ u: null, v: { x: 0, y: 600 } });
+    });
+    test("a card the owner moved by hand after the push stays", () => {
+      expect(undoPush({ u: e(0, 300, 0, 460) }, () => ({ x: 900, y: 40 }), size, [])).toEqual({});
+    });
+    test("a card does not go back onto a card that now sits there", () => {
+      const r = undoPush({ u: e(0, 300, 0, 460), w: e(0, 800, 0, 900) }, (k) => (k === "u" ? { x: 0, y: 460 } : { x: 0, y: 900 }), size, [{ x: 100, y: 350, w: 320, h: 200 }]);
+      expect(r).toEqual({ w: null });
+    });
+    test("expand, collapse, expand, collapse gives the same boxes each time", () => {
+      const start = new Map([["rg:t", q(0, 0)], ["m1", q(40, 250)], ["rg:u", q(0, 300)], ["rg:v", q(0, 600)]]);
+      const boxes = (m: Map<string, Place>) => [...m].map(([id, b]) => `${id}:${b.x},${b.y}`).sort().join(" ");
+      const kids = ["rg:t", "m1"];
+      const cycle = (base: Map<string, Place>) => {
+        const m = new Map(base), before = new Map([...m].map(([id, b]) => [id, { x: b.x, y: b.y }] as const));
+        const moved = pushAside(m, new Set(kids), up, 0);
+        const notes = Object.fromEntries([...moved].map((id) => [id, { from: before.get(id)!, to: { x: m.get(id)!.x, y: m.get(id)!.y }, saved: false }]));
+        const open = boxes(m);
+        const back = undoPush(notes, (k) => ({ x: m.get(k)!.x, y: m.get(k)!.y }), size, []);
+        const c = new Map(m);
+        for (const k of Object.keys(notes)) { const s = back[k]; if (s === null) c.set(k, { ...base.get(k)! }); else if (s) c.set(k, { ...c.get(k)!, ...s }); }
+        return { open, closed: boxes(new Map([...c].filter(([id]) => !kids.includes(id)))), m: c };
+      };
+      const a = cycle(start), b = cycle(a.m);
+      expect(a.closed).toBe(boxes(new Map([...start].filter(([id]) => !kids.includes(id)))));
+      expect(b.open).toBe(a.open);
+      expect(b.closed).toBe(a.closed);
+    });
+    test("two teams: collapsing one restores only its own cards", () => {
+      const cur = new Map([["x", { x: 0, y: 460 }], ["y", { x: 0, y: 900 }]]);
+      const a = undoPush({ x: e(0, 300, 0, 460) }, (k) => cur.get(k), size, [{ x: 0, y: 900, w: 320, h: 200 }]);
+      expect(a).toEqual({ x: null });
+      const b = undoPush({ y: e(0, 700, 0, 900) }, (k) => cur.get(k), size, [{ x: 0, y: 300, w: 320, h: 200 }]);
+      expect(b).toEqual({ y: null });
+    });
   });
 });

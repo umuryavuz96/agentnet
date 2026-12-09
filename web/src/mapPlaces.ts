@@ -7,16 +7,17 @@ import { GRID } from "./mapGrid";
 
 export interface Spot { x: number; y: number }
 /** `loaded` stays false until the server answered (or failed): the map does not draw before it, so no card jumps to its place. */
-export const mapPrefs = reactive({ loaded: false, auto: true, positions: {} as Record<string, Spot> });
-type Saved = { auto: boolean; positions: Record<string, Spot> };
+export const mapPrefs = reactive({ loaded: false, auto: true, positions: {} as Record<string, Spot>, pushed: {} as Record<string, Record<string, Push>> });
+type Saved = { auto: boolean; positions: Record<string, Spot>; pushed?: Record<string, Record<string, Push>> };
 export async function loadMapPrefs() {
-  try { const p = await api<Saved>("v1/panel/map"); mapPrefs.positions = p.positions ?? {}; mapPrefs.auto = p.auto !== false; } catch { /* an old server: auto placement, nothing saved */ }
+  try { const p = await api<Saved>("v1/panel/map"); mapPrefs.positions = p.positions ?? {}; mapPrefs.pushed = p.pushed ?? {}; mapPrefs.auto = p.auto !== false; } catch { /* an old server: auto placement, nothing saved */ }
   mapPrefs.loaded = true;
 }
 /** The page changes at once; the server follows. `reset` forgets every place. */
-export function saveMapPrefs(p: { auto?: boolean; positions?: Record<string, Spot>; reset?: boolean }) {
-  if (p.reset) mapPrefs.positions = {};
-  if (p.positions) mapPrefs.positions = { ...mapPrefs.positions, ...p.positions };
+export function saveMapPrefs(p: { auto?: boolean; positions?: Record<string, Spot | null>; pushed?: Record<string, Record<string, Push> | null>; reset?: boolean }) {
+  if (p.reset) { mapPrefs.positions = {}; mapPrefs.pushed = {}; }
+  if (p.pushed) { const n = { ...mapPrefs.pushed }; for (const [t, v] of Object.entries(p.pushed)) { if (v) n[t] = v; else delete n[t]; } mapPrefs.pushed = n; }
+  if (p.positions) { const n = { ...mapPrefs.positions }; for (const [k, v] of Object.entries(p.positions)) { if (v) n[k] = v; else delete n[k]; } mapPrefs.positions = n; }
   if (p.auto !== undefined) mapPrefs.auto = p.auto;
   api("v1/panel/map", { method: "PUT", body: p }).catch((e: Error) => toast(`Map not saved: ${e.message}`));
 }
@@ -98,6 +99,26 @@ export function pushAside(places: Map<string, Place>, block: ReadonlySet<string>
     }
   }
   return moved;
+}
+/** What an opened team's push changed for one card: the spot before (`saved`: the owner had placed it there) and the spot after. */
+export interface Push { from: Spot; to: Spot; saved: boolean }
+/** Collapse: the cards a team pushed go back to the spot before the push. `cur` is where a card is now, `taken` the boxes of the
+ *  other cards. A card moved by hand since, or whose old spot is taken now, stays. Returns the spot to save for each card that goes
+ *  back, or null to forget its saved place (the layout puts it there again). */
+export function undoPush(pushed: Readonly<Record<string, Push>>, cur: (key: string) => Spot | undefined, size: (key: string) => { w: number; h: number } | undefined, taken: readonly Box[]): Record<string, Spot | null> {
+  const out: Record<string, Spot | null> = {}, fixed = [...taken], back: [string, Push, { w: number; h: number }][] = [];
+  for (const [k, e] of Object.entries(pushed)) {
+    const c = cur(k), s = size(k);
+    if (!c || !s) continue;
+    if (snap(c.x) === snap(e.to.x) && snap(c.y) === snap(e.to.y)) back.push([k, e, s]); else fixed.push({ x: c.x, y: c.y, ...s });
+  }
+  for (const [k, e, s] of back) {
+    const box = { x: e.from.x, y: e.from.y, ...s }, c = cur(k)!;
+    if (fixed.some((f) => meets(box as Place, f as Place))) { fixed.push({ x: c.x, y: c.y, ...s }); continue; }
+    out[k] = e.saved ? { x: e.from.x, y: e.from.y } : null;
+    fixed.push(box);
+  }
+  return out;
 }
 /** A team's field follows its cards once one of them was moved: the box around its name card and everyone under it. */
 export function fitFields(places: Map<string, Place>, moved: ReadonlySet<string>, bossOf: ReadonlyMap<string, string>) {

@@ -18,7 +18,7 @@ import { VueFlow, useVueFlow, getSmoothStepPath, Position, type Node } from "@vu
 import "@vue-flow/core/dist/style.css";
 import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, loadTeams, type AgentRow } from "../net";
 import { api, toast } from "../ui/api";
-import { bounds, dockDrop, dockLinks, dockTargets, dragAlong, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, openUnder, pushAside, saveMapPrefs, shiftSaved, snap, type Spot } from "../mapPlaces";
+import { bounds, dockDrop, dockLinks, dockTargets, dragAlong, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, openUnder, pushAside, saveMapPrefs, shiftSaved, snap, undoPush, type Push, type Spot } from "../mapPlaces";
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
 import { bearGlobes } from "../next/pagekit/globeHost";
@@ -455,6 +455,14 @@ function relayout(glide = false) {
   if (kept) for (const [id, p] of kept) next.set(id, p);
   else if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
   const laid = new Map(next), up = upOfTree();
+  // a team just closed: the cards its opening pushed aside go back to their spots, unless moved by hand or the spot is taken (G889)
+  const shut = folding?.startsWith("rg:") && folded.value.has(folding) ? folding : null, pushes = shut ? mapPrefs.pushed[shut] : undefined;
+  if (shut && pushes) {
+    const idOf = new Map([...next.keys()].flatMap((id) => { const k = placeKey(id); return k ? [[k, id] as const] : []; }));
+    const taken = [...next].filter(([id]) => !id.startsWith("f:") && !pushes[placeKey(id) ?? ""]).map(([id, p]) => { const s = savedOf(id); return { x: s?.x ?? p.x, y: s?.y ?? p.y, w: p.w, h: p.h }; });
+    const back = undoPush(pushes, (k) => mapPrefs.positions[k], (k) => next.get(idOf.get(k) ?? ""), taken);
+    saveMapPrefs({ positions: back, pushed: { [shut]: null } });
+  }
   const hand = handPlaces(next, target, savedOf, mapPrefs.auto, up);
   handMoved = hand.moved;
   for (const [id, p] of hand.places) next.set(id, p);
@@ -466,8 +474,12 @@ function relayout(glide = false) {
     const opened = shown.filter((id) => !target.has(id)), plain = opened.filter((id) => !savedOf(id));
     const placed = openUnder(next, laid, team, plain);
     fitFields(next, new Set(placed), up);
+    const was = new Map(next), wasSaved = new Set([...next.keys()].filter((id) => savedOf(id)));
     const pushed = pushAside(next, new Set([team, "f:" + team.slice(3), ...shown]), up);
     fitFields(next, pushed, up);
+    const notes: Record<string, Push> = {};
+    for (const id of pushed) { const k = placeKey(id), a = was.get(id), b = next.get(id); if (k && a && b) notes[k] = { from: { x: Math.round(a.x), y: Math.round(a.y) }, to: { x: snap(b.x), y: snap(b.y) }, saved: wasSaved.has(id) }; }
+    saveMapPrefs({ pushed: { [team]: Object.keys(notes).length ? notes : null } });
     const save: Record<string, Spot> = {};
     for (const id of [...opened, ...pushed]) { const k = placeKey(id), p = next.get(id); if (k && p) save[k] = { x: snap(p.x), y: snap(p.y) }; }
     for (const id of [...placed, ...pushed]) handMoved.add(id);
