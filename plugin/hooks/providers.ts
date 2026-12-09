@@ -87,21 +87,27 @@ let siteKeys: KeyMap = {};
 export const setSiteKeys = (keys: KeyMap) => { siteKeys = keys; };
 export const knownSiteKeys = (): KeyMap => siteKeys;
 const BARE_KEY = /(?<![\w/.@#-])([A-Z][A-Z0-9]{1,9})-([1-9]\d{0,6})(?![\w-]|\.\d)/g;
-export type KeyPart = string | { key: string; /** empty: the project has no known address */ href: string };
-/** A run of prose cut at its ticket keys (`ticketKeyOk`); null when it holds none. */
+export type KeyPart = string | { key: string; href: string };
+/** A run of prose cut at the keys whose project has a known address; null when it holds none. */
 export function splitKeys(text: string, map: KeyMap): KeyPart[] | null {
   const parts: KeyPart[] = [];
   let last = 0;
   for (const m of text.matchAll(BARE_KEY)) {
-    const known = Object.hasOwn(map, m[1]!);
-    if (!ticketKeyOk(m[0], known)) continue;
+    if (!Object.hasOwn(map, m[1]!)) continue; // no known address: plain text, a chip always links
     if (m.index > last) parts.push(text.slice(last, m.index));
-    parts.push({ key: m[0], href: known ? map[m[1]!]! + m[0] : "" });
+    parts.push({ key: m[0], href: map[m[1]!]! + m[0] });
     last = m.index + m[0].length;
   }
   if (!parts.length) return null;
   if (last < text.length) parts.push(text.slice(last));
   return parts;
+}
+/** What a ticket page's address teaches: the project prefix and the address a key of it is appended to; null for any other address. */
+export function keyBaseOf(href: string): { prefix: string; base: string } | null {
+  const { provider, parsed } = parseLink(href);
+  if (!provider?.tickets || parsed?.kind !== "ticket" || !href.replace(/\/$/, "").endsWith("/" + parsed.id) || !/^https:\/\//.test(href)) return null;
+  const base = href.replace(/\/$/, "").slice(0, -parsed.id.length);
+  return { prefix: parsed.id.slice(0, parsed.id.indexOf("-")), base };
 }
 /** True when a ticket marker names a ticket: a ticket provider, a key, and a written address that is that tracker's page of it. */
 export function ticketMarkOk(tracker: string, key: string, address?: string): boolean {

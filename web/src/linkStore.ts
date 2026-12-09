@@ -25,7 +25,7 @@ let sitesSaid = "";
 /** The self-hosted sites the service knows: their addresses become chips and their bare keys links. Chats draw again when
  *  they say something new. A card that came before its site was known moves to the id it is now read under. */
 export function putSites({ hosts, keys }: Sites): void {
-  if (!hosts.length) return;
+  if (!hosts.length && !Object.keys(keys).length) return;
   setSiteHosts(hosts);
   setSiteKeys(keys);
   const said = JSON.stringify([hosts, keys]);

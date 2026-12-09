@@ -103,7 +103,7 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | `@name` (exact agent name) | agent chip with its state | that agent's chat |
 | `` `src/a.ts:47` `` or a path alone on a line | file chip or file card | the file view |
 | full `https://github.com/<owner>/<repo>/pull/<n>` | PR chip with state | the pull request |
-| `:ticket[<tracker> <KEY> <https address if known>]` | ticket chip | the ticket (no link without a known address) |
+| `:ticket[<tracker> <KEY> <https address if known>]` | ticket chip | the ticket (a key with no known address stays plain text) |
 | `[ABC-123 Title](https://example.atlassian.net/browse/ABC-123)` | ticket chip | the ticket |
 | `:ref[<12-letter id> words]` | Sidekick reference chip | the work panel at that line |
 | a `ui` block (`card`, `table`, `choices` ...) | the drawn block | `choices` answers come back as the owner's next message |
