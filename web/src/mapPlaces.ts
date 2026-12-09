@@ -48,6 +48,12 @@ export function handPlaces(next: ReadonlyMap<string, Place>, now: ReadonlyMap<st
   fitFields(out, moved, bossOf);
   return { places: out, moved };
 }
+/** The cards that drag along with a team's name card (`rg:<team>`): everyone whose boss chain reaches it. Any other card has none. */
+export function dragAlong(id: string, ids: Iterable<string>, bossOf: ReadonlyMap<string, string>): string[] {
+  if (!id.startsWith("rg:")) return [];
+  const under = (c: string) => { for (let n: string | undefined = c, i = 0; n && i < 40; n = bossOf.get(n), i++) if (n === id) return true; return false; };
+  return [...ids].filter((c) => c !== id && !c.startsWith("f:") && under(c));
+}
 /** A team's field follows its cards once one of them was moved: the box around its name card and everyone under it. */
 export function fitFields(places: Map<string, Place>, moved: ReadonlySet<string>, bossOf: ReadonlyMap<string, string>) {
   const under = (id: string, top: string) => { for (let n: string | undefined = id, i = 0; n && i < 40; n = bossOf.get(n), i++) if (n === top) return true; return false; };
@@ -73,6 +79,19 @@ export function dockDrop(dock: "in" | "out", from: { name: string; boss: string 
   if (dock === "out") return on ? { agent: on, boss: from.name } : null;
   if (on) return on === from.boss ? null : { agent: from.name, boss: on };
   return from.boss ? { agent: from.name, boss: null } : null;
+}
+/** Who a pulled dock may land on, as agent names. `out` pull (from's new report): not itself, not the director, not a boss
+ *  above it (a loop), not a card that already reports to it. `in` pull (from's new boss): not itself, not its current boss,
+ *  not a card under it (a loop). Same cases dockDrop turns into a change; the rest is a no-op or a loop. */
+export function dockTargets(dock: "in" | "out", from: string, rows: readonly { name: string; boss: string | null }[], director: string | null): Set<string> {
+  const boss = new Map(rows.map((r) => [r.name, r.boss]));
+  const under = (n: string, top: string) => { for (let c: string | null | undefined = n, i = 0; c && i < 40; c = boss.get(c), i++) if (c === top) return true; return false; };
+  const ok = new Set<string>();
+  for (const { name: n } of rows) {
+    if (n === from) continue;
+    if (dock === "out" ? n !== director && !under(from, n) && boss.get(n) !== from : boss.get(from) !== n && !under(n, from)) ok.add(n);
+  }
+  return ok;
 }
 /** The one line on each dock of an agent, as the other agent's name: `in` is its boss, `out` its only report. null: no X. A
  *  dock with no line has none, and so has an out dock with several lines (the X would not say which one goes). */

@@ -5,7 +5,7 @@ import type { Spot } from "./mapPlaces";
 import type { Place } from "./mapLayout";
 
 (globalThis as { location?: unknown }).location ??= new URL("http://localhost/"); // ui/api.ts reads it at import
-const { bounds, dockDrop, dockLinks, handPlaces, unlink } = await import("./mapPlaces");
+const { bounds, dockDrop, dockLinks, dockTargets, dragAlong, handPlaces, unlink } = await import("./mapPlaces");
 
 const p = (x: number, y: number): Place => ({ x, y, w: 320, h: 200, bus: 20, mid: 160, vx: x, vy: y });
 const layout = () => new Map([["root", p(0, 0)], ["a", p(0, 300)], ["b", p(400, 300)]]);
@@ -79,5 +79,29 @@ describe("the X on a connected dock", () => {
     expect(node).toContain("Remove connection to ");
     expect(node).toContain('@click.stop="m.unlink(id, \'in\')"');
     expect(node).toContain('@click.stop="m.unlink(id, \'out\')"');
+  });
+});
+
+describe("drag along", () => {
+  const up = new Map([["lead", "rg:t"], ["m1", "lead"], ["m2", "m1"], ["other", "rg:u"]]);
+  const ids = ["rg:t", "lead", "m1", "m2", "other", "f:t", "rg:u"];
+  test("a team card takes everyone whose boss chain reaches it, not fields or other teams", () => {
+    expect(dragAlong("rg:t", ids, up)).toEqual(["lead", "m1", "m2"]);
+  });
+  test("a member card or a lone card takes nobody", () => {
+    expect(dragAlong("m1", ids, up)).toEqual([]);
+    expect(dragAlong("rg:solo", ids, up)).toEqual([]);
+  });
+});
+
+describe("dock targets", () => {
+  // root > lead > (a > a1, b); c reports to root
+  const rows = [{ name: "root", boss: null }, { name: "lead", boss: "root" }, { name: "a", boss: "lead" }, { name: "a1", boss: "a" }, { name: "b", boss: "lead" }, { name: "c", boss: "root" }];
+  const names = (s: Set<string>) => [...s].sort();
+  test("out pull: no self, no director, no boss above, no card that already reports to it", () => {
+    expect(names(dockTargets("out", "a", rows, "root"))).toEqual(["b", "c"]);
+  });
+  test("in pull: no self, no current boss, no card under it", () => {
+    expect(names(dockTargets("in", "a", rows, "root"))).toEqual(["b", "c", "root"]);
   });
 });

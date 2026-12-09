@@ -14,11 +14,11 @@
 // Lines stay still otherwise: only a real message runs a beam along them (owner, 2026-11-30).
 import gsap from "gsap";
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
-import { VueFlow, useVueFlow, type Node } from "@vue-flow/core";
+import { VueFlow, useVueFlow, getSmoothStepPath, Position, type Node } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
 import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, loadTeams, type AgentRow } from "../net";
 import { api, toast } from "../ui/api";
-import { bounds, dockDrop, dockLinks, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, saveMapPrefs, snap, type Spot } from "../mapPlaces";
+import { bounds, dockDrop, dockLinks, dockTargets, dragAlong, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, saveMapPrefs, snap, type Spot } from "../mapPlaces";
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
 import { bearGlobes } from "../next/pagekit/globeHost";
@@ -232,16 +232,30 @@ const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preven
 const keyOf = (id: string): string | null => (id === ROOT_ID() ? directorName() : id.startsWith("rg:") ? id : byId.value.get(id)?.name ?? null);
 const savedOf = (id: string): Spot | undefined => { const k = keyOf(id); return k ? mapPrefs.positions[k] : undefined; };
 let handMoved = new Set<string>();
-let drag: { id: string; key: string; x: number; y: number; from: Place; on: boolean } | null = null;
-const wire = ref<{ dock: "in" | "out"; id: string; sx: number; sy: number; x0: number; y0: number; x: number; y: number } | null>(null);
+let drag: { id: string; key: string; x: number; y: number; from: Place; on: boolean; kin: { id: string; key: string; from: Place }[] } | null = null;
+const wire = ref<{ dock: "in" | "out"; id: string; sx: number; sy: number; x0: number; y0: number; x: number; y: number; ex: number; ey: number; to: string | null; bad: boolean } | null>(null);
+let wireOk = new Set<string>();
+const SNAP = 36; // px: inside this, the line end jumps to a valid dock
 let dropEl: Element | null = null;
 const markDrop = (el: Element | null) => { if (el === dropEl) return; dropEl?.removeAttribute("data-drop"); el?.setAttribute("data-drop", ""); dropEl = el; };
 /** The agent under the pointer: a card, or a team's name card (its lead). */
+const nameOfId = (id: string) => id.startsWith("rg:") ? regionOf.value.get(id.slice(3))?.list.find((p) => p.lead)?.name : id === ROOT_ID() ? directorName() : byId.value.get(id)?.name;
 function agentAt(x: number, y: number): { name: string; el: Element } | null {
   const el = document.elementFromPoint(x, y)?.closest(".vue-flow__node"); if (!el || !host.value?.contains(el)) return null;
-  const id = el.getAttribute("data-id") ?? "";
-  const name = id.startsWith("rg:") ? regionOf.value.get(id.slice(3))?.list.find((p) => p.lead)?.name : id === ROOT_ID() ? directorName() : byId.value.get(id)?.name;
+  const name = nameOfId(el.getAttribute("data-id") ?? "");
   return name ? { name, el } : null;
+}
+/** The valid card whose far dock is nearest the pointer inside SNAP px; else the valid card under it. A card that cannot take
+ *  the drop is `bad`: letting go there does nothing (the empty map is the only place a drop removes a line). */
+function wireTarget(e: PointerEvent, w: { dock: "in" | "out"; id: string }) {
+  const far = w.dock === "out" ? "in" : "out"; let best = SNAP, snap: { el: Element; name: string; x: number; y: number } | null = null;
+  for (const el of host.value!.querySelectorAll(".vue-flow__node[data-ok]")) {
+    const d = el.querySelector(`[data-dock="${far}"]`); if (!d) continue;
+    const r = d.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, dist = Math.hypot(e.clientX - cx, e.clientY - cy);
+    const name = nameOfId(el.getAttribute("data-id") ?? ""); if (dist < best && name) { best = dist; snap = { el, name, ...local({ clientX: cx, clientY: cy }) }; }
+  }
+  const at = agentAt(e.clientX, e.clientY), ok = at && at.el.getAttribute("data-id") !== w.id && wireOk.has(at.name);
+  return { snap, el: snap?.el ?? (ok ? at!.el : null), to: snap?.name ?? (ok ? at!.name : null), bad: !snap && !!at && at.el.getAttribute("data-id") !== w.id && !ok };
 }
 function startHand(e: PointerEvent): boolean {
   if (!fine || e.button !== 0 || e.pointerType === "touch") return false;
@@ -249,12 +263,17 @@ function startHand(e: PointerEvent): boolean {
   const dock = t.closest<HTMLElement>("[data-dock]");
   if (dock) {
     const r = dock.getBoundingClientRect(), a = local({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }), p = local(e);
-    wire.value = { dock: dock.dataset.dock as "in" | "out", id, sx: p.x, sy: p.y, x0: a.x, y0: a.y, x: p.x, y: p.y };
+    const kind = dock.dataset.dock as "in" | "out";
+    wire.value = { dock: kind, id, sx: p.x, sy: p.y, x0: a.x, y0: a.y, x: p.x, y: p.y, ex: p.x, ey: p.y, to: null, bad: false };
+    wireOk = dockTargets(kind, keyOf(id) ?? "", linkRows.value, directorName());
+    host.value!.dataset.wire = kind;
+    for (const el of host.value!.querySelectorAll(".vue-flow__node")) { const i = el.getAttribute("data-id") ?? ""; if (i !== id) el.setAttribute(wireOk.has(nameOfId(i) ?? "") ? "data-ok" : "data-no", ""); }
     e.preventDefault(); clearTimeout(hoverT); hover.value = null;
   } else {
     const key = keyOf(id), from = cur.get(id);
     if (!key || !from || !t.closest(".fcard, .frg-h") || t.closest("[data-ask], [data-tray], .fkid")) return false;
-    drag = { id, key, x: e.clientX, y: e.clientY, from, on: false };
+    const kin = dragAlong(id, cur.keys(), upOfTree()).flatMap((c) => { const k = keyOf(c), f = cur.get(c); return k && f ? [{ id: c, key: k, from: f }] : []; });
+    drag = { id, key, x: e.clientX, y: e.clientY, from, on: false, kin };
   }
   window.addEventListener("pointermove", handMove, true);
   for (const k of ["pointerup", "pointercancel"] as const) window.addEventListener(k, handUp, true);
@@ -270,7 +289,7 @@ function setSpot(id: string, p: Place) {
   handMoved.add(id); frame.value++;
 }
 function handMove(e: PointerEvent) {
-  if (wire.value) { const p = local(e); if (Math.hypot(p.x - wire.value.sx, p.y - wire.value.sy) >= 5) panned = true; /* a drag, so its click removes nothing */ wire.value = { ...wire.value, x: p.x, y: p.y }; const at = agentAt(e.clientX, e.clientY); markDrop(at && at.el.getAttribute("data-id") !== wire.value.id ? at.el : null); return; }
+  if (wire.value) { const p = local(e); if (Math.hypot(p.x - wire.value.sx, p.y - wire.value.sy) >= 5) panned = true; /* a drag, so its click removes nothing */ clearTimeout(hoverT); hover.value = null; /* no card popover under a pulled line */ const t = wireTarget(e, wire.value); wire.value = { ...wire.value, x: p.x, y: p.y, ex: t.snap?.x ?? p.x, ey: t.snap?.y ?? p.y, to: t.to, bad: t.bad }; markDrop(t.el); return; }
   const d = drag; if (!d) return;
   const dx = e.clientX - d.x, dy = e.clientY - d.y;
   if (!d.on) {
@@ -280,28 +299,33 @@ function handMove(e: PointerEvent) {
   }
   const k = vf.viewport.value.zoom, x = d.from.x + dx / k, y = d.from.y + dy / k;
   setSpot(d.id, { ...d.from, x, y, vx: x + d.from.mid, vy: d.from.vy + (y - d.from.y) });
+  for (const m of d.kin) setSpot(m.id, { ...m.from, x: m.from.x + dx / k, y: m.from.y + dy / k, vx: m.from.vx + dx / k, vy: m.from.vy + dy / k });
 }
 function endHand() {
   window.removeEventListener("pointermove", handMove, true);
   for (const k of ["pointerup", "pointercancel"] as const) window.removeEventListener(k, handUp, true);
   window.removeEventListener("keydown", handKey, true);
-  drag = null; wire.value = null; markDrop(null); if (host.value) delete host.value.dataset.drag;
+  drag = null; wire.value = null; markDrop(null); if (host.value) { delete host.value.dataset.drag; delete host.value.dataset.wire; for (const el of host.value.querySelectorAll("[data-ok], [data-no]")) { el.removeAttribute("data-ok"); el.removeAttribute("data-no"); } }
   if (panned) setTimeout(() => { panned = false; }, 60);
 }
 function handUp(e: PointerEvent) {
   const w = wire.value, d = drag, cancelled = e.type === "pointercancel";
-  if (w && !cancelled) void connectBy(w, agentAt(e.clientX, e.clientY)?.name ?? null);
+  if (w && !cancelled && !w.bad) void connectBy(w, w.to);
   const now = d?.on ? cur.get(d.id) : null;
   endHand();
   if (!d || !now) return;
-  if (cancelled) setSpot(d.id, d.from);
-  else { saveMapPrefs({ positions: { [d.key]: { x: snap(now.x), y: snap(now.y) } } }); relayout(); }
+  if (cancelled) { setSpot(d.id, d.from); for (const m of d.kin) setSpot(m.id, m.from); }
+  else {
+    const positions: Record<string, Spot> = { [d.key]: { x: snap(now.x), y: snap(now.y) } };
+    for (const m of d.kin) { const c = cur.get(m.id)!; positions[m.key] = { x: snap(c.x), y: snap(c.y) }; }
+    saveMapPrefs({ positions }); relayout();
+  }
 }
 /** Escape puts the dragged card back, or drops the pulled connection. */
 function handKey(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
   e.stopPropagation(); e.preventDefault();
-  const d = drag; if (d?.on) setSpot(d.id, d.from);
+  const d = drag; if (d?.on) { setSpot(d.id, d.from); for (const m of d.kin) setSpot(m.id, m.from); }
   endHand();
 }
 async function setConnection(agent: string, boss: string | null) {
@@ -327,7 +351,9 @@ async function change(ch: { agent: string; boss: string | null }) {
     else toast(`${ch.agent} has no boss now`, was ? { label: "Undo", run: () => void setConnection(ch.agent, was).catch((e: Error) => toast(e.message)) } : null, 8000);
   } catch (e) { toast((e as Error).message); }
 }
-const wirePath = computed(() => { const w = wire.value; return w ? `M${w.x0} ${w.y0}L${w.x} ${w.y}` : ""; });
+// the same right-angled routing as a real line: out the pulled dock's side, into the far dock's side
+const wirePath = computed(() => { const w = wire.value; if (!w) return ""; const out = w.dock === "out";
+  return getSmoothStepPath({ sourceX: w.x0, sourceY: w.y0, sourcePosition: out ? Position.Bottom : Position.Left, targetX: w.ex, targetY: w.ey, targetPosition: out ? Position.Left : Position.Bottom, borderRadius: 10 })[0]; });
 const refit = () => { userView = false; release(); pinned = null; focusOn = null; relayout(true); };
 // the agent the owner just made from the map: when its card is there, the camera shows it
 watch(() => !!props.reveal && people.value.some((p) => p.name === props.reveal), (there) => { if (there) refit(); }, { flush: "post" });
@@ -823,7 +849,7 @@ provide(MAP, {
     </VueFlow>
     <div class="fshield" aria-hidden="true" />
     <!-- the connection being pulled from a dock -->
-    <svg v-if="wire" class="fwire" aria-hidden="true"><path :d="wirePath" /><circle :cx="wire.x" :cy="wire.y" r="4" /></svg>
+    <svg v-if="wire" class="fwire" aria-hidden="true"><path :d="wirePath" /><circle :cx="wire.ex" :cy="wire.ey" r="4" /></svg>
     <!-- the peek stays mounted with its last content and only its `on` class flips, so it leaves on the same frame as the rest -->
     <div v-if="shown && peek" ref="pop" :class="['fpop', { on: hover?.on }]" :style="{ left: shown.x + 'px', top: shown.y + 'px', '--ox': shown.ox }" role="tooltip" :aria-hidden="hover?.on ? undefined : 'true'" @pointerenter="popIn" @pointerleave="popOut">
       <TrailPeek :row="peek.row" />
@@ -848,6 +874,12 @@ provide(MAP, {
 .fm.wiring,.fm.wiring :deep(*){cursor:crosshair!important}
 .fm.wiring :deep(.dock){opacity:1}
 .fst :deep(.vue-flow__node[data-drop] :is(.fcard,.frg-h)){outline:2px solid var(--sel);outline-offset:3px}
+/* pulling a dock: the cards that can take it light their far dock, the others dim; the dock the line snaps to grows */
+.fst :deep(.vue-flow__node){transition:opacity .15s ease}
+.fm[data-wire] .fst :deep(.vue-flow__node[data-no]){opacity:.4}
+.fm[data-wire="out"] .fst :deep(.vue-flow__node[data-ok] .dock.in),.fm[data-wire="in"] .fst :deep(.vue-flow__node[data-ok] .dock.out){opacity:1}
+.fm[data-wire="out"] .fst :deep(.vue-flow__node[data-drop] .dock.in::after),.fm[data-wire="in"] .fst :deep(.vue-flow__node[data-drop] .dock.out::after){transform:scale(1.8)}
+@media (prefers-reduced-motion:reduce){.fst :deep(.vue-flow__node){transition:none}}
 .fwire{position:absolute;inset:0;z-index:6;width:100%;height:100%;pointer-events:none}
 .fwire path{fill:none;stroke:var(--sel);stroke-width:2;stroke-dasharray:6 4}
 .fwire circle{fill:var(--sel)}
