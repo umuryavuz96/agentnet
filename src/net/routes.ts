@@ -61,7 +61,7 @@ import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
 import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } from "./ownerContext";
 import { bossGoals, goalById, goalFor, goalNum, goalParent, goalRequired, heldGoals, heldView, ownerAsksOn, matchGoal, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
-import { closeBareTickets, goalsView, jobClosed, linkOpenedJob, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, rootReopen, stepGate, syncLinked } from "./ownerAsks";
+import { closeBareTickets, goalsView, jobClosed, linkOpenedJob, linksOf, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, rootReopen, stepGate, syncLinked } from "./ownerAsks";
 import { joinOpenedJob } from "./works/workJobs";
 import { attachShots, fillPairs } from "./works/pairs";
 import { hasNoteFields, logTrail, noteText, trailConfig, writeNote, type NoteFields } from "./trails";
@@ -346,6 +346,17 @@ export function closeGoneJob(a: AgentRow, now = Date.now()): boolean {
     flush(); scoreJob(a, job.id); jobClosed(a.id, job.id, "dropped", now); syncLinked(a.id, job.id, now);
   }
   return true;
+}
+/** Root closed goal G<n> by hand: the open job of each standing agent that works it closes as done (scored like any job), so the agent stays live with no open job and its next work opens a fresh plan. */
+export function closeStandingJobs(goal: number, now = Date.now()): number {
+  let n = 0;
+  for (const l of linksOf(goal)) {
+    const a = byName(l.agent), s = a && a.id === l.agent_id ? get(a.id) : null, job = s ? jobsOf(s).find((j) => j.id === l.job_id && j.closedAt == null) : null;
+    if (!a || !job || !isStanding(a)) continue;
+    emit({ agent: a.id, type: "JobClosed", data: { outcome: "done", reason: `G${goal} done`, job: job.id }, source: "service", ts: now });
+    flush(); scoreJob(a, job.id); jobClosed(a.id, job.id, "done", now); syncLinked(a.id, job.id, now); n++;
+  }
+  return n;
 }
 /** Write the score row of a closed job, by default the newest (a second call for the same job changes nothing). */
 function scoreJob(a: AgentRow, jobId?: number): Job | null {
@@ -861,6 +872,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
     const id = Number(String(c.req.param("id")).replace(/^G/i, "")), reason = String((await body(c)).reason ?? "");
     const out = c.req.param("op") === "done" ? rootDone(id, reason) : rootDrop(id, reason);
+    if (!("error" in out) && c.req.param("op") === "done") closeStandingJobs(out.id);
     return "error" in out ? ownerErr(c, out) : c.json({ goal: out.id, status: out.status });
   });
   r.post("/goals/:id/reopen", async (c: Ctx) => { // `agentnet goal reopen G<n> ["<why>"]`
