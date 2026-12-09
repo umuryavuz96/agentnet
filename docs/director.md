@@ -13,7 +13,7 @@ The quickest way is `bin/agentnet init` (add `--start` to run it in tmux), or th
 
 ```sh
 bin/agentnet serve                     # terminal 1
-cd ~/my-project && claude              # terminal 2: this session is the director
+cd "$AGENTNET_HOME/director" && claude    # terminal 2: this session is the director (connect your repos with Connect repo)
 ```
 
 The root agent has the extra tools `spawn`, `despawn`, `list_agents`, `get_status` and `grade`. See the README for how a session becomes root.
@@ -91,39 +91,27 @@ For `route=team` the director follows [rules/council-teams.md](rules/council-tea
 
 Rules for model choice are in [rules/model-routing.md](rules/model-routing.md). Point `AGENTNET_RULES_DIR` at your own copy to change them.
 
-## Adopt an existing workspace
+## The director's folder and connected repos
 
-If your project folder already has Claude Code instructions, hooks or per-repo agents, pick **Adopt my workspace** in the first-run window (step 2). Two coordination systems on the same agents would clash, so adopting is a clean switch with a preview, a backup and an undo. **Clean** is the other choice: the director gets its own home folder and your project is attached with `--add-dir`. Nothing in the project is read or changed.
+The director always runs from its own folder: `$AGENTNET_HOME/director`. You do not choose it. agentnet does not run the director in your home folder or in a repo.
 
-How adopt works:
+- **Hooks.** On the first start, agentnet writes its default hooks to `$AGENTNET_HOME/director/.claude/settings.json`. It writes nothing to your `~/.claude`, and it copies none of your hooks or plugins. The plugin loads for each launch with `--plugin-dir`.
+- **Your login.** The director and every agent run through your own `claude` command with your own login. The director does not start until `claude auth status` says you are signed in. The first-run window says what to do, and the Start button follows the server.
+- **Your `~/.env`.** The server runs with its working folder set to `$AGENTNET_HOME`, and Bun's `.env` autoload is off (`bun --no-env-file`). Keys in your `~/.env` do not reach the server.
+- **Handoff.** The director writes its handoff file to `$AGENTNET_HOME/director/handoff`, a folder it can read.
 
-1. **Scan.** The collector gathers signals (hooks, MCP servers, instruction lines, running agent panes, repo agent definitions). It never recognises tools by name and never reads `.env`, keys or tokens. The director reads the evidence in a read-only session: the plugin denies every tool except reading files inside the workspace and the two scan tools. **Basic scan** makes no model call.
-2. **Review.** The findings show as cards. You choose per card: switch off a second message system, add repo agents as workspace souls, replace identity lines, or keep as is. Things only you can do (stop a tmux session, unload a launchd job) show as commands to copy. agentnet never runs them.
-3. **Preview.** The plan lists every file with a real diff and every file it creates. The plan id is bound to Apply: if a file changed since the preview, Apply answers 409 and you preview again.
-4. **Apply.** Everything touched is backed up first under `$AGENTNET_HOME/adopt/<runId>/`, then changed, then the scan session stops and the real director starts. If a step fails, the run rolls itself back.
-5. **Undo.** Rollback restores the backups. A file you edited after Apply is kept and reported unless you force it. Rollback also removes the workspace souls the run created.
+### Connect a repo
 
-The director starts in your workspace in adopt mode. Your `CLAUDE.md` and rules still load. agentnet appends a precedence block (`assets/director/precedence-adopt.md`): the director is `root`, coordination goes through agentnet only, and repo rules still win on project matters.
+Use **Connect repo** in the first-run window, or on the map header. Give the folder of one git repo. The home folder and a folder that is not a git repo are refused with a plain error.
 
-Which `CLAUDE.md` files load, checked on Claude Code 2.1.322 with `claude -p` and marker lines:
+- The repo shows on the map as a team. The director leads it.
+- A job agent for that repo starts in its own git worktree: `$AGENTNET_HOME/worktrees/<repo>/<agent>`, on branch `work/G<n>` (or `work/<agent>`).
+- A standing agent has a fixed folder: `$AGENTNET_HOME/agents/<agent>/work`, on branch `standing/<agent>`. It stays there between jobs.
+- API: `GET /v1/panel/repos`, and `POST /v1/panel/repos` with `{"path": "..."}` to connect or `{"remove": "<id>"}` to disconnect.
 
-| Launch mode | Working folder | Workspace `CLAUDE.md` | Project `CLAUDE.md` |
-|---|---|---|---|
-| adopt, scan | the workspace | loads | loads if it is the workspace folder |
-| clean | `$AGENTNET_HOME/director` | not loaded | not loaded (`--add-dir` does not load it) |
+### Adopt is switched off
 
-`--add-dir` loads the added folder's `CLAUDE.md` only when `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` is set. Keep it unset for the clean director.
-
-### Workspace souls
-
-A repo's own agent definition (`.claude/agents/<name>.md`), or a stub that points at its `CLAUDE.md`, becomes a soul `ws/<name>` in `$AGENTNET_HOME/workspace/` (`catalog.json`, `roles.json`, `souls/<name>.md`). The shipped arsenal is never written. Spawning with role `<name>` (for example `agentnet spawn --role ios`) starts the agent in that repo with that soul. An explicit `--soul` or `--project` still wins. A name that is also a built-in role gets a soul but no role mapping. Souls are copies: the source file is read once and its sha stored.
-
-### Where it lives
-
-- State: `$AGENTNET_HOME/adopt/state.json`. Runs: `$AGENTNET_HOME/adopt/<runId>/` (`manifest.json`, `backup/`, folders 0700, files 0600, kept for the last 5 runs).
-- Panel API (root only for writes): `GET /v1/panel/adopt`, `POST /v1/panel/adopt/scan|cancel|plan|apply|rollback|clean`. Agent API (root token, scan phase only): `adopt_facts`, `adopt_report`. See [api.md](api.md).
-- CLI: `agentnet adopt scan --dir D [--static]` (`--static` skips the model and reads the files only), `adopt plan --scan ID [--accept all|recommended]` (prints the diffs; `recommended` skips high-risk findings), `adopt apply --plan ID [--confirm-global]`, `adopt rollback [RUN] [--force]`, `adopt runs`. The first three need the server running. `rollback` and `runs` read the backup folder directly, so they work with the server down. Rollback keeps files you edited after the apply unless you pass `--force`.
-- Not done in v1: stopping other systems' tmux, launchd or cron jobs; migrating old messages; keeping souls in sync with their source files.
+The old Adopt flow (scan, plan, apply) is not part of the first run or of the launch modes. Its code stays behind `AGENTNET_ADOPT=on` and is not supported. The director refuses `adopt` and `scan` launch modes.
 
 ## Requirements
 

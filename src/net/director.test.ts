@@ -35,7 +35,6 @@ describe("director setup", () => {
     const run = (c: string, a: string[]) => { calls.push([c, ...a]); return { status: 0 }; };
     expect(startDirector(d, run, { ...all, tmux: false }, () => false).code).toBe("no-tmux");
     expect(startDirector(d, run, { ...all, claude: false }, () => false).code).toBe("no-claude");
-    expect(startDirector("nope", run, all, () => false).code).toBe("bad-dir");
     expect(startDirector(d, run, all, () => true).code).toBe("running");
     expect(calls.length).toBe(0);
     const r = startDirector(d, run, all, () => false);
@@ -50,7 +49,7 @@ describe("director setup", () => {
     process.env.AGENTNET_NO_DIRECTOR_START = "1";
     try {
       expect(startDirector(d, (c, a) => { calls.push([c, ...a]); return { status: 0 }; }, all, () => false)).toMatchObject({ ok: true, session: SESSION });
-      expect(startDirector("nope", () => ({ status: 0 }), all, () => false).code).toBe("bad-dir");
+      expect(startDirector("nope", () => ({ status: 0 }), all, () => false)).toMatchObject({ ok: true }); // the folder argument is ignored: the director runs in its home
     } finally { delete process.env.AGENTNET_NO_DIRECTOR_START; }
     expect(calls.length).toBe(0);
   });
@@ -189,20 +188,22 @@ describe("director modes", () => {
     const run = (_c: string, a: string[]) => { calls.push(a); return { status: 0 }; };
     expect(startDirector(w, run, all, () => false, { mode: "clean", root }).ok).toBe(true);
     expect(calls[0]![5]).toBe(join(root, "director"));
-    expect(calls[0]![8]).toContain(`--add-dir '${w}'`);
+    expect(calls[0]![8]).not.toContain("--add-dir"); // no picked folder: a connected repo is worked on in its own worktree
     expect(existsSync(join(root, "run", "souls", "agentnet-director.md"))).toBe(true);
+    expect(startDirector(w, run, all, () => false, { mode: "adopt", root })).toMatchObject({ ok: false, code: "failed" }); // adopt and scan no longer launch
+    expect(startDirector(w, run, all, () => false, { mode: "scan", root }).ok).toBe(false);
     calls.length = 0;
-    startDirector(w, run, all, () => false, { mode: "adopt", root });
-    expect(calls[0]![5]).toBe(w);
+    startDirector(w, run, all, () => false, { root }); // no mode = the same home start
+    expect(calls[0]![5]).toBe(join(root, "director"));
   });
-  test("clean mode trusts the folder the owner picked, not only the director's home", () => {
+  test("the director start trusts its home folder and ignores a picked one", () => {
     const root = mkdtempSync(join(tmpdir(), "dirtrust-")), w = mkdtempSync(join(tmpdir(), "picked-")), cfgDir = mkdtempSync(join(tmpdir(), "cc-"));
     const was = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = cfgDir;
     try {
       writeFileSync(join(cfgDir, ".claude.json"), "{}");
       expect(startDirector(w, () => ({ status: 0 }), all, () => false, { mode: "clean", root }).ok).toBe(true);
       const j = JSON.parse(readFileSync(join(cfgDir, ".claude.json"), "utf8")) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> };
-      expect(j.projects?.[w]?.hasTrustDialogAccepted).toBe(true);
+      expect(j.projects?.[w]).toBeUndefined();
       expect(j.projects?.[join(root, "director")]?.hasTrustDialogAccepted).toBe(true);
     } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
   });

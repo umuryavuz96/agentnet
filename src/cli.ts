@@ -16,7 +16,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   serve                     run the server in the foreground
   spawn | join | pick-model | pick-soul | bg   run the matching script (see scripts/)
   council <project> <team> "<job>" "<name=angle,...>" "<roles>" [--go] [--ask T]   plan a council team (spawn it with --go)
-  install-hooks [--write] [--target <file>]   print the triage hook snippet; --write merges it into $AGENTNET_HOME/claude/base/settings.json (backup first)
+  install-hooks [--write] [--target <file>]   print the triage hook snippet; --write merges it into the settings file the Hooks page uses (the director folder's, $AGENTNET_HOME/director/.claude/settings.json; backup first)
   plan-spawn --job TEXT [--project DIR] [--role R] ...   where a new agent would land (name, boss, team, model, soul); changes nothing
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
@@ -341,8 +341,8 @@ async function installHooks(args: string[]): Promise<number> {
   }
   // agentnet's own base settings in its home; --target must be inside the home; CLAUDE_SETTINGS_FILE is the owner's choice
   const target = flag(args, "--target");
-  const { allowOwnerPath, assertInHome } = await import("./core/paths"); // lazy: the other commands do not load the server config
-  const file = target ? resolve(tilde(target)) : allowOwnerPath("CLAUDE_SETTINGS_FILE") ?? join(ROOT, "claude", "base", "settings.json");
+  const { assertInHome } = await import("./core/paths"), { SETTINGS } = await import("./net/hooks"); // lazy: the other commands do not load the server config
+  const file = target ? resolve(tilde(target)) : SETTINGS();
   try { assertInHome(file, "install-hooks", ROOT); } catch (e) { console.error((e as Error).message); return 1; }
   let cur: Record<string, any> = {};
   if (existsSync(file)) {

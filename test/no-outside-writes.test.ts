@@ -40,7 +40,7 @@ test("Hooks page, install-hooks --write and adopt apply leave HOME byte-identica
 
   const cli = await run(["run", "src/cli.ts", "install-hooks", "--write"]);
   expect(cli.code).toBe(0);
-  const base = join(AN, "claude", "base", "settings.json");
+  const base = join(AN, "director", ".claude", "settings.json"); // the director folder holds the default settings
   expect(cli.out).toContain(base);
   const refused = await run(["run", "src/cli.ts", "install-hooks", "--write", "--target", join(HOME, ".claude", "settings.json")]);
   expect(refused.code).toBe(1);
@@ -59,10 +59,11 @@ test("Hooks page, install-hooks --write and adopt apply leave HOME byte-identica
 
   expect(snapshot(HOME)).toEqual(before);
   // the writes landed in agentnet's own base settings instead
-  const s = JSON.parse(readFileSync(base, "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+  const own = join(AN, "director", ".claude", "settings.json"); // the default settings file is the director folder's own
+  const s = JSON.parse(readFileSync(own, "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
   const cmds = Object.values(s.hooks).flat().flatMap((g) => g.hooks.map((h) => h.command));
   expect(cmds.length).toBeGreaterThan(r.added);
   expect(cmds.some((c) => c.includes("triage.py"))).toBe(true);
-  expect(statSync(base).mode & 0o777).toBe(0o600);
-  expect(statSync(join(AN, "claude", "base")).mode & 0o777).toBe(0o700);
+  expect(statSync(own).mode & 0o777).toBe(0o600);
+  expect(statSync(join(AN, "director", ".claude")).mode & 0o777).toBe(0o700);
 }, 60_000);

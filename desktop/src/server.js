@@ -90,12 +90,15 @@ function bundledServer(resources = process.resourcesPath) {
  *  a checkout above the app. */
 function startCommand({ env, appDir, packaged, bundled = packaged ? bundledServer() : null }) {
   const bun = onPath("bun", env.PATH);
-  const fromRepo = (dir) => (dir && bun ? { cmd: bun, args: ["run", "src/server.ts"], cwd: dir } : null);
+  // The server runs in its own data folder, never the user's home: Bun loads a .env from its cwd, so a home cwd put every secret of the user's ~/.env in the server env (9 Dec first install).
+  // A checkout runs by absolute path with the .env autoload off.
+  const cwd = dataHome(env);
+  const fromRepo = (dir) => (dir && bun ? { cmd: bun, args: ["--no-env-file", "run", path.join(dir, "src", "server.ts")], cwd } : null);
   if (env.AGENTNET_REPO) return isRepo(env.AGENTNET_REPO) ? fromRepo(env.AGENTNET_REPO) : null;
   if (!packaged) { const own = fromRepo(repoAbove(appDir)); if (own) return own; }
-  if (bundled) return { cmd: bundled, args: ["serve"], cwd: os.homedir() };
+  if (bundled) return { cmd: bundled, args: ["serve"], cwd };
   const cli = onPath("agentnet", env.PATH);
-  if (cli) return { cmd: cli, args: ["serve"], cwd: os.homedir() };
+  if (cli) return { cmd: cli, args: ["serve"], cwd };
   return fromRepo(repoAbove(appDir));
 }
 

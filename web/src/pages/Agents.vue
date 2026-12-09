@@ -17,9 +17,9 @@ import AgentnetTeamForm from "../components/AgentnetTeamForm.vue";
 import MapCreate from "../components/MapCreate.vue";
 import MapSettings from "../components/MapSettings.vue";
 import AnButton from "../next/ui/AnButton.vue";
-import AgentnetDirectorSetup from "../components/AgentnetDirectorSetup.vue";
 import SetupModal from "../next/setup/SetupModal.vue";
-import { closeSetup, openSetup } from "../next/setup/useSetup";
+import RepoSheet from "../next/setup/RepoSheet.vue";
+import { openSetup } from "../next/setup/useSetup";
 import CheckSheet from "../components/CheckSheet.vue";
 import TriageTip from "../components/TriageTip.vue";
 import RestartSheet from "../next/agents/RestartSheet.vue";
@@ -90,12 +90,11 @@ function deepLink() {
 deepLink();
 watch(count, deepLink);
 watch(() => route.value, () => { applied = ""; deepLink(); });
-const setup = ref(/[?&]setup=1/.test(location.hash)), triageSheet = ref(false), tipN = ref(0), tipInset = ref(0);
-// A first run gets the checklist over the map (next/setup); "?setup=1" asks for the old sheet, so the checklist stays shut.
-if (setup.value) closeSetup(true);
+const repoSheet = ref(false), triageSheet = ref(false), tipN = ref(0), tipInset = ref(0);
+// A first run gets the checklist over the map (next/setup). The old guided sheet (adopt, import) is off: the director always runs in its own folder.
 const rootLive = computed(() => rootRow.value?.life === "live");
-/** No director yet: the checklist; the old sheet where the server refuses it (another machine). */
-async function setUp() { if (!(await openSetup())) setup.value = true; }
+/** No director yet: the checklist. */
+async function setUp() { if (!(await openSetup())) toast("Could not open the setup. Is agentnet running on this machine?"); }
 const triageAdded = (_r: unknown, name: string) => { toast(`${name} added`); tipN.value++; };
 /** The tab the agent panel opens on when it is opened from a team's Plans tab; any other way in starts on Now. */
 const startTab = ref<"trail" | undefined>();
@@ -235,7 +234,7 @@ async function startRoot(resume = true) {
     const r = await api<{ resumed?: boolean }>("v1/panel/director/start", { method: "POST", body: { restart: true, resume } });
     rootStopped.value = false;
     toast(!resume ? "Started a new conversation" : r.resumed ? "Resumed the last conversation" : "Started a new conversation (the old one was not found)"); await win("/agents/root/open", "Opening the director in Terminal on the server Mac");
-  } catch (e) { setup.value = true; toast((e as Error).message || "Could not start the director"); } // no tmux or claude: the setup sheet explains and gives the command
+  } catch (e) { toast((e as Error).message || "Could not start the director"); void openSetup(); } // no tmux, claude or login: the setup window explains
 }
 async function moveRoot() {
   moving.value = true;
@@ -270,6 +269,7 @@ const TIP = "Terminal windows on the server Mac";
         <span class="ca"><AnButton small icon="plus" aria-label="Create agent" aria-haspopup="dialog" @click="newAgent = true"><span class="sl">Create agent</span></AnButton></span>
         <MapSettings />
       </template>
+      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
       <button type="button" class="btn sm ghost nt" aria-label="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
       <button type="button" class="btn sm ghost cl" aria-label="Close all windows" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
         <Icon name="x" :size="15" /><span class="sl">Close all windows</span>
@@ -327,8 +327,8 @@ const TIP = "Terminal windows on the server Mac";
           <div class="mv-b"><button type="button" class="btn sm ghost" :disabled="moving" @click="moveAsk = false">Cancel</button>
             <button type="button" class="btn sm" :disabled="moving" @click="moveRoot">{{ moving ? "Moving…" : "Move director" }}</button></div>
         </div></dialog></Teleport>
-      <Teleport to="body"><AgentnetDirectorSetup v-if="setup" @close="setup = false" /></Teleport>
       <SetupModal :root-live="rootLive" @started="mode = 'map'" />
+      <RepoSheet :open="repoSheet" mac @close="repoSheet = false" />
       <RestartSheet />
       <StopSheet />
       <Teleport to="body"><MapCreate v-if="newAgent" @close="newAgent = false" @created="made = $event" /></Teleport>

@@ -2406,6 +2406,34 @@ paths:
           description: No folder dialog here (no GUI, no zenity, or no permission)
         "500":
           description: The dialog failed
+  /v1/panel/repos:
+    get:
+      summary: panel the connected repos (each one is a repo team on the map); owner only
+      responses:
+        "200":
+          description: "OK: {repos: [{id, path, name, team, connectedAt}]}"
+    post:
+      summary: panel connect a git repo (body {path}) or disconnect one (body {remove: id}); owner only. The home folder and agentnet's data folder are refused
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                remove:
+                  type: string
+      responses:
+        "200":
+          description: Already connected, or disconnected
+        "201":
+          description: Connected; the repo team is on the map
+        "400":
+          description: Not a git repo, the home folder, or a bad path
+        "404":
+          description: No such connected repo (remove)
   /v1/panel/setup:
     get:
       summary: panel first-run checklist of this machine (read-only checks); owner only. From another machine (or through a proxy) the answer is 200 {available:false}, never a 403
