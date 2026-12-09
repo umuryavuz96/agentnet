@@ -18,7 +18,7 @@ import { VueFlow, useVueFlow, getSmoothStepPath, Position, type Node } from "@vu
 import "@vue-flow/core/dist/style.css";
 import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, loadTeams, type AgentRow } from "../net";
 import { api, toast } from "../ui/api";
-import { bounds, dockDrop, dockLinks, dockTargets, dragAlong, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, saveMapPrefs, snap, type Spot } from "../mapPlaces";
+import { bounds, dockDrop, dockLinks, dockTargets, dragAlong, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, openUnder, pushAside, saveMapPrefs, shiftSaved, snap, type Spot } from "../mapPlaces";
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
 import { bearGlobes } from "../next/pagekit/globeHost";
@@ -230,7 +230,9 @@ const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preven
 // ---------- by hand: drag a card to a place of its own, or pull a dock to another card to change who reports to whom ----------
 /** The key a node's place is saved under: an agent's name, a team's name card. Fields and quiet folds have none. */
 const keyOf = (id: string): string | null => (id === ROOT_ID() ? directorName() : id.startsWith("rg:") ? id : byId.value.get(id)?.name ?? null);
-const savedOf = (id: string): Spot | undefined => { const k = keyOf(id); return k ? mapPrefs.positions[k] : undefined; };
+/** The key a card's place is saved under: its agent, or for a quiet fold its own id, so a fold opened under a team stays there. */
+const placeKey = (id: string): string | null => keyOf(id) ?? (id.startsWith("q:") ? id : null);
+const savedOf = (id: string): Spot | undefined => { const k = placeKey(id); return k ? mapPrefs.positions[k] : undefined; };
 let handMoved = new Set<string>();
 let drag: { id: string; key: string; x: number; y: number; from: Place; on: boolean; kin: { id: string; key: string; from: Place }[] } | null = null;
 const wire = ref<{ dock: "in" | "out"; id: string; sx: number; sy: number; x0: number; y0: number; x: number; y: number; ex: number; ey: number; to: string | null; bad: boolean } | null>(null);
@@ -318,6 +320,8 @@ function handUp(e: PointerEvent) {
   else {
     const positions: Record<string, Spot> = { [d.key]: { x: snap(now.x), y: snap(now.y) } };
     for (const m of d.kin) { const c = cur.get(m.id)!; positions[m.key] = { x: snap(c.x), y: snap(c.y) }; }
+    // a folded team's hidden members keep their offset from the name card: their saved spots move with it
+    if (d.id.startsWith("rg:")) Object.assign(positions, shiftSaved(mapPrefs.positions, (regionOf.value.get(d.id.slice(3))?.list ?? []).filter((q) => !cur.has(q.id)).flatMap((q) => [q.name, "q:" + q.name]).concat("q:" + d.id.slice(3)), snap(now.x) - snap(d.from.x), snap(now.y) - snap(d.from.y)));
     saveMapPrefs({ positions }); relayout();
   }
 }
@@ -450,9 +454,25 @@ function relayout(glide = false) {
   const pin = held ? ROOT_ID() : pinned?.id; // a held map keeps its camera too
   if (kept) for (const [id, p] of kept) next.set(id, p);
   else if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
-  const hand = handPlaces(next, target, savedOf, mapPrefs.auto, upOfTree());
+  const laid = new Map(next), up = upOfTree();
+  const hand = handPlaces(next, target, savedOf, mapPrefs.auto, up);
   handMoved = hand.moved;
   for (const [id, p] of hand.places) next.set(id, p);
+  // a team just opened: its members come back at their offset from the name card, then cards in the way move aside, saved (G887)
+  const team = folding?.startsWith("rg:") && !folded.value.has(folding) ? folding : null;
+  if (team && next.has(team)) {
+    const underTeam = (id: string) => { for (let n: string | undefined = id, i = 0; n && i < 40; n = up.get(n), i++) if (n === team) return true; return false; };
+    const shown = [...next.keys()].filter((id) => id !== team && !id.startsWith("f:") && underTeam(id));
+    const opened = shown.filter((id) => !target.has(id)), plain = opened.filter((id) => !savedOf(id));
+    const placed = openUnder(next, laid, team, plain);
+    fitFields(next, new Set(placed), up);
+    const pushed = pushAside(next, new Set([team, "f:" + team.slice(3), ...shown]), up);
+    fitFields(next, pushed, up);
+    const save: Record<string, Spot> = {};
+    for (const id of [...opened, ...pushed]) { const k = placeKey(id), p = next.get(id); if (k && p) save[k] = { x: snap(p.x), y: snap(p.y) }; }
+    for (const id of [...placed, ...pushed]) handMoved.add(id);
+    if (Object.keys(save).length) saveMapPrefs({ positions: save });
+  }
   // auto placement off: what the map placed now is the card's own place from here on
   if (!mapPrefs.auto) {
     const fresh: Record<string, Spot> = {};
