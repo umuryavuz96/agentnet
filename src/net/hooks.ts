@@ -389,7 +389,7 @@ export function installSet(input: { ids?: unknown; dryRun?: unknown }): { added:
   for (const id of ids) {
     const t = all.find((x) => x.id === id);
     if (!t) throw new HookInputError(`unknown template: ${id}`, 404);
-    const hid = hookId(t.event, t.matcher, t.command), missing = t.requirements.filter((r) => !Bun.which(r));
+    const hid = hookId(t.event, t.matcher, t.command), missing = t.requirements.filter((r) => !Bun.which(r, { PATH: process.env.PATH ?? "" }));
     if (live.has(hid)) { skipped.push({ id, reason: "already installed" }); continue; }
     if (parked.has(hid)) { skipped.push({ id, reason: "installed, switched off" }); continue; }
     if (missing.length) { skipped.push({ id, reason: `needs ${missing.join(", ")}` }); continue; }

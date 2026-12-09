@@ -108,7 +108,7 @@ export function ensureDirectorHome(root = ROOT): string {
   // Seed the default hooks once. The hooks page can create an empty settings file first, so a marker tells "seeded" from "file exists".
   const seeded = join(h, ".hooks-seeded");
   if (!existsSync(seeded) && root === ROOT) {
-    try { const r = installSet({}); if (r.backup) unlinkSync(join(h, ".claude", r.backup)); writeFileSync(seeded, "1\n"); } catch (e) { logEvent("warn", "default hooks not written", { error: (e as Error).message }); } // the hooks page writes to this file (hooks.ts SETTINGS)
+    try { const r = installSet({}); if (r.backup) unlinkSync(join(h, ".claude", r.backup)); if (!r.skipped.some((x) => x.reason.startsWith("needs "))) writeFileSync(seeded, "1\n"); } catch (e) { logEvent("warn", "default hooks not written", { error: (e as Error).message }); } // the hooks page writes to this file (hooks.ts SETTINGS)
   }
   return h;
 }
