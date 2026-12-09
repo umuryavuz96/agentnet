@@ -107,6 +107,17 @@ Use **Connect repo** in the first-run window, or on the map header. Give the fol
 - The repo shows on the map as a team. The director leads it.
 - A job agent for that repo starts in its own git worktree: `$AGENTNET_HOME/worktrees/<repo>/<agent>`, on branch `work/G<n>` (or `work/<agent>`).
 - A standing agent has a fixed folder: `$AGENTNET_HOME/agents/<agent>/work`, on branch `standing/<agent>`. It stays there between jobs.
+
+#### The order at spawn
+
+The first question is "standing or job?". One check answers it (`standingAtSpawn`): the `standing` flag, a standing role, or a standing team that holds the name. Spawn and `createAgent` use the same check.
+
+1. The director gives work. Does a live standing agent of that name exist (running or asleep)? Yes: the work opens as a new job on it (`job_open`), and the message wakes it. No new agent starts.
+2. No: the new agent is standing or a job agent.
+   - **Standing:** it always gets its fixed folder, whatever `edits_code` says. In a connected repo: the worktree `agents/<agent>/work` on branch `standing/<agent>`. Outside a repo: the project folder itself (a copy would hide its edits from you). With no project: a plain folder `agents/<agent>/work`.
+   - **Job:** copy of a sibling that edits code, else (free memory, edits code) a connected repo gives its own worktree, else the project folder.
+
+Standing agents that already run keep their folders. Their next start finds the same folder.
 - API: `GET /v1/panel/repos`, and `POST /v1/panel/repos` with `{"path": "..."}` to connect or `{"remove": "<id>"}` to disconnect.
 
 ### Adopt is switched off

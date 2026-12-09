@@ -1,7 +1,7 @@
 // Connected repos (G901). The user connects a git repo; it shows on the map as a repo team, led by the director.
 // A job agent the director spawns for that repo runs in its own git worktree of it; a standing agent runs in one fixed worktree
 // in its own folder (agents/<name>/work). The repo is never edited by agentnet itself and nothing of the user's ~/.claude is read or written.
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { Hono } from "hono";
@@ -91,6 +91,17 @@ export function repoWorktree(agent: string, project: string | null | undefined, 
   const branch = freeBranch(git, repo.path, [...(goalId ? [`work/G${goalId}`] : []), `work/${agent}`]);
   if (git(["worktree", "add", path, "-b", branch], repo.path) == null) throw new Error(`git worktree add ${path} -b ${branch} failed in ${repo.path}`);
   return { path, branch, repo };
+}
+
+/** The fixed folder of a standing agent (G903), whatever its project is. In a connected repo: its worktree agents/<name>/work (repoWorktree).
+ *  Outside one: the project folder itself, so its edits land in the user's project and a copy never hides them; with no project: a plain folder agents/<name>/work.
+ *  The same answer on every start. */
+export function standingFolder(agent: string, project: string | null | undefined, goalId: number | null, git: Git = gitRun, root: string = ROOT): { path: string; branch: string | null; repo: Repo | null } {
+  const rw = repoWorktree(agent, project, true, goalId, git, root);
+  if (rw) return rw;
+  if (project) return { path: project, branch: null, repo: null };
+  const path = join(root, "agents", agent, "work"); mkdirSync(path, { recursive: true });
+  return { path, branch: null, repo: null };
 }
 
 /** The agent joins the repo team of its project's repo (the map shows it inside). A no-op for a project in no connected repo. */
