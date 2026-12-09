@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.16
+
+**Agents map**
+
+- Drag a team card and its members move with it.
+- An idle agent shows a pause icon in the state ring of its card. A sleeping agent shows a moon.
+- When you pull a dock, the valid docks light up and the others dim. The line snaps to a dock and draws as a curve.
+- When you expand a team, its members open under the team card at their last place. The other cards move aside.
+- When you collapse the team, the cards that moved aside go back.
+
+**Chat**
+
+- A ticket key with no known address stays plain text. It no longer shows a chip that leads nowhere.
+- The app learns the address of each project from the ticket links it has seen. Bare keys then link in every chat.
+
+**Leads**
+
+- When a lead cannot spawn a type, the refusal lists the types it may spawn.
+- A product lead may spawn any member type and any brain file in the brains folder.
+
+**Standing agents**
+
+- When a goal is done, the job of a standing agent closes. The next goal starts with an empty plan.
+
 ## 0.8.15
 
 **Comments on files**
