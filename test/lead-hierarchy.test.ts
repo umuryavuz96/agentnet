@@ -88,12 +88,34 @@ describe("the spawn matrix (hierarchy doc section 10)", () => {
   });
 });
 
+describe("a lead's refusal names the types it may spawn (G885)", () => {
+  const h = () => hi.hierarchyConfig(), pl = { kind: "lead", type: "product-lead", holdsWork: true } as const;
+  test("unknown type: lists member and sub-team lead types and the <type>-<n> naming", () => {
+    const v = hi.spawnRule(h(), pl, "ios-sim");
+    expect(v.ok).toBe(false);
+    expect(v.rule).toContain("unknown type ios-sim; as product-lead you may spawn: ");
+    expect(v.rule).toContain("ios-dev"); expect(v.rule).toContain("web-dev"); expect(v.rule).toContain("ios-lead");
+    expect(v.rule).toContain("<type>-<n>");
+  });
+  test("a known type outside the lists: same list", () => {
+    const v = hi.spawnRule(h(), pl, "devops");
+    expect(v.rule).toContain("devops is not a member type of product-lead; as product-lead you may spawn: ");
+    expect(v.rule).toContain("<type>-<n>");
+  });
+  test("a sub-team lead's list has members and no lead types", () => {
+    const v = hi.spawnRule(h(), { kind: "lead", type: "backend-lead", holdsWork: true }, "ios-dev");
+    expect(v.rule).toContain("reviewer-qa"); expect(v.rule).not.toContain("web-lead");
+  });
+  test("product-lead may spawn ios-dev", () => { expect(hi.spawnRule(h(), pl, "ios-dev").ok).toBe(true); });
+  test("the director's unknown-type refusal is unchanged", () => { expect(hi.spawnRule(h(), { kind: "director" }, "nope").rule).toBe("unknown type nope"); });
+});
+
 describe("POST /spawn reads the matrix", () => {
   test("a top lead spawns a member type of its list: 201", async () => {
     expect((await post("top-lead", "/spawn", body("backend-21", ticket))).status).toBe(201);
   });
   test("a top lead spawns a type outside its lists: 403 with the rule", async () => {
-    const r = await post("top-lead", "/spawn", body("ios-dev-21", ticket));
+    const r = await post("top-lead", "/spawn", body("devops-21", ticket));
     expect(r.status).toBe(403); expect(await text(r)).toContain("not a member type of product-lead");
   });
   test("a top lead spawns a sub-team lead: 201, lead row with lead_type, boss = the top lead", async () => {

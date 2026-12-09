@@ -439,7 +439,7 @@ Root, or a lead of a team for its own goals: create a new agent and start it. Pi
 
 **Do not:** Run plan_spawn first when unsure where it would land: that changes nothing.
 
-The spawner sets the goal. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>.
+The spawner sets the goal. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A refusal lists those types.
 
 Example: `{"name":"web-dev-1","job":"build the settings page","goal":"the settings page passes the UI gate at 390 and 1920"}`
 

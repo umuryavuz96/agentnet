@@ -46,10 +46,17 @@ export function leadPick(type: string): string | null {
   return t ? `${t.model ?? LEAD_PICK_DEFAULT.model}/${t.effort ?? LEAD_PICK_DEFAULT.effort}` : null;
 }
 
+/** The types lead type `t` may spawn, and how to name them: a refusal carries this so the lead can retry with a valid name. */
+export function spawnable(h: Hierarchy, type: string): string {
+  const t = h.lead_types[type];
+  const names = t ? [...t.members, ...(t.level === "top" ? t.subteam_leads ?? [] : [])] : [];
+  return `as ${type} you may spawn: ${names.join(", ")} (name an agent <type>-<n>, for example ${names[0] ?? "backend"}-1)`;
+}
+
 /** May `caller` spawn an agent of `child` type for this work? `directException`: one of director.spawns_members_directly_when holds. */
 export function spawnRule(h: Hierarchy, caller: Caller, child: string, work: { directException?: boolean } = {}): Verdict {
   const lead = h.lead_types[child], member = h.member_types[child];
-  if (!lead && !member) return { ok: false, rule: `unknown type ${child}` };
+  if (!lead && !member) return { ok: false, rule: `unknown type ${child}${caller.kind === "lead" && h.lead_types[caller.type] ? `; ${spawnable(h, caller.type)}` : ""}` };
   if (caller.kind === "member") return { ok: false, rule: "a member spawns nobody" };
   if (caller.kind === "director") {
     if (lead) return h.director.spawns_leads.includes(child) ? { ok: true, rule: "director spawns a top lead" } : { ok: false, rule: `a ${child} is spawned by its top lead, not the director` };
@@ -58,9 +65,9 @@ export function spawnRule(h: Hierarchy, caller: Caller, child: string, work: { d
   const t = h.lead_types[caller.type];
   if (!t) return { ok: false, rule: `unknown lead type ${caller.type}` };
   if (!caller.holdsWork) return { ok: false, rule: "a lead spawns only for a work it holds" };
-  if (member) return t.members.includes(child) ? { ok: true, rule: `${caller.type} spawns its member ${child}` } : { ok: false, rule: `${child} is not a member type of ${caller.type}` };
+  if (member) return t.members.includes(child) ? { ok: true, rule: `${caller.type} spawns its member ${child}` } : { ok: false, rule: `${child} is not a member type of ${caller.type}; ${spawnable(h, caller.type)}` };
   if (t.level !== "top") return { ok: false, rule: "a sub-team lead spawns its members only (no third level)" };
-  return (t.subteam_leads ?? []).includes(child) ? { ok: true, rule: `${caller.type} spawns sub-team lead ${child}` } : { ok: false, rule: `${child} is not a sub-team lead of ${caller.type}` };
+  return (t.subteam_leads ?? []).includes(child) ? { ok: true, rule: `${caller.type} spawns sub-team lead ${child}` } : { ok: false, rule: `${child} is not a sub-team lead of ${caller.type}; ${spawnable(h, caller.type)}` };
 }
 
 /** Memory a new process can get, in GB. macOS: free + inactive + speculative + purgeable pages (os.freemem counts free pages only,
