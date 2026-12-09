@@ -1054,6 +1054,12 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/standing:
+    post:
+      summary: panel standing
+      responses:
+        "200":
+          description: OK
   /v1/panel/teams:
     get:
       summary: panel teams
@@ -1385,6 +1391,30 @@ paths:
           description: OK
         "404":
           description: no such work
+  /v1/panel/works/{id}/pictures/{pid}/pair/{side}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: pid
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: side
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: 'panel work picture pair: the before or after picture of a frame (side: before, after)'
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: no such picture
   /v1/panel/works/{id}/pictures/{pid}/compare:
     parameters:
       - name: id
@@ -1917,6 +1947,45 @@ paths:
           description: show must be true or false
         "403":
           description: Forbidden (root only)
+  /v1/panel/map:
+    get:
+      summary: card places and the auto placement switch of the 2D map
+      responses:
+        "200":
+          description: OK
+    put:
+      summary: save card places (null forgets one), reset them, or switch auto placement
+      responses:
+        "200":
+          description: OK
+        "422":
+          description: Bad patch
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/map/boss:
+    post:
+      summary: connect an agent to a new boss (null removes the connection); both agents get a message
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "404":
+          description: No such live agent
+        "422":
+          description: The director, a loop, or no agent name
+  /v1/panel/map/spawn:
+    post:
+      summary: start an agent from the map, with no boss until the owner connects it
+      responses:
+        "200":
+          description: OK
+        "422":
+          description: Missing role or name, job or goal
+        "403":
+          description: Forbidden (root only)
+        "502":
+          description: The launcher failed
   /v1/panel/stop-lines:
     get:
       summary: panel usage stop line per window (root only), with the plan, its windows and any temporary override

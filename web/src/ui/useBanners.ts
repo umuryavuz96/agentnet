@@ -7,7 +7,7 @@ import { net, retryStream } from "../net";
 import { directorName } from "../director";
 import { bridge, type AppUpdateState } from "../next/desktop";
 import { director } from "../next/agents/actions";
-import { reachable, reloadAll, reloading, rowText, stale } from "../next/agents/stale";
+import { actionWords, reachable, reloadAll, reloading, rowText, stale } from "../next/agents/stale";
 import { bannerList, type Banner, type BannerAction, type BannerBox, type KeptBox, type BannerKind } from "./banners";
 
 /** A drop shorter than this shows nothing, so a quick reconnect never flashes a banner. */
@@ -50,7 +50,7 @@ export function useBanners(hide: () => readonly BannerKind[] = () => []) {
 
   const banners = computed<Banner[]>(() => bannerList({
     down: down.value, back: back.value, lastFrameAt: net.lastFrameAt, restarting: restarting(),
-    stale: { count: stale.value.length, reachable: reachable(stale.value), lines: stale.value.map((s) => `${s.name}: ${rowText(s)}`), busy: reloading.busy },
+    stale: { count: stale.value.length, reachable: reachable(stale.value), lines: stale.value.map((s) => `${s.name}: ${rowText(s)}`), busy: reloading.busy, words: actionWords(stale.value) },
     appUpdate: appUpdate.value?.phase === "ready" && appUpdate.value.version ? { version: appUpdate.value.version } : null,
     dismissed, hide: hide(),
   }));

@@ -10,7 +10,9 @@
 // While a design change waits for "Compare again" the picture and its marks are those of the read before: changed boxes carry
 // an amber flag, removed ones are dotted and crossed out. An owner's box carries a pin.
 // The view fills the panel: the picture stays in view and only the list beside it scrolls.
+// A frame with a before/after pair (G871) switches Design, Before, After in the same box and opens on After; "What changed" says it in one line.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import Seg from "../../../next/ui/Seg.vue";
 import Icon from "../../../ui/Icon.vue";
 import { api, toast, url } from "../../../ui/api";
 import { frameTitle } from "../../../works/flowMap";
@@ -72,6 +74,13 @@ const editable = (b: BoxView | null | undefined) => !!b && b.origin !== "tree";
 const byKey = (k: string | null) => (k ? f.value?.boxes.find((b) => b.key === k) ?? null : null);
 const src = (u: string) => url(u.replace(/^\//, ""));
 
+type Side = "design" | "before" | "after";
+const SIDES: readonly (readonly [Side, string])[] = [["design", "Design"], ["before", "Before"], ["after", "After"]];
+const side = ref<Side>("design");
+const pair = computed(() => f.value?.pair ?? null);
+// another frame, or a new after picture, opens on After; the owner's choice stays over other reads
+watch(() => pair.value?.afterUrl, (u) => { side.value = u ? "after" : "design"; });
+
 // where the frame's elements lead
 const goes = computed(() => (f.value ? goRows(f.value.links, f.value.boxes, f.value.picture.name) : []));
 const tags = computed(() => { const m = new Map<string, typeof goes.value>(); for (const g of goes.value) if (g.box) m.set(g.box, [...(m.get(g.box) ?? []), g]); return m; });
@@ -95,7 +104,7 @@ const preview = computed<Rect | null>(() => {
   return rectFrom({ x: x0, y: y0 }, { x: x1, y: y1 }, p);
 });
 function down(e: PointerEvent) {
-  if (e.button !== 0 || !pic.value) return;
+  if (e.button !== 0 || !pic.value || side.value !== "design") return;
   const p = at(e), h = (e.target as HTMLElement).dataset.h as Mode | undefined, s = byKey(sel.value);
   const inSel = s && p.x >= s.x && p.x < s.x + s.w && p.y >= s.y && p.y < s.y + s.h;
   const mode: Mode = h && editable(s) ? h : inSel && editable(s) ? "move" : "new";
@@ -104,7 +113,7 @@ function down(e: PointerEvent) {
   closeRefer(false);
 }
 function move(e: PointerEvent) {
-  if (!pic.value) return;
+  if (!pic.value || side.value !== "design") return;
   const d = drag.value;
   if (!d) { hot.value = boxAt(seen(), ...xy(at(e)), e.altKey ? 1 : 0)?.key ?? null; return; }
   d.b = at(e);
@@ -121,7 +130,7 @@ async function up(e: PointerEvent) {
   await patch(byKey(d.key)!, r);
 }
 function context(e: MouseEvent) {
-  if (!pic.value) return;
+  if (!pic.value || side.value !== "design") return;
   const b = boxAt(seen(), ...xy(at(e)), e.altKey ? 1 : 0);
   // no element under the pointer: the screen as a whole
   if (!b) { showRefer(screenMark, e.clientX, e.clientY, null, fig.value); return; }
@@ -194,17 +203,22 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
     <div class="pf-two" :inert="stale || undefined">
       <section class="sk-t pf-pic" aria-label="Picture">
         <div class="pf-pt">
-          <div class="sk-seg sm" role="group" aria-label="Picture">
+          <Seg v-if="pair" v-model="side" :items="SIDES" label="Picture" />
+          <div v-else class="sk-seg sm" role="group" aria-label="Picture">
             <button type="button" class="cur" aria-pressed="true">Design</button>
             <button type="button" disabled title="No app screen is paired with this frame yet">App</button>
           </div>
-          <button v-if="f" v-refer="screenMark" type="button" class="sk-ib pf-rs" :aria-label="`${REFER_LABEL}: whole screen`" :title="`${REFER_LABEL}: whole screen`" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="15" /></button>
-          <button v-if="tagged" type="button" :class="['sk-ib pf-lk', { on: showTags }]" :aria-pressed="showTags" aria-label="Show where this frame links to" title="Show where this frame links to" @click="showTags = !showTags"><Icon name="link" :size="15" /></button>
+          <button v-if="f && side === 'design'" v-refer="screenMark" type="button" class="sk-ib pf-rs" :aria-label="`${REFER_LABEL}: whole screen`" :title="`${REFER_LABEL}: whole screen`" aria-haspopup="menu" @click="referFrom($event.currentTarget as HTMLElement)"><Icon name="message" :size="15" /></button>
+          <button v-if="tagged && side === 'design'" type="button" :class="['sk-ib pf-lk', { on: showTags }]" :aria-pressed="showTags" aria-label="Show where this frame links to" title="Show where this frame links to" @click="showTags = !showTags"><Icon name="link" :size="15" /></button>
         </div>
         <div v-if="!f" class="pf-fig pf-sk" :style="{ aspectRatio: '390 / 844' }" aria-hidden="true" />
-        <div v-else ref="fig" class="pf-fig" :style="{ aspectRatio: `${pic!.w} / ${pic!.h}`, '--pf-ratio': pic!.w / pic!.h }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @pointerleave="hot = drag ? hot : null" @contextmenu.prevent="context">
+        <div v-else ref="fig" :class="['pf-fig', { shot: side !== 'design' }]" :style="{ aspectRatio: `${pic!.w} / ${pic!.h}`, '--pf-ratio': pic!.w / pic!.h }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @pointerleave="hot = drag ? hot : null" @contextmenu.prevent="context">
           <img :src="src(f.imageUrl)" :alt="`${f.picture.name}, the picture`" draggable="false" />
-          <div ref="ov" class="pf-ov" role="group" :aria-label="`${f.picture.name}: ${elementsLine(live.length)}`">
+          <!-- both stay loaded over the design, so a switch shows at once and moves nothing -->
+          <template v-if="pair">
+            <img v-for="s in (['before', 'after'] as const)" :key="s" :class="['pf-ab', { on: side === s }]" :src="src(s === 'before' ? pair.beforeUrl : pair.afterUrl)" :alt="`${f.picture.name}, ${s} the change`" :aria-hidden="side !== s" draggable="false" />
+          </template>
+          <div ref="ov" class="pf-ov" :inert="side !== 'design' || undefined" role="group" :aria-label="`${f.picture.name}: ${elementsLine(live.length)}`">
             <button
               v-for="b in live" :key="b.key" type="button" :data-key="b.key"
               :class="['pf-box', b.origin, { hot: hot === b.key, sel: sel === b.key, unc: b.uncertain, chg: b.changed, moving: drag?.key === b.key && !!preview, hid: isOff(b) }]"
@@ -246,6 +260,9 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
             <ul class="sk-ls"><li v-for="b in gone" :key="b.key" class="pf-cr"><b>{{ nameOf(b) }}</b><span>{{ b.kind }}</span></li></ul>
           </Tile>
         </div>
+        <Tile v-if="pair && pair.summary" label="What changed">
+          <p class="pf-sum">{{ pair.summary }}</p>
+        </Tile>
         <template v-if="!f"><section class="sk-t"><i class="sk-skl" style="width:40%" /><i class="sk-skl" /><i class="sk-skl" /></section></template>
         <Tile v-if="marked" label="Marked from the picture" :tone="f!.uncertain ? 'amber' : null">
           <p class="sk-nil">{{ marked }}</p>
@@ -345,6 +362,12 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 @keyframes pf-sk{50%{opacity:.5}}
 .pf-fig img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 .pf-ov{position:absolute;inset:0}
+/* before and after: the shot sits whole inside the design's box (its shape may differ), over an opaque ground */
+.pf-fig img.pf-ab{object-fit:contain;background:var(--bg);opacity:0;transition:opacity .12s var(--ease)}
+.pf-fig img.pf-ab.on{opacity:1}
+.pf-fig.shot{cursor:default}
+.pf-fig.shot .pf-ov{visibility:hidden}
+.pf-sum{margin:0;font:400 14px/20px var(--body);color:var(--ink);overflow-wrap:anywhere}
 /* not compared: a neutral grey that reads on light and dark frames (green, amber and hatched stay for match, differ, not built) */
 .pf-box{position:absolute;padding:0;border:0;border-radius:3px;background:rgb(120 130 150 / .12);pointer-events:none;box-shadow:0 0 0 1.5px rgb(120 130 150 / .85);transition:box-shadow .12s var(--ease),background-color .12s var(--ease),opacity .14s var(--ease),visibility .14s}
 .pf-box.hid{opacity:0;visibility:hidden}
@@ -416,5 +439,5 @@ const nameOf = (b: Pick<BoxView, "name" | "text" | "kind">) => b.name || b.text 
 .pf-cr span{flex:none;font-size:12.5px;color:var(--muted)}
 .pf-cr.gone b{color:var(--muted);text-decoration:line-through}
 .pf-cr.out b{color:var(--muted)}
-@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-box,.pf-gos,.pf-rows li,.pf-what,.pf-mv-enter-active,.pf-mv-move{transition:none}}
+@media (prefers-reduced-motion:reduce){.pf-spin,.pf-sk{animation:none}.pf-fig img.pf-ab,.pf-box,.pf-gos,.pf-rows li,.pf-what,.pf-mv-enter-active,.pf-mv-move{transition:none}}
 </style>

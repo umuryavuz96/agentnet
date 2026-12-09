@@ -1,12 +1,13 @@
-// Two controls for one running agent. Reload plugins types /reload-plugins into its pane. Restart stops its session and
-// starts the same command again under the same name, resuming its own conversation: same agent, boss, team and mail.
-// Both act only on the tmux session that holds the agent's own process.
+// Controls for one agent. Reload plugins types /reload-plugins into its pane. Restart stops its session and starts the
+// same command again under the same name, resuming its own conversation: same agent, boss, team and mail. Sleep (sleep.ts)
+// is the same stop, and wake is the same start. All act only on the tmux session that holds the agent's own process.
 import { existsSync, mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
+import { outOfBundle } from "../core/pluginDir";
 import { clearActivity } from "./activity";
 import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
@@ -39,13 +40,13 @@ export const RESUME_PROMPT = "agentnet restarted your session: same conversation
 
 /** The argv the agent was started with, resuming `session`, with the model it runs now. The prompt goes first, so no
  *  variadic flag swallows it. */
-export function resumeArgv(argv: string[], session: string, model: string | null): string[] {
-  const head = argvHead(argv), args = keptArgs(argv.slice(head));
+export function resumeArgv(argv: string[], session: string, model: string | null, prompt = RESUME_PROMPT): string[] {
+  const head = argvHead(argv), args = keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : a));
   if (model) {
     const i = args.findIndex((a) => a === "--model" || a.startsWith("--model="));
     if (i < 0) args.push("--model", model); else args.splice(i, args[i] === "--model" ? 2 : 1, "--model", model);
   }
-  return [...argv.slice(0, head), RESUME_PROMPT, ...args, "--resume", session];
+  return [...argv.slice(0, head), prompt, ...args, "--resume", session];
 }
 
 /** Is the conversation saved where `claude --resume` of this process would look? */
@@ -56,11 +57,13 @@ export interface AgentDeps {
   tmux: Tmux; ppid: (p: number) => number | null; alive: (pid: number) => boolean; proc: (pid: number) => Proc | null; cwd: (pid: number) => string | null;
   transcript: typeof hasConversation; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
 }
-const real: AgentDeps = {
+export const realDeps: AgentDeps = {
   tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: hasConversation, sleep: (ms) => Bun.sleep(ms), now: Date.now,
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
+
+export const WAKE_PROMPT = "agentnet woke your session: same conversation, same agent. You were asleep because you had nothing to do. Read what arrives now and act on it; if nothing arrives, wait.";
 
 export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "foreign" | "failed"; detail: string }
 const no = (code: Refusal["code"], detail: string): Refusal => ({ ok: false, code, detail });
@@ -81,7 +84,7 @@ function target(name: string, d: AgentDeps) {
 
 /** Type /reload-plugins into the agent's running session. Mid-turn, Claude Code queues it until the turn ends. */
 export async function reloadPlugins(name: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true; session: string } | Refusal> {
-  const d: AgentDeps = { ...real, ...deps }, t = target(name, d);
+  const d: AgentDeps = { ...realDeps, ...deps }, t = target(name, d);
   if (!t.ok) return t;
   const pane = t.pane, screen = d.tmux.run(["capture-pane", "-p", "-e", "-t", pane]);
   if (screen.code !== 0 || !inputReady(screen.out)) return no("input-busy", `${name}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.`);
@@ -96,17 +99,32 @@ export async function reloadPlugins(name: string, deps: Partial<AgentDeps> = {})
 const STOP_MS = 15_000, FORCED_MS = 3_000, HELLO_MS = 120_000, POLL_MS = 500;
 export type Restarted = { state: "done" } | { state: "failed"; detail: string };
 
-/** Check that the agent can be restarted, then do it in the background. `by` goes into the log. */
-export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
-  if (isDirector(byName(name))) return no("director", "The director has its own restart (Restart fresh).");
-  const d: AgentDeps = { ...real, ...deps }, t = target(name, d);
+/** How to start an agent again: its command, environment and folder. */
+export interface Launch { argv: string[]; env: Record<string, string>; cwd: string }
+
+/** The agent's process and everything a later start needs, read while it runs. Nothing is touched. */
+export function resumable(name: string, d: AgentDeps) {
+  const t = target(name, d);
   if (!t.ok) return t;
-  const { id, pid, session, tokenFile } = t, conversation = t.snap.session, proc = d.proc(pid), cwd = d.cwd(pid);
+  const conversation = t.snap.session, proc = d.proc(t.pid), cwd = d.cwd(t.pid);
   if (!proc || !cwd) return no("failed", "Could not read how the agent was started. Nothing was stopped.");
   if (!conversation || !d.transcript(proc.env, cwd, conversation)) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
+  return { ...t, conversation, launch: { argv: proc.argv, env: proc.env, cwd } as Launch };
+}
 
-  holdAgent(id, pid);
-  logEvent("info", "agentnet: agent restart asked", { by, agent: name, session, pid, conversation });
+/** Stop the agent's session and wait until its process is gone. False: it did not stop. */
+export async function stopSession(session: string, pid: number, d: AgentDeps): Promise<boolean> {
+  const gone = async (ms: number) => { for (const until = d.now() + ms; d.alive(pid) && d.now() < until; ) await d.sleep(200); return !d.alive(pid); };
+  d.tmux.run(["kill-session", "-t", `=${session}`]);
+  if (await gone(STOP_MS)) return true;
+  d.force(pid);
+  return gone(FORCED_MS);
+}
+
+/** Start the same command in the same environment (env -i + a one-shot 0600 script, as for the director), resuming
+ *  `conversation`, and wait for its hello. The caller holds the agent (restartHold.ts); this releases the hold. */
+export async function startSession(o: { id: string; name: string; session: string; tokenFile: string; conversation: string; model: string | null; launch: Launch; prompt?: string; by: string }, d: AgentDeps): Promise<Restarted> {
+  const { id, name, session, by } = o;
   const end = (detail?: string): Restarted => {
     releaseHold(id); wakeByName(name);
     logEvent(detail ? "error" : "info", detail ? "agentnet: agent restart failed" : "agentnet: agent restarted", { by, agent: name, session, ...(detail ? { detail } : {}) });
@@ -118,32 +136,19 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
     emit({ agent: id, type: "AgentGone", data: { reason: "restart_failed" }, source: "service", ts: d.now() }); flush();
     return end(detail);
   };
-
-  const run = async (): Promise<Restarted> => {
-    // 1. stop the old process
-    const gone = async (ms: number) => { for (const until = d.now() + ms; d.alive(pid) && d.now() < until; ) await d.sleep(200); return !d.alive(pid); };
-    d.tmux.run(["kill-session", "-t", `=${session}`]);
-    if (!(await gone(STOP_MS))) { d.force(pid); if (!(await gone(FORCED_MS))) return end("The old process did not stop, so no second one was started."); }
-    const life = get(id)?.life;
-    if (life !== "live") return end("The agent was closed while it stopped. Nothing was started.");
-
-    // 2. its turn is over; what it was handed and never opened is delivered again
-    db().run("UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'", [id]);
-    clearActivity(name); clearPermits(name);
-    emit({ agent: id, type: "AgentRestarted", data: { by }, source: "service", ts: d.now() }); flush();
-
-    // 3. the same command in the same environment (env -i + a one-shot 0600 script, as for the director)
+  try {
     const dir = join(ROOT, "run", "restart"), script = join(dir, `${name}-${d.now()}.sh`);
     mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
-    writeFileSync(script, startScript(resumeArgv(proc.argv, conversation, t.snap.model), proc.env), { mode: 0o600 });
+    const env = o.launch.env.AGENTNET_MOD ? { ...o.launch.env, AGENTNET_MOD: outOfBundle(o.launch.env.AGENTNET_MOD) } : o.launch.env; // the manual is read from there
+    writeFileSync(script, startScript(resumeArgv(o.launch.argv, o.conversation, o.model, o.prompt), env), { mode: 0o600 });
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
-    const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", cwd, "sh", "-c", command,
-      ";", "set-option", "-t", target, "remain-on-exit", "on", ";", "set-option", "-t", target, "@agentnet_token", tokenFile, ";", "set-option", "-w", "-t", target, "automatic-rename", "off"]);
+    const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", o.launch.cwd, "sh", "-c", command,
+      ";", "set-option", "-t", target, "remain-on-exit", "on", ";", "set-option", "-t", target, "@agentnet_token", o.tokenFile, ";", "set-option", "-w", "-t", target, "automatic-rename", "off"]);
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
     if (r.code !== 0) { drop(); return lost("tmux could not start the session."); }
 
-    // 4. back when it says hello
+    // back when it says hello
     for (const until = d.now() + HELLO_MS; d.now() < until; ) {
       await d.sleep(POLL_MS);
       if (!isHeld(id)) return end();
@@ -155,6 +160,36 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
       }
     }
     return end(`${name} did not report back in ${HELLO_MS / 1000} s. Open its window to see why.`);
+  } catch (e) { return lost((e as Error).message); }
+}
+
+/** Check that the agent can be restarted, then do it in the background. `by` goes into the log. */
+export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
+  if (isDirector(byName(name))) return no("director", "The director has its own restart (Restart fresh).");
+  const d: AgentDeps = { ...realDeps, ...deps }, t = resumable(name, d);
+  if (!t.ok) return t;
+  const { id, pid, session, tokenFile, conversation, launch } = t;
+
+  holdAgent(id, pid);
+  logEvent("info", "agentnet: agent restart asked", { by, agent: name, session, pid, conversation });
+  const stay = (detail: string): Restarted => {
+    releaseHold(id); wakeByName(name);
+    logEvent("error", "agentnet: agent restart failed", { by, agent: name, session, detail });
+    return { state: "failed", detail };
   };
-  return { ok: true, session, done: run().catch((e) => lost((e as Error).message)) };
+
+  const run = async (): Promise<Restarted> => {
+    // 1. stop the old process
+    if (!(await stopSession(session, pid, d))) return stay("The old process did not stop, so no second one was started.");
+    if (get(id)?.life !== "live") return stay("The agent was closed while it stopped. Nothing was started.");
+
+    // 2. its turn is over; what it was handed and never opened is delivered again
+    db().run("UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'", [id]);
+    clearActivity(name); clearPermits(name);
+    emit({ agent: id, type: "AgentRestarted", data: { by }, source: "service", ts: d.now() }); flush();
+
+    // 3. the same command again
+    return startSession({ id, name, session, tokenFile, conversation, model: t.snap.model, launch, by }, d);
+  };
+  return { ok: true, session, done: run().catch((e) => stay((e as Error).message)) };
 }

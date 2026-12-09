@@ -16,7 +16,9 @@ import gsap from "gsap";
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { VueFlow, useVueFlow, type Node } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
-import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, type AgentRow } from "../net";
+import { net, clock, teams, layoutKey, teamsKey, placing, ctxView, loadTeams, type AgentRow } from "../net";
+import { api, toast } from "../ui/api";
+import { bounds, dockDrop, dockLinks, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, saveMapPrefs, snap, type Spot } from "../mapPlaces";
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
 import { bearGlobes } from "../next/pagekit/globeHost";
@@ -30,13 +32,13 @@ import { panelOf } from "../next/chat/questions";
 import MapLines from "./MapLines.vue";
 import TrailPeek from "./TrailPeek.vue";
 import { wheelView } from "../mapWheel";
-import { gridLook, linePath } from "../mapGrid";
+import { gridLook, linePath, GRID } from "../mapGrid";
 import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
 import { ledTeams, treeParent } from "../mapTeams";
 import { clean, focusView, holdOrRelease, holds, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
-const props = defineProps<{ selected: string | null; cover?: number; /** pixels at the top that something lies over: the camera keeps the cards below them */ inset?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null }>();
+const props = defineProps<{ selected: string | null; cover?: number; /** pixels at the top that something lies over: the camera keeps the cards below them */ inset?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null; /** an agent the owner just made: show it */ reveal?: string | null }>();
 const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: []; fresh: [] }>();
 
 const strip = (n: string) => n.replace(/#\d+$/, "");
@@ -52,20 +54,20 @@ const people = computed<Person[]>(() => {
     const t = n === directorName() ? null : mine.find((x) => b && x.members.map(strip).includes(b)) ?? mine[0] ?? null;
     // a team's lead is the one its record names. Outside any team, a lead is whoever has reports.
     const lead = n !== directorName() && (t ? !!t.lead && strip(t.lead) === n : kids.has(n));
-    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: treeParent(n, b, t, strip), team: n === directorName() ? "director" : t?.id ?? "open" };
+    return { id: a.id, name: n, row: a, state: crewState(a), lead, boss: treeParent(n, b, t, strip), team: n === directorName() ? "director" : t?.id ?? "open", orphan: !a.boss && n !== directorName() };
   });
 });
 const byId = computed(() => new Map(people.value.map((p) => [p.id, p])));
 const root = computed(() => people.value.find((p) => p.name === directorName()) ?? null);
 const regions = computed<Region[]>(() => {
   const tl = ledTeams(teams.list, new Set(people.value.map((p) => p.name)), strip);
-  const rs: Region[] = tl.map((t) => ({ id: t.id, title: t.name && !t.name.includes("/") ? t.name : t.id, goal: t.goal ?? "", list: people.value.filter((p) => p.team === t.id) })).filter((r) => r.list.length);
+  const rs: Region[] = tl.map((t) => ({ id: t.id, title: t.name && !t.name.includes("/") ? t.name : t.id, goal: t.goal ?? "", standing: !!t.standing, list: people.value.filter((p) => p.team === t.id) })).filter((r) => r.list.length);
   rs.sort((a, b) => b.list.length - a.list.length);
   return rs; // agents outside a team are single cards (the tree), not a region
 });
 const regionOf = computed(() => new Map(regions.value.map((r) => [r.id, r])));
 const openTasks = (p: Person) => (p.row.tasks ?? []).some((t) => t.status !== "done");
-const isQuiet = (p: Person) => p.state === "idle" && p.id !== selId.value && !p.lead && !openTasks(p);
+const isQuiet = (p: Person) => mapPrefs.auto && !p.orphan && !mapPrefs.positions[p.name] && p.state === "idle" && p.id !== selId.value && !p.lead && !openTasks(p);
 
 // ---------- the tree: what hangs under what (nodes of the map) ----------
 // node ids: an agent card is its agent id; a team's name card "rg:<team>", its field "f:<team>"; a quiet fold "q:<boss name>"
@@ -101,16 +103,17 @@ const fullTree = computed(() => {
   quietLists.clear();
   const build = (list: Person[], boss: string | null, all: Person[], rg: string): TNode[] => {
     if (boss && folded.value.has(list.find((p) => p.name === boss)?.id ?? "")) return [];
-    const here = list.filter((p) => (boss ? p.boss === boss : !p.boss || !list.some((b) => b.name === p.boss)));
+    const joined = boss && rg !== "open" ? people.value.filter((p) => p.team === "open" && p.boss === boss) : []; // connected to a member of this team
+    const here = [...list.filter((p) => (boss ? p.boss === boss : !p.boss || !list.some((b) => b.name === p.boss))), ...joined];
     const fold = all.length > 3 ? here.filter(isQuiet) : [];
-    const out: TNode[] = here.filter((p) => !fold.includes(p)).map((p) => ({ id: p.id, kind: "card", rg, kids: build(list, p.name, all, rg) }));
+    const out: TNode[] = here.filter((p) => !fold.includes(p)).map((p) => ({ id: p.id, kind: "card", rg, kids: build(p.team === "open" && rg !== "open" ? people.value.filter((q) => q.team === "open") : list, p.name, all, rg) }));
     if (fold.length) { const id = "q:" + (boss ?? rg); quietLists.set(id, fold); out.push({ id, kind: "quiet", rg, kids: [] }); }
     return out;
   };
   // a folded team keeps its name card only (the same fold as an agent card's)
   const blocks = regions.value.map((r) => ({ id: r.id, rg: r.id, solo: false, head: { id: "rg:" + r.id, kind: "team" as Kind, rg: r.id, kids: folded.value.has("rg:" + r.id) ? [] : build(r.list, null, r.list, r.id) } }));
   // Agents outside a team: each one a single card with its own line to its boss (no block, no name card). Idle ones fold into one quiet card.
-  const open = people.value.filter((p) => p.team === "open"), top = open.filter((p) => !p.boss || !open.some((b) => b.name === p.boss));
+  const open = people.value.filter((p) => p.team === "open"), top = open.filter((p) => !p.boss || !people.value.some((b) => b.name === p.boss && b.team !== "director"));
   const idle = open.length > 3 ? top.filter(isQuiet) : [];
   const singles = top.filter((p) => !idle.includes(p)).map((p) => ({ id: "s:" + p.id, rg: "open", solo: true, head: { id: p.id, kind: "card" as Kind, rg: "open", kids: build(open, p.name, open, "open") } }));
   if (idle.length) { quietLists.set("q:open", idle); singles.push({ id: "s:q:open", rg: "open", solo: true, head: { id: "q:open", kind: "quiet" as Kind, rg: "open", kids: [] } }); }
@@ -217,14 +220,117 @@ const onWheel = (e: WheelEvent) => {
 // a drag pans (Vue Flow); a click that ends a drag does not pick the card under it
 let down: { x: number; y: number } | null = null, panned = false, dragging = false;
 // the release is heard on the window: a drag may end outside the map
-const onDown = (e: PointerEvent) => { stopCam(); focusOn = null; down = { x: e.clientX, y: e.clientY }; for (const t of ["pointerup", "pointercancel"] as const) window.addEventListener(t, onUp, { capture: true, once: true }); };
+const onDown = (e: PointerEvent) => { stopCam(); focusOn = null; if (startHand(e)) return; down = { x: e.clientX, y: e.clientY }; for (const t of ["pointerup", "pointercancel"] as const) window.addEventListener(t, onUp, { capture: true, once: true }); };
 const onMove = (e: PointerEvent) => {
   if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 5) { panned = true; dragging = true; userView = true; if (e.pointerType === "mouse") shield(); } // not for touch: a second finger must reach the pane to pinch
   else if (!e.buttons && host.value?.dataset.shield !== undefined) settle(); // the pointer moves again after a wheel pan: the map is live at once
 };
 const onUp = () => { down = null; dragging = false; if (host.value) delete host.value.dataset.shield; if (panned) setTimeout(() => { panned = false; }, 60); };
 const swallow = (e: MouseEvent) => { if (panned) { e.stopPropagation(); e.preventDefault(); } };
+// ---------- by hand: drag a card to a place of its own, or pull a dock to another card to change who reports to whom ----------
+/** The key a node's place is saved under: an agent's name, a team's name card. Fields and quiet folds have none. */
+const keyOf = (id: string): string | null => (id === ROOT_ID() ? directorName() : id.startsWith("rg:") ? id : byId.value.get(id)?.name ?? null);
+const savedOf = (id: string): Spot | undefined => { const k = keyOf(id); return k ? mapPrefs.positions[k] : undefined; };
+let handMoved = new Set<string>();
+let drag: { id: string; key: string; x: number; y: number; from: Place; on: boolean } | null = null;
+const wire = ref<{ dock: "in" | "out"; id: string; sx: number; sy: number; x0: number; y0: number; x: number; y: number } | null>(null);
+let dropEl: Element | null = null;
+const markDrop = (el: Element | null) => { if (el === dropEl) return; dropEl?.removeAttribute("data-drop"); el?.setAttribute("data-drop", ""); dropEl = el; };
+/** The agent under the pointer: a card, or a team's name card (its lead). */
+function agentAt(x: number, y: number): { name: string; el: Element } | null {
+  const el = document.elementFromPoint(x, y)?.closest(".vue-flow__node"); if (!el || !host.value?.contains(el)) return null;
+  const id = el.getAttribute("data-id") ?? "";
+  const name = id.startsWith("rg:") ? regionOf.value.get(id.slice(3))?.list.find((p) => p.lead)?.name : id === ROOT_ID() ? directorName() : byId.value.get(id)?.name;
+  return name ? { name, el } : null;
+}
+function startHand(e: PointerEvent): boolean {
+  if (!fine || e.button !== 0 || e.pointerType === "touch") return false;
+  const t = e.target as Element, node = t.closest(".vue-flow__node"), id = node?.getAttribute("data-id"); if (!id) return false;
+  const dock = t.closest<HTMLElement>("[data-dock]");
+  if (dock) {
+    const r = dock.getBoundingClientRect(), a = local({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }), p = local(e);
+    wire.value = { dock: dock.dataset.dock as "in" | "out", id, sx: p.x, sy: p.y, x0: a.x, y0: a.y, x: p.x, y: p.y };
+    e.preventDefault(); clearTimeout(hoverT); hover.value = null;
+  } else {
+    const key = keyOf(id), from = cur.get(id);
+    if (!key || !from || !t.closest(".fcard, .frg-h") || t.closest("[data-ask], [data-tray], .fkid")) return false;
+    drag = { id, key, x: e.clientX, y: e.clientY, from, on: false };
+  }
+  window.addEventListener("pointermove", handMove, true);
+  for (const k of ["pointerup", "pointercancel"] as const) window.addEventListener(k, handUp, true);
+  window.addEventListener("keydown", handKey, true);
+  return true;
+}
+/** Puts one node at a place at once; its lines and its team's field follow. No other card moves or changes size. */
+function setSpot(id: string, p: Place) {
+  cur.set(id, p); target.set(id, p); from.set(id, p);
+  const n = vf.findNode(id); if (n) n.position = { x: p.x, y: p.y };
+  const next = new Map(target); fitFields(next, new Set([id]), upOfTree());
+  for (const [fid, f] of next) if (fid.startsWith("f:") && f !== target.get(fid)) { cur.set(fid, f); target.set(fid, f); from.set(fid, f); const fn = vf.findNode(fid); if (fn) fn.position = { x: f.x, y: f.y }; }
+  handMoved.add(id); frame.value++;
+}
+function handMove(e: PointerEvent) {
+  if (wire.value) { const p = local(e); if (Math.hypot(p.x - wire.value.sx, p.y - wire.value.sy) >= 5) panned = true; /* a drag, so its click removes nothing */ wire.value = { ...wire.value, x: p.x, y: p.y }; const at = agentAt(e.clientX, e.clientY); markDrop(at && at.el.getAttribute("data-id") !== wire.value.id ? at.el : null); return; }
+  const d = drag; if (!d) return;
+  const dx = e.clientX - d.x, dy = e.clientY - d.y;
+  if (!d.on) {
+    if (Math.hypot(dx, dy) < 5) return;
+    d.on = true; panned = true; userView = true; clearTimeout(hoverT); hover.value = null; cancelAnimationFrame(mRaf); mRaf = 0;
+    if (host.value) host.value.dataset.drag = "";
+  }
+  const k = vf.viewport.value.zoom, x = d.from.x + dx / k, y = d.from.y + dy / k;
+  setSpot(d.id, { ...d.from, x, y, vx: x + d.from.mid, vy: d.from.vy + (y - d.from.y) });
+}
+function endHand() {
+  window.removeEventListener("pointermove", handMove, true);
+  for (const k of ["pointerup", "pointercancel"] as const) window.removeEventListener(k, handUp, true);
+  window.removeEventListener("keydown", handKey, true);
+  drag = null; wire.value = null; markDrop(null); if (host.value) delete host.value.dataset.drag;
+  if (panned) setTimeout(() => { panned = false; }, 60);
+}
+function handUp(e: PointerEvent) {
+  const w = wire.value, d = drag, cancelled = e.type === "pointercancel";
+  if (w && !cancelled) void connectBy(w, agentAt(e.clientX, e.clientY)?.name ?? null);
+  const now = d?.on ? cur.get(d.id) : null;
+  endHand();
+  if (!d || !now) return;
+  if (cancelled) setSpot(d.id, d.from);
+  else { saveMapPrefs({ positions: { [d.key]: { x: snap(now.x), y: snap(now.y) } } }); relayout(); }
+}
+/** Escape puts the dragged card back, or drops the pulled connection. */
+function handKey(e: KeyboardEvent) {
+  if (e.key !== "Escape") return;
+  e.stopPropagation(); e.preventDefault();
+  const d = drag; if (d?.on) setSpot(d.id, d.from);
+  endHand();
+}
+async function setConnection(agent: string, boss: string | null) {
+  const r = await api<{ was: string | null }>("v1/panel/map/boss", { method: "POST", body: { agent, boss } });
+  void loadTeams();
+  return r;
+}
+async function connectBy(w: { dock: "in" | "out"; id: string }, on: string | null) {
+  const name = keyOf(w.id); if (!name) return;
+  const row = w.id === ROOT_ID() ? root.value?.row : byId.value.get(w.id)?.row;
+  const ch = dockDrop(w.dock, { name, boss: row?.boss ? strip(row.boss) : null }, on); if (ch) await change(ch);
+}
+const linkRows = computed(() => people.value.map((p) => ({ name: p.name, boss: p.row.boss ? strip(p.row.boss) : null })));
+const linksOf = (id: string) => dockLinks(keyOf(id) ?? "", linkRows.value);
+/** The X on a connected dock: that line goes, by the same path as a drop on the empty map. */
+function unlinkBy(id: string, dock: "in" | "out") {
+  const ch = unlink(dock, keyOf(id) ?? "", linksOf(id)); if (ch) void change(ch);
+}
+async function change(ch: { agent: string; boss: string | null }) {
+  try {
+    const { was } = await setConnection(ch.agent, ch.boss);
+    if (ch.boss) toast(`${ch.agent} now reports to ${ch.boss}`);
+    else toast(`${ch.agent} has no boss now`, was ? { label: "Undo", run: () => void setConnection(ch.agent, was).catch((e: Error) => toast(e.message)) } : null, 8000);
+  } catch (e) { toast((e as Error).message); }
+}
+const wirePath = computed(() => { const w = wire.value; return w ? `M${w.x0} ${w.y0}L${w.x} ${w.y}` : ""; });
 const refit = () => { userView = false; release(); pinned = null; focusOn = null; relayout(true); };
+// the agent the owner just made from the map: when its card is there, the camera shows it
+watch(() => !!props.reveal && people.value.some((p) => p.name === props.reveal), (there) => { if (there) refit(); }, { flush: "post" });
 const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, [data-ask], .frg-h, [data-tray]")) refit(); };
 
 // ---------- layout and motion ----------
@@ -312,12 +418,24 @@ function relayout(glide = false) {
   known = new Set(byId.value.keys());
   lastSig = ts; wasFolded = [...folded.value].some((id) => id === ROOT_ID() || byId.value.has(id) || (id.startsWith("rg:") && regionOf.value.has(id.slice(3))));
   if (pinned) { if (pinned.sig === null) pinned.sig = ts; else if (pinned.sig !== ts) pinned = null; }
+  if (!mapPrefs.auto) { held = false; pinned = null; }
   const kept = held ? holdOrRelease(next, target, upOfTree(), folding?.startsWith("rg:") ? "f:" + folding.slice(3) : undefined) : null;
   if (held && !kept) { held = false; pinned = null; needFit = true; } // a hold never keeps a card above its boss (G721)
   const pin = held ? ROOT_ID() : pinned?.id; // a held map keeps its camera too
   if (kept) for (const [id, p] of kept) next.set(id, p);
   else if (pin) for (const [id, p] of pinPlaces(next, target, pin)) next.set(id, p); // a fold or unfold changes only what is under the card (mapLayout.ts)
-  size.value = pin ? { w: Math.max(size.value.w, m.w), h: Math.max(size.value.h, m.h) } : { w: m.w, h: m.h };
+  const hand = handPlaces(next, target, savedOf, mapPrefs.auto, upOfTree());
+  handMoved = hand.moved;
+  for (const [id, p] of hand.places) next.set(id, p);
+  // auto placement off: what the map placed now is the card's own place from here on
+  if (!mapPrefs.auto) {
+    const fresh: Record<string, Spot> = {};
+    for (const [id, p] of next) { const k = keyOf(id); if (k && !mapPrefs.positions[k]) fresh[k] = { x: Math.round(p.x), y: Math.round(p.y) }; }
+    if (Object.keys(fresh).length) saveMapPrefs({ positions: fresh });
+  }
+  // the box the camera fits: the layout's, or with cards placed by hand the box around everything drawn
+  const bb = handMoved.size ? bounds(next) : { x: 0, y: 0, w: m.w, h: m.h };
+  size.value = pin ? { w: Math.max(size.value.w, bb.w), h: Math.max(size.value.h, bb.h) } : { w: bb.w, h: bb.h };
   const first = !booted, fresh = [...entering];
   const inPlace = moveTo(next, first), moves = !first && !reduce && inPlace >= MOVE;
   guessed = new Set([...m.at.keys()].filter((id) => !vf.findNode(id)?.dimensions.height));
@@ -326,9 +444,9 @@ function relayout(glide = false) {
   void nextTick(() => { if (fresh.length) enter(fresh, enterAfter, !first); lit.value = true; });
   // camera: fit on open, resize and Fit; a live change keeps the camera, unless the user has not moved it and the map no
   // longer fits (a card grew or an agent joined, so the lowest card would slide off the bottom)
-  const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / m.w)) : Math.max(KMIN, Math.min(aw / m.w, fh / m.h, 1.6));
-  const fit = narrow.value ? { k: fk, x: L + M + (aw - m.w * fk) / 2, y: T + (ctl ? 8 : M) } : { k: fk, x: L + M + Math.max(0, (aw - m.w * fk) / 2), y: T + M + Math.max(0, (fh - m.h * fk) / 2) };
-  const v = vf.viewport.value, spill = !userView && (v.y + m.h * v.zoom > H.value - BOT - M + 1 || v.zoom > fit.k + 0.01);
+  const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / bb.w)) : Math.max(KMIN, Math.min(aw / bb.w, fh / bb.h, 1.6));
+  const fit = narrow.value ? { k: fk, x: L + M + (aw - bb.w * fk) / 2 - bb.x * fk, y: T + (ctl ? 8 : M) - bb.y * fk } : { k: fk, x: L + M + Math.max(0, (aw - bb.w * fk) / 2) - bb.x * fk, y: T + M + Math.max(0, (fh - bb.h * fk) / 2) - bb.y * fk };
+  const v = vf.viewport.value, spill = !userView && (v.y + (bb.y + bb.h) * v.zoom > H.value - BOT - M + 1 || v.zoom > fit.k + 0.01);
   let to = { x: v.x, y: v.y, k: v.zoom };
   if (!pin && !userView && (needFit || spill)) { if (spill && !needFit) glide = true; to = fit; }
   if (m.at.size) needFit = false;
@@ -427,7 +545,7 @@ type Links = Map<string, { up: string; pts: Pt[]; rg: string }>;
 const link: Links = new Map();
 // a quiet fold has no link of its own (its line is an extra); its boss sets when it comes in on load
 const quietUp = new Map<string, string>();
-const chainOf = (n: string) => { const c = [n]; while (link.has(c[0])) c.unshift(link.get(c[0])!.up); return c; };
+const chainOf = (n: string) => { const c = [n]; while (link.has(c[0]) && !c.includes(link.get(c[0])!.up)) c.unshift(link.get(c[0])!.up); return c; };
 const box = (id: string): Place | null => cur.get(id) ?? null;
 /** The lines between the places `box` gives: into `link` the line to each node from its boss, into `quietUp` the boss of
  *  each quiet fold, whose lines it returns. */
@@ -436,9 +554,13 @@ function routes(box: (id: string) => Place | null, link: Links, quietUp: Map<str
   const d = showDir.value ? box(ROOT_ID()) : null;
   for (const { rg, head } of tree.value) {
     const hb = box(head.id); if (!hb) continue;
-    const trunk = d ? trunkRoute(d, hb, hb.vx, hb.vy) : null;
+    const lead = head.kind === "team" ? regionOf.value.get(rg)?.list.find((p) => p.lead) : byId.value.get(head.id);
+    const over = head.kind === "team" && lead?.boss && lead.boss !== directorName() ? people.value.find((p) => p.name === lead.boss && p.team !== rg) : undefined;
+    const ob = over ? box(over.id) : null;
+    const hand = handMoved.has(head.id) || handMoved.has(ROOT_ID());
+    const trunk = lead?.orphan ? null : ob ? treeRoute(ob, hb) : d ? (hand ? treeRoute(d, hb) : trunkRoute(d, hb, hb.vx, hb.vy)) : null;
     if (head.kind === "quiet") { if (trunk) { quietUp.set(head.id, ROOT_ID()); extra.push({ key: head.id, pts: trunk, rg }); } continue; }
-    if (trunk) link.set(head.id, { up: ROOT_ID(), rg, pts: trunk });
+    if (trunk) link.set(head.id, { up: ob ? over!.id : ROOT_ID(), rg, pts: trunk });
     const walk = (t: TNode, up: string, ub: Box) => {
       for (const k of t.kids) {
         const kb = box(k.id); if (!kb) continue;
@@ -622,8 +744,9 @@ const sheetOpen = computed(() => narrow.value && !!selId.value);
 
 /** The map waits (hidden) for the team list, so the load motion plays once on the settled layout; at most half a second. */
 const ready = ref(false), lit = ref(false); let readyT = 0;
-watch([() => live.value.length > 0, () => teams.list.length], ([has, tn]) => {
-  if (ready.value || !has) return;
+void loadMapPrefs();
+watch([() => live.value.length > 0, () => teams.list.length, () => mapPrefs.loaded], ([has, tn, loaded]) => {
+  if (ready.value || !has || !loaded) return;
   if (tn) ready.value = true; else readyT ||= window.setTimeout(() => { ready.value = true; }, 500);
 }, { immediate: true });
 
@@ -653,8 +776,10 @@ watch([layoutKey, teamsKey, () => selId.value, () => props.cover], () => { if (b
 // the tip over the top came or went: fit again, unless the user moved the camera. One that comes (during the open) sets the
 // camera at once, so nothing is on its way outside the view; one that goes lets the camera glide back.
 watch(() => props.inset, (inset) => { needFit = true; if (booted) relayout(!inset); });
+// the switch: off keeps every card where it is drawn; on lays the whole map out again
+watch(() => mapPrefs.auto, (on) => { if (!booted) return; if (on) { handMoved = new Set(); release(); pinned = null; } relayout(on); });
 onMounted(() => { applyDots(); relayout(); ro = new ResizeObserver(resized); host.value && ro.observe(host.value); });
-onBeforeUnmount(() => { stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(waitT); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
+onBeforeUnmount(() => { endHand(); stopCam(); gctx.revert(); ro?.disconnect(); clearTimeout(timer); clearTimeout(waitT); clearTimeout(readyT); clearTimeout(hoverT); clearTimeout(leaveT); clearTimeout(rgT); clearTimeout(movingT); clock.heldUntil = 0; cancelAnimationFrame(raf); cancelAnimationFrame(mRaf); for (const t of gone.values()) clearTimeout(t); });
 /** A tap on a card opens its chat and centres the card in the free map area: the camera moves, no card moves (pinned). */
 const pick = (id: string) => { if (panned) return; focusOn = id; pinned = { id, sig: null, focus: true }; emit("select", id); soon(); };
 // the chat closed: a tap's pin ends, so the map fits its pane again as before
@@ -676,14 +801,14 @@ provide(MAP, {
   hookOf: (name) => hooks.value[name], permitOf: (name) => permits.value[name],
   selected: () => selId.value, hadRoot: () => props.hadRoot, stopped: () => !!props.stopped, last: () => props.last,
   byId, root, regionOf, quietOf, boxOf: fieldBox, hueOf: teamHue, hotId, hotKeys, hotRg,
-  zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold,
+  zoom: () => vf.viewport.value.zoom, cardW: () => CW.value, reserveOf, child, kidsOf, foldedOf, fold, linksOf, unlink: unlinkBy,
   pick, pickTeam, details: (id) => emit("details", id), resume: () => emit("resume"), fresh: () => emit("fresh"), onHover, onRgHover,
   paths, ports, ghosts, flight, beamD, beamCol, beamEls,
 });
 </script>
 
 <template>
-  <section ref="host" :class="['fm', 'fm-fiber', { pre: !ready || !lit, narrow }]" aria-label="2D map: agents by team" :style="{ '--cover': (cover ?? 0) + 'px', '--cw': CW + 'px' }" @pointerdown.capture="onDown" @pointermove.capture="onMove" @wheel.capture="onWheel" @click.capture="swallow" @dblclick="onDbl">
+  <section ref="host" :class="['fm', 'fm-fiber', { pre: !ready || !lit, narrow, wiring: !!wire }]" aria-label="2D map: agents by team" :style="{ '--cover': (cover ?? 0) + 'px', '--cw': CW + 'px' }" @pointerdown.capture="onDown" @pointermove.capture="onMove" @wheel.capture="onWheel" @click.capture="swallow" @dblclick="onDbl">
     <!-- the dotted canvas, under everything; applyDots() places its tiles -->
     <svg ref="dots" class="fdots" aria-hidden="true">
       <defs>
@@ -697,6 +822,8 @@ provide(MAP, {
       <template #node-m="{ id, data }"><MapNode :id="id" :kind="data.k" /></template>
     </VueFlow>
     <div class="fshield" aria-hidden="true" />
+    <!-- the connection being pulled from a dock -->
+    <svg v-if="wire" class="fwire" aria-hidden="true"><path :d="wirePath" /><circle :cx="wire.x" :cy="wire.y" r="4" /></svg>
     <!-- the peek stays mounted with its last content and only its `on` class flips, so it leaves on the same frame as the rest -->
     <div v-if="shown && peek" ref="pop" :class="['fpop', { on: hover?.on }]" :style="{ left: shown.x + 'px', top: shown.y + 'px', '--ox': shown.ox }" role="tooltip" :aria-hidden="hover?.on ? undefined : 'true'" @pointerenter="popIn" @pointerleave="popOut">
       <TrailPeek :row="peek.row" />
@@ -717,6 +844,13 @@ provide(MAP, {
 .fst :deep(.vue-flow__transformationpane){will-change:transform}
 .fst :deep(.vue-flow__transformationpane){width:0;height:0} /* the camera moves this box: with a size it overflows the viewport */
 .fst :deep(.vue-flow__node){cursor:default}
+.fm[data-drag],.fm[data-drag] :deep(*){cursor:grabbing!important}
+.fm.wiring,.fm.wiring :deep(*){cursor:crosshair!important}
+.fm.wiring :deep(.dock){opacity:1}
+.fst :deep(.vue-flow__node[data-drop] :is(.fcard,.frg-h)){outline:2px solid var(--sel);outline-offset:3px}
+.fwire{position:absolute;inset:0;z-index:6;width:100%;height:100%;pointer-events:none}
+.fwire path{fill:none;stroke:var(--sel);stroke-width:2;stroke-dasharray:6 4}
+.fwire circle{fill:var(--sel)}
 .fshield{position:absolute;inset:0;z-index:2;display:none;cursor:grabbing}
 .fm[data-shield] .fshield{display:block}
 /* Vue Flow sets pointer-events:none inline on a node that is neither selectable nor draggable and has no node listeners; the

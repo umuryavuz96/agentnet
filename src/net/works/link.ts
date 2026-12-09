@@ -3,16 +3,14 @@
 // owner's Yes), or an image file on this machine (stored like a pasted screenshot). The plan is the same graph work_plan takes.
 // The answer says what the Design and Code tabs now show, and what the whole panel draws (panelShows.ts). Nothing here names a product: the anchor rules decide what a link is.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, extname, isAbsolute } from "node:path";
+import { basename, extname } from "node:path";
 import { db } from "../../core/db";
-import { IMAGE_MAX } from "../chatImages";
-import { sniff } from "../imageType";
 import { sourceIO, sourcesFor } from "../sources/index";
 import type { AnchorItem } from "../sources/types";
 import { flowReport, parsePlan, savePlan, latestPlan } from "./graph";
 import { COPY_SHOWS, panelShows, type PanelShows } from "./panelShows";
-import { boxesOf, latestVersion, overview, pictureById, putVersion, saveFlows, setMembership } from "./pictures";
+import { boxesOf, latestVersion, overview, pictureById, putVersion, savePair, saveFlows, setMembership } from "./pictures";
+import { oneLine, readImage } from "./pairs";
 import { markVision } from "./picturesRoutes";
 import { noteFrames } from "./designNotes";
 import { linkObjects } from "./objects";
@@ -28,7 +26,7 @@ const FILE_SOURCE = "screen";
 export interface LinkAnswer {
   work: number; shows?: PanelShows;
   design?: { frames: { id: number; name: string; state: string }[]; added: number; removed: number; reading: string[]; failed: { frame: string; why: string }[];
-    /** picture files with the same bytes as another one: they are one frame */ merged: Merged[]; flows?: FlowResult; shows: string };
+    /** picture files with the same bytes as another one: they are one frame */ merged: Merged[]; flows?: FlowResult; pairs?: PairResult; shows: string };
   code?: { rev: number; approved: boolean; dropped?: { name: unknown; entry: unknown }[]; shows: string };
   objects?: ReturnType<typeof linkObjects>;
   next: string;
@@ -37,6 +35,7 @@ interface Who { id: string; name: string; project?: string | null }
 interface Merged { frame: string; same_as: string }
 interface FlowResult { saved: number; dropped: { flow: number; why: string }[] }
 /** The image files of one call by content, so a second file with the same bytes is named, not lost. */
+interface PairResult { saved: number; dropped: { pair: number; why: string }[] }
 interface Seen { files: Map<string, string>; merged: Merged[] }
 
 const list = (v: unknown, path: string): string[] => {
@@ -66,13 +65,6 @@ function onePrefix(workId: number, also: readonly string[] = []): string | null 
   const ps = new Set([...overview(workId).frames.map((f) => f.sourceId), ...also].filter((s) => s.includes("/")).map((s) => s.slice(0, s.indexOf("/"))));
   return ps.size === 1 ? [...ps][0]! : null;
 }
-const readImage = (path: string): Uint8Array | string => {
-  if (!isAbsolute(path)) return "an image path is absolute";
-  if (!existsSync(path) || !statSync(path).isFile()) return "no such file";
-  if (statSync(path).size > IMAGE_MAX) return "picture over 10 MB";
-  const b = new Uint8Array(readFileSync(path));
-  return sniff(b) ? b : "not a PNG, JPEG, GIF or WebP picture";
-};
 const looksLikePath = (s: string) => s.startsWith("/") || s.startsWith("~");
 
 async function addOne(workId: number, s: string, who: Who, project: string | null, keys: readonly string[], seen: Seen): Promise<{ ok: true } | { ok: false; why: string }> {
@@ -141,6 +133,24 @@ function linkFlows(workId: number, flows: unknown[], who: Who, project: string |
   return { saved: good.length, dropped };
 }
 
+/** design.pairs: the app before and after a change, on one tracked frame (named as design.remove takes it). */
+function linkPairs(workId: number, pairs: unknown[], who: Who, project: string | null): PairResult {
+  const tracked = new Set(overview(workId).frames.filter((f) => f.membership.state === "tracked").map((f) => f.id));
+  const out: PairResult = { saved: 0, dropped: [] };
+  const check = (x: unknown): string | null => {
+    const p = (x && typeof x === "object" ? x : {}) as { frame?: unknown; before?: unknown; after?: unknown; summary?: unknown };
+    const ids = p.frame ? idsOf(workId, String(p.frame).trim(), who, project).filter((id) => tracked.has(id)) : [];
+    if (ids.length !== 1) return `frame names ${ids.length ? "more than one frame" : "no tracked frame"}`;
+    const after = readImage(String(p.after ?? ""));
+    if (typeof after === "string") return `after: ${after}`;
+    const before = p.before ? readImage(String(p.before)) : null;
+    if (typeof before === "string") return `before: ${before}`;
+    return savePair(ids[0]!, { before, after, summary: oneLine(p.summary), by: who.name, agentId: who.id, jobId: null });
+  };
+  pairs.forEach((x, i) => { const why = check(x); if (why) out.dropped.push({ pair: i, why }); else out.saved++; });
+  return out;
+}
+
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 function designShows(workId: number): NonNullable<LinkAnswer["design"]>["frames"] {
   return overview(workId).frames.map((f) => ({ id: f.id, name: f.name, state: f.membership.state }));
@@ -156,7 +166,7 @@ export function designLine(workId: number, reading: number): string {
   return `Design tab: ${parts.join(", ")}`;
 }
 
-/** work_draft {op: "link", id, design?: {add?, remove?, flows?}, plan?, objects?}. Only an agent whose chat is attached to the work may link. */
+/** work_draft {op: "link", id, design?: {add?, remove?, flows?, pairs?}, plan?, objects?}. Only an agent whose chat is attached to the work may link. */
 export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK_WAIT_MS): Promise<LinkAnswer> {
   const w = workById(Number(b.id));
   if (!w) throw new Refused("no such work", 404);
@@ -165,12 +175,14 @@ export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK
   const add = list(d.add, "design.add"), remove = list(d.remove, "design.remove");
   if (d.flows !== undefined && !Array.isArray(d.flows)) throw new Refused("design.flows: a list of {from, to, box?, label?}", 400);
   const flows = d.flows as unknown[] | undefined;
-  if (!add.length && !remove.length && !flows && b.plan === undefined && b.objects === undefined) throw new Refused("link: give design.add, design.remove, design.flows, plan or objects", 400);
+  if (d.pairs !== undefined && (!Array.isArray(d.pairs) || d.pairs.length > MAX_FRAMES)) throw new Refused(`design.pairs: a list of at most ${MAX_FRAMES} {frame, after, before?, summary?}`, 400);
+  const pairs = d.pairs as unknown[] | undefined;
+  if (!add.length && !remove.length && !flows && !pairs && b.plan === undefined && b.objects === undefined) throw new Refused("link: give design.add, design.remove, design.flows, design.pairs, plan or objects", 400);
   const plan = b.plan === undefined ? null : parsePlan(b.plan);
   if (typeof plan === "string") throw new Refused(`plan: ${plan.replace(/^graph\./, "")}`, 400);
   const project = workFolder(w.id) ?? w.project ?? who.project ?? null, out: LinkAnswer = { work: w.id, next: "" };
 
-  if (add.length || remove.length || flows) {
+  if (add.length || remove.length || flows || pairs) {
     let removed = 0;
     const gone: number[] = [];
     for (const s of remove) for (const pid of idsOf(w.id, s, who, project)) { if (pictureById(pid)?.workId === w.id) { setMembership(w.id, pid, "removed", "agent"); gone.push(pid); removed++; } }
@@ -187,6 +199,7 @@ export async function linkWork(who: Who, b: Record<string, unknown>, wait = LINK
     out.design = { frames: designShows(w.id), added: Math.max(0, overview(w.id).tracked - before), removed, reading, failed, merged: seen.merged, shows: "" };
     // after add and remove, so one call can bring the screens and join them
     if (flows) out.design.flows = linkFlows(w.id, flows, who, project);
+    if (pairs) out.design.pairs = linkPairs(w.id, pairs, who, project);
     out.design.shows = designLine(w.id, reading.length);
     emitWork(w.id, ["pictures"], sourcesFor(project));
     // another agent attached to the work hears it; the caller is the actor and does not

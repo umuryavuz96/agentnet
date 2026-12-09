@@ -3,19 +3,19 @@
 // (team_members.left_at), so a later agent that reuses the name never inherits the seat. The lead is a member while it is live.
 import { basename } from "node:path";
 import { db } from "../core/db";
-import { ensureSchema } from "./store";
+import { emit, ensureSchema, flush } from "./store";
 import { hierarchyConfig } from "./hierarchy";
 
 export const TEAM_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
-export interface Team { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created: number; state: "active" | "archived"; /** the product team of a sub-team (hierarchy doc 5) */ parent_id: string | null; members: string[]; /** names that left (despawned): history only, never counted */ past: string[] }
+export interface Team { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created: number; state: "active" | "archived"; /** the product team of a sub-team (hierarchy doc 5) */ parent_id: string | null; /** each member is standing, later joiners too */ standing: boolean; members: string[]; /** names that left (despawned): history only, never counted */ past: string[] }
 export interface TeamTask { id: number; team: string; text: string; owner: string | null; status: "pending" | "in_progress" | "done"; created: number; updated: number }
-interface TRow { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created_at: number; state: string; parent_id?: string | null }
+interface TRow { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created_at: number; state: string; parent_id?: string | null; standing?: number }
 
 export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 const names = (id: string, left: boolean) => (db().query(`SELECT agent FROM team_members WHERE team_id = ? AND left_at IS ${left ? "NOT " : ""}NULL ORDER BY added_at, agent`).all(id) as { agent: string }[]).map((r) => r.agent);
 const members = (id: string) => names(id, false);
-const toTeam = (r: TRow): Team => ({ id: r.id, name: r.name, goal: r.goal, lead: r.lead, project: r.project, created: r.created_at, state: r.state === "archived" ? "archived" : "active", parent_id: r.parent_id ?? null, members: members(r.id), past: names(r.id, true) });
+const toTeam = (r: TRow): Team => ({ id: r.id, name: r.name, goal: r.goal, lead: r.lead, project: r.project, created: r.created_at, state: r.state === "archived" ? "archived" : "active", parent_id: r.parent_id ?? null, standing: !!r.standing, members: members(r.id), past: names(r.id, true) });
 
 /** Last known boss of each member, from its newest agents row (despawned rows keep their boss), so a retired member stays under its boss in the crew tree. */
 export function memberBosses(id: string): Record<string, string | null> {
@@ -96,10 +96,36 @@ export function archiveTeam(id: string, now = Date.now()): Team | null {
   projectLead(t.lead);
   return getTeam(id);
 }
+// ---------- standing ----------
+// The agents row's `standing` is the one fact the rules read (finish.ts, sleep.ts, ageout.ts, the restart after a server start).
+/** The rows the owner may switch: agents that agentnet itself runs. The director and the scan are standing by their role; a channel member and a terminal session are not agentnet's to restart. */
+const SWITCHABLE = "archived_at IS NULL AND kind = 'agent' AND origin = 'spawned' AND director = 0 AND scan = 0";
+/** Set the flag of the live agent of this name. False: there is none that may be switched. */
+export function markStanding(name: string, on: boolean, now = Date.now()): boolean {
+  const r = db().query(`SELECT id FROM agents WHERE name = ? AND ${SWITCHABLE}`).get(name) as { id: string } | null;
+  if (!r) return false;
+  if (db().run("UPDATE agents SET standing = ? WHERE id = ? AND standing != ?", [on ? 1 : 0, r.id, on ? 1 : 0]).changes) { emit({ agent: r.id, type: "AgentStanding", data: { standing: on }, source: "service", ts: now }); flush(); } // the page redraws the row
+  return true;
+}
+/** What the page draws: the flag, and whether the owner may switch it. */
+export function standingOf(id: string): { standing: boolean; standingSwitch: boolean } {
+  const r = db().query(`SELECT standing, (${SWITCHABLE}) AS sw FROM agents WHERE id = ?`).get(id) as { standing: number; sw: number } | null;
+  return { standing: !!r?.standing, standingSwitch: !!r?.sw };
+}
+export const inStandingTeam = (name: string) => teamsOf(name).some((t) => t.standing);
+/** On: the team and each member. Off: each member that no other standing team holds. */
+export function setTeamStanding(id: string, on: boolean): Team | null {
+  const t = getTeam(id); if (!t) return null;
+  db().run("UPDATE teams SET standing = ? WHERE id = ?", [on ? 1 : 0, id]);
+  for (const m of t.members) markStanding(m, on || inStandingTeam(m));
+  return getTeam(id);
+}
+
 /** An agent joining an archived team brings it back (a finished team that gets new work is active again). */
 export function addMember(id: string, agent: string, now = Date.now()) {
   db().run("INSERT INTO team_members (team_id, agent, added_at) VALUES (?, ?, ?) ON CONFLICT (team_id, agent) DO UPDATE SET left_at = NULL, added_at = excluded.added_at WHERE left_at IS NOT NULL", [id, agent, now]); // a name that left and comes back is a new seat
   if (db().run("UPDATE teams SET state = 'active' WHERE id = ? AND state = 'archived'", [id]).changes) projectLead(getTeam(id)?.lead); // a team that comes back has its lead again
+  if (getTeam(id)?.standing) markStanding(agent, true);
 }
 /** A team never stays without a lead: when its lead is removed, the team is archived (a new spawn of a lead brings it back). */
 export function removeMember(id: string, agent: string) { db().run("DELETE FROM team_members WHERE team_id = ? AND agent = ?", [id, agent]); const t = getTeam(id); if (t?.lead === agent) archiveTeam(id); }

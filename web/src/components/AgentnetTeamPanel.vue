@@ -14,6 +14,7 @@ import { brk } from "../crewTree";
 import { endedText, openAsks, planLine } from "../plan";
 import { short, trailView } from "../trailView";
 import { api } from "../ui/api";
+import StandingSwitch from "./StandingSwitch.vue";
 
 const props = defineProps<{ id: string; sheet: boolean }>();
 const emit = defineEmits<{ close: []; select: [id: string, tab?: "trail"] }>();
@@ -107,6 +108,7 @@ defineExpose({ el });
       </div>
       <p v-if="team" class="tp-facts"><b class="tp-num">{{ live }}</b> live of <b class="tp-num">{{ members.length }}</b> · <b class="tp-num">{{ working }}</b> working · lead <b>{{ team.lead ?? "none" }}</b><template v-if="team.project"> · {{ team.project.split("/").filter(Boolean).pop() }}</template></p>
       <p v-if="team?.goal" class="tp-goal" :title="team.goal">{{ team.goal }}</p>
+      <StandingSwitch v-if="team && !archived" :on="!!team.standing" :team="id" @saved="load" />
       <div class="tp-tabs" role="tablist" aria-label="Team sections" @keydown="tabKey">
         <button v-for="t in TABS" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}</button>
       </div>

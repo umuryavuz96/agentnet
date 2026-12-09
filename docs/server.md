@@ -140,6 +140,14 @@ turn, and every waiting message goes in. With an older plugin, **Send now** says
 **Stop** presses Escape in the agent's tmux session. A message that Claude Code drops shows as failed, with Retry. After an
 Escape typed in the terminal, Claude Code drops plugin prompts until you type something there.
 
+## Sleep for idle agents
+
+A spawned agent with nothing to do for 15 minutes goes to sleep. Its Claude Code process stops, and the page shows "Asleep". A message, a task or your chat words resume the same conversation.
+
+Never asleep: the director, standing and protected agents, an agent that waits on you, and an agent with open work, unread mail, a background task or a session cron job.
+
+Set the time in `config/sleep.json` in the agentnet home: `{"idle_min": 15}`. Use `{"idle_min": 0}` to turn sleep off. The server reads the file at each check.
+
 ## One folder
 
 Everything agentnet writes lives in one folder, `$AGENTNET_HOME` (default `~/.local/share/agentnet`). Folders are 0700 and

@@ -4,12 +4,12 @@
 // Names no product: a source hands a tree and a picture; the vision path hands rectangles.
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { dir } from "../../core/config";
 import { db } from "../../core/db";
 import { sniff } from "../imageType";
 import { applyOwnerEdit, diffBoxes, treeHash, treeToBoxes, UNCERTAIN, type Box, type BoxKind, type DesignNode, type Marked, type OwnerPatch, type Rect, type VisionBox } from "./boxes";
-import type { BoxView, Counts, FrameOffer, FrameSummary, FrameView, Membership, OfferGroup, Overview, Page, Picture, Version, FlowArrow, FrameLink } from "./pictureTypes";
+import type { BoxView, Counts, FrameOffer, FrameSummary, FrameView, Membership, OfferGroup, Overview, Page, Picture, Version, FlowArrow, FrameLink, FramePair } from "./pictureTypes";
 export type { BoxView, Counts, FlowArrow, FrameLink, FrameOffer, FrameSummary, FrameView, Membership, Overview, Page, Picture, Version } from "./pictureTypes";
 import { markingOf, type Marking } from "./marking";
 import { addWorksDdl, addWorksMigration } from "./schema";
@@ -31,6 +31,9 @@ export const PICTURE_DDL = [
      by TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (work_id, ord))`,
   // the version whose marks the owner's Frame level shows until "Compare again"; no row: the version before the latest
   `CREATE TABLE IF NOT EXISTS work_picture_base (picture_id INTEGER PRIMARY KEY, version_id TEXT NOT NULL)`,
+  // the app before and after a UI change, shown on the frame; the frame's own picture and boxes never change for it
+  `CREATE TABLE IF NOT EXISTS work_picture_pairs (picture_id INTEGER PRIMARY KEY, before_file TEXT NOT NULL, after_file TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
+     by TEXT NOT NULL, agent_id TEXT NOT NULL, job_id INTEGER, at INTEGER NOT NULL)`,
 ];
 addWorksDdl(...PICTURE_DDL);
 // the screen's short description from its marking (AGENT-998)
@@ -241,6 +244,41 @@ export function cropFile(pid: number, vid: string, r: Rect): string | null {
   return p;
 }
 
+// ---------- before and after: one pair per frame, the newest wins ----------
+export interface PairIn { before?: Uint8Array | null; after: Uint8Array; summary: string; by: string; agentId: string; jobId: number | null }
+interface PairRow { before_file: string; after_file: string; summary: string; by: string; at: number }
+const pairRow = (pid: number) => (ensureSchema(), db().query("SELECT before_file, after_file, summary, by, at FROM work_picture_pairs WHERE picture_id = ?").get(pid) as PairRow | null);
+/** Stores the pair of a frame; with no `before` it is the frame's picture. Returns why not, or null. */
+export function savePair(pid: number, p: PairIn, now = Date.now()): string | null {
+  const v = latestVersion(pid), before = p.before ?? (v?.file ? new Uint8Array(readFileSync(v.file)) : null);
+  if (!before) return "the frame has no picture to be the before";
+  if (Buffer.from(before).equals(p.after)) return "after is the same picture as before";
+  const d = folder(pid);
+  mkdirSync(d, { recursive: true });
+  const [b, a] = [before, p.after].map((bytes) => {
+    const file = join(d, `pair-${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}.${sniff(bytes)}`);
+    writeFileSync(file, bytes, { mode: 0o600 });
+    return file;
+  });
+  db().run("INSERT OR REPLACE INTO work_picture_pairs (picture_id, before_file, after_file, summary, by, agent_id, job_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [pid, b!, a!, p.summary, p.by, p.agentId, p.jobId, now]);
+  return null;
+}
+export const pairFile = (pid: number, side: "before" | "after"): string | null => pairRow(pid)?.[`${side}_file`] ?? null;
+/** The pairs of this job that have no summary yet take one; the works whose frames changed. */
+export function summarizePairs(agentId: string, jobId: number, summary: string): number[] {
+  ensureSchema();
+  const where = "agent_id = ? AND job_id = ? AND summary = ''";
+  const works = (db().query(`SELECT DISTINCT work_id FROM work_pictures WHERE id IN (SELECT picture_id FROM work_picture_pairs WHERE ${where})`).all(agentId, jobId) as { work_id: number }[]).map((r) => r.work_id);
+  db().run(`UPDATE work_picture_pairs SET summary = ? WHERE ${where}`, [summary, agentId, jobId]);
+  return works;
+}
+function pairView(workId: number, pid: number): FramePair | null {
+  const r = pairRow(pid);
+  if (!r) return null;
+  const u = (side: "before" | "after", file: string) => `${base(workId, pid)}/pair/${side}?v=${basename(file)}`;
+  return { beforeUrl: u("before", r.before_file), afterUrl: u("after", r.after_file), summary: r.summary, by: r.by, at: r.at };
+}
+
 // ---------- source reads: the last failure of a work's design reads, for the footer line ----------
 const reads = new Map<number, { note: string | null; at: number; okAt: number | null }>();
 /** A read of a work's source ended: null when it worked, else why not (the frames keep their last picture and boxes). */
@@ -411,7 +449,7 @@ export function frameView(workId: number, pid: number, opts: { shown?: boolean }
   return {
     picture: p, version, imageUrl: `${base(workId, pid)}/image?version=${v.id}`, boxes: views, gone: ch?.goneBoxes ?? [], counts, percent: percentOf(counts), boxOrigin: v.boxOrigin,
     uncertain: views.filter((b) => b.uncertain).length, change: ch ? { changed: ch.changed, gone: ch.gone, added: ch.added, noticedAt: ch.noticedAt, sinceAt: ch.sinceAt } : null,
-    links: linksOf(workId, pid),
+    links: linksOf(workId, pid), pair: pairView(workId, pid),
   };
 }
 

@@ -41,8 +41,14 @@ export function pluginDir(repo: string = REPO, home: string = ROOT): string {
   return dest;
 }
 
-/** A plugin path from an older session or setting: one inside an app bundle becomes the copy. */
-export function outOfBundle(path: string, home: string = ROOT): string {
+/** Does /reload-plugins load a new release? A checkout updates its folder in place. An app install gets a new folder per
+ *  version, and a running session rereads its old one: only a restart or a wake moves it. */
+export const reloadSwitches = (repo: string = REPO): boolean => !IN_BUNDLE.test(repo);
+
+/** A plugin path from an older session or setting: one inside an app bundle becomes the copy, and the copy of any version
+ *  becomes this version's folder, so a restart or a wake after an update loads the new plugin. */
+export function outOfBundle(path: string, home: string = ROOT, repo: string = REPO): string {
   const m = /^(.*\.app\/Contents\/.*)\/plugin\/?$/.exec(path);
-  return m ? pluginDir(m[1]!, home) : path;
+  if (m) return pluginDir(m[1]!, home);
+  return dirname(path) === join(home, "plugin") ? pluginDir(repo, home) : path;
 }

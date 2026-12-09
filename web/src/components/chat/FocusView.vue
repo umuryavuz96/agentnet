@@ -3,7 +3,7 @@
 // it was opened from (260 ms in, 180 ms out; transform and opacity only). Focus is trapped, Esc and Close return it to the card.
 // A folder lists its content; a row opens this same view on top (a file reads, a folder lists), and Esc goes back one step.
 // The lines the agent named are marked; code gets the reply's syntax colours. Reduced motion: no grow, the view just appears.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import ToolTile from "./ToolTile.vue";
 import { fileUrl, loadFile, loadFolder, type FolderList } from "./fileApi";
@@ -12,6 +12,10 @@ import { hlLine } from "../../chatMarkers";
 import { useSteps, type Item } from "./picFocus";
 import { renderMd } from "../../md";
 import { toggleFold, vMdFolds } from "../../mdFolds";
+import LineNotes from "./LineNotes.vue";
+import { counted, useLineComments } from "./lineComments";
+import { chatCtx } from "../../next/chat/ctx";
+import AnButton from "../../next/ui/AnButton.vue";
 import "./chatText.css";
 import { vModal } from "../../ui/modal";
 
@@ -41,6 +45,46 @@ function openRow(e: MouseEvent, entry: FolderList["entries"][number]) {
 const rows = computed(() => (text.value ?? "").replace(/\n$/, "").split("\n"));
 const mark = computed<[number, number] | null>(() => { const m = /^(\d+)(?:-(\d+))?$/.exec(props.lines ?? ""); return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null; });
 const marked = (n: number) => !!mark.value && n >= mark.value[0] && n <= mark.value[1];
+// Line comments (G869): only a text file opened inside a chat takes them, since Send goes to that chat's agent.
+const chat = inject(chatCtx, null);
+const takes = computed(() => !!chat && !props.dir && !picSrc.value && !vidSrc.value);
+const notes = useLineComments(chat?.agent ?? "", () => shownPath.value, () => rows.value);
+const { draft, sent, error: sendError } = notes;
+const said = computed(() => (takes.value ? notes.list() : []));
+const noted = (n: number) => said.value.some((c) => n >= c.from && n <= c.to) || (!!draft.value && n >= draft.value.from && n <= draft.value.to);
+const under = (n: number) => said.value.filter((c) => c.to === n);
+// one line number is in the Tab order; the arrow keys move it
+const cursor = ref(Number(/^\d+/.exec(props.lines ?? "")?.[0] ?? 1));
+let anchor = 0;
+const lineOf = (n: Node | null | undefined) => Number((n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[data-n]")?.dataset.n ?? 0);
+/** A click comments that line; Shift click, or a selection over two or more lines, comments the range. A selection inside one line stays a selection. */
+function pickLine(e: MouseEvent) {
+  if (!takes.value || (e.target as Element).closest(".lc")) return; // a comment's own box and buttons
+  // a drag over lines ends in a click on the pre itself, so the selection is read before the line under the pointer
+  const sel = window.getSelection(), n = lineOf(e.target as Node);
+  if (e.shiftKey && anchor && n) { sel?.removeAllRanges(); notes.open(anchor, n); return; }
+  if (sel && !sel.isCollapsed) {
+    const a = lineOf(sel.anchorNode), b = lineOf(sel.focusNode);
+    if (a && b && a !== b) notes.open(a, b, false); // no caret move: the selection can still be copied
+    return;
+  }
+  if (!n) return;
+  anchor = cursor.value = n;
+  notes.open(n);
+}
+function lineKey(e: KeyboardEvent, n: number) {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); notes.open(n); return; }
+  const to = n + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0);
+  if (to === n || to < 1 || to > rows.value.length) return;
+  e.preventDefault();
+  cursor.value = to;
+  body.value?.querySelector<HTMLElement>(`[data-n="${to}"] .fv-n`)?.focus();
+}
+// A box or button that goes away takes the focus out of the dialog with it, and then Esc and Tab are dead: give it back to the line.
+watch([draft, () => said.value.length], () => nextTick(() => {
+  if (!takes.value || !dlg.value || dlg.value.contains(document.activeElement)) return;
+  (body.value?.querySelector<HTMLElement>(`[data-n="${cursor.value}"] .fv-n`) ?? body.value)?.focus({ preventScroll: true });
+}));
 // The same three syntax colours as the code block in the reply (chatMarkers hlLine: keyword, string, comment).
 // Renderable files open rendered; Raw is today's line view. md is sanitised by renderMd; html and svg go in a frame with sandbox="" (no script, no same-origin).
 const kind = computed<"md" | "frame" | null>(() => (["md", "mdx"].includes(ext.value) ? "md" : ["html", "htm", "svg"].includes(ext.value) ? "frame" : null));
@@ -94,7 +138,7 @@ function key(e: KeyboardEvent) {
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
   if (steps.key(e)) return;
   if (e.key !== "Tab" || !dlg.value) return;
-  const f = [...dlg.value.querySelectorAll<HTMLElement>("button,[tabindex='0'],a[href]")].filter((x) => !x.hasAttribute("disabled"));
+  const f = [...dlg.value.querySelectorAll<HTMLElement>("button,textarea,[tabindex='0'],a[href]")].filter((x) => !x.hasAttribute("disabled"));
   if (!f.length) return;
   const first = f[0]!, last = f[f.length - 1]!;
   if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -143,11 +187,13 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
   <Teleport to="body">
     <dialog ref="root" v-modal :class="['fv', { leaving, wait: waiting }]" @keydown="key">
       <div class="fv-scrim" @click="close" />
-      <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc || slots.map, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined, map: slots.map }]" role="dialog" aria-modal="true" :aria-label="shownPath">
+      <div ref="dlg" :class="['fv-dlg', { dir, pic: picSrc || slots.map, vid: vidSrc, set: steps.item.value, moved, rv: kind && text !== undefined, cm: takes && !slots.map, map: slots.map }]" role="dialog" aria-modal="true" :aria-label="shownPath">
         <div class="fv-head">
           <ToolTile :kind="picSrc || vidSrc || slots.map ? 'image' : 'read'" :icon="slots.map ? 'network' : dir ? 'folder' : vidSrc ? 'play' : picSrc ? 'image' : 'file-code'" />
           <span class="fv-path" :title="picSrc || vidSrc ? shownPath : undefined">{{ picSrc || vidSrc ? name(shownPath) : shownPath }}</span>
           <span v-if="lines" class="fv-lines">{{ lines.includes("-") ? "lines " + lines.replace("-", " to ") : "line " + lines }}</span>
+          <AnButton v-if="said.length" small kind="primary" icon="arrow-up" class="fv-send" @click="notes.send(chat!.say)">Send {{ counted(said.length) }}</AnButton>
+          <span v-else-if="sent" class="fv-sent" role="status"><Icon name="check" :size="14" />Sent {{ counted(sent) }} to {{ chat!.agent }}</span>
           <div v-if="kind && text !== undefined && !picSrc" class="fv-sw" role="group" aria-label="View"><button type="button" :class="{ on: !showRaw }" :aria-pressed="!showRaw" @click="showRaw = false">Rendered</button><button type="button" :class="{ on: showRaw }" :aria-pressed="showRaw" @click="showRaw = true">Raw</button></div>
           <div v-if="steps.item.value" class="fv-steps" role="group" aria-label="Pictures of this reply">
             <button type="button" aria-label="Previous" :aria-disabled="steps.at.value === 0" @click="steps.go(-1)"><Icon name="chevron-left" :size="16" /></button>
@@ -173,10 +219,11 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = overflow; wind
           <div v-else-if="rendered && kind === 'md'" v-md-folds class="fv-md ac-md" @click="mdClick" v-html="mdHtml" />
           <p v-else-if="rendered && emptyFrame" class="fv-none">This html has nothing to show: no text, picture or control. Switch to Raw to read it.</p>
           <iframe v-else-if="rendered" class="fv-frame" sandbox="" referrerpolicy="no-referrer" :srcdoc="frameDoc" title="Rendered file" />
-          <pre v-else-if="text !== undefined"><span v-for="(l, i) in rows" :key="i" :class="['fv-l', { hit: marked(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span></pre>
+          <!-- no space between the tags inside pre: it would show -->
+          <pre v-else-if="text !== undefined" :class="{ takes }" @click="pickLine"><template v-for="(l, i) in rows" :key="i"><span :class="['fv-l', { hit: marked(i + 1), noted: takes && noted(i + 1) }]" :data-mark="marked(i + 1) && !marked(i) ? '' : undefined" :data-n="i + 1"><span class="fv-n" :style="{ width: gutter + 2 + 'ch' }" :role="takes ? 'button' : undefined" :tabindex="takes ? (cursor === i + 1 ? 0 : -1) : undefined" :aria-label="takes ? `Comment on line ${i + 1}` : undefined" @keydown="takes && lineKey($event, i + 1)">{{ i + 1 }}</span><!-- eslint-disable-next-line vue/no-v-html -- escaped in hlLine --><span v-html="hl[i] || ' '" /></span><LineNotes v-if="takes && (under(i + 1).length || draft?.to === i + 1)" :style="{ paddingLeft: `calc(${gutter + 2}ch + 12px)` }" :items="under(i + 1)" :draft="draft?.to === i + 1 ? draft : null" @save="notes.save" @cancel="draft = null" @edit="notes.edit" @remove="notes.remove" /></template></pre>
           <p v-else-if="miss || !from" class="fv-none">No preview here. The path is <code>{{ path }}</code>.</p>
         </div>
-        <div class="fv-foot"><span v-if="!slots.map">{{ dir ? "Folder" : picSrc && !/\.\w+$/.test(shownPath) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span v-if="steps.item.value">Arrow keys step</span><span>Esc closes</span></div>
+        <div class="fv-foot"><span v-if="!slots.map">{{ dir ? "Folder" : picSrc && !/\.\w+$/.test(shownPath) ? "Image" : LANG[ext] ?? ext.toUpperCase() }}</span><span v-if="folder">{{ folder.entries.length }}{{ folder.truncated ? "+" : "" }} items</span><span v-if="text !== undefined">{{ rows.length }} lines</span><span v-if="rendered">Rendered</span><span v-if="takes && text !== undefined">{{ rendered ? "Switch to Raw to comment" : "Click a line to comment" }}</span><span v-if="sendError" class="fv-err" role="alert">{{ sendError }}</span><span v-if="steps.item.value">Arrow keys step</span><span>Esc closes</span></div>
       </div>
     </dialog>
   </Teleport>
@@ -201,7 +248,15 @@ pre{margin:0;padding:10px 0;font:500 12.5px/1.6 var(--mono);tab-size:2;min-width
 .fv-l{display:block;white-space:pre;padding:0 14px 0 0}
 .fv-n{display:inline-block;box-sizing:content-box;padding-right:12px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;user-select:none}
 .fv-l.hit{background:color-mix(in srgb,var(--lock) 22%,transparent);box-shadow:inset 3px 0 0 var(--lock)}
-.fv-dlg.rv{height:min(860px,100%)}
+.fv-dlg.rv,.fv-dlg.cm{height:min(860px,100%)}
+/* comments: one fixed size from the first frame (cm above), so a comment box or the Send button moves no edge. Send: radius 8 in the 16 dialog (padding 8). */
+.fv-head .fv-send{border-radius:8px}
+.fv-sent{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font:600 12px var(--body)}
+.fv-err{color:var(--an-bad)}
+pre.takes .fv-l{cursor:pointer}
+pre.takes .fv-l:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.fv-l.noted{box-shadow:inset 3px 0 0 var(--sel)}
+.fv-n:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
 .fv-sw{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
 .fv-sw button{min-height:30px;padding:0 12px;border:0;border-radius:7px;background:none;color:var(--muted);font:600 12px var(--body);cursor:pointer}
 .fv-sw button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.3)}

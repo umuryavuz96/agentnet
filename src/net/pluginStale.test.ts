@@ -34,6 +34,31 @@ describe("stale detection", () => {
   });
 });
 
+describe("a sleeping agent", () => {
+  test("runs no plugin: it is not stale and Reload all leaves it out; its wake loads the current one", () => {
+    const asleep = { ...row("sleeper", "0.1.0"), asleepAt: 5 };
+    expect(ps.staleList([asleep, row("awake", "0.1.0")], "9.9.9").stale.map((s) => s.name)).toEqual(["awake"]);
+  });
+});
+
+describe("an app install: /reload-plugins rereads the old version folder, so the action is Restart", () => {
+  const APP = "/Applications/agentnet.app/Contents/Resources/service";
+  test("how each stale session moves: restart; the director from its own card; a terminal by hand", () => {
+    const rows = [row("builder", "0.1.0"), row("term", null, { origin: "terminal" }), { ...row("lead", "0.1.0"), director: true }];
+    expect(ps.staleList(rows, "9.9.9", APP).stale.map((s) => [s.name, s.how])).toEqual([["builder", "restart"], ["lead", "director"], ["term", "terminal"]]);
+    expect(ps.staleList(rows, "9.9.9", "/home/x/agentnet").stale.map((s) => [s.name, s.how])).toEqual([["builder", "reload"], ["lead", "reload"], ["term", "terminal"]]);
+  });
+  test("the action restarts, types nothing, and leaves the director to its card", async () => {
+    const restarted: string[] = [], typed: string[] = [];
+    const reload = (async (n: string) => { typed.push(n); return { ok: true, session: n }; }) as unknown as typeof import("./agentRestart").reloadPlugins;
+    const restart = ((n: string) => { restarted.push(n); return n === "busy" ? { ok: false, code: "no-conversation", detail: "none" } : { ok: true, session: n, done: Promise.resolve({ state: "done" }) }; }) as unknown as typeof import("./agentRestart").restartAgent;
+    const r = await ps.reloadStale({}, [row("busy", null), row("fine", null), { ...row("lead", null), director: true }], reload, restart, APP);
+    expect(typed).toEqual([]);
+    expect(restarted).toEqual(["busy", "fine"]);
+    expect(r).toEqual({ reloaded: [{ name: "busy", ok: false, code: "no-conversation", detail: "none" }, { name: "fine", ok: true }], terminal: [] });
+  });
+});
+
 describe("hello carries the plugin version into the snapshot row", () => {
   const spawned = { id: "id-1", name: "builder-one", gen: 1, job: "build", boss: "root", model: null, effort: null, soul: null, goal: null, audit: null, compactWindow: null, project: null };
   const ev = (type: string, data: Record<string, unknown>, ts: number) => ({ agent: "id-1", type, data, source: "mod", ts }) as Parameters<typeof store.reduce>[1];

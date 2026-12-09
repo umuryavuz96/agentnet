@@ -13,6 +13,7 @@ const { Hono } = await import("hono");
 const { useDatabase, db } = await import("../core/db");
 const { tracing } = await import("../core/http");
 type Env = import("../core/http").Env;
+const { ROOT } = await import("../core/config");
 const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
@@ -45,6 +46,12 @@ describe("inputReady: keys are typed only into an empty input box", () => {
 });
 
 describe("resumeArgv: the same command, minus the first prompt, resuming its own conversation", () => {
+  test("an older app copy of the plugin is replaced by the current plugin folder", () => {
+    const old = join(ROOT, "plugin", "0.0.1");
+    const argv = ar.resumeArgv(["claude", "--plugin-dir", old], "s", null);
+    expect(argv).not.toContain(old);
+    expect(argv[argv.indexOf("--plugin-dir") + 1]).toEndWith("/plugin");
+  });
   const spawned = ["claude", "--model", "sonnet", "--effort", "medium", "--permission-mode", "acceptEdits", "--plugin-dir", "/p/plugin", "--append-system-prompt-file", "/h/soul.md", "-n", "builder-one", "You are builder-one on the agentnet.\nYour brief: /b.md. Read it and start."];
   const want = (sid: string) => ["claude", ar.RESUME_PROMPT, ...spawned.slice(1, -1), "--resume", sid];
   test("flags stay in order, the first prompt is replaced by a short note, --resume comes last", () => {

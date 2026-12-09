@@ -13,7 +13,8 @@ import { presence } from "./presence";
 import { heldView } from "./ownerAsks";
 import { notices } from "./notices";
 import { onCheck, visibleChecks, type Check } from "./checks";
-import { isStale } from "./pluginStale";
+import { isStale, staleHow } from "./pluginStale";
+import { standingOf } from "./teams";
 import { VERSION } from "../core/config";
 import { nameMap, onMessage, subjectOf } from "./routes";
 import { directorName } from "./roles";
@@ -41,7 +42,7 @@ export function messageRow(id: number): MsgRow | null { const m = db().query(`SE
 /** The page row: the fold plus what is wanted (`desired`) and `presence` (presence.ts), the one answer to "is it there". */
 export const row = (s: Snapshot) => {
   const desired = desiredOf(s.id) ?? "running", hasRecord = !!db().query("SELECT 1 FROM agent_launch WHERE agent_id = ?").get(s.id);
-  return { ...s, doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s), held: heldView(s), desired, presence: presence(desired, s, { hasRecord }) };
+  return { ...s, ...standingOf(s.id), doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s), pluginMove: staleHow(s), held: heldView(s), desired, presence: presence(desired, s, { hasRecord }) };
 };
 /** True once any agent row exists, a retired one too: a fresh install (false) shows Start director, an install that lost its agents does not. */
 export const everHadAgents = (): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM agents LIMIT 1").get());

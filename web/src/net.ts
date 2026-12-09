@@ -55,9 +55,11 @@ export interface AgentRow {
   doing: string | null; seq: number; progressPct?: number | null;
   /** What "done" looks like for this agent (the outcome, not the job); absent on agents spawned before the rule. */
   goal?: string | null;
+  /** Asleep since (server sleep.ts): the agent is live, no process runs, a message wakes it in the same conversation. */
+  asleepAt?: number | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
   /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
-  plugin?: string | null; pluginStale?: boolean;
+  plugin?: string | null; pluginStale?: boolean; /** How it gets the new plugin (src/net/pluginStale.ts). */ pluginMove?: "reload" | "restart" | "director" | "terminal";
   turn?: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns?: number;
   lastTool?: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
   /** The last distinct tools it finished, newest last (server fold of its stored events). */
@@ -67,6 +69,8 @@ export interface AgentRow {
   compactWindow?: number | null;
   /** The `claude --permission-mode` it was spawned with; absent or null: Claude's own setting. */
   permissionMode?: string | null;
+  /** Not finished, not put to sleep, restarted; standingSwitch: the owner may change it. */
+  standing?: boolean; standingSwitch?: boolean;
   /** Background work under the agent (subagents, shells, monitors); finished rows leave 2 min after they end. */
   bg?: BgRow[];
   [k: string]: unknown;
@@ -237,7 +241,7 @@ export async function agentnetAvailable(): Promise<boolean> {
 
 // ---------- Terminal windows (M8). Until backend-1 ships them the routes are missing: the buttons go disabled. ----------
 // ---------- teams (v1): records live on the service, the page polls them (they change rarely) ----------
-export interface Team { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created: number; state: "active" | "archived"; members: string[]; /** names that left (despawned): history only */ past?: string[]; tasks?: number; open?: number }
+export interface Team { id: string; name: string; goal: string | null; lead: string | null; project: string | null; created: number; state: "active" | "archived"; standing?: boolean; members: string[]; /** names that left (despawned): history only */ past?: string[]; tasks?: number; open?: number }
 export interface TeamTask { id: number; team: string; text: string; owner: string | null; status: "pending" | "in_progress" | "done"; created: number; updated: number }
 export interface TeamMsg { id: number; from: string; kind: string; subject: string; body: string; at: number }
 export const teams = reactive({ list: [] as Team[] });
