@@ -5,7 +5,7 @@
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { held as heldRefs, takeRefs } from "../../works/refer";
-import { buildRows, feedItems, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
+import { buildRows, feedItems, foldTraffic, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
 import { loadSites, putLinks, putSites, type Sites } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
@@ -137,10 +137,13 @@ export function useChat(name: string) {
   watch([serverPending, seen], () => { optimistic.value = settleQueued(optimistic.value, serverPending.value, seen.value); });
   const queue = computed(() => queueOf(pend.value, serverPending.value, optimistic.value, seen.value));
   const all = computed(() => { const q = new Set(queue.value.map((i) => i.nonce)); return feedItems(items.value, pend.value.filter((p) => !q.has(p.nonce))); });
-  const rowsOf = (f: "all" | "messages" | "terminal") =>
-    buildRows([], agentnetFeed(msgs.value, all.value, f, name, plan.value), "all")
+  const rowsOf = (f: "all" | "messages" | "terminal") => {
+    // the Messages tab is the agentnet thread itself; the other views fold the turns that only handle agent traffic
+    const fold = f === "messages" ? null : foldTraffic(all.value, msgs.value, name);
+    return buildRows([], agentnetFeed(fold ? msgs.value.filter((m) => m.id == null || !fold.folded.has(m.id)) : msgs.value, fold?.items ?? all.value, f, name, plan.value), "all")
       // a run that holds only thoughts whose text the transcript did not keep says nothing
       .filter((r) => r.type !== "work" || r.steps > 0 || r.running || r.items.some((i) => !!i.text));
+  };
   const rows = computed(() => (loaded.value ? rowsOf(filter.value) : []));
   watch(() => pillSince(rows.value, (n) => waits.value.has(n)), (s) => { chatSending[name] = s; }, { immediate: true });
   /** When the owner last spoke: a closed plan leaves the shelf after that. */

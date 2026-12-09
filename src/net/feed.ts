@@ -4,6 +4,7 @@
 import { StringDecoder } from "node:string_decoder";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { autoKind } from "../core/autoPrompts";
 import { join } from "node:path";
 import { redactText as redactSecrets } from "./bgsum";
 import { blockKind } from "./blockKind";
@@ -70,6 +71,7 @@ export interface FeedItem {
   /** the finished hooks of a step (hookRuns.ts) */ hooks?: HookRow[]; /** kind hookblock: who said no, and why */ block?: HookBlock;
   /** an owner message that came in through a channel plugin (Telegram), not the terminal or the page: its name */ via?: string;
   /** the text is a server summary of the agent's words, not the words */ summarized?: boolean;
+  /** an event line: the automatic prompt behind it, folded (autoPrompts.ts) */ body?: string; /** kind delivery: it came in while a turn ran, so it did not start one */ mid?: boolean;
   text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean; /** held by the service until the agent's turn ends: the queue above the composer */ held?: boolean;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; /** a short form of what the call was given (the command, the old and new text, the pattern), for the page's In box */ inp?: string; /** what kind of tool a step ran */ tool?: ToolKind; /** the picture of a step: the image file it read, or the kept copy of one its result returned (toolImages.ts); chatImages.ts serves both */ img?: string; /** agentnet message id of a delivery */ msg?: number;
   /** a step through an MCP connector: the chat shows the connector's tile and name (agentnet's own tools are not one) */
@@ -259,7 +261,7 @@ export class FeedParser {
     if (type === "system" && o.subtype === "stop_hook_summary") { stopSummary(o.hookInfos, uuid); return; }
     if (type === "attachment") { // a prompt that arrived mid-turn
       const a = o.attachment ?? {};
-      if (a.type === "queued_command" && typeof a.prompt === "string") this.userText(a.prompt, uuid, ts, o.origin);
+      if (a.type === "queued_command" && typeof a.prompt === "string") this.userText(a.prompt, uuid, ts, o.origin, true);
       else this.hook(a, uuid, ts);
       return;
     }
@@ -342,17 +344,19 @@ export class FeedParser {
     return have;
   }
 
-  private userText(raw: string, uuid: string, ts: number, origin?: { kind?: string; name?: string; asUser?: boolean }) {
+  private userText(raw: string, uuid: string, ts: number, origin?: { kind?: string; name?: string; asUser?: boolean }, mid = false) {
     const s = unpaste(raw).trim();
     if (!s || s.startsWith("<system-reminder>") || s.startsWith("<local-command-caveat>") || s.includes("<task-notification>")) return;
     const cmd = tag(s, "command-name");
     if (cmd) { this.put({ id: uuid, kind: "event", ts, text: redactText(`Ran ${cmd} ${tag(s, "command-args") ?? ""}`.trim()) }); return; }
     if (tag(s, "local-command-stdout") !== null) return;
     if (INTERRUPT_RE.test(s)) { this.interrupt(uuid, ts); return; }
+    const auto = autoKind(s);
+    if (auto) { if (auto.show === "note") this.put({ id: uuid, kind: "event", ts, text: auto.label, ...(auto.body ? { body: redactText(clip(s, TEXT_MAX)) } : {}) }); return; } // agentnet's own prompt: never the owner
     const m = /^The agentnet plugin sent a message:\s*\n#(\d+)/.exec(s);
     const ownerViaPlugin = !m && origin?.kind === "plugin" && origin.name === "agentnet" && origin.asUser === true; // owner chat handed over by the plugin (ownerPlugin.ts)
     if (m || (origin?.kind === "plugin" && origin.name === "agentnet" && !ownerViaPlugin)) {
-      if (m) this.put({ id: uuid, kind: "delivery", ts, msg: Number(m[1]) });
+      if (m) this.put({ id: uuid, kind: "delivery", ts, msg: Number(m[1]), ...(mid ? { mid: true } : {}) });
       return; // the boot prompt of a plugin-started turn is not the owner either
     }
     const ch = channelMessage(s);

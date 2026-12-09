@@ -288,3 +288,26 @@ test("a folder path stays whole while a token in the same message is still filte
   expect(redactText(`API_KEY=~/Abc123/def`)).toBe("API_KEY=•••");
   expect(redactText("/Ab3dE5fG7hJ9/kL1mN3pQ5rS7/tU9vW1xYz2")).toBe("/•••"); // a slash does not make a base64 secret a path
 });
+
+describe("automatic prompts are never the owner", () => {
+  const texts = ["restart", "wake", "handoff", "scan", "boot", "draft-action"] as const;
+  const mk = (kind: string, text: string, i: number) => JSON.stringify({ type: "user", uuid: `auto-${kind}`, timestamp: `2026-12-09T10:00:0${i}Z`, origin: { kind: "human" }, message: { content: text } });
+  test("marked and old texts: no owner row; a note or nothing", async () => {
+    const { autoPrompt } = await import("../core/autoPrompts");
+    const { RESUME_PROMPT, WAKE_PROMPT } = await import("./agentRestart");
+    const { handoffPrompt } = await import("./rootRestart");
+    const { SCAN_PROMPT } = await import("./director");
+    const lines = [RESUME_PROMPT, WAKE_PROMPT, handoffPrompt("/h.md"), SCAN_PROMPT, autoPrompt("boot", "You are a-1 on the agentnet (boss: root)."), '[draft-action] {"draft":3}\nCreate tickets'];
+    const old = ["agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.", "You are a-1 on the agentnet (boss: root). Read it."];
+    const f = join(home, "auto.jsonl"); writeFileSync(f, [...lines, ...old].map((t, i) => mk(String(i), t, i)).join("\n") + "\n");
+    writeFileSync(join(home, "own.jsonl"), mk("own", "please restart", 9) + "\n");
+    const p = new FeedParser(f, "a", none, 0); p.update();
+    expect(p.items.filter((i) => i.kind === "owner")).toEqual([]);
+    expect(p.items.filter((i) => i.kind === "event").map((i) => i.text)).toEqual(["Session restarted", "Woke from sleep", "Director restarted with a handoff", "Agent started with its brief", "Button pressed in a work", "Session restarted", "Agent started with its brief"]);
+    expect(p.get("auto-4")?.body).toContain("You are a-1");
+    expect(p.get("auto-3")).toBeUndefined(); // the scan prompt is hidden
+    expect(texts.length).toBe(6);
+    const q = new FeedParser(join(home, "own.jsonl"), "a", none, 0); q.update();
+    expect(q.items.map((i) => i.kind)).toEqual(["owner"]);
+  });
+});

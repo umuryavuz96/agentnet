@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { pickFolder, triageState, directorCommand, checkDir, startDirector, sq, SESSION, composeDirectorPrompt, writeDirectorPrompt, ensureDirectorHome, writeScanMarker, killScanSession, scanMarkerPath } = await import("./director");
+const { pickFolder, triageState, directorCommand, checkDir, startDirector, sq, SESSION, composeDirectorPrompt, writeDirectorPrompt, ensureDirectorHome, writeScanMarker, SCAN_PROMPT, killScanSession, scanMarkerPath } = await import("./director");
 const { directorRoutes } = await import("./director");
 const { Hono } = await import("hono");
 const { isPanelWrite, toLegacy } = await import("./mount");
@@ -152,9 +152,9 @@ describe("director modes", () => {
   test("scan: carries phase and roots env, named scan", () => {
     const c = directorCommand("/w", { ...o, mode: "scan", roots: ["/w", "/w/ios"] });
     expect(c).toContain("export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS='/w:/w/ios' && unset AGENTNET_MOD && eval");
-    expect(c.endsWith(" -n scan 'Begin the scan.'")).toBe(true);
+    expect(c.endsWith(` -n scan '${SCAN_PROMPT}'`)).toBe(true);
     expect(c).toContain("--setting-sources user --strict-mcp-config"); // D6/D9: no project settings, hooks or MCP approval
-    expect(c.indexOf("--setting-sources")).toBeLessThan(c.indexOf("'Begin the scan.'")); // D8: the prompt is the last argument
+    expect(c.indexOf("--setting-sources")).toBeLessThan(c.indexOf(`'${SCAN_PROMPT}'`)); // D8: the prompt is the last argument
   });
   test("every director mode is told about the chat: choices block, the guide once", () => {
     for (const mode of ["clean", "adopt", "scan"] as const) {
