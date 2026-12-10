@@ -341,14 +341,14 @@ own_session "$SOCK"
 "${TMX[@]}" set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
 # The launch record (lifecycle spec 3.2): how it was started, so a lost agent can be started again. Env is an allowlist (the server drops the rest);
 # a token is a file path, never a value. First prompt apart from argv. Best effort: the agent runs without it.
-LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" THINK_ARG="$THINK_ARG" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - <<'PYL' 2>/dev/null || true
+LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" SPAWN_SETTINGS="$SPAWN_SETTINGS" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - <<'PYL' 2>/dev/null || true
 import json, os
 e = os.environ
 argv = ["claude"]
 if e["MODEL_ID"]: argv += ["--model", e["MODEL_ID"]]
 if e["EFFORT"]: argv += ["--effort", e["EFFORT"]]
 if e["PERM_MODE"]: argv += ["--permission-mode", e["PERM_MODE"]]
-if e["THINK_ARG"]: argv += ["--settings", '{"showThinkingSummaries":true}']
+if e["SPAWN_SETTINGS"]: argv += ["--settings", e["SPAWN_SETTINGS"]]
 argv += ["--plugin-dir", e["MOD"], "--append-system-prompt-file", e["SOUL_FILE"], "-n", e["NAME"]]
 env = {"AGENTNET_AGENT": e["NAME"], "AGENTNET_JOB": e["JOB"], "AGENTNET_BOSS": e["BOSS"], "AGENTNET_URL": e["URL"], "AGENTNET_TOKEN_FILE": e["TOKEN_FILE"], "AGENTNET_MOD": e["MOD"], "CLAUDE_CODE_AUTO_COMPACT_WINDOW": e["CW"], "LANG": os.environ.get("LANG", "")}
 if e["CFG_DIR"]: env["CLAUDE_CONFIG_DIR"] = e["CFG_DIR"]

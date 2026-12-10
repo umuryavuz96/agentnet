@@ -12,6 +12,7 @@ import { logEvent } from "../core/logger";
 import { listChecks } from "./checks";
 import { openAsks, currentJob } from "./jobs";
 import { markLaunch } from "./launch";
+import { claudeJsonPath, preAnswerProject } from "./claude-trust";
 import { goalsView } from "./ownerAsks";
 import { ownsRow, ownsSession } from "./owns";
 import { directorRow } from "./roles";
@@ -22,6 +23,7 @@ import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, p
 import { directorPid } from "./paneOf";
 import { autoPrompt } from "../core/autoPrompts";
 import { outOfBundle } from "../core/pluginDir";
+import { claudeConfigDir, launchSettings, withStatusLine } from "./statusLineSettings";
 
 export const HANDOFF_WAIT_MS = 90_000;
 const POLL_MS = 1_000, STOP_MS = 15_000, FORCED_MS = 3_000, SETTLE_MS = 3_000;
@@ -98,7 +100,7 @@ export const launcherCommand = (launcher: string, args: string[]): string => `ex
  *  the launcher from swallowing the prompt. */
 function launcherArgs(argv: string[], prompt: string): string[] {
   const i = argv.indexOf("--model"), model = i >= 0 ? argv[i + 1] : argv.find((a) => a.startsWith("--model="))?.slice(8);
-  return model ? ["--model", model, prompt] : ["--", prompt];
+  return [...(model ? ["--model", model, "--settings", launchSettings(), prompt] : ["--settings", launchSettings(), "--", prompt])];
 }
 /** Set by the old terminal, the old tmux pane or the old Claude Code process for itself: the new one gets its own. */
 const OWN_ENV = /^(TMUX|TMUX_PANE|TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|SHLVL|PWD|OLDPWD|_|AI_AGENT|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_SSE_PORT|CLAUDE_CODE_RELAUNCH_.*)$/;
@@ -206,15 +208,18 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
     let command: string;
     if (launcher) command = launcherCommand(launcher, launcherArgs(proc?.argv ?? [], prompt));
     else {
-      writeFileSync(script, startScript(freshArgv(proc!.argv, prompt), proc!.env), { mode: 0o600 });
+      writeFileSync(script, startScript(withStatusLine(freshArgv(proc!.argv, prompt), claudeConfigDir(proc!.env)), proc!.env), { mode: 0o600 });
       command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh ${q(script)}`;
     }
     clearDeath(session);
+    // A folder the director never ran in (the move to its own folder) stops at Claude Code's trust question: answer it ahead, in the config dir the old process used, as a normal start does
+    const tr = preAnswerProject(cwd, { file: claudeJsonPath(proc?.env ?? process.env), backupDir: join(ROOT, "backups") });
+    if (tr.error) logEvent("warn", "restart folder not pre-trusted", { error: tr.error });
     const r = d.tmux.run(["new-session", "-d", "-s", session, "-x", "220", "-y", "55", "-c", cwd, "sh", "-c", command, ";", "set-option", "-t", `=${session}:`, "remain-on-exit", "on"]);
     const drop = () => { try { unlinkSync(script); } catch { /* none, or it removed itself */ } };
     if (r.code !== 0) { drop(); return end({ state: "failed", detail: `tmux could not start the session. Start the director again; the handoff is in ${handoff}.` }); }
     markSession(session, row.token_file!, d.tmux); // ownsRow above: the row has a token file of this home
-    markLaunch(session, d.now());
+    markLaunch(session, d.now(), undefined, [cwd]); // the pane watcher may answer the trust question of this folder
     await d.sleep(SETTLE_MS);
     // "0 …" is a live pane; a session that is already gone answers with empty fields
     if (!d.tmux.run(["display-message", "-p", "-t", `=${session}:`, "#{pane_dead} #{pane_dead_status}"]).out.startsWith("0")) {
