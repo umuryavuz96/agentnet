@@ -8,7 +8,8 @@ import { directorName } from "../director";
 import { bridge, type AppUpdateState } from "../next/desktop";
 import { director } from "../next/agents/actions";
 import { actionWords, reachable, reloadAll, reloading, rowText, stale } from "../next/agents/stale";
-import { bannerList, type Banner, type BannerAction, type BannerBox, type KeptBox, type BannerKind } from "./banners";
+import { api } from "./api";
+import { bannerList, type PostUpdateNotice, type Banner, type BannerAction, type BannerBox, type KeptBox, type BannerKind } from "./banners";
 
 /** A drop shorter than this shows nothing, so a quick reconnect never flashes a banner. */
 export const DOWN_GRACE_MS = 1500;
@@ -22,7 +23,14 @@ export const keptBox = shallowRef<KeptBox | null>(null);
 
 /** Keys of banners the owner closed. A banner with a new key (another count, another version) is shown again. */
 export const dismissed = reactive(new Set<string>());
-export const dismiss = (key: string) => { dismissed.add(key); };
+export const dismiss = (key: string, url?: string) => { dismissed.add(key); if (url) void api(url, { method: "POST", body: {} }).catch(() => { /* the banner stays closed in this window */ }); };
+
+/** The notice of the one-time step after an update, and the question before its button stops the director. */
+const postUpdate = ref<PostUpdateNotice | null>(null);
+export const askMoveDirector = ref(false);
+const lookPost = () => api<{ notice: PostUpdateNotice | null }>("v1/panel/post-update").then((r) => { postUpdate.value = r.notice; }).catch(() => { /* an older server has no notice */ });
+/** The confirmed button: the director writes its handoff, stops and starts again in its own folder (the same restart as Restart fresh). */
+export const moveDirectorHome = () => { askMoveDirector.value = false; return api("v1/panel/post-update/move-director", { method: "POST", body: {} }).then(lookPost).catch(() => { /* the director card shows why */ }); };
 
 /** The director is restarting: this window asked for it, or its row says it is stopping or starting. */
 const restarting = () => director.restarting || ["stopping", "starting"].includes(Object.values(net.agents).find((a) => a.name === directorName())?.life ?? "");
@@ -41,6 +49,7 @@ export function useBanners(hide: () => readonly BannerKind[] = () => []) {
   }, { immediate: true });
 
   onMounted(() => {
+    void lookPost();
     const u = bridge()?.update;
     if (!u) return;
     off = u.onChange((s) => { appUpdate.value = s; });
@@ -52,12 +61,13 @@ export function useBanners(hide: () => readonly BannerKind[] = () => []) {
     down: down.value, back: back.value, lastFrameAt: net.lastFrameAt, restarting: restarting(),
     stale: { count: stale.value.length, reachable: reachable(stale.value), lines: stale.value.map((s) => `${s.name}: ${rowText(s)}`), busy: reloading.busy, words: actionWords(stale.value) },
     appUpdate: appUpdate.value?.phase === "ready" && appUpdate.value.version ? { version: appUpdate.value.version } : null,
-    dismissed, hide: hide(),
+    postUpdate: postUpdate.value, dismissed, hide: hide(),
   }));
 
   function act(id: BannerAction) {
     if (id === "retry") retryStream();
     else if (id === "reload") void reloadAll();
+    else if (id === "move-director") askMoveDirector.value = true;
     else void bridge()?.update?.restart();
   }
   return { banners, act };

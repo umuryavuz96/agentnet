@@ -149,6 +149,7 @@ ars, sid, name, out, wsd, manual, localdir, lrole, lkind = sys.argv[1:10]
 brain = os.environ.get("BRAIN_TEXT", "").strip()
 head = (brain + "\n\n---\n") if brain else ""
 if sid and not sid.startswith("ws/"): sid = ""  # the soul catalog is switched off; only a repo's own workspace soul still loads
+if sid and brain.startswith(f"# Brain: {sid[3:]} v"): print(f"spawn-agent: soul {sid} is covered by the workspace brain of the same name", file=sys.stderr); sid = ""  # the brain already carries the persona
 if sid:
     try:
         base = wsd if sid.startswith("ws/") else ars  # workspace souls (adopt runs) live in $AGENTNET_HOME/workspace

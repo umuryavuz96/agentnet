@@ -1,36 +1,51 @@
-// Brains: a small, fixed inventory of agent definitions the owner keeps outside this repo (default ~/.agents/brains,
-// override AGENTNET_BRAINS_DIR). Each brain is a Claude Code subagent-format file `<name>.md` (YAML frontmatter + body)
+// Brains: a small, fixed inventory of agent definitions. The defaults are two layers, the higher one wins by name:
+// the user's own folder (default ~/.agents/brains, override AGENTNET_BRAINS_DIR) > the core brains shipped in this repo (config/brains).
+// A location (a repo or folder, locations.ts) can have its own list on top: a spawn in that folder checks the nearest list first and
+// uses a brain of it that fits the job; a location brain is never used in another location. Each brain is a Claude Code subagent-format file `<name>.md` (YAML frontmatter + body)
 // with extra fields `version`, `reads` and `skills`. Selection is deterministic: an explicit brain, else the role in
 // index.json `roles`, else the role's last dash word, else the role's longest dash
 // prefix in `roles`, else index.json `default`. No index.json = brains are off.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { listLocations, locationDirsFor } from "./locations";
 
 export const brainsDir = () => process.env.AGENTNET_BRAINS_DIR ?? join(homedir(), ".agents", "brains");
+export const shippedBrainsDir = () => process.env.AGENTNET_SHIPPED_BRAINS_DIR ?? join(import.meta.dir, "..", "..", "config", "brains");
+export type BrainSource = "location" | "user" | "shipped";
+/** The default layers, highest first. */
+const layers = (): { source: BrainSource; dir: string }[] => [{ source: "user", dir: brainsDir() }, { source: "shipped", dir: shippedBrainsDir() }];
+const fileOf = (l: { dir: string }, name: string) => join(l.dir, `${name}.md`);
+/** The layer that holds brain `name`, or null. */
+const found = (name: string) => layers().find((l) => existsSync(fileOf(l, name))) ?? null;
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-export interface Brain { name: string; version: number; id: string; text: string; why: string }
+export interface Brain { name: string; version: number; id: string; text: string; why: string; /** where it came from; a location brain says nothing about default routing */ source?: BrainSource }
 /** A named or mapped brain whose file is missing or broken: the spawn is refused (the inventory is small, so this is a bug). */
 export class BrainError extends Error {}
 
 interface Index { roles: Record<string, string>; default?: string }
-function index(): Index | null {
-  const f = join(brainsDir(), "index.json");
+function indexOf(dir: string): Index | null {
+  const f = join(dir, "index.json");
   if (!existsSync(f)) return null;
   try {
     const j = JSON.parse(readFileSync(f, "utf8"));
     return { roles: j && typeof j.roles === "object" && j.roles ? j.roles : {}, default: typeof j.default === "string" ? j.default : undefined };
   } catch (e) { throw new BrainError(`brains index.json unreadable: ${(e as Error).message}`); }
 }
+/** The shipped index under the user's: each role and the default come from the user's file when it names one. Null when neither folder has an index (brains off). */
+function index(): Index | null {
+  const u = indexOf(brainsDir()), s = indexOf(shippedBrainsDir());
+  return u || s ? { roles: { ...s?.roles, ...u?.roles }, default: u?.default ?? s?.default } : null;
+}
 
 const list = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && !!s.trim()) : []);
 /** One brain file split into its frontmatter fields and body. Throws BrainError when missing or broken. */
-function readBrain(name: string) {
+function readBrain(name: string, from?: string) {
   if (!NAME.test(name)) throw new BrainError(`brain name must be lowercase letters, digits, dashes: ${name}`);
-  const f = join(brainsDir(), `${name}.md`);
-  if (!existsSync(f)) throw new BrainError(`brain '${name}' not found in ${brainsDir()}`);
-  const raw = readFileSync(f, "utf8");
+  const at = from ? { dir: from } : found(name);
+  if (!at) throw new BrainError(`brain '${name}' not found in ${layers().map((l) => l.dir).join(", ")}`);
+  const raw = readFileSync(fileOf(at, name), "utf8");
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(raw);
   if (!m) throw new BrainError(`brain '${name}' has no frontmatter`);
   let fm: Record<string, unknown>;
@@ -45,10 +60,9 @@ export function brainRole(name: string): string | null {
   try { const r = readBrain(name).fm.role; return typeof r === "string" && r.trim() ? r.trim() : null; } catch { return null; }
 }
 
-/** The names of the brain files in the brains dir (lowercase `<name>.md`). Empty when the dir is missing. */
-export function brainNames(): string[] {
-  try { return readdirSync(brainsDir()).filter((f) => f.endsWith(".md") && NAME.test(f.slice(0, -3))).map((f) => f.slice(0, -3)).sort(); } catch { return []; }
-}
+const namesIn = (dir: string): string[] => { try { return readdirSync(dir).filter((f) => f.endsWith(".md") && NAME.test(f.slice(0, -3))).map((f) => f.slice(0, -3)); } catch { return []; } };
+/** The names of the brain files in every layer (lowercase `<name>.md`), once each. */
+export function brainNames(): string[] { return [...new Set(layers().flatMap((l) => namesIn(l.dir)))].sort(); }
 
 /** The member facts a brain's frontmatter gives: `description` (does), `builds`, `checks_result`. A missing or non-boolean flag is the default (builds true, checks_result false). Null when the brain cannot be read. */
 export function brainFacts(name: string): { does: string; builds: boolean; checks_result: boolean } | null {
@@ -71,16 +85,29 @@ function lessonsText(x: unknown): string {
 }
 
 /** Parse one brain file into the text that goes first in the agent's appended system prompt. */
-export function loadBrain(name: string): Omit<Brain, "why"> {
-  const { fm, version, body, reads, skills } = readBrain(name);
+export function loadBrain(name: string, from?: string): Omit<Brain, "why"> {
+  const { fm, version, body, reads, skills } = readBrain(name, from);
   const head = [`# Brain: ${name} v${version}`, typeof fm.description === "string" ? fm.description : "",
     reads.length ? `Read these before any work: ${reads.join(", ")}.` : "",
     skills.length ? `Load these skills with the Skill tool before the work they cover: ${skills.join(", ")}.` : ""].filter(Boolean);
   return { name, version, id: `${name}@v${version}`, text: `${head.join("\n")}\n\n${body.trim()}\n${lessonsText(fm.lessons)}` };
 }
 
-/** The brain for a spawn, or null when brains are off (no index.json). */
-export function pickBrain(role: string, explicit?: string): Brain | null {
+/** The brain of the nearest location list that fits `role` (a brain named like the role, like its last word, or whose frontmatter `role` says it), or null. */
+function locationBrain(role: string, project: string | null | undefined, explicit?: string): Brain | null {
+  if (!NAME.test(explicit ?? role)) return null;
+  const words = role.split("-"), want = explicit ? [explicit] : [role, words.at(-1)!, ...words.slice(0, -1).map((_, n) => words.slice(0, -n - 1).join("-"))];
+  for (const loc of locationDirsFor(project)) {
+    const names = namesIn(loc.dir);
+    const hit = want.find((w) => names.includes(w)) ?? (explicit ? undefined : names.find((n) => { try { const r = readBrain(n, loc.dir).fm.role; return typeof r === "string" && want.includes(r.trim()); } catch { return false; } }));
+    if (hit) { const b = loadBrain(hit, loc.dir); return { ...b, source: "location", why: `brain ${b.id}: location brain ${hit} (${loc.path})` }; }
+  }
+  return null;
+}
+
+/** The brain for a spawn, or null when brains are off (no index.json in the user's or the shipped folder). A fitting brain of the nearest location list in `project` comes first. */
+export function pickBrain(role: string, explicit?: string, project?: string | null): Brain | null {
+  const loc = locationBrain(role, project, explicit); if (loc) return loc;
   if (explicit) return { ...loadBrain(explicit), why: `brain ${explicit}: explicit` };
   const idx = index(); if (!idx) return null;
   const parts = role.split("-"), last = parts.at(-1)!;
@@ -95,27 +122,30 @@ export function pickBrain(role: string, explicit?: string): Brain | null {
 }
 
 export interface BrainChange { v: number | null; date: string | null; source: string | null; change: string }
-export interface BrainInfo { name: string; version: number | null; description: string; changelog: BrainChange[]; reads: string[]; skills: string[]; lines: number; roles: string[]; error?: string }
-/** The inventory for the panel: every lowercase `<name>.md` in the brains dir (DESIGN.md and other notes are skipped), frontmatter only.
- *  A broken brain is listed with `error` instead of failing the whole list. Newest changelog entry first. */
-export function listBrains(): { dir: string; default: string | null; roles: Record<string, string>; brains: BrainInfo[]; error?: string } {
-  const d = brainsDir();
+export interface BrainInfo { name: string; version: number | null; description: string; changelog: BrainChange[]; reads: string[]; skills: string[]; lines: number; roles: string[]; source: BrainSource; shadows: BrainSource[]; error?: string }
+/** One brain's panel facts, frontmatter only. A broken brain carries `error` instead of failing the list. Newest changelog entry first. */
+function infoOf(name: string, dir: string | undefined, source: BrainSource, shadows: BrainSource[], roles: string[]): BrainInfo {
+  try {
+    const { fm, version, body, reads, skills } = readBrain(name, dir);
+    const changelog = (Array.isArray(fm.changelog) ? fm.changelog : []).map((c): BrainChange => {
+      const o = (c && typeof c === "object" ? c : { change: String(c) }) as Record<string, unknown>;
+      const src = o.msg != null ? `msg ${o.msg}` : o.grade != null ? `grade ${o.grade}` : o.source != null ? String(o.source) : null;
+      return { v: Number.isFinite(Number(o.v)) ? Number(o.v) : null, date: o.date != null ? String(o.date) : null, source: src, change: String(o.change ?? "") };
+    }).sort((a, b) => (b.v ?? 0) - (a.v ?? 0));
+    return { name, version, description: typeof fm.description === "string" ? fm.description : "", changelog, reads, skills, lines: body.trim() ? body.trim().split("\n").length : 0, roles, source, shadows };
+  } catch (e) { return { name, version: null, description: "", changelog: [], reads: [], skills: [], lines: 0, roles, source, shadows, error: (e as Error).message }; }
+}
+export interface LocationInfo { id: string; path: string; brains: BrainInfo[] }
+/** The inventory for the panel: the default brains (the user's folder over the shipped core; DESIGN.md and other notes are skipped) and, apart, each location's own list. */
+export function listBrains(): { dir: string; dirs: Record<"user" | "shipped", string>; default: string | null; roles: Record<string, string>; brains: BrainInfo[]; locations: LocationInfo[]; error?: string } {
+  const d = brainsDir(), ls = layers();
   let idx: Index | null = null, error: string | undefined;
   try { idx = index(); } catch (e) { error = (e as Error).message; }
-  const roles = idx?.roles ?? {};
-  let files: string[] = [];
-  try { files = readdirSync(d).filter((f) => f.endsWith(".md") && NAME.test(f.slice(0, -3))).sort(); } catch { /* no dir: empty list */ }
-  const brains = files.map((f): BrainInfo => {
-    const name = f.slice(0, -3), mine = Object.keys(roles).filter((r) => roles[r] === name).sort();
-    try {
-      const { fm, version, body, reads, skills } = readBrain(name);
-      const changelog = (Array.isArray(fm.changelog) ? fm.changelog : []).map((c): BrainChange => {
-        const o = (c && typeof c === "object" ? c : { change: String(c) }) as Record<string, unknown>;
-        const src = o.msg != null ? `msg ${o.msg}` : o.grade != null ? `grade ${o.grade}` : o.source != null ? String(o.source) : null;
-        return { v: Number.isFinite(Number(o.v)) ? Number(o.v) : null, date: o.date != null ? String(o.date) : null, source: src, change: String(o.change ?? "") };
-      }).sort((a, b) => (b.v ?? 0) - (a.v ?? 0));
-      return { name, version, description: typeof fm.description === "string" ? fm.description : "", changelog, reads, skills, lines: body.trim() ? body.trim().split("\n").length : 0, roles: mine };
-    } catch (e) { return { name, version: null, description: "", changelog: [], reads: [], skills: [], lines: 0, roles: mine, error: (e as Error).message }; }
+  const roles = idx?.roles ?? {}, rolesOf = (name: string) => Object.keys(roles).filter((r) => roles[r] === name).sort();
+  const brains = brainNames().map((name) => {
+    const have = ls.filter((l) => existsSync(fileOf(l, name)));
+    return infoOf(name, undefined, have[0]!.source, have.slice(1).map((l) => l.source), rolesOf(name));
   });
-  return { dir: d, default: idx?.default ?? null, roles, brains, ...(error ? { error } : {}) };
+  const locations = listLocations().map((l): LocationInfo => ({ id: l.id, path: l.path, brains: l.brains.map((n) => infoOf(n, l.dir, "location", [], [])) }));
+  return { dir: d, dirs: Object.fromEntries(ls.map((l) => [l.source, l.dir])) as Record<"user" | "shipped", string>, default: idx?.default ?? null, roles, brains, locations, ...(error ? { error } : {}) };
 }

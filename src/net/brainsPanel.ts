@@ -6,6 +6,9 @@ import type { Hono } from "hono";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
 import { brainsDir, listBrains } from "./brains";
+import { acceptBrains, hasLocationBrain, scanConnected } from "./workspaceBrains";
+import { addLocationBrain, removeLocationBrain } from "./locations";
+import { audit } from "../core/logger";
 import { personaOf } from "./arsenal";
 import { all } from "./store";
 import { scoreDb } from "./scores";
@@ -25,7 +28,8 @@ export function brainsView() {
       const g = grades.get(b.name) ?? { sum: 0, n: 0 }; g.sum += r.grade; g.n++; grades.set(b.name, g);
     }
   } catch { /* no score db: no grades */ }
-  return { ...inv, brains: inv.brains.map((b) => { const g = grades.get(b.name); return { ...b, uses: uses.get(b.name) ?? 0, graded: g?.n ?? 0, grade_avg: g ? Math.round((g.sum / g.n) * 10) / 10 : null }; }) };
+  const withUse = <T extends { name: string }>(b: T) => { const g = grades.get(b.name); return { ...b, uses: uses.get(b.name) ?? 0, graded: g?.n ?? 0, grade_avg: g ? Math.round((g.sum / g.n) * 10) / 10 : null }; };
+  return { ...inv, brains: inv.brains.map(withUse), locations: inv.locations.map((l) => ({ ...l, brains: l.brains.map(withUse) })) };
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -52,8 +56,37 @@ export function importBrain(catalogId: string, name: string, today = new Date().
   return { name, file, committed };
 }
 
+/** What a repo scan offers: the proposals (with their text) and whether the repo's location list holds the name already. Reads only. */
+export function scanView() {
+  return { proposals: scanConnected().map((p) => ({ ...p, exists: hasLocationBrain(p.repoPath, p.name) })) };
+}
+
 export function brainsRoutes(api: Hono<Env>) {
   api.get("/brains", (c) => c.json(brainsView()));
+  api.get("/brains/scan", rootOnly, (c) => c.json(scanView()));
+  api.post("/brains/accept", rootOnly, async (c) => {
+    const b = await c.req.json().catch(() => null) as { ids?: unknown } | null;
+    if (!Array.isArray(b?.ids) || b.ids.some((x) => typeof x !== "string")) return problem(c, 400, "Bad Request", "ids: a list of proposal ids");
+    const r = acceptBrains(scanConnected(), b.ids as string[]);
+    audit("panel", "agentnet.brains.accept", r.written.join(",") || "-", "ok");
+    return c.json(r);
+  });
+  // Add or remove a brain on a location (a repo or folder). Stored in agentnet's data, never in the folder.
+  api.post("/brains/location", rootOnly, async (c) => {
+    const b = await c.req.json().catch(() => null) as { path?: unknown; name?: unknown; description?: unknown; text?: unknown } | null;
+    if (typeof b?.path !== "string" || !b.path.startsWith("/") || typeof b.name !== "string" || typeof b.text !== "string") return problem(c, 400, "Bad Request", "path (absolute), name and text needed");
+    const r = addLocationBrain(b.path, b.name.trim(), typeof b.description === "string" ? b.description : "", b.text);
+    if (!r.ok) return problem(c, 409, "Conflict", r.error);
+    audit("panel", "agentnet.brains.location.add", `${b.path} ${b.name}`, "ok");
+    return c.json({ name: b.name.trim(), path: b.path }, 201);
+  });
+  api.post("/brains/location/remove", rootOnly, async (c) => {
+    const b = await c.req.json().catch(() => null) as { path?: unknown; name?: unknown } | null;
+    if (typeof b?.path !== "string" || typeof b.name !== "string") return problem(c, 400, "Bad Request", "path and name needed");
+    if (!removeLocationBrain(b.path, b.name)) return problem(c, 404, "Not Found", "no such brain in that location");
+    audit("panel", "agentnet.brains.location.remove", `${b.path} ${b.name}`, "ok");
+    return c.json({ removed: b.name });
+  });
   api.post("/brains/import", rootOnly, async (c) => {
     const b = await c.req.json().catch(() => null) as { catalogId?: unknown; name?: unknown } | null;
     if (typeof b?.catalogId !== "string" || typeof b?.name !== "string") return problem(c, 400, "Bad Request", "catalogId and name needed");

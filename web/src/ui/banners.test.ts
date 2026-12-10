@@ -65,3 +65,11 @@ describe("surfaces stopped drawing their own banners", () => {
     expect(t.indexOf("<BannerStack")).toBeLessThan(t.indexOf("class=\"win\""));
   });
 });
+
+test("setup banner: the summary lists what changed, the director line has a button, both go with a dismiss", () => {
+  const base = { down: false, back: false, lastFrameAt: 0, restarting: false, stale: { count: 0, reachable: 0, lines: [], busy: false }, appUpdate: null, dismissed: new Set<string>() };
+  expect(bannerList({ ...base, postUpdate: null }).length).toBe(0);
+  const b = bannerList({ ...base, postUpdate: { changes: ["a"], director: { dir: "/x", text: "The director still runs in /x. Stop and start it to move it to its own folder.", button: "Stop and start director" } } })[0]!;
+  expect([b.kind, b.details, b.action?.id, b.dismissUrl]).toEqual(["setup", ["a"], "move-director", "v1/panel/post-update/dismiss"]);
+  expect(bannerList({ ...base, postUpdate: { changes: [], director: null } })[0]!.title).toBe("The director runs outside its own folder");
+});
