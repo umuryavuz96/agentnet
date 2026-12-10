@@ -12,6 +12,8 @@ const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
 const rr = await import("./rootRestart");
+const { launchSettings } = await import("./statusLineSettings");
+const qq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const { createCheck } = await import("./checks");
 
 describe("freshArgv: the same command, minus resume, with the handoff prompt", () => {
@@ -201,13 +203,30 @@ describe("restartRoot", () => {
   });
 });
 
+describe("restartRoot into a folder the director never ran in (the move to its own folder)", () => {
+  test("trusts the new folder in the config dir of the old process, and lets the pane watcher answer for it", async () => {
+    const cfg = mkdtempSync(join(tmpdir(), "rr-trust-")), fresh = join(cfg, "never-trusted");
+    writeFileSync(join(cfg, ".claude.json"), JSON.stringify({ projects: { "/tmp": { hasTrustDialogAccepted: true } } }));
+    const w = world({ writes: "# h\n" });
+    const proc = () => ({ argv: ["claude", "--model", "fable"], env: { AGENTNET_AGENT: "root", CLAUDE_CONFIG_DIR: cfg } });
+    const r = rr.restartRoot("root", { ...w.deps, proc, cwd: () => fresh });
+    if (!r.ok) throw new Error(r.detail);
+    await r.done;
+    const j = JSON.parse(readFileSync(join(cfg, ".claude.json"), "utf8")) as { projects: Record<string, { hasTrustDialogAccepted?: boolean }> };
+    expect(j.projects[fresh]?.hasTrustDialogAccepted).toBe(true);
+    expect(j.projects["/tmp"]?.hasTrustDialogAccepted).toBe(true);
+    expect(rr.restartState().state).toBe("done");
+    expect((await import("./launch")).takeTrustNote(rr.restartState().at)).toContain(fresh); // markLaunch got the folder
+  });
+});
+
 describe("restartRoot with a launcher configured: the owner's own command starts the director", () => {
   const cmdOf = (w: ReturnType<typeof world>) => w.started![w.started!.indexOf("-c", w.started!.indexOf("sh")) + 1]!;
   test("the launcher runs with the old model and the handoff prompt; nothing is rebuilt from the process", async () => {
     const w = world({ writes: "h" });
     const r = rr.restartRoot("root", { ...w.deps, launcher: () => "/o/my launch" }); if (!r.ok) throw new Error(r.detail);
     expect(await r.done).toMatchObject({ state: "done" });
-    expect(cmdOf(w)).toBe(`exec '/o/my launch' '--model' 'fable' '${rr.handoffPrompt(r.handoff)}'`);
+    expect(cmdOf(w)).toBe(`exec '/o/my launch' '--model' 'fable' '--settings' ${qq(launchSettings())} '${rr.handoffPrompt(r.handoff)}'`);
     expect(w.started!.join(" ")).not.toContain("env -i");
   });
   test("no model on the old command, or the command unreadable: the prompt stands behind --", async () => {
@@ -215,7 +234,7 @@ describe("restartRoot with a launcher configured: the owner's own command starts
       rr._reset(); const w = world({ writes: "h" });
       const r = rr.restartRoot("root", { ...w.deps, launcher: () => "/o/l", proc, cwd: () => null }); if (!r.ok) throw new Error(r.detail);
       await r.done;
-      expect(cmdOf(w)).toBe(`exec '/o/l' '--' '${rr.handoffPrompt(r.handoff)}'`);
+      expect(cmdOf(w)).toBe(`exec '/o/l' '--settings' ${qq(launchSettings())} '--' '${rr.handoffPrompt(r.handoff)}'`);
     }
   });
   test("--model=x is carried too", async () => {

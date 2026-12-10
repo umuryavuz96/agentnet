@@ -65,7 +65,7 @@ export const shq = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
 const STATUS_SCRIPT = join(import.meta.dir, "..", "..", "hooks", "agentnet-statusline.py");
 /** The agent's status line reports the usage windows to agentnet (docs/usage.md). A status line from the base still runs
  *  through it; one that already is agentnet's stays as the owner wrote it. */
-function statusLine(theirs: unknown): Record<string, unknown> {
+export function statusLine(theirs: unknown): Record<string, unknown> {
   const o = (theirs && typeof theirs === "object" && !Array.isArray(theirs) ? theirs : {}) as Record<string, unknown>;
   const cmd = o.type === "command" && typeof o.command === "string" ? o.command : "";
   if (cmd.includes("agentnet-statusline.py")) return o;

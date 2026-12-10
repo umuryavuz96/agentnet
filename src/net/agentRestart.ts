@@ -16,6 +16,7 @@ import { ownsRow, ownsSession } from "./owns";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
 import { argvHead, keptArgs, readProc, startScript, type Proc } from "./rootRestart";
+import { claudeConfigDir, withStatusLine } from "./statusLineSettings";
 import { byName, NAME_RE, wakeByName } from "./routes";
 import { emit, flush, get } from "./store";
 import { isDirector } from "./roles";
@@ -141,7 +142,7 @@ export async function startSession(o: { id: string; name: string; session: strin
     const dir = join(ROOT, "run", "restart"), script = join(dir, `${name}-${d.now()}.sh`);
     mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
     const env = o.launch.env.AGENTNET_MOD ? { ...o.launch.env, AGENTNET_MOD: outOfBundle(o.launch.env.AGENTNET_MOD) } : o.launch.env; // the manual is read from there
-    writeFileSync(script, startScript(resumeArgv(o.launch.argv, o.conversation, o.model, o.prompt), env), { mode: 0o600 });
+    writeFileSync(script, startScript(withStatusLine(resumeArgv(o.launch.argv, o.conversation, o.model, o.prompt), claudeConfigDir(env)), env), { mode: 0o600 });
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
     const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", o.launch.cwd, "sh", "-c", command,

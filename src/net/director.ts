@@ -31,7 +31,7 @@ import { answerDialog, clearLaunch, launchView, markLaunch, type Launch } from "
 import { acceptTrust, preAnswerProject } from "./claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
-import { thinkingSettings } from "./thinking";
+import { launchSettings } from "./statusLineSettings";
 import { pluginDir } from "../core/pluginDir";
 import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "./signin";
 
@@ -65,8 +65,7 @@ export function directorCommand(dir: string, o: CommandOpts = {}): string {
   // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
   const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${sq(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${sq(p)})" && [ -n "$AGENTNET_MOD" ]`;
   // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.
-  const think = thinkingSettings(); // thinking text in the transcript (thinking.ts)
-  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion${think ? ` --settings ${sq(think)}` : ""}${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
+  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${sq(launchSettings())}${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
   if (mode === "clean") return `cd ${sq(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}${dir !== home ? ` --add-dir ${sq(dir)}` : ""}`;
   if (mode === "scan") return `cd ${sq(dir)} && export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS=${sq((roots?.length ? roots : [dir]).join(":"))} && ${join_(dir, `${SCAN_AGENT} ${sq(SCAN_JOB)}`)} && ${tail} --setting-sources user --strict-mcp-config -n scan ${sq(SCAN_PROMPT)}`;
   return `cd ${sq(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}`;
@@ -228,7 +227,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
     else resume = opts.resume;
   }
   let cmd: string, cwd = d.dir;
-  if (launcher) cmd = launcherCommand(launcher, resume ? ["--resume", resume] : []);
+  if (launcher) cmd = launcherCommand(launcher, [...(resume ? ["--resume", resume] : []), "--settings", launchSettings()]);
   else {
     const promptFile = writeDirectorPrompt({ mode: "clean", workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
     cmd = directorCommand(d.dir, { mode: "clean", resume, promptFile, home: d.dir });

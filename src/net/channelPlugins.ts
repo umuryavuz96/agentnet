@@ -7,9 +7,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { THINKING_KEY } from "./thinking";
+import { claudeConfigDir, statusLineSetting } from "./statusLineSettings";
 
 const readJson = (f: string): Record<string, unknown> | null => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
-export const claudeConfigDir = (env: Record<string, string | undefined> = process.env): string => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+export { claudeConfigDir };
 
 function declaresChannel(dir: string): boolean {
   const m = readJson(join(dir, ".claude-plugin", "plugin.json"));
@@ -32,10 +33,10 @@ export function channelPluginIds(configDir = claudeConfigDir()): string[] {
   return out;
 }
 
-/** The JSON for `claude --settings` of a spawned agent, or null when there is nothing to set. */
-export function spawnSettings(configDir = claudeConfigDir(), thinking = true): string | null {
-  const ids = channelPluginIds(configDir), s: Record<string, unknown> = {};
+/** The JSON for `claude --settings` of a spawned agent: agentnet's status line always, thinking and channel plugins off as set. */
+export function spawnSettings(configDir = claudeConfigDir(), thinking = true): string {
+  const ids = channelPluginIds(configDir), s: Record<string, unknown> = { statusLine: statusLineSetting(configDir) };
   if (thinking) s[THINKING_KEY] = true;
   if (ids.length) s.enabledPlugins = Object.fromEntries(ids.map((id) => [id, false]));
-  return Object.keys(s).length ? JSON.stringify(s) : null;
+  return JSON.stringify(s);
 }

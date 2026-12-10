@@ -37,7 +37,7 @@ describe("channel plugins are switched off for spawned agents", () => {
     expect(s.showThinkingSummaries).toBe(true);
     expect(s.enabledPlugins).toEqual({ "key@m": false, "kw@m": false, "src@m": false });
   });
-  test("thinking off and no channel plugin: no settings at all", () => {
-    expect(spawnSettings(mkdtempSync(join(tmpdir(), "an-chan-")), false)).toBeNull();
+  test("thinking off and no channel plugin: only agentnet's status line", () => {
+    expect(Object.keys(JSON.parse(spawnSettings(mkdtempSync(join(tmpdir(), "an-chan-")), false)))).toEqual(["statusLine"]);
   });
 });

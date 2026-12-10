@@ -34,8 +34,8 @@ describe("Show thinking in chats", () => {
   });
   test("the director starts claude with the setting, and not when it is off", () => {
     fresh();
-    expect(directorCommand("/w", { mode: "clean" })).toContain(`--settings '{"showThinkingSummaries":true}'`);
+    expect(directorCommand("/w", { mode: "clean" })).toContain(`"showThinkingSummaries":true`);
     saveThinking(false);
-    expect(directorCommand("/w", { mode: "clean" })).not.toContain("--settings");
+    expect(directorCommand("/w", { mode: "clean" })).not.toContain("showThinkingSummaries"); // the status line stays in --settings
   });
 });

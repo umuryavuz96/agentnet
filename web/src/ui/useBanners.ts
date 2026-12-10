@@ -6,7 +6,7 @@ import { serviceDown } from "../agentClosed";
 import { net, retryStream } from "../net";
 import { directorName } from "../director";
 import { bridge, type AppUpdateState } from "../next/desktop";
-import { director } from "../next/agents/actions";
+import { director, watchDirectorRestart } from "../next/agents/actions";
 import { actionWords, reachable, reloadAll, reloading, rowText, stale } from "../next/agents/stale";
 import { api } from "./api";
 import { bannerList, type PostUpdateNotice, type Banner, type BannerAction, type BannerBox, type KeptBox, type BannerKind } from "./banners";
@@ -29,8 +29,9 @@ export const dismiss = (key: string, url?: string) => { dismissed.add(key); if (
 const postUpdate = ref<PostUpdateNotice | null>(null);
 export const askMoveDirector = ref(false);
 const lookPost = () => api<{ notice: PostUpdateNotice | null }>("v1/panel/post-update").then((r) => { postUpdate.value = r.notice; }).catch(() => { /* an older server has no notice */ });
-/** The confirmed button: the director writes its handoff, stops and starts again in its own folder (the same restart as Restart fresh). */
-export const moveDirectorHome = () => { askMoveDirector.value = false; return api("v1/panel/post-update/move-director", { method: "POST", body: {} }).then(lookPost).catch(() => { /* the director card shows why */ }); };
+/** The confirmed button: the director writes its handoff, stops and starts again in its own folder (the same restart as Restart fresh).
+ *  The notice is read again when the restart ends: before that the old director still runs outside its folder. */
+export const moveDirectorHome = (poll?: number) => { askMoveDirector.value = false; return api("v1/panel/post-update/move-director", { method: "POST", body: {} }).then(() => watchDirectorRestart(poll)).then(lookPost).catch(() => { /* the director card shows why */ }); };
 
 /** The director is restarting: this window asked for it, or its row says it is stopping or starting. */
 const restarting = () => director.restarting || ["stopping", "starting"].includes(Object.values(net.agents).find((a) => a.name === directorName())?.life ?? "");
@@ -47,6 +48,9 @@ export function useBanners(hide: () => readonly BannerKind[] = () => []) {
     // only a banner that was shown gets a "back" line
     if (down.value) { down.value = false; back.value = true; backTimer = setTimeout(() => { back.value = false; }, BACK_MS); }
   }, { immediate: true });
+
+  // a director that comes up by any road (this banner, Resume on its card) has changed where it runs: read the notice again
+  watch(() => Object.values(net.agents).find((a) => a.name === directorName())?.life, (l) => { if (l === "live") void lookPost(); });
 
   onMounted(() => {
     void lookPost();
