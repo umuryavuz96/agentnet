@@ -1,11 +1,11 @@
 // The window's one banner stack: what the app tells you about itself, once, at the top of the window. Pure: the
 // inputs go in, the ordered list comes out (the component draws it; useBanners.ts feeds it). One banner per kind.
 // Kinds: connection (lost / back), restart (the director), plugin (sessions on an old agentnet plugin), update (the
-// desktop app has a new version ready).
+// desktop app has a new version ready), setup (what the one-time step after an update changed, G891).
 
-export type BannerKind = "connection" | "restart" | "plugin" | "update";
+export type BannerKind = "connection" | "restart" | "plugin" | "update" | "setup";
 export type BannerTone = "warn" | "info" | "ok";
-export type BannerAction = "retry" | "reload" | "restart-app";
+export type BannerAction = "retry" | "reload" | "restart-app" | "move-director";
 
 export interface Banner {
   kind: BannerKind;
@@ -18,7 +18,11 @@ export interface Banner {
   details?: string[];
   action?: { id: BannerAction; label: string; busy?: boolean };
   dismissible: boolean;
+  /** a dismiss also tells the server, so the banner stays gone after a reload */
+  dismissUrl?: string;
 }
+/** What the one-time step after the update changed (GET v1/panel/post-update). */
+export interface PostUpdateNotice { changes: string[]; director: { dir: string; text: string; button: string } | null }
 
 export interface BannerInputs {
   /** the live stream has dropped, for long enough to say so (useBanners.ts holds the grace) */
@@ -33,6 +37,8 @@ export interface BannerInputs {
   stale: { count: number; reachable: number; lines: string[]; busy: boolean; words?: { label: string; busy: string; text?: string } };
   /** the desktop app's new version, once it is ready to install; null otherwise */
   appUpdate: { version: string } | null;
+  /** the notice of the step after the update; null when there is none */
+  postUpdate?: PostUpdateNotice | null;
   /** banner keys the owner closed */
   dismissed: ReadonlySet<string>;
   /** kinds a surface covers itself right now (the page's full "agentnet is not answering" state) */
@@ -66,6 +72,12 @@ export function bannerList(i: BannerInputs): Banner[] {
   }
   if (i.appUpdate) {
     out.push({ kind: "update", key: `update:${i.appUpdate.version}`, tone: "info", dismissible: true, title: `agentnet ${i.appUpdate.version} is ready`, text: "It installs when you quit, or restart now.", action: { id: "restart-app", label: "Restart" } });
+  }
+  if (i.postUpdate) {
+    const n = i.postUpdate;
+    out.push({ kind: "setup", key: `setup:${n.changes.length}:${n.director?.dir ?? ""}`, tone: "info", dismissible: true, dismissUrl: "v1/panel/post-update/dismiss",
+      title: n.changes.length ? "agentnet moved your setup to the new brains" : "The director runs outside its own folder", ...(n.director ? { text: n.director.text } : {}), ...(n.changes.length ? { details: n.changes } : {}),
+      ...(n.director ? { action: { id: "move-director" as const, label: n.director.button } } : {}) });
   }
   return out.filter((b) => !(b.dismissible && i.dismissed.has(b.key)) && !i.hide?.includes(b.kind));
 }

@@ -7,33 +7,59 @@ import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import { route, toHash } from "../router";
 import BrainImport from "../components/BrainImport.vue";
-import { baseName, changeHead, changes, grade, gradeNote, homePath, sentence, shortDate, totalSpawns, version, type BrainsData } from "../next/pagekit/brains";
+import { baseName, brainGroups, changeHead, changes, grade, gradeNote, homePath, sentence, shortDate, SOURCE_LABEL, totalSpawns, version, type BrainsData, type Proposal } from "../next/pagekit/brains";
 import { listKeys } from "../next/pagekit/listKeys";
 import { vMore } from "../next/pagekit/more";
 
 const data = ref<BrainsData | null>(null), err = ref(""), loading = ref(true);
-const brains = computed(() => data.value?.brains ?? []);
-const selName = computed(() => route.value.query.brain ?? "");
-const sel = computed(() => brains.value.find((b) => b.name === selName.value) ?? null);
+const groups = computed(() => brainGroups(data.value));
+const rows = computed(() => groups.value.flatMap((g) => g.rows.map((r) => ({ ...r, group: g }))));
+const brains = computed(() => rows.value.map((r) => r.brain));
+const selKey = computed(() => route.value.query.brain ?? "");
+const selRow = computed(() => rows.value.find((r) => r.key === selKey.value) ?? null);
+const sel = computed(() => selRow.value?.brain ?? null);
 /** Desktop always shows a brain in the pane: the chosen one, else the first. Phone shows the sheet only after a tap. */
-const shown = computed(() => sel.value ?? brains.value[0] ?? null);
+const shownRow = computed(() => selRow.value ?? rows.value[0] ?? null);
+const shown = computed(() => shownRow.value?.brain ?? null);
 const total = computed(() => totalSpawns(brains.value));
 
 async function load() {
   loading.value = !data.value;
   try { data.value = await api<BrainsData>("v1/panel/brains"); err.value = ""; } catch (e) { err.value = (e as Error).message; } finally { loading.value = false; }
 }
-onMounted(load);
+/** The agent files of the connected repos, offered as brains of that repo. A scan only reads; "Add" saves the ticked ones in agentnet's own folder. */
+const found = ref<Proposal[]>([]), ticked = ref<string[]>([]), scanning = ref(false), scanned = ref(false), scanErr = ref("");
+const offered = computed(() => found.value.filter((p) => !p.exists));
+async function scan() {
+  scanning.value = true;
+  try { found.value = (await api<{ proposals: Proposal[] }>("v1/panel/brains/scan")).proposals; ticked.value = found.value.filter((p) => !p.exists).map((p) => p.id); scanErr.value = ""; scanned.value = true; }
+  catch (e) { scanErr.value = (e as Error).message; } finally { scanning.value = false; }
+}
+async function accept() {
+  scanErr.value = "";
+  try { await api("v1/panel/brains/accept", { body: { ids: ticked.value } }); await load(); await scan(); } catch (e) { scanErr.value = (e as Error).message; }
+}
+onMounted(() => { void load(); void scan(); });
 
-function pick(name: string | null) {
-  route.value = { page: "brains", query: name ? { brain: name } : {} };
+function pick(key: string | null) {
+  route.value = { page: "brains", query: key ? { brain: key } : {} };
   history.replaceState(null, "", toHash(route.value));
 }
 const det = ref<HTMLElement | null>(null), unfolded = ref<number | null>(null);
-watch(() => shown.value?.name, () => { unfolded.value = null; void nextTick(() => det.value?.scrollTo({ top: 0 })); });
+watch(() => shownRow.value?.key, () => { unfolded.value = null; void nextTick(() => det.value?.scrollTo({ top: 0 })); });
 
 const plural = (n: number, w: string) => `${w}${n === 1 ? "" : "s"}`;
 const adding = ref(false);
+/** Add a brain to a location by hand, or remove one. Stored in agentnet's data, never in the repo. */
+const addTo = ref<string | null>(null), nf = ref({ name: "", description: "", text: "" }), locErr = ref("");
+async function addHere(path: string) {
+  locErr.value = "";
+  try { await api("v1/panel/brains/location", { body: { path, ...nf.value } }); addTo.value = null; nf.value = { name: "", description: "", text: "" }; await load(); } catch (e) { locErr.value = (e as Error).message; }
+}
+async function removeHere(path: string, name: string) {
+  locErr.value = "";
+  try { await api("v1/panel/brains/location/remove", { body: { path, name } }); pick(null); await load(); } catch (e) { locErr.value = (e as Error).message; }
+}
 async function added(name: string) {
   adding.value = false; await load(); pick(name);
   await nextTick(); document.querySelector(".bp .sx-r.cur")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -45,45 +71,69 @@ async function added(name: string) {
     <div class="sx-top">
       <h1>Brains</h1>
       <span v-if="brains.length" class="sum"><b>{{ brains.length }}</b> {{ plural(brains.length, "brain") }} · <b>{{ total }}</b> {{ plural(total, "spawn") }}</span>
-      <div v-if="brains.length" class="acts"><button type="button" class="sx-b pri" aria-haspopup="dialog" @click="adding = true"><Icon name="plus" :size="14" />Add from Catalog…</button></div>
+      <div class="acts">
+        <button type="button" class="sx-b" :disabled="scanning" @click="scan"><Icon name="refresh-cw" :size="14" />Scan again</button>
+        <button v-if="brains.length" type="button" class="sx-b pri" aria-haspopup="dialog" @click="adding = true"><Icon name="plus" :size="14" />Add from Catalog…</button>
+      </div>
     </div>
 
     <div v-if="err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">Could not load the brains: {{ err }}</span><button type="button" class="sx-b" @click="load">Retry</button></div>
     <div v-if="data?.error" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">{{ data.error }}</span></div>
 
+    <div v-if="scanErr" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">Could not scan your repos: {{ scanErr }}</span></div>
+    <section v-if="offered.length" class="sx-card offer" aria-label="Brains found in your repos">
+      <p class="oh"><b>{{ offered.length }} {{ plural(offered.length, "agent file") }} found in your connected repos.</b> Tick the ones to keep as brains. Each is saved for its repo in agentnet's own folder; your repos are not changed.</p>
+      <label v-for="p in offered" :key="p.id" class="op"><input v-model="ticked" type="checkbox" :value="p.id" /><span class="nm">{{ p.name }}</span><span class="of">{{ p.repo }}/{{ p.file }}</span><span class="od" :title="p.description">{{ p.description }}</span></label>
+      <div class="oa"><button type="button" class="sx-b pri" :disabled="!ticked.length" @click="accept">Add {{ ticked.length }} {{ plural(ticked.length, "brain") }}</button></div>
+    </section>
     <p v-if="loading" class="sx-card msg" role="status">Loading brains…</p>
     <p v-else-if="!brains.length && !err" class="sx-card msg">
-      <b>Brains are off.</b>
-      <span>No brain files in <code>{{ data ? homePath(data.dir) : "the brains folder" }}</code>.</span>
+      <b>No brains found.</b>
+      <span>No brain files in <code>{{ data ? homePath(data.dir) : "the brains folder" }}</code> or in the shipped set.</span>
       <span>Add <code>&lt;name&gt;.md</code> files and an <code>index.json</code> with a <code>roles</code> map; spawns then start from them.</span>
     </p>
 
     <div v-else-if="brains.length" class="sx-split">
       <div v-more class="sx-card sx-fill" role="listbox" aria-label="Brains" @keydown="listKeys">
-        <button v-for="b in brains" :key="b.name" type="button" role="option" class="sx-r pg-r tab" :class="{ cur: shown?.name === b.name, sel: sel?.name === b.name }" :aria-selected="shown?.name === b.name" :tabindex="shown?.name === b.name ? 0 : -1" @click="pick(b.name)">
-          <span class="tx">
-            <span class="k"><span class="nm">{{ b.name }}</span><span class="chip">{{ version(b) }}</span><span v-if="data?.default === b.name" class="stc info">Default</span></span>
-            <span v-if="b.error" class="s bad" :title="b.error"><Icon name="triangle-alert" :size="12" /> {{ b.error }}</span>
-            <span v-else class="s" :title="b.description">{{ b.description || "No description." }}</span>
-          </span>
-          <span class="sx-v" :title="b.graded ? `average of ${b.graded} graded ${plural(b.graded, 'job')}, 1 to 5` : 'no graded job yet'">
-            <template v-if="b.grade_avg != null">
-              <span class="barw"><span class="pg-bar" :class="b.grade_avg < 4 ? 'warn' : 'ok'"><b :style="{ transform: `scaleX(${Math.min(1, b.grade_avg / 5)})` }" /></span></span>
-              <span class="pg-m gr">{{ grade(b) }}</span>
-            </template>
-            <span v-else class="pg-m d ng">Not graded yet</span>
-            <span class="pg-m d sp">{{ b.uses }} {{ plural(b.uses, "spawn") }}</span>
-          </span>
-        </button>
+        <template v-for="g in groups" :key="g.key">
+          <div v-if="g.path" class="gh"><span class="nm">{{ g.title }}</span><span class="of" :title="g.path">{{ homePath(g.path) }}</span>
+            <button type="button" class="sx-b" @click="addTo = addTo === g.path ? null : g.path"><Icon name="plus" :size="14" />Add brain</button></div>
+          <div v-else class="gh"><span class="nm">{{ g.title }}</span><span class="of">The brains every spawn can use</span></div>
+          <form v-if="g.path && addTo === g.path" class="af" @submit.prevent="addHere(g.path)">
+            <input v-model="nf.name" type="text" placeholder="name (lowercase, dashes)" aria-label="Brain name" required maxlength="40" />
+            <input v-model="nf.description" type="text" placeholder="What it does" aria-label="Description" maxlength="300" />
+            <textarea v-model="nf.text" rows="3" placeholder="Its instructions" aria-label="Instructions" required />
+            <button type="submit" class="sx-b pri">Add to {{ g.title }}</button>
+          </form>
+          <p v-if="g.path && !g.rows.length" class="none gn">No brains yet. Spawns here use the default brains.</p>
+          <button v-for="r in g.rows" :key="r.key" type="button" role="option" class="sx-r pg-r tab" :class="{ cur: shownRow?.key === r.key, sel: selRow?.key === r.key }" :aria-selected="shownRow?.key === r.key" :tabindex="shownRow?.key === r.key ? 0 : -1" @click="pick(r.key)">
+            <span class="tx">
+              <span class="k"><span class="nm">{{ r.brain.name }}</span><span class="chip">{{ version(r.brain) }}</span><span class="stc" :class="{ info: r.brain.source === 'location' }" :title="r.brain.shadows.length ? `hides the ${r.brain.shadows.map((x) => SOURCE_LABEL[x]).join(' and ')} brain of the same name` : ''">{{ SOURCE_LABEL[r.brain.source] }}</span><span v-if="!g.path && data?.default === r.brain.name" class="stc info">Default</span></span>
+              <span v-if="r.brain.error" class="s bad" :title="r.brain.error"><Icon name="triangle-alert" :size="12" /> {{ r.brain.error }}</span>
+              <span v-else class="s" :title="r.brain.description">{{ r.brain.description || "No description." }}</span>
+            </span>
+            <span class="sx-v" :title="r.brain.graded ? `average of ${r.brain.graded} graded ${plural(r.brain.graded, 'job')}, 1 to 5` : 'no graded job yet'">
+              <template v-if="r.brain.grade_avg != null">
+                <span class="barw"><span class="pg-bar" :class="r.brain.grade_avg < 4 ? 'warn' : 'ok'"><b :style="{ transform: `scaleX(${Math.min(1, r.brain.grade_avg / 5)})` }" /></span></span>
+                <span class="pg-m gr">{{ grade(r.brain) }}</span>
+              </template>
+              <span v-else class="pg-m d ng">Not graded yet</span>
+              <span class="pg-m d sp">{{ r.brain.uses }} {{ plural(r.brain.uses, "spawn") }}</span>
+            </span>
+          </button>
+        </template>
       </div>
 
       <section v-if="shown" ref="det" class="sx-det" :class="{ open: !!sel }" :aria-label="'Brain ' + shown.name" @keydown.esc="pick(null)">
         <button type="button" class="sx-b ico close" aria-label="Close" @click="pick(null)"><Icon name="x" :size="14" /></button>
         <div class="hd">
           <span class="tile" aria-hidden="true"><Icon name="cpu" :size="16" /></span>
-          <span class="who"><h3>{{ shown.name }}</h3><span class="path">{{ homePath(data!.dir) }}/{{ shown.name }}.md</span></span>
+          <span class="who"><h3>{{ shown.name }}</h3><span class="path">{{ shown.source === "location" ? "kept in agentnet's own folder" : `${homePath(data!.dirs[shown.source])}/${shown.name}.md` }}</span></span>
           <span class="chip">{{ version(shown) }}</span>
         </div>
+        <p class="none">Source: {{ SOURCE_LABEL[shown.source] }}<template v-if="shownRow?.group.path"> of {{ homePath(shownRow.group.path) }}. Only spawns in that folder use it</template><template v-if="shown.shadows.length">. It hides the {{ shown.shadows.map((x) => SOURCE_LABEL[x]).join(" and ") }} brain of the same name</template>.</p>
+        <button v-if="shownRow?.group.path" type="button" class="sx-b rm" @click="removeHere(shownRow.group.path, shown.name)"><Icon name="trash" :size="14" />Remove from this location</button>
+        <p v-if="locErr" class="tx bad">{{ locErr }}</p>
         <p v-if="shown.error" class="tx bad">{{ shown.error }}</p>
         <p v-else class="tx">{{ shown.description || "No description." }}</p>
         <div class="pg-stats">
@@ -116,7 +166,7 @@ async function added(name: string) {
     </div>
 
     <p v-if="brains.length" class="sx-foot">
-      <span>Every spawn starts from one brain: the one named with <code>--brain</code>, else the role's brain from <code>index.json</code>, else the role's last word, else <b>{{ data?.default ?? "the default" }}</b>. Files live in <code>{{ homePath(data!.dir) }}</code>.</span>
+      <span>Every spawn starts from one brain: the one named with <code>--brain</code>, else the role's brain from <code>index.json</code>, else the role's last word, else <b>{{ data?.default ?? "the default" }}</b>. A repo or folder can have its own list: a spawn there checks the nearest list first and uses a brain of it that fits, else a default. A location brain is never used in another location. Default brains of the same name come from Yours (<code>{{ homePath(data!.dir) }}</code>) before Shipped.</span>
     </p>
     <BrainImport :open="adding" :taken="brains.map((b) => b.name)" @close="adding = false" @added="added" />
   </div>
@@ -152,6 +202,18 @@ code{font:var(--an-font-sx-mono);color:var(--an-ink)}
 .chg{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;min-height:24px;justify-content:center;padding:0;border:0;border-radius:var(--an-radius-small);background:none;text-align:left;color:var(--an-ink);font:var(--an-font-sx-v);cursor:pointer}
 .what{max-width:100%;overflow-wrap:anywhere}
 .chg small{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.offer{display:grid;gap:6px;margin:0 0 12px;padding:12px 16px}
+.oh{margin:0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}.oh b{color:var(--an-ink)}
+.op{display:flex;align-items:center;gap:10px;min-width:0;font:var(--an-font-sx-v);cursor:pointer}
+.op .nm{font-weight:600;flex:none}.of{font:var(--an-font-sx-mono);color:var(--an-sx-soft);flex:none}
+.od{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--an-sx-soft)}
+.oa{display:flex;justify-content:flex-end}
+.gh{display:flex;align-items:center;gap:10px;min-width:0;padding:10px 16px 6px;font:var(--an-font-sx-kb)}
+.gh .of{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gn{padding:6px 16px 10px}
+.af{display:grid;gap:6px;padding:4px 16px 12px}
+.af input,.af textarea{font:var(--an-font-sx-v);padding:6px 8px;border:1px solid var(--an-sx-edge-2);border-radius:var(--an-radius-small);background:none;color:var(--an-ink)}
+.rm{justify-self:start}
 .close{display:none}
 .sx-foot{margin:0}.sx-foot b{color:var(--an-ink)}.sx-foot code{overflow-wrap:anywhere}
 button:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
