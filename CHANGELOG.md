@@ -2,6 +2,10 @@
 
 ## 0.8.19
 
+- Maintenance release.
+
+## 0.8.19
+
 **Standing agents**
 
 - A standing agent is now recognised first. It always gets its own fixed folder.
