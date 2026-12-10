@@ -12,6 +12,7 @@ import { logEvent } from "../core/logger";
 import { listChecks } from "./checks";
 import { openAsks, currentJob } from "./jobs";
 import { markLaunch } from "./launch";
+import { claudeJsonPath, preAnswerProject } from "./claude-trust";
 import { goalsView } from "./ownerAsks";
 import { ownsRow, ownsSession } from "./owns";
 import { directorRow } from "./roles";
@@ -210,11 +211,14 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
       command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh ${q(script)}`;
     }
     clearDeath(session);
+    // A folder the director never ran in (the move to its own folder) stops at Claude Code's trust question: answer it ahead, in the config dir the old process used, as a normal start does
+    const tr = preAnswerProject(cwd, { file: claudeJsonPath(proc?.env ?? process.env), backupDir: join(ROOT, "backups") });
+    if (tr.error) logEvent("warn", "restart folder not pre-trusted", { error: tr.error });
     const r = d.tmux.run(["new-session", "-d", "-s", session, "-x", "220", "-y", "55", "-c", cwd, "sh", "-c", command, ";", "set-option", "-t", `=${session}:`, "remain-on-exit", "on"]);
     const drop = () => { try { unlinkSync(script); } catch { /* none, or it removed itself */ } };
     if (r.code !== 0) { drop(); return end({ state: "failed", detail: `tmux could not start the session. Start the director again; the handoff is in ${handoff}.` }); }
     markSession(session, row.token_file!, d.tmux); // ownsRow above: the row has a token file of this home
-    markLaunch(session, d.now());
+    markLaunch(session, d.now(), undefined, [cwd]); // the pane watcher may answer the trust question of this folder
     await d.sleep(SETTLE_MS);
     // "0 …" is a live pane; a session that is already gone answers with empty fields
     if (!d.tmux.run(["display-message", "-p", "-t", `=${session}:`, "#{pane_dead} #{pane_dead_status}"]).out.startsWith("0")) {

@@ -201,6 +201,23 @@ describe("restartRoot", () => {
   });
 });
 
+describe("restartRoot into a folder the director never ran in (the move to its own folder)", () => {
+  test("trusts the new folder in the config dir of the old process, and lets the pane watcher answer for it", async () => {
+    const cfg = mkdtempSync(join(tmpdir(), "rr-trust-")), fresh = join(cfg, "never-trusted");
+    writeFileSync(join(cfg, ".claude.json"), JSON.stringify({ projects: { "/tmp": { hasTrustDialogAccepted: true } } }));
+    const w = world({ writes: "# h\n" });
+    const proc = () => ({ argv: ["claude", "--model", "fable"], env: { AGENTNET_AGENT: "root", CLAUDE_CONFIG_DIR: cfg } });
+    const r = rr.restartRoot("root", { ...w.deps, proc, cwd: () => fresh });
+    if (!r.ok) throw new Error(r.detail);
+    await r.done;
+    const j = JSON.parse(readFileSync(join(cfg, ".claude.json"), "utf8")) as { projects: Record<string, { hasTrustDialogAccepted?: boolean }> };
+    expect(j.projects[fresh]?.hasTrustDialogAccepted).toBe(true);
+    expect(j.projects["/tmp"]?.hasTrustDialogAccepted).toBe(true);
+    expect(rr.restartState().state).toBe("done");
+    expect((await import("./launch")).takeTrustNote(rr.restartState().at)).toContain(fresh); // markLaunch got the folder
+  });
+});
+
 describe("restartRoot with a launcher configured: the owner's own command starts the director", () => {
   const cmdOf = (w: ReturnType<typeof world>) => w.started![w.started!.indexOf("-c", w.started!.indexOf("sh")) + 1]!;
   test("the launcher runs with the old model and the handoff prompt; nothing is rebuilt from the process", async () => {
