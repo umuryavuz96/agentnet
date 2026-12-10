@@ -139,13 +139,13 @@ function leadTeam(i: PlanInput, name: string, project: string | null, reasons: s
 }
 
 /** The brain of a spawn: an explicit one, else the passed role, else the passed need (each only past the default brain), else the plan's role. */
-function spawnBrain(i: PlanInput, role: string): Brain | null {
-  if (i.brain) return pickBrain(role, i.brain);
+function spawnBrain(i: PlanInput, role: string, project?: string | null): Brain | null {
+  if (i.brain) return pickBrain(role, i.brain, project);
   for (const [from, value] of [["role", i.role], ["need", i.need]] as const) {
-    const b = value ? pickBrain(value) : null;
-    if (b && !isDefaultBrain(b.name)) return { ...b, why: `${b.why} (from ${from})` };
+    const b = value ? pickBrain(value, undefined, project) : null;
+    if (b && (b.source === "location" || !isDefaultBrain(b.name))) return { ...b, why: `${b.why} (from ${from})` };
   }
-  const b = pickBrain(role);
+  const b = pickBrain(role, undefined, project);
   return b && { ...b, why: `${b.why} (from ${i.name ? "name" : i.role ? "role" : "job"})` };
 }
 
@@ -162,7 +162,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   }
   // Brains replace the soul catalog: a catalog soul (explicit or picked) is no longer used. Only a workspace soul (ws/..., a repo's own
   // agent registered by an adopt run) still loads, after the brain, and starts the agent in its repo.
-  const brain = spawnBrain(i, role);
+  const brain = spawnBrain(i, role, project);
   if (brain) reasons.push(brain.why);
   const warnings: string[] = [];
   let soul = i.soul?.startsWith("ws/") ? i.soul : undefined;

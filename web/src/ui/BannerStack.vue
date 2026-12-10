@@ -9,7 +9,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import { arrivalOrder, dropBanner, restack, type Banner, type BannerKind } from "./banners";
-import { bannerBox, dismiss, keptBox, useBanners } from "./useBanners";
+import { askMoveDirector, bannerBox, dismiss, keptBox, moveDirectorHome, useBanners } from "./useBanners";
+import Sheet from "../next/pagekit/Sheet.vue";
+import AnButton from "../next/ui/AnButton.vue";
 
 const props = defineProps<{ hide?: readonly BannerKind[] }>();
 const { banners, act } = useBanners(() => props.hide ?? []);
@@ -45,9 +47,14 @@ onBeforeUnmount(() => { ro?.disconnect(); removeEventListener("resize", measure)
           <ul v-if="b.details?.length && open === b.key"><li v-for="d in b.details" :key="d">{{ d }}</li></ul>
         </div>
         <button v-if="b.action" type="button" class="act" :disabled="b.action.busy" @click="act(b.action.id)">{{ b.action.label }}</button>
-        <button v-if="b.dismissible" type="button" class="x" aria-label="Dismiss" @click="dismiss(b.key)"><Icon name="x" :size="14" /></button>
+        <button v-if="b.dismissible" type="button" class="x" aria-label="Dismiss" @click="dismiss(b.key, b.dismissUrl)"><Icon name="x" :size="14" /></button>
       </div>
     </TransitionGroup>
+    <Sheet :open="askMoveDirector" :width="420" :height="210" label="Move the director to its own folder?" @close="askMoveDirector = false">
+      <b>Move the director to its own folder?</b>
+      <p class="q">This stops the director for about a minute and starts it in its own folder. Its handoff is saved first.</p>
+      <div class="qa"><AnButton @click="askMoveDirector = false">Cancel</AnButton><AnButton kind="danger" @click="moveDirectorHome()">Stop and start director</AnButton></div>
+    </Sheet>
   </div>
 </template>
 
@@ -62,6 +69,8 @@ onBeforeUnmount(() => { ro?.disconnect(); removeEventListener("resize", measure)
 .tx b{font-weight:650}
 .tx span,.tx ul{color:var(--an-muted, var(--muted))}
 .tx ul{margin:6px 0 0;padding:0;list-style:none;max-height:30vh;overflow:auto;display:flex;flex-direction:column;gap:3px}
+.q{margin:0;flex:1;min-height:0;overflow-y:auto;font:var(--an-font-small);color:var(--an-muted)}
+.qa{display:flex;justify-content:flex-end;gap:8px}
 .hd{all:unset;cursor:pointer}
 .act,.x{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:34px;border:0;border-radius:10px;background:transparent;color:inherit;font:600 13px/1 var(--an-sans, var(--body, system-ui));cursor:pointer}
 .act{padding:0 12px;box-shadow:inset 0 0 0 1px var(--an-line, var(--line))}

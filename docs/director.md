@@ -120,6 +120,31 @@ The first question is "standing or job?". One check answers it (`standingAtSpawn
 Standing agents that already run keep their folders. Their next start finds the same folder.
 - API: `GET /v1/panel/repos`, and `POST /v1/panel/repos` with `{"path": "..."}` to connect or `{"remove": "<id>"}` to disconnect.
 
+### Brains: defaults and locations
+
+A brain is the expertise and rules an agent starts from.
+
+**Default brains** are always there. They come from two places, and the first wins by name:
+
+1. **Yours:** `~/.agents/brains` (`AGENTNET_BRAINS_DIR`).
+2. **Shipped:** `config/brains` in the app. It is a short core list: backend, designer, devops, generalist, researcher, verifier, web-dev. `index.json` maps roles to them and `generalist` is the default. Your `index.json` wins per key.
+
+**Locations.** A repo or folder can have its own list of brains. They are kept in agentnet's data, `$AGENTNET_HOME/locations/<id>/brains`, and never written into your repo. Two ways to fill a list:
+
+- **Found in the repo.** When you connect a repo, and on **Scan again** on the Brains page, agentnet reads the repo's agent files read only: `.claude/agents/*.md` and `AGENTS.md`, up to 4 folders deep, without `node_modules`, `.git` and build folders. You tick the ones to keep. They are saved in that repo's list. Nothing is written into the repo or `~/.claude`, and nothing is overwritten. API: `GET /v1/panel/brains/scan`, `POST /v1/panel/brains/accept` with `{"ids": [...]}`.
+- **Added in the app.** The **Add brain** button of a location saves a brain you type. **Remove from this location** deletes it. API: `POST /v1/panel/brains/location` with `{path, name, description, text}`, `POST /v1/panel/brains/location/remove` with `{path, name}`.
+
+**Lookup at spawn.** agentnet takes the folder of the job. It checks the nearest folder that has a list, then each parent that has one. A brain fits when it is named like the role, like the role's last word, or its `role:` line says so. The first brain that fits is used. If none fits, the default brains are used. A brain of one location is never used in another location. The Brains page groups the list by Default and by location.
+
+### The one-time step after the update
+
+The first server start with this version runs one step for installs that used the old Adopt setup. It runs once, writes `$AGENTNET_HOME/data/post-update-workspace-brains.json`, and logs `post-update step ran`.
+
+- Each old workspace soul `ws/<name>` becomes the brain `<name>` of the repo it came from. With no known repo it goes to your brains folder. The soul files stay. Standing agents that used the soul keep working.
+- If `claude/base/.complete` exists, it is renamed to `.complete.off`. Agents use your own `~/.claude` again. `claude/base` stays on disk.
+- A live director that runs outside `$AGENTNET_HOME/director` is not stopped. A banner says so and has a button. The button opens a question first, then does the same restart as Restart fresh (handoff first) in the director's own folder.
+- One banner lists what the step changed. It shows only when something changed. A second start does nothing.
+
 ### Adopt is switched off
 
 The old Adopt flow (scan, plan, apply) is not part of the first run or of the launch modes. Its code stays behind `AGENTNET_ADOPT=on` and is not supported. The director refuses `adopt` and `scan` launch modes.

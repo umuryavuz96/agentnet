@@ -4,16 +4,19 @@
 import { onMounted, ref } from "vue";
 import AnButton from "../ui/AnButton.vue";
 import { api } from "../../ui/api";
+import { toHash } from "../../router";
 
 const props = defineProps<{ mac?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 interface Repo { id: string; path: string; name: string; team: string }
-const repos = ref<Repo[]>([]), path = ref(""), busy = ref(false), err = ref(""), picking = ref(false);
+const found = ref(0), repos = ref<Repo[]>([]), path = ref(""), busy = ref(false), err = ref(""), picking = ref(false);
 async function load() { try { repos.value = (await api<{ repos: Repo[] }>("v1/panel/repos")).repos; } catch { /* the next open asks again */ } }
+/** Agent files the connected repos already have; the Brains page lets the user accept them as brains. */
+async function look() { try { found.value = (await api<{ proposals: { exists: boolean }[] }>("v1/panel/brains/scan")).proposals.filter((p) => !p.exists).length; } catch { found.value = 0; } }
 async function connect() {
   if (!path.value.trim()) { err.value = "Pick the folder of a git repo."; return; }
   busy.value = true; err.value = "";
-  try { await api("v1/panel/repos", { method: "POST", body: { path: path.value } }); path.value = ""; await load(); emit("changed"); }
+  try { await api("v1/panel/repos", { method: "POST", body: { path: path.value } }); path.value = ""; await load(); emit("changed"); await look(); }
   catch (e) { err.value = (e as Error).message || "Could not connect this folder."; }
   finally { busy.value = false; }
 }
@@ -41,6 +44,7 @@ defineExpose({ load, props });
       </span>
     </label>
     <p v-if="err" class="bad" role="alert">{{ err }}</p>
+    <p v-if="found" class="hint" role="status">{{ found }} agent {{ found === 1 ? "file" : "files" }} found in your repos. <a :href="toHash({ page: 'brains', query: {} })">Review them as brains</a></p>
     <ul v-if="repos.length" class="list" aria-label="Connected repos">
       <li v-for="r in repos" :key="r.id"><b>{{ r.name }}</b><code :title="r.path">{{ r.path }}</code><button type="button" class="rm" :aria-label="`Disconnect ${r.name}`" @click="remove(r.id)">Disconnect</button></li>
     </ul>
@@ -54,6 +58,7 @@ defineExpose({ load, props });
 .line{display:flex;gap:8px}
 input{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:var(--an-radius-field);background:var(--an-bg);box-shadow:inset 0 0 0 .75px var(--an-ink-14);color:var(--an-ink);font:var(--an-font-cell-mono)}
 small{font:var(--an-font-small);color:var(--an-muted)}
+.hint{margin:0;font:var(--an-font-small);color:var(--an-muted)}.hint a{color:var(--an-ink)}
 .bad{margin:0;font:var(--an-font-small);color:var(--an-bad);overflow-wrap:anywhere}
 .list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
 .list li{display:flex;align-items:center;gap:10px;min-width:0;font:var(--an-font-small)}

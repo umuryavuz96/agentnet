@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "default": "generalist",
+  "roles": {
+    "animator": "designer",
+    "backend": "backend",
+    "critic": "verifier",
+    "designer": "designer",
+    "devops": "devops",
+    "frontend": "web-dev",
+    "generalist": "generalist",
+    "illustrator": "designer",
+    "lookup": "researcher",
+    "ops": "devops",
+    "qa": "verifier",
+    "researcher": "researcher",
+    "reviewer": "verifier",
+    "sre": "devops",
+    "verifier": "verifier",
+    "web-dev": "web-dev"
+  }
+}

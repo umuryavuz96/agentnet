@@ -1780,6 +1780,68 @@ paths:
           description: Forbidden (root only)
         "409":
           description: A brain with that name exists
+  /v1/panel/brains/scan:
+    get:
+      summary: panel brains the connected repos offer (agent files read only, nothing written)
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/brains/accept:
+    post:
+      summary: panel accept brains from the last scan into the workspace brains folder (never overwrites)
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: ids must be a list
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/brains/location:
+    post:
+      summary: panel add a brain to a location (a repo or folder); kept in agentnet's data, never in the folder
+      responses:
+        "201":
+          description: Created
+        "400":
+          description: path (absolute), name and text needed
+        "403":
+          description: Forbidden (root only)
+        "409":
+          description: A brain with that name exists in the location
+  /v1/panel/brains/location/remove:
+    post:
+      summary: panel remove a brain from a location
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "404":
+          description: No such brain in that location
+  /v1/panel/post-update:
+    get:
+      summary: panel the notice of the one-time step after the update (changes, director outside its folder)
+      responses:
+        "200":
+          description: OK
+  /v1/panel/post-update/dismiss:
+    post:
+      summary: panel hide the post-update notice
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/post-update/move-director:
+    post:
+      summary: panel restart the director in its own folder (handoff saved first)
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
   /v1/panel/reviews:
     get:
       summary: panel reviews, the review queue

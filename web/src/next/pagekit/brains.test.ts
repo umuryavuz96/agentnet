@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { baseName, changes, grade, gradeNote, homePath, sentence, shortDate, totalSpawns, version, type BrainRow } from "./brains";
+import { baseName, brainGroups, changes, grade, gradeNote, homePath, sentence, shortDate, totalSpawns, version, type BrainRow, type BrainsData } from "./brains";
 
-const b = (o: Partial<BrainRow>) => ({ name: "x", version: null, description: "", changelog: [], reads: [], skills: [], lines: 1, roles: [], uses: 0, graded: 0, grade_avg: null, ...o }) as BrainRow;
+const b = (o: Partial<BrainRow>) => ({ name: "x", version: null, description: "", changelog: [], reads: [], skills: [], lines: 1, roles: [], uses: 0, graded: 0, grade_avg: null, source: "user", shadows: [], ...o }) as BrainRow;
 
 describe("brains", () => {
   test("labels", () => {
@@ -22,4 +22,11 @@ describe("brains", () => {
     expect(shortDate("2025-11-19", Date.parse("2026-11-30"))).toBe("19 Nov 2025");
     expect(shortDate(null)).toBe("undated");
   });
+});
+
+test("groups: the defaults first, then each location with keys that carry the location", () => {
+  const b = (name: string) => ({ name }) as BrainRow;
+  const g = brainGroups({ brains: [b("backend")], locations: [{ id: "shop-1a2b3c", path: "/p/shop", brains: [b("backend")] }] } as unknown as BrainsData);
+  expect(g.map((x) => [x.title, x.rows.map((r) => r.key)])).toEqual([["Default", ["backend"]], ["shop", ["shop-1a2b3c/backend"]]]);
+  expect(brainGroups(null)).toEqual([]);
 });

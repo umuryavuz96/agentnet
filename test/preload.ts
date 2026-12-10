@@ -30,6 +30,9 @@ beforeEach(() => { process.env.USAGE_GUARD_FILE ??= NO_USAGE; });
 const NO_BRAINS = "/nonexistent/agentnet-test-brains";
 process.env.AGENTNET_BRAINS_DIR = NO_BRAINS;
 beforeEach(() => { process.env.AGENTNET_BRAINS_DIR ??= NO_BRAINS; });
+// The brains shipped in config/brains are off in tests too, for the same reason; test/brains-layers.test.ts points this at its own folder.
+process.env.AGENTNET_SHIPPED_BRAINS_DIR = NO_BRAINS;
+beforeEach(() => { process.env.AGENTNET_SHIPPED_BRAINS_DIR ??= NO_BRAINS; });
 // Tests never ask the real Claude Code whether it is signed in; src/net/signin.test.ts turns the check on with a stub claude.
 process.env.AGENTNET_AUTH_CHECK = "0";
 // Tests never call the real Claude CLI for the size of a job (scripts/router-complexity.py reads AGENTNET_CLAUDE_BIN): the reader finds
