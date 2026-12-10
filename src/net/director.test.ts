@@ -7,13 +7,14 @@ const { directorRoutes } = await import("./director");
 const { Hono } = await import("hono");
 const { isPanelWrite, toLegacy } = await import("./mount");
 const { ROOT } = await import("../core/config");
+const { launchSettings } = await import("./statusLineSettings");
 
 const all = { bun: true, claude: true, tmux: true, python3: true };
 describe("director setup", () => {
   test("sq quotes a quote", () => expect(sq("a'b")).toBe(`'a'\\''b'`));
   test("command joins as root and starts claude with the plugin", () => {
     const c = directorCommand("/tmp/my proj", { repo: "/r", port: 3096, host: "127.0.0.1", rootToken: "/h/run/root.token" });
-    expect(c).toBe(`cd '/tmp/my proj' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/h/run/root.token' AGENTNET_URL='http://127.0.0.1:3096/api/v1/agentnet' '/r/scripts/agentnet-join.sh' root Director '/tmp/my proj')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings '{"showThinkingSummaries":true}'`);
+    expect(c).toBe(`cd '/tmp/my proj' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/h/run/root.token' AGENTNET_URL='http://127.0.0.1:3096/api/v1/agentnet' '/r/scripts/agentnet-join.sh' root Director '/tmp/my proj')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${sq(launchSettings())}`);
   });
   test("a non-default port is carried in AGENTNET_URL", () => {
     expect(directorCommand("/x", { repo: "/r", port: 4321, host: "127.0.0.1", rootToken: "/t" })).toContain(`eval "$(AGENTNET_ROOT_TOKEN_FILE='/t' AGENTNET_URL='http://127.0.0.1:4321/api/v1/agentnet' '/r/scripts/agentnet-join.sh' root`);
@@ -139,7 +140,7 @@ describe("director modes", () => {
   const o = { repo: "/r", port: 3096, host: "127.0.0.1", promptFile: "/p/d.md", rootToken: "/t" };
   test("adopt: workspace cwd, prompt file, no --add-dir", () => {
     const c = directorCommand("/w", { ...o, mode: "adopt" });
-    expect(c).toBe(`cd '/w' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/t' AGENTNET_URL='http://127.0.0.1:3096/api/v1/agentnet' '/r/scripts/agentnet-join.sh' root Director '/w')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings '{"showThinkingSummaries":true}' --append-system-prompt-file '/p/d.md'`);
+    expect(c).toBe(`cd '/w' && unset AGENTNET_MOD && eval "$(AGENTNET_ROOT_TOKEN_FILE='/t' AGENTNET_URL='http://127.0.0.1:3096/api/v1/agentnet' '/r/scripts/agentnet-join.sh' root Director '/w')" && [ -n "$AGENTNET_MOD" ] && claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${sq(launchSettings())} --append-system-prompt-file '/p/d.md'`);
     expect(c).not.toContain("--add-dir");
   });
   test("clean: own home as cwd, workspace via --add-dir", () => {
@@ -258,8 +259,8 @@ describe("a launcher in config/director.json starts the director its owner's way
   test("Start fresh runs the launcher alone, Resume adds --resume", () => {
     cfg({ launcher: bin });
     expect(directorLauncher(home)).toBe(bin);
-    expect(start({}).cmd).toBe(`exec ${sq(bin)}`);
-    expect(start({ resume: "11111111-2222" }).cmd).toBe(`exec ${sq(bin)} '--resume' '11111111-2222'`);
+    expect(start({}).cmd).toBe(`exec ${sq(bin)} '--settings' ${sq(launchSettings())}`);
+    expect(start({ resume: "11111111-2222" }).cmd).toBe(`exec ${sq(bin)} '--resume' '11111111-2222' '--settings' ${sq(launchSettings())}`);
   });
   test("no config, a bad path or a missing file: the built-in command", () => {
     for (const v of [{}, { launcher: "relative/x" }, { launcher: join(home, "gone") }, { launcher: 5 }]) { cfg(v); expect(directorLauncher(home)).toBeNull(); }

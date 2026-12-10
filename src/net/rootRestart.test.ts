@@ -12,6 +12,8 @@ const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
 const rr = await import("./rootRestart");
+const { launchSettings } = await import("./statusLineSettings");
+const qq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const { createCheck } = await import("./checks");
 
 describe("freshArgv: the same command, minus resume, with the handoff prompt", () => {
@@ -224,7 +226,7 @@ describe("restartRoot with a launcher configured: the owner's own command starts
     const w = world({ writes: "h" });
     const r = rr.restartRoot("root", { ...w.deps, launcher: () => "/o/my launch" }); if (!r.ok) throw new Error(r.detail);
     expect(await r.done).toMatchObject({ state: "done" });
-    expect(cmdOf(w)).toBe(`exec '/o/my launch' '--model' 'fable' '${rr.handoffPrompt(r.handoff)}'`);
+    expect(cmdOf(w)).toBe(`exec '/o/my launch' '--model' 'fable' '--settings' ${qq(launchSettings())} '${rr.handoffPrompt(r.handoff)}'`);
     expect(w.started!.join(" ")).not.toContain("env -i");
   });
   test("no model on the old command, or the command unreadable: the prompt stands behind --", async () => {
@@ -232,7 +234,7 @@ describe("restartRoot with a launcher configured: the owner's own command starts
       rr._reset(); const w = world({ writes: "h" });
       const r = rr.restartRoot("root", { ...w.deps, launcher: () => "/o/l", proc, cwd: () => null }); if (!r.ok) throw new Error(r.detail);
       await r.done;
-      expect(cmdOf(w)).toBe(`exec '/o/l' '--' '${rr.handoffPrompt(r.handoff)}'`);
+      expect(cmdOf(w)).toBe(`exec '/o/l' '--settings' ${qq(launchSettings())} '--' '${rr.handoffPrompt(r.handoff)}'`);
     }
   });
   test("--model=x is carried too", async () => {
