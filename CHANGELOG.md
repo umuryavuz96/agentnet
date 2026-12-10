@@ -2,6 +2,10 @@
 
 ## 0.8.20
 
+- Maintenance release.
+
+## 0.8.20
+
 **Director**
 
 - "Stop and start director" now trusts the new folder first. The director comes back up after you move it to its own folder.
