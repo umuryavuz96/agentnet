@@ -29,6 +29,7 @@ Object.assign(globalThis, { location: new URL("http://x/"), document: { addEvent
 const { hookFeed } = await import("./mapHooks");
 const { cardAsk } = await import("./cardAsk");
 const { net } = await import("./net");
+const { directorState } = await import("./director");
 const { default: MapNode } = await import("./components/MapNode.vue");
 const { MAP } = await import("./mapCtx");
 
@@ -37,8 +38,8 @@ const check = (over = {}) => ({ id: 7, agent: "worker-1", team: null, project: n
 const feed = hookFeed();
 feed.open();
 const say = (agents: Record<string, Permit>) => opened.at(-1)!.on.permits!({ data: JSON.stringify({ agents }) });
-const card = () => {
-  const row = { id: "a1", name: "worker-1", life: "live", state: "waiting", doing: "Waits", model: null, bg: [], tasks: [] };
+const card = (over: Record<string, unknown> = {}) => {
+  const row = { id: "a1", name: "worker-1", life: "live", state: "waiting", doing: "Waits", model: null, bg: [], tasks: [], ...over };
   const app = createSSRApp(MapNode, { id: "a1", kind: "card" });
   app.provide(MAP, {
     byId: computed(() => new Map([["a1", { id: "a1", name: "worker-1", row, state: "waiting", lead: false, boss: null, team: "open" }]])), root: computed(() => null),
@@ -75,5 +76,41 @@ describe("the map card's capsule", () => {
   test("answered: the capsule is gone", async () => {
     say({}); net.checks = {};
     expect(await card()).not.toContain('class="mapask');
+  });
+});
+
+// AGENT-1084: a sign-in the agent needs stands under the card too, beside a question and never in its place.
+describe("a sign-in it needs", () => {
+  const need = (over = {}) => ({ kind: "mcp-sign-in", what: "docs", why: "The server wants a sign-in before its tools work.", action: "Open the agent's terminal, run `/mcp` and sign in.", button: "open-terminal", at: 1, by: "check", ...over });
+  const others = (...names: string[]) => { directorState.agents = Object.fromEntries(names.map((name) => [name, { id: name, name, life: "live", needs: [need()] }])) as never; };
+  test("the sentence, the action and the button of the answer", async () => {
+    say({}); net.checks = {}; others("worker-1");
+    const h = await card({ needs: [need()] });
+    for (const t of ["Sign in to the docs server", "The server wants a sign-in", "/mcp</code>", "Open terminal"]) expect(h).toContain(t);
+    expect(h).not.toContain('class="mapask');
+  });
+  test("with a question both show", async () => {
+    net.checks = { 7: check() };
+    const h = await card({ needs: [need()] });
+    expect(h.indexOf("Do you see the Voice button?")).toBeGreaterThan(-1);
+    expect(h.indexOf("Sign in to the docs server")).toBeGreaterThan(h.indexOf("Do you see the Voice button?"));
+    net.checks = {};
+  });
+  test("agents with the same need: the first says the sentence, the others one line and the button", async () => {
+    others("a-first", "worker-1", "z-last");
+    const h = await card({ needs: [need()] });
+    expect(h).toContain("Sign in to the docs server"); expect(h).toContain("Open terminal"); expect(h).not.toContain("The server wants a sign-in");
+    others("worker-1", "x", "z-last");
+    expect(await card({ needs: [need()] })).toContain("Also needed by x and z-last");
+  });
+  test("no button in the answer is no button on the card; a token goes to the panel", async () => {
+    others("worker-1");
+    expect(await card({ needs: [need({ kind: "claude-sign-in", what: "claude", button: null })] })).not.toContain('class="nb');
+    const h = await card({ needs: [need({ kind: "claude-sign-in", what: "second", button: "save-token" })] });
+    expect(h).toContain("Sign in to Claude, account second"); expect(h).toContain("Save token"); expect(h).not.toContain("<input");
+  });
+  test("gone with the need, and with the agent", async () => {
+    expect(await card({ needs: [] })).not.toContain("mapneed");
+    expect(await card({ needs: [need()], life: "gone" })).not.toContain("mapneed");
   });
 });

@@ -59,6 +59,7 @@ describe("header words", () => {
   test("the live row of a name wins", () => {
     const rows = { "web#1": agent({ life: "gone" }), "web#2": agent({ id: "web#2" }) };
     expect(rowOf(rows, "web")!.id).toBe("web#2");
+    expect(rowOf({ "web#1": agent({ life: "failed" }), "web#2": agent({ id: "web#2" }) }, "web")!.id).toBe("web#2"); // a refused start, then a good one
   });
   test("a window covers a closed agent only once the stream knows the agents", () => {
     expect(closedCover(true, { a: agent({ life: "gone" }) }, "web")).toBe(true);

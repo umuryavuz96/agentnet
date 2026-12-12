@@ -4,13 +4,14 @@ import { curJob } from "../../plan";
 import type { AgentRow, BgKind, BgRow, Job, Step } from "../../net";
 import { ctxView } from "../../ctx";
 import { restWord } from "../../cardline";
+import { waitsToStart } from "../../director";
 
 export const isGone = (a: Pick<AgentRow, "life">) => a.life === "gone" || a.life === "failed";
 
 /** Cards: live rows keep their groups; closed and failed rows leave them for one list, by name. A group with no live row is dropped. */
-export function foldClosed(groups: { boss: string; ids: string[] }[], rows: Record<string, Pick<AgentRow, "name" | "life"> | undefined>): { live: { boss: string; ids: string[] }[]; closed: string[] } {
+export function foldClosed(groups: { boss: string; ids: string[] }[], rows: Record<string, Pick<AgentRow, "name" | "life" | "needs"> | undefined>): { live: { boss: string; ids: string[] }[]; closed: string[] } {
   const closed: string[] = [];
-  const live = groups.map((g) => ({ boss: g.boss, ids: g.ids.filter((id) => { const r = rows[id]; if (!r) return false; if (isGone(r)) { closed.push(id); return false; } return true; }) })).filter((g) => g.ids.length);
+  const live = groups.map((g) => ({ boss: g.boss, ids: g.ids.filter((id) => { const r = rows[id]; if (!r) return false; if (isGone(r) && !waitsToStart(r)) { closed.push(id); return false; } return true; }) })).filter((g) => g.ids.length);
   return { live, closed: closed.sort((x, y) => (rows[x]?.name ?? x).localeCompare(rows[y]?.name ?? y)) };
 }
 /** The live chip: rows that run. A closed or failed row is on the board but does not count. */

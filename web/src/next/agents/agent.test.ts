@@ -63,6 +63,8 @@ test("closed and failed rows leave their groups for one Closed list; live rows k
   const f = foldClosed([{ boss: "root", ids: ["a", "b", "c"] }, { boss: "web-dev", ids: ["d"] }, { boss: "qa", ids: ["e", "f", "x"] }], rows);
   expect(f.live).toEqual([{ boss: "root", ids: ["a"] }, { boss: "qa", ids: ["e", "f"] }]); // a group with no live card is gone; a missing row is skipped
   expect(f.closed).toEqual(["b", "c", "d"]); // by name
+  const held = { ...row("golf", "failed"), needs: [{}] } as never; // its start was refused for a sign-in: it waits for the owner, so it is not closed
+  expect(foldClosed([{ boss: "root", ids: ["g"] }], { g: held })).toEqual({ live: [{ boss: "root", ids: ["g"] }], closed: [] });
 });
 
 test("the live chip follows spawn, close and gone without a reload", () => {

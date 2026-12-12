@@ -19,6 +19,9 @@ import { agentIs, useSchedules } from "./schedules/useSchedules";
 import { director, reloadPlugins } from "../next/agents/actions";
 import AgentnetUsage from "./AgentnetUsage.vue";
 import AgentnetScore from "./AgentnetScore.vue";
+import LoadedTab from "./LoadedTab.vue";
+import NeedSignIn from "./NeedSignIn.vue";
+import { needKey, tokenFocus } from "../needs";
 import { isBypass, modeText } from "../permissionMode";
 import { phrase } from "../trail";
 import { restWord } from "../cardline";
@@ -131,8 +134,8 @@ async function stopAgent() {
 /** The chat is its own view now (owner 8362): Message and an ask open it. */
 const goMsg = () => { menuOpen.value = false; emit("chat"); };
 
-// Segmented tabs: Now | Trail | Schedules | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
-const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "schedules", label: "Schedules" }, { id: "usage", label: "Usage" }] as const;
+// Segmented tabs: Now | Trail | Schedules | Loaded | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
+const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "schedules", label: "Schedules" }, { id: "loaded", label: "Loaded" }, { id: "usage", label: "Usage" }] as const;
 type Tab = (typeof TABS)[number]["id"];
 const tab = ref<Tab>(props.startTab ?? "now"); // the team panel's Plans tab opens an agent on its Trail
 const tabIdx = computed(() => TABS.findIndex((t) => t.id === tab.value));
@@ -192,6 +195,9 @@ function showPlan() {
   }, 340);
 }
 watch(() => planFocus.n, showPlan);
+watch(() => tokenFocus.n, () => { if (tokenFocus.agent === props.name) setTab("now"); }); // a card's "Save token": the field is on the first tab
+/** A sign-in it needs from the owner. */
+const needs = computed(() => (gone.value && r.value?.life === "gone" ? [] : r.value?.needs ?? []));
 onMounted(showPlan);
 defineExpose({ el });
 </script>
@@ -224,6 +230,7 @@ defineExpose({ el });
       <SchedulesTab v-if="tab === 'schedules'" :s="sched" />
       <p v-else-if="!r" class="none">No live reading for {{ name }} yet.</p>
       <template v-else-if="tab === 'now'">
+        <TransitionGroup name="need"><div v-for="n in needs" :key="needKey(n)" class="need"><NeedSignIn :agent="name" :live="r.life === 'live'" :need="n" focuses /></div></TransitionGroup>
         <!-- Now: the loudest block, GitHub Actions style -->
         <section :class="['now', { working: dot === 'working', blocked: !!rep?.blockedOn }]" aria-label="Now">
           <p v-if="rep?.blockedOn" class="blk"><Icon name="triangle-alert" :size="16" /><span>Blocked on {{ rep.blockedOn }}</span></p>
@@ -275,6 +282,7 @@ defineExpose({ el });
           </div></div>
         </section>
       </section>
+      <LoadedTab v-else-if="tab === 'loaded'" :key="name" :name="name" />
       <template v-else-if="tab === 'usage'">
         <!-- key numbers, Vercel-style: one glance before any detail -->
         <div class="ap-hero">
@@ -429,6 +437,10 @@ defineExpose({ el });
 .now-h .ap-ph{margin-left:auto;font-family:var(--body);max-width:60%}
 .blk{display:flex;gap:7px;align-items:flex-start;margin:0;padding:8px 12px;border-radius:14px;background:var(--warn-bg);color:var(--warn);font:600 13.5px/1.35 var(--body);overflow-wrap:anywhere}
 .blk .icon{flex:none;margin-top:1px}
+/* a sign-in it needs: 14 - 1 border - 12 padding is under half, so the field and button take 7 */
+.need{--nb-r:7px;padding:12px;border:1px solid color-mix(in srgb,var(--lock) 45%,transparent);border-radius:14px;background:color-mix(in srgb,var(--lock) 10%,transparent)}
+.need-enter-active{transition:opacity .24s var(--ease),transform .24s cubic-bezier(.23,1,.32,1)}.need-leave-active{transition:opacity .16s var(--ease)}
+.need-enter-from{opacity:0;transform:translateY(-6px)}.need-leave-to{opacity:0}
 .doing{margin:0;font:600 15.5px/1.35 var(--body);overflow-wrap:anywhere;transition:opacity .2s var(--ease)}
 .doing.dim{opacity:.6}
 .rage{display:block;margin-top:2px;color:var(--muted);font:500 12px/1.3 var(--body)}
@@ -536,5 +548,5 @@ defineExpose({ el });
 
 .sheet .hd{padding-top:8px;touch-action:none;cursor:grab}
 .grab{justify-self:center;width:40px;height:5px;border-radius:3px;background:color-mix(in srgb,var(--ink) 28%,transparent)}
-@media (prefers-reduced-motion:reduce){.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .16s}.tab-fwd-enter-from,.tab-back-leave-to,.tab-fwd-leave-to,.tab-back-enter-from{transform:none}.ap-dot.s-working,.ap-spin{animation:none}.rf,.ap-bar i,.cv-i,.fb,.fb > div{transition:none}.ap.sheet,.fold-r{transition:none}}
+@media (prefers-reduced-motion:reduce){.need-enter-from{transform:none}.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .16s}.tab-fwd-enter-from,.tab-back-leave-to,.tab-fwd-leave-to,.tab-back-enter-from{transform:none}.ap-dot.s-working,.ap-spin{animation:none}.rf,.ap-bar i,.cv-i,.fb,.fb > div{transition:none}.ap.sheet,.fold-r{transition:none}}
 </style>

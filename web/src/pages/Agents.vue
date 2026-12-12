@@ -29,7 +29,7 @@ import "../ui/system.css";
 import { openTabs } from "../next/chat/openTabs";
 import { net, placing, useAgentnet, useAgentHooks, useTeams, staleSince, layoutKey, pendingChecks, checkUi, windows, windowCall } from "../net";
 import { directorName, rootOpenAction } from "../director";
-import { foldClosed, liveCount as countLive } from "../next/agents/agent";
+import { foldClosed, isGone, liveCount as countLive } from "../next/agents/agent";
 import { ringedId } from "../mapSelect";
 import { api, toast } from "../ui/api";
 import { route, toHash } from "../router";
@@ -76,7 +76,11 @@ const rowFor = (id: string | null) => (id === directorName() ? rootRow.value : i
 const dock = ref<InstanceType<typeof ChatDock> | null>(null);
 /** A panel that is not an agent's: a team ("team:<id>"). */
 const notAgent = (id: string) => id.startsWith("team:");
-watch(() => sel.value && sel.value !== directorName() && !notAgent(sel.value) && !net.agents[sel.value], (missing) => { if (missing) sel.value = null; });
+watch(() => sel.value && sel.value !== directorName() && !notAgent(sel.value) && !net.agents[sel.value], (missing) => {
+  if (!missing || !sel.value) return;
+  const name = sel.value.slice(0, sel.value.lastIndexOf("#")); // the same agent started again: the panel stays with it
+  sel.value = Object.values(net.agents).find((a) => a.name === name && !isGone(a))?.id ?? null;
+});
 // Deep links: #/agents?agent=<name> opens that agent's panel (waits for the stream's hello if needed); ?team=<id> opens the team panel.
 let applied = ""; // each link applies once, so closing the panel is not undone by the next stream update
 function deepLink() {

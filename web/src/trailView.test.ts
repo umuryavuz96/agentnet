@@ -73,3 +73,7 @@ test("waiting on background work: busy with its words on the current step, count
   expect(trailView(row({ tasks: T(["done", "pending"]), waitingOn }))).toMatchObject({ mode: "work", word: waitingOn, since: 100, cur: 1 });
   expect(trailView(row({ waitingOn }))).toMatchObject({ mode: "work", word: waitingOn });
 });
+test("a start refused for a sign-in is not closed work (AGENT-1084)", () => {
+  expect(trailView(row({ life: "failed", needs: [{}] as never })).word).toBe("Not started");
+  expect(trailView(row({ life: "failed", needs: [] })).word).toBe("Closed");
+});

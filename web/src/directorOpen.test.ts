@@ -24,6 +24,11 @@ describe("the 2D map shows what Cards shows", () => {
     expect(mapShows({ name: "web-dev-1", life: "stopping" }, "root")).toBe(false);
     expect(mapShows({ name: "web-dev-1", life: "gone" }, "root")).toBe(false);
   });
+  test("an agent whose start was refused for a sign-in stays, until the need is gone (AGENT-1084)", () => {
+    expect(mapShows({ name: "web-dev-1", life: "failed", needs: [{}] }, "root")).toBe(true);
+    expect(mapShows({ name: "web-dev-1", life: "failed", needs: [] }, "root")).toBe(false);
+    expect(mapShows({ name: "web-dev-1", life: "gone", needs: [{}] }, "root")).toBe(false);
+  });
 });
 
 describe("Open never resumes silently (source guard)", () => {

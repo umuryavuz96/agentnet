@@ -72,6 +72,8 @@ export interface AgentRow {
   permissionMode?: string | null;
   /** Not finished, not put to sleep, restarted; standingSwitch: the owner may change it. */
   standing?: boolean; standingSwitch?: boolean;
+  /** What it needs from the owner: a sign-in (src/net/needs.ts, needs.ts). */
+  needs?: import("../../src/net/store").Need[];
   /** Background work under the agent (subagents, shells, monitors); finished rows leave 2 min after they end. */
   bg?: BgRow[];
   [k: string]: unknown;
