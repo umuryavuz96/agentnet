@@ -5,12 +5,14 @@ import { rootOnly } from "../../core/access";
 import { problem, type Env } from "../../core/http";
 import { audit, logEvent } from "../../core/logger";
 import { writeBrain } from "../brainsPanel";
-import { CatalogError, identityText, isKind, logoFile, readCatalog } from "./catalog";
+import { CatalogError, iconFile, identityText, isKind, logoFile, readCatalog } from "./catalog";
 
 const TITLE = { 400: "Bad Request", 404: "Not Found", 409: "Conflict", 422: "Can't do that", 502: "Bad Gateway" } as const;
 const LOGO = /^([a-z0-9][a-z0-9-]{0,27})\.svg$/;
 /** A logo is a picture that runs nothing, also when it is opened by itself. */
 const LOGO_HEADERS = { "Content-Type": "image/svg+xml", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" };
+/** An icon has the headers of a logo, with its own type. */
+const ICON = /^[a-z0-9][a-z0-9-]{0,27}\.(svg|png)$/, ICON_TYPE = { svg: "image/svg+xml", png: "image/png" } as const;
 
 export function catalogRoutes(api: Hono<Env>) {
   const guarded = (run: (c: Context<Env>) => Promise<Response>) => async (c: Context<Env>) => {
@@ -26,6 +28,11 @@ export function catalogRoutes(api: Hono<Env>) {
     const m = LOGO.exec(c.req.param("file") ?? ""), f = m && logoFile(m[1]!);
     if (!f || !existsSync(f)) return problem(c, 404, "Not Found", "no logo");
     return c.body(readFileSync(f), 200, LOGO_HEADERS);
+  });
+  api.get("/catalog/services/icons/:file", rootOnly, (c) => {
+    const file = c.req.param("file") ?? "", m = ICON.exec(file), f = m && iconFile(file);
+    if (!f || !existsSync(f)) return problem(c, 404, "Not Found", "no icon");
+    return c.body(readFileSync(f), 200, { ...LOGO_HEADERS, "Content-Type": ICON_TYPE[m[1] as "svg" | "png"] });
   });
   api.get("/catalog/:kind", rootOnly, guarded(async (c) => c.json(await readCatalog(kindOf(c)))));
   api.post("/catalog/:kind/refresh", rootOnly, guarded(async (c) => c.json(await readCatalog(kindOf(c), true))));

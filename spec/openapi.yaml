@@ -3114,6 +3114,22 @@ paths:
           description: An SVG image
         "404":
           description: No such logo
+  /v1/panel/catalog/services/icons/{id}.svg:
+    get:
+      summary: panel the maker's own icon of a service of the catalog in its own colours (SVG), from the copy on disk; owner only
+      responses:
+        "200":
+          description: An SVG image
+        "404":
+          description: No such icon
+  /v1/panel/catalog/services/icons/{id}.png:
+    get:
+      summary: panel the maker's own icon of a service of the catalog in its own colours (PNG), from the copy on disk; owner only
+      responses:
+        "200":
+          description: An PNG image
+        "404":
+          description: No such icon
   /v1/panel/catalog/identities/{id}/text:
     get:
       summary: panel the whole text of an identity of the catalog, checked against its sha256; owner only

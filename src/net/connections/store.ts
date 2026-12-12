@@ -42,9 +42,18 @@ function ownServices(): Service[] {
     ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
   }] : []));
 }
+/** What a row shows of a card of the list: its logo, its icon, its colour. */
+const pictureOf = (c: ServiceCard): Pick<Service, "logo" | "icon" | "color"> => ({ logo: c.logo, ...(c.icon ? { icon: c.icon } : {}), ...(c.color ? { color: c.color } : {}) });
+/** An address as one service: the host and the path, without the scheme's case or a last "/". */
+const sameAddress = (u: string) => { try { const x = new URL(u); return `${x.host}${x.pathname.replace(/\/+$/, "")}`.toLowerCase(); } catch { return u; } };
+/** The card of the list that is the same service as an own entry: the same id, else the same address. */
+function cardOfOwn(cards: ServiceCard[]): (s: { id: string; url: string | null }) => ServiceCard | undefined {
+  const byId = new Map(cards.map((c) => [c.id, c])), byUrl = new Map(cards.map((c) => [sameAddress(c.url), c]));
+  return (s) => byId.get(s.id) ?? (s.url ? byUrl.get(sameAddress(s.url)) : undefined);
+}
 /** A card of the public catalog as a service; `key` is not offered. */
 const fromCard = (c: ServiceCard): Service => ({
-  id: c.id, label: c.label, url: c.url, from: "catalog", auth: c.auth, about: c.about, category: c.category, maker: c.maker, logo: c.logo,
+  id: c.id, label: c.label, url: c.url, from: "catalog", auth: c.auth, about: c.about, category: c.category, maker: c.maker, ...pictureOf(c),
   ...(c.scopes ? { scopes: c.scopes } : {}), ...(c.clientHelp ? { clientHelp: c.clientHelp } : {}), ...(c.key ? { key: c.key } : {}), ...(c.color ? { color: c.color } : {}),
 });
 const fromCopy = (id: string, c: ServiceCopy): Service => ({ id, label: c.label, url: c.url, from: "catalog", auth: c.auth, ...(c.scopes ? { scopes: c.scopes } : {}), ...(c.clientHelp ? { clientHelp: c.clientHelp } : {}), ...(c.key ? { key: c.key } : {}) });
@@ -67,14 +76,17 @@ export function panelServices(): ServiceView[] {
     return browser ? [{ id, label: typeof (e as Record<string, unknown>).label === "string" ? (e as { label: string }).label : id, url: null, from: "own" as const, browser }] : [];
   });
   for (const b of browsers) ids.add(b.id);
-  // a copy shows with the card of the list when the list still has it (logo, line, maker); its address and auth stay the copy's
-  const card = new Map(cards("services").map((c) => [c.id, c]));
+  // a copy shows with the card of the list when the list still has it (logo, icon, line, maker); its address and auth stay the copy's
+  const list = cards("services"), card = new Map(list.map((c) => [c.id, c]));
   const copies = listConnections().flatMap((c) => {
     if (!c.copy || ids.has(c.service) || !ids.add(c.service)) return [];
-    const k = card.get(c.service), shown = k ? fromCard(k) : null;
-    return [{ ...fromCopy(c.service, c.copy), ...(shown ? { about: shown.about, category: shown.category, maker: shown.maker, logo: shown.logo, ...(shown.color ? { color: shown.color } : {}) } : {}) }];
+    const k = card.get(c.service);
+    return [{ ...fromCopy(c.service, c.copy), ...(k ? { about: k.about, category: k.category, maker: k.maker, ...pictureOf(k) } : {}) }];
   });
-  return [...own, ...browsers, ...copies, ...cards("services").flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
+  // an own entry that is a service of the list (the same id or address) shows the list's picture; the rest of it stays the owner's
+  const listed = cardOfOwn(list);
+  const mine = [...own, ...browsers].map((s) => { const k = listed(s); return k ? { ...s, ...pictureOf(k) } : s; });
+  return [...mine, ...copies, ...list.flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
 }
 /** An entry of library/servers.json for the agents' browser, also one with no API (no `url`): null when there is no entry `id`;
  *  `browser` null when the entry has no whole `browser` field. */

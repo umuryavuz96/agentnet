@@ -114,22 +114,25 @@ Every agentnet reads one public list of things that the owner can add: **service
 | `GET /v1/panel/catalog/{kind}` | `kind`: `services` or `identities`. `{kind, categories [{id, label}], items, updated, fetched, source, error, dropped}`. `source`: `network` (read now), `copy` (the copy on disk), `none` (no copy and no network: `items` is empty). `fetched`: epoch ms of the copy, null without one. `error`: why the last read failed, our own text, else null. `dropped`: how many entries were left out as bad. It reads the list again when the copy is older than 6 hours |
 | `POST /v1/panel/catalog/{kind}/refresh` | Reads the list now. The same answer. With no network the copy stays, and `error` says why |
 | `GET /v1/panel/catalog/services/logos/{id}.svg` | The logo of a service, one colour, as a plain picture: `image/svg+xml` with a policy that runs nothing. 404 without one |
+| `GET /v1/panel/catalog/services/icons/{id}.svg` and `{id}.png` | The maker's own icon of a service in its own colours, with the same policy: `image/svg+xml` or `image/png`. The card's `icon` names the file. 404 without one |
 | `GET /v1/panel/catalog/identities/{id}/text` | `{identity, text}`: the whole text, read from the list's address and checked against its `sha256`. 422 when the text is not the one that the list names |
 | `POST /v1/panel/catalog/identities/{id}/add {name}` | Adds the identity as a new brain with that name (version 1): 201 `{name, file, committed}`. 409 when the name is taken: it never writes over a brain. 422 for a bad name or a text that does not match |
 
 **The address** is one setting: `AGENTNET_CATALOG_URL`, else `url` in `$AGENTNET_HOME/config/catalog.json`, else
 `https://raw.githubusercontent.com/umuryavuz96/agentnet-catalog/main/`. The files are `services.json`, `identities.json`,
-`logos/<id>.svg` and `identities/<id>.md` under it. A `file://` address reads a folder on this computer, for example your own copy of the
+`logos/<id>.svg`, `icons/<id>.svg` or `icons/<id>.png`, and `identities/<id>.md` under it. A `file://` address reads a folder on this computer, for example your own copy of the
 repo. Only the server reads it; the page reads only the routes above.
 
 **The list is somebody else's data.** agentnet keeps only the known fields of the right form, and drops a bad entry and keeps the others.
-Every address in it is https on a public host. A list over 2 MB, a logo over 32 KB and a text over 200 KB are refused. A logo with a script,
-an event, a link out or an embedded thing is left out. Nothing in the list can start a program: a service is only a web address.
+Every address in it is https on a public host. A list over 2 MB, a logo or an SVG icon over 32 KB, a PNG icon over 40 KB and a text over 200 KB are refused. A logo or an SVG icon with a
+script, an event, a style block, a link out or an embedded thing is left out. A PNG icon must start with the PNG signature and be square,
+256 px at most. An entry says `"icon": "svg"` or `"png"`; the card that agentnet serves has `icon: "<id>.svg"` only when it took the file. Nothing in the list can start a program: a service is only a web address.
 The copy is `$AGENTNET_HOME/catalog/`.
 
 **Services from the list** join the services of `GET /v1/panel/connections`, after the owner's own `library/servers.json`, which wins on
-the same id. Such a service has `from: "catalog"` and the card fields `about`, `category`, `maker`, `auth`, `logo`, `color`; an own one has
-`from: "own"`. `auth`: `oauth` and `oauth-client` sign in as above. `none`: the connection is `ready` at once and its tools are read.
+the same id. Such a service has `from: "catalog"` and the card fields `about`, `category`, `maker`, `auth`, `logo`, `icon`, `color`; an own one has
+`from: "own"`. An own entry that is a service of the list (the same id, else the same address) and the copy of a connection get the
+list's `logo`, `icon` and `color`, so their rows show the same picture. `auth`: `oauth` and `oauth-client` sign in as above. `none`: the connection is `ready` at once and its tools are read.
 `key`: the connection starts `new`; the owner sends the API key once with `POST /v1/panel/connections/{name}/key {key}` (8-4096
 printable characters, no spaces). agentnet keeps it in `secret.json` like the tokens, tests it at once by reading the tools, and
 answers `{connection}`. A refused key is not kept: 422, and the owner can send another one. The gateway sends it as `header: prefix + key`
