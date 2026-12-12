@@ -60,7 +60,7 @@ p{margin:0;font:var(--an-font-small);color:var(--an-muted);max-width:44ch;overfl
 .three li{display:flex;align-items:center;gap:10px}
 .three li.now{color:var(--an-ink);font-weight:600}
 .dot{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--an-ink-12, var(--an-ink-8))}
-.past .dot{background:var(--an-on);box-shadow:none;color:#fff}
+.past .dot{background:var(--an-on);box-shadow:none;color:var(--an-on-accent)}
 .where{display:flex;align-items:center;gap:6px;color:var(--an-ink)}
 .act{display:flex;justify-content:flex-end;gap:8px;margin-top:auto}
 </style>
