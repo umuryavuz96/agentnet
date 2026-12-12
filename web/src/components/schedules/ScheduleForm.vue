@@ -5,12 +5,13 @@ import { computed, nextTick, onMounted, ref, useId } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { net } from "../../net";
 import { cap, day, dur } from "./when";
-import { errorsOf, type Form, type Schedules } from "./useSchedules";
+import { NAME_MAX } from "../../../../src/net/scheduleTime";
+import type { Form, Schedules } from "./useSchedules";
 const p = defineProps<{ s: Schedules; f: Form }>();
 const uid = useId(), first = ref<HTMLInputElement>(), field = ref<HTMLInputElement>();
 /** Cron text starts with a number or a star; words never do. */
 const cron = computed(() => /^\s*[\d*]/.test(p.f.when));
-const err = computed(() => { const e = errorsOf(p.f), l = p.f.left; return { name: l.name || p.f.name.trim() ? e.name : "", when: l.when ? e.when : "", prompt: l.prompt ? e.prompt : "" }; });
+const err = computed(() => p.s.errors(p.f));
 const PICK = [["Daily", "every day at 08:00", "08:00"], ["Weekdays", "weekdays at 08:00", "08:00"], ["Weekly", "every Monday at 08:00", "Monday"], ["Monthly", "every month on day 1 at 08:00", "1"], ["Every 2 hours", "every 2 hours", "2"]] as const;
 function pick([, text, part]: (typeof PICK)[number]) {
   // keep a clock time that was already typed
@@ -26,13 +27,14 @@ onMounted(() => first.value?.focus({ preventScroll: true }));
     <header><button type="button" class="back" aria-label="Back to the schedules" @click="s.cancel()"><Icon name="chevron-left" :size="18" /></button><h3>{{ f.id ? "Edit schedule" : "New schedule" }}</h3></header>
     <div class="f">
       <label :for="uid + '-name'">Name</label>
-      <input :id="uid + '-name'" ref="first" v-model="f.name" type="text" autocomplete="off" placeholder="e.g. Morning link check" :aria-invalid="!!err.name" :aria-describedby="uid + '-name-e'" @blur="f.left.name = f.left.name || !!f.name" />
-      <p v-if="err.name" :id="uid + '-name-e'" class="e" role="alert"><Icon name="circle-alert" :size="14" />{{ err.name }}</p>
+      <input :id="uid + '-name'" ref="first" v-model="f.name" type="text" autocomplete="off" placeholder="e.g. Morning link check" :aria-invalid="!!err.name" :aria-describedby="uid + '-name-h'" @blur="f.left.name = f.left.name || !!f.name" />
+      <p v-if="err.name" :id="uid + '-name-h'" class="e" role="alert"><Icon name="circle-alert" :size="14" />{{ err.name }}</p>
+      <p v-else :id="uid + '-name-h'" class="hint">Up to {{ NAME_MAX }} characters.</p>
     </div>
     <div class="f">
       <label :for="uid + '-when'">When</label>
-      <input :id="uid + '-when'" ref="field" v-model="f.when" type="text" :class="{ cron }" autocomplete="off" spellcheck="false" placeholder="e.g. every day at 08:00" :aria-invalid="!!err.when" :aria-describedby="uid + '-when-p'" @blur="f.left.when = f.left.when || !!f.when" />
-      <div class="pk" role="group" aria-label="Examples"><button v-for="x in PICK" :key="x[0]" type="button" class="btn sm" @click="pick(x)">{{ x[0] }}</button></div>
+      <input :id="uid + '-when'" ref="field" v-model="f.when" type="text" :class="{ cron }" autocomplete="off" spellcheck="false" placeholder="e.g. every day at 08:00" :aria-invalid="!!err.when" :aria-describedby="uid + '-when-p'" @blur="s.leave()" />
+      <div class="pk" role="group" aria-label="Examples"><button v-for="x in PICK" :key="x[0]" type="button" class="btn sm" @mousedown.prevent @click="pick(x)">{{ x[0] }}</button></div>
       <div :id="uid + '-when-p'" class="pv" aria-live="polite">
         <template v-if="f.answer && f.when.trim()">
           <p class="o"><span>{{ cron ? "In words" : "As cron text" }}</span><code v-if="!cron">{{ f.answer.cron }}</code><b v-else>{{ f.answer.text ? cap(f.answer.text) : "No short form" }}</b></p>

@@ -16,7 +16,8 @@ export interface Form { id: number; name: string; when: string; prompt: string; 
 /** "lost": no process runs, but the agent is not retired. The service keeps a run for it up to 1 hour. */
 export type AgentIs = "ok" | "stopped" | "lost" | "gone";
 
-export const POLL_MS = 5000, SLOW_MS = 300, ASK_MS = 200, SAY_MS = 500;
+/** ASK_MS: after a key, the service is asked about "When". SAY_MS: so long with no key, and its fault may show. */
+export const POLL_MS = 5000, SLOW_MS = 300, ASK_MS = 200, SAY_MS = 1000;
 const SILENT = "The service did not answer.";
 const FIELDS: Field[] = ["name", "when", "prompt"];
 const EMPTY: Record<Field, string> = { name: "Give the schedule a name.", when: "Write when it runs.", prompt: "Write what the agent must do." };
@@ -41,7 +42,8 @@ const forms = reactive<Record<string, Form>>({});
 export function useSchedules(name: () => string, watching: () => boolean, agent: () => AgentIs) {
   const P = "v1/panel/schedules";
   let gen = 0; // counts the owner's actions: a list that was asked before one is old and is dropped
-  let timer: ReturnType<typeof setTimeout> | undefined, slow: ReturnType<typeof setTimeout> | undefined, ask: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined, slow: ReturnType<typeof setTimeout> | undefined, ask: ReturnType<typeof setTimeout> | undefined, idle: ReturnType<typeof setTimeout> | undefined;
+  let held: (() => void)[] = []; // faults that wait for the typing in "When" to end
 
   const s = reactive({
     get name() { return name(); },
@@ -57,6 +59,7 @@ export function useSchedules(name: () => string, watching: () => boolean, agent:
     /** An action on the way: "run 4", "switch 4", "cron <id>", "delete". */
     busy: "",
     /** Which way the form slides. */ back: false,
+    /** Keys still come in "When". */ typing: false,
 
     async refresh() {
       const n = name(), g = gen;
@@ -100,6 +103,14 @@ export function useSchedules(name: () => string, watching: () => boolean, agent:
     },
 
     // ---------- the form ----------
+    /** What each field of the form shows in red now. */
+    /** What each field of the form shows in red now. While keys come in "When", only a fault that already shows stays. */
+    errors(f: Form): Record<Field, string> {
+      const e = errorsOf(f), l = f.left;
+      return { name: l.name || f.name.trim() ? e.name : "", when: l.when && (!s.typing || f.error.when) ? e.when : "", prompt: l.prompt ? e.prompt : "" };
+    },
+    /** The owner left "When": nothing waits any more. */
+    leave() { if (s.form?.when) s.form.left.when = true; rest(); },
     edit(j: Job | null) {
       s.ask = 0; s.back = false;
       const was: Form["was"] = j ? [j.name, whenOf(j), j.prompt] : ["", "", ""];
@@ -115,7 +126,7 @@ export function useSchedules(name: () => string, watching: () => boolean, agent:
     },
     async save() {
       const f = s.form, n = name(); if (!f || f.saving) return;
-      f.left = { name: true, when: true, prompt: true };
+      f.left = { name: true, when: true, prompt: true }; rest();
       if (Object.values(errorsOf({ ...f, error: {} })).some(Boolean)) return; // an old answer of the service does not count: it reads the form again
       f.saving = true; f.fail = ""; gen++;
       try {
@@ -140,15 +151,17 @@ export function useSchedules(name: () => string, watching: () => boolean, agent:
     s.busy = what; gen++;
     try { await go(); return true; } catch (e) { toast(`${not}. ${why(e)}`); return false; } finally { s.busy = ""; gen++; }
   }
+  /** The typing in "When" is over. */
+  function rest() { clearTimeout(idle); s.typing = false; held.splice(0).forEach((go) => go()); }
   /** What the service reads in "When". The last answer or fault stays until the new one is there, so nothing blinks.
-   *  The first fault waits for a pause in the typing: a time that is half written is not wrong yet. */
+   *  A fault waits until the typing is over: a time that is half written is not wrong yet. A good time shows at once. */
   async function preview() {
     const f = s.form; if (!f) return;
     const when = f.when; if (!when.trim()) { f.answer = null; delete f.error.when; return; }
     try { const a = await api<Answer>(`${P}/preview`, { body: { when, tz: f.tz } }); if (f.when === when) { f.answer = a; delete f.error.when; } }
     catch (e) {
       const fault = (e as { field?: string }).field === "when";
-      if (fault && !f.left.when) await new Promise((r) => setTimeout(r, SAY_MS));
+      if (fault && s.typing) await new Promise<void>((r) => held.push(r));
       if (f.when !== when) return;
       f.answer = null; delete f.error.when;
       if (fault) { f.error.when = (e as Error).message; f.left.when = true; }
@@ -157,11 +170,16 @@ export function useSchedules(name: () => string, watching: () => boolean, agent:
   const waitSlow = () => { clearTimeout(slow); slow = setTimeout(() => { if (s.load === "first") s.load = "slow"; }, SLOW_MS); };
   const tick = () => { clearTimeout(timer); if (watching()) timer = setTimeout(async () => { if (!document.hidden) await s.refresh(); tick(); }, POLL_MS); };
 
-  watch(() => [s.form, s.form?.when] as const, ([f], [was]) => { clearTimeout(ask); if (f && f === was) ask = setTimeout(preview, ASK_MS); });
+  watch(() => [s.form, s.form?.when] as const, ([f, when], [was]) => {
+    clearTimeout(ask);
+    if (!f || f !== was) return rest();
+    if (!when!.trim()) delete f.error.when; // an emptied field has no old fault
+    clearTimeout(idle); s.typing = true; idle = setTimeout(rest, SAY_MS); ask = setTimeout(preview, ASK_MS);
+  });
   for (const k of ["name", "prompt"] as const) watch(() => s.form?.[k], () => { if (s.form) delete s.form.error[k]; });
   watch(name, () => { Object.assign(s, { load: "first", jobs: [], others: [], runs: {}, open: 0, all: false, ask: 0, lit: 0 }); gen++; waitSlow(); void s.refresh(); }, { immediate: true }); // also behind another tab: its label has the count
   watch(watching, (on) => { if (on) void s.refresh(); else s.ask = 0; tick(); }, { immediate: true });
-  onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(slow); clearTimeout(ask); });
+  onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(slow); clearTimeout(ask); clearTimeout(idle); });
   return s;
 }
 export type Schedules = ReturnType<typeof useSchedules>;

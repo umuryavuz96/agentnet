@@ -6,6 +6,9 @@
 [data-sidekick] .sk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-content:start;padding:8px 16px 16px}
 [data-sidekick] .sk-t{grid-column:1 / -1;display:flex;flex-direction:column;gap:12px;min-width:0;margin:0;padding:var(--sk-pad);border-radius:var(--sk-r);background:var(--tile)}
 [data-sidekick] .sk-t.half{grid-column:auto}
+/* an agent chip in a tile stands near its corners (tracked works, drafts, reviews): it takes the tile's inner radius, not the pill */
+[data-sidekick] .sk-t{--an-r:var(--sk-r);--an-inset:var(--sk-pad)}
+[data-sidekick] .sk-t .agc{border-radius:var(--an-r-in)}
 /* anything in the grid that is not a tile (a kind without a tile of its own) takes the full width */
 [data-sidekick] .sk-grid > :not(.sk-t){grid-column:1 / -1}
 [data-sidekick] .sk-t.tint{background:linear-gradient(165deg,hsl(var(--th) 70% 48% / .2),hsl(var(--th) 70% 48% / .07)),var(--tile)}
@@ -58,9 +61,6 @@
 [data-sidekick] .sk-r.two{align-items:flex-start;padding-block:6px}
 [data-sidekick] .sk-r.two .sk-lg{margin-top:2px}
 [data-sidekick] .sk-r .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-/* the agent chip under the two lines is as wide as the row, so it stands in the tile's corner: it takes the tile's inner radius */
-[data-sidekick] .sk-r.two .tx{--an-r:var(--sk-r);--an-inset:var(--sk-pad)}
-[data-sidekick] .sk-r.two .agc{border-radius:var(--an-r-in)}
 [data-sidekick] .sk-r.two .sk-st{font-weight:500;color:color-mix(in srgb,var(--ink) 72%,transparent)}
 [data-sidekick] .sk-lg{flex:none;display:grid;place-items:center;width:16px;height:16px;color:var(--ink)}
 [data-sidekick] .sk-o{flex:none;font-size:12.5px;color:var(--muted);white-space:nowrap}
