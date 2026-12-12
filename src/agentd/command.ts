@@ -6,9 +6,9 @@ import type { Row } from "./daemon";
 import { agentdPid, spawnsInAgentd, stopAgentd } from "./host";
 import { ask } from "./words";
 
-const USAGE = "usage: agentnet terminal [tmux|agentd [<name>] | stop]";
+const USAGE = "usage: agentnet terminal [tmux|agentd [<name> [--force]] | stop]";
 export async function terminal(args: string[], o: { url: string; headers: Record<string, string> }): Promise<number> {
-  const [word, name] = args, say = (ok: boolean, text: string) => { (ok ? console.log : console.error)(ok ? text : `agentnet: ${text}`); return ok ? 0 : 1; };
+  const force = args.includes("--force"), [word, name] = args.filter((a) => a !== "--force"), say = (ok: boolean, text: string) => { (ok ? console.log : console.error)(ok ? text : `agentnet: ${text}`); return ok ? 0 : 1; };
   if (!word) {
     const pid = agentdPid(), rows = pid ? JSON.parse(ask({ path: "/list" }).text) as Row[] : [];
     console.log(`new agents start in ${spawnsInAgentd() ? "agentd" : "tmux"}`); console.log(pid ? `agentd runs, pid ${pid}` : "agentd does not run");
@@ -17,10 +17,10 @@ export async function terminal(args: string[], o: { url: string; headers: Record
   }
   if (!["tmux", "agentd", "stop"].includes(word)) { console.error(USAGE); return 2; }
   if (name && word !== "stop") {
-    const r = await fetch(`${o.url}/agents/${encodeURIComponent(name)}/restart`, { method: "POST", headers: o.headers, body: JSON.stringify({ host: word }), signal: AbortSignal.timeout(10_000) }).catch((e: Error) => e);
+    const r = await fetch(`${o.url}/agents/${encodeURIComponent(name)}/restart`, { method: "POST", headers: o.headers, body: JSON.stringify({ host: word, ...(force ? { force } : {}) }), signal: AbortSignal.timeout(10_000) }).catch((e: Error) => e);
     if (r instanceof Error) return say(false, `the service does not answer: ${r.message}`);
     const b = await r.json().catch(() => ({})) as { detail?: string; asleep?: boolean };
-    return say(r.ok, r.ok ? (b.asleep ? `${name} is asleep: it wakes in ${word}` : `${name} restarts in ${word}, same conversation`) : b.detail ?? `refused (${r.status})`);
+    return say(r.ok, r.ok ? (b.asleep ? `${name} is asleep: it wakes in ${word}` : `${name} restarts in ${word}, same conversation`) : `${b.detail ?? `refused (${r.status})`}${r.status === 409 && !force ? " (--force cuts a turn)" : ""}`);
   }
   if (process.env.AGENTNET_TOKEN_FILE) return say(false, "only the owner or the director may do this, not an agent");
   if (word === "stop") { const r = await stopAgentd(); return say(r.ok, r.detail); }

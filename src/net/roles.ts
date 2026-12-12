@@ -29,6 +29,8 @@ export const isDirector = (a: HasRoles | null | undefined): boolean => !!a?.dire
 export const isProtected = (a: HasRoles | null | undefined): boolean => !!a?.protected;
 export const isSingleton = (a: HasRoles | null | undefined): boolean => !!a?.singleton;
 export const isScan = (a: HasRoles | null | undefined): boolean => !!a?.scan;
+/** Comes back by itself when its process dies, and never sleeps: standing staff, and an agent with its own channel. The director has its own start (director.ts). */
+export const stays = (a: { director?: Flag; standing?: Flag; channel?: string | null } | null | undefined): boolean => !!a && !a.director && (!!a.standing || !!a.channel);
 /** A product lead or a lead copy (lead-layer spec 2): it spawns and grades members for the work its open job holds. */
 export const isLead = (a: HasRoles | null | undefined): boolean => !!a?.lead;
 

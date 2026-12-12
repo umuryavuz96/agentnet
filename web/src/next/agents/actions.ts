@@ -41,8 +41,8 @@ export function sessionMenuItems(a: Pick<AgentRow, "name" | "life" | "director">
   if (!openWindow) return rest.map((i, k) => ({ ...i, sep: k > 0 && i.label === "Stop Agent…" }));
   return [{ label: "Open in Own Window", icon: "app-window", run: openWindow }, ...rest];
 }
-async function agentPost(path: string, done: string) {
-  try { await api(`v1/panel/${path}`, { method: "POST" }); toast(done); }
+async function agentPost(path: string, done: string, body?: unknown) {
+  try { await api(`v1/panel/${path}`, { method: "POST", body }); toast(done); }
   catch (e) { toast((e as Error).message || "That did not work"); }
 }
 export const reloadPlugins = (name: string) => agentPost(`agents/${encodeURIComponent(name)}/reload`, `Sent /reload-plugins to ${name}`);
@@ -67,7 +67,7 @@ async function watchRestart(poll: number, limit: number): Promise<RestartView["s
 }
 export async function restartAgent(name: string) {
   director.askRestart = null;
-  if (name !== directorName()) return agentPost(`agents/${encodeURIComponent(name)}/restart`, `${name} is restarting`);
+  if (name !== directorName()) return agentPost(`agents/${encodeURIComponent(name)}/restart`, `${name} is restarting`, { force: true }); // the sheet says that the turn is cut
   try { await api("v1/panel/director/restart", { method: "POST" }); toast("The director writes its handoff, then restarts"); }
   catch (e) { toast((e as Error).message || "That did not work"); return; }
   void watchDirectorRestart();

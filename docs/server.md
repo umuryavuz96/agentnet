@@ -148,6 +148,43 @@ Never asleep: the director, standing and protected agents, an agent that waits o
 
 Set the time in `config/sleep.json` in the agentnet home: `{"idle_min": 15}`. Use `{"idle_min": 0}` to turn sleep off. The server reads the file at each check.
 
+## An agent with its own channel
+
+A chat bot can be an agent: one Claude Code session with its own channel plugin, its own state folder and its own bot token.
+
+```
+agentnet spawn my-bot --project ~/bots/my-bot --channel plugin:telegram@claude-plugins-official --channel-state ~/bots/my-bot/state --permission-mode acceptEdits
+```
+
+- The state folder holds `.env` with the token line (`<NAME>_BOT_TOKEN=`). The spawn is refused when the token is missing, or when another process polls the same bot.
+- `--channel server:<name>` uses an MCP server of the folder's `.mcp.json` as the channel. With `--mcp a,b` the agent loads only those servers: this works with a `server:` channel only.
+- `--env-file <file>` gives the agent variables. agentnet reads the file again at every start. A token or a state folder in it is ignored.
+- All other agents keep channel plugins off.
+
+agentnet looks at the channel every 15 seconds. `agentnet status`, `agentnet doctor` and the `channel` field of `GET /agents` show it:
+
+| State | Meaning |
+|---|---|
+| `ok` | The poller (`bot.pid` in the state folder) lives and belongs to this agent. |
+| `down` | There is no poller. After 45 seconds agentnet types `/mcp reconnect <server>` in the agent's terminal, three times. Then the boss gets one message and agentnet tries every 15 minutes. |
+| `held` | Another live process holds the folder. agentnet starts no second poller; the boss gets one message. |
+| `unknown` | The channel server is connected and writes no `bot.pid`, so agentnet cannot see its poller. |
+| `off` | The agent does not run. |
+
+A failed start of a channel server has a second effect: Claude Code remembers it for about 15 minutes, and new sessions skip that server in this time.
+`/mcp reconnect` in the session still works.
+
+## Stop an agent and start it again
+
+| Command | What it does |
+|---|---|
+| `agentnet stop <name>` | Stops the process and keeps the agent. No message and no restart of the server wakes it. It refuses during a turn; `--force` cuts the turn. |
+| `agentnet start <name>` | Starts it again in the same conversation. It also brings back an agent whose process died. |
+| `agentnet start <name> --fresh` | Starts a new conversation with the first prompt of the agent. |
+
+A standing agent, and an agent with its own channel, comes back by itself when its process dies: three times in 10 minutes, then its boss
+gets one message and agentnet tries again later. When the conversation file is missing, the agent starts a new conversation and its boss gets a message.
+
 ## Where the terminals live
 Agents run in tmux. agentnet also has a terminal host of its own, `agentd`: one small process that holds the terminals of all agents that use it.
 It is off. Nothing of it runs until you turn it on.
@@ -155,10 +192,11 @@ It is off. Nothing of it runs until you turn it on.
 | Command | What it does |
 |---|---|
 | `agentnet terminal` | Shows where new agents start, and the agents in `agentd`. |
-| `agentnet terminal agentd <name>` | Restarts one agent in `agentd`, with the same conversation. `tmux <name>` takes it back. |
+| `agentnet terminal agentd <name>` | Restarts one agent in `agentd`, with the same conversation. `tmux <name>` takes it back. It refuses during a turn; `--force` cuts the turn. |
 | `agentnet terminal agentd` | New agents start in `agentd`. `agentnet terminal tmux` is the way back. Running agents stay where they are. |
 | `agentnet terminal stop` | Stops `agentd`. It refuses while an agent is in it. |
 | `agentnet attach <name>` | Shows an agent of `agentd` in your terminal. Ctrl-b d leaves it. |
+| `agentnet tail <name> [lines]` | Prints the last lines of an agent's terminal, in `tmux` or `agentd`. It types nothing. |
 
 When `agentd` ends, the agents in it end too. launchd starts it again on macOS. An agent with open work resumes its conversation; the others
 sleep until a message comes. A restart of the agentnet service does not touch `agentd`.
