@@ -7,7 +7,7 @@
 // prefix in `roles`, else index.json `default`. No index.json = brains are off.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { agentsDir, typeDir } from "./agentEnv";
 import { listLocations, locationDirsFor } from "./locations";
 import { installedPack, packBrainFile } from "../packs/load";
@@ -164,4 +164,29 @@ export function listBrains(): { dir: string; dirs: Record<"user" | "shipped", st
   });
   const locations = listLocations().map((l): LocationInfo => ({ id: l.id, path: l.path, brains: l.brains.map((n) => infoOf(n, l.dir, "location", [], [])) }));
   return { dir: d, dirs: Object.fromEntries(ls.map((l) => [l.source, l.dir])) as Record<"user" | "shipped", string>, default: idx?.default ?? null, roles, brains, locations, ...(error ? { error } : {}) };
+}
+
+/** The head lines of a brain after a change of its text: `version` one higher (absent counts as 0) and, when the head has a
+ *  changelog, one line for this change at its end. `head` runs from the first `---` to the second. */
+export function nextBrainHead(head: string, change: string, today = new Date().toISOString().slice(0, 10)): { head: string; version: number } {
+  const lines = head.replace(/\n$/, "").split("\n"), at = lines.findIndex((l) => /^version:/.test(l));
+  const version = (at >= 0 ? Number(/^version:\s*(\d+)/.exec(lines[at]!)?.[1] ?? 0) : 0) + 1;
+  if (at >= 0) lines[at] = `version: ${version}`; else lines.splice(lines.length - 1, 0, `version: ${version}`);
+  const entry = `  - {v: ${version}, date: ${today}, msg: null, change: ${JSON.stringify(change)}}`, log = lines.findIndex((l) => /^changelog:/.test(l));
+  if (log >= 0) {
+    if (/^changelog:\s*\[\s*\]\s*$/.test(lines[log]!)) lines.splice(log, 1, "changelog:", entry);
+    else { let end = log + 1; while (end < lines.length - 1 && /^\s+\S/.test(lines[end]!)) end++; lines.splice(end, 0, entry); }
+  }
+  return { head: lines.join("\n") + "\n", version };
+}
+
+/** Commit one brain file when its folder is a git repository: only that file; other work in the folder stays as it is.
+ *  A commit that fails leaves the file written and not staged. */
+export function commitBrainFile(file: string, message: string): boolean {
+  const dir = dirname(file), name = basename(file);
+  if (!existsSync(join(dir, ".git"))) return false;
+  const git = (...a: string[]) => Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+  if (git("add", "--", name) && git("commit", "-q", "-m", message, "--", name)) return true;
+  git("reset", "-q", "--", name);
+  return false;
 }

@@ -113,8 +113,16 @@ export function withField(text: string, key: string, value: unknown): string {
   if (!last) return `${text.slice(0, close)}\n${indent}${entry}\n${text.slice(close)}`;
   return `${text.slice(0, last[1])},\n${indent}${entry}${text.slice(last[1])}`;
 }
-/** Where each top-level value starts and ends in the text, and where the closing brace is. */
-function topLevel(text: string): { fields: Map<string, [number, number]>; close: number } {
+/** The text without the top-level `key` and its comma; every other byte stays. */
+export function withoutField(text: string, key: string): string {
+  const { fields, keys } = topLevel(text), at = fields.get(key); if (!at) return text;
+  const order = [...keys.entries()].sort((a, b) => a[1] - b[1]), i = order.findIndex(([k]) => k === key), next = order[i + 1], prev = order[i - 1];
+  if (next) return text.slice(0, keys.get(key)!) + text.slice(next[1]); // up to the next key: this one, its comma and the space after it
+  if (prev) return text.slice(0, fields.get(prev[0])![1]) + text.slice(at[1]); // the last one: from the end of the value before it
+  return text.slice(0, keys.get(key)!).replace(/\s+$/, "") + text.slice(at[1]).replace(/^\s*/, "\n");
+}
+/** Where each top-level value starts and ends in the text, where each key starts, and where the closing brace is. */
+function topLevel(text: string): { fields: Map<string, [number, number]>; keys: Map<string, number>; close: number } {
   let i = 0;
   const ws = () => { while (/\s/.test(text[i] ?? "")) i++; };
   const str = () => { const s = i++; while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1; i++; return JSON.parse(text.slice(s, i)) as string; };
@@ -129,15 +137,15 @@ function topLevel(text: string): { fields: Map<string, [number, number]>; close:
       else if (ch === "," && depth === 0) return;
     }
   };
-  const fields = new Map<string, [number, number]>();
+  const fields = new Map<string, [number, number]>(), keys = new Map<string, number>();
   ws(); if (text[i] !== "{") throw new BrowserError("the setup is not a JSON object", 422);
   i++;
   for (;;) {
     ws();
-    if (text[i] === "}") return { fields, close: i };
+    if (text[i] === "}") return { fields, keys, close: i };
     if (text[i] === ",") { i++; continue; }
     if (text[i] !== '"') throw new BrowserError("the setup is not valid JSON", 422);
-    const k = str(); ws(); i++; ws();
+    const ks = i, k = str(); keys.set(k, ks); ws(); i++; ws();
     const s = i; val();
     let e = i; while (e > s && /\s/.test(text[e - 1]!)) e--;
     fields.set(k, [s, e]);

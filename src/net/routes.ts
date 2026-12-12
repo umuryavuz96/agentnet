@@ -52,7 +52,7 @@ import { confirmGrade, grade, recordJob, scoreDb } from "./scores";
 import { finishAgent, handoverFor, isStanding, reviewList } from "./finish";
 import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
 import { prepareConfig, usesOwnDir } from "./agent-config";
-import { defaultDef } from "./agentEnv";
+import { defaultDef, startFields } from "./agentEnv";
 import { makePlace, workOf, DefError } from "./agentHome";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
 import { readReport } from "./loaded";
@@ -498,6 +498,8 @@ export function trailsPanelRoute(api: Hono<Env>) {
 /** The runner behind `launch: true`; a test swaps it so no tmux session starts. */
 let launcher: Runner | undefined;
 export const _setLauncher = (r?: Runner) => { launcher = r; };
+/** The runner a launch uses now: the test's, else the launcher script. */
+export const currentLauncher = (): Runner | undefined => launcher;
 /** The spawn tool: the same checks as a plain spawn (goal, mode, reserve mode through the placement plan), then the launcher starts the agent. */
 async function launchRoute(c: Ctx, b: Record<string, unknown>) {
   const ge = goalError(b.goal); if (ge) return bad(c, ge);
@@ -1149,7 +1151,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (env?.env_file && !isDirector(a)) return problem(c, 403, "Forbidden", "only the director gives an agent an env file"); // it can name secrets
     if (b.channel != null) return spawnChannel(c, a, b, env);
     let cp: CopyPlan | null = null; // copies.ts: copy_of makes the body a copy's body (name, boss, brain, lead fields) before any check
-    if (b.copy_of != null) { const x = applyCopy(a, b); if ("error" in x) return problem(c, x.status, x.status === 404 ? "Not Found" : "Forbidden", x.error); cp = x; }
+    if (b.copy_of != null) { const x = applyCopy(a, b); if ("error" in x) return problem(c, x.status, x.status === 404 ? "Not Found" : x.status === 409 ? "Conflict" : "Forbidden", x.error); cp = x; if (x.env) env = x.env; } // a copy of a standing agent with a file: that file, no channel
     const early = maySpawn(a, b, str(b.project), readBrief(str(b.brief) ?? undefined)); if (early) return problem(c, early.status, early.status === 403 ? "Forbidden" : "Can't do that", early.error, { rule: early.rule }); // leads.ts; again below with the planned project
     const standingRow = b.kind !== "member" && b.copy_of == null && typeof b.name === "string" ? byName(b.name) : null; // G903: a live standing agent of that name takes the work: a new job and a message that wakes it, no second agent
     if (standingRow?.standing && !["gone", "failed"].includes(get(standingRow.id)?.life ?? "gone")) return openJobRoute(c, { agent: standingRow.name, goal: str(b.goal) ?? str(b.job), job: b.job, brief: b.brief, goal_id: b.goal_id, steps: b.steps, max_steps: b.max_steps, work: b.work });
@@ -1163,6 +1165,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       let plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
       const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
       if (plan && !str(b.name) && !cp) plan = freshName(plan);
+      const sf0 = env ? startFields(env.def) : null; if (plan && sf0) plan = { ...plan, ...(sf0.context_window ? { compactWindow: sf0.context_window } : {}), ...(plan.brain ? { brain: { ...plan.brain, text: "" } } : {}) }; // a standing agent's file: its window; the identity text goes into its CLAUDE.md, not into the system prompt too
       const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (reading ? spawnLimit(a, reading) : null); // leads.ts: the matrix, then the limits
       if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : no.status === 429 ? "Limit" : "Can't do that", no.error, { rule: no.rule });
       const rr = plan && isDirector(a) ? rootRule(b, plan.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), [cp?.type, plan.brain?.name, plan.role]) : null; // lead-layer spec 5: named in the answer; case 0 is a warning
@@ -1198,7 +1201,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
-      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, brain_text: plan?.brain?.text ?? null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
+      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : e instanceof DefError ? problem(c, 422, "Setup", e.message) : bad(c, (e as Error).message); }
   });
   r.post("/agents/:name/placement", async (c: Ctx) => { // spawn.sh after launch: where the pane is ("session:@win.%pane")

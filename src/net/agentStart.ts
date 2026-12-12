@@ -3,7 +3,7 @@
 // gets the folder's flags and named variables only. An agent without one never comes here.
 import { accountFile } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
-import { BASIC_ENV, readDef, resolveDef } from "./agentEnv";
+import { BASIC_ENV, readDef, resolveDef, startFields } from "./agentEnv";
 import { agentHome, checkAbove, checkPlace, DefError, type Place } from "./agentHome";
 import { channelEnv, channelOf, channelVars, parseChannel, readEnvFile } from "./channels";
 import { db } from "../core/db";
@@ -14,7 +14,7 @@ import { brainNames } from "./brains";
 import { argvHead, directorConfig } from "./rootRestart";
 import { directorName, directorRow } from "./roles";
 import { inUse } from "./owned";
-import { get } from "./store";
+import { emit, flush, get } from "./store";
 import { browserNeeds, connectionNeeds, hasSignIn, noSignIn } from "./needs";
 
 /** The `env_def` column. `dir`: the folder it was built in; `work`: the folder it runs in; `from`: the project. */
@@ -30,8 +30,9 @@ const names = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => t
 export function envOfBody(b: Record<string, unknown>): EnvDef | null {
   const x = envBody(b); if (typeof x.def !== "string" || !x.def) return null;
   if (!isAbsolute(x.def)) throw new DefError("the setup must be a full path");
-  const d = readDef(x.def);
-  if (!b.brain && brainNames().includes(d.name)) b.brain = d.name;
+  const d = readDef(x.def), who = d.identity ?? d.name;
+  if (!b.brain && brainNames().includes(who)) b.brain = who;
+  const f = startFields(x.def); if (f) for (const k of ["model", "effort", "boss"] as const) if (f[k]) b[k] = f[k]; // a standing agent's file decides these at every start
   if (b.permissionMode == null && d.permissions.defaultMode === "bypassPermissions") b.permissionMode = "bypassPermissions";
   return { def: x.def, ...(typeof x.env_file === "string" && x.env_file ? { env_file: x.env_file } : {}), ...extrasOf(b) };
 }
@@ -86,7 +87,17 @@ const OWN_VARS = [...["HOME", "BIN", "MOD", "AGENT", "JOB", "BOSS", "URL", "TOKE
 /** The start of an agent with a setup of its own, made new from its last one; null for an agent without one. */
 export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: Row | null, l: L): { launch: L; missing: string[] } | null {
   if (!a || !envDefOf(a.env_def)) return null;
-  const b = remake(a, l.cwd, l.env); return { launch: { ...l, env: b.env, argv: swapEnvArgs(l.argv, argvHead(l.argv), b.last, b.args) }, missing: b.missing };
+  const b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
+  if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing };
+  // a standing agent's file: its model, effort, window and boss count at every start, also when the owner changed them after the last one
+  const set = (x: string[], flag: string, v?: string) => { if (!v) return x; const i = x.indexOf(flag); return i >= 0 ? x.map((y, k) => (k === i + 1 ? v : y)) : [...x.slice(0, argvHead(x)), flag, v, ...x.slice(argvHead(x))]; };
+  const env = f.context_window ? { ...b.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: `${Math.round(f.context_window / 1000)}k` } : b.env;
+  const was = db().query("SELECT boss FROM agents WHERE id = ?").get(a.id) as { boss: string | null } | null, now = Date.now();
+  db().run("UPDATE agents SET model = COALESCE(?, model), effort = COALESCE(?, effort), compact_window = COALESCE(?, compact_window), boss = COALESCE(?, boss) WHERE id = ?", [f.model ?? null, f.effort ?? null, f.context_window ?? null, f.boss ?? null, a.id]);
+  if (f.effort && get(a.id)?.effort !== f.effort) emit({ agent: a.id, type: "EffortMeasured", data: { effort: f.effort }, source: "service", ts: now }); // the restart reads the effort from the fold
+  if (f.boss && was && was.boss !== f.boss) emit({ agent: a.id, type: "BossChanged", data: { boss: f.boss, was: was.boss }, source: "service", ts: now });
+  flush();
+  return { launch: { ...l, env, argv: set(set(argv, "--model", f.model), "--effort", f.effort) }, missing: b.missing };
 }
 /** Its folder, its flags (`last`: those of the start before) and only its own variables. `now`: the variables of the start before. */
 function remake(a: Row, project: string, now: Record<string, string | undefined>, own = OWN_VARS): Remade {

@@ -28,6 +28,8 @@ const run: Runner = async (argv, env) => {
   return { ok: code === 0, output: (out + err).trim().split("\n").slice(-20).join("\n").slice(0, 2000) };
 };
 /** Start the agent: the launcher's own answer, registered with `tokenFile` (a lead's own) or root's token; so a refusal (reserve mode, bad project) reaches the director as written. */
-export function launchSpawn(b: Json, runner: Runner = run, tokenFile?: string): Promise<LaunchResult> {
-  return runner(launchArgs(b), { AGENTNET_HOME: ROOT, AGENTNET_URL: `http://${HOST}:${PORT}/api/v1/agentnet`, AGENTNET_ROOT_TOKEN_FILE: tokenFile ?? join(ROOT, "run", "root.token"), AGENTNET_BIN: join(REPO, "bin", "agentnet"), AGENTNET_MOD_DIR: pluginDir() });
+export function launchSpawn(b: Json, runner: Runner = run, tokenFile?: string): Promise<LaunchResult> { return launchArgv(launchArgs(b), runner, tokenFile); }
+/** The launcher with flags made by the caller (a standing agent's file: standing.ts). */
+export function launchArgv(argv: string[], runner: Runner = run, tokenFile?: string): Promise<LaunchResult> {
+  return runner(argv, { AGENTNET_HOME: ROOT, AGENTNET_URL: `http://${HOST}:${PORT}/api/v1/agentnet`, AGENTNET_ROOT_TOKEN_FILE: tokenFile ?? join(ROOT, "run", "root.token"), AGENTNET_BIN: join(REPO, "bin", "agentnet"), AGENTNET_MOD_DIR: pluginDir() });
 }
