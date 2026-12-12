@@ -1,9 +1,10 @@
 // agentd answers the tmux words of agentnet as tmux does: the same calls run on a real tmux (scratch socket) and on a real agentd.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { askAgentd, askAgentdAsync } from "./words";
 import { testHost, until } from "./testHost";
 
-const host = testHost(), sock = `scratch-${process.pid}-words`;
+const host = testHost(), sock = `scratch-${process.pid}-words`, TMP = realpathSync("/tmp"); // macOS: /private/tmp
 type Answer = { code: number; out: string };
 const tmux = (args: string[]): Answer => { const r = Bun.spawnSync(["tmux", "-L", sock, ...args], { stdin: "ignore" }); return { code: r.exitCode, out: r.stdout.toString() }; };
 const HOSTS: [string, (args: string[]) => Answer][] = [["agentd", askAgentd]];
@@ -19,10 +20,10 @@ describe.each(HOSTS)("%s", (_name, run) => {
 
   test("a session starts, shows its screen, takes keys and ends", async () => {
     expect(run(["has-session", "-t", `=${S}`]).code).not.toBe(0);
-    expect(run(["new-session", "-d", "-s", S, "-n", "w", "-x", "100", "-y", "30", "-c", "/private/tmp", "sh", "-c", "pwd; stty size; read a; echo \"[$a]\"; cat",
+    expect(run(["new-session", "-d", "-s", S, "-n", "w", "-x", "100", "-y", "30", "-c", TMP, "sh", "-c", "pwd; stty size; read a; echo \"[$a]\"; cat",
       ";", "set-option", "-t", T, "remain-on-exit", "on", ";", "set-option", "-t", T, "@agentnet_token", "/a b/t.token"]).code).toBe(0);
     await until(() => screen().includes("30 100"));
-    expect(screen().startsWith("/private/tmp\n30 100\n")).toBe(true);
+    expect(screen().startsWith(`${TMP}\n30 100\n`)).toBe(true);
     expect(run(["has-session", "-t", `=${S}`]).code).toBe(0);
     expect(run(["show-options", "-qv", "-t", T, "@agentnet_token"]).out).toBe("/a b/t.token\n");
     expect(run(["show-options", "-qv", "-t", T, "@other"]).out).toBe("");
@@ -31,7 +32,7 @@ describe.each(HOSTS)("%s", (_name, run) => {
     expect(run(["list-panes", "-a", "-F", "#{session_name} #{pane_id} #{pane_pid}"]).out).toMatch(/^agentnet-w %\d+ \d+$/m);
     expect(run(["list-panes", "-t", T, "-F", "#{pane_pid}"]).out).toMatch(/^\d+\n$/);
     expect(run(["display-message", "-p", "-t", T, "#{session_created}"]).out).toMatch(/^\d{10}\n$/);
-    expect(run(["display-message", "-p", "-t", T, "#{pane_current_path}"]).out).toBe("/private/tmp\n");
+    expect(run(["display-message", "-p", "-t", T, "#{pane_current_path}"]).out).toBe(`${TMP}\n`);
     expect(run(["new-session", "-d", "-s", S, "true"]).code).not.toBe(0); // the name is taken
     expect(run(["send-keys", "-t", T, "-l", "Enter /x"]).code).toBe(0);
     expect(run(["send-keys", "-t", T, "Enter"]).code).toBe(0);

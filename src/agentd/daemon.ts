@@ -31,8 +31,10 @@ function start(b: StartBody): Session {
     term.write(bytes);
     for (const c of clients) if (c.data.wait) c.data.wait.push(bytes); else c.sendBinary(bytes);
   } });
-  // detached: a session of its own, so the pty is its controlling terminal (/dev/tty, Ctrl-C)
-  const p = (() => { try { return Bun.spawn(b.argv, { cwd: b.cwd, env: b.env, terminal: pty, detached: true }); } catch (e) { pty.close(); term.dispose(); throw e; } })();
+  // A session of its own with the pty as its controlling terminal: /dev/tty, Ctrl-C, a new size and the hangup need it. `detached` gives
+  // both on macOS, but on Linux Bun makes only the session. There `setsid -c` gives both, and the program keeps its pid: not detached, so no fork.
+  const linux = process.platform === "linux", argv = linux ? [Bun.which("setsid") ?? "setsid", "-c", ...b.argv] : b.argv;
+  const p = (() => { try { return Bun.spawn(argv, { cwd: b.cwd, env: b.env, terminal: pty, detached: !linux }); } catch (e) { pty.close(); term.dispose(); throw e; } })();
   const s: Session = { id: b.id, n: count++, pid: p.pid, created: Date.now(), opts: b.opts ?? {}, exit: null, term, ser, pty, clients };
   term.onData((d) => { if (!s.exit && !pty.closed) pty.write(d); }); // the answers to the program's questions about the terminal
   sessions.set(s.id, s);
