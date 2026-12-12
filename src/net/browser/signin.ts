@@ -154,14 +154,20 @@ async function emptyEnd(url: string): Promise<string> {
   try { run = await startChrome({ profile, control: true, args: [] }); return await endAddress(run.cdp!, url); }
   finally { await run?.quit().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
 }
-/** The check page in this browser. A lease keeps it awake meanwhile: its sleep timer can be short. */
+/** The check page in this folder right after the window, in a Chrome of its own, before the agents come back. Like the window it goes
+ *  direct, not through the agents' way out (wayout.ts): a sign-in can pass hosts that are on no agent's list. */
+async function folderEnd(browser: string, url: string): Promise<string> {
+  const run = await startChrome({ profile: profileDir(browser), control: true, args: [] });
+  try { return await endAddress(run.cdp!, url); } finally { await run.quit().catch(() => {}); }
+}
+/** The check page in the agents' browser. A lease keeps it awake meanwhile: its sleep timer can be short. */
 async function ownEnd(browser: string, url: string): Promise<string> {
   const lease = await holderOf(browser).use("agentnet");
   try { return await endAddress(lease.cdp, url); } finally { lease.release(); }
 }
 /** This folder against an empty one. `alike`: both end at the same address. Throws a plain error when a page does not load. */
 async function twoPages(browser: string, entry: BrowserEntry): Promise<{ alike: boolean; signedOutAt: string }> {
-  const mine = await ownEnd(browser, entry.check), empty = await emptyEnd(entry.check);
+  const mine = await folderEnd(browser, entry.check), empty = await emptyEnd(entry.check);
   return { alike: key(mine) === key(empty), signedOutAt: key(empty) };
 }
 
@@ -263,7 +269,6 @@ async function close(run: Run): Promise<void> {
   if (how !== "cancelled" && how !== "refused") { view.state = "checking"; emit(run); }
   await run.opened; // Cancel can come while the window still opens
   try { await run.win?.quit(); } catch (e) { logEvent("warn", "browser sign-in window did not quit", { error: (e as Error).name }); }
-  holderOf(view.browser).signInOver();
   const label = target.label;
   let state: SignInState, reason: string | null = null;
   if (how === "cancelled") { state = "cancelled"; reason = "you cancelled the sign-in. Nothing changed"; }
@@ -284,6 +289,7 @@ async function close(run: Run): Promise<void> {
     state = "failed"; reason = `agentnet could not check the sign-in: ${e instanceof BrowserError ? e.message : "the browser did not start"}`;
     logEvent("warn", "browser sign-in check failed", { browser: view.browser, error: (e as Error).name });
   }
+  holderOf(view.browser).signInOver(); // the agents come back: the check is over
   Object.assign(view, { state, reason, ended: Date.now() });
   if (open === run) open = null;
   logEvent("info", "browser sign-in ended", { browser: view.browser, service: target.service, how, state });

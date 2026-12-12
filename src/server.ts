@@ -18,6 +18,8 @@ import { gatewayRoute } from "./net/connections/gateway";
 import { callbackRoute, startConnectionCheck } from "./net/connections/oauth";
 import { connectionRoutes } from "./net/connections/routes";
 import { browserRoutes } from "./net/browser/routes";
+import { browserGate, noBrowserGrants, type BrowserGate } from "./net/browser/gate";
+import { noticeAddress } from "./net/browser/signin";
 import { setupGrants } from "./net/connections/grants";
 import { pairOpenRoutes, pairPanelRoutes } from "./net/pair";
 import { loginApiRoutes, loginPageRoute } from "./net/login";
@@ -110,9 +112,12 @@ export function buildApp(): Hono<Env> {
   return app;
 }
 
-/** The Bun fetch handler: rewrite /v1/* to the legacy path, then hand the request to Hono with the Bun server as env. */
-export function makeFetch(app: Hono<Env>) {
+/** The Bun fetch handler: rewrite /v1/* to the legacy path, then hand the request to Hono with the Bun server as env. The agents'
+ *  browser line (`gate`, /browsers/<name>/cdp) is a WebSocket: it goes to the gate first, which upgrades it on the Bun server. */
+export function makeFetch(app: Hono<Env>, gate?: Pick<BrowserGate, "fetch">) {
   return (req: Request, server?: unknown) => {
+    const line = gate?.fetch(req, server);
+    if (line) return line as Promise<Response>; // undefined after an upgrade: Bun then answers with the WebSocket
     const u = new URL(req.url), legacy = toLegacy(u.pathname);
     const orig = req;
     if (legacy) { u.pathname = legacy; req = new Request(u, req); }
@@ -126,7 +131,9 @@ export function makeFetch(app: Hono<Env>) {
 if (import.meta.main) {
   if (!bindOk(HOST)) { console.error(`agentnet: refusing to listen on ${HOST}. Use 127.0.0.1 or one LAN or tailnet address (AGENTNET_HOST).`); process.exit(2); }
   const app = buildApp();
-  Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app), idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
+  const gate = browserGate(noBrowserGrants); // before any browser starts: every start goes through the way out. Job 5 gives the setups' grants
+  gate.onLanded((browser, url) => { void noticeAddress(browser, url).catch((e) => logEvent("warn", "browser address not checked", { browser, error: (e as Error).name })); }); // a lost sign-in
+  Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app, gate), websocket: gate.websocket, idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
   try { migrateLeads(); } catch (e) { logEvent("warn", "lead flag migration failed", { error: String(e) }); } // after the sweep: agents.lead follows teams.lead

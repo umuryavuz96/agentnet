@@ -167,8 +167,8 @@ owner presses Done or Cancel, or closes the window. macOS keeps Chrome running w
 one process id; elsewhere Chrome ends with its last window.
 
 **Agents:** when a sign-in starts, the browser quits: each agent's lease ends (`Lease.ended`). A new `use` waits until the sign-in has
-ended, then wakes the browser. The browser's `state` is `sign-in` meanwhile. While agentnet opens a `check` page in it, its `agents`
-list holds `agentnet`.
+ended, then wakes the browser. The browser's `state` is `sign-in` meanwhile, also while agentnet checks the sign-in after the window.
+While agentnet opens a `check` page in it later (a lost sign-in), its `agents` list holds `agentnet`.
 
 **Per service:** `browser.json` keeps the last known truth in `services.<id>`: `state` (`signed-in` or `needs-sign-in`), `at` (epoch ms),
 `reason`, and `signedOutAt` (where the `check` page ends in an empty folder: scheme, host and path, no query; null for a typed site). Only a

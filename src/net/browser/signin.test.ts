@@ -136,6 +136,15 @@ it("the owner signs in in a window with no control line; the history file ends i
   expect(JSON.parse(readFileSync(join(s.profileDir("main"), "Default", "Preferences"), "utf8")).credentials_enable_service).toBe(false);
 }, 90_000);
 
+it("the check after the window goes direct: the agents' way out, with nothing on its list yet, does not stop it", async () => {
+  const { useWayOut, closeWayOut } = await import("./wayout"), off = useWayOut(() => ({ sites: [], helpers: [], asks: [] }));
+  try {
+    expect((await call("POST", "/v1/panel/browsers/walled/sign-in", { service: "shop" })).status).toBe(202);
+    expect((await until("walled", ["signed-in", "closed", "failed", "timeout"])).state).toBe("signed-in");
+    expect(h.holderOf("walled").view().state).toBe("asleep"); // the check's Chrome is gone
+  } finally { off(); closeWayOut("walled"); }
+}, 60_000);
+
 it("a lost sign-in is seen later and shows as needs-sign-in; a sign-in that is still there stays", async () => {
   expect(services("main").shop?.state).toBe("signed-in"); // from the test before
   expect(await si.noticeAddress("main", `${w.url}/account`)).toBeNull(); // not a sign-in address: no check

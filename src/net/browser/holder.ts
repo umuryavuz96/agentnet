@@ -13,9 +13,9 @@ export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: numbe
   if (o.launcher) launcher = o.launcher;
   if (o.sleepAfterMs !== undefined) sleepAfterMs = o.sleepAfterMs;
 }
-const argFns = new Set<() => string[]>();
+const argFns = new Set<(browser: string) => string[]>();
 /** More switches for every start of every browser: job 2's way out adds its proxy here. Returns the function that removes them. */
-export function startArgs(fn: () => string[]): () => void { argFns.add(fn); return () => { argFns.delete(fn); }; }
+export function startArgs(fn: (browser: string) => string[]): () => void { argFns.add(fn); return () => { argFns.delete(fn); }; }
 /** A Chrome with the launcher of now, outside any holder: the empty folder of the sign-in check (signin.ts). */
 export const startChrome = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
 
@@ -51,7 +51,7 @@ class Holder {
     mustBrowser(this.name); ensureFolders(this.name);
     this.state = "starting";
     let r: Launched;
-    try { r = await launcher.start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f()) }); } catch (e) { this.state = "asleep"; throw e; }
+    try { r = await launcher.start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; throw e; }
     if (!r.cdp) { await r.quit(); this.state = "asleep"; throw new BrowserError("the browser started with no control line", 502); }
     this.run = r; this.state = "awake";
     void r.exited.then(() => { // ended by itself: a crash, or the user closed it
