@@ -12,6 +12,8 @@ const { tracing } = await import("../core/http");
 const st = await import("./store");
 const rt = await import("./routes");
 const { neverSleeps } = await import("./sleep");
+const { channelTaken, realDeps } = await import("./agentRestart");
+const { watchChannels } = await import("./channelWatch");
 type Env = import("../core/http").Env;
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
@@ -63,5 +65,33 @@ describe("spawn with a channel", () => {
     const state = JSON.parse(String(row("bot-one")!.channel)).state as string;
     expect((await call("root", "/spawn", body("bot-one", state))).status).toBe(201);
     expect(row("bot-one")).toMatchObject({ gen: 2, standing: 1 });
+  });
+});
+
+describe("spawn with --channel none: its own folder, and no channel", () => {
+  const none = (name: string, extra: Record<string, unknown> = {}) => ({ name, job: "(no job given)", project: top, channel: { spec: "none", state: "" }, ...extra });
+  test("it is standing in its own folder with no state folder, token or plan, and it never sleeps", async () => {
+    const r = await call("root", "/spawn", none("desk-1", { model: "opus" })); expect(r.status).toBe(201);
+    const j = await r.json() as Record<string, unknown>;
+    expect(j).toMatchObject({ project: top, worktree: null, brain: null, plan_steps: 0, model: "opus", channel_vars: [] });
+    tok["desk-1"] = readFileSync(String(j.token_file), "utf8").trim();
+    expect(row("desk-1")).toMatchObject({ standing: 1, project: top, boss: "root" });
+    db().run("UPDATE agents SET spawned_at = 1 WHERE name = 'desk-1'");
+    expect(await (await call("desk-1", "/gate")).json()).toEqual({ allow: true });
+    expect(neverSleeps("desk-1", 0)).toBe("role");
+  });
+  test("two of them start, and neither blocks a real channel", async () => {
+    expect((await call("root", "/spawn", none("desk-2"))).status).toBe(201);
+    expect((await call("root", "/spawn", body("bot-four", folder()))).status).toBe(201);
+  });
+  test("a start waits for no poller, and the channel watch leaves it alone", async () => {
+    expect(await channelTaken("desk-1", realDeps)).toBeNull();
+    st.emit({ agent: "desk-1#1", type: "AgentConnected", data: { pid: process.pid, session: "s" }, source: "service", ts: Date.now() }); st.flush();
+    await watchChannels();
+    expect(st.get("desk-1#1")!.channel ?? null).toBeNull();
+  });
+  test("it writes to its boss, and it starts no agent", async () => {
+    expect((await call("desk-1", "/send", { to: "root", body: "hello" })).status).toBeLessThan(300);
+    expect((await call("desk-1", "/spawn", { name: "kid-1", job: "j", goal: "a goal that is long enough" })).status).toBe(403);
   });
 });

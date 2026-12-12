@@ -10,6 +10,8 @@ import { parentOf } from "./windows";
 /** The `channel` column of an agent: the spec and the state folder it was spawned with, and the env file that is read at every start. */
 export interface Channel { spec: string; state: string; env_file?: string }
 export const POLLER_FILE = "bot.pid";
+/** The spec of an agent that only has its own folder: other programs or its boss talk to it, and it polls nothing. */
+export const NO_CHANNEL = "none";
 
 const json = (f: string): any => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 const text = (f: string): string => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
@@ -23,7 +25,7 @@ const prefix = (spec: string) => (parseChannel(spec)?.name ?? "").toUpperCase().
 export const tokenVar = (spec: string) => `${prefix(spec)}_BOT_TOKEN`;
 export const channelEnv = (c: Channel): Record<string, string> => ({ [`${prefix(c.spec)}_STATE_DIR`]: c.state });
 /** What an env file may never set for the agent: a token or a folder of another bot there would win over its own. */
-export const channelVars = (spec: string): string[] => [tokenVar(spec), `${prefix(spec)}_STATE_DIR`];
+export const channelVars = (spec: string): string[] => spec === NO_CHANNEL ? [] : [tokenVar(spec), `${prefix(spec)}_STATE_DIR`];
 
 /** What the agent starts with now: its env file is read again at every start (as the launcher does: the shell reads it), minus what is the channel's own. */
 export function withChannelEnv(c: Channel, env: Record<string, string>): Record<string, string> {
@@ -65,12 +67,14 @@ export function holderOf(state: string, ppid: (p: number) => number | null = par
 const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
-export const channelOf = (raw: string | null | undefined): Channel | null => { try { return raw ? JSON.parse(raw) as Channel : null; } catch { return null; } };
+/** The channel an agent polls, or null: none. */
+export const channelOf = (raw: string | null | undefined): Channel | null => { try { const c = raw ? JSON.parse(raw) as Channel : null; return c?.spec === NO_CHANNEL ? null : c; } catch { return null; } };
 
 /** Why an agent may not start with this channel, or null. `others`: the agents that still exist. No answer holds a token. */
 export function channelProblem(c: Channel, others: { name: string; channel: string | null }[], configDir = claudeConfigDir()): string | null {
+  if (c.spec === NO_CHANNEL) return null;
   const spec = parseChannel(c.spec);
-  if (!spec) return `channel ${c.spec}: give plugin:<name>@<marketplace> or server:<name>`;
+  if (!spec) return `channel ${c.spec}: give plugin:<name>@<marketplace>, server:<name> or none`;
   if (!isAbsolute(c.state)) return "the channel's state folder must be a full path";
   if (!isDir(c.state)) return `no state folder ${c.state}`;
   if (spec.kind === "plugin" && !installPath(spec.plugin, configDir)) return `channel plugin ${spec.plugin} is not installed`;
