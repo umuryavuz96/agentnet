@@ -3,7 +3,7 @@
 // Made-up sites only (*.test on a local port). Skipped with no Chrome; the Playwright part also with no Playwright MCP: set
 // PLAYWRIGHT_MCP to its cli.js (`npm i @playwright/mcp` in a folder of your own). WATCH_COST=1 measures a minute of watching.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -43,6 +43,7 @@ const site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(q) {
   if (host !== "shop.test") return page(host, "You should not be here.");
   if (u.pathname === "/anim") return page("Anim", ANIM);
   if (u.pathname === "/found") return page("Found", "found");
+  if (u.pathname === "/form") return page("Form", `<form action=/found><input id=u name=u aria-label=Name><input id=p name=p type=password aria-label=Password><button id=go>Go</button></form>`);
   return page("Plain", "plain page");
 } });
 
@@ -105,10 +106,10 @@ async function picture(tab: string, headers: Record<string, string> = { authoriz
       const { value, done } = await rd.read(); if (done) break;
       buf = Buffer.concat([buf, value]);
       for (;;) {
+        // a part runs from the end of its headers to the next boundary (the next part's headers come at once: no content-length)
         const head = buf.indexOf("\r\n\r\n"); if (head < 0) break;
-        const len = Number(/content-length: (\d+)/i.exec(buf.subarray(0, head).toString())?.[1]);
-        if (buf.length < head + 4 + len + 2) break;
-        frames.push(buf.subarray(head + 4, head + 4 + len)); buf = buf.subarray(head + 4 + len + 2);
+        const end = buf.indexOf("\r\n--frame\r\n", head + 4); if (end < 0) break;
+        frames.push(buf.subarray(head + 4, end)); buf = buf.subarray(end + 2);
       }
     } } catch { /* aborted */ }
     ended = true;
@@ -222,7 +223,49 @@ test("the panel stream sends the frame tab when a tab opens, changes hands and c
   expect(agentGot).toEqual([]);
 });
 
+test("a slow reader ends with the last picture: a frame it had no room for waits and goes when it reads again", async () => {
+  let send: (jpeg: Uint8Array) => void = () => {};
+  const tab = { watch: (frame: (jpeg: Uint8Array) => void) => { send = frame; return () => {}; } } as unknown as Parameters<typeof v.pictureResponse>[0];
+  const ab = new AbortController(), res = v.pictureResponse(tab, ab.signal), reader = res.body!.getReader();
+  for (let i = 1; i <= 20; i++) send(new TextEncoder().encode(`picture ${i}`)); // the page moves, the reader reads nothing; then the page stands still
+  const dec = new TextDecoder(); let got = "";
+  for (;;) { // read all there is, until nothing comes for 200 ms
+    const r = await Promise.race([reader.read(), Bun.sleep(200).then(() => null)]);
+    if (!r || r.done) break;
+    got += dec.decode(r.value, { stream: true });
+  }
+  ab.abort();
+  const pictures = [...got.matchAll(/picture \d+/g)].map((m) => m[0]);
+  expect(pictures.at(-1)).toBe("picture 20");
+  expect(pictures.length).toBeLessThan(20); // and it still skips: a slow reader gets no pile of old pictures
+  expect(got.endsWith("picture 20\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n")).toBe(true);
+});
+
 // ======================= with a real Chrome =======================
+const NEXT_PART = "\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n";
+
+test.skipIf(!chrome)("a real <img> shows a picture of exactly one frame: the next part's headers come with it", async () => {
+  const dir = join(s.browsersDir(), "img-one"); mkdirSync(join(dir, "profile"), { recursive: true, mode: 0o700 });
+  const run = await chromeLauncher.start({ profile: join(dir, "profile"), control: true, args: ["--headless=new"] });
+  let sent = 0;
+  const srv1 = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (q) => new URL(q.url).pathname === "/pic"
+    ? v.pictureResponse({ watch: (frame) => { setTimeout(() => { sent++; frame(one); }, 50); return () => {}; } }, q.signal) // ONE frame, then a still page
+    : new Response("<!doctype html><img id=i src=/pic>", { headers: { "content-type": "text/html" } }) });
+  let one = new Uint8Array(0);
+  try {
+    const at = async (url: string) => {
+      const { targetId } = await run.cdp!.send("Target.createTarget", { url }) as { targetId: string };
+      return (await run.cdp!.send("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string }).sessionId;
+    };
+    const shot = await at("about:blank");
+    one = Buffer.from(((await run.cdp!.send("Page.captureScreenshot", { format: "jpeg", quality: 60 }, shot)) as { data: string }).data, "base64");
+    const pg = await at(`http://127.0.0.1:${srv1.port}/`);
+    await until(() => sent === 1, 5000, "the one frame"); await Bun.sleep(1500);
+    const width = ((await run.cdp!.send("Runtime.evaluate", { expression: "document.getElementById('i').naturalWidth", returnByValue: true }, pg)).result as { value: number }).value;
+    expect(sent).toBe(1);
+    expect(width).toBeGreaterThan(0);
+  } finally { await run.quit().catch(() => {}); srv1.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, T);
 
 test.skipIf(!chrome)("the picture opens for the owner's login and a paired device the same way as other panel pictures; no token in the address", async () => {
   const c = await raw(one.token), t = await c.tab("http://shop.test/anim");
@@ -261,6 +304,21 @@ test.skipIf(!chrome)("the picture comes only while the owner watches, moves, end
     expect(homeHas("/9j/")).toEqual([]); // no JPEG (base64) in agentnet's files: logs, database, browser.json
     c.close();
   } finally { off(); peek.release(); }
+}, T);
+
+test.skipIf(!chrome)("a still page's one picture ends with the next boundary: a browser shows a part only when that comes", async () => {
+  const c = await raw(two.token), t = await c.tab("http://shop.test/found");
+  const ctl = new AbortController(); let text = "";
+  try {
+    const r = await fetch(`${BASE}/v1/panel/browsers/watch/tabs/${t.targetId}/picture`, { headers: { authorization: `Bearer ${rootToken}` }, signal: ctl.signal });
+    const rd = r.body!.getReader(), dec = new TextDecoder("latin1");
+    void (async () => { try { for (;;) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); } } catch { /* aborted */ } })();
+    await until(() => text.length > 200 && text.endsWith(NEXT_PART), 8000, "a picture");
+    // a still page: wait until nothing more comes, then the last part on the wire must be closed already
+    for (let n = -1, k = 0; n !== text.length && k < 10; k++) { n = text.length; await Bun.sleep(1500); }
+    expect(text.startsWith("--frame\r\ncontent-type: image/jpeg\r\n\r\n\xff\xd8")).toBe(true);
+    expect(text.endsWith(NEXT_PART)).toBe(true);
+  } finally { ctl.abort(); c.close(); }
 }, T);
 
 test.skipIf(!chrome)("the picture moves while the agent's window is minimised, and while it is behind another window", async () => {
@@ -337,6 +395,50 @@ test.skipIf(!chrome)("take over: the owner's clicks and keys reach the page only
   expect(homeHas(OWNER)).toEqual([]); // not in a log, not in the database
   p.close(); c.close();
 }, T);
+
+test.skipIf(!chrome)("take over: typing as a person types: capitals, signs, arrows, Backspace, Delete, select all, composed letters, Tab, paste, Enter submits", async () => {
+  const c = await raw(one.token), t = await c.tab("http://shop.test/form");
+  const box = await c.js(t.sessionId, "(()=>{const r=document.getElementById('u').getBoundingClientRect();return {x:(r.x+r.width/2)/innerWidth,y:(r.y+r.height/2)/innerHeight}})()");
+  const p = await picture(t.targetId);
+  expect((await owner("POST", `watch/tabs/${t.targetId}/take`)).status).toBe(200);
+  // a key as the panel sends it: modifiers Alt 1, Control 2, Meta 4, Shift 8; the text only for a printed sign, never for Enter
+  const k = (key: string, code: string, modifiers = 0) => {
+    const text = key.length === 1 && !(modifiers & 6) ? { text: key } : {};
+    return [{ kind: "key", action: "down", key, code, modifiers, ...text }, { kind: "key", action: "up", key, code, modifiers }];
+  };
+  const send = async (events: unknown[]) => { expect((await owner("POST", `watch/tabs/${t.targetId}/input`, { events })).status).toBe(204); await Bun.sleep(150); };
+  await send([{ kind: "mouse", action: "down", x: box.x, y: box.y, clicks: 1 }, { kind: "mouse", action: "up", x: box.x, y: box.y, clicks: 1 }]);
+  await send([...k("a", "KeyA"), ...k("B", "KeyB", 8), ...k("@", "Digit2", 8), ...k("1", "Digit1")]); // aB@1
+  await send([...k("ArrowLeft", "ArrowLeft"), ...k("ArrowLeft", "ArrowLeft"), ...k("Backspace", "Backspace"), ...k("Delete", "Delete")]); // a1
+  await send([...k("a", "KeyA", 4), ...k("x", "KeyX")]); // Cmd+A, then x replaces all: x
+  await send([{ kind: "text", text: "é ğ" }]); // letters that come by composition
+  await send([...k("Tab", "Tab"), { kind: "text", text: OWNER }]); // the password field, pasted
+  await send(k("Enter", "Enter"));
+  await until(() => hits.some((x) => x.path.startsWith("/found?u=")), 5000, "the form at the site");
+  const q = new URLSearchParams(hits.find((x) => x.path.startsWith("/found?u="))!.path.split("?")[1]);
+  expect([q.get("u"), q.get("p")]).toEqual(["xé ğ", OWNER]);
+  expect(homeHas(OWNER)).toEqual([]);
+  expect((await owner("POST", `watch/tabs/${t.targetId}/hand-back`)).status).toBe(200);
+  p.close(); c.close();
+}, T);
+
+test("a key as Chrome's keyboard sends it: key code, Enter's \\r, no text with Cmd or Control, a Mac's editing command, Cmd as Control elsewhere", () => {
+  const down = (key: string, code: string, modifiers = 0, text?: string) => ({ kind: "key" as const, action: "down" as const, key, code, modifiers, ...(text ? { text } : {}) });
+  expect(v.keyParams(down("Enter", "Enter"), false)).toEqual({ type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 0, text: "\r", unmodifiedText: "\r" });
+  expect(v.keyParams(down("@", "Digit2", 8, "@"), false)).toMatchObject({ type: "keyDown", windowsVirtualKeyCode: 50, modifiers: 8, text: "@" });
+  expect(v.keyParams(down("Backspace", "Backspace"), true)).toEqual({ type: "rawKeyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8, modifiers: 0, commands: ["deleteBackward"] });
+  expect(v.keyParams(down("ArrowLeft", "ArrowLeft", 8), true)).toMatchObject({ windowsVirtualKeyCode: 37, commands: ["moveLeftAndModifySelection"] });
+  expect(v.keyParams(down("a", "KeyA", 4, "a"), true)).toEqual({ type: "rawKeyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 4, commands: ["selectAll"] });
+  expect(v.keyParams(down("a", "KeyA", 4, "a"), false)).toEqual({ type: "rawKeyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 }); // Cmd from a Mac: Control on Linux
+  expect(v.keyParams(down("Tab", "Tab"), true)).toEqual({ type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 0 });
+  expect(v.keyParams({ kind: "key", action: "up", key: "a", code: "KeyA", text: "a" }, true)).toEqual({ type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 0 });
+  expect(v.keyCodeOf(undefined, "ğ")).toBe(0);
+});
+
+test("the owner's key takes its modifiers; a wrong one is no input", () => {
+  expect(v.ownerEvents({ events: [{ kind: "key", action: "down", key: "a", code: "KeyA", modifiers: 4 }] })).toEqual([{ kind: "key", action: "down", key: "a", code: "KeyA", modifiers: 4 }]);
+  for (const modifiers of [-1, 16, 1.5, "4"]) expect(v.ownerEvents({ events: [{ kind: "key", action: "down", key: "a", modifiers }] })).toBeNull();
+});
 
 test.skipIf(!chrome)("take over: a page outside the agent's list stops, also for the owner's click", async () => {
   const c = await raw(one.token), t = await c.tab("http://shop.test/anim");

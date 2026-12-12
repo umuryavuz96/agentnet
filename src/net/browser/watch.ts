@@ -15,10 +15,53 @@ export interface TabView { id: string; agent: string; address: string; held: "ag
 /** The owner's input while the owner holds a tab: `x` and `y` from 0 to 1 of the picture. */
 export type OwnerEvent =
   | { kind: "mouse"; action: "down" | "up" | "move" | "wheel"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; dx?: number; dy?: number }
-  | { kind: "key"; action: "down" | "up"; key: string; code?: string; text?: string }
+  | { kind: "key"; action: "down" | "up"; key: string; code?: string; text?: string; modifiers?: number }
   | { kind: "text"; text: string };
 
 const STEPS_KEPT = 50, TYPED_JOIN_MS = 3000, QUIET_MS = 1000;
+
+// ---- the owner's keys, as Chrome's own keyboard sends them ----
+// A key event needs its Windows key code, or Chrome does not do Backspace, Delete, Tab or the arrows; Enter needs the text "\r" to
+// submit a form. On a Mac, Chrome edits a field through the system's editing commands, so a key from the protocol also names its command
+// (deleteBackward, moveLeft, selectAll). Playwright's keyboard does the same (macEditingCommands). The owner's own computer may differ
+// from the one Chrome runs on: on Linux or Windows, the Mac's Cmd is taken as Control.
+const ALT = 1, CONTROL = 2, META = 4, SHIFT = 8;
+const CODES: Record<string, number> = { Backspace: 8, Tab: 9, Enter: 13, NumpadEnter: 13, ShiftLeft: 16, ShiftRight: 16, ControlLeft: 17, ControlRight: 17, AltLeft: 18, AltRight: 18,
+  Escape: 27, Space: 32, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Insert: 45, Delete: 46, MetaLeft: 91, MetaRight: 92,
+  Semicolon: 186, Equal: 187, Comma: 188, Minus: 189, Period: 190, Slash: 191, Backquote: 192, BracketLeft: 219, Backslash: 220, BracketRight: 221, Quote: 222, IntlBackslash: 226 };
+const MAC_COMMANDS: Record<string, string[]> = {
+  Backspace: ["deleteBackward"], "Shift+Backspace": ["deleteBackward"], Delete: ["deleteForward"], "Shift+Delete": ["deleteForward"],
+  ArrowUp: ["moveUp"], ArrowDown: ["moveDown"], ArrowLeft: ["moveLeft"], ArrowRight: ["moveRight"],
+  "Shift+ArrowUp": ["moveUpAndModifySelection"], "Shift+ArrowDown": ["moveDownAndModifySelection"], "Shift+ArrowLeft": ["moveLeftAndModifySelection"], "Shift+ArrowRight": ["moveRightAndModifySelection"],
+  Home: ["scrollToBeginningOfDocument"], End: ["scrollToEndOfDocument"], PageUp: ["scrollPageUp"], PageDown: ["scrollPageDown"],
+  "Shift+Home": ["moveToBeginningOfDocumentAndModifySelection"], "Shift+End": ["moveToEndOfDocumentAndModifySelection"],
+  "Alt+Backspace": ["deleteWordBackward"], "Alt+Delete": ["deleteWordForward"], "Alt+ArrowLeft": ["moveWordLeft"], "Alt+ArrowRight": ["moveWordRight"],
+  "Shift+Alt+ArrowLeft": ["moveWordLeftAndModifySelection"], "Shift+Alt+ArrowRight": ["moveWordRightAndModifySelection"],
+  "Meta+Backspace": ["deleteToBeginningOfLine"], "Meta+ArrowUp": ["moveToBeginningOfDocument"], "Meta+ArrowDown": ["moveToEndOfDocument"],
+  "Meta+ArrowLeft": ["moveToLeftEndOfLine"], "Meta+ArrowRight": ["moveToRightEndOfLine"],
+  "Shift+Meta+ArrowLeft": ["moveToLeftEndOfLineAndModifySelection"], "Shift+Meta+ArrowRight": ["moveToRightEndOfLineAndModifySelection"],
+  "Meta+KeyA": ["selectAll"], "Meta+KeyZ": ["undo"], "Shift+Meta+KeyZ": ["redo"], "Meta+KeyX": ["cut"], "Meta+KeyC": ["copy"],
+};
+/** The Windows key code of a key, from its place on the keyboard, else from its sign. 0 when none is known. */
+export function keyCodeOf(code: string | undefined, key: string): number {
+  if (code && CODES[code]) return CODES[code]!;
+  const m = code && (/^Key([A-Z])$/.exec(code) ?? /^Digit(\d)$/.exec(code));
+  if (m) return m[1]!.charCodeAt(0);
+  const n = code && /^Numpad(\d)$/.exec(code); if (n) return 96 + Number(n[1]);
+  const f = code && /^F(\d{1,2})$/.exec(code); if (f) return 111 + Number(f[1]);
+  return /^[a-z0-9]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : CODES[key] ?? 0;
+}
+/** The parameters of Input.dispatchKeyEvent for one of the owner's keys. `mac`: Chrome runs on a Mac. */
+export function keyParams(e: Extract<OwnerEvent, { kind: "key" }>, mac: boolean): Record<string, unknown> {
+  let mods = e.modifiers ?? 0;
+  if (!mac && mods & META) mods = (mods & ~META) | CONTROL;
+  const code = e.code ?? "", enter = e.key === "Enter", shortcut = (mods & (CONTROL | META)) !== 0;
+  const text = e.action === "down" && !shortcut ? (enter ? "\r" : e.text) : undefined;
+  const name = [mods & SHIFT && "Shift", mods & CONTROL && "Control", mods & ALT && "Alt", mods & META && "Meta", code || e.key].filter(Boolean).join("+");
+  const commands = mac && e.action === "down" ? MAC_COMMANDS[name] : undefined;
+  return { type: e.action === "up" ? "keyUp" : text ? "keyDown" : "rawKeyDown", key: e.key, ...(code ? { code } : {}), windowsVirtualKeyCode: keyCodeOf(code, e.key), modifiers: mods,
+    ...(text ? { text, unmodifiedText: text } : {}), ...(commands ? { commands } : {}) };
+}
 /** A call of the agent waits this long while the owner holds its tab. The owner's page gone (no picture open) this long: the tab goes back. */
 const limits = { takeWaitMs: 60_000, handBackMs: 2 * 60_000 };
 /** Tests: shorter times. */
@@ -175,7 +218,7 @@ export class TabWatch {
       if (this.held !== "owner" || this.closed) return;
       if (e.kind === "text") { await this.cdp.send("Input.insertText", { text: e.text }, this.session); continue; }
       if (e.kind === "key") {
-        await this.cdp.send("Input.dispatchKeyEvent", { type: e.action === "up" ? "keyUp" : e.text ? "keyDown" : "rawKeyDown", key: e.key, ...(e.code ? { code: e.code } : {}), ...(e.text && e.action === "down" ? { text: e.text, unmodifiedText: e.text } : {}) }, this.session);
+        await this.cdp.send("Input.dispatchKeyEvent", keyParams(e, process.platform === "darwin"), this.session);
         continue;
       }
       if (!box) { const m = await this.cdp.send("Page.getLayoutMetrics", {}, this.session); const v = (m.cssVisualViewport ?? m.layoutViewport) as { clientWidth: number; clientHeight: number }; box = { w: v.clientWidth, h: v.clientHeight }; }
@@ -209,8 +252,9 @@ export function ownerEvents(body: unknown): OwnerEvent[] | null {
   for (const e of list as Record<string, unknown>[]) {
     if (!e || typeof e !== "object") return null;
     if (e.kind === "text" && str(e.text, 2000)) out.push({ kind: "text", text: e.text as string });
-    else if (e.kind === "key" && (e.action === "down" || e.action === "up") && str(e.key, 32) && (e.code === undefined || str(e.code, 32)) && (e.text === undefined || str(e.text, 4)))
-      out.push({ kind: "key", action: e.action, key: e.key as string, ...(e.code ? { code: e.code as string } : {}), ...(e.text ? { text: e.text as string } : {}) });
+    else if (e.kind === "key" && (e.action === "down" || e.action === "up") && str(e.key, 32) && (e.code === undefined || str(e.code, 32)) && (e.text === undefined || str(e.text, 4))
+      && (e.modifiers === undefined || (Number.isInteger(e.modifiers) && (e.modifiers as number) >= 0 && (e.modifiers as number) <= 15)))
+      out.push({ kind: "key", action: e.action, key: e.key as string, ...(e.code ? { code: e.code as string } : {}), ...(e.text ? { text: e.text as string } : {}), ...(e.modifiers !== undefined ? { modifiers: e.modifiers as number } : {}) });
     else if (e.kind === "mouse" && ["down", "up", "move", "wheel"].includes(e.action as string) && unit(e.x) && unit(e.y) && num(e.dx) && num(e.dy)
       && (e.button === undefined || ["left", "middle", "right"].includes(e.button as string)) && (e.clicks === undefined || (Number.isInteger(e.clicks) && (e.clicks as number) >= 1 && (e.clicks as number) <= 3)))
       out.push({ kind: "mouse", action: e.action as "down", x: e.x as number, y: e.y as number, ...(e.button ? { button: e.button as "left" } : {}), ...(e.clicks ? { clicks: e.clicks as number } : {}), ...(e.dx !== undefined ? { dx: e.dx as number } : {}), ...(e.dy !== undefined ? { dy: e.dy as number } : {}) });
@@ -220,23 +264,30 @@ export function ownerEvents(body: unknown): OwnerEvent[] | null {
 }
 
 /** The live picture as one answer: `multipart/x-mixed-replace`, one JPEG part per frame, so an `<img src>` shows it. A slow reader
- *  skips frames instead of piling them up. It ends when the tab ends or the reader goes. */
-export function pictureResponse(tab: TabWatch, signal: AbortSignal): Response {
-  let stop = () => {};
-  const enc = new TextEncoder();
+ *  skips frames instead of piling them up, but never the newest: a frame it has no room for waits in one place (a newer one takes it)
+ *  and goes when the reader reads again, so a page that then stands still shows its last picture. It ends when the tab ends or the
+ *  reader goes. Each part ends with the next boundary and the next part's headers at once: a browser shows a part only when the next
+ *  part's headers are complete (measured in Chrome 159: the boundary alone shows nothing), and a still page
+ *  sends no next frame. */
+export function pictureResponse(tab: Pick<TabWatch, "watch">, signal: AbortSignal): Response {
+  let stop = () => {}, waiting: Uint8Array | null = null;
+  const enc = new TextEncoder(), next = enc.encode("\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n"); // no content-length: not known ahead
+  const part = (jpeg: Uint8Array) => { const out = new Uint8Array(jpeg.length + next.length); out.set(jpeg); out.set(next, jpeg.length); return out; };
   const body = new ReadableStream<Uint8Array>({
     start(ctl) {
       let open = true;
-      const end = () => { if (!open) return; open = false; stop(); try { ctl.close(); } catch { /* closed */ } };
+      ctl.enqueue(enc.encode("--frame\r\ncontent-type: image/jpeg\r\n\r\n"));
+      const end = () => { if (!open) return; open = false; waiting = null; stop(); try { ctl.close(); } catch { /* closed */ } };
       stop = tab.watch((jpeg) => {
-        if (!open || (ctl.desiredSize ?? 1) <= 0) return;
-        ctl.enqueue(enc.encode(`--frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${jpeg.length}\r\n\r\n`));
-        ctl.enqueue(jpeg); ctl.enqueue(enc.encode("\r\n"));
+        if (!open) return;
+        if ((ctl.desiredSize ?? 1) <= 0) { waiting = jpeg; return; }
+        waiting = null; ctl.enqueue(part(jpeg));
       }, end);
       signal.addEventListener("abort", end, { once: true });
     },
-    cancel() { stop(); },
-  }, { highWaterMark: 6 });
+    pull(ctl) { if (waiting) { const jpeg = waiting; waiting = null; ctl.enqueue(part(jpeg)); } },
+    cancel() { waiting = null; stop(); },
+  }, { highWaterMark: 2 });
   return new Response(body, { headers: { "content-type": "multipart/x-mixed-replace; boundary=frame", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 

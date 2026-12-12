@@ -8,9 +8,16 @@ export type { Need };
 
 /** Agents that sign in with the same account, or with the same server, have the same need. */
 export const needKey = (n: Pick<Need, "kind" | "what">): string => `${n.kind} ${n.what}`;
+/** A lost sign-in of agentnet's browser names `<browser>/<service>`; a question names the address, host and path. */
+function browserTitle(n: Pick<Need, "kind" | "what">): string {
+  if (n.kind === "browser-ask") return `Sign in at ${n.what.split("/")[0]}?`;
+  const [browser, service] = n.what.includes("/") ? n.what.split("/") : ["main", n.what];
+  return `Sign in again to ${service} in the browser${browser === "main" ? "" : ` ${browser}`}`;
+}
 /** `name`: an agent that signs in by itself has its own name as `what`. */
 export const needTitle = (n: Pick<Need, "kind" | "what">, name: string): string =>
-  n.kind === "mcp-sign-in" ? `Sign in to the ${n.what} server` : n.kind === "connection-sign-in" ? `Sign in to the connection ${n.what}` : n.what === name || n.what === "claude" ? "Sign in to Claude" : `Sign in to Claude, account ${n.what}`;
+  n.kind === "browser-ask" || n.kind === "browser-sign-in" ? browserTitle(n)
+  : n.kind === "mcp-sign-in" ? `Sign in to the ${n.what} server` : n.kind === "connection-sign-in" ? `Sign in to the connection ${n.what}` : n.what === name || n.what === "claude" ? "Sign in to Claude" : `Sign in to Claude, account ${n.what}`;
 /** The action's text in pieces: a command in backticks is code. */
 export const actionParts = (action: string): { text: string; code: boolean }[] => action.split("`").map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text);
 

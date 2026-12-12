@@ -30,8 +30,10 @@ let jar: { name: string; domain: string; path: string }[] = [];
 const cdp: Cdp = {
   async send(method, params) {
     calls.push({ method, params });
+    if (method === "Storage.getCookies") return { cookies: jar };
     if (method === "Network.getCookies") {
       const hosts = (params!.urls as string[]).map((u) => new URL(u).hostname);
+      if (hosts.some((x) => x.includes("*"))) throw new Error("Invalid URL"); // a pattern is no address
       return { cookies: jar.filter((c) => hosts.some((x) => x === c.domain.replace(/^\./, "") || x.endsWith(c.domain.startsWith(".") ? c.domain : `.${c.domain}`))) };
     }
     if (method === "Network.deleteCookies") jar = jar.filter((c) => !(c.name === params!.name && c.domain === params!.domain && c.path === params!.path));
@@ -49,6 +51,7 @@ beforeAll(async () => {
     post: { type: "http", url: "http://127.0.0.1:9/mcp", label: "Post" },
     shop: { label: "Shop", browser: SHOP },
     half: { label: "Half", browser: { start: "https://half.example/" } },
+    deep: { label: "Deep", browser: { start: "https://login.deep.example/", check: "https://app.deep.example/me", sites: ["*.deep.example"] } },
   }));
 });
 beforeEach(async () => {
@@ -72,6 +75,7 @@ test("the list of services holds an entry with only a whole browser field, with 
   expect(services).toEqual([
     { id: "post", label: "Post", url: "http://127.0.0.1:9/mcp" },
     { id: "shop", label: "Shop", url: null, browser: SHOP },
+    { id: "deep", label: "Deep", url: null, browser: { start: "https://login.deep.example/", check: "https://app.deep.example/me", sites: ["*.deep.example"] } },
   ]);
   expect((await call("POST", "/v1/panel/connections", { name: "shop", service: "shop", rights: "read" })).status).toBe(422); // no API: no connection
 });
@@ -101,6 +105,20 @@ test("sign out of one service in a shared browser: its cookies go, the other ser
   expect(jar).toEqual([]);
   expect((await call("DELETE", `${P}/main/services/shop`)).status).toBe(404);
   expect((await call("DELETE", `${P}/nope/services/shop`)).status).toBe(404);
+});
+
+test("sign out of a service whose sites hold a pattern: each cookie under the pattern goes, the rest stays", async () => {
+  s.addBrowser({ name: "main" });
+  s.updateBrowser("main", { services: { deep: { state: "signed-in", at: 1, reason: null, signedOutAt: null }, shop: { state: "signed-in", at: 1, reason: null, signedOutAt: null } } });
+  jar = [{ name: "sid", domain: ".deep.example", path: "/" }, { name: "app", domain: "app.deep.example", path: "/" }, { name: "x", domain: "a.b.deep.example", path: "/x" },
+    { name: "shop", domain: ".shop.example", path: "/" }, { name: "near", domain: "notdeep.example", path: "/" }];
+  const r = await call("DELETE", `${P}/main/services/deep`);
+  expect(r.status).toBe(200);
+  expect(jar.map((c) => c.name)).toEqual(["shop", "near"]);
+  expect(r.json.browser.services).toEqual({ shop: expect.objectContaining({ state: "signed-in" }) });
+  const origins = calls.filter((c) => c.method === "Storage.clearDataForOrigin").map((c) => c.params!.origin);
+  expect(origins).not.toContain("https://*.deep.example");
+  expect(origins).toEqual(expect.arrayContaining(["https://login.deep.example", "https://app.deep.example", "https://a.b.deep.example"]));
 });
 
 test("an agent's token gets 403 on the sign-out of a service", async () => {

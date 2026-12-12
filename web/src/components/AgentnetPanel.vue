@@ -20,6 +20,7 @@ import { director, reloadPlugins } from "../next/agents/actions";
 import AgentnetUsage from "./AgentnetUsage.vue";
 import AgentnetScore from "./AgentnetScore.vue";
 import LoadedTab from "./LoadedTab.vue";
+import BrowserTab from "./browser/BrowserTab.vue";
 import NeedSignIn from "./NeedSignIn.vue";
 import { needKey, tokenFocus } from "../needs";
 import { isBypass, modeText } from "../permissionMode";
@@ -134,8 +135,8 @@ async function stopAgent() {
 /** The chat is its own view now (owner 8362): Message and an ask open it. */
 const goMsg = () => { menuOpen.value = false; emit("chat"); };
 
-// Segmented tabs: Now | Trail | Schedules | Loaded | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
-const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "schedules", label: "Schedules" }, { id: "loaded", label: "Loaded" }, { id: "usage", label: "Usage" }] as const;
+// Segmented tabs: Now | Trail | Browser | Schedules | Loaded | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
+const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "browser", label: "Browser" }, { id: "schedules", label: "Schedules" }, { id: "loaded", label: "Loaded" }, { id: "usage", label: "Usage" }] as const;
 type Tab = (typeof TABS)[number]["id"];
 const tab = ref<Tab>(props.startTab ?? "now"); // the team panel's Plans tab opens an agent on its Trail
 const tabIdx = computed(() => TABS.findIndex((t) => t.id === tab.value));
@@ -228,6 +229,7 @@ defineExpose({ el });
      <Transition :name="'tab-' + slide">
       <div :id="`ap-pn-${tab}`" :key="tab" class="ap-pn" role="tabpanel" :aria-labelledby="`ap-tab-${tab}`">
       <SchedulesTab v-if="tab === 'schedules'" :s="sched" />
+      <BrowserTab v-else-if="tab === 'browser'" :key="name" :name="name" />
       <p v-else-if="!r" class="none">No live reading for {{ name }} yet.</p>
       <template v-else-if="tab === 'now'">
         <TransitionGroup name="need"><div v-for="n in needs" :key="needKey(n)" class="need"><NeedSignIn :agent="name" :live="r.life === 'live'" :need="n" focuses /></div></TransitionGroup>
