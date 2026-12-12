@@ -86,3 +86,10 @@ describe("light shelf", () => {
     expect(front).toBeGreaterThan(level(light, "--an-bg"));
   });
 });
+
+test("a sign-in it needs stands after the questions and before the work that runs (AGENT-1084)", () => {
+  const need = { kind: "mcp-sign-in", what: "docs", why: "", action: "", button: "open-terminal", at: 1, by: "check" } as const;
+  const pins = shelfPins("web", [check(1, 10)], [run("a", 3)], null, undefined, [], [need]);
+  expect(pins.map((p) => p.key)).toEqual(["ask:1", "need:mcp-sign-in docs", "run:a"]);
+  expect(foldPins([...pins, ...shelfPins("web", [], [run("b", 2)], null)], false).shown.map((p) => p.key)).toContain("need:mcp-sign-in docs");
+});

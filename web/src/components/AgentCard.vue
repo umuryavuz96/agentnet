@@ -23,6 +23,8 @@ import RollText from "./RollText.vue";
 import FoldKey from "./FoldKey.vue";
 import GoalLine from "./GoalLine.vue";
 import HookAct from "./HookAct.vue";
+import NeedSignIn from "./NeedSignIn.vue";
+import { needKey } from "../needs";
 import { hookCard, type MapHook } from "../next/chat/hooks";
 import { useNow } from "../next/chat/useNow";
 import { same } from "../mapCtx";
@@ -102,6 +104,7 @@ const hooked = computed<ReturnType<typeof hookCard>>((prev) => {
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
 const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
+const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const foot = computed(() => !!props.row && (!!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
 
 // a director that ran before and is gone: where it ran and when
@@ -177,6 +180,8 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
       </span>
 
       <TrailLine :row="row" />
+      <!-- Cards view: a sign-in it needs. On the map the strip stands under the card (MapNeeds.vue) -->
+      <div v-if="acts && needs.length" class="fneed"><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :need="n" @token="emit('details')" /></div>
       <span v-if="foot" class="fft">
         <span v-if="cost || runTime" class="fcost"><RollText v-if="cost" :text="cost" :class="{ shim: st === 'working' }" /><template v-if="cost && runTime"> · </template>{{ runTime }}</span>
         <span v-if="marks.length" class="ftl" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="15" /><Icon v-else :name="m.icon" :size="15" /></template></span>
@@ -289,6 +294,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fline{color:color-mix(in srgb,var(--ink) 86%,var(--muted));font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .norow .fline{display:block;color:var(--muted)}
 .fline.bad{color:var(--bad)}
+/* a sign-in it needs: it stays bright on a card that stepped back; its button is the card's own button, 8 */
+.fneed{--nb-r:8px;position:relative;z-index:1;display:grid;gap:10px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--lock) 40%,transparent)}
+.fcard > .fneed{opacity:1!important}
 .s-waiting .fline{color:var(--warn)}
 /* the action line's box. A hook line lies over the card's own line, which stays drawn but unseen, so nothing changes size;
    on the map the box is there without a line too */
