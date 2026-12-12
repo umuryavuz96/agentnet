@@ -23,7 +23,7 @@ import { audit, logEvent } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { summarize as summarizeBg, enabled as bgSumEnabled } from "./bgsum";
 import { emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type AgentOrigin, type Snapshot, type Source } from "./store";
-import { pollOpened, pollClosed } from "./liveness";
+import { lostWithHost, pollOpened, pollClosed } from "./liveness";
 import { sent } from "./feed";
 import { clearActivity, promptDropped, setActivity } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
@@ -555,6 +555,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     if (isHeld(a.id) || get(a.id)?.asleepAt) return c.body(null, 204); // the process being restarted or put to sleep says goodbye: the agent stays
+    if (lostWithHost(get(a.id), (s) => { const r = realTmux.run(["has-session", "-t", `=${s}`]); return r.code === 0 ? true : r.code === 1 ? false : null; }, false)) return c.body(null, 204); // agentd ended: asleep, not gone
     clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false); setSourceCapable(a.name, false);
     emit({ agent: a.id, type: "AgentGone", data: { reason: typeof b.reason === "string" ? b.reason.slice(0, 40) : "exit" }, source: "mod", dedup: goneKey(get(a.id), a.id) }); flush();
     if (isTerminal(a)) retireAgent(a, "exit"); // a terminal session that quit leaves no row behind

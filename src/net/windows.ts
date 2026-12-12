@@ -16,7 +16,8 @@ import { ownsRow, ownsSession } from "./owns";
 import { isDirector, SCAN_AGENT } from "./roles";
 import { homeSession, paneOf, whoIs, type Who } from "./paneOf";
 
-import { agentSession, attachCommand, realTmux, rootSession, socketHolding, underTest, type Tmux } from "./tmuxBin";
+import { leaveAgentd } from "../agentd/host";
+import { agentSession, attachCommand, realTmux, rootSession, underTest, type Tmux } from "./tmuxBin";
 export { agentSession, realTmux, rootSession, underTest, type Tmux };
 /** The read-only setup scan (adopt) is its own agent, never the director: its name and roles live in roles.ts. */
 export { SCAN_AGENT };
@@ -24,7 +25,7 @@ export const SCAN_JOB = "Setup scan";
 export const scanSession = () => agentSession(SCAN_AGENT);
 export const isAgentSession = (s: string) => s.startsWith("agentnet-") && s !== rootSession();
 /** The .command Terminal.app runs: attach, and when the attach ends (detach or session gone) close its own window. */
-export const commandFile = (session: string, socket: string | null = socketHolding(session)) => `#!/bin/bash
+export const commandFile = (session: string, socket?: string | null) => `#!/bin/bash
 # agentnet: opened by agentnet. Closing this window only detaches; the agent keeps running.
 ${attachCommand(session, socket)}
 osascript -e 'tell application "Terminal" to close (first window whose tty of selected tab is "'"$(tty)"'")' >/dev/null 2>&1 &
@@ -153,7 +154,7 @@ export function openWindow(who: Who, t: Tmux = realTmux, open: (args: string[]) 
  *  name, a moment after the gone frame, and only if it is still the session that existed at the gone frame. Never a session that is not agentnet-<name> (root's own session stays). */
 export function startSessionReaper(t: Tmux = realTmux, delayMs = 2000) {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: reaper off (AGENTNET_SWEEP=0)"); return; }
-  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = homeSession(p.snapshot); if (s && isAgentSession(s) && ownsRow(p.snapshot.id)) { const created = createdOf(s, t); setTimeout(() => { if (createdOf(s, t) === created && ownsSession(p.snapshot.id, s, t)) killSession(s, t); }, delayMs); } } });
+  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = homeSession(p.snapshot); if (s && isAgentSession(s) && ownsRow(p.snapshot.id)) { const created = createdOf(s, t); setTimeout(() => { const now = createdOf(s, t); if (now === created && ownsSession(p.snapshot.id, s, t)) killSession(s, t); if (!now || now === created) leaveAgentd(s, delayMs); }, delayMs); } } });
 }
 
 export function agentnetWindowRoutes(api: Hono<Env>) { // panel auth (not the agent token): the page's Open / Close buttons

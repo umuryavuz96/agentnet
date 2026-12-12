@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { leaveAgentd, useAgentd } from "../agentd/host";
 import { autoPrompt } from "../core/autoPrompts";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
@@ -165,8 +166,14 @@ export async function startSession(o: { id: string; name: string; session: strin
   } catch (e) { return lost((e as Error).message); }
 }
 
-/** Check that the agent can be restarted, then do it in the background. `by` goes into the log. */
-export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
+/** Where a session runs: tmux, or agentnet's own terminal host (src/agentd). */
+export const HOSTS = ["tmux", "agentd"] as const;
+export type Host = (typeof HOSTS)[number];
+/** The session starts on this host from now on. Call it while the session does not run. */
+export const moveTo = (session: string, host: Host): void => (host === "agentd" ? useAgentd(session) : leaveAgentd(session));
+
+/** Check that the agent can be restarted, then do it in the background. `by` goes into the log; `host` moves it there. */
+export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}, host?: Host): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
   if (isDirector(byName(name))) return no("director", "The director has its own restart (Restart fresh).");
   const d: AgentDeps = { ...realDeps, ...deps }, t = resumable(name, d);
   if (!t.ok) return t;
@@ -184,6 +191,7 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
     // 1. stop the old process
     if (!(await stopSession(session, pid, d))) return stay("The old process did not stop, so no second one was started.");
     if (get(id)?.life !== "live") return stay("The agent was closed while it stopped. Nothing was started.");
+    if (host) moveTo(session, host);
 
     // 2. its turn is over; what it was handed and never opened is delivered again
     db().run("UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'", [id]);
