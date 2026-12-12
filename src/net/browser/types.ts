@@ -17,7 +17,18 @@ export interface BrowserRecord {
   services?: Record<string, ServiceSignIn>;
   /** sites that the owner typed an address for, by host: their entry lives here, not in library/servers.json (signin.ts) */
   addresses?: Record<string, BrowserEntry>;
+  /** the owner's name for this account ("Work") and one line on what it is for ("company mail"): the agents read both (join.ts) */
+  label?: string;
+  purpose?: string;
+  /** hosts that a service's pages load from, by service: learned by agentnet's own check after a sign-in, or allowed by the owner */
+  helpers?: Record<string, string[]>;
+  /** hosts that the owner said no to, by service: never asked again */
+  blocked?: Record<string, string[]>;
+  /** one open question per service: an agent's page loaded from these hosts, which are on no list (join.ts) */
+  missing?: Record<string, MissingHosts>;
 }
+/** Hosts that a service's pages need and that are on no list: the owner answers Allow or No for all of them at once. */
+export interface MissingHosts { hosts: string[]; /** the agent whose page asked first */ agent: string; /** epoch ms */ at: number }
 
 /** How a sign-in in the window ended (signin.ts). `open` and `checking` come before the end. `cannot-tell`: a typed site looks the same
  *  signed in and not, and the owner did not press Done. docs/api.md "Sign-in window". */
@@ -99,6 +110,8 @@ export interface BrowserEntry {
   sites: string[];
   asks?: string[];
   refused?: string[];
+  /** hosts that the service's pages load from (patterns as in `sites`), named by the registry: never a page of an agent */
+  helpers?: string[];
 }
 
 /** An error that the owner may read. 501: no Chrome on this computer, or a part that this system does not have. */

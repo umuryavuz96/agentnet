@@ -188,6 +188,15 @@ it("an end that comes while the window still opens leaves no window behind", asy
   const l = await h.holderOf("early").use("backend"); l.release(); // the agents are not kept waiting
 }, 60_000);
 
+it("a tab that Chrome restores from the last window is no end: a try after a refused one stays open", async () => {
+  expect((await call("POST", "/v1/panel/browsers/again/sign-in", { service: "shop-refuses" })).status).toBe(202);
+  expect((await until("again", ["refused", "signed-in", "closed", "failed", "timeout"])).state).toBe("refused");
+  expect((await call("POST", "/v1/panel/browsers/again/sign-in", { service: "shop-waits" })).status).toBe(202);
+  await Bun.sleep(12_000); // Chrome writes its history 4 to 10 s late: the restored /rejected tab is in it now
+  expect((await view("again"))!.state).toBe("open");
+  await si.cancelSignIn("again");
+}, 90_000);
+
 it("a site that refuses the browser gives refused", async () => {
   expect((await call("POST", "/v1/panel/browsers/main/sign-in", { service: "shop-refuses" })).status).toBe(202);
   const v = await until("main", ["refused", "signed-in", "closed", "failed", "timeout"]);

@@ -17,6 +17,11 @@ export const profileDir = (name: string) => join(folder(name), "profile");
 const readJson = (f: string): unknown => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 
+const subs = new Set<(name: string, removed: boolean) => void>();
+/** Every write and removal of a browser record (needs.ts: a lost sign-in on the agents; the page's frame). Returns the function that stops it. */
+export function onBrowser(fn: (name: string, removed: boolean) => void): () => void { subs.add(fn); return () => { subs.delete(fn); }; }
+const tell = (name: string, removed = false) => { for (const f of subs) try { f(name, removed); } catch { /* one listener never stops the others */ } };
+
 export function getBrowser(name: string): BrowserRecord | null {
   const b = BROWSER_NAME.test(name) ? readJson(join(folder(name), "browser.json")) : null;
   return isObj(b) ? { ...(b as unknown as BrowserRecord), name } : null;
@@ -50,20 +55,37 @@ function write(b: BrowserRecord) {
   const f = join(folder(b.name), "browser.json"), tmp = join(folder(b.name), ".browser.json.tmp");
   writeFileSync(tmp, JSON.stringify(b, null, 2) + "\n", { mode: 0o600 }); chmodSync(tmp, 0o600);
   renameSync(tmp, f);
+  tell(b.name);
 }
 
-export function addBrowser(v: { name?: unknown }): BrowserRecord {
+/** The owner's label (1 to 40 characters) and purpose line (0 to 200, "" removes it), one line each, trimmed. */
+export function namesOf(v: { label?: unknown; purpose?: unknown }): Partial<Pick<BrowserRecord, "label" | "purpose">> {
+  const out: Partial<Pick<BrowserRecord, "label" | "purpose">> = {};
+  for (const [k, min, max] of [["label", 1, 40], ["purpose", 0, 200]] as const) {
+    const x = v[k];
+    if (x === undefined) continue;
+    const t = typeof x === "string" ? x.trim() : null;
+    if (t === null || t.length < min || t.length > max || /[\u0000-\u001f]/.test(t)) throw new BrowserError(`${k} must be one line of ${min} to ${max} characters`, 422);
+    out[k] = t;
+  }
+  return out;
+}
+
+export function addBrowser(v: { name?: unknown; label?: unknown; purpose?: unknown }): BrowserRecord {
   const { name } = v;
   if (typeof name !== "string" || !BROWSER_NAME.test(name)) throw new BrowserError("name must be 1-32 lowercase letters, digits or dashes, and start with a letter or digit", 422);
+  const names = namesOf(v);
   if (existsSync(folder(name))) throw new BrowserError(`there is a browser ${name} already`, 409);
-  const b: BrowserRecord = { name, created: Date.now(), lastWake: null };
+  const b: BrowserRecord = { name, created: Date.now(), lastWake: null, ...names };
+  if (b.purpose === "") delete b.purpose;
   write(b);
   logEvent("info", "browser added", { name });
   return b;
 }
 
-export function updateBrowser(name: string, p: Partial<Pick<BrowserRecord, "lastWake" | "services" | "addresses">>): BrowserRecord {
+export function updateBrowser(name: string, p: Partial<Pick<BrowserRecord, "lastWake" | "services" | "addresses" | "label" | "purpose" | "helpers" | "blocked" | "missing">>): BrowserRecord {
   const b = { ...mustBrowser(name), ...p };
+  if (b.purpose === "") delete b.purpose;
   write(b);
   return b;
 }
@@ -73,4 +95,5 @@ export function removeBrowser(name: string): void {
   if (!BROWSER_NAME.test(name) || !existsSync(folder(name))) throw new BrowserError(`no browser ${name}`, 404);
   rmSync(folder(name), { recursive: true, force: true });
   logEvent("info", "browser removed", { name });
+  tell(name, true);
 }

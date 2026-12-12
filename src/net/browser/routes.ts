@@ -8,8 +8,8 @@ import { logEvent } from "../../core/logger";
 import { OutsideHomeError } from "../../core/paths";
 import { topicKind } from "../topics";
 import { forgetBrowser, holderOf } from "./holder";
-import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, signInOf } from "./signin";
-import { addBrowser, getBrowser, listBrowsers, mustBrowser, removeBrowser } from "./store";
+import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, signInOf, signOutService } from "./signin";
+import { addBrowser, getBrowser, listBrowsers, mustBrowser, onBrowser, removeBrowser } from "./store";
 import { BrowserError } from "./types";
 import { gateControl, onTab, ownerEvents, pictureResponse, tabOf, tabsOf } from "./watch";
 
@@ -25,9 +25,9 @@ const ownerOnly: MiddlewareHandler<Env> = async (c, next) => {
 
 export function browserRoutes(api: Hono<Env>) {
   topicKind("browsers", (_arg, ctx) => {
-    const a = onSignIn((v) => ctx.write("sign-in", { signIn: v }));
-    const b = ctx.auth === "agent" ? () => {} : onTab((browser, tab) => ctx.write("tab", { browser, tab })); // no agent hears of an agent's tab
-    return () => { a(); b(); };
+    const a = onSignIn((v) => ctx.write("sign-in", { signIn: v })), b = onBrowser((name, removed) => ctx.write("browser", { name, removed }));
+    const c = ctx.auth === "agent" ? () => {} : onTab((browser, tab) => ctx.write("tab", { browser, tab })); // no agent hears of an agent's tab
+    return () => { a(); b(); c(); };
   });
   const body = async (c: Context<Env>) => { const j: unknown = await c.req.json().catch(() => null); return (j && typeof j === "object" && !Array.isArray(j) ? j : {}) as Record<string, unknown>; };
   const guarded = (run: (c: Context<Env>) => Promise<Response>) => async (c: Context<Env>) => {
@@ -52,6 +52,10 @@ export function browserRoutes(api: Hono<Env>) {
     if (getBrowser(name)) { await endSignIns(name); await forgetBrowser(name); } // the window and the browser end before the folder goes
     removeBrowser(name); gateControl()?.forget(name);
     return c.json({ removed: name });
+  }));
+  // One service out of a shared browser: its cookies go, the other services stay (signin.ts signOutService).
+  api.delete("/browsers/:name/services/:service", rootOnly, guarded(async (c) => {
+    const name = c.req.param("name")!; await signOutService(name, c.req.param("service")!); return c.json({ browser: view(name) });
   }));
   // The sign-in window (signin.ts): start, its state, Done and Cancel.
   api.post("/browsers/:name/sign-in", rootOnly, guarded(async (c) => c.json({ signIn: await openSignIn(c.req.param("name")!, await body(c)) }, 202)));

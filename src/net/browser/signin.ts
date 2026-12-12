@@ -13,12 +13,15 @@ import { signInEnd, startSignIn } from "../connections/oauth";
 import { browserService, getConnection, onConnection } from "../connections/store";
 import { publicAddress } from "../linkMeta";
 import { holderOf, startChrome } from "./holder";
-import { addBrowser, browsersDir, getBrowser, profileDir, quietFolder, updateBrowser } from "./store";
+import { addBrowser, browsersDir, getBrowser, mustBrowser, profileDir, quietFolder, updateBrowser } from "./store";
 import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type ServiceSignIn, type SignInState, type SignInView } from "./types";
 
 const OPEN_MS = 15 * 60_000, POLL_MS = 1000, PAGE_MS = 20_000, STILL_MS = 1000;
 /** Chrome's mark of the last visit of a navigation (ui::PAGE_TRANSITION_CHAIN_END): a page that redirected on is not one. */
 const CHAIN_END = 0x20000000;
+/** The core type of a reload (ui::PAGE_TRANSITION_RELOAD, the low byte). Chrome gives it to each tab that `--restore-last-session` brings
+ *  back, so the last window's page is no new step of the owner. */
+const RELOAD = 8;
 
 // ---- this computer ------------------------------------------------------------------------------------------------------------
 
@@ -255,7 +258,7 @@ function watch(run: Run) {
       if (run.ending) return;
       if (n) { seen = true; none = 0; } else if (n === 0 && seen && ++none >= 2) return run.end("closed");
       for (const v of visitsSince(view.browser, view.started)) {
-        if (!isWeb(v.url)) continue;
+        if (!isWeb(v.url) || (v.t & 0xff) === RELOAD) continue;
         if (target.entry.refused?.some((p) => matches(p, v.url))) return run.end("refused");
         if (!startIsCheck && v.t & CHAIN_END && atCheck(target.entry, v.url)) return run.end("history");
       }
@@ -308,6 +311,33 @@ export async function cancelSignIn(browser: string): Promise<SignInView> { const
 export async function endSignIns(browser?: string): Promise<void> {
   if (open && (!browser || open.view.browser === browser)) open.end("cancelled");
   await Promise.all([...runs.values()].filter((r) => !browser || r.view.browser === browser).map((r) => r.finished));
+}
+
+// ---- sign out of one service ---------------------------------------------------------------------------------------------------
+
+/** The owner removes one service from a browser that holds others too: agentnet deletes the cookies that its hosts get (the `sites`,
+ *  and the hosts of `start` and `check`) and their sites' stored data, then forgets the service and its typed address. The other services
+ *  of this browser stay signed in, unless they share those cookies (one account on several sites). 409 while a sign-in is open here. */
+export async function signOutService(browser: string, service: string): Promise<BrowserRecord> {
+  const b = mustBrowser(browser);
+  if (!b.services?.[service] && !b.addresses?.[service]) throw new BrowserError(`the browser ${browser} has no service ${service}`, 404);
+  if (open?.view.browser === browser) throw new BrowserError(`a sign-in is open in the browser ${browser}: finish or cancel it first`, 409);
+  const entry = entryOf(b, service);
+  const hosts = [...new Set(entry ? [...entry.sites, new URL(entry.start).hostname, new URL(entry.check).hostname] : [service])];
+  const lease = await holderOf(browser).use("agentnet");
+  try {
+    const { targetId } = await lease.cdp.send("Target.createTarget", { url: "about:blank", background: true }) as { targetId: string };
+    try {
+      const { sessionId } = await lease.cdp.send("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
+      const urls = hosts.flatMap((h) => [`https://${h}/`, `http://${h}/`]);
+      const { cookies } = await lease.cdp.send("Network.getCookies", { urls }, sessionId) as { cookies: { name: string; domain: string; path: string }[] };
+      for (const c of cookies) await lease.cdp.send("Network.deleteCookies", { name: c.name, domain: c.domain, path: c.path }, sessionId);
+      for (const h of hosts) await lease.cdp.send("Storage.clearDataForOrigin", { origin: `https://${h}`, storageTypes: "local_storage,indexeddb,cache_storage,service_workers" }).catch(() => {});
+    } finally { await lease.cdp.send("Target.closeTarget", { targetId }).catch(() => {}); }
+  } finally { lease.release(); }
+  const now = mustBrowser(browser), { [service]: _s, ...services } = now.services ?? {}, { [service]: _a, ...addresses } = now.addresses ?? {};
+  logEvent("info", "browser service signed out", { browser, service });
+  return updateBrowser(browser, { services, addresses });
 }
 
 // ---- a lost sign-in -----------------------------------------------------------------------------------------------------------

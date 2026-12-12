@@ -68,7 +68,7 @@ Every route is owner only, the read too: an agent token gets 403.
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes` and `clientHelp` |
+| `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes`, `clientHelp` and `browser`. An entry with only a `browser` field is in the list too, with `url` null: it gets a browser, never a connection |
 | `POST /v1/panel/connections {service, name, rights}` | Adds it with the state `new`: 201 `{connection}`. 409 when the name is taken |
 | `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}}` | `{url}`: open this page. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in |
 | `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
@@ -143,6 +143,7 @@ agentnet looks into the page. Code: `src/net/browser/signin.ts`. Every route is 
 | `GET /v1/panel/browsers/{name}/sign-in` | `{signIn}`: the open sign-in of this browser, else its last one since agentnet started, else null |
 | `POST /v1/panel/browsers/{name}/sign-in/done` | The owner says that the sign-in is done: the window closes and the check runs. `{signIn}`. 409 when no sign-in is open in this browser |
 | `POST /v1/panel/browsers/{name}/sign-in/cancel` | The window closes, no check: `{signIn}` with the state `cancelled`. 409 when no sign-in is open in this browser |
+| `DELETE /v1/panel/browsers/{name}/services/{service}` | Signs one service out of a browser that holds others: agentnet deletes the cookies that the service's hosts get (`sites` and the hosts of `start` and `check`) and their sites' stored data, then drops `services.<id>` and `addresses.<id>`. `{browser}`. Services that share those cookies (one account on several sites) are signed out too. 404 for an unknown browser or service, 409 while a sign-in is open in it |
 
 `signIn` (`SignInView` in `src/net/browser/types.ts`): `browser`, `service`, `connection` (null without one), `onePress`, `state`,
 `reason` (one line for the owner, null when signed in or open), `started`, `ended` (epoch ms, null while open), `computer` (the name of the
@@ -178,7 +179,8 @@ check writes it: a try that is cancelled, refused, has no screen or fails shows 
 `check` page again. When it ends at `signedOutAt`, the service's state becomes `needs-sign-in`: the page shows "Needs you". A new sign-in
 repairs it.
 
-**Stream:** with the topic `browsers` on, the panel stream sends the frame `sign-in` (`{signIn}`) at every change of a sign-in.
+**Stream:** with the topic `browsers` on, the panel stream sends the frame `sign-in` (`{signIn}`) at every change of a sign-in, and the
+frame `browser` (`{name, removed}`) at every write and removal of a `browser.json`, also a lost sign-in: read the list again.
 
 **A typed address:** `{address}` must be https, hold no user name or password, and be a site on the internet: not this computer, not the
 home network (private addresses, `.local`, `.home`, `.lan` and names without a dot). Its host is the service id. `start` and `check` are that

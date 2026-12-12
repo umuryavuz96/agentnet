@@ -5,7 +5,7 @@ import { problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { topicKind } from "../topics";
 import { finishSignIn, signInEnd, signOut, startSignIn } from "./oauth";
-import { addConnection, getConnection, listConnections, onConnection, removeConnection, services, writeSecret } from "./store";
+import { addConnection, getConnection, listConnections, onConnection, panelServices, removeConnection, writeSecret } from "./store";
 import { ConnectionError, type Client, type Connection, type ConnectionView, type Grants } from "./types";
 
 const TITLE = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 501: "Not Implemented", 502: "Bad Gateway" } as const;
@@ -28,7 +28,7 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
       return problem(c, 500, "Internal Server Error", "the connection request failed");
     }
   };
-  api.get("/connections", rootOnly, (c) => c.json({ connections: listConnections().map(view), services: services() }));
+  api.get("/connections", rootOnly, (c) => c.json({ connections: listConnections().map(view), services: panelServices() }));
   api.post("/connections", rootOnly, guarded(async (c) => c.json({ connection: view(addConnection(await body(c))) }, 201)));
   api.post("/connections/finish", rootOnly, guarded(async (c) => {
     const { address } = await body(c);

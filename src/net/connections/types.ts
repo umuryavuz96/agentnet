@@ -25,6 +25,9 @@ export interface Service {
   browser?: BrowserEntry;
 }
 
+/** A service as the page lists it: a `Service`, or an entry with only a `browser` field and no API (`url` null). */
+export interface ServiceView extends Omit<Service, "url"> { url: string | null }
+
 /** connection.json */
 export interface Connection {
   name: string; service: string; rights: Rights; state: ConnectionState;

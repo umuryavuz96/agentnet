@@ -8,7 +8,7 @@ import { logEvent } from "../../core/logger";
 import { assertInHome } from "../../core/paths";
 import { redact } from "../../core/redact";
 import type { BrowserEntry } from "../browser/types";
-import { ConnectionError, type Connection, type ConnectionEvent, type Rights, type Secret, type Service } from "./types";
+import { ConnectionError, type Connection, type ConnectionEvent, type Rights, type Secret, type Service, type ServiceView } from "./types";
 
 /** A name is one folder, never a path. */
 export const CONNECTION_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -39,6 +39,14 @@ export function services(): Service[] {
     ...(isObj(e.scopes) ? { scopes: e.scopes as Service["scopes"] } : {}), ...(isWeb(e.clientHelp) ? { clientHelp: e.clientHelp } : {}),
     ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
   }] : []));
+}
+/** What the Connections page lists: the services with an API, then each entry with a whole `browser` field and no web address. */
+export function panelServices(): ServiceView[] {
+  const api = services(), ids = new Set(api.map((s) => s.id));
+  return [...api, ...Object.entries(library()).flatMap(([id, e]) => {
+    const browser = isObj(e) && !ids.has(id) && !isWeb(e.url) && !e.keys ? browserOf(e.browser) : null;
+    return browser ? [{ id, label: typeof (e as Record<string, unknown>).label === "string" ? (e as { label: string }).label : id, url: null, browser }] : [];
+  })];
 }
 /** An entry of library/servers.json for the agents' browser, also one with no API (no `url`): null when there is no entry `id`;
  *  `browser` null when the entry has no whole `browser` field. */

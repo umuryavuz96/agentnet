@@ -3199,6 +3199,18 @@ paths:
           description: An agent token
         "409":
           description: No sign-in is open in this browser
+  /v1/panel/browsers/{name}/services/{service}:
+    delete:
+      summary: panel sign one service out of a browser that holds others; its cookies and site data go; owner only
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser, or the browser has no such service
+        "409":
+          description: A sign-in is open in this browser
   /v1/panel/browsers/{name}/tabs:
     get:
       summary: panel the agents' tabs of this browser (agent, address with no query, held, watchers, last steps) and the stopped agents; owner only
