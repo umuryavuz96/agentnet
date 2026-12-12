@@ -11,6 +11,7 @@ import { ownerPaths } from "./core/paths";
 import { startReviewTimer } from "./net/finish";
 import { startOwnerTimer } from "./net/ownerAsks";
 import { wireOwnerLearning } from "./net/ownerLearn";
+import { ownerCaller } from "./net/ownerCaller";
 import { registerLineHandlers } from "./net/lines";
 import { accountRoutes } from "./net/accounts";
 import { pairOpenRoutes, pairPanelRoutes } from "./net/pair";
@@ -80,6 +81,7 @@ export function buildApp(): Hono<Env> {
   app.use("*", tracing);
   healthRoute(app); pairOpenRoutes(app); // open: the pairing app has no credential yet
   const api = new Hono<Env>();
+  api.use("*", ownerCaller); // an agent's session never acts with the owner's credential
   api.use("*", requireAuth(agentPath));
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.

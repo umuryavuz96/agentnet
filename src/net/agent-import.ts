@@ -20,6 +20,7 @@ import type { AdoptReport } from "./adopt-report";
 import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { MODELS } from "./routing";
 import { emit, flush, get, live } from "./store";
+import { startsHere } from "./homeMark";
 import { byName, killAgent, resolveTo, retireAgent, type AgentRow } from "./routes";
 import { realTmux, runOn } from "./tmuxBin";
 import { archiveTeam, createTeam, getTeam, teamsOf } from "./teams";
@@ -535,14 +536,16 @@ export function rollbackImport(runId: unknown, root = ROOT): ImportRollback {
 // ---------- standing staff after a server restart ----------
 export const RESTART_MAX = 10;
 /** Every standing agent whose last state was running and whose tmux session is gone is started again through the spawn path (max 10 per boot).
- *  AGENTNET_RESTART_STANDING=0 turns it off. The director and members (channel bots) are not restarted here. */
+ *  AGENTNET_RESTART_STANDING=0 turns it off. A copied or moved database holds it until the user says so. The director and members (channel bots) are not restarted here. */
 export async function restartStanding(o: { max?: number } = {}): Promise<string[]> {
-  if (process.env.AGENTNET_RESTART_STANDING === "0") return [];
   const rows = db().query("SELECT * FROM agents WHERE standing = 1 AND archived_at IS NULL AND kind = 'agent' AND director = 0 ORDER BY spawned_at, rowid").all() as AgentRow[];
+  const ran = (a: AgentRow) => { const s = get(a.id); return !!s && !s.asleepAt && (s.life === "live" || s.life === "starting"); }; // asleep: no pane is expected, the sleep tick wakes a standing one
+  const waited = startsHere(rows.filter(ran).map((a) => a.id), () => restartStanding(o)); // homeMark.ts: none starts on a copied database
+  if (!waited || process.env.AGENTNET_RESTART_STANDING === "0") return [];
   const started: string[] = [];
   for (const a of rows) {
     if (started.length >= (o.max ?? RESTART_MAX)) { logEvent("warn", "standing restart: limit reached", { limit: o.max ?? RESTART_MAX, left: rows.length - started.length }); break; }
-    const s = get(a.id); if (!s || s.asleepAt || (s.life !== "live" && s.life !== "starting")) continue; // asleep: no pane is expected, the sleep tick wakes a standing one
+    const s = get(a.id); if (!s || !(ran(a) || waited.has(a.id))) continue;
     const session = a.placement && /^agentnet-/.test(a.placement) ? a.placement : `agentnet-${a.name}`;
     if (importSeams.hasSession(session)) continue;
     if ((await import("./sleep")).crashed(s, Date.now())) { started.push(a.name); continue; } // it has a launch record: the same conversation goes on

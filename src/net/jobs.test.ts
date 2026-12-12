@@ -138,6 +138,28 @@ describe("plan rules", () => {
     const closed = ev(plan(base()), "StepClosed", { evidence: [] }).jobs![0]!;
     expect(jb.planError(closed, ["a"])).toContain("fixed once a step is closed");
   });
+  test("a dropped step frees its place under the cap (AGENT-1100)", () => {
+    let s = plan(base(), 7);
+    for (let i = 0; i < 5; i++) s = ev(s, "StepAdded", { text: `b${i}`, origin: "boss", originMsg: 100 + i }, T0 + 2 + i);
+    s = ev(s, "StepDropped", { n: 7, reason: "not needed" }, T0 + 20);
+    expect(jb.addError(s.jobs![0]!, "boss", "one more")).toBeNull();
+    s = ev(s, "StepAdded", { text: "one more", origin: "boss", originMsg: 200 }, T0 + 21);
+    expect(jb.addError(s.jobs![0]!, "boss", "again")).toContain("this job has 12 steps and the cap is 12");
+  });
+  test("a new brief on an open job: closed steps stay, open ones are dropped, the plan is free again (AGENT-1100)", () => {
+    let s = ev(plan(base(), 3), "StepClosed", { evidence: [{ kind: "none", value: "x", ok: null }] }, T0 + 2);
+    expect(jb.planError(s.jobs![0]!, ["a"])).toContain("fixed once a step is closed");
+    s = ev(s, "JobOpened", { by: "root", goal: "new goal", brief: "/p/NEW.md", replace: true }, T0 + 3);
+    expect(s.jobs).toHaveLength(1); expect(s.jobs![0]).toMatchObject({ id: 1, goal: "new goal", brief: "/p/NEW.md", closedAt: null });
+    expect(statuses(s)).toEqual(["done", "dropped", "dropped"]); expect(s.jobs![0]!.steps[1]!.reason).toBe("replaced by a new brief");
+    expect(jb.planError(s.jobs![0]!, Array(7).fill("x"))).toBeNull();
+    s = ev(s, "PlanSet", { steps: ["n1", "n2"], origin: "self" }, T0 + 4);
+    expect(s.jobs![0]!.steps.map((x) => [x.n, x.text, x.status])).toEqual([[1, "step 1", "done"], [2, "step 2", "dropped"], [3, "step 3", "dropped"], [4, "n1", "active"], [5, "n2", "pending"]]);
+    expect(jb.jobCounts(s.jobs![0]!)).toMatchObject({ plan: 3, planDone: 1, dropped: 2, open: 2, added: 0 });
+    s = ev(s, "PlanSet", { steps: ["n1", "n2", "n3"], origin: "self" }, T0 + 5); // the one adjust, as in a new job
+    expect(s.jobs![0]!.steps.filter((x) => x.status !== "dropped").map((x) => x.text)).toEqual(["step 1", "n1", "n2", "n3"]);
+    expect(jb.planError(s.jobs![0]!, ["a"])).toContain("set and adjusted once already");
+  });
   test("step_add: 12 in total, 2 of your own; a legacy job has no cap", () => {
     let s = plan(base(), 7);
     for (let i = 0; i < 5; i++) s = ev(s, "StepAdded", { text: `b${i}`, origin: "boss", originMsg: 100 + i }, T0 + 2 + i);

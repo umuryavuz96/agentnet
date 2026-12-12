@@ -261,6 +261,23 @@ function bgNotice($: $, text: string) {
   const k = id ? [`bg:${id}`, `sa:${id}`].find((x) => BG.seen.has(x)) ?? (/<status>/.test(text) ? `bg:${id}` : undefined) : undefined;
   if (id && k) bgMark($, k, BG.kind.get(k) ?? "shell", st === "completed" ? "done" : st === "killed" || st === "stopped" ? "killed" : "failed");
 }
+/** Commands that ran when a turn was cut. Claude Code moves them to the background and they run on; what the aborted tool.call hook
+ *  posts about them is lost, so turn.complete says it. `end`: the turn the owner stopped with Stop, whose commands end too (Send now keeps them). */
+const CUT = { end: "", moved: [] as { ev: Json; r: { result?: unknown }; task: string }[] };
+function cutMoved(ev: Json, r: { result?: unknown }): boolean {
+  const res = (r.result ?? {}) as Json;
+  if (res.backgroundedByTurnAbort !== true || typeof res.backgroundTaskId !== "string") return false;
+  CUT.moved.push({ ev, r, task: res.backgroundTaskId });
+  return true;
+}
+/** The row goes up first: a command that cannot be ended stays on the page as running. TaskStop ends that one task of this session. */
+async function cutEnded($: $, turn: string) {
+  const end = CUT.end === turn; CUT.end = "";
+  for (const { ev, r, task } of CUT.moved.splice(0)) {
+    bgTool($, ev, r);
+    if (end) await $.tool.call({ tool: "TaskStop", task_id: task }).then((x) => { if (x.deny === undefined && x.isError !== true) bgMark($, `bg:${task}`, "shell", "killed"); }, () => {});
+  }
+}
 function post($: $, events: Json[]) { if (S.token) void api($, "POST", "/events", { events }).catch(() => {}); }
 /** The status line is drawn with a warning triangle whatever we write, so it exists only while something is wrong. */
 function status($: $, text: string | undefined) { const t = text ?? ""; if (t === S.status) return; S.status = t; $.ui.status(text); }
@@ -661,7 +678,7 @@ async function poll($: $) {
       // The owner's Stop or Send now, after the words above are queued. Not a keypress: Claude Code keeps and runs what it
       // holds after $.turn.abort, where an Escape drops it. An id of another turn is stale: leave the running one alone.
       const cut = r.json?.abort;
-      if (typeof cut === "string" && S.busy && S.turnId && (!cut || cut === S.turnId)) await $.turn.abort({ turnId: S.turnId }).catch(() => {});
+      if (typeof cut === "string" && S.busy && S.turnId && (!cut || cut === S.turnId)) { if (r.json?.endCommands === true) CUT.end = S.turnId; await $.turn.abort({ turnId: S.turnId }).catch(() => {}); }
       // The per-session MCP switch: applied in order, then the servers are reported (not awaited: mail never waits for it).
       if (r.json?.mcp) { await mcpSwitch($, (r.json.mcp as { set?: { server?: unknown; on?: unknown }[] }).set ?? []).catch(() => {}); void mcpReport($).catch(() => {}); void linkReport($).catch(() => {}); }
       // Links of another chat that this session's servers can read (the service picked it).
@@ -908,6 +925,7 @@ export const register: Register = (on) => {
       actTurnEnd($);
       for (const a of [...PERM.open]) if (!a.agent) permitOver($, a); // a subagent may still be asked after the main turn
       S.busy = false; const u = (e as unknown as { usage?: Json }).usage; post($, [{ type: "TurnEnded", data: { turn: e.turnId, reason: e.reason, durationMs: e.durationMs, usage: u ?? null }, dedup: `turn:${e.turnId}:end` }]);
+      void cutEnded($, e.turnId);
       // a message appended after the model's last step was never read: the turn ended on it, so start a turn with it
       const late = S.late; S.late = null;
       if (late && S.alive) $.clock.after(0, () => { if (!S.busy) void $.prompt.submit({ text: late }).catch(() => {}); });
@@ -946,13 +964,14 @@ export const register: Register = (on) => {
     try { r = await next(e); } finally { if (!ev.agentId) actEnd($, `tool:${id}`); permitDone($, id, String(e.tool)); PERM.calls.delete(id); }
     if (S.token) linkOwn(ev, r as { result?: unknown; deny?: string; isError?: boolean });
     if (S.token) void artifactsFound($, ev, id, t0, r as { result?: unknown; text?: string; deny?: string; isError?: boolean }).catch(() => {}); // sub-agents too: they work for this agent's job
-    if (ev.agentId) { bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean }); return r; }
+    const moved = S.token !== "" && cutMoved(ev, r as { result?: unknown });
+    if (ev.agentId) { if (!moved) bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean }); return r; }
     if (S.token) pictureFound($, String(e.tool), id, r as { result?: unknown; deny?: string; isError?: boolean });
     const ok = r.deny === undefined && r.isError !== true, out: Json[] = [{ type: "ToolFinished", data: { tool: e.tool, target: t, tool_use_id: id, ok, ms: Date.now() - t0 }, dedup: `post:${S.session}:${id}` }];
     if (ok && e.tool === "TaskCreate") out.push({ type: "TaskAdded", data: { text: String(ev.subject ?? ev.description ?? "task") }, dedup: `task:${S.session}:${id}` });
     if (ok && e.tool === "TaskUpdate" && (ev.status === "in_progress" || ev.status === "completed")) out.push({ type: ev.status === "completed" ? "TaskDone" : "TaskStarted", data: { id: Number(ev.taskId) }, dedup: `task:${S.session}:${id}` });
     post($, out);
-    bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean });
+    if (!moved) bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean });
     return r;
   });
   // Permission prompts in the owner's chat. tool.check only notes the call and why it asks; tool.run says the ask was
