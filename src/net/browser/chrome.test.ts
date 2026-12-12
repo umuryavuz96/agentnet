@@ -1,5 +1,6 @@
 // AGENT-1113 job 1 with a real Chrome and a made-up site (shop.test, on a local port): the sign-in stays after sleep, after a restart of
-// agentnet and after a crash of agentnet; no open port; the folder stays 0700; Chrome ends by its process id. Skipped with no Chrome.
+// agentnet and after a crash of agentnet; no open port; the folder stays 0700; Chrome ends by its process id. Skipped with no Chrome, and on
+// Linux with no screen: this Chrome has a window, and it ends at once there.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
@@ -30,7 +31,7 @@ function site() {
   return { port: srv.port, hits, signOutAll: () => sess.clear(), stop: () => srv.stop(true) };
 }
 
-const chrome = findChrome();
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome();
 const w = site(), RULES = `--host-resolver-rules=MAP *.test 127.0.0.1:${w.port}`;
 const until = async (ok: () => boolean, ms: number, what: string) => { const t = Date.now(); while (!ok()) { if (Date.now() - t > ms) throw new Error(`no ${what} in ${ms} ms`); await Bun.sleep(50); } };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -56,7 +57,8 @@ function tree(pid: number): number[] {
   return [...ids];
 }
 const started: number[] = [];
-afterAll(async () => { await h.endBrowsers(); for (const p of started) if (alive(p)) process.kill(p, "SIGKILL"); w.stop(); });
+let offRules = () => {}; // also after a failed test: the switches would reach the next test file
+afterAll(async () => { offRules(); await h.endBrowsers(); for (const p of started) if (alive(p)) process.kill(p, "SIGKILL"); w.stop(); });
 
 test("a launcher never starts in a folder outside agentnet's browsers, such as the user's own Chrome folder", async () => {
   for (const profile of [join(homedir(), "Library", "Application Support", "Google", "Chrome"), join(ROOT, "connections"), join(ROOT, "browsers", "..", "x"), "/tmp"]) {
@@ -104,7 +106,7 @@ test("the quit goes to one process id, never to a name", () => {
 test.skipIf(!chrome)("signed in after sleep, a restart and a crash of agentnet; no open port; folder 0700", async () => {
   await h.endBrowsers(); rmSync(s.browsersDir(), { recursive: true, force: true }); // another test file can run before this one in the same home
   h.configureBrowsers({ launcher: chromeLauncher, sleepAfterMs: 1500 });
-  const off = h.startArgs(() => [RULES]);
+  offRules = h.startArgs(() => [RULES]);
   s.addBrowser({ name: "main" });
   const b = h.holderOf("main"), profile = join(s.browsersDir(), "main", "profile");
 
@@ -156,7 +158,6 @@ test.skipIf(!chrome)("signed in after sleep, a restart and a crash of agentnet; 
     expect({ signal, signedIn: await signedIn(lease4.cdp) }).toEqual({ signal, signedIn: true });
     await h.endBrowsers();
   }
-  off();
 }, 120_000);
 
 test.skipIf(!chrome)("a Chrome with no control line (the sign-in window of job 3) quits by its process id, with no hard end", async () => {
