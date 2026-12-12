@@ -103,7 +103,6 @@ export function useSchedules(name: () => string, watching: () => boolean, agent:
     },
 
     // ---------- the form ----------
-    /** What each field of the form shows in red now. */
     /** What each field of the form shows in red now. While keys come in "When", only a fault that already shows stays. */
     errors(f: Form): Record<Field, string> {
       const e = errorsOf(f), l = f.left;
