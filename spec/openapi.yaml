@@ -2216,6 +2216,29 @@ paths:
           description: Forbidden (root only)
         "502":
           description: The launcher failed
+  /v1/panel/terminal:
+    post:
+      summary: panel terminal host for new agents (tmux or agentd), or stop agentd (root only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [do]
+              properties:
+                do:
+                  type: string
+                  enum: [tmux, agentd, stop]
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "409":
+          description: agentd still holds an agent
+        "422":
+          description: Another word
   /v1/panel/stop-lines:
     get:
       summary: panel usage stop line per window (root only), with the plan, its windows and any temporary override

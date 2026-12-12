@@ -182,6 +182,8 @@ A failed start of a channel server has a second effect: Claude Code remembers it
 | `agentnet start <name>` | Starts it again in the same conversation. It also brings back an agent whose process died. |
 | `agentnet start <name> --fresh` | Starts a new conversation with the first prompt of the agent. |
 
+Only the owner and the director may use `stop`, `start` and a change with `terminal`. The service decides by the token: it refuses an ordinary agent.
+
 A standing agent, and an agent with its own channel, comes back by itself when its process dies: three times in 10 minutes, then its boss
 gets one message and agentnet tries again later. When the conversation file is missing, the agent starts a new conversation and its boss gets a message.
 

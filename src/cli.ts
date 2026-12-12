@@ -643,7 +643,7 @@ async function main(): Promise<number> {
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
     case "stop": case "start": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
-    case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed() });
+    case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed(), local: tokenFile() === ROOT_TOKEN() });
     case "attach": {
       const s = `agentnet-${rest[0] ?? ""}`, { inAgentd } = await import("./agentd/host");
       if (!rest[0] || rest[0].startsWith("-")) { console.error("usage: agentnet attach <name>"); return 2; }

@@ -15,6 +15,7 @@ import { sent } from "./feed";
 import { guardProtected } from "./roles";
 import { cutTurn } from "./ownerPlugin";
 import { mcpSwitch, mcpView } from "./mcpControl";
+import { terminalDo, WORDS } from "../agentd/host";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "./pluginInstall";
 import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
@@ -140,6 +141,13 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), `agentnet.${b.state === "stopped" ? "stop" : "start"}`, name, "ok", c.get("trace"));
     return c.json({ agent: name, state: b.state }, b.state === "stopped" ? 200 : 202);
+  });
+  api.post("/agentnet/terminal", async (c) => { // the host for new agents, or the stop of agentd
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { do?: unknown }, word = WORDS.find((w) => w === b.do);
+    if (!word) return problem(c, 422, "Can't do that", `do is one of ${WORDS.join(", ")}`);
+    const r = await terminalDo(word); if (!r.ok) return problem(c, 409, "Can't do that", r.detail);
+    audit(c.get("actor"), "agentnet.terminal", word, "ok", c.get("trace"));
+    return c.json({ detail: r.detail });
   });
 }
 export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {

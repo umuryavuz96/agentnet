@@ -17,10 +17,9 @@ test("stop and start send what is wanted, and say what happens", async () => {
   expect((await cli(["start", "a-1"])).out).toContain("same conversation"); expect(s.calls.at(-1)).toMatchObject({ body: { state: "running" } });
   expect((await cli(["start", "a-1", "--fresh", "--force"])).out).toContain("new conversation"); expect(s.calls.at(-1)).toMatchObject({ body: { state: "running", fresh: true, force: true } });
 });
-test("a refusal is an error; no name, or an agent that asks, is refused here", async () => {
+test("a refusal is an error, and so is no name", async () => {
   const no = await cli(["stop", "busy"]); expect(no.code).toBe(1); expect(no.err).toContain("in a turn"); expect(no.err).toContain("--force");
   expect((await cli(["stop"])).code).toBe(2); expect((await cli(["start", "--fresh"])).code).toBe(2); expect((await cli(["stop", "a-1", "--fresh"])).code).toBe(2);
-  const n = s.calls.length, agent = await cli(["stop", "a-1"], { AGENTNET_TOKEN_FILE: "/h/t" }); expect(agent.code).toBe(1); expect(agent.err).toContain("owner or the director"); expect(s.calls.length).toBe(n);
 });
 test("status and doctor read the agents with the token, and show a channel", async () => {
   const row = { name: "bot-1", life: "live", state: "idle", doing: "waits", channel: { id: "server:stub", server: "stub", state: "down", poller: null, token: true, plugin: "failed" } };

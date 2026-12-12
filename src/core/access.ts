@@ -80,7 +80,7 @@ export const requireAuth = (agentOwned: (path: string) => boolean): MiddlewareHa
   const k = panelCred(c);
   if (!k) return problem(c, 401, "Unauthorized", "agentnet: sign in (run `agentnet login`) or send a token");
   if (k === "session" && isWriteMethod(c.req.method) && !sameOrigin(c)) return problem(c, 403, "Forbidden", "cross-site write refused");
-  if (k === "agent" && isWriteMethod(c.req.method)) return problem(c, 403, "Forbidden", "agent tokens are read-only on panel routes");
+  if (k === "agent" && isWriteMethod(c.req.method)) return problem(c, 403, "Forbidden", "only the owner or the director may do this: an agent token is read-only here");
   c.set("auth", k);
   await next();
 };
