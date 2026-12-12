@@ -15,7 +15,7 @@ import type { Readable, Writable } from "node:stream";
 import { logEvent } from "../../core/logger";
 import { CONTROL_SWITCHES, pipeCdp, SAVED_TABS } from "./chrome";
 import { kindLauncher, sleepIdle } from "./holder";
-import { browsersDir, getBrowser } from "./store";
+import { browsersDir, getBrowser, QUIET } from "./store";
 import { BrowserError, type Launched, type Launcher, type Screen } from "./types";
 import { keyParams, type OwnerEvent } from "./watch";
 import { openWayOut } from "./wayout";
@@ -205,6 +205,12 @@ export async function roomForBox(browser: string, tag = ""): Promise<void> {
   if (mb < BOX_NEEDS_MB) throw new BrowserError(`not enough memory in the container service for a browser: ${mb} MB free, it needs about ${BOX_NEEDS_MB} MB`, 503);
 }
 
+/** Chrome's own questions are off in a new profile, as in a window's (store.ts quietFolder). A profile that Chrome used keeps its own. */
+async function quietVolume(volume: string, tag: string): Promise<void> {
+  await docker(["run", "--rm", "--network", "none", "--memory", "32m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "-v", `${volume}:/profile`, "-e", `QUIET=${JSON.stringify(QUIET)}`,
+    "--entrypoint", "sh", tag, "-c", 'f=/profile/Default/Preferences; [ -e "$f" ] || { umask 077; mkdir -p /profile/Default && printf %s "$QUIET" > "$f"; }']);
+}
+
 /** A start of a box. The profile is the browser's own volume, or for agentnet's empty check folder (no browser.json) an empty folder in the
  *  box's memory. `open`: a sign-in or agentnet's own check: the way out passes every public host, for this run only. Else the way out of the
  *  agents' list (`--proxy-server` in `args`), else no network at all. */
@@ -226,6 +232,7 @@ export const boxLauncher: Launcher = {
     const to = way ?? (listPort ? { port: listPort } : null);
 
     if (volume) await docker(["volume", "create", "--label", "agentnet.browser=box", volume]); // the same volume again when it exists
+    if (volume) await quietVolume(volume, tag);
     const cid = join(dirname(profile), `.box-${randomBytes(6).toString("hex")}.cid`);
     const p = spawn(cfg.docker, ["run", "-i", "--rm", "--init", "--cidfile", cid, "--network", "none", "--memory", cfg.memory, "--memory-swap", cfg.memory,
       "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${join(DIR, "seccomp.json")}`, "--read-only", "--tmpfs", "/tmp:size=256m",
