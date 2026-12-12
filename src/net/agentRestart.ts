@@ -11,6 +11,7 @@ import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { outOfBundle } from "../core/pluginDir";
 import { clearActivity } from "./activity";
+import { startFromDef } from "./agentStart";
 import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
@@ -157,9 +158,11 @@ export async function startSession(o: { id: string; name: string; session: strin
     const channel = channelOf(byName(name)?.channel), taken = await channelTaken(name, d); if (taken) return lost(taken);
     const dir = join(ROOT, "run", "restart"), script = join(dir, `${name}-${d.now()}.sh`);
     mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
-    const was = channel ? withChannelEnv(channel, o.launch.env) : o.launch.env;
+    const built = startFromDef(byName(name), o.launch), launch = built?.launch ?? o.launch; // an agent with a setup of its own: its folder is made again (agentStart.ts)
+    if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
+    const was = channel && !built ? withChannelEnv(channel, launch.env) : launch.env;
     const env = was.AGENTNET_MOD ? { ...was, AGENTNET_MOD: outOfBundle(was.AGENTNET_MOD) } : was; // the manual is read from there
-    writeFileSync(script, startScript(withStatusLine(resumeArgv(o.launch.argv, o.conversation, o.model, o.prompt, get(id)?.effort), claudeConfigDir(env)), env), { mode: 0o600 });
+    writeFileSync(script, startScript(withStatusLine(resumeArgv(launch.argv, o.conversation, o.model, o.prompt, get(id)?.effort), claudeConfigDir(env)), env), { mode: 0o600 });
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
     const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", o.launch.cwd, "sh", "-c", command,

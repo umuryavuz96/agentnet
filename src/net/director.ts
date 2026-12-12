@@ -17,7 +17,8 @@ import { db } from "../core/db";
 import { ownsRow } from "./owns";
 import { markSession } from "./sweep";
 import { audit, logEvent } from "../core/logger";
-import { directorLauncher, launcherCommand, restartRoot, restarting, restartState } from "./rootRestart";
+import { directorFromDef, type Remade } from "./agentStart";
+import { directorLauncher, launcherCommand, scriptCommand, tellLastGood, restartRoot, restarting, restartState } from "./rootRestart";
 import { all, flush, forgetByName, get, live } from "./store";
 import { retireAgent, type AgentRow } from "./routes";
 import { director, directorRow, DIRECTOR_NAME, isDirector } from "./roles";
@@ -50,7 +51,7 @@ export const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** How the director session starts. clean: own home, the project attached with --add-dir. adopt: runs in the workspace, its instructions stay, agentnet precedence is appended.
  *  scan: adopt's folder, read-only phase (the plugin gate reads the env). No mode = the plain legacy command, no soul. */
 export type DirectorMode = "clean" | "adopt" | "scan";
-export interface CommandOpts { mode?: DirectorMode; repo?: string; port?: number; host?: string; resume?: string; promptFile?: string; home?: string; roots?: string[]; rootToken?: string }
+export interface CommandOpts { mode?: DirectorMode; repo?: string; port?: number; host?: string; resume?: string; promptFile?: string; home?: string; roots?: string[]; rootToken?: string; args?: string[] }
 
 /** First message of the scan session: an interactive claude waits at an empty prompt otherwise (D8). It is the last argument, after every flag, because --add-dir style flags are variadic and would swallow it.
  *  --setting-sources user: the workspace's project and local settings (hooks, MCP approvals) never load, so claude has nothing to ask or to write into the workspace (D6, D9). --strict-mcp-config: project .mcp.json servers are ignored. */
@@ -59,13 +60,13 @@ export const SCAN_PROMPT = autoPrompt("scan", "Begin the scan.");
 /** The command that makes a Claude Code session the director: join as "root", then start claude with the plugin.
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port. */
 export function directorCommand(dir: string, o: CommandOpts = {}): string {
-  const { mode, repo = REPO, port = PORT, host = HOST, resume, promptFile, home = join(ROOT, "director"), roots, rootToken = join(ROOT, "run", "root.token") } = o;
+  const { mode, repo = REPO, port = PORT, host = HOST, resume, promptFile, home = join(ROOT, "director"), roots, rootToken = join(ROOT, "run", "root.token"), args = [] } = o;
   // The join must carry run/root.token: without it /spawn answers 401 and the pane dies (the Resume / Start fresh buttons did nothing, owner msg 8154).
   const mod = pluginDir(repo), url = (mod === join(repo, "plugin") ? "" : `AGENTNET_MOD_DIR=${sq(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${sq(rootToken)} ` + `AGENTNET_URL=${sq(`http://${host}:${port}/api/v1/agentnet`)} `;
   // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
   const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${sq(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${sq(p)})" && [ -n "$AGENTNET_MOD" ]`;
   // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.
-  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${sq(launchSettings())}${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
+  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${sq(launchSettings())}${args.map((a) => ` ${sq(a)}`).join("")}${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
   if (mode === "clean") return `cd ${sq(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}${dir !== home ? ` --add-dir ${sq(dir)}` : ""}`;
   if (mode === "scan") return `cd ${sq(dir)} && export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS=${sq((roots?.length ? roots : [dir]).join(":"))} && ${join_(dir, `${SCAN_AGENT} ${sq(SCAN_JOB)}`)} && ${tail} --setting-sources user --strict-mcp-config -n scan ${sq(SCAN_PROMPT)}`;
   return `cd ${sq(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}`;
@@ -160,7 +161,7 @@ function directorAuthDir(): { dir: string; env: string; file: string } | null {
 }
 const askClaude = (): Promise<SignIn> => checkSignIn(authCommand());
 /** AGENTNET_AUTH_CHECK=0 switches the check off (the test preload sets it: tests never ask the real Claude Code). */
-const authCheckOff = () => process.env.AGENTNET_AUTH_CHECK === "0";
+export const authCheckOff = () => process.env.AGENTNET_AUTH_CHECK === "0";
 export const refreshDirectorAuth = async (): Promise<SignIn | null> => (authCheckOff() ? lastSignIn() : refreshSignIn(askClaude));
 /** Called once when the server listens: check now, then every 60 s while not signed in and every 5 min after. */
 export const startAuthWatch = (): void => { if (!authCheckOff()) startSignInWatch(askClaude); };
@@ -212,7 +213,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   if (!t.claude) return { ok: false, code: "no-claude", detail: "Claude Code (claude) is not installed. Install it, then copy the command." };
   if (opts.mode === "adopt" || opts.mode === "scan") return { ok: false, code: "failed", detail: "Adopt is switched off. The director always runs in its own folder." };
   void rawDir; // the folder is not a choice: the director runs in its home (connect a repo to work on it)
-  const d = { dir: ensureDirectorHome(opts.root ?? ROOT) };
+  let d = { dir: ensureDirectorHome(opts.root ?? ROOT) };
   const SES = SESSION;
   const auth = lastSignIn(); // the routes ask claude again right before they call this
   if (auth?.signedIn === false) { const detail = auth.error ?? NOT_SIGNED_IN; markLaunch(SES, Date.now(), detail); return { ok: false, code: "not-signed-in", detail }; }
@@ -220,30 +221,34 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   const root = opts.root ?? ROOT;
   const launcher = opts.mode ? null : directorLauncher(root); // the setup modes need their own flags
   const mode: DirectorMode | undefined = opts.mode ?? (launcher ? undefined : "clean");
+  let own: Remade | null; try { own = directorFromDef(); } catch (e) { const detail = `The setup of the director cannot be used: ${(e as Error).message}`; markLaunch(SES, Date.now(), detail); return { ok: false, code: "failed", detail }; }
+  if (own) d = { dir: own.work };
   let resume: string | undefined, why: string | undefined;
   if (opts.resume) {
     if (!SESSION_ID.test(opts.resume)) why = "The last session id is not valid.";
-    else if (!(opts.hasTranscript ?? ((dir, id) => ensureTranscript(dir, id, launcher ? null : undefined)))(d.dir, opts.resume)) why = "The last conversation file was not found.";
+    else if (!(opts.hasTranscript ?? ((dir, id) => ensureTranscript(dir, id, own?.dir ?? (launcher ? null : undefined))))(d.dir, opts.resume)) why = "The last conversation file was not found.";
     else resume = opts.resume;
   }
   let cmd: string, cwd = d.dir;
-  if (launcher) cmd = launcherCommand(launcher, [...(resume ? ["--resume", resume] : []), "--settings", launchSettings()]);
+  const script = join(opts.root ?? ROOT, "director", "handoff", "start.sh"), rest = [...(resume ? ["--resume", resume] : []), "--settings", launchSettings()];
+  if (launcher) cmd = own ? scriptCommand(script, [launcher, ...own.args, ...rest], own.env) : launcherCommand(launcher, rest);
   else {
     const promptFile = writeDirectorPrompt({ mode: "clean", workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
-    cmd = directorCommand(d.dir, { mode: "clean", resume, promptFile, home: d.dir });
+    cmd = directorCommand(d.dir, { mode: "clean", resume, promptFile, home: d.dir, args: own?.args });
+    if (own) cmd = scriptCommand(script, ["/bin/sh", "-c", cmd], own.env);
   }
   if (process.env.AGENTNET_NO_DIRECTOR_START) return { ok: true, session: SES, attach: attachCommand(SES) }; // scratch and screenshot runs: validate, write the prompt, never spawn
   clearDeath(SES);
   // Claude Code asks "do you trust this folder" once per folder. Answer it ahead of time for the folder we start in (merge, with a backup); the pane watcher is the fallback.
   const trusted = [...new Set([cwd, d.dir])];
-  if (!launcher && directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
+  if (!own && !launcher && directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
     try {
       const p = prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
       if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
       // clean mode runs in the director's home and attaches the picked folder with --add-dir: that folder is trusted too, or the first start stops at Claude Code's trust question
       if (d.dir !== cwd) { const tr = preAnswerProject(d.dir, { file: join(p.dir, ".claude.json"), backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
     } catch (e) { logEvent("warn", "director config dir not prepared", { error: (e as Error).message }); }
-  } else {
+  } else if (!own) {
     const tr = acceptTrust(trusted); // the start folder and the picked one; no account or no complete base: ~/.claude as before (removed at step 6)
     if (tr.error) logEvent("warn", "trust not pre-accepted", { error: tr.error });
   }
@@ -253,6 +258,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   const row = SES === SESSION ? directorRow<{ id: string; token_file: string | null }>() : null; // no row yet (first start): the boot mark covers it
   if (row && ownsRow(row.id)) markSession(SES, row.token_file!, opts.tmux ?? realTmux);
   markLaunch(SES, Date.now(), undefined, trusted);
+  tellLastGood(own?.missing ?? []);
   logEvent("info", "director started", { session: SES, dir: d.dir, mode: mode ?? "plain", resumed: !!resume });
   return { ok: true, session: SES, attach: attachCommand(SES), ...(opts.resume ? { resumed: !!resume, ...(why ? { why } : {}) } : {}) };
 }

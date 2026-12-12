@@ -144,7 +144,7 @@ describe("routes", () => {
     sent.add("ctl-agent", "queued", "stop-1"); sessions.clear(); // no tmux session needed
     const r = await req("POST", "/stop"); expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ stopped: true, wasWorking: true });
-    expect(op.ownerTakeCut("ctl-agent")).toBe("t9");
+    expect(op.cutEndsCommands("ctl-agent")).toBe(true); expect(op.ownerTakeCut("ctl-agent")).toBe("t9");
     expect(keys.filter((k) => k[0] === "send-keys")).toEqual([]);
     expect(sent.pending("ctl-agent").find((e) => e.nonce === "stop-1")!.failed).toBeUndefined();
     expect(inbox(aid("lead-1")).at(-1)!.subject).toBe("admin: interrupt ctl-agent");

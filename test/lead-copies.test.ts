@@ -107,6 +107,7 @@ describe("copy spawn", () => {
     expect(a.slice(0, 2)).toEqual(["x-1", "--no-wait"]);
     for (const [f, v] of [["--goal-id", "G7"], ["--lead-type", "web-lead"], ["--copy-of", "x"], ["--edits-code", "no"], ["--product", "/r"], ["--job", "j"]]) expect(a[a.indexOf(f!) + 1]).toBe(v!);
     expect(a).toContain("--lead");
+    expect(launchArgs({ name: "y-1", add_mcp: "cronitor", add_skill: "motion", shared: "why" })).toEqual(["y-1", "--no-wait", "--add-mcp", "cronitor", "--add-skill", "motion", "--shared", "why"]);
     expect(launchArgs({ name: "y-1", goal_id: 9 })).toContain("G9");
     expect(launchArgs({ name: "y-1" })).not.toContain("--lead");
   });

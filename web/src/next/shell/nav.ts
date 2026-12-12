@@ -5,17 +5,17 @@ import type { IconName } from "../../ui/icons";
 export const GROUPS: readonly { title: string; pages: readonly Page[] }[] = [
   { title: "Network", pages: ["reviews", "agents", "activity", "search"] },
   { title: "Insights", pages: ["usage", "scores", "trails", "lines", "evals"] },
-  { title: "Setup", pages: ["hooks", "routing", "brains", "library"] },
+  { title: "Setup", pages: ["hooks", "routing", "brains", "library", "connections"] },
 ];
 
 export const TITLE: Record<Page, string> = {
   agents: "Agents", reviews: "Reviews", works: "Works", usage: "Usage", scores: "Scores", trails: "Trails", lines: "Lines", search: "Search",
-  activity: "Activity", hooks: "Hooks", routing: "Routing", brains: "Brains", library: "Library", evals: "Evals", settings: "Settings", commit: "Commit",
+  activity: "Activity", hooks: "Hooks", routing: "Routing", brains: "Brains", library: "Library", connections: "Connections", evals: "Evals", settings: "Settings", commit: "Commit",
 };
 
 export const ICON: Record<Page, IconName> = {
   agents: "network", reviews: "git-pull-request", works: "clipboard-list", usage: "chart-line", scores: "gauge", trails: "history", lines: "layers", search: "search",
-  activity: "activity", hooks: "zap", routing: "sliders", brains: "cpu", library: "library", evals: "flask", settings: "settings-2", commit: "git-commit-horizontal",
+  activity: "activity", hooks: "zap", routing: "sliders", brains: "cpu", library: "library", connections: "plug", evals: "flask", settings: "settings-2", commit: "git-commit-horizontal",
 };
 
 /** The figures the sidebar shows (Sidebar.swift SideFigures). null = not known yet. */

@@ -6,13 +6,13 @@
 //  3. A live director that runs outside $AGENTNET_HOME/director is never stopped by the step. A notice offers a button for it.
 //  4. One notice lists what the step changed. It shows only when something changed.
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Hono } from "hono";
 import { ROOT, VERSION } from "../core/config";
 import { logEvent, audit } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { baseDir } from "./agent-config";
-import { brainsDir } from "./brains";
+import { userBrainFile } from "./brains";
 import { ensureLocation, locationBrainsDir as locationBrainsDirOf } from "./locations";
 import { directorPid } from "./paneOf";
 import { restartRoot } from "./rootRestart";
@@ -38,11 +38,11 @@ function steps(write: boolean, today = new Date().toISOString().slice(0, 10)): s
   const changes: string[] = [];
   for (const e of wsCatalog()) {
     const name = e.id.slice(3), where = e.project && e.project.startsWith("/") ? e.project : null;
-    const f = join(where ? locationBrainsDirOf(where) : brainsDir(), `${name}.md`);
+    const f = where ? join(locationBrainsDirOf(where), `${name}.md`) : userBrainFile(name);
     if (!AGENT_NAME.test(name) || existsSync(f)) continue;
     const p = wsPersona(e.id); if (!p) continue;
     if (write) {
-      mkdirSync(where ? ensureLocation(where) : brainsDir(), { recursive: true });
+      mkdirSync(where ? ensureLocation(where) : dirname(f), { recursive: true });
       const fm = ["---", `name: ${name}`, `description: ${q(e.description)}`, "version: 1", "changelog:", `  - {v: 1, date: ${today}, source: ${q(`workspace soul ${e.id}`)}, change: "made from the workspace soul at the update"}`, `source: ${q(e.source)}`, "reads: []", "skills: []", "---"].join("\n");
       writeFileSync(f, `${fm}\n${p.body.replace(/^---\n[\s\S]*?\n---\n?/, "").trim()}\n`, { flag: "wx" });
     }

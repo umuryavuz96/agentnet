@@ -15,7 +15,9 @@ import { markLaunch } from "./launch";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
 import { goalsView } from "./ownerAsks";
 import { ownsRow, ownsSession } from "./owns";
-import { directorRow } from "./roles";
+import { swapEnvArgs } from "./agent-config";
+import { directorFromDef, type Remade } from "./agentStart";
+import { directorName, directorRow } from "./roles";
 import { markSession } from "./sweep";
 import { enqueueMessage, PANEL, resolveTo } from "./routes";
 import { flush, live } from "./store";
@@ -84,11 +86,20 @@ export function readProc(pid: number): Proc | null {
 }
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** How the owner wants the director started: config/director.json under the agentnet home. */
+export const directorConfig = (root = ROOT): { launcher?: unknown; def?: unknown; env_file?: unknown } => { try { return JSON.parse(readFileSync(join(root, "config", "director.json"), "utf8")) ?? {}; } catch { return {}; } };
+/** Run `argv` with these variables only. They go through the script, never through the command that ps shows. */
+export function scriptCommand(file: string, argv: string[], env: Record<string, string>): string {
+  writeFileSync(file, startScript(argv, env), { mode: 0o600 }); return `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh ${q(file)}`;
+}
+/** Its setup cannot be used now, so it runs on its last good one (agentStart.ts): it is told, as a boss is for an agent. */
+export function tellLastGood(missing: string[]) {
+  const to = missing.length ? resolveTo(directorName()) : null; if (to) enqueueMessage(PANEL, to, `You run on your last good setup, because the one in config/director.json cannot be used now: ${missing.join(", ")}`, "info", null, "Your setup cannot be used");
+}
 /** The owner's own start command for the director: `{"launcher": "/path"}` (or ~/path) in config/director.json under the
  *  agentnet home. It must pass its arguments on to claude, after its own flags. Null when there is none, or it is not a file. */
 export function directorLauncher(root = ROOT): string | null {
-  let raw: unknown;
-  try { raw = (JSON.parse(readFileSync(join(root, "config", "director.json"), "utf8")) as { launcher?: unknown }).launcher; } catch { return null; }
+  const raw = directorConfig(root).launcher;
   if (typeof raw !== "string") return null;
   const p = raw.startsWith("~/") ? homedir() + raw.slice(1) : raw;
   try { if (isAbsolute(p) && statSync(p).isFile()) return p; } catch { /* missing */ }
@@ -140,9 +151,11 @@ export interface RestartDeps {
   ask: (file: string) => boolean;
   sleep: (ms: number) => Promise<unknown>; now: () => number; force: (pid: number) => void;
   launcher: () => string | null;
+  /** The setup it starts from, made new; null for none. Throws when it cannot be used. */
+  setup: (env: Record<string, string>) => Remade | null;
 }
 const real: RestartDeps = {
-  tmux: realTmux, pid: directorPid, ppid: (p) => parentOf(p), proc: readProc, cwd: (p) => cwdOf(p), ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(),
+  tmux: realTmux, pid: directorPid, ppid: (p) => parentOf(p), proc: readProc, cwd: (p) => cwdOf(p), ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(), setup: (env) => directorFromDef(env),
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
@@ -192,6 +205,8 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
     const wrote = size() > 0 ? "root" : "agentnet";
     if (wrote === "agentnet") writeFileSync(handoff, fallbackHandoff(d.now()), { mode: 0o600 });
 
+    let own: Remade | null; try { own = d.setup(proc?.env ?? (process.env as Record<string, string>)); } catch (e) { return end({ state: "failed", wrote, detail: `The setup of the director cannot be used: ${(e as Error).message}. Nothing was stopped.` }); }
+
     // 2. stop: only if the same director still sits in the same session
     cur = { ...cur, state: "stopping", wrote };
     // The registry may lose the director's row while it writes (pid reads null): that is not a second director. Only a
@@ -206,20 +221,20 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
     cur = { ...cur, state: "starting" };
     const prompt = handoffPrompt(handoff), script = join(dir, `start-${stamp}.sh`);
     let command: string;
-    if (launcher) command = launcherCommand(launcher, launcherArgs(proc?.argv ?? [], prompt));
+    if (launcher) { const rest = launcherArgs(proc?.argv ?? [], prompt); command = own ? scriptCommand(script, [launcher, ...own.args, ...rest], own.env) : launcherCommand(launcher, rest); }
     else {
-      writeFileSync(script, startScript(withStatusLine(freshArgv(proc!.argv, prompt), claudeConfigDir(proc!.env)), proc!.env), { mode: 0o600 });
-      command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh ${q(script)}`;
+      const argv = freshArgv(proc!.argv, prompt), env = own?.env ?? proc!.env;
+      command = scriptCommand(script, withStatusLine(own ? swapEnvArgs(argv, argvHead(argv), own.last, own.args) : argv, claudeConfigDir(env)), env);
     }
     clearDeath(session);
     // A folder the director never ran in (the move to its own folder) stops at Claude Code's trust question: answer it ahead, in the config dir the old process used, as a normal start does
-    const tr = preAnswerProject(cwd, { file: claudeJsonPath(proc?.env ?? process.env), backupDir: join(ROOT, "backups") });
+    const at = own?.work ?? cwd, tr = preAnswerProject(at, { file: claudeJsonPath(own?.env ?? proc?.env ?? process.env), backupDir: join(ROOT, "backups") });
     if (tr.error) logEvent("warn", "restart folder not pre-trusted", { error: tr.error });
-    const r = d.tmux.run(["new-session", "-d", "-s", session, "-x", "220", "-y", "55", "-c", cwd, "sh", "-c", command, ";", "set-option", "-t", `=${session}:`, "remain-on-exit", "on"]);
+    const r = d.tmux.run(["new-session", "-d", "-s", session, "-x", "220", "-y", "55", "-c", at, "sh", "-c", command, ";", "set-option", "-t", `=${session}:`, "remain-on-exit", "on"]);
     const drop = () => { try { unlinkSync(script); } catch { /* none, or it removed itself */ } };
     if (r.code !== 0) { drop(); return end({ state: "failed", detail: `tmux could not start the session. Start the director again; the handoff is in ${handoff}.` }); }
     markSession(session, row.token_file!, d.tmux); // ownsRow above: the row has a token file of this home
-    markLaunch(session, d.now(), undefined, [cwd]); // the pane watcher may answer the trust question of this folder
+    markLaunch(session, d.now(), undefined, [at]); // the pane watcher may answer the trust question of this folder
     await d.sleep(SETTLE_MS);
     // "0 …" is a live pane; a session that is already gone answers with empty fields
     if (!d.tmux.run(["display-message", "-p", "-t", `=${session}:`, "#{pane_dead} #{pane_dead_status}"]).out.startsWith("0")) {
@@ -229,6 +244,7 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
       markLaunch(session, d.now(), out || "The director exited at once.");
       return end({ state: "failed", detail: `The new director exited at once: ${out || "no output"}. The handoff is in ${handoff}.` });
     }
+    tellLastGood(own?.missing ?? []);
     return end({ state: "done" });
   };
   const done = run().catch((e) => end({ state: "failed", detail: (e as Error).message }));

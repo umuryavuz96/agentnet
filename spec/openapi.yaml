@@ -19,6 +19,7 @@ paths:
                 properties:
                   name: { type: string, const: agentnet }
                   version: { type: string }
+                  held: { type: string, description: Why no agent starts by itself here (a copied or moved data folder). Not there when nothing is held. }
   /v1/agent/hello:
     post:
       summary: agent hello
@@ -864,6 +865,18 @@ paths:
           description: OK
     post:
       summary: panel agents {name} mcp (switch one server on or off for this session)
+      responses:
+        "200":
+          description: OK
+  /v1/panel/agents/{name}/loaded:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: panel agents {name} loaded (what the agent has loaded, where each thing comes from, and its folders)
       responses:
         "200":
           description: OK
@@ -2271,6 +2284,112 @@ paths:
           description: Bad value
         "403":
           description: Forbidden (root only)
+  /v1/panel/packs:
+    get:
+      summary: panel installed team packs (docs/plans/team-packs-2026-12-12.md)
+      responses:
+        "200":
+          description: packs, each with what it brings and needs, missing (needs that are not on this machine) and changed
+    post:
+      summary: panel install a pack that was checked before (body source, digest, hooks); the owner only, no agent
+      responses:
+        "201":
+          description: pack
+        "403":
+          description: An agent asked; the owner has to
+        "409":
+          description: The pack is not the one that was checked, or it is installed already
+        "422":
+          description: The pack is refused; faults says why, one line for each
+  /v1/panel/packs/check:
+    post:
+      summary: panel read a pack and install nothing (body source, a git address or a folder)
+      responses:
+        "200":
+          description: pack (with brings, needs and digest), missing, and installed (the version that is here, or null)
+        "422":
+          description: The pack is refused; faults says why, one line for each
+  /v1/panel/packs/find:
+    get:
+      summary: panel packs that fit a task or an area, installed or not, best first
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: packs (card, score and why) and errors (a repository of the list that cannot be read)
+  /v1/panel/packs/refresh:
+    post:
+      summary: panel read the list of pack repositories again
+      responses:
+        "200":
+          description: read and errors
+  /v1/panel/packs/{name}:
+    delete:
+      summary: panel remove an installed pack; the owner only, no agent
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: removed
+        "404":
+          description: No such pack
+        "409":
+          description: A flow of the pack runs
+  /v1/panel/flows:
+    get:
+      summary: panel runs of flows, newest first
+      responses:
+        "200":
+          description: runs
+    post:
+      summary: panel start a flow of an installed pack (body pack, flow, task, project, goal_id)
+      responses:
+        "201":
+          description: run
+        "404":
+          description: No such pack or flow
+        "409":
+          description: The pack changed after the install, or something it needs is missing
+        "422":
+          description: A wrong field
+  /v1/panel/flows/{id}:
+    get:
+      summary: panel one run with its steps
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: run and steps
+        "404":
+          description: No such run
+  /v1/panel/flows/{id}/stop:
+    post:
+      summary: panel stop a run; no further step starts, and the agent that works now goes on
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: run
+        "404":
+          description: No such run
+        "409":
+          description: The run is over
   /v1/panel/evals:
     get:
       summary: panel evals
@@ -2875,6 +2994,166 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/connections:
+    get:
+      summary: panel connections (state, rights, tools, who uses them) and the services to sign in to, never a secret; owner only
+      responses:
+        "200":
+          description: "{connections: ConnectionView[], services: Service[]} (src/net/connections/types.ts)"
+        "403":
+          description: An agent token
+    post:
+      summary: panel add a connection; its state is new until the sign-in; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service, name, rights]
+              properties:
+                service:
+                  type: string
+                name:
+                  type: string
+                  pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+                rights:
+                  type: string
+                  enum: [read, all]
+      responses:
+        "201":
+          description: "{connection}"
+        "403":
+          description: An agent token
+        "409":
+          description: The name is taken
+        "422":
+          description: Bad name, service or rights
+  /v1/panel/connections/{name}:
+    delete:
+      summary: panel end the sign-in at the service and delete the connection; owner only
+      responses:
+        "200":
+          description: "{removed}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection
+  /v1/panel/connections/{name}/sign-in:
+    post:
+      summary: panel start or repeat a sign-in; owner only
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client:
+                  type: object
+                  description: the owner's own client, for a service that gives none; kept, never answered
+                  required: [id]
+                  properties:
+                    id:
+                      type: string
+                    secret:
+                      type: string
+      responses:
+        "200":
+          description: "{url} the service's page to open, or {needsClient: true}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection
+        "422":
+          description: Bad client
+        "502":
+          description: The service does not answer as it should
+  /v1/panel/connections/finish:
+    post:
+      summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address]
+              properties:
+                address:
+                  type: string
+      responses:
+        "200":
+          description: "{connection}"
+        "403":
+          description: An agent token
+        "422":
+          description: No address, or not one of a started sign-in
+        "502":
+          description: The service does not answer as it should
+  /v1/panel/browsers:
+    get:
+      summary: panel the agents' browsers (state, agents, when they sleep), never their folder; owner only
+      responses:
+        "200":
+          description: "{browsers: BrowserView[]} (src/net/browser/types.ts)"
+        "403":
+          description: An agent token
+    post:
+      summary: panel add a browser, asleep, with its own Chrome folder (0700); owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+      responses:
+        "201":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "409":
+          description: The name is taken
+        "422":
+          description: Bad name
+  /v1/panel/browsers/{name}:
+    delete:
+      summary: panel quit the browser by its process id and delete its folder with the sign-in; owner only
+      responses:
+        "200":
+          description: "{removed}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
+  /v1/panel/browsers/{name}/wake:
+    post:
+      summary: panel start the browser through a pipe, no port; with no agent it sleeps after 10 minutes; owner only
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
+        "501":
+          description: No Chrome on this computer (AGENTNET_CHROME names one)
+        "502":
+          description: Chrome did not answer on its control line
+  /v1/panel/browsers/{name}/sleep:
+    post:
+      summary: panel quit the browser now by its process id; the sign-in stays in its folder; owner only
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address

@@ -10,7 +10,7 @@ const put = (dir: string, name: string, body: string, v = 1) => { mkdirSync(dir,
 const index = (dir: string, j: unknown) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "index.json"), JSON.stringify(j)); };
 const lib = async () => await import("../src/net/brains");
 
-const KEYS = ["AGENTNET_LOCATIONS_DIR", "AGENTNET_BRAINS_DIR", "AGENTNET_SHIPPED_BRAINS_DIR"];
+const KEYS = ["AGENTNET_AGENTS_DIR", "AGENTNET_LOCATIONS_DIR", "AGENTNET_BRAINS_DIR", "AGENTNET_SHIPPED_BRAINS_DIR"];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 beforeEach(() => {
@@ -37,10 +37,27 @@ test("same name: user beats shipped, and the list shows the source and what it h
   expect([rows.mine!.source, rows.base!.source]).toEqual(["user", "shipped"]);
 });
 
+test("a type's folder comes first: its brain.md, with the skills of the setup.json beside it; a folder without a brain changes nothing", async () => {
+  const agents = join(dirs.user, "agents"), type = (n: string, setup: unknown, body?: string) => { const d = join(agents, "types", n); mkdirSync(d, { recursive: true }); writeFileSync(join(d, "setup.json"), JSON.stringify(setup)); if (body) writeFileSync(join(d, "brain.md"), `---\nversion: 2\n---\n${body}\n`); };
+  process.env.AGENTNET_AGENTS_DIR = agents; put(dirs.user, "moved", "OLD"); put(dirs.user, "stays", "STAYS"); put(dirs.shipped, "moved", "SHIPPED"); type("moved", { skills: ["tdd", "brand"] }, "NEW"); type("stays", {}); type("bot", {});
+  const { loadBrain, listBrains, userBrains } = await lib(), b = loadBrain("moved");
+  expect(b.id).toBe("moved@v2"); expect(b.text).toContain("NEW"); expect(b.text).toContain("Load these skills with the Skill tool before the work they cover: tdd, brand."); expect(loadBrain("stays").text).toContain("STAYS");
+  expect(listBrains().brains.map((x) => [x.name, x.source, x.shadows, x.skills])).toEqual([["moved", "user", ["shipped"], ["tdd", "brand"]], ["stays", "user", [], []]]);
+  expect(userBrains()).toEqual([{ name: "moved", file: join(agents, "types", "moved", "brain.md") }, { name: "stays", file: join(dirs.user, "stays.md") }]); expect(userBrains(dirs.user)[0]!.file).toBe(join(dirs.user, "moved.md"));
+});
+
 test("user wins over shipped", async () => {
   put(dirs.user, "same", "USER"); put(dirs.shipped, "same", "SHIPPED");
   const { loadBrain } = await lib();
   expect(loadBrain("same").text).toContain("USER");
+});
+
+test("a type that has the role's own name is that role's brain, whatever the index says for one of its words", async () => {
+  const { pickBrain } = await lib(), agents = join(root, "agents-own"); process.env.AGENTNET_AGENTS_DIR = agents;
+  put(dirs.user, "checker", "CHECKER"); writeFileSync(join(dirs.user, "index.json"), JSON.stringify({ roles: { reviewer: "checker" }, default: "checker" }));
+  expect(pickBrain("pr-reviewer")?.name).toBe("checker"); // no such type: the index decides, as today
+  mkdirSync(join(agents, "types", "pr-reviewer"), { recursive: true }); writeFileSync(join(agents, "types", "pr-reviewer", "brain.md"), "---\nname: pr-reviewer\nversion: 1\n---\nOWN\n"); writeFileSync(join(agents, "types", "pr-reviewer", "setup.json"), "{}");
+  expect(pickBrain("pr-reviewer")).toMatchObject({ name: "pr-reviewer", text: expect.stringContaining("OWN") }); expect(pickBrain("ui-reviewer")?.name).toBe("checker");
 });
 
 test("index roles merge per key: the user's role and default win, shipped roles fill the rest", async () => {

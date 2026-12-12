@@ -260,7 +260,7 @@ Example: `{"evidence":["check: bun test 12 pass 0 fail"]}`
 
 Add one step to your plan when the scope grew; it runs after the active step.
 
-**Use it when:** Your boss or root asked for more. because is that message id, or "self". A job holds 12 steps at most and 2 of your own.
+**Use it when:** Your boss or root asked for more. because is that message id, or "self". A job holds 12 steps at most, dropped ones not counted, and 2 of your own.
 
 Example: `{"text":"Fix the lint errors","because":"self"}`
 
@@ -282,11 +282,11 @@ Example: `{"doing":"running the full test suite","progress":60}`
 
 ### `job_open` (deferred: load it with ToolSearch)
 
-Boss or root: give one of your live reports a new job when its last job is closed.
+Boss or root: give one of your live reports a new job, or a new brief for the job it has open.
 
 **Use it when:** Your report finished a job and has new scope. New scope is a new job, not more steps on the old one.
 
-The plan comes from steps, else from the `## Steps` section of the brief, else the agent sets it.
+The plan comes from steps, else from the `## Steps` section of the brief, else the agent sets it. On an open job, a brief or steps replace its open steps; its closed steps stay.
 
 Example: `{"agent":"web-dev-1","goal":"the settings page passes the UI gate"}`
 
@@ -439,7 +439,7 @@ Root, or a lead of a team for its own goals: create a new agent and start it. Pi
 
 **Do not:** Run plan_spawn first when unsure where it would land: that changes nothing.
 
-The spawner sets the goal. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types.
+The spawner sets the goal. What the agent may use comes from the setup of its type (types/<type>/setup.json), which follows from its role; add_mcp and add_skill give this one job more from the library, and shared: <reason> keeps the owner's shared setup. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types.
 
 Example: `{"name":"web-dev-1","job":"build the settings page","goal":"the settings page passes the UI gate at 390 and 1920"}`
 

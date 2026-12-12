@@ -23,7 +23,9 @@ watch(() => p.open, async (o) => {
 
 <style scoped>
 .an-sheet-wrap{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:color-mix(in srgb,var(--an-shade) 38%,transparent)}
-.an-sheet{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;width:min(var(--w),calc(100vw - 32px));height:min(var(--h),calc(100dvh - 32px));min-height:0;padding:20px;border-radius:var(--an-radius-sheet);background:var(--an-panel);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 24px 64px color-mix(in srgb,var(--an-shade) 35%,transparent);overflow:hidden;outline:0}
+.an-sheet{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;width:min(var(--w),calc(100vw - 32px));height:min(var(--h),calc(100dvh - 32px));min-height:0;padding:20px;--an-r:var(--an-radius-sheet);--an-inset:20px;border-radius:var(--an-r);background:var(--an-panel);box-shadow:inset 0 0 0 .75px var(--an-ink-12),0 24px 64px color-mix(in srgb,var(--an-shade) 35%,transparent);overflow:hidden;outline:0}
+/* a sheet's footer buttons stand in its bottom corner: they take the sheet's inner radius, not the pill */
+.an-sheet :deep(> :last-child > .an-btn){border-radius:var(--an-r-in)}
 .an-sheet-enter-active,.an-sheet-leave-active{transition:opacity var(--an-dur-pop) var(--an-ease-pop)}
 .an-sheet-enter-active .an-sheet,.an-sheet-leave-active .an-sheet{transition:transform var(--an-dur-pop) var(--an-ease-pop)}
 .an-sheet-enter-from,.an-sheet-leave-to{opacity:0}

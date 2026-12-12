@@ -3,9 +3,10 @@
 // state, and posts the servers as they stand to POST /mcp. Nothing writes an MCP or settings file, and a switch ends with
 // the session. In memory only: a server restart forgets it all, and the next ask reads it back from the plugin.
 import { polledLately } from "./liveness";
+import type { Report as Loaded } from "./loaded";
 
 export interface McpServer { name: string; status: string; on: boolean; tools?: number }
-interface Report { at: number; servers: McpServer[] }
+interface Report { at: number; servers: McpServer[]; loaded?: Loaded; loadedAt?: number }
 const STATUSES = new Set(["connected", "failed", "auth", "disabled", "unapproved", "policy", "unknown"]);
 /** A GET this soon after the last report does not wake the plugin again: the panel asks every few seconds. */
 export const MCP_FRESH = 5_000;
@@ -39,14 +40,25 @@ export function mcpReported(name: string, raw: unknown, now = Date.now()) {
     const tools = Number(s.tools);
     servers.push({ name: s.name.slice(0, 120), status: STATUSES.has(String(s.status)) ? String(s.status) : "unknown", on: s.on !== false, ...(tools > 0 ? { tools: Math.floor(tools) } : {}) });
   }
-  reports.set(name, { at: now, servers });
+  reports.set(name, { ...reports.get(name), at: now, servers });
   const want = sets.get(name);
   for (const [server, on] of want ?? []) if (taken.delete(`${name}|${server}`) || servers.some((s) => s.name === server && s.on === on)) want!.delete(server);
 }
+/** Tells the plugin to read again what it has when the last report is old. False: this agent's plugin cannot. */
+function refresh(name: string, id: string, now: number): boolean {
+  const able = capable.has(name) && polledLately(id, now), r = reports.get(name);
+  if (able && (!r || now - r.at >= MCP_FRESH) && !due.has(name)) { due.add(name); waker(name); }
+  return able;
+}
+/** What the session loaded, in Claude Code's words (loaded.ts), and when it said so; asking also asks the plugin to read again. */
+export function loadedReport(name: string, id: string, now = Date.now()) {
+  refresh(name, id, now); const r = reports.get(name);
+  return { at: r?.loadedAt ?? null, report: r?.loaded };
+}
+export const loadedSaid = (name: string, loaded: Loaded, now = Date.now()) => { reports.set(name, { at: 0, servers: [], ...reports.get(name), loaded, loadedAt: now }); };
 /** The panel's view; asking also tells the plugin to read the servers again. `capable` false: this agent's plugin cannot switch. */
 export function mcpView(name: string, id: string, now = Date.now()) {
-  const able = capable.has(name) && polledLately(id, now), r = reports.get(name), want = sets.get(name);
-  if (able && (!r || now - r.at >= MCP_FRESH) && !due.has(name)) { due.add(name); waker(name); }
+  const able = refresh(name, id, now), r = reports.get(name), want = sets.get(name);
   return {
     capable: able, at: r?.at ?? null,
     servers: (r?.servers ?? []).map((s) => { const w = want?.get(s.name); return w === undefined ? { ...s, pending: false } : { ...s, on: w, pending: true }; }),

@@ -11,7 +11,7 @@ import { loadSites, putLinks, putSites, type Sites } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
 import { net, watchFeed, type Msg } from "../../net";
-import { isDirectorName } from "../../director";
+import { isDirectorName, waitsToStart } from "../../director";
 import { api, toast, url } from "../../ui/api";
 import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX } from "./compose";
 import { filter } from "./filter";
@@ -153,7 +153,7 @@ export function useChat(name: string) {
   // ---------- the box ----------
   const text = draftOf(name);
   const error = ref(""), stopping = ref(false);
-  const off = computed(() => offLine(name, gone.value));
+  const off = computed(() => offLine(name, gone.value, waitsToStart(agent.value)));
   const turn = computed(() => ({ working: working.value, isRoot }));
   const bytes = computed(() => byteCount(text.value));
 

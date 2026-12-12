@@ -45,6 +45,7 @@ describe("sending", () => {
     expect(placeholder(null, "web", busy, "queue")).toBe("Message web as you");
     expect(placeholder(null, "web", busy, "interrupt")).toBe("Message web (stops the turn first)");
     expect(offLine("web", true)).toBe("web is closed");
+    expect(offLine("web", true, true)).toBe("web has not started"); // refused for a sign-in (AGENT-1084)
     expect(offLine("web", false)).toBeNull();
     expect(sendTitle("enter", false)).toBe("Send it as you (Return)");
     expect(sendTitle("enter", true)).toBe("Saving the picture");

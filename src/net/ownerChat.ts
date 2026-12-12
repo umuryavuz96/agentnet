@@ -129,7 +129,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     // no turn to end: the message is going in (held only in the moment after an earlier Send now's cut: it goes now)
     if (row?.state === "idle" || row?.waitingOn) { ownerRelease(name, nonce); return c.json({ agent: name, nonce, interrupted: false }); }
     if (cutLately(name)) { ownerRelease(name, nonce); return c.json({ agent: name, nonce, interrupted: false, already: true }); }
-    if (!cutTurn(name, row?.id ?? ADMIN.id, row?.turn?.id ?? "")) return problem(c, 409, "Can't do that", NO_ABORT, { code: "NO_ABORT" });
+    if (!cutTurn(name, row?.id ?? ADMIN.id, row?.turn?.id ?? "", Date.now(), true)) return problem(c, 409, "Can't do that", NO_ABORT, { code: "NO_ABORT" });
     ownerRelease(name, nonce); // after the cut is accepted: a refused cut leaves the message in the queue
     audit(c.get("actor"), "agentnet.send-now", name, "ok", c.get("trace"));
     return c.json({ agent: name, nonce, interrupted: true });

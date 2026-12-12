@@ -36,6 +36,7 @@ import { gridLook, linePath, GRID } from "../mapGrid";
 import { DRAW as PLAN, drawPlan, lineLen, playTogether } from "../mapDraw";
 import { ledTeams, treeParent } from "../mapTeams";
 import { clean, focusView, holdOrRelease, holds, layoutMap, lerpPlace, pinPlaces, places, samePlace, treeRoute, trunkRoute, type Box, type LNode, type Place, type Pt } from "../mapLayout";
+import { needKey } from "../needs";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
 const props = defineProps<{ selected: string | null; cover?: number; /** pixels at the top that something lies over: the camera keeps the cards below them */ inset?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null; /** an agent the owner just made: show it */ reveal?: string | null }>();
@@ -67,7 +68,7 @@ const regions = computed<Region[]>(() => {
 });
 const regionOf = computed(() => new Map(regions.value.map((r) => [r.id, r])));
 const openTasks = (p: Person) => (p.row.tasks ?? []).some((t) => t.status !== "done");
-const isQuiet = (p: Person) => mapPrefs.auto && !p.orphan && !mapPrefs.positions[p.name] && p.state === "idle" && p.id !== selId.value && !p.lead && !openTasks(p);
+const isQuiet = (p: Person) => mapPrefs.auto && !p.orphan && !mapPrefs.positions[p.name] && p.state === "idle" && p.id !== selId.value && !p.lead && !openTasks(p) && !p.row.needs?.length;
 
 // ---------- the tree: what hangs under what (nodes of the map) ----------
 // node ids: an agent card is its agent id; a team's name card "rg:<team>", its field "f:<team>"; a quiet fold "q:<boss name>"
@@ -422,6 +423,8 @@ function moveTo(next: Map<string, Place>, now: boolean): number {
 const WAIT = 300;
 let waitT = 0, waitOver = false, waitGlide = false;
 const unsized = () => document.fonts?.status === "loading" || vf.getNodes.value.some((n) => n.data.k !== "field" && !gone.has(n.id) && !(n.dimensions.height > 0));
+/** The free space a card keeps under it for the sign-in it needs (MapNeeds.vue), as drawn; a question's capsule keeps none. */
+const roomOf = (id: string): number => (byId.value.get(id)?.row.needs?.length ? nodeEl(id)?.querySelector<HTMLElement>(".under")?.offsetHeight ?? 0 : 0);
 /** Lays the map out from the nodes' measured heights and moves there. */
 function relayout(glide = false) {
   const h = host.value; if (!h || !ready.value) return;
@@ -431,10 +434,10 @@ function relayout(glide = false) {
   const M = 24, TOP = Math.max(60, ctl ? ctl.offsetTop + ctl.offsetHeight : 0), BOT = 0, aw = W.value - 2 * M - L, ah = H.value - TOP - BOT - 2 * M;
   // the camera works under what lies over the top of the map; the card places do not change with it
   const T = TOP + (props.inset ?? 0), fh = H.value - T - BOT - 2 * M;
-  const ln = (t: TNode): LNode => ({ id: t.id, w: cw + reserveOf(t.id), card: cw, h: dims(t.id, t.kind), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
+  const ln = (t: TNode): LNode => ({ id: t.id, w: cw + reserveOf(t.id), card: cw, h: dims(t.id, t.kind), room: roomOf(t.id), dock: t.kind === "quiet" ? 20 : undefined, kids: t.kids.map(ln) });
   const dir: LNode | null = showDir.value ? { id: ROOT_ID(), w: cw + reserveOf(ROOT_ID()), card: cw, h: dims(ROOT_ID(), "dir"), kids: [] } : null;
   const m = layoutMap(dir, tree.value.map((t) => ({ id: t.id, solo: t.solo, root: ln(t.head) })), aw / Math.max(1, ah), narrow.value);
-  const next = places(m, (id) => ({ w: cw + reserveOf(id), card: cw, h: dims(id, nodeKinds.get(id) ?? "card") }), dir?.id ?? null);
+  const next = places(m, (id) => ({ w: cw + reserveOf(id), card: cw, h: dims(id, nodeKinds.get(id) ?? "card"), room: roomOf(id) }), dir?.id ?? null);
   syncNodes(next); // new nodes mount unseen, so they can be measured
   if (!waitOver && unsized()) {
     waitGlide ||= glide;
@@ -818,6 +821,9 @@ const heightSig = computed(() => vf.getNodes.value.filter((n) => n.data.k !== "f
 // change. The nodes mount unseen, Vue Flow measures them, then they are placed and the draw runs.
 watch(structSig, () => relayout(booted && !userView), { immediate: true }); // before the host is mounted this waits for onMounted
 watch(heightSig, () => relayout());
+// a sign-in that comes or goes: the room under its card is measured once the strip is drawn
+const needSig = computed(() => [...byId.value.values()].flatMap((p) => (p.row.needs ?? []).map((n) => p.id + needKey(n))).join("|"));
+watch(needSig, () => { if (booted) relayout(true); }, { flush: "post" });
 
 let ro: ResizeObserver | null = null, timer = 0;
 // A size that changes frame after frame (a split pane on its way in or out, a window being dragged) must not re-layout

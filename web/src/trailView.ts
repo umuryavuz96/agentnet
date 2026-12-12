@@ -1,6 +1,7 @@
 // One reading of where an agent is in its task list (map board 10-agent-trail, view()). The card line, the peek and the
 // full trail all draw from it, so the three sizes never disagree.
 import type { AgentRow, Check, Job, Step, Task } from "./net";
+import { waitsToStart } from "./director";
 import { phrase } from "./trail";
 import { countText, curJob, jobWord, planCount, planSteps, type PlanCount } from "./plan";
 
@@ -26,7 +27,7 @@ export function trailView(a: AgentRow, check: Check | null = null): TrailView {
   const v: TrailView = { n, done, cur, count: plan ? countText(plan) : n ? `${done}/${n}` : "", mode: "idle", word: "Idle", since: a.stateSince ?? null, check, job, plan, steps: t };
   // steps still open: on a closed job the service has closed them out, so they are counted as unfinished
   const open = pc && job?.closedAt != null ? pc.unfinished : t.filter((x) => x.status === "pending" || x.status === "in_progress").length;
-  if (a.life === "gone" || a.life === "failed") { v.mode = "closed"; v.word = open ? `Closed · ${open} open` : "Closed"; v.since = a.lifeSince ?? a.stateSince; }
+  if (a.life === "gone" || a.life === "failed") { v.mode = "closed"; v.word = waitsToStart(a) ? "Not started" : open ? `Closed · ${open} open` : "Closed"; v.since = a.lifeSince ?? a.stateSince; }
   else if (a.state === "blocked" || a.reported?.blockedOn) { v.mode = "block"; v.word = "Blocked"; }
   else if (check) { v.mode = "gate"; v.word = "Waiting for you"; v.since = check.createdAt; }
   else if (a.state === "waiting" && a.lastMsg?.dir === "out" && a.lastMsg.kind === "question") { v.mode = "reply"; v.word = `Waits for ${a.lastMsg.peer}`; v.since = a.lastMsg.at; }

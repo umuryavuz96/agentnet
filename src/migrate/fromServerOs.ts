@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { useDatabase } from "../core/db";
+import { markHome } from "../net/homeMark";
 import * as store from "../net/store";
 import { bumpSeq, columns, copyRows, count, maxOf, seqOf } from "./copy";
 
@@ -100,6 +101,8 @@ export function migrate(o: MigrateOptions): MigrateReport {
         if (existsSync(f)) dst.run("UPDATE agents SET token_file = ? WHERE id = ?", [f, r.id]);
       }
     })();
+
+    markHome(source); // the agents run from the source: a service here starts none of them until `agentnet claim-home`
 
     // 6 scores
     const scoresSrc = join(source, "data", "agent-scores.db"), scoresDst = join(to, "data", "agent-scores.db");

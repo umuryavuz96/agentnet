@@ -143,6 +143,13 @@ describe("goals flow down the hierarchy", () => {
     const r = await post("ios", "/jobs", { agent: "backend-1", goal: "one more thing is done" });
     expect(r.status).toBe(409);
     expect(r.json.rule).toBe("one-goal");
+    const brief = join(product, "new-brief.md"); writeFileSync(brief, `Goal: G${goal("a goal it does not hold")}\n## Steps\n1. Other work\n`);
+    expect((await post("ios", "/jobs", { agent: "backend-1", goal: "another goal's work", brief })).json.rule).toBe("one-goal");
+  });
+  test("a new brief on a busy member keeps its goal and replaces its open steps", async () => {
+    const held = activeGoals("backend-1"), brief = join(product, "re-brief.md"); writeFileSync(brief, "# Part\n\n## Steps\n1. The new step\n");
+    const r = await post("ios", "/jobs", { agent: "backend-1", goal: "the part is done another way", brief });
+    expect(r.status).toBe(201); expect(r.json.replaced).toBeGreaterThanOrEqual(0); expect(activeGoals("backend-1")).toEqual(held);
   });
 
   test("7. a plain agent that becomes teams.lead gets lead: true on its next poll, and may spawn", async () => {

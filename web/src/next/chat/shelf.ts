@@ -1,7 +1,8 @@
 // What lies on the shelf over the composer, as pure rules (agentnet-mac Sources/Chat/Shelf.swift): the permission
-// prompts, the open asks, then the background work that runs (and shell jobs that ended since the owner spoke), then the plan's progress. Also how deep each sheet of the stack sits.
+// prompts, the open asks, the sign-ins the agent needs, then the background work that runs (and shell jobs that ended since the owner spoke), then the plan's progress. Also how deep each sheet of the stack sits.
 import type { BgRow, Check, Job, Step } from "../../net";
 import { activeStep, planSteps } from "../../plan";
+import { needKey, type Need } from "../../needs";
 import { shelfRows, type ShellJob } from "./tail";
 
 export type JobState = "working" | "waiting" | "idle" | "done" | "stopped";
@@ -55,6 +56,7 @@ export const choicesUnread = (p: Pick<Permit, "terminal" | "options">): boolean 
 export type Pin =
   | { key: string; kind: "permit"; permit: Permit }
   | { key: string; kind: "ask"; ask: Check }
+  | { key: string; kind: "need"; need: Need }
   | { key: string; kind: "run"; row: BgRow; /** a shell job's output and state, from the feed */ job?: ShellJob }
   | { key: string; kind: "job"; job: JobPin };
 
@@ -62,14 +64,15 @@ export type Pin =
 export interface Shells { jobs: ReadonlyMap<string, ShellJob>; ownerAt: number | null | undefined }
 const NO_SHELLS: Shells = { jobs: new Map(), ownerAt: undefined };
 
-/** The pins from the top of the shelf down: permission prompts (oldest first, the order the terminal asks them), asks (newest first), background work (newest first, see shelfRows), the plan. */
-export function shelfPins(agent: string, checks: readonly Check[], bg: readonly BgRow[], job: JobPin | null, shells: Shells = NO_SHELLS, permits: readonly Permit[] = []): Pin[] {
+/** The pins from the top of the shelf down: permission prompts (oldest first, the order the terminal asks them), asks (newest first), sign-ins it needs, background work (newest first, see shelfRows), the plan. */
+export function shelfPins(agent: string, checks: readonly Check[], bg: readonly BgRow[], job: JobPin | null, shells: Shells = NO_SHELLS, permits: readonly Permit[] = [], needs: readonly Need[] = []): Pin[] {
   const stops: Pin[] = permits.map((permit) => ({ key: `permit:${permit.id}`, kind: "permit", permit }));
   const asks: Pin[] = checks.filter((c) => c.agent === agent && c.state === "pending")
     .sort((a, b) => b.createdAt - a.createdAt || b.id - a.id).map((ask) => ({ key: `ask:${ask.id}`, kind: "ask", ask }));
+  const signs: Pin[] = needs.map((need) => ({ key: `need:${needKey(need)}`, kind: "need", need }));
   const runs: Pin[] = shelfRows(bg, shells.jobs, shells.ownerAt)
     .map((row) => { const j = shells.jobs.get(row.id); return { key: `run:${row.id}`, kind: "run", row, ...(j ? { job: j } : {}) }; });
-  return [...stops, ...asks, ...runs, ...(job ? [{ key: "job", kind: "job" as const, job }] : [])];
+  return [...stops, ...asks, ...signs, ...runs, ...(job ? [{ key: "job", kind: "job" as const, job }] : [])];
 }
 
 export const MAX_PINS = 3;

@@ -11,7 +11,7 @@ import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
 import { redact } from "../core/redact";
 import { baseDir } from "./agent-config";
-import { brainsDir } from "./brains";
+import { userBrainFile } from "./brains";
 import { DEFAULT_THEMES, projectSpecific, themeOf } from "./lesson-themes";
 import { allLines, lineDir, readLine, rewardOf, selfDir, tellRoot } from "./lines";
 import { scoreDb } from "./scores";
@@ -113,7 +113,7 @@ export function proposeLesson(who: { brain: string | null; project: string | nul
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(brain)) return { error: "agentnet: this agent has no brain, so it has no lessons", status: 409 };
   const text = typeof b.text === "string" ? redact(b.text.replace(/\s+/g, " ").trim()) : "";
   if (text.length < 20 || text.length > 300) return { error: `agentnet: text must be 20 to 300 characters (it has ${text.length})`, status: 422 };
-  const f = join(brainsDir(), `${brain}.md`);
+  const f = userBrainFile(brain);
   let raw: string; try { raw = readFileSync(f, "utf8"); } catch { return { error: `agentnet: brain ${brain} not found`, status: 404 }; }
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(raw); if (!m) return { error: `agentnet: brain ${brain} has no frontmatter`, status: 422 };
   let fm: Record<string, unknown>; try { fm = (Bun.YAML.parse(m[1]!) ?? {}) as Record<string, unknown>; } catch { return { error: `agentnet: brain ${brain} frontmatter does not parse`, status: 422 }; }

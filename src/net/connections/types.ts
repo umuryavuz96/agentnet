@@ -1,0 +1,64 @@
+// Connections: the owner signs in once per service, agents use it. The types that the store, the sign-in (oauth.ts), the agents'
+// address (gateway.ts) and the page share. Nothing here that leaves the server holds a secret, except `Secret`, which only oauth.ts reads.
+
+/** `new`: added, never signed in. `ready`: signed in. `needs-sign-in`: the service refused the sign-in, only the owner can repair it.
+ *  `error`: the service answers wrongly; `reason` says what. A network fault changes no state.
+ *  `ready` can carry a `reason` too: the sign-in cannot be refreshed, and it says when it ends. */
+export type ConnectionState = "new" | "ready" | "needs-sign-in" | "error";
+/** What the owner asks the service for at the sign-in. */
+export type Rights = "read" | "all";
+/** `readOnly`: the service marks the tool with `readOnlyHint: true`. No mark is false. */
+export interface Tool { name: string; readOnly: boolean }
+
+/** A service with a browser sign-in: an entry of library/servers.json with a web address and no `keys`. */
+export interface Service {
+  id: string;
+  /** what the page shows: `label` of the entry, else the id */
+  label: string;
+  url: string;
+  /** the OAuth scopes to ask for per right, when the entry names them */
+  scopes?: Partial<Record<Rights, string[]>>;
+  /** where the owner makes a client ID, for a service that gives none */
+  clientHelp?: string;
+}
+
+/** connection.json */
+export interface Connection {
+  name: string; service: string; rights: Rights; state: ConnectionState;
+  /** why the state is `needs-sign-in` or `error`, one line for the owner */
+  reason: string | null;
+  /** read after the sign-in; empty before */
+  tools: Tool[];
+  /** epoch ms */
+  added: number;
+}
+/** How a sign-in ended. `reason`: why it failed, our own text. */
+export interface SignInEnd { ok: boolean; reason: string | null }
+/** A connection as the API answers it. `usedBy`: the agent types whose setup names it, with their live agents. `signIn`: how its last
+ *  sign-in ended; null while none ended since the last start. The page reads it here, because a hidden tab gets no frame. */
+export interface ConnectionView extends Connection { usedBy: { type: string; agents: number }[]; signIn: SignInEnd | null }
+
+export interface Client { id: string; secret?: string }
+/** secret.json. Only oauth.ts reads it, and it may add fields. */
+export interface Secret { client?: Client; tokens?: { access: string; refresh?: string; /** epoch ms */ expires?: number } }
+
+/** Answer of a started sign-in: the service's page to open, or a request for the owner's client ID (send it with the next start).
+ *  `returnTo`: the return address that the owner gives the service to make that client. */
+export type SignInStart = { url: string } | { needsClient: true; returnTo: string };
+
+/** Frame `connection` of the panel stream, while the page has the topic `connections` on. Sent on every change and at the end of every
+ *  sign-in; `state` is null when the connection is removed. The page then reads the list again. */
+export interface ConnectionEvent { name: string; state: ConnectionState | null }
+
+/** What an agent may use: the marked read-only tools, every tool, or only the named ones. */
+export type Grant = "read" | "all" | string[];
+/** Who may use what. The service answers from the setups (grants.ts); `noGrants` lets nobody. */
+export interface Grants {
+  /** null: this agent may not use the connection. `agentId` is the id of its row (`name#gen`). */
+  of(agentId: string, connection: string): Grant | null;
+  usedBy(connection: string): ConnectionView["usedBy"];
+}
+export const noGrants: Grants = { of: () => null, usedBy: () => [] };
+
+/** An error that the owner may read. Its text never holds a secret. 502: the service did not answer as it should. */
+export class ConnectionError extends Error { constructor(msg: string, readonly status: 404 | 409 | 422 | 501 | 502) { super(msg); } }

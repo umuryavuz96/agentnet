@@ -57,28 +57,33 @@ export async function checkSignIn(command: string, o: { env?: Record<string, str
   } catch { return unknown(UNREADABLE); }
 }
 
-let last: SignIn | null = null, inflight: Promise<SignIn> | null = null, checkedAt = 0, outAt: number | null = null;
+/** One state for each sign-in that is asked about; "" is the director's, any other key names one that agents use (needs.ts). */
+interface State { last: SignIn | null; inflight: Promise<SignIn> | null; checkedAt: number; outAt: number | null }
+const states = new Map<string, State>();
+const of = (key: string): State => states.get(key) ?? states.set(key, { last: null, inflight: null, checkedAt: 0, outAt: null }).get(key)!;
 /** The newest answer; null before the first check. */
-export const lastSignIn = (): SignIn | null => last;
+export const lastSignIn = (key = ""): SignIn | null => of(key).last;
+/** Every check asks again after WATCH_MS while not signed in, and after SIGNED_IN_WATCH_MS once it is (a sign-out is seen too). */
+export const signInDue = (key: string, now: number, signedInMs = SIGNED_IN_WATCH_MS): boolean => of(key).last?.signedIn !== true || now - of(key).checkedAt >= signedInMs;
 /** A check that is running now, if any (the first page load waits for it). */
-export const pendingSignIn = (): Promise<SignIn> | null => inflight;
+export const pendingSignIn = (): Promise<SignIn> | null => of("").inflight;
 /** Epoch ms of the last check that said "not signed in"; usage readings from before it belong to that login. */
-export const signedOutAt = (): number | null => outAt;
+export const signedOutAt = (): number | null => of("").outAt;
 /** Ask again. Callers during a running check share it. */
-export function refreshSignIn(run: () => Promise<SignIn>, now: () => number = Date.now): Promise<SignIn> {
-  inflight ??= run().then((r) => {
-    if (r.signedIn !== last?.signedIn) logEvent(r.signedIn === false ? "warn" : "info", "claude sign-in", { signedIn: r.signedIn, authMethod: r.authMethod });
-    checkedAt = now(); if (r.signedIn === false) outAt = checkedAt;
-    return (last = r);
-  }).finally(() => { inflight = null; });
-  return inflight;
+export function refreshSignIn(run: () => Promise<SignIn>, now: () => number = Date.now, key = ""): Promise<SignIn> {
+  const s = of(key);
+  return (s.inflight ??= run().then((r) => {
+    if (r.signedIn !== s.last?.signedIn) logEvent(r.signedIn === false ? "warn" : "info", "claude sign-in", { signedIn: r.signedIn, authMethod: r.authMethod });
+    s.checkedAt = now(); if (r.signedIn === false) s.outAt = s.checkedAt;
+    return (s.last = r);
+  }).finally(() => { s.inflight = null; }));
 }
 /** One check now, then one every `everyMs` while not signed in and every `signedInMs` after (a sign-out is seen too). Returns a stop function. */
 export function startSignInWatch(run: () => Promise<SignIn>, everyMs = WATCH_MS, signedInMs = SIGNED_IN_WATCH_MS): () => void {
   const tick = () => { void held("tick sign-in", () => refreshSignIn(run)).catch(() => { /* next tick */ }); };
   tick();
-  const timer = setInterval(() => { if (last?.signedIn !== true || Date.now() - checkedAt >= signedInMs) tick(); }, everyMs);
+  const timer = setInterval(() => { if (signInDue("", Date.now(), signedInMs)) tick(); }, everyMs);
   timer.unref?.();
   return () => clearInterval(timer);
 }
-export const _resetSignIn = (): void => { last = null; inflight = null; checkedAt = 0; outAt = null; };
+export const _resetSignIn = (): void => states.clear();

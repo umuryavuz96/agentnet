@@ -61,6 +61,76 @@ A check is a thing only the owner can verify in the real world. It outlives the 
 - `POST /v1/panel/checks/{id}/resolve {option, note?}` (the label or index of one of the check's options; note is optional on every answer): a panel write (root only). It sends root a `report` from `owner`, subject `Owner answered "<label>": <question>`, with the note. It never spawns or closes anything: root decides. 409 when already resolved.
 - The panel stream sends a `check` frame (whole row) on every create and resolve; the snapshot carries `checks` (pending plus those answered in the last 30 s).
 
+## Connections
+
+The owner signs in once per service, and agents use the sign-in without seeing it. Types: `src/net/connections/types.ts`.
+Every route is owner only, the read too: an agent token gets 403.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes` and `clientHelp` |
+| `POST /v1/panel/connections {service, name, rights}` | Adds it with the state `new`: 201 `{connection}`. 409 when the name is taken |
+| `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}}` | `{url}`: open this page. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in |
+| `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
+| `DELETE /v1/panel/connections/{name}` | Ends the sign-in at the service where it offers that, then deletes the folder |
+
+States: `new` (never signed in), `ready`, `needs-sign-in` (the service refused the sign-in: only the owner can repair it) and `error`
+(the service answers wrongly; `reason` says what). A network fault changes no state.
+
+**Live:** turn on the topic `connections` (`POST /v1/panel/watch {cid, topic, on}`). The panel stream then sends a frame
+`connection {name, state}` on every change, also of the tool list, and at the end of every sign-in, good or bad. `state` is null when the
+connection is removed. Read the list again on each frame.
+
+**Services** are the entries of `library/servers.json` (in `AGENTNET_AGENTS_DIR`, default `~/.agents`) with a web address `url` and no `keys`.
+An entry can add `label`, `scopes {read: [], all: []}` and `clientHelp` (the page where the owner makes a client).
+Name the scopes of `read`: without them agentnet asks for every scope that the service lists.
+
+**The owner's client**, for a service that gives none: make one for an installed or desktop app, not for a web application. At Google the type
+is "Desktop app": it always gets a refresh token, and a "Web application" client does not by default. The return address is
+`http://127.0.0.1:<port>/connections/callback`. A sign-in without a refresh token is `ready` with a `reason` that says when it ends.
+
+**Files:** `$AGENTNET_HOME/connections/<name>/` (0700) holds `connection.json` and `secret.json` (0600). No answer, frame or log line carries
+anything of `secret.json`, and the chat's file route refuses the folder. An agent runs as the same user, so its shell can still open the file.
+
+**For agents:** `/connections/{name}/mcp` (MCP, streamable HTTP), with the agent's own token and a grant in its setup; without one it is 403.
+It puts the service's token in and leaves out the tools that the grant does not allow. While the service needs a sign-in or is down,
+the agent keeps its tools and reads why. It never answers 401.
+
+**Grants:** a type's `setup.json` names them: `"connections": {"<name>": "read" | "all" | ["<tool>", ...]}`. `read` gives the tools that the
+service marks read-only, `all` every tool, a list only those. A connection added with the rights `read` cuts each grant to the tools marked
+read-only, also `all` and a list: the service can give wider rights than agentnet asked for. At each start agentnet writes the address and
+a `headersHelper` that sends the agent's own token into the agent's folder, never a key. A name that is not a connection refuses the start;
+a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
+when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
+
+## Browsers
+
+agentnet holds its own Chrome, one per name, for agents that need a signed-in browser. Types: `src/net/browser/types.ts`.
+Every route is owner only, the read too: an agent token gets 403. The sign-in window, the agents' address and the pages come later
+(design: AGENT-1113).
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/browsers` | `{browsers}`. A browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
+| `POST /v1/panel/browsers {name}` | Adds it, asleep: 201 `{browser}`. 409 when the name is taken |
+| `POST /v1/panel/browsers/{name}/wake` | Starts it: `{browser}`. 501 when this computer has no Chrome |
+| `POST /v1/panel/browsers/{name}/sleep` | Quits it now: `{browser}`. The sign-in stays in its folder |
+| `DELETE /v1/panel/browsers/{name}` | Quits it, then deletes its folder with the sign-in |
+
+**Start:** Chrome is controlled through a pipe, never through a port: a port is open to every program of this user. It has no window
+until a page opens. `AGENTNET_CHROME` names the program; else agentnet looks in the usual place (macOS) or on the `PATH` (Linux:
+`google-chrome`, `chromium`). No switch hides the automation mark or changes the browser's name.
+
+**Sleep and wake:** with no agent a browser sleeps after 10 minutes. The next agent wakes it, still signed in (170 ms in our test on a Mac).
+
+**Quit:** always by the process id, never by a name, so the user's own Chrome is never touched. The quit lets Chrome write its files
+first (a SIGTERM right after a sign-in loses it). When agentnet ends, also when it is killed, the pipe breaks and Chrome ends itself; the
+next start is signed in.
+
+**Files:** `$AGENTNET_HOME/browsers/<name>/` (0700) holds `profile/` (0700, Chrome's own folder with the sign-in) and `browser.json`
+(0600, no secret). A folder outside agentnet's, also through a link, never starts. An agent runs as the same user, so its shell can
+still copy the folder: only another user or a closed box stops that.
+
 ## Paging (tool answers)
 
 No MCP tool answer may flood an agent's context. The plugin asks the service for `compact=1`; the service then answers a page, newest first, with `total` (all matches, before the cursor) and `next_cursor` (null on the last page; pass it back as `cursor`). Without `compact` every route answers as before (whole snapshots, no paging), so scripts and the web app are unchanged: the web app reads `/v1/panel/*`, not these routes. Long text in a compact answer is cut and ends `…[+N chars]`.

@@ -18,7 +18,7 @@ export interface OwnerItem { nonce: string | null; text: string; at: number; /**
 const queue = new Map<string, OwnerItem[]>(); // agent name -> items
 const capable = new Set<string>();             // agent names whose plugin said hello with caps "owner-chat"
 const abortable = new Set<string>();           // agent names whose plugin said hello with caps "owner-abort"
-const cuts = new Map<string, { turn: string; at: number }>(); // agent name -> a turn to end, not yet fetched
+const cuts = new Map<string, { turn: string; at: number; keep: boolean }>(); // agent name -> a turn to end, not yet fetched
 const lastCut = new Map<string, number>();
 const taken = new Map<string, Map<string, number>>(); // agent name -> nonce -> when the plugin took it
 /** How long a taken nonce is remembered. */
@@ -114,13 +114,16 @@ export const ownerReady = (name: string) => capable.has(name) && (ownerHas(name)
 export const setOwnerAbortable = (name: string, on: boolean) => { if (on) abortable.add(name); else abortable.delete(name); };
 export const ownerAbortable = (name: string) => abortable.has(name);
 /** Ask the agent's plugin to end the running turn. `turn` = the turn the owner saw ("" = whatever runs).
+ *  `keep`: a command that runs in the turn goes on in the background (Send now); without it the command ends with the turn (Stop).
  *  False = this plugin cannot do it (an older one, or it is not polling). */
-export function cutTurn(name: string, id: string, turn: string, now = Date.now()): boolean {
+export function cutTurn(name: string, id: string, turn: string, now = Date.now(), keep = false): boolean {
   if (!capable.has(name) || !abortable.has(name) || !polledLately(id, now)) return false;
-  cuts.set(name, { turn, at: now }); lastCut.set(name, now); waker(name);
+  cuts.set(name, { turn, at: now, keep }); lastCut.set(name, now); waker(name);
   return true;
 }
 export const cutLately = (name: string, now = Date.now()) => now - (lastCut.get(name) ?? -Infinity) < CUT_GAP;
+/** Does the cut that waits end the turn's commands too? Read before ownerTakeCut takes it. */
+export const cutEndsCommands = (name: string) => cuts.get(name)?.keep === false;
 export function ownerTakeCut(name: string, now = Date.now()): string | null { const c = cuts.get(name); cuts.delete(name); return c && now - c.at < CUT_TTL ? c.turn : null; }
 export function ownerTake(name: string, now = Date.now()): OwnerItem[] {
   if (!capable.has(name)) return [];

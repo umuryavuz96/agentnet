@@ -38,9 +38,11 @@ const HELP = `agentnet: a local network for Claude Code agents
   goal done G<n> "<why>"    root: close a goal by hand (goals also close by themselves when their jobs are done)
   goal drop G<n> "<why>"    root: drop a goal that is not work or no longer wanted
   goal reopen G<n> ["<why>"]   root: set a goal back to doing; it closes by itself again after a job closes done
+  team check|add|list|remove|run|runs|stop|find   team packs: a team of agents with its flows, in one folder or git repository
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
   status                    health and agent list of the running server
+  claim-home                after you copied or moved the data folder: its agents may start from this folder (stop the service of the old folder first)
   login                     print a one-time sign-in link for the web panel (one use, 60 s)
   init [dir] [--start]      first run: check the setup, print the command that starts the director; --start runs it in tmux
   discipline [--day [YYYY-MM-DD]] [--json]   task discipline score per agent and per day; --day also writes the daily snapshot
@@ -156,11 +158,20 @@ async function login(): Promise<number> {
   } catch (e) { console.error(`agentnet: login failed: ${(e as Error).message}`); return 1; }
 }
 
+/** agentnet claim-home: the user says that the agents of this copied or moved database run from this folder (src/net/homeMark.ts). */
+async function claimHomeCmd(): Promise<number> {
+  const { ensureSchema } = await import("./net/store"); ensureSchema();
+  const was = (await import("./net/homeMark")).claimHome();
+  console.log(was ? `The database of ${was} now belongs to ${ROOT}. A running service starts its standing agents in a few seconds.` : `This database belongs to ${ROOT} already.`);
+  return 0;
+}
+
 async function status(): Promise<number> {
   const origin = new URL(url()).origin;
   const h = await getJson(`${origin}/v1/health`, 3000);
   if (!h) { console.log(`agentnet is not running at ${origin}`); return 1; }
   console.log(`agentnet ${h.version} api ${h.api} at ${origin}`);
+  if (h.held) console.log(h.held);
   const a = await getJson(`${url()}/agents`, 3000, authed());
   for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.asleepAt ? (x.desired === "stopped" ? "stopped" : "asleep") : x.state}${x.channel ? `  channel ${x.channel.state}` : ""}  ${x.doing ?? ""}`);
   return 0;
@@ -394,7 +405,8 @@ async function migrateCmd(args: string[]): Promise<number> {
     for (const id of r.fold.differ) console.log(`  differ ${id}`);
     console.log(`marks ${join(resolve(to), "data", "migrated-from.json")}`);
     for (const s of r.skipped) console.log(`skip ${s}`);
-    if (dryRun && r.ok) console.log(`next: AGENTNET_HOME=${resolve(to)} AGENTNET_PORT=3196 AGENTNET_SWEEP=0 agentnet serve`);
+    if (dryRun && r.ok) console.log(`next: AGENTNET_HOME=${resolve(to)} AGENTNET_PORT=3196 AGENTNET_SWEEP=0 AGENTNET_RESTART_STANDING=0 agentnet serve   (a copy: it starts no agent)`);
+    if (!dryRun && r.ok) console.log("next: stop the old server, run agentnet serve, then agentnet claim-home: before that no agent starts by itself");
     console.log(r.ok ? (dryRun ? `migrate ok (dry run in ${resolve(to)})` : "migrate ok") : "migrate FAILED");
     return r.ok ? 0 : 1;
   } catch (e) { console.error((e as Error).message); return 1; }
@@ -658,11 +670,11 @@ async function main(): Promise<number> {
       console.log(r.out.trimEnd().split("\n").slice(-Number(n)).join("\n")); return 0;
     }
     case "adopt": return adopt(rest);
-    case "trust": { // agentnet trust <dir> [--enable a,b]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
-      const i = rest.indexOf("--enable"), dir = rest.filter((x, k) => x !== "--enable" && k !== i + 1)[0];
-      if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b]"); return 2; }
-      const { preAnswerProject } = await import("./net/claude-trust");
-      const r = preAnswerProject(dir, i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
+    case "trust": { // agentnet trust <dir> [--enable a,b | --enable-folder (each server the folder declares)]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
+      const i = rest.indexOf("--enable"), folder = rest.includes("--enable-folder"), dir = rest.filter((x, k) => x !== "--enable" && x !== "--enable-folder" && (i < 0 || k !== i + 1))[0];
+      if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b | --enable-folder]"); return 2; }
+      const { mcpJsonServers, preAnswerProject } = await import("./net/claude-trust");
+      const r = preAnswerProject(dir, folder ? { enable: mcpJsonServers(dir) } : i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
       if (r.error) { console.error(`agentnet: trust: ${r.error}`); return 1; }
       console.log(r.changed.length ? `trusted ${dir}; mcp enabled: ${r.enabled.join(",") || "-"}; disabled: ${r.disabled.join(",") || "-"}` : `${dir}: nothing to change`);
       return 0;
@@ -670,7 +682,7 @@ async function main(): Promise<number> {
     case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
       const { spawnSettings } = await import("./net/channelPlugins");
       const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
-      const j = spawnSettings(undefined, !rest.includes("--no-thinking"), val("--channel") ? { spec: val("--channel"), state: val("--channel-state") } : undefined); // an agent with its own channel (net/channels.ts)
+      const j = spawnSettings(undefined, !rest.includes("--no-thinking"), val("--channel") ? { spec: val("--channel"), state: val("--channel-state") } : undefined, rest.includes("--own-setup")); // an agent with its own channel (net/channels.ts)
       const project = val("--project") || process.cwd(), { leanMcp, leanSettings } = await import("./net/lean");
       try { // --lean --project DIR [--skills a,b] [--plugins a,b]: everything not named is off; --mcp a,b --mcp-file F: only these servers (net/lean.ts)
         console.log(rest.includes("--lean") ? JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }) : j);
@@ -680,7 +692,9 @@ async function main(): Promise<number> {
     }
     case "context": return context(rest);
     case "goal": return goalCmd(rest);
+    case "team": return (await import("./packs/cli")).teamCmd(rest, { panel: `${url()}-panel`, headers: authed() });
     case "status": return status();
+    case "claim-home": return claimHomeCmd();
     case "login": return login();
     case "init": return init(rest);
     case "doctor": return doctor();
