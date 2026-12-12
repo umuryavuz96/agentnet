@@ -50,6 +50,11 @@ test("panel login off: a write with no token is the owner's only outside an agen
   expect((await shell(write("victim-1"), "worker-1")).out).toEndWith(" 403"); expect(isLive("victim-1")).toBe(true);
   expect((await shell(write("victim-1"))).out).toEndWith(" 200"); expect(isLive("victim-1")).toBe(false);
 }, 20_000);
+test("panel login off: a page in an agent's browser can say what it shows, also from an agent's session", async () => {
+  process.env.AGENTNET_PANEL_LOGIN = "off";
+  // 404: the route answered that it knows no such stream, so the call got past the check
+  expect((await shell(`${CURL} -d '{"cid":"x","topic":"hooks","on":true}' $ORIGIN/v1/panel/watch`, "worker-1")).out).toEndWith(" 404");
+}, 20_000);
 test("the owner's own terminal, the director and a session the owner started keep working", async () => {
   expect((await shell("$CLI despawn victim-2")).code).toBe(0); expect(isLive("victim-2")).toBe(false);
   expect((await shell("$CLI login")).out).toContain("/login?code=");
