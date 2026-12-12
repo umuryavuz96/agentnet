@@ -205,10 +205,42 @@ describe("restart", () => {
   test("the running turn and its session schedules end with the old process", async () => {
     store.emit({ agent: ids.id, type: "TurnStarted", data: { turn: "t1", snippet: "x" }, source: "mod" });
     store.emit({ agent: ids.id, type: "ScheduleAdded", data: { id: "c1", cron: "* * * * *", prompt: "p" }, source: "mod" }); store.flush();
-    const r = ar.restartAgent("builder-one", "test", world().deps);
+    const r = ar.restartAgent("builder-one", "test", world().deps, undefined, true);
     if (r.ok) await r.done;
     const s = store.get(ids.id)!;
     expect([s.state, s.turn, s.schedules ?? []]).toEqual(["idle", null, []]);
+  });
+
+  test("a turn is not cut without a word: refused until it ends or the caller says force", async () => {
+    store.emit({ agent: ids.id, type: "TurnStarted", data: { turn: "t1", snippet: "x" }, source: "mod" }); store.flush();
+    const { w, deps } = world();
+    expect(ar.restartAgent("builder-one", "test", deps)).toMatchObject({ ok: false, code: "working", detail: expect.stringContaining("force") });
+    expect([w.calls.some((c) => c[0] === "kill-session"), hold.isHeld(ids.id)]).toEqual([false, false]);
+    const a = new Hono<Env>(); a.use("*", tracing); controls.agentRestartRoutes(a, deps);
+    const post = (body?: unknown) => a.request("/agentnet/agents/builder-one/restart", { method: "POST", body: JSON.stringify(body ?? null) });
+    expect((await post({ host: "agentd" })).status).toBe(409); expect(inAgentd("agentnet-builder-one")).toBe(false);
+    expect((await post()).status).toBe(409);
+    expect((await post({ force: true })).status).toBe(202); while (hold.isHeld(ids.id)) await Bun.sleep(1);
+    expect(store.get(ids.id)!.turn).toBeNull();
+  });
+
+  test("a message the agent handled is not sent again: a turn ended after it, or the agent answered it", async () => {
+    const send = (text: string) => routes.enqueueMessage(routes.PANEL, routes.byName("builder-one")!, text, "info", null, text).id!;
+    const ack = (id: number, at: number) => { db().run("UPDATE messages SET state = 'delivered', delivered_at = ? WHERE id = ?", [at, id]); return id; };
+    const now = Date.now(), handled = ack(send("handled"), now - 3000), answered = ack(send("answered"), now - 1000), cut = ack(send("came in the cut turn"), now - 1000);
+    store.emit({ agent: ids.id, type: "TurnEnded", data: {}, source: "mod", ts: now - 2000 });
+    store.emit({ agent: ids.id, type: "TurnStarted", data: { turn: "t2" }, source: "mod", ts: now - 1500 }); store.flush();
+    await call(ids.token, "POST", "/send", { to: "root", body: "pong", kind: "answer", reply_to: answered });
+    const r = ar.restartAgent("builder-one", "test", world().deps, undefined, true);
+    expect(r.ok && await r.done).toEqual({ state: "done" });
+    expect([state(handled), state(answered), state(cut)]).toEqual(["delivered", "delivered", "queued"]);
+  });
+
+  test("the effort the session has now goes on, not the one of the start", async () => {
+    store.emit({ agent: ids.id, type: "EffortMeasured", data: { effort: "medium" }, source: "service" }); store.flush();
+    const { w, deps } = world(), r = ar.restartAgent("builder-one", "test", deps);
+    expect(r.ok && await r.done).toEqual({ state: "done" });
+    expect(w.scriptText).toContain("'--effort' 'medium'"); expect(w.scriptText).not.toContain("'low'");
   });
 
   test("a new process that exits at once: the card goes, mail is held, the output is told", async () => {

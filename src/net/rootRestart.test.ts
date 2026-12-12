@@ -34,6 +34,9 @@ describe("freshArgv: the same command, minus resume, with the handoff prompt", (
   test("the prompt the old process was started with is dropped, whatever it says", () => {
     expect(rr.freshArgv(["claude", "--channels", "plugin:telegram@x", "--model", "opus", "You are the director. Boot now."], "go")).toEqual(["claude", "go", "--channels", "plugin:telegram@x", "--model", "opus"]);
   });
+  test("a channel of the development flag stays, with its value", () => {
+    expect(rr.freshArgv(["claude", "--dangerously-load-development-channels", "server:stub", "--model", "opus", "old words"], "go")).toEqual(["claude", "go", "--dangerously-load-development-channels", "server:stub", "--model", "opus"]);
+  });
   test("run by an interpreter: the prompt goes after the script", () => {
     expect(rr.freshArgv(["/usr/local/bin/node", "/x/cli.js", "-c"], "go")).toEqual(["/usr/local/bin/node", "/x/cli.js", "go"]);
   });

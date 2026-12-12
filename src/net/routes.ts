@@ -1,6 +1,7 @@
 // agentnet HTTP API (/api/v1/agentnet/*): identity by per-agent token, the message outbox with a server-owned cursor,
 // the one hierarchy check, status posts, and root-only spawn/despawn. Mounted only with AGENTNET=1.
 import type { Hono, Context } from "hono";
+import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
@@ -37,7 +38,7 @@ import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePo
 import { toolImagePosted } from "./toolImages";
 import { realTmux, createdOf, hasSession, type Tmux } from "./windows";
 import { homeSession, isTerminal, paneAtHello, paneAtSpawn } from "./paneOf";
-import { canAssign, DIRECTOR_NAME, directorName, directorRow, guardProtected, isDirector, isLead, isScan, isSingleton, rolesAtStart } from "./roles";
+import { canAssign, DIRECTOR_NAME, directorName, directorRow, guardProtected, isDirector, isLead, isScan, isSingleton, rolesAtStart, stays } from "./roles";
 import { sameTeam, getTeam, addMember, leaveTeams, createTeam, updateTeam, liveAgent, gatePasses, leadGate, teamsOf, goalError, goneAgent, onPromoted, inStandingTeam, markStanding } from "./teams";
 import { teamRoutes, sendTeam } from "./teamRoutes";
 import { trailSearch, trailInject, cassReady } from "./trailSearch";
@@ -93,11 +94,12 @@ export const deliveryText = (msgs: { id: number; from: string; kind: string; sub
   return msgs.length > 1 ? `agentnet: ${msgs.length} messages\n${lines.join("\n")}` : lines[0] ?? "";
 };
 
-export interface AgentRow { id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal?: string | null; audit?: string | null; project: string | null; spawned_by: string | null; spawned_at: number; token_hash: string | null; archived_at: number | null; placement?: string | null; token_file: string | null; kind: "agent" | "member"; standing?: number; keep_list?: string | null; account?: string | null; permission_mode?: string | null; /** Roles (roles.ts): 1 = yes. */ director?: number; protected?: number; singleton?: number; scan?: number; lead?: number; /** The repo a lead leads; the lead row a copy serves; its hierarchy.json lead type. */ product?: string | null; copy_of?: string | null; lead_type?: string | null; /** Where it runs (paneOf.ts). */ origin?: AgentOrigin }
+export interface AgentRow { id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal?: string | null; audit?: string | null; project: string | null; spawned_by: string | null; spawned_at: number; token_hash: string | null; archived_at: number | null; placement?: string | null; token_file: string | null; kind: "agent" | "member"; standing?: number; keep_list?: string | null; account?: string | null; permission_mode?: string | null; /** Its own channel, JSON (channels.ts). */ channel?: string | null; /** Roles (roles.ts): 1 = yes. */ director?: number; protected?: number; singleton?: number; scan?: number; lead?: number; /** The repo a lead leads; the lead row a copy serves; its hierarchy.json lead type. */ product?: string | null; copy_of?: string | null; lead_type?: string | null; /** Where it runs (paneOf.ts). */ origin?: AgentOrigin }
 /** What `claude --permission-mode` takes. Unset = no flag: Claude's own setting. */
 export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
 const badMode = (m: unknown) => m != null && !(PERMISSION_MODES as readonly unknown[]).includes(m);
 const MODE_ERROR = `permissionMode must be one of ${PERMISSION_MODES.join(", ")}`;
+const BYPASS_ERROR = "bypassPermissions is for the owner only: this call carried no root token (spawn-agent.sh: set AGENTNET_ROOT_TOKEN_FILE)";
 /** A request from this machine acts as the director (the ADMIN pseudo-row): spawn, despawn, placement, reads. */
 export const ADMIN: AgentRow = { id: "@admin", name: DIRECTOR_NAME, director: 1, protected: 1, gen: 0, job: null, boss: null, model: null, effort: null, soul: null, project: null, spawned_by: null, spawned_at: 0, token_hash: null, archived_at: null, token_file: null, kind: "agent" };
 /** The sender of panel admin actions (Stop, Close, Run now): shown as "admin", never a real agent, no token. */
@@ -257,7 +259,7 @@ export function releaseOwnerHold(name: string, now = Date.now()): boolean {
 const revoke = (id: string, now: number) => db().run("INSERT OR IGNORE INTO revoked_tokens (hash, agent_id, at) SELECT token_hash, id, ? FROM agents WHERE id = ? AND token_hash IS NOT NULL", [now, id]);
 /** True when this token belonged to a retired agent. */
 export const isRevoked = (t: string): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM revoked_tokens WHERE hash = ?").get(sha(t)));
-export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on a report (finish.ts). */ standing?: boolean; /** The owner's main session (roles.ts); its start name gets it by default. */ director?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string; permissionMode?: string; /** Lead layer (roles.ts isLead): a product lead or copy, its repo, the lead row a copy serves. */ lead?: boolean; product?: string; copy_of?: string; lead_type?: string; /** Does this agent edit code (copies.ts)? Unset = its type decides. */ edits_code?: boolean; /** A terminal session the owner started (paneOf.ts); the director's role makes it "director", else "spawned". */ origin?: "terminal" }
+export interface SpawnInput { name: string; job?: string; boss?: string; model?: string; effort?: string; soul?: string; goal?: string; audit?: string; compactWindow?: number; project?: string; by: string; kind?: "agent" | "member"; /** Never auto-finished on a report (finish.ts). */ standing?: boolean; /** The owner's main session (roles.ts); its start name gets it by default. */ director?: boolean; /** Claude account id (accounts.ts); default main. */ account?: string; permissionMode?: string; /** Its own channel (channels.ts). */ channel?: Channel; /** Lead layer (roles.ts isLead): a product lead or copy, its repo, the lead row a copy serves. */ lead?: boolean; product?: string; copy_of?: string; lead_type?: string; /** Does this agent edit code (copies.ts)? Unset = its type decides. */ edits_code?: boolean; /** A terminal session the owner started (paneOf.ts); the director's role makes it "director", else "spawned". */ origin?: "terminal" }
 export const GHOST_MS = 60_000;
 export const ghostDeps = { pidAlive: (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } }, hasSession: (s: string) => hasSession(s) };
 /** A root (or setup-scan) row that will never be a director: it joined (got a token) but the plugin never said hello within GHOST_MS, or it did
@@ -315,6 +317,7 @@ export function createAgent(i: SpawnInput, now = Date.now()): { id: string; toke
   for (const k of ["director", "protected", "singleton", "scan"] as const) if (roles[k]) db().run(`UPDATE agents SET ${k} = 1 WHERE id = ?`, [id]);
   if (i.account) db().run("UPDATE agents SET account = ? WHERE id = ?", [i.account, id]);
   if (i.permissionMode) db().run("UPDATE agents SET permission_mode = ? WHERE id = ?", [i.permissionMode, id]);
+  if (i.channel) db().run("UPDATE agents SET channel = ? WHERE id = ?", [JSON.stringify(i.channel), id]);
   if (i.lead) db().run("UPDATE agents SET lead = 1, product = ?, lead_type = ? WHERE id = ?", [i.product ?? null, i.lead_type ?? null, id]);
   if (i.copy_of || i.edits_code != null) db().run("UPDATE agents SET copy_of = ?, edits_code = ? WHERE id = ?", [i.copy_of ?? null, i.edits_code == null ? null : i.edits_code ? 1 : 0, id]); // copies.ts
   if (old) db().run("UPDATE messages SET to_agent = ? WHERE to_agent = ? AND state = 'held'", [id, old.id]); // held for the gone one: the new one gets them on hello
@@ -439,7 +442,7 @@ const LIVES = ["starting", "live", "stopping", "gone", "failed"];
 /** One compact row of list_agents: what root needs to pick an agent, about 400 bytes. The whole snapshot is get_status. */
 export const agentRow = (s: Snapshot) => {
   const st = activeStep(openJob(s));
-  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.asleepAt ? "asleep" : s.state, ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s) };
+  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.asleepAt ? "asleep" : s.state, ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), ...(s.channel ? { channel: s.channel } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s) };
 };
 /** get_status without the weight: steps of closed jobs lose their evidence lines (only a count stays), long text is cut. `jobs=all` keeps it all. */
 export const compactStatus = (s: Snapshot, keepAll: boolean) => {
@@ -557,6 +560,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const a = c.get("agent"), b = await body(c);
     if (isHeld(a.id) || get(a.id)?.asleepAt) return c.body(null, 204); // the process being restarted or put to sleep says goodbye: the agent stays
     if (lostWithHost(get(a.id), (s) => { const r = realTmux.run(["has-session", "-t", `=${s}`]); return r.code === 0 ? true : r.code === 1 ? false : null; }, false)) return c.body(null, 204); // agentd ended: asleep, not gone
+    if (stays(a) && b.reason === "other") return c.body(null, 204); // a signal, no person's quit: the sweep sees the dead process and brings it back (sleep.ts crashed)
     clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false); setSourceCapable(a.name, false);
     emit({ agent: a.id, type: "AgentGone", data: { reason: typeof b.reason === "string" ? b.reason.slice(0, 40) : "exit" }, source: "mod", dedup: goneKey(get(a.id), a.id) }); flush();
     if (isTerminal(a)) retireAgent(a, "exit"); // a terminal session that quit leaves no row behind
@@ -972,7 +976,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   /** The mod asks before every work tool. The gate asks one thing: is there a plan (after the grace time). Allowed (200 {allow:true}) or a reason
    *  the agent reads. Root, the loopback admin and team members are exempt. A refusal is logged once a minute. */
   r.get("/gate", (c: Ctx) => {
-    const a = c.get("agent"), exempt = isDirector(a) || a.id === ADMIN.id || a.kind === "member", s = get(a.id), now = Date.now();
+    const a = c.get("agent"), exempt = isDirector(a) || a.id === ADMIN.id || a.kind === "member" || !!a.channel, s = get(a.id), now = Date.now();
     const why = gateReason({ exempt, spawnedAt: a.spawned_at, hasPlan: !!s && jobsOf(s).some((j) => j.steps.length > 0), now });
     if (why) { emit({ agent: a.id, type: "Refused", data: { rule: "gate", detail: why.slice(0, 200) }, source: "service", dedup: `refused:gate:${a.id}:${Math.floor(now / 60_000)}` }); flush(); }
     return c.json(why ? { allow: false, reason: why } : { allow: true });
@@ -1100,10 +1104,30 @@ export function agentnetRoutes(api: Hono<Env>) {
       return c.json({ plan: { ...p, reasons: [...p.reasons, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null } });
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   };
+  /** An agent with its own channel (channels.ts): standing staff with its own folder and settings. No plan, brain, worktree or job, and nothing
+   *  is registered when something else may hold the channel. */
+  const spawnChannel = (c: Ctx, a: AgentRow, b: Record<string, unknown>) => {
+    if (!isDirector(a)) return problem(c, 403, "Forbidden", "only the director starts an agent with a channel");
+    if (b.launch === true) return problem(c, 422, "Can't do that", "start an agent with a channel with `agentnet spawn <name> --channel ...`");
+    const x = (typeof b.channel === "object" ? b.channel : {}) as Record<string, unknown>, name = String(b.name ?? "");
+    const channel: Channel = { spec: str(x.spec) ?? "", state: str(x.state) ?? "", ...(str(x.env_file) ? { env_file: str(x.env_file) } : {}) };
+    if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
+    const mode = str(b.permissionMode) ?? byName(name)?.permission_mode ?? undefined;
+    if (mode === "bypassPermissions" && a.id === ADMIN.id && !isRootToken(bearer(c) ?? "")) return problem(c, 403, "Forbidden", BYPASS_ERROR);
+    const others = db().query("SELECT name, channel FROM agents WHERE archived_at IS NULL AND channel IS NOT NULL AND name != ?").all(name) as { name: string; channel: string }[];
+    const why = channelProblem(channel, others); if (why) return problem(c, 409, "Channel", why);
+    try {
+      const boss = str(b.boss) ?? a.name, project = str(b.project), model = str(b.model);
+      const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss, model, project, by: a.name, standing: true, permissionMode: mode, channel });
+      audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
+      return c.json({ plan_steps: 0, plan_warnings: [], goal_ids: [], agent: made.id, token_file: made.tokenFile, state: "starting", name, boss, team: null, model: model ?? null, effort: null, soul: null, brain: null, brain_text: null, project: project ?? null, worktree: null, branch: null, permissionMode: mode ?? null, own_config: false, show_thinking: showThinking(), channel_vars: channelVars(channel.spec) }, 201);
+    } catch (e) { return problem(c, 409, "Channel", (e as Error).message); }
+  };
   r.get("/plan-spawn", (c: Ctx) => plan(c, Object.fromEntries(new URL(c.req.url).searchParams)));
   r.post("/plan-spawn", async (c: Ctx) => plan(c, await body(c)));
   r.post("/spawn", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
+    if (b.channel != null) return spawnChannel(c, a, b);
     let cp: CopyPlan | null = null; // copies.ts: copy_of makes the body a copy's body (name, boss, brain, lead fields) before any check
     if (b.copy_of != null) { const x = applyCopy(a, b); if ("error" in x) return problem(c, x.status, x.status === 404 ? "Not Found" : "Forbidden", x.error); cp = x; }
     const early = maySpawn(a, b, str(b.project), readBrief(str(b.brief) ?? undefined)); if (early) return problem(c, early.status, early.status === 403 ? "Forbidden" : "Can't do that", early.error, { rule: early.rule }); // leads.ts; again below with the planned project
@@ -1128,7 +1152,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
       const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);
       // bypass is for the owner: it needs a root credential. The loopback fallback (a.id is ADMIN without root.token) is not one.
-      if (mode === "bypassPermissions" && a.id === ADMIN.id && !isRootToken(bearer(c) ?? "")) return problem(c, 403, "Forbidden", "bypassPermissions is for the owner only: this call carried no root token (spawn-agent.sh: set AGENTNET_ROOT_TOKEN_FILE)");
+      if (mode === "bypassPermissions" && a.id === ADMIN.id && !isRootToken(bearer(c) ?? "")) return problem(c, 403, "Forbidden", BYPASS_ERROR);
       const origin = b.origin === "terminal" || (kind === "member" && str(b.job) === OLD_TERMINAL_JOB) ? "terminal" : undefined;
       if (origin) reapTerminals();
       if (kind === "agent" && isDirector(a)) { const gr = goalRequired(readBrief(str(b.brief) ?? undefined), b.goal_id); if (gr) return problem(c, 422, "Can't do that", gr); } // ownerAsks.ts: every job names its goal

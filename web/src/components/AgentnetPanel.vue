@@ -13,7 +13,9 @@ import { brk } from "../crewTree";
 import TrailLine from "./TrailLine.vue";
 import Icon from "../ui/Icon.vue";
 import AgentnetJobs from "./AgentnetJobs.vue";
-import AgentnetControls from "./AgentnetControls.vue";
+import SchedulesTab from "./schedules/SchedulesTab.vue";
+import SchedulesBar from "./schedules/SchedulesBar.vue";
+import { agentIs, useSchedules } from "./schedules/useSchedules";
 import { director, reloadPlugins } from "../next/agents/actions";
 import AgentnetUsage from "./AgentnetUsage.vue";
 import AgentnetScore from "./AgentnetScore.vue";
@@ -128,8 +130,8 @@ async function stopAgent() {
 /** The chat is its own view now (owner 8362): Message and an ask open it. */
 const goMsg = () => { menuOpen.value = false; emit("chat"); };
 
-// Segmented tabs: Now | Trail | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
-const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "usage", label: "Usage" }] as const;
+// Segmented tabs: Now | Trail | Schedules | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
+const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "schedules", label: "Schedules" }, { id: "usage", label: "Usage" }] as const;
 type Tab = (typeof TABS)[number]["id"];
 const tab = ref<Tab>(props.startTab ?? "now"); // the team panel's Plans tab opens an agent on its Trail
 const tabIdx = computed(() => TABS.findIndex((t) => t.id === tab.value));
@@ -140,6 +142,10 @@ function tabKey(e: KeyboardEvent) {
   e.preventDefault(); const n = TABS[(tabIdx.value + d + TABS.length) % TABS.length].id; setTab(n);
   nextTick(() => el.value?.querySelector<HTMLElement>(`[data-tab="${n}"]`)?.focus());
 }
+// the footer asks one thing at a time: the schedule form or its delete question takes the place of "Stop agent"
+const sched = useSchedules(() => props.name, () => tab.value === "schedules", () => agentIs(r.value, net.connected));
+const schedBar = computed(() => tab.value === "schedules" && !!(sched.form || sched.ask));
+watch(schedBar, (on) => { if (on) { stopAsk.value = false; menuOpen.value = false; } });
 watch(() => props.name, () => { tab.value = "now"; menuOpen.value = false; stopAsk.value = false; openEarlier.value = false; openJob.value = 0; seenJobs.value.clear(); });
 
 // ---- phone: drag the sheet down by its header to close it ----
@@ -207,14 +213,15 @@ defineExpose({ el });
       <StandingSwitch v-if="r?.standingSwitch && !gone" :on="!!r.standing" :agent="name" />
       </div></div>
       <div class="tabs" role="tablist" aria-label="Agent sections" @keydown="tabKey">
-        <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span></button>
+        <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span><span v-if="t.id === 'schedules' && sched.jobs.length" class="tc ap-num">{{ sched.jobs.length }}</span></button>
       </div>
     </header>
 
     <div class="bd">
-     <Transition :name="'tab-' + slide" mode="out-in">
+     <Transition :name="'tab-' + slide">
       <div :id="`ap-pn-${tab}`" :key="tab" class="ap-pn" role="tabpanel" :aria-labelledby="`ap-tab-${tab}`">
-      <p v-if="!r" class="none">No live reading for {{ name }} yet.</p>
+      <SchedulesTab v-if="tab === 'schedules'" :s="sched" />
+      <p v-else-if="!r" class="none">No live reading for {{ name }} yet.</p>
       <template v-else-if="tab === 'now'">
         <!-- Now: the loudest block, GitHub Actions style -->
         <section :class="['now', { working: dot === 'working', blocked: !!rep?.blockedOn }]" aria-label="Now">
@@ -239,7 +246,6 @@ defineExpose({ el });
           <p class="lm">{{ r.lastMsg.dir === "out" ? "to" : "from" }} {{ r.lastMsg.peer }} · {{ r.lastMsg.kind }} · {{ ago(r.lastMsg.at) }}<template v-if="r.lastTool"><br /><span>{{ phrase(r.lastTool) }}</span> · {{ ago(r.lastTool.at) }}</template></p>
         </section>
         <AgentnetJobs mode="jobs" :name="name" :tasks="tasks" />
-        <AgentnetControls v-if="!isRoot && !gone" mode="schedules" :name="name" />
       </template>
       <section v-else-if="tab === 'trail'" class="sec" aria-label="Trail">
         <div class="th">
@@ -328,8 +334,9 @@ defineExpose({ el });
      </Transition>
     </div>
 
-    <footer v-if="r" class="bar">
-      <div v-if="stopAsk" class="confirm" role="alertdialog" :aria-label="`Stop ${name}?`" @keydown.esc.stop="stopAsk = false">
+    <footer v-if="r || schedBar" class="bar">
+      <SchedulesBar v-if="schedBar" :s="sched" />
+      <div v-else-if="stopAsk && r" class="confirm" role="alertdialog" :aria-label="`Stop ${name}?`" @keydown.esc.stop="stopAsk = false">
         <p><b>Stop {{ name }}?</b> {{ stopText(r) }}</p>
         <div class="row"><button type="button" class="btn sm solid-danger" :disabled="!!acting" @click="stopAgent"><Icon name="square" :size="15" /> Stop agent</button><button type="button" class="btn sm ghost" :disabled="!!acting" @click="stopAsk = false">Cancel</button></div>
       </div>
@@ -373,7 +380,7 @@ defineExpose({ el });
 .tc{font-weight:500;opacity:.75}
 .bar{flex:none;position:relative;padding:12px 16px;border-top:1px solid var(--line);background:var(--panel-2)}
 .bar .row{display:flex;align-items:center;gap:8px}.bar .sp{flex:1}
-.bar .btn.ico{padding-inline:8px}
+.ap .bar :deep(.btn){border-radius:10px}.bar .btn.ico{padding-inline:8px}
 .confirm{display:grid;gap:10px}.confirm p{margin:0;font-size:14px;line-height:1.45}
 .menu{position:absolute;right:16px;bottom:calc(100% - 4px);width:240px;display:grid;padding:6px;border-radius:16px;background:var(--glass);border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);z-index:3}
 .menu > *{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:8px;font:500 14px var(--body);color:var(--ink);cursor:pointer}
@@ -515,8 +522,10 @@ defineExpose({ el });
 .tabs button{position:relative;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 10px;border:0;background:transparent;color:var(--muted);font:600 13px/1 var(--body);cursor:pointer;transition:color .2s var(--ease)}
 .tabs button{box-shadow:inset 0 -2px 0 transparent}.tabs button.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink)}
 .tabs button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
-.ap-pn{display:grid;gap:16px;min-width:0}
-.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .14s var(--ease),transform .14s cubic-bezier(.2,.8,.2,1)}
+.ap-pn{grid-area:1 / 1;align-self:start;display:grid;gap:16px;min-width:0}
+/* both tabs share one cell and cross-fade: the old one out before the new one comes in left an empty body between them */
+.tab-fwd-enter-active,.tab-back-enter-active{transition:opacity .16s var(--ease),transform .16s cubic-bezier(.2,.8,.2,1)}
+.tab-fwd-leave-active,.tab-back-leave-active{pointer-events:none;transition:opacity .09s var(--ease),transform .09s var(--ease)}
 .tab-fwd-enter-from,.tab-back-leave-to{opacity:0;transform:translateX(10px)}
 .tab-fwd-leave-to,.tab-back-enter-from{opacity:0;transform:translateX(-10px)}
 .ap-spin{animation:spin 1.1s linear infinite}

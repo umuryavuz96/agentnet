@@ -1,0 +1,114 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { effectScope, nextTick, ref } from "vue";
+import type { AgentRow } from "../../net";
+import type { Job } from "./useSchedules";
+
+const g = globalThis as Record<string, unknown>, was = { location: g.location, document: g.document, fetch: g.fetch };
+g.location = { href: "http://agentnet.test/", hash: "", pathname: "/" }; g.document = { hidden: false, addEventListener() {} };
+/** The service: what it answers to a call, by "METHOD path". */
+let replies: Record<string, (body: unknown) => unknown> = {}, calls: string[] = [];
+const no = (status: number, b: object) => ({ status, b });
+g.fetch = async (u: string, i: { method: string; body?: string }) => {
+  const k = `${i.method} ${decodeURIComponent(u).replace(/^\/v1\/panel/, "")}`; calls.push(k);
+  const r = replies[k]?.(i.body ? JSON.parse(i.body) : undefined) ?? {};
+  if (r instanceof Error) throw r;
+  const bad = r as { status?: number; b?: object }, status = bad.b ? bad.status! : 200;
+  return { ok: status < 400, status, json: async () => bad.b ?? r };
+};
+const { useSchedules, agentIs } = await import("./useSchedules");
+const { day, dayIn, dur, took } = await import("./when");
+const { toastMsg, runToastAction } = await import("../../ui/api");
+afterAll(() => { Object.assign(g, was); });
+
+const job = (id: number, o: Partial<Job> = {}): Job => ({ id, agent: "a-1", name: `Job ${id}`, cron: "0 8 * * *", text: "every day at 08:00", tz: "Europe/Amsterdam", prompt: "Do it", state: "on", pausedWhy: null, nextAt: 1, createdAt: 1, updatedAt: 1, lastRun: null, ...o });
+const rest = () => new Promise((r) => setTimeout(r, 5));
+const LIST = "GET /schedules?agent=a-1";
+async function mount(agent: "ok" | "stopped" | "gone" = "ok") {
+  const scope = effectScope(), name = ref("a-1"), on = ref(false);
+  const warn = console.warn; console.warn = () => {}; // onBeforeUnmount outside a component
+  const s = scope.run(() => useSchedules(() => name.value, () => on.value, () => agent))!; console.warn = warn;
+  await rest(); return { s, name, on, scope };
+}
+beforeEach(() => { calls = []; replies = { [LIST]: () => ({ jobs: [job(1), job(2)] }), "GET /agents/a-1/schedules": () => ({ schedules: [] }), "GET /schedules/1": () => ({ runs: [] }) }; });
+
+describe("times", () => {
+  const now = Date.UTC(2026, 11, 12, 22, 30); // 23:30 in Amsterdam, 12 December
+  test("a day reads on the clock of the job's zone", () => {
+    expect(day(now + 3600_000, now, "Europe/Amsterdam")).toBe("Tomorrow at 00:30");
+    expect(day(now + 3600_000, now, "UTC")).toBe("Today at 23:30");
+    expect(dayIn(now - 86_400_000, now, "UTC")).toBe("yesterday at 22:30");
+    expect(day(now + 3 * 86_400_000, now, "UTC")).toBe("Tue 15 Dec at 22:30");
+  });
+  test("the day after a clock change is tomorrow", () => expect(day(Date.UTC(2027, 2, 28, 6), Date.UTC(2027, 2, 27, 22, 30), "Europe/Amsterdam")).toBe("Tomorrow at 08:00"));
+  test("lengths", () => { expect([dur(48_000), dur(7_500_000), dur(190_000_000)]).toEqual(["48s", "2h 5m", "2d 4h"]); expect([took(48_000), took(72_000), took(3_900_000)]).toEqual(["48s", "1m 12s", "1h 5m"]); });
+});
+
+describe("what the row says about the agent", () => {
+  const is = (state: string) => agentIs({ presence: { state } } as unknown as AgentRow, true);
+  test("stopped, gone, lost and running", () => expect(["stopped", "retired", "lost", "failed", "running", "starting", "restarting"].map(is)).toEqual(["stopped", "gone", "lost", "lost", "ok", "ok", "ok"]));
+  test("no row: gone, but only after the stream's first frame", () => { expect(agentIs(null, true)).toBe("gone"); expect(agentIs(null, false)).toBe("ok"); });
+});
+
+describe("the list", () => {
+  test("a failed first load says so; a failed later one keeps the list", async () => {
+    replies[LIST] = () => new TypeError("down");
+    const { s } = await mount(); expect(s.load).toBe("error");
+    replies[LIST] = () => ({ jobs: [job(1)] }); s.retry(); await rest(); expect([s.load, s.jobs.length]).toEqual(["ok", 1]);
+    replies[LIST] = () => new TypeError("down"); await s.refresh(); expect([s.load, s.jobs.length]).toEqual(["ok", 1]);
+  });
+  test("a list asked before an action does not undo it", async () => {
+    const { s } = await mount(); let answer = (_: unknown) => {};
+    const real = g.fetch as (u: string, i: object) => Promise<unknown>;
+    g.fetch = (u: string, i: { method: string }) => (u.includes("?agent=") ? new Promise((r) => { answer = () => r({ ok: true, status: 200, json: async () => ({ jobs: [job(1)] }) }); }) : real(u, i));
+    const read = s.refresh();
+    replies["POST /schedules/1/pause"] = () => ({ job: job(1, { state: "paused", nextAt: null }) });
+    await s.turn(s.jobs[0]!, false); answer(0); await read; g.fetch = real;
+    expect(s.jobs[0]!.state).toBe("paused");
+  });
+  test("a refused switch goes back and the toast has the service's words", async () => {
+    const { s } = await mount(); replies["POST /schedules/1/pause"] = () => no(409, { detail: "There is no such job." });
+    await s.turn(s.jobs[0]!, false);
+    expect(s.jobs[0]!.state).toBe("on"); expect(toastMsg.text).toBe("Not paused. There is no such job.");
+  });
+  test("Run now is off while a run waits or runs, and for a stopped or gone agent", async () => {
+    const run = (state: string) => job(1, { lastRun: { state } as Job["lastRun"] });
+    const { s } = await mount(); expect(["waiting", "running", "ran", "missed", "failed"].map((x) => s.canRun(run(x)))).toEqual([false, false, true, true, true]);
+    for (const a of ["stopped", "gone"] as const) expect((await mount(a)).s.canRun(job(1))).toBe(false);
+  });
+  test("a delete that fails keeps the job and says why", async () => {
+    const { s } = await mount(); s.askDelete(1); replies["DELETE /schedules/1"] = () => new TypeError("down"); await s.remove();
+    expect([s.jobs.length, s.ask, s.askFail]).toEqual([2, 1, "Not deleted. The service did not answer."]);
+    replies["DELETE /schedules/1"] = () => ({ deleted: 1 }); await s.remove(); expect([s.jobs.length, s.ask]).toEqual([1, 0]);
+  });
+});
+
+describe("the form", () => {
+  test("empty fields are said at once and nothing is sent", async () => {
+    const { s } = await mount(); s.edit(null); calls = []; await s.save();
+    expect(calls).toEqual([]); expect(s.form!.left).toEqual({ name: true, when: true, prompt: true }); s.close();
+  });
+  test("a refusal goes to its field, word for word; typing takes it away", async () => {
+    const { s } = await mount(); s.edit(null); Object.assign(s.form!, { name: "n", when: "0 25 * * *", prompt: "p" }); await nextTick();
+    replies["POST /schedules"] = () => no(422, { field: "when", detail: "The hour is 25. It must be 0 to 23." }); await s.save();
+    expect([s.form!.error.when, s.form!.fail, s.form!.saving]).toEqual(["The hour is 25. It must be 0 to 23.", "", false]);
+    s.form!.when = "0 2 * * *"; await nextTick(); expect(s.form!.error.when).toBeUndefined(); s.close();
+  });
+  test("no answer keeps the text; the next try saves, lights the row and closes", async () => {
+    const { s } = await mount(); s.edit(null); Object.assign(s.form!, { name: " n ", when: "every hour", prompt: "p" });
+    replies["POST /schedules"] = () => new TypeError("down"); await s.save();
+    expect(s.form!.fail).toBe("Not saved. The service did not answer. Your text is still here."); expect(s.form!.name).toBe(" n ");
+    let sent: unknown; replies["POST /schedules"] = (b) => { sent = b; return { job: job(7) }; }; await s.save();
+    expect(sent).toEqual({ agent: "a-1", name: "n", when: "every hour", prompt: "p" }); expect([s.form, s.lit, s.jobs.length]).toEqual([null, 7, 3]);
+  });
+  test("a change sends the changed fields only", async () => {
+    const { s } = await mount(); s.edit(s.jobs[0]!); s.form!.name = "New name";
+    let sent: unknown; replies["PATCH /schedules/1"] = (b) => { sent = b; return { job: job(1, { name: "New name" }) }; }; await s.save();
+    expect(sent).toEqual({ name: "New name" }); expect(s.jobs[0]!.name).toBe("New name");
+  });
+  test("typed text is not lost: Undo after Cancel, and a look at another agent", async () => {
+    const { s, name } = await mount(); s.edit(null); s.form!.name = "half"; s.cancel(); expect([s.form, toastMsg.text]).toEqual([null, "Schedule not saved"]);
+    runToastAction(); expect(s.form!.name).toBe("half");
+    name.value = "b-2"; await nextTick(); expect(s.form).toBeNull(); name.value = "a-1"; await nextTick(); expect(s.form!.name).toBe("half");
+    s.form!.name = ""; toastMsg.text = ""; s.cancel(); expect(toastMsg.text).toBe(""); // nothing typed: no question
+  });
+});

@@ -429,6 +429,44 @@ test("owner-asks: a blocked report while the agent keeps calling tools does not 
   await oa.ownerTick(L + 15 * 60_000);
   expect(toRoot().filter((m) => m.subject === `G${g} stalling`).length).toBe(1);
 });
+const blocks = (id: string, blockedOn: string, ts: number) => { st.emit({ agent: id, type: "StatusReported", data: { phase: "blocked", blockedOn }, source: "mcp", ts }); st.flush(); };
+test("owner-asks: a blocked agent's goal alarm names the agent and what it waits for, not a time; the blocked one gets none", async () => {
+  const g = (await oa.ingest(msg("140", "sort the backlog by how much each task can break"), T0))!;
+  const a = await agent(["sort"], `Goal: G${g}\n`), b = await agent(["show"], `Goal: G${g}\n`), L = oa.linksOf(g)[0]!.at;
+  blocks(b.id, "Blocked: the login of the test site.", L + 60_000); await oa.ownerTick(L + 2 * 60_000);
+  const mail = toAgentMsgs(a.id); expect(mail).toHaveLength(1); expect(mail[0]!.body).toContain(`${b.name} is blocked: the login of the test site`);
+  expect(mail[0]!.body).not.toMatch(/\d+ min|report blocked/); expect(toAgentMsgs(b.id)).toHaveLength(0);
+  const r = toRoot().filter((m) => m.subject === `G${g} stalling`); expect(r).toHaveLength(1); expect(r[0]!.body).toContain(`${b.name} is blocked: the login of the test site`); expect(r[0]!.body).not.toContain("0 min");
+});
+for (const [what, column] of [["standing", "standing = 1"], ["with a channel", `channel = '{"spec":"server:stub","state":"/s"}'`]] as const)
+  test(`owner-asks: an agent ${what} never sets the goal alarm off and never gets it`, async () => {
+    const g = (await oa.ingest(msg(`141-${what}`, `order the tasks and answer the chat ${what}`), T0))!;
+    const bot = await agent(["answer"], `Goal: G${g}\n`); db().run(`UPDATE agents SET ${column} WHERE id = ?`, [bot.id]);
+    const L = oa.linksOf(g)[0]!.at, alarms = () => toRoot().filter((m) => m.subject === `G${g} stalling`);
+    blocks(bot.id, "the owner's next message", L + 60_000); await oa.ownerTick(L + 2 * 60_000); await oa.ownerTick(L + 136 * 60_000);
+    expect(alarms()).toHaveLength(0); expect(toAgentMsgs(bot.id)).toHaveLength(0); expect(notified).toHaveLength(0); expect(oa.goalById(g)!.status).not.toBe("stuck");
+    const a = await agent(["order"], `Goal: G${g}\n`), A = oa.linksOf(g).find((l) => l.agent === a.name)!.at;
+    await oa.ownerTick(A + 91 * 60_000); // the job beside it still gets the alarm, and the bot is not in the list
+    expect(toAgentMsgs(a.id)).toHaveLength(1); expect(toAgentMsgs(bot.id)).toHaveLength(0); expect(alarms()).toHaveLength(1); expect(alarms()[0]!.body).toContain(a.name); expect(alarms()[0]!.body).not.toContain(bot.name);
+  });
+test("owner-asks: an agent that waits for its first prompt is no stall; once it has one, it is", async () => {
+  const g = (await oa.ingest(msg("142", "test the life of an agent from start to end"), T0))!;
+  const a = await agent(["answer the first prompt", "report it"], undefined, g), L = oa.linksOf(g)[0]!.at;
+  st.emit({ agent: a.id, type: "TurnStarted", data: { turn: "boot" }, source: "mod", ts: L }); st.flush();
+  blocks(a.id, "no prompt arrived", L + 60_000); await oa.ownerTick(L + 2 * 60_000); await oa.ownerTick(L + 50 * 60_000);
+  expect(toRoot().filter((m) => m.subject === `G${g} stalling`)).toHaveLength(0); expect(toAgentMsgs(a.id)).toHaveLength(0);
+  rt.enqueueMessage(rt.byName("root")!, rt.byName(a.name)!, "T1: answer this", "task", null, undefined, L + 50 * 60_000);
+  st.emit({ agent: a.id, type: "StatusReported", data: { phase: "progress", doing: "answers" }, source: "mcp", ts: L + 51 * 60_000 }); st.flush();
+  await oa.ownerTick(L + 94 * 60_000); expect(toAgentMsgs(a.id)).toHaveLength(0); // the clock starts at the prompt
+  await oa.ownerTick(L + 96 * 60_000); expect(toAgentMsgs(a.id)).toHaveLength(1); expect(toAgentMsgs(a.id)[0]!.body).toContain("no step closed for 46 min");
+});
+test("owner-asks: an agent without a brief that worked and then blocked is a stall", async () => {
+  const g = (await oa.ingest(msg("143", "measure the disk before the move"), T0))!;
+  const a = await agent(["measure"], undefined, g), L = oa.linksOf(g)[0]!.at;
+  st.emit({ agent: a.id, type: "TurnStarted", data: { turn: "boot" }, source: "mod", ts: L }); st.emit({ agent: a.id, type: "ToolFinished", data: { tool: "Bash", target: "df -h" }, source: "mod", ts: L + 1000 }); st.flush();
+  blocks(a.id, "the disk is not mounted", L + 60_000); await oa.ownerTick(L + 2 * 60_000);
+  expect(toRoot().filter((m) => m.subject === `G${g} stalling`)).toHaveLength(1);
+});
 test("owner-asks: root links a finished (archived) agent's closed job", async () => {
   const g = (await oa.ingest(msg("131", "write more drawn cards per company type"), T0))!;
   const a = await agent(["cards", "grid"]);

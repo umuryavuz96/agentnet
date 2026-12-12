@@ -5,7 +5,7 @@
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { held as heldRefs, takeRefs } from "../../works/refer";
-import { buildRows, feedItems, foldTraffic, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
+import { buildRows, feedItems, foldTraffic, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, staleRefusals, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
 import { loadSites, putLinks, putSites, type Sites } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
@@ -42,7 +42,7 @@ export function useChat(name: string) {
   const items = shallowRef(new Map<string, FeedItem>());
   const serverPending = shallowRef<FeedItem[]>([]);
   const local = shallowRef<FeedItem[]>([]);
-  const hidden = shallowRef(new Set<string>()); // failed sends the owner discarded
+  const hidden = shallowRef(new Set<string>()); // failed sends the owner discarded, and refused ones of an older chat or page
   const waits = shallowRef(new Set<string>()); // sends held until the agent's plugin connects
   /** The one gate of the first draw: the message list, the questions and the shelf show nothing before it, then all draw in one flush. */
   const loaded = ref(false);
@@ -77,6 +77,7 @@ export function useChat(name: string) {
       const d = data as { chat: string | null; items: FeedItem[]; pending: FeedItem[]; jobsPending?: boolean };
       putLinks(d.items); // before the items show, so their chips are filled at once
       const v = resetChat({ chat, items: items.value, local: local.value }, d);
+      hidden.value = new Set([...hidden.value, ...staleRefusals(d.pending, v.fresh, performance.timeOrigin)]);
       chat = v.chat; items.value = v.items; local.value = v.local; serverPending.value = d.pending; got.value = true;
       if (d.jobsPending === false) loaded.value = true; // the job events came before this reset
       else boot ??= setTimeout(() => { loaded.value = true; }, BOOT_MS);

@@ -904,9 +904,55 @@ paths:
           type: string
     post:
       summary: panel agents {name} restart (stop its session and start it again, resuming its conversation)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                host:
+                  type: string
+                  enum: [tmux, agentd]
+                  description: Move the agent to this terminal host.
+                force:
+                  type: boolean
+                  description: Cut a running turn. Without it a restart during a turn answers 409.
       responses:
         "202":
           description: Accepted
+  /v1/panel/agents/{name}/desired:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: panel agents {name} desired (stop an agent and keep it, or start it again in the same conversation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state:
+                  type: string
+                  enum: [stopped, running]
+                fresh:
+                  type: boolean
+                  description: Start with a new conversation; also for an agent that runs.
+                force:
+                  type: boolean
+                  description: Cut a running turn.
+      responses:
+        "200":
+          description: Stopped
+        "202":
+          description: Starting
+        "409":
+          description: It is in a turn, runs already, has no saved conversation, or its channel is in use
   /v1/panel/agents/{name}/permission:
     parameters:
       - name: name
@@ -2170,6 +2216,29 @@ paths:
           description: Forbidden (root only)
         "502":
           description: The launcher failed
+  /v1/panel/terminal:
+    post:
+      summary: panel terminal host for new agents (tmux or agentd), or stop agentd (root only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [do]
+              properties:
+                do:
+                  type: string
+                  enum: [tmux, agentd, stop]
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "409":
+          description: agentd still holds an agent
+        "422":
+          description: Another word
   /v1/panel/stop-lines:
     get:
       summary: panel usage stop line per window (root only), with the plan, its windows and any temporary override

@@ -65,6 +65,9 @@ export function parsePermission(text: string): PaneAsk | null {
   return { title: name, detail, question: q, options, hash: Bun.hash(JSON.stringify([name, detail, q, options.map((o) => o.label)])).toString(36) };
 }
 
+/** The question Claude Code asks at each start with a development channel, its cursor on "I am using this for local development". */
+export const developmentAsk = (text: string): boolean => /WARNING: Loading development channels/.test(text) && /❯\s*1\. I am using this for local development/.test(text);
+
 /** A prompt still waits at the bottom of the screen, read or not. */
 export const promptUp = (text: string) => text.split("\n").filter((l) => l.trim()).slice(-3).some(footer);
 

@@ -16,6 +16,7 @@ import { currentJob, jobsOf, openJob, type Evidence, type Job } from "./jobs";
 import { ensureArtifactSchema, rebindJob, workEvent } from "./artifacts/bind";
 import { checksResult } from "./leads";
 import { lightModel } from "./routing";
+import { stays } from "./roles";
 import { ADMIN, byName, enqueueMessage, resolveTo, type AgentRow } from "./routes";
 import { ensureSchema as storeSchema, get, live, type Snapshot } from "./store";
 
@@ -825,12 +826,19 @@ export function ownerHeart(goal: number, now = Date.now()): GoalRow | Err {
 }
 
 // ---------- the tick ----------
+/** When the first message reached an agent (agentnet's own do not count), or null. */
+const firstPrompt = (agentId: string) => (db().query("SELECT MIN(created_at) AS at FROM messages WHERE to_agent = ? AND from_agent != ?").get(agentId, SERVICE().id) as { at: number | null }).at;
 const lastProgress = (g: GoalRow): number => {
   let t = g.level_at ?? g.updated_at;
-  for (const l of linksOf(g.id)) { t = Math.max(t, l.at); for (const st of jobOf(l.agent_id, l.job_id)?.steps ?? []) if (st.closedAt != null) t = Math.max(t, st.closedAt); }
+  for (const l of linksOf(g.id)) { const j = jobOf(l.agent_id, l.job_id); t = Math.max(t, l.at, j && !j.brief ? firstPrompt(l.agent_id) ?? 0 : 0); for (const st of j?.steps ?? []) if (st.closedAt != null) t = Math.max(t, st.closedAt); }
   return t;
 };
 const lastTool = (agentId: string) => { const s = get(agentId); const t = s?.lastTool; return t ? `${t.tool}${t.target ? ` ${clip(t.target, 60)}` : ""}` : "no tool yet"; };
+/** No job brief, no message yet and no work in its boot turn: the agent waits for its first prompt. */
+const waitsForPrompt = (l: LinkRow): boolean => {
+  const s = get(l.agent_id), j = jobOf(l.agent_id, l.job_id); if (!s || !j || j.brief || s.turns > 1 || (s.turns === 1 && !j.steps.length)) return false;
+  return !j.steps.some((x) => x.workCalls || x.closedAt != null) && firstPrompt(l.agent_id) == null;
+};
 /** Links, items, unlinked pings, the stall ladder and the coverage check. Async only for the coverage call. Pings are stored on the row. */
 export async function ownerTick(now = Date.now()): Promise<void> {
   ensureSchema();
@@ -840,17 +848,19 @@ export async function ownerTick(now = Date.now()): Promise<void> {
     syncGoal(g0.id, now); const g = goalById(g0.id)!; if (g.status === "done" || g.status === "dropped") continue;
     const links = linksOf(g.id);
     if (!links.length) { if (!g.unlinked_pinged && now - g.created_at >= UNLINKED_MS && g.created_at >= first) { unlinked.push(g); setGoal(g.id, { unlinked_pinged: 1 }, now); } continue; }
-    const live = links.filter((l) => jobEnd(l.agent_id, l.job_id) === "open");
-    if (!live.length) continue;
+    const working = links.filter((l) => jobEnd(l.agent_id, l.job_id) === "open");
+    if (!working.length) continue;
+    // an agent that stays (standing, or with a channel) has no step to close; one that waits for its first prompt has no work yet
+    const live = working.filter((l) => !stays(db().query("SELECT director, standing, channel FROM agents WHERE id = ?").get(l.agent_id) as AgentRow | null) && !waitsForPrompt(l));
     // blocked counts only when the agent stopped working after it said so: a hook refusal reported as blocked while tools keep running is not a stall
-    const blocked = live.some((l) => { const s = get(l.agent_id), r = s?.reported; return r?.phase === "blocked" && !(s?.lastTool && s.lastTool.at > r.at); });
-    const since = lastProgress(g), level = Math.max(Math.min(3, Math.floor((now - since) / STALL_MS)), blocked ? 2 : 0);
+    const blocked = new Map(live.flatMap((l) => { const s = get(l.agent_id), r = s?.reported; return r?.phase === "blocked" && !(s?.lastTool && s.lastTool.at > r.at) ? [[l.agent, `${l.agent} is blocked: ${clip((r.blockedOn ?? r.doing ?? "no reason given").replace(/^blocked:\s*|[.\s]+$/gi, ""), 160)}`] as const] : []; }));
+    const since = lastProgress(g), late = live.length ? Math.max(0, Math.min(3, Math.floor((now - since) / STALL_MS))) : 0, level = Math.max(late, blocked.size ? 2 : 0);
     if (level <= g.stuck_level) { if (level === 0 && g.stuck_level) setGoal(g.id, { stuck_level: 0, ...(g.status === "stuck" && !g.verify_fails ? { status: "doing" } : {}) }, now); continue; }
-    const mins = Math.round((now - since) / MIN), open = itemsOf(g.id).filter((x) => x.status === "doing" || x.status === "open");
-    if (level >= 1 && g.stuck_level < 1) for (const name of new Set(open.map((x) => x.agent).filter(Boolean) as string[]))
-      toAgent(name, `Owner goal G${g.id} has had no step closed for ${mins} min. Close a step with proof, or report blocked.`, `G${g.id}: no step for ${mins} min`);
+    const mins = Math.round((now - since) / MIN), why = [...(late ? [`no step closed for ${mins} min`] : []), ...blocked.values()].join("; "), open = itemsOf(g.id).filter((x) => x.status === "doing" || x.status === "open");
+    if (level >= 1 && g.stuck_level < 1) for (const name of new Set(open.map((x) => x.agent).filter((x) => x && !blocked.has(x) && live.some((l) => l.agent === x)) as string[]))
+      toAgent(name, `Owner goal G${g.id}: ${why}. ${late ? "Close a step with proof, or report blocked." : "This is for your information. Go on with your own step."}`, `G${g.id}: ${late ? `no step for ${mins} min` : `${[...blocked.keys()].join(", ")} blocked`}`);
     if (level >= 2 && g.stuck_level < 2)
-      toRoot(`Owner goal G${g.id} is stalling (${mins} min${blocked ? ", an agent reported blocked" : ""}): ${clip(g.text, 140)}\n${live.map((l) => `- ${l.agent} job ${l.job_id}, last: ${lastTool(l.agent_id)}`).join("\n")}`, `G${g.id} stalling`);
+      toRoot(`Owner goal G${g.id} is stalling (${why}): ${clip(g.text, 140)}\n${live.map((l) => `- ${l.agent} job ${l.job_id}, last: ${lastTool(l.agent_id)}`).join("\n")}`, `G${g.id} stalling`);
     if (level >= 3 && g.stuck_level < 3) {
       setGoal(g.id, { status: "stuck" }, now);
       const md = [`⚠️ G${g.id} stuck ${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")}: ${clip(g.text, 100)}`, ...live.map((l) => `- ${l.agent}, last: ${lastTool(l.agent_id)}`)].join("\n");

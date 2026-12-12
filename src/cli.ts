@@ -21,7 +21,10 @@ const HELP = `agentnet: a local network for Claude Code agents
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
+  tail <name> [lines]       print the last lines of an agent's terminal (50)
   attach <name>             show an agent's terminal here; Ctrl-b d leaves it, the agent keeps running
+  stop <name> [--force]     stop an agent and keep it: its conversation stays, and nothing wakes it; --force cuts a running turn
+  start <name> [--fresh] [--force]   start a stopped or ended agent again, same conversation; --fresh = a new one, also for an agent that runs
   terminal [tmux|agentd [<name>] | stop]   where agents' terminals live: no argument = the state; tmux or agentd = for new agents (default tmux);
                             with a name = restart that agent there, same conversation; stop = stop agentd (refused while an agent is in it)
   context [G<n>] [owner|decisions|features|designs|jobs]   an owner goal's context; no G<n> = your own job's goal; no part = an index with counts
@@ -92,9 +95,9 @@ async function runScript(script: string, args: string[]): Promise<never> {
   process.exit(await proc.exited);
 }
 
-async function getJson(u: string, ms: number): Promise<any | null> {
+async function getJson(u: string, ms: number, headers: Record<string, string> = {}): Promise<any | null> {
   try {
-    const r = await fetch(u, { signal: AbortSignal.timeout(ms) });
+    const r = await fetch(u, { headers, signal: AbortSignal.timeout(ms) });
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }
@@ -158,8 +161,8 @@ async function status(): Promise<number> {
   const h = await getJson(`${origin}/v1/health`, 3000);
   if (!h) { console.log(`agentnet is not running at ${origin}`); return 1; }
   console.log(`agentnet ${h.version} api ${h.api} at ${origin}`);
-  const a = await getJson(`${url()}/agents`, 3000);
-  for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.state}  ${x.doing ?? ""}`);
+  const a = await getJson(`${url()}/agents`, 3000, authed());
+  for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.asleepAt ? "asleep" : x.state}${x.channel ? `  channel ${x.channel.state}` : ""}  ${x.doing ?? ""}`);
   return 0;
 }
 
@@ -248,8 +251,8 @@ async function lines(args: string[]): Promise<number> {
 }
 
 async function doctor(): Promise<number> {
-  const { doctorLines, formatDoctorLine } = await import("./update/doctor");
-  const lines = await doctorLines({ root: ROOT, host: HOST, port: PORT });
+  const { channelLines, doctorLines, formatDoctorLine } = await import("./update/doctor");
+  const lines = [...await doctorLines({ root: ROOT, host: HOST, port: PORT }), ...channelLines((await getJson(`${url()}/agents`, 3000, authed()))?.agents ?? [])];
   for (const l of lines) console.log(formatDoctorLine(l));
   return lines.some((l) => l.level === "FAIL") ? 1 : 0;
 }
@@ -639,12 +642,20 @@ async function main(): Promise<number> {
     case "install-hooks": return installHooks(rest);
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
-    case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed() });
+    case "stop": case "start": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
+    case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed(), local: tokenFile() === ROOT_TOKEN() });
     case "attach": {
       const s = `agentnet-${rest[0] ?? ""}`, { inAgentd } = await import("./agentd/host");
       if (!rest[0] || rest[0].startsWith("-")) { console.error("usage: agentnet attach <name>"); return 2; }
       if (inAgentd(s)) return (await import("./agentd/attach")).attach(s);
       return await Bun.spawn(["sh", "-c", (await import("./net/tmuxBin")).attachCommand(s)], { stdio: ["inherit", "inherit", "inherit"] }).exited;
+    }
+    case "tail": { // the text of an agent's terminal, read only
+      const [name, n = "50"] = rest;
+      if (!name || name.startsWith("-") || !/^[1-9]\d{0,4}$/.test(n)) { console.error("usage: agentnet tail <name> [lines]"); return 2; }
+      const r = (await import("./net/tmuxBin")).realTmux.run(["capture-pane", "-p", "-S", `-${n}`, "-t", `=agentnet-${name}:`]);
+      if (r.code !== 0) { console.error(`agentnet: ${name} has no terminal`); return 1; }
+      console.log(r.out.trimEnd().split("\n").slice(-Number(n)).join("\n")); return 0;
     }
     case "adopt": return adopt(rest);
     case "trust": { // agentnet trust <dir> [--enable a,b]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
@@ -658,17 +669,13 @@ async function main(): Promise<number> {
     }
     case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
       const { spawnSettings } = await import("./net/channelPlugins");
-      const j = spawnSettings(undefined, !rest.includes("--no-thinking"));
-      if (rest.includes("--lean")) { // --lean --project DIR [--skills a,b] [--plugins a,b] [--mcp a,b --mcp-file F]: everything not named is off (net/lean.ts)
-        const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
-        const { leanMcp, leanSettings } = await import("./net/lean"), project = val("--project") || process.cwd();
-        try {
-          console.log(JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }));
-          if (val("--mcp-file")) writeFileSync(val("--mcp-file"), JSON.stringify(leanMcp(project, list("--mcp"))), { mode: 0o600 }); // 0600: a definition can hold a key
-        } catch (e) { console.error(`agentnet: lean: ${(e as Error).message}`); return 1; }
-        return 0;
-      }
-      if (j) console.log(j);
+      const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
+      const j = spawnSettings(undefined, !rest.includes("--no-thinking"), val("--channel") ? { spec: val("--channel"), state: val("--channel-state") } : undefined); // an agent with its own channel (net/channels.ts)
+      const project = val("--project") || process.cwd(), { leanMcp, leanSettings } = await import("./net/lean");
+      try { // --lean --project DIR [--skills a,b] [--plugins a,b]: everything not named is off; --mcp a,b --mcp-file F: only these servers (net/lean.ts)
+        console.log(rest.includes("--lean") ? JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }) : j);
+        if (val("--mcp-file")) writeFileSync(val("--mcp-file"), JSON.stringify(leanMcp(project, list("--mcp"))), { mode: 0o600 }); // 0600: a definition can hold a key
+      } catch (e) { console.error(`agentnet: lean: ${(e as Error).message}`); return 1; }
       return 0;
     }
     case "context": return context(rest);

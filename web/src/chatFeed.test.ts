@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, queueOf, queuedOutcome, settleQueued, harnessNote, foldTraffic, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
+import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, queueOf, queuedOutcome, settleQueued, staleRefusals, harnessNote, foldTraffic, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
 import type { Msg } from "./net";
 
 const step = (n: number, status: FeedItem["status"] = "ok"): FeedItem => ({ id: `t${n}`, ts: 1000 + n, kind: "step", title: `Step ${n}`, status });
@@ -244,6 +244,16 @@ describe("railSteps", () => {
     expect(doneWord(0)).toBe("Done");
     expect(doneWord(1)).toBe("Done, 1 failed");
   });
+});
+
+describe("staleRefusals: a refused command leaves with its chat or its page", () => {
+  const item = (id: string, o: Partial<FeedItem>): FeedItem => ({ id, ts: 0, kind: "owner", nonce: id, ...o });
+  const refused = item("m", { ts: 1_000, text: "/model opus", failed: true, error: "Claude Code takes /model only in its terminal" }), lost = item("l", { ts: 1_000, text: "Fix the header", failed: true });
+  const shown = (fresh: boolean, since: number) => pendingSends([], [refused, lost], new Set(staleRefusals([refused, lost], fresh, since))).map((i) => i.nonce);
+  test("after /clear the refused command is gone and the lost message keeps its Retry", () => expect(shown(true, 0)).toEqual(["l"]));
+  test("after a reload too", () => expect(shown(false, 2_000)).toEqual(["l"]));
+  test("a reconnect of the same page keeps it: the owner may not have read it yet", () => expect(shown(false, 500)).toEqual(["m", "l"]));
+  test("the page's own copy goes with it", () => expect(pendingSends([{ ...refused, id: "sending:m" }], [refused], new Set(staleRefusals([refused], true, 0)))).toEqual([]));
 });
 
 describe("resetChat: what the chat shows after the stream's reset", () => {

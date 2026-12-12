@@ -81,6 +81,7 @@ export function ensureSchema() {
     db().run("ALTER TABLE agents ADD COLUMN restart TEXT NOT NULL DEFAULT 'auto'");
     db().run("UPDATE agents SET restart = 'never' WHERE kind = 'member' OR scan = 1");
   } catch { /* fresh or already added */ }
+  try { db().run("ALTER TABLE agents ADD COLUMN channel TEXT"); } catch { /* fresh or already added */ } // an agent with its own channel: JSON {spec, state, env_file?} (channels.ts)
   // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.
   db().run(`CREATE TABLE IF NOT EXISTS agent_launch (agent_id TEXT PRIMARY KEY, argv TEXT NOT NULL, first_prompt TEXT, cwd TEXT, env TEXT NOT NULL DEFAULT '{}', files TEXT NOT NULL DEFAULT '[]',
      session_id TEXT, tmux_socket TEXT, tmux_session TEXT, source TEXT NOT NULL DEFAULT 'spawn', updated_at INTEGER NOT NULL)`);
@@ -118,6 +119,8 @@ export const SCHEDULE_MAX = 20;
 const endSession = (rows: BgRow[] | undefined, at: number): BgRow[] =>
   (rows ?? []).filter((b) => b.kind === "shell" && (b.state === "running" || at - (b.endedAt ?? at) < BG_KEEP_MS))
     .map((b) => (b.state === "running" ? { ...b, state: "killed", lost: true, endedAt: at } : b));
+/** The channel of an agent as the service sees it (channelWatch.ts). `poller`: the pid of its own one. Never the token. */
+export interface ChannelView { id: string; server: string; state: "ok" | "down" | "held" | "unknown" | "off"; poller: number | null; token: boolean; /** The plugin's word for the MCP server; null = not reported. */ plugin: string | null; held_by?: number }
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
 export interface Snapshot {
   id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
@@ -128,6 +131,8 @@ export interface Snapshot {
   state: Activity; stateSince: number;
   /** Asleep since (sleep.ts): `life` stays live, no process runs, a message resumes the same conversation. */
   asleepAt?: number | null;
+  /** Only an agent with its own channel. */
+  channel?: ChannelView;
   /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
   ownerHoldAt?: number | null;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
@@ -191,6 +196,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   const n: Snapshot = { ...s, lastEventAt: Math.max(s.lastEventAt, at) };
   const state = (x: Activity) => { if (n.state !== x) { n.state = x; n.stateSince = at; } };
   const life = (x: Life) => { if (n.life !== x) { n.life = x; n.lifeSince = at; } };
+  if (n.channel && (e.type === "AgentSlept" || e.type === "AgentGone")) n.channel = { ...n.channel, state: "off", poller: null };
   // A report goes stale when later work supersedes it: a task start/done, a message the agent then acted on (a tool call after it), or more than
   // 3 min of tool activity after it. A blocked report also clears on the first successful tool call more than 60 s after it. A new report replaces all of it.
   const rep = n.reported && !n.reported.expired ? { ...n.reported } : null;
@@ -203,8 +209,9 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     n.reported = rep;
   }
   switch (e.type) {
+    case "ChannelChecked": n.channel = d as unknown as ChannelView; break;
     case "AgentSlept": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; n.pid = null; n.asleepAt = at; state("idle"); break;
-    case "AgentWoke": n.asleepAt = null; break;
+    case "AgentWoke": n.asleepAt = null; if (s.life === "gone" || s.life === "failed") { life("live"); n.goneReason = null; } break; // a gone one is started again (sleep.ts startAgent)
     case "AgentConnected": {
       if (s.asleepAt) n.asleepAt = null;
       const pid = num(d.pid);
@@ -225,6 +232,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "MessageSent": n.lastMsg = { id: num(d.msg_id), dir: "out", peer: String(d.peer), kind: str(d.kind) ?? "info", snippet: String(d.snippet ?? "").slice(0, 120), at }; break;
     case "MessageReceived": n.lastMsg = { id: num(d.msg_id), dir: "in", peer: String(d.peer), kind: str(d.kind) ?? "info", snippet: String(d.snippet ?? "").slice(0, 120), at }; break;
     case "Reported": n.lastReport = { to: String(d.to), at }; break;
+    case "EffortMeasured": n.effort = str(d.effort) ?? n.effort; break;
     case "ContextMeasured": {
       const own = d.src === "tokens"; if (own) n.own = { ...s.own, context: true };
       // parts come only with Claude Code's figure: its post without them drops the old ones; an own-token figure keeps them

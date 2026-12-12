@@ -545,6 +545,7 @@ export async function restartStanding(o: { max?: number } = {}): Promise<string[
     const s = get(a.id); if (!s || s.asleepAt || (s.life !== "live" && s.life !== "starting")) continue; // asleep: no pane is expected, the sleep tick wakes a standing one
     const session = a.placement && /^agentnet-/.test(a.placement) ? a.placement : `agentnet-${a.name}`;
     if (importSeams.hasSession(session)) continue;
+    if ((await import("./sleep")).crashed(s, Date.now())) { started.push(a.name); continue; } // it has a launch record: the same conversation goes on
     emit({ agent: a.id, type: "AgentGone", data: { reason: "server-restart" }, source: "service", ts: Date.now() }); flush();
     const def: AgentDef = { name: a.name, model: a.model, boss: a.boss ?? "root", team: teamsOf(a.name)[0]?.id ?? null, director: false, project: a.project ?? process.env.HOME ?? homedir(), job: a.job ?? `Standing agent ${a.name}`, goal: a.goal ?? `Standing agent ${a.name} stays available for work from its boss`, soul: a.soul, account: a.account ?? null, standing: true, permissionMode: a.permission_mode ?? null };
     const res = await importSeams.spawn(def);

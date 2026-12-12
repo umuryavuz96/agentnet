@@ -14,10 +14,11 @@ for (const [key] of added) delete g[key];
 const row = (name: string, life: string) => ({ id: name, name, life }) as Parameters<typeof agentMenu>[0];
 
 const labels = (name: string, life = "live") => restartItems(row(name, life)).map((i) => i.label);
+let sent: unknown;
 /** The requests the page makes while `run` is under way, answered with `status`. */
 async function calls(run: () => unknown, status = 200) {
   const real = globalThis.fetch, seen: string[] = [];
-  globalThis.fetch = (async (path: string, init: RequestInit) => { seen.push(`${init.method} ${path}`); return new Response("{}", { status }); }) as unknown as typeof fetch;
+  globalThis.fetch = (async (path: string, init: RequestInit) => { seen.push(`${init.method} ${path}`); sent = init.body ? JSON.parse(String(init.body)) : undefined; return new Response("{}", { status }); }) as unknown as typeof fetch;
   try { await run(); await Bun.sleep(0); } finally { globalThis.fetch = real; }
   return seen;
 }
@@ -78,6 +79,7 @@ describe("reload and restart menu items", () => {
     director.askRestart = "reef";
     expect(await calls(() => restartAgent("reef"), 202)).toEqual(["POST /v1/panel/agents/reef/restart"]);
     expect(director.askRestart as string | null).toBeNull();
+    expect(sent).toEqual({ force: true }); // the sheet said that the running turn is cut
     expect(await calls(() => restartAgent("root"), 202)).toEqual(["POST /v1/panel/director/restart"]);
   });
   test("the director's restart is watched to its end: a failure says why, never silent", async () => {

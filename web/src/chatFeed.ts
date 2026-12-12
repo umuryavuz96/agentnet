@@ -71,6 +71,10 @@ export function resetChat(was: ChatView, d: { chat: string | null; items: FeedIt
   const local = fresh ? feedItems(was.items, was.local).filter((i) => i.id.startsWith("sending:")) : was.local;
   return { chat: d.chat ?? was.chat, items, local, fresh };
 }
+/** The refused sends of a reset that leave the chat: all of them when a new chat started, else the ones from before `since` (the page's
+ *  load). Refused = failed with the service's reason: the agent cannot take that command, so a Retry brings nothing. A send that was
+ *  lost has no reason; it holds the owner's words and stays. */
+export const staleRefusals = (pending: FeedItem[], fresh: boolean, since: number): string[] => pending.filter((p) => p.failed && p.error && p.nonce && (fresh || p.ts < since)).map((p) => p.nonce!);
 
 /** The page's own copy of a send wins over the server's for the same nonce, except that a send the server says Claude Code
  *  dropped turns failed (a retry on its way does not). A send the server lists is already queued there. */

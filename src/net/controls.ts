@@ -15,11 +15,12 @@ import { sent } from "./feed";
 import { guardProtected } from "./roles";
 import { cutTurn } from "./ownerPlugin";
 import { mcpSwitch, mcpView } from "./mcpControl";
+import { terminalDo, WORDS } from "../agentd/host";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "./pluginInstall";
 import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
 import { isHeld } from "./restartHold";
-import { wakeAgent } from "./sleep";
+import { startAgent, stopAgent, wakeAgent } from "./sleep";
 
 export interface Schedule {
   id: string; kind: "session-cron" | "monitor" | "cron-job"; label: string; cron?: string; nextRunAt?: number; startedAt?: number;
@@ -124,14 +125,29 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "reload", "") });
   });
   api.post("/agentnet/agents/:name/restart", async (c) => {
-    const name = String(c.req.param("name")), { host } = ((await c.req.json().catch(() => null)) ?? {}) as { host?: Host }; // host: move it to tmux or to agentd
+    const name = String(c.req.param("name")), { host, force } = ((await c.req.json().catch(() => null)) ?? {}) as { host?: Host; force?: unknown }; // host: move it to tmux or to agentd; force: cut the turn that runs
     if (host !== undefined && !HOSTS.includes(host)) return problem(c, 422, "Can't do that", `host is one of ${HOSTS.join(", ")}`);
     const row = host && NAME_RE.test(name) ? byName(name) : null;
     if (host && row && get(row.id)?.asleepAt && !isHeld(row.id)) { moveTo(agentSession(name), host); audit(c.get("actor"), "agentnet.terminal", name, "ok", c.get("trace")); return c.json({ agent: name, session: agentSession(name), asleep: true }); }
-    const r = (host ? null : woken(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host);
+    const r = (host ? null : woken(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host, force === true);
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);
+  });
+  api.post("/agentnet/agents/:name/desired", async (c) => { // stop an agent and keep it, or start it again (sleep.ts)
+    const name = String(c.req.param("name")), b = ((await c.req.json().catch(() => null)) ?? {}) as { state?: unknown; fresh?: unknown; force?: unknown }, force = b.force === true;
+    if (b.state !== "stopped" && b.state !== "running") return problem(c, 422, "Can't do that", "state is stopped or running");
+    const r = b.state === "stopped" ? await stopAgent(name, { force }) : await startAgent(name, { fresh: b.fresh === true, force });
+    if (!r.ok) return refused(c, r);
+    audit(c.get("actor"), `agentnet.${b.state === "stopped" ? "stop" : "start"}`, name, "ok", c.get("trace"));
+    return c.json({ agent: name, state: b.state }, b.state === "stopped" ? 200 : 202);
+  });
+  api.post("/agentnet/terminal", async (c) => { // the host for new agents, or the stop of agentd
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { do?: unknown }, word = WORDS.find((w) => w === b.do);
+    if (!word) return problem(c, 422, "Can't do that", `do is one of ${WORDS.join(", ")}`);
+    const r = await terminalDo(word); if (!r.ok) return problem(c, 409, "Can't do that", r.detail);
+    audit(c.get("actor"), "agentnet.terminal", word, "ok", c.get("trace"));
+    return c.json({ detail: r.detail });
   });
 }
 export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {

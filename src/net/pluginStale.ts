@@ -32,7 +32,7 @@ export async function reloadStale(deps: Partial<AgentDeps> = {}, rows?: Who[], r
   const { stale } = staleList(rows, VERSION, repo), reloaded: Reloaded[] = [];
   for (const s of stale) {
     if (s.how !== "reload" && s.how !== "restart") continue;
-    const r = s.how === "restart" ? restart(s.name, "reload-all", deps) : await reload(s.name, deps);
+    const r = s.how === "restart" ? restart(s.name, "reload-all", deps, undefined, true) : await reload(s.name, deps);
     reloaded.push(r.ok ? { name: s.name, ok: true } : { name: s.name, ok: false, code: r.code, detail: r.detail });
   }
   return { reloaded, terminal: stale.filter((s) => s.how === "terminal").map((s) => s.name) };

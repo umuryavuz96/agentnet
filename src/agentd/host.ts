@@ -27,6 +27,14 @@ export function leaveAgentd(session: string, olderMs = 0): void {
 export function spawnsInAgentd(): boolean {
   try { return (JSON.parse(readFileSync(join(dataDir("config"), "terminal.json"), "utf8")) as { host?: unknown }).host === "agentd"; } catch { return false; }
 }
+/** Turn the switch, or stop agentd. The service does it for `agentnet terminal`; the CLI itself only when the service does not answer. */
+export const WORDS = ["tmux", "agentd", "stop"] as const;
+export async function terminalDo(word: (typeof WORDS)[number]): Promise<{ ok: boolean; detail: string }> {
+  if (word === "stop") return stopAgentd();
+  const f = join(dataDir("config"), "terminal.json");
+  if (word === "tmux") rmSync(f, { force: true }); else { mkdirSync(dataDir("config"), { recursive: true }); writeFileSync(f, JSON.stringify({ host: "agentd" }) + "\n"); }
+  return { ok: true, detail: `new agents start in ${word}; running agents stay where they are` };
+}
 
 const DAEMON = join(import.meta.dir, "daemon.ts"), xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 /** One launchd label for each folder: a second home never touches the first one's agentd. */

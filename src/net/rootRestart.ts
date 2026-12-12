@@ -33,7 +33,7 @@ export const handoffPrompt = (file: string): string => autoPrompt("handoff", `${
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
 /** Claude Code flags that take exactly one value, and those that take every following word. */
 const ONE = new Set(["--model", "--effort", "--permission-mode", "--plugin-dir", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "-n", "--name", "--settings", "--setting-sources", "--fallback-model", "--agent", "--agents", "--autocompact", "--debug-file", "--max-budget-usd", "--permission-prompts"]);
-const MANY = new Set(["--add-dir", "--channels", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--plugin-url", "--betas", "--file"]);
+const MANY = new Set(["--add-dir", "--channels", "--dangerously-load-development-channels", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--plugin-url", "--betas", "--file"]);
 /** The flags of a claude command with their values: nothing that brings a conversation back, and no positional first prompt. */
 export function keptArgs(args: string[]): string[] {
   const out: string[] = [], value = (i: number) => args[i] !== undefined && !args[i]!.startsWith("-");
