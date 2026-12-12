@@ -8,12 +8,12 @@ import { fileURLToPath } from "node:url";
 import { ROOT } from "../../core/config";
 import { logEvent } from "../../core/logger";
 import { siteRule } from "../publicHost";
-import type { CardOf, CatalogKind, CatalogView, Category, IdentityCard, KeyUse, ServiceAuth, ServiceCard } from "./types";
+import type { CardOf, CatalogKind, CatalogView, Category, Curated, CuratedPick, IdentityCard, KeyUse, ServiceAuth, ServiceCard, Shelf } from "./types";
 
 export const DEFAULT_ADDRESS = "https://raw.githubusercontent.com/umuryavuz96/agentnet-catalog/main/";
 /** A copy older than this is read again at the next ask. */
 export const MAX_AGE_MS = 6 * 60 * 60_000;
-const LIST_MAX = 2 * 1024 * 1024, LOGO_MAX = 32 * 1024, PNG_MAX = 40 * 1024, TEXT_MAX = 200 * 1024, ITEMS_MAX = 2000, ANSWER_MS = 15_000;
+const LIST_MAX = 2 * 1024 * 1024, CURATED_MAX = 256 * 1024, LOGO_MAX = 32 * 1024, PNG_MAX = 40 * 1024, TEXT_MAX = 200 * 1024, ITEMS_MAX = 2000, ANSWER_MS = 15_000;
 
 /** An error the owner may read: our own words, never what the address answered. */
 export class CatalogError extends Error { constructor(msg: string, readonly status: 404 | 409 | 422 | 502 = 502) { super(msg); } }
@@ -65,7 +65,7 @@ function readLocal(base: URL, path: string, max: number): Buffer {
 
 // ---- the form of an entry ----------------------------------------------------------------------------------------------------
 
-const ID = /^[a-z0-9][a-z0-9-]{0,27}$/, DAY = /^\d{4}-\d{2}-\d{2}$/, MAKER = /^(?=.{3,100}$)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, HEX = /^[0-9a-f]{64}$/, COLOR = /^#[0-9a-fA-F]{6}$/;
+const ICON = /^[a-z0-9]+(?:-[a-z0-9]+){0,3}$/, ID = /^[a-z0-9][a-z0-9-]{0,27}$/, DAY = /^\d{4}-\d{2}-\d{2}$/, MAKER = /^(?=.{3,100}$)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, HEX = /^[0-9a-f]{64}$/, COLOR = /^#[0-9a-fA-F]{6}$/;
 const AUTHS: readonly unknown[] = ["oauth", "oauth-client", "key", "none"] satisfies ServiceAuth[];
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 /** Text as text: no control or direction marks, one line, within its length. */
@@ -92,8 +92,9 @@ const some = <T>(k: string, v: T | null | undefined) => (v === null || v === und
 /** Headers that a key may not be sent in: they would take over the call (where it goes, its body, its session) or the owner's cookies. */
 const NOT_A_KEY_HEADER = /^(?:host|cookie|set-cookie|content-.*|transfer-encoding|connection|keep-alive|upgrade|te|trailer|expect|forwarded|x-forwarded-.*|x-real-ip|proxy-.*|sec-.*|origin|referer|accept.*|user-agent|mcp-.*|last-event-id|range|if-.*)$/i;
 const HEADER = /^[A-Za-z][A-Za-z0-9-]{0,39}$/, PREFIX = /^[\x21-\x7e]{0,20}(?: )?$/;
-/** The `key` field of an entry with auth `key`; left out: Authorization with "Bearer ". A bad field drops the entry. */
-function keyOf(x: unknown): KeyUse | null {
+/** The `key` field of an entry with auth `key`; left out: Authorization with "Bearer ". A bad field drops the entry. Also the rule for the
+ *  header of an own entry that reads a key (connections/store.ts). */
+export function keyOf(x: unknown): KeyUse | null {
   if (x === undefined) return { header: "Authorization", prefix: "Bearer " };
   if (!isObj(x)) return null;
   const header = x.header === undefined ? "Authorization" : x.header, prefix = x.prefix === undefined ? "Bearer " : x.prefix, help = x.help === undefined ? undefined : web(x.help);
@@ -139,13 +140,48 @@ function parse<K extends CatalogKind>(kind: K, raw: Buffer): Omit<Copy<K>, "addr
     const c = KINDS[kind].card(x) as CardOf[K] | null;
     if (c && !seen.has(c.id)) { seen.add(c.id); items.push(c); }
   }
-  const categories: Category[] = Array.isArray(j.categories) ? j.categories.flatMap((c) => { const i = isObj(c) && id(c.id), label = isObj(c) && text(c.label, 40); return i && label ? [{ id: i, label }] : []; }) : [];
+  const categories: Category[] = Array.isArray(j.categories) ? j.categories.flatMap((c) => {
+    const i = isObj(c) && id(c.id), label = isObj(c) && text(c.label, 40), icon = isObj(c) && typeof c.icon === "string" && ICON.test(c.icon) ? c.icon : null;
+    return i && label ? [{ id: i, label, ...some("icon", icon) }] : [];
+  }) : [];
   return { updated: day(j.updated), categories, items, dropped: all.length - items.length };
+}
+
+// ---- curated.json: picks, uses, starter sets and what goes well together --------------------------------------------------------
+
+/** One kind's part of curated.json. Each field stands alone: a bad one is left out, an id that the list does not have goes, and the
+ *  rest stays. Words are our own plain words of the list (90 characters, label 40); nothing in it is an address or markup. */
+function curatedOf(raw: Buffer, kind: CatalogKind, ids: ReadonlySet<string>): Curated | null {
+  let j: unknown;
+  try { j = JSON.parse(raw.toString("utf8")); } catch { return null; }
+  const part = isObj(j) && j.version === 1 ? j[kind] : null;
+  if (!isObj(part)) return null;
+  const plain = (x: unknown, max: number) => { const t = text(x, max); return t && !/https?:|www\.|[<>{}[\]`]/i.test(t) ? t : null; };
+  const known = (x: unknown): x is string => typeof x === "string" && ids.has(x);
+  const list = <T>(x: unknown, max: number, one: (y: unknown) => T | null): T[] => (Array.isArray(x) ? x.slice(0, max).flatMap((y) => one(y) ?? []) : []);
+  const unique = <T extends { id: string }>(l: T[]) => l.filter((x, i) => l.findIndex((y) => y.id === x.id) === i);
+  const shelf = (min: number) => (x: unknown): Shelf | null => {
+    if (!isObj(x)) return null;
+    const i = id(x.id), label = plain(x.label, 40), about = plain(x.about, 90);
+    const items = Array.isArray(x.items) ? [...new Set(x.items.slice(0, 8).filter(known))] : [];
+    return i && label && about && items.length >= min ? { id: i, label, about, items } : null;
+  };
+  const pick = (x: unknown): CuratedPick | null => { const why = isObj(x) ? plain(x.why, 90) : null; return isObj(x) && known(x.id) && why ? { id: x.id, why } : null; };
+  const goesWith: Record<string, string[]> = {};
+  if (isObj(part.goesWith)) for (const [k, v] of Object.entries(part.goesWith).slice(0, 500)) {
+    const l = known(k) && Array.isArray(v) ? [...new Set(v.slice(0, 8).filter((x): x is string => known(x) && x !== k))] : [];
+    if (l.length) goesWith[k] = l;
+  }
+  return { picks: unique(list(part.picks, 12, pick)), uses: unique(list(part.uses, 24, shelf(1))), sets: unique(list(part.sets, 24, shelf(2))), goesWith };
+}
+/** curated.json is optional: no file, no network for it, or a file that agentnet cannot read leave the list as it is. */
+async function readCurated(kind: CatalogKind, items: readonly { id: string }[]): Promise<Curated | null> {
+  try { return curatedOf(await fetchFile("curated.json", CURATED_MAX), kind, new Set(items.map((x) => x.id))); } catch { return null; }
 }
 
 // ---- the copy on disk --------------------------------------------------------------------------------------------------------
 
-interface Copy<K extends CatalogKind = CatalogKind> { address: string; fetched: number; updated: string | null; categories: Category[]; items: CardOf[K][]; dropped: number }
+interface Copy<K extends CatalogKind = CatalogKind> { address: string; fetched: number; updated: string | null; categories: Category[]; items: CardOf[K][]; dropped: number; curated?: Curated | null }
 export const catalogDir = () => join(ROOT, "catalog");
 const copyFile = (k: CatalogKind) => join(catalogDir(), `${k}.json`);
 export const logoFile = (serviceId: string) => join(catalogDir(), "logos", `${serviceId}.svg`);
@@ -204,8 +240,8 @@ function readNow<K extends CatalogKind>(kind: K): Promise<Copy<K>> {
   const now = running.get(kind); if (now) return now as Promise<Copy<K>>;
   const p = (async () => {
     const address = catalogAddress(), body = parse(kind, await fetchFile(KINDS[kind].file, LIST_MAX));
-    if (kind === "services") await takeLogos(body.items as ServiceCard[]);
-    const c: Copy<K> = { address, fetched: Date.now(), ...body };
+    const [curated] = await Promise.all([readCurated(kind, body.items), kind === "services" ? takeLogos(body.items as ServiceCard[]) : null]);
+    const c: Copy<K> = { address, fetched: Date.now(), ...body, curated };
     writeAtomic(copyFile(kind), JSON.stringify(c));
     mem.set(kind, c); lastError.delete(kind);
     logEvent("info", "catalog read", { kind, items: c.items.length, dropped: c.dropped });
@@ -216,7 +252,7 @@ function readNow<K extends CatalogKind>(kind: K): Promise<Copy<K>> {
 }
 
 const view = <K extends CatalogKind>(kind: K, c: Copy<K> | null, source: CatalogView["source"], error: string | null): CatalogView<K> =>
-  ({ kind, categories: c?.categories ?? [], items: c?.items ?? [], updated: c?.updated ?? null, fetched: c?.fetched ?? null, source: c ? source : "none", error, dropped: c?.dropped ?? 0 });
+  ({ kind, categories: c?.categories ?? [], items: c?.items ?? [], updated: c?.updated ?? null, fetched: c?.fetched ?? null, source: c ? source : "none", error, dropped: c?.dropped ?? 0, curated: c?.curated ?? null });
 
 /** The list for the page: the copy while it is young, else read again; with no network the copy stays. `force`: read now. */
 export async function readCatalog<K extends CatalogKind>(kind: K, force = false): Promise<CatalogView<K>> {

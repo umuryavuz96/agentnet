@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, rowSignIns, sentence, statusOf, windowLook } from "./connections";
+import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, sentence, statusOf, toolsText, whatComes, windowLook } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
@@ -127,4 +127,30 @@ test("a service that takes an API key says key, not sign-in, in its status", () 
   expect(statusOf(c, "key")).toMatchObject({ word: "No key yet", note: "Agents can use it after you enter its API key.", signIn: true });
   expect(statusOf({ ...c, state: "needs-sign-in" }, "key")).toMatchObject({ word: "Needs you", note: "Enter the API key again." });
   expect(statusOf({ ...c, state: "needs-sign-in", reason: "the service refused the API key" }, "key").note).toBe("The service refused the API key.");
+});
+
+test("only a sign-in service says Signed in; a key that the service has not checked yet says so until a call works", () => {
+  const tools = [{ name: "a", readOnly: true }, { name: "b", readOnly: false }], c = { state: "ready" as const, reason: null, tools, rights: "read" as const };
+  expect(statusOf(c, "oauth").word).toBe("Signed in");
+  expect(statusOf(c).word).toBe("Signed in");
+  expect(statusOf(c, "none")).toMatchObject({ tone: "ok", word: "Connected", note: "Read only: 1 of 2 tools" });
+  expect(statusOf(c, "key").word).toBe("Connected");
+  expect(statusOf({ ...c, unproven: true }, "key", "Loose")).toMatchObject({ tone: "info", word: "Key saved", note: "Loose only checks it at the first use.", signIn: false });
+});
+
+test("no tool that says it only reads, with read rights: plain words, and the offer to allow all", () => {
+  const tools = [{ name: "a", readOnly: false }, { name: "b", readOnly: false }, { name: "c", readOnly: false }];
+  expect(toolsText({ tools, rights: "read" })).toBe("None of its 3 tools says that it only reads, so agents get none of them");
+  expect(noneReads({ tools, rights: "read" })).toBe(true);
+  expect(noneReads({ tools, rights: "all" })).toBe(false);
+  expect(noneReads({ tools: [], rights: "read" })).toBe(false);
+  expect(noneReads({ tools: [{ name: "a", readOnly: true }], rights: "read" })).toBe(false);
+});
+
+test("before Connect, the window says what comes next for each kind of service", () => {
+  expect(whatComes({ label: "Open", auth: "none" })).toBe("No sign-in: agentnet reads its tools at once.");
+  expect(whatComes({ label: "Keys", auth: "key" })).toBe("Next: you paste an API key of Keys.");
+  expect(whatComes({ label: "Keys", auth: "key", keyFrom: { name: "K_KEY", found: true } })).toBe("Next: agentnet can take the key K_KEY from your env file.");
+  expect(whatComes({ label: "Mail", auth: "oauth" })).toBe("Next: the sign-in page of Mail opens in your browser.");
+  expect(whatComes({ label: "Mail", auth: "oauth-client" })).toBe("Next: you make a client ID on the site of Mail, then sign in.");
 });

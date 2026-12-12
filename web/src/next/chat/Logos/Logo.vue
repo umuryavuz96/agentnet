@@ -32,7 +32,7 @@ const mask = computed(() => ({ maskImage: `url("${src.value}")`, WebkitMaskImage
 /* the plate: the same box in both themes, so a theme switch moves nothing; its ground is light only in the dark theme.
    Its radius is --logo-r: a host tile that holds it sets it to its own inner radius (concentric corners). */
 .pic{--r:var(--logo-r,var(--logo-r0));border-radius:var(--r);transition:background-color var(--an-dur-hover)}
-:root:not([data-theme="light"]) .pic{background:#f4f4f6}
+:root:not([data-theme="light"]) .pic{background:var(--an-logo-plate)}
 .icon{display:block;width:calc(100% - 4px);height:calc(100% - 4px);object-fit:contain;border-radius:max(calc(var(--r) - 2px),calc(var(--r) / 2))}
 .letter{display:grid;place-items:center;width:100%;height:100%;border-radius:5px;background:var(--an-ink-14);font:var(--an-font-badge);color:var(--an-ink)}
 </style>

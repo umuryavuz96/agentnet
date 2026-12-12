@@ -53,7 +53,7 @@ const png = (w: number, h: number, extra = 0) => {
 const TEXT = "# Reviewer\nYou read code and say what is wrong.\n";
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 function publish(servers: unknown[], identities: unknown[] = []) {
-  files["services.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "dev", label: "Development" }, { id: 7 }, { id: "data", label: "Data", extra: 1 }], servers });
+  files["services.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "dev", label: "Development", icon: "code" }, { id: 7 }, { id: "data", label: "Data", extra: 1, icon: "<svg onload=x>" }], servers });
   files["identities.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "review", label: "Review" }], identities });
 }
 const REVIEWER = { id: "reviewer", label: "Reviewer", about: "Reads code and says what is wrong", category: "review", words: ["code"], sha256: sha(TEXT), license: "MIT", source: "https://github.com/a/b/blob/0123abc/reviewer.md", author: "a/b", checked: "2026-12-12" };
@@ -82,14 +82,15 @@ beforeEach(() => {
   for (const k of Object.keys(files)) delete files[k];
   down = false; served = []; heard.length = 0; cat._resetCatalog();
 });
-afterAll(() => { keyed.stop(true); host.stop(true); mcp.stop(true); });
+// the next test file in the same run reads the same home: it finds no list of ours there
+afterAll(() => { keyed.stop(true); host.stop(true); mcp.stop(true); rmSync(join(ROOT, "catalog"), { recursive: true, force: true }); delete process.env.AGENTNET_CATALOG_URL; });
 
 test("reads the list, keeps only the known fields, and serves the categories", async () => {
   publish([card("linear", { secret: "x", command: "rm -rf /" }), card("notes", { category: "data", auth: "none" })]);
   const r = await call("GET", `${C}/services`);
   expect(r.status).toBe(200);
   expect(r.json).toMatchObject({ kind: "services", source: "network", error: null, dropped: 0, updated: "2026-12-12", fetched: expect.any(Number) });
-  expect(r.json.categories).toEqual([{ id: "dev", label: "Development" }, { id: "data", label: "Data" }]);
+  expect(r.json.categories).toEqual([{ id: "dev", label: "Development", icon: "code" }, { id: "data", label: "Data" }]); // a bad icon goes, its category stays
   expect(r.json.items[0]).toEqual({ id: "linear", label: "Linear", about: "The linear service", category: "dev", maker: "linear.example", home: "https://linear.example/docs", url: "https://mcp.linear.example/mcp", auth: "oauth", words: ["work"], logo: false, checked: "2026-12-12" });
   expect(r.text).not.toContain("rm -rf");
   // read again within the hours: the copy answers, the catalog hears nothing
@@ -191,7 +192,9 @@ test("icons: the owner's own entry with the same address, and the copy of a conn
   await call("GET", `${C}/services`);
   expect((await call("POST", P, { service: "linear", name: "linear", rights: "read" })).status).toBe(201);
   const list = (await call("GET", P)).json.services as { id: string; icon?: string; color?: string }[];
-  expect(list.map((x) => [x.id, x.icon ?? null])).toEqual([["mine", "mine-hub.png"], ["other", null], ["linear", "linear.svg"], ["mine-hub", "mine-hub.png"]]);
+  // the own entry takes the card of the same address (feat/all-servers: one row, `card` names it), so the card shows no second time
+  expect(list.map((x) => [x.id, x.icon ?? null])).toEqual([["mine", "mine-hub.png"], ["other", null], ["linear", "linear.svg"]]);
+  expect(list.find((x) => x.id === "mine")).toMatchObject({ card: "mine-hub", label: "Mine" });
   expect(list.find((x) => x.id === "linear")!.color).toBe("#5e6ad2");
 });
 
@@ -336,4 +339,47 @@ test("a folder on this computer can be the list's address; a path never leaves i
     expect(r.json).toMatchObject({ source: "network", items: [{ id: "linear", logo: true }, { id: "away", logo: false }] });
     expect(served).toEqual([]);
   } finally { process.env.AGENTNET_CATALOG_URL = `http://127.0.0.1:${host.port}/`; }
+});
+
+// --- curated.json: picks, uses, starter sets and "goes well with", per kind (docs/api.md "Public catalog")
+const shelf = (id: string, items: unknown, more: Record<string, unknown> = {}) => ({ id, label: `Shelf ${id}`, about: `What ${id} does`, items, ...more });
+
+test("curated: each kind gets its own part; unknown ids go, a bad part goes, the rest stays", async () => {
+  publish([card("linear"), card("jira"), card("notes")], [REVIEWER]);
+  files["curated.json"] = JSON.stringify({
+    version: 1, updated: "2026-12-12",
+    services: {
+      picks: [{ id: "linear", why: "Agents file issues where the team plans." }, { id: "ghost", why: "Not in the list." }, { id: "jira", why: "x".repeat(91) }, { id: "notes", why: "<b>bold</b>" }, { id: "linear", why: "Twice." }],
+      uses: [shelf("track", ["linear", "ghost", "jira"]), shelf("none", ["ghost"]), shelf("Bad Id", ["linear"]), shelf("long", ["linear"], { label: "x".repeat(41) })],
+      sets: [shelf("team", ["linear", "jira", "linear"]), shelf("one", ["linear", "ghost"])],
+      goesWith: { linear: ["jira", "ghost", "linear"], ghost: ["linear"], notes: "jira" },
+      extra: { anything: 1 },
+    },
+    identities: { picks: [{ id: "reviewer", why: "Reads a diff for real bugs." }], uses: [shelf("review", ["reviewer", "linear"])], sets: [], goesWith: {} },
+  });
+  const sv = (await call("GET", `${C}/services`)).json;
+  expect(sv.items.length).toBe(3);
+  expect(sv.curated).toEqual({
+    picks: [{ id: "linear", why: "Agents file issues where the team plans." }],
+    uses: [shelf("track", ["linear", "jira"])],
+    sets: [shelf("team", ["linear", "jira"])],
+    goesWith: { linear: ["jira"] },
+  });
+  const id = (await call("GET", `${C}/identities`)).json;
+  expect(id.curated).toEqual({ picks: [{ id: "reviewer", why: "Reads a diff for real bugs." }], uses: [shelf("review", ["reviewer"])], sets: [], goesWith: {} });
+  // the copy keeps it
+  expect((await call("GET", `${C}/services`)).json).toMatchObject({ source: "copy", curated: { picks: [{ id: "linear" }] } });
+});
+
+test("curated: no file, or a file that agentnet cannot read, leaves the list as it is", async () => {
+  publish([card("linear")]);
+  const none = (await call("GET", `${C}/services`)).json;
+  expect(none).toMatchObject({ source: "network", error: null, curated: null, items: [{ id: "linear" }] });
+  for (const bad of ["<html>nope", JSON.stringify({ version: 2, services: {} }), JSON.stringify({ version: 1, services: "all" })]) {
+    files["curated.json"] = bad;
+    expect((await call("POST", `${C}/services/refresh`)).json).toMatchObject({ source: "network", error: null, curated: null, items: [{ id: "linear" }] });
+  }
+  // a kind with no part: null for that kind only
+  files["curated.json"] = JSON.stringify({ version: 1, identities: { picks: [] } });
+  expect((await call("POST", `${C}/services/refresh`)).json.curated).toBeNull();
 });

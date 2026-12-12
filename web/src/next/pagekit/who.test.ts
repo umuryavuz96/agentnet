@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { changesOf, changeText, isChosen, saveChanges, ticked, usedChips, whoPath, whoQuery, type Choice } from "./who";
+import { changesOf, changeText, isChosen, moveBody, saveChanges, ticked, usedChips, whoPath, whoQuery, type Choice } from "./who";
 
 const acc = (o: Partial<Parameters<typeof whoQuery>[0]>) => ({ tools: null, browser: "main", service: "kettle", inBrowser: false, ...o }) as Parameters<typeof whoQuery>[0];
 
@@ -34,4 +34,25 @@ test("each change is one PUT; a type's second PUT takes the version of its first
   await saveChanges({ connection: "c", browser: "main/b" }, [{ type: "a", tools: "off", browser: "off", version: "v1" }], [{ type: "a", tools: "read", browser: "on" }],
     async (type, body) => { sent.push([type, body]); return { type, version: `v${sent.length + 1}` }; });
   expect(sent).toEqual([["a", { version: "v1", connection: "c", tools: "read" }], ["a", { version: "v2", browser: "main/b", on: true }]]);
+});
+
+test("a program: the query names it, a tick puts it on, and its change is one PUT with server and on", async () => {
+  const q = { server: "tool" };
+  expect(whoPath(q)).toBe("v1/panel/who?server=tool");
+  expect(ticked(q, true)).toEqual({ server: "on" });
+  expect(ticked(q, false)).toEqual({ server: "off" });
+  expect(isChosen({ server: "on" })).toBe(true);
+  const before: Choice[] = [{ type: "a", server: "off", version: "v1" }, { type: "b", server: "on", version: "v2" }];
+  const ch = changesOf(before, { a: { server: "on" }, b: { server: "off" } });
+  expect(ch).toEqual([{ type: "a", server: "on" }, { type: "b", server: "off" }]);
+  expect(changeText(ch[0]!, before[0])).toBe("a added");
+  expect(usedChips([{ type: "a", server: "on", version: "v" }])).toEqual([{ type: "a", tools: false, browser: false }]);
+  const sent: [string, Record<string, unknown>][] = [];
+  await saveChanges(q, before, ch, async (type, body) => { sent.push([type, body]); return { type, version: "n" }; });
+  expect(sent).toEqual([["a", { version: "v1", server: "tool", on: true }], ["b", { version: "v2", server: "tool", on: false }]]);
+});
+
+test("a type that names the service directly: the move sends the connection with move, and the tools that it gets", () => {
+  expect(moveBody({ type: "a", tools: "off", direct: true, version: "v1" }, "mail")).toEqual({ version: "v1", connection: "mail", tools: "read", move: true });
+  expect(moveBody({ type: "a", tools: "all", direct: true, version: "v1" }, "mail")).toEqual({ version: "v1", connection: "mail", tools: "all", move: true });
 });

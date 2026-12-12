@@ -149,6 +149,8 @@ export function gatewayRoute(app: Hono<Env>, grants: Grants, token = accessToken
       c.req.raw.headers.forEach((v, k) => { if (/^(accept|content-type|last-event-id|mcp-.+)$/.test(k)) headers[k] = v; }); // nothing else of the agent goes out
       // the body as it was read here, so the service cannot read another call in it
       const r = await reach(name, token, { method, headers, body: method === "POST" ? JSON.stringify(body) : undefined, signal: c.req.raw.signal });
+      // a call that the service took with the key proves the key (an unproven one, routes.ts /key)
+      if (r.ok && getConnection(name)?.unproven && msgs.some((m) => m.method === "tools/call")) change(name, { unproven: false });
       const out = new Headers();
       r.headers.forEach((v, k) => { if (/^(content-type|cache-control|retry-after|mcp-.+)$/.test(k)) out.set(k, v); });
       if (typeOf(r).startsWith("text/event-stream")) return new Response(r.body?.pipeThrough(eventStream((m) => cut(name, grant, m))), { status: r.status, headers: out });
@@ -162,6 +164,23 @@ export function gatewayRoute(app: Hono<Env>, grants: Grants, token = accessToken
       throw e;
     }
   });
+}
+
+/** The service answers `initialize` and `tools/list` with no key at all: then a good tool list says nothing of the key. A network fault
+ *  or any refusal answers false. Never sends a key. */
+export async function answersWithoutKey(url: string | null | undefined): Promise<boolean> {
+  if (!url) return false;
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" }, signal = AbortSignal.timeout(10_000);
+  const send = (body: unknown) => fetch(url, { method: "POST", headers, body: JSON.stringify(body), redirect: "manual", signal });
+  try {
+    const hi = await send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "agentnet", version: VERSION } } });
+    void hi.body?.cancel().catch(() => {});
+    if (!hi.ok) return false;
+    if (hi.headers.get("mcp-session-id")) headers["mcp-session-id"] = hi.headers.get("mcp-session-id")!;
+    const list = await send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }), text = list.ok ? await list.text() : "";
+    if (!list.ok) void list.body?.cancel().catch(() => {});
+    return list.ok && /"tools"\s*:\s*\[/.test(text);
+  } catch { return false; }
 }
 
 /** Read the service's tool list with the connection's own sign-in and keep it. Never throws for the service: a wrong answer is the state

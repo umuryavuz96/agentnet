@@ -1,6 +1,6 @@
 // The owner's routes of the agents' browser joined to the setups (join.ts, who.ts). Owner only, the reads too.
-//   GET  /v1/panel/who?connection=&browser=           each type's choice: tools (off, read, all, some) and browser (on, off)
-//   PUT  /v1/panel/who/{type}                          {version, connection, tools} or {version, browser, on}
+//   GET  /v1/panel/who?connection=&browser=&server=   each type's choice: tools (off, read, all, some), browser and server (on, off)
+//   PUT  /v1/panel/who/{type}                          {version, connection, tools, move?}, {version, browser, on} or {version, server, on}
 //   GET  /v1/panel/browser-asks                        the open "sign in with" questions
 //   POST /v1/panel/browser-asks/{id}/allow|no          Allow opens the sign-in window at that address (202); No tells the agent
 //   POST /v1/panel/browsers/{name}/services/{service}/hosts/allow|no   the open question about hosts that the service's pages need
@@ -28,7 +28,7 @@ export function joinRoutes(api: Hono<Env>) {
   };
   const answer = (c: Context<Env>) => { const a = c.req.param("answer"); if (a !== "allow" && a !== "no") throw new BrowserError("answer allow or no", 404); return a; };
 
-  api.get("/who", rootOnly, guarded((c) => c.json(listWho({ connection: c.req.query("connection") || undefined, browser: c.req.query("browser") || undefined }))));
+  api.get("/who", rootOnly, guarded((c) => c.json(listWho({ connection: c.req.query("connection") || undefined, browser: c.req.query("browser") || undefined, server: c.req.query("server") || undefined }))));
   api.put("/who/:type", rootOnly, guarded(async (c) => c.json(setWho(c.req.param("type")!, await body(c)))));
 
   api.get("/browser-asks", rootOnly, (c) => c.json({ asks: listAsks() }));

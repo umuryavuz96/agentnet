@@ -2,7 +2,8 @@
 
 /** The kinds that agentnet reads. Teams come later as one more entry of KINDS (catalog.ts). */
 export type CatalogKind = "services" | "identities";
-export interface Category { id: string; label: string }
+/** `icon`: a Lucide name from the list; the page draws its own when it does not know it. */
+export interface Category { id: string; label: string; icon?: string }
 
 /** How a service signs in. `key`: the owner pastes an API key once; the gateway sends it as `header: prefix + key`. */
 export type ServiceAuth = "oauth" | "oauth-client" | "key" | "none";
@@ -25,6 +26,13 @@ export interface IdentityCard {
 }
 export interface CardOf { services: ServiceCard; identities: IdentityCard }
 
+/** A hand-picked entry of curated.json, with one line why. The page calls it a pick: nobody measured it. */
+export interface CuratedPick { id: string; why: string }
+/** A thing to get done ("Answer my mail") or a starter set: entries of the same kind, in the list's order. */
+export interface Shelf { id: string; label: string; about: string; items: string[] }
+/** One kind's part of curated.json, with only ids that the list of that kind has. */
+export interface Curated { picks: CuratedPick[]; uses: Shelf[]; sets: Shelf[]; goesWith: Record<string, string[]> }
+
 /** The answer of GET /v1/panel/catalog/{kind}. */
 export interface CatalogView<K extends CatalogKind = CatalogKind> {
   kind: K; categories: Category[]; items: CardOf[K][];
@@ -38,4 +46,6 @@ export interface CatalogView<K extends CatalogKind = CatalogKind> {
   error: string | null;
   /** how many entries were left out as bad */
   dropped: number;
+  /** picks, uses, starter sets and what goes well together (curated.json); null without the file or this kind's part */
+  curated: Curated | null;
 }

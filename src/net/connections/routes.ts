@@ -5,9 +5,10 @@ import { problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { topicKind } from "../topics";
 import { finishSignIn, signInEnd, signOut, startSignIn } from "./oauth";
-import { readTools } from "./gateway";
-import { addConnection, getConnection, listConnections, onConnection, panelServices, removeConnection, serviceFor, updateConnection, writeSecret } from "./store";
-import { ConnectionError, type Client, type Connection, type ConnectionView, type Grants } from "./types";
+import { answersWithoutKey, readTools } from "./gateway";
+import { addConnection, getConnection, listConnections, onConnection, ownKeys, panelServices, removeConnection, serviceFor, updateConnection, writeSecret } from "./store";
+import { listPrograms } from "./programs";
+import { ConnectionError, type Client, type Connection, type ConnectionView, type Grants, type Rights } from "./types";
 
 const TITLE = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 501: "Not Implemented", 502: "Bad Gateway" } as const;
 const word = (x: unknown): x is string => typeof x === "string" && /^\S{1,4096}$/.test(x);
@@ -47,21 +48,41 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
     return c.json(await startSignIn(name));
   }));
   // a service with auth `key`: the owner's API key, kept like the tokens (secret.json) and tested at once by reading the tools.
-  // No answer, event, log or error holds it; a refused key is dropped, so the owner can paste another one.
+  // No answer, event, log or error holds it; a refused key is dropped, so the owner can paste another one. `from: "env"`: the key that
+  // the owner's env file holds for an own entry ("Use the key you have"); only its name is ever said.
   api.post("/connections/:name/key", rootOnly, guarded(async (c) => {
-    const name = c.req.param("name")!, { key } = await body(c), conn = getConnection(name), svc = conn && serviceFor(conn);
+    const name = c.req.param("name")!, { key, from } = await body(c), conn = getConnection(name), svc = conn && serviceFor(conn);
     if (!conn) throw new ConnectionError(`no connection ${name}`, 404);
     if (svc?.auth !== "key") throw new ConnectionError(`${svc?.label ?? name} takes no API key`, 422);
-    const k = typeof key === "string" ? key.trim() : "";
+    if (from !== undefined && from !== "env") throw new ConnectionError("from must be env, or send the key", 422);
+    if (from === "env" && !svc.keyFrom) throw new ConnectionError(`${svc.label} reads no key from your env file: paste the key`, 422);
+    const had = from === "env" ? ownKeys()[svc.keyFrom!.name] : key;
+    if (from === "env" && !had) throw new ConnectionError(`your env file does not set ${svc.keyFrom!.name}`, 422);
+    const k = typeof had === "string" ? had.trim() : "";
     if (!/^[\x21-\x7e]{8,4096}$/.test(k)) throw new ConnectionError("the key must be 8 to 4096 letters, digits or signs, with no spaces", 422);
     writeSecret(name, { apiKey: k });
     updateConnection(name, { state: "ready", reason: null });
     await readTools(name);
     const after = getConnection(name)!;
     if (after.state === "needs-sign-in") { writeSecret(name, {}); throw new ConnectionError("the service refused this key. Check it and paste it again", 422); }
-    logEvent("info", "connection key set", { name, state: after.state });
-    return c.json({ connection: view(after) });
+    // a service that lists its tools to anybody has not checked the key yet: say so until a call works (gateway.ts)
+    const unproven = after.state === "ready" && await answersWithoutKey(serviceFor(after)!.url);
+    const kept = updateConnection(name, { unproven });
+    logEvent("info", "connection key set", { name, state: kept.state, unproven, ...(from ? { from } : {}) });
+    return c.json({ connection: view(kept) });
   }));
+  // the rights of a service with no sign-in or with a key change at once. A sign-in service asked for its scopes with the rights: the
+  // owner signs in again for other ones.
+  api.patch("/connections/:name", rootOnly, guarded(async (c) => {
+    const name = c.req.param("name")!, { rights } = await body(c), conn = getConnection(name);
+    if (!conn) throw new ConnectionError(`no connection ${name}`, 404);
+    const auth = serviceFor(conn)?.auth;
+    if (auth !== "none" && auth !== "key") throw new ConnectionError("the rights came with the sign-in: remove the connection and sign in again with other rights", 422);
+    const kept = updateConnection(name, { rights: rights as Rights });
+    logEvent("info", "connection rights", { name, rights: kept.rights });
+    return c.json({ connection: view(kept) });
+  }));
+  api.get("/programs", rootOnly, (c) => c.json({ programs: listPrograms() }));
   api.delete("/connections/:name", rootOnly, guarded(async (c) => {
     const name = c.req.param("name")!;
     if (getConnection(name)) await signOut(name).catch((e) => logEvent("warn", "connection sign-out failed", { name, error: (e as Error).name })); // the removal goes on
