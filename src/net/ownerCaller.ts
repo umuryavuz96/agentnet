@@ -28,9 +28,11 @@ async function agentBehind(port: number): Promise<string | null> {
   const parent = new Map(table.split("\n").map((l) => l.trim().split(/\s+/).map(Number) as [number, number]));
   return agents.find((s) => callers.some((p) => inTree(p, [s.pid!], (x) => parent.get(x) ?? null)))?.name ?? null;
 }
+/** A page tells its own stream what it shows (stream.ts). It changes nothing, so it counts as a read: an agent with a browser can look at the page. */
+const READS = /\/(agentnet|panel)\/watch$/;
 /** On every API route, ahead of the credential checks: only a local call that claims the owner's role is looked at. */
 export const ownerCaller: MiddlewareHandler<Env> = async (c, next) => {
-  const t = bearer(c), flagged = (panelLoginOff() || loopbackRoot()) && isWriteMethod(c.req.method) && !hasSession(c);
+  const t = bearer(c), flagged = (panelLoginOff() || loopbackRoot()) && isWriteMethod(c.req.method) && !READS.test(c.req.path) && !hasSession(c);
   const claims = t && (isRootToken(t) || isPanelToken(t)) ? true : t && agentByToken(t) ? false : flagged;
   if (!claims) return next();
   const peer = (c.env as { requestIP?: (r: Request) => { address: string; port: number } | null } | undefined)?.requestIP?.(c.req.raw);
