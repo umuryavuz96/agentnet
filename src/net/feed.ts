@@ -61,7 +61,7 @@ export function redactText(text: string): string {
   return kept.length ? out.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)] ?? "") : out;
 }
 const IMG_FILE = /\.(png|jpe?g|gif|webp)$/i;
-import { configDirOf } from "./agent-config";
+import { configDirOf, workDirOf } from "./agent-config";
 import { withoutChatOrigin } from "./chatOrigin";
 
 export interface FeedItem {
@@ -380,7 +380,8 @@ export const projectDir = (cwd: string, agent?: string | null) => join(agent ? c
  *  then the newest file there is another session's (the one before a director reset, a hook's `claude -p`, a teammate). */
 export function transcriptFor(a: { session: string | null; project: string | null; pid: number | null; name?: string }): string | null {
   const ok = (p: string) => (existsSync(p) ? p : null), who = a.name ?? null;
-  if (a.session && a.project) { const p = ok(join(projectDir(a.project, who), `${a.session}.jsonl`)); if (p) return p; }
+  const cwd = (who ? workDirOf(who) : undefined) ?? a.project;
+  if (a.session && cwd) { const p = ok(join(projectDir(cwd, who), `${a.session}.jsonl`)); if (p) return p; }
   if (a.pid) {
     try {
       const j = JSON.parse(readFileSync(join(who ? configDirOf(who) : claudeHome(), "sessions", `${a.pid}.json`), "utf8")) as { sessionId?: string; cwd?: string };

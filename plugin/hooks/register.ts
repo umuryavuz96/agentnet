@@ -289,7 +289,7 @@ async function note($: $) { let rule = ""; try { rule = readRule(await manualPat
 /** MCP servers of this session, switched off or on for it alone: nothing is written to any config file. Off takes the
  *  server's tools out through tool.list from the next turn; its connection stays open. Both lists live in $.state, so they
  *  outlive a reload of this module and end with the session. `seen`: every server name met (a failed one has no tools). */
-const MCP = { tools: new Map<string, number>(), seen: new Set<string>() };
+const MCP = { tools: new Map<string, number>(), seen: new Set<string>(), /** the servers that want a sign-in, as last told */ want: "" };
 const MCP_OFF = { plugin: "agentnet", key: "mcpOff" } as const, MCP_SEEN = { plugin: "agentnet", key: "mcpSeen" } as const;
 const mcpPrefix = (server: string) => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, "_")}__`;
 /** Every name goes into the module's set first: servers join side by side, and a write built from the stored list alone
@@ -330,6 +330,25 @@ async function mcpReport($: $) {
     servers.push({ name, status: !r ? "unknown" : r.isConnected ? "connected" : r.reason, on: !off.has(name), ...(tools ? { tools } : {}) });
   }
   await api($, "POST", "/mcp", { servers });
+  await api($, "POST", "/mcp", { loaded: await loadedNow($) }); // apart: a long list that the service refuses costs no server switch
+}
+const serversNow = async ($: $) => (await $.state.get({ plugin: "engine", key: "servers" })).value ?? [];
+/** A server began to want a sign-in, or no longer wants one: say how the servers stand, without waiting for the panel to ask. */
+function signInsWanted($: $, servers: readonly { name: string; state: string }[]) {
+  const want = servers.filter((s) => s.state === "needs-auth").map((s) => s.name).sort().join("\n");
+  if (S.token && want !== MCP.want) { MCP.want = want; void mcpReport($).catch(() => {}); }
+}
+/** What this session loaded, in Claude Code's own words; the service puts the source next to each (src/net/loaded.ts). A list this host does not tell is left out. */
+async function loadedNow($: $): Promise<Json> {
+  const [servers, plugins, rules, mode, use] = await Promise.all([
+    $.state.get({ plugin: "engine", key: "servers" }).catch(() => null), $.state.get({ plugin: "engine", key: "plugins" }).catch(() => null),
+    $.state.get({ plugin: "engine", key: "rules" }).catch(() => null), $.state.get({ plugin: "engine", key: "mode" }).catch(() => null), $.session.usage({ breakdown: "summary" }).catch(() => null)]);
+  const parts = use?.context.breakdown;
+  return {
+    ...(servers?.value ? { servers: servers.value } : {}), ...(plugins?.value ? { plugins: plugins.value } : {}), ...(rules?.value ? { rules: rules.value.rules } : {}), ...(mode?.value ? { mode: mode.value } : {}),
+    ...(parts?.memoryFiles ? { files: parts.memoryFiles.map((f) => ({ path: f.path, type: f.type })) } : {}),
+    ...(parts?.skills?.skillFrontmatter ? { skills: parts.skills.skillFrontmatter.map((k) => ({ name: k.name, source: k.source, ...(k.pluginName ? { plugin: k.pluginName } : {}) })) } : {}),
+  };
 }
 /** Link chips (plugin/hooks/links.ts): a link in a reply is read through this session's own MCP servers while the reply
  *  is written, and the card goes to the service. Beside the turn: nothing awaits it and nothing is said to the model.
@@ -571,6 +590,7 @@ async function hello($: $): Promise<boolean> {
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
   await note($);
   LINKS.told = ""; linkReportSoon($);
+  MCP.want = ""; void serversNow($).then((l) => signInsWanted($, l), () => {}); // one that wanted it before this hello
   return true;
 }
 /** hello again with the poll backoff until it works (the service may be restarting while the agent boots). */
@@ -977,6 +997,9 @@ export const register: Register = (on) => {
   on("classic.PostToolUse", ($, e, next) => timed($, "PostToolUse", e, () => next(e)));
   on("classic.PostToolUseFailure", ($, e, next) => timed($, "PostToolUseFailure", e, () => next(e)));
   on("classic.Stop", ($, e, next) => timed($, "Stop", e, () => next(e)));
+  // A turn that ended in an API error, in Claude Code's own word: a refused sign-in is something only a person can fix (src/net/needs.ts).
+  on("classic.StopFailure", ($, e, next) => { if (!e.agent_id) post($, [{ type: "TurnFailed", data: { error: e.error } }]); return next(e); });
+  on("state.set", { plugin: "engine", key: "servers" }, ($, e, next) => { signInsWanted($, e.value ?? []); return next(e); });
   on("classic.SubagentStop", ($, e, next) => timed($, "SubagentStop", e, () => next(e)));
   on("classic.PreCompact", ($, e, next) => timed($, "PreCompact", e, () => next(e)));
   // The model's response as it streams: waiting and thinking, then the reply text or a tool call being written.

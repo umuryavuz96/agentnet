@@ -69,6 +69,7 @@ import { workMetricsRoutes } from "./net/artifacts/metrics";
 import { planeCommentRoutes } from "./net/artifacts/plane";
 import { bootSweep, markOwnSessions } from "./net/sweep";
 import { startChannelWatch } from "./net/channelWatch";
+import { startNeedsWatch } from "./net/needs";
 import { startSleep } from "./net/sleep";
 import { backfillLaunch } from "./net/launchBackfill";
 
@@ -124,7 +125,7 @@ if (import.meta.main) {
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startSleep(); startChannelWatch(); startSchedules(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
+  startLiveness(); startSleep(); startChannelWatch(); startNeedsWatch(); startSchedules(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

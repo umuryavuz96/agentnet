@@ -12,6 +12,7 @@ import { logEvent } from "../core/logger";
 import { inHome } from "../core/paths";
 import { ACCOUNT_ENV, accountFile } from "./accounts";
 import { clearActivity } from "./activity";
+import { BASIC_ENV } from "./agentEnv";
 import { channelTaken, inTurn, no, realDeps, requeueUnhandled, RESUME_PROMPT, resumable, startSession, stopSession, WAKE_PROMPT, type AgentDeps, type Launch, type Refusal, type Restarted } from "./agentRestart";
 import { setCrashed, setHostLost } from "./liveness";
 import { openAsks, openJob, openSteps } from "./jobs";
@@ -113,9 +114,6 @@ function asleep(name: string, id: string, now: number) {
 const pathSchema = () => db().run("CREATE TABLE IF NOT EXISTS agent_sleep (agent_id TEXT PRIMARY KEY, path TEXT NOT NULL)");
 const savePath = (id: string, path: string) => { pathSchema(); db().run("INSERT OR REPLACE INTO agent_sleep (agent_id, path) VALUES (?, ?)", [id, path]); };
 const savedPath = (id: string) => { pathSchema(); return (db().query("SELECT path FROM agent_sleep WHERE agent_id = ?").get(id) as { path: string } | null)?.path; };
-
-/** What a rebuilt environment takes from the service: the user's basics, never its settings or secrets. */
-const BASIC_ENV = ["HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "PATH", "SSH_AUTH_SOCK"];
 
 /** Without the memory of a sleep (a service restart): the basics, the saved PATH and the launch record. An own-config agent
  *  gets its account's secret from the file, as at spawn. */

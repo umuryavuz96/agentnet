@@ -5,6 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { db } from "../core/db";
 import { dir } from "../core/config";
+import { leftWork } from "./agentHome";
 import { ensureSchema, live } from "./store";
 import { directorName, isDirector } from "./roles";
 import { getTeam, liveAgent, teamsOf, slug, TEAM_ID, NAME_RE } from "./teams";
@@ -81,7 +82,7 @@ export function inferRole(job: string, cfg: PlacementConfig): { role: string; wh
 export function nextName(role: string, pattern: string): string {
   ensureSchema();
   const taken = new Set((db().query("SELECT name FROM agents WHERE archived_at IS NULL").all() as { name: string }[]).map((r) => r.name));
-  for (let n = 1; ; n++) { const name = pattern.replace("{role}", role).replace("{n}", String(n)); if (!taken.has(name)) return name; }
+  for (let n = 1; ; n++) { const name = pattern.replace("{role}", role).replace("{n}", String(n)); if (!taken.has(name) && !leftWork(name).length) return name; } // the last agent of that number may have left work
 }
 /** The plan with a number that is free now: other starts of the role may have taken it while this one was planned. Call it with no await before createAgent. */
 export function freshName(p: Plan): Plan {

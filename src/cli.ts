@@ -658,11 +658,11 @@ async function main(): Promise<number> {
       console.log(r.out.trimEnd().split("\n").slice(-Number(n)).join("\n")); return 0;
     }
     case "adopt": return adopt(rest);
-    case "trust": { // agentnet trust <dir> [--enable a,b]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
-      const i = rest.indexOf("--enable"), dir = rest.filter((x, k) => x !== "--enable" && k !== i + 1)[0];
-      if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b]"); return 2; }
-      const { preAnswerProject } = await import("./net/claude-trust");
-      const r = preAnswerProject(dir, i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
+    case "trust": { // agentnet trust <dir> [--enable a,b | --enable-folder (each server the folder declares)]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
+      const i = rest.indexOf("--enable"), folder = rest.includes("--enable-folder"), dir = rest.filter((x, k) => x !== "--enable" && x !== "--enable-folder" && (i < 0 || k !== i + 1))[0];
+      if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b | --enable-folder]"); return 2; }
+      const { mcpJsonServers, preAnswerProject } = await import("./net/claude-trust");
+      const r = preAnswerProject(dir, folder ? { enable: mcpJsonServers(dir) } : i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
       if (r.error) { console.error(`agentnet: trust: ${r.error}`); return 1; }
       console.log(r.changed.length ? `trusted ${dir}; mcp enabled: ${r.enabled.join(",") || "-"}; disabled: ${r.disabled.join(",") || "-"}` : `${dir}: nothing to change`);
       return 0;
@@ -670,7 +670,7 @@ async function main(): Promise<number> {
     case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
       const { spawnSettings } = await import("./net/channelPlugins");
       const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
-      const j = spawnSettings(undefined, !rest.includes("--no-thinking"), val("--channel") ? { spec: val("--channel"), state: val("--channel-state") } : undefined); // an agent with its own channel (net/channels.ts)
+      const j = spawnSettings(undefined, !rest.includes("--no-thinking"), val("--channel") ? { spec: val("--channel"), state: val("--channel-state") } : undefined, rest.includes("--own-setup")); // an agent with its own channel (net/channels.ts)
       const project = val("--project") || process.cwd(), { leanMcp, leanSettings } = await import("./net/lean");
       try { // --lean --project DIR [--skills a,b] [--plugins a,b]: everything not named is off; --mcp a,b --mcp-file F: only these servers (net/lean.ts)
         console.log(rest.includes("--lean") ? JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }) : j);

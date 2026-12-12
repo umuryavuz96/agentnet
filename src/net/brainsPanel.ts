@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Hono } from "hono";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
-import { brainsDir, listBrains } from "./brains";
+import { brainsDir, listBrains, userBrainFile } from "./brains";
 import { acceptBrains, hasLocationBrain, scanConnected } from "./workspaceBrains";
 import { addLocationBrain, removeLocationBrain } from "./locations";
 import { audit } from "../core/logger";
@@ -42,7 +42,7 @@ export function importBrain(catalogId: string, name: string, today = new Date().
   if (!p) return { error: `no persona ${catalogId} in the catalog`, status: 404 };
   const dir = brainsDir(), file = join(dir, `${name}.md`);
   if (!existsSync(dir)) return { error: `brains folder ${dir} does not exist`, status: 404 };
-  if (existsSync(file)) return { error: `a brain or note named ${name} already exists`, status: 409 }; // case-insensitive disks: DESIGN.md blocks "design" too
+  if (existsSync(userBrainFile(name))) return { error: `a brain or note named ${name} already exists`, status: 409 }; // case-insensitive disks: DESIGN.md blocks "design" too
   const body = p.body.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
   const desc = (p.entry.description || p.entry.name).replace(/\s+/g, " ").trim().slice(0, 300);
   const fm = ["---", `name: ${name}`, `description: ${q(desc)}`, "version: 1", "changelog:",

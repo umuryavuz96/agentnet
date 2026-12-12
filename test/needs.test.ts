@@ -1,0 +1,101 @@
+// AGENT-1084: what an agent needs from a person, as one list on the agent. Each row clears by itself.
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-needs-"));
+const { ROOT } = await import("../src/core/config");
+const { db } = await import("../src/core/db");
+const { createAgent } = await import("../src/net/routes");
+const { emit, flush, get, onBoard, onPatch } = await import("../src/net/store");
+const n = await import("../src/net/needs"), sign = await import("../src/net/signin");
+const { prepareEnv } = await import("../src/net/agentStart"), { ownConfigDir } = await import("../src/net/agent-config");
+
+const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
+const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === "string" ? x : JSON.stringify(x)); return f; };
+const secret = (id = "main") => put(join(ROOT, "accounts", id, "oauth-token"), "made-up\n");
+const rows = (id: string) => { flush(); return (get(id)?.needs ?? []).map(({ kind, what }) => `${kind} ${what}`); };
+const row = (id: string) => db().query("SELECT * FROM agents WHERE id = ?").get(id) as never;
+let t = "", project = "", count = 0;
+/** A live agent with a setup of its own. */
+const agent = (setup: object = { servers: ["docs"] }) => {
+  const name = `need-${++count}`, def = put(join(t, "agents", "types", name, "setup.json"), setup), { id } = createAgent({ name, job: "t", by: "t" });
+  db().run("UPDATE agents SET env_def = ?, project = ? WHERE id = ?", [JSON.stringify({ def, dir: ownConfigDir(name), work: project, from: project }), project, id]);
+  return { id, name, up: () => { emit({ agent: id, type: "AgentConnected", data: { pid: process.pid, session: "s" }, source: "mod" }); flush(); } };
+};
+const out = { signedIn: false, authMethod: "none", loginExpiresAt: null, error: sign.NOT_SIGNED_IN }, fine = { signedIn: true, authMethod: "oauth_token", loginExpiresAt: null, error: null };
+beforeEach(() => {
+  t = mkdtempSync(join(tmpdir(), "an-needs-m-")); project = join(t, "app"); mkdirSync(project); sign._resetSignIn(); rmSync(join(ROOT, "accounts"), { recursive: true, force: true });
+  process.env.AGENTNET_CLAUDE_HOME = join(t, ".claude"); process.env.AGENTNET_AGENTS_DIR = join(t, "agents"); process.env.AGENTNET_HOMES = join(mkdtempSync(join(tmpdir(), "an-nhomes-")), "h");
+  put(join(t, "agents", "base", "setup.json"), {}); put(join(t, "agents", "base", "rules.md"), "core"); put(join(t, "agents", "library", "servers.json"), { docs: { command: "d" } }); secret();
+});
+afterAll(() => { for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(join(ROOT, "accounts"), { recursive: true, force: true }); });
+
+test("a start refused for a missing sign-in shows it on the agent; the next good start clears it", () => {
+  const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true });
+  expect(() => prepareEnv(row(a.id), project)).toThrow("token of account main");
+  flush(); expect(get(a.id)!.needs).toEqual([{ kind: "claude-sign-in", what: "main", why: expect.any(String), action: expect.stringContaining("claude setup-token"), button: "save-token", at: expect.any(Number), by: "check" }]);
+  secret(); prepareEnv(row(a.id), project); expect(rows(a.id)).toEqual([]);
+});
+test("a token that is saved clears it on an agent that does not run, too", async () => {
+  const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true }); expect(() => prepareEnv(row(a.id), project)).toThrow("token of account main");
+  emit({ agent: a.id, type: "AgentFailed", data: { reason: "no sign-in" }, source: "service" }); expect(rows(a.id)).toEqual(["claude-sign-in main"]);
+  await n.checkSignIns(async () => out); expect(rows(a.id)).toEqual(["claude-sign-in main"]); secret(); await n.checkSignIns(async () => fine); expect(rows(a.id)).toEqual([]);
+});
+test("the name starts again: the page is told that the refused one left", () => {
+  const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true }); expect(() => prepareEnv(row(a.id), project)).toThrow("token of account main");
+  emit({ agent: a.id, type: "AgentFailed", data: { reason: "no sign-in" }, source: "service" }); flush(); expect(onBoard().some((s) => s.id === a.id)).toBe(true);
+  const gone: string[] = [], off = onPatch((l) => { for (const p of l) if (p.removed) gone.push(p.id); }); createAgent({ name: a.name, job: "t", by: "t" }); flush(); off();
+  expect(gone).toEqual([a.id]); expect(onBoard().some((s) => s.id === a.id)).toBe(false); expect(rows(a.id)).toEqual([]);
+});
+test("a start refused for another reason is no need of a person", () => {
+  const a = agent({ servers: ["nobody"] }); expect(() => prepareEnv(row(a.id), project)).toThrow("server nobody"); expect(rows(a.id)).toEqual([]);
+});
+
+test("Claude refuses the sign-in in a turn: the need is there until a turn is answered", () => {
+  const a = agent(); a.up();
+  n.turnOver(a.id, "rate_limit"); expect(rows(a.id)).toEqual([]);
+  n.turnOver(a.id, "authentication_failed"); n.turnOver(a.id, "authentication_failed"); expect(rows(a.id)).toEqual(["claude-sign-in main"]);
+  expect(db().query("SELECT count(*) AS c FROM agent_events WHERE agent_id = ? AND type = 'NeedChanged'").get(a.id)).toEqual({ c: 1 }); // said once
+  n.turnOver(a.id, null); expect(rows(a.id)).toEqual([]);
+});
+test("the agent cannot say that its sign-in was refused, for Claude Code then refuses its plugin the network: the session file says it", async () => {
+  const a = agent(), file = (...l: object[]) => put(join(ownConfigDir(a.name), "projects", "-work", "s.jsonl"), l.map((x) => JSON.stringify(x)).join("\n") + "\n"), refused = { type: "assistant", error: "authentication_failed" }, note = { type: "system", subtype: "informational" };
+  await n.checkSignIns(async () => fine); expect(rows(a.id)).toEqual([]);
+  file({ type: "user" }, refused, note); await n.checkSignIns(async () => fine); expect(get(a.id)!.life).toBe("starting"); expect(get(a.id)!.needs).toMatchObject([{ kind: "claude-sign-in", what: "main", by: "turn" }]);
+  emit({ agent: a.id, type: "AgentFailed", data: { reason: "no hello" }, source: "service" }); flush(); await n.checkSignIns(async () => fine); expect(rows(a.id)).toEqual(["claude-sign-in main"]);
+  const b = agent(); put(join(ownConfigDir(b.name), "projects", "-work", "s.jsonl"), `${JSON.stringify(refused)}\n${JSON.stringify({ type: "assistant" })}\n`); await n.checkSignIns(async () => fine); expect(rows(b.id)).toEqual([]); // answered after it
+  const c = agent(), old = new Date(Date.now() - 3_600_000); utimesSync(put(join(ownConfigDir(c.name), "projects", "-work", "s.jsonl"), JSON.stringify(refused)), old, old); await n.checkSignIns(async () => fine); expect(rows(c.id)).toEqual([]); // an earlier agent of this name
+});
+test("a new process with a newer token clears it; with the same token it stays", () => {
+  const a = agent(); a.up(); n.turnOver(a.id, "authentication_failed"); flush();
+  const f = secret(), old = new Date(Date.now() - 60_000); utimesSync(f, old, old); n.restarted(a.id); expect(rows(a.id)).toEqual(["claude-sign-in main"]);
+  const later = new Date(Date.now() + 5_000); utimesSync(f, later, later); n.restarted(a.id); expect(rows(a.id)).toEqual([]);
+});
+
+test("each agent is asked with its own config: one question for a sign-in that agents share, and the answer is on each of them", async () => {
+  const a = agent(), b = agent(), c = agent({ account: "own" }); for (const x of [a, b, c]) x.up();
+  const asked: string[] = []; let say = (_: string) => fine as typeof out | typeof fine;
+  const ask = async (cmd: string) => { asked.push(cmd); return say(cmd); };
+  await n.checkSignIns(ask); const mine = asked.filter((x) => /need-\d/.test(x)); expect(mine).toHaveLength(2); // one for the account, one for the agent that signs in by itself
+  expect(mine.some((x) => x.includes(ownConfigDir(c.name)) && !x.includes("oauth-token"))).toBe(true); expect(JSON.stringify(asked)).not.toContain("made-up");
+  sign._resetSignIn(); say = () => out; await n.checkSignIns(ask); expect([a, b].map((x) => rows(x.id))).toEqual([["claude-sign-in main"], ["claude-sign-in main"]]); expect(rows(c.id)).toEqual([`claude-sign-in ${c.name}`]);
+  say = () => fine; await n.checkSignIns(ask, Date.now() + sign.WATCH_MS); expect([a, b, c].map((x) => rows(x.id))).toEqual([[], [], []]); // signed in: gone by itself
+});
+test("`claude auth status` cannot see that a token is refused: its yes does not clear what a turn showed", async () => {
+  const a = agent(); a.up(); n.turnOver(a.id, "authentication_failed"); await n.checkSignIns(async () => fine); expect(rows(a.id)).toEqual(["claude-sign-in main"]);
+});
+test("no clear answer says nothing about the sign-in", async () => {
+  const a = agent(); a.up(); await n.checkSignIns(async () => ({ ...out, signedIn: null })); expect(rows(a.id)).toEqual([]);
+});
+
+test("a server that its setup names and that wants a sign-in is a need; a server that nobody named is not; it clears with the state", () => {
+  const a = agent(); prepareEnv(row(a.id), project); a.up();
+  const say = (state: string) => n.serversSaid(a.id, { servers: [{ name: "docs", scope: "user", state }, { name: "stray", scope: "user", state: "needs-auth" }] });
+  say("pending"); expect(rows(a.id)).toEqual([]); say("needs-auth"); expect(rows(a.id)).toEqual(["mcp-sign-in docs"]); say("connected"); expect(rows(a.id)).toEqual([]);
+});
+test("what a process needed goes with the process", () => {
+  const a = agent(); prepareEnv(row(a.id), project); a.up(); n.serversSaid(a.id, { servers: [{ name: "docs", scope: "user", state: "needs-auth" }] }); expect(rows(a.id)).toEqual(["mcp-sign-in docs"]);
+  emit({ agent: a.id, type: "AgentGone", data: { reason: "end" }, source: "service" }); expect(rows(a.id)).toEqual([]);
+});

@@ -21,6 +21,7 @@ import { clearAutoGrade, reviewBucket, setAutoGrade, windowCost } from "./scores
 export { onRegrade, type Regrade } from "./scores";
 import { all, emit, flush, get } from "./store";
 import { clearPendingKill, markPendingKill } from "./sweep";
+import { workOf } from "./agentHome";
 import { gitLater, worktreesAfter } from "./owned";
 import { trailsDir } from "./trails";
 import { realTmux, underTest, type Tmux } from "./windows";
@@ -164,9 +165,10 @@ export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number): {
 /** Unfinished work, never blocking: one line per dirty repo in the project (the project itself, or the repos one level down), and open steps. */
 async function warningsOf(a: AgentRow, job: Job | null, git: typeof realGit): Promise<string[]> {
   const out: string[] = [];
-  if (a.project && existsSync(a.project)) {
-    const repos = await git(["rev-parse", "--show-toplevel"], a.project) != null ? [a.project]
-      : (() => { try { return readdirSync(a.project!).map((n) => join(a.project!, n)).filter((p) => existsSync(join(p, ".git"))); } catch { return []; } })();
+  const at = workOf(a) ?? a.project;
+  if (at && existsSync(at)) {
+    const repos = await git(["rev-parse", "--show-toplevel"], at) != null ? [at]
+      : (() => { try { return readdirSync(at).map((n) => join(at, n)).filter((p) => existsSync(join(p, ".git"))); } catch { return []; } })();
     for (const r of repos) { const n = (await git(["status", "--porcelain"], r) ?? "").split("\n").filter(Boolean).length; if (n) out.push(`${r}: ${n} uncommitted file${n > 1 ? "s" : ""}`); }
   }
   const open = job ? openSteps(job) : [];
