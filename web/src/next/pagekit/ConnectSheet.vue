@@ -1,0 +1,308 @@
+<script setup lang="ts">
+// "Connect" and "Sign in" of the Connections page. A service can give tools (an API sign-in on its own page), a browser (a window on the
+// computer where agentnet runs, docs/api.md "Sign-in window"), or both with one sign-in. A next account of a service gets a name, a purpose
+// line and a browser of its own. Another site needs only its address. One size for every step, so nothing jumps. How a sign-in ended
+// comes with the list and the stream (connectionsStore.ts), because the owner is in another window at that moment.
+import { computed, nextTick, reactive, ref, watch } from "vue";
+import "./kit.css";
+import type { SignInView } from "../../../../src/net/browser/types";
+import type { Client, ConnectionView, Rights, SignInStart } from "../../../../src/net/connections/types";
+import Icon from "../../ui/Icon.vue";
+import { api } from "../../ui/api";
+import Logo from "../chat/Logos/Logo.vue";
+import AnButton from "../ui/AnButton.vue";
+import Loading from "../ui/Loading.vue";
+import Menu from "../ui/Menu.vue";
+import Seg from "../ui/Seg.vue";
+import Sheet from "./Sheet.vue";
+import SignInWindow from "./SignInWindow.vue";
+import { firstName, isWeb, MAIN, nextName, RIGHTS, sentence, siteAddress, statusOf, toolsText, type Intent } from "./connections";
+import { conn, loadConnections, noteSignIn } from "./connectionsStore";
+
+const props = defineProps<{ open: boolean; intent?: Intent | null }>();
+const emit = defineEmits<{ close: [] }>();
+
+type Step = "form" | "start" | "client" | "browser" | "window" | "taken" | "done";
+type Use = "both" | "tools" | "web";
+const OTHER = "\u0000other";
+const USES: Record<Use, string> = { both: "Tools and browser", tools: "Only the tools", web: "Only the browser" };
+const step = ref<Step>("form"), busy = ref(false), err = ref("");
+const name = ref(""), picked = ref(""), rights = ref<Rights>("read"), use = ref<Use>("both");
+const site = ref(""), account = ref(""), purpose = ref("");
+const client = reactive({ id: "", secret: "" }), page = ref(""), returnTo = ref(""), address = ref(""), copied = ref(false);
+const body = ref<HTMLElement | null>(null), pickBtn = ref<HTMLElement | null>(null), picking = ref(false);
+/** The window step: which browser and service, a typed site, and whether the service was signed in before this try. */
+const win = reactive({ browser: "", service: "", typed: false, kept: false });
+
+const other = computed(() => picked.value === OTHER);
+const row = computed(() => conn.list.find((c) => c.name === name.value));
+const serviceId = computed(() => (step.value === "form" ? picked.value : step.value === "window" || step.value === "taken" ? win.service : row.value?.service ?? picked.value));
+const service = computed(() => conn.services.find((s) => s.id === serviceId.value));
+const label = computed(() => (other.value && step.value === "form" ? "Another site" : service.value?.label ?? (serviceId.value || "the service")));
+const offers = computed(() => ({ tools: !!service.value?.url, web: !!service.value?.browser || other.value }));
+const uses = computed(() => (Object.keys(USES) as Use[]).filter((u) => (u === "both" ? offers.value.tools && offers.value.web : u === "tools" ? offers.value.tools : offers.value.web)).map((u) => [u, USES[u]] as const));
+const withTools = computed(() => use.value !== "web" && offers.value.tools);
+const withWeb = computed(() => use.value !== "tools" && offers.value.web);
+/** The first account of this service is there: Connect then adds a next account, with its own name and browser. */
+const taken = (id: string) => conn.list.some((c) => c.service === id && c.name === firstName(id)) || conn.browsers.some((b) => b.name === MAIN && (b.services?.[id] || b.addresses?.[id]));
+const next = computed(() => props.intent?.kind === "another" || (!other.value && !!picked.value && taken(picked.value)));
+const title = computed(() => {
+  if (step.value === "done") return `${name.value} is connected`;
+  if (step.value === "form") return next.value ? `Add another ${label.value} account` : "Connect a service";
+  return `Sign in to ${win.typed ? win.service : label.value}`;
+});
+const status = computed(() => (row.value ? statusOf(row.value) : null));
+const view = computed<SignInView | null>(() => (win.browser ? conn.signIns[win.browser] ?? null : null));
+const openRun = computed(() => Object.values(conn.signIns).find((v) => v.state === "open" || v.state === "checking") ?? null);
+const items = computed(() => [
+  ...conn.services.map((s) => ({ label: s.label, tool: s.id, checked: s.id === picked.value, run: () => pick(s.id) })),
+  { label: "Another site", icon: "globe" as const, checked: other.value, sep: conn.services.length > 0, run: () => pick(OTHER) },
+]);
+function pick(id: string) {
+  picked.value = id; err.value = "";
+  const s = conn.services.find((x) => x.id === id);
+  use.value = s?.url && s.browser ? "both" : s?.url ? "tools" : "web";
+}
+
+const focusFirst = () => body.value?.querySelector<HTMLElement>("[data-first]")?.focus();
+watch(() => props.open, async (open) => {
+  Object.assign(client, { id: "", secret: "" }); // a typed secret does not outlive the sheet
+  if (!open) return;
+  busy.value = false; err.value = ""; address.value = ""; page.value = ""; rights.value = "read"; site.value = ""; account.value = ""; purpose.value = "";
+  Object.assign(win, { browser: "", service: "", typed: false, kept: false });
+  const i = props.intent ?? { kind: "new" };
+  if (i.kind === "tools") { name.value = i.name; step.value = "start"; return void start(); }
+  if (i.kind === "browser") { picked.value = i.service; step.value = "start"; return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service }); }
+  if (i.kind === "show") { const v = conn.signIns[i.browser]; if (v) { Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service) }); step.value = "window"; } return; }
+  if (i.kind === "add-tools") { pick(i.service); use.value = "tools"; name.value = i.name; return void add(); }
+  step.value = "form";
+  pick(i.kind === "another" ? i.service : conn.services[0]?.id ?? OTHER);
+  await nextTick(); focusFirst();
+});
+
+/** The names of this account: the connection's and the browser's. */
+function names(): { name: string; browser: string } {
+  if (!next.value) return { name: firstName(picked.value), browser: MAIN };
+  const n = nextName(picked.value, account.value, [...conn.list.map((c) => c.name), ...conn.browsers.map((b) => b.name)]);
+  return { name: n, browser: n };
+}
+const ready = computed(() => !busy.value && (other.value ? !!siteAddress(site.value) : !!service.value) && (!next.value || !!account.value.trim()));
+
+async function connect() {
+  if (!ready.value) return;
+  if (other.value) { const a = siteAddress(site.value)!; return void openWindow(MAIN, new URL(a).hostname, true, { address: a }); }
+  const n = names();
+  busy.value = true; err.value = "";
+  try {
+    // a next account keeps its name and purpose in its own browser, also when it has only tools for now
+    if (next.value && !conn.browsers.some((b) => b.name === n.browser))
+      await api("v1/panel/browsers", { method: "POST", body: { name: n.browser, label: account.value.trim(), ...(purpose.value.trim() ? { purpose: purpose.value.trim() } : {}) } });
+    if (withTools.value && !conn.list.some((c) => c.name === n.name))
+      await api("v1/panel/connections", { method: "POST", body: { service: picked.value, name: n.name, rights: rights.value } });
+    name.value = n.name;
+    await loadConnections();
+  } catch (e) { err.value = sentence((e as Error).message); return; } finally { busy.value = false; }
+  if (!withWeb.value) { step.value = "start"; return void start(); }
+  await openWindow(n.browser, picked.value, false, withTools.value ? { connection: n.name } : { service: picked.value });
+}
+/** An account with a browser gets its tools: the connection is added, then its sign-in page opens. */
+async function add() {
+  busy.value = true; err.value = ""; step.value = "start";
+  try { if (!conn.list.some((c) => c.name === name.value)) await api("v1/panel/connections", { method: "POST", body: { service: picked.value, name: name.value, rights: rights.value } }); await loadConnections(); }
+  catch (e) { err.value = sentence((e as Error).message); return; } finally { busy.value = false; }
+  await start();
+}
+
+/** Open the sign-in window of a browser (docs/api.md "Sign-in window"). One window at a time in all of agentnet. */
+async function openWindow(browser: string, svc: string, typed: boolean, req: Record<string, string>) {
+  if (busy.value) return;
+  Object.assign(win, { browser, service: svc, typed, kept: conn.browsers.find((b) => b.name === browser)?.services?.[svc]?.state === "signed-in" });
+  if (openRun.value) { step.value = "taken"; return; }
+  busy.value = true; err.value = "";
+  try {
+    const r = await api<{ signIn: SignInView }>(`v1/panel/browsers/${browser}/sign-in`, { method: "POST", body: req });
+    noteSignIn(r.signIn); win.service = r.signIn.service; step.value = "window";
+    void loadConnections();
+  } catch (e) {
+    await loadConnections();
+    if (openRun.value) step.value = "taken";
+    else { err.value = sentence((e as Error).message); step.value = step.value === "form" ? "form" : "start"; }
+  } finally { busy.value = false; }
+}
+async function windowCall(op: "done" | "cancel") {
+  busy.value = true;
+  try { const r = await api<{ signIn: SignInView }>(`v1/panel/browsers/${win.browser}/sign-in/${op}`, { method: "POST" }); noteSignIn(r.signIn); }
+  catch (e) { err.value = sentence((e as Error).message); await loadConnections(); } finally { busy.value = false; }
+}
+const again = () => void openWindow(win.browser, win.service, win.typed, win.typed ? { address: conn.browsers.find((b) => b.name === win.browser)?.addresses?.[win.service]?.start ?? `https://${win.service}/` } : { service: win.service });
+/** The site did not take the browser: its tools are the other way in, signed in on the service's own page. */
+function useTools() { picked.value = win.service; use.value = "tools"; name.value = win.browser === MAIN ? firstName(win.service) : win.browser; void add(); }
+function showOpen() { const v = openRun.value; if (!v) return; Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), kept: false }); step.value = "window"; }
+const otherLabel = computed(() => { const v = openRun.value; return v ? conn.services.find((s) => s.id === v.service)?.label ?? v.service : ""; });
+
+/** Ask for the sign-in page of the tools. `own`: the client ID that the owner made. */
+async function start(own?: Client) {
+  if (busy.value) return;
+  busy.value = true; err.value = ""; address.value = "";
+  const at = name.value;
+  try {
+    const r = await api<SignInStart>(`v1/panel/connections/${at}/sign-in`, { method: "POST", body: own ? { client: own } : {} });
+    if (!props.open || at !== name.value) return;
+    if ("needsClient" in r) { returnTo.value = r.returnTo; step.value = "client"; return; }
+    if (!isWeb(r.url)) throw new Error("the sign-in page of the service has no web address");
+    client.secret = "";
+    page.value = r.url; returnTo.value = new URL(r.url).searchParams.get("redirect_uri") ?? returnTo.value;
+    await loadConnections();
+    if (row.value) row.value.signIn = null; // the end of the sign-in before this one
+    step.value = "browser"; openPage();
+  } catch (e) { if (at === name.value) err.value = sentence((e as Error).message); } finally { busy.value = false; }
+}
+const openPage = () => { window.open(page.value, "_blank", "noopener"); };
+const sendClient = () => { const id = client.id.trim(), secret = client.secret.trim(); if (id) void start({ id, ...(secret ? { secret } : {}) }); };
+function otherClient() { err.value = ""; Object.assign(client, { id: "", secret: "" }); step.value = "client"; }
+
+/** The paste field: the address of the page that did not open on the other computer. */
+async function finish() {
+  if (busy.value || !address.value.trim()) return;
+  busy.value = true; err.value = "";
+  try {
+    const r = await api<{ connection: ConnectionView }>("v1/panel/connections/finish", { method: "POST", body: { address: address.value.trim() } });
+    await loadConnections(); name.value = r.connection.name; step.value = "done";
+  } catch (e) { err.value = sentence((e as Error).message); } finally { busy.value = false; }
+}
+watch(() => (step.value === "browser" ? row.value?.signIn : null), (end) => {
+  if (!end) return;
+  if (end.ok) { err.value = ""; step.value = "done"; } else { err.value = sentence(end.reason ?? ""); step.value = "start"; }
+});
+const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { copied.value = true; setTimeout(() => { copied.value = false; }, 1500); }, () => {});
+</script>
+
+<template>
+  <Sheet :open="open" :width="520" :height="560" :label="title" @close="emit('close')">
+    <header class="head">
+      <Logo v-if="step !== 'form' && service" :server="service.id" :size="22" />
+      <Icon v-else-if="step !== 'form' && win.typed" name="globe" :size="20" />
+      <h2 class="an-k-title">{{ title }}</h2>
+      <button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="16" /></button>
+    </header>
+
+    <div ref="body" class="steps">
+      <Transition name="cn-step" mode="out-in" @after-enter="focusFirst">
+        <form v-if="step === 'form'" key="form" class="step" @submit.prevent="connect">
+          <div v-if="intent?.kind !== 'another'" class="f">
+            <span id="cn-service">Service</span>
+            <button ref="pickBtn" type="button" class="an-k-field pick" data-first aria-haspopup="menu" :aria-expanded="picking" aria-labelledby="cn-service cn-picked" @click="picking = !picking">
+              <Logo v-if="service" :server="service.id" :size="18" /><Icon v-else-if="other" name="globe" :size="16" /><span id="cn-picked">{{ label }}</span><Icon name="chevron-down" :size="14" />
+            </button>
+            <Menu :open="picking" :items="items" :anchor="pickBtn" :width="480" label="Service" @close="picking = false" />
+          </div>
+          <div v-if="other" class="f">
+            <label for="cn-site">Its web address</label>
+            <input id="cn-site" v-model="site" class="an-k-field" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="shop.example" aria-describedby="cn-site-hint" />
+            <p id="cn-site-hint">agentnet opens this address in a window. Sign in there as you always do.</p>
+          </div>
+          <div v-if="next" class="two-f">
+            <div class="f"><label for="cn-account">Name of this account</label><input id="cn-account" v-model="account" class="an-k-field" :data-first="intent?.kind === 'another' ? '' : undefined" type="text" maxlength="40" autocomplete="off" placeholder="Work" /></div>
+            <div class="f grow"><label for="cn-purpose">What it is for</label><input id="cn-purpose" v-model="purpose" class="an-k-field" type="text" maxlength="200" autocomplete="off" placeholder="Mail of the office" /></div>
+          </div>
+          <div v-if="uses.length > 1" class="f">
+            <span>What may your agents use?</span>
+            <Seg v-model="use" :items="uses" fill label="What may your agents use?" />
+            <p>{{ use === "both" ? "One sign-in gives both." : use === "tools" ? `Agents use ${label}'s own tools on your data.` : `Agents open ${label} as you, in agentnet's own browser.` }}</p>
+          </div>
+          <div v-if="withTools" class="f">
+            <span>The tools may</span>
+            <Seg v-model="rights" :items="RIGHTS" fill label="The tools may" />
+          </div>
+          <p v-if="withWeb" class="note"><Icon name="info" :size="15" /><span><b>A signed-in browser is never read only.</b> On {{ other ? "this site" : label }}, an agent with the browser can do all that you can there. You choose which agents get it.</span></p>
+          <p class="say" :class="{ bad: err }" :role="err ? 'alert' : undefined">{{ err }}</p>
+          <div class="act"><AnButton @click="emit('close')">Cancel</AnButton><AnButton kind="primary" type="submit" :disabled="!ready">Connect</AnButton></div>
+        </form>
+
+        <SignInWindow v-else-if="step === 'window' && view" key="window" :view="view" :label="win.typed ? win.service : label" :tools="!!service?.url" :kept="win.kept" :typed="win.typed" :busy="busy"
+          @done="windowCall('done')" @cancel="windowCall('cancel')" @close="emit('close')" @again="again" @tools="useTools" />
+
+        <div v-else-if="step === 'taken'" key="taken" class="step">
+          <div class="mid"><span class="stc warn">Wait</span><p class="big">A sign-in to {{ otherLabel }} is open.</p><p>Finish or cancel it first. One window opens at a time.</p></div>
+          <div class="act"><AnButton @click="emit('close')">Close</AnButton><AnButton kind="primary" data-first @click="showOpen">Show that sign-in</AnButton></div>
+        </div>
+
+        <div v-else-if="step === 'start' || step === 'window'" key="start" class="step">
+          <div class="mid">
+            <template v-if="err && !busy"><span class="stc bad">Not signed in</span><p class="big" role="alert">{{ err }}</p></template>
+            <p v-else class="wait" role="status"><Loading inline />{{ step === "window" || withWeb ? "Opening the window…" : `Asking ${label} for its sign-in page…` }}</p>
+          </div>
+          <div class="act"><AnButton @click="emit('close')">Close</AnButton><AnButton v-if="err && !busy" kind="primary" data-first @click="win.browser ? again() : start()">Try again</AnButton></div>
+        </div>
+
+        <form v-else-if="step === 'client'" key="client" class="step" autocomplete="off" @submit.prevent="sendClient">
+          <p>{{ label }} needs a client ID that you make on its site. Choose the type for a desktop app, and give it this return address.</p>
+          <div v-if="returnTo" class="ret"><code>{{ returnTo }}</code><button type="button" @click="copy">{{ copied ? "Copied" : "Copy" }}</button></div>
+          <a v-if="service?.clientHelp" class="lnk" :href="service.clientHelp" target="_blank" rel="noopener noreferrer">Where do I get this?<Icon name="external-link" :size="13" /></a>
+          <div class="f"><label for="cn-id">Client ID</label><input id="cn-id" v-model="client.id" class="an-k-field" data-first type="text" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
+          <div class="f"><label for="cn-secret">Client secret, if it gave one</label><input id="cn-secret" v-model="client.secret" class="an-k-field" type="password" autocomplete="new-password" /></div>
+          <p class="say" :class="{ bad: err }" :role="err ? 'alert' : undefined">{{ err }}</p>
+          <div class="act"><AnButton @click="emit('close')">Cancel</AnButton><AnButton kind="primary" type="submit" :disabled="busy || !client.id.trim()">Continue</AnButton></div>
+        </form>
+
+        <form v-else-if="step === 'browser'" key="browser" class="step" @submit.prevent="finish">
+          <div class="mid">
+            <p class="wait" role="status"><Loading inline />Waiting for you to agree on the page of {{ label }}</p>
+            <AnButton kind="primary" icon="external-link" data-first @click="openPage">Open the page again</AnButton>
+            <div class="two"><button type="button" class="lnk" :disabled="busy" @click="start()">Start again</button><button type="button" class="lnk" :disabled="busy" @click="otherClient">Use another client ID</button></div>
+          </div>
+          <div class="f">
+            <label for="cn-address">Did you land on a page that does not open?</label>
+            <div class="paste"><input id="cn-address" v-model="address" class="an-k-field" type="text" autocomplete="off" spellcheck="false" placeholder="Paste its address" aria-describedby="cn-address-hint" /><AnButton type="submit" :disabled="busy || !address.trim()">Finish</AnButton></div>
+            <p id="cn-address-hint">That happens when you sign in from another computer.</p>
+          </div>
+          <p class="say" :class="{ bad: err }" :role="err ? 'alert' : undefined">{{ err }}</p>
+        </form>
+
+        <div v-else key="done" class="step">
+          <div class="mid">
+            <template v-if="row && status"><span class="stc" :class="status.tone">{{ status.word }}</span><p class="big">{{ toolsText(row) }}</p><p v-if="row.reason">{{ status.note }}</p></template>
+          </div>
+          <div class="act"><AnButton kind="primary" data-first @click="emit('close')">Done</AnButton></div>
+        </div>
+      </Transition>
+    </div>
+  </Sheet>
+</template>
+
+<style scoped>
+.head{--an-r:var(--an-radius-sheet);--an-inset:20px;display:flex;align-items:center;gap:10px;flex:none;min-height:32px}
+.head :deep(.letter){border-radius:var(--an-r-in)}
+.head h2{flex:1;min-width:0;overflow-wrap:anywhere}
+.x{flex:none;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:var(--an-ink-8);cursor:pointer}
+.steps{flex:1;min-height:0;display:flex}
+.step{flex:1;min-width:0;display:flex;flex-direction:column;gap:14px;margin:0}
+.f{display:flex;flex-direction:column;gap:6px;min-width:0;font:var(--an-font-card-title)}
+.two-f{display:flex;gap:12px}
+.two-f .f:first-child{flex:0 0 170px}
+.two-f .grow{flex:1}
+p{margin:0;font:var(--an-font-small);color:var(--an-muted);overflow-wrap:anywhere}
+.note{display:flex;gap:10px;padding:12px 14px;border-radius:var(--an-radius-field);background:color-mix(in srgb,var(--an-sel) 10%,transparent);color:var(--an-ink)}
+.note>.icon{margin-top:2px;color:var(--an-sel)}
+.pick{display:flex;align-items:center;gap:8px;cursor:pointer;text-align:left}
+.pick>span:nth-last-child(2){flex:1}
+.pick>.icon:last-child{color:var(--an-muted)}
+/* a message keeps its two lines, so the buttons stay in their place */
+.say{min-height:35px;margin-top:auto}
+.say.bad{color:var(--an-bad)}
+.act{display:flex;justify-content:flex-end;gap:8px}
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
+.mid .big{font:var(--an-font-reading);color:var(--an-ink);max-width:38ch}
+.wait{display:flex;align-items:center;gap:8px;color:var(--an-ink)}
+.two{display:flex;gap:16px}
+.lnk{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;min-height:24px;padding:0;border:0;background:none;color:var(--an-sel);font:var(--an-font-small);text-decoration:none;cursor:pointer}
+.lnk:hover{text-decoration:underline}
+.lnk:disabled{opacity:.5;pointer-events:none}
+.ret{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 4px 0 12px;border-radius:var(--an-radius-field);background:var(--an-ink-6);--an-r:var(--an-radius-field);--an-inset:4px}
+.ret code{flex:1;min-width:0;font:var(--an-font-sx-mono);overflow-wrap:anywhere;user-select:all}
+.ret button{height:28px;min-width:64px;padding:0 10px;border:0;border-radius:var(--an-r-in);background:var(--an-ink-8);font:var(--an-font-button-sm);cursor:pointer}
+.paste{display:flex;gap:8px}
+.paste .an-k-field{flex:1;width:auto;min-width:0}
+.cn-step-enter-active,.cn-step-leave-active{transition:opacity var(--an-dur-page) var(--an-ease-page)}
+.cn-step-enter-from,.cn-step-leave-to{opacity:0}
+</style>

@@ -1,0 +1,73 @@
+// The accounts of the Connections page (AGENT-1113 job 4): one row per account, its Tools and its Browser part.
+import { expect, test } from "bun:test";
+import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
+import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
+import { accountsOf, browserFor, browserStatusOf, nextName, sentence, windowLook } from "./connections";
+
+const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
+const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
+const conn = (name: string, service: string): ConnectionView => ({ name, service, rights: "read", state: "ready", reason: null, tools: [], added: 1, usedBy: [], signIn: null });
+const br = (name: string, p: Partial<BrowserView> = {}): BrowserView => ({ name, created: 1, lastWake: null, state: "asleep", agents: [], sleepsAt: null, ...p });
+const ok = { state: "signed-in" as const, at: 1, reason: null, signedOutAt: "https://shop.example/login" };
+const run = (p: Partial<SignInView>): SignInView => ({ browser: "main", service: "shop", connection: null, onePress: false, state: "open", reason: null, started: 1, ended: null, computer: "box", ...p });
+
+test("one row per account: the first in main beside its connection, a next account in its own browser", () => {
+  const rows = accountsOf([conn("mail", "mail"), conn("mail-work", "mail"), conn("code", "code")], services, [
+    br("main", { services: { mail: ok, shop: { ...ok, state: "needs-sign-in", reason: "shop signed this browser out" } }, addresses: { "news.example": { start: "https://news.example/", check: "https://news.example/", sites: ["news.example"] } } }),
+    br("mail-work", { label: "Work", purpose: "office mail", services: { mail: ok } }),
+  ], { main: run({ service: "news.example" }) });
+  expect(rows.map((r) => [r.key, r.tools?.name ?? null, r.web?.state ?? null, r.account, r.signIn?.state ?? null])).toEqual([
+    ["main/code", "code", null, null, null], ["main/mail", "mail", "signed-in", null, null], ["mail-work/mail", "mail-work", "signed-in", "Work", null],
+    ["main/news.example", null, null, null, "open"], ["main/shop", null, "needs-sign-in", null, null],
+  ]);
+  const code = rows[0]!, shop = rows[4]!, news = rows[3]!;
+  expect([code.hasTools, code.hasBrowser, code.inBrowser]).toEqual([true, false, false]);
+  expect(browserStatusOf(code, () => "box").note).toBe("No browser for this service");
+  expect(browserStatusOf(shop, () => "box")).toMatchObject({ tone: "warn", word: "Needs you", note: "Shop signed this browser out.", again: true });
+  expect(news.typed).toBe(true);
+  expect(browserStatusOf(news, (v) => v.computer)).toMatchObject({ tone: "info", word: "Signing in", note: "A window is open on box." });
+});
+
+test("a tools-only account of a service with a browser offers to add the browser", () => {
+  const [a] = accountsOf([conn("mail", "mail")], services, [], {});
+  expect(browserStatusOf(a!, () => "")).toMatchObject({ word: "Not connected", add: true });
+});
+
+test("names: the first account is the service's, a next one never takes a used name", () => {
+  expect(browserFor({ name: "mail", service: "mail" })).toBe("main");
+  expect(browserFor({ name: "mail-work", service: "mail" })).toBe("mail-work");
+  expect(nextName("mail", "Work", [])).toBe("mail-work");
+  expect(nextName("mail", "Work", ["mail-work"])).toBe("mail-work-2");
+  expect(nextName("mail", "  ", [])).toBe("mail-2");
+});
+
+test("every state of the window has its look; a cancel keeps an earlier sign-in green", () => {
+  const o = { tools: true, kept: false, typed: false };
+  const looks = (["open", "checking", "signed-in", "refused", "closed", "cancelled", "timeout", "no-screen", "failed", "cannot-tell"] as const)
+    .map((state) => [state, windowLook(run({ state, reason: "why" }), "Shop", "on this computer", o)] as const);
+  expect(looks.map(([s, l]) => `${s} ${l.tone} ${l.next}`)).toEqual([
+    "open info wait", "checking info wait", "signed-in ok done", "refused bad tools", "closed  again", "cancelled  again", "timeout  again", "no-screen bad tools", "failed bad again", "cannot-tell warn again",
+  ]);
+  expect(windowLook(run({ state: "cancelled" }), "Shop", "", { ...o, kept: true })).toMatchObject({ tone: "ok", next: "done" });
+  expect(windowLook(run({ state: "open" }), "news.example", "", { ...o, typed: true }).note).toContain("Press Done");
+});
+
+test("a next account keeps its row after a first try that failed, also after a restart that forgot the try", () => {
+  const work = br("shop-work", { label: "Work", purpose: "orders" });
+  const after = accountsOf([], services, [work], { "shop-work": run({ browser: "shop-work", state: "refused", ended: 2 }) });
+  expect(after.map((r) => [r.key, r.account, r.purpose])).toEqual([["shop-work/shop", "Work", "orders"]]);
+  expect(browserStatusOf(after[0]!, () => "")).toMatchObject({ word: "Not signed in", again: true });
+  expect(accountsOf([], services, [work], {}).map((r) => r.key)).toEqual(["shop-work/shop"]);
+  expect(accountsOf([], services, [br("main")], { main: run({ state: "refused", ended: 2 }) })).toEqual([]); // main is shared: a failed first try leaves no row
+});
+
+test("a reason that starts with a web address keeps it lower case", () => {
+  expect(sentence("example.com looks the same")).toBe("example.com looks the same.");
+  expect(sentence("not signed in at Kettle")).toBe("Not signed in at Kettle.");
+});
+
+test("a window that signed in the browser but gave no API consent says that the tools still need a sign-in", () => {
+  const o = { tools: true, kept: false, typed: false };
+  expect(windowLook(run({ state: "signed-in", connection: "post", onePress: false }), "Post", "", o).title).toBe("Post's browser is signed in.");
+  expect(windowLook(run({ state: "signed-in", connection: "post", onePress: true }), "Post", "", o).title).toBe("Post is connected.");
+});

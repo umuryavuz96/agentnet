@@ -82,6 +82,7 @@ export function ensureSchema() {
     db().run("UPDATE agents SET restart = 'never' WHERE kind = 'member' OR scan = 1");
   } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE agents ADD COLUMN channel TEXT"); } catch { /* fresh or already added */ } // an agent with its own channel: JSON {spec, state, env_file?} (channels.ts)
+  try { db().run("ALTER TABLE agents ADD COLUMN env_def TEXT"); } catch { /* fresh or already added */ } // what an agent with a setup of its own starts from: JSON EnvDef (agentStart.ts); {"shared": reason} for a start that keeps the shared setup
   // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.
   db().run(`CREATE TABLE IF NOT EXISTS agent_launch (agent_id TEXT PRIMARY KEY, argv TEXT NOT NULL, first_prompt TEXT, cwd TEXT, env TEXT NOT NULL DEFAULT '{}', files TEXT NOT NULL DEFAULT '[]',
      session_id TEXT, tmux_socket TEXT, tmux_session TEXT, source TEXT NOT NULL DEFAULT 'spawn', updated_at INTEGER NOT NULL)`);
@@ -127,6 +128,9 @@ const endSession = (rows: BgRow[] | undefined, at: number): BgRow[] =>
 /** The channel of an agent as the service sees it (channelWatch.ts). `poller`: the pid of its own one. Never the token. */
 export interface ChannelView { id: string; server: string; state: "ok" | "down" | "held" | "unknown" | "off"; poller: number | null; token: boolean; /** The plugin's word for the MCP server; null = not reported. */ plugin: string | null; held_by?: number }
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
+/** Something only a person can do for the agent (needs.ts). `what`: the account, the server or the connection; `action`: what to do, in a sentence; `button`: where
+ *  it is done: save a token for the account `what`, the agent's own terminal, or the Connections page; null = only the sentence. `by`: a check said it, or a turn that failed. */
+export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | null; at: number; by: "check" | "turn" }
 export interface Snapshot {
   id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
   /** Where it runs (paneOf.ts): from the agents row; absent on folds from before it existed (originOf reads the roles). */ origin?: AgentOrigin;
@@ -142,6 +146,8 @@ export interface Snapshot {
   ownerHoldAt?: number | null;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
   waitingOn?: string | null;
+  /** What it needs from a person, oldest first; absent or empty = nothing. */
+  needs?: Need[];
   turn: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns: number;
   action: { tool: string; target: string | null; at: number } | null;
   lastTool: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
@@ -226,8 +232,10 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     }
     case "AgentStopping": life("stopping"); break;
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
-    case "AgentGone": if (s.asleepAt) n.asleepAt = null; n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
+    case "AgentGone": if (s.asleepAt) n.asleepAt = null; if (s.needs) n.needs = []; // a process that is gone needs nothing; a refused start says it again
+      n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
     case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; break;
+    case "DesiredChanged": if (d.desired === "retired" && s.needs) n.needs = []; break; // it never starts again
     case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; n.model = str(d.model) ?? n.model; state("working"); break;
     case "ToolStarted": n.action = { tool: String(d.tool), target: str(d.target), at }; if (n.turn) n.turn.tools++; if (!n.reported?.blockedOn) state("working"); break;
     case "ToolFinished": n.lastTool = { tool: String(d.tool), target: str(d.target), ok: d.ok !== false, ms: num(d.ms), at }; n.recentTools = [...(s.recentTools ?? []).filter((t) => t !== String(d.tool)), String(d.tool)].slice(-RECENT_TOOLS_MAX); if (n.action?.tool === d.tool || !n.action?.tool) n.action = null; if (!n.reported?.blockedOn) state("working"); break;
@@ -277,6 +285,10 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "BossChanged": n.boss = str(d.boss); break;
     case "OwnerHeld": n.ownerHoldAt = at; break;
     case "OwnerReleased": n.ownerHoldAt = null; break;
+    case "NeedChanged": {
+      const rest = (s.needs ?? []).filter((x) => x.kind !== d.kind || x.what !== d.what), action = str(d.action);
+      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
+    }
     case "WindowChanged": n.window = { open: d.open === true }; break;
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;
     default: break;

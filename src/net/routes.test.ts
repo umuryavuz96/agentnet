@@ -204,6 +204,8 @@ describe("outbox", () => {
     expect((await waiting).body.mcp).toEqual({ set: [] });
     expect(Date.now() - t0).toBeLessThan(2000);
     expect((await call("backend-1", "POST", "/mcp", { servers: [{ name: "probe", status: "connected", on: true }] })).status).toBe(204);
+    await call("backend-1", "POST", "/mcp", { loaded: { servers: [{ name: "probe", scope: "user", state: "connected" }] } });
+    expect(mc.loadedReport("backend-1", id)).toEqual({ at: expect.any(Number), report: { servers: [{ name: "probe", scope: "user", state: "connected" }] } }); // the list of what it has loaded (loaded.ts)
     expect(mc.mcpSwitch("backend-1", id, "probe", false)).toBe(true);
     expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.mcp).toEqual({ set: [{ server: "probe", on: false }] });
     expect(rt.agentPath("/api/v1/agentnet/mcp")).toBe(true); expect(rt.agentPath("/api/v1/agentnet/agents/backend-1/mcp")).toBe(false);
@@ -226,6 +228,14 @@ describe("outbox", () => {
     expect((await waiting).body.abort).toBe("t7");
     expect(Date.now() - t0).toBeLessThan(rt.BURST_MS / 2);
     expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.abort).toBeUndefined();
+  });
+  test("the poll says whether the cut ends the turn's commands: Stop does, Send now keeps them (AGENT-1096)", async () => {
+    const op = await import("./ownerPlugin"), { live } = await import("./store"), id = live().find((a) => a.name === "backend-1")!.id;
+    for (const [keep, says] of [[false, true], [true, undefined]] as const) {
+      expect(op.cutTurn("backend-1", id, "t8", Date.now(), keep)).toBe(true);
+      expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body).toMatchObject({ abort: "t8", ...(says ? { endCommands: true } : {}) });
+      op.cutTurn("backend-1", id, "t8", Date.now(), keep); expect(op.cutEndsCommands("backend-1")).toBe(!keep); op.ownerTakeCut("backend-1");
+    }
   });
   test("owner-drop: the plugin says Claude Code dropped a send; only its own sends are marked", async () => {
     const { sent } = await import("./feed");

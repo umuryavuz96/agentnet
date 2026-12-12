@@ -1,0 +1,137 @@
+// The life of one browser: an agent's use wakes it, it sleeps after a time with no agent, and it quits by its process id. The end of
+// agentnet ends it with no code here: the control pipe breaks and Chrome ends itself, also when agentnet is killed (chrome.test.ts).
+import { logEvent } from "../../core/logger";
+import { chromeLauncher } from "./chrome";
+import { ensureFolders, mustBrowser, profileDir, updateBrowser } from "./store";
+import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
+
+/** A browser with no agent sleeps after this time (design.md section 3). */
+export const SLEEP_AFTER_MS = 10 * 60_000;
+let launcher: Launcher = chromeLauncher, sleepAfterMs = SLEEP_AFTER_MS;
+/** Tests, and job 7's closed box, give another launcher; tests a shorter sleep. */
+export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: number }): void {
+  if (o.launcher) launcher = o.launcher;
+  if (o.sleepAfterMs !== undefined) sleepAfterMs = o.sleepAfterMs;
+}
+const argFns = new Set<(browser: string) => string[]>();
+/** More switches for every start of every browser: job 2's way out adds its proxy here. Returns the function that removes them. */
+export function startArgs(fn: (browser: string) => string[]): () => void { argFns.add(fn); return () => { argFns.delete(fn); }; }
+/** A Chrome with the launcher of now, outside any holder: the empty folder of the sign-in check (signin.ts). */
+export const startChrome = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
+
+class Holder {
+  private state: BrowserState = "asleep";
+  private run: Launched | null = null;
+  private starting: Promise<Cdp> | null = null;
+  private stopping: Promise<void> | null = null;
+  private users = new Map<symbol, string>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private sleepsAt: number | null = null;
+  /** set while the owner signs in (signin.ts): wake and use wait for `done` */
+  private signIn: { done: Promise<void>; over: () => void } | null = null;
+  constructor(readonly name: string) {}
+
+  view(): BrowserView { return { ...mustBrowser(this.name), state: this.state, agents: [...new Set(this.users.values())].sort(), sleepsAt: this.sleepsAt }; }
+  pid(): number | null { return this.run?.pid ?? null; }
+  live(): boolean { return this.state !== "asleep"; }
+  signingIn(): boolean { return !!this.signIn; }
+
+  /** Start the browser if it sleeps; one start at a time. With no agent it sleeps again after the time. While the owner signs in, it
+   *  waits until the sign-in has ended. */
+  async wake(): Promise<Cdp> {
+    for (;;) { // after each wait the other can have begun: a sign-in during a quit, a quit at the end of a sign-in
+      if (this.signIn) await this.signIn.done;
+      else if (this.stopping) await this.stopping;
+      else break;
+    }
+    if (this.run?.cdp && this.state === "awake") { this.idle(); return this.run.cdp; }
+    return this.starting ??= this.up().finally(() => { this.starting = null; });
+  }
+  private async up(): Promise<Cdp> {
+    mustBrowser(this.name); ensureFolders(this.name);
+    this.state = "starting";
+    let r: Launched;
+    try { r = await launcher.start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; throw e; }
+    if (!r.cdp) { await r.quit(); this.state = "asleep"; throw new BrowserError("the browser started with no control line", 502); }
+    this.run = r; this.state = "awake";
+    void r.exited.then(() => { // ended by itself: a crash, or the user closed it
+      if (this.run !== r) return;
+      this.run = null; this.state = "asleep"; this.users.clear(); this.idle();
+      logEvent("warn", "browser ended by itself", { name: this.name, pid: r.pid });
+    });
+    this.idle();
+    logEvent("info", "browser awake", { name: this.name, pid: r.pid });
+    try { updateBrowser(this.name, { lastWake: Date.now() }); } catch (e) { logEvent("warn", "browser.json not written", { name: this.name, error: (e as Error).name }); } // after the handler and the timer: a failed write changes no state
+    return r.cdp;
+  }
+
+  /** An agent uses the browser until it releases the lease. `ended` (in the lease) tells job 2 when this run of the browser ends. */
+  async use(agent: string): Promise<Lease> {
+    const key = Symbol(agent);
+    this.users.set(key, agent); this.idle();
+    let cdp: Cdp;
+    try { cdp = await this.wake(); } catch (e) { this.users.delete(key); this.idle(); throw e; }
+    this.users.set(key, agent); this.idle(); // a sign-in meanwhile ended the old run and its users
+    const ended = this.run?.exited ?? Promise.resolve();
+    return { agent, cdp, ended, release: () => { if (this.users.delete(key)) this.idle(); } };
+  }
+
+  /** Quit now, by the process id. Agents that use it lose their line (job 2 closes their connections on `ended`). */
+  async sleep(): Promise<void> {
+    if (this.starting) await this.starting.catch(() => {});
+    this.clearTimer();
+    const r = this.run;
+    if (!r) return this.stopping ?? undefined;
+    return this.stopping ??= (async () => {
+      this.state = "stopping"; this.run = null; this.users.clear();
+      try { await r.quit(); } finally { this.state = "asleep"; this.stopping = null; logEvent("info", "browser asleep", { name: this.name }); }
+    })();
+  }
+
+  /** The sign-in window (signin.ts): the browser quits, so each agent's lease ends, and a Chrome with no control line opens on the same
+   *  folder with `args` (its first page last). Until `signInOver`, the state is `sign-in` and wake and use wait. */
+  async openWindow(args: string[]): Promise<Launched> {
+    if (this.signIn) throw new BrowserError(`a sign-in is open in ${this.name} already`, 409);
+    let over = () => {}; const done = new Promise<void>((r) => { over = r; });
+    this.signIn = { done, over };
+    try {
+      await this.sleep();
+      mustBrowser(this.name); ensureFolders(this.name);
+      this.state = "sign-in";
+      return await launcher.start({ profile: profileDir(this.name), control: false, args });
+    } catch (e) { this.signInOver(); throw e; }
+  }
+  /** The window has ended: the agents may wake the browser again. */
+  signInOver(): void {
+    const s = this.signIn; if (!s) return;
+    this.signIn = null;
+    if (this.state === "sign-in") this.state = "asleep";
+    s.over();
+  }
+
+  /** With no agent and awake: sleep after the time. Otherwise no timer. */
+  private idle() {
+    this.clearTimer();
+    if (this.users.size || this.state !== "awake") return;
+    this.sleepsAt = Date.now() + sleepAfterMs;
+    this.timer = setTimeout(() => { this.timer = null; if (!this.users.size) void this.sleep().catch((e) => logEvent("warn", "browser sleep failed", { name: this.name, error: (e as Error).name })); }, sleepAfterMs);
+    (this.timer as { unref?: () => void }).unref?.();
+  }
+  private clearTimer() { if (this.timer) clearTimeout(this.timer); this.timer = null; this.sleepsAt = null; }
+}
+export type { Holder };
+
+const holders = new Map<string, Holder>();
+/** The holder of a browser that has a folder. 404 for an unknown name. */
+export function holderOf(name: string): Holder {
+  mustBrowser(name);
+  let h = holders.get(name);
+  if (!h) holders.set(name, (h = new Holder(name)));
+  return h;
+}
+/** The names of the browsers that run now. */
+export const liveBrowsers = (): string[] => [...holders.values()].filter((h) => h.live()).map((h) => h.name);
+/** Quit one browser and forget it: before its folder is removed. */
+export async function forgetBrowser(name: string): Promise<void> { const h = holders.get(name); if (!h) return; await h.sleep(); holders.delete(name); }
+/** Quit every browser, each by its process id. Tests call it; the server has no stop path, and its end breaks the pipe instead. */
+export async function endBrowsers(): Promise<void> { await Promise.all([...holders.values()].map((h) => h.sleep().catch(() => {}))); }

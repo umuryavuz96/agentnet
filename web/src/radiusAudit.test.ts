@@ -64,12 +64,32 @@ test("a chip in a table corner cell takes all its corners from the mechanism (md
   expect(violates({ ...c, inner: 6 })).toBe(true);
 });
 
-test("the agent chip of a two-line Sidekick row takes its corner from its tile, tile 16 / gap 14 gives 8", async () => {
+test("every agent chip in a Sidekick tile takes the tile's corner, tile 16 / gap 14 gives 8", async () => {
   const css = readFileSync(new URL("./components/works/tile.css", import.meta.url), "utf8");
-  expect(css).toContain("[data-sidekick] .sk-r.two .tx{--an-r:var(--sk-r);--an-inset:var(--sk-pad)}");
-  expect(css).toContain("[data-sidekick] .sk-r.two .agc{border-radius:var(--an-r-in)}");
+  expect(css).toContain("[data-sidekick] .sk-t{--an-r:var(--sk-r);--an-inset:var(--sk-pad)}");
+  expect(css).toContain("[data-sidekick] .sk-t .agc{border-radius:var(--an-r-in)}");
   const { violates } = await import("./radiusRule");
   const c = { outer: 16, gx: 14, gy: 21, inner: 8, innerMin: 21 }; // measured at 1920
   expect(violates(c)).toBe(false);
   expect(violates({ ...c, inner: 10.5 })).toBe(true);
+});
+
+test("triage tip buttons take the card's corner, card 14 / border 1 + padding 12 gives 7", async () => {
+  const vue = readFileSync(new URL("./components/TriageTip.vue", import.meta.url), "utf8");
+  expect(vue).toContain("--an-r:14px;--an-inset:13px;border-radius:var(--an-r)");
+  expect(vue).toMatch(/\.tt-b button\{[^}]*border-radius:var\(--an-r-in\)/);
+  const { violates } = await import("./radiusRule");
+  const c = { outer: 14, gx: 13, gy: 9, inner: 7, innerMin: 36 };
+  expect(violates(c)).toBe(false);
+  expect(violates({ ...c, inner: 10 })).toBe(true);
+});
+
+test("the footer buttons of every sheet take the sheet's corner, sheet 26 / padding 20 gives 13", async () => {
+  const vue = readFileSync(new URL("./next/pagekit/Sheet.vue", import.meta.url), "utf8");
+  expect(vue).toContain("--an-r:var(--an-radius-sheet);--an-inset:20px");
+  expect(vue).toContain(".an-sheet :deep(> :last-child > .an-btn){border-radius:var(--an-r-in)}");
+  const { violates } = await import("./radiusRule");
+  const c = { outer: 26, gx: 20, gy: 20, inner: 13, innerMin: 36 };
+  expect(violates(c)).toBe(false);
+  expect(violates({ ...c, inner: 18 })).toBe(true);
 });

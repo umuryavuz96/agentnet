@@ -12,6 +12,7 @@ import { assertInHome } from "../core/paths";
 import { redact } from "../core/redact";
 import { soulsDir } from "../core/layout";
 import { personaOf } from "./arsenal";
+import { workDirOf } from "./agent-config";
 import { projectDir, transcriptFor } from "./feed";
 import { median, roleOf } from "./score";
 import { jobScoreRow, scoreDb } from "./scores";
@@ -322,7 +323,7 @@ export function sessionsOf(agentId: string): string[] {
 export function transcriptsOf(a: { id: string; name: string }): string[] {
   const row = db().query("SELECT project FROM agents WHERE id = ?").get(a.id) as { project: string | null } | null;
   const cur = transcriptOf(a), dirs = new Set<string>();
-  if (row?.project) dirs.add(projectDir(row.project, a.name));
+  const cwd = workDirOf(a.name) ?? row?.project; if (cwd) dirs.add(projectDir(cwd, a.name));
   if (cur) dirs.add(dirname(cur));
   const out: string[] = [];
   for (const s of sessionsOf(a.id)) for (const d of dirs) { const f = join(d, `${s}.jsonl`); if (existsSync(f) && !out.includes(f)) out.push(f); }

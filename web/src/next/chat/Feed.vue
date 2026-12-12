@@ -9,6 +9,7 @@ import WorkingLine from "./WorkingLine.vue";
 import { rowOfItem } from "../../works/feedLink";
 import { openOn, panels, questionsOpen } from "./questions";
 import { prefs } from "../../chatPrefs";
+import { waitsToStart } from "../../director";
 import { answersAfter, dayLabel, emptyState, emptyWords, needsMore, latestPill, liveLine, queuedWhy, runHook, runLive, runPending, sameDay, sendingSince, typedReplies } from "./view";
 import { filter } from "./filter";
 import { glide, reduced, timing } from "./motion";
@@ -37,7 +38,7 @@ const answers = computed(() => answersAfter(rows.value));
 const replies = computed(() => typedReplies(rows.value, props.chat.asked.value, props.chat.answered.value));
 /** The row whose question the open panel is on: marked at its side. */
 const asking = computed(() => { const p = panels[props.chat.name]; const q = questionsOpen(props.chat.name) && p?.cur ? props.chat.asked.value.get(p.cur) : undefined; return q ? `a:${q.item}` : null; });
-const empty = computed(() => emptyWords(filter.value === "terminal", props.chat.name, props.chat.gone.value));
+const empty = computed(() => emptyWords(filter.value === "terminal", props.chat.name, props.chat.gone.value, waitsToStart(props.chat.agent.value)));
 const emptyNow = computed(() => emptyState(props.chat.fed.value, rows.value.length, props.chat.working.value || !!props.chat.activity.value));
 // the activity line under the last row; a running tool run shows its own live line, and holds the model's step until
 // the next call (view.ts liveLine, runPending)

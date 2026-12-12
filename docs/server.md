@@ -188,6 +188,15 @@ Only the owner and the director may use `stop`, `start` and a change with `termi
 A standing agent, and an agent with its own channel, comes back by itself when its process dies: three times in 10 minutes, then its boss
 gets one message and agentnet tries again later. When the conversation file is missing, the agent starts a new conversation and its boss gets a message.
 
+## A copied or moved data folder
+
+The database knows the data folder it belongs to. A service on a copy, or in a folder that you moved, starts no agent by itself: the agents of
+that database can run already from the other folder. The log, the start of the service and `agentnet status` say this in one line.
+
+To start the agents from the new folder, stop the service of the old folder first. Then run `agentnet claim-home` with the `AGENTNET_HOME` of the
+new folder, once. The standing agents start in a few seconds, each in a new conversation. A restart of the service or of the machine needs no command.
+An agent that you start yourself with `agentnet spawn` starts at any time.
+
 ## Where the terminals live
 Agents run in tmux. agentnet also has a terminal host of its own, `agentd`: one small process that holds the terminals of all agents that use it.
 It is off. Nothing of it runs until you turn it on.

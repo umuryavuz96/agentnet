@@ -27,14 +27,14 @@ const onDisk = (project: string | null, p: string): boolean | null => {
   try { return existsSync(isAbsolute(path) ? path : join(project!, path)) && statSync(isAbsolute(path) ? path : join(project!, path)).size > 0; } catch { return false; }
 };
 /** Check each piece of evidence for an agent (its project folder and its own messages). */
-export function verifyEvidence(list: { kind: EvidenceKind; value: string }[], who: { id: string; project: string | null }, git: Git = gitPass()): Promise<Evidence[]> {
+export function verifyEvidence(list: { kind: EvidenceKind; value: string }[], who: { id: string; project: string | null; /** the folder it works in, when that is not its project */ work?: string | null }, git: Git = gitPass()): Promise<Evidence[]> {
   return Promise.all(list.map(async ({ kind, value }) => {
     let ok: boolean | null = null;
     if (kind === "commit") { // "<hash>", or "<hash> <absolute repo path>" for a commit outside the agent's project
       const h = /\b[0-9a-f]{7,40}\b/i.exec(value)?.[0], repo = value.split(/\s+/).find((w) => isAbsolute(w)) ?? who.project;
       ok = !h ? false : repo ? (await findSha(git, realPath(repo) ?? repo, h)) != null : null;
     }
-    else if (kind === "file" || kind === "shot") ok = onDisk(who.project, value.split(/\s+/)[0]!);
+    else if (kind === "file" || kind === "shot") ok = onDisk(who.work ?? who.project, value.split(/\s+/)[0]!);
     else if (kind === "check") ok = /\bPASS(ED)?\b|\b0 fail\b|Validation passed/i.test(value) && !/\bFAIL(ED|URE)?\b/.test(value) && !/\b[1-9]\d* fail/i.test(value);
     else if (kind === "msg") { const id = Number(/\d+/.exec(value)?.[0]); ok = Number.isInteger(id) && !!db().query("SELECT 1 FROM messages WHERE id = ? AND (from_agent = ? OR to_agent = ?)").get(id, who.id, who.id); }
     return { kind, value, ok };

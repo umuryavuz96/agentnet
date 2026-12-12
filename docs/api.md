@@ -61,6 +61,264 @@ A check is a thing only the owner can verify in the real world. It outlives the 
 - `POST /v1/panel/checks/{id}/resolve {option, note?}` (the label or index of one of the check's options; note is optional on every answer): a panel write (root only). It sends root a `report` from `owner`, subject `Owner answered "<label>": <question>`, with the note. It never spawns or closes anything: root decides. 409 when already resolved.
 - The panel stream sends a `check` frame (whole row) on every create and resolve; the snapshot carries `checks` (pending plus those answered in the last 30 s).
 
+## Connections
+
+The owner signs in once per service, and agents use the sign-in without seeing it. Types: `src/net/connections/types.ts`.
+Every route is owner only, the read too: an agent token gets 403.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes`, `clientHelp` and `browser`. An entry with only a `browser` field is in the list too, with `url` null: it gets a browser, never a connection |
+| `POST /v1/panel/connections {service, name, rights}` | Adds it with the state `new`: 201 `{connection}`. 409 when the name is taken |
+| `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}}` | `{url}`: open this page. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in |
+| `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
+| `DELETE /v1/panel/connections/{name}` | Ends the sign-in at the service where it offers that, then deletes the folder |
+
+States: `new` (never signed in), `ready`, `needs-sign-in` (the service refused the sign-in: only the owner can repair it) and `error`
+(the service answers wrongly; `reason` says what). A network fault changes no state.
+
+**Live:** turn on the topic `connections` (`POST /v1/panel/watch {cid, topic, on}`). The panel stream then sends a frame
+`connection {name, state}` on every change, also of the tool list, and at the end of every sign-in, good or bad. `state` is null when the
+connection is removed. Read the list again on each frame.
+
+**Services** are the entries of `library/servers.json` (in `AGENTNET_AGENTS_DIR`, default `~/.agents`) with a web address `url` and no `keys`.
+An entry can add `label`, `scopes {read: [], all: []}` and `clientHelp` (the page where the owner makes a client).
+Name the scopes of `read`: without them agentnet asks for every scope that the service lists.
+
+**The owner's client**, for a service that gives none: make one for an installed or desktop app, not for a web application. At Google the type
+is "Desktop app": it always gets a refresh token, and a "Web application" client does not by default. The return address is
+`http://127.0.0.1:<port>/connections/callback`. A sign-in without a refresh token is `ready` with a `reason` that says when it ends.
+
+**Files:** `$AGENTNET_HOME/connections/<name>/` (0700) holds `connection.json` and `secret.json` (0600). No answer, frame or log line carries
+anything of `secret.json`, and the chat's file route refuses the folder. An agent runs as the same user, so its shell can still open the file.
+
+**For agents:** `/connections/{name}/mcp` (MCP, streamable HTTP), with the agent's own token and a grant in its setup; without one it is 403.
+It puts the service's token in and leaves out the tools that the grant does not allow. While the service needs a sign-in or is down,
+the agent keeps its tools and reads why. It never answers 401.
+
+**Grants:** a type's `setup.json` names them: `"connections": {"<name>": "read" | "all" | ["<tool>", ...]}`. `read` gives the tools that the
+service marks read-only, `all` every tool, a list only those. A connection added with the rights `read` cuts each grant to the tools marked
+read-only, also `all` and a list: the service can give wider rights than agentnet asked for. At each start agentnet writes the address and
+a `headersHelper` that sends the agent's own token into the agent's folder, never a key. A name that is not a connection refuses the start;
+a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
+when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
+
+## Browsers
+
+agentnet holds its own Chrome, one per name, for agents that need a signed-in browser. Types: `src/net/browser/types.ts`.
+Every route is owner only, the read too: an agent token gets 403. The sign-in window, the agents' address and the pages come later
+(design: AGENT-1113).
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/browsers` | `{browsers}`. A browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
+| `POST /v1/panel/browsers {name}` | Adds it, asleep: 201 `{browser}`. 409 when the name is taken |
+| `POST /v1/panel/browsers/{name}/wake` | Starts it: `{browser}`. 501 when this computer has no Chrome |
+| `POST /v1/panel/browsers/{name}/sleep` | Quits it now: `{browser}`. The sign-in stays in its folder |
+| `DELETE /v1/panel/browsers/{name}` | Quits it, then deletes its folder with the sign-in |
+
+**Start:** Chrome is controlled through a pipe, never through a port: a port is open to every program of this user. It has no window
+until a page opens. `AGENTNET_CHROME` names the program; else agentnet looks in the usual place (macOS) or on the `PATH` (Linux:
+`google-chrome`, `chromium`). No switch hides the automation mark or changes the browser's name.
+
+**Sleep and wake:** with no agent a browser sleeps after 10 minutes. The next agent wakes it, still signed in (170 ms in our test on a Mac).
+
+**Quit:** always by the process id, never by a name, so the user's own Chrome is never touched. The quit lets Chrome write its files
+first (a SIGTERM right after a sign-in loses it). When agentnet ends, also when it is killed, the pipe breaks and Chrome ends itself; the
+next start is signed in.
+
+**Files:** `$AGENTNET_HOME/browsers/<name>/` (0700) holds `profile/` (0700, Chrome's own folder with the sign-in) and `browser.json`
+(0600, no secret). A folder outside agentnet's, also through a link, never starts. An agent runs as the same user, so its shell can
+still copy the folder: only another user or a closed box stops that. In a new folder Chrome's own questions are off: "Save
+password?", sign in to Chrome, the welcome page.
+
+### Sign-in window
+
+The owner signs in once, in a normal Chrome window on the computer where agentnet runs. That window has no control line: nothing of
+agentnet looks into the page. Code: `src/net/browser/signin.ts`. Every route is owner only.
+
+| Route | Does |
+|---|---|
+| `POST /v1/panel/browsers/{name}/sign-in {service}`, `{connection}` or `{address}` | Opens the window: 202 `{signIn}`. Adds the browser when it is not there yet. `service`: an entry of `library/servers.json` with a `browser` field. `connection`: a connection whose service has a `browser` field; when its API sign-in can start, the window's first page is the API consent page (one sign-in, one Allow: `onePress: true`). `address`: any other site, typed by the owner (see below). 409 when a sign-in is open already, in any browser. 404 for an unknown service or connection. 422 when the service has no `browser` field, or the address is not allowed. 501 when this computer has no Chrome |
+| `GET /v1/panel/browsers/{name}/sign-in` | `{signIn}`: the open sign-in of this browser, else its last one since agentnet started, else null |
+| `POST /v1/panel/browsers/{name}/sign-in/done` | The owner says that the sign-in is done: the window closes and the check runs. `{signIn}`. 409 when no sign-in is open in this browser |
+| `POST /v1/panel/browsers/{name}/sign-in/cancel` | The window closes, no check: `{signIn}` with the state `cancelled`. 409 when no sign-in is open in this browser |
+| `DELETE /v1/panel/browsers/{name}/services/{service}` | Signs one service out of a browser that holds others: agentnet deletes the cookies that the service's hosts get (`sites` and the hosts of `start` and `check`) and their sites' stored data, then drops `services.<id>` and `addresses.<id>`. `{browser}`. Services that share those cookies (one account on several sites) are signed out too. 404 for an unknown browser or service, 409 while a sign-in is open in it |
+
+`signIn` (`SignInView` in `src/net/browser/types.ts`): `browser`, `service`, `connection` (null without one), `onePress`, `state`,
+`reason` (one line for the owner, null when signed in or open), `started`, `ended` (epoch ms, null while open), `computer` (the name of the
+computer that shows the window: from another computer the page says "The window is open on <computer>").
+
+| `state` | Means |
+|---|---|
+| `open` | The window is open. The owner signs in there. The agents that use this browser wait |
+| `checking` | The window has closed. agentnet opens the service's `check` page in this folder and in an empty folder |
+| `signed-in` | The two `check` pages end at different addresses |
+| `refused` | The window reached an address of the service's `refused` list: the site did not accept this browser. Nothing was checked |
+| `closed` | The window closed, or the owner pressed Done, and the check finds no sign-in |
+| `cancelled` | The owner pressed Cancel |
+| `timeout` | No end after 15 minutes: agentnet closed the window. The check found no sign-in |
+| `no-screen` | This computer has no screen for a window (Linux without `DISPLAY` or `WAYLAND_DISPLAY`, macOS outside a desktop session). No window opened |
+| `failed` | The check could not run: `reason` says why |
+| `cannot-tell` | A typed site looks the same signed in and not, and the owner closed the window with no Done |
+
+**The three ends:** (1) the API consent returns to agentnet (one press only); (2) Chrome's history file of this folder shows the
+service's `check` page as the end of a navigation, or an address of its `refused` list (Chrome writes the file 4 to 10 s late); (3) the
+owner presses Done or Cancel, or closes the window. macOS keeps Chrome running with no window, so there agentnet counts the windows of that
+one process id; elsewhere Chrome ends with its last window.
+
+**Agents:** when a sign-in starts, the browser quits: each agent's lease ends (`Lease.ended`). A new `use` waits until the sign-in has
+ended, then wakes the browser. The browser's `state` is `sign-in` meanwhile, also while agentnet checks the sign-in after the window.
+While agentnet opens a `check` page in it later (a lost sign-in), its `agents` list holds `agentnet`.
+
+**Per service:** `browser.json` keeps the last known truth in `services.<id>`: `state` (`signed-in` or `needs-sign-in`), `at` (epoch ms),
+`reason`, and `signedOutAt` (where the `check` page ends in an empty folder: scheme, host and path, no query; null for a typed site). Only a
+check writes it: a try that is cancelled, refused, has no screen or fails shows only in `signIn`, and a sign-in that still works stays
+`signed-in`. The browser's answer in `GET /v1/panel/browsers` has it too. **Lost sign-in:** when a tab of this browser lands on a
+`signedOutAt` address or on the service's `start` page (`noticeAddress` in `signin.ts`, called by the agents' address), agentnet opens the
+`check` page again. When it ends at `signedOutAt`, the service's state becomes `needs-sign-in`: the page shows "Needs you". A new sign-in
+repairs it.
+
+**Stream:** with the topic `browsers` on, the panel stream sends the frame `sign-in` (`{signIn}`) at every change of a sign-in, and the
+frame `browser` (`{name, removed}`) at every write and removal of a `browser.json`, also a lost sign-in: read the list again.
+
+**A typed address:** `{address}` must be https, hold no user name or password, and be a site on the internet: not this computer, not the
+home network (private addresses, `.local`, `.home`, `.lan` and names without a dot). Its host is the service id. `start` and `check` are that
+address, `sites` its host, and the entry is kept in `browser.json` (`addresses.<host>`) of that browser, not in `library/servers.json`. Its
+first page is its check page, so the history file does not end it: the owner presses Done or closes the window. When the check pages of this
+folder and of an empty one end alike, agentnet cannot tell: Done counts as the answer (`signed-in`, with a `reason`), else `cannot-tell`.
+
+**The registry:** a service's `browser` field in `library/servers.json`: `start` (the window's first page), `check` (a page that ends
+elsewhere when signed in than in an empty folder), `sites` (the agents' hosts), `asks` and `refused` (address patterns: host and path,
+`*` at the end matches the rest). An entry with only a `browser` field and no `url` is a site with no API.
+
+### Watch, take over, stop
+
+The owner sees each agent's tab live, can take it over and give it back, and can stop an agent. Code: `src/net/browser/watch.ts` and
+the gate (`gate.ts`). Every route is owner only: an agent's token gets 403, also the director's. No agent sees another agent's tab.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/browsers/{name}/tabs` | `{tabs, stopped}`. A tab: `id`, `agent` (its name), `address` (scheme, host and path, never a query), `held` (`agent` or `owner`), `watchers` (open pictures), `steps` (see below). `stopped`: the agents stopped in this browser. An asleep browser has no tabs |
+| `GET /v1/panel/browsers/{name}/tabs/{tab}/picture` | The live picture: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per frame, so an `<img src>` shows it. It ends when the tab closes, the agent is stopped or the browser sleeps. 404 for an unknown tab |
+| `POST /v1/panel/browsers/{name}/tabs/{tab}/take` | Take over: `{tab}` with `held: owner`. The agent's calls in this tab wait |
+| `POST /v1/panel/browsers/{name}/tabs/{tab}/input {events}` | The owner's clicks and keys, only while the owner holds the tab: 204. 409 when the agent holds it. At most 100 events. An event: `{kind: "mouse", action: "down" \| "up" \| "move" \| "wheel", x, y, button?, clicks?, dx?, dy?}` with `x` and `y` from 0 to 1 of the picture; `{kind: "key", action: "down" \| "up", key, code?, text?}`; `{kind: "text", text}` |
+| `POST /v1/panel/browsers/{name}/tabs/{tab}/hand-back` | `{tab}` with `held: agent`. The waiting calls go on, in their order |
+| `POST /v1/panel/browsers/{name}/agents/{agent}/stop` | Ends the agent's access to this browser at once: its line closes, its tabs close, its pictures end. It gets no new line, also after a restart of agentnet, until `allow`. `{stopped}` |
+| `POST /v1/panel/browsers/{name}/agents/{agent}/allow` | The agent may use this browser again. `{stopped}` |
+
+**Pictures:** they come from the browser itself (Chrome's screencast), never from the screen: agentnet needs no screen recording right.
+Chrome makes a frame only when the page changes, and only while at least one picture is open: nobody watches, no pictures are made. No
+picture is written to disk or to a log. The picture moves while the agent's window is behind other windows. A minimised window paints
+nothing: when the screencast is still for 1 s, agentnet asks the tab for one picture each second and sends it only when it changed.
+
+**Cost, measured** (`WATCH_COST=1 bun test src/net/browser/watch.test.ts`, a Mac, a page that changes every 60 ms, the worst case): one
+minute not watched used 4.5 s of processor time (Chrome's processes and agentnet together); one minute watched used 12.6 s, so watching
+adds 8.1 s a minute, about 14 % of one core. It sent 1003 frames, 9.8 MB a minute. A page that does not change sends no frame.
+
+**Last steps:** `steps` holds the last 50 steps of the tab, oldest first: `{at, did, address}`. `did` is `opened`, `clicked`, `typed`,
+`pressed` or `scrolled`; `address` is where the tab was (scheme, host, path). They come from the agent's calls only: never what it typed,
+never the page's text, never the owner's input. They live in memory and end with the tab.
+
+**Take over:** while the owner holds the tab, each call of the agent in it waits; after 60 s it ends with the error "agentnet: the owner has
+control of this tab now. Try again later." After `hand-back` the waiting calls go on. Meanwhile the agent gets no picture, no page text, no
+console line, no binding call and no network event of the tab; it still hears that frames load and close, with addresses cut to scheme,
+host and path. What the owner types goes to the page only: not to the agent, not to an event, not to a log. The sites of the agent's list
+still hold: a page outside it stops. When no picture of the tab is open for 2 minutes, the owner's page is gone: the tab goes back to the
+agent by itself, so the agent never waits for ever.
+
+**Take over is no safe place for a password.** A script that the agent put in the page before (a script on each new document, a binding, a
+worker) can still listen to the keys and keep them in the page, or send them to a site of the agent's list. After `hand-back` the agent can
+read the page again, with all that the owner typed into it. A password belongs in the sign-in window, never in take over.
+
+**Stop:** the list of stopped agents is kept in `$AGENTNET_HOME/browsers/.stopped.json` (0600). `DELETE /v1/panel/browsers/{name}` clears
+the browser's part of it.
+
+**Stream:** with the topic `browsers` on, the panel stream also sends the frame `tab` (`{browser, tab}`) when a tab opens, lands, gets a
+step, changes hands or closes (`tab.closed: true`).
+
+### Agents in the browser
+
+Code: `src/net/browser/join.ts` (grants, questions, helper hosts), `src/net/browser/who.ts` and `src/net/browser/joinRoutes.ts`.
+
+**The setup field** `browser` in a type's `setup.json`, apart from `connections`: a grant for tools never gives a browser.
+
+```json
+"browser": ["shop", "work/mail", "tickets.example.com"]
+```
+
+Each item is `<service>` (in the browser `main`) or `<browser>/<service>` (another browser, for example a second account of the same
+service). A service is an entry of `library/servers.json` with a `browser` field, or a typed address of that browser (its host). An item
+that names no such service, or a browser other than `main` that is not there, refuses the start with a plain reason, as `connections`
+does. A service that is not signed in yet does not refuse it: the agent shows the need `browser-sign-in`.
+
+**The agent's folder:** one MCP server per browser, `browser-<name>` (so the tools are `mcp__browser-main__*`, `mcp__browser-work__*`).
+It is the library's `playwright` server (else `npx @playwright/mcp@latest`) with `--cdp-endpoint ws://<host>:<port>/browsers/<name>/cdp`.
+It reads the agent's own token from `$AGENTNET_TOKEN_FILE` when it starts and gives it to Playwright in the environment
+(`PLAYWRIGHT_MCP_CDP_HEADERS`), never on a command line, because every program of the computer can read those. The folder holds no token,
+no cookie and no path of the browser folder. A server of the setup with the same name refuses the start. The agent's `CLAUDE.md` gets one line per browser with its name,
+the owner's label and purpose (`browser.json` `label`, 1-40 characters, and `purpose`, 0-200; set them in `POST /v1/panel/browsers
+{name, label?, purpose?}` and change them later in `PATCH /v1/panel/browsers/{name}`, `main` too), and the rule: when a task does not say
+which account, ask your boss. An agent reads them at its next start.
+
+**Grants** (`BrowserGrants` in `gate.ts`, read from the setup at each call, so a change counts at once):
+- an agent's sites in a browser: the `sites` of each service that its setup names in that browser. None named: 403 at the gate.
+- the browser's whole list (the way out): the `sites` of every service of that browser (`services` and `addresses` in `browser.json`),
+  plus the hosts of each service's `start`, `check` and `signedOutAt` (agentnet opens the check page through the way out). Those extra
+  hosts never become sites of an agent. Helpers: the registry's and the learned and allowed hosts below. Asks: the `asks` of each service.
+
+**Sign-in pages on another host:** a service often sends its pages to its sign-in host and back (a session renewal), and stops there when
+the sign-in is lost. An agent's tab may pass the hosts of `start` and `signedOutAt` of its own services, but never an `asks` or `refused`
+address there. These hosts are no sites of the agent: `Page.navigate` and `Target.createTarget` to them stay refused, and while the tab's
+page is on one, every `Input.*`, `Runtime.evaluate` and `Runtime.callFunctionOn` call is refused ("the owner signs in here, not an
+agent"): no click, no typing, no script, also not one that reads the page. `DOM.focus` and the calls that only read (`DOM.getOuterHTML`,
+`Accessibility.*`, `Page.captureScreenshot`) stay. An agent's `Page.addScriptToEvaluateOnNewDocument` script gets a first line from the
+gate: on a web page off the agent's sites it throws, so the rest of it does not run there. A Playwright tool keeps working through such a
+pass: its own calls on the sign-in page are refused, and on the way back to the agent's site it reads, clicks and runs scripts as before.
+
+The 3 s count from the moment the tab left the agent's sites. The steps of a sign-in page (a new address, a new hash) do not start them
+again; only a return to the agent's sites, or to a page that is not on the web (`about:blank`), ends them. A tab that is still away after
+3 s goes to `about:blank`, and so does each next page off the agent's sites, at once, until the tab is back (a page's own script can win
+against one blank). agentnet checks the sign-in there (a lost one shows as `browser-sign-in` on the agents) and tells the agent in one
+sentence, once. This is the same while the owner holds the tab (take over): a password belongs in the sign-in window, not in an
+agent's tab. A call that waited for the hand back is checked where the tab is then: on a sign-in page it is refused as above.
+
+**Helper hosts** (hosts that a service's pages load from: pictures, scripts, styles, frames, fetches), from three places:
+- the registry: a library entry may name them itself, `"browser": {..., "helpers": ["*.shopcdn.example"]}`, patterns as in `sites`;
+- agentnet's own check: right after a sign-in agentnet opens the `check` page in this folder, direct, in a Chrome of its own with no agent
+  there. When the sign-in took, it also opens the first page of each exact host of `sites` (no `*`, at most 8, on the scheme and port of
+  `start`, 8 s each). The hosts that these pages load from are kept in `browser.json` `helpers.<service>`, without the service's own sites,
+  the registry's helpers and the hosts of its sign-in pages. A page that does not load there changes nothing about the sign-in;
+- the owner's Allow: a page that an agent opened never adds a host by itself. When it loads from a host that is on no list, the host goes
+  into one open question per service, `browser.json` `missing.<service>` = `{hosts, agent, at}`; the owner sees it in
+  `GET /v1/panel/browsers` and answers all its hosts at once. Allow puts them in `helpers.<service>`; No puts them in
+  `blocked.<service>`, and they are never asked again.
+
+**Questions:** an agent's tab that reaches an address of a service's `asks` stops there. The owner gets the question "`<agent>` wants to
+sign in to `<host>` with your `<label>` account", and the agent the need `browser-ask`. No: the tab stays stopped, the need clears, and
+the agent gets a plain sentence from `agentnet`. Allow: agentnet opens the sign-in window at that address (`{service, at}`); the owner
+presses the button in it, never the agent. Questions live in memory: a restart of agentnet drops them, and the agent asks again.
+
+**Lost sign-in:** when a service of a browser is not `signed-in` in `browser.json`, each live agent whose setup names it shows the need
+`browser-sign-in` (`what`: `<browser>/<service>`). It clears when the owner has signed in again.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/who?connection=<name>&browser=<service>` or `<browser>/<service>` | Who may use it, per agent type: `{limit?, types: [{type, tools?, browser?, version}]}`. `tools`: `off`, `read`, `all` or `some` (a list of tools), with `connection` only; `browser`: `on` or `off`, with `browser` only. `limit`: the connection's own right (`read` or `all`). A setup that does not read is left out |
+| `PUT /v1/panel/who/{type}` `{version, connection, tools}` or `{version, browser, on}` | One change: `tools` is `off`, `read` or `all`; `on` is true or false. Only the text of the value of `connections` or `browser` in that type's `setup.json` changes: every other byte stays (order, spaces, last newline), so the owner's diff shows only the change. Answers the changed choice `{type, tools or browser, version}`. 409 when the file changed after `version` was read: nothing is written. 422 for `tools: "all"` on a read-only connection: a type never gets more than the connection. 404 for an unknown type, connection, browser or service |
+| `GET /v1/panel/browser-asks` | `{asks: [{id, agent, browser, service, label, address, at}]}`: open questions; `address` is host and path, never a query |
+| `POST /v1/panel/browser-asks/{id}/allow` | Opens the sign-in window at the asked address: `{signIn}` (202). 409 when a sign-in is open already |
+| `POST /v1/panel/browser-asks/{id}/no` | `{ask}`: the tab stays stopped and the agent is told |
+| `POST /v1/panel/browsers/{name}/services/{service}/hosts/allow` | All hosts of the service's open question go into `helpers.<service>`: `{browser}`. 404 with no open question |
+| `POST /v1/panel/browsers/{name}/services/{service}/hosts/no` | All of them go into `blocked.<service>`, never asked again: `{browser}` |
+| `PATCH /v1/panel/browsers/{name} {label?, purpose?}` | Changes the label and purpose line; `purpose: ""` removes it: `{browser}`. 422 for more than one line or too long |
+
+**What stays open** (from the gate's report): a page's WebSocket can reach another site of the same browser's list, because Chrome's
+request guard does not see WebSockets and the way out knows the browser, not the agent. A page's scripts read its cookies that are not
+`HttpOnly`. A program of the same computer user can copy the browser folder with the sign-in: only another user or a closed box stops that.
+A sign-in page in a frame inside the agent's own site does not count as "on the sign-in page": the gate looks at the tab's main page,
+so `Input.*` and scripts reach that frame.
+
 ## Paging (tool answers)
 
 No MCP tool answer may flood an agent's context. The plugin asks the service for `compact=1`; the service then answers a page, newest first, with `total` (all matches, before the cursor) and `next_cursor` (null on the last page; pass it back as `cursor`). Without `compact` every route answers as before (whole snapshots, no paging), so scripts and the web app are unchanged: the web app reads `/v1/panel/*`, not these routes. Long text in a compact answer is cut and ends `…[+N chars]`.

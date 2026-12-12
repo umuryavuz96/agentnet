@@ -14,7 +14,8 @@ import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
 import { guardProtected } from "./roles";
 import { cutTurn } from "./ownerPlugin";
-import { mcpSwitch, mcpView } from "./mcpControl";
+import { loadedOf } from "./loaded";
+import { loadedReport, mcpSwitch, mcpView } from "./mcpControl";
 import { terminalDo, WORDS } from "../agentd/host";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "./pluginInstall";
@@ -180,6 +181,13 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const t = find(String(c.req.param("name")));
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
     return c.json({ agent: t.name, ...mcpView(t.name, t.id) });
+  });
+  // What it has loaded and where each thing comes from (loaded.ts). `at`: when the agent last said what it has; null = it has not yet.
+  api.get("/agentnet/agents/:name/loaded", (c) => {
+    const t = find(String(c.req.param("name")));
+    if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
+    const { at, report } = loadedReport(t.name, t.id);
+    return c.json({ agent: t.name, at, ...loadedOf(t.name, t.project ?? "", report) });
   });
   api.post("/agentnet/agents/:name/mcp", async (c) => {
     const t = find(String(c.req.param("name")));

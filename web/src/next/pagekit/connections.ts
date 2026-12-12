@@ -1,0 +1,184 @@
+// The words of the Connections page: what a connection's state says to the owner. Types: src/net/connections/types.ts.
+import type { BrowserView, ServiceSignIn, SignInView } from "../../../../src/net/browser/types";
+import type { ConnectionView, Rights, Service, ServiceView } from "../../../../src/net/connections/types";
+
+export const RIGHTS: readonly (readonly [Rights, string])[] = [["read", "Read only"], ["all", "Everything"]];
+export const rightsText = (r: Rights) => RIGHTS.find(([k]) => k === r)![1];
+
+/** A sentence from the server's short reason text. */
+/** A server's reason as a sentence. A web address at its start stays as it is: hosts are lower case. */
+export const sentence = (s: string) => (s ? (/^\S+\.\S/.test(s.split(" ")[0]!) ? s[0] : s[0]!.toUpperCase()) + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".") : "");
+
+export function toolsText(c: Pick<ConnectionView, "tools" | "rights">): string {
+  const all = c.tools.length, read = c.tools.filter((t) => t.readOnly).length;
+  if (!all) return "No tool list yet";
+  return c.rights === "read" ? `${read} of ${all} tools can read` : `${all} tool${all === 1 ? "" : "s"}`;
+}
+
+/** The status chip, the line under it and whether the owner can repair it with a sign-in. */
+export interface Status { tone: "" | "ok" | "warn" | "bad" | "info"; word: string; note: string; signIn: boolean }
+export function statusOf(c: Pick<ConnectionView, "state" | "reason" | "tools" | "rights">): Status {
+  const why = sentence(c.reason ?? "");
+  switch (c.state) {
+    case "new": return { tone: "", word: "Not signed in", note: "Agents can use it after you sign in.", signIn: true };
+    // signed in, but it ends soon and cannot be refreshed
+    case "ready": return why ? { tone: "warn", word: "Ends soon", note: why, signIn: true } : { tone: "ok", word: "Signed in", note: toolsText(c), signIn: false };
+    case "needs-sign-in": return { tone: "warn", word: "Needs you", note: why || "Sign in again.", signIn: true };
+    case "error": return { tone: "bad", word: "Error", note: why || "The service gives a wrong answer.", signIn: true };
+  }
+}
+
+export const usedText = (u: ConnectionView["usedBy"][number]) => (u.agents > 1 ? `${u.type} (${u.agents} agents)` : u.type);
+
+/** The first free name for a service: its id, then id-2, id-3. */
+export function freeName(service: Pick<Service, "id">, taken: readonly string[]): string {
+  const base = service.id.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 28) || "service";
+  let name = base;
+  for (let n = 2; taken.includes(name); n++) name = `${base}-${n}`;
+  return name;
+}
+
+/** The sign-in page of the service opens in a new tab: only a web address may. */
+export const isWeb = (url: string) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol);
+
+// ---- accounts: one row per account, its Tools part (a connection) and its Browser part (a service in a browser) ----------------
+
+/** The first account of a service lives in the browser `main` and its connection has the service's own name; each next account is a
+ *  browser of its own, `<service>-<name>`, and its connection has that name too. */
+export const MAIN = "main";
+/** The connection name of a service's first account. */
+export const firstName = (service: string) => freeName({ id: service }, []);
+/** The browser that a connection's account uses. */
+export const browserFor = (c: Pick<ConnectionView, "name" | "service">) => (c.name === firstName(c.service) ? MAIN : c.name);
+/** The connection that belongs to a service in a browser. */
+export const connectionFor = (browser: string, service: string) => (browser === MAIN ? firstName(service) : browser);
+/** A free name for a next account: `<service>-<label>`, never one that a browser or a connection has. */
+export function nextName(service: string, label: string, taken: readonly string[]): string {
+  const base = `${firstName(service)}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "2"}`.slice(0, 29).replace(/-$/, "");
+  let name = base;
+  for (let n = 2; taken.includes(name); n++) name = `${base}-${n}`;
+  return name;
+}
+
+export interface Account {
+  /** stable for the list: `<browser or "">/<service>` */
+  key: string;
+  service: string;
+  /** the service's label, or the host of a typed site */
+  label: string;
+  /** the owner's name of a next account ("Work") and its purpose; null for the first account */
+  account: string | null;
+  purpose: string | null;
+  /** the browser of this account: the one that holds the service, else the one it would get */
+  browser: string;
+  /** the Tools part; null when there is no connection */
+  tools: ConnectionView | null;
+  /** the Browser part: the last check of the service in its browser; null before the first check or with no browser */
+  web: ServiceSignIn | null;
+  /** the browser holds this service (checked, typed or being signed in) */
+  inBrowser: boolean;
+  typed: boolean;
+  /** the open or last sign-in window of this service in its browser, since agentnet started */
+  signIn: SignInView | null;
+  /** what the service offers: tools (an API address) and a browser (a `browser` field or a typed site) */
+  hasTools: boolean;
+  hasBrowser: boolean;
+}
+
+/** The service of a browser that `nextName` named: the longest service id that the name starts with. */
+export function serviceOfBrowser(browser: string, services: readonly { id: string }[]): string | null {
+  return services.filter((s) => browser.startsWith(`${s.id}-`)).sort((x, y) => y.id.length - x.id.length)[0]?.id ?? null;
+}
+
+/** Every account: the services of each browser, then each connection with no browser part yet. Sorted by label, the first account first. */
+export function accountsOf(list: readonly ConnectionView[], services: readonly ServiceView[], browsers: readonly BrowserView[], signIns: Readonly<Record<string, SignInView>>): Account[] {
+  const svc = (id: string) => services.find((s) => s.id === id);
+  const out = new Map<string, Account>();
+  const add = (browser: string, service: string, b: BrowserView | null) => {
+    const key = `${browser}/${service}`, s = svc(service), typed = !s && !!b?.addresses?.[service];
+    if (!out.has(key)) out.set(key, {
+      key, service, label: s?.label ?? service, account: browser === MAIN ? null : b?.label ?? null, purpose: browser === MAIN ? null : b?.purpose ?? null,
+      browser, tools: null, web: b?.services?.[service] ?? null, inBrowser: !!b, typed, signIn: null,
+      hasTools: !!s?.url, hasBrowser: !!s?.browser || typed,
+    });
+    return out.get(key)!;
+  };
+  for (const b of browsers) {
+    const ids = new Set([...Object.keys(b.services ?? {}), ...Object.keys(b.addresses ?? {})]);
+    const run = signIns[b.name];
+    if (run && (run.state === "open" || run.state === "checking")) ids.add(run.service);
+    // A browser of its own holds one account: it keeps its row after a first try that failed, and after a restart that forgot the try.
+    if (b.name !== MAIN && !ids.size) { const id = run?.service ?? serviceOfBrowser(b.name, services); if (id) ids.add(id); }
+    for (const id of ids) add(b.name, id, b);
+  }
+  for (const c of list) {
+    const browser = browserFor(c), b = browsers.find((x) => x.name === browser) ?? null;
+    const a = out.get(`${browser}/${c.service}`) ?? add(browser, c.service, b && (b.services?.[c.service] || b.addresses?.[c.service]) ? b : null);
+    a.tools = c;
+    if (!a.inBrowser) { a.web = null; if (browser !== MAIN && b) { a.account = b.label ?? null; a.purpose = b.purpose ?? null; } }
+  }
+  for (const a of out.values()) { const r = signIns[a.browser]; a.signIn = r && r.service === a.service ? r : null; }
+  return [...out.values()].sort((x, y) => x.label.localeCompare(y.label) || Number(x.browser !== MAIN) - Number(y.browser !== MAIN) || x.browser.localeCompare(y.browser));
+}
+
+/** The Browser cell. `again`: the owner can repair it with a new sign-in. */
+export function browserStatusOf(a: Account, computer: (v: SignInView) => string): Status & { again: boolean; add: boolean } {
+  const r = a.signIn;
+  if (r?.state === "open") return { tone: "info", word: "Signing in", note: `A window is open on ${computer(r)}.`, signIn: false, again: false, add: false };
+  if (r?.state === "checking") return { tone: "info", word: "Checking", note: "agentnet checks the sign-in.", signIn: false, again: false, add: false };
+  if (a.web?.state === "signed-in") return { tone: "ok", word: "Signed in", note: a.web.reason ? sentence(a.web.reason) : a.typed ? "agentnet cannot see which account." : a.browser === MAIN ? "In agentnet's browser." : "Kept apart in its own browser.", signIn: false, again: false, add: false };
+  if (a.web?.state === "needs-sign-in") return { tone: "warn", word: "Needs you", note: sentence(a.web.reason ?? "") || "Sign in again.", signIn: true, again: true, add: false };
+  if (a.inBrowser) return { tone: "", word: "Not signed in", note: "Agents can use it after you sign in.", signIn: true, again: true, add: false };
+  if (a.hasBrowser) return { tone: "", word: "Not connected", note: "", signIn: false, again: false, add: true };
+  return { tone: "", word: "", note: "No browser for this service", signIn: false, again: false, add: false };
+}
+
+/** What the sign-in window step shows for a state: the chip, a title, one line, and the way on. `tools`: the service has tools as the
+ *  other way in. `kept`: the service was signed in before this try, and that sign-in still works. */
+export interface WindowLook { tone: "" | "ok" | "warn" | "bad" | "info"; word: string; title: string; note: string; next: "wait" | "done" | "again" | "tools" }
+export function windowLook(v: SignInView, label: string, where: string, o: { tools: boolean; kept: boolean; typed: boolean }): WindowLook {
+  const why = sentence(v.reason ?? "");
+  switch (v.state) {
+    case "open": return o.typed
+      ? { tone: "info", word: "Signing in", title: `Sign in to ${label} in the window.`, note: "agentnet cannot see when you are done on this site. Press Done when you see your account.", next: "wait" }
+      : { tone: "info", word: "Signing in", title: `A browser window is open ${where}.`, note: `Sign in to ${label} there. A password, a passkey or your phone all work.`, next: "wait" };
+    case "checking": return { tone: "info", word: "Checking", title: "agentnet checks the sign-in.", note: "The window has closed. This takes a few seconds.", next: "wait" };
+    case "signed-in": return v.connection && !v.onePress
+      // The window signed the browser in, but the service gave no API consent in it: the tools have their own sign-in.
+      ? { tone: "ok", word: "Signed in", title: `${label}'s browser is signed in.`, note: `The tools need their own sign-in: press Sign in on the row of ${label}.`, next: "done" }
+      : { tone: "ok", word: "Signed in", title: `${label} is connected.`, note: why || "No agent uses it yet. You choose which agents get it.", next: "done" };
+    case "refused": return { tone: "bad", word: "Not signed in", title: `${label} did not accept agentnet's browser.`, note: "Your account is safe. Nothing was saved.", next: o.tools ? "tools" : "again" };
+    case "no-screen": return { tone: "bad", word: "No window", title: `${v.computer} has no screen for the window.`, note: why, next: o.tools ? "tools" : "again" };
+    case "failed": return { tone: "bad", word: "Not checked", title: "agentnet could not check the sign-in.", note: why, next: "again" };
+    case "cannot-tell": return { tone: "warn", word: "Cannot tell", title: "agentnet cannot tell whether you signed in.", note: why, next: "again" };
+    case "cancelled": if (o.kept) return { tone: "ok", word: "Signed in", title: "You cancelled. Your earlier sign-in still works.", note: "The agents go on with it.", next: "done" };
+    // falls through: a cancel with no earlier sign-in
+    case "closed": case "timeout": return {
+      tone: "", word: "Not signed in", next: "again",
+      title: v.state === "timeout" ? "No sign-in after 15 minutes." : v.state === "cancelled" ? "You cancelled." : "The window closed with no sign-in.",
+      note: v.state === "timeout" ? "agentnet closed the window. Nothing changed." : v.state === "cancelled" ? "Nothing changed." : "Nothing changed. Sign in before you close the window.",
+    };
+  }
+}
+
+/** The page runs on the computer that shows the window: then "on this computer", else its name. */
+export const isThisComputer = (host: string) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host);
+
+/** Why the Connect sheet opens. `new`: the Connect button. `another`: a next account of a service. `tools`: the tools of a connection
+ *  sign in (again). `add-tools`: an account with a browser gets its tools. `browser`: the browser part of an account signs in (again, or
+ *  for the first time). `show`: the open window of a browser. */
+export type Intent =
+  | { kind: "new" }
+  | { kind: "another"; service: string }
+  | { kind: "tools"; name: string }
+  | { kind: "add-tools"; service: string; name: string }
+  | { kind: "browser"; browser: string; service: string; typed: boolean }
+  | { kind: "show"; browser: string };
+
+/** An address that the owner typed for another site: https is added when no scheme is given. null when it is no web address. */
+export function siteAddress(typed: string): string | null {
+  const t = typed.trim();
+  if (!t || /\s/.test(t)) return null;
+  const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`;
+  return URL.canParse(full) && new URL(full).hostname.includes(".") ? new URL(full).href : null;
+}

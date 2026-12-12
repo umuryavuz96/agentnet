@@ -11,8 +11,18 @@ import { ownerPaths } from "./core/paths";
 import { startReviewTimer } from "./net/finish";
 import { startOwnerTimer } from "./net/ownerAsks";
 import { wireOwnerLearning } from "./net/ownerLearn";
+import { ownerCaller } from "./net/ownerCaller";
 import { registerLineHandlers } from "./net/lines";
 import { accountRoutes } from "./net/accounts";
+import { gatewayRoute } from "./net/connections/gateway";
+import { callbackRoute, startConnectionCheck } from "./net/connections/oauth";
+import { connectionRoutes } from "./net/connections/routes";
+import { browserRoutes } from "./net/browser/routes";
+import { joinRoutes } from "./net/browser/joinRoutes";
+import { browserGate, type BrowserGate } from "./net/browser/gate";
+import { setupBrowserGrants } from "./net/browser/join";
+import { noticeAddress } from "./net/browser/signin";
+import { setupGrants } from "./net/connections/grants";
 import { pairOpenRoutes, pairPanelRoutes } from "./net/pair";
 import { loginApiRoutes, loginPageRoute } from "./net/login";
 import { healthRoute, logDeprecations } from "./net/health";
@@ -52,6 +62,10 @@ import { sweepStaleSockets } from "./net/tmuxBin";
 import { agentControlRoutes } from "./net/controls";
 import { scheduleRoutes } from "./net/scheduleRoutes";
 import { startSchedules } from "./net/schedules";
+import { packRoutes } from "./packs/installRoutes";
+import { flowRoutes } from "./packs/flowRoutes";
+import { matchRoutes } from "./packs/matchRoutes";
+import { startFlows } from "./packs/flows";
 import { startUpdateTimers, updateRoutes } from "./net/update";
 import { checksPanelRoutes } from "./net/checksPanel";
 import { mapPanelRoutes } from "./net/mapPanel";
@@ -69,6 +83,7 @@ import { workMetricsRoutes } from "./net/artifacts/metrics";
 import { planeCommentRoutes } from "./net/artifacts/plane";
 import { bootSweep, markOwnSessions } from "./net/sweep";
 import { startChannelWatch } from "./net/channelWatch";
+import { startNeedsWatch } from "./net/needs";
 import { startSleep } from "./net/sleep";
 import { backfillLaunch } from "./net/launchBackfill";
 
@@ -79,27 +94,32 @@ export function buildApp(): Hono<Env> {
   app.use("*", tracing);
   healthRoute(app); pairOpenRoutes(app); // open: the pairing app has no credential yet
   const api = new Hono<Env>();
+  api.use("*", ownerCaller); // an agent's session never acts with the owner's credential
   api.use("*", requireAuth(agentPath));
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
-  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); scheduleRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
+  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); scheduleRoutes(api); matchRoutes(api); packRoutes(api); flowRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
-  loginApiRoutes(api); accountRoutes(api); pairPanelRoutes(api);
+  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); browserRoutes(api); joinRoutes(api); pairPanelRoutes(api);
   agentnetRoutes(api);
   app.route("/api/v1", api);
   loginPageRoute(app);
+  callbackRoute(app); gatewayRoute(app, setupGrants); // before the SPA fallback
   workPageRoute(app); // before the SPA fallback
   webRoutes(app);
   app.notFound((c) => problem(c, 404, "Not Found", "no such route"));
   return app;
 }
 
-/** The Bun fetch handler: rewrite /v1/* to the legacy path, then hand the request to Hono with the Bun server as env. */
-export function makeFetch(app: Hono<Env>) {
+/** The Bun fetch handler: rewrite /v1/* to the legacy path, then hand the request to Hono with the Bun server as env. The agents'
+ *  browser line (`gate`, /browsers/<name>/cdp) is a WebSocket: it goes to the gate first, which upgrades it on the Bun server. */
+export function makeFetch(app: Hono<Env>, gate?: Pick<BrowserGate, "fetch">) {
   return (req: Request, server?: unknown) => {
+    const line = gate?.fetch(req, server);
+    if (line) return line as Promise<Response>; // undefined after an upgrade: Bun then answers with the WebSocket
     const u = new URL(req.url), legacy = toLegacy(u.pathname);
     const orig = req;
     if (legacy) { u.pathname = legacy; req = new Request(u, req); }
@@ -113,7 +133,9 @@ export function makeFetch(app: Hono<Env>) {
 if (import.meta.main) {
   if (!bindOk(HOST)) { console.error(`agentnet: refusing to listen on ${HOST}. Use 127.0.0.1 or one LAN or tailnet address (AGENTNET_HOST).`); process.exit(2); }
   const app = buildApp();
-  Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app), idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
+  const gate = browserGate(setupBrowserGrants); // before any browser starts: every start goes through the way out, with the lists from the setups
+  gate.onLanded((browser, url) => { void noticeAddress(browser, url).catch((e) => logEvent("warn", "browser address not checked", { browser, error: (e as Error).name })); }); // a lost sign-in
+  Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app, gate), websocket: gate.websocket, idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
   try { migrateLeads(); } catch (e) { logEvent("warn", "lead flag migration failed", { error: String(e) }); } // after the sweep: agents.lead follows teams.lead
@@ -124,7 +146,7 @@ if (import.meta.main) {
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startSleep(); startChannelWatch(); startSchedules(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
+  startLiveness(); startSleep(); startChannelWatch(); startNeedsWatch(); startSchedules(); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

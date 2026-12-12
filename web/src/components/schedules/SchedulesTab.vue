@@ -36,7 +36,7 @@ const how = (x: Other) => (x.kind === "monitor" ? "Monitor" : x.cron ? cap(plain
       <section aria-label="Set by you" :aria-busy="s.load === 'slow' || undefined">
         <template v-if="s.load === 'first' || s.load === 'slow'"><template v-if="s.load === 'slow'"><h3>Set by you</h3><Loading :rows="6" /></template></template>
         <div v-else-if="s.load === 'error'" class="em" role="alert"><b>The schedules did not load</b><p>The service did not answer. Runs go on as planned.</p><button type="button" class="btn sm" @click="s.retry()"><Icon name="refresh-cw" :size="14" /> Try again</button></div>
-        <div v-else-if="!jobs.length" class="em"><b>No schedules yet</b><p>{{ s.name }} can do a job by itself: each morning, on weekdays, or every 2 hours.</p><button v-if="s.agent !== 'gone'" type="button" class="btn sm pri" @click="s.edit(null)"><Icon name="plus" :size="15" /> Add schedule</button></div>
+        <div v-else-if="!s.count" class="em"><b>No schedules yet</b><p>{{ s.name }} can do a job by itself: each morning, on weekdays, or every 2 hours.</p><button v-if="s.agent !== 'gone'" type="button" class="btn sm pri" @click="s.edit(null)"><Icon name="plus" :size="15" /> Add schedule</button></div>
         <template v-else>
           <div class="hh"><h3>Set by you <span>{{ jobs.length }}</span></h3><button v-if="s.agent !== 'gone'" type="button" class="btn sm" @click="s.edit(null)"><Icon name="plus" :size="15" /> Add schedule</button></div>
           <TransitionGroup tag="ul" name="rw"><ScheduleRow v-for="j in jobs" :key="j.id" :job="j" :s="s" /></TransitionGroup>

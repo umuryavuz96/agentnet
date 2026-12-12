@@ -1,10 +1,12 @@
 <script setup lang="ts">
-// The pins over the composer (agentnet-mac Sources/Chat/Shelf/ShelfView.swift): permission prompts, open asks, running work and the plan,
+// The pins over the composer (agentnet-mac Sources/Chat/Shelf/ShelfView.swift): permission prompts, open asks, sign-ins it needs, running work and the plan,
 // stacked sheets that run down behind the box. Each pin opens and folds on its own; a new one slides up from behind it.
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { net } from "../../net";
+import { waitsToStart } from "../../director";
 import { openTerminal } from "../agents/actions";
+import NeedSignIn from "../../components/NeedSignIn.vue";
 import AskPin from "./AskPin.vue";
 import PermitPin from "./PermitPin.vue";
 import PinSheet from "./PinSheet.vue";
@@ -22,9 +24,10 @@ const pins = computed(() => {
   const checks = Object.values(net.checks);
   const asks = checks.filter((k) => k.agent === c.name && k.state === "pending").length + c.permits.value.length;
   const shells = { jobs: c.jobs.value, ownerAt: c.loaded.value ? c.ownerAt.value : undefined };
-  // a gone agent has no asks to answer and no plan in work; what became of its shell jobs is still worth saying
-  if (c.gone.value) return shelfPins(c.name, [], [], null, shells);
-  return shelfPins(c.name, checks, c.agent.value?.bg ?? [], jobPin(c.job.value, asks, c.working.value || !!c.agent.value?.waitingOn, c.ownerAt.value), shells, c.permits.value);
+  // a gone agent has no asks to answer and no plan in work; what became of its shell jobs is still worth
+  // saying, and so is the sign-in that a refused start waits for
+  if (c.gone.value) return shelfPins(c.name, [], [], null, shells, [], waitsToStart(c.agent.value) ? c.agent.value!.needs : []);
+  return shelfPins(c.name, checks, c.agent.value?.bg ?? [], jobPin(c.job.value, asks, c.working.value || !!c.agent.value?.waitingOn, c.ownerAt.value), shells, c.permits.value, c.agent.value?.needs ?? []);
 });
 const open = shallowRef(new Set<string>()), all = ref(false);
 const split = computed(() => foldPins(pins.value, all.value));
@@ -57,6 +60,7 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
       <PinSheet v-for="(p, i) in split.shown" :key="p.key" :depth="depth(i, count, open.has(p.key))" :tint="p.kind === 'ask' || p.kind === 'permit'" :last="i === count - 1" :data-pin="p.key">
         <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string) => c.permit(p.permit.id, option)" :open-terminal="() => void openTerminal(c.name)" />
         <AskPin v-else-if="p.kind === 'ask'" :ask="p.ask" :open="open.has(p.key)" @toggle="toggle(p.key)" />
+        <NeedSignIn v-else-if="p.kind === 'need'" class="need" :agent="c.name" :live="c.agent.value?.life === 'live'" :need="p.need" />
         <RunningPin v-else-if="p.kind === 'run'" :row="p.row" :job="p.job" :open="open.has(p.key)" @toggle="toggle(p.key)" />
         <ProgressPin v-else :job="p.job" :open="open.has(p.key)" :last="i === count - 1" @toggle="toggle(p.key)" />
       </PinSheet>
@@ -85,6 +89,8 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
 .more{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:0;border:0;background:none;color:var(--an-muted);font:var(--an-font-small);text-align:left;cursor:pointer}
 .more span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cv{transform:rotate(180deg)}
+/* a sign-in it needs; its field and button take the shelf's own control corner */
+.need{--nb-r:var(--an-radius-small);--ink:var(--an-ink);--bg:var(--an-bg);padding:6px 0 4px}
 /* with Reduce Motion the sheets take their places at once */
 @media (prefers-reduced-motion:reduce){.shelf{--an-dur-pin:.01ms}}
 </style>

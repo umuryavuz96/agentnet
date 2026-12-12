@@ -28,6 +28,11 @@ describe("launchArgs", () => {
     expect(launchArgs({ role: "backend", goal: "x" }).slice(0, 2)).toEqual(["@backend", "--no-wait"]);
     expect(launchArgs({ name: "qa-1", unlike: "web-dev-1" })).toEqual(["qa-1", "--no-wait", "--unlike", "web-dev-1"]);
   });
+  test("the brain and the setup reach the launcher: a type of a team pack starts with both (team packs, line L3)", () => {
+    expect(launchArgs({ role: "builder", brain: "web-feature/builder", env: { def: "/h/packs/web-feature/types/builder/setup.json" } }))
+      .toEqual(["@builder", "--no-wait", "--brain", "web-feature/builder", "--def", "/h/packs/web-feature/types/builder/setup.json"]);
+    expect(launchArgs({ role: "builder", env: { add_servers: ["x"] } })).toEqual(["@builder", "--no-wait"]); // no setup named: no --def
+  });
 });
 describe("a role with a name", () => {
   test("launchArgs and spawn-agent.sh send both to the plan; the name stays", async () => {
