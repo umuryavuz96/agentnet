@@ -266,20 +266,17 @@ export function ownerEvents(body: unknown): OwnerEvent[] | null {
 /** The live picture as one answer: `multipart/x-mixed-replace`, one JPEG part per frame, so an `<img src>` shows it. A slow reader
  *  skips frames instead of piling them up, but never the newest: a frame it has no room for waits in one place (a newer one takes it)
  *  and goes when the reader reads again, so a page that then stands still shows its last picture. It ends when the tab ends or the
- *  reader goes. Each part ends with the next boundary at once: a browser shows a part only when that boundary comes, and a still page
+ *  reader goes. Each part ends with the next boundary and the next part's headers at once: a browser shows a part only when the next
+ *  part's headers are complete (measured in Chrome 159: the boundary alone shows nothing), and a still page
  *  sends no next frame. */
 export function pictureResponse(tab: TabWatch, signal: AbortSignal): Response {
   let stop = () => {}, waiting: Uint8Array | null = null;
-  const enc = new TextEncoder(), boundary = enc.encode("\r\n--frame\r\n");
-  const part = (jpeg: Uint8Array) => {
-    const head = enc.encode(`content-type: image/jpeg\r\ncontent-length: ${jpeg.length}\r\n\r\n`), out = new Uint8Array(head.length + jpeg.length + boundary.length);
-    out.set(head); out.set(jpeg, head.length); out.set(boundary, head.length + jpeg.length);
-    return out;
-  };
+  const enc = new TextEncoder(), next = enc.encode("\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n"); // no content-length: not known ahead
+  const part = (jpeg: Uint8Array) => { const out = new Uint8Array(jpeg.length + next.length); out.set(jpeg); out.set(next, jpeg.length); return out; };
   const body = new ReadableStream<Uint8Array>({
     start(ctl) {
       let open = true;
-      ctl.enqueue(enc.encode("--frame\r\n"));
+      ctl.enqueue(enc.encode("--frame\r\ncontent-type: image/jpeg\r\n\r\n"));
       const end = () => { if (!open) return; open = false; waiting = null; stop(); try { ctl.close(); } catch { /* closed */ } };
       stop = tab.watch((jpeg) => {
         if (!open) return;

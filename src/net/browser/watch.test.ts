@@ -3,7 +3,7 @@
 // Made-up sites only (*.test on a local port). Skipped with no Chrome; the Playwright part also with no Playwright MCP: set
 // PLAYWRIGHT_MCP to its cli.js (`npm i @playwright/mcp` in a folder of your own). WATCH_COST=1 measures a minute of watching.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -106,10 +106,10 @@ async function picture(tab: string, headers: Record<string, string> = { authoriz
       const { value, done } = await rd.read(); if (done) break;
       buf = Buffer.concat([buf, value]);
       for (;;) {
+        // a part runs from the end of its headers to the next boundary (the next part's headers come at once: no content-length)
         const head = buf.indexOf("\r\n\r\n"); if (head < 0) break;
-        const len = Number(/content-length: (\d+)/i.exec(buf.subarray(0, head).toString())?.[1]);
-        if (buf.length < head + 4 + len + 2) break;
-        frames.push(buf.subarray(head + 4, head + 4 + len)); buf = buf.subarray(head + 4 + len + 2);
+        const end = buf.indexOf("\r\n--frame\r\n", head + 4); if (end < 0) break;
+        frames.push(buf.subarray(head + 4, end)); buf = buf.subarray(end + 2);
       }
     } } catch { /* aborted */ }
     ended = true;
@@ -238,10 +238,34 @@ test("a slow reader ends with the last picture: a frame it had no room for waits
   const pictures = [...got.matchAll(/picture \d+/g)].map((m) => m[0]);
   expect(pictures.at(-1)).toBe("picture 20");
   expect(pictures.length).toBeLessThan(20); // and it still skips: a slow reader gets no pile of old pictures
-  expect(got.endsWith("picture 20\r\n--frame\r\n")).toBe(true);
+  expect(got.endsWith("picture 20\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n")).toBe(true);
 });
 
 // ======================= with a real Chrome =======================
+const NEXT_PART = "\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n";
+
+test.skipIf(!chrome)("a real <img> shows a picture of exactly one frame: the next part's headers come with it", async () => {
+  const dir = join(s.browsersDir(), "img-one"); mkdirSync(join(dir, "profile"), { recursive: true, mode: 0o700 });
+  const run = await chromeLauncher.start({ profile: join(dir, "profile"), control: true, args: ["--headless=new"] });
+  let sent = 0;
+  const srv1 = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (q) => new URL(q.url).pathname === "/pic"
+    ? v.pictureResponse({ watch: (frame) => { setTimeout(() => { sent++; frame(one); }, 50); return () => {}; } }, q.signal) // ONE frame, then a still page
+    : new Response("<!doctype html><img id=i src=/pic>", { headers: { "content-type": "text/html" } }) });
+  let one = new Uint8Array(0);
+  try {
+    const at = async (url: string) => {
+      const { targetId } = await run.cdp!.send("Target.createTarget", { url }) as { targetId: string };
+      return (await run.cdp!.send("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string }).sessionId;
+    };
+    const shot = await at("about:blank");
+    one = Buffer.from(((await run.cdp!.send("Page.captureScreenshot", { format: "jpeg", quality: 60 }, shot)) as { data: string }).data, "base64");
+    const pg = await at(`http://127.0.0.1:${srv1.port}/`);
+    await until(() => sent === 1, 5000, "the one frame"); await Bun.sleep(1500);
+    const width = ((await run.cdp!.send("Runtime.evaluate", { expression: "document.getElementById('i').naturalWidth", returnByValue: true }, pg)).result as { value: number }).value;
+    expect(sent).toBe(1);
+    expect(width).toBeGreaterThan(0);
+  } finally { await run.quit().catch(() => {}); srv1.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, T);
 
 test.skipIf(!chrome)("the picture opens for the owner's login and a paired device the same way as other panel pictures; no token in the address", async () => {
   const c = await raw(one.token), t = await c.tab("http://shop.test/anim");
@@ -289,11 +313,11 @@ test.skipIf(!chrome)("a still page's one picture ends with the next boundary: a 
     const r = await fetch(`${BASE}/v1/panel/browsers/watch/tabs/${t.targetId}/picture`, { headers: { authorization: `Bearer ${rootToken}` }, signal: ctl.signal });
     const rd = r.body!.getReader(), dec = new TextDecoder("latin1");
     void (async () => { try { for (;;) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); } } catch { /* aborted */ } })();
-    await until(() => /content-length: \d+/i.test(text), 8000, "a picture");
+    await until(() => text.length > 200 && text.endsWith(NEXT_PART), 8000, "a picture");
     // a still page: wait until nothing more comes, then the last part on the wire must be closed already
     for (let n = -1, k = 0; n !== text.length && k < 10; k++) { n = text.length; await Bun.sleep(1500); }
-    expect(text.startsWith("--frame\r\ncontent-type: image/jpeg\r\n")).toBe(true);
-    expect(text.endsWith("\r\n--frame\r\n")).toBe(true);
+    expect(text.startsWith("--frame\r\ncontent-type: image/jpeg\r\n\r\n\xff\xd8")).toBe(true);
+    expect(text.endsWith(NEXT_PART)).toBe(true);
   } finally { ctl.abort(); c.close(); }
 }, T);
 
