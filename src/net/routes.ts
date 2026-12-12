@@ -24,7 +24,7 @@ import { countLoopbackHit, isRootToken, loopbackRoot } from "../core/auth";
 import { audit, logEvent } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { summarize as summarizeBg, enabled as bgSumEnabled } from "./bgsum";
-import { emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type AgentOrigin, type Snapshot, type Source } from "./store";
+import { desiredOf, emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type AgentOrigin, type Snapshot, type Source } from "./store";
 import { lostWithHost, pollOpened, pollClosed } from "./liveness";
 import { redactText, sent } from "./feed";
 import { clearActivity, promptDropped, setActivity, turnEnded } from "./activity";
@@ -162,6 +162,8 @@ export function enqueueMessage(from: AgentRow, to: AgentRow, body: string, kind:
   const r = db().run("INSERT INTO messages (from_agent, to_agent, body, kind, subject, reply_to, created_at, held_until, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [from.id, to.id, body, kind, subject, replyTo, now, held && !waits ? now + HOLD_MS : null, held ? "held" : "queued"]);
   const id = Number(r.lastInsertRowid);
+  // an answer proves that its sender handled the message: it counts as read everywhere. Old rows: store.ts ensureSchema.
+  if (replyTo) for (const who of inboxIds(from)) db().run("UPDATE messages SET state = 'read', read_at = ? WHERE id = ? AND to_agent = ? AND state IN ('queued', 'delivered', 'held')", [now, replyTo, who]);
   emit({ agent: from.id, type: "MessageSent", data: { msg_id: id, peer: to.name, kind, snippet: snippet(body), ...(replyTo ? { reply_to: replyTo } : {}) }, source: "service", ts: now }); // reply_to closes the ask it answers (jobs.ts)
   if (!held) { if (to.id !== ADMIN.id) emit({ agent: to.id, type: "MessageReceived", data: { msg_id: id, peer: from.name, ...(isDirector(from) ? { director: true } : {}), kind, subject, snippet: snippet(body) }, source: "service", ts: now }); wake(to.id); const live = directorRow<AgentRow>(); if (to.id === ADMIN.id && live) wake(live.id); }
   for (const f of msgSubs) f(id);
@@ -437,12 +439,12 @@ function refuse(c: Context, a: AgentRow, rule: string, detail: string, status: 4
   if (a.id !== ADMIN.id && get(a.id)) { emit({ agent: a.id, type: "Refused", data: { rule, detail: detail.slice(0, 300) }, source: "service" }); flush(); }
   return problem(c, status, "Can't do that", detail, { rule });
 }
-const viewOf = (s: Snapshot) => ({ ...s, doing: doing(s), progressPct: progressPct(s), held: heldView(s) });
+const viewOf = (s: Snapshot) => ({ ...s, desired: desiredOf(s.id), doing: doing(s), progressPct: progressPct(s), held: heldView(s) });
 const LIVES = ["starting", "live", "stopping", "gone", "failed"];
 /** One compact row of list_agents: what root needs to pick an agent, about 400 bytes. The whole snapshot is get_status. */
 export const agentRow = (s: Snapshot) => {
   const st = activeStep(openJob(s));
-  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.asleepAt ? "asleep" : s.state, ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), ...(s.channel ? { channel: s.channel } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s) };
+  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: s.asleepAt ? (desiredOf(s.id) === "stopped" ? "stopped" : "asleep") : s.state, ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), ...(s.channel ? { channel: s.channel } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s) };
 };
 /** get_status without the weight: steps of closed jobs lose their evidence lines (only a count stays), long text is cut. `jobs=all` keeps it all. */
 export const compactStatus = (s: Snapshot, keepAll: boolean) => {

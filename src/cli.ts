@@ -162,7 +162,7 @@ async function status(): Promise<number> {
   if (!h) { console.log(`agentnet is not running at ${origin}`); return 1; }
   console.log(`agentnet ${h.version} api ${h.api} at ${origin}`);
   const a = await getJson(`${url()}/agents`, 3000, authed());
-  for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.asleepAt ? "asleep" : x.state}${x.channel ? `  channel ${x.channel.state}` : ""}  ${x.doing ?? ""}`);
+  for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.asleepAt ? (x.desired === "stopped" ? "stopped" : "asleep") : x.state}${x.channel ? `  channel ${x.channel.state}` : ""}  ${x.doing ?? ""}`);
   return 0;
 }
 

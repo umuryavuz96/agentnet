@@ -233,7 +233,19 @@ describe("restart", () => {
     await call(ids.token, "POST", "/send", { to: "root", body: "pong", kind: "answer", reply_to: answered });
     const r = ar.restartAgent("builder-one", "test", world().deps, undefined, true);
     expect(r.ok && await r.done).toEqual({ state: "done" });
-    expect([state(handled), state(answered), state(cut)]).toEqual(["delivered", "delivered", "queued"]);
+    expect([state(handled), state(answered), state(cut)]).toEqual(["delivered", "read", "queued"]);
+  });
+
+  test("after a restart inbox gives the mail that was never opened, and not the answered one", async () => {
+    const send = (text: string) => routes.enqueueMessage(routes.PANEL, routes.byName("builder-one")!, text, "info", null, text).id!;
+    const answered = send("answered"), unopened = send("never opened"), ended = Date.now() + 1000;
+    await call(ids.token, "POST", "/ack", { ids: [answered, unopened] }); // both came as a pointer line
+    await call(ids.token, "POST", "/send", { to: "root", body: "pong", kind: "answer", reply_to: answered });
+    store.emit({ agent: ids.id, type: "TurnEnded", data: {}, source: "mod", ts: ended }); store.flush();
+    const r = ar.restartAgent("builder-one", "test", world().deps);
+    expect(r.ok && await r.done).toEqual({ state: "done" });
+    const box = await (await call(ids.token, "POST", "/inbox", {})).json() as { messages: { id: number }[]; unread_left: number };
+    expect([box.messages.map((m) => m.id), box.unread_left]).toEqual([[unopened], 0]);
   });
 
   test("the effort the session has now goes on, not the one of the start", async () => {

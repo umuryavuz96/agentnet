@@ -188,13 +188,12 @@ export type Host = (typeof HOSTS)[number];
 /** The session starts on this host from now on. Call it while the session does not run. */
 export const moveTo = (session: string, host: Host): void => (host === "agentd" ? useAgentd(session) : leaveAgentd(session));
 
-/** Deliver again what the agent was handed and did not handle. A turn that ended after the delivery has seen it, and an answer proves it
- *  too: the same conversation goes on, so a second notice gets a second answer. */
+/** Deliver again what the agent was handed and did not handle. A turn that ended after the delivery has seen the line: no second
+ *  notice, but the message stays unread until inbox opens it. An answered one is read already (routes.ts enqueueMessage). */
 export function requeueUnhandled(id: string) {
   flush();
   db().run(`UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'
-    AND NOT EXISTS (SELECT 1 FROM agent_events e WHERE e.agent_id = messages.to_agent AND e.type = 'TurnEnded' AND e.ts > messages.delivered_at)
-    AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.from_agent = messages.to_agent AND r.reply_to = messages.id)`, [id]);
+    AND NOT EXISTS (SELECT 1 FROM agent_events e WHERE e.agent_id = messages.to_agent AND e.type = 'TurnEnded' AND e.ts > messages.delivered_at)`, [id]);
 }
 
 /** Check that the agent can be restarted, then do it in the background. `by` goes into the log; `host` moves it there. A running turn is cut only with `force`. */

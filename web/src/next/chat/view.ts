@@ -2,6 +2,7 @@
 import { REVIEW_QID, splitBlocks, type Block } from "../../chatBlocks";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
+import { restWord } from "../../cardline";
 import { aroundTool, hookShort, SHOW_MS, type HookLive } from "./hooks";
 import { isDirectorName } from "../../director";
 
@@ -27,7 +28,7 @@ export function stateWord(a: AgentRow | undefined, now: number, act?: Activity |
   if (act?.hook || act?.turn || SAID_BY_RUN.has(act?.kind ?? "")) return { text: "Working", tone: "on", for: since(now - act!.since) };
   // an idle row that changed after the send: its turn ran and ended
   if (sending !== null && !(a!.stateSince > sending)) return { text: "Working", tone: "on", for: since(now - sending) };
-  return { text: a!.asleepAt ? "Asleep" : "Idle", tone: "muted" };
+  return { text: restWord(a!), tone: "muted" };
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;
 
