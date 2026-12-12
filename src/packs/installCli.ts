@@ -52,7 +52,7 @@ export async function installCmd(word: "add" | "list" | "remove", args: string[]
   try {
     if (word === "list") {
       const { packs } = await call("") as { packs: Row[] };
-      console.log(packs.map((p) => [`${p.name} ${p.version}   ${from(p.source, p.commit)}${p.brings.hooks.length ? `   hooks ${p.hooks_ok ? "on" : "off"}` : ""}`, ...(p.changed ? ["  changed after the install: it does not start. Add it again"] : []), ...(p.missing.length ? [`  missing: ${p.missing.join(", ")}`] : [])].join("\n")).join("\n") || "no packs"); return 0;
+      console.log(packs.map((p) => [`${p.name} ${p.version}   ${from(p.source, p.commit)}${p.brings.hooks.length ? `   hooks ${p.hooks_ok ? "on" : "off"}` : ""}`, ...(p.changed ? ["  changed after the install: it does not start. Install it again"] : []), ...(p.missing.length ? [`  missing: ${p.missing.join(", ")}`] : [])].join("\n")).join("\n") || "no packs"); return 0;
     }
     if (word === "remove") { await call(`/${encodeURIComponent(args[0]!)}`, "DELETE"); console.log(`${args[0]} is removed`); return 0; }
     // The server has another working folder, so a folder goes with its full path.

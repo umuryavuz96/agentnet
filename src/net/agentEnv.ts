@@ -141,7 +141,7 @@ export function resolveDef(def: Def, o: Where): Resolved {
     Object.fromEntries(uniq(names).flatMap((n) => { const x = find(n); if (x === undefined) missing.push(`${what} ${n}`); return x === undefined ? [] : [[n, x]]; }));
   // a setup of a team pack: its own library first, then the one of the user (contract line L1); a pack that changed after the yes does not start
   const pk = packOf(def.file), libs = [...(pk ? [pk.library] : []), library()];
-  if (pk?.changed) missing.push(`pack ${pk.name} as accepted (its files changed after the install, or it is not installed)`);
+  if (pk?.changed) missing.push(`the accepted files of the pack ${pk.name}: they changed after the install, or it is not installed. Install it again`);
   const kept = (dir: string, holds: string) => (n: string) => libs.map((l) => join(l, dir, n)).find((d) => existsSync(join(d, holds)));
 
   const skills = need(def.skills, "skill", kept("skills", "SKILL.md")), plugins = need(def.plugins, "plugin", kept("plugins", ".claude-plugin"));
