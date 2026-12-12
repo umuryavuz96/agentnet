@@ -102,6 +102,16 @@ test("the address check knows this computer, the home network, the tailnet, link
   expect(await w.publicAddress("nowhere.test", 80, lookup)).toBeNull();
 });
 
+test("a name with more addresses: IPv4 first, and the next one when an address takes no line", async () => {
+  expect(await w.publicAddress("two.test", 443, async () => ["2606:4700::1111", "93.184.216.34"])).toEqual({ host: "93.184.216.34", port: 443, rest: ["2606:4700::1111"] });
+  expect(await w.publicAddress("two.test", 443, async () => ["2606:4700::1111", "192.168.1.5"])).toBeNull(); // each of them must be public
+  try {
+    w.configureWayOut({ resolve: async () => ({ host: "::1", port: site.port!, rest: ["127.0.0.1"] }) }); // the site listens on IPv4 only
+    expect((await viaProxy("http://shop.test/")).status).toBe(200);
+    expect(await tunnel("shop.test:443")).toMatch(/ 200 /);
+  } finally { w.configureWayOut({ resolve: async (host, port) => (/\.test$/.test(host) && !fakeDns[host] ? { host: "127.0.0.1", port: site.port! } : w.publicAddress(host, port, lookup)) }); hits.length = 0; }
+});
+
 test("a request that is not in proxy form, and an upgrade on a plain line, are refused", async () => {
   const r = await new Promise<number>((ok) => { const q = request({ host: "127.0.0.1", port: port(), path: "/browsers/work/cdp", headers: { host: "shop.test" } }, (s) => { s.resume(); ok(s.statusCode!); }); q.on("error", () => ok(0)); q.end(); });
   expect(r).toBe(400);
