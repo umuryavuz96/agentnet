@@ -11,6 +11,7 @@ import { holderOf } from "./holder";
 import { BROWSER_NAME, getBrowser } from "./store";
 import { BrowserError, CdpError, type Cdp, type CdpMessage, type Lease } from "./types";
 import { hostIn, useWayOut, type BrowserReach } from "./wayout";
+import { loadStopped, saveStopped, TabWatch, useGateControl, type GateControl } from "./watch";
 
 /** Who may use which browser, and for which sites. Job 5 answers it from the setups; `noBrowserGrants` lets nobody in. */
 export interface BrowserGrants {
@@ -61,12 +62,25 @@ class Refused extends Error {}
 type Params = Record<string, unknown>;
 type TargetInfo = { targetId: string; type: string; url: string; openerId?: string };
 /** One tab of the browser. `owner` null: agentnet's own tab (job 3's check page), never an agent's. */
-interface Tab { id: string; guard: string; owner: Conn | null; worker?: string; agentSession?: string; go?: () => void }
+interface Tab { id: string; guard: string; owner: Conn | null; worker?: string; agentSession?: string; go?: () => void; watch?: TabWatch }
 type Sess = { kind: "guard"; tab: Tab } | { kind: "agent"; conn: Conn; tab: Tab };
 interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSocket<GateData>; roots: Set<string>; lease: Lease; closed: boolean }
 export interface GateData { browser: string; agentId: string; name: string; sites: string[]; lease: Lease; run: Run; conn?: Conn }
 
 const pageUrl = (u: unknown): URL | null => { try { const x = new URL(String(u ?? "")); return /^https?:$/.test(x.protocol) ? x : null; } catch { return null; } };
+/** While the owner holds a tab (watch.ts), the agent still hears that its frames load, land and close, so its tool keeps track; nothing
+ *  else: no picture, no console, no binding, no network event, no dialog. An address keeps no query: it can hold what the owner typed. */
+const HELD_PASS = new Set(["Target.attachedToTarget", "Target.detachedFromTarget", "Target.targetInfoChanged", "Inspector.detached", "Inspector.targetCrashed",
+  "Page.frameAttached", "Page.frameDetached", "Page.frameNavigated", "Page.navigatedWithinDocument", "Page.frameStartedLoading", "Page.frameStoppedLoading",
+  "Page.lifecycleEvent", "Page.loadEventFired", "Page.domContentEventFired", "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared"]);
+const noQuery = (u: unknown) => String(u ?? "").replace(/[?#].*$/s, "");
+function heldParams(method: string, p: Params | undefined): Params | undefined {
+  if (!p) return p;
+  if (method === "Page.navigatedWithinDocument") return { ...p, url: noQuery(p.url) };
+  if (method === "Page.frameNavigated") { const f = p.frame as Params; return { ...p, frame: { ...f, url: noQuery(f.url), ...(f.urlFragment !== undefined ? { urlFragment: "" } : {}) } }; }
+  if (method === "Target.targetInfoChanged" || method === "Target.attachedToTarget") { const t = p.targetInfo as Params; return { ...p, targetInfo: { ...t, url: noQuery(t.url), title: "" } }; }
+  return p;
+}
 const matches = (asks: string[], u: URL) => asks.some((p) => { const a = u.hostname + u.pathname; return p.endsWith("*") ? a.startsWith(p.slice(0, -1)) : a === p; });
 
 /** The guard's rule for one request of an agent's tab (`sites`) or of a worker that no agent drives (`worker`: its own host). Pages: the
@@ -104,6 +118,7 @@ class Run {
 
   end(): void {
     if (this.ended) return; this.ended = true; this.off();
+    for (const t of this.tabs.values()) t.watch?.close();
     for (const c of this.conns) c.ws.close(1012, "the browser has ended");
   }
 
@@ -121,7 +136,10 @@ class Run {
       if (m.method === "Fetch.requestPaused") this.guard(sid, s.tab, p);
       else if (m.method === "Target.attachedToTarget") void this.child(p.sessionId as string, s.tab, (p.targetInfo as TargetInfo | undefined)?.type ?? "").catch(() => {});
       else if (m.method === "Target.detachedFromTarget") this.sessions.delete(p.sessionId as string);
+      else if (m.method === "Page.screencastFrame") s.tab.watch?.frame(p);
+      else if (m.method === "Page.navigatedWithinDocument" && p.frameId === s.tab.id) s.tab.watch?.landed(p.url);
       else if (m.method === "Page.frameNavigated" && s.tab.owner && !(p.frame as { parentId?: string }).parentId) {
+        s.tab.watch?.landed((p.frame as { url?: string }).url);
         const f = this.landed(); if (f) try { f(this.browser, String((p.frame as { url?: string }).url ?? "")); } catch (e) { logEvent("warn", "browser landed hook failed", { error: (e as Error).name }); }
       }
       return;
@@ -132,6 +150,12 @@ class Run {
     }
     if (m.method === "Target.attachedToTarget") this.sessions.set(p.sessionId as string, { kind: "agent", conn: s.conn, tab: s.tab }); // its frames and workers
     if (m.method === "Target.detachedFromTarget") this.sessions.delete(p.sessionId as string);
+    if (s.tab.watch?.held === "owner") { // the owner has the tab: the page goes on, the agent hears only that frames load and close
+      if (m.method === "Fetch.requestPaused") void this.cdp.send("Fetch.continueRequest", { requestId: p.requestId }, sid).catch(() => {});
+      else if (m.method === "Fetch.authRequired") void this.cdp.send("Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse: { response: "CancelAuth" } }, sid).catch(() => {});
+      if (!HELD_PASS.has(m.method ?? "")) return;
+      return this.tell(s.conn, { method: m.method, params: heldParams(m.method!, m.params), sessionId: sid });
+    }
     this.tell(s.conn, { method: m.method, params: scrubbed(m.method ?? "", m.params), sessionId: sid });
   }
 
@@ -163,6 +187,7 @@ class Run {
     await this.cdp.send("Page.enable", {}, guard); // the address where the tab lands (onLanded)
     const r = await this.cdp.send("Target.attachToTarget", { targetId: tab.id, flatten: true });
     tab.agentSession = r.sessionId as string; tab.go = run;
+    tab.watch = new TabWatch(this.browser, tab.id, owner.name, this.cdp, guard); // the owner's picture, last steps and hold, on the gate's own session
     this.sessions.set(tab.agentSession, { kind: "agent", conn: owner, tab });
     this.tell(owner, { method: "Target.attachedToTarget", params: { sessionId: tab.agentSession, targetInfo: { ...ti, attached: true }, waitingForDebugger: true } });
     this.told.get(tab.id)?.(); this.told.delete(tab.id);
@@ -189,7 +214,7 @@ class Run {
     const t = s.tab;
     if (s.kind === "agent") return this.tell(s.conn, { method: "Target.detachedFromTarget", params: { sessionId: session, targetId: t.id } });
     if (t.guard !== session) return;
-    this.tabs.delete(t.id);
+    this.tabs.delete(t.id); t.watch?.close();
     if (t.agentSession) { this.sessions.delete(t.agentSession); if (t.owner) this.tell(t.owner, { method: "Target.detachedFromTarget", params: { sessionId: t.agentSession, targetId: t.id } }); }
   }
 
@@ -221,7 +246,7 @@ class Run {
   drop(c: Conn) {
     if (c.closed) return;
     c.closed = true; this.conns.delete(c);
-    for (const t of this.tabs.values()) if (t.owner === c) void this.cdp.send("Target.closeTarget", { targetId: t.id }).catch(() => {});
+    for (const t of this.tabs.values()) if (t.owner === c) { t.watch?.close(); void this.cdp.send("Target.closeTarget", { targetId: t.id }).catch(() => {}); } // its pictures end at once
     for (const [k, s] of this.sessions) if (s.kind === "agent" && s.conn === c) this.sessions.delete(k);
     c.lease.release();
   }
@@ -252,7 +277,11 @@ class Run {
       if (method === "Page.navigate") this.checkUrl(c, params.url);
       if (method === "Fetch.continueRequest" && params.url !== undefined) throw new Refused("a paused request keeps its address");
       if (method === "Runtime.runIfWaitingForDebugger" && s.tab.agentSession === sessionId) s.tab.go?.();
-      const r = await this.cdp.send(method, params, sessionId); // sent before any await above: the agent's order stays
+      const held = method === "Runtime.runIfWaitingForDebugger" ? null : s.tab.watch?.wait(); // a new frame never stays stopped while the owner holds the tab
+      if (held) await held; // the owner has the tab: wait for hand back, in order, or end with a plain sentence
+      if (c.closed) return; // stopped while it waited: nothing of it reaches the page
+      s.tab.watch?.step(method, params);
+      const r = await this.cdp.send(method, params, sessionId); // sent before any await above (but the owner's hold): the agent's order stays
       this.tell(c, { id, sessionId, result: scrubbed(method, r) });
     } catch (e) {
       if (e instanceof CdpError) return this.tell(c, { id, sessionId, error: e.cdp });
@@ -315,9 +344,10 @@ const answer = (status: number, detail: string) => new Response(JSON.stringify({
 /** The gate of all agents' browsers. `fetch` answers null for any other path. Server.ts gives `websocket` to Bun.serve. */
 export function browserGate(grants: BrowserGrants) {
   const stopWayOut = useWayOut((b) => grants.reach(b));
-  const runs = new Map<Cdp, Run>(), stopped = new Set<string>();
+  const runs = new Map<Cdp, Run>(), stopped = loadStopped(); // a stop holds after a restart of agentnet
   let landed: ((browser: string, url: string) => void) | null = null;
-  const isStopped = (agentId: string, browser: string) => stopped.has(`${agentId} ${browser}`) || stopped.has(`${agentId} *`);
+  const isStopped = (agent: { id: string; name: string }, browser: string) => [agent.id, agent.name].some((who) => stopped.has(`${who} ${browser}`) || stopped.has(`${who} *`));
+  const keep = () => { try { saveStopped(stopped); } catch (e) { logEvent("warn", "browser stop list not written", { error: (e as Error).name }); } };
   const runOf = (browser: string, lease: Lease) => {
     let r = runs.get(lease.cdp);
     if (!r) {
@@ -328,9 +358,24 @@ export function browserGate(grants: BrowserGrants) {
     return r;
   };
 
+  const control: GateControl = {
+    /** The owner takes an agent's access away at once: its lines, tabs and pictures end and it gets no new line until `allowAgent`, also
+     *  after a restart. `agent`: its name (every generation) or its row id. All browsers without a name. */
+    stopAgent(agent: string, browser?: string) {
+      stopped.add(`${agent} ${browser ?? "*"}`); keep();
+      for (const r of runs.values()) if (!browser || r.browser === browser) for (const c of [...r.conns]) if (c.agentId === agent || c.name === agent) { c.ws.close(1008, "stopped by the owner"); r.drop(c); } // tabs and lease end at once
+    },
+    allowAgent(agent: string, browser?: string) { if (stopped.delete(`${agent} ${browser ?? "*"}`)) keep(); },
+    /** The agents stopped in this browser (also those stopped in all). */
+    stopped: (browser: string) => [...new Set([...stopped].map((k) => k.split(" ")).filter(([, b]) => b === browser || b === "*").map(([who]) => who!))].sort(),
+    /** The browser is removed: its stops go too. */
+    forget(browser: string) { let n = 0; for (const k of [...stopped]) if (k.endsWith(` ${browser}`)) { stopped.delete(k); n++; } if (n) keep(); },
+  };
+  useGateControl(control); // the owner's routes (routes.ts) reach the gate through watch.ts
+
   async function open(req: Request, server: Server<GateData>, name: string): Promise<Response | undefined> {
     const token = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1]?.trim(), agent = token ? agentByToken(token) : null;
-    const sites = agent && BROWSER_NAME.test(name) && !isStopped(agent.id, name) ? grants.sites(agent.id, name) : null;
+    const sites = agent && BROWSER_NAME.test(name) && !isStopped(agent, name) ? grants.sites(agent.id, name) : null;
     if (!agent || !sites) return answer(403, "this browser is not in the setup of the calling agent");
     if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return answer(426, "this address is a WebSocket");
     if (!getBrowser(name)) return answer(404, `no browser ${name}`);
@@ -338,7 +383,7 @@ export function browserGate(grants: BrowserGrants) {
     try { lease = await holderOf(name).use(agent.name); } catch (e) { return e instanceof BrowserError ? answer(e.status, e.message) : answer(502, "the browser did not start"); }
     const run = runOf(name, lease);
     try { await run.ready; } catch { lease.release(); return answer(502, "the browser did not answer"); }
-    if (run.ended || isStopped(agent.id, name)) { lease.release(); return answer(503, "the browser has ended; try again"); }
+    if (run.ended || isStopped(agent, name)) { lease.release(); return answer(503, "the browser has ended; try again"); }
     if (!server.upgrade(req, { data: { browser: name, agentId: agent.id, name: agent.name, sites, lease, run } })) { lease.release(); return answer(400, "no WebSocket"); }
     logEvent("info", "browser line opened", { browser: name, agent: agent.name });
     return undefined;
@@ -361,16 +406,11 @@ export function browserGate(grants: BrowserGrants) {
       return m ? open(req, server as Server<GateData>, m[1]!) : null;
     },
     websocket,
-    /** The owner takes an agent's access away at once: its lines close and it gets no new one until `allowAgent`. All browsers without a name. */
-    stopAgent(agentId: string, browser?: string) {
-      stopped.add(`${agentId} ${browser ?? "*"}`);
-      for (const r of runs.values()) if (!browser || r.browser === browser) for (const c of [...r.conns]) if (c.agentId === agentId) { c.ws.close(1008, "stopped by the owner"); r.drop(c); } // tabs and lease end at once
-    },
-    allowAgent(agentId: string, browser?: string) { stopped.delete(`${agentId} ${browser ?? "*"}`); },
+    ...control,
     /** The one place where the address that an agent's tab lands on is known (job 3 checks the sign-in there). One function; null removes it. */
     onLanded(fn: ((browser: string, url: string) => void) | null) { landed = fn; },
     /** Tests: the way out stops taking new browsers, every line closes. */
-    close() { stopWayOut(); for (const r of runs.values()) r.end(); runs.clear(); },
+    close() { stopWayOut(); useGateControl(null, control); for (const r of runs.values()) r.end(); runs.clear(); },
   };
 }
 export type BrowserGate = ReturnType<typeof browserGate>;

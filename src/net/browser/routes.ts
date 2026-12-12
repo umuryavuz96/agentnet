@@ -1,8 +1,9 @@
 // The owner's side of the agents' browsers, /v1/panel/browsers: list, add, wake, sleep, remove. Owner only, the reads too: an agent's
 // token and an agent's session get 403 (access.ts rootOnly, ownerCaller.ts). No answer reads the browser's folder.
-import type { Context, Hono } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
 import { rootOnly } from "../../core/access";
-import { problem, type Env } from "../../core/http";
+import { bearer, problem, type Env } from "../../core/http";
+import { agentByToken } from "../routes";
 import { logEvent } from "../../core/logger";
 import { OutsideHomeError } from "../../core/paths";
 import { topicKind } from "../topics";
@@ -10,11 +11,24 @@ import { forgetBrowser, holderOf } from "./holder";
 import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, signInOf } from "./signin";
 import { addBrowser, getBrowser, listBrowsers, mustBrowser, removeBrowser } from "./store";
 import { BrowserError } from "./types";
+import { gateControl, onTab, ownerEvents, pictureResponse, tabOf, tabsOf } from "./watch";
 
 const TITLE = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 501: "Not Implemented", 502: "Bad Gateway" } as const;
 
+/** Job 6's routes show an agent's tab and take it over: the owner only. Any agent's token is refused, also the director's (an agent never
+ *  sees another agent's tab); the rest is rootOnly. */
+const ownerOnly: MiddlewareHandler<Env> = async (c, next) => {
+  const t = bearer(c);
+  if (t && agentByToken(t)) return problem(c, 403, "Forbidden", "the owner only: no agent sees an agent's tab");
+  return rootOnly(c, next);
+};
+
 export function browserRoutes(api: Hono<Env>) {
-  topicKind("browsers", (_arg, ctx) => onSignIn((v) => ctx.write("sign-in", { signIn: v })));
+  topicKind("browsers", (_arg, ctx) => {
+    const a = onSignIn((v) => ctx.write("sign-in", { signIn: v }));
+    const b = ctx.auth === "agent" ? () => {} : onTab((browser, tab) => ctx.write("tab", { browser, tab })); // no agent hears of an agent's tab
+    return () => { a(); b(); };
+  });
   const body = async (c: Context<Env>) => { const j: unknown = await c.req.json().catch(() => null); return (j && typeof j === "object" && !Array.isArray(j) ? j : {}) as Record<string, unknown>; };
   const guarded = (run: (c: Context<Env>) => Promise<Response>) => async (c: Context<Env>) => {
     try { return await run(c); } catch (e) {
@@ -36,7 +50,7 @@ export function browserRoutes(api: Hono<Env>) {
   api.delete("/browsers/:name", rootOnly, guarded(async (c) => {
     const name = c.req.param("name")!;
     if (getBrowser(name)) { await endSignIns(name); await forgetBrowser(name); } // the window and the browser end before the folder goes
-    removeBrowser(name);
+    removeBrowser(name); gateControl()?.forget(name);
     return c.json({ removed: name });
   }));
   // The sign-in window (signin.ts): start, its state, Done and Cancel.
@@ -44,4 +58,24 @@ export function browserRoutes(api: Hono<Env>) {
   api.get("/browsers/:name/sign-in", rootOnly, guarded(async (c) => { const name = c.req.param("name")!; mustBrowser(name); return c.json({ signIn: signInOf(name) }); }));
   api.post("/browsers/:name/sign-in/done", rootOnly, guarded(async (c) => c.json({ signIn: doneSignIn(c.req.param("name")!) })));
   api.post("/browsers/:name/sign-in/cancel", rootOnly, guarded(async (c) => c.json({ signIn: await cancelSignIn(c.req.param("name")!) })));
+  // Watch, take over, stop (watch.ts): an agent's tab live, the owner's hold, the stop that holds after a restart.
+  const tab = (c: Context<Env>) => { const name = c.req.param("name")!; mustBrowser(name); const t = tabOf(name, c.req.param("tab")!); if (!t) throw new BrowserError("no such tab of an agent", 404); return t; };
+  const gateOf = () => { const g = gateControl(); if (!g) throw new BrowserError("the agents' line is not open in this agentnet", 501); return g; };
+  api.get("/browsers/:name/tabs", ownerOnly, guarded(async (c) => {
+    const name = c.req.param("name")!; mustBrowser(name);
+    return c.json({ tabs: tabsOf(name).map((t) => t.view()), stopped: gateControl()?.stopped(name) ?? [] });
+  }));
+  api.get("/browsers/:name/tabs/:tab/picture", ownerOnly, guarded(async (c) => pictureResponse(tab(c), c.req.raw.signal)));
+  api.post("/browsers/:name/tabs/:tab/take", ownerOnly, guarded(async (c) => { const t = tab(c); t.take(); return c.json({ tab: t.view() }); }));
+  api.post("/browsers/:name/tabs/:tab/hand-back", ownerOnly, guarded(async (c) => { const t = tab(c); t.handBack(); return c.json({ tab: t.view() }); }));
+  api.post("/browsers/:name/tabs/:tab/input", ownerOnly, guarded(async (c) => {
+    const t = tab(c);
+    if (t.held !== "owner") throw new BrowserError("take the tab over first: the agent holds it", 409);
+    const events = ownerEvents(await body(c));
+    if (!events) throw new BrowserError("events: 1 to 100 of mouse, key or text, places from 0 to 1", 422);
+    await t.input(events);
+    return c.body(null, 204);
+  }));
+  api.post("/browsers/:name/agents/:agent/stop", ownerOnly, guarded(async (c) => { const name = c.req.param("name")!; mustBrowser(name); const g = gateOf(); g.stopAgent(c.req.param("agent")!, name); return c.json({ stopped: g.stopped(name) }); }));
+  api.post("/browsers/:name/agents/:agent/allow", ownerOnly, guarded(async (c) => { const name = c.req.param("name")!; mustBrowser(name); const g = gateOf(); g.allowAgent(c.req.param("agent")!, name); return c.json({ stopped: g.stopped(name) }); }));
 }

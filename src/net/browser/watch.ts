@@ -1,0 +1,265 @@
+// Watch, take over and stop (AGENT-1113 job 6, design.md section 2): the owner sees an agent's tab live, can take it over and give it
+// back, and can stop an agent. The gate (gate.ts) makes one TabWatch per agent's tab on the gate's own session of that tab, so the agent
+// never sees the owner's pictures or input. Pictures come from the browser itself (Chrome's screencast), only while somebody watches,
+// and are never written to disk or to a log. Last steps come from the agent's calls only: never what it typed, never the page's text.
+import { chmodSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { logEvent } from "../../core/logger";
+import { browsersDir } from "./store";
+import type { Cdp } from "./types";
+
+export type Did = "opened" | "clicked" | "typed" | "pressed" | "scrolled";
+export interface Step { at: number; did: Did; address: string }
+/** One agent's tab as the owner's routes and the `tab` frame answer it. */
+export interface TabView { id: string; agent: string; address: string; held: "agent" | "owner"; watchers: number; steps: Step[]; closed?: true }
+/** The owner's input while the owner holds a tab: `x` and `y` from 0 to 1 of the picture. */
+export type OwnerEvent =
+  | { kind: "mouse"; action: "down" | "up" | "move" | "wheel"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; dx?: number; dy?: number }
+  | { kind: "key"; action: "down" | "up"; key: string; code?: string; text?: string }
+  | { kind: "text"; text: string };
+
+const STEPS_KEPT = 50, TYPED_JOIN_MS = 3000, QUIET_MS = 1000;
+/** A call of the agent waits this long while the owner holds its tab. The owner's page gone (no picture open) this long: the tab goes back. */
+const limits = { takeWaitMs: 60_000, handBackMs: 2 * 60_000 };
+/** Tests: shorter times. */
+export function configureWatch(o: Partial<typeof limits>): void { Object.assign(limits, o); }
+export const HELD_SENTENCE = "the owner has control of this tab now. Try again later.";
+
+/** Scheme, host and path of an address: never a query or a fragment, which can hold what somebody typed. "" for no web address. */
+export function shortAddress(url: unknown): string {
+  try { const u = new URL(String(url ?? "")); return /^https?:$/.test(u.protocol) ? `${u.protocol}//${u.host}${u.pathname}` : ""; } catch { return ""; }
+}
+
+/** What one call of the agent did, as a step, or null. Only the kind of the call: never its text. */
+export function stepOf(method: string, p: Record<string, unknown>): { did: Did; address?: string } | null {
+  switch (method) {
+    case "Page.navigate": return { did: "opened", address: shortAddress(p.url) };
+    case "Input.dispatchMouseEvent":
+      if (p.type === "mousePressed" && Number(p.clickCount ?? 1) <= 1) return { did: "clicked" };
+      return p.type === "mouseWheel" ? { did: "scrolled" } : null;
+    case "Input.dispatchTouchEvent": return p.type === "touchStart" ? { did: "clicked" } : null;
+    case "Input.insertText": case "Input.imeSetComposition": return { did: "typed" };
+    case "Input.dispatchKeyEvent": {
+      if (p.type !== "keyDown" && p.type !== "rawKeyDown" && p.type !== "char") return null;
+      const t = typeof p.text === "string" ? p.text : "";
+      if (p.type === "char") return null; // the keyDown before it is the step
+      return t.length > 0 && !/^[\x00-\x1f\x7f]+$/.test(t) ? { did: "typed" } : { did: "pressed" };
+    }
+    default: return null;
+  }
+}
+
+// ---- tab changes, for the panel stream ----
+const tabFns = new Set<(browser: string, tab: TabView) => void>();
+/** Every change of a tab: opened, landed, a step, a change of hands, closed. Returns the function that stops it. */
+export function onTab(fn: (browser: string, tab: TabView) => void): () => void { tabFns.add(fn); return () => { tabFns.delete(fn); }; }
+const tell = (browser: string, t: TabView) => { for (const f of tabFns) try { f(browser, t); } catch { /* one listener never stops the others */ } };
+
+const tabs = new Map<string, Map<string, TabWatch>>();
+/** The agents' tabs of a browser that runs now. */
+export const tabsOf = (browser: string): TabWatch[] => [...(tabs.get(browser)?.values() ?? [])];
+export const tabOf = (browser: string, id: string): TabWatch | null => tabs.get(browser)?.get(id) ?? null;
+
+/** One agent's tab, on the gate's own session of it (`session`): pictures, last steps, the owner's hold. */
+export class TabWatch {
+  address = "";
+  held: "agent" | "owner" = "agent";
+  closed = false;
+  private steps: Step[] = [];
+  private viewers = new Set<{ frame: (jpeg: Uint8Array) => void; end: () => void }>();
+  private casting: Promise<unknown> | null = null;
+  /** A minimised window paints nothing, so the screencast is still: then a picture each second, sent only when it changed. */
+  private quiet: ReturnType<typeof setInterval> | null = null;
+  private lastFrame = 0;
+  private lastSent = "";
+  private shooting = false;
+  private back: { done: Promise<void>; go: () => void } | null = null;
+  private handBackTimer: ReturnType<typeof setTimeout> | null = null;
+  constructor(readonly browser: string, readonly id: string, readonly agent: string, private cdp: Cdp, private session: string) {
+    let m = tabs.get(browser); if (!m) tabs.set(browser, (m = new Map()));
+    m.set(id, this); this.changed();
+  }
+
+  view(): TabView { return { id: this.id, agent: this.agent, address: this.address, held: this.held, watchers: this.viewers.size, steps: this.steps.map((s) => ({ ...s })), ...(this.closed ? { closed: true as const } : {}) }; }
+  private changed() { tell(this.browser, this.view()); }
+
+  // ---- what the agent's calls and its tab say (gate.ts) ----
+  /** One call of the agent: a step when it is one. The text of the call stays out. */
+  step(method: string, p: Record<string, unknown>): void {
+    const s = stepOf(method, p); if (!s) return;
+    const at = Date.now(), last = this.steps.at(-1), address = s.address ?? this.address;
+    if (last && last.did === s.did && (s.did === "typed" || s.did === "scrolled") && last.address === address && at - last.at < TYPED_JOIN_MS) { last.at = at; return; }
+    this.steps.push({ at, did: s.did, address });
+    if (this.steps.length > STEPS_KEPT) this.steps.shift();
+    this.changed();
+  }
+  /** The tab's main frame landed on an address. */
+  landed(url: unknown): void { const a = shortAddress(url); if (a === this.address) return; this.address = a; this.changed(); }
+
+  // ---- pictures ----
+  /** A frame of Chrome's screencast on the gate's session: acknowledged at once, given to each viewer, kept nowhere. */
+  frame(p: Record<string, unknown>): void {
+    void this.cdp.send("Page.screencastFrameAck", { sessionId: p.sessionId }, this.session).catch(() => {});
+    if (typeof p.data === "string") this.send(p.data);
+  }
+  private send(b64: string) {
+    this.lastFrame = Date.now();
+    if (!this.viewers.size || b64 === this.lastSent) return;
+    this.lastSent = b64;
+    const jpeg = Buffer.from(b64, "base64");
+    for (const v of this.viewers) v.frame(jpeg);
+  }
+  private async still() {
+    if (this.shooting || !this.viewers.size || Date.now() - this.lastFrame < QUIET_MS) return;
+    this.shooting = true;
+    try { const r = await this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 70 }, this.session); if (typeof r.data === "string") this.send(r.data); }
+    catch { /* the tab ends; its close ends the viewers */ } finally { this.shooting = false; }
+  }
+  /** A viewer. The first starts the screencast, the last stops it: nobody watches, no pictures are made. Returns the end of this viewer. */
+  watch(frame: (jpeg: Uint8Array) => void, end: () => void): () => void {
+    if (this.closed) { end(); return () => {}; }
+    const v = { frame, end };
+    this.viewers.add(v); this.noHandBack();
+    if (this.viewers.size === 1) this.cast(true);
+    this.changed();
+    return () => {
+      if (!this.viewers.delete(v)) return;
+      if (!this.viewers.size) { this.cast(false); if (this.held === "owner") this.handBackLater(); }
+      this.changed();
+    };
+  }
+  private cast(on: boolean) {
+    if (on && !this.quiet) { this.lastFrame = 0; this.lastSent = ""; this.quiet = setInterval(() => void this.still(), QUIET_MS); (this.quiet as { unref?: () => void }).unref?.(); }
+    if (!on && this.quiet) { clearInterval(this.quiet); this.quiet = null; }
+    const prev = this.casting ?? Promise.resolve();
+    this.casting = prev.then(() => (on
+      ? this.cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1600, maxHeight: 1000, everyNthFrame: 1 }, this.session)
+      : this.cdp.send("Page.stopScreencast", {}, this.session))).catch((e) => logEvent("warn", "browser picture not " + (on ? "started" : "stopped"), { browser: this.browser, error: (e as Error).name }));
+  }
+
+  // ---- take over ----
+  take(): void {
+    if (this.closed || this.held === "owner") return;
+    let go = () => {}; const done = new Promise<void>((r) => { go = r; });
+    this.back = { done, go }; this.held = "owner";
+    if (!this.viewers.size) this.handBackLater();
+    logEvent("info", "browser tab taken over", { browser: this.browser, agent: this.agent });
+    this.changed();
+  }
+  handBack(): void {
+    if (this.held === "agent") return;
+    this.noHandBack();
+    this.held = "agent"; const b = this.back; this.back = null; b?.go();
+    logEvent("info", "browser tab handed back", { browser: this.browser, agent: this.agent });
+    if (!this.closed) this.changed();
+  }
+  /** With no picture open, the owner's page is gone: the tab goes back by itself, so the agent never waits for ever. */
+  private handBackLater() {
+    this.noHandBack();
+    this.handBackTimer = setTimeout(() => { this.handBackTimer = null; if (!this.viewers.size) this.handBack(); }, limits.handBackMs);
+    (this.handBackTimer as { unref?: () => void }).unref?.();
+  }
+  private noHandBack() { if (this.handBackTimer) clearTimeout(this.handBackTimer); this.handBackTimer = null; }
+  /** null while the agent holds the tab. Else the wait of one call: it ends at hand back, or fails with a plain sentence after the time. */
+  wait(): Promise<void> | null {
+    const b = this.back; if (!b) return null;
+    return new Promise<void>((ok, no) => {
+      const t = setTimeout(() => no(new Error(HELD_SENTENCE)), limits.takeWaitMs);
+      void b.done.then(() => { clearTimeout(t); ok(); });
+    });
+  }
+  /** The owner's clicks and keys, sent on the gate's session: they reach the page only. Nothing of them is kept or logged. */
+  async input(events: OwnerEvent[]): Promise<void> {
+    let box: { w: number; h: number } | null = null;
+    for (const e of events) {
+      if (this.held !== "owner" || this.closed) return;
+      if (e.kind === "text") { await this.cdp.send("Input.insertText", { text: e.text }, this.session); continue; }
+      if (e.kind === "key") {
+        await this.cdp.send("Input.dispatchKeyEvent", { type: e.action === "up" ? "keyUp" : e.text ? "keyDown" : "rawKeyDown", key: e.key, ...(e.code ? { code: e.code } : {}), ...(e.text && e.action === "down" ? { text: e.text, unmodifiedText: e.text } : {}) }, this.session);
+        continue;
+      }
+      if (!box) { const m = await this.cdp.send("Page.getLayoutMetrics", {}, this.session); const v = (m.cssVisualViewport ?? m.layoutViewport) as { clientWidth: number; clientHeight: number }; box = { w: v.clientWidth, h: v.clientHeight }; }
+      const x = e.x * box.w, y = e.y * box.h;
+      const type = { down: "mousePressed", up: "mouseReleased", move: "mouseMoved", wheel: "mouseWheel" }[e.action];
+      await this.cdp.send("Input.dispatchMouseEvent", { type, x, y, button: e.action === "move" || e.action === "wheel" ? "none" : (e.button ?? "left"),
+        clickCount: e.action === "down" || e.action === "up" ? (e.clicks ?? 1) : 0, ...(e.action === "wheel" ? { deltaX: e.dx ?? 0, deltaY: e.dy ?? 0 } : {}) }, this.session);
+    }
+  }
+
+  /** The tab closed, or its agent was stopped: pictures end, waiting calls go on (and fail at Chrome), the owner's routes forget it. */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const v of [...this.viewers]) { this.viewers.delete(v); try { v.end(); } catch { /* gone */ } }
+    if (this.quiet) { clearInterval(this.quiet); this.quiet = null; }
+    this.handBack();
+    tabs.get(this.browser)?.delete(this.id);
+    this.changed();
+  }
+}
+
+/** The owner's input from a request body, checked; null when it is not one. The values are never echoed back or logged. */
+export function ownerEvents(body: unknown): OwnerEvent[] | null {
+  const list = (body as { events?: unknown } | null)?.events;
+  if (!Array.isArray(list) || list.length === 0 || list.length > 100) return null;
+  const str = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max;
+  const unit = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+  const num = (v: unknown) => v === undefined || (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 10_000);
+  const out: OwnerEvent[] = [];
+  for (const e of list as Record<string, unknown>[]) {
+    if (!e || typeof e !== "object") return null;
+    if (e.kind === "text" && str(e.text, 2000)) out.push({ kind: "text", text: e.text as string });
+    else if (e.kind === "key" && (e.action === "down" || e.action === "up") && str(e.key, 32) && (e.code === undefined || str(e.code, 32)) && (e.text === undefined || str(e.text, 4)))
+      out.push({ kind: "key", action: e.action, key: e.key as string, ...(e.code ? { code: e.code as string } : {}), ...(e.text ? { text: e.text as string } : {}) });
+    else if (e.kind === "mouse" && ["down", "up", "move", "wheel"].includes(e.action as string) && unit(e.x) && unit(e.y) && num(e.dx) && num(e.dy)
+      && (e.button === undefined || ["left", "middle", "right"].includes(e.button as string)) && (e.clicks === undefined || (Number.isInteger(e.clicks) && (e.clicks as number) >= 1 && (e.clicks as number) <= 3)))
+      out.push({ kind: "mouse", action: e.action as "down", x: e.x as number, y: e.y as number, ...(e.button ? { button: e.button as "left" } : {}), ...(e.clicks ? { clicks: e.clicks as number } : {}), ...(e.dx !== undefined ? { dx: e.dx as number } : {}), ...(e.dy !== undefined ? { dy: e.dy as number } : {}) });
+    else return null;
+  }
+  return out;
+}
+
+/** The live picture as one answer: `multipart/x-mixed-replace`, one JPEG part per frame, so an `<img src>` shows it. A slow reader
+ *  skips frames instead of piling them up. It ends when the tab ends or the reader goes. */
+export function pictureResponse(tab: TabWatch, signal: AbortSignal): Response {
+  let stop = () => {};
+  const enc = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(ctl) {
+      let open = true;
+      const end = () => { if (!open) return; open = false; stop(); try { ctl.close(); } catch { /* closed */ } };
+      stop = tab.watch((jpeg) => {
+        if (!open || (ctl.desiredSize ?? 1) <= 0) return;
+        ctl.enqueue(enc.encode(`--frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${jpeg.length}\r\n\r\n`));
+        ctl.enqueue(jpeg); ctl.enqueue(enc.encode("\r\n"));
+      }, end);
+      signal.addEventListener("abort", end, { once: true });
+    },
+    cancel() { stop(); },
+  }, { highWaterMark: 6 });
+  return new Response(body, { headers: { "content-type": "multipart/x-mixed-replace; boundary=frame", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+}
+
+// ---- stopped agents: kept in a file, so a stop holds after a restart of agentnet until the owner allows the agent again ----
+const stoppedFile = () => join(browsersDir(), ".stopped.json");
+/** Keys `<agent> <browser>`; `*` for every browser. */
+export function loadStopped(): Set<string> {
+  try { const j: unknown = JSON.parse(readFileSync(stoppedFile(), "utf8")); return new Set(Array.isArray(j) ? j.filter((x): x is string => typeof x === "string") : []); } catch { return new Set(); }
+}
+export function saveStopped(keys: Set<string>): void {
+  mkdirSync(browsersDir(), { recursive: true, mode: 0o700 });
+  const f = stoppedFile(), tmp = f + ".tmp";
+  writeFileSync(tmp, JSON.stringify([...keys].sort()) + "\n", { mode: 0o600 }); chmodSync(tmp, 0o600);
+  renameSync(tmp, f);
+}
+
+/** What the owner's routes need of the gate (gate.ts gives it). The last gate made is the one that answers. */
+export interface GateControl {
+  stopAgent(agent: string, browser?: string): void;
+  allowAgent(agent: string, browser?: string): void;
+  stopped(browser: string): string[];
+  forget(browser: string): void;
+}
+let control: GateControl | null = null;
+export function useGateControl(c: GateControl | null, only?: GateControl): void { if (c || control === only) control = c; }
+export const gateControl = (): GateControl | null => control;

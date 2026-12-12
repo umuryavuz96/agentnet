@@ -3199,6 +3199,68 @@ paths:
           description: An agent token
         "409":
           description: No sign-in is open in this browser
+  /v1/panel/browsers/{name}/tabs:
+    get:
+      summary: panel the agents' tabs of this browser (agent, address with no query, held, watchers, last steps) and the stopped agents; owner only
+      responses:
+        "200":
+          description: "{tabs: TabView[], stopped: string[]} (src/net/browser/watch.ts)"
+        "403":
+          description: An agent token, also the director's
+        "404":
+          description: No such browser
+  /v1/panel/browsers/{name}/tabs/{tab}/picture:
+    get:
+      summary: panel the live picture of an agent's tab, multipart/x-mixed-replace JPEG parts for an img; frames only while it is open; owner only
+      responses:
+        "200":
+          description: multipart/x-mixed-replace; boundary=frame
+        "403":
+          description: An agent token, also the director's
+        "404":
+          description: No such tab
+  /v1/panel/browsers/{name}/tabs/{tab}/take:
+    post:
+      summary: panel take over an agent's tab; its calls in the tab wait; owner only
+      responses:
+        "200":
+          description: "{tab: TabView}, held owner"
+        "404":
+          description: No such tab
+  /v1/panel/browsers/{name}/tabs/{tab}/hand-back:
+    post:
+      summary: panel give the tab back to the agent; its waiting calls go on; owner only
+      responses:
+        "200":
+          description: "{tab: TabView}, held agent"
+        "404":
+          description: No such tab
+  /v1/panel/browsers/{name}/tabs/{tab}/input:
+    post:
+      summary: "panel the owner's clicks and keys while the owner holds the tab: {events} of mouse (x, y from 0 to 1), key or text; owner only"
+      responses:
+        "204":
+          description: Sent to the page
+        "409":
+          description: The agent holds the tab
+        "422":
+          description: Not a list of 1 to 100 events
+  /v1/panel/browsers/{name}/agents/{agent}/stop:
+    post:
+      summary: panel end the agent's access to this browser at once; it holds after a restart until allow; owner only
+      responses:
+        "200":
+          description: "{stopped: string[]}"
+        "404":
+          description: No such browser
+  /v1/panel/browsers/{name}/agents/{agent}/allow:
+    post:
+      summary: panel the agent may use this browser again; owner only
+      responses:
+        "200":
+          description: "{stopped: string[]}"
+        "404":
+          description: No such browser
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address

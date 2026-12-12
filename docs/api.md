@@ -190,6 +190,51 @@ folder and of an empty one end alike, agentnet cannot tell: Done counts as the a
 elsewhere when signed in than in an empty folder), `sites` (the agents' hosts), `asks` and `refused` (address patterns: host and path,
 `*` at the end matches the rest). An entry with only a `browser` field and no `url` is a site with no API.
 
+### Watch, take over, stop
+
+The owner sees each agent's tab live, can take it over and give it back, and can stop an agent. Code: `src/net/browser/watch.ts` and
+the gate (`gate.ts`). Every route is owner only: an agent's token gets 403, also the director's. No agent sees another agent's tab.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/browsers/{name}/tabs` | `{tabs, stopped}`. A tab: `id`, `agent` (its name), `address` (scheme, host and path, never a query), `held` (`agent` or `owner`), `watchers` (open pictures), `steps` (see below). `stopped`: the agents stopped in this browser. An asleep browser has no tabs |
+| `GET /v1/panel/browsers/{name}/tabs/{tab}/picture` | The live picture: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per frame, so an `<img src>` shows it. It ends when the tab closes, the agent is stopped or the browser sleeps. 404 for an unknown tab |
+| `POST /v1/panel/browsers/{name}/tabs/{tab}/take` | Take over: `{tab}` with `held: owner`. The agent's calls in this tab wait |
+| `POST /v1/panel/browsers/{name}/tabs/{tab}/input {events}` | The owner's clicks and keys, only while the owner holds the tab: 204. 409 when the agent holds it. At most 100 events. An event: `{kind: "mouse", action: "down" \| "up" \| "move" \| "wheel", x, y, button?, clicks?, dx?, dy?}` with `x` and `y` from 0 to 1 of the picture; `{kind: "key", action: "down" \| "up", key, code?, text?}`; `{kind: "text", text}` |
+| `POST /v1/panel/browsers/{name}/tabs/{tab}/hand-back` | `{tab}` with `held: agent`. The waiting calls go on, in their order |
+| `POST /v1/panel/browsers/{name}/agents/{agent}/stop` | Ends the agent's access to this browser at once: its line closes, its tabs close, its pictures end. It gets no new line, also after a restart of agentnet, until `allow`. `{stopped}` |
+| `POST /v1/panel/browsers/{name}/agents/{agent}/allow` | The agent may use this browser again. `{stopped}` |
+
+**Pictures:** they come from the browser itself (Chrome's screencast), never from the screen: agentnet needs no screen recording right.
+Chrome makes a frame only when the page changes, and only while at least one picture is open: nobody watches, no pictures are made. No
+picture is written to disk or to a log. The picture moves while the agent's window is behind other windows. A minimised window paints
+nothing: when the screencast is still for 1 s, agentnet asks the tab for one picture each second and sends it only when it changed.
+
+**Cost, measured** (`WATCH_COST=1 bun test src/net/browser/watch.test.ts`, a Mac, a page that changes every 60 ms, the worst case): one
+minute not watched used 4.5 s of processor time (Chrome's processes and agentnet together); one minute watched used 12.6 s, so watching
+adds 8.1 s a minute, about 14 % of one core. It sent 1003 frames, 9.8 MB a minute. A page that does not change sends no frame.
+
+**Last steps:** `steps` holds the last 50 steps of the tab, oldest first: `{at, did, address}`. `did` is `opened`, `clicked`, `typed`,
+`pressed` or `scrolled`; `address` is where the tab was (scheme, host, path). They come from the agent's calls only: never what it typed,
+never the page's text, never the owner's input. They live in memory and end with the tab.
+
+**Take over:** while the owner holds the tab, each call of the agent in it waits; after 60 s it ends with the error "agentnet: the owner has
+control of this tab now. Try again later." After `hand-back` the waiting calls go on. Meanwhile the agent gets no picture, no page text, no
+console line, no binding call and no network event of the tab; it still hears that frames load and close, with addresses cut to scheme,
+host and path. What the owner types goes to the page only: not to the agent, not to an event, not to a log. The sites of the agent's list
+still hold: a page outside it stops. When no picture of the tab is open for 2 minutes, the owner's page is gone: the tab goes back to the
+agent by itself, so the agent never waits for ever.
+
+**Take over is no safe place for a password.** A script that the agent put in the page before (a script on each new document, a binding, a
+worker) can still listen to the keys and keep them in the page, or send them to a site of the agent's list. After `hand-back` the agent can
+read the page again, with all that the owner typed into it. A password belongs in the sign-in window, never in take over.
+
+**Stop:** the list of stopped agents is kept in `$AGENTNET_HOME/browsers/.stopped.json` (0600). `DELETE /v1/panel/browsers/{name}` clears
+the browser's part of it.
+
+**Stream:** with the topic `browsers` on, the panel stream also sends the frame `tab` (`{browser, tab}`) when a tab opens, lands, gets a
+step, changes hands or closes (`tab.closed: true`).
+
 ## Paging (tool answers)
 
 No MCP tool answer may flood an agent's context. The plugin asks the service for `compact=1`; the service then answers a page, newest first, with `total` (all matches, before the cursor) and `next_cursor` (null on the last page; pass it back as `cursor`). Without `compact` every route answers as before (whole snapshots, no paging), so scripts and the web app are unchanged: the web app reads `/v1/panel/*`, not these routes. Long text in a compact answer is cut and ends `…[+N chars]`.
