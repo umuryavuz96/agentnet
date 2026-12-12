@@ -7,8 +7,8 @@
 // Usage: bun scripts/evals/decide.ts [--apply] [--home DIR] [--brains DIR]
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
-import { brainsDir } from "../../src/net/brains";
+import { basename, dirname, join } from "node:path";
+import { userBrains } from "../../src/net/brains";
 import { compare, TASKS_NEEDED, type Compared, type Effect, type EvalRun } from "../../src/net/evals";
 import { brainLessons, hashOf, LESSON_LINE, lessonsFile, openResults, type Lesson, type Task } from "./run";
 
@@ -29,13 +29,13 @@ function verdictOf(c: Compared | null, hard: number, kept: number, tried: number
 }
 
 /** One decision per candidate lesson, from the current exam: ready tasks of the brain, at their current exam version. */
-export function decide(home: string, brains: string): Decision[] {
+export function decide(home: string, brains?: string): Decision[] {
   const db = openResults(home);
   // only runs with a time cap and a quality score: older rows cannot be compared on the three numbers
   const rows = db.query("SELECT * FROM eval_runs WHERE finished IS NOT NULL ORDER BY id").all() as Row[];
   db.close();
-  return readdirSync(brains).filter((f) => /^[a-z0-9][a-z0-9-]*\.md$/.test(f)).sort().flatMap((file) => {
-    const brain = file.slice(0, -3), raw = readFileSync(join(brains, file), "utf8"), lessons = brainLessons(raw);
+  return userBrains(brains).flatMap(({ name: brain, file }) => {
+    const raw = readFileSync(file, "utf8"), lessons = brainLessons(raw);
     const front = /^---\n([\s\S]*?)\n---/.exec(raw)?.[1];
     const declared = front ? ((Bun.YAML.parse(front) as { lessons?: unknown[] } | null)?.lessons?.length ?? 0) : 0;
     if (declared !== lessons.length) throw new Error(`${file}: ${declared} lessons declared, ${lessons.length} readable: each lesson must be one line of JSON starting with "id"`);
@@ -67,19 +67,20 @@ export const table = (ds: Decision[]) => ["brain\tlesson\tarm\ttasks\ttime effec
   ...ds.map((d) => [d.brain, d.id, d.arm, d.compared?.tasks.length ?? 0, ratio(d.compared?.time), ratio(d.compared?.cost), points(d.compared?.quality), points(d.compared?.pass), d.verdict, d.why].join("\t"))].join("\n");
 
 /** Writes keep and remove, and marks the first "one more batch" with the last run judged. Returns one commit hash per brain changed. */
-export function apply(brains: string, ds: Decision[]): string[] {
+export function apply(brains: string | undefined, ds: Decision[]): string[] {
   const changes = ds.filter((d) => d.verdict === "keep" || d.verdict === "remove" || (d.verdict === "one more batch" && d.tried === undefined));
   const names = [...new Set(changes.map((d) => d.brain))];
   if (!names.length) return [];
-  const git = (...a: string[]) => {
-    const p = Bun.spawnSync(["git", "-C", brains, ...a]);
+  const files = userBrains(brains).filter((b) => names.includes(b.name));
+  const git = (file: string, ...a: string[]) => {
+    const p = Bun.spawnSync(["git", "-C", dirname(file), ...a]);
     if (p.exitCode !== 0) throw new Error(`git ${a[0]}: ${p.stderr.toString().trim()}`);
     return p.stdout.toString().trim();
   };
-  const dirty = git("status", "--porcelain", "--", ...names.map((n) => `${n}.md`));
+  const dirty = files.map((b) => git(b.file, "status", "--porcelain", "--", b.file)).filter(Boolean).join("\n");
   if (dirty) throw new Error(`uncommitted changes in the brains repo, commit or restore them first:\n${dirty}`);
-  return names.map((brain) => {
-    const file = join(brains, `${brain}.md`), raw = readFileSync(file, "utf8");
+  return files.map(({ name: brain, file }) => {
+    const raw = readFileSync(file, "utf8");
     const end = raw.indexOf("\n---", 4) + 1; // lessons live in the frontmatter only; the body is never touched
     let front = raw.slice(0, end).replace(new RegExp(`${LESSON_LINE.source}\\n`, "gm"), (line, json: string) => {
       const { tried, ...l } = JSON.parse(json) as Lesson, d = changes.find((x) => x.brain === brain && x.id === l.id);
@@ -90,18 +91,18 @@ export function apply(brains: string, ds: Decision[]): string[] {
     if (!brainLessons(`${front}---`).length) front = front.replace(/^lessons:\n/m, "");
     writeFileSync(file, front + raw.slice(end));
     const mine = ds.filter((d) => d.brain === brain);
-    git("commit", "-q", "-m", `brain(${brain}): lesson verdicts from the exam, runs up to #${Math.max(...mine.map((d) => d.upTo))}\n\n${table(mine)}`, "--", `${brain}.md`);
-    return git("rev-parse", "--short", "HEAD");
+    git(file, "commit", "-q", "-m", `brain(${brain}): lesson verdicts from the exam, runs up to #${Math.max(...mine.map((d) => d.upTo))}\n\n${table(mine)}`, "--", file);
+    return git(file, "rev-parse", "--short", "HEAD");
   });
 }
 
 if (import.meta.main) {
   const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
-  const home = arg("--home") ?? process.env.AGENTNET_HOME ?? join(homedir(), ".local", "share", "agentnet"), brains = arg("--brains") ?? brainsDir();
+  const home = arg("--home") ?? process.env.AGENTNET_HOME ?? join(homedir(), ".local", "share", "agentnet"), brains = arg("--brains") ?? undefined, where = brains ?? "your brains";
   const ds = decide(home, brains);
   console.log(table(ds));
   if (process.argv.includes("--apply") && !process.argv.includes("--dry-run")) {
     const commits = apply(brains, ds);
-    console.log(commits.length ? `applied to ${brains}: commits ${commits.join(" ")}` : `nothing to change in ${brains}`);
-  } else console.log(`dry run: nothing written in ${brains} (--apply writes)`);
+    console.log(commits.length ? `applied to ${where}: commits ${commits.join(" ")}` : `nothing to change in ${where}`);
+  } else console.log(`dry run: nothing written in ${where} (--apply writes)`);
 }

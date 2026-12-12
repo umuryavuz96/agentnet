@@ -1,0 +1,108 @@
+// What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
+// Two kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
+// names wants one. A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
+import { readDef } from "./agentEnv";
+import { configDirOf, usesOwnDir } from "./agent-config";
+import { tailLines } from "./bgjobs";
+import { authCheckOff, authCommand, withConfigEnv } from "./director";
+import { polledLately } from "./liveness";
+import { loadedOf, type Report } from "./loaded";
+import { isDirector } from "./roles";
+import type { AgentRow } from "./routes";
+import { checkSignIn, refreshSignIn, signInDue, WATCH_MS, type SignIn } from "./signin";
+import { emit, flush, get, live, type Need } from "./store";
+import { db } from "../core/db";
+import { held } from "../core/slowLog";
+
+type Row = Pick<AgentRow, "id" | "name"> & { account?: string | null; env_def?: string | null };
+const rowOf = (id: string) => db().query("SELECT * FROM agents WHERE id = ?").get(id) as AgentRow | null;
+/** What Claude Code calls a refused sign-in when it ends a turn (StopFailure). */
+const REFUSED = "authentication_failed";
+/** What a person does about a need, and where. */
+type Todo = Pick<Need, "action" | "button">;
+const MCP_TODO: Todo = { action: "Open the agent's terminal, run /mcp and sign in to this server.", button: "open-terminal" };
+const WHY = { none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work." };
+
+/** Open a need (`todo`) or clear it (null). Says nothing when it is so already. */
+export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string }) | null, by: Need["by"] = "check") {
+  const has = get(id)?.needs?.some((x) => x.kind === kind && x.what === what) ?? false;
+  if (has === !!todo) return;
+  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
+}
+
+// ---------- the Claude sign-in ----------
+/** How this agent signs in: `what` (the account, or the agent when it signs in by itself), what a person does about it, and where it is asked. */
+function signInOf(a: Row): { what: string; todo: Todo; file: string | null; command: string; shared: string } {
+  const env = a.env_def ? JSON.parse(a.env_def) as { def: string; dir?: string } : null; let account: string | null = a.account ?? DEFAULT_ACCOUNT, seat = false;
+  if (env) try { const d = readDef(env.def); account = d.account === "own" ? null : d.account; seat = d.chrome; } catch { /* the start says what is wrong with it */ }
+  const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountFile(account) : null, token = !!env && !!account && !seat;
+  const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.file) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `CLAUDE_CONFIG_DIR='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
+  return {
+    what: token || acc ? account! : env ? a.name : "claude", file: acc?.file ?? null, command, shared: acc?.file ?? command,
+    todo: token || acc ? { action: "Run `claude setup-token`, save the token for this account, then start the agent again.", button: "save-token" } : env ? { action: "Open the agent's terminal and run /login.", button: "open-terminal" } : { action: "Run `claude auth login` in a terminal on this machine.", button: null },
+  };
+}
+const claudeNeeds = (id: string) => (get(id)?.needs ?? []).filter((x) => x.kind === "claude-sign-in");
+const signedIn = (id: string, only: (x: Need) => boolean = () => true) => { for (const x of claudeNeeds(id).filter(only)) setNeed(id, x.kind, x.what, null); };
+
+/** Its start was refused for the sign-in. */
+export function noSignIn(a: Row) { const s = signInOf(a); setNeed(a.id, "claude-sign-in", s.what, { ...s.todo, why: WHY.none }); }
+/** Its start has a sign-in: what an earlier refused start said is over. What a turn showed stays until a newer token or a good turn. */
+export const hasSignIn = (a: Row) => signedIn(a.id, (x) => x.by === "check");
+/** A turn ended: `error` is Claude Code's word for the failure, null for an answer. */
+export function turnOver(id: string, error: string | null) {
+  if (error === null) signedIn(id); else if (error === REFUSED) { const a = rowOf(id); if (a) { const s = signInOf(a); setNeed(id, "claude-sign-in", s.what, { ...s.todo, why: WHY.refused }, "turn"); } }
+}
+/** A new process said hello. A token that was saved after the refusal gets a new chance; the next turn says whether it works. */
+export function restarted(id: string) {
+  const open = claudeNeeds(id); if (!open.length) return;
+  const a = rowOf(id), f = a && signInOf(a).file; let saved = 0; try { if (f) saved = statSync(f).mtimeMs; } catch { /* gone */ }
+  signedIn(id, (x) => saved > x.at);
+}
+
+/** With a refused sign-in Claude Code also refuses its plugins the network, so such an agent cannot say it. What its own session file says last: the error of that answer. */
+function lastError(dir: string, since: number): string | null {
+  let file = "", at = since;
+  try { for (const n of readdirSync(join(dir, "projects"), { recursive: true }) as string[]) if (n.endsWith(".jsonl")) { const f = join(dir, "projects", n), m = statSync(f).mtimeMs; if (m >= at) { file = f; at = m; } } } catch { /* no session yet */ }
+  for (const l of file ? tailLines(file, 2000, 512_000).reverse() : []) try { const j = JSON.parse(l) as { type?: string; error?: string }; if (j.type === "assistant") return j.error ?? null; } catch { /* cut */ }
+  return null;
+}
+function silentRefusals() {
+  for (const a of db().query("SELECT * FROM agents WHERE archived_at IS NULL AND env_def IS NOT NULL").all() as AgentRow[]) {
+    const s = get(a.id), dir = (JSON.parse(a.env_def!) as { dir?: string }).dir;
+    if (s && dir && !s.asleepAt && s.life !== "gone" && !polledLately(a.id) && lastError(dir, s.spawnedAt) === REFUSED) turnOver(a.id, REFUSED);
+  }
+}
+
+/** Ask Claude Code about each sign-in that is due: one question for all agents that share one, and its answer on each of them. */
+export async function checkSignIns(ask: (command: string) => Promise<SignIn> = checkSignIn, now = Date.now()): Promise<void> {
+  silentRefusals();
+  const groups = new Map<string, { command: string; agents: AgentRow[] }>();
+  const asks = (db().query("SELECT id FROM agents WHERE archived_at IS NULL").all() as { id: string }[]).map((r) => r.id).filter((id) => claudeNeeds(id).length); // one that could not start waits here
+  for (const id of new Set([...live().filter((s) => !s.asleepAt).map((s) => s.id), ...asks])) {
+    const a = rowOf(id); if (!a) continue;
+    const { command, shared } = signInOf(a), g = groups.get(shared) ?? groups.set(shared, { command, agents: [] }).get(shared)!; g.agents.push(a);
+  }
+  for (const [key, g] of groups) {
+    if (!signInDue(key, now)) continue;
+    const { signedIn: yes } = await refreshSignIn(() => ask(g.command), () => now, key);
+    for (const a of g.agents) if (yes === false) noSignIn(a); else if (yes) hasSignIn(a);
+  }
+}
+let timer: ReturnType<typeof setInterval> | null = null;
+export function startNeedsWatch() {
+  if (timer || authCheckOff()) return;
+  timer = setInterval(() => { void held("tick needs", () => checkSignIns()).catch(() => { /* next tick */ }); }, WATCH_MS); timer.unref?.();
+}
+
+// ---------- MCP servers ----------
+/** The agent's plugin said how its servers stand. Only a server that its setup or its repo names counts: any other is not its work. */
+export function serversSaid(id: string, report: Report | undefined) {
+  const a = rowOf(id); if (!a || !report?.servers) return;
+  const want = new Set(report.servers.some((s) => s.state === "needs-auth") ? loadedOf(a.name, a.project ?? "", report).rows.filter((r) => r.kind === "server" && r.defined && r.state === "needs-auth").map((r) => r.name) : []);
+  for (const x of get(id)?.needs ?? []) if (x.kind === "mcp-sign-in" && !want.has(x.what)) setNeed(id, x.kind, x.what, null);
+  for (const name of want) setNeed(id, "mcp-sign-in", name, { ...MCP_TODO, why: WHY.mcp });
+}

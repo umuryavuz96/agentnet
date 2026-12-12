@@ -16,7 +16,7 @@ export function launchArgs(b: Json): string[] {
   const flags: [string, string | undefined][] = [["--role", s(b.name) ? s(b.role) : undefined], ["--project", s(b.project)], ["--model", s(b.model)], ["--unlike", s(b.unlike)], ["--risk", n(b.risk)], ["--need", s(b.need)], ["--ask", s(b.ask)],
     ["--job", s(b.job)], ["--goal", s(b.goal)], ["--boss", s(b.boss)], ["--brief", s(b.brief)], ["--max-steps", n(b.max_steps)], ["--team", s(b.team)], ["--permission-mode", s(b.permissionMode)],
     ["--goal-id", s(b.goal_id) ?? (n(b.goal_id) ? `G${n(b.goal_id)}` : undefined)], ["--lead-type", s(b.lead_type)], ["--product", s(b.product)], ["--copy-of", s(b.copy_of)],
-    ["--edits-code", typeof b.edits_code === "boolean" ? (b.edits_code ? "yes" : "no") : undefined]]; // the lead layer fields (lead-layer spec 3.3, 3.4)
+    ["--add-mcp", s(b.add_mcp)], ["--add-skill", s(b.add_skill)], ["--shared", s(b.shared)], ["--edits-code", typeof b.edits_code === "boolean" ? (b.edits_code ? "yes" : "no") : undefined]]; // the lead layer fields (lead-layer spec 3.3, 3.4)
   return [name, "--no-wait", ...flags.flatMap(([f, v]) => (v ? [f, v] : [])), ...(b.lead === true ? ["--lead"] : []), ...(b.orphan === true ? ["--orphan"] : [])];
 }
 export interface LaunchResult { ok: boolean; output: string }

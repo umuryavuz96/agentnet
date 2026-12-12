@@ -76,7 +76,7 @@ export function preAnswerProject(dir: string, o: { enable?: string[]; file?: str
       e.hasTrustDialogAccepted = true;
       const on = Array.isArray(e.enabledMcpjsonServers) ? (e.enabledMcpjsonServers as unknown[]).filter((x): x is string => typeof x === "string") : [];
       const off = Array.isArray(e.disabledMcpjsonServers) ? (e.disabledMcpjsonServers as unknown[]).filter((x): x is string => typeof x === "string") : [];
-      for (const n of servers) if (!on.includes(n) && !off.includes(n)) (enable.has(n) || enable.has("*") ? (on.push(n), enabled.push(n)) : (off.push(n), disabled.push(n)));
+      for (const n of servers) if (!on.includes(n) && !off.includes(n)) (enable.has(n) ? (on.push(n), enabled.push(n)) : (off.push(n), disabled.push(n)));
       if (servers.length || Array.isArray(e.enabledMcpjsonServers)) e.enabledMcpjsonServers = on;
       if (servers.length || Array.isArray(e.disabledMcpjsonServers)) e.disabledMcpjsonServers = off;
       if (JSON.stringify(e) !== before) changed.push(d);

@@ -867,6 +867,18 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/agents/{name}/loaded:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: panel agents {name} loaded (what the agent has loaded, where each thing comes from, and its folders)
+      responses:
+        "200":
+          description: OK
   /v1/panel/agents/{name}/answer:
     parameters:
       - name: name

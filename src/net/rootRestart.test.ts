@@ -206,6 +206,21 @@ describe("restartRoot", () => {
   });
 });
 
+describe("restartRoot with a setup of its own (config/director.json def)", () => {
+  const given = (w: ReturnType<typeof world>) => readFileSync(/sh '([^']+)'/.exec(w.started!.join(" "))![1]!, "utf8");
+  const setup = { dir: "/homes/root/config", args: ["--new=1"], last: ["--old=1"], env: { HOME: "/h", CLAUDE_CONFIG_DIR: "/homes/root/config" }, work: "/homes/root/work", missing: [] };
+  test("the new folder, flags and only the named variables; the rest of its command stays", async () => {
+    const w = world({ writes: "# h\n" }), proc = () => ({ argv: ["claude", "--old=1", "--model", "fable"], env: { AGENTNET_AGENT: "root", OTHER_KEY: "no" } });
+    const r = rr.restartRoot("root", { ...w.deps, proc, setup: () => setup }); if (!r.ok) throw new Error(r.detail); expect((await r.done).state).toBe("done");
+    expect(w.started![w.started!.indexOf("-c") + 1]).toBe("/homes/root/work"); const s = given(w);
+    expect(s).toContain(`'claude' '--new=1' '${rr.handoffPrompt(r.handoff)}' '--model' 'fable'`); expect(s).toContain("CLAUDE_CONFIG_DIR='/homes/root/config'"); expect(s).not.toContain("OTHER_KEY"); expect(s).not.toContain("--old=1");
+  });
+  test("a setup that cannot be used stops nothing", async () => {
+    const w = world({ writes: "# h\n" }), r = rr.restartRoot("root", { ...w.deps, setup: () => { throw new Error("missing: skill tdd"); } }); if (!r.ok) throw new Error(r.detail);
+    expect(await r.done).toMatchObject({ state: "failed", detail: expect.stringContaining("skill tdd") }); expect(w.log).not.toContain("kill-session");
+  });
+});
+
 describe("restartRoot into a folder the director never ran in (the move to its own folder)", () => {
   test("trusts the new folder in the config dir of the old process, and lets the pane watcher answer for it", async () => {
     const cfg = mkdtempSync(join(tmpdir(), "rr-trust-")), fresh = join(cfg, "never-trusted");

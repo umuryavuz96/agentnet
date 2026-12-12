@@ -27,13 +27,15 @@ export const channelEnv = (c: Channel): Record<string, string> => ({ [`${prefix(
 /** What an env file may never set for the agent: a token or a folder of another bot there would win over its own. */
 export const channelVars = (spec: string): string[] => spec === NO_CHANNEL ? [] : [tokenVar(spec), `${prefix(spec)}_STATE_DIR`];
 
+/** The variables an env file sets, as the shell reads it. agentnet's own names are never taken from it. */
+export function readEnvFile(file: string, env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const r = Bun.spawnSync(["/bin/bash", "-c", 'set -a; . "$1" >/dev/null; /usr/bin/env -0', "env-file", file], { env: { HOME: env.HOME ?? "", PATH: env.PATH ?? "" }, stderr: "ignore" });
+  return Object.fromEntries(new TextDecoder().decode(r.stdout).split("\0").flatMap((line) => { const i = line.indexOf("="), k = line.slice(0, i); return i > 0 && !/^(AGENTNET_.*|PWD|OLDPWD|SHLVL|_)$/.test(k) ? [[k, line.slice(i + 1)]] : []; }));
+}
+
 /** What the agent starts with now: its env file is read again at every start (as the launcher does: the shell reads it), minus what is the channel's own. */
 export function withChannelEnv(c: Channel, env: Record<string, string>): Record<string, string> {
-  const out = { ...env };
-  if (c.env_file) {
-    const r = Bun.spawnSync(["/bin/bash", "-c", 'set -a; . "$1" >/dev/null; env -0', "env-file", c.env_file], { env: { HOME: env.HOME ?? "", PATH: env.PATH ?? "" }, stderr: "ignore" });
-    for (const line of new TextDecoder().decode(r.stdout).split("\0")) { const i = line.indexOf("="), k = line.slice(0, i); if (i > 0 && !/^(AGENTNET_.*|PWD|OLDPWD|SHLVL|_)$/.test(k)) out[k] = line.slice(i + 1); }
-  }
+  const out = { ...env, ...(c.env_file ? readEnvFile(c.env_file, env) : {}) };
   for (const k of channelVars(c.spec)) delete out[k];
   return { ...out, ...channelEnv(c) };
 }

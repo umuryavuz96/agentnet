@@ -204,6 +204,8 @@ describe("outbox", () => {
     expect((await waiting).body.mcp).toEqual({ set: [] });
     expect(Date.now() - t0).toBeLessThan(2000);
     expect((await call("backend-1", "POST", "/mcp", { servers: [{ name: "probe", status: "connected", on: true }] })).status).toBe(204);
+    await call("backend-1", "POST", "/mcp", { loaded: { servers: [{ name: "probe", scope: "user", state: "connected" }] } });
+    expect(mc.loadedReport("backend-1", id)).toEqual({ at: expect.any(Number), report: { servers: [{ name: "probe", scope: "user", state: "connected" }] } }); // the list of what it has loaded (loaded.ts)
     expect(mc.mcpSwitch("backend-1", id, "probe", false)).toBe(true);
     expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.mcp).toEqual({ set: [{ server: "probe", on: false }] });
     expect(rt.agentPath("/api/v1/agentnet/mcp")).toBe(true); expect(rt.agentPath("/api/v1/agentnet/agents/backend-1/mcp")).toBe(false);
