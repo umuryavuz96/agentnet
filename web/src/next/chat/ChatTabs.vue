@@ -7,6 +7,7 @@ import Icon from "../../ui/Icon.vue";
 import Menu from "../ui/Menu.vue";
 import type { MenuItem } from "../ui/menu";
 import { agentHue } from "../../components/chat/agentHue";
+import { ctxLabel, ctxView } from "../../ctx";
 import { net } from "../../net";
 import HeaderRound from "./HeaderRound.vue";
 import Globe from "../pagekit/Globe.vue";
@@ -21,8 +22,8 @@ const emit = defineEmits<{ back: []; show: [name: string]; close: [name: string]
 const list = computed(() => props.tabs.map((name) => {
   const row = rowOf(net.agents, name), state = stateWord(row, net.now, chatActivity[name], chatSending[name] ?? null);
   const asks = Object.values(net.checks).filter((c) => c.agent === name && c.state === "pending").length;
-  const pct = Math.min(100, Math.max(0, row?.context?.pct ?? 0));
-  return { name, state, asks: askLabel(asks), pct, ctx: row?.context ? `Context ${Math.round(pct)}%` : "Context unknown", hue: `hsl(${agentHue(name)} var(--an-hue-s) var(--an-hue-l))` };
+  const ctx = ctxView(row), pct = Math.min(100, Math.max(0, ctx?.pct ?? 0));
+  return { name, state, asks: askLabel(asks), pct, ctx: ctxLabel(ctx), hue: `hsl(${agentHue(name)} var(--an-hue-s) var(--an-hue-l))` };
 }));
 
 const plus = ref<HTMLElement | null>(null), adding = ref(false);

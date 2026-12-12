@@ -10,7 +10,10 @@
 :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:is(.pri,.primary){background:var(--ink);color:var(--bg)}
 :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:is(.danger,.danger-ghost){background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
 :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:is(.danger,.danger-ghost):hover:not(:disabled){background:color-mix(in srgb,var(--bad) 20%,transparent)}
-:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn.solid-danger{background:var(--bad);color:#fff}
+/* a filled button keeps its fill on hover: the 14 % of a plain button leaves its text unreadable */
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn.solid-danger{background:var(--bad-fill);color:#fff}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn:is(.pri,.primary):hover:not(:disabled){background:color-mix(in srgb,var(--ink) 88%,var(--bg))}
+:is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) .btn.solid-danger:hover:not(:disabled){background:color-mix(in srgb,var(--bad-fill) 90%,#000)}
 :is(.anv,.ap:where(.side-panel),.tp:where(.side-panel),.tf,.ds,.cs:where([role="dialog"]),.hs,.mv,.tt-in) :is(.btn,.seg button):active:not(:disabled){transform:scale(.97)}
 
 /* the new team sheet's own two buttons are the same buttons; its picked chip is a choice (blue) */

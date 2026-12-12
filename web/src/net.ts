@@ -38,6 +38,7 @@ export interface Ask { id: number; from: string; subject: string; at: number; cl
 /** One live agent: the service's `Snapshot` fold (server/agentnet/store.ts) plus the precomputed `doing` (stream.ts). */
 export interface AgentRow {
   id: string; name: string; /** Roles from the service row (src/net/roles.ts): never decide by a name. */ director?: boolean; protected?: boolean; /** Where it runs (src/net/paneOf.ts). */ origin?: "spawned" | "terminal" | "director"; job: string | null; boss: string | null; model: string | null; effort: string | null;
+  /** Is it there, and why not (src/net/presence.ts). */ presence?: import("../../src/net/presence").PresenceView;
   life: Life; lifeSince: number; state: Activity; stateSince: number;
   /** No turn is open and background work still runs: the service's words for it. `state` is then "working". */
   waitingOn?: string | null;
