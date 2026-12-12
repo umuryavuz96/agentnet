@@ -136,7 +136,8 @@ async function endAddress(cdp: Cdp, url: string, o: { ms?: number; hosts?: Set<s
       const { targetInfo } = await cdp.send("Target.getTargetInfo", { targetId }) as { targetInfo: { url: string } };
       const page = await cdp.send("Runtime.evaluate", { expression: "({ ready: document.readyState, at: location.href, status: performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0 })", returnByValue: true }, sessionId)
         .then((r) => (r.result as { value?: { ready: string; at: string; status: number } } | undefined)?.value, () => undefined); // a navigation ends the old page
-      const ready = page?.ready === "complete";
+      // A new tab shows its first empty document, complete, until the site's first answer comes: that is no end yet, however late it comes.
+      const ready = page?.ready === "complete" && page.at !== "about:blank";
       loaded = !!page && isWeb(page.at) && page.status < 400; // Chrome's own error page is at chrome-error:
       if (targetInfo.url !== last) { last = targetInfo.url; since = Date.now(); }
       else if (ready && isWeb(last) && Date.now() - since >= STILL_MS) break;
