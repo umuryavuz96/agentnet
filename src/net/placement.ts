@@ -83,6 +83,11 @@ export function nextName(role: string, pattern: string): string {
   const taken = new Set((db().query("SELECT name FROM agents WHERE archived_at IS NULL").all() as { name: string }[]).map((r) => r.name));
   for (let n = 1; ; n++) { const name = pattern.replace("{role}", role).replace("{n}", String(n)); if (!taken.has(name)) return name; }
 }
+/** The plan with a number that is free now: other starts of the role may have taken it while this one was planned. Call it with no await before createAgent. */
+export function freshName(p: Plan): Plan {
+  const name = nextName(p.role, placementConfig().naming), now = (n: string) => (n === p.name ? name : n); if (name === p.name) return p;
+  return { ...p, name, team: p.team && { ...p.team, lead: p.team.lead && now(p.team.lead), members: p.team.members.map(now) }, reasons: [...p.reasons, `name ${name}: ${p.name} was taken meanwhile`] };
+}
 
 /** No team is made or joined by project: a team always has a lead, and a project's agents have none to name. Every agent without an
  *  explicit team hangs from root. A lead-less team of old data is left as it is and no new agent joins it. */
