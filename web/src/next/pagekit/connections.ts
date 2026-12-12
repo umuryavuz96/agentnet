@@ -121,6 +121,12 @@ export function accountsOf(list: readonly ConnectionView[], services: readonly S
   return [...out.values()].sort((x, y) => x.label.localeCompare(y.label) || Number(x.browser !== MAIN) - Number(y.browser !== MAIN) || x.browser.localeCompare(y.browser));
 }
 
+/** Who gets the row's one Sign in button, and whether the browser gets its own link in its cell: when the tools and the browser both
+ *  need a sign-in, the tools keep the button and the browser cell shows its own way in, so neither part is left without one. */
+export function rowSignIns(tools: boolean, browser: boolean): { button: "tools" | "browser" | null; browserLink: boolean } {
+  return { button: tools ? "tools" : browser ? "browser" : null, browserLink: tools && browser };
+}
+
 /** The Browser cell. `again`: the owner can repair it with a new sign-in. */
 export function browserStatusOf(a: Account, computer: (v: SignInView) => string): Status & { again: boolean; add: boolean } {
   const r = a.signIn;

@@ -2,11 +2,13 @@
 // Connections: the owner signs in once per account, and agents use it (docs/api.md "Connections", "Browsers"). One row per account with
 // its Tools (an API sign-in) and its Browser (a service in agentnet's own browser) side by side, who uses it, and the ways to repair or
 // remove it. Data and live changes: next/pagekit/connectionsStore.ts; the model: connections.ts accountsOf; the sign-in: ConnectSheet.vue.
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import Logo from "../next/chat/Logos/Logo.vue";
 import ConnectSheet from "../next/pagekit/ConnectSheet.vue";
+import WhoSheet from "../next/pagekit/WhoSheet.vue";
+import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
-import { accountsOf, browserStatusOf, connectionFor, firstName, isThisComputer, MAIN, rightsText, sentence, statusOf, usedText, type Account, type Intent } from "../next/pagekit/connections";
+import { accountsOf, browserStatusOf, connectionFor, firstName, rowSignIns, isThisComputer, MAIN, rightsText, sentence, statusOf, usedText, type Account, type Intent } from "../next/pagekit/connections";
 import { conn, loadConnections, showConnections } from "../next/pagekit/connectionsStore";
 import { vMore } from "../next/pagekit/more";
 import Icon from "../ui/Icon.vue";
@@ -20,11 +22,24 @@ const accounts = computed(() => accountsOf(conn.list, conn.services, conn.browse
 // The window opens where agentnet runs: on this computer, or on another one that has its name.
 const computerOf = (v: { computer: string }) => (isThisComputer(location.hostname) ? "this computer" : v.computer);
 const web = (a: Account) => browserStatusOf(a, computerOf);
+const signIns = (a: Account) => rowSignIns(!!a.tools && !!statusOf(a.tools).signIn, web(a).again);
 const sheet = ref<Intent | null>(null);
 /** The first account is there, so the service can get another one. */
 const canAnother = (a: Account) => a.browser === MAIN && !a.typed && (a.hasBrowser || a.hasTools) && (!!a.tools || a.inBrowser);
 const browserAgain = (a: Account): Intent => ({ kind: "browser", browser: a.browser, service: a.service, typed: a.typed });
 const addTools = (a: Account): Intent => ({ kind: "add-tools", service: a.service, name: a.browser === MAIN ? firstName(a.service) : connectionFor(a.browser, a.service) });
+
+// Who uses each account: its Tools and its Browser, from the setups of the agent types (who.ts). Read again when an account changes.
+const used = reactive<Record<string, Choice[]>>({}), choosing = ref<Account | null>(null);
+async function loadUsed() {
+  for (const a of accounts.value) {
+    const q = whoQuery(a);
+    if (!q) { delete used[a.key]; continue; }
+    try { used[a.key] = (await api<WhoAnswer>(whoPath(q))).types; } catch { /* the row keeps what it showed */ }
+  }
+}
+watch(() => accounts.value.map((a) => `${a.key} ${a.tools?.name ?? ""} ${a.inBrowser}`).join(), loadUsed, { immediate: true });
+const chipsOf = (a: Account) => usedChips(used[a.key] ?? []).map((c) => ({ ...c, text: usedText(a.tools?.usedBy.find((u) => u.type === c.type) ?? { type: c.type, agents: 0 }) }));
 
 const asked = ref<{ a: Account; at: HTMLElement } | null>(null), removing = ref("");
 /** What goes when the owner removes an account: its tools' sign-in, and its browser or only its part of the shared browser. */
@@ -100,14 +115,16 @@ async function remove() {
             <span v-else-if="web(a).word" class="s">{{ web(a).word }}</span>
             <span v-if="web(a).note" class="s">{{ web(a).note }}</span>
             <button v-if="web(a).add" type="button" class="lnk" :disabled="removing === a.key" @click="sheet = browserAgain(a)"><Icon name="plus" :size="13" />Add the browser</button>
+            <button v-else-if="signIns(a).browserLink" type="button" class="lnk" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} in the browser`" @click="sheet = browserAgain(a)"><Icon name="app-window" :size="13" />Sign in to the browser</button>
           </div>
           <div class="used">
-            <span v-for="u in a.tools?.usedBy ?? []" :key="u.type" class="chip">{{ usedText(u) }}<Icon name="wrench" :size="11" /></span>
-            <span v-if="!a.tools?.usedBy.length" class="s">No agent yet</span>
+            <span v-for="c in chipsOf(a)" :key="c.type" class="chip" :title="[c.tools && 'tools', c.browser && 'browser'].filter(Boolean).join(' and ')">{{ c.text }}<Icon v-if="c.tools" name="wrench" :size="11" /><Icon v-if="c.browser" name="globe" :size="11" /></span>
+            <span v-if="!chipsOf(a).length" class="s">No agent yet</span>
+            <button v-if="whoQuery(a)" type="button" class="lnk" :disabled="removing === a.key" :aria-label="`Choose who uses ${a.label}${a.account ? ` ${a.account}` : ''}`" @click="choosing = a"><Icon :name="chipsOf(a).length ? 'users' : 'user-plus'" :size="13" />{{ chipsOf(a).length ? "Change" : "Choose agents" }}</button>
           </div>
           <div class="do">
-            <button v-if="a.tools && statusOf(a.tools).signIn" type="button" class="sx-b" :class="{ pri: statusOf(a.tools).tone }" :disabled="removing === a.key" :aria-label="`Sign in the tools of ${a.label} again`" @click="sheet = { kind: 'tools', name: a.tools.name }">Sign in</button>
-            <button v-else-if="web(a).again" type="button" class="sx-b" :class="{ pri: web(a).tone }" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} again`" @click="sheet = browserAgain(a)">Sign in again</button>
+            <button v-if="a.tools && signIns(a).button === 'tools'" type="button" class="sx-b" :class="{ pri: statusOf(a.tools).tone }" :disabled="removing === a.key" :aria-label="`Sign in the tools of ${a.label} again`" @click="sheet = { kind: 'tools', name: a.tools.name }">Sign in</button>
+            <button v-else-if="signIns(a).button === 'browser'" type="button" class="sx-b" :class="{ pri: web(a).tone }" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} again`" @click="sheet = browserAgain(a)">Sign in again</button>
             <button v-if="canAnother(a)" type="button" class="sx-b ic" :disabled="removing === a.key" :aria-label="`Add another ${a.label} account`" :title="`Add another ${a.label} account`" @click="sheet = { kind: 'another', service: a.service }"><Icon name="user-plus" :size="15" /></button>
             <button type="button" class="sx-b rm" :disabled="removing === a.key || a.signIn?.state === 'open' || a.signIn?.state === 'checking'" :aria-label="`Remove ${a.label}${a.account ? ` ${a.account}` : ''}`" @click="asked = { a, at: $event.currentTarget as HTMLElement }">{{ removing === a.key ? "Removing…" : "Remove" }}</button>
           </div>
@@ -116,6 +133,7 @@ async function remove() {
     </section>
 
     <ConnectSheet :open="!!sheet" :intent="sheet" @close="sheet = null" />
+    <WhoSheet :account="choosing" @close="choosing = null" @saved="loadUsed(); loadConnections()" />
     <Confirm :open="!!asked" :anchor="asked?.at" :title="`Remove ${asked ? asked.a.label + (asked.a.account ? ` (${asked.a.account})` : '') : ''}?`" :note="asked ? removeNote(asked.a) : ''" action="Remove" danger @yes="remove" @close="asked = null" />
   </div>
 </template>

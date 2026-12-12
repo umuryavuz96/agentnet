@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserStatusOf, nextName, sentence, windowLook } from "./connections";
+import { accountsOf, browserFor, browserStatusOf, nextName, rowSignIns, sentence, windowLook } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
@@ -70,4 +70,11 @@ test("a window that signed in the browser but gave no API consent says that the 
   const o = { tools: true, kept: false, typed: false };
   expect(windowLook(run({ state: "signed-in", connection: "post", onePress: false }), "Post", "", o).title).toBe("Post's browser is signed in.");
   expect(windowLook(run({ state: "signed-in", connection: "post", onePress: true }), "Post", "", o).title).toBe("Post is connected.");
+});
+
+test("a row whose tools and browser both need a sign-in gives each part its own way in", () => {
+  expect(rowSignIns(true, true)).toEqual({ button: "tools", browserLink: true });
+  expect(rowSignIns(true, false)).toEqual({ button: "tools", browserLink: false });
+  expect(rowSignIns(false, true)).toEqual({ button: "browser", browserLink: false });
+  expect(rowSignIns(false, false)).toEqual({ button: null, browserLink: false });
 });

@@ -43,6 +43,7 @@ const site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(q) {
   if (host !== "shop.test") return page(host, "You should not be here.");
   if (u.pathname === "/anim") return page("Anim", ANIM);
   if (u.pathname === "/found") return page("Found", "found");
+  if (u.pathname === "/form") return page("Form", `<form action=/found><input id=u name=u aria-label=Name><input id=p name=p type=password aria-label=Password><button id=go>Go</button></form>`);
   return page("Plain", "plain page");
 } });
 
@@ -222,6 +223,24 @@ test("the panel stream sends the frame tab when a tab opens, changes hands and c
   expect(agentGot).toEqual([]);
 });
 
+test("a slow reader ends with the last picture: a frame it had no room for waits and goes when it reads again", async () => {
+  let send: (jpeg: Uint8Array) => void = () => {};
+  const tab = { watch: (frame: (jpeg: Uint8Array) => void) => { send = frame; return () => {}; } } as unknown as Parameters<typeof v.pictureResponse>[0];
+  const ab = new AbortController(), res = v.pictureResponse(tab, ab.signal), reader = res.body!.getReader();
+  for (let i = 1; i <= 20; i++) send(new TextEncoder().encode(`picture ${i}`)); // the page moves, the reader reads nothing; then the page stands still
+  const dec = new TextDecoder(); let got = "";
+  for (;;) { // read all there is, until nothing comes for 200 ms
+    const r = await Promise.race([reader.read(), Bun.sleep(200).then(() => null)]);
+    if (!r || r.done) break;
+    got += dec.decode(r.value, { stream: true });
+  }
+  ab.abort();
+  const pictures = [...got.matchAll(/picture \d+/g)].map((m) => m[0]);
+  expect(pictures.at(-1)).toBe("picture 20");
+  expect(pictures.length).toBeLessThan(20); // and it still skips: a slow reader gets no pile of old pictures
+  expect(got.endsWith("picture 20\r\n--frame\r\n")).toBe(true);
+});
+
 // ======================= with a real Chrome =======================
 
 test.skipIf(!chrome)("the picture opens for the owner's login and a paired device the same way as other panel pictures; no token in the address", async () => {
@@ -261,6 +280,21 @@ test.skipIf(!chrome)("the picture comes only while the owner watches, moves, end
     expect(homeHas("/9j/")).toEqual([]); // no JPEG (base64) in agentnet's files: logs, database, browser.json
     c.close();
   } finally { off(); peek.release(); }
+}, T);
+
+test.skipIf(!chrome)("a still page's one picture ends with the next boundary: a browser shows a part only when that comes", async () => {
+  const c = await raw(two.token), t = await c.tab("http://shop.test/found");
+  const ctl = new AbortController(); let text = "";
+  try {
+    const r = await fetch(`${BASE}/v1/panel/browsers/watch/tabs/${t.targetId}/picture`, { headers: { authorization: `Bearer ${rootToken}` }, signal: ctl.signal });
+    const rd = r.body!.getReader(), dec = new TextDecoder("latin1");
+    void (async () => { try { for (;;) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); } } catch { /* aborted */ } })();
+    await until(() => /content-length: \d+/i.test(text), 8000, "a picture");
+    // a still page: wait until nothing more comes, then the last part on the wire must be closed already
+    for (let n = -1, k = 0; n !== text.length && k < 10; k++) { n = text.length; await Bun.sleep(1500); }
+    expect(text.startsWith("--frame\r\ncontent-type: image/jpeg\r\n")).toBe(true);
+    expect(text.endsWith("\r\n--frame\r\n")).toBe(true);
+  } finally { ctl.abort(); c.close(); }
 }, T);
 
 test.skipIf(!chrome)("the picture moves while the agent's window is minimised, and while it is behind another window", async () => {
@@ -337,6 +371,50 @@ test.skipIf(!chrome)("take over: the owner's clicks and keys reach the page only
   expect(homeHas(OWNER)).toEqual([]); // not in a log, not in the database
   p.close(); c.close();
 }, T);
+
+test.skipIf(!chrome)("take over: typing as a person types: capitals, signs, arrows, Backspace, Delete, select all, composed letters, Tab, paste, Enter submits", async () => {
+  const c = await raw(one.token), t = await c.tab("http://shop.test/form");
+  const box = await c.js(t.sessionId, "(()=>{const r=document.getElementById('u').getBoundingClientRect();return {x:(r.x+r.width/2)/innerWidth,y:(r.y+r.height/2)/innerHeight}})()");
+  const p = await picture(t.targetId);
+  expect((await owner("POST", `watch/tabs/${t.targetId}/take`)).status).toBe(200);
+  // a key as the panel sends it: modifiers Alt 1, Control 2, Meta 4, Shift 8; the text only for a printed sign, never for Enter
+  const k = (key: string, code: string, modifiers = 0) => {
+    const text = key.length === 1 && !(modifiers & 6) ? { text: key } : {};
+    return [{ kind: "key", action: "down", key, code, modifiers, ...text }, { kind: "key", action: "up", key, code, modifiers }];
+  };
+  const send = async (events: unknown[]) => { expect((await owner("POST", `watch/tabs/${t.targetId}/input`, { events })).status).toBe(204); await Bun.sleep(150); };
+  await send([{ kind: "mouse", action: "down", x: box.x, y: box.y, clicks: 1 }, { kind: "mouse", action: "up", x: box.x, y: box.y, clicks: 1 }]);
+  await send([...k("a", "KeyA"), ...k("B", "KeyB", 8), ...k("@", "Digit2", 8), ...k("1", "Digit1")]); // aB@1
+  await send([...k("ArrowLeft", "ArrowLeft"), ...k("ArrowLeft", "ArrowLeft"), ...k("Backspace", "Backspace"), ...k("Delete", "Delete")]); // a1
+  await send([...k("a", "KeyA", 4), ...k("x", "KeyX")]); // Cmd+A, then x replaces all: x
+  await send([{ kind: "text", text: "é ğ" }]); // letters that come by composition
+  await send([...k("Tab", "Tab"), { kind: "text", text: OWNER }]); // the password field, pasted
+  await send(k("Enter", "Enter"));
+  await until(() => hits.some((x) => x.path.startsWith("/found?u=")), 5000, "the form at the site");
+  const q = new URLSearchParams(hits.find((x) => x.path.startsWith("/found?u="))!.path.split("?")[1]);
+  expect([q.get("u"), q.get("p")]).toEqual(["xé ğ", OWNER]);
+  expect(homeHas(OWNER)).toEqual([]);
+  expect((await owner("POST", `watch/tabs/${t.targetId}/hand-back`)).status).toBe(200);
+  p.close(); c.close();
+}, T);
+
+test("a key as Chrome's keyboard sends it: key code, Enter's \\r, no text with Cmd or Control, a Mac's editing command, Cmd as Control elsewhere", () => {
+  const down = (key: string, code: string, modifiers = 0, text?: string) => ({ kind: "key" as const, action: "down" as const, key, code, modifiers, ...(text ? { text } : {}) });
+  expect(v.keyParams(down("Enter", "Enter"), false)).toEqual({ type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 0, text: "\r", unmodifiedText: "\r" });
+  expect(v.keyParams(down("@", "Digit2", 8, "@"), false)).toMatchObject({ type: "keyDown", windowsVirtualKeyCode: 50, modifiers: 8, text: "@" });
+  expect(v.keyParams(down("Backspace", "Backspace"), true)).toEqual({ type: "rawKeyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8, modifiers: 0, commands: ["deleteBackward"] });
+  expect(v.keyParams(down("ArrowLeft", "ArrowLeft", 8), true)).toMatchObject({ windowsVirtualKeyCode: 37, commands: ["moveLeftAndModifySelection"] });
+  expect(v.keyParams(down("a", "KeyA", 4, "a"), true)).toEqual({ type: "rawKeyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 4, commands: ["selectAll"] });
+  expect(v.keyParams(down("a", "KeyA", 4, "a"), false)).toEqual({ type: "rawKeyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 }); // Cmd from a Mac: Control on Linux
+  expect(v.keyParams(down("Tab", "Tab"), true)).toEqual({ type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 0 });
+  expect(v.keyParams({ kind: "key", action: "up", key: "a", code: "KeyA", text: "a" }, true)).toEqual({ type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 0 });
+  expect(v.keyCodeOf(undefined, "ğ")).toBe(0);
+});
+
+test("the owner's key takes its modifiers; a wrong one is no input", () => {
+  expect(v.ownerEvents({ events: [{ kind: "key", action: "down", key: "a", code: "KeyA", modifiers: 4 }] })).toEqual([{ kind: "key", action: "down", key: "a", code: "KeyA", modifiers: 4 }]);
+  for (const modifiers of [-1, 16, 1.5, "4"]) expect(v.ownerEvents({ events: [{ kind: "key", action: "down", key: "a", modifiers }] })).toBeNull();
+});
 
 test.skipIf(!chrome)("take over: a page outside the agent's list stops, also for the owner's click", async () => {
   const c = await raw(one.token), t = await c.tab("http://shop.test/anim");

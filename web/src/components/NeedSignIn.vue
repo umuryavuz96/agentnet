@@ -3,12 +3,14 @@
 // A key and the lock colour: amber is a question and red is blocked, and an agent can have those at the same time. On the map
 // and in Cards only the first agent with a need says the whole sentence; the others name it in one line. The button is the one
 // the service gives. `compact` (map, card) has no room for the token field: its button asks for the panel, where the field is.
+// A question of agentnet's browser ("X wants to sign in to Y") has its answer here: Allow opens the sign-in window, No tells the agent.
 import { computed, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, tokenFocus, tokenSaved, type Need } from "../needs";
 import { useTokenSave } from "../tokenSave";
 import { director, openTerminal } from "../next/agents/actions";
 import { go } from "../next/router";
+import { api, toast } from "../ui/api";
 
 const props = defineProps<{ agent: string; live: boolean; need: Need; compact?: boolean; /** takes the focus that a card's button asks for */ focuses?: boolean }>();
 const emit = defineEmits<{ token: [] }>();
@@ -25,6 +27,19 @@ function focusField() {
   if (!props.focuses || tokenFocus.agent !== props.agent || Date.now() - tokenFocus.at > 5000) return;
   setTimeout(() => field.value?.focus({ preventScroll: true }), 340); // after the panel has slid in
 }
+const ask = computed(() => props.need.kind === "browser-ask");
+const answering = ref(""), askErr = ref("");
+/** The question's id comes at the press: the need names the agent and the address, and a restart of agentnet drops questions. */
+async function answer(how: "allow" | "no") {
+  answering.value = how; askErr.value = "";
+  try {
+    const { asks } = await api<{ asks: { id: string; agent: string; address: string }[] }>("v1/panel/browser-asks");
+    const a = asks.find((x) => x.agent === props.agent && x.address === props.need.what);
+    if (!a) throw new Error("This question is gone: it was answered, or agentnet started again and the agent asks again");
+    await api(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
+    toast(how === "allow" ? "A sign-in window opens. Press the button there yourself" : `${props.agent} does not sign in there`);
+  } catch (e) { askErr.value = (e as Error).message; } finally { answering.value = ""; }
+}
 watch(() => tokenFocus.n, focusField);
 onMounted(focusField);
 </script>
@@ -34,6 +49,7 @@ onMounted(focusField);
     <p class="nt"><Icon name="key-round" :size="compact ? 13 : 15" class="nk" /><b>{{ title }}</b></p>
     <template v-if="whole">
       <p v-if="saved" class="nx">The token is saved. {{ live ? "Start the agent again to use it." : "The next start of the agent uses it." }}</p>
+      <p v-else-if="ask" class="nx">{{ need.why }}</p>
       <p v-else class="nx">{{ need.why }} <template v-for="(p, i) in actionParts(need.action)" :key="i"><code v-if="p.code">{{ p.text }}</code><template v-else>{{ p.text }}</template></template></p>
       <p v-if="also" class="nx na" :title="names.join(', ')">{{ also }}</p>
     </template>
@@ -41,13 +57,17 @@ onMounted(focusField);
       <input ref="field" type="password" name="need-token" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the token it prints" :aria-label="`Token for account ${need.what}`" :aria-invalid="!!err" />
       <button type="submit" class="nb first" :disabled="saving">{{ saving ? "Saving…" : "Save token" }}</button>
     </form>
+    <div v-else-if="ask" class="nbs">
+      <button type="button" class="nb first" :disabled="!!answering" @click.stop="answer('allow')">{{ answering === "allow" ? "Opening…" : "Allow" }}</button>
+      <button type="button" class="nb second" :disabled="!!answering" @click.stop="answer('no')">No</button>
+    </div>
     <div v-else-if="need.button && (!saved || live)" class="nbs">
       <button v-if="need.button === 'open-terminal'" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
       <button v-else-if="need.button === 'open-connections'" type="button" class="nb first" @click.stop="go('connections')">Open Connections</button>
       <button v-else-if="saved" type="button" class="nb first" @click.stop="director.askRestart = agent">Restart…</button>
       <button v-else type="button" class="nb first" @click.stop="pickToken">Save token</button>
     </div>
-    <p v-if="err" class="ne" role="alert">{{ err }}</p>
+    <p v-if="err || askErr" class="ne" role="alert">{{ err || askErr }}</p>
   </section>
 </template>
 
@@ -64,9 +84,10 @@ onMounted(focusField);
 .nf input{flex:1;min-width:0;height:32px;padding:0 10px;border:0;border-radius:var(--nb-r,8px);background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink);font:13px var(--an-mono)}
 .nf input::placeholder{color:var(--muted)}
 .nf input[aria-invalid="true"]{box-shadow:inset 0 0 0 1px var(--bad)}
-.nbs{display:flex}
+.nbs{display:flex;gap:8px}
 .nb{flex:none;height:32px;padding:0 12px;border:0;border-radius:var(--nb-r,8px);font:600 12.5px/1 var(--an-sans);white-space:nowrap;cursor:pointer;transition:transform .14s cubic-bezier(.23,1,.32,1),opacity .14s ease}
 .nb.first{background:var(--ink);color:var(--bg)}
+.nb.second{background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink)}
 .nb:hover:not(:disabled){opacity:.9}
 .nb:active:not(:disabled){transform:scale(.97)}
 .nb:disabled{opacity:.5;cursor:default}
