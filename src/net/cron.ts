@@ -3,9 +3,9 @@
 // Like Vixie cron: when both day-of-month and day-of-week are restricted, a day matches if EITHER does.
 export interface Cron { min: Set<number>; hour: Set<number>; dom: Set<number>; mon: Set<number>; dow: Set<number>; domAny: boolean; dowAny: boolean }
 
-const RANGES: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+export const RANGES: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
 
-function field(src: string, [lo, hi]: [number, number]): Set<number> | null {
+export function field(src: string, [lo, hi]: [number, number]): Set<number> | null {
   const out = new Set<number>();
   for (const part of src.split(",")) {
     const m = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(part);
@@ -34,10 +34,8 @@ export function parseCron(expr: string): Cron | null {
   return { min: min!, hour: hour!, dom: dom!, mon: mon!, dow: dow!, domAny: f[2]!.startsWith("*"), dowAny: f[4]!.startsWith("*") };
 }
 
-const dayOk = (c: Cron, d: Date) => {
-  const a = c.dom.has(d.getDate()), b = c.dow.has(d.getDay());
-  return c.domAny && c.dowAny ? true : c.domAny ? b : c.dowAny ? a : a || b;
-};
+/** Does this day (1-31, weekday 0-6) match? A field that starts with * never widens the other one, but its step still counts. */
+export const dayOk = (c: Cron, dom: number, dow: number) => { const a = c.dom.has(dom), b = c.dow.has(dow); return c.domAny || c.dowAny ? a && b : a || b; };
 
 /** The first run strictly after `from` (ms), local time; null for an invalid expression or one that never fires within 5 years. */
 export function nextRun(expr: string, from = Date.now()): number | null {
@@ -46,7 +44,7 @@ export function nextRun(expr: string, from = Date.now()): number | null {
   const limit = from + 5 * 366 * 86_400_000;
   while (d.getTime() <= limit) {
     if (!c.mon.has(d.getMonth() + 1)) { d.setMonth(d.getMonth() + 1, 1); d.setHours(0, 0, 0, 0); continue; }
-    if (!dayOk(c, d)) { d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); continue; }
+    if (!dayOk(c, d.getDate(), d.getDay())) { d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); continue; }
     if (!c.hour.has(d.getHours())) { d.setHours(d.getHours() + 1, 0, 0, 0); continue; }
     if (!c.min.has(d.getMinutes())) { d.setMinutes(d.getMinutes() + 1, 0, 0); continue; }
     return d.getTime();

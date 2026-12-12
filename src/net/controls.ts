@@ -8,7 +8,7 @@ import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
-import { hasSession, interrupt, realTmux, type Tmux } from "./windows";
+import { agentSession, hasSession, interrupt, realTmux, type Tmux } from "./windows";
 import { homeSession } from "./paneOf";
 import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
@@ -17,12 +17,13 @@ import { cutTurn } from "./ownerPlugin";
 import { mcpSwitch, mcpView } from "./mcpControl";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "./pluginInstall";
-import { reloadPlugins, restartAgent, type AgentDeps, type Refusal } from "./agentRestart";
+import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
+import { isHeld } from "./restartHold";
 import { wakeAgent } from "./sleep";
 
 export interface Schedule {
   id: string; kind: "session-cron" | "monitor" | "cron-job"; label: string; cron?: string; nextRunAt?: number; startedAt?: number;
-  source: string; /** a Run now exists for this row (monitors have none) */ canRun: boolean;
+  source: string; /** a Run now exists for this row (cron jobs only) */ canRun: boolean;
   /** cron jobs started with Run now: running since startedAt; the last finished run (time, ok, duration) */
   running?: boolean; lastRun?: { at: number; ok: boolean; ms: number };
 }
@@ -72,7 +73,7 @@ export function schedulesOf(s: Snapshot, now = Date.now()): Schedule[] {
     const at = x.recurring ? nextRun(x.cron, now) : nextRun(x.cron, x.createdAt);
     if (at === null || at <= now && !x.recurring) continue;           // a one-shot that already fired
     if (x.recurring && now - x.createdAt > SESSION_CRON_TTL_MS) continue; // auto-expired
-    out.push({ id: x.id, kind: "session-cron", label: x.prompt.slice(0, 80) || x.id, cron: x.cron, nextRunAt: at, startedAt: x.createdAt, source: "CronCreate", canRun: true });
+    out.push({ id: x.id, kind: "session-cron", label: x.prompt.slice(0, 80) || x.id, cron: x.cron, nextRunAt: at, startedAt: x.createdAt, source: "CronCreate", canRun: false }); // only the session has the whole prompt
   }
   for (const b of s.bg ?? []) if (b.kind === "monitor" && b.state === "running") out.push({ id: b.id, kind: "monitor", label: b.label, startedAt: b.startedAt, source: "Monitor", canRun: false });
   const mine = cardAgents();
@@ -122,8 +123,12 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     audit(c.get("actor"), "agentnet.reload", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "reload", "") });
   });
-  api.post("/agentnet/agents/:name/restart", (c) => {
-    const name = String(c.req.param("name")), r = woken(name) ?? restartAgent(name, c.get("actor") ?? "panel", deps);
+  api.post("/agentnet/agents/:name/restart", async (c) => {
+    const name = String(c.req.param("name")), { host } = ((await c.req.json().catch(() => null)) ?? {}) as { host?: Host }; // host: move it to tmux or to agentd
+    if (host !== undefined && !HOSTS.includes(host)) return problem(c, 422, "Can't do that", `host is one of ${HOSTS.join(", ")}`);
+    const row = host && NAME_RE.test(name) ? byName(name) : null;
+    if (host && row && get(row.id)?.asleepAt && !isHeld(row.id)) { moveTo(agentSession(name), host); audit(c.get("actor"), "agentnet.terminal", name, "ok", c.get("trace")); return c.json({ agent: name, session: agentSession(name), asleep: true }); }
+    const r = (host ? null : woken(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host);
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);
@@ -143,24 +148,15 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>, id = typeof b.id === "string" ? b.id : "";
     const sched = schedulesOf(s).find((x) => x.id === id);
     if (!sched) return problem(c, 404, "Not Found", "no such scheduled job on this agent");
-    if (sched.kind === "monitor") return problem(c, 422, "Can't do that", "a monitor has no run now");
-    let told: string[];
-    if (sched.kind === "session-cron") {
-      const prompt = s.schedules?.find((x) => x.id === id)?.prompt ?? "";
-      const out = enqueueMessage(PANEL, t, `run scheduled job ${id} now: ${prompt}`, "task", null, subjectOf(`run scheduled job ${id} now`, ""));
-      flush();
-      if (out.state === "gone") return problem(c, 410, "Gone", `${t.name} is gone; nothing stored`);
-      told = adminAction(t, "run-now", id);
-    } else {
-      const line = cronLineOf(id.slice(5));
-      if (!line) return problem(c, 404, "Not Found", "that job is not in all.cron");
-      if (inFlight.has(line.job)) return problem(c, 409, "Already running", `${line.job} is already running`);
-      const t0 = Date.now(); inFlight.set(line.job, t0);
-      const done = (code: number) => { inFlight.delete(line.job); lastRuns.set(line.job, { at: Date.now(), ok: code === 0, ms: Date.now() - t0 }); };
-      try { deps.spawn(unescapePct(line.command), done); } catch (e) { inFlight.delete(line.job); return problem(c, 500, "Run failed", (e as Error).message); }
-      logEvent("info", "agentnet: run now", { agent: t.name, job: line.job });
-      told = adminAction(t, "run-now", line.job);
-    }
+    if (sched.kind !== "cron-job") return problem(c, 422, "Can't do that", sched.kind === "monitor" ? "a monitor has no run now" : "the agent made this job in its session, and only the agent can run it");
+    const line = cronLineOf(id.slice(5));
+    if (!line) return problem(c, 404, "Not Found", "that job is not in all.cron");
+    if (inFlight.has(line.job)) return problem(c, 409, "Already running", `${line.job} is already running`);
+    const t0 = Date.now(); inFlight.set(line.job, t0);
+    const done = (code: number) => { inFlight.delete(line.job); lastRuns.set(line.job, { at: Date.now(), ok: code === 0, ms: Date.now() - t0 }); };
+    try { deps.spawn(unescapePct(line.command), done); } catch (e) { inFlight.delete(line.job); return problem(c, 500, "Run failed", (e as Error).message); }
+    logEvent("info", "agentnet: run now", { agent: t.name, job: line.job });
+    const told = adminAction(t, "run-now", line.job);
     audit(c.get("actor"), "agentnet.run-now", `${t.name}:${id}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, id, kind: sched.kind, started: true, told });
   });

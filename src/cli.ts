@@ -21,6 +21,9 @@ const HELP = `agentnet: a local network for Claude Code agents
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
+  attach <name>             show an agent's terminal here; Ctrl-b d leaves it, the agent keeps running
+  terminal [tmux|agentd [<name>] | stop]   where agents' terminals live: no argument = the state; tmux or agentd = for new agents (default tmux);
+                            with a name = restart that agent there, same conversation; stop = stop agentd (refused while an agent is in it)
   context [G<n>] [owner|decisions|features|designs|jobs]   an owner goal's context; no G<n> = your own job's goal; no part = an index with counts
   context add feature "<line>" | design <picture path> [G<n>]   file a feature line or a design on your job's goal (or G<n>)
   goal new "<text>"         root: make a goal for internal work that has no owner message; prints G<n>. Refuses work a goal covers
@@ -636,6 +639,13 @@ async function main(): Promise<number> {
     case "install-hooks": return installHooks(rest);
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
+    case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed() });
+    case "attach": {
+      const s = `agentnet-${rest[0] ?? ""}`, { inAgentd } = await import("./agentd/host");
+      if (!rest[0] || rest[0].startsWith("-")) { console.error("usage: agentnet attach <name>"); return 2; }
+      if (inAgentd(s)) return (await import("./agentd/attach")).attach(s);
+      return await Bun.spawn(["sh", "-c", (await import("./net/tmuxBin")).attachCommand(s)], { stdio: ["inherit", "inherit", "inherit"] }).exited;
+    }
     case "adopt": return adopt(rest);
     case "trust": { // agentnet trust <dir> [--enable a,b]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
       const i = rest.indexOf("--enable"), dir = rest.filter((x, k) => x !== "--enable" && k !== i + 1)[0];
@@ -649,6 +659,15 @@ async function main(): Promise<number> {
     case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
       const { spawnSettings } = await import("./net/channelPlugins");
       const j = spawnSettings(undefined, !rest.includes("--no-thinking"));
+      if (rest.includes("--lean")) { // --lean --project DIR [--skills a,b] [--plugins a,b] [--mcp a,b --mcp-file F]: everything not named is off (net/lean.ts)
+        const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
+        const { leanMcp, leanSettings } = await import("./net/lean"), project = val("--project") || process.cwd();
+        try {
+          console.log(JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }));
+          if (val("--mcp-file")) writeFileSync(val("--mcp-file"), JSON.stringify(leanMcp(project, list("--mcp"))), { mode: 0o600 }); // 0600: a definition can hold a key
+        } catch (e) { console.error(`agentnet: lean: ${(e as Error).message}`); return 1; }
+        return 0;
+      }
       if (j) console.log(j);
       return 0;
     }

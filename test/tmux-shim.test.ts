@@ -36,6 +36,10 @@ test("kill-session and kill-pane in a pane need a scratch- name", () => {
   expect(run(["kill-session", "-t", "scratch-x"], PANE).code).toBe(0);
   expect(run(["kill-session", "-t", "agentnet-b"]).code).toBe(0); // outside a pane ($TMUX unset) the owner's shell is not guarded
 });
+test("an agent in agentd has no TMUX: the same refusals", () => {
+  for (const a of [["kill-session", "-t", "bot"], ["kill-pane", "-t", "%2"], ["-L", "agentnet-b", "kill-session", "-t", "x"], ["kill-server"]]) expect(run(a, { AGENTNET_AGENT: "a" }).code).toBe(3);
+  expect(run(["kill-session", "-t", "scratch-x"], { AGENTNET_AGENT: "a" }).code).toBe(0);
+});
 test("everything else goes through to the real tmux with its argv", () => {
   const r = run(["list-sessions", "-F", "#{session_name}"], PANE);
   expect(r).toMatchObject({ code: 0, out: "REAL list-sessions -F #{session_name}" });

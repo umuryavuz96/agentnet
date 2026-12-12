@@ -1,6 +1,6 @@
 // Idle agents sleep (process stopped, session kept) and wake in the same conversation. Scratch AGENTNET_HOME, in-memory
 // store, tmux is a stub: no real session is ever touched here.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,8 @@ const lv = await import("./liveness");
 const checks = await import("./checks");
 const { ownerPush, ownerReset } = await import("./ownerPlugin");
 const { accountsDir } = await import("./accounts");
+const { saveLaunch } = await import("./launchRecord");
+const { inAgentd, leaveAgentd, useAgentd } = await import("../agentd/host");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); routes.agentnetRoutes(api); app.route("/api/v1", api);
 const call = (token: string, method: string, path: string, body?: unknown) =>
@@ -344,4 +346,65 @@ describe("Restart and Reload on a sleeper", () => {
       expect(snap().asleepAt ?? null).toBeNull();
     });
   }
+});
+
+// ---------- the terminal host (src/agentd) ended, and the agent's process with it ----------
+describe("agentd ended: the agent is asleep, not lost", () => {
+  const S = "agentnet-builder-one", none: Tmux = { run: () => ({ code: 0, out: "" }) };
+  const launch = () => saveLaunch({ agent_id: ids.id, argv: ["claude", "-n", "builder-one"], cwd: "/work/project", tmux_session: S });
+  const lose = (tmux = none, at = Date.now() + 5000) => { lv.sweep(at, () => false, tmux); store.flush(); };
+  const ready = () => { const x = world(); x.w.sessions.clear(); x.w.alive = false; sleep.useDeps(x.deps); launch(); return x; };
+  beforeEach(() => useAgentd(S));
+  afterEach(() => leaveAgentd(S));
+
+  test("with nothing to do it stays asleep, and a message resumes the same conversation", async () => {
+    const { w } = ready(); lose(); await sleep.settled();
+    expect(snap().life).toBe("live"); expect(snap().asleepAt).toBeGreaterThan(0); expect(w.starts).toBe(0);
+    send(); await sleep.settled();
+    expect(w.starts).toBe(1); expect(w.script).toContain("'--resume' 'sid-1'");
+  });
+  test("in the middle of work it goes on at once, told to carry on, with the tmux guard first on its PATH", async () => {
+    const { w } = ready(); emit("TurnStarted", { turn: "t1" }); lose(); await sleep.settled();
+    expect(w.starts).toBe(1); expect(w.script).toContain("restarted your session"); expect(w.script).toMatch(/PATH='[^':]*\/scripts\/shims:/);
+    expect(snap().asleepAt ?? null).toBeNull(); expect(snap().life).toBe("live");
+  });
+  test("an agent in tmux wakes as before: with no saved PATH it gets the PATH of the service", async () => {
+    for (const saved of [null, ""]) {
+      const { w } = ready(); leaveAgentd(S); db().run("CREATE TABLE IF NOT EXISTS agent_sleep (agent_id TEXT PRIMARY KEY, path TEXT NOT NULL)");
+      if (saved !== null) db().run("INSERT OR REPLACE INTO agent_sleep (agent_id, path) VALUES (?, ?)", [ids.id, saved]);
+      emit("AgentSlept"); send(); await sleep.settled(); expect(w.starts).toBe(1); expect(w.script).toContain(`PATH='${process.env.PATH}'`);
+    }
+  });
+  test("a message it was handed and never opened comes again", async () => {
+    ready(); const m = send(); db().run("UPDATE messages SET state = 'delivered' WHERE id = ?", [m.id!]);
+    lose(); await sleep.settled();
+    expect((await (await call(ids.token, "GET", "/poll?wait=0")).json() as { messages: { id: number }[] }).messages.map((x) => x.id)).toEqual([m.id!]);
+  });
+  test("its goodbye on the way out does not close it", async () => {
+    ready(); await call(ids.token, "POST", "/bye", { reason: "exit" }); await sleep.settled();
+    expect(snap().life).toBe("live"); expect(snap().asleepAt).toBeGreaterThan(0);
+  });
+  test("three times in ten minutes, then it waits for a message", async () => {
+    const { w } = ready();
+    for (let i = 0; i < 5; i++) { emit("TurnStarted", { turn: `t${i}` }); lose(); await sleep.settled(); }
+    expect(w.starts).toBe(3); expect(snap().asleepAt).toBeGreaterThan(0);
+  });
+  test("not a host loss: the session is there, the process lives, agentd does not answer, or the agent is in tmux", () => {
+    ready();
+    lv.sweep(Date.now() + 5000, () => true, none); store.flush(); expect(snap().asleepAt ?? null).toBeNull();
+    lv.sweep(Date.now() + 5000, () => true, { run: () => ({ code: 127, out: "" }) }); store.flush(); expect(snap().asleepAt ?? null).toBeNull();
+    leaveAgentd(S); lose(); expect(snap().life).toBe("gone"); expect(snap().goneReason).toBe("killed");
+  });
+  test("its own exit inside a running agentd is an exit", () => { ready(); lose({ run: () => ({ code: 0, out: `${S}\n` }) }); expect(snap().life).toBe("gone"); });
+  test("no conversation to resume, or a row that is never restarted: gone, as in tmux", () => {
+    lose(); expect(snap().life).toBe("gone");
+    ids = routes.createAgent({ name: "builder-one", job: "Builder", boss: "root", by: "root" }); connect(ids.id); launch();
+    db().run("UPDATE agents SET restart = 'never' WHERE id = ?", [ids.id]); lose(); expect(snap().life).toBe("gone");
+  });
+  test("once the agent is closed, its session name belongs to tmux again", async () => {
+    const { startSessionReaper } = await import("./windows"), sweepEnv = process.env.AGENTNET_SWEEP; delete process.env.AGENTNET_SWEEP;
+    const stop = startSessionReaper(none, 20); if (sweepEnv !== undefined) process.env.AGENTNET_SWEEP = sweepEnv;
+    await Bun.sleep(30); routes.retireAgent(routes.byName("builder-one")!, "despawn", Date.now(), () => {}); store.flush(); await Bun.sleep(60);
+    expect(inAgentd(S)).toBe(false); (stop as (() => void) | undefined)?.();
+  });
 });

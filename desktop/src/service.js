@@ -229,8 +229,8 @@ function serveBridge({ ipcMain, service, origin, openPath, appVersion, log = () 
 }
 
 /** ⌘Q with a service this app started: keep it running, or stop it (App.swift applicationShouldTerminate). A signal
- *  stops it without asking; a logout or shutdown asks nothing. */
-function quitHook({ app, dialog, service, getWindow, log = () => {} }) {
+ *  stops it without asking; a logout or shutdown asks nothing. `last` runs before the app ends. */
+function quitHook({ app, dialog, service, getWindow, last = async () => {}, log = () => {} }) {
   let done = false, asking = false, silent = null;
   async function decide() {
     if (!(await service.owns())) return true;
@@ -252,7 +252,8 @@ function quitHook({ app, dialog, service, getWindow, log = () => {} }) {
     e.preventDefault();
     if (asking) return;
     asking = true;
-    decide().catch((err) => { log(`quit: ${err.message}`); return true; }).then((quit) => {
+    decide().catch((err) => { log(`quit: ${err.message}`); return true; }).then(async (quit) => {
+      if (quit) await last().catch((err) => log(`quit: ${err.message}`));
       asking = false;
       if (quit) { done = true; app.quit(); }
     });

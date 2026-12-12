@@ -36,6 +36,14 @@ describe("parser", () => {
     expect(by("u4")).toMatchObject({ kind: "delivery", msg: 1077 });
     expect(p.get("u3")).toBeUndefined(); expect(p.get("u5")).toBeUndefined(); expect(p.get("sc1:0")).toBeUndefined();
   });
+  test("a channel message that arrives while the agent is idle is the owner's (Claude Code marks it meta, AGENT-1074)", () => {
+    const f = join(home, "ch.jsonl"); writeFileSync(f, "");
+    const q = new FeedParser(f, "a", none, 0);
+    const line = (uuid: string, content: string, kind: string) => JSON.stringify({ type: "user", uuid, timestamp: "2026-11-10T10:00:00Z", isMeta: true, origin: { kind }, message: { content } }) + "\n";
+    appendFileSync(f, line("c1", '<channel source="plugin:telegram:telegram" chat_id="1">hi</channel>', "channel") + line("c2", "Continue from where you left off.", "channel")); q.update();
+    expect(q.get("c1")).toMatchObject({ kind: "owner", via: "Telegram", text: "hi" });
+    expect(q.items).toHaveLength(1);
+  });
   test("compaction event", () => expect(by("s1")).toMatchObject({ kind: "event", text: "Compacted" }));
   test("interrupt closes running steps", () => {
     const f = join(home, "i.jsonl"); writeFileSync(f, "");
@@ -74,6 +82,14 @@ describe("incremental diff", () => {
 });
 
 describe("dedupe of typed prompts", () => {
+  test("a slash command's line settles the send that asked for it", () => {
+    const f = join(mkdtempSync(join(tmpdir(), "an-slash-")), "t.jsonl"), s = new Sent();
+    s.add("a", "/compact keep the plan", "n1", Date.parse("2026-12-12T08:00:00Z"));
+    writeFileSync(f, JSON.stringify({ type: "user", uuid: "c1", timestamp: "2026-12-12T08:00:01Z", message: { content: "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep the plan</command-args>" } }) + "\n");
+    const p = new FeedParser(f, "a", (who, t, ts, id) => s.claim(who, t, ts, id), 0); p.update();
+    expect(p.items).toMatchObject([{ kind: "event", text: "Ran /compact keep the plan", nonce: "n1" }]);
+    expect(s.had("a", "n1")).toBe(true);
+  });
   test("a transcript line claims its nonce once; the same text twice is two entries", () => {
     const s = new Sent(); const t0 = Date.parse("2026-11-10T10:00:00Z");
     s.add("a", "hello  there", "n1", t0); s.add("a", "hello there", "n2", t0 + 1000);

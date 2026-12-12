@@ -4,6 +4,7 @@ import { beforeEach, expect, test } from "bun:test";
 const { route } = await import("../router");
 const S = await import("./store");
 const P = await import("./panel");
+const { toastMsg, runToastAction } = await import("../ui/api");
 
 const head = (id: number, agent: string, extra: Record<string, unknown> = {}) => ({ id, kind: "tickets", title: "D" + id, agent, chats: [{ agent }], status: "open", statusBy: "agent", statusReason: null, statusAt: 1, rev: 1, parent: null, needsOwner: false, chip: { label: "D" + id, questions: 0, percent: null }, run: null, ...extra }) as never;
 const ev = (h: { id: number; rev: number; chip: unknown }) => ({ id: h.id, rev: h.rev, changed: ["created"], chip: h.chip, head: h }) as never;
@@ -67,4 +68,39 @@ test("home address", () => {
   expect(P.shownKey.value).toBeNull();
   P.toggleHome(); P.openWork(8); P.openWork(P.HOME);
   expect([P.shownKey.value, P.shownWork.value]).toEqual(["home", null]);
+});
+
+// AGENT-1075: the agent ends its draft outside the panel ("Withdrawn by the agent"): the pane that shows it closes
+const moved = (h: { id: number; rev: number; chip: unknown }) => ({ id: h.id, rev: h.rev, changed: ["status"], chip: h.chip, head: h }) as never;
+const withdrawn = (id: number) => head(id, "alpha", { kind: "review", status: "closed", statusBy: "agent", rev: 2 });
+test("a draft the agent withdraws closes the pane, and the toast's Show opens it again", () => {
+  S.putHead(head(31, "alpha", { kind: "review", status: "waiting" })); P.openWork(31);
+  S.applyWorkEvent(moved(withdrawn(31)));
+  expect([P.shownKey.value, route.value.query.chat, toastMsg.text]).toEqual([null, "alpha", "Draft withdrawn by the agent"]);
+  runToastAction();
+  expect(P.shownWork.value).toBe(31);
+  S.applyWorkEvent(moved(head(31, "alpha", { kind: "review", status: "closed", statusBy: "agent", rev: 3 }))); // already ended: it stays
+  expect(P.shownWork.value).toBe(31);
+});
+test("the list read after a hidden tab closes the pane too", async () => {
+  S.putHead(head(32, "alpha", { kind: "review" })); P.openWork(32);
+  await S.loadWorks((async () => ({ works: [], heads: [withdrawn(32)] })) as never);
+  expect(P.shownKey.value).toBeNull();
+});
+test("a route answer's guess first, then the service's head: the pane still closes", () => {
+  S.putHead(head(33, "alpha", { kind: "review" })); P.openWork(33);
+  S.putHead(withdrawn(33), true);
+  S.applyWorkEvent(moved(withdrawn(33)));
+  expect(P.shownKey.value).toBeNull();
+});
+test("the pane stays: another work on screen, the owner's own Discard, the agent's Done on the owner's button", () => {
+  S.putHead(head(34, "alpha")); S.putHead(head(35, "alpha")); P.openWork(34);
+  S.applyWorkEvent(moved(withdrawn(35)));
+  expect(P.shownWork.value).toBe(34);
+  S.putHead(head(34, "alpha", { status: "closed", statusBy: "agent", rev: 2 }), true); // the guess of a Discard keeps the old statusBy
+  S.applyWorkEvent(moved(head(34, "alpha", { status: "closed", statusBy: "owner", rev: 2 })));
+  expect(P.shownWork.value).toBe(34);
+  S.putHead(head(36, "alpha", { status: "acting", statusBy: "owner" })); P.openWork(36);
+  S.applyWorkEvent(moved(head(36, "alpha", { status: "done", rev: 2 })));
+  expect(P.shownWork.value).toBe(36);
 });

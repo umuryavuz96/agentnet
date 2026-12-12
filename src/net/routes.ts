@@ -1,10 +1,11 @@
 // agentnet HTTP API (/api/v1/agentnet/*): identity by per-agent token, the message outbox with a server-owned cursor,
 // the one hierarchy check, status posts, and root-only spawn/despawn. Mounted only with AGENTNET=1.
 import type { Hono, Context } from "hono";
-import { withChatOrigin } from "./chatOrigin";
+import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
-import { pluginDir } from "../core/pluginDir";
+import { ownFolder, pluginDir } from "../core/pluginDir";
+import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig } from "./hierarchy";
@@ -23,9 +24,9 @@ import { audit, logEvent } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { summarize as summarizeBg, enabled as bgSumEnabled } from "./bgsum";
 import { emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type AgentOrigin, type Snapshot, type Source } from "./store";
-import { pollOpened, pollClosed } from "./liveness";
-import { sent } from "./feed";
-import { clearActivity, promptDropped, setActivity } from "./activity";
+import { lostWithHost, pollOpened, pollClosed } from "./liveness";
+import { redactText, sent } from "./feed";
+import { clearActivity, promptDropped, setActivity, turnEnded } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
@@ -503,7 +504,7 @@ export async function ownerSpawn(b: Record<string, unknown>): Promise<{ ok: true
   const home = directorRow<AgentRow>()?.project ?? undefined, input = { ...b, ...(home ? { project: home } : {}), orphan: true };
   let plan; try { plan = await planSpawn(planInput(input)); } catch (e) { return { ok: false, status: e instanceof RouteBlocked ? 409 : 422, error: (e as Error).message }; }
   const lim = spawnLimit(ADMIN, await spawnReading()); if (lim) return { ok: false, status: 429, error: lim.error };
-  const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: home ?? plan.project ?? join(import.meta.dir, "..", "..") }, launcher);
+  const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: home ?? plan.project ?? ownFolder(ensureDirectorHome) }, launcher);
   return r.ok ? { ok: true, name: plan.name } : { ok: false, name: plan.name, status: 502, error: r.output || "the launcher failed" };
 }
 export function agentnetRoutes(api: Hono<Env>) {
@@ -555,6 +556,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     if (isHeld(a.id) || get(a.id)?.asleepAt) return c.body(null, 204); // the process being restarted or put to sleep says goodbye: the agent stays
+    if (lostWithHost(get(a.id), (s) => { const r = realTmux.run(["has-session", "-t", `=${s}`]); return r.code === 0 ? true : r.code === 1 ? false : null; }, false)) return c.body(null, 204); // agentd ended: asleep, not gone
     clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false); setSourceCapable(a.name, false);
     emit({ agent: a.id, type: "AgentGone", data: { reason: typeof b.reason === "string" ? b.reason.slice(0, 40) : "exit" }, source: "mod", dedup: goneKey(get(a.id), a.id) }); flush();
     if (isTerminal(a)) retireAgent(a, "exit"); // a terminal session that quit leaves no row behind
@@ -581,7 +583,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const own = ownerTake(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
     const names = nameMap(), out = msgs.map((m) => pub(m, names));
     const me = byName(a.name), leads = !!me && !isDirector(me) && isLead(me); // read now: an agent made lead mid-session gets its tools on this answer
-    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text) })) } : {}), ...(cut === null ? {} : { abort: cut }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
+    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
   });
   // The session's MCP servers as the plugin reads them (after hello, a switch, or the panel asking).
   r.post("/mcp", async (c: Ctx) => {
@@ -606,10 +608,11 @@ export function agentnetRoutes(api: Hono<Env>) {
     const out = await artifactPosted(c.get("agent").id, await body(c));
     return "refused" in out ? problem(c, 422, "Unprocessable Content", out.refused) : c.json(out);
   });
-  // Claude Code dropped an owner prompt the mod submitted (a stop in the terminal, a hook's refusal): the page shows it as not sent.
+  // No turn comes for an owner prompt. Claude Code dropped it (a stop in the terminal, a hook's refusal) or does not take the command from
+  // here (`why`): the page shows it as not sent. `ran`: a slash command that ran; its transcript line settles the send.
   r.post("/owner-drop", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
-    if (typeof b.nonce === "string") sent.fail(a.name, b.nonce);
+    if (typeof b.nonce === "string" && b.ran !== true) sent.fail(a.name, b.nonce, typeof b.why === "string" ? redactText(b.why.slice(0, 300)) : undefined);
     promptDropped(a.name);
     audit(`agent:${a.name}`, "agentnet.owner-drop", a.id, "ok", c.get("trace"));
     return c.body(null, 204);
@@ -692,7 +695,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const a = c.get("agent"), b = await body(c), steps = cleanSteps(b.steps), snap = get(a.id);
     if (!snap) return problem(c, 404, "Not Found", "no status yet");
     const job = openJob(snap), had = jobsOf(snap).length > 0;
-    if (!job && had) return refuse(c, a, "job-closed", "agentnet: your job is closed. A new job is opened by your boss (mcp__agentnet__job_open); a follow-up ask is answered with reply_to and needs no plan.");
+    if (!job && had && !isDirector(a)) return refuse(c, a, "job-closed", "agentnet: your job is closed. A new job is opened by your boss (mcp__agentnet__job_open); a follow-up ask is answered with reply_to and needs no plan.");
     const err = planError(job, steps);
     if (err) return refuse(c, a, "plan", err);
     emit({ agent: a.id, type: "PlanSet", data: { steps, origin: job?.brief ? "brief" : "self", by: a.name }, source: "mcp" }); flush();
@@ -995,6 +998,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       emit({ agent: a.id, type: String(e.type), data: (e.data ?? {}) as Record<string, unknown>, source: (typeof e.source === "string" ? e.source : "mod") as Source, ts: Number(e.ts) || undefined, dedup: typeof e.dedup === "string" ? `${a.id}:${e.dedup}`.slice(0, 200) : undefined, transient: e.type === "ToolStarted" }); n++;
     }
     flush();
+    if (list.some((e) => (e as { type?: unknown }).type === "TurnEnded")) turnEnded(a.name);
     // A turn during an owner hold (G728). `by` is the plugin's word for who started it; a plugin that sends none is left alone.
     for (const e of list as { type?: unknown; data?: { by?: unknown; turn?: unknown } }[]) {
       if (e.type !== "TurnStarted" || !get(a.id)?.ownerHoldAt) continue;

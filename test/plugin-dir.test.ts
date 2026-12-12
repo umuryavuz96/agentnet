@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { outOfBundle, pluginDir } from "../src/core/pluginDir";
+import { outOfBundle, ownFolder, pluginDir } from "../src/core/pluginDir";
 import { directorCommand } from "../src/net/director";
 import { freshArgv } from "../src/net/rootRestart";
 
@@ -56,4 +56,9 @@ test("a copy of an older version becomes this version's folder: a restart or a w
   expect(outOfBundle(old, home, repo)).toBe(join(repo, "plugin"));
   expect(outOfBundle(join(home, "plugin"), home, repo)).toBe(join(home, "plugin"));
   expect(outOfBundle("/work/my-plugin", home, repo)).toBe("/work/my-plugin");
+});
+
+test("an agent with no project never works inside the bundle", () => {
+  expect(ownFolder(() => home, bundle)).toBe(home);
+  expect(ownFolder(() => home, join(tmp, "checkout"))).toBe(join(tmp, "checkout"));
 });

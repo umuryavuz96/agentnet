@@ -83,6 +83,9 @@ describe("pendingSends", () => {
     const out = pendingSends([item("a", { sending: false }), item("b", { sending: false })], [item("a", { failed: true }), item("b", { sending: true }), item("c", { sending: true })], new Set());
     expect(out.map((i) => [i.nonce, !!i.failed, !!i.sending])).toEqual([["a", true, false], ["b", false, false], ["c", false, false]]);
   });
+  test("a send the agent could not take says why, on the page's own copy too", () => {
+    expect(pendingSends([item("a", { sending: false })], [item("a", { failed: true, error: "only in its terminal" })], new Set())[0]).toMatchObject({ failed: true, error: "only in its terminal" });
+  });
   test("a retry on its way is not failed again by the server's older answer; discarded sends stay away", () => {
     expect(pendingSends([item("a", { sending: true })], [item("a", { failed: true })], new Set())[0]!.failed).toBeUndefined();
     expect(pendingSends([], [item("a", { failed: true })], new Set(["a"]))).toEqual([]);

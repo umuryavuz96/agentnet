@@ -96,6 +96,12 @@ export function ownerCancel(name: string, nonce: string): boolean {
   queue.set(name, l.filter((i) => i.nonce !== nonce)); save(name);
   return true;
 }
+/** Take an item the service itself queued (a scheduled run) back, held or not. False = the plugin has it already. */
+export function ownerWithdraw(name: string, nonce: string): boolean {
+  if (!ownerQueued(name, nonce)) return false;
+  queue.set(name, (queue.get(name) ?? []).filter((i) => i.nonce !== nonce)); save(name);
+  return true;
+}
 /** Send now for one held item: it goes to the plugin on the next poll, ahead of the turn's end. False = not held. */
 export function ownerRelease(name: string, nonce: string): boolean {
   if (!ownerIsHeld(name, nonce)) return false;

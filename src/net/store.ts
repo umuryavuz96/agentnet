@@ -2,7 +2,7 @@
 // single in-process writer that commits events and the fold in the same transaction.
 // Flag: AGENTNET=1 (index.ts mounts nothing without it). Tasks live inside the fold (no separate table: smaller).
 import { db, schema } from "../core/db";
-import { foldJob, type Ask, type Job } from "./jobs";
+import { foldJob, settleJob, type Ask, type Job } from "./jobs";
 import { readParts, type CtxPart } from "../../plugin/hooks/ctxparts";
 
 // The DDL is registered only when the feature is mounted (AGENTNET=1) or a test asks for it: importing this module must
@@ -275,6 +275,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   else if (s.waitingOn && !n.turn && n.state === "working") state("idle");
   if (wait || s.waitingOn) n.waitingOn = wait;
   foldJob(n, e); // jobs, steps, asks and the `tasks` view (also the old TaskAdded / TaskStarted / TaskDone)
+  settleJob(n);
   return n;
 }
 

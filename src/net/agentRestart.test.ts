@@ -22,6 +22,7 @@ const rr = await import("./rootRestart");
 const hold = await import("./restartHold");
 const lv = await import("./liveness");
 const controls = await import("./controls");
+const { inAgentd, leaveAgentd } = await import("../agentd/host");
 const { ownerPush, ownerReset } = await import("./ownerPlugin");
 
 const RULE = "─".repeat(40), dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
@@ -283,6 +284,18 @@ describe("panel routes", () => {
     expect((await post("/agentnet/agents/builder-one/restart")).status).toBe(409);
     expect((await post("/agentnet/agents/nobody/restart")).status).toBe(404);
     expect((await post("/agentnet/agents/root/restart")).status).toBe(403);
+  });
+  test("restart with a host moves the agent: its old session ends on the old host, the new one starts on the new host", async () => {
+    const { w, deps } = world(), S = "agentnet-builder-one", where: string[] = [], run = deps.tmux.run;
+    const post = (body: unknown) => { const a = new Hono<Env>(); a.use("*", tracing); controls.agentRestartRoutes(a, { ...deps, tmux: { run: (x) => { if (/^(kill|new)-session$/.test(x[0]!)) where.push(`${x[0]} ${inAgentd(S) ? "agentd" : "tmux"}`); return run(x); } } }); return a.request("/agentnet/agents/builder-one/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); };
+    expect((await post({ host: "screen" })).status).toBe(422); expect(where).toEqual([]);
+    w.alive = true; expect((await post(null)).status).toBe(202); while (hold.isHeld(ids.id)) await Bun.sleep(1); expect(where.splice(0)).toEqual(["kill-session tmux", "new-session tmux"]); // no host: where it is
+    for (const host of ["agentd", "tmux"]) { w.alive = true; expect((await post({ host })).status).toBe(202); while (hold.isHeld(ids.id)) await Bun.sleep(1); }
+    expect(where).toEqual(["kill-session tmux", "new-session agentd", "kill-session agentd", "new-session tmux"]);
+    expect(w.scriptText).toContain("'--resume' 'sid-1'");
+    w.started = []; store.emit({ agent: ids.id, type: "AgentSlept", data: {}, source: "service" }); store.flush();
+    const r = await post({ host: "agentd" }); expect([r.status, inAgentd(S), w.started]).toEqual([200, true, []]); // a sleeper has no process: it starts there when it wakes
+    leaveAgentd(S);
   });
   test("both are root-only panel writes, on both path forms", async () => {
     const { isPanelWrite, toLegacy } = await import("./mount");

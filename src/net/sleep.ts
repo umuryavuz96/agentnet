@@ -5,13 +5,15 @@
 // record (no secrets on disk, see fromRecord).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { inAgentd } from "../agentd/host";
 import { dir, ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { inHome } from "../core/paths";
 import { ACCOUNT_ENV, accountFile } from "./accounts";
 import { clearActivity } from "./activity";
-import { realDeps, resumable, startSession, stopSession, WAKE_PROMPT, type AgentDeps, type Launch } from "./agentRestart";
+import { realDeps, RESUME_PROMPT, resumable, startSession, stopSession, WAKE_PROMPT, type AgentDeps, type Launch } from "./agentRestart";
+import { setHostLost } from "./liveness";
 import { openAsks, openJob, openSteps } from "./jobs";
 import { getLaunch, saveLaunch } from "./launchRecord";
 import { setLinkCapable } from "./linkCards";
@@ -22,7 +24,7 @@ import { holdAgent, isHeld, releaseHold } from "./restartHold";
 import { byName, setSleepWaker, type AgentRow } from "./routes";
 import { setSourceCapable } from "./works/sourceRead";
 import { openDrafts } from "./works/drafts";
-import { emit, flush, get, live } from "./store";
+import { emit, flush, get, live, type Snapshot } from "./store";
 
 export const IDLE_MIN = 15, TICK_MS = 10_000;
 /** How long an agent must be idle before it sleeps, in ms; 0 = sleep is off. */
@@ -115,6 +117,7 @@ function fromRecord(id: string, account: string | null): Launch | null {
   Object.assign(env, r.env, { AGENTNET_HOME: ROOT, AGENTNET_BIN: join(import.meta.dir, "..", "..", "bin", "agentnet") }); // not in the record; the manual tells agents to run $AGENTNET_BIN
   const path = savedPath(id);
   if (path) env.PATH = path;
+  else if (inAgentd(r.tmux_session ?? "")) env.PATH = `${join(import.meta.dir, "..", "..", "scripts", "shims")}:${env.PATH ?? ""}`; // its host ended and it never slept: the guard still comes first
   const acc = r.env.CLAUDE_CONFIG_DIR ? accountFile(account) : null;
   if (acc) env[ACCOUNT_ENV[acc.kind]] = readFileSync(acc.file, "utf8").trim();
   return { argv, cwd: r.cwd, env };
@@ -122,7 +125,7 @@ function fromRecord(id: string, account: string | null): Launch | null {
 
 /** Start a sleeping agent's process again, in the same conversation. Does nothing for one that is awake or already waking.
  *  Answers the tmux session of the wake it started, else null. */
-export function wakeAgent(name: string): string | null {
+export function wakeAgent(name: string, prompt = WAKE_PROMPT): string | null {
   const a = byName(name), s = a ? get(a.id) : null;
   if (!a?.token_file || !s?.asleepAt || s.life !== "live" || isHeld(a.id) || !inHome(a.token_file)) return null;
   const launch = launches.get(a.id) ?? fromRecord(a.id, (a as AgentRow & { account?: string | null }).account ?? null), session = getLaunch(a.id)?.tmux_session;
@@ -130,7 +133,7 @@ export function wakeAgent(name: string): string | null {
   holdAgent(a.id, 0);
   emit({ agent: a.id, type: "AgentWoke", data: {}, source: "service", ts: deps.now() }); flush();
   logEvent("info", "agentnet: agent waking", { agent: name, session, conversation: s.session });
-  void track(startSession({ id: a.id, name, session, tokenFile: a.token_file, conversation: s.session, model: s.model, launch, prompt: WAKE_PROMPT, by: "sleep" }, deps)
+  void track(startSession({ id: a.id, name, session, tokenFile: a.token_file, conversation: s.session, model: s.model, launch, prompt, by: "sleep" }, deps)
     .finally(() => launches.delete(a.id)));
   return session;
 }
@@ -141,6 +144,25 @@ function wakeIfMail(id: string) {
 }
 // Every path that has something for an agent wakes its poll (routes.ts). Deferred: the caller finishes its write first.
 setSleepWaker((id) => { if (get(id)?.asleepAt) queueMicrotask(() => wakeIfMail(id)); });
+
+const RESUMES = 3, RESUMES_MS = 10 * 60_000;
+const resumes = new Map<string, number[]>(); // agent id -> when its terminal host ended under it
+/** The terminal host ended, and the agent's process with it: the agent is asleep now. One that must not sleep goes on at once, in the
+ *  same conversation; after 3 in 10 minutes it waits for a message. False: nothing to resume, the caller closes it. */
+function hostLost(s: Snapshot, now: number): boolean {
+  const a = byName(s.name) as (AgentRow & { restart?: string }) | null;
+  if (!a || a.id !== s.id || a.restart === "never" || !a.token_file || !inHome(a.token_file) || !s.session || !getLaunch(s.id)?.argv.length) return false;
+  const busy = neverSleeps(s.name, 0, now), times = [...(resumes.get(s.id) ?? []).filter((t) => now - t < RESUMES_MS), now];
+  resumes.set(s.id, times);
+  db().run("UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'", [s.id]); // handed over and never opened
+  clearActivity(s.name); clearPermits(s.name); setLinkCapable(s.name, s.id, false); setSourceCapable(s.name, false); setMcpCapable(s.name, false);
+  emit({ agent: s.id, type: "AgentSlept", data: {}, source: "service", ts: now }); flush();
+  const go = !!busy && times.length <= RESUMES;
+  logEvent("warn", "agentnet: the terminal host ended under an agent", { agent: s.name, busy, resumes: go });
+  queueMicrotask(() => { if (go) wakeAgent(s.name, RESUME_PROMPT); else wakeIfMail(s.id); });
+  return true;
+}
+setHostLost(hostLost);
 
 /** One tick: wake who has mail (a wake lost to a service restart), then put the eligible to sleep. */
 export function tick(now = Date.now()) {
@@ -160,4 +182,4 @@ export function startSleep() {
 /** Tests only. */
 export const useDeps = (d: Partial<AgentDeps>) => { deps = { ...realDeps, ...d }; };
 export const settled = async () => { for (let i = 0; i < 5; i++) { await Bun.sleep(0); while (running.size) await Promise.allSettled([...running]); } };
-export const _reset = () => { launches.clear(); running.clear(); deps = realDeps; if (timer) clearInterval(timer); timer = null; };
+export const _reset = () => { launches.clear(); running.clear(); resumes.clear(); deps = realDeps; if (timer) clearInterval(timer); timer = null; };
