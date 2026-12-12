@@ -94,6 +94,14 @@ describe("the plan over the API", () => {
     expect(third.status).toBe(409); expect(third.body.detail).toContain("set and adjusted once already");
     expect(refused("be-1")).toEqual(["gate", "plan", "plan"]);
   });
+  test("a director's finished plan closes and its next plan opens a new job (AGENT-1074)", async () => {
+    expect((await call("root", "POST", "/plan", { steps: ["write the morning report"] })).status).toBe(200);
+    expect((await call("root", "POST", "/steps/done", { evidence: ["none: written in chat"] })).status).toBe(200);
+    expect(job("root")).toMatchObject({ id: 1, outcome: "done" });
+    expect((await call("root", "POST", "/plan", { steps: ["answer the owner"] })).status).toBe(200);
+    expect(job("root")).toMatchObject({ id: 2, closedAt: null });
+    expect((await call("root", "POST", "/steps/done", { evidence: ["none: answered"] })).status).toBe(200);
+  });
   test("step_done needs evidence; a real commit is verified, a made-up one is stored as not found", async () => {
     const none = await j(await call("be-1", "POST", "/steps/done", {}));
     expect(none.status).toBe(422); expect(none.body.detail).toContain("needs proof that step 1.1 is done");

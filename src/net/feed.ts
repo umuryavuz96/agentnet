@@ -268,7 +268,8 @@ export class FeedParser {
     if (type !== "user" && type !== "assistant") return;
     const content = o.message?.content;
     if (type === "assistant") { this.assistant(content, uuid, ts); return; }
-    if (o.isMeta) { if (this.isInterrupt(content)) this.interrupt(uuid, ts); return; } // other meta lines are Claude Code's own context
+    // other meta lines are Claude Code's own context; a channel message (Telegram) that finds the agent idle is meta too
+    if (o.isMeta && o.origin?.kind !== "channel") { if (this.isInterrupt(content)) this.interrupt(uuid, ts); return; }
     if (Array.isArray(content)) {
       let text = "", n = 0;
       for (const b of content as Record<string, any>[]) {
