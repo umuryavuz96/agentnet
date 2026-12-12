@@ -269,7 +269,7 @@ export function ownerEvents(body: unknown): OwnerEvent[] | null {
  *  reader goes. Each part ends with the next boundary and the next part's headers at once: a browser shows a part only when the next
  *  part's headers are complete (measured in Chrome 159: the boundary alone shows nothing), and a still page
  *  sends no next frame. */
-export function pictureResponse(tab: TabWatch, signal: AbortSignal): Response {
+export function pictureResponse(tab: Pick<TabWatch, "watch">, signal: AbortSignal): Response {
   let stop = () => {}, waiting: Uint8Array | null = null;
   const enc = new TextEncoder(), next = enc.encode("\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n"); // no content-length: not known ahead
   const part = (jpeg: Uint8Array) => { const out = new Uint8Array(jpeg.length + next.length); out.set(jpeg); out.set(next, jpeg.length); return out; };
