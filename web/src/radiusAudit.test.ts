@@ -63,3 +63,13 @@ test("a chip in a table corner cell takes all its corners from the mechanism (md
   expect(violates(c)).toBe(false);
   expect(violates({ ...c, inner: 6 })).toBe(true);
 });
+
+test("the agent chip of a two-line Sidekick row takes its corner from its tile, tile 16 / gap 14 gives 8", async () => {
+  const css = readFileSync(new URL("./components/works/tile.css", import.meta.url), "utf8");
+  expect(css).toContain("[data-sidekick] .sk-r.two .tx{--an-r:var(--sk-r);--an-inset:var(--sk-pad)}");
+  expect(css).toContain("[data-sidekick] .sk-r.two .agc{border-radius:var(--an-r-in)}");
+  const { violates } = await import("./radiusRule");
+  const c = { outer: 16, gx: 14, gy: 21, inner: 8, innerMin: 21 }; // measured at 1920
+  expect(violates(c)).toBe(false);
+  expect(violates({ ...c, inner: 10.5 })).toBe(true);
+});

@@ -15,8 +15,9 @@ g.fetch = async (u: string, i: { method: string; body?: string }) => {
   const bad = r as { status?: number; b?: object }, status = bad.b ? bad.status! : 200;
   return { ok: status < 400, status, json: async () => bad.b ?? r };
 };
-const { useSchedules, agentIs } = await import("./useSchedules");
+const { useSchedules, agentIs, errorsOf, ASK_MS, SAY_MS } = await import("./useSchedules");
 const { day, dayIn, dur, took } = await import("./when");
+const { NAME_MAX } = await import("../../../../src/net/scheduleTime");
 const { toastMsg, runToastAction } = await import("../../ui/api");
 afterAll(() => { Object.assign(g, was); });
 
@@ -39,6 +40,10 @@ describe("times", () => {
     expect(dayIn(now - 86_400_000, now, "UTC")).toBe("yesterday at 22:30");
     expect(day(now + 3 * 86_400_000, now, "UTC")).toBe("Tue 15 Dec at 22:30");
   });
+  test("a day of another year has its year, tomorrow has not", () => {
+    expect(day(Date.UTC(2027, 11, 12, 8), now, "UTC")).toBe("Sun 12 Dec 2027 at 08:00"); expect(day(Date.UTC(2026, 11, 25, 8), now, "UTC")).toBe("Fri 25 Dec at 08:00");
+    expect(day(Date.UTC(2027, 0, 1, 8), Date.UTC(2026, 11, 31, 8), "UTC")).toBe("Tomorrow at 08:00");
+  });
   test("the day after a clock change is tomorrow", () => expect(day(Date.UTC(2027, 2, 28, 6), Date.UTC(2027, 2, 27, 22, 30), "Europe/Amsterdam")).toBe("Tomorrow at 08:00"));
   test("lengths", () => { expect([dur(48_000), dur(7_500_000), dur(190_000_000)]).toEqual(["48s", "2h 5m", "2d 4h"]); expect([took(48_000), took(72_000), took(3_900_000)]).toEqual(["48s", "1m 12s", "1h 5m"]); });
 });
@@ -50,6 +55,10 @@ describe("what the row says about the agent", () => {
 });
 
 describe("the list", () => {
+  test("the count of the tab is every row: the owner's jobs and the ones the agent set itself", async () => {
+    replies["GET /agents/a-1/schedules"] = () => ({ schedules: [{ id: "c", kind: "session-cron", label: "x", canRun: false }] });
+    expect((await mount()).s.count).toBe(3);
+  });
   test("a failed first load says so; a failed later one keeps the list", async () => {
     replies[LIST] = () => new TypeError("down");
     const { s } = await mount(); expect(s.load).toBe("error");
@@ -87,11 +96,24 @@ describe("the form", () => {
     const { s } = await mount(); s.edit(null); calls = []; await s.save();
     expect(calls).toEqual([]); expect(s.form!.left).toEqual({ name: true, when: true, prompt: true }); s.close();
   });
-  test("a refusal goes to its field, word for word; typing takes it away", async () => {
+  test("a refusal goes to its field, word for word; it stays until the new time has its answer", async () => {
     const { s } = await mount(); s.edit(null); Object.assign(s.form!, { name: "n", when: "0 25 * * *", prompt: "p" }); await nextTick();
     replies["POST /schedules"] = () => no(422, { field: "when", detail: "The hour is 25. It must be 0 to 23." }); await s.save();
     expect([s.form!.error.when, s.form!.fail, s.form!.saving]).toEqual(["The hour is 25. It must be 0 to 23.", "", false]);
-    s.form!.when = "0 2 * * *"; await nextTick(); expect(s.form!.error.when).toBeUndefined(); s.close();
+    replies["POST /schedules/preview"] = () => ({ cron: "0 2 * * *", text: null, tz: "UTC", next: [] });
+    s.form!.when = "0 2 * * *"; await nextTick(); expect(s.form!.error.when).toBe("The hour is 25. It must be 0 to 23.");
+    await new Promise((r) => setTimeout(r, ASK_MS + 50)); expect(s.form!.error.when).toBeUndefined(); s.close();
+  });
+  test("a wrong time says its fault while the field has the focus, after a pause; an old fault never stops Save", async () => {
+    const { s } = await mount(); s.edit(null); Object.assign(s.form!, { name: "n", prompt: "p" }); await nextTick();
+    replies["POST /schedules/preview"] = () => no(422, { field: "when", detail: "Wrong." }); s.form!.when = "every 7 hours";
+    await new Promise((r) => setTimeout(r, ASK_MS + 50)); expect(s.form!.left.when).toBeUndefined(); // half a word is not wrong yet
+    await new Promise((r) => setTimeout(r, SAY_MS)); expect([s.form!.left.when, errorsOf(s.form!).when]).toEqual([true, "Wrong."]);
+    replies["POST /schedules"] = () => ({ job: job(8) }); s.form!.when = "every 6 hours"; await s.save(); expect(s.form).toBeNull();
+  });
+  test("a name over the limit is said and not sent; spaces at the ends do not count", async () => {
+    const { s } = await mount(); s.edit(null); Object.assign(s.form!, { name: "x".repeat(NAME_MAX) + "  ", when: "every hour", prompt: "p" }); expect(errorsOf(s.form!).name).toBe("");
+    s.form!.name = "x".repeat(NAME_MAX + 9); expect(errorsOf(s.form!).name).toBe("The name has 89 characters. It can have 80 at most."); calls = []; await s.save(); expect(calls).toEqual([]); s.close();
   });
   test("no answer keeps the text; the next try saves, lights the row and closes", async () => {
     const { s } = await mount(); s.edit(null); Object.assign(s.form!, { name: " n ", when: "every hour", prompt: "p" });
