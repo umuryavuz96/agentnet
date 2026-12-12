@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # spawn-agent.sh <name|@role> [--role ROLE] [--project DIR] [--model ID] [--brain NAME] [--risk 0-3] [--need WORDS] [--ask TEXT] [--boot-prompt TEXT] [--job TEXT] [--goal TEXT] [--goal-id G<n>] [--boss NAME]
-#                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--account ID] [--standing] [--print-boot] [--permission-mode MODE] [--lead] [--lead-type T] [--product DIR] [--copy-of NAME] [--edits-code yes|no] [--unlike NAME] [--orphan]
+#                      [--brief FILE.md] [--max-steps N] [--project-ok] [--force-mem] [--no-wait] [--ready-timeout SECS] [--mcp a,b] [--lean [--skills a,b] [--plugins a,b]] [--account ID] [--standing] [--print-boot] [--permission-mode MODE] [--lead] [--lead-type T] [--product DIR] [--copy-of NAME] [--edits-code yes|no] [--unlike NAME] [--orphan]
 # agentnet's spawner. Registers the agent with agentnet (POST /agentnet/spawn -> 0600 token file), then starts
 # claude in a DETACHED tmux session agentnet-<name> with --plugin-dir plugin. Brain + house rules go in via
 # --append-system-prompt-file. The brain is --brain, else the service maps the role to one (AGENTNET_BRAINS_DIR, default ~/.agents/brains;
@@ -10,6 +10,8 @@
 # section into the plan (at most 7; --max-steps up to 12 for a long recipe). The project is --project, else the repo of the brief, else the current folder,
 # and the git top level when it is in a repo. With no --project and no brief, a current folder outside any repo is refused unless --project-ok.
 # @role (e.g. @mobile-dev) lets the SERVICE pick the number: the lowest <role>-N no live agent holds. The final name is in the spawn reply.
+# --lean (opt-in): the agent loads only the skills (--skills), plugins (--plugins id@market) and MCP servers (--mcp, here any server of the user's
+# config too, or claude-in-chrome) it names, and the agentnet plugin. A list not given is empty. Without --lean nothing of this applies (src/net/lean.ts).
 # Env overrides: AGENTNET_URL AGENTNET_ROOT_TOKEN_FILE AGENTNET_MOD_DIR ARSENAL_DIR AGENTNET_PRESPAWN_CHECK.
 set -euo pipefail
 die() { echo "spawn-agent: $*" >&2; exit 1; }
@@ -17,7 +19,7 @@ die() { echo "spawn-agent: $*" >&2; exit 1; }
 NAME=$1; shift; ROLE=""
 if [ "${NAME#@}" != "$NAME" ]; then ROLE="${NAME#@}"; NAME=""; fi   # @role: the service picks the number
 case "$NAME$ROLE" in ''|*[!a-z0-9-]*|-*) die "name must be lowercase letters, digits, dashes: $NAME$ROLE" ;; esac
-PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}"
+PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}" LEAN=0 LEAN_MCP="" SKILLS="" PLUGINS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --role) ROLE="${2:?--role needs a role}"; shift 2 ;;   # the role of a named agent: the service picks the brain from it before the name
@@ -39,7 +41,10 @@ while [ $# -gt 0 ]; do
     --max-steps) MAX_STEPS="${2:?--max-steps needs a number}"; shift 2 ;;
     --project-ok) PROJECT_OK=1; shift ;;
     --force-mem) FORCE_MEM=1; shift ;;
-    --mcp) MCP="${2?--mcp needs a comma list (or empty for none)}"; shift 2 ;;   # .mcp.json servers to enable for this agent; all others are disabled (default playwright)
+    --mcp) MCP="${2?--mcp needs a comma list (or empty for none)}"; LEAN_MCP="$MCP"; shift 2 ;;   # .mcp.json servers to enable for this agent; all others are disabled (default playwright)
+    --lean) LEAN=1; shift ;;
+    --skills) SKILLS="${2:?--skills needs a comma list}"; shift 2 ;;
+    --plugins) PLUGINS="${2:?--plugins needs a comma list of name@market}"; shift 2 ;;
     --no-wait) WAIT=0; shift ;;
     --account) ACCOUNT="${2:?--account needs an id}"; shift 2 ;;   # Claude account (accounts/<id>): with a complete base the agent gets its own config dir
     --standing) STANDING=1; shift ;;   # never auto-finished on its done report (standing staff, e.g. from the import)
@@ -56,6 +61,8 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1" ;;
   esac
 done
+[ "$LEAN" = 1 ] || [ -z "$SKILLS$PLUGINS" ] || die "--skills and --plugins need --lean"
+[ "$LEAN" = 0 ] || MCP="${AGENTNET_SPAWN_MCP:-playwright}"   # the folder's saved .mcp.json answer stays the default one: later agents read it too
 case "$ROLE" in *[!a-z0-9-]*|-*) die "role must be lowercase letters, digits, dashes: $ROLE" ;; esac
 PROJECT=$(cd "${PROJECT/#\~/$HOME}" 2>/dev/null && pwd) || die "project path invalid: $PROJECT"
 # The brief: --brief, else the first file named in the boot prompt that exists and has "brief" in its name (BRIEF-<job>.md).
@@ -102,6 +109,19 @@ KEYF="${AGENTNET_ROOT_TOKEN_FILE:-${AGENTNET_TOKEN_FILE:-}}"
 AUTH=(); if [ -n "$KEYF" ] && [ -r "$KEYF" ]; then AUTH=(-H "Authorization: Bearer $(cat "$KEYF")"); fi
 [ -n "$JOB" ] || JOB="${PROMPT:0:160}"
 [ -n "$JOB" ] || JOB="(no job given)"
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUN_BIN="$(command -v bun || true)"; [ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
+# --lean: check the names and write the MCP file before the service registers the agent, so a typo leaves nothing behind.
+LEAN_ARGS=() LEAN_TMP="" LEAN_CHROME=--no-chrome
+if [ "$LEAN" = 1 ]; then
+  [ -x "$BUN_BIN" ] || die "--lean needs bun"
+  # Claude in Chrome is built in: a flag turns it on or off, it has no definition and --strict-mcp-config does not cover it
+  case ",$LEAN_MCP," in *,claude-in-chrome,*) LEAN_CHROME=--chrome; LEAN_SERVERS=",$LEAN_MCP,"; LEAN_SERVERS="${LEAN_SERVERS/,claude-in-chrome,/,}" ;; *) LEAN_SERVERS="$LEAN_MCP" ;; esac
+  LEAN_DIR="${AGENTNET_HOME:-$HOME/.local/share/agentnet}/run/lean"; mkdir -p "$LEAN_DIR"; chmod 700 "$LEAN_DIR"
+  LEAN_TMP="$(mktemp "$LEAN_DIR/tmp-XXXXXX")"; trap 'rm -f "$LEAN_TMP"' EXIT; LEAN_ARGS=(--lean --project "$PROJECT" --skills "$SKILLS" --plugins "$PLUGINS")
+  LEAN_ERR="$("$BUN_BIN" "$REPO_DIR/src/cli.ts" spawn-settings "${LEAN_ARGS[@]}" --mcp "$LEAN_SERVERS" --mcp-file "$LEAN_TMP" 2>&1 >/dev/null)" || die "$LEAN_ERR"
+fi
 
 # Register with agentnet
 BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None,"goal_id":a[21] or None,**({"lead":True} if a[22]=="1" else {}),"lead_type":a[23] or None,"product":a[24] or None,"copy_of":a[25] or None,"unlike":a[27] or None,**({"orphan":True} if a[28]=="1" else {}),**({"edits_code":a[26]=="yes"} if a[26] in ("yes","no") else {})}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "" "" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE" "${GOAL_ID:-}" "${LEAD:-}" "${LEAD_TYPE:-}" "${PRODUCT:-}" "${COPY_OF:-}" "${EDITS_CODE:-}" "${UNLIKE:-}" "${ORPHAN:-}")"
@@ -276,8 +296,8 @@ if [ -n "$OWN_CONFIG" ]; then
   else die "could not prepare the config dir of '$NAME': $PRESP"; fi
 fi
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUN_BIN="$(command -v bun || true)"; [ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
+LEAN_FILE=""
+if [ "$LEAN" = 1 ]; then LEAN_FILE="$LEAN_DIR/$NAME.mcp.json"; mv -f "$LEAN_TMP" "$LEAN_FILE"; echo "spawn-agent: lean: skills=${SKILLS:-none} plugins=${PLUGINS:-none} mcp=${LEAN_MCP:-none}" >&2; fi
 # Boot script (private tmp dir; removes itself)
 BOOT_DIR="${TMPDIR:-/tmp}/agentnet-spawn"; mkdir -p "$BOOT_DIR"; chmod 700 "$BOOT_DIR"
 SHIM_DIR="$BOOT_DIR/bin"; mkdir -p "$SHIM_DIR"; ln -sf "$SHIM_SRC" "$SHIM_DIR/tmux"
@@ -290,6 +310,7 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
   # the tmux guard first on PATH (scripts/shims/tmux): refuses kill-server and another agent's socket
   printf 'export PATH=%q:"$PATH"\n' "$SHIM_DIR"
   printf 'export AGENTNET_TOKEN_FILE=%q AGENTNET_AGENT=%q AGENTNET_JOB=%q AGENTNET_BOSS=%q AGENTNET_URL=%q\n' "$TOKEN_FILE" "$NAME" "$JOB" "$BOSS" "$URL"
+  [ "$LEAN" = 0 ] || printf 'export AGENTNET_BIN=%q\n' "${AGENTNET_BIN:-$REPO_DIR/bin/agentnet}"   # the manual's `$AGENTNET_BIN context`; a direct run of this script has none
   # Auto-compact early so agents never re-read 500k-1M contexts every turn (owner rule). Override: AGENT_COMPACT_WINDOW=200k
   if [ -n "$CFG_DIR" ]; then
     printf 'export CLAUDE_CONFIG_DIR=%q\n' "$CFG_DIR"
@@ -303,9 +324,11 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
   # --settings: thinking summaries on, and every installed channel plugin (Telegram, ...) off: a channel plugin starts a poller on a shared bot
   # state dir and would take it from root. Same JSON from `agentnet spawn-settings`; without bun only the thinking key is passed.
   SPAWN_SETTINGS=""
-  if [ -x "$BUN_BIN" ]; then SPAWN_SETTINGS="$(CLAUDE_CONFIG_DIR="${CFG_DIR:-${CLAUDE_CONFIG_DIR:-}}" "$BUN_BIN" "$REPO_DIR/src/cli.ts" spawn-settings $([ -n "$THINK_ARG" ] || echo --no-thinking) 2>/dev/null || true)"
+  if [ -x "$BUN_BIN" ]; then SPAWN_SETTINGS="$(CLAUDE_CONFIG_DIR="${CFG_DIR:-${CLAUDE_CONFIG_DIR:-}}" "$BUN_BIN" "$REPO_DIR/src/cli.ts" spawn-settings $([ -n "$THINK_ARG" ] || echo --no-thinking) ${LEAN_ARGS[@]+"${LEAN_ARGS[@]}"} 2>/dev/null || true)"
   elif [ -n "$THINK_ARG" ]; then SPAWN_SETTINGS='{"showThinkingSummaries":true}'; fi
+  [ "$LEAN" = 0 ] || [ -n "$SPAWN_SETTINGS" ] || die "--lean: no settings for '$NAME'; not started"   # without them every plugin would load
   [ -z "$SPAWN_SETTINGS" ] || printf ' --settings %q' "$SPAWN_SETTINGS"
+  [ -z "$LEAN_FILE" ] || printf ' %s --strict-mcp-config --mcp-config %q' "$LEAN_CHROME" "$LEAN_FILE"   # before another flag: --mcp-config takes every word up to the next one
   printf ' --plugin-dir %q --append-system-prompt-file %q -n %q %q\n' "$MOD" "$SOUL_FILE" "$NAME" "$FIRST"
   echo 'rm -f "$0" 2>/dev/null'
   echo 'exec "${SHELL:-/bin/bash}" -i'
@@ -341,7 +364,7 @@ own_session "$SOCK"
 "${TMX[@]}" set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
 # The launch record (lifecycle spec 3.2): how it was started, so a lost agent can be started again. Env is an allowlist (the server drops the rest);
 # a token is a file path, never a value. First prompt apart from argv. Best effort: the agent runs without it.
-LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" SPAWN_SETTINGS="$SPAWN_SETTINGS" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - <<'PYL' 2>/dev/null || true
+LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" SPAWN_SETTINGS="$SPAWN_SETTINGS" LEAN_FILE="$LEAN_FILE" LEAN_CHROME="$LEAN_CHROME" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - <<'PYL' 2>/dev/null || true
 import json, os
 e = os.environ
 argv = ["claude"]
@@ -349,6 +372,7 @@ if e["MODEL_ID"]: argv += ["--model", e["MODEL_ID"]]
 if e["EFFORT"]: argv += ["--effort", e["EFFORT"]]
 if e["PERM_MODE"]: argv += ["--permission-mode", e["PERM_MODE"]]
 if e["SPAWN_SETTINGS"]: argv += ["--settings", e["SPAWN_SETTINGS"]]
+if e["LEAN_FILE"]: argv += [e["LEAN_CHROME"], "--strict-mcp-config", "--mcp-config", e["LEAN_FILE"]]
 argv += ["--plugin-dir", e["MOD"], "--append-system-prompt-file", e["SOUL_FILE"], "-n", e["NAME"]]
 env = {"AGENTNET_AGENT": e["NAME"], "AGENTNET_JOB": e["JOB"], "AGENTNET_BOSS": e["BOSS"], "AGENTNET_URL": e["URL"], "AGENTNET_TOKEN_FILE": e["TOKEN_FILE"], "AGENTNET_MOD": e["MOD"], "CLAUDE_CODE_AUTO_COMPACT_WINDOW": e["CW"], "LANG": os.environ.get("LANG", "")}
 if e["CFG_DIR"]: env["CLAUDE_CONFIG_DIR"] = e["CFG_DIR"]
