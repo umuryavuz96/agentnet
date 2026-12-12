@@ -14,7 +14,7 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `step_add` | plan | worker, director, scan | start | 0.8.0 | Add one step to your plan when the scope grew; it runs after the active step. |
 | `step_drop` | plan | worker, director, scan | start | 0.8.0 | Drop an open step that no longer applies; the reason shows on your plan and in the report. |
 | `set_status` | plan | worker, director, scan | start | 0.8.0 | Tell the network what you are doing right now, your progress and what blocks you. |
-| `job_open` | plan | worker, director, scan | deferred | 0.8.0 | Boss or root: give one of your live reports a new job when its last job is closed. |
+| `job_open` | plan | worker, director, scan | deferred | 0.8.0 | Boss or root: give one of your live reports a new job, or a new brief for the job it has open. |
 | `task_add` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: use plan_set or step_add. |
 | `task_start` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: not needed, the next open step is active by itself. |
 | `task_done` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: use step_done, which takes the proof. |

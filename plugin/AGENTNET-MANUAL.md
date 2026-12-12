@@ -260,7 +260,7 @@ Example: `{"evidence":["check: bun test 12 pass 0 fail"]}`
 
 Add one step to your plan when the scope grew; it runs after the active step.
 
-**Use it when:** Your boss or root asked for more. because is that message id, or "self". A job holds 12 steps at most and 2 of your own.
+**Use it when:** Your boss or root asked for more. because is that message id, or "self". A job holds 12 steps at most, dropped ones not counted, and 2 of your own.
 
 Example: `{"text":"Fix the lint errors","because":"self"}`
 
@@ -282,11 +282,11 @@ Example: `{"doing":"running the full test suite","progress":60}`
 
 ### `job_open` (deferred: load it with ToolSearch)
 
-Boss or root: give one of your live reports a new job when its last job is closed.
+Boss or root: give one of your live reports a new job, or a new brief for the job it has open.
 
 **Use it when:** Your report finished a job and has new scope. New scope is a new job, not more steps on the old one.
 
-The plan comes from steps, else from the `## Steps` section of the brief, else the agent sets it.
+The plan comes from steps, else from the `## Steps` section of the brief, else the agent sets it. On an open job, a brief or steps replace its open steps; its closed steps stay.
 
 Example: `{"agent":"web-dev-1","goal":"the settings page passes the UI gate"}`
 

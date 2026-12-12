@@ -153,6 +153,32 @@ describe("owner Stop and Send now in the mod", () => {
   test("idle: nothing to end", async () => {
     expect((await run([{ messages: [], abort: "" }], {}, false)).done).toEqual([]);
   });
+  // AGENT-1096: Claude Code moves the command of a cut turn to the background, and what the aborted hook posts about it is lost.
+  const cutCommand = async (poll: Record<string, unknown>, call: (e: Record<string, unknown>) => Promise<unknown>, agentId?: string) => {
+    const h = await run([{ messages: [], ...poll }]), fetch = h.$.http.fetch, stopped: unknown[] = []; let aborted = true;
+    h.$.http.fetch = async (url, init) => { if (aborted) throw new Error("the dispatch was abandoned"); return fetch(url, init); };
+    Object.assign(h.$.tool, { call: async (e: Record<string, unknown>) => { stopped.push(e); return call(e); } });
+    await h.handlers["tool.call"]!.at(-1)!(h.$, { tool: "Bash", tool_use_id: "b1", command: "./build.sh", ...(agentId ? { agentId } : {}) }, async () => ({ result: { backgroundTaskId: "bn7l0", backgroundedByTurnAbort: true } }));
+    aborted = false; h.bodies.length = 0;
+    await h.fire("turn.complete", { turnId: "t1", reason: "aborted" }); await settle();
+    h.afters.splice(0).forEach((f) => f()); await settle();
+    return { stopped, rows: h.bodies.flatMap((b) => (JSON.parse(b) as { items: { id: string; state: string; label?: string }[] }).items).filter((i) => i.id === "bg:bn7l0") };
+  };
+  test("Stop ends the command that the cut moved to the background: that task, nothing else", async () => {
+    const r = await cutCommand({ abort: "t1", endCommands: true }, async () => ({ result: {} }));
+    expect(r.stopped).toEqual([{ tool: "TaskStop", task_id: "bn7l0" }]);
+    expect(r.rows).toMatchObject([{ state: "running", label: "./build.sh" }, { state: "killed" }]);
+  });
+  test("Stop ends a subagent's command too", async () => {
+    expect((await cutCommand({ abort: "t1", endCommands: true }, async () => ({ result: {} }), "sub")).stopped).toEqual([{ tool: "TaskStop", task_id: "bn7l0" }]);
+  });
+  test("a command that Stop cannot end stays on the page as running", async () => {
+    for (const no of [async () => ({ deny: "no" }), async () => { throw new Error("no such tool"); }]) expect((await cutCommand({ abort: "t1", endCommands: true }, no)).rows).toMatchObject([{ state: "running", label: "./build.sh" }]);
+  });
+  test("Send now keeps the command, and the page shows it", async () => {
+    const r = await cutCommand({ abort: "t1" }, async () => ({ result: {} }));
+    expect(r.stopped).toEqual([]); expect(r.rows).toMatchObject([{ state: "running", label: "./build.sh" }]);
+  });
   test("a send Claude Code drops is reported; one it takes is not", async () => {
     const h = await run([{ messages: [], owner: [{ nonce: "n1", text: "lost" }, { nonce: "n2", text: "kept" }, { nonce: "n3", text: "refused" }] }],
       { submit: async (p) => { if (p.text === "refused") throw new Error("no"); return p.text === "lost" ? { drop: "the prompt was removed from the queue before it ran" } : {}; } });

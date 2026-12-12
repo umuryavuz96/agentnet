@@ -41,6 +41,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
   status                    health and agent list of the running server
+  claim-home                after you copied or moved the data folder: its agents may start from this folder (stop the service of the old folder first)
   login                     print a one-time sign-in link for the web panel (one use, 60 s)
   init [dir] [--start]      first run: check the setup, print the command that starts the director; --start runs it in tmux
   discipline [--day [YYYY-MM-DD]] [--json]   task discipline score per agent and per day; --day also writes the daily snapshot
@@ -156,11 +157,20 @@ async function login(): Promise<number> {
   } catch (e) { console.error(`agentnet: login failed: ${(e as Error).message}`); return 1; }
 }
 
+/** agentnet claim-home: the user says that the agents of this copied or moved database run from this folder (src/net/homeMark.ts). */
+async function claimHomeCmd(): Promise<number> {
+  const { ensureSchema } = await import("./net/store"); ensureSchema();
+  const was = (await import("./net/homeMark")).claimHome();
+  console.log(was ? `The database of ${was} now belongs to ${ROOT}. A running service starts its standing agents in a few seconds.` : `This database belongs to ${ROOT} already.`);
+  return 0;
+}
+
 async function status(): Promise<number> {
   const origin = new URL(url()).origin;
   const h = await getJson(`${origin}/v1/health`, 3000);
   if (!h) { console.log(`agentnet is not running at ${origin}`); return 1; }
   console.log(`agentnet ${h.version} api ${h.api} at ${origin}`);
+  if (h.held) console.log(h.held);
   const a = await getJson(`${url()}/agents`, 3000, authed());
   for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.asleepAt ? (x.desired === "stopped" ? "stopped" : "asleep") : x.state}${x.channel ? `  channel ${x.channel.state}` : ""}  ${x.doing ?? ""}`);
   return 0;
@@ -394,7 +404,8 @@ async function migrateCmd(args: string[]): Promise<number> {
     for (const id of r.fold.differ) console.log(`  differ ${id}`);
     console.log(`marks ${join(resolve(to), "data", "migrated-from.json")}`);
     for (const s of r.skipped) console.log(`skip ${s}`);
-    if (dryRun && r.ok) console.log(`next: AGENTNET_HOME=${resolve(to)} AGENTNET_PORT=3196 AGENTNET_SWEEP=0 agentnet serve`);
+    if (dryRun && r.ok) console.log(`next: AGENTNET_HOME=${resolve(to)} AGENTNET_PORT=3196 AGENTNET_SWEEP=0 AGENTNET_RESTART_STANDING=0 agentnet serve   (a copy: it starts no agent)`);
+    if (!dryRun && r.ok) console.log("next: stop the old server, run agentnet serve, then agentnet claim-home: before that no agent starts by itself");
     console.log(r.ok ? (dryRun ? `migrate ok (dry run in ${resolve(to)})` : "migrate ok") : "migrate FAILED");
     return r.ok ? 0 : 1;
   } catch (e) { console.error((e as Error).message); return 1; }
@@ -681,6 +692,7 @@ async function main(): Promise<number> {
     case "context": return context(rest);
     case "goal": return goalCmd(rest);
     case "status": return status();
+    case "claim-home": return claimHomeCmd();
     case "login": return login();
     case "init": return init(rest);
     case "doctor": return doctor();

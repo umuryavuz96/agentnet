@@ -19,6 +19,7 @@ paths:
                 properties:
                   name: { type: string, const: agentnet }
                   version: { type: string }
+                  held: { type: string, description: Why no agent starts by itself here (a copied or moved data folder). Not there when nothing is held. }
   /v1/agent/hello:
     post:
       summary: agent hello

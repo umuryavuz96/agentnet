@@ -31,7 +31,7 @@ import { clearActivity, promptDropped, setActivity, turnEnded } from "./activity
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
-import { cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
+import { cutEndsCommands, cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
 import { loadedSaid, mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
 import { linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } from "./linkCards";
 import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePosted, sourceReady, sourceTake } from "./works/sourceRead";
@@ -387,11 +387,11 @@ onPromoted((name, team) => { // teams.ts: an agent made lead mid-session is told
   enqueueMessage(directorTo(), t, `You lead team ${team}. You now have spawn, grade, ticket_split, goal_switch.`, "info", null, `you lead team ${team}`); flush();
 });
 /** Open a job on an agent: JobOpened, and the plan when there is one (the given steps, else the brief's `## Steps`). Returns what the caller should know. */
-export function startJob(agentId: string, i: { by: string; goal?: string | null; brief?: string | null; steps?: unknown; maxSteps?: unknown; goalId?: unknown; work?: unknown; /** a second job of a busy lead: the job in hand stays active */ paused?: boolean }, now = Date.now()): { steps: number; warnings: string[] } {
+export function startJob(agentId: string, i: { by: string; goal?: string | null; brief?: string | null; steps?: unknown; maxSteps?: unknown; goalId?: unknown; work?: unknown; /** a second job of a busy lead: the job in hand stays active */ paused?: boolean; /** a new brief for the job in hand: it replaces the open steps */ replace?: boolean }, now = Date.now()): { steps: number; warnings: string[] } {
   const given = cleanSteps(i.steps), fromBrief = given.length ? [] : briefSteps(readBrief(i.brief ?? undefined)), steps = given.length ? given : fromBrief, warnings: string[] = [];
   const ms = Number(i.maxSteps), planMax = Number.isInteger(ms) && ms > PLAN_MAX ? Math.min(ms, STEPS_MAX) : null;
   const before = get(agentId), pausedId = i.paused && before && openJob(before) ? jobsOf(before).length + 1 : undefined;
-  emit({ agent: agentId, type: "JobOpened", data: { by: i.by, goal: i.goal ?? null, brief: i.brief ?? null, ...(planMax ? { planMax } : {}), ...(pausedId ? { paused: true } : {}) }, source: "service", ts: now });
+  emit({ agent: agentId, type: "JobOpened", data: { by: i.by, goal: i.goal ?? null, brief: i.brief ?? null, ...(planMax ? { planMax } : {}), ...(pausedId ? { paused: true } : {}), ...(i.replace ? { replace: true } : {}) }, source: "service", ts: now });
   if (steps.length > (planMax ?? PLAN_MAX)) warnings.push(`the ${given.length ? "given plan" : "brief"} has ${steps.length} steps and a plan has at most ${planMax ?? PLAN_MAX}: no plan was set, the agent sets it with plan_set (or pass max_steps, up to ${STEPS_MAX})`);
   else if (steps.length) emit({ agent: agentId, type: "PlanSet", data: { steps, origin: given.length ? "boss" : "brief", by: i.by, ...(pausedId ? { job: pausedId } : {}) }, source: "service", ts: now });
   else if (i.brief) warnings.push("the brief has no `## Steps` section with numbered lines: the agent sets the plan with plan_set");
@@ -594,10 +594,10 @@ export function agentnetRoutes(api: Hono<Env>) {
     } finally { pollClosed(a.id); }
     if (c.req.raw.signal.aborted) return c.body(null, 499 as 400); // the client went away mid-poll (killed, or reconnecting): the sweep decides
     if (isHeld(a.id)) return c.json({ messages: [], text: null }); // being restarted: the old process is handed nothing
-    const own = ownerTake(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
+    const own = ownerTake(a.name), endCommands = cutEndsCommands(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
     const names = nameMap(), out = msgs.map((m) => pub(m, names));
     const me = byName(a.name), leads = !!me && !isDirector(me) && isLead(me); // read now: an agent made lead mid-session gets its tools on this answer
-    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
+    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut, ...(endCommands ? { endCommands } : {}) }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
   });
   // The session's MCP servers as the plugin reads them (after hello, a switch, or the panel asking).
   r.post("/mcp", async (c: Ctx) => {
@@ -785,23 +785,26 @@ export function agentnetRoutes(api: Hono<Env>) {
       const msg = enqueueMessage(a, target, `G${asked} is part of your work: ${goal}${brief ? `\nBrief: ${brief}` : ""}`, "task", null, `G${asked}: ${goal}`.slice(0, 60)); flush();
       return c.json({ agent: target.name, job: null, goal: `G${asked}`, msg_id: msg.id, note: `${target.name} holds G${under && held.includes(under) ? under : asked}: no job, a message` });
     }
-    if (open && !(lead && mayManage(a, target))) {
-      if (held.length) { const no = refusal("one-goal", `${target.name} works on G${held[0]}; a member holds one goal`, "wait for its report, or spawn another member"); return refuse(c, a, no.rule!, no.error, 409); }
-      return refuse(c, a, "job-open", `agentnet: job ${open.id} of ${target.name} is still open (${openSteps(open).length} open steps). It closes with the agent's done report; ask for it first.`);
+    const onHeld = !asked || !held.length || held.some((h) => h === asked || h === under || goalById(h)?.parent_id === asked), drops = open ? openSteps(open).length : 0;
+    const replace = !!open && !(lead && mayManage(a, target)) && onHeld && (!!text.trim() || cleanSteps(b.steps).length > 0); // a new brief for the job in hand, on the goal it holds
+    if (open && !replace && !(lead && mayManage(a, target))) {
+      if (held.length) { const no = refusal("one-goal", `${target.name} works on G${held[0]}; a member holds one goal`, "wait for its report, spawn another member, or send a brief for the goal it holds: that replaces its open steps"); return refuse(c, a, no.rule!, no.error, 409); }
+      return refuse(c, a, "job-open", `agentnet: job ${open.id} of ${target.name} is still open (${openSteps(open).length} open steps). It closes with the agent's done report; ask for it first. Or pass a brief or steps: a new brief replaces its open steps.`);
     }
     let goalId = b.goal_id;
-    if (ownerAsksOn()) { // the opener sets the goal (leads.ts goalForChild)
+    if (replace && held.length) goalId = `G${held[0]}`; // the same work, briefed again
+    else if (ownerAsksOn()) { // the opener sets the goal (leads.ts goalForChild)
       if (isDirector(a)) { const gr = goalRequired(text, b.goal_id); if (gr) return refuse(c, a, "job-goal", gr, 422); }
       const x = goalForChild(a, { goal_id: b.goal_id, lead }, text, lead ? target.lead_type ?? "" : (target.soul ?? "").split("@")[0]);
       if ("error" in x) return problem(c, x.status, "Can't do that", x.error, { rule: x.rule });
       if ("goal" in x) goalId = x.goal || undefined;
       else goalId = childGoal(x.under, str(b.job) ?? goal, goal, a.name);
     }
-    const made = startJob(target.id, { by: a.name, goal, brief, steps: b.steps, maxSteps: b.max_steps, goalId, work: b.work, paused: !!open });
-    const j = jobsOf(get(target.id)!).at(-1)!, paused = open ? ` (paused: you stay on job ${open.id}; switch with mcp__agentnet__goal_switch)` : "";
-    const msg = enqueueMessage(a, target, `New job ${j.id}${paused}: ${goal}${brief ? `\nBrief: ${brief}` : ""}\n${j.steps.length ? planSummary(j) : "No plan yet: read the brief and set it with mcp__agentnet__plan_set (at most 7 steps)."}`, "info", null, `new job ${j.id}: ${goal}`.slice(0, 60)); flush();
+    const made = startJob(target.id, { by: a.name, goal, brief, steps: b.steps, maxSteps: b.max_steps, goalId, work: b.work, paused: !!open && !replace, replace });
+    const j = replace ? jobsOf(get(target.id)!).find((x) => x.id === open!.id)! : jobsOf(get(target.id)!).at(-1)!, paused = open && !replace ? ` (paused: you stay on job ${open.id}; switch with mcp__agentnet__goal_switch)` : "";
+    const msg = enqueueMessage(a, target, `${replace ? "New brief for job" : "New job"} ${j.id}${paused}: ${goal}${brief ? `\nBrief: ${brief}` : ""}\n${j.steps.length ? planSummary(j) : "No plan yet: read the brief and set it with mcp__agentnet__plan_set (at most 7 steps)."}`, "info", null, `new ${replace ? "brief for job" : "job"} ${j.id}: ${goal}`.slice(0, 60)); flush();
     audit(`agent:${a.name}`, "agentnet.job-open", target.id, "ok", c.get("trace"), { job: j.id, steps: made.steps });
-    return c.json({ agent: target.name, job: j.id, steps: made.steps, msg_id: msg.id, ...(open ? { paused: true } : {}), ...(made.warnings.length ? { warnings: made.warnings } : {}) }, 201);
+    return c.json({ agent: target.name, job: j.id, steps: made.steps, msg_id: msg.id, ...(replace ? { replaced: drops } : open ? { paused: true } : {}), ...(made.warnings.length ? { warnings: made.warnings } : {}) }, 201);
   }
   /** The child goal the server makes for a member a lead gives no ticket: title = the job, check = what done looks like. */
   const childGoal = (parent: number, job: string, check: string, by: string): string => {

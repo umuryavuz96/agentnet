@@ -207,6 +207,21 @@ describe("the plan over the API", () => {
     const warned = db().query("SELECT body FROM messages WHERE body LIKE 'The plan of grow-1%'").all() as { body: string }[];
     expect(warned).toHaveLength(1); expect(warned[0]!.body).toContain("2 steps in the plan, 2 added since");
   });
+  test("job_open with a new brief on an agent with an open job: the open steps are replaced, the closed ones stay (AGENT-1100)", async () => {
+    spawn("rebrief-1"); await call("rebrief-1", "POST", "/plan", { steps: ["a", "b", "c"] }); await call("rebrief-1", "POST", "/steps/done", { evidence: ["none: x"] });
+    const none = await j(await call("root", "POST", "/jobs", { agent: "rebrief-1", goal: "no brief and no steps" }));
+    expect(none.status).toBe(409); expect(none.body.detail).toContain("a new brief replaces its open steps"); expect(refused("root")).toContain("job-open");
+    const brief = join(mkdtempSync(join(tmpdir(), "sd-rebrief-")), "BRIEF.md"); writeFileSync(brief, "# New\n\n## Steps\n1. First new\n2. Second new\n");
+    expect((await call("peer-1", "POST", "/jobs", { agent: "rebrief-1", goal: "not the boss", brief })).status).toBe(403);
+    const r = await j(await call("root", "POST", "/jobs", { agent: "rebrief-1", goal: "the new work is done", brief }));
+    expect(r.status).toBe(201); expect(r.body).toMatchObject({ job: 1, steps: 2, replaced: 2 });
+    expect(job("rebrief-1")).toMatchObject({ id: 1, goal: "the new work is done", brief });
+    expect(job("rebrief-1").steps.map((x) => [x.text, x.status])).toEqual([["a", "done"], ["b", "dropped"], ["c", "dropped"], ["First new", "active"], ["Second new", "pending"]]);
+    expect((db().query("SELECT body FROM messages WHERE id = ?").get(r.body.msg_id) as { body: string }).body).toContain("New brief for job 1: the new work is done");
+    writeFileSync(brief, "# No steps here\n"); await call("root", "POST", "/jobs", { agent: "rebrief-1", goal: "plan it yourself", brief });
+    expect((await call("rebrief-1", "POST", "/plan", { steps: ["mine"] })).status).toBe(200); // the agent of the ticket: a new brief and no plan
+    expect(st.get("rebrief-1#1")!.tasks.map((t) => [t.text, t.status])).toEqual([["a", "done"], ["mine", "in_progress"]]);
+  });
   test("an agent that still uses the old tools: no cap, start and done as before, the done report closes its job", async () => {
     st.emit({ agent: "old-1#1", type: "TaskAdded", data: { text: "t1" }, source: "mcp" }); st.flush(); // its list is from before the plan tools
     const add = await j(await call("old-1", "POST", "/tasks", { titles: Array.from({ length: 14 }, (_, i) => `t${i + 2}`) }));
