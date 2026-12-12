@@ -38,11 +38,14 @@ const mcp = (gate: (q: Request, method: string) => boolean) => Bun.serve({ port:
   return Response.json({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "no" } });
 } });
 const loose = mcp((q, m) => m !== "tools/call" || q.headers.get("authorization") === `Bearer ${KEY}`), open = mcp(() => true);
+// --- a made-up MCP server that refuses a request with no key, but lists its tools to any key: it checks the key only at a call
+const anyHeard: string[] = [];
+const anykey = mcp((q, m) => { const a = q.headers.get("authorization") ?? ""; anyHeard.push(a); return m === "tools/call" ? a === `Bearer ${KEY}` : a.startsWith("Bearer ") && a.length > 7; });
 // --- a made-up public list, served on this machine
 const files: Record<string, string> = {};
 const list = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(q) { const p = new URL(q.url).pathname.slice(1); return p in files ? new Response(files[p]) : new Response("not found", { status: 404 }); } });
 afterAll(() => {
-  keyed.stop(true); list.stop(true); loose.stop(true); open.stop(true);
+  keyed.stop(true); list.stop(true); loose.stop(true); open.stop(true); anykey.stop(true);
   // the next test file in this process reads no list and no env file of this one
   for (const k of ["AGENTNET_KEYS_FILE", "AGENTNET_CATALOG_URL"]) delete process.env[k];
   cat._resetCatalog(); rmSync(join(ROOT, "catalog"), { recursive: true, force: true });
@@ -78,6 +81,7 @@ beforeEach(() => {
     plain: { type: "http", url: "https://plain.example/mcp" },
     loose: { type: "http", url: `http://127.0.0.1:${loose.port}/mcp`, label: "Loose", headers: { Authorization: "Bearer ${MADE_KEY}" }, keys: ["MADE_KEY"] },
     open: { type: "http", url: `http://127.0.0.1:${open.port}/mcp`, label: "Open", auth: "none" },
+    anykey: { type: "http", url: `http://127.0.0.1:${anykey.port}/mcp`, label: "Any Key", headers: { Authorization: "Bearer ${MADE_KEY}" }, keys: ["MADE_KEY"] },
     tool: { type: "stdio", command: "/bin/sh", args: ["-c", SH], env: [] },
     lit: { command: "npx", args: ["thing", "--token", LITERAL, "--name=ok"], env: { THING_SECRET: LITERAL2 } },
     py: { command: join(homedir(), "scripts", "x.py"), args: [], about: "Reads the made-up x" },
@@ -139,6 +143,22 @@ test("a key that a service does not check before a call is kept, marked unproven
   const ok = await call("POST", `${P}/web/key`, { from: "env" });
   expect(ok.json.connection.state).toBe("ready");
   expect(ok.json.connection.unproven).toBeUndefined();
+  noValue();
+});
+
+test("a service that refuses no key but lists its tools to any key: a wrong key is unproven; the check asks with a made-up key of the same form, never the owner's", async () => {
+  await call("POST", P, { service: "anykey", name: "anykey", rights: "all" });
+  anyHeard.length = 0;
+  const got = await call("POST", `${P}/anykey/key`, { key: "not-a-real-key" });
+  expect(got.status).toBe(200);
+  expect(got.json.connection).toMatchObject({ state: "ready", unproven: true });
+  // the check: once with no key, once with a made-up key in the same header and with the same prefix
+  const made = anyHeard.filter((a) => a.startsWith("Bearer ") && a !== "Bearer not-a-real-key");
+  expect(anyHeard).toContain("");
+  expect(made.length).toBeGreaterThan(0);
+  for (const a of made) expect(a).not.toContain(KEY);
+  // the owner's key from the env file is checked the same way: this service takes any key, so it is unproven as well
+  expect((await call("POST", `${P}/anykey/key`, { from: "env" })).json.connection.unproven).toBe(true);
   noValue();
 });
 

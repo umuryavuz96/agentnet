@@ -5,7 +5,7 @@ import { problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { topicKind } from "../topics";
 import { finishSignIn, signInEnd, signOut, startSignIn } from "./oauth";
-import { answersWithoutKey, readTools } from "./gateway";
+import { readTools, takesAnyKey } from "./gateway";
 import { addConnection, getConnection, listConnections, onConnection, ownKeys, panelServices, removeConnection, serviceFor, updateConnection, writeSecret } from "./store";
 import { listPrograms } from "./programs";
 import { ConnectionError, type Client, type Connection, type ConnectionView, type Grants, type Rights } from "./types";
@@ -65,8 +65,8 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
     await readTools(name);
     const after = getConnection(name)!;
     if (after.state === "needs-sign-in") { writeSecret(name, {}); throw new ConnectionError("the service refused this key. Check it and paste it again", 422); }
-    // a service that lists its tools to anybody has not checked the key yet: say so until a call works (gateway.ts)
-    const unproven = after.state === "ready" && await answersWithoutKey(serviceFor(after)!.url);
+    // a service that lists its tools to anybody, or to any key, has not checked the key yet: say so until a call works (gateway.ts)
+    const unproven = after.state === "ready" && await takesAnyKey(serviceFor(after)!.url, serviceFor(after)!.key);
     const kept = updateConnection(name, { unproven });
     logEvent("info", "connection key set", { name, state: kept.state, unproven, ...(from ? { from } : {}) });
     return c.json({ connection: view(kept) });
