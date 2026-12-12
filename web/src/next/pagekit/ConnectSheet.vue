@@ -17,7 +17,7 @@ import Seg from "../ui/Seg.vue";
 import Sheet from "./Sheet.vue";
 import SignInPicture from "./SignInPicture.vue";
 import SignInWindow from "./SignInWindow.vue";
-import { browserForKind, connectionFor, firstName, homeOf, isThisComputer, isWeb, nextName, RIGHTS, sentence, siteAddress, statusOf, toolsText, type Intent, type Kind } from "./connections";
+import { browserForKind, connectionFor, firstName, homeOf, isThisComputer, isWeb, MAIN, nextName, RIGHTS, sentence, siteAddress, statusOf, toolsText, type Intent, type Kind } from "./connections";
 import { conn, loadConnections, noteSignIn } from "./connectionsStore";
 
 const props = defineProps<{ open: boolean; intent?: Intent | null }>();
@@ -62,7 +62,7 @@ const big = computed(() => step.value === "window" && !!view.value?.picture && v
 const kind = computed<Kind>(() => (conn.box.ready ? "box" : "window"));
 /** The browser of a first account (also of another site): the one of the chosen kind (connections.ts browserForKind). */
 const siteHost = computed(() => { const a = siteAddress(site.value); return a ? new URL(a).hostname : ""; });
-const target = computed(() => browserForKind(kind.value, other.value ? siteHost.value : picked.value, conn.browsers));
+const target = computed(() => browserForKind(kind.value, other.value ? siteHost.value : picked.value, conn.browsers, conn.services));
 const openRun = computed(() => Object.values(conn.signIns).find((v) => v.state === "open" || v.state === "checking") ?? null);
 const items = computed(() => [
   ...conn.services.map((s) => ({ label: s.label, tool: s.id, checked: s.id === picked.value, run: () => pick(s.id) })),
@@ -82,7 +82,13 @@ watch(() => props.open, async (open) => {
   Object.assign(win, { browser: "", service: "", typed: false, kept: false, box: false });
   const i = props.intent ?? { kind: "new" };
   if (i.kind === "tools") { name.value = i.name; step.value = "start"; return void start(); }
-  if (i.kind === "browser") { picked.value = i.service; step.value = "start"; return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service }); }
+  if (i.kind === "browser") {
+    picked.value = i.service; step.value = "start";
+    const b = conn.browsers.find((x) => x.name === i.browser);
+    // an account that has only tools yet: its browser is chosen as for a new one
+    if (!i.typed && i.browser === MAIN && !b?.services?.[i.service]) { const t = browserForKind(kind.value, i.service, conn.browsers, conn.services); return void openWindow(t.name, i.service, false, { service: i.service, ...withKind(t.add) }); }
+    return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service });
+  }
   if (i.kind === "show") { const v = conn.signIns[i.browser]; if (v) { Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), box: v.picture }); step.value = "window"; } return; }
   if (i.kind === "add-tools") { pick(i.service); use.value = "tools"; name.value = i.name; return void add(); }
   step.value = "form";

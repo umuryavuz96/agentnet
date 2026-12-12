@@ -43,17 +43,20 @@ export const isWeb = (url: string) => URL.canParse(url) && /^https?:$/.test(new 
 
 // ---- accounts: one row per account, its Tools part (a connection) and its Browser part (a service in a browser) ----------------
 
-/** The first account of a service lives in the browser `main` and its connection has the service's own name; each next account is a
- *  browser of its own, `<service>-<name>`, and its connection has that name too. */
+/** Websites share one browser, `main`. An account that other sites let you sign in with has a browser of its own from the first one on,
+ *  with the service's name, so no website is bound to it. The connection of a first account has the service's own name; each next account
+ *  is a browser of its own, `<service>-<name>`, and its connection has that name too. */
 export const MAIN = "main";
 /** The connection name of a service's first account. */
 export const firstName = (service: string) => freeName({ id: service }, []);
 /** A shared browser holds the first account of each service in it: main, and the browsers that the choice of kind adds (`page`,
  *  `window`). A next account's own browser has the account's name as its label. */
 export const isShared = (b: Pick<BrowserView, "name" | "label">) => b.name === MAIN || !b.label;
+/** Other sites let you sign in with this account: the service's entry names their pages (`asks`). */
+export const hasOwnBrowser = (s: Pick<ServiceView, "browser"> | undefined) => !!s?.browser?.asks?.length;
 const holds = (b: Pick<BrowserView, "services" | "addresses">, service: string) => !!(b.services?.[service] || b.addresses?.[service]);
 /** The shared browser that holds a service, or null. */
-export const homeOf = (service: string, browsers: readonly BrowserView[]) => browsers.find((b) => isShared(b) && holds(b, service))?.name ?? null;
+export const homeOf = (service: string, browsers: readonly BrowserView[]) => (browsers.find((b) => b.name === firstName(service) && holds(b, service)) ?? browsers.find((b) => isShared(b) && holds(b, service)))?.name ?? null;
 /** The browser that a connection's account uses. */
 export const browserFor = (c: Pick<ConnectionView, "name" | "service">, browsers: readonly BrowserView[] = []) => (c.name === firstName(c.service) ? homeOf(c.service, browsers) ?? MAIN : c.name);
 /** The connection that belongs to a service in a browser. */
@@ -66,19 +69,20 @@ export function connectionFor(browser: string, service: string, browsers: readon
  *  A browser's kind never changes. */
 export type Kind = "window" | "box";
 export const kindOf = (b: Pick<BrowserView, "kind">): Kind => b.kind ?? "window";
-/** The browser of a new service's first account, for the kind the owner chose: main when it has that kind or does not exist yet, else the
- *  first other shared browser of that kind without this service, else a new one, `page` for a box and `window` for a window, with a
- *  number when the name is taken. `add`: the kind to send when the sign-in adds the browser. */
-export function browserForKind(kind: Kind, service: string, browsers: readonly BrowserView[]): { name: string; add: Kind | null } {
+/** The browser of a service's first account, of the given kind. A website: main when it has that kind or does not exist yet, else the first
+ *  other shared browser of that kind without this service, else a new one, `page` for a box and `window` for a window. An account of
+ *  `hasOwnBrowser`: the browser with its name, never a shared one, and no website goes there. A taken name gets a number. `add`: the kind
+ *  to send when the sign-in adds the browser. */
+export function browserForKind(kind: Kind, service: string, browsers: readonly BrowserView[], services: readonly ServiceView[]): { name: string; add: Kind | null } {
+  const free = (base: string) => { let name = base; for (let n = 2; browsers.some((x) => x.name === name); n++) name = `${base}-${n}`; return { name, add: kind }; };
+  const own = firstName(service), at = browsers.find((b) => b.name === own);
+  if (hasOwnBrowser(services.find((s) => s.id === service))) return at && kindOf(at) === kind ? { name: own, add: null } : free(own);
   const main = browsers.find((b) => b.name === MAIN);
   if (!main) return { name: MAIN, add: kind };
   if (kindOf(main) === kind) return { name: MAIN, add: null };
-  const b = browsers.find((x) => x.name !== MAIN && isShared(x) && kindOf(x) === kind && !holds(x, service));
-  if (b) return { name: b.name, add: null };
-  const base = kind === "box" ? "page" : "window";
-  let name = base;
-  for (let n = 2; browsers.some((x) => x.name === name); n++) name = `${base}-${n}`;
-  return { name, add: kind };
+  const kept = services.filter(hasOwnBrowser).map((s) => firstName(s.id));
+  const b = browsers.find((x) => x.name !== MAIN && isShared(x) && !kept.some((k) => x.name === k || x.name.startsWith(`${k}-`)) && kindOf(x) === kind && !holds(x, service));
+  return b ? { name: b.name, add: null } : free(kind === "box" ? "page" : "window");
 }
 /** A free name for a next account: `<service>-<label>`, never one that a browser or a connection has. */
 export function nextName(service: string, label: string, taken: readonly string[]): string {
@@ -160,7 +164,7 @@ export function browserStatusOf(a: Account, computer: (v: SignInView) => string)
   const r = a.signIn;
   if (r?.state === "open") return { tone: "info", word: "Signing in", note: r.picture ? "It shows in agentnet: Show the sign-in." : `A window is open on ${computer(r)}.`, signIn: false, again: false, add: false };
   if (r?.state === "checking") return { tone: "info", word: "Checking", note: "agentnet checks the sign-in.", signIn: false, again: false, add: false };
-  if (a.web?.state === "signed-in") return { tone: "ok", word: "Signed in", note: a.web.reason ? sentence(a.web.reason) : a.typed ? "agentnet cannot see which account." : a.account === null ? "In agentnet's browser." : "Kept apart in its own browser.", signIn: false, again: false, add: false };
+  if (a.web?.state === "signed-in") return { tone: "ok", word: "Signed in", note: a.web.reason ? sentence(a.web.reason) : a.typed ? "agentnet cannot see which account." : a.account === null && a.browser !== firstName(a.service) ? "In the browser of your websites." : "In a browser of its own.", signIn: false, again: false, add: false };
   if (a.web?.state === "needs-sign-in") return { tone: "warn", word: "Needs you", note: sentence(a.web.reason ?? "") || "Sign in again.", signIn: true, again: true, add: false };
   if (a.inBrowser) return { tone: "", word: "Not signed in", note: "Agents can use it after you sign in.", signIn: true, again: true, add: false };
   if (a.hasBrowser) return { tone: "", word: "Not connected", note: "", signIn: false, again: false, add: true };

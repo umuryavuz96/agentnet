@@ -81,14 +81,28 @@ test("a row whose tools and browser both need a sign-in gives each part its own 
 
 test("a new service signs in where the owner chooses: main when it has that kind, else a shared browser of that kind, else a new one", () => {
   const box = { kind: "box" as const };
-  expect(browserForKind("box", "shop", [])).toEqual({ name: "main", add: "box" });
-  expect(browserForKind("window", "shop", [br("main")])).toEqual({ name: "main", add: null });
-  expect(browserForKind("box", "shop", [br("main")])).toEqual({ name: "page", add: "box" });
-  expect(browserForKind("box", "shop", [br("main"), br("page", box)])).toEqual({ name: "page", add: null });
+  expect(browserForKind("box", "shop", [], services)).toEqual({ name: "main", add: "box" });
+  expect(browserForKind("window", "shop", [br("main")], services)).toEqual({ name: "main", add: null });
+  expect(browserForKind("box", "shop", [br("main")], services)).toEqual({ name: "page", add: "box" });
+  expect(browserForKind("box", "shop", [br("main"), br("page", box)], services)).toEqual({ name: "page", add: null });
   // page holds shop already, and a next account's own box (it has a label) is never shared
-  expect(browserForKind("box", "shop", [br("main"), br("page", { ...box, services: { shop: ok } }), br("mail-work", { ...box, label: "Work" })])).toEqual({ name: "page-2", add: "box" });
-  expect(browserForKind("window", "shop", [br("main", box), br("window", { services: { shop: ok } })])).toEqual({ name: "window-2", add: "window" });
-  expect(browserForKind("box", "shop", [br("main", box)])).toEqual({ name: "main", add: null });
+  expect(browserForKind("box", "shop", [br("main"), br("page", { ...box, services: { shop: ok } }), br("mail-work", { ...box, label: "Work" })], services)).toEqual({ name: "page-2", add: "box" });
+  expect(browserForKind("window", "shop", [br("main", box), br("window", { services: { shop: ok } })], services)).toEqual({ name: "window-2", add: "window" });
+  expect(browserForKind("box", "shop", [br("main", box)], services)).toEqual({ name: "main", add: null });
+});
+
+test("an account that other sites let you sign in with has its own browser from the first one on, and no website goes there", () => {
+  const box = { kind: "box" as const }, all: ServiceView[] = [...services, { id: "idp", label: "Idp", url: null, browser: { ...SHOP, asks: ["idp.example/oauth/*"] } }];
+  expect(browserForKind("box", "idp", [], all)).toEqual({ name: "idp", add: "box" });
+  expect(browserForKind("box", "idp", [br("main", box)], all)).toEqual({ name: "idp", add: "box" });
+  expect(browserForKind("box", "idp", [br("idp", box)], all)).toEqual({ name: "idp", add: null }); // a first try that was cancelled
+  expect(browserForKind("box", "idp", [br("idp")], all)).toEqual({ name: "idp-2", add: "box" }); // a browser's kind never changes
+  expect(browserForKind("box", "news.example", [br("idp", box)], all)).toEqual({ name: "main", add: "box" });
+  expect(browserForKind("box", "news.example", [br("main"), br("idp", { ...box, services: { idp: ok } })], all)).toEqual({ name: "page", add: "box" });
+  const list = [br("idp", { ...box, services: { idp: ok } }), br("main", { ...box, services: { shop: ok } })], rows = accountsOf([], all, list, {});
+  expect(rows.map((r) => [r.key, r.account, browserStatusOf(r, () => "").note])).toEqual([["idp/idp", null, "In a browser of its own."], ["main/shop", null, "In the browser of your websites."]]);
+  expect(browserFor({ name: "idp", service: "idp" }, list)).toBe("idp");
+  expect(connectionFor("idp", "idp", list)).toBe("idp");
 });
 
 test("the first account of a service in a shared browser other than main is one row with its tools, and an agent names it browser/service", () => {
@@ -99,7 +113,7 @@ test("the first account of a service in a shared browser other than main is one 
   expect(connectionFor("page", "mail", [br("main"), page])).toBe("mail");
   expect(connectionFor("mail-work", "mail", [br("mail-work", { label: "Work" })])).toBe("mail-work");
   expect(accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", state: "refused", ended: 2 }) })).toEqual([]); // shared like main
-  expect(browserStatusOf(rows[0]!, () => "")).toMatchObject({ note: "In agentnet's browser." });
+  expect(browserStatusOf(rows[0]!, () => "")).toMatchObject({ note: "In the browser of your websites." });
 });
 
 test("a sign-in in the page says where it shows, not a window", () => {
