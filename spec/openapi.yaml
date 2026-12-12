@@ -3068,6 +3068,82 @@ paths:
           description: Bad client
         "502":
           description: The service does not answer as it should
+  /v1/panel/connections/{name}/key:
+    post:
+      summary: panel give the API key of a service that takes one; kept in secret.json, never answered, tested at once; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key:
+                  type: string
+      responses:
+        "200":
+          description: "{connection} in state ready"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection
+        "422":
+          description: Not a key service, a bad key, or the service refused the key (not kept)
+  /v1/panel/catalog/{kind}:
+    get:
+      summary: panel the public catalog of one kind (services, identities), from the copy on disk; owner only
+      responses:
+        "200":
+          description: "{kind, items, categories, source, updated, err?}"
+        "404":
+          description: No such kind
+  /v1/panel/catalog/{kind}/refresh:
+    post:
+      summary: panel read the public catalog of one kind again now; owner only
+      responses:
+        "200":
+          description: The same view as the GET
+        "404":
+          description: No such kind
+  /v1/panel/catalog/services/logos/{id}.svg:
+    get:
+      summary: panel the logo of a service of the catalog, from the copy on disk; owner only
+      responses:
+        "200":
+          description: An SVG image
+        "404":
+          description: No such logo
+  /v1/panel/catalog/identities/{id}/text:
+    get:
+      summary: panel the whole text of an identity of the catalog, checked against its sha256; owner only
+      responses:
+        "200":
+          description: "{identity, text}"
+        "404":
+          description: No such identity
+        "502":
+          description: The text does not match its sha256, or the catalog does not answer
+  /v1/panel/catalog/identities/{id}/add:
+    post:
+      summary: panel add an identity of the catalog as a brain; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: "{brain}"
+        "409":
+          description: A brain of that name exists
+        "422":
+          description: Bad name
   /v1/panel/connections/finish:
     post:
       summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only

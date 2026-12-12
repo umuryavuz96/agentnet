@@ -17,13 +17,14 @@ export function toolsText(c: Pick<ConnectionView, "tools" | "rights">): string {
 
 /** The status chip, the line under it and whether the owner can repair it with a sign-in. */
 export interface Status { tone: "" | "ok" | "warn" | "bad" | "info"; word: string; note: string; signIn: boolean }
-export function statusOf(c: Pick<ConnectionView, "state" | "reason" | "tools" | "rights">): Status {
-  const why = sentence(c.reason ?? "");
+/** `auth` is the service's kind of sign-in (ServiceView.auth): a service that takes an API key says key, not sign-in. */
+export function statusOf(c: Pick<ConnectionView, "state" | "reason" | "tools" | "rights">, auth?: string): Status {
+  const why = sentence(c.reason ?? ""), key = auth === "key";
   switch (c.state) {
-    case "new": return { tone: "", word: "Not signed in", note: "Agents can use it after you sign in.", signIn: true };
+    case "new": return key ? { tone: "", word: "No key yet", note: "Agents can use it after you enter its API key.", signIn: true } : { tone: "", word: "Not signed in", note: "Agents can use it after you sign in.", signIn: true };
     // signed in, but it ends soon and cannot be refreshed
     case "ready": return why ? { tone: "warn", word: "Ends soon", note: why, signIn: true } : { tone: "ok", word: "Signed in", note: toolsText(c), signIn: false };
-    case "needs-sign-in": return { tone: "warn", word: "Needs you", note: why || "Sign in again.", signIn: true };
+    case "needs-sign-in": return { tone: "warn", word: "Needs you", note: why || (key ? "Enter the API key again." : "Sign in again."), signIn: true };
     case "error": return { tone: "bad", word: "Error", note: why || "The service gives a wrong answer.", signIn: true };
   }
 }
@@ -202,11 +203,12 @@ export function windowLook(v: SignInView, label: string, where: string, o: { too
 /** The page runs on the computer that shows the window: then "on this computer", else its name. */
 export const isThisComputer = (host: string) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host);
 
-/** Why the Connect sheet opens. `new`: the Connect button. `another`: a next account of a service. `tools`: the tools of a connection
+/** Why the Connect sheet opens. `new`: a service chosen on the discovery page. `site`: another site, with the text the owner typed. `another`: a next account of a service. `tools`: the tools of a connection
  *  sign in (again). `add-tools`: an account with a browser gets its tools. `browser`: the browser part of an account signs in (again, or
  *  for the first time). `show`: the open window of a browser. */
 export type Intent =
-  | { kind: "new" }
+  | { kind: "new"; service: string }
+  | { kind: "site"; address?: string }
   | { kind: "another"; service: string }
   | { kind: "tools"; name: string }
   | { kind: "add-tools"; service: string; name: string }

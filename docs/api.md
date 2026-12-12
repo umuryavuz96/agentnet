@@ -71,6 +71,7 @@ Every route is owner only, the read too: an agent token gets 403.
 | `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes`, `clientHelp` and `browser`. An entry with only a `browser` field is in the list too, with `url` null: it gets a browser, never a connection |
 | `POST /v1/panel/connections {service, name, rights}` | Adds it with the state `new`: 201 `{connection}`. 409 when the name is taken |
 | `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}}` | `{url}`: open this page. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in |
+| `POST /v1/panel/connections/{name}/key {key}` | A service with `auth: "key"` (see "Public catalog"): keep the API key and test it by reading the tools. `{connection}`. 422 when the key is refused (it is not kept), has the wrong form, or the service takes no key. The key is in no answer |
 | `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
 | `DELETE /v1/panel/connections/{name}` | Ends the sign-in at the service where it offers that, then deletes the folder |
 
@@ -102,6 +103,45 @@ read-only, also `all` and a list: the service can give wider rights than agentne
 a `headersHelper` that sends the agent's own token into the agent's folder, never a key. A name that is not a connection refuses the start;
 a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
 when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
+
+## Public catalog
+
+Every agentnet reads one public list of things that the owner can add: **services** (MCP servers with a web address) and **identities**
+(who an agent is). Teams come later in the same form. Types: `src/net/catalog/types.ts`. Every route is owner only, the reads too.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/catalog/{kind}` | `kind`: `services` or `identities`. `{kind, categories [{id, label}], items, updated, fetched, source, error, dropped}`. `source`: `network` (read now), `copy` (the copy on disk), `none` (no copy and no network: `items` is empty). `fetched`: epoch ms of the copy, null without one. `error`: why the last read failed, our own text, else null. `dropped`: how many entries were left out as bad. It reads the list again when the copy is older than 6 hours |
+| `POST /v1/panel/catalog/{kind}/refresh` | Reads the list now. The same answer. With no network the copy stays, and `error` says why |
+| `GET /v1/panel/catalog/services/logos/{id}.svg` | The logo of a service, one colour, as a plain picture: `image/svg+xml` with a policy that runs nothing. 404 without one |
+| `GET /v1/panel/catalog/identities/{id}/text` | `{identity, text}`: the whole text, read from the list's address and checked against its `sha256`. 422 when the text is not the one that the list names |
+| `POST /v1/panel/catalog/identities/{id}/add {name}` | Adds the identity as a new brain with that name (version 1): 201 `{name, file, committed}`. 409 when the name is taken: it never writes over a brain. 422 for a bad name or a text that does not match |
+
+**The address** is one setting: `AGENTNET_CATALOG_URL`, else `url` in `$AGENTNET_HOME/config/catalog.json`, else
+`https://raw.githubusercontent.com/umuryavuz96/agentnet-catalog/main/`. The files are `services.json`, `identities.json`,
+`logos/<id>.svg` and `identities/<id>.md` under it. A `file://` address reads a folder on this computer, for example your own copy of the
+repo. Only the server reads it; the page reads only the routes above.
+
+**The list is somebody else's data.** agentnet keeps only the known fields of the right form, and drops a bad entry and keeps the others.
+Every address in it is https on a public host. A list over 2 MB, a logo over 32 KB and a text over 200 KB are refused. A logo with a script,
+an event, a link out or an embedded thing is left out. Nothing in the list can start a program: a service is only a web address.
+The copy is `$AGENTNET_HOME/catalog/`.
+
+**Services from the list** join the services of `GET /v1/panel/connections`, after the owner's own `library/servers.json`, which wins on
+the same id. Such a service has `from: "catalog"` and the card fields `about`, `category`, `maker`, `auth`, `logo`, `color`; an own one has
+`from: "own"`. `auth`: `oauth` and `oauth-client` sign in as above. `none`: the connection is `ready` at once and its tools are read.
+`key`: the connection starts `new`; the owner sends the API key once with `POST /v1/panel/connections/{name}/key {key}` (8-4096
+printable characters, no spaces). agentnet keeps it in `secret.json` like the tokens, tests it at once by reading the tools, and
+answers `{connection}`. A refused key is not kept: 422, and the owner can send another one. The gateway sends it as `header: prefix + key`
+from the entry's `key` field (`{help?, header, prefix}`; left out: `Authorization` and `Bearer `). A header that could take over the call
+(`Host`, `Cookie`, `Content-*`, `Sec-*`, `Mcp-*`, `X-Forwarded-*` and the like) drops the entry. No answer, event, log or error holds the
+key, and agents never see it. A key that the service stops taking sets `needs-sign-in`. `sign-in` answers 422 for such a service.
+**A connection never moves by itself.** When the owner adds a connection to a service from the list, its address, `auth`, `scopes`,
+`clientHelp` and `key` are copied into `connection.json` (`copy`). The sign-in, the tokens and the agents' calls use that copy. A later change or
+removal in the list changes no connection.
+
+**Identities:** the text becomes the instructions of an agent, so the page shows it whole before the owner adds it. An added identity is
+the owner's own copy: a later change in the list changes nothing.
 
 ## Browsers
 

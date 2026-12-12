@@ -12,26 +12,26 @@ import { api, toast } from "../../ui/api";
 import Logo from "../chat/Logos/Logo.vue";
 import AnButton from "../ui/AnButton.vue";
 import Loading from "../ui/Loading.vue";
-import Menu from "../ui/Menu.vue";
 import Seg from "../ui/Seg.vue";
 import Sheet from "./Sheet.vue";
 import SignInPicture from "./SignInPicture.vue";
 import SignInWindow from "./SignInWindow.vue";
 import { browserForKind, connectionFor, firstName, homeOf, isThisComputer, isWeb, MAIN, nextName, RIGHTS, sentence, siteAddress, statusOf, toolsText, type Intent, type Kind } from "./connections";
 import { conn, loadConnections, noteSignIn } from "./connectionsStore";
+import { logoOf } from "./catalogStore";
 
 const props = defineProps<{ open: boolean; intent?: Intent | null }>();
 const emit = defineEmits<{ close: [] }>();
 
-type Step = "form" | "start" | "client" | "browser" | "window" | "taken" | "done";
+type Step = "form" | "start" | "client" | "key" | "browser" | "window" | "taken" | "done";
 type Use = "both" | "tools" | "web";
 const OTHER = "\u0000other";
 const USES: Record<Use, string> = { both: "Tools and browser", tools: "Only the tools", web: "Only the browser" };
 const step = ref<Step>("form"), busy = ref(false), err = ref("");
 const name = ref(""), picked = ref(""), rights = ref<Rights>("read"), use = ref<Use>("both");
 const site = ref(""), account = ref(""), purpose = ref("");
-const client = reactive({ id: "", secret: "" }), page = ref(""), returnTo = ref(""), address = ref(""), copied = ref(false);
-const body = ref<HTMLElement | null>(null), pickBtn = ref<HTMLElement | null>(null), picking = ref(false);
+const apiKey = ref(""), client = reactive({ id: "", secret: "" }), page = ref(""), returnTo = ref(""), address = ref(""), copied = ref(false);
+const body = ref<HTMLElement | null>(null);
 /** The window step: which browser and service, a typed site, whether the service was signed in before this try, and a box browser. */
 const win = reactive({ browser: "", service: "", typed: false, kept: false, box: false });
 const here = isThisComputer(location.hostname);
@@ -51,10 +51,11 @@ const taken = (id: string) => conn.list.some((c) => c.service === id && c.name =
 const next = computed(() => props.intent?.kind === "another" || (!other.value && !!picked.value && taken(picked.value)));
 const title = computed(() => {
   if (step.value === "done") return `${name.value} is connected`;
-  if (step.value === "form") return next.value ? `Add another ${label.value} account` : "Connect a service";
+  if (step.value === "form") return next.value ? `Add another ${label.value} account` : other.value ? "Connect another site" : `Connect ${label.value}`;
+  if (step.value === "key") return `Connect ${label.value}`;
   return `Sign in to ${win.typed ? win.service : label.value}`;
 });
-const status = computed(() => (row.value ? statusOf(row.value) : null));
+const status = computed(() => (row.value ? statusOf(row.value, service.value?.auth) : null));
 const view = computed<SignInView | null>(() => (win.browser ? conn.signIns[win.browser] ?? null : null));
 /** An open sign-in in a box shows in the large sheet with its picture; its end comes back to this sheet. */
 const big = computed(() => step.value === "window" && !!view.value?.picture && view.value.state === "open");
@@ -64,10 +65,6 @@ const kind = computed<Kind>(() => (conn.box.ready ? "box" : "window"));
 const siteHost = computed(() => { const a = siteAddress(site.value); return a ? new URL(a).hostname : ""; });
 const target = computed(() => browserForKind(kind.value, other.value ? siteHost.value : picked.value, conn.browsers, conn.services));
 const openRun = computed(() => Object.values(conn.signIns).find((v) => v.state === "open" || v.state === "checking") ?? null);
-const items = computed(() => [
-  ...conn.services.map((s) => ({ label: s.label, tool: s.id, checked: s.id === picked.value, run: () => pick(s.id) })),
-  { label: "Another site", icon: "globe" as const, checked: other.value, sep: conn.services.length > 0, run: () => pick(OTHER) },
-]);
 function pick(id: string) {
   picked.value = id; err.value = "";
   const s = conn.services.find((x) => x.id === id);
@@ -76,12 +73,12 @@ function pick(id: string) {
 
 const focusFirst = () => body.value?.querySelector<HTMLElement>("[data-first]")?.focus();
 watch(() => props.open, async (open) => {
-  Object.assign(client, { id: "", secret: "" }); // a typed secret does not outlive the sheet
+  Object.assign(client, { id: "", secret: "" }); apiKey.value = ""; // a typed secret or key does not outlive the sheet
   if (!open) return;
   busy.value = false; err.value = ""; address.value = ""; page.value = ""; rights.value = "read"; site.value = ""; account.value = ""; purpose.value = "";
   Object.assign(win, { browser: "", service: "", typed: false, kept: false, box: false });
-  const i = props.intent ?? { kind: "new" };
-  if (i.kind === "tools") { name.value = i.name; step.value = "start"; return void start(); }
+  const i: Intent = props.intent ?? { kind: "site" };
+  if (i.kind === "tools") { name.value = i.name; step.value = "start"; if (service.value?.auth === "key") { step.value = "key"; await nextTick(); return focusFirst(); } return void start(); } // the service comes from the row only after the step is set
   if (i.kind === "browser") {
     picked.value = i.service; step.value = "start";
     const b = conn.browsers.find((x) => x.name === i.browser);
@@ -92,7 +89,8 @@ watch(() => props.open, async (open) => {
   if (i.kind === "show") { const v = conn.signIns[i.browser]; if (v) { Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), box: v.picture }); step.value = "window"; } return; }
   if (i.kind === "add-tools") { pick(i.service); use.value = "tools"; name.value = i.name; return void add(); }
   step.value = "form";
-  pick(i.kind === "another" ? i.service : conn.services[0]?.id ?? OTHER);
+  pick(i.kind === "another" || i.kind === "new" ? i.service : OTHER); // the discovery page chose it (Connections.vue)
+  if (i.kind === "site") site.value = i.address ?? "";
   await nextTick(); focusFirst();
 });
 
@@ -119,6 +117,8 @@ async function connect() {
     name.value = n.name;
     await loadConnections();
   } catch (e) { err.value = sentence((e as Error).message); return; } finally { busy.value = false; }
+  if (!withWeb.value && service.value?.auth === "none") { step.value = "done"; return; } // no sign-in: its tools are read already
+  if (!withWeb.value && service.value?.auth === "key") { step.value = "key"; return; } // the owner pastes the key next
   if (!withWeb.value) { step.value = "start"; return void start(); }
   await openWindow(n.browser, picked.value, false, { ...(withTools.value ? { connection: n.name } : { service: picked.value }), ...withKind(n.add) });
 }
@@ -170,6 +170,16 @@ function showOpen() { const v = openRun.value; if (!v) return; Object.assign(win
 const otherLabel = computed(() => { const v = openRun.value; return v ? conn.services.find((s) => s.id === v.service)?.label ?? v.service : ""; });
 
 /** Ask for the sign-in page of the tools. `own`: the client ID that the owner made. */
+/** The owner's API key: kept by agentnet (secret.json) and tested at once by reading the tools. A refused key is cleared here too. */
+const keyHelp = computed(() => { const h = service.value?.key?.help; try { return h ? { url: h, host: new URL(h).host } : null; } catch { return null; } });
+async function sendKey() {
+  const k = apiKey.value.trim();
+  if (!k || busy.value) return;
+  busy.value = true; err.value = "";
+  try { await api(`v1/panel/connections/${encodeURIComponent(name.value)}/key`, { method: "POST", body: { key: k } }); apiKey.value = ""; await loadConnections(); step.value = "done"; }
+  catch (e) { apiKey.value = ""; err.value = sentence((e as Error).message); focusFirst(); }
+  finally { busy.value = false; }
+}
 async function start(own?: Client) {
   if (busy.value) return;
   busy.value = true; err.value = ""; address.value = "";
@@ -210,8 +220,8 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
   <SignInPicture v-if="open && big && view" :view="view" :label="win.typed ? win.service : label" :typed="win.typed" :busy="busy" @done="windowCall('done')" @cancel="windowCall('cancel')" @close="emit('close')" />
   <Sheet :open="open && !big" :width="520" :height="560" :label="title" @close="emit('close')">
     <header class="head">
-      <Logo v-if="step !== 'form' && service" :server="service.id" :size="22" />
-      <Icon v-else-if="step !== 'form' && win.typed" name="globe" :size="20" />
+      <Logo v-if="service && !other" :server="service.id" :size="22" v-bind="logoOf(service)" />
+      <Icon v-else-if="other || win.typed" name="globe" :size="20" />
       <h2 class="an-k-title">{{ title }}</h2>
       <button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="16" /></button>
     </header>
@@ -219,16 +229,10 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
     <div ref="body" class="steps">
       <Transition name="cn-step" mode="out-in" @after-enter="focusFirst">
         <form v-if="step === 'form'" key="form" class="step" @submit.prevent="connect">
-          <div v-if="intent?.kind !== 'another'" class="f">
-            <span id="cn-service">Service</span>
-            <button ref="pickBtn" type="button" class="an-k-field pick" data-first aria-haspopup="menu" :aria-expanded="picking" aria-labelledby="cn-service cn-picked" @click="picking = !picking">
-              <Logo v-if="service" :server="service.id" :size="18" /><Icon v-else-if="other" name="globe" :size="16" /><span id="cn-picked">{{ label }}</span><Icon name="chevron-down" :size="14" />
-            </button>
-            <Menu :open="picking" :items="items" :anchor="pickBtn" :width="480" label="Service" @close="picking = false" />
-          </div>
+          <p v-if="!other && !next && service?.about" class="about">{{ service.about }}<template v-if="service.maker"> · <span class="mono">{{ service.maker }}</span></template></p>
           <div v-if="other" class="f">
             <label for="cn-site">Its web address</label>
-            <input id="cn-site" v-model="site" class="an-k-field" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="shop.example" aria-describedby="cn-site-hint" />
+            <input id="cn-site" v-model="site" class="an-k-field" data-first type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="shop.example" aria-describedby="cn-site-hint" />
             <p id="cn-site-hint">agentnet opens this address. Sign in there as you always do.</p>
           </div>
           <div v-if="next" class="two-f">
@@ -291,6 +295,17 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
           <p class="say" :class="{ bad: err }" :role="err ? 'alert' : undefined">{{ err }}</p>
         </form>
 
+        <form v-else-if="step === 'key'" key="key" class="step" @submit.prevent="sendKey">
+          <div class="f">
+            <label for="cn-key">API key of {{ label }}</label>
+            <input id="cn-key" v-model="apiKey" class="an-k-field" data-first type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="cn-key-hint" />
+            <p id="cn-key-hint">agentnet keeps the key and sends it to {{ label }} only. Your agents never see it.</p>
+          </div>
+          <a v-if="keyHelp" class="lnk" :href="keyHelp.url" target="_blank" rel="noopener noreferrer"><Icon name="external-link" :size="13" />Make a key on {{ keyHelp.host }}</a>
+          <p class="say" :class="{ bad: err }" :role="err ? 'alert' : undefined">{{ err }}</p>
+          <div class="act"><AnButton @click="emit('close')">Cancel</AnButton><AnButton kind="primary" type="submit" :disabled="!apiKey.trim() || busy">{{ busy ? "Testing the key…" : "Save and test" }}</AnButton></div>
+        </form>
+
         <div v-else key="done" class="step">
           <div class="mid">
             <template v-if="row && status"><span class="stc" :class="status.tone">{{ status.word }}</span><p class="big">{{ toolsText(row) }}</p><p v-if="row.reason">{{ status.note }}</p></template>
@@ -318,9 +333,6 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
 p{margin:0;font:var(--an-font-small);color:var(--an-muted);overflow-wrap:anywhere}
 .note{display:flex;gap:10px;padding:12px 14px;border-radius:var(--an-radius-field);background:color-mix(in srgb,var(--an-sel) 10%,transparent);color:var(--an-ink)}
 .note>.icon{margin-top:2px;color:var(--an-sel)}
-.pick{display:flex;align-items:center;gap:8px;cursor:pointer;text-align:left}
-.pick>span:nth-last-child(2){flex:1}
-.pick>.icon:last-child{color:var(--an-muted)}
 /* a message keeps its two lines, so the buttons stay in their place */
 .say{min-height:35px;margin-top:auto}
 .say.bad{color:var(--an-bad)}

@@ -13,6 +13,10 @@ import { conn, loadConnections, showConnections } from "../next/pagekit/connecti
 import { vMore } from "../next/pagekit/more";
 import Icon from "../ui/Icon.vue";
 import { api, toast } from "../ui/api";
+import Discover from "../next/pagekit/Discover.vue";
+import type { Card } from "../next/pagekit/discover";
+import { catalogOf, loadCatalog, logoOf } from "../next/pagekit/catalogStore";
+import { route, toHash } from "../router";
 
 let stop = () => {};
 onMounted(() => { stop = showConnections(); });
@@ -22,8 +26,52 @@ const accounts = computed(() => accountsOf(conn.list, conn.services, conn.browse
 // The window opens where agentnet runs: on this computer, or on another one that has its name.
 const computerOf = (v: { computer: string }) => (isThisComputer(location.hostname) ? "this computer" : v.computer);
 const web = (a: Account) => browserStatusOf(a, computerOf);
-const signIns = (a: Account) => rowSignIns(!!a.tools && !!statusOf(a.tools).signIn, web(a).again);
+const signIns = (a: Account) => rowSignIns(!!a.tools && !!statusOf(a.tools, authOf(a.tools.service)).signIn, web(a).again);
 const sheet = ref<Intent | null>(null);
+
+// "Connect" opens the discovery page (#/connections?add=services): the owner's own services and another site at the top, then the
+// public catalog (docs/api.md "Public catalog"). A choice opens the sign-in sheet for that service.
+const adding = computed(() => route.value.query.add === "services");
+const catalog = catalogOf("services");
+let fromList = false;
+function discover() { fromList = true; location.hash = toHash({ page: "connections", query: { add: "services" } }); }
+function backToList() { if (fromList) { fromList = false; history.back(); } else location.replace(toHash({ page: "connections", query: {} })); }
+/** The list of services is read again with the catalog, so a service of the catalog is there for the sheet. */
+async function readCatalog(fresh = false) { await loadCatalog("services", fresh); await loadConnections(); }
+watch(adding, (a) => { if (a) void readCatalog(); }, { immediate: true });
+const SITE = "-site";
+interface ServiceCard extends Card { logo?: boolean; color?: string }
+const cards = computed<ServiceCard[]>(() => {
+  const own = conn.services.filter((s) => s.from === "own"), mine = new Set(own.map((s) => s.id));
+  const listed = new Map((catalog.view?.items ?? []).map((c) => [c.id, c]));
+  return [
+    // an own service that the list also has keeps the list's line, words and logo, so a search finds it
+    ...own.map((s): ServiceCard => { const c = listed.get(s.id), use = s.url && s.browser ? "Tools and a browser" : s.url ? "Tools" : "A browser";
+      return { id: s.id, label: s.label, about: c?.about || use, category: "own", words: c?.words ?? [], maker: c?.maker, logo: c?.logo, color: c?.color, group: "top" }; }),
+    { id: SITE, label: "Another site", about: "Any site with a web address, in agentnet's own browser", category: "own", words: ["web", "address", "url", "site"], group: "top" },
+    ...(catalog.view?.items ?? []).filter((c) => !mine.has(c.id)).map((c): ServiceCard => ({
+      id: c.id, label: c.label, about: c.about, category: c.category, words: c.words, maker: c.maker, logo: c.logo, color: c.color,
+      group: "list",
+    })),
+  ];
+});
+const authOf = (id: string) => conn.services.find((s) => s.id === id)?.auth;
+const keyed = (id: string) => authOf(id) === "key";
+/** Connected: agents can use it now. A connection that still waits for its sign-in or key is not. */
+const connected = (id: string) => conn.list.some((c) => c.service === id && c.state === "ready") || conn.browsers.some((b) => b.services?.[id]?.state === "signed-in");
+const chosen = ref("");
+/** A service with a connection that is not finished (no sign-in or no key yet) goes on with that one, not a second account. */
+function choose(c: Card) {
+  chosen.value = c.id;
+  const open = c.id === SITE || connected(c.id) ? undefined : conn.list.find((x) => x.service === c.id && x.state !== "ready");
+  sheet.value = c.id === SITE ? { kind: "site" } : open ? { kind: "tools", name: open.name } : { kind: "new", service: c.id };
+}
+/** A sheet that connected the chosen service brings the owner back to the list, where its row is. */
+function sheetClosed() {
+  sheet.value = null;
+  if (adding.value && chosen.value && chosen.value !== SITE && connected(chosen.value)) backToList();
+  chosen.value = "";
+}
 /** The first account is there, so the service can get another one. */
 const canAnother = (a: Account) => a.account === null && !a.typed && (a.hasBrowser || a.hasTools) && (!!a.tools || a.inBrowser);
 const browserAgain = (a: Account): Intent => ({ kind: "browser", browser: a.browser, service: a.service, typed: a.typed });
@@ -95,11 +143,18 @@ async function remove() {
 </script>
 
 <template>
-  <div class="sx cn">
+  <Discover v-if="adding" title="Connect a service" back="Back to Connections" placeholder="Search services by name, use or maker" :cards="cards" :categories="catalog.view?.categories ?? []"
+      :view="catalog.view" :loading="catalog.loading" :refreshing="catalog.refreshing" :err="catalog.err" top-label="Yours" list-label="All services"
+      @back="backToList" @refresh="readCatalog(true)" @choose="choose">
+      <template #mark="{ card }"><Icon v-if="card.id === SITE" name="globe" :size="20" /><Logo v-else :server="card.id" :size="24" v-bind="logoOf(card)" /></template>
+      <template #chip="{ card }"><span v-if="card.id !== SITE && connected(card.id)" class="stc ok">Connected</span></template>
+      <template #none="{ q }"><p>No service matches "{{ q }}". You can sign in to any site in agentnet's own browser.</p><button type="button" class="sx-b pri" @click="chosen = SITE; sheet = { kind: 'site', address: q }"><Icon name="globe" :size="14" />Another site: {{ q }}</button></template>
+    </Discover>
+  <div v-else class="sx cn">
     <div class="sx-top">
       <h1>Connections</h1>
       <span class="sub">Sign in once per service. Your agents use it and never see the key.</span>
-      <div class="acts"><button type="button" class="sx-b pri" @click="sheet = { kind: 'new' }"><Icon name="plus" :size="14" />Connect</button></div>
+      <div class="acts"><button type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Connect</button></div>
     </div>
 
     <div v-if="conn.err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">Could not read the connections: {{ conn.err }}</span><button type="button" class="sx-b" @click="loadConnections">Retry</button></div>
@@ -110,7 +165,7 @@ async function remove() {
       <span class="big"><Icon name="plug" :size="26" /></span>
       <b>No connection yet</b>
       <span>Sign in to a service or a site here, and your agents can use it.</span>
-      <button type="button" class="sx-b pri" @click="sheet = { kind: 'new' }"><Icon name="plus" :size="14" />Connect</button>
+      <button type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Connect</button>
     </div>
 
     <section v-else-if="conn.loaded" class="sx-sec" aria-label="Connections">
@@ -118,13 +173,13 @@ async function remove() {
       <TransitionGroup v-more tag="div" name="cn-row" class="sx-card sx-fill" role="list">
         <div v-for="a in accounts" :key="a.key" class="sx-r cols" role="listitem" :aria-label="a.account ? `${a.label}, ${a.account}` : a.label">
           <div class="who">
-            <Logo v-if="!a.typed" :server="a.service" :size="24" /><span v-else class="site"><Icon name="globe" :size="16" /></span>
+            <Logo v-if="!a.typed" :server="a.service" :size="24" v-bind="logoOf(conn.services.find((s) => s.id === a.service))" /><span v-else class="site"><Icon name="globe" :size="16" /></span>
             <div><b>{{ a.label }}<span v-if="a.account" class="acc"> · {{ a.account }}</span></b><span v-if="a.purpose" class="s">{{ a.purpose }}</span><span class="mono">{{ a.tools?.name ?? (a.browser === "main" ? a.service : a.browser) }}</span></div>
           </div>
           <div class="st">
             <template v-if="a.tools">
-              <span class="stc" :class="statusOf(a.tools).tone">{{ statusOf(a.tools).word }}</span>
-              <span class="s">{{ statusOf(a.tools).note }}<template v-if="!statusOf(a.tools).tone || statusOf(a.tools).tone === 'ok'"> · {{ rightsText(a.tools.rights) }}</template></span>
+              <span class="stc" :class="statusOf(a.tools, authOf(a.tools.service)).tone">{{ statusOf(a.tools, authOf(a.tools.service)).word }}</span>
+              <span class="s">{{ statusOf(a.tools, authOf(a.tools.service)).note }}<template v-if="!statusOf(a.tools, authOf(a.tools.service)).tone || statusOf(a.tools, authOf(a.tools.service)).tone === 'ok'"> · {{ rightsText(a.tools.rights) }}</template></span>
             </template>
             <template v-else-if="a.hasTools"><span class="s">Not connected</span><button type="button" class="lnk" :disabled="removing === a.key" @click="sheet = addTools(a)"><Icon name="plus" :size="13" />Add the tools</button></template>
             <span v-else class="s">No tools for this site</span>
@@ -146,7 +201,7 @@ async function remove() {
             <button v-if="whoQuery(a)" type="button" class="lnk" :disabled="removing === a.key" :aria-label="`Choose who uses ${a.label}${a.account ? ` ${a.account}` : ''}`" @click="choosing = a"><Icon :name="chipsOf(a).length ? 'users' : 'user-plus'" :size="13" />{{ chipsOf(a).length ? "Change" : "Choose agents" }}</button>
           </div>
           <div class="do">
-            <button v-if="a.tools && signIns(a).button === 'tools'" type="button" class="sx-b" :class="{ pri: statusOf(a.tools).tone }" :disabled="removing === a.key" :aria-label="`Sign in the tools of ${a.label} again`" @click="sheet = { kind: 'tools', name: a.tools.name }">Sign in</button>
+            <button v-if="a.tools && signIns(a).button === 'tools'" type="button" class="sx-b" :class="{ pri: statusOf(a.tools, authOf(a.tools.service)).tone }" :disabled="removing === a.key" :aria-label="`${keyed(a.tools.service) ? 'Give the API key' : 'Sign in the tools'} of ${a.label} again`" @click="sheet = { kind: 'tools', name: a.tools.name }">{{ keyed(a.tools.service) ? "Enter key" : "Sign in" }}</button>
             <button v-else-if="signIns(a).button === 'browser'" type="button" class="sx-b" :class="{ pri: web(a).tone }" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} again`" @click="sheet = browserAgain(a)">Sign in again</button>
             <button v-if="canAnother(a)" type="button" class="sx-b ic" :disabled="removing === a.key" :aria-label="`Add another ${a.label} account`" :title="`Add another ${a.label} account`" @click="sheet = { kind: 'another', service: a.service }"><Icon name="user-plus" :size="15" /></button>
             <button type="button" class="sx-b rm" :disabled="removing === a.key || a.signIn?.state === 'open' || a.signIn?.state === 'checking'" :aria-label="`Remove ${a.label}${a.account ? ` ${a.account}` : ''}`" @click="asked = { a, at: $event.currentTarget as HTMLElement }">{{ removing === a.key ? "Removing…" : "Remove" }}</button>
@@ -155,10 +210,10 @@ async function remove() {
       </TransitionGroup>
     </section>
 
-    <ConnectSheet :open="!!sheet" :intent="sheet" @close="sheet = null" />
     <WhoSheet :account="choosing" @close="choosing = null" @saved="loadUsed(); loadConnections()" />
     <Confirm :open="!!asked" :anchor="asked?.at" :title="`Remove ${asked ? asked.a.label + (asked.a.account ? ` (${asked.a.account})` : '') : ''}?`" :note="asked ? removeNote(asked.a) : ''" action="Remove" danger @yes="remove" @close="asked = null" />
   </div>
+  <ConnectSheet :open="!!sheet" :intent="sheet" @close="sheetClosed" />
 </template>
 
 <style scoped>
