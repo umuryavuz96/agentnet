@@ -14,6 +14,7 @@ const windowState = require("./window-state");
 const { createChatWindows } = require("./chat-windows");
 const { createDeepLinks, fromArgv } = require("./deep-links");
 const { CHANGED, LOCAL, createServers, serveServers } = require("./servers");
+const { mend } = require("./seal");
 const updates = require("./updater");
 const { createUpdateWindow, isUpdatePage } = require("./update-window");
 
@@ -278,6 +279,7 @@ function openChat(agent) {
 /** The app's own updates (updater.js): the update window (update-window.js) opens for Check for Updates… and for a
  *  downloaded update, and follows every state; a downloaded one installs when the app quits; the menu items and the page's Settings card follow the state. Returns what the menu calls. */
 function selfUpdate(quit) {
+  let warned = false; // the window has said once that the app is damaged
   let offered = ""; // the version the window has shown: the hourly checks do not open it again
   // the downloaded Electron of `npm start` is not an app to replace
   const base = app.isPackaged ? updates.feedBase({ env: process.env, file: path.join(app.getPath("userData"), "update.json"), built: require("../package.json").agentnetUpdateUrl }) : "";
@@ -292,9 +294,10 @@ function selfUpdate(quit) {
   });
   const offer = (state) => { if (state.phase === "ready") { offered = state.version; prompt.show(state); } };
   updater = updates.createUpdater({
+    seal: app.isPackaged && process.platform === "darwin" ? () => mend(path.resolve(process.execPath, "..", "..", "..")) : undefined,
     base, engine: base ? require("electron-updater").autoUpdater : null, native: autoUpdater,
     version: app.getVersion(), dir: path.join(app.getPath("userData"), "updates"), log,
-    changed: (state) => { menu?.build(); win?.webContents.send(updates.CHANNEL, state); prompt.update(state); if (state.version !== offered) offer(state); },
+    changed: (state) => { menu?.build(); win?.webContents.send(updates.CHANNEL, state); prompt.update(state); if (state.version !== offered) offer(state); if (state.damaged && !warned) { warned = true; prompt.show(state); } },
   });
   /** A check from Settings shows a ready update again, also after "Later". */
   const look = () => updater.check().then((s) => { offer(s); return s; });
@@ -347,7 +350,7 @@ function integrate() {
   });
   signRequests();
   serveServers({ ipcMain, servers, localOrigin });
-  const quit = quitHook({ app, dialog, service, getWindow: () => win, log });
+  const quit = quitHook({ app, dialog, service, getWindow: () => win, log, last: () => updater.keepSeal() });
   const update = selfUpdate(quit);
   menu = createMenu({
     Menu, BrowserWindow, ipcMain, origin, getMain: () => win, showMain: showWindow, reload, update,

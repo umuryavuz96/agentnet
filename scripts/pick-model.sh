@@ -14,7 +14,8 @@
 # Prints: mode=<m> model=<alias> effort=<level> hours=<h|n/a> pct=<percentile among public tasks|n/a> usage=<pct> pace=<window>:<H>,... reason=<short>   (warnings on stderr)
 # Exit: 0 ok, 1 bad input, 2 blocked (reserve mode, no override file).
 PICK_MODEL_DIR=$(cd "$(dirname "$0")" && pwd) && export PICK_MODEL_DIR
-exec /usr/bin/env python3 - "$@" <<'PY'
+# -B: Python caches an imported file in a __pycache__ next to it; inside the signed desktop app that added file breaks the seal (AGENT-990)
+exec /usr/bin/env python3 -B - "$@" <<'PY'
 import argparse, copy, importlib.util, json, os, re, sys, time, datetime
 
 H = os.path.expanduser
