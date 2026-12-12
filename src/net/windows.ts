@@ -154,7 +154,7 @@ export function openWindow(who: Who, t: Tmux = realTmux, open: (args: string[]) 
  *  name, a moment after the gone frame, and only if it is still the session that existed at the gone frame. Never a session that is not agentnet-<name> (root's own session stays). */
 export function startSessionReaper(t: Tmux = realTmux, delayMs = 2000) {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: reaper off (AGENTNET_SWEEP=0)"); return; }
-  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = homeSession(p.snapshot); if (s && isAgentSession(s) && ownsRow(p.snapshot.id)) { const created = createdOf(s, t); setTimeout(() => { const now = createdOf(s, t); if (now === created && ownsSession(p.snapshot.id, s, t)) killSession(s, t); if (!now || now === created) leaveAgentd(s, delayMs); }, delayMs); } } });
+  return onPatch((ps) => { for (const p of ps) if (p.removed) { const s = homeSession(p.snapshot); if (s && isAgentSession(s) && ownsRow(p.snapshot.id)) { const created = createdOf(s, t); setTimeout(() => { const now = createdOf(s, t); if ((now && now !== created) || !ownsSession(p.snapshot.id, s, t)) return; killSession(s, t); leaveAgentd(s, delayMs); }, delayMs); } } });
 }
 
 export function agentnetWindowRoutes(api: Hono<Env>) { // panel auth (not the agent token): the page's Open / Close buttons
