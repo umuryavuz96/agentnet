@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { HOST, PORT } from "../core/config";
 import { DEFAULT_ACCOUNT } from "./accounts";
 import { DefError } from "./agentHome";
+import { packOf } from "../packs/load";
 import { CONNECTION_NAME, getConnection } from "./connections/store";
 import type { Grant } from "./connections/types";
 
@@ -29,8 +30,10 @@ export const agentsDir = () => process.env.AGENTNET_AGENTS_DIR ?? join(homedir()
 export const baseFile = () => join(agentsDir(), "base", "setup.json");
 export const typeDir = (type: string) => join(agentsDir(), "types", type);
 const library = () => join(agentsDir(), "library");
-/** In servers.json and in hook commands: the library folder, so the files do not depend on where they lie. */
-const here = <T>(x: T): T => JSON.parse(JSON.stringify(x).replaceAll("$LIBRARY", library())) as T;
+/** In servers.json and in hook commands: the library folder, so the files do not depend on where they lie. A setup of a team pack has its own (`lib`). */
+const here = <T>(x: T, lib = library()): T => JSON.parse(JSON.stringify(x).replaceAll("$LIBRARY", lib)) as T;
+/** The hooks of a setup that may run: none of a team pack without the owner's yes (packs/load.ts, contract line L2). */
+const ownHooks = (def: Def, pk: ReturnType<typeof packOf>): Hooks => (pk && !pk.hooks_ok ? {} : here(def.hooks, pk?.library));
 
 export interface Def {
   file: string; /** the name of its folder: the type, or the bot */ name: string;
@@ -121,7 +124,7 @@ export function namesIn(j: { hooks?: unknown; permissions?: unknown; plugins?: u
 /** What the base, the type and the job name, one row for each. */
 export function namedBy(def: Def, add: { skills?: string[]; servers?: string[] }, project: string): Named[] {
   const b = readJson(baseFile()) ?? {}, common = join(dirname(baseFile()), "rules.md"), own = join(dirname(def.file), "rules.md"), part = (j: Json, set: Json) => ({ hooks: here(obj(j.hooks)), permissions: j.permissions, plugins: set.enabledPlugins, memory: set.autoMemoryDirectory });
-  const type = namesIn({ ...part(def as unknown as Json, def.settings), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections)], skills: def.skills, rules: existsSync(own) ? [own] : [] }, "type", project);
+  const type = namesIn({ ...part(def as unknown as Json, def.settings), hooks: ownHooks(def, packOf(def.file)), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections)], skills: def.skills, rules: existsSync(own) ? [own] : [] }, "type", project);
   return [...namesIn({ ...part(b, obj(b.settings)), ...(def.settings.enabledPlugins ? { plugins: {} } : {}), ...(def.settings.autoMemoryDirectory ? { memory: null } : {}), rules: def.common ? [common] : [] }, "base", project), ...type, ...namesIn(add, "job", project)];
 }
 
@@ -136,10 +139,13 @@ export function resolveDef(def: Def, o: Where): Resolved {
   const all = readJson(baseFile()), missing = all ? badFields(all, BASE_FIELDS).map((k) => `field ${k} of ${baseFile()} (bad)`) : [`file ${baseFile()}`];
   const need = <T>(names: string[], what: string, find: (n: string) => T | undefined): Record<string, T> =>
     Object.fromEntries(uniq(names).flatMap((n) => { const x = find(n); if (x === undefined) missing.push(`${what} ${n}`); return x === undefined ? [] : [[n, x]]; }));
-  const kept = (dir: string, holds: string) => (n: string) => { const d = join(library(), dir, n); return existsSync(join(d, holds)) ? d : undefined; };
+  // a setup of a team pack: its own library first, then the one of the user (contract line L1); a pack that changed after the yes does not start
+  const pk = packOf(def.file), libs = [...(pk ? [pk.library] : []), library()];
+  if (pk?.changed) missing.push(`pack ${pk.name} as accepted (its files changed after the install, or it is not installed)`);
+  const kept = (dir: string, holds: string) => (n: string) => libs.map((l) => join(l, dir, n)).find((d) => existsSync(join(d, holds)));
 
   const skills = need(def.skills, "skill", kept("skills", "SKILL.md")), plugins = need(def.plugins, "plugin", kept("plugins", ".claude-plugin"));
-  const catalog = here(readJson(join(library(), "servers.json")) ?? {}), named = need(def.servers, "server", (n) => (isObj(catalog[n]) ? catalog[n] : undefined)), theirs = Object.values(named).flatMap((c) => strings(c.keys));
+  const catalog: Json = Object.assign({}, ...libs.toReversed().map((l) => here(readJson(join(l, "servers.json")) ?? {}, l))), named = need(def.servers, "server", (n) => (isObj(catalog[n]) ? catalog[n] : undefined)), theirs = Object.values(named).flatMap((c) => strings(c.keys));
   const mcpServers: Json = Object.fromEntries(Object.entries(named).map(([n, { keys: _, ...c }]) => [n, c])), env = uniq([...def.keys, ...theirs]);
   if (!isKeys(env)) missing.push("a server with a bad name in its keys");
   need(env, "key", (n) => o.vars[n]);
@@ -152,7 +158,7 @@ export function resolveDef(def: Def, o: Where): Resolved {
   need(rules, "rule file", (f) => (existsSync(f) ? f : undefined));
 
   const hooks: Hooks = here(isHooks(all?.hooks) ? all!.hooks as Hooks : {}); // a hook whose file is gone would let everything pass
-  for (const [event, groups] of Object.entries(here(def.hooks))) hooks[event] = [...(hooks[event] ?? []), ...groups];
+  for (const [event, groups] of Object.entries(ownHooks(def, pk))) hooks[event] = [...(hooks[event] ?? []), ...groups];
   const files = uniq(commands(hooks).flatMap((c) => filesOf(c, o.project)));
   need(files, "hook file", (f) => (existsSync(f) ? f : undefined));
 
