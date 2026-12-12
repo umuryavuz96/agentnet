@@ -52,7 +52,7 @@ export interface ConnectionEvent { name: string; state: ConnectionState | null }
 
 /** What an agent may use: the marked read-only tools, every tool, or only the named ones. */
 export type Grant = "read" | "all" | string[];
-/** Who may use what. The answer comes from the setups; until they can name a connection, nobody may (`noGrants`). */
+/** Who may use what. The service answers from the setups (grants.ts); `noGrants` lets nobody. */
 export interface Grants {
   /** null: this agent may not use the connection. `agentId` is the id of its row (`name#gen`). */
   of(agentId: string, connection: string): Grant | null;

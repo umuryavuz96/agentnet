@@ -8,6 +8,7 @@ import Icon from "../ui/Icon.vue";
 import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, tokenFocus, tokenSaved, type Need } from "../needs";
 import { useTokenSave } from "../tokenSave";
 import { director, openTerminal } from "../next/agents/actions";
+import { go } from "../next/router";
 
 const props = defineProps<{ agent: string; live: boolean; need: Need; compact?: boolean; /** takes the focus that a card's button asks for */ focuses?: boolean }>();
 const emit = defineEmits<{ token: [] }>();
@@ -42,6 +43,7 @@ onMounted(focusField);
     </form>
     <div v-else-if="need.button && (!saved || live)" class="nbs">
       <button v-if="need.button === 'open-terminal'" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
+      <button v-else-if="need.button === 'open-connections'" type="button" class="nb first" @click.stop="go('connections')">Open Connections</button>
       <button v-else-if="saved" type="button" class="nb first" @click.stop="director.askRestart = agent">Restart…</button>
       <button v-else type="button" class="nb first" @click.stop="pickToken">Save token</button>
     </div>

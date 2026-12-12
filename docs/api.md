@@ -96,6 +96,13 @@ anything of `secret.json`, and the chat's file route refuses the folder. An agen
 It puts the service's token in and leaves out the tools that the grant does not allow. While the service needs a sign-in or is down,
 the agent keeps its tools and reads why. It never answers 401.
 
+**Grants:** a type's `setup.json` names them: `"connections": {"<name>": "read" | "all" | ["<tool>", ...]}`. `read` gives the tools that the
+service marks read-only, `all` every tool, a list only those. A connection added with the rights `read` cuts each grant to the tools marked
+read-only, also `all` and a list: the service can give wider rights than agentnet asked for. At each start agentnet writes the address and
+a `headersHelper` that sends the agent's own token into the agent's folder, never a key. A name that is not a connection refuses the start;
+a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
+when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
+
 ## Paging (tool answers)
 
 No MCP tool answer may flood an agent's context. The plugin asks the service for `compact=1`; the service then answers a page, newest first, with `total` (all matches, before the cursor) and `next_cursor` (null on the last page; pass it back as `cursor`). Without `compact` every route answers as before (whole snapshots, no paging), so scripts and the web app are unchanged: the web app reads `/v1/panel/*`, not these routes. Long text in a compact answer is cut and ends `…[+N chars]`.

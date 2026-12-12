@@ -15,7 +15,7 @@ import { argvHead, directorConfig } from "./rootRestart";
 import { directorName, directorRow } from "./roles";
 import { inUse } from "./owned";
 import { get } from "./store";
-import { hasSignIn, noSignIn } from "./needs";
+import { connectionNeeds, hasSignIn, noSignIn } from "./needs";
 
 /** The `env_def` column. `dir`: the folder it was built in; `work`: the folder it runs in; `from`: the project. */
 export interface EnvDef { def: string; env_file?: string; add_servers?: string[]; add_skills?: string[]; dir?: string; work?: string; from?: string }
@@ -76,6 +76,7 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
   const work = o.place?.work ?? e.work ?? project, from = o.place ? project : e.from ?? project; inUse(work);
   const b = buildEnv(a.name, { def: e.def, project: from, work, vars: o.vars ?? varsOf(e), addSkills: e.add_skills, addServers: e.add_servers, again: o.again });
   db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, dir: b.dir, work, from }), a.id]);
+  connectionNeeds(a);
   const not = channel ? channelVars(channel.spec) : [];
   return { ...b, work, env: b.env.filter((n) => !not.includes(n)), fixed: channel ? channelEnv(channel) : {} };
 }
