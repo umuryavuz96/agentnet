@@ -15,8 +15,13 @@ export function ownsRow(id: string): boolean {
 }
 
 /** May this row's stop reach `session`? The launcher marks a session with its token file (@agentnet_token): another value means
- *  another home started a session of the same name. No mark (an older session, the director) = yes. */
+ *  another home started a session of the same name. No mark (an older session, the director) = yes. Generations of one name share
+ *  the session name and the token file: while a newer one lives, the session is the newer one's. */
 export function ownsSession(id: string, session: string, t: { run: (args: string[]) => { code: number; out: string } }): boolean {
+  if (db().query("SELECT 1 FROM agents a JOIN agents n ON n.name = a.name AND n.gen > a.gen AND n.archived_at IS NULL WHERE a.id = ?").get(id)) {
+    logEvent("info", "hands off: session of a newer generation", { agent: id, session });
+    return false;
+  }
   const r = t.run(["show-options", "-qv", "-t", `=${session}:`, "@agentnet_token"]);
   const mark = r.code === 0 ? r.out.trim() : "";
   if (!mark || mark === tokenFileOf(id)) return true;
