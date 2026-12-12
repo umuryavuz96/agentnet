@@ -40,7 +40,7 @@ beforeAll(async () => { root = await rootToken(); });
 beforeEach(async () => { await h.endBrowsers(); h.configureBrowsers({ launcher: standIn, sleepAfterMs: 600_000 }); starts.length = 0; rmSync(s.browsersDir(), { recursive: true, force: true }); });
 
 test("add, list and remove; folders 0700, browser.json 0600", async () => {
-  expect((await call("GET", P)).json).toEqual({ browsers: [] });
+  expect((await call("GET", P)).json).toMatchObject({ browsers: [] });
   const add = await call("POST", P, { name: "main" });
   expect(add.status).toBe(201);
   expect(add.json.browser).toEqual({ name: "main", created: expect.any(Number), lastWake: null, state: "asleep", agents: [], sleepsAt: null });

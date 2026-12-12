@@ -2,9 +2,10 @@
 // scripts, workers, pictures, WebSockets and WebRTC over TCP. It passes only hosts on the browser's list, and never to an address on this
 // computer or the home network, whatever the name says. It fixes the address once, so a second lookup cannot move it. It fails closed:
 // with the proxy down, Chrome reaches nothing, because it never goes direct when a proxy is set.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
-import { BlockList, connect, isIP, type Socket } from "node:net";
+import { BlockList, connect, createServer as lineServer, isIP, type Socket } from "node:net";
 import { logEvent } from "../../core/logger";
 import { startArgs } from "./holder";
 
@@ -51,14 +52,15 @@ export function configureWayOut(o: { resolve?: Resolve }): void { if (o.resolve)
 const HOP = /^(connection|keep-alive|proxy-connection|proxy-authorization|proxy-authenticate|te|trailer|transfer-encoding|upgrade)$/i;
 const servers = new Map<string, Server>();
 
-/** The proxy of one browser. Every request asks the list again, so a change of the list counts at once. */
-function serve(browser: string): Server {
+/** The proxy of one browser. Every request asks the list again, so a change of the list counts at once. `open`: the box's way out during a
+ *  sign-in (openWayOut): every host whose address is public, no list, no host in a log line, and no port of its own. */
+function serve(browser: string, open?: { closed: () => boolean }): Server {
   const lines = new Set<Socket>();
   const pass = async (host: string, port: number): Promise<{ host: string; port: number } | null | "error"> => {
     const h = host.replace(/^\[|\]$/g, "").toLowerCase(), r = reachOf(browser);
-    if (servers.get(browser) !== srv) return null; // closed: a line that Chrome kept open reaches nothing either
-    if (!h || !hostIn([...r.sites, ...r.helpers], h)) { logEvent("info", "browser way out refused a host", { browser, host: h.slice(0, 120) }); return null; }
-    try { const to = await resolve(h, port); if (!to) logEvent("info", "browser way out refused an address", { browser, host: h.slice(0, 120) }); return to; } catch { return "error"; }
+    if (open ? open.closed() : servers.get(browser) !== srv) return null; // closed: a line that Chrome kept open reaches nothing either
+    if (!h || (!open && !hostIn([...r.sites, ...r.helpers], h))) { logEvent("info", "browser way out refused a host", { browser, host: h.slice(0, 120) }); return null; }
+    try { const to = await resolve(h, port); if (!to) logEvent("info", "browser way out refused an address", { browser, ...(open ? {} : { host: h.slice(0, 120) }) }); return to; } catch { return "error"; }
   };
   const srv = createServer(async (q, r) => {
     let gone = false, out: ReturnType<typeof request> | null = null;
@@ -94,9 +96,38 @@ function serve(browser: string): Server {
   srv.on("clientError", (_e, sock: Socket) => { sock.on("error", () => {}); sock.destroy(); });
   srv.on("connection", (sock: Socket) => { lines.add(sock); sock.on("close", () => lines.delete(sock)); });
   srv.on("close", () => { for (const l of lines) l.destroy(); });
-  srv.listen(0, "127.0.0.1"); // Bun gives the port at once: a browser never starts with no way out
+  if (!open) srv.listen(0, "127.0.0.1"); // Bun gives the port at once: a browser never starts with no way out
   return srv;
 }
+
+const opens = new Map<number, () => void>();
+/** The way out of a box while the owner signs in or agentnet checks (box.ts): every public host, by the rule of `resolve`, for this one run.
+ *  It listens on this computer's loopback only, and a line must give the run's secret first: the box's relay gives it, any other program
+ *  of this computer gets nothing. The secret lives in this process's memory only. `close` ends it and every line. */
+export function openWayOut(browser: string): { port: number; secret: string; close(): void } {
+  let closed = false;
+  const secret = randomBytes(32).toString("hex"), want = Buffer.from(secret + "\n"), proxy = serve(browser, { closed: () => closed }), lines = new Set<Socket>();
+  const gate = lineServer((s) => {
+    lines.add(s); s.on("close", () => lines.delete(s)); s.on("error", () => {});
+    let b = Buffer.alloc(0);
+    const first = (d: Buffer) => {
+      b = Buffer.concat([b, d]);
+      if (b.length < want.length) return;
+      s.off("data", first);
+      if (closed || !timingSafeEqual(b.subarray(0, want.length), want)) { s.destroy(); return; }
+      s.pause(); s.unshift(b.subarray(want.length)); proxy.emit("connection", s); s.resume();
+    };
+    s.on("data", first);
+  });
+  gate.listen(0, "127.0.0.1");
+  const port = (gate.address() as { port: number }).port;
+  const close = () => { if (closed) return; closed = true; opens.delete(port); gate.close(); for (const l of lines) l.destroy(); proxy.emit("close"); };
+  opens.set(port, close);
+  return { port, secret, close };
+}
+/** Tests: how many open ways out there are, and their ports. */
+export const openWayOuts = (): number => opens.size;
+export const openWayOutPorts = (): number[] => [...opens.keys()];
 const portOf = (s: Server) => (s.address() as { port: number } | null)?.port ?? 0;
 
 /** The switches that send all of a browser's traffic through its way out. A way out that was closed is opened again on a new port; Chrome

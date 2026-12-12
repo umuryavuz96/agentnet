@@ -237,6 +237,73 @@ the browser's part of it.
 **Stream:** with the topic `browsers` on, the panel stream also sends the frame `tab` (`{browser, tab}`) when a tab opens, lands, gets a
 step, changes hands or closes (`tab.closed: true`).
 
+### Browser in a box
+
+A browser of the kind `box` runs in a closed box: Google Chrome, unchanged, on a virtual screen in a container. The owner signs in
+through the picture of that screen inside agentnet, so the sign-in works from any computer that opens agentnet. Code:
+`src/net/browser/box.ts`, the image in `src/net/browser/box/`. Every route is owner only: an agent's token gets 403, also the director's.
+
+| Route | Does |
+|---|---|
+| `POST /v1/panel/browsers {name, kind: "box"}` | Adds a browser in a box. `kind` is `window` (the default: Chrome on this computer) or `box`, and it never changes: a sign-in is tied to the machine it was made on. 501 with one sentence when no container service runs here |
+| `GET /v1/panel/browsers` | Also `box: {ready, reason}`: `ready` is true when a container service runs; `reason` is one sentence for the owner when not. Each browser has `kind` |
+| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. In a box the window has no screen of this computer: `signIn.picture` is true and `no-screen` never comes |
+| `GET /v1/panel/browsers/{name}/sign-in/picture` | The box's screen while a sign-in is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. It ends when the sign-in ends. 409 when no sign-in in a box is open in this browser |
+| `POST /v1/panel/browsers/{name}/sign-in/input {events}` | The owner's clicks and keys into the box's screen: 204. The events of `tabs/{tab}/input`, at most 100. 409 when no sign-in in a box is open in this browser |
+
+**Which kind, for the owner** (the page says it before the sign-in starts):
+- `window`: the sign-in opens a Chrome window on the computer where agentnet runs, so the owner must sit at that computer. A passkey and the computer's saved passwords work there. It uses this computer's memory while awake.
+- `box`: the sign-in shows as a picture inside agentnet, so it works from any computer or phone that opens agentnet. A passkey does not work through the picture: use a password with a code, or the phone prompt. It runs in the container service with a memory limit of 700 MB.
+
+**The states** of the sign-in are those of the window: `open`, `checking`, `signed-in`, `refused`, `closed` (the owner closed the box's
+window, or pressed Done with no sign-in), `cancelled`, `timeout`, `failed`, `cannot-tell`.
+
+**No control line during the sign-in:** the picture and the input go through the box's virtual screen, never through the browser's
+debug protocol. After the sign-in the box starts the browser with its control pipe, and the rest is the code of a window browser:
+the check, the gate, the way out, sleep, watch and stop.
+
+**What the owner types** goes to the box's screen only: no log, no event, no file, no message, no error text. No picture is kept.
+
+**The box:** no network of its own (`--network none`): the way out reaches it through `docker exec`, and nothing else does. No port is
+open. No folder of this computer is in it; its profile is a container volume of its own. It runs as a user with no rights, with no
+Linux capability, a read-only system, and a memory limit. agentnet starts, sleeps and ends it by its container id. When agentnet ends,
+also when it is killed, the box ends itself. agentnet never installs or starts the container service.
+
+**Rights beyond the container service's default:** one. The box's system-call filter (`box/seccomp.json`) is the default profile of
+moby/profiles (commit `a0fa70805f74`) plus `clone`, `unshare` and `chroot` with no limit on their arguments. Chrome's own sandbox needs
+them: it puts each page in new user, PID and network namespaces and moves it into an empty root. Without them Chrome would need
+`--no-sandbox`, which removes its sandbox. No Linux capability is added (`--cap-drop ALL`), and `no-new-privileges` is on.
+
+**The download:** only after the owner adds a browser in a box, agentnet makes the box's image once. It downloads Google Chrome
+159.0.8154.58 for Linux from Google's own package list (`dl.google.com`): 141.6 MB for arm64, 151.9 MB for amd64. It checks the
+package's SHA-256 against `box/chrome.json` before it uses a byte, and unpacks it on this computer. The rest of the image is
+`debian:trixie-slim` by its digest and Debian's packages from `snapshot.debian.org` at 2026-12-01. Chrome is not changed: no switch hides
+automation, and its name and fingerprint are Chrome's own. On disk the image takes 1.32 GB (`docker system df -v`): 632.6 MB of base (Debian and its packages) and 689.3 MB of Chrome. Packed it is 367,720,042 bytes (`docker image inspect`, base 148,213,134). A change of the box's files makes a new image; agentnet does not remove the old one.
+
+**Measured** (`BOX_COST=1 bun test src/net/browser/box.test.ts`, this computer, the picture read on loopback): a key to the new
+picture takes 104 ms in the median, 113 ms at p90, 118 ms at most (20 keys). The screen is read 10 times a second at most, so about
+100 ms of that is the wait for the next read. Typing 4 keys a second for one minute sends 13.58 MB in 236 pictures; a still screen sends
+nothing (0 bytes in a minute). The box uses 227 MB with no tab and 360 MB with a large page (4 MB of script data, 16,000 elements), under
+its limit of 700 MB. Not measured: a real home network or another network; the bytes are the same there, the delay grows by the
+network's own time.
+
+**Memory:** before a box starts, agentnet reads the free memory of the container machine. A box needs about 360 MB (the measure
+above, with a large page). With less free, an awake box with no agent and no sign-in sleeps first. With still too little, the start
+answers 503 with one sentence for the owner and the agent: `not enough memory in the container service for a browser: X MB free, it
+needs about 360 MB`. agentnet never changes the container service's memory.
+
+**The window's tabs:** a sign-in window, in a box or on this computer, shows only its own first page. Chrome starts with
+`--restore-last-session`, because only that keeps the cookies with no end date of a signed-in account. That switch also brings back the
+tabs of the last window, so each window start first removes Chrome's saved tabs (`Default/Sessions*` in the profile). The cookies stay:
+they are in Chrome's cookie file. The agents' browser opens no window of the last session (`--no-startup-window`).
+
+**Keys:** the box's Chrome runs on Linux (`Launcher.platform`), so a Mac's Cmd becomes Control, and the Mac editing commands are off,
+in the sign-in picture and in a tab of a box browser. The events are those of `tabs/{tab}/input`.
+
+**The wall, and what still passes it:** a program of this computer cannot read the box's profile in its folder: the folder holds no
+cookie. Whoever may use the container service can: with this computer's user, `docker cp`, `docker exec` or a new container with the
+volume read it. The container machine's disk file is readable by the same user too. The volume is not encrypted.
+
 ### Agents in the browser
 
 Code: `src/net/browser/join.ts` (grants, questions, helper hosts), `src/net/browser/who.ts` and `src/net/browser/joinRoutes.ts`.

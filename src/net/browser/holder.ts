@@ -2,7 +2,7 @@
 // agentnet ends it with no code here: the control pipe breaks and Chrome ends itself, also when agentnet is killed (chrome.test.ts).
 import { logEvent } from "../../core/logger";
 import { chromeLauncher } from "./chrome";
-import { ensureFolders, mustBrowser, profileDir, updateBrowser } from "./store";
+import { ensureFolders, getBrowser, mustBrowser, profileDir, updateBrowser } from "./store";
 import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
 
 /** A browser with no agent sleeps after this time (design.md section 3). */
@@ -16,8 +16,14 @@ export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: numbe
 const argFns = new Set<(browser: string) => string[]>();
 /** More switches for every start of every browser: job 2's way out adds its proxy here. Returns the function that removes them. */
 export function startArgs(fn: (browser: string) => string[]): () => void { argFns.add(fn); return () => { argFns.delete(fn); }; }
-/** A Chrome with the launcher of now, outside any holder: the empty folder of the sign-in check (signin.ts). */
-export const startChrome = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
+const kinds = new Map<string, Launcher>();
+/** A kind of browser with its own launcher (box.ts: "box"). A browser of that kind always starts with it, whatever `configureBrowsers` says. */
+export function kindLauncher(kind: string, l: Launcher): void { kinds.set(kind, l); }
+const launcherOf = (browser?: string): Launcher => (browser && kinds.get(getBrowser(browser)?.kind ?? "")) || launcher;
+/** The system that this browser's Chrome runs on: the owner's keys follow it (watch.ts keyParams: Cmd or Control, the Mac editing commands). */
+export const chromePlatform = (browser: string): NodeJS.Platform => launcherOf(browser).platform ?? process.platform;
+/** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts), with the launcher of `browser`'s kind. */
+export const startChrome = (o: LaunchOptions, browser?: string): Promise<Launched> => launcherOf(browser).start(o);
 
 class Holder {
   private state: BrowserState = "asleep";
@@ -35,6 +41,8 @@ class Holder {
   pid(): number | null { return this.run?.pid ?? null; }
   live(): boolean { return this.state !== "asleep"; }
   signingIn(): boolean { return !!this.signIn; }
+  /** Awake with no agent and no sign-in: it may sleep now and lose nothing. */
+  idleAwake(): boolean { return this.state === "awake" && !this.users.size && !this.signIn; }
 
   /** Start the browser if it sleeps; one start at a time. With no agent it sleeps again after the time. While the owner signs in, it
    *  waits until the sign-in has ended. */
@@ -51,7 +59,7 @@ class Holder {
     mustBrowser(this.name); ensureFolders(this.name);
     this.state = "starting";
     let r: Launched;
-    try { r = await launcher.start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; throw e; }
+    try { r = await launcherOf(this.name).start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; throw e; }
     if (!r.cdp) { await r.quit(); this.state = "asleep"; throw new BrowserError("the browser started with no control line", 502); }
     this.run = r; this.state = "awake";
     void r.exited.then(() => { // ended by itself: a crash, or the user closed it
@@ -98,7 +106,7 @@ class Holder {
       await this.sleep();
       mustBrowser(this.name); ensureFolders(this.name);
       this.state = "sign-in";
-      return await launcher.start({ profile: profileDir(this.name), control: false, args });
+      return await launcherOf(this.name).start({ profile: profileDir(this.name), control: false, args, open: true });
     } catch (e) { this.signInOver(); throw e; }
   }
   /** The window has ended: the agents may wake the browser again. */
@@ -128,6 +136,12 @@ export function holderOf(name: string): Holder {
   let h = holders.get(name);
   if (!h) holders.set(name, (h = new Holder(name)));
   return h;
+}
+/** Room for another start: each awake browser of this kind with no agent and no sign-in sleeps now, except `keep`. Their names. */
+export async function sleepIdle(kind: string, keep: string): Promise<string[]> {
+  const idle = [...holders.values()].filter((h) => h.name !== keep && getBrowser(h.name)?.kind === kind && h.idleAwake());
+  await Promise.all(idle.map((h) => h.sleep()));
+  return idle.map((h) => h.name);
 }
 /** The names of the browsers that run now. */
 export const liveBrowsers = (): string[] => [...holders.values()].filter((h) => h.live()).map((h) => h.name);

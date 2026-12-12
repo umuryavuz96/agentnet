@@ -7,6 +7,8 @@ import { onBeforeUnmount, ref } from "vue";
 import { url } from "../../ui/api";
 
 const p = defineProps<{ path: string; alt: string }>();
+/** live: a picture came; gone: the route refused or ended (a box that still starts answers 409) */
+const emit = defineEmits<{ live: []; gone: [] }>();
 const src = url(p.path) + (p.path.includes("?") ? "&" : "?") + "view=" + Math.random().toString(36).slice(2, 10);
 const img = ref<HTMLImageElement | null>(null);
 onBeforeUnmount(() => { if (img.value) img.value.src = "data:,"; });
@@ -14,5 +16,5 @@ defineExpose({ img });
 </script>
 
 <template>
-  <img ref="img" :src="src" :alt="alt" draggable="false" />
+  <img ref="img" :src="src" :alt="alt" draggable="false" @load="emit('live')" @error="emit('gone')" />
 </template>

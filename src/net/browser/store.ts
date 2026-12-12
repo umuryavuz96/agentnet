@@ -1,5 +1,6 @@
 // Where the agents' browsers are kept: $AGENTNET_HOME/browsers/<name>/ (0700) with profile/ (0700, Chrome's own folder, which holds the
 // sign-in) and browser.json (0600, no secret). No answer, event or log line reads profile/.
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../../core/config";
@@ -33,7 +34,7 @@ export function listBrowsers(): BrowserRecord[] {
 export function mustBrowser(name: string): BrowserRecord { const b = getBrowser(name); if (!b) throw new BrowserError(`no browser ${name}`, 404); return b; }
 
 /** Chrome's own questions are off in a new folder: "Save password?", sign in to Chrome, the welcome page. Chrome keeps these keys. */
-const QUIET = { credentials_enable_service: false, credentials_enable_autosignin: false, profile: { password_manager_enabled: false },
+export const QUIET = { credentials_enable_service: false, credentials_enable_autosignin: false, profile: { password_manager_enabled: false },
   signin: { allowed: false, allowed_on_next_startup: false }, browser: { has_seen_welcome_page: true }, autofill: { profile_enabled: false, credit_card_enabled: false } };
 /** Writes Chrome's settings file of a folder that Chrome has not used yet. A folder that Chrome used keeps its own. */
 export function quietFolder(profile: string): void {
@@ -71,12 +72,13 @@ export function namesOf(v: { label?: unknown; purpose?: unknown }): Partial<Pick
   return out;
 }
 
-export function addBrowser(v: { name?: unknown; label?: unknown; purpose?: unknown }): BrowserRecord {
+export function addBrowser(v: { name?: unknown; label?: unknown; purpose?: unknown; kind?: unknown }): BrowserRecord {
   const { name } = v;
+  if (v.kind !== undefined && v.kind !== "window" && v.kind !== "box") throw new BrowserError("kind must be window or box", 422);
   if (typeof name !== "string" || !BROWSER_NAME.test(name)) throw new BrowserError("name must be 1-32 lowercase letters, digits or dashes, and start with a letter or digit", 422);
   const names = namesOf(v);
   if (existsSync(folder(name))) throw new BrowserError(`there is a browser ${name} already`, 409);
-  const b: BrowserRecord = { name, created: Date.now(), lastWake: null, ...names };
+  const b: BrowserRecord = { name, created: Date.now(), lastWake: null, ...names, ...(v.kind === "box" ? { kind: "box" as const, volume: `agentnet-browser-${randomBytes(8).toString("hex")}` } : {}) };
   if (b.purpose === "") delete b.purpose;
   write(b);
   logEvent("info", "browser added", { name });

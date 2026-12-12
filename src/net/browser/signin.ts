@@ -15,7 +15,7 @@ import { publicAddress } from "../linkMeta";
 import { holderOf, startChrome } from "./holder";
 import { addBrowser, browsersDir, getBrowser, mustBrowser, profileDir, quietFolder, updateBrowser } from "./store";
 import { hostIn } from "./wayout";
-import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type ServiceSignIn, type SignInState, type SignInView } from "./types";
+import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type Screen, type ServiceSignIn, type SignInState, type SignInView } from "./types";
 
 const OPEN_MS = 15 * 60_000, POLL_MS = 1000, PAGE_MS = 20_000, STILL_MS = 1000;
 /** After a sign-in agentnet also opens the first page of the service's exact site hosts, to learn the hosts that its pages load from. */
@@ -159,11 +159,11 @@ async function endAddress(cdp: Cdp, url: string, o: { ms?: number; hosts?: Set<s
   } finally { await cdp.send("Target.closeTarget", { targetId }).catch(() => {}); }
 }
 /** The check page in a new empty folder, never kept: where it ends with no sign-in. */
-async function emptyEnd(url: string): Promise<string> {
+async function emptyEnd(browser: string, url: string): Promise<string> {
   const dir = join(browsersDir(), `.check-${randomBytes(6).toString("hex")}`), profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 }); quietFolder(profile);
   let run: Launched | null = null;
-  try { run = await startChrome({ profile, control: true, args: [] }); return await endAddress(run.cdp!, url); }
+  try { run = await startChrome({ profile, control: true, args: [], open: true }, browser); return await endAddress(run.cdp!, url); }
   finally { await run?.quit().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
 }
 /** The first page of each exact host of the service's sites, at most FIRST_PAGES, on the scheme and port of its start page. */
@@ -182,8 +182,8 @@ async function ownEnd(browser: string, url: string): Promise<string> {
  *  the hosts that the service's pages load from: the check page's, and when signed in the first pages of its sites. A first page that
  *  does not load changes nothing. No page of an agent is ever read for this. */
 async function twoPages(browser: string, entry: BrowserEntry): Promise<{ alike: boolean; signedOutAt: string; hosts: string[] }> {
-  const empty = await emptyEnd(entry.check), hosts = new Set<string>();
-  const run = await startChrome({ profile: profileDir(browser), control: true, args: [] });
+  const empty = await emptyEnd(browser, entry.check), hosts = new Set<string>();
+  const run = await startChrome({ profile: profileDir(browser), control: true, args: [], open: true }, browser);
   try {
     const alike = key(await endAddress(run.cdp!, entry.check, { hosts })) === key(empty);
     if (!alike) for (const u of firstPages(entry)) await endAddress(run.cdp!, u, { ms: FIRST_MS, hosts }).catch(() => "");
@@ -236,19 +236,22 @@ export function onSignIn(fn: (v: SignInView) => void): () => void { subs.add(fn)
 const emit = (r: Run) => { for (const f of subs) try { f({ ...r.view }); } catch { /* one listener never stops the others */ } };
 
 export function signInOf(browser: string): SignInView | null { const r = runs.get(browser); return r ? { ...r.view } : null; }
+/** The box's screen of the sign-in that is open in this browser now; null with none, or for a window. */
+export function signInScreen(browser: string): Screen | null { return open?.view.browser === browser && !open.ending ? open.win?.screen ?? null : null; }
 
 /** Open the window. Answers at once with the state `open`, or `no-screen`. */
 export async function openSignIn(browser: string, body: Record<string, unknown>): Promise<SignInView> {
   if (open) throw new BrowserError(`a sign-in is open already in the browser ${open.view.browser}: finish or cancel it first`, 409);
   const target = targetOf(body);
-  if (!getBrowser(browser)) addBrowser({ name: browser });
+  if (!getBrowser(browser)) addBrowser({ name: browser, kind: body.kind });
+  const picture = getBrowser(browser)?.kind === "box"; // a box shows its screen as a picture in agentnet: it needs no screen here
   let isOpen = () => {}; const opened = new Promise<void>((r) => { isOpen = r; });
   let settle = () => {}; const finished = new Promise<void>((r) => { settle = r; });
   const run: Run = {
-    view: { browser, service: target.service, connection: target.connection, onePress: false, state: "open", reason: null, started: Date.now(), ended: null, computer: computer() },
+    view: { browser, service: target.service, connection: target.connection, onePress: false, state: "open", reason: null, started: Date.now(), ended: null, computer: computer(), picture },
     target, win: null, opened, ending: null, finished, end: (how) => { if (run.ending) return; run.ending = how; void close(run).finally(settle); },
   };
-  if (!hasScreen()) {
+  if (!picture && !hasScreen()) {
     Object.assign(run.view, { state: "no-screen", ended: Date.now(), reason: `${computer()} has no screen for the sign-in window. Sign in where agentnet runs on a desktop` });
     runs.set(browser, run); settle(); emit(run);
     return { ...run.view };
@@ -282,10 +285,10 @@ function watch(run: Run) {
       await Bun.sleep(pollMs);
       if (run.ending) return;
       if (Date.now() - view.started >= openMs) return run.end("timeout");
-      const n = await windowsOf(win!.pid);
+      const n = win!.screen ? null : await windowsOf(win!.pid); // a box: Chrome ends with its last window, and the box with it
       if (run.ending) return;
       if (n) { seen = true; none = 0; } else if (n === 0 && seen && ++none >= 2) return run.end("closed");
-      for (const v of visitsSince(view.browser, view.started)) {
+      for (const v of win!.visits ? await win!.visits(view.started) : visitsSince(view.browser, view.started)) {
         if (!isWeb(v.url) || (v.t & 0xff) === RELOAD) continue;
         if (target.entry.refused?.some((p) => matches(p, v.url))) return run.end("refused");
         if (!startIsCheck && v.t & CHAIN_END && atCheck(target.entry, v.url)) return run.end("history");

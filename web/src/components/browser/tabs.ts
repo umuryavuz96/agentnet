@@ -39,11 +39,13 @@ export function inputQueue(send: (events: OwnerEvent[]) => Promise<unknown>, eve
 }
 
 /** The place of a pointer on a page's picture drawn with `object-fit: contain` in `box`: x and y from 0 to 1, or null in the letterbox
- *  around it, or before the first picture came. */
-export function pointOn(box: { left: number; top: number; width: number; height: number }, natural: { width: number; height: number }, clientX: number, clientY: number): { x: number; y: number } | null {
+ *  around it, or before the first picture came. `hold`: a mouse button is down, so a point outside the picture is held at its nearest
+ *  edge (the release must reach the page). */
+export function pointOn(box: { left: number; top: number; width: number; height: number }, natural: { width: number; height: number }, clientX: number, clientY: number, hold = false): { x: number; y: number } | null {
   if (!natural.width || !natural.height || !box.width || !box.height) return null;
   const s = Math.min(box.width / natural.width, box.height / natural.height), w = natural.width * s, h = natural.height * s;
   const x = (clientX - box.left - (box.width - w) / 2) / w, y = (clientY - box.top - (box.height - h) / 2) / h;
+  if (hold) return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) }; // a held button: its move and release land at the edge
   return x < 0 || y < 0 || x > 1 || y > 1 ? null : { x, y };
 }
 
