@@ -61,6 +61,12 @@ export function setActivity(agent: string, boot: string, seq: number, raw: unkno
   return true;
 }
 export function clearActivity(agent: string) { if (taken.delete(agent)) tell(agent); if (state.delete(agent)) { for (const k of seen.keys()) if (k.startsWith(`${agent} `)) seen.delete(k); tell(agent); } }
+/** The agent's turn ended: its model step and tools ended with it, whatever the plugin last said. A Stop abandons the running tool call,
+ *  and the post for its end can be lost with it; the page then read "Running Bash" beside an idle agent, also after a reload. */
+export function turnEnded(agent: string) {
+  const s = state.get(agent), left = s?.spans.filter((x) => x.kind === "hook" || x.kind === "block");
+  if (s && left && left.length < s.spans.length) { s.spans = left; tell(agent); }
+}
 /** The plugin took a prompt (owner chat). The plugin's own hook span comes 156-507 ms later and ends before TurnStarted
  *  (G567 round 2): from this moment until the turn starts the agent runs its prompt hooks. */
 export function promptTaken(agent: string, at = Date.now()) { taken.set(agent, at); tell(agent); }

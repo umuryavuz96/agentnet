@@ -10,3 +10,8 @@ const STRIP = new RegExp(`^${OPEN}[^]*?${CLOSE}\\n\\n`);
 export const withChatOrigin = (text: string) => `${OPEN}${LINE}${CLOSE}\n\n${text}`;
 /** The owner's own words again, for a transcript line that starts with the origin line. */
 export const withoutChatOrigin = (s: string) => s.replace(STRIP, "");
+/** A text that is a slash command (`/compact keep the plan`): its name and words. A path (`/Users/me/a.md`) is none. The plugin runs it. */
+export function slashOf(text: string): { name: string; args: string } | undefined {
+  const m = /^\/([\w:-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  return m ? { name: m[1]!, args: m[2] ?? "" } : undefined;
+}

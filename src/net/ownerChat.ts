@@ -62,7 +62,7 @@ setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
 setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } promptTaken(name); });
 /** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). */
-export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean }[] {
+export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
   return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].sort((a, b) => a.at - b.at);
 }
@@ -301,7 +301,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     function done() { clearTimeout(t); wake = null; dirty = false; res(); }
     wake = done;
   });
-  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
+  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true, ...(e.why ? { error: e.why } : {}) } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
   while (!sink.aborted()) {
     const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
     path = w ? transcriptOf(w.who) : null;

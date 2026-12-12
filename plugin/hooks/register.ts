@@ -451,6 +451,12 @@ function actSend($: $) {
   ACT.told = now;
   void api($, "POST", "/activity", { boot: ACT.boot, seq: ++ACT.seq, spans }).catch(() => {});
 }
+/** The turn is over: say what is left, also when it was said before. A Stop abandons the running tool call, and the post that call made
+ *  for its end never leaves; the service would hold "Running Bash" until the next turn. */
+function actTurnEnd($: $) {
+  for (const [id, s] of ACT.spans) if (s.kind !== "hook" && s.kind !== "block") ACT.spans.delete(id); // a stopped turn leaves nothing running; a hook's "no" stays
+  ACT.told = ""; actSend($);
+}
 function actStart($: $, id: string, span: Json) { ACT.spans.set(id, { id, since: Date.now(), ...span }); actSend($); }
 function actEnd($: $, id: string) { if (ACT.spans.delete(id)) actSend($); }
 /** Runs the hooks of one classic event and says so at once, whatever their time: the service shows the span only when a hook is configured for the event and tool (activity.ts). A subagent's are not said. */
@@ -588,6 +594,29 @@ async function deliverAnswers($: $, answers: { id: number; text: string }[]) {
   await hand($, answers.map((a) => a.text).join("\n\n"));
   await api($, "POST", "/ack", { ids: [], answers: answers.map((a) => a.id) });
 }
+/** Built-in commands that need the person at the terminal: they open a panel there, or end the session. Run from the chat, one would leave
+ *  the agent waiting at a screen nobody sees. `$.command.list()` does not say which these are, so they are named here, aliases too. */
+const TERMINAL_ONLY = new Set(("add-dir agents allowed-tools app bashes bug chrome color config context copy cost desktop diff doctor effort exit export extra-usage fast feedback fork branch help hooks ide "
+  + "install-github-app install-slack-app ios keybindings login logout mcp memory mobile model new output-style passes permissions plan plugin plugins marketplace privacy-settings quit rc remote-control remote-env "
+  + "rename reset resume continue rewind checkpoint sandbox settings skills stats status stickers tag tasks terminal-setup theme upgrade usage vim voice").split(" "));
+/** Built-in commands that run without a panel. Any other built-in is a skill: the model starts it from the owner's words. */
+const RUNS = new Set(["compact", "clear", "reload-plugins"]);
+/** A slash command typed in the chat: `$.prompt.submit` hands the model the words and runs nothing, so it goes to `$.command.run`.
+ *  False = not a command for here (a word after a slash, a built-in skill): the owner's text goes on as a prompt. */
+async function ownerCommand($: $, o: { nonce?: unknown; command?: unknown }): Promise<boolean> {
+  const c = o.command as { name: string; args: string } | undefined;
+  if (!c) return false;
+  const tell = (r: Json) => { if (typeof o.nonce === "string") void api($, "POST", "/owner-drop", { nonce: o.nonce, ...r }).catch(() => {}); };
+  let list: { name: string; source: string }[] | null = null; try { list = await $.command.list(); } catch { /* an older host has no $.command */ }
+  const own = list?.some((x) => x.name === c.name && x.source !== "builtin"); // the user's own command may carry a built-in's name
+  if (!own && TERMINAL_ONLY.has(c.name)) { tell({ why: `Claude Code takes /${c.name} only in its terminal` }); return true; }
+  if (!own && !RUNS.has(c.name)) return false;
+  if (!list) { tell({ why: `This Claude Code takes /${c.name} only in its terminal` }); return true; }
+  said(`/${c.name}`, "chat");
+  // not awaited: the engine runs it once the session is idle
+  void $.command.run({ command: c.name, args: c.args }).then(() => tell({ ran: true }), (e: unknown) => tell({ why: (e instanceof Error ? e.message : String(e)).slice(0, 300) || `Claude Code did not run /${c.name}` }));
+  return true;
+}
 async function poll($: $) {
   let backoff = BACKOFF_MIN;
   while (S.alive) {
@@ -603,7 +632,8 @@ async function poll($: $) {
       // Owner chat: the owner's own words, submitted bare as theirs.
       // Not awaited: the engine holds it until the running turn ends, as it holds a prompt typed mid-turn.
       // A send Claude Code drops (a stop in the terminal, a hook) is reported, so the page offers a retry.
-      for (const o of (r.json?.owner ?? []) as { text?: unknown; nonce?: unknown }[]) if (typeof o.text === "string" && o.text) {
+      for (const o of (r.json?.owner ?? []) as { text?: unknown; nonce?: unknown; command?: unknown }[]) if (typeof o.text === "string" && o.text) {
+        if (await ownerCommand($, o)) continue;
         const lost = () => { if (typeof o.nonce === "string") void api($, "POST", "/owner-drop", { nonce: o.nonce }).catch(() => {}); };
         said(saidKey(o.text), "chat");
         void $.prompt.submit({ text: o.text, asUser: true }).then((res) => { if (res?.drop) lost(); }, lost);
@@ -855,8 +885,7 @@ export const register: Register = (on) => {
     // before TurnEnded goes out: a turn that ends on a running agent is not idle
     if (S.token) await bgPoll($);
     if (!e.agentId) {
-      for (const [id, s] of ACT.spans) if (s.kind !== "hook" && s.kind !== "block") ACT.spans.delete(id); // a stopped turn leaves nothing running; a hook's "no" stays
-      actSend($);
+      actTurnEnd($);
       for (const a of [...PERM.open]) if (!a.agent) permitOver($, a); // a subagent may still be asked after the main turn
       S.busy = false; const u = (e as unknown as { usage?: Json }).usage; post($, [{ type: "TurnEnded", data: { turn: e.turnId, reason: e.reason, durationMs: e.durationMs, usage: u ?? null }, dedup: `turn:${e.turnId}:end` }]);
       // a message appended after the model's last step was never read: the turn ended on it, so start a turn with it

@@ -82,6 +82,14 @@ describe("incremental diff", () => {
 });
 
 describe("dedupe of typed prompts", () => {
+  test("a slash command's line settles the send that asked for it", () => {
+    const f = join(mkdtempSync(join(tmpdir(), "an-slash-")), "t.jsonl"), s = new Sent();
+    s.add("a", "/compact keep the plan", "n1", Date.parse("2026-12-12T08:00:00Z"));
+    writeFileSync(f, JSON.stringify({ type: "user", uuid: "c1", timestamp: "2026-12-12T08:00:01Z", message: { content: "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep the plan</command-args>" } }) + "\n");
+    const p = new FeedParser(f, "a", (who, t, ts, id) => s.claim(who, t, ts, id), 0); p.update();
+    expect(p.items).toMatchObject([{ kind: "event", text: "Ran /compact keep the plan", nonce: "n1" }]);
+    expect(s.had("a", "n1")).toBe(true);
+  });
   test("a transcript line claims its nonce once; the same text twice is two entries", () => {
     const s = new Sent(); const t0 = Date.parse("2026-11-10T10:00:00Z");
     s.add("a", "hello  there", "n1", t0); s.add("a", "hello there", "n2", t0 + 1000);

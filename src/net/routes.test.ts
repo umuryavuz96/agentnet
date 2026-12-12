@@ -236,6 +236,31 @@ describe("outbox", () => {
     expect(sent.pending("sre-1").find((e) => e.nonce === "od-2")!.failed).toBeUndefined();
     sent.drop("backend-1", "od-1"); sent.drop("sre-1", "od-2");
   });
+  test("owner-drop: a refused command keeps its reason; a command that ran is not marked", async () => {
+    const { sent } = await import("./feed");
+    sent.add("backend-1", "/model", "od-3"); sent.add("backend-1", "/compact", "od-4");
+    await call("backend-1", "POST", "/owner-drop", { nonce: "od-3", why: "only in its terminal" });
+    await call("backend-1", "POST", "/owner-drop", { nonce: "od-4", ran: true });
+    expect(sent.pending("backend-1").map((e) => [e.nonce, e.failed, e.why]).slice(-2)).toEqual([["od-3", true, "only in its terminal"], ["od-4", undefined, undefined]]);
+    sent.drop("backend-1", "od-3"); sent.drop("backend-1", "od-4");
+  });
+  test("a slash command goes to the plugin as a command; a path or a sentence does not", async () => {
+    const op = await import("./ownerPlugin"); op.ownerReset(); op.setOwnerCapable("backend-1", true);
+    for (const text of ["/compact keep the plan", "/clear", "/Users/me/a.md is wrong", "see /clear"]) op.ownerPush("backend-1", { nonce: null, text, at: Date.now() });
+    const got = (await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.owner as { command?: unknown }[];
+    expect(got.map((o) => o.command)).toEqual([{ name: "compact", args: "keep the plan" }, { name: "clear", args: "" }, undefined, undefined]);
+    op.ownerReset();
+  });
+  test("a turn that ended leaves no tool or thinking line, whatever the plugin's last post said", async () => {
+    const { activityOf, clearActivity } = await import("./activity"), line = () => activityOf("backend-1", null, null, () => "", () => [])?.text ?? null;
+    await call("backend-1", "POST", "/activity", { boot: "b", seq: 1, spans: [{ id: "tool:1", kind: "tool", tool: "Bash", since: Date.now() - 50 }, { id: "model", kind: "think", since: Date.now() - 90 }] });
+    expect(line()).toBe("Running Bash");
+    await call("backend-1", "POST", "/events", { events: [{ type: "TurnEnded", data: { turn: "t-stop", reason: "aborted" } }] });
+    expect(line()).toBeNull();
+    await call("backend-1", "POST", "/activity", { boot: "b", seq: 2, spans: [{ id: "tool:2", kind: "tool", tool: "Read", since: Date.now() }] });
+    expect(line()).toBe("Running Read"); // the next turn speaks again
+    clearActivity("backend-1");
+  });
   test("an owner item answers the long-poll at once: no burst wait for agent mail", async () => {
     const op = await import("./ownerPlugin"); op.ownerReset(); op.setOwnerCapable("backend-1", true);
     const left = (await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.messages as { id: number }[];

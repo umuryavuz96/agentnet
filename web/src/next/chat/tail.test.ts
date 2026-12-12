@@ -40,6 +40,9 @@ describe("what a card says", () => {
     expect(of({ state: "stopped", endedAt: 2000 })).toEqual({ state: "stopped", word: "stopped", tone: "off", ticking: false, ranMs: null });
     expect(of({ state: "orphaned" })).toEqual({ state: "orphaned", word: "orphaned", tone: "warn", ticking: false, ranMs: null });
   });
+  test("a row first heard of at its end shows no time, not 0 ms", () => {
+    expect(of({ state: "done", exit: 0, endedAt: 1000 }).ranMs).toBeNull();
+  });
   test("before the feed speaks the row decides; a lost row is stopped", () => {
     expect(shown(row("bg:a", 1), undefined).state).toBe("running");
     expect(shown(row("bg:a", 1, { state: "killed", lost: true, endedAt: 9 }), undefined)).toMatchObject({ state: "stopped", ticking: false });

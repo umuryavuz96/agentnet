@@ -72,7 +72,7 @@ export interface FeedItem {
   /** an owner message that came in through a channel plugin (Telegram), not the terminal or the page: its name */ via?: string;
   /** the text is a server summary of the agent's words, not the words */ summarized?: boolean;
   /** an event line: the automatic prompt behind it, folded (autoPrompts.ts) */ body?: string; /** kind delivery: it came in while a turn ran, so it did not start one */ mid?: boolean;
-  text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean; /** held by the service until the agent's turn ends: the queue above the composer */ held?: boolean;
+  text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean; /** why, in plain words */ error?: string; /** held by the service until the agent's turn ends: the queue above the composer */ held?: boolean;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; /** a short form of what the call was given (the command, the old and new text, the pattern), for the page's In box */ inp?: string; /** what kind of tool a step ran */ tool?: ToolKind; /** the picture of a step: the image file it read, or the kept copy of one its result returned (toolImages.ts); chatImages.ts serves both */ img?: string; /** agentnet message id of a delivery */ msg?: number;
   /** a step through an MCP connector: the chat shows the connector's tile and name (agentnet's own tools are not one) */
   mcp?: StepMcp;
@@ -140,7 +140,7 @@ const unpaste = (s: string) => withoutChatOrigin(s).replace(/<pasted_content id=
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 const TTL = 30 * 60_000, SKEW = 5_000, CLAIMED_MAX = 2_000;
 export class Sent {
-  private list = new Map<string, { text: string; nonce: string | null; at: number; failed?: boolean }[]>();
+  private list = new Map<string, { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[]>();
   add(agent: string, text: string, nonce: string | null, now = Date.now()) {
     const l = (this.list.get(agent) ?? []).filter((e) => now - e.at < TTL);
     l.push({ text, nonce, at: now }); this.list.set(agent, l.slice(-50)); // as typed: the page splits picture lines out of it
@@ -167,7 +167,7 @@ export class Sent {
   had(agent: string, nonce: string) { return this.got.has(`${agent}\n${nonce}`); }
   private got = new Set<string>(); // agent + nonce of every claimed send
   /** Claude Code dropped this send before the agent read it: the page shows a retry. */
-  fail(agent: string, nonce: string) { const e = this.list.get(agent)?.find((x) => x.nonce === nonce); if (e) e.failed = true; }
+  fail(agent: string, nonce: string, why?: string) { const e = this.list.get(agent)?.find((x) => x.nonce === nonce); if (e) { e.failed = true; if (why) e.why = why; } }
   /** A retry of the same nonce replaces the failed entry. */
   drop(agent: string, nonce: string | null) { const l = this.list.get(agent); if (l && nonce) this.list.set(agent, l.filter((e) => e.nonce !== nonce)); }
   /** Sends not yet claimed: the page shows them as "sending". */
@@ -349,7 +349,10 @@ export class FeedParser {
     const s = unpaste(raw).trim();
     if (!s || s.startsWith("<system-reminder>") || s.startsWith("<local-command-caveat>") || s.includes("<task-notification>")) return;
     const cmd = tag(s, "command-name");
-    if (cmd) { this.put({ id: uuid, kind: "event", ts, text: redactText(`Ran ${cmd} ${tag(s, "command-args") ?? ""}`.trim()) }); return; }
+    if (cmd) {
+      const line = `${cmd} ${tag(s, "command-args") ?? ""}`.trim(), mine = this.claim(this.agent, line, ts, uuid); // typed in the chat: this line is the send
+      this.put({ id: uuid, kind: "event", ts, text: redactText(`Ran ${line}`), ...(mine?.nonce ? { nonce: mine.nonce } : {}) }); return;
+    }
     if (tag(s, "local-command-stdout") !== null) return;
     if (INTERRUPT_RE.test(s)) { this.interrupt(uuid, ts); return; }
     const auto = autoKind(s);

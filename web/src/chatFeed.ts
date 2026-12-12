@@ -75,8 +75,8 @@ export function resetChat(was: ChatView, d: { chat: string | null; items: FeedIt
 /** The page's own copy of a send wins over the server's for the same nonce, except that a send the server says Claude Code
  *  dropped turns failed (a retry on its way does not). A send the server lists is already queued there. */
 export function pendingSends(local: FeedItem[], server: FeedItem[], hidden: ReadonlySet<string>): FeedItem[] {
-  const lost = new Set(server.filter((p) => p.failed).map((p) => p.nonce)), s = new Set<string>();
-  return [...local.map((l) => (!l.sending && lost.has(l.nonce) ? { ...l, failed: true } : l)), ...server.map((p) => ({ ...p, sending: false }))]
+  const lost = new Map(server.filter((p) => p.failed).map((p) => [p.nonce, p.error])), s = new Set<string>();
+  return [...local.map((l) => (!l.sending && lost.has(l.nonce) ? { ...l, failed: true, error: lost.get(l.nonce) ?? l.error } : l)), ...server.map((p) => ({ ...p, sending: false }))]
     .filter((p) => p.nonce && !hidden.has(p.nonce) && !s.has(p.nonce) && s.add(p.nonce));
 }
 /** The queue above the composer: sends the service holds until the agent's turn ends, oldest first. A send is queued when the
