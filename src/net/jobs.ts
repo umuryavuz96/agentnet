@@ -132,6 +132,17 @@ const evidenceOf = (x: unknown): Evidence[] => (Array.isArray(x) ? x : []).filte
 const closeAsks = (asks: Ask[] | undefined, at: number, by: Ask["closedBy"], pick: (a: Ask) => boolean, step?: number): Ask[] | undefined =>
   asks?.some((a) => a.closedAt == null && pick(a)) ? asks.map((a) => (a.closedAt == null && pick(a) ? { ...a, closedAt: at, closedBy: by, ...(step != null ? { step } : {}) } : a)) : asks;
 
+/** A director owes no done report (routes.ts), so nothing else ends its job: a plan with no open step ends at its last
+ *  step. It runs after every event, so a job stored open before this rule ends at the director's next event. */
+export function settleJob(n: Snapshot): void {
+  if (!n.director) return;
+  const j = n.jobs && openJob(n);
+  if (!j || j.legacy || !j.steps.length || openSteps(j).length) return;
+  const closedAt = Math.max(j.openedAt, ...j.steps.map((x) => x.closedAt ?? 0));
+  n.jobs = n.jobs!.map((x) => (x.id === j.id ? { ...j, closedAt, outcome: "done" } : x));
+  n.tasks = tasksOf(currentJob(n));
+}
+
 /** Fold one event into the jobs, the asks and the old `tasks` view of `n` (a fresh copy of the snapshot: it is changed in place). */
 export function foldJob(n: Snapshot, e: Event): void {
   const d = e.data, at = e.ts;

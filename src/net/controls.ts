@@ -8,7 +8,7 @@ import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
-import { hasSession, interrupt, realTmux, type Tmux } from "./windows";
+import { agentSession, hasSession, interrupt, realTmux, type Tmux } from "./windows";
 import { homeSession } from "./paneOf";
 import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
@@ -17,7 +17,8 @@ import { cutTurn } from "./ownerPlugin";
 import { mcpSwitch, mcpView } from "./mcpControl";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "./pluginInstall";
-import { reloadPlugins, restartAgent, type AgentDeps, type Refusal } from "./agentRestart";
+import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
+import { isHeld } from "./restartHold";
 import { wakeAgent } from "./sleep";
 
 export interface Schedule {
@@ -122,8 +123,12 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     audit(c.get("actor"), "agentnet.reload", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "reload", "") });
   });
-  api.post("/agentnet/agents/:name/restart", (c) => {
-    const name = String(c.req.param("name")), r = woken(name) ?? restartAgent(name, c.get("actor") ?? "panel", deps);
+  api.post("/agentnet/agents/:name/restart", async (c) => {
+    const name = String(c.req.param("name")), { host } = ((await c.req.json().catch(() => null)) ?? {}) as { host?: Host }; // host: move it to tmux or to agentd
+    if (host !== undefined && !HOSTS.includes(host)) return problem(c, 422, "Can't do that", `host is one of ${HOSTS.join(", ")}`);
+    const row = host && NAME_RE.test(name) ? byName(name) : null;
+    if (host && row && get(row.id)?.asleepAt && !isHeld(row.id)) { moveTo(agentSession(name), host); audit(c.get("actor"), "agentnet.terminal", name, "ok", c.get("trace")); return c.json({ agent: name, session: agentSession(name), asleep: true }); }
+    const r = (host ? null : woken(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host);
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);

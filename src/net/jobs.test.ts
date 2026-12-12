@@ -178,3 +178,26 @@ describe("plan rules", () => {
     expect(text).toBe("Plan of job 1: 1/2 done, 1 dropped\n1.1 done: step 1 [commit abc1234 ok] (no work seen)\n1.2 dropped: step 2 (moved to job 2)\nOpen asks: #9 fix the header");
   });
 });
+
+// AGENT-1074: a director owes no done report, so nothing else closes its plan and the chat's progress pin never resolved
+describe("a director's job", () => {
+  const boss = (): S => st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "root#1", name: "root", gen: 1, director: true }, source: "spawn" })!;
+  const done = (s: S, ts: number) => ev(s, "StepClosed", { evidence: [] }, ts);
+  test("closes when its last step closes, at that step's time", () => {
+    const one = done(plan(boss(), 2), T0 + 2);
+    expect(one.jobs![0]).toMatchObject({ closedAt: null, outcome: null });
+    expect(done(one, T0 + 3).jobs![0]).toMatchObject({ closedAt: T0 + 3, outcome: "done" });
+  });
+  test("closes when its last open step is dropped", () => {
+    const s = ev(done(plan(boss(), 2), T0 + 2), "StepDropped", { n: 2, reason: "not needed" }, T0 + 3);
+    expect(s.jobs![0]).toMatchObject({ closedAt: T0 + 3, outcome: "done" });
+  });
+  test("a stored job with every step closed ends at the director's next event, at the last step's time", () => {
+    const stuck = done(done(plan(base(), 2), T0 + 2), T0 + 3); // folded before this rule: still open
+    const s = work({ ...stuck, director: true }, T0 + 99_000);
+    expect(s.jobs![0]).toMatchObject({ closedAt: T0 + 3, outcome: "done" });
+  });
+  test("any other agent's job stays open until its report", () => {
+    expect(done(done(plan(base(), 2), T0 + 2), T0 + 3).jobs![0]).toMatchObject({ closedAt: null, outcome: null });
+  });
+});

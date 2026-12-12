@@ -148,6 +148,21 @@ Never asleep: the director, standing and protected agents, an agent that waits o
 
 Set the time in `config/sleep.json` in the agentnet home: `{"idle_min": 15}`. Use `{"idle_min": 0}` to turn sleep off. The server reads the file at each check.
 
+## Where the terminals live
+Agents run in tmux. agentnet also has a terminal host of its own, `agentd`: one small process that holds the terminals of all agents that use it.
+It is off. Nothing of it runs until you turn it on.
+
+| Command | What it does |
+|---|---|
+| `agentnet terminal` | Shows where new agents start, and the agents in `agentd`. |
+| `agentnet terminal agentd <name>` | Restarts one agent in `agentd`, with the same conversation. `tmux <name>` takes it back. |
+| `agentnet terminal agentd` | New agents start in `agentd`. `agentnet terminal tmux` is the way back. Running agents stay where they are. |
+| `agentnet terminal stop` | Stops `agentd`. It refuses while an agent is in it. |
+| `agentnet attach <name>` | Shows an agent of `agentd` in your terminal. Ctrl-b d leaves it. |
+
+When `agentd` ends, the agents in it end too. launchd starts it again on macOS. An agent with open work resumes its conversation; the others
+sleep until a message comes. A restart of the agentnet service does not touch `agentd`.
+
 ## One folder
 
 Everything agentnet writes lives in one folder, `$AGENTNET_HOME` (default `~/.local/share/agentnet`). Folders are 0700 and

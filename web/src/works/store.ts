@@ -79,10 +79,17 @@ const guessed = new Set<number>();
 export function putHead(h: WorkHead, guess = false): boolean {
   const had = works.byId[h.id];
   if (had && (had.rev > h.rev || (had.rev === h.rev && (guess || !guessed.has(h.id))))) return false;
+  // a guess keeps the old `statusBy`, so only the service's own head tells who closed it
+  const gone = !guess && !!had && h.status === "closed" && h.statusBy === "agent" && (!ended(had) || guessed.has(h.id));
   works.byId[h.id] = h;
   if (guess) guessed.add(h.id); else guessed.delete(h.id);
+  if (gone) for (const fn of withdrawn) fn(h);
   return true;
 }
+
+/** Listeners for a draft its agent withdrew while the page had it as live (web/src/works/panel.ts closes its pane). */
+const withdrawn = new Set<(h: WorkHead) => void>();
+export function onWithdrawn(fn: (h: WorkHead) => void): () => void { withdrawn.add(fn); return () => withdrawn.delete(fn); }
 
 export const workById = (id: number): WorkView | undefined => works.list.find((w) => w.id === id);
 export const workHead = (id: number): WorkHead | null => works.byId[id] ?? null;

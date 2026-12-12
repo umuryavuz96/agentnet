@@ -338,6 +338,20 @@ paths:
           description: OK
         "404":
           description: no such work
+  /v1/panel/works/{id}/draft/body:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      summary: 'owner edit {body}: the text of a text draft; the agent gets a short [draft-edit] note'
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: no such work
   /v1/panel/works/{id}/draft/action:
     parameters:
       - name: id
@@ -361,6 +375,20 @@ paths:
           type: string
     post:
       summary: 'owner closes the draft'
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: no such work
+  /v1/panel/works/{id}/draft/reopen:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'undo of a discard: the draft opens again; 409 when its agent is gone'
       responses:
         "200":
           description: OK

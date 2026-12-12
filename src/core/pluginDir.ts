@@ -41,6 +41,9 @@ export function pluginDir(repo: string = REPO, home: string = ROOT): string {
   return dest;
 }
 
+/** A folder an agent may work in when nobody named one: the checkout, or in an app bundle `other` (an agent's files inside the app break its seal). */
+export const ownFolder = (other: () => string, repo: string = REPO): string => (IN_BUNDLE.test(repo) ? other() : repo);
+
 /** Does /reload-plugins load a new release? A checkout updates its folder in place. An app install gets a new folder per
  *  version, and a running session rereads its old one: only a restart or a wake moves it. */
 export const reloadSwitches = (repo: string = REPO): boolean => !IN_BUNDLE.test(repo);

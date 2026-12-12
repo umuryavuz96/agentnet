@@ -4,7 +4,8 @@ import type { Hono, Context } from "hono";
 import { withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
-import { pluginDir } from "../core/pluginDir";
+import { ownFolder, pluginDir } from "../core/pluginDir";
+import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig } from "./hierarchy";
@@ -23,7 +24,7 @@ import { audit, logEvent } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { summarize as summarizeBg, enabled as bgSumEnabled } from "./bgsum";
 import { emit, flush, get, live, all, events, doing, progressPct, lastSeq, ensureSchema, goneKey, BG_KINDS, BG_STATES, type AgentOrigin, type Snapshot, type Source } from "./store";
-import { pollOpened, pollClosed } from "./liveness";
+import { lostWithHost, pollOpened, pollClosed } from "./liveness";
 import { sent } from "./feed";
 import { clearActivity, promptDropped, setActivity } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
@@ -503,7 +504,7 @@ export async function ownerSpawn(b: Record<string, unknown>): Promise<{ ok: true
   const home = directorRow<AgentRow>()?.project ?? undefined, input = { ...b, ...(home ? { project: home } : {}), orphan: true };
   let plan; try { plan = await planSpawn(planInput(input)); } catch (e) { return { ok: false, status: e instanceof RouteBlocked ? 409 : 422, error: (e as Error).message }; }
   const lim = spawnLimit(ADMIN, await spawnReading()); if (lim) return { ok: false, status: 429, error: lim.error };
-  const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: home ?? plan.project ?? join(import.meta.dir, "..", "..") }, launcher);
+  const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: home ?? plan.project ?? ownFolder(ensureDirectorHome) }, launcher);
   return r.ok ? { ok: true, name: plan.name } : { ok: false, name: plan.name, status: 502, error: r.output || "the launcher failed" };
 }
 export function agentnetRoutes(api: Hono<Env>) {
@@ -555,6 +556,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     if (isHeld(a.id) || get(a.id)?.asleepAt) return c.body(null, 204); // the process being restarted or put to sleep says goodbye: the agent stays
+    if (lostWithHost(get(a.id), (s) => { const r = realTmux.run(["has-session", "-t", `=${s}`]); return r.code === 0 ? true : r.code === 1 ? false : null; }, false)) return c.body(null, 204); // agentd ended: asleep, not gone
     clearActivity(a.name); clearPermits(a.name); setLinkCapable(a.name, a.id, false); setSourceCapable(a.name, false);
     emit({ agent: a.id, type: "AgentGone", data: { reason: typeof b.reason === "string" ? b.reason.slice(0, 40) : "exit" }, source: "mod", dedup: goneKey(get(a.id), a.id) }); flush();
     if (isTerminal(a)) retireAgent(a, "exit"); // a terminal session that quit leaves no row behind
@@ -692,7 +694,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const a = c.get("agent"), b = await body(c), steps = cleanSteps(b.steps), snap = get(a.id);
     if (!snap) return problem(c, 404, "Not Found", "no status yet");
     const job = openJob(snap), had = jobsOf(snap).length > 0;
-    if (!job && had) return refuse(c, a, "job-closed", "agentnet: your job is closed. A new job is opened by your boss (mcp__agentnet__job_open); a follow-up ask is answered with reply_to and needs no plan.");
+    if (!job && had && !isDirector(a)) return refuse(c, a, "job-closed", "agentnet: your job is closed. A new job is opened by your boss (mcp__agentnet__job_open); a follow-up ask is answered with reply_to and needs no plan.");
     const err = planError(job, steps);
     if (err) return refuse(c, a, "plan", err);
     emit({ agent: a.id, type: "PlanSet", data: { steps, origin: job?.brief ? "brief" : "self", by: a.name }, source: "mcp" }); flush();

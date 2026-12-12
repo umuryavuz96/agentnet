@@ -7,7 +7,8 @@
 import { computed, reactive, ref } from "vue";
 import { route, toHash, type Route } from "../router";
 import { shell } from "../next/shell/state";
-import { ended, lightLine, onCreated, ofChat, workHead, works, type WorkHead } from "./store";
+import { ended, lightLine, onCreated, onWithdrawn, ofChat, workHead, works, type WorkHead } from "./store";
+import { toast } from "../ui/api";
 
 /** The address value of the Questions entry. */
 export const QUESTIONS = "questions";
@@ -128,3 +129,10 @@ export function agentOpened(h: WorkHead, here = chatAgent.value) {
   else if (!works.fresh.includes(h.id)) works.fresh.push(h.id);
 }
 onCreated((h) => agentOpened(h));
+
+/** The agent withdrew the draft on screen (work_draft close): the pane closes, as on the owner's Discard (AGENT-1075). */
+onWithdrawn((h) => {
+  if (shownWork.value !== h.id) return;
+  dismiss();
+  toast("Draft withdrawn by the agent", { label: "Show", run: () => openWork(h.id) }, 6000);
+});

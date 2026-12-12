@@ -5,7 +5,7 @@
 import DOMPurify from "dompurify";
 import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from "marked";
 import { markers, parseCallout, calloutHtml, codespanKind, esc, pathCode } from "./chatMarkers";
-import { TICKET_MARK, isAvatarSrc, learnKeys, linkChip, splitKeys, ticketChip, withSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
+import { TICKET_MARK, isAvatarSrc, knownLink, learnKeys, linkChip, splitKeys, ticketChip, withSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
 import { mentionExt, setMentionNames, unmention } from "./agentMention";
 import { splitCell } from "./tableCell";
 export { esc };
@@ -31,6 +31,30 @@ function linkKeys(token: Tokens.Generic) {
   if (parts) token.tokens = parts.map((p) => (typeof p === "string" ? text(p) : { type: "link", raw: p.key, href: p.href, title: null, text: p.key, tokens: [text(p.key)] }));
 }
 
+// A bare "PR #12" right before the pull request's own link is a second chip for the same thing, and the poorer one: a chat
+// reference with no repository. The link is the chip; the bare number and the separators between them are dropped. A bare
+// number anywhere else stays a reference chip. The words of one run, in order, are found through bold and italic.
+type Slot = { list: Tokens.Generic[]; at: number };
+function leaves(tokens: Tokens.Generic[] = [], out: Slot[] = []): Slot[] {
+  tokens.forEach((t, at) => { if (t.tokens && t.type !== "link") leaves(t.tokens, out); else out.push({ list: tokens, at }); });
+  return out;
+}
+const SEPARATOR = /^[\s:\u2013\u2014-]*$/;
+function absorbPrRefs(token: Tokens.Generic) {
+  if (!token.tokens || token.type === "link") return;
+  const run = leaves(token.tokens), tok = (s: Slot) => s.list[s.at]!;
+  for (let i = 0; i < run.length; i++) {
+    const ref = tok(run[i]!), id = ref.type === "cxRef" ? /^PR #(\d+)$/.exec(ref.text as string)?.[1] : undefined;
+    if (!id) continue;
+    let j = i + 1;
+    while (j < run.length && (tok(run[j]!).type === "br" || ((tok(run[j]!).type === "text" || tok(run[j]!).type === "space") && SEPARATOR.test(tok(run[j]!).raw)))) j++;
+    const link = run[j] && tok(run[j]!);
+    const to = link?.type === "link" ? knownLink(link.href as string) : null;
+    if (to?.kind !== "pr" || to.id !== id) continue;
+    for (let k = i; k < j; k++) run[k]!.list[run[k]!.at] = { type: "text", raw: "", text: "", escaped: true };
+  }
+}
+
 // `:ticket[..]` (chatLinks.ts ticketChip): code is not read for it, and one that names no ticket is drawn as typed
 const TICKET_AT = new RegExp(`^${TICKET_MARK.source}`);
 const ticketExt: TokenizerAndRendererExtension = {
@@ -48,7 +72,7 @@ const marked = new Marked({ gfm: true, breaks: true });
 marked.use(markers);
 marked.use({ extensions: [mentionExt, ticketExt] });
 marked.use({
-  walkTokens: (token) => linkKeys(token as Tokens.Generic),
+  walkTokens: (token) => { linkKeys(token as Tokens.Generic); absorbPrRefs(token as Tokens.Generic); },
   renderer: {
     // a literal <br> is a line break inside a table cell only; every other raw HTML stays text
     html({ text }: Tokens.HTML | Tokens.Tag) { return inCell && /^<br\s*\/?>$/i.test(text) ? "<br>" : esc(text); },
