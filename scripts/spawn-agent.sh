@@ -19,7 +19,7 @@ die() { echo "spawn-agent: $*" >&2; exit 1; }
 NAME=$1; shift; ROLE=""
 if [ "${NAME#@}" != "$NAME" ]; then ROLE="${NAME#@}"; NAME=""; fi   # @role: the service picks the number
 case "$NAME$ROLE" in ''|*[!a-z0-9-]*|-*) die "name must be lowercase letters, digits, dashes: $NAME$ROLE" ;; esac
-PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}" LEAN=0 LEAN_MCP="" SKILLS="" PLUGINS=""
+TERMINAL="" PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}" LEAN=0 LEAN_MCP="" SKILLS="" PLUGINS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --role) ROLE="${2:?--role needs a role}"; shift 2 ;;   # the role of a named agent: the service picks the brain from it before the name
@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
     --force-mem) FORCE_MEM=1; shift ;;
     --mcp) MCP="${2?--mcp needs a comma list (or empty for none)}"; LEAN_MCP="$MCP"; shift 2 ;;   # .mcp.json servers to enable for this agent; all others are disabled (default playwright)
     --lean) LEAN=1; shift ;;
+    --terminal) TERMINAL="${2:?--terminal needs tmux or agentd}"; shift 2 ;;   # where the agent's terminal lives; default: config/terminal.json, else tmux
     --skills) SKILLS="${2:?--skills needs a comma list}"; shift 2 ;;
     --plugins) PLUGINS="${2:?--plugins needs a comma list of name@market}"; shift 2 ;;
     --no-wait) WAIT=0; shift ;;
@@ -61,6 +62,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1" ;;
   esac
 done
+case "$TERMINAL" in ""|tmux|agentd) ;; *) die "--terminal is tmux or agentd" ;; esac
 [ "$LEAN" = 1 ] || [ -z "$SKILLS$PLUGINS" ] || die "--skills and --plugins need --lean"
 [ "$LEAN" = 0 ] || MCP="${AGENTNET_SPAWN_MCP:-playwright}"   # the folder's saved .mcp.json answer stays the default one: later agents read it too
 case "$ROLE" in *[!a-z0-9-]*|-*) die "role must be lowercase letters, digits, dashes: $ROLE" ;; esac
@@ -355,9 +357,19 @@ own_session() {  # <socket>
 }
 [ -n "${AGENTNET_TMUX_SOCKET_PREFIX:-}" ] || own_session default
 own_session "$SOCK"
+# agentd, agentnet's own terminal host (src/agentd), when the flag or config/terminal.json asks for it. Its mark says that this name lives there.
+AGENTD=("$BUN_BIN" --no-env-file "$REPO_DIR/src/agentd/run.ts") AGENTD_MARK="${AGENTNET_AGENTD_DIR:-$AN_HOME/run/agentd}/on/$S"
+if [ -z "$TERMINAL" ] && [ -f "$AN_HOME/config/terminal.json" ]; then TERMINAL="$("${AGENTD[@]}" host)"; fi
+if [ -e "$AGENTD_MARK" ]; then
+  MARK="$("${AGENTD[@]}" show-options -qv -t "=$S:" @agentnet_token 2>/dev/null || true)"
+  [ -z "$MARK" ] || [ "$MARK" = "$TOKEN_FILE" ] || die "session $S in agentd was started by another agentnet home ($MARK): not touched. Use another agent name."
+  "${AGENTD[@]}" kill-session -t "=$S" 2>/dev/null || true
+  "${AGENTD[@]}" leave "$S"
+fi
 # A session of this name from before the split sits on the shared socket: end it so the name is not twice alive (only on the normal prefix).
 [ -n "${AGENTNET_TMUX_SOCKET_PREFIX:-}" ] || "$TMUXBIN" -L default kill-session -t "=$S" 2>/dev/null || true
 "${TMX[@]}" kill-session -t "=$S" 2>/dev/null || true
+[ "$TERMINAL" != agentd ] || { TMX=("${AGENTD[@]}"); "${AGENTD[@]}" use "$S"; }
 "${TMX[@]}" new-session -d -s "$S" -n "$NAME" -c "$PROJECT" "$BOOT" || die "tmux new-session -d -s $S failed"
 "${TMX[@]}" set-option -t "=$S:" @agentnet_token "$TOKEN_FILE" >/dev/null 2>&1 || true   # which home started it (src/net/owns.ts)
 "${TMX[@]}" set-option -t "=$S" remain-on-exit on >/dev/null 2>&1 || true   # keep the last screen readable when claude exits
@@ -382,7 +394,8 @@ PYL
 [ -z "$LBODY" ] || curl -s -m 5 -o /dev/null ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/launch" -d "$LBODY" || true
 curl -s -m 3 -o /dev/null ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' \
   -X POST "$URL/agents/$NAME/placement" -d "$(printf '{"tmux":"%s"}' "$S")" || true
-echo "spawn-agent: launched '$NAME' in detached tmux session $S on socket $SOCK (no window; open it from the Agents page)"
+if [ "$TERMINAL" = agentd ]; then echo "spawn-agent: launched '$NAME' in agentd, session $S (no window; open it from the Agents page or with 'agentnet attach $NAME')"
+else echo "spawn-agent: launched '$NAME' in detached tmux session $S on socket $SOCK (no window; open it from the Agents page)"; fi
 
 if [ "$WAIT" = 1 ]; then
   LAST=""
@@ -400,5 +413,5 @@ if [ "$WAIT" = 1 ]; then
   done
   [ -n "$LAST" ] && { echo "spawn-agent: last lines of the session before it ended or timed out:" >&2; printf '%s\n' "$LAST" | sed 's/^/  | /' >&2; }
   echo "status=spawned-not-yet-live (waited up to ${READY_TIMEOUT}s; check the Agents page)" >&2
-  echo "spawn-agent: if it stays offline, Claude Code may be asking something: run 'tmux -L $SOCK attach -t =$S', answer, then detach with Ctrl-b d" >&2
+  echo "spawn-agent: if it stays offline, Claude Code may be asking something: run '$([ "$TERMINAL" = agentd ] && echo "agentnet attach $NAME" || echo "tmux -L $SOCK attach -t =$S")', answer, then detach with Ctrl-b d" >&2
 fi
