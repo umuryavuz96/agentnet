@@ -36,6 +36,14 @@ describe("parser", () => {
     expect(by("u4")).toMatchObject({ kind: "delivery", msg: 1077 });
     expect(p.get("u3")).toBeUndefined(); expect(p.get("u5")).toBeUndefined(); expect(p.get("sc1:0")).toBeUndefined();
   });
+  test("a channel message that arrives while the agent is idle is the owner's (Claude Code marks it meta, AGENT-1074)", () => {
+    const f = join(home, "ch.jsonl"); writeFileSync(f, "");
+    const q = new FeedParser(f, "a", none, 0);
+    const line = (uuid: string, content: string, kind: string) => JSON.stringify({ type: "user", uuid, timestamp: "2026-11-10T10:00:00Z", isMeta: true, origin: { kind }, message: { content } }) + "\n";
+    appendFileSync(f, line("c1", '<channel source="plugin:telegram:telegram" chat_id="1">hi</channel>', "channel") + line("c2", "Continue from where you left off.", "channel")); q.update();
+    expect(q.get("c1")).toMatchObject({ kind: "owner", via: "Telegram", text: "hi" });
+    expect(q.items).toHaveLength(1);
+  });
   test("compaction event", () => expect(by("s1")).toMatchObject({ kind: "event", text: "Compacted" }));
   test("interrupt closes running steps", () => {
     const f = join(home, "i.jsonl"); writeFileSync(f, "");

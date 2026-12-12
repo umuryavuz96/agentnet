@@ -692,7 +692,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const a = c.get("agent"), b = await body(c), steps = cleanSteps(b.steps), snap = get(a.id);
     if (!snap) return problem(c, 404, "Not Found", "no status yet");
     const job = openJob(snap), had = jobsOf(snap).length > 0;
-    if (!job && had) return refuse(c, a, "job-closed", "agentnet: your job is closed. A new job is opened by your boss (mcp__agentnet__job_open); a follow-up ask is answered with reply_to and needs no plan.");
+    if (!job && had && !isDirector(a)) return refuse(c, a, "job-closed", "agentnet: your job is closed. A new job is opened by your boss (mcp__agentnet__job_open); a follow-up ask is answered with reply_to and needs no plan.");
     const err = planError(job, steps);
     if (err) return refuse(c, a, "plan", err);
     emit({ agent: a.id, type: "PlanSet", data: { steps, origin: job?.brief ? "brief" : "self", by: a.name }, source: "mcp" }); flush();
