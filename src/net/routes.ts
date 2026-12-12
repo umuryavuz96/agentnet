@@ -45,7 +45,7 @@ import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
 import { approveProposal, lessonCaller, listProposals, proposeLesson, proposeRule, proposeSkill, rejectProposal } from "./proposals";
 import { RouteBlocked } from "./autoroute";
-import { planSpawn, type PlanInput } from "./placement";
+import { freshName, planSpawn, type PlanInput } from "./placement";
 import { fromBody as launchFromBody, saveLaunch, touchSession } from "./launchRecord";
 import { readBrief } from "./briefFacts";
 import { confirmGrade, grade, recordJob, scoreDb } from "./scores";
@@ -1142,8 +1142,9 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (kind === "agent") { const ge = goalError(b.goal); if (ge) return bad(c, ge); } // members (channel bots via agentnet-join) are exempt
       if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
-      const plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
+      let plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
       const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
+      if (plan && !str(b.name) && !cp) plan = freshName(plan);
       const no = maySpawn(a, b, plan?.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), cp?.type ?? (plan ? plan.brain?.name ?? plan.role : undefined), plan?.role) ?? (reading ? spawnLimit(a, reading) : null); // leads.ts: the matrix, then the limits
       if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : no.status === 429 ? "Limit" : "Can't do that", no.error, { rule: no.rule });
       const rr = plan && isDirector(a) ? rootRule(b, plan.project ?? str(b.project), readBrief(str(b.brief) ?? undefined), [cp?.type, plan.brain?.name, plan.role]) : null; // lead-layer spec 5: named in the answer; case 0 is a warning
