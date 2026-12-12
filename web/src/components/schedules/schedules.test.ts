@@ -134,3 +134,47 @@ describe("the form", () => {
     s.form!.name = ""; toastMsg.text = ""; s.cancel(); expect(toastMsg.text).toBe(""); // nothing typed: no question
   });
 });
+
+describe("typing in When", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const red = (s: Awaited<ReturnType<typeof mount>>["s"]) => s.errors(s.form!).when;
+  /** The service knows "weekdays at HH:MM" only: every shorter text of it is a fault, as on the live page. */
+  async function open() {
+    const { s } = await mount(); s.edit(null); await nextTick();
+    replies["POST /schedules/preview"] = (b) => { const w = (b as { when: string }).when; return /^weekdays at \d\d:\d\d$/.test(w) ? { cron: "30 9 * * 1-5", text: null, tz: "UTC", next: [] } : no(422, { field: "when", detail: `Not a time: ${w}` }); };
+    return s;
+  }
+  for (const ms of [100, 250, 400]) test(`no red on a half word at ${ms} ms per key, also in a field that was red before`, async () => {
+    const s = await open();
+    s.form!.when = "x"; await nextTick(); s.leave(); await sleep(ASK_MS + 50); expect(red(s)).toBe("Not a time: x");
+    s.form!.when = ""; await nextTick();
+    const seen: string[] = [], text = "weekdays at 09:30";
+    for (let i = 1; i <= text.length; i++) { s.form!.when = text.slice(0, i); for (let t = 0; t < ms; t += 25) { await sleep(25); if (red(s)) seen.push(s.form!.when); } }
+    await sleep(ASK_MS + 60);
+    expect([seen, red(s)]).toEqual([[], ""]);
+    expect(s.form!.answer?.cron).toBe("30 9 * * 1-5"); s.close();
+  }, 20000);
+  test("red comes after 1 s with no key; a red that shows stays while you correct it; a good time clears it at once", async () => {
+    const s = await open();
+    s.form!.when = "weekdays at 9"; await sleep(SAY_MS - 150); expect(red(s)).toBe("");
+    await sleep(300); expect(red(s)).toBe("Not a time: weekdays at 9");
+    s.form!.when = "weekdays at 09:3"; await sleep(ASK_MS + 60); expect(red(s)).toBe("Not a time: weekdays at 9");
+    s.form!.when = "weekdays at 09:30"; await sleep(ASK_MS + 60); expect(red(s)).toBe(""); s.close();
+  });
+  test("leaving the field shows the fault at once, also before the service has answered", async () => {
+    const s = await open();
+    s.form!.when = "weekdays at"; await sleep(ASK_MS + 60); expect(red(s)).toBe("");
+    s.leave(); await sleep(5); expect(red(s)).toBe("Not a time: weekdays at");
+    s.form!.when = ""; await nextTick(); expect(red(s)).toBe(""); // emptied to type again: not red while the keys come
+    s.form!.when = "zz"; await nextTick(); s.leave(); await sleep(ASK_MS + 60); expect(red(s)).toBe("Not a time: zz"); s.close();
+  });
+});
+
+describe("the tab", () => {
+  const src = (f: string) => Bun.file(new URL(f, import.meta.url)).text();
+  test('"No schedules yet" shows only when there is no row at all', async () => expect(await src("./SchedulesTab.vue")).toContain('v-else-if="!s.count" class="em"'));
+  test("the Name fault takes the place of its hint line, so no field below moves", async () => {
+    const form = await src("./ScheduleForm.vue");
+    expect(form).toMatch(/<p v-if="err\.name"[^\n]*class="e"[^\n]*\n\s*<p v-else[^>]*class="hint">Up to \{\{ NAME_MAX \}\} characters\./);
+  });
+});

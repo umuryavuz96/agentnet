@@ -89,12 +89,12 @@ function dismiss() { const k = last.value; hidden.value = { ...hidden.value, [k]
    Closed (row 0, hidden) keeps overflow:hidden so the folded text adds no scroll area. */
 .tt-in{min-height:0;clip-path:inset(0)}
 .tt:not(.open) .tt-in{overflow:hidden}
-.tt-c{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--on) 40%,var(--line));border-radius:14px;background:color-mix(in srgb,var(--on) 6%,var(--panel))}
+.tt-c{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--on) 40%,var(--line));--an-r:14px;--an-inset:13px;border-radius:var(--an-r);background:color-mix(in srgb,var(--on) 6%,var(--panel))}
 .tt-c p{flex:1 1 260px;margin:0;font-size:13px;line-height:1.4;min-width:0}
 .tt-c a{color:var(--ink);text-underline-offset:2px}
 .tt-i{flex:none;color:var(--on)}
 .tt-b{display:flex;gap:8px;margin-left:auto}
-.tt-b button{min-height:36px;padding:0 14px;border-radius:10px;font:600 13px/1 var(--body);cursor:pointer}
+.tt-b button{min-height:36px;padding:0 14px;border-radius:var(--an-r-in);font:600 13px/1 var(--body);cursor:pointer}
 .tt-p{border:0;background:var(--on);color:#06210f}
 .tt-g{border:1px solid var(--line);background:transparent;color:var(--ink)}
 .tt-b button:focus-visible,.tt-c a:focus-visible{outline:2px solid var(--on);outline-offset:2px}
