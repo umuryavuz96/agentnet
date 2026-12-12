@@ -58,12 +58,14 @@ function collect() {
     const ar = a.getBoundingClientRect();
     if (ar.width < 4 || ar.height < 4) continue;
     const ao = radii(acs, a);
-    const gx = [r.left - ar.left, ar.right - r.right, ar.right - r.right, r.left - ar.left];
-    const gy = [r.top - ar.top, r.top - ar.top, ar.bottom - r.bottom, ar.bottom - r.bottom];
+    // Inside a zoomed part (the map) a box is measured as drawn, but its radius is not: take the zoom out of the gaps.
+    const drawn = ar.width / ((a as HTMLElement).offsetWidth || ar.width), zoom = Math.abs(drawn - 1) > 0.02 ? drawn : 1;
+    const gx = [r.left - ar.left, ar.right - r.right, ar.right - r.right, r.left - ar.left].map((g) => g / zoom);
+    const gy = [r.top - ar.top, r.top - ar.top, ar.bottom - r.bottom, ar.bottom - r.bottom].map((g) => g / zoom);
     ["tl", "tr", "br", "bl"].forEach((k, i) => {
       if (rr[i] <= 0 && ao[i] <= 0) return;
       if (ao[i] <= 0 || gx[i] < -0.5 || gy[i] < -0.5) return;
-      res.push({ el: path(e), parent: path(a!), corner: k, outer: ao[i], gx: gx[i], gy: gy[i], inner: rr[i], innerMin: Math.min(r.width, r.height) });
+      res.push({ el: path(e), parent: path(a!), corner: k, outer: ao[i], gx: gx[i], gy: gy[i], inner: rr[i], innerMin: Math.min(r.width, r.height) / zoom });
     });
   }
   return res;
