@@ -51,9 +51,18 @@ MODS = [(bit, d.keysym_to_keycode(XK.string_to_keysym(n))) for bit, n in ((2, "C
 down, extra = set(), {}
 def press(kc): xtest.fake_input(d, X.KeyPress, kc); down.add(kc)
 def release(kc): xtest.fake_input(d, X.KeyRelease, kc); down.discard(kc)
+# The owner gets the web page and nothing else of Chrome: no key that opens a tab, a window, a menu, a dialog or the developer tools.
+# A modifier alone does nothing (it goes down with its key), so Control+click opens no tab. Control works only for editing text. Alt and
+# Meta are left out: a Mac's Option+L that makes an @ arrives as the @ itself.
+EDIT = set("acvxzy") | {"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace", "Delete", "Home", "End"}
+BARRED = {"Shift", "Control", "Alt", "Meta", "CapsLock"} | {f"F{i}" for i in range(1, 13)}
 def key(is_down, key, mods=0):
     sym = keysym(key)
-    if not sym: return
+    if not sym or key in BARRED: return
+    if mods & 2 and (key if len(key) > 1 else key.lower()) not in EDIT: return
+    if mods & 2 and mods & 8 and len(key) == 1 and key.lower() != "z": return # Control+Shift+C is the developer tools
+    if mods & 5 and len(key) > 1: return # Alt+Home, Alt+Left
+    mods &= 10
     kc, shift = code(sym)
     if is_down:
         mine = [m for bit, m in MODS if (mods | (8 if shift else 0)) & bit and m not in down and m != kc]
@@ -64,7 +73,6 @@ def key(is_down, key, mods=0):
         release(kc)
         for m in reversed(extra.pop(kc, [])): release(m)
 
-BUTTON = {"left": 1, "middle": 2, "right": 3}
 def event(e):
     k = e.get("kind")
     if k == "text":
@@ -75,7 +83,7 @@ def event(e):
         xtest.fake_input(d, X.MotionNotify, x=x, y=y)
         a = e["action"]
         if a in ("down", "up"):
-            xtest.fake_input(d, X.ButtonPress if a == "down" else X.ButtonRelease, BUTTON[e.get("button", "left")])
+            if e.get("button", "left") == "left": xtest.fake_input(d, X.ButtonPress if a == "down" else X.ButtonRelease, 1) # right: Chrome's menu, middle: a new tab
         elif a == "wheel":
             for delta, (minus, plus) in ((e.get("dy", 0), (4, 5)), (e.get("dx", 0), (6, 7))):
                 for _ in range(min(10, int(abs(delta) // 50) or (1 if delta else 0))):

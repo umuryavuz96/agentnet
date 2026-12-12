@@ -51,6 +51,8 @@ const site = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(q) {
   if (u.pathname === "/still") return page("<h1>A page that does not move</h1>");
   if (u.pathname === "/plain") return new Response("<!doctype html><title>plain</title><h1>plain</h1>", { headers: { "content-type": "text/html", "set-cookie": "plain=1; Path=/" } }); // no end date
   if (u.pathname === "/second") return new Response("<!doctype html><title>second try</title><h1>second</h1>", { headers: { "content-type": "text/html" } });
+  if (u.pathname === "/inside") return page("<script>setTimeout(()=>location='http://inside.test/',300)</script>");
+  if (u.pathname === "/opens") return page(`<button style="position:fixed;inset:0;width:100%;height:100%" onclick="window.open('/second','w','width=500,height=400')">open</button>`);
   if (u.pathname === "/heavy") return page(`<script>window.data=${JSON.stringify(Array.from({ length: 60_000 }, (_, i) => ({ i, t: "x".repeat(30) })))}</script>${"<div><input><button>b</button><span>text of a field</span></div>".repeat(4000)}`);
   if (!sid || !sess.has(sid)) return go("/login");
   return page("<h1>Signed in as tester</h1>");
@@ -115,7 +117,7 @@ beforeAll(async () => {
   const a = createAgent({ name: "box-agent", boss: "root", job: "t", goal: "g", by: "test" }); agentTok = a.token; agentId = agentByToken(a.token)!.id; sites[agentId] = ["shop.test"];
   mkdirSync(join(agentsDir, "library"), { recursive: true });
   const entry = (start: string) => ({ start, check: "http://shop.test/account", sites: ["shop.test"], refused: ["shop.test/rejected*"] });
-  writeFileSync(join(agentsDir, "library", "servers.json"), JSON.stringify({ shop: { label: "Shop", browser: entry("http://shop.test/login") }, "shop-refuses": { browser: entry("http://shop.test/login?go=refuse") }, still: { browser: entry("http://shop.test/still") }, plain: { browser: entry("http://shop.test/plain") }, second: { browser: entry("http://shop.test/second") } }));
+  writeFileSync(join(agentsDir, "library", "servers.json"), JSON.stringify({ shop: { label: "Shop", browser: entry("http://shop.test/login") }, "shop-refuses": { browser: entry("http://shop.test/login?go=refuse") }, still: { browser: entry("http://shop.test/still") }, plain: { browser: entry("http://shop.test/plain") }, second: { browser: entry("http://shop.test/second") }, inside: { browser: entry("http://shop.test/inside") }, opens: { browser: entry("http://shop.test/opens") } }));
   process.env.AGENTNET_AGENTS_DIR = agentsDir;
   w.configureWayOut({ resolve });
   if (READY) { enoughMemory(); await box.ensureBoxImage(); }
@@ -289,7 +291,7 @@ it("the owner signs in through the picture: no control line meanwhile, then the 
 
 it("the open way out: only public addresses, only while the sign-in runs, only for that box with its secret", async () => {
   enoughMemory();
-  await call("POST", "/v1/panel/browsers/boxa/sign-in", { service: "shop", kind: "box" });
+  await call("POST", "/v1/panel/browsers/boxa/sign-in", { service: "inside", kind: "box" });
   await firstPicture("boxa");
   expect(w.openWayOuts()).toBe(1);
   const port = w.openWayOutPorts()[0]!;
@@ -302,9 +304,8 @@ it("the open way out: only public addresses, only while the sign-in runs, only f
   expect(ps.length).toBeGreaterThan(0);
   for (const l of ps) expect([...box.liveBoxes].reduce((x, id) => x.replaceAll(id, "<box id>"), l)).not.toMatch(/[a-f0-9]{32}/); // a box's id is no secret
   // a name that points at the home network is refused during the sign-in too
-  await input("boxa", [{ kind: "key", action: "down", key: "Control" }, { kind: "key", action: "down", key: "l" }, { kind: "key", action: "up", key: "l" }, { kind: "key", action: "up", key: "Control" },
-    { kind: "text", text: "http://inside.test/" }, { kind: "key", action: "down", key: "Enter" }, { kind: "key", action: "up", key: "Enter" }]);
   await Bun.sleep(2500);
+  expect(hits.some((x) => x.path === "/inside")).toBe(true); // the page that sends the window there
   expect(hostHits("inside.test")).toBe(0);
   expect((await call("POST", "/v1/panel/browsers/boxa/sign-in/cancel")).json.signIn).toMatchObject({ state: "cancelled" });
   expect(w.openWayOuts()).toBe(0);
@@ -387,6 +388,37 @@ it("a new sign-in shows only its own page in front: the tabs of an earlier try g
   } finally { lease.release(); await h.holderOf("boxb").sleep(); }
 }, 3 * T);
 
+it("the owner gets the web page alone: no key or click opens another part of Chrome, and a window that the page opens still shows", async () => {
+  enoughMemory();
+  if (!s.getBrowser("boxb")) expect((await call("POST", "/v1/panel/browsers", { name: "boxb", kind: "box" })).status).toBe(201);
+  await call("POST", "/v1/panel/browsers/boxb/sign-in", { service: "second", kind: "box" });
+  await firstPicture("boxb"); await Bun.sleep(3000);
+  const id = [...box.liveBoxes][0]!, from = hits.length, still = await firstPicture("boxb");
+  if (process.env.BOX_SHOT) writeFileSync(process.env.BOX_SHOT, still);
+  const press = (key: string, modifiers = 0) => [{ kind: "key", action: "down", key, modifiers }, { kind: "key", action: "up", key, modifiers }];
+  const held = (mod: string, key: string) => [{ kind: "key", action: "down", key: mod }, { kind: "key", action: "down", key }, { kind: "key", action: "up", key }, { kind: "key", action: "up", key: mod }];
+  const click = (button: string) => [{ kind: "mouse", action: "down", x: 0.5, y: 0.5, button }, { kind: "mouse", action: "up", x: 0.5, y: 0.5, button }];
+  for (const keys of [press("t", 2), press("n", 2), press("t", 4), press("l", 2), press("o", 2), press("p", 2), press("w", 2), press("Tab", 2), press("I", 10), press("C", 10), press("N", 10), press("F12"), press("F11"), press("F1"),
+    press("Home", 1), press("f", 1), held("Control", "t"), held("Alt", "f"), click("right"), click("middle")]) {
+    expect((await input("boxb", keys)).status).toBe(204); await Bun.sleep(400);
+    expect({ keys, names: windowNames(id).length }).toEqual({ keys, names: 1 });
+  }
+  await Bun.sleep(1000);
+  expect(windowNames(id)[0]).toContain("second try");
+  expect(hits.length).toBe(from);
+  expect(Buffer.from(await firstPicture("boxb")).equals(Buffer.from(still))).toBe(true); // not one thing of the picture changed
+  await call("POST", "/v1/panel/browsers/boxb/sign-in/cancel");
+  // "Sign in with ..." opens a window of its own: it comes in front
+  await call("POST", "/v1/panel/browsers/boxb/sign-in", { service: "opens", kind: "box" });
+  await firstPicture("boxb"); await Bun.sleep(3000);
+  await input("boxb", click("left")); await Bun.sleep(2500);
+  if (process.env.BOX_SHOT) writeFileSync(process.env.BOX_SHOT.replace(".jpg", "-opens.jpg"), await firstPicture("boxb"));
+  const names = windowNames([...box.liveBoxes][0]!);
+  expect(names.length).toBe(2);
+  expect(names.at(-1)).toContain("second try");
+  await call("POST", "/v1/panel/browsers/boxb/sign-in/cancel");
+}, 2 * T);
+
 it("every end of a sign-in in the box has its own state: refused, cancelled, closed by Done, closed window, timeout, failed", async () => {
   enoughMemory();
   if (!s.getBrowser("boxb")) expect((await call("POST", "/v1/panel/browsers", { name: "boxb", kind: "box" })).status).toBe(201);
@@ -402,10 +434,10 @@ it("every end of a sign-in in the box has its own state: refused, cancelled, clo
   await call("POST", "/v1/panel/browsers/boxb/sign-in/done");
   expect((await until("boxb", ["closed", "signed-in", "failed"])).state).toBe("closed");
   expect(s.getBrowser("boxb")!.services!.shop!.state).toBe("needs-sign-in");
-  // the owner closes the box's only window: Chrome ends, the box ends, the check finds no sign-in
+  // the window goes away: Chrome ends, the box ends, the check finds no sign-in
   await call("POST", "/v1/panel/browsers/boxb/sign-in", { service: "shop", kind: "box" });
   await firstPicture("boxb"); await Bun.sleep(1500);
-  await input("boxb", [{ kind: "key", action: "down", key: "Control" }, { kind: "key", action: "down", key: "Shift" }, { kind: "key", action: "down", key: "w" }, { kind: "key", action: "up", key: "w" }, { kind: "key", action: "up", key: "Shift" }, { kind: "key", action: "up", key: "Control" }]);
+  docker("exec", [...box.liveBoxes][0]!, "python3", "-c", "import glob, os, signal\nfor f in glob.glob('/proc/[0-9]*/cmdline'):\n  a = open(f).read()\n  if '--kiosk' in a and '--type=' not in a and 'box.sh' not in a: os.kill(int(f.split('/')[2]), signal.SIGINT)");
   expect((await until("boxb", ["closed", "signed-in", "failed"])).state).toBe("closed");
   // timeout
   si.configureSignIn({ openMs: 4000 });
