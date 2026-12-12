@@ -76,7 +76,7 @@ describe("schedulesOf", () => {
     const out = ct.schedulesOf(snap({ schedules: [mk("a", "*/15 * * * *", true, now - 3600_000), mk("old", "*/15 * * * *", true, now - 8 * 86_400_000), mk("fired", "0 9 * * *", false, now - 3600_000 * 9), mk("pending", "0 18 * * *", false, now - 60_000)] }), now);
     const sc = out.filter((x) => x.kind === "session-cron");
     expect(sc.map((x) => x.id)).toEqual(["a", "pending"]);
-    expect(sc[0]!).toMatchObject({ kind: "session-cron", cron: "*/15 * * * *", nextRunAt: new Date(2026, 10, 9, 14, 15).getTime(), canRun: true, source: "CronCreate" });
+    expect(sc[0]!).toMatchObject({ kind: "session-cron", cron: "*/15 * * * *", nextRunAt: new Date(2026, 10, 9, 14, 15).getTime(), canRun: false, source: "CronCreate" });
     expect(sc[1]!.nextRunAt).toBe(new Date(2026, 10, 9, 18, 0).getTime());
   });
   test("monitor: only running ones, with start time and no run now", () => {
@@ -103,14 +103,12 @@ describe("routes", () => {
     expect(b.schedules.map((x) => x.id)).toContain("j1"); expect(b.schedules.find((x) => x.id === "j1")!.nextRunAt).toBeGreaterThan(Date.now());
     expect((await app.request("/api/v1/agentnet/agents/nobody-here/schedules")).status).toBe(404);
   });
-  test("Run now, session cron: the agent gets a task message from admin with the prompt; the boss is told", async () => {
+  test("Run now, session cron: not offered and refused, because only the session has the whole prompt", async () => {
     await bg({ id: "j1", kind: "schedule", state: "active", cron: "*/5 * * * *", prompt: "ping the build" });
-    const r = await req("POST", "/run-schedule", { id: "j1" }); expect(r.status).toBe(200);
-    const msgs = inbox(aid("ctl-agent")); expect(msgs).toHaveLength(1);
-    expect(msgs[0]).toMatchObject({ from_agent: "@panel", kind: "task", body: "run scheduled job j1 now: ping the build" });
-    const told = inbox(aid("lead-1")); expect(told).toHaveLength(1);
-    expect(told[0]!.subject).toBe("admin: run-now ctl-agent"); expect(told[0]!.kind).toBe("info");
-    expect(told[0]!.body).toMatch(/^The owner triggered job j1 on ctl-agent from the agentnet panel at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.$/);
+    const b = (await (await req("GET", "/schedules")).json()) as { schedules: { id: string; canRun: boolean }[] };
+    expect(b.schedules.find((x) => x.id === "j1")).toMatchObject({ canRun: false });
+    expect((await req("POST", "/run-schedule", { id: "j1" })).status).toBe(422);
+    expect(inbox(aid("ctl-agent"))).toHaveLength(0); expect(inbox(aid("lead-1"))).toHaveLength(0);
   });
   test("Run now, cron job: runs the exact all.cron command (\\% unescaped), nothing for a monitor or unknown id", async () => {
     const r = await req("POST", "/run-schedule", { id: "cron:digest-job" }); expect(r.status).toBe(200);

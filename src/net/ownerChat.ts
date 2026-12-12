@@ -29,6 +29,7 @@ import { answerPermit, onAnyPermit, onPermits, permitsOf, showPane, waitingPermi
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, type Snapshot } from "./store";
+import { isMarked } from "../core/autoPrompts";
 import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
@@ -61,10 +62,10 @@ setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "
 setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
 setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } promptTaken(name); });
-/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). */
+/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself is no send of the page. */
 export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
-  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].sort((a, b) => a.at - b.at);
+  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].filter((e) => !isMarked(e.text)).sort((a, b) => a.at - b.at);
 }
 export const UNKNOWN = "agentnet does not have this message (it restarted before keeping it). The page sends it again.";
 

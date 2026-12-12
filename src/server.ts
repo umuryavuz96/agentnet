@@ -50,6 +50,8 @@ import { avatarRoutes } from "./net/avatars";
 import { agentnetWindowRoutes, healRootSession, startSessionReaper } from "./net/windows";
 import { sweepStaleSockets } from "./net/tmuxBin";
 import { agentControlRoutes } from "./net/controls";
+import { scheduleRoutes } from "./net/scheduleRoutes";
+import { startSchedules } from "./net/schedules";
 import { startUpdateTimers, updateRoutes } from "./net/update";
 import { checksPanelRoutes } from "./net/checksPanel";
 import { mapPanelRoutes } from "./net/mapPanel";
@@ -80,7 +82,7 @@ export function buildApp(): Hono<Env> {
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); agentnetTeamPanelRoutes(api);
-  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
+  trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); scheduleRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
@@ -121,7 +123,7 @@ if (import.meta.main) {
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startSleep(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
+  startLiveness(); startSleep(); startSchedules(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

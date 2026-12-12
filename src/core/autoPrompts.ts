@@ -15,6 +15,7 @@ export const AUTO_PROMPTS = {
   scan: { label: "Scan started", show: "hide", legacy: [/^Begin the scan\.$/] },
   boot: { label: "Agent started with its brief", show: "note", body: true, legacy: [/^You are [a-z0-9-]+ on the agentnet \(boss: [a-z0-9-]+\)\./] },
   "draft-action": { label: "Button pressed in a work", show: "note", body: true, starts: ["[draft-action] "] },
+  schedule: { label: "Scheduled job", show: "note", body: true },
   "design-change": { label: "A design changed", show: "note", body: true, starts: ["[design-change] "] },
 } as const satisfies Record<string, AutoPrompt>;
 
@@ -24,6 +25,8 @@ export const markOf = (kind: AutoKind) => `[agentnet:${kind}]`;
 export const autoPrompt = (kind: AutoKind, text: string) => `${markOf(kind)} ${text}`;
 
 const MARK_RE = /^\[agentnet:([a-z-]+)\] /;
+/** Did agentnet write this text itself? Then it is never shown or handed over as the owner's typed words. */
+export const isMarked = (text: string) => { const m = MARK_RE.exec(text.trimStart()); return !!m && m[1]! in AUTO_PROMPTS; };
 /** Which automatic prompt is this text, or null (an owner's own words, an agent's). The mark first; then the old texts. */
 export function autoKind(text: string): { kind: AutoKind; label: string; show: "note" | "hide"; body: boolean } | null {
   const t = text.trimStart(), m = MARK_RE.exec(t);

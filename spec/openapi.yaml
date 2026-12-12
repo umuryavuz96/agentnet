@@ -1991,6 +1991,100 @@ paths:
           description: Imported (name of the project and count of skills)
         "400":
           description: Not a folder, or no skills in it
+  /v1/panel/schedules:
+    get:
+      summary: panel scheduled jobs that the service keeps for agents (docs/schedules.md)
+      parameters:
+        - name: agent
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: now, tz (of the service) and jobs
+    post:
+      summary: panel add a scheduled job (body agent, name, when, prompt, optional tz); when is plain words or 5-field cron text
+      responses:
+        "201":
+          description: job
+        "404":
+          description: No such agent
+        "422":
+          description: A wrong field; field names it, detail is one sentence
+  /v1/panel/schedules/preview:
+    post:
+      summary: panel read a time without saving it (body when, optional tz)
+      responses:
+        "200":
+          description: cron, text (the plain form or null), tz and the next 3 times
+        "422":
+          description: The time cannot be read
+  /v1/panel/schedules/{id}:
+    get:
+      summary: panel one scheduled job with its last 50 runs, newest first
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: job and runs; a run is waiting, running, ran, missed or failed
+        "404":
+          description: No such job
+    patch:
+      summary: panel change a scheduled job (any of name, when, prompt, tz)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: job
+        "404":
+          description: No such job
+        "422":
+          description: A wrong field
+    delete:
+      summary: panel delete a scheduled job and its runs; a waiting run is taken back
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: deleted
+        "404":
+          description: No such job
+  /v1/panel/schedules/{id}/{op}:
+    post:
+      summary: panel pause, resume or run a scheduled job now
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: op
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [pause, resume, run]
+      responses:
+        "200":
+          description: job (pause, resume)
+        "202":
+          description: job and run (run)
+        "404":
+          description: No such job
+        "409":
+          description: The last run is not finished, or the agent is stopped or gone
   /v1/panel/compact:
     get:
       summary: panel auto-compact window setting (default and per-role overrides)
