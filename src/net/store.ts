@@ -128,9 +128,9 @@ const endSession = (rows: BgRow[] | undefined, at: number): BgRow[] =>
 /** The channel of an agent as the service sees it (channelWatch.ts). `poller`: the pid of its own one. Never the token. */
 export interface ChannelView { id: string; server: string; state: "ok" | "down" | "held" | "unknown" | "off"; poller: number | null; token: boolean; /** The plugin's word for the MCP server; null = not reported. */ plugin: string | null; held_by?: number }
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
-/** Something only a person can do for the agent (needs.ts). `what`: the account or the server; `action`: what to do, in a sentence; `button`: where
- *  it is done: save a token for the account `what`, or the agent's own terminal; null = only the sentence. `by`: a check said it, or a turn that failed. */
-export interface Need { kind: "claude-sign-in" | "mcp-sign-in"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | null; at: number; by: "check" | "turn" }
+/** Something only a person can do for the agent (needs.ts). `what`: the account, the server or the connection; `action`: what to do, in a sentence; `button`: where
+ *  it is done: save a token for the account `what`, the agent's own terminal, or the Connections page; null = only the sentence. `by`: a check said it, or a turn that failed. */
+export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | null; at: number; by: "check" | "turn" }
 export interface Snapshot {
   id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
   /** Where it runs (paneOf.ts): from the agents row; absent on folds from before it existed (originOf reads the roles). */ origin?: AgentOrigin;

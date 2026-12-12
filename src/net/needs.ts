@@ -1,6 +1,6 @@
 // What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
-// Two kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
-// names wants one. A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
+// Three kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
+// names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
@@ -14,6 +14,8 @@ import { isDirector } from "./roles";
 import type { AgentRow } from "./routes";
 import { checkSignIn, refreshSignIn, signInDue, WATCH_MS, type SignIn } from "./signin";
 import { emit, flush, get, live, type Need } from "./store";
+import { getConnection, onConnection } from "./connections/store";
+import type { ConnectionEvent, ConnectionState } from "./connections/types";
 import { db } from "../core/db";
 import { held } from "../core/slowLog";
 
@@ -24,7 +26,7 @@ const REFUSED = "authentication_failed";
 /** What a person does about a need, and where. */
 type Todo = Pick<Need, "action" | "button">;
 const MCP_TODO: Todo = { action: "Open the agent's terminal, run /mcp and sign in to this server.", button: "open-terminal" };
-const WHY = { none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work." };
+const WHY = { none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work.", connection: "The connection waits for a sign-in before its tools work." };
 
 /** Open a need (`todo`) or clear it (null). Says nothing when it is so already. */
 export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string }) | null, by: Need["by"] = "check") {
@@ -92,8 +94,9 @@ export async function checkSignIns(ask: (command: string) => Promise<SignIn> = c
     for (const a of g.agents) if (yes === false) noSignIn(a); else if (yes) hasSignIn(a);
   }
 }
-let timer: ReturnType<typeof setInterval> | null = null;
+let timer: ReturnType<typeof setInterval> | null = null, watching = false;
 export function startNeedsWatch() {
+  if (!watching) { watching = true; onConnection(connectionChanged); } // a connection need does not ask Claude Code, so it does not wait for the auth check
   if (timer || authCheckOff()) return;
   timer = setInterval(() => { void held("tick needs", () => checkSignIns()).catch(() => { /* next tick */ }); }, WATCH_MS); timer.unref?.();
 }
@@ -105,4 +108,25 @@ export function serversSaid(id: string, report: Report | undefined) {
   const want = new Set(report.servers.some((s) => s.state === "needs-auth") ? loadedOf(a.name, a.project ?? "", report).rows.filter((r) => r.kind === "server" && r.defined && r.state === "needs-auth").map((r) => r.name) : []);
   for (const x of get(id)?.needs ?? []) if (x.kind === "mcp-sign-in" && !want.has(x.what)) setNeed(id, x.kind, x.what, null);
   for (const name of want) setNeed(id, "mcp-sign-in", name, { ...MCP_TODO, why: WHY.mcp });
+}
+
+// ---------- connections ----------
+const CONNECTION_TODO: Todo = { action: "Open Connections and sign in to it.", button: "open-connections" };
+const waits = (state: ConnectionState | null | undefined) => state === "new" || state === "needs-sign-in";
+/** The connections that the setup of this agent names; none for an agent without a setup or with a broken one. */
+function connectionsOf(a: Row): string[] {
+  try { const env = a.env_def ? JSON.parse(a.env_def) as { def?: string } : null; return env?.def ? Object.keys(readDef(env.def).connections) : []; } catch { return []; }
+}
+/** At each start: a need for each connection of its setup that waits for the owner's sign-in, and none for the others. */
+export function connectionNeeds(a: Row) {
+  const names = connectionsOf(a);
+  for (const x of get(a.id)?.needs ?? []) if (x.kind === "connection-sign-in" && !names.includes(x.what)) setNeed(a.id, x.kind, x.what, null);
+  for (const name of names) setNeed(a.id, "connection-sign-in", name, waits(getConnection(name)?.state) ? { ...CONNECTION_TODO, why: WHY.connection } : null);
+}
+/** A connection changed (store.ts onConnection): each live agent that uses it shows or clears the need. A removed one needs no sign-in. */
+export function connectionChanged(e: ConnectionEvent) {
+  for (const s of live()) {
+    const a = rowOf(s.id); if (!a || !connectionsOf(a).includes(e.name)) continue;
+    setNeed(a.id, "connection-sign-in", e.name, waits(e.state) ? { ...CONNECTION_TODO, why: WHY.connection } : null);
+  }
 }

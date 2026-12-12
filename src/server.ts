@@ -17,7 +17,7 @@ import { accountRoutes } from "./net/accounts";
 import { gatewayRoute } from "./net/connections/gateway";
 import { callbackRoute, startConnectionCheck } from "./net/connections/oauth";
 import { connectionRoutes } from "./net/connections/routes";
-import { noGrants } from "./net/connections/types";
+import { setupGrants } from "./net/connections/grants";
 import { pairOpenRoutes, pairPanelRoutes } from "./net/pair";
 import { loginApiRoutes, loginPageRoute } from "./net/login";
 import { healthRoute, logDeprecations } from "./net/health";
@@ -94,11 +94,11 @@ export function buildApp(): Hono<Env> {
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
-  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, noGrants); pairPanelRoutes(api);
+  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); pairPanelRoutes(api);
   agentnetRoutes(api);
   app.route("/api/v1", api);
   loginPageRoute(app);
-  callbackRoute(app); gatewayRoute(app, noGrants); // before the SPA fallback
+  callbackRoute(app); gatewayRoute(app, setupGrants); // before the SPA fallback
   workPageRoute(app); // before the SPA fallback
   webRoutes(app);
   app.notFound((c) => problem(c, 404, "Not Found", "no such route"));

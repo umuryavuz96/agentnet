@@ -8,8 +8,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { HOST, PORT } from "../core/config";
 import { DEFAULT_ACCOUNT } from "./accounts";
 import { DefError } from "./agentHome";
+import { CONNECTION_NAME, getConnection } from "./connections/store";
+import type { Grant } from "./connections/types";
 
 type Json = Record<string, unknown>;
 type Hook = { matcher?: string; hooks: ({ type: string; command?: string } & Json)[] };
@@ -37,6 +40,8 @@ export interface Def {
   common: boolean;
   /** the account it logs in with; "own" = its own sign-in, kept in its folder */
   account: string;
+  /** the connections it may use (connections/), each with its grant: "read", "all" or the names of tools */
+  connections: Record<string, Grant>;
 }
 
 /** A variable that agentnet sets itself, so a setup may not name it. */
@@ -44,11 +49,13 @@ const OURS = /^(AGENTNET_|ANTHROPIC_|CLAUDE_CONFIG_DIR$|CLAUDE_CODE_OAUTH_TOKEN$
 const list = (ok: (s: string) => boolean) => (x: unknown) => Array.isArray(x) && x.every((s) => typeof s === "string" && ok(s));
 const plain = (s: string) => /^[A-Za-z0-9][\w.@-]*$/.test(s); // a name, never a path
 const isKeys = list((s) => /^[A-Za-z_]\w*$/.test(s) && !OURS.test(s));
+const isGrant = (x: unknown) => x === "read" || x === "all" || list(Boolean)(x);
+const isConnections = (x: unknown) => isObj(x) && Object.entries(x).every(([n, g]) => CONNECTION_NAME.test(n) && isGrant(g));
 const isHooks = (x: unknown) => isObj(x) && Object.values(x).every((l) => Array.isArray(l) && l.every((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.every((h) => isObj(h) && typeof h.type === "string")));
 /** Every field, with its check. */
 const FIELDS: Record<string, (x: unknown) => boolean> = {
   description: (x) => typeof x === "string", skills: list(plain), plugins: list(plain), tools: list(Boolean), keys: isKeys, servers: list(plain), hooks: isHooks, permissions: isObj, settings: isObj,
-  chrome: (x) => typeof x === "boolean", common: (x) => typeof x === "boolean", account: (x) => typeof x === "string" && plain(x),
+  chrome: (x) => typeof x === "boolean", common: (x) => typeof x === "boolean", account: (x) => typeof x === "string" && plain(x), connections: isConnections,
 };
 
 const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean" };
@@ -64,6 +71,7 @@ export function readDef(file: string): Def {
     file, name, skills: strings(fm.skills), plugins: strings(fm.plugins), keys: strings(fm.keys), servers: strings(fm.servers),
     hooks: (fm.hooks ?? {}) as Hooks, permissions: obj(fm.permissions), settings: obj(fm.settings), ...(fm.tools ? { tools: strings(fm.tools) } : {}),
     chrome: fm.chrome === true, common: fm.common !== false, account: typeof fm.account === "string" ? fm.account : DEFAULT_ACCOUNT,
+    connections: isObj(fm.connections) ? fm.connections as Record<string, Grant> : {},
   };
 }
 
@@ -113,9 +121,15 @@ export function namesIn(j: { hooks?: unknown; permissions?: unknown; plugins?: u
 /** What the base, the type and the job name, one row for each. */
 export function namedBy(def: Def, add: { skills?: string[]; servers?: string[] }, project: string): Named[] {
   const b = readJson(baseFile()) ?? {}, common = join(dirname(baseFile()), "rules.md"), own = join(dirname(def.file), "rules.md"), part = (j: Json, set: Json) => ({ hooks: here(obj(j.hooks)), permissions: j.permissions, plugins: set.enabledPlugins, memory: set.autoMemoryDirectory });
-  const type = namesIn({ ...part(def as unknown as Json, def.settings), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: def.servers, skills: def.skills, rules: existsSync(own) ? [own] : [] }, "type", project);
+  const type = namesIn({ ...part(def as unknown as Json, def.settings), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections)], skills: def.skills, rules: existsSync(own) ? [own] : [] }, "type", project);
   return [...namesIn({ ...part(b, obj(b.settings)), ...(def.settings.enabledPlugins ? { plugins: {} } : {}), ...(def.settings.autoMemoryDirectory ? { memory: null } : {}), rules: def.common ? [common] : [] }, "base", project), ...type, ...namesIn(add, "job", project)];
 }
+
+/** How an agent reaches connection `name`: an MCP server at agentnet's address, with the agent's own token. No secret. */
+export const connectionEntry = (name: string) => ({
+  type: "http", url: `http://${HOST}:${PORT}/connections/${name}/mcp`,
+  headersHelper: `printf '{"Authorization":"Bearer %s"}' "$(cat "$AGENTNET_TOKEN_FILE")"`,
+});
 
 /** Find everything `def` names, plus what the base gives. Reads only. */
 export function resolveDef(def: Def, o: Where): Resolved {
@@ -126,11 +140,14 @@ export function resolveDef(def: Def, o: Where): Resolved {
 
   const skills = need(def.skills, "skill", kept("skills", "SKILL.md")), plugins = need(def.plugins, "plugin", kept("plugins", ".claude-plugin"));
   const catalog = here(readJson(join(library(), "servers.json")) ?? {}), named = need(def.servers, "server", (n) => (isObj(catalog[n]) ? catalog[n] : undefined)), theirs = Object.values(named).flatMap((c) => strings(c.keys));
-  const mcpServers = Object.fromEntries(Object.entries(named).map(([n, { keys: _, ...c }]) => [n, c])), env = uniq([...def.keys, ...theirs]);
+  const mcpServers: Json = Object.fromEntries(Object.entries(named).map(([n, { keys: _, ...c }]) => [n, c])), env = uniq([...def.keys, ...theirs]);
   if (!isKeys(env)) missing.push("a server with a bad name in its keys");
   need(env, "key", (n) => o.vars[n]);
   // a server that reads a variable starts broken without it, so the library has to name it
   for (const [n, c] of Object.entries(mcpServers)) for (const v of uniq([...JSON.stringify(c).matchAll(/\$\{(\w+)\}/g)].map((x) => x[1]!))) if (!env.includes(v) && !BASIC_ENV.includes(v)) missing.push(`key ${v} (not in the keys of the server ${n})`);
+  for (const n of Object.keys(def.connections)) { // the local address and the agent's own token; agentnet puts the service's key in (connections/gateway.ts)
+    if (n in mcpServers) missing.push(`connection ${n} (a server has the same name)`); else if (!getConnection(n)) missing.push(`connection ${n}`); else mcpServers[n] = connectionEntry(n);
+  }
   const common = join(dirname(baseFile()), "rules.md"), own = join(dirname(def.file), "rules.md"), rules = [...(def.common ? [common] : []), ...(existsSync(own) ? [own] : [])];
   need(rules, "rule file", (f) => (existsSync(f) ? f : undefined));
 

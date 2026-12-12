@@ -62,7 +62,7 @@ const absPats = (rel: string, root = ROOT): string[] => { const roots = new Set(
  *  So an agent keeps these permission rules only, and they cover the Read and Edit tools, not every shell command. */
 export function denyRules(): string[] {
   const out: string[] = [];
-  for (const rel of ["run/**", "accounts/**", "agents/*/token"]) for (const p of absPats(rel)) out.push(`Read(${p})`, `Edit(${p})`);
+  for (const rel of ["run/**", "accounts/**", "agents/*/token", "connections/**"]) for (const p of absPats(rel)) out.push(`Read(${p})`, `Edit(${p})`);
   for (const p of absPats("lines/**")) out.push(`Edit(${p})`); // step 8a: only the server writes a line's self; the agent may read its own
   return out;
 }
