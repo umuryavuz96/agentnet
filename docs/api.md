@@ -103,6 +103,34 @@ a `headersHelper` that sends the agent's own token into the agent's folder, neve
 a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
 when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
 
+## Browsers
+
+agentnet holds its own Chrome, one per name, for agents that need a signed-in browser. Types: `src/net/browser/types.ts`.
+Every route is owner only, the read too: an agent token gets 403. The sign-in window, the agents' address and the pages come later
+(design: AGENT-1113).
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/browsers` | `{browsers}`. A browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
+| `POST /v1/panel/browsers {name}` | Adds it, asleep: 201 `{browser}`. 409 when the name is taken |
+| `POST /v1/panel/browsers/{name}/wake` | Starts it: `{browser}`. 501 when this computer has no Chrome |
+| `POST /v1/panel/browsers/{name}/sleep` | Quits it now: `{browser}`. The sign-in stays in its folder |
+| `DELETE /v1/panel/browsers/{name}` | Quits it, then deletes its folder with the sign-in |
+
+**Start:** Chrome is controlled through a pipe, never through a port: a port is open to every program of this user. It has no window
+until a page opens. `AGENTNET_CHROME` names the program; else agentnet looks in the usual place (macOS) or on the `PATH` (Linux:
+`google-chrome`, `chromium`). No switch hides the automation mark or changes the browser's name.
+
+**Sleep and wake:** with no agent a browser sleeps after 10 minutes. The next agent wakes it, still signed in (170 ms in our test on a Mac).
+
+**Quit:** always by the process id, never by a name, so the user's own Chrome is never touched. The quit lets Chrome write its files
+first (a SIGTERM right after a sign-in loses it). When agentnet ends, also when it is killed, the pipe breaks and Chrome ends itself; the
+next start is signed in.
+
+**Files:** `$AGENTNET_HOME/browsers/<name>/` (0700) holds `profile/` (0700, Chrome's own folder with the sign-in) and `browser.json`
+(0600, no secret). A folder outside agentnet's, also through a link, never starts. An agent runs as the same user, so its shell can
+still copy the folder: only another user or a closed box stops that.
+
 ## Paging (tool answers)
 
 No MCP tool answer may flood an agent's context. The plugin asks the service for `compact=1`; the service then answers a page, newest first, with `total` (all matches, before the cursor) and `next_cursor` (null on the last page; pass it back as `cursor`). Without `compact` every route answers as before (whole snapshots, no paging), so scripts and the web app are unchanged: the web app reads `/v1/panel/*`, not these routes. Long text in a compact answer is cut and ends `…[+N chars]`.

@@ -3090,6 +3090,70 @@ paths:
           description: No address, or not one of a started sign-in
         "502":
           description: The service does not answer as it should
+  /v1/panel/browsers:
+    get:
+      summary: panel the agents' browsers (state, agents, when they sleep), never their folder; owner only
+      responses:
+        "200":
+          description: "{browsers: BrowserView[]} (src/net/browser/types.ts)"
+        "403":
+          description: An agent token
+    post:
+      summary: panel add a browser, asleep, with its own Chrome folder (0700); owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+      responses:
+        "201":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "409":
+          description: The name is taken
+        "422":
+          description: Bad name
+  /v1/panel/browsers/{name}:
+    delete:
+      summary: panel quit the browser by its process id and delete its folder with the sign-in; owner only
+      responses:
+        "200":
+          description: "{removed}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
+  /v1/panel/browsers/{name}/wake:
+    post:
+      summary: panel start the browser through a pipe, no port; with no agent it sleeps after 10 minutes; owner only
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
+        "501":
+          description: No Chrome on this computer (AGENTNET_CHROME names one)
+        "502":
+          description: Chrome did not answer on its control line
+  /v1/panel/browsers/{name}/sleep:
+    post:
+      summary: panel quit the browser now by its process id; the sign-in stays in its folder; owner only
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address
