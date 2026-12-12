@@ -1,0 +1,29 @@
+name: build
+description: One small feature, from a short design to a checked result.
+steps:
+  - id: design
+    type: designer
+    takes: [task]
+    does: >-
+      Write a short design for the task. Read the project first and reuse its components, colours and spacing.
+      Do not change files.
+    gives: >-
+      The parts of the screen, every state (empty, loading, error, full), the texts, and a numbered list of checks
+      that a person or a script can do.
+  - id: build
+    type: builder
+    takes: [task, design]
+    does: >-
+      Build the design in the project and commit it. When a check sent the work back, repair each failed point
+      and nothing else.
+    gives: The commit hash, the changed files, and the output of the tests and of the build.
+  - id: verify
+    type: checker
+    takes: [task, design, build]
+    does: >-
+      Take the commit of the builder and do each numbered check of the design on the running page.
+      Report state failed when one check fails.
+    gives: A table with one row for each check (the check, pass or fail, the proof), and for each fail what is wrong.
+    check:
+      back_to: build
+      rounds: 2

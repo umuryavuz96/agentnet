@@ -38,6 +38,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   goal done G<n> "<why>"    root: close a goal by hand (goals also close by themselves when their jobs are done)
   goal drop G<n> "<why>"    root: drop a goal that is not work or no longer wanted
   goal reopen G<n> ["<why>"]   root: set a goal back to doing; it closes by itself again after a job closes done
+  team check|add|list|remove|run|runs|stop|find   team packs: a team of agents with its flows, in one folder or git repository
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
   status                    health and agent list of the running server
@@ -691,6 +692,7 @@ async function main(): Promise<number> {
     }
     case "context": return context(rest);
     case "goal": return goalCmd(rest);
+    case "team": return (await import("./packs/cli")).teamCmd(rest, { panel: `${url()}-panel`, headers: authed() });
     case "status": return status();
     case "claim-home": return claimHomeCmd();
     case "login": return login();

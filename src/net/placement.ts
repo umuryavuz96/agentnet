@@ -14,6 +14,8 @@ import { compactFor, windowTokens } from "./compact";
 import { routeSpawn, type RouteInput, type Routed } from "./autoroute";
 import { wsRoleSoul } from "./workspace";
 import { isDefaultBrain, pickBrain, type Brain } from "./brains";
+import { pickTeam, teamLine } from "../packs/match";
+import type { TeamPick } from "../packs/types";
 
 /** Keywords per role for inferring the role from a job. Key order = tie-break order. */
 export const ROLE_KEYWORDS: Record<string, string[]> = {
@@ -60,6 +62,8 @@ export interface Plan extends Routed {
   workspaceProject?: true;
   /** The brain this agent starts from (null: brains are off on this machine). */
   brain: Brain | null;
+  /** The installed team pack that fits the job: a hint for the director, it changes nothing else in the plan. */
+  pack: TeamPick | null;
 }
 
 const normPath = (p?: string) => (p ? resolve(p.replace(/^~(?=$|\/)/, homedir())).replace(/\/+$/, "") : null);
@@ -202,5 +206,7 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   const routed = await routeSpawn({ ...i, soul, name, brainName: brain?.name, noLog: !(opts.log ?? false) });
   if (i.model) reasons.push(`model ${i.model}: explicit`); else if (routed.model) reasons.push(`model ${routed.model}, effort ${routed.effort}: routed${i.unlike ? `, unlike ${i.unlike}` : ""}`);
   if (soul && !ws) reasons.push(`soul ${soul}: explicit`);
-  return { ...routed, warnings: [...warnings, ...routed.warnings], brain, ...(ws ? { workspaceProject: true as const } : {}), name, role, boss, project, team, reasons: [...reasons, `compact window ${compactFor(name)}`], compactWindow: windowTokens(compactFor(name)) };
+  const pack = i.brain || i.lead || i.copyOf ? null : pickTeam(i.job ?? "");
+  if (pack) reasons.push(teamLine(pack));
+  return { ...routed, warnings: [...warnings, ...routed.warnings], brain, pack, ...(ws ? { workspaceProject: true as const } : {}), name, role, boss, project, team, reasons: [...reasons, `compact window ${compactFor(name)}`], compactWindow: windowTokens(compactFor(name)) };
 }

@@ -2284,6 +2284,112 @@ paths:
           description: Bad value
         "403":
           description: Forbidden (root only)
+  /v1/panel/packs:
+    get:
+      summary: panel installed team packs (docs/plans/team-packs-2026-12-12.md)
+      responses:
+        "200":
+          description: packs, each with what it brings and needs, missing (needs that are not on this machine) and changed
+    post:
+      summary: panel install a pack that was checked before (body source, digest, hooks); the owner only, no agent
+      responses:
+        "201":
+          description: pack
+        "403":
+          description: An agent asked; the owner has to
+        "409":
+          description: The pack is not the one that was checked, or it is installed already
+        "422":
+          description: The pack is refused; faults says why, one line for each
+  /v1/panel/packs/check:
+    post:
+      summary: panel read a pack and install nothing (body source, a git address or a folder)
+      responses:
+        "200":
+          description: pack (with brings, needs and digest), missing, and installed (the version that is here, or null)
+        "422":
+          description: The pack is refused; faults says why, one line for each
+  /v1/panel/packs/find:
+    get:
+      summary: panel packs that fit a task or an area, installed or not, best first
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: packs (card, score and why) and errors (a repository of the list that cannot be read)
+  /v1/panel/packs/refresh:
+    post:
+      summary: panel read the list of pack repositories again
+      responses:
+        "200":
+          description: read and errors
+  /v1/panel/packs/{name}:
+    delete:
+      summary: panel remove an installed pack; the owner only, no agent
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: removed
+        "404":
+          description: No such pack
+        "409":
+          description: A flow of the pack runs
+  /v1/panel/flows:
+    get:
+      summary: panel runs of flows, newest first
+      responses:
+        "200":
+          description: runs
+    post:
+      summary: panel start a flow of an installed pack (body pack, flow, task, project, goal_id)
+      responses:
+        "201":
+          description: run
+        "404":
+          description: No such pack or flow
+        "409":
+          description: The pack changed after the install, or something it needs is missing
+        "422":
+          description: A wrong field
+  /v1/panel/flows/{id}:
+    get:
+      summary: panel one run with its steps
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: run and steps
+        "404":
+          description: No such run
+  /v1/panel/flows/{id}/stop:
+    post:
+      summary: panel stop a run; no further step starts, and the agent that works now goes on
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: run
+        "404":
+          description: No such run
+        "409":
+          description: The run is over
   /v1/panel/evals:
     get:
       summary: panel evals

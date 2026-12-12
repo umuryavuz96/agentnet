@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { agentsDir, typeDir } from "./agentEnv";
 import { listLocations, locationDirsFor } from "./locations";
+import { installedPack, packBrainFile } from "../packs/load";
 
 export const brainsDir = () => process.env.AGENTNET_BRAINS_DIR ?? join(homedir(), ".agents", "brains");
 export const shippedBrainsDir = () => process.env.AGENTNET_SHIPPED_BRAINS_DIR ?? join(import.meta.dir, "..", "..", "config", "brains");
@@ -47,17 +48,19 @@ const list = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => ty
 const setupSkills = (brain: string): unknown => { try { return (JSON.parse(readFileSync(join(dirname(brain), "setup.json"), "utf8")) as { skills?: unknown }).skills; } catch { return []; } };
 /** One brain file split into its frontmatter fields and body. Throws BrainError when missing or broken. */
 function readBrain(name: string, from?: string) {
-  if (!NAME.test(name)) throw new BrainError(`brain name must be lowercase letters, digits, dashes: ${name}`);
-  const at: { dir: string; source?: BrainSource } | null = from ? { dir: from } : found(name);
-  if (!at) throw new BrainError(`brain '${name}' not found in ${layers().map((l) => l.dir).join(", ")}`);
-  const raw = readFileSync(fileOf(at, name), "utf8");
+  const packed = from ? null : packBrainFile(name); // `<pack>/<type>`: a type of an installed team pack, looked up first (packs/load.ts)
+  if (!packed && !NAME.test(name)) throw new BrainError(`brain name must be lowercase letters, digits, dashes: ${name}`);
+  const at: { dir: string; source?: BrainSource } | null = from ? { dir: from } : packed ? null : found(name);
+  if (!at && !packed) throw new BrainError(`brain '${name}' not found in ${layers().map((l) => l.dir).join(", ")}`);
+  const file = packed ?? fileOf(at!, name);
+  const raw = readFileSync(file, "utf8");
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(raw);
   if (!m) throw new BrainError(`brain '${name}' has no frontmatter`);
   let fm: Record<string, unknown>;
   try { fm = (Bun.YAML.parse(m[1]!) ?? {}) as Record<string, unknown>; } catch (e) { throw new BrainError(`brain '${name}' frontmatter: ${(e as Error).message}`); }
   const version = Number(fm.version);
   if (!Number.isInteger(version) || version < 1) throw new BrainError(`brain '${name}' needs an integer version >= 1`);
-  const skills = fm.skills !== undefined || at.source !== "user" ? fm.skills : setupSkills(fileOf(at, name)); // a type names them once, in its setup
+  const skills = fm.skills !== undefined || packed || at!.source !== "user" ? fm.skills : setupSkills(file); // a type names them once, in its setup; a pack type names none in its brain (its setup goes through resolveDef)
   return { fm, version, body: m[2]!, reads: list(fm.reads), skills: list(skills) };
 }
 
@@ -97,6 +100,7 @@ function lessonsText(x: unknown): string {
 
 /** Parse one brain file into the text that goes first in the agent's appended system prompt. */
 export function loadBrain(name: string, from?: string): Omit<Brain, "why"> {
+  if (!from && name.includes("/") && installedPack(name.split("/")[0]!)?.changed) throw new BrainError(`brain '${name}': the files of this pack are not the ones that were accepted. Install the pack again`);
   const { fm, version, body, reads, skills } = readBrain(name, from);
   const head = [`# Brain: ${name} v${version}`, typeof fm.description === "string" ? fm.description : "",
     reads.length ? `Read these before any work: ${reads.join(", ")}.` : "",
