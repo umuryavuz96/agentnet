@@ -29,8 +29,8 @@ const library = (): Record<string, unknown> => { const all = readJson(join(proce
 const words = (x: unknown): x is string[] => Array.isArray(x) && x.every((w) => typeof w === "string");
 /** The `browser` field of an entry (the agents' browser, AGENT-1113), when it is whole: `start` and `check` web addresses, `sites` a list. */
 function browserOf(x: unknown): BrowserEntry | null {
-  if (!isObj(x) || !isWeb(x.start) || !isWeb(x.check) || !words(x.sites) || (x.asks !== undefined && !words(x.asks)) || (x.refused !== undefined && !words(x.refused))) return null;
-  return { start: x.start, check: x.check, sites: x.sites, ...(x.asks ? { asks: x.asks as string[] } : {}), ...(x.refused ? { refused: x.refused as string[] } : {}) };
+  if (!isObj(x) || !isWeb(x.start) || !isWeb(x.check) || !words(x.sites) || (x.asks !== undefined && !words(x.asks)) || (x.refused !== undefined && !words(x.refused)) || (x.helpers !== undefined && !words(x.helpers))) return null;
+  return { start: x.start, check: x.check, sites: x.sites, ...(x.asks ? { asks: x.asks as string[] } : {}), ...(x.refused ? { refused: x.refused as string[] } : {}), ...(x.helpers ? { helpers: x.helpers as string[] } : {}) };
 }
 /** The services that a person can sign in to: entries of library/servers.json with a web address and no `keys`. */
 export function services(): Service[] {

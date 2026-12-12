@@ -13,10 +13,13 @@ import { signInEnd, startSignIn } from "../connections/oauth";
 import { browserService, getConnection, onConnection } from "../connections/store";
 import { publicAddress } from "../linkMeta";
 import { holderOf, startChrome } from "./holder";
+import { hostIn } from "./wayout";
 import { addBrowser, browsersDir, getBrowser, mustBrowser, profileDir, quietFolder, updateBrowser } from "./store";
 import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type ServiceSignIn, type SignInState, type SignInView } from "./types";
 
 const OPEN_MS = 15 * 60_000, POLL_MS = 1000, PAGE_MS = 20_000, STILL_MS = 1000;
+/** After a sign-in agentnet also opens the first page of the service's exact site hosts, to learn the hosts that its pages load from. */
+const FIRST_PAGES = 8, FIRST_MS = 8000;
 /** Chrome's mark of the last visit of a navigation (ui::PAGE_TRANSITION_CHAIN_END): a page that redirected on is not one. */
 const CHAIN_END = 0x20000000;
 /** The core type of a reload (ui::PAGE_TRANSITION_RELOAD, the low byte). Chrome gives it to each tab that `--restore-last-session` brings
@@ -90,7 +93,7 @@ export function configureSignIn(o: { hasScreen?: () => boolean; openMs?: number;
 // ---- what is signed in to -----------------------------------------------------------------------------------------------------
 
 /** What a sign-in is for. `typed`: a site that the owner typed the address of; its entry lives in browser.json. */
-interface Target { service: string; label: string; entry: BrowserEntry; connection: string | null; typed: boolean }
+interface Target { service: string; label: string; entry: BrowserEntry; connection: string | null; typed: boolean; /** an asked address: the window's first page */ at?: string }
 
 function targetOf(body: Record<string, unknown>): Target {
   const given = (["service", "connection", "address"] as const).filter((k) => body[k] !== undefined);
@@ -112,7 +115,9 @@ function targetOf(body: Record<string, unknown>): Target {
   const s = browserService(id);
   if (!s) throw new BrowserError(`no service ${id}`, 404);
   if (!s.browser) throw new BrowserError(`the service ${id} has no browser sign-in`, 422);
-  return { service: id, label: s.label, entry: s.browser, connection: connection && s.url ? connection : null, typed: false };
+  const at = body.at;
+  if (at !== undefined && !(typeof at === "string" && isWeb(at) && s.browser.asks?.some((p) => matches(p, at)))) throw new BrowserError(`at must be an address on the asks list of ${id}`, 422);
+  return { service: id, label: s.label, entry: s.browser, connection: connection && s.url ? connection : null, typed: false, ...(at ? { at: at as string } : {}) };
 }
 /** The entry of a service in this browser: the library's, else the one of a typed address. */
 function entryOf(b: BrowserRecord, service: string): BrowserEntry | null {
@@ -130,12 +135,12 @@ function setService(browser: string, service: string, v: Omit<ServiceSignIn, "at
 /** Opens `url` in a new background tab and answers where it ends: the address after the last redirect, once the page is loaded and the
  *  address has stayed for a moment (a script can send it on). Throws when the page did not load (no answer, or an error status): Chrome then
  *  still names the address that was asked for, and that would look like a sign-in. */
-async function endAddress(cdp: Cdp, url: string): Promise<string> {
+async function endAddress(cdp: Cdp, url: string, o: { ms?: number; hosts?: Set<string> } = {}): Promise<string> {
   const { targetId } = await cdp.send("Target.createTarget", { url, background: true }) as { targetId: string };
   try {
     const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
     let last = "", since = Date.now(), loaded = false;
-    for (const t = Date.now(); Date.now() - t < PAGE_MS;) {
+    for (const t = Date.now(); Date.now() - t < (o.ms ?? PAGE_MS);) {
       await Bun.sleep(200);
       const { targetInfo } = await cdp.send("Target.getTargetInfo", { targetId }) as { targetInfo: { url: string } };
       const page = await cdp.send("Runtime.evaluate", { expression: "({ ready: document.readyState, at: location.href, status: performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0 })", returnByValue: true }, sessionId)
@@ -146,6 +151,10 @@ async function endAddress(cdp: Cdp, url: string): Promise<string> {
       else if (ready && isWeb(last) && Date.now() - since >= STILL_MS) break;
     }
     if (!loaded || !isWeb(last)) throw new BrowserError("the check page did not load", 502);
+    if (o.hosts) { // the hosts that this page loaded from: its own and each resource's (pictures, scripts, styles, frames, fetches)
+      const r = await cdp.send("Runtime.evaluate", { expression: "[location.href, ...performance.getEntriesByType('resource').map((e) => e.name)]", returnByValue: true }, sessionId).catch(() => null);
+      for (const u of ((r?.result as { value?: unknown } | undefined)?.value as unknown[] | undefined) ?? []) if (typeof u === "string" && isWeb(u)) o.hosts.add(new URL(u).hostname.toLowerCase());
+    }
     return last;
   } finally { await cdp.send("Target.closeTarget", { targetId }).catch(() => {}); }
 }
@@ -157,21 +166,40 @@ async function emptyEnd(url: string): Promise<string> {
   try { run = await startChrome({ profile, control: true, args: [] }); return await endAddress(run.cdp!, url); }
   finally { await run?.quit().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
 }
-/** The check page in this folder right after the window, in a Chrome of its own, before the agents come back. Like the window it goes
- *  direct, not through the agents' way out (wayout.ts): a sign-in can pass hosts that are on no agent's list. */
-async function folderEnd(browser: string, url: string): Promise<string> {
-  const run = await startChrome({ profile: profileDir(browser), control: true, args: [] });
-  try { return await endAddress(run.cdp!, url); } finally { await run.quit().catch(() => {}); }
+/** The first page of each exact host of the service's sites, at most FIRST_PAGES, on the scheme and port of its start page. */
+function firstPages(entry: BrowserEntry): string[] {
+  const s = new URL(entry.start);
+  return entry.sites.filter((h) => /^[a-z0-9.-]+$/i.test(h)).slice(0, FIRST_PAGES).map((h) => `${s.protocol}//${h}${s.port ? `:${s.port}` : ""}/`);
 }
 /** The check page in the agents' browser. A lease keeps it awake meanwhile: its sleep timer can be short. */
 async function ownEnd(browser: string, url: string): Promise<string> {
   const lease = await holderOf(browser).use("agentnet");
   try { return await endAddress(lease.cdp, url); } finally { lease.release(); }
 }
-/** This folder against an empty one. `alike`: both end at the same address. Throws a plain error when a page does not load. */
-async function twoPages(browser: string, entry: BrowserEntry): Promise<{ alike: boolean; signedOutAt: string }> {
-  const mine = await folderEnd(browser, entry.check), empty = await emptyEnd(entry.check);
-  return { alike: key(mine) === key(empty), signedOutAt: key(empty) };
+/** This folder against an empty one. `alike`: both end at the same address. Throws a plain error when a page does not load.
+ *  The check in this folder runs right after the window, in a Chrome of its own, before the agents come back. Like the window it goes
+ *  direct, not through the agents' way out (wayout.ts): a sign-in can pass hosts that are on no agent's list. There agentnet also learns
+ *  the hosts that the service's pages load from: the check page's, and when signed in the first pages of its sites. A first page that
+ *  does not load changes nothing. No page of an agent is ever read for this. */
+async function twoPages(browser: string, entry: BrowserEntry): Promise<{ alike: boolean; signedOutAt: string; hosts: string[] }> {
+  const empty = await emptyEnd(entry.check), hosts = new Set<string>();
+  const run = await startChrome({ profile: profileDir(browser), control: true, args: [] });
+  try {
+    const alike = key(await endAddress(run.cdp!, entry.check, { hosts })) === key(empty);
+    if (!alike) for (const u of firstPages(entry)) await endAddress(run.cdp!, u, { ms: FIRST_MS, hosts }).catch(() => "");
+    return { alike, signedOutAt: key(empty), hosts: [...hosts] };
+  } finally { await run.quit().catch(() => {}); }
+}
+/** Keep the learned hosts as helpers of the service in this browser: not its own sites, the registry's helpers or its sign-in pages. */
+function learn(browser: string, service: string, entry: BrowserEntry, hosts: string[], signedOutAt: string | null) {
+  const b = getBrowser(browser); if (!b) return;
+  const own = [...entry.sites, ...(entry.helpers ?? []), ...[entry.start, entry.check, signedOutAt].flatMap((u) => (u && isWeb(u) ? [new URL(u).hostname.toLowerCase()] : []))];
+  const had = b.helpers?.[service] ?? [], add = hosts.filter((h) => !hostIn(own, h) && !had.includes(h));
+  if (!add.length) return;
+  const q = b.missing?.[service], left = q?.hosts.filter((h) => !add.includes(h)) ?? [];
+  const { [service]: _, ...rest } = b.missing ?? {};
+  updateBrowser(browser, { helpers: { ...b.helpers, [service]: [...had, ...add].sort() }, ...(q ? { missing: left.length ? { ...rest, [service]: { ...q, hosts: left } } : rest } : {}) });
+  logEvent("info", "browser helper hosts learned", { browser, service, hosts: add.length });
 }
 
 // ---- Chrome's history file ----------------------------------------------------------------------------------------------------
@@ -227,8 +255,8 @@ export async function openSignIn(browser: string, body: Record<string, unknown>)
   }
   open = run; runs.set(browser, run);
   try {
-    let first = target.entry.start;
-    if (target.connection) {
+    let first = target.at ?? target.entry.start;
+    if (target.connection && !target.at) {
       const r = await startSignIn(target.connection).catch((e) => { logEvent("info", "browser sign-in without the API consent", { connection: target.connection, error: (e as Error).name }); return null; });
       if (r && "url" in r) { first = r.url; run.view.onePress = true; }
     }
@@ -277,11 +305,11 @@ async function close(run: Run): Promise<void> {
   if (how === "cancelled") { state = "cancelled"; reason = "you cancelled the sign-in. Nothing changed"; }
   else if (how === "refused") { state = "refused"; reason = `${label} did not accept this browser. Your account is safe. Nothing was saved`; }
   else try {
-    const { alike, signedOutAt } = await twoPages(view.browser, target.entry);
-    if (!alike) { state = "signed-in"; setService(view.browser, target.service, { state, reason: null, signedOutAt }); }
+    const { alike, signedOutAt, hosts } = await twoPages(view.browser, target.entry);
+    if (!alike) { state = "signed-in"; setService(view.browser, target.service, { state, reason: null, signedOutAt }); learn(view.browser, target.service, target.entry, hosts, signedOutAt); }
     else if (target.typed && how === "done") {
       state = "signed-in"; reason = `${label} looks the same signed in and not, so agentnet takes your Done as the answer`;
-      setService(view.browser, target.service, { state, reason, signedOutAt: null });
+      setService(view.browser, target.service, { state, reason, signedOutAt: null }); learn(view.browser, target.service, target.entry, hosts, null);
     } else if (target.typed) { state = "cannot-tell"; reason = `agentnet cannot tell whether you signed in: ${label} looks the same either way. Sign in again and press Done`; }
     else {
       state = how === "timeout" ? "timeout" : "closed";

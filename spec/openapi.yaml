@@ -3121,6 +3121,17 @@ paths:
         "422":
           description: Bad name
   /v1/panel/browsers/{name}:
+    patch:
+      summary: "panel change the label (1-40 characters) and purpose line (0-200, empty removes it) of a browser, main too; the agents read them at their next start; owner only"
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
+        "422":
+          description: Not one line, or too long
     delete:
       summary: panel quit the browser by its process id and delete its folder with the sign-in; owner only
       responses:
@@ -3273,6 +3284,80 @@ paths:
           description: "{stopped: string[]}"
         "404":
           description: No such browser
+  /v1/panel/browsers/{name}/services/{service}/hosts/allow:
+    post:
+      summary: "panel Allow: the hosts of the open question of this service go into its helpers (browser.json helpers.<service>); owner only"
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser, or no open question about hosts of this service
+  /v1/panel/browsers/{name}/services/{service}/hosts/no:
+    post:
+      summary: "panel No: the hosts of the open question of this service stay off and are not asked again (browser.json blocked.<service>); owner only"
+      responses:
+        "200":
+          description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser, or no open question about hosts of this service
+  /v1/panel/browser-asks:
+    get:
+      summary: "panel the open questions: an agent's tab is at a 'sign in with' address of a service (its asks list); host and path only; owner only"
+      responses:
+        "200":
+          description: "{asks: [{id, agent, browser, service, label, address, at}]}"
+        "403":
+          description: An agent token
+  /v1/panel/browser-asks/{id}/allow:
+    post:
+      summary: panel Allow opens the sign-in window at that address; the owner presses the button in it; the agent hears it; owner only
+      responses:
+        "202":
+          description: "{ask, signIn}"
+        "403":
+          description: An agent token
+        "404":
+          description: No open question with this id
+        "409":
+          description: A sign-in is open already; the question stays
+  /v1/panel/browser-asks/{id}/no:
+    post:
+      summary: panel No; the tab stays stopped and the agent hears it in one sentence; owner only
+      responses:
+        "200":
+          description: "{ask}"
+        "403":
+          description: An agent token
+        "404":
+          description: No open question with this id
+  /v1/panel/who:
+    get:
+      summary: "panel who may use it: each type's choice for ?connection= (tools off, read, all or some) and ?browser=<service> or <browser>/<service> (on, off), with the file's version; owner only"
+      responses:
+        "200":
+          description: "{limit?: read|all, types: [{type, tools?, browser?, version}]}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection, browser or service
+  /v1/panel/who/{type}:
+    put:
+      summary: "panel change one choice of a type: {version, connection, tools} or {version, browser, on}; only that value in its setup.json changes; owner only"
+      responses:
+        "200":
+          description: "{type, tools?, browser?, version}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such type, connection, browser or service
+        "409":
+          description: The setup changed since the version was read; nothing is written
+        "422":
+          description: More than the connection's own right, or a bad value
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address

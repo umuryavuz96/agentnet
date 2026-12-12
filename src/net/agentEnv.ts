@@ -12,7 +12,8 @@ import { HOST, PORT } from "../core/config";
 import { DEFAULT_ACCOUNT } from "./accounts";
 import { DefError } from "./agentHome";
 import { packOf } from "../packs/load";
-import { CONNECTION_NAME, getConnection } from "./connections/store";
+import { browserService, CONNECTION_NAME, getConnection } from "./connections/store";
+import { getBrowser } from "./browser/store";
 import type { Grant } from "./connections/types";
 
 type Json = Record<string, unknown>;
@@ -45,6 +46,8 @@ export interface Def {
   account: string;
   /** the connections it may use (connections/), each with its grant: "read", "all" or the names of tools */
   connections: Record<string, Grant>;
+  /** the agents' browsers it may use: "<service>" in the browser main, "<browser>/<service>" in another (browser/join.ts) */
+  browser: string[];
 }
 
 /** A variable that agentnet sets itself, so a setup may not name it. */
@@ -53,12 +56,14 @@ const list = (ok: (s: string) => boolean) => (x: unknown) => Array.isArray(x) &&
 const plain = (s: string) => /^[A-Za-z0-9][\w.@-]*$/.test(s); // a name, never a path
 const isKeys = list((s) => /^[A-Za-z_]\w*$/.test(s) && !OURS.test(s));
 const isGrant = (x: unknown) => x === "read" || x === "all" || list(Boolean)(x);
+/** An item of `browser`: "<service>" (in main) or "<browser>/<service>". A service is a library id or a typed site's host. */
+export const BROWSER_ITEM = /^(?:([a-z0-9][a-z0-9-]{0,31})\/)?([A-Za-z0-9][A-Za-z0-9._-]{0,252})$/;
 const isConnections = (x: unknown) => isObj(x) && Object.entries(x).every(([n, g]) => CONNECTION_NAME.test(n) && isGrant(g));
 const isHooks = (x: unknown) => isObj(x) && Object.values(x).every((l) => Array.isArray(l) && l.every((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.every((h) => isObj(h) && typeof h.type === "string")));
 /** Every field, with its check. */
 const FIELDS: Record<string, (x: unknown) => boolean> = {
   description: (x) => typeof x === "string", skills: list(plain), plugins: list(plain), tools: list(Boolean), keys: isKeys, servers: list(plain), hooks: isHooks, permissions: isObj, settings: isObj,
-  chrome: (x) => typeof x === "boolean", common: (x) => typeof x === "boolean", account: (x) => typeof x === "string" && plain(x), connections: isConnections,
+  chrome: (x) => typeof x === "boolean", common: (x) => typeof x === "boolean", account: (x) => typeof x === "string" && plain(x), connections: isConnections, browser: list((s) => BROWSER_ITEM.test(s)),
 };
 
 const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean" };
@@ -74,9 +79,36 @@ export function readDef(file: string): Def {
     file, name, skills: strings(fm.skills), plugins: strings(fm.plugins), keys: strings(fm.keys), servers: strings(fm.servers),
     hooks: (fm.hooks ?? {}) as Hooks, permissions: obj(fm.permissions), settings: obj(fm.settings), ...(fm.tools ? { tools: strings(fm.tools) } : {}),
     chrome: fm.chrome === true, common: fm.common !== false, account: typeof fm.account === "string" ? fm.account : DEFAULT_ACCOUNT,
-    connections: isObj(fm.connections) ? fm.connections as Record<string, Grant> : {},
+    connections: isObj(fm.connections) ? fm.connections as Record<string, Grant> : {}, browser: strings(fm.browser),
   };
 }
+
+/** Each browser and service that a setup names, in its order. */
+export function namedIn(def: Pick<Def, "browser">): { browser: string; service: string }[] {
+  return def.browser.flatMap((s) => { const m = BROWSER_ITEM.exec(s); return m ? [{ browser: m[1] ?? "main", service: m[2]! }] : []; });
+}
+/** The agent's MCP server of browser `name`: its tools are mcp__browser-<name>__*. */
+export const browserServer = (name: string) => `browser-${name}`;
+/** The browser tool: the library's `playwright` server without `--isolated` (a new context is a new empty profile, which the gate refuses),
+ *  else Playwright's own. It goes to the gate with the agent's own token, read from its file when the tool starts: the folder holds none.
+ *  The token goes in the program's environment (Playwright MCP's PLAYWRIGHT_MCP_CDP_HEADERS), never on a command line: every program of
+ *  the computer can read those. */
+export function browserEntry(name: string, catalog: Json): Json {
+  const lib = obj(catalog.playwright), own = typeof lib.command === "string" && (lib.type ?? "stdio") === "stdio";
+  const program = own ? [lib.command as string, ...strings(lib.args).filter((a) => a !== "--isolated")] : ["npx", "@playwright/mcp@latest"];
+  const env = obj(lib.env);
+  return { type: "stdio", command: "/bin/sh", args: ["-c", `PLAYWRIGHT_MCP_CDP_HEADERS="Authorization: Bearer $(cat "$AGENTNET_TOKEN_FILE")" || exit 1; export PLAYWRIGHT_MCP_CDP_HEADERS; exec "$0" "$@"`, ...program, "--cdp-endpoint", `ws://${HOST}:${PORT}/browsers/${name}/cdp`], ...(own && Object.keys(env).length ? { env } : {}) };
+}
+/** The lines of the agent's start text about its browsers: the name of each tool, the owner's label and purpose, and the rule for a task that
+ *  names no account. Empty without a browser. */
+export function browserText(def: Pick<Def, "browser">): string {
+  const named = namedIn(def), names = uniq(named.map((x) => x.browser));
+  if (!names.length) return "";
+  const line = (b: string) => { const r = getBrowser(b), label = r?.label || b; return `- \`${browserServer(b)}\` (tools mcp__${browserServer(b)}__*): ${label}${r?.purpose ? `: ${r.purpose}` : ""}. Services: ${named.filter((x) => x.browser === b).map((x) => x.service).join(", ")}.`; };
+  return `\n\n## Browsers\nagentnet's signed-in browsers that you may use. Each one is one account: a sign-in in one never shows in another.\n${names.map(line).join("\n")}\n` +
+    (names.length > 1 ? "When a task does not say which account to use, ask your boss before you open a page.\n" : "When a task does not say which account to use and this is not clearly it, ask your boss.\n");
+}
+
 
 /** The setup of a type, once the owner makes this the default with `"default": true` in base/setup.json. Null: the start is as before. */
 export function defaultDef(type: string | null | undefined): string | null {
@@ -124,7 +156,7 @@ export function namesIn(j: { hooks?: unknown; permissions?: unknown; plugins?: u
 /** What the base, the type and the job name, one row for each. */
 export function namedBy(def: Def, add: { skills?: string[]; servers?: string[] }, project: string): Named[] {
   const b = readJson(baseFile()) ?? {}, common = join(dirname(baseFile()), "rules.md"), own = join(dirname(def.file), "rules.md"), part = (j: Json, set: Json) => ({ hooks: here(obj(j.hooks)), permissions: j.permissions, plugins: set.enabledPlugins, memory: set.autoMemoryDirectory });
-  const type = namesIn({ ...part(def as unknown as Json, def.settings), hooks: ownHooks(def, packOf(def.file)), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections)], skills: def.skills, rules: existsSync(own) ? [own] : [] }, "type", project);
+  const type = namesIn({ ...part(def as unknown as Json, def.settings), hooks: ownHooks(def, packOf(def.file)), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections), ...uniq(namedIn(def).map((x) => browserServer(x.browser)))], skills: def.skills, rules: existsSync(own) ? [own] : [] }, "type", project);
   return [...namesIn({ ...part(b, obj(b.settings)), ...(def.settings.enabledPlugins ? { plugins: {} } : {}), ...(def.settings.autoMemoryDirectory ? { memory: null } : {}), rules: def.common ? [common] : [] }, "base", project), ...type, ...namesIn(add, "job", project)];
 }
 
@@ -153,6 +185,12 @@ export function resolveDef(def: Def, o: Where): Resolved {
   for (const [n, c] of Object.entries(mcpServers)) for (const v of uniq([...JSON.stringify(c).matchAll(/\$\{(\w+)\}/g)].map((x) => x[1]!))) if (!env.includes(v) && !BASIC_ENV.includes(v)) missing.push(`key ${v} (not in the keys of the server ${n})`);
   for (const n of Object.keys(def.connections)) { // the local address and the agent's own token; agentnet puts the service's key in (connections/gateway.ts)
     if (n in mcpServers) missing.push(`connection ${n} (a server has the same name)`); else if (!getConnection(n)) missing.push(`connection ${n}`); else mcpServers[n] = connectionEntry(n);
+  }
+  for (const b of uniq(namedIn(def).map((x) => x.browser))) { // the gate's address; a service that is not signed in yet starts: the agent shows the need
+    const rec = getBrowser(b), key = browserServer(b);
+    if (b !== "main" && !rec) { missing.push(`browser ${b}`); continue; }
+    for (const { service } of namedIn(def).filter((x) => x.browser === b)) if (!browserService(service)?.browser && !rec?.addresses?.[service]) missing.push(`browser ${b}/${service}`);
+    if (key in mcpServers) missing.push(`browser ${b} (a server has the same name)`); else mcpServers[key] = browserEntry(b, catalog);
   }
   const common = join(dirname(baseFile()), "rules.md"), own = join(dirname(def.file), "rules.md"), rules = [...(def.common ? [common] : []), ...(existsSync(own) ? [own] : [])];
   need(rules, "rule file", (f) => (existsSync(f) ? f : undefined));

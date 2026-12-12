@@ -18,7 +18,9 @@ import { gatewayRoute } from "./net/connections/gateway";
 import { callbackRoute, startConnectionCheck } from "./net/connections/oauth";
 import { connectionRoutes } from "./net/connections/routes";
 import { browserRoutes } from "./net/browser/routes";
-import { browserGate, noBrowserGrants, type BrowserGate } from "./net/browser/gate";
+import { joinRoutes } from "./net/browser/joinRoutes";
+import { browserGate, type BrowserGate } from "./net/browser/gate";
+import { setupBrowserGrants } from "./net/browser/join";
 import { noticeAddress } from "./net/browser/signin";
 import { setupGrants } from "./net/connections/grants";
 import { pairOpenRoutes, pairPanelRoutes } from "./net/pair";
@@ -101,7 +103,7 @@ export function buildApp(): Hono<Env> {
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
-  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); browserRoutes(api); pairPanelRoutes(api);
+  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); browserRoutes(api); joinRoutes(api); pairPanelRoutes(api);
   agentnetRoutes(api);
   app.route("/api/v1", api);
   loginPageRoute(app);
@@ -131,7 +133,7 @@ export function makeFetch(app: Hono<Env>, gate?: Pick<BrowserGate, "fetch">) {
 if (import.meta.main) {
   if (!bindOk(HOST)) { console.error(`agentnet: refusing to listen on ${HOST}. Use 127.0.0.1 or one LAN or tailnet address (AGENTNET_HOST).`); process.exit(2); }
   const app = buildApp();
-  const gate = browserGate(noBrowserGrants); // before any browser starts: every start goes through the way out. Job 5 gives the setups' grants
+  const gate = browserGate(setupBrowserGrants); // before any browser starts: every start goes through the way out, with the lists from the setups
   gate.onLanded((browser, url) => { void noticeAddress(browser, url).catch((e) => logEvent("warn", "browser address not checked", { browser, error: (e as Error).name })); }); // a lost sign-in
   Bun.serve({ hostname: HOST, port: PORT, fetch: makeFetch(app, gate), websocket: gate.websocket, idleTimeout: 0 }); // idleTimeout 0: SSE and 25 s long-polls
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }

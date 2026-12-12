@@ -21,8 +21,16 @@ export interface BrowserGrants {
   /** The browser's whole list: the way out passes only these hosts, and an agent's page loads only from its sites and the helpers. */
   reach(browser: string): BrowserReach;
   /** An agent's tab reached an address of `reach().asks` and was stopped there: the owner gets the question (job 5). */
-  ask?(agentId: string, browser: string, address: string): void;
+  ask?(agentId: string, browser: string, address: string, url?: string): void;
+  /** An agent's page loaded from a host that is on no list of the browser (not a page of its own): the owner gets one line (job 5). */
+  missing?(agentId: string, browser: string, url: string, referer?: string): void;
+  /** May this request of the agent's tab pass a host that is no site of it: a sign-in page of its own services (job 5)? Never opened by it. */
+  passes?(agentId: string, browser: string, url: string): boolean;
+  /** The agent's tab stayed on such a page for HOP_MS: the gate blanks it, job 5 checks the sign-in and tells the agent. */
+  lingered?(agentId: string, browser: string, url: string): void;
 }
+/** How long an agent's tab may stay on a page that it may only pass. */
+export const HOP_MS = 3000;
 export const noBrowserGrants: BrowserGrants = { sites: () => null, reach: () => ({ sites: [], helpers: [], asks: [] }) };
 
 /** What an agent may call in its own tab, by name: what the Playwright tools use, and what a tool plainly needs to read a page, act on
@@ -62,7 +70,8 @@ class Refused extends Error {}
 type Params = Record<string, unknown>;
 type TargetInfo = { targetId: string; type: string; url: string; openerId?: string };
 /** One tab of the browser. `owner` null: agentnet's own tab (job 3's check page), never an agent's. */
-interface Tab { id: string; guard: string; owner: Conn | null; worker?: string; agentSession?: string; go?: () => void; watch?: TabWatch }
+interface Tab { id: string; guard: string; owner: Conn | null; worker?: string; agentSession?: string; go?: () => void; watch?: TabWatch; /** its main page's address */ at?: string;
+  /** since when the tab is off the agent's sites */ away?: { since: number; timer?: ReturnType<typeof setTimeout>; told: boolean } }
 type Sess = { kind: "guard"; tab: Tab } | { kind: "agent"; conn: Conn; tab: Tab };
 interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSocket<GateData>; roots: Set<string>; lease: Lease; closed: boolean }
 export interface GateData { browser: string; agentId: string; name: string; sites: string[]; lease: Lease; run: Run; conn?: Conn }
@@ -82,6 +91,11 @@ function heldParams(method: string, p: Params | undefined): Params | undefined {
   return p;
 }
 const matches = (asks: string[], u: URL) => asks.some((p) => { const a = u.hostname + u.pathname; return p.endsWith("*") ? a.startsWith(p.slice(0, -1)) : a === p; });
+
+/** Job 5: the first line of an agent's new-document script. On a web page off the agent's sites (a sign-in page that it passes) it throws,
+ *  so the rest never runs there; the script's own top-level names keep their scope. Same match as hostIn. */
+const onlyOnSites = (sites: string[]) => `{const h=location.hostname.toLowerCase(),l=${JSON.stringify(sites.map((x) => x.toLowerCase()))};` +
+  `if(/^https?:$/.test(location.protocol)&&!l.some((p)=>p.startsWith("*.")?h.endsWith(p.slice(1))&&h.length>p.length-1:h===p))throw new Error("agentnet: no agent script on a page off its sites")}\n`;
 
 /** The guard's rule for one request of an agent's tab (`sites`) or of a worker that no agent drives (`worker`: its own host). Pages: the
  *  agent's own sites; an address of the asks list: "ask". Pictures, scripts and the rest: those and the helpers. data:, blob: and about:
@@ -141,6 +155,7 @@ class Run {
       else if (m.method === "Page.frameNavigated" && s.tab.owner && !(p.frame as { parentId?: string }).parentId) {
         s.tab.watch?.landed((p.frame as { url?: string }).url);
         const f = this.landed(); if (f) try { f(this.browser, String((p.frame as { url?: string }).url ?? "")); } catch (e) { logEvent("warn", "browser landed hook failed", { error: (e as Error).name }); }
+        this.hop(s.tab, String((p.frame as { url?: string }).url ?? ""));
       }
       return;
     }
@@ -222,10 +237,12 @@ class Run {
   private allowed(tab: Tab, p: Params, ask: boolean): boolean {
     if (!tab.owner && tab.worker === undefined) return true;
     const url = String((p.request as { url?: unknown } | undefined)?.url ?? "");
-    const r = guardRule(url, p.resourceType === "Document", tab.worker !== undefined ? { worker: tab.worker } : { sites: tab.owner!.sites }, this.grants.reach(this.browser));
+    let r = guardRule(url, p.resourceType === "Document", tab.worker !== undefined ? { worker: tab.worker } : { sites: tab.owner!.sites }, this.grants.reach(this.browser));
+    if (r === "stop" && tab.owner && this.grants.passes?.(tab.owner.agentId, this.browser, url)) r = "go";
     if (r !== "go" && ask && tab.owner) {
       const u = pageUrl(url), where = u ? u.hostname + u.pathname : url.slice(0, url.indexOf(":") + 1);
-      if (r === "ask") { const a = this.grants.ask; if (a) try { a(tab.owner.agentId, this.browser, where); } catch { /* the question is job 5's */ } }
+      if (r === "ask") { const a = this.grants.ask; if (a) try { a(tab.owner.agentId, this.browser, where, url); } catch { /* the question is job 5's */ } }
+      if (r === "stop" && p.resourceType !== "Document" && u && this.grants.missing) try { const hd = (p.request as { headers?: Record<string, string> }).headers ?? {}; this.grants.missing(tab.owner.agentId, this.browser, url, hd.Referer ?? hd.referer); } catch { /* the line is job 5's */ }
       logEvent("info", "browser request refused", { browser: this.browser, agent: tab.owner.name, host: (u?.hostname ?? where).slice(0, 120), asked: r === "ask" });
     }
     return r === "go";
@@ -275,11 +292,13 @@ class Run {
       if (!TAB.has(method)) throw new Refused(`${method} is not allowed`);
       if (method === "Input.dispatchDragEvent") { const f = (params.data as { files?: unknown } | undefined)?.files; if (f !== undefined && !(Array.isArray(f) && f.length === 0)) throw new Refused("a drag with files from this computer is not allowed"); }
       if (method === "Page.navigate") this.checkUrl(c, params.url);
+      if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = onlyOnSites(c.sites) + params.source;
       if (method === "Fetch.continueRequest" && params.url !== undefined) throw new Refused("a paused request keeps its address");
       if (method === "Runtime.runIfWaitingForDebugger" && s.tab.agentSession === sessionId) s.tab.go?.();
       const held = method === "Runtime.runIfWaitingForDebugger" ? null : s.tab.watch?.wait(); // a new frame never stays stopped while the owner holds the tab
       if (held) await held; // the owner has the tab: wait for hand back, in order, or end with a plain sentence
       if (c.closed) return; // stopped while it waited: nothing of it reaches the page
+      if ((method.startsWith("Input.") || method === "Runtime.evaluate" || method === "Runtime.callFunctionOn") && !this.onSite(c, s.tab)) throw new Refused("the owner signs in here, not an agent"); // after the wait: the owner can hand it back on a sign-in page
       s.tab.watch?.step(method, params);
       const r = await this.cdp.send(method, params, sessionId); // sent before any await above (but the owner's hold): the agent's order stays
       this.tell(c, { id, sessionId, result: scrubbed(method, r) });
@@ -326,6 +345,26 @@ class Run {
       default: throw new Refused(`${method} is not allowed`);
     }
     throw new Refused("no such tab");
+  }
+  /** Job 5: the tab's main page is on the agent's own sites (or on no web page). Elsewhere it only passes: no input. */
+  private onSite(c: Conn, tab: Tab): boolean { const u = pageUrl(tab.at); return !u || hostIn(c.sites, u.hostname); }
+  /** Job 5: the tab landed on a page that it may only pass. HOP_MS after it left the agent's sites, when it has not come back (the steps of
+   *  a sign-in do not count again), the tab goes blank, and so does each next page off its sites (a page's own script can win against one
+   *  blank). The grants hear of it once. Only its own sites or a page that is not on the web (about:blank, not agentnet's blank) end it. */
+  private hop(tab: Tab, url: string) {
+    tab.at = url;
+    const o = tab.owner;
+    // the blank that agentnet itself made does not end it: the sign-in page's own script can still win the race with it
+    if (tab.away?.told && url === "about:blank") return;
+    if (!o || this.onSite(o, tab)) { clearTimeout(tab.away?.timer); tab.away = undefined; return; }
+    const away = (tab.away ??= { since: Date.now(), told: false });
+    if (away.timer) return;
+    away.timer = setTimeout(() => {
+      away.timer = undefined;
+      if (this.ended || o.closed || this.onSite(o, tab) || !this.tabs.has(tab.id)) return;
+      void this.cdp.send("Page.navigate", { url: "about:blank" }, tab.guard).catch(() => {});
+      if (!away.told) { away.told = true; try { this.grants.lingered?.(o.agentId, this.browser, tab.at ?? url); } catch { /* the sentence is job 5's */ } }
+    }, Math.max(0, away.since + HOP_MS - Date.now()));
   }
   /** A tool expects to hear of the new tab before the answer to its call, as Chrome does it. */
   private async create(c: Conn, url: string): Promise<string> {

@@ -48,6 +48,9 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/accounts(\/[a-z0-9-]{1,32})?$/, (m) => "/api/v1/accounts" + (m[1] ?? "")],
   [/^\/v1\/panel\/connections(\/[a-z0-9-]{1,32}(?:\/sign-in)?)?$/, (m) => "/api/v1/connections" + (m[1] ?? "")],
   [/^\/v1\/panel\/browsers(\/[a-z0-9-]{1,32}(?:\/(?:wake|sleep|sign-in(?:\/(?:done|cancel))?|tabs(?:\/[A-Za-z0-9]{1,64}\/(?:picture|take|hand-back|input))?|agents\/[a-z0-9-]{1,64}\/(?:stop|allow)|services\/[a-z0-9.-]{1,253}))?)?$/, (m) => "/api/v1/browsers" + (m[1] ?? "")],
+  [/^\/v1\/panel\/browsers\/([a-z0-9-]{1,32}\/services\/[A-Za-z0-9][A-Za-z0-9._-]{0,252}\/hosts\/(?:allow|no))$/, (m) => "/api/v1/browsers/" + m[1]],
+  [/^\/v1\/panel\/browser-asks(\/[A-Za-z0-9-]{1,32}\/(?:allow|no))?$/, (m) => "/api/v1/browser-asks" + (m[1] ?? "")],
+  [/^\/v1\/panel\/who(\/[a-z0-9][a-z0-9_-]{0,63})?$/, (m) => "/api/v1/who" + (m[1] ?? "")],
   [/^\/v1\/panel\/pair\/(requests|approve|deny)$/, (m) => "/api/v1/pair/" + m[1]],
   [/^\/v1\/panel\/devices(\/[A-Za-z0-9_-]{1,32})?$/, (m) => "/api/v1/pair/devices" + (m[1] ?? "")],
 ];
@@ -99,6 +102,8 @@ export const V1_PATHS: string[] = [
   "/v1/panel/browsers/{name}/services/{service}",
   "/v1/panel/browsers/{name}/tabs", ...["picture", "take", "hand-back", "input"].map((x) => `/v1/panel/browsers/{name}/tabs/{tab}/${x}`),
   "/v1/panel/browsers/{name}/agents/{agent}/stop", "/v1/panel/browsers/{name}/agents/{agent}/allow",
+  "/v1/panel/browsers/{name}/services/{service}/hosts/allow", "/v1/panel/browsers/{name}/services/{service}/hosts/no",
+  "/v1/panel/browser-asks", "/v1/panel/browser-asks/{id}/allow", "/v1/panel/browser-asks/{id}/no", "/v1/panel/who", "/v1/panel/who/{type}",
   "/v1/pair/start", "/v1/pair/poll", "/v1/panel/pair/requests", "/v1/panel/pair/approve", "/v1/panel/pair/deny", "/v1/panel/devices", "/v1/panel/devices/{id}",
 ];
 

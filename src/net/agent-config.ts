@@ -10,7 +10,7 @@ import { agentRecordsDir } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { baseFile, namedBy, namesIn, readDef, resolveDef, type Named } from "./agentEnv";
+import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, type Named } from "./agentEnv";
 import { preAnswerProject } from "./claude-trust";
 import { claudeHome } from "./feed";
 import { showThinking, THINKING_KEY } from "./thinking";
@@ -187,7 +187,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   mkdirSync(join(dir, "skills"));
   const copy = (from: string, to: string) => cpSync(realPath(from), to, { recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE });
   for (const [n, from] of Object.entries(r.skills)) copy(from, join(dir, "skills", n));
-  writeFileSync(join(dir, "CLAUDE.md"), head + r.rules.map((f) => readFileSync(f, "utf8")).join("\n\n"), { mode: 0o600 });
+  writeFileSync(join(dir, "CLAUDE.md"), head + r.rules.map((f) => readFileSync(f, "utf8")).join("\n\n") + browserText(d), { mode: 0o600 });
   const settings = {
     $comment: note, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, relative(root, dir), root)])] },

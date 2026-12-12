@@ -4,7 +4,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { readDef } from "./agentEnv";
+import { namedIn, readDef } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
 import { authCheckOff, authCommand, withConfigEnv } from "./director";
@@ -15,6 +15,7 @@ import type { AgentRow } from "./routes";
 import { checkSignIn, refreshSignIn, signInDue, WATCH_MS, type SignIn } from "./signin";
 import { emit, flush, get, live, type Need } from "./store";
 import { getConnection, onConnection } from "./connections/store";
+import { getBrowser, onBrowser } from "./browser/store";
 import type { ConnectionEvent, ConnectionState } from "./connections/types";
 import { db } from "../core/db";
 import { held } from "../core/slowLog";
@@ -26,7 +27,7 @@ const REFUSED = "authentication_failed";
 /** What a person does about a need, and where. */
 type Todo = Pick<Need, "action" | "button">;
 const MCP_TODO: Todo = { action: "Open the agent's terminal, run /mcp and sign in to this server.", button: "open-terminal" };
-const WHY = { none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work.", connection: "The connection waits for a sign-in before its tools work." };
+const WHY = { browser: "The browser is not signed in to this service: its pages do not work for the agent.", none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work.", connection: "The connection waits for a sign-in before its tools work." };
 
 /** Open a need (`todo`) or clear it (null). Says nothing when it is so already. */
 export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string }) | null, by: Need["by"] = "check") {
@@ -96,7 +97,7 @@ export async function checkSignIns(ask: (command: string) => Promise<SignIn> = c
 }
 let timer: ReturnType<typeof setInterval> | null = null, watching = false;
 export function startNeedsWatch() {
-  if (!watching) { watching = true; onConnection(connectionChanged); } // a connection need does not ask Claude Code, so it does not wait for the auth check
+  if (!watching) { watching = true; onConnection(connectionChanged); onBrowser(browserChanged); } // a connection need does not ask Claude Code, so it does not wait for the auth check
   if (timer || authCheckOff()) return;
   timer = setInterval(() => { void held("tick needs", () => checkSignIns()).catch(() => { /* next tick */ }); }, WATCH_MS); timer.unref?.();
 }
@@ -129,4 +130,23 @@ export function connectionChanged(e: ConnectionEvent) {
     const a = rowOf(s.id); if (!a || !connectionsOf(a).includes(e.name)) continue;
     setNeed(a.id, "connection-sign-in", e.name, waits(e.state) ? { ...CONNECTION_TODO, why: WHY.connection } : null);
   }
+}
+
+// ---------- the agents' browser (browser/join.ts) ----------
+/** The browsers and services that the setup of this agent names; none for an agent without a setup or with a broken one. */
+function browsersOf(a: Row): string[] {
+  try { const env = a.env_def ? JSON.parse(a.env_def) as { def?: string } : null; return env?.def ? namedIn(readDef(env.def)).map((x) => `${x.browser}/${x.service}`) : []; } catch { return []; }
+}
+/** A need for each browser service of its setup that is not signed in, and none for the others. At each start and at each change of a browser. */
+export function browserNeeds(a: Row) {
+  const named = browsersOf(a);
+  for (const x of get(a.id)?.needs ?? []) if (x.kind === "browser-sign-in" && !named.includes(x.what)) setNeed(a.id, x.kind, x.what, null);
+  for (const what of named) {
+    const [browser, service] = what.split("/") as [string, string];
+    setNeed(a.id, "browser-sign-in", what, getBrowser(browser)?.services?.[service]?.state === "signed-in" ? null : { ...CONNECTION_TODO, why: WHY.browser });
+  }
+}
+/** A browser record changed (store.ts onBrowser): each live agent that names it shows or clears the need. */
+export function browserChanged(name: string) {
+  for (const s of live()) { const a = rowOf(s.id); if (a && browsersOf(a).some((w) => w.startsWith(`${name}/`))) browserNeeds(a); }
 }
