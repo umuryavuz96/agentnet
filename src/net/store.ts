@@ -87,6 +87,11 @@ export function ensureSchema() {
      session_id TEXT, tmux_socket TEXT, tmux_session TEXT, source TEXT NOT NULL DEFAULT 'spawn', updated_at INTEGER NOT NULL)`);
   for (const col of ["options", "answer", "answer_tone"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE messages ADD COLUMN subject TEXT"); } catch { /* fresh table has it; the live table from 2026-11-07 did not */ }
+  // A message its receiver answered is handled (routes.ts enqueueMessage marks it). This marks the rows answered before that rule. Mail to
+  // @admin is the director's.
+  db().run(`UPDATE messages SET state = 'read', read_at = COALESCE(read_at, ?) WHERE state IN ('queued', 'delivered', 'held') AND (id, to_agent) IN (
+    SELECT reply_to, from_agent FROM messages WHERE reply_to IS NOT NULL
+    UNION SELECT m.reply_to, '@admin' FROM messages m JOIN agents a ON a.id = m.from_agent AND a.director = 1 WHERE m.reply_to IS NOT NULL)`, [Date.now()]);
 }
 
 // ---------- events ----------

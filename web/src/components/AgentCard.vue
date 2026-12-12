@@ -26,6 +26,7 @@ import HookAct from "./HookAct.vue";
 import { hookCard, type MapHook } from "../next/chat/hooks";
 import { useNow } from "../next/chat/useNow";
 import { same } from "../mapCtx";
+import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 
 const props = withDefaults(defineProps<{
@@ -61,7 +62,7 @@ const st = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? "Asleep" : WORD[st.value]));
+const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value]));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });

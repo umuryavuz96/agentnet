@@ -81,6 +81,7 @@ test("the live chip follows spawn, close and gone without a reload", () => {
 
 test("a sleeping agent reads Asleep, in the idle colour", () => {
   expect(stateWord({ life: "live", state: "idle", asleepAt: 1 })).toBe("Asleep");
+  expect(stateWord({ life: "live", state: "idle", asleepAt: 1, presence: { state: "stopped" } as AgentRow["presence"] })).toBe("Stopped"); // no message wakes it
   expect(stateWord({ life: "gone", state: "idle", asleepAt: 1 })).toBe("Closed");
   expect(stateColor({ life: "live", state: "idle" })).toBe("var(--an-muted)");
 });

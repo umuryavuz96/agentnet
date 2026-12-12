@@ -3,6 +3,7 @@
 import { curJob } from "../../plan";
 import type { AgentRow, BgKind, BgRow, Job, Step } from "../../net";
 import { ctxView } from "../../ctx";
+import { restWord } from "../../cardline";
 
 export const isGone = (a: Pick<AgentRow, "life">) => a.life === "gone" || a.life === "failed";
 
@@ -16,11 +17,11 @@ export function foldClosed(groups: { boss: string; ids: string[] }[], rows: Reco
 export const liveCount = (rows: Record<string, Pick<AgentRow, "life">>) => Object.values(rows).filter((a) => !isGone(a)).length;
 
 /** The state word of a card. */
-export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt">): string {
+export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence">): string {
   if (a.life === "starting") return "Starting";
   if (a.life === "stopping") return "Stopping";
   if (isGone(a)) return a.life === "failed" ? "Failed" : "Closed"; // an ended session is not stopping
-  return a.state === "working" ? a.waitingOn ?? "Working" : a.state === "waiting" ? "Needs you" : a.state === "blocked" ? "Blocked" : a.asleepAt ? "Asleep" : "Idle";
+  return a.state === "working" ? a.waitingOn ?? "Working" : a.state === "waiting" ? "Needs you" : a.state === "blocked" ? "Blocked" : restWord(a);
 }
 /** The token colour of that word. */
 export function stateColor(a: Pick<AgentRow, "life" | "state">): string {

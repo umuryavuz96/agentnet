@@ -5,6 +5,7 @@ import { computed, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, ctxView } from "../net";
 import { phrase } from "../trail";
+import { restWord } from "../cardline";
 import { brk, buildCrew, splitCrew, type CrewNode } from "../crewTree";
 import ModelLabel from "./ModelLabel.vue";
 import TreeList from "./TreeList.vue";
@@ -18,7 +19,7 @@ const crew = computed(() => splitCrew(tree.value));
 const live = computed(() => crew.value.live);
 const off = computed(() => crew.value.off);
 const open = ref(false);
-const line = (n: CrewNode) => (!n.row ? "Not running" : n.state === "working" ? n.row.waitingOn || phrase(n.row.action ?? n.row.lastTool) || "Working" : n.state === "blocked" ? "Blocked" : n.state === "waiting" ? "Waiting for you" : n.row.asleepAt ? "Asleep" : "Idle");
+const line = (n: CrewNode) => (!n.row ? "Not running" : n.state === "working" ? n.row.waitingOn || phrase(n.row.action ?? n.row.lastTool) || "Working" : n.state === "blocked" ? "Blocked" : n.state === "waiting" ? "Waiting for you" : restWord(n.row));
 const usd = (n: number | null | undefined) => (n == null ? "" : "$" + n.toFixed(2));
 const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting: "Waiting", blocked: "Blocked", starting: "Starting" };
 </script>
@@ -38,7 +39,7 @@ const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting
             <b class="cr-nm">{{ brk(n.name) }}</b>
             <span v-if="n.lead" class="cr-chip ring">Lead</span>
             <span v-if="n.row?.model" class="cr-chip"><ModelLabel :model="n.row.model" /></span>
-            <span :class="['cr-w', 's-' + n.state]">{{ (n.state === "working" && n.row?.waitingOn) || (n.state === "idle" && n.row?.asleepAt ? "Asleep" : WORD[n.state]) || n.state }}</span>
+            <span :class="['cr-w', 's-' + n.state]">{{ (n.state === "working" && n.row?.waitingOn) || (n.state === "idle" && n.row?.asleepAt ? restWord(n.row) : WORD[n.state]) || n.state }}</span>
           </span>
           <span class="cr-do">{{ line(n) }}</span>
           <span v-if="ctxView(n.row)" class="cr-m">

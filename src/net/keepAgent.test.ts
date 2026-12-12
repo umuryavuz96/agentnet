@@ -75,6 +75,7 @@ describe("stop", () => {
   test("ends the process, keeps the agent, and nothing but start wakes it", async () => {
     const w = world(); expect(await sleep.stopAgent(N)).toEqual({ ok: true });
     expect(w.session).toBe(false); expect(snap().life).toBe("live"); expect(snap().asleepAt).toBeGreaterThan(0);
+    expect(routes.agentRow(snap()).state).toBe("stopped");
     routes.enqueueMessage(routes.PANEL, routes.byName(N)!, "hello", "info", null); store.flush();
     for (let i = 0; i < 3; i++) { sleep.tick(); await sleep.settled(); }
     expect(sleep.wakeAgent(N)).toBeNull(); expect(w.scripts).toEqual([]);
@@ -99,6 +100,15 @@ describe("start", () => {
   test("--fresh begins a new conversation with the first prompt of the spawn, also from a running agent", async () => {
     const w = world(); expect(await sleep.startAgent(N, { fresh: true })).toMatchObject({ ok: true }); await sleep.settled();
     expect(w.scripts).toHaveLength(1); expect(w.scripts[0]).not.toContain("--resume"); expect(w.scripts[0]).toContain("[agentnet:boot] Say ready."); expect(snap().session).toBe("new-501");
+  });
+  test("--fresh gives the new conversation the mail that was never opened, and not the answered one", async () => {
+    world(); const send = (body: string) => routes.enqueueMessage(routes.PANEL, routes.byName(N)!, body, "info", null).id!;
+    const post = async (path: string, body: unknown) => await (await app.request(`/api/v1/agentnet${path}`, { method: "POST", headers: { authorization: `Bearer ${ids.token}`, "content-type": "application/json" }, body: JSON.stringify(body) })).json() as { messages: { id: number }[] };
+    const answered = send("answered"), unopened = send("never opened"); await post("/ack", { ids: [answered, unopened] });
+    await post("/send", { to: "root", body: "pong", kind: "answer", reply_to: answered });
+    store.emit({ agent: ids.id, type: "TurnEnded", data: {}, source: "mod", ts: Date.now() + 1000 }); store.flush();
+    expect(await sleep.startAgent(N, { fresh: true })).toMatchObject({ ok: true }); await sleep.settled();
+    expect((await post("/inbox", {})).messages.map((m) => m.id)).toEqual([unopened]);
   });
   test("a job agent whose process died is gone; start brings back its conversation", async () => {
     routes.retireAgent(routes.byName(N)!, "despawn", Date.now(), () => {}); make({ standing: false });

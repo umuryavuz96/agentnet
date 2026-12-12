@@ -1,6 +1,6 @@
 // The spawn tool starts the agent (docs/plans/agent-capability-discovery.md 2.6): the server runs the launcher, root only.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fakeServer, json } from "../../test/fake";
@@ -41,6 +41,36 @@ describe("a role with a name", () => {
       expect([await p.exited, await new Response(p.stderr).text()]).toEqual([0, expect.any(String)]);
       expect(s.calls.find((c) => c.method === "POST")?.body).toMatchObject({ name: "backend-1", role: "verifier" });
     } finally { s.stop(); }
+  }, 30_000);
+});
+describe("spawn-agent.sh --channel none", () => {
+  const run = async (args: string[], caller: Record<string, string> = {}) => {
+    const t = mkdtempSync(join(tmpdir(), "an-none-")), bin = join(t, "bin"), own = join(t, "own"), repo = resolve(import.meta.dir, "..", ".."); mkdirSync(bin); mkdirSync(own);
+    for (const n of ["tmux", "claude"]) { writeFileSync(join(bin, n), "#!/bin/sh\n"); chmodSync(join(bin, n), 0o755); }
+    const s = fakeServer({ "POST /api/v1/agentnet/spawn": () => json({ token_file: join(t, "t.token"), agent: "desk-1#1", state: "starting", model: "opus", channel_vars: [] }, 201) });
+    try {
+      const env = { PATH: `${bin}:${process.env.PATH}`, HOME: t, AGENTNET_HOME: join(t, "data"), ARSENAL_DIR: t, TMPDIR: t, AGENTNET_URL: `${s.url}/api/v1/agentnet`, ...caller };
+      const p = Bun.spawn([join(repo, "scripts", "spawn-agent.sh"), "desk-1", "--project", own, ...args, "--print-boot"], { env, cwd: repo, stdout: "pipe", stderr: "pipe" });
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+      return { code: await p.exited, out, err, own, data: join(t, "data"), sent: s.calls.find((c) => c.path.endsWith("/spawn"))?.body };
+    } finally { s.stop(); }
+  };
+  test("starts in its folder with no channel flag and no plan text; the first prompt is the boot prompt alone", async () => {
+    const r = await run(["--channel", "none", "--model", "opus"]);
+    expect([r.code, r.err]).toEqual([0, expect.any(String)]);
+    expect(r.sent).toMatchObject({ name: "desk-1", project: expect.stringContaining("/own"), channel: { spec: "none" } });
+    expect(r.out).toMatch(/^cd .*\/own /m);
+    expect(r.out).toContain("--model opus"); expect(r.out).not.toContain("--channels"); expect(r.out).not.toContain("--dangerously-load"); expect(r.out).not.toContain("PRIORITY");
+    const soul = /--append-system-prompt-file (\S+)/.exec(r.out)![1]!, text = readFileSync(soul, "utf8");
+    expect(text).toContain("CLAUDE.md of your folder says who you are"); expect(text).not.toContain("your own channel");
+  }, 30_000);
+  test("no shell is left when Claude Code ends: what another program types next must not run as a command", async () => {
+    expect((await run(["--channel", "none"])).out).not.toContain("exec \"${SHELL");
+    expect((await run([])).out).toContain("exec \"${SHELL"); // a worker's terminal stays open for the owner
+  }, 30_000);
+  test("a state folder or an env file with it is refused", async () => {
+    const r = await run(["--channel", "none", "--channel-state", tmpdir()]);
+    expect(r.code).toBe(1); expect(r.err).toContain("--channel none takes no --channel-state"); expect(r.sent).toBeUndefined();
   }, 30_000);
 });
 describe("spawn with launch", () => {
