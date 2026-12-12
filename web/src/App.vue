@@ -28,6 +28,7 @@ import Hooks from "./pages/Hooks.vue";
 import Routing from "./pages/Routing.vue";
 import Brains from "./pages/Brains.vue";
 import Library from "./pages/Library.vue";
+import Connections from "./pages/Connections.vue";
 import Settings from "./pages/Settings.vue";
 import Sidebar from "./components/Sidebar.vue";
 import { foldTransition, isFoldKey, readCollapsed, writeCollapsed } from "./sidebar";
@@ -42,21 +43,21 @@ import SidekickButton from "./next/chat/SidekickButton.vue";
 import { startMain } from "./works/detached";
 
 const em = readEmbed(location.search);
-const COMPONENTS: Record<Page, Component> = { agents: Agents, reviews: Reviews, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, library: Library, evals: Evals, settings: Settings, commit: Commit };
+const COMPONENTS: Record<Page, Component> = { agents: Agents, reviews: Reviews, works: Works, usage: Usage, scores: Scores, trails: Trails, lines: Lines, search: Search, activity: Activity, hooks: Hooks, routing: Routing, brains: Brains, library: Library, connections: Connections, evals: Evals, settings: Settings, commit: Commit };
 const NAV: Record<Page, [string, IconName]> = {
   agents: ["Agents", "network"], reviews: ["Reviews", "git-pull-request"], works: ["Works", "clipboard-list"], usage: ["Usage", "chart-line"], scores: ["Scores", "gauge"], trails: ["Trails", "history"], lines: ["Lines", "layers"],
-  search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], library: ["Library", "library"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"], commit: ["Commit", "git-commit-horizontal"],
+  search: ["Search", "search"], activity: ["Activity", "activity"], hooks: ["Hooks", "zap"], routing: ["Routing", "sliders"], brains: ["Brains", "cpu"], library: ["Library", "library"], connections: ["Connections", "plug"], evals: ["Evals", "flask"], settings: ["Settings", "settings-2"], commit: ["Commit", "git-commit-horizontal"],
 };
 /** Sidebar groups, in the Mac app's order (Evals is web only). */
 const ALL_GROUPS: { title: string; pages: Page[] }[] = [
   { title: "Network", pages: ["reviews", "agents", "works", "activity", "search"] },
   { title: "Insights", pages: ["usage", "scores", "evals", "trails", "lines"] },
-  { title: "Setup", pages: ["hooks", "routing", "brains", "library"] },
+  { title: "Setup", pages: ["hooks", "routing", "brains", "library", "connections"] },
 ];
 /** The menus show a gated page (pageGates.ts) only while its gate says yes. */
 const GROUPS = computed(() => ALL_GROUPS.map((g) => ({ ...g, pages: g.pages.filter(pageOn) })));
 const TABS: Page[] = ["agents", "search", "activity", "usage"];
-const MORE: Page[] = ["reviews", "works", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "library", "settings"];
+const MORE: Page[] = ["reviews", "works", "scores", "evals", "trails", "lines", "hooks", "routing", "brains", "library", "connections", "settings"];
 const palette = ref(false);
 let stopNet: (() => void) | null = null, stopUsage: (() => void) | null = null; // the rail counts need the live stream and the usage poll on every page
 // Setup counts: hooks switched off or failing, and the routing mode when it is not normal. One light GET each, every 60 s.

@@ -14,6 +14,10 @@ import { wireOwnerLearning } from "./net/ownerLearn";
 import { ownerCaller } from "./net/ownerCaller";
 import { registerLineHandlers } from "./net/lines";
 import { accountRoutes } from "./net/accounts";
+import { gatewayRoute } from "./net/connections/gateway";
+import { callbackRoute, startConnectionCheck } from "./net/connections/oauth";
+import { connectionRoutes } from "./net/connections/routes";
+import { noGrants } from "./net/connections/types";
 import { pairOpenRoutes, pairPanelRoutes } from "./net/pair";
 import { loginApiRoutes, loginPageRoute } from "./net/login";
 import { healthRoute, logDeprecations } from "./net/health";
@@ -90,10 +94,11 @@ export function buildApp(): Hono<Env> {
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
-  loginApiRoutes(api); accountRoutes(api); pairPanelRoutes(api);
+  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, noGrants); pairPanelRoutes(api);
   agentnetRoutes(api);
   app.route("/api/v1", api);
   loginPageRoute(app);
+  callbackRoute(app); gatewayRoute(app, noGrants); // before the SPA fallback
   workPageRoute(app); // before the SPA fallback
   webRoutes(app);
   app.notFound((c) => problem(c, 404, "Not Found", "no such route"));
@@ -127,7 +132,7 @@ if (import.meta.main) {
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startSleep(); startChannelWatch(); startNeedsWatch(); startSchedules(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc();
+  startLiveness(); startSleep(); startChannelWatch(); startNeedsWatch(); startSchedules(); startAgeOut(); startSessionReaper(); startReviewTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

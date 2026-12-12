@@ -21,7 +21,7 @@ test("split width clamps", () => {
   expect(splitWidth(900, 1000)).toBe(640); expect(canSplit(800)).toBe(false); expect(canSplit(801)).toBe(true);
 });
 test("nav order and counts", () => {
-  expect(GROUPS.flatMap((g) => g.pages)).toEqual(["reviews", "agents", "activity", "search", "usage", "scores", "trails", "lines", "evals", "hooks", "routing", "brains", "library"]);
+  expect(GROUPS.flatMap((g) => g.pages)).toEqual(["reviews", "agents", "activity", "search", "usage", "scores", "trails", "lines", "evals", "hooks", "routing", "brains", "library", "connections"]);
   const f = { usagePct: 54.6, failingHooks: 0, mode: "eco", version: "0.7.2" };
   expect(navCount("usage", f)).toEqual({ text: "55%", hot: false });
   expect(navCount("hooks", f)).toBeNull();

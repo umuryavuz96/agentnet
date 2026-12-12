@@ -2888,6 +2888,102 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/connections:
+    get:
+      summary: panel connections (state, rights, tools, who uses them) and the services to sign in to, never a secret; owner only
+      responses:
+        "200":
+          description: "{connections: ConnectionView[], services: Service[]} (src/net/connections/types.ts)"
+        "403":
+          description: An agent token
+    post:
+      summary: panel add a connection; its state is new until the sign-in; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service, name, rights]
+              properties:
+                service:
+                  type: string
+                name:
+                  type: string
+                  pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+                rights:
+                  type: string
+                  enum: [read, all]
+      responses:
+        "201":
+          description: "{connection}"
+        "403":
+          description: An agent token
+        "409":
+          description: The name is taken
+        "422":
+          description: Bad name, service or rights
+  /v1/panel/connections/{name}:
+    delete:
+      summary: panel end the sign-in at the service and delete the connection; owner only
+      responses:
+        "200":
+          description: "{removed}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection
+  /v1/panel/connections/{name}/sign-in:
+    post:
+      summary: panel start or repeat a sign-in; owner only
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client:
+                  type: object
+                  description: the owner's own client, for a service that gives none; kept, never answered
+                  required: [id]
+                  properties:
+                    id:
+                      type: string
+                    secret:
+                      type: string
+      responses:
+        "200":
+          description: "{url} the service's page to open, or {needsClient: true}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection
+        "422":
+          description: Bad client
+        "502":
+          description: The service does not answer as it should
+  /v1/panel/connections/finish:
+    post:
+      summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address]
+              properties:
+                address:
+                  type: string
+      responses:
+        "200":
+          description: "{connection}"
+        "403":
+          description: An agent token
+        "422":
+          description: No address, or not one of a started sign-in
+        "502":
+          description: The service does not answer as it should
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address
