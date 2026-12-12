@@ -10,7 +10,7 @@ const p = defineProps<{ s: Schedules; f: Form }>();
 const uid = useId(), first = ref<HTMLInputElement>(), field = ref<HTMLInputElement>();
 /** Cron text starts with a number or a star; words never do. */
 const cron = computed(() => /^\s*[\d*]/.test(p.f.when));
-const err = computed(() => { const e = errorsOf(p.f), l = p.f.left; return { name: l.name ? e.name : "", when: l.when ? e.when : "", prompt: l.prompt ? e.prompt : "" }; });
+const err = computed(() => { const e = errorsOf(p.f), l = p.f.left; return { name: l.name || p.f.name.trim() ? e.name : "", when: l.when ? e.when : "", prompt: l.prompt ? e.prompt : "" }; });
 const PICK = [["Daily", "every day at 08:00", "08:00"], ["Weekdays", "weekdays at 08:00", "08:00"], ["Weekly", "every Monday at 08:00", "Monday"], ["Monthly", "every month on day 1 at 08:00", "1"], ["Every 2 hours", "every 2 hours", "2"]] as const;
 function pick([, text, part]: (typeof PICK)[number]) {
   // keep a clock time that was already typed
@@ -26,7 +26,7 @@ onMounted(() => first.value?.focus({ preventScroll: true }));
     <header><button type="button" class="back" aria-label="Back to the schedules" @click="s.cancel()"><Icon name="chevron-left" :size="18" /></button><h3>{{ f.id ? "Edit schedule" : "New schedule" }}</h3></header>
     <div class="f">
       <label :for="uid + '-name'">Name</label>
-      <input :id="uid + '-name'" ref="first" v-model="f.name" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Morning link check" :aria-invalid="!!err.name" :aria-describedby="uid + '-name-e'" @blur="f.left.name = f.left.name || !!f.name" />
+      <input :id="uid + '-name'" ref="first" v-model="f.name" type="text" autocomplete="off" placeholder="e.g. Morning link check" :aria-invalid="!!err.name" :aria-describedby="uid + '-name-e'" @blur="f.left.name = f.left.name || !!f.name" />
       <p v-if="err.name" :id="uid + '-name-e'" class="e" role="alert"><Icon name="circle-alert" :size="14" />{{ err.name }}</p>
     </div>
     <div class="f">
@@ -70,7 +70,7 @@ input.cron{font:500 13.5px/1.45 var(--mono)}
 input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--bad)}
 input:focus-visible,textarea:focus-visible,.back:focus-visible,.pk .btn:focus-visible{outline:2px solid var(--on);outline-offset:1px}
 .pk{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-.pv{display:grid;align-content:start;gap:8px;min-height:140px;margin-top:4px;padding:12px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);font:400 13px/1.4 var(--body)}
+.pv{display:grid;align-content:start;gap:8px;min-height:146px;margin-top:4px;padding:12px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);font:400 13px/1.4 var(--body)}
 .pv p{margin:0}
 .o{display:flex;align-items:baseline;justify-content:space-between;gap:12px;color:var(--muted)}.o code{color:var(--ink);font:500 13px/1.4 var(--mono)}.o b{color:var(--ink);font-weight:600}
 ol{list-style:none;margin:0;padding:0;display:grid;gap:3px;color:var(--muted);font-variant-numeric:tabular-nums}

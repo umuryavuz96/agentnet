@@ -11,7 +11,7 @@ import { PROMPT_MAX } from "./ownerChat";
 import { ownerPush, ownerQueued, ownerTook, ownerWithdraw } from "./ownerPlugin";
 import { isDirector } from "./roles";
 import { byName, releaseOwnerHold } from "./routes";
-import { nextTime, parseWhen, plainOf, serviceZone, zoneOk } from "./scheduleTime";
+import { NAME_MAX, nextTime, parseWhen, plainOf, serviceZone, zoneOk } from "./scheduleTime";
 import { desiredOf, flush, get, lastSeq } from "./store";
 
 schema(
@@ -25,7 +25,7 @@ schema(
 export const LATE_MS = 3600_000;
 const START_MS = 5 * 60_000;  // handed over, but no turn began
 const UNSEEN_MS = 60_000;     // a turn that is over without its end event: wait this long for the event
-const TICK_MS = 5_000, KEEP_RUNS = 50, COUNT_MAX = 1000, NAME_MAX = 80;
+const TICK_MS = 5_000, KEEP_RUNS = 50, COUNT_MAX = 1000;
 
 export type RunState = "waiting" | "running" | "ran" | "missed" | "failed";
 export interface Run { id: number; state: RunState; by: "schedule" | "owner"; dueAt: number; startedAt: number | null; endedAt: number | null; ms: number | null; times: number; detail: string | null }

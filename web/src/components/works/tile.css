@@ -58,6 +58,9 @@
 [data-sidekick] .sk-r.two{align-items:flex-start;padding-block:6px}
 [data-sidekick] .sk-r.two .sk-lg{margin-top:2px}
 [data-sidekick] .sk-r .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+/* the agent chip under the two lines is as wide as the row, so it stands in the tile's corner: it takes the tile's inner radius */
+[data-sidekick] .sk-r.two .tx{--an-r:var(--sk-r);--an-inset:var(--sk-pad)}
+[data-sidekick] .sk-r.two .agc{border-radius:var(--an-r-in)}
 [data-sidekick] .sk-r.two .sk-st{font-weight:500;color:color-mix(in srgb,var(--ink) 72%,transparent)}
 [data-sidekick] .sk-lg{flex:none;display:grid;place-items:center;width:16px;height:16px;color:var(--ink)}
 [data-sidekick] .sk-o{flex:none;font-size:12.5px;color:var(--muted);white-space:nowrap}

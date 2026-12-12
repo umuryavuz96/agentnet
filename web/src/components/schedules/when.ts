@@ -12,10 +12,10 @@ function parts(t: number, tz?: string): Record<string, string> {
   return Object.fromEntries(f.formatToParts(t).map((p) => [p.type, p.value]));
 }
 const date = (p: Record<string, string>) => `${p.day} ${p.month} ${p.year}`;
-/** "Today at 13:00", "Tomorrow at 09:00", "Mon 14 Dec at 09:00". No `tz`: the clock of this computer. */
+/** "Today at 13:00", "Tomorrow at 09:00", "Mon 14 Dec at 09:00", "Sun 12 Dec 2027 at 09:00" in another year. No `tz`: the clock of this computer. */
 export function day(t: number, now: number, tz?: string): string {
-  const p = parts(t, tz), d = date(p), off = (n: number) => date(parts(Date.parse(`${date(parts(now, tz))} 12:00 UTC`) + n * 86_400_000, "UTC")); // noon: a clock change never moves the date
-  const w = d === off(0) ? "Today" : d === off(1) ? "Tomorrow" : d === off(-1) ? "Yesterday" : `${p.weekday} ${p.day} ${p.month}`;
+  const p = parts(t, tz), d = date(p), n0 = parts(now, tz), off = (n: number) => date(parts(Date.parse(`${date(n0)} 12:00 UTC`) + n * 86_400_000, "UTC")); // noon: a clock change never moves the date
+  const w = d === off(0) ? "Today" : d === off(1) ? "Tomorrow" : d === off(-1) ? "Yesterday" : `${p.weekday} ${p.day} ${p.month}${p.year === n0.year ? "" : ` ${p.year}`}`;
   return `${w} at ${p.hour}:${p.minute}`;
 }
 /** The same inside a sentence: "today at 02:30", but "Tue 8 Dec at 14:00". */

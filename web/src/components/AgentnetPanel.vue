@@ -214,7 +214,7 @@ defineExpose({ el });
       <StandingSwitch v-if="r?.standingSwitch && !gone" :on="!!r.standing" :agent="name" />
       </div></div>
       <div class="tabs" role="tablist" aria-label="Agent sections" @keydown="tabKey">
-        <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span><span v-if="t.id === 'schedules' && sched.jobs.length" class="tc ap-num">{{ sched.jobs.length }}</span></button>
+        <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span><span v-if="t.id === 'schedules' && sched.count" class="tc ap-num">{{ sched.count }}</span></button>
       </div>
     </header>
 

@@ -15,6 +15,9 @@ const same = (s: Set<number>, want: number[]) => s.size === want.length && want.
 const steps = (n: number, max: number) => Array.from({ length: max / n }, (_, i) => i * n);
 const words = (l: string[]) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`);
 
+/** The longest name of a job: the service refuses a longer one, the form says it while you type. */
+export const NAME_MAX = 80;
+
 /** The plain form of a cron text, or null when it has none. */
 export function plainOf(cron: string): string | null {
   const c = parseCron(cron); if (!c || c.mon.size < 12) return null;
