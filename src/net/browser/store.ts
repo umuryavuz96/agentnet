@@ -1,0 +1,64 @@
+// Where the agents' browsers are kept: $AGENTNET_HOME/browsers/<name>/ (0700) with profile/ (0700, Chrome's own folder, which holds the
+// sign-in) and browser.json (0600, no secret). No answer, event or log line reads profile/.
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "../../core/config";
+import { logEvent } from "../../core/logger";
+import { assertInHome } from "../../core/paths";
+import { BrowserError, type BrowserRecord } from "./types";
+
+/** A name is one folder, never a path. */
+export const BROWSER_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+export const browsersDir = () => join(ROOT, "browsers");
+const folder = (name: string) => join(browsersDir(), name);
+/** Chrome's folder of this browser. */
+export const profileDir = (name: string) => join(folder(name), "profile");
+const readJson = (f: string): unknown => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+
+export function getBrowser(name: string): BrowserRecord | null {
+  const b = BROWSER_NAME.test(name) ? readJson(join(folder(name), "browser.json")) : null;
+  return isObj(b) ? { ...(b as unknown as BrowserRecord), name } : null;
+}
+export function listBrowsers(): BrowserRecord[] {
+  let names: string[] = []; try { names = readdirSync(browsersDir()).sort(); } catch { /* none yet */ }
+  return names.flatMap((n) => getBrowser(n) ?? []);
+}
+export function mustBrowser(name: string): BrowserRecord { const b = getBrowser(name); if (!b) throw new BrowserError(`no browser ${name}`, 404); return b; }
+
+/** The folders 0700, also when they were there before. Refuses a folder that a link moves out of agentnet's home. */
+export function ensureFolders(name: string): void {
+  assertInHome(folder(name), "browser");
+  for (const d of [browsersDir(), folder(name), profileDir(name)]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
+  assertInHome(profileDir(name), "browser");
+}
+function write(b: BrowserRecord) {
+  ensureFolders(b.name);
+  const f = join(folder(b.name), "browser.json"), tmp = join(folder(b.name), ".browser.json.tmp");
+  writeFileSync(tmp, JSON.stringify(b, null, 2) + "\n", { mode: 0o600 }); chmodSync(tmp, 0o600);
+  renameSync(tmp, f);
+}
+
+export function addBrowser(v: { name?: unknown }): BrowserRecord {
+  const { name } = v;
+  if (typeof name !== "string" || !BROWSER_NAME.test(name)) throw new BrowserError("name must be 1-32 lowercase letters, digits or dashes, and start with a letter or digit", 422);
+  if (existsSync(folder(name))) throw new BrowserError(`there is a browser ${name} already`, 409);
+  const b: BrowserRecord = { name, created: Date.now(), lastWake: null };
+  write(b);
+  logEvent("info", "browser added", { name });
+  return b;
+}
+
+export function updateBrowser(name: string, p: Partial<Pick<BrowserRecord, "lastWake">>): BrowserRecord {
+  const b = { ...mustBrowser(name), ...p };
+  write(b);
+  return b;
+}
+
+/** Delete the folder. The browser ends before this (holder.ts forget). A link in place of the folder: only the link goes. */
+export function removeBrowser(name: string): void {
+  if (!BROWSER_NAME.test(name) || !existsSync(folder(name))) throw new BrowserError(`no browser ${name}`, 404);
+  rmSync(folder(name), { recursive: true, force: true });
+  logEvent("info", "browser removed", { name });
+}
