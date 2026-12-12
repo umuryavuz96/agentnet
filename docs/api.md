@@ -129,7 +129,66 @@ next start is signed in.
 
 **Files:** `$AGENTNET_HOME/browsers/<name>/` (0700) holds `profile/` (0700, Chrome's own folder with the sign-in) and `browser.json`
 (0600, no secret). A folder outside agentnet's, also through a link, never starts. An agent runs as the same user, so its shell can
-still copy the folder: only another user or a closed box stops that.
+still copy the folder: only another user or a closed box stops that. In a new folder Chrome's own questions are off: "Save
+password?", sign in to Chrome, the welcome page.
+
+### Sign-in window
+
+The owner signs in once, in a normal Chrome window on the computer where agentnet runs. That window has no control line: nothing of
+agentnet looks into the page. Code: `src/net/browser/signin.ts`. Every route is owner only.
+
+| Route | Does |
+|---|---|
+| `POST /v1/panel/browsers/{name}/sign-in {service}`, `{connection}` or `{address}` | Opens the window: 202 `{signIn}`. Adds the browser when it is not there yet. `service`: an entry of `library/servers.json` with a `browser` field. `connection`: a connection whose service has a `browser` field; when its API sign-in can start, the window's first page is the API consent page (one sign-in, one Allow: `onePress: true`). `address`: any other site, typed by the owner (see below). 409 when a sign-in is open already, in any browser. 404 for an unknown service or connection. 422 when the service has no `browser` field, or the address is not allowed. 501 when this computer has no Chrome |
+| `GET /v1/panel/browsers/{name}/sign-in` | `{signIn}`: the open sign-in of this browser, else its last one since agentnet started, else null |
+| `POST /v1/panel/browsers/{name}/sign-in/done` | The owner says that the sign-in is done: the window closes and the check runs. `{signIn}`. 409 when no sign-in is open in this browser |
+| `POST /v1/panel/browsers/{name}/sign-in/cancel` | The window closes, no check: `{signIn}` with the state `cancelled`. 409 when no sign-in is open in this browser |
+
+`signIn` (`SignInView` in `src/net/browser/types.ts`): `browser`, `service`, `connection` (null without one), `onePress`, `state`,
+`reason` (one line for the owner, null when signed in or open), `started`, `ended` (epoch ms, null while open), `computer` (the name of the
+computer that shows the window: from another computer the page says "The window is open on <computer>").
+
+| `state` | Means |
+|---|---|
+| `open` | The window is open. The owner signs in there. The agents that use this browser wait |
+| `checking` | The window has closed. agentnet opens the service's `check` page in this folder and in an empty folder |
+| `signed-in` | The two `check` pages end at different addresses |
+| `refused` | The window reached an address of the service's `refused` list: the site did not accept this browser. Nothing was checked |
+| `closed` | The window closed, or the owner pressed Done, and the check finds no sign-in |
+| `cancelled` | The owner pressed Cancel |
+| `timeout` | No end after 15 minutes: agentnet closed the window. The check found no sign-in |
+| `no-screen` | This computer has no screen for a window (Linux without `DISPLAY` or `WAYLAND_DISPLAY`, macOS outside a desktop session). No window opened |
+| `failed` | The check could not run: `reason` says why |
+| `cannot-tell` | A typed site looks the same signed in and not, and the owner closed the window with no Done |
+
+**The three ends:** (1) the API consent returns to agentnet (one press only); (2) Chrome's history file of this folder shows the
+service's `check` page as the end of a navigation, or an address of its `refused` list (Chrome writes the file 4 to 10 s late); (3) the
+owner presses Done or Cancel, or closes the window. macOS keeps Chrome running with no window, so there agentnet counts the windows of that
+one process id; elsewhere Chrome ends with its last window.
+
+**Agents:** when a sign-in starts, the browser quits: each agent's lease ends (`Lease.ended`). A new `use` waits until the sign-in has
+ended, then wakes the browser. The browser's `state` is `sign-in` meanwhile. While agentnet opens a `check` page in it, its `agents`
+list holds `agentnet`.
+
+**Per service:** `browser.json` keeps the last known truth in `services.<id>`: `state` (`signed-in` or `needs-sign-in`), `at` (epoch ms),
+`reason`, and `signedOutAt` (where the `check` page ends in an empty folder: scheme, host and path, no query; null for a typed site). Only a
+check writes it: a try that is cancelled, refused, has no screen or fails shows only in `signIn`, and a sign-in that still works stays
+`signed-in`. The browser's answer in `GET /v1/panel/browsers` has it too. **Lost sign-in:** when a tab of this browser lands on a
+`signedOutAt` address or on the service's `start` page (`noticeAddress` in `signin.ts`, called by the agents' address), agentnet opens the
+`check` page again. When it ends at `signedOutAt`, the service's state becomes `needs-sign-in`: the page shows "Needs you". A new sign-in
+repairs it.
+
+**Stream:** with the topic `browsers` on, the panel stream sends the frame `sign-in` (`{signIn}`) at every change of a sign-in.
+
+**A typed address:** `{address}` must be https, hold no user name or password, and be a site on the internet: not this computer, not the
+home network (private addresses, `.local`, `.home`, `.lan` and names without a dot). Its host is the service id. `start` and `check` are that
+address, `sites` its host, and the entry is kept in `browser.json` (`addresses.<host>`) of that browser, not in `library/servers.json`. Its
+first page is its check page, so the history file does not end it: the owner presses Done or closes the window. When the check pages of this
+folder and of an empty one end alike, agentnet cannot tell: Done counts as the answer (`signed-in`, with a `reason`), else `cannot-tell`.
+
+**The registry:** a service's `browser` field in `library/servers.json`: `start` (the window's first page), `check` (a page that ends
+elsewhere when signed in than in an empty folder), `sites` (the agents' hosts), `asks` and `refused` (address patterns: host and path,
+`*` at the end matches the rest). An entry with only a `browser` field and no `url` is a site with no API.
 
 ## Paging (tool answers)
 

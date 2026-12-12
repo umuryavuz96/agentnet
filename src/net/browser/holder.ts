@@ -3,7 +3,7 @@
 import { logEvent } from "../../core/logger";
 import { chromeLauncher } from "./chrome";
 import { ensureFolders, mustBrowser, profileDir, updateBrowser } from "./store";
-import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type Lease } from "./types";
+import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
 
 /** A browser with no agent sleeps after this time (design.md section 3). */
 export const SLEEP_AFTER_MS = 10 * 60_000;
@@ -16,6 +16,8 @@ export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: numbe
 const argFns = new Set<() => string[]>();
 /** More switches for every start of every browser: job 2's way out adds its proxy here. Returns the function that removes them. */
 export function startArgs(fn: () => string[]): () => void { argFns.add(fn); return () => { argFns.delete(fn); }; }
+/** A Chrome with the launcher of now, outside any holder: the empty folder of the sign-in check (signin.ts). */
+export const startChrome = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
 
 class Holder {
   private state: BrowserState = "asleep";
@@ -25,15 +27,23 @@ class Holder {
   private users = new Map<symbol, string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private sleepsAt: number | null = null;
+  /** set while the owner signs in (signin.ts): wake and use wait for `done` */
+  private signIn: { done: Promise<void>; over: () => void } | null = null;
   constructor(readonly name: string) {}
 
   view(): BrowserView { return { ...mustBrowser(this.name), state: this.state, agents: [...new Set(this.users.values())].sort(), sleepsAt: this.sleepsAt }; }
   pid(): number | null { return this.run?.pid ?? null; }
   live(): boolean { return this.state !== "asleep"; }
+  signingIn(): boolean { return !!this.signIn; }
 
-  /** Start the browser if it sleeps; one start at a time. With no agent it sleeps again after the time. */
+  /** Start the browser if it sleeps; one start at a time. With no agent it sleeps again after the time. While the owner signs in, it
+   *  waits until the sign-in has ended. */
   async wake(): Promise<Cdp> {
-    if (this.stopping) await this.stopping;
+    for (;;) { // after each wait the other can have begun: a sign-in during a quit, a quit at the end of a sign-in
+      if (this.signIn) await this.signIn.done;
+      else if (this.stopping) await this.stopping;
+      else break;
+    }
     if (this.run?.cdp && this.state === "awake") { this.idle(); return this.run.cdp; }
     return this.starting ??= this.up().finally(() => { this.starting = null; });
   }
@@ -61,6 +71,7 @@ class Holder {
     this.users.set(key, agent); this.idle();
     let cdp: Cdp;
     try { cdp = await this.wake(); } catch (e) { this.users.delete(key); this.idle(); throw e; }
+    this.users.set(key, agent); this.idle(); // a sign-in meanwhile ended the old run and its users
     const ended = this.run?.exited ?? Promise.resolve();
     return { agent, cdp, ended, release: () => { if (this.users.delete(key)) this.idle(); } };
   }
@@ -75,6 +86,27 @@ class Holder {
       this.state = "stopping"; this.run = null; this.users.clear();
       try { await r.quit(); } finally { this.state = "asleep"; this.stopping = null; logEvent("info", "browser asleep", { name: this.name }); }
     })();
+  }
+
+  /** The sign-in window (signin.ts): the browser quits, so each agent's lease ends, and a Chrome with no control line opens on the same
+   *  folder with `args` (its first page last). Until `signInOver`, the state is `sign-in` and wake and use wait. */
+  async openWindow(args: string[]): Promise<Launched> {
+    if (this.signIn) throw new BrowserError(`a sign-in is open in ${this.name} already`, 409);
+    let over = () => {}; const done = new Promise<void>((r) => { over = r; });
+    this.signIn = { done, over };
+    try {
+      await this.sleep();
+      mustBrowser(this.name); ensureFolders(this.name);
+      this.state = "sign-in";
+      return await launcher.start({ profile: profileDir(this.name), control: false, args });
+    } catch (e) { this.signInOver(); throw e; }
+  }
+  /** The window has ended: the agents may wake the browser again. */
+  signInOver(): void {
+    const s = this.signIn; if (!s) return;
+    this.signIn = null;
+    if (this.state === "sign-in") this.state = "asleep";
+    s.over();
   }
 
   /** With no agent and awake: sleep after the time. Otherwise no timer. */

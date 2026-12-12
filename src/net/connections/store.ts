@@ -7,6 +7,7 @@ import { ROOT } from "../../core/config";
 import { logEvent } from "../../core/logger";
 import { assertInHome } from "../../core/paths";
 import { redact } from "../../core/redact";
+import type { BrowserEntry } from "../browser/types";
 import { ConnectionError, type Connection, type ConnectionEvent, type Rights, type Secret, type Service } from "./types";
 
 /** A name is one folder, never a path. */
@@ -24,13 +25,26 @@ export const tell = (e: ConnectionEvent) => { for (const f of subs) try { f(e); 
 
 const isWeb = (x: unknown): x is string => typeof x === "string" && /^https?:\/\//.test(x) && URL.canParse(x);
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const library = (): Record<string, unknown> => { const all = readJson(join(process.env.AGENTNET_AGENTS_DIR ?? join(homedir(), ".agents"), "library", "servers.json")); return isObj(all) ? all : {}; };
+const words = (x: unknown): x is string[] => Array.isArray(x) && x.every((w) => typeof w === "string");
+/** The `browser` field of an entry (the agents' browser, AGENT-1113), when it is whole: `start` and `check` web addresses, `sites` a list. */
+function browserOf(x: unknown): BrowserEntry | null {
+  if (!isObj(x) || !isWeb(x.start) || !isWeb(x.check) || !words(x.sites) || (x.asks !== undefined && !words(x.asks)) || (x.refused !== undefined && !words(x.refused))) return null;
+  return { start: x.start, check: x.check, sites: x.sites, ...(x.asks ? { asks: x.asks as string[] } : {}), ...(x.refused ? { refused: x.refused as string[] } : {}) };
+}
 /** The services that a person can sign in to: entries of library/servers.json with a web address and no `keys`. */
 export function services(): Service[] {
-  const all = readJson(join(process.env.AGENTNET_AGENTS_DIR ?? join(homedir(), ".agents"), "library", "servers.json"));
-  return Object.entries(isObj(all) ? all : {}).flatMap(([id, e]) => (isObj(e) && isWeb(e.url) && !e.keys ? [{
+  return Object.entries(library()).flatMap(([id, e]) => (isObj(e) && isWeb(e.url) && !e.keys ? [{
     id, label: typeof e.label === "string" ? e.label : id, url: e.url,
     ...(isObj(e.scopes) ? { scopes: e.scopes as Service["scopes"] } : {}), ...(isWeb(e.clientHelp) ? { clientHelp: e.clientHelp } : {}),
+    ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
   }] : []));
+}
+/** An entry of library/servers.json for the agents' browser, also one with no API (no `url`): null when there is no entry `id`;
+ *  `browser` null when the entry has no whole `browser` field. */
+export function browserService(id: string): { label: string; url: string | null; browser: BrowserEntry | null } | null {
+  const e = Object.hasOwn(library(), id) ? library()[id] : null;
+  return isObj(e) ? { label: typeof e.label === "string" ? e.label : id, url: isWeb(e.url) ? e.url : null, browser: browserOf(e.browser) } : null;
 }
 
 export function getConnection(name: string): Connection | null {

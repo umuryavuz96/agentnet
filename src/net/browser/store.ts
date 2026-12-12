@@ -27,11 +27,23 @@ export function listBrowsers(): BrowserRecord[] {
 }
 export function mustBrowser(name: string): BrowserRecord { const b = getBrowser(name); if (!b) throw new BrowserError(`no browser ${name}`, 404); return b; }
 
+/** Chrome's own questions are off in a new folder: "Save password?", sign in to Chrome, the welcome page. Chrome keeps these keys. */
+const QUIET = { credentials_enable_service: false, credentials_enable_autosignin: false, profile: { password_manager_enabled: false },
+  signin: { allowed: false, allowed_on_next_startup: false }, browser: { has_seen_welcome_page: true }, autofill: { profile_enabled: false, credit_card_enabled: false } };
+/** Writes Chrome's settings file of a folder that Chrome has not used yet. A folder that Chrome used keeps its own. */
+export function quietFolder(profile: string): void {
+  const dir = join(profile, "Default"), f = join(dir, "Preferences");
+  if (existsSync(f)) return;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(f, JSON.stringify(QUIET), { mode: 0o600 });
+}
+
 /** The folders 0700, also when they were there before. Refuses a folder that a link moves out of agentnet's home. */
 export function ensureFolders(name: string): void {
   assertInHome(folder(name), "browser");
   for (const d of [browsersDir(), folder(name), profileDir(name)]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
   assertInHome(profileDir(name), "browser");
+  quietFolder(profileDir(name));
 }
 function write(b: BrowserRecord) {
   ensureFolders(b.name);
@@ -50,7 +62,7 @@ export function addBrowser(v: { name?: unknown }): BrowserRecord {
   return b;
 }
 
-export function updateBrowser(name: string, p: Partial<Pick<BrowserRecord, "lastWake">>): BrowserRecord {
+export function updateBrowser(name: string, p: Partial<Pick<BrowserRecord, "lastWake" | "services" | "addresses">>): BrowserRecord {
   const b = { ...mustBrowser(name), ...p };
   write(b);
   return b;

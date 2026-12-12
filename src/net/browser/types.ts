@@ -6,14 +6,48 @@
  *  request. `sign-in`: job 3 (signin.ts) sets it while the owner signs in, in a Chrome with no control line; agents wait. */
 export type BrowserState = "asleep" | "starting" | "awake" | "stopping" | "sign-in";
 
-/** browser.json (0600) beside `profile/` (0700) in `$AGENTNET_HOME/browsers/<name>/` (0700). Written by store.ts.
- *  Job 3 adds `signedOutAt` (where the check page ends with no sign-in) and job 4 reads it. */
+/** browser.json (0600) beside `profile/` (0700) in `$AGENTNET_HOME/browsers/<name>/` (0700). Written by store.ts. */
 export interface BrowserRecord {
   name: string;
   /** epoch ms */
   created: number;
   /** epoch ms of the last wake; null before the first */
   lastWake: number | null;
+  /** the last known sign-in of each service in this browser, by service id (signin.ts); absent before the first check */
+  services?: Record<string, ServiceSignIn>;
+  /** sites that the owner typed an address for, by host: their entry lives here, not in library/servers.json (signin.ts) */
+  addresses?: Record<string, BrowserEntry>;
+}
+
+/** How a sign-in in the window ended (signin.ts). `open` and `checking` come before the end. `cannot-tell`: a typed site looks the same
+ *  signed in and not, and the owner did not press Done. docs/api.md "Sign-in window". */
+export type SignInState = "open" | "checking" | "signed-in" | "refused" | "closed" | "cancelled" | "timeout" | "no-screen" | "failed" | "cannot-tell";
+/** The last known truth of a service in a browser, from the last check: a try that is cancelled, refused or fails changes nothing here. */
+export interface ServiceSignIn {
+  state: "signed-in" | "needs-sign-in";
+  /** epoch ms */
+  at: number;
+  /** one line for the owner; null when signed in */
+  reason: string | null;
+  /** where the check page ends in an empty folder: scheme, host and path, never a query; null when that tells nothing (a typed site) */
+  signedOutAt: string | null;
+}
+/** A sign-in as the owner's routes and the `sign-in` frame answer it. */
+export interface SignInView {
+  browser: string;
+  service: string;
+  /** the connection whose API consent is the window's first page; null without one */
+  connection: string | null;
+  /** true when the window's first page is the API consent: one sign-in gives the browser and the API */
+  onePress: boolean;
+  state: SignInState;
+  reason: string | null;
+  /** epoch ms */
+  started: number;
+  /** epoch ms; null while open or checking */
+  ended: number | null;
+  /** the computer that shows the window */
+  computer: string;
 }
 
 /** A browser as the owner's routes answer it (routes.ts, the pages of job 4). */

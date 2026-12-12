@@ -1,5 +1,6 @@
 // Connections: the owner signs in once per service, agents use it. The types that the store, the sign-in (oauth.ts), the agents'
 // address (gateway.ts) and the page share. Nothing here that leaves the server holds a secret, except `Secret`, which only oauth.ts reads.
+import type { BrowserEntry } from "../browser/types";
 
 /** `new`: added, never signed in. `ready`: signed in. `needs-sign-in`: the service refused the sign-in, only the owner can repair it.
  *  `error`: the service answers wrongly; `reason` says what. A network fault changes no state.
@@ -20,6 +21,8 @@ export interface Service {
   scopes?: Partial<Record<Rights, string[]>>;
   /** where the owner makes a client ID, for a service that gives none */
   clientHelp?: string;
+  /** the agents' browser: the sign-in window's first page, the check page, the sites (src/net/browser/types.ts BrowserEntry) */
+  browser?: BrowserEntry;
 }
 
 /** connection.json */

@@ -3154,6 +3154,51 @@ paths:
           description: An agent token
         "404":
           description: No such browser
+  /v1/panel/browsers/{name}/sign-in:
+    post:
+      summary: "panel open the sign-in window, a Chrome with no control line, for {service}, {connection} (one press with its API consent) or a typed https {address}; owner only"
+      responses:
+        "202":
+          description: "{signIn: SignInView} (src/net/browser/types.ts), state open or no-screen"
+        "403":
+          description: An agent token
+        "404":
+          description: No such service or connection
+        "409":
+          description: A sign-in is open already
+        "422":
+          description: The service has no browser field, or the address is not an https site on the internet
+        "501":
+          description: No Chrome on this computer
+    get:
+      summary: panel the open or the last sign-in of this browser; owner only
+      responses:
+        "200":
+          description: "{signIn: SignInView | null}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
+  /v1/panel/browsers/{name}/sign-in/done:
+    post:
+      summary: panel the owner says the sign-in is done; the window quits and the check runs; owner only
+      responses:
+        "200":
+          description: "{signIn}"
+        "403":
+          description: An agent token
+        "409":
+          description: No sign-in is open in this browser
+  /v1/panel/browsers/{name}/sign-in/cancel:
+    post:
+      summary: panel close the sign-in window with no check; owner only
+      responses:
+        "200":
+          description: "{signIn}, state cancelled"
+        "403":
+          description: An agent token
+        "409":
+          description: No sign-in is open in this browser
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address

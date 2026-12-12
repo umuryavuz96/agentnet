@@ -47,7 +47,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/agent-import(\/(?:proposal|scan|cancel|decide|preview|apply|rollback|stream))?$/, (m) => "/api/v1/agent-import" + (m[1] ?? "")],
   [/^\/v1\/panel\/accounts(\/[a-z0-9-]{1,32})?$/, (m) => "/api/v1/accounts" + (m[1] ?? "")],
   [/^\/v1\/panel\/connections(\/[a-z0-9-]{1,32}(?:\/sign-in)?)?$/, (m) => "/api/v1/connections" + (m[1] ?? "")],
-  [/^\/v1\/panel\/browsers(\/[a-z0-9-]{1,32}(?:\/(?:wake|sleep))?)?$/, (m) => "/api/v1/browsers" + (m[1] ?? "")],
+  [/^\/v1\/panel\/browsers(\/[a-z0-9-]{1,32}(?:\/(?:wake|sleep|sign-in(?:\/(?:done|cancel))?))?)?$/, (m) => "/api/v1/browsers" + (m[1] ?? "")],
   [/^\/v1\/panel\/pair\/(requests|approve|deny)$/, (m) => "/api/v1/pair/" + m[1]],
   [/^\/v1\/panel\/devices(\/[A-Za-z0-9_-]{1,32})?$/, (m) => "/api/v1/pair/devices" + (m[1] ?? "")],
 ];
@@ -95,6 +95,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/accounts", "/v1/panel/accounts/{id}",
   "/v1/panel/connections", "/v1/panel/connections/finish", "/v1/panel/connections/{name}", "/v1/panel/connections/{name}/sign-in",
   "/v1/panel/browsers", "/v1/panel/browsers/{name}", "/v1/panel/browsers/{name}/wake", "/v1/panel/browsers/{name}/sleep",
+  "/v1/panel/browsers/{name}/sign-in", "/v1/panel/browsers/{name}/sign-in/done", "/v1/panel/browsers/{name}/sign-in/cancel",
   "/v1/pair/start", "/v1/pair/poll", "/v1/panel/pair/requests", "/v1/panel/pair/approve", "/v1/panel/pair/deny", "/v1/panel/devices", "/v1/panel/devices/{id}",
 ];
 
