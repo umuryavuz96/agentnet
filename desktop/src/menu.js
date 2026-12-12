@@ -12,7 +12,7 @@ const STATE = "agentnet:menu-state";
 const PAGES = [
   ["reviews", "Reviews"], ["agents", "Agents"], ["activity", "Activity"], ["search", "Search"],
   ["usage", "Usage"], ["scores", "Scores"], ["trails", "Trails"], ["lines", "Lines"], ["evals", "Evals"],
-  ["hooks", "Hooks"], ["routing", "Routing"], ["brains", "Brains"], ["library", "Library"], ["settings", "Settings"],
+  ["hooks", "Hooks"], ["routing", "Routing"], ["brains", "Brains"], ["library", "Library"], ["connections", "Connections"], ["settings", "Settings"],
 ];
 
 const sep = () => ({ type: "separator" });

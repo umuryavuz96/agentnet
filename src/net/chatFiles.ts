@@ -14,6 +14,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { problem, type Env } from "../core/http";
 import { inHome, realOf } from "../core/paths";
 import { sniff } from "./chatImages";
+import { connectionsDir } from "./connections/store";
 import { sniffVideo, VIDEO_MAX, VIDEO_TYPES } from "./videoType";
 import { NAME_RE } from "./routes";
 import { live } from "./store";
@@ -50,6 +51,7 @@ export function readChatFile(base: string | null, path: string, lines?: string):
   if (!inHome(abs, base)) return null;
   const real = realOf(abs);
   if (!real || real.split(/[\\/]/).some((s) => SECRET.test(s))) return null;
+  if (inHome(real, connectionsDir())) return null; // the sign-ins of the services
   const ext = extOf(real), isImg = ext in IMG_TYPE || ext === "jpeg", isVid = ext in VIDEO_TYPES;
   try {
     const st = statSync(real);
