@@ -17,7 +17,7 @@ import Seg from "../ui/Seg.vue";
 import Sheet from "./Sheet.vue";
 import SignInPicture from "./SignInPicture.vue";
 import SignInWindow from "./SignInWindow.vue";
-import { browserForKind, connectionFor, DOWNLOAD, firstName, homeOf, isThisComputer, isWeb, nextName, RIGHTS, sentence, siteAddress, statusOf, toolsText, whereItems, type Intent, type Kind } from "./connections";
+import { browserForKind, connectionFor, firstName, homeOf, isThisComputer, isWeb, nextName, RIGHTS, sentence, siteAddress, statusOf, toolsText, type Intent, type Kind } from "./connections";
 import { conn, loadConnections, noteSignIn } from "./connectionsStore";
 
 const props = defineProps<{ open: boolean; intent?: Intent | null }>();
@@ -34,12 +34,8 @@ const client = reactive({ id: "", secret: "" }), page = ref(""), returnTo = ref(
 const body = ref<HTMLElement | null>(null), pickBtn = ref<HTMLElement | null>(null), picking = ref(false);
 /** The window step: which browser and service, a typed site, whether the service was signed in before this try, and a box browser. */
 const win = reactive({ browser: "", service: "", typed: false, kept: false, box: false });
-/** Where a new browser signs in: a window on agentnet's computer or the page (a box), which is the default. */
 const here = isThisComputer(location.hostname);
-const where = ref<Kind>("box");
 const computerName = computed(() => Object.values(conn.signIns)[0]?.computer ?? "agentnet's computer");
-const wheres = computed(() => whereItems(here, computerName.value));
-const anyBox = computed(() => conn.browsers.some((b) => b.kind === "box"));
 
 const other = computed(() => picked.value === OTHER);
 const row = computed(() => conn.list.find((c) => c.name === name.value));
@@ -62,13 +58,11 @@ const status = computed(() => (row.value ? statusOf(row.value) : null));
 const view = computed<SignInView | null>(() => (win.browser ? conn.signIns[win.browser] ?? null : null));
 /** An open sign-in in a box shows in the large sheet with its picture; its end comes back to this sheet. */
 const big = computed(() => step.value === "window" && !!view.value?.picture && view.value.state === "open");
-/** The kind the owner chose, when a box can start; else the window. */
-const kind = computed<Kind>(() => (conn.box.ready ? where.value : "window"));
+/** A sign-in shows Chrome in this page, with no question (the owner's word). Only where no container service runs is it a window on agentnet's computer. */
+const kind = computed<Kind>(() => (conn.box.ready ? "box" : "window"));
 /** The browser of a first account (also of another site): the one of the chosen kind (connections.ts browserForKind). */
 const siteHost = computed(() => { const a = siteAddress(site.value); return a ? new URL(a).hostname : ""; });
 const target = computed(() => browserForKind(kind.value, other.value ? siteHost.value : picked.value, conn.browsers));
-/** Which browser it goes to, said only when there is more than one. */
-const goesTo = computed(() => (!next.value && withWeb.value && conn.browsers.length + (target.value.add ? 1 : 0) > 1 ? target.value.name : ""));
 const openRun = computed(() => Object.values(conn.signIns).find((v) => v.state === "open" || v.state === "checking") ?? null);
 const items = computed(() => [
   ...conn.services.map((s) => ({ label: s.label, tool: s.id, checked: s.id === picked.value, run: () => pick(s.id) })),
@@ -86,7 +80,6 @@ watch(() => props.open, async (open) => {
   if (!open) return;
   busy.value = false; err.value = ""; address.value = ""; page.value = ""; rights.value = "read"; site.value = ""; account.value = ""; purpose.value = "";
   Object.assign(win, { browser: "", service: "", typed: false, kept: false, box: false });
-  where.value = "box";
   const i = props.intent ?? { kind: "new" };
   if (i.kind === "tools") { name.value = i.name; step.value = "start"; return void start(); }
   if (i.kind === "browser") { picked.value = i.service; step.value = "start"; return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service }); }
@@ -245,12 +238,7 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
             <span>The tools may</span>
             <Seg v-model="rights" :items="RIGHTS" fill label="The tools may" />
           </div>
-          <div v-if="withWeb && conn.box.ready" class="f">
-            <span>Where do you sign in?</span>
-            <Seg v-model="where" :items="wheres" fill label="Where do you sign in?" />
-            <p>{{ where === "box" ? `The sign-in shows here as a picture, from any computer. A passkey does not work through it: use a password, a code or your phone.${anyBox ? "" : " " + DOWNLOAD}` : `A Chrome window opens on ${here ? "this computer" : computerName}. A passkey and its saved passwords work there.` }}<template v-if="goesTo"> It goes to the browser {{ goesTo }}.</template></p>
-          </div>
-          <p v-else-if="withWeb && conn.box.reason" class="note"><Icon name="monitor" :size="15" /><span>The sign-in opens in a window on {{ here ? "this computer" : computerName }}. {{ conn.box.reason }}</span></p>
+          <p v-if="withWeb && !conn.box.ready && conn.box.reason" class="note"><Icon name="monitor" :size="15" /><span>The sign-in opens in a window on {{ here ? "this computer" : computerName }}. {{ conn.box.reason }}</span></p>
           <p v-if="withWeb" class="note"><Icon name="info" :size="15" /><span><b>A signed-in browser is never read only.</b> On {{ other ? "this site" : label }}, an agent with the browser can do all that you can there. You choose which agents get it.</span></p>
           <p class="say" :class="{ bad: err }" :role="err ? 'alert' : undefined">{{ err }}</p>
           <div class="act"><AnButton @click="emit('close')">Cancel</AnButton><AnButton kind="primary" type="submit" :disabled="!ready">Connect</AnButton></div>
@@ -267,7 +255,7 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
         <div v-else-if="step === 'start' || step === 'window'" key="start" class="step">
           <div class="mid">
             <template v-if="err && !busy"><span class="stc bad">Not signed in</span><p class="big" role="alert">{{ err }}</p></template>
-            <template v-else-if="win.box && busy"><p class="wait" role="status"><Loading inline />The browser box starts.</p><p>The first box makes its image first: that takes some minutes. You can close this. The row of {{ label }} shows it.</p></template>
+            <template v-else-if="win.box && busy"><p class="wait" role="status"><Loading inline />Chrome starts.</p><p class="late">The first time, agentnet gets Google Chrome for Linux (about 150 MB, from dl.google.com): that takes some minutes. You can close this. The row of {{ label }} shows it.</p></template>
             <p v-else class="wait" role="status"><Loading inline />{{ step === "window" || withWeb ? "Opening the window…" : `Asking ${label} for its sign-in page…` }}</p>
           </div>
           <div class="act"><AnButton @click="emit('close')">Close</AnButton><AnButton v-if="err && !busy" kind="primary" data-first @click="win.browser ? again() : start()">Try again</AnButton></div>
@@ -309,6 +297,8 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
 </template>
 
 <style scoped>
+/* a normal start takes a second: the words about the first time come only when it takes longer */
+.late{opacity:0;animation:late .2s ease 2.5s forwards}@keyframes late{to{opacity:1}}
 .head{--an-r:var(--an-radius-sheet);--an-inset:20px;display:flex;align-items:center;gap:10px;flex:none;min-height:32px}
 .head :deep(.letter){border-radius:var(--an-r-in)}
 .head h2{flex:1;min-width:0;overflow-wrap:anywhere}

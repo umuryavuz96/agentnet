@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, rowSignIns, sentence, whereItems, windowLook } from "./connections";
+import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, rowSignIns, sentence, windowLook } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
@@ -100,11 +100,6 @@ test("the first account of a service in a shared browser other than main is one 
   expect(connectionFor("mail-work", "mail", [br("mail-work", { label: "Work" })])).toBe("mail-work");
   expect(accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", state: "refused", ended: 2 }) })).toEqual([]); // shared like main
   expect(browserStatusOf(rows[0]!, () => "")).toMatchObject({ note: "In agentnet's browser." });
-});
-
-test("where to sign in: in this page is first on every computer", () => {
-  expect(whereItems(true, "studio")).toEqual([["box", "In this page"], ["window", "In a window on this computer"]]);
-  expect(whereItems(false, "studio")).toEqual([["box", "In this page"], ["window", "In a window on studio"]]);
 });
 
 test("a sign-in in the page says where it shows, not a window", () => {
