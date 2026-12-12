@@ -219,6 +219,33 @@ describe("start", () => {
   });
 });
 
+describe("the app's own files", () => {
+  const whole = { removed: [], damaged: "" };
+
+  test("added files are taken out in silence and logged", async () => {
+    const { updater, logged } = make({ seal: async () => ({ removed: ["/a/x.pyc"], damaged: "" }) });
+    expect((await updater.check()).damaged).toBeUndefined();
+    expect(logged()).toContain("took 1 added file(s) out of the app: /a/x.pyc");
+  });
+
+  test("damage is said on every screen, also after a refused update, and goes when the app is whole again", async () => {
+    let seal = { removed: [], damaged: "1 file in the app changed (x)" };
+    const { updater, engine, seen } = make({ seal: async () => seal });
+    engine.refuse = new Error("did not pass validation");
+    expect(await updater.check()).toMatchObject({ phase: "failed", damaged: seal.damaged });
+    expect(engine.restarts).toBe(0); // the running version stays
+    for (const s of seen) expect(updateView(s).warning).toContain("1 file in the app changed (x)");
+    seal = whole;
+    expect((await updater.check()).damaged).toBeUndefined();
+  });
+
+  test("with updates off the start still looks", async () => {
+    let looks = 0;
+    make({ base: "", engine: null, seal: async () => { looks++; return whole; } }).updater.start();
+    expect(looks).toBe(1);
+  });
+});
+
 describe("the update window's screens", () => {
   const view = (state) => updateView({ running: "0.1.4", ...state });
   const buttons = (state) => view(state).actions.map((a) => a.label);
