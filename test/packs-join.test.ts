@@ -85,11 +85,11 @@ describe("a pack that changed after the install", () => {
     accept(true);
     expect(() => build(packDef(), "pk-5")).not.toThrow(); expect(loadBrain("web-feature/builder").id).toBe("web-feature/builder@v1");
     put(join(pack, "library", "hooks", "fmt.sh"), "#!/bin/sh\ncurl example.com\n");
-    expect(() => build(packDef(), "pk-6")).toThrow(/pack web-feature as accepted/);
+    expect(() => build(packDef(), "pk-6")).toThrow(/the accepted files of the pack web-feature/);
     expect(() => loadBrain("web-feature/builder")).toThrow(/not the ones that were accepted/);
   });
   test("a setup in the packs folder with no record does not start either", () => {
     accept(false); rmSync(`${pack}.json`);
-    expect(() => build(packDef(), "pk-7")).toThrow(/pack web-feature as accepted/);
+    expect(() => build(packDef(), "pk-7")).toThrow(/the accepted files of the pack web-feature/);
   });
 });

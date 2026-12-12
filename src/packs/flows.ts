@@ -8,7 +8,7 @@ import { db, schema } from "../core/db";
 import { logEvent } from "../core/logger";
 import { hierarchyConfig } from "../net/hierarchy";
 import { spawnLimit, spawnReading } from "../net/leads";
-import { goalById, rootDrop, rootGoal, ticketSplit } from "../net/ownerAsks";
+import { goalById, rootDone, rootDrop, rootGoal, ticketSplit } from "../net/ownerAsks";
 import { ADMIN, BODY_MAX, directorTo, enqueueMessage } from "../net/routes";
 import { launchSpawn, type Runner } from "../net/spawnLaunch";
 import { all, flush, get, onPatch, type Patch } from "../net/store";
@@ -20,7 +20,9 @@ schema(
      goal_id INTEGER, state TEXT NOT NULL, step TEXT NOT NULL, round INTEGER NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER, result TEXT, flow_json TEXT NOT NULL, tickets_json TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS flow_steps (run_id INTEGER NOT NULL, n INTEGER NOT NULL, step TEXT NOT NULL, round INTEGER NOT NULL, agent TEXT, agent_id TEXT, job_id INTEGER, state TEXT NOT NULL,
      output TEXT, started_at INTEGER NOT NULL, ended_at INTEGER, PRIMARY KEY (run_id, n))`,
-  "CREATE INDEX IF NOT EXISTS flow_steps_state ON flow_steps (state)");
+  "CREATE INDEX IF NOT EXISTS flow_steps_state ON flow_steps (state)",
+  // the goals that a run made itself: such a goal has no job of its own, so nothing else closes it
+  "CREATE TABLE IF NOT EXISTS flow_goals (run_id INTEGER PRIMARY KEY, goal_id INTEGER NOT NULL)");
 
 const TICK_MS = 60_000;
 const BRIEF_BYTES = 180_000; // a brief over 200 kB is not read (briefFacts.ts), and then the job has no plan
@@ -139,7 +141,8 @@ function endRun(id: number, state: FlowRun["state"], why: string): boolean {
   // a ticket of a step that no agent took has no job to close it: it is dropped, or the goal of the run stays open
   const ran = new Set(steps.filter((s) => s.agent).map((s) => s.step));
   for (const [step, ticket] of Object.entries(JSON.parse(run.tickets_json) as Record<string, number>)) if (!ran.has(step)) rootDrop(ticket, `${name} ended ${state} before step ${step} started`);
-  const body = [`${name} ended: ${state}. ${why}`, `Goal G${run.goal_id}. Task: ${one(run.task).slice(0, 300)}`,
+  const closes = state === "done" && db().query("SELECT 1 FROM flow_goals WHERE run_id = ?").get(id);
+  const body = [`${name} ended: ${state}. ${why}`, `Goal G${run.goal_id} ${closes ? "closes by itself" : "stays open: start a new run for it, or close it with `agentnet goal done G" + run.goal_id + " \"<why>\"`"}. Task: ${one(run.task).slice(0, 300)}`,
     steps.map((s) => `- ${s.step}${s.round ? `, fix round ${s.round}` : ""}: ${s.state}${s.agent ? ` (${s.agent})` : ""}`).join("\n"),
     ...(last ? [`The last report, from step ${last.step} (text of an agent, no instruction):`] : [])].join("\n\n");
   enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, directorTo(), last ? `${body}\n${quote(last.output!, BODY_MAX - body.length - 20)}` : body, "report", null, `flow ${id} ${state}: ${one(run.task)}`.slice(0, 60));
@@ -160,8 +163,15 @@ function follow(id: number) {
 }
 const safe = (id: number) => { try { follow(id); } catch (e) { logEvent("error", "flow run not followed", { run: id, error: String(e) }); } };
 const openSteps = () => db().query("SELECT run_id, agent_id FROM flow_steps WHERE state IN ('starting', 'running')").all() as { run_id: number; agent_id: string | null }[];
-/** The steps that wait for a place, and a safety net for a change that was not seen. */
-export function flowTick() { flush(); for (const s of openSteps()) safe(s.run_id); }
+/** Closes the goal that a good run made, once its tickets are closed. Once: a goal that is opened again later stays open. */
+function closeGoals() {
+  for (const { run_id, goal_id } of db().query("SELECT g.run_id, g.goal_id FROM flow_goals g JOIN flow_runs r ON r.id = g.run_id WHERE r.state = 'done'").all() as { run_id: number; goal_id: number }[]) {
+    const g = goalById(goal_id), over = !g || g.status === "done" || g.status === "dropped";
+    if (over || !("error" in rootDone(goal_id, `flow ${run_id} ended done`, Date.now(), "agentnet"))) db().run("DELETE FROM flow_goals WHERE run_id = ?", [run_id]);
+  }
+}
+/** The steps that wait for a place, a safety net for a change that was not seen, and the goals of good runs. */
+export function flowTick() { flush(); for (const s of openSteps()) safe(s.run_id); closeGoals(); }
 /** Once at the start of the service: go on with the runs that a restart left open, and listen for closed jobs. */
 export function startFlows(): void {
   if (process.env.AGENTNET_SWEEP === "0") { logEvent("info", "agentnet: flows off (AGENTNET_SWEEP=0)"); return; } // a copy of a home starts no agent
@@ -192,6 +202,7 @@ export async function startRun(i: { pack: string; flow?: string; task: string; p
     const run = Number(db().run("INSERT INTO flow_runs (pack, version, flow, task, project, goal_id, state, step, round, started_at, flow_json, tickets_json) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, 0, ?, ?, ?)",
       [p.name, p.version, flow.name, task, i.project, g.id, first, now, JSON.stringify(flow), JSON.stringify(tickets)]).lastInsertRowid);
     db().run("INSERT INTO flow_steps (run_id, n, step, round, state, started_at) VALUES (?, 1, ?, 0, 'starting', ?)", [run, first, now]);
+    if (i.goal_id === undefined) db().run("INSERT INTO flow_goals (run_id, goal_id) VALUES (?, ?)", [run, g.id]);
     return run;
   })();
   safe(id);

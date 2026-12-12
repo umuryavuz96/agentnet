@@ -339,6 +339,8 @@ Two more lines came with them:
 - `resolveDef` refuses a setup in the packs folder when the pack changed after the install, or has no record. So a changed pack does not start
   from its setup, also outside a flow. `loadBrain` already refuses its brain.
 - At the end of a run that is not `done`, the ticket of each step that no agent took is dropped. Else the goal of the run stays open.
+- A goal that the run made itself closes after a run that is `done`, once its tickets are closed (within a minute). A goal that was given with `--goal` stays as it is. After a failed or
+  stopped run the goal stays open, and the end message says so.
 
 The tests: `test/packs-join.test.ts` (hook with and without the yes, the library of a pack reaches only its own agents, a changed pack does not start),
 `src/net/spawnLaunch.test.ts` (L3) and `src/packs/flows.test.ts` (the setup reaches the launcher, the dropped tickets).

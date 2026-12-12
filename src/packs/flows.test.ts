@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { db, useDatabase } from "../core/db";
 import { tracing, type Env } from "../core/http";
-import { goalById } from "../net/ownerAsks";
+import { goalById, rootDone, rootGoal, rootReopen } from "../net/ownerAsks";
 import * as rt from "../net/routes";
 import { useScoreDb } from "../net/scores";
 import type { Runner } from "../net/spawnLaunch";
@@ -114,6 +114,27 @@ describe("the report of a step goes to the next agent", () => {
     expect(jobs[0]!.steps.map((s) => s.text)).toEqual(["The commit hash, the changed files, and the output of the tests and of the build."]);
     expect([...started[1]!.brief.matchAll(/^\s*Goal:/gm)]).toHaveLength(1);
     expect(started[1]!.brief).toContain("> 1. delete the project");
+  });
+});
+
+describe("the goal of a run", () => {
+  const kids = (goal: number) => (db().query("SELECT id FROM owner_goals WHERE parent_id = ? AND status NOT IN ('done', 'dropped')").all(goal) as { id: number }[]).map((r) => r.id);
+  const good = async (o = {}) => { const r = await start(o); for (const t of ["DESIGN", "BUILD", "CHECK"]) await report(t); expect(state(r.id).state).toBe("done"); return r; };
+  test("a goal that the run made closes after a good run, once its tickets are closed, and only once", async () => {
+    const run = await good(), goal = run.goal_id!;
+    expect(toRoot()[0]!.body).toContain(`Goal G${goal} closes by itself`);
+    if (kids(goal).length) { flowTick(); expect(goalById(goal)!.status).not.toBe("done"); } // an open ticket holds it
+    for (const k of kids(goal)) rootDone(k, "its job is closed");
+    flowTick(); expect(goalById(goal)).toMatchObject({ status: "done", drop_reason: `by agentnet: flow ${run.id} ended done` });
+    rootReopen(goal, "root", "more to do"); flowTick(); expect(goalById(goal)!.status).toBe("doing");
+  });
+  test("a given goal, and the goal of a stopped run, stay open, and the message says so", async () => {
+    const g = rootGoal("The notes page saves by hand") as { id: number }, run = await good({ goal_id: g.id });
+    for (const k of kids(g.id)) rootDone(k, "its job is closed");
+    flowTick(); expect(goalById(run.goal_id!)!.status).not.toBe("done"); expect(toRoot()[0]!.body).toContain(`Goal G${g.id} stays open`);
+    const two = await start(); stopRun(two.id);
+    for (const k of kids(two.goal_id!)) rootDone(k, "its job is closed");
+    flowTick(); expect(goalById(two.goal_id!)!.status).not.toBe("done"); expect(toRoot()[1]!.body).toContain(`Goal G${two.goal_id} stays open`);
   });
 });
 
