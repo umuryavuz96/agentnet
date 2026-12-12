@@ -649,6 +649,15 @@ async function main(): Promise<number> {
     case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
       const { spawnSettings } = await import("./net/channelPlugins");
       const j = spawnSettings(undefined, !rest.includes("--no-thinking"));
+      if (rest.includes("--lean")) { // --lean --project DIR [--skills a,b] [--plugins a,b] [--mcp a,b --mcp-file F]: everything not named is off (net/lean.ts)
+        const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
+        const { leanMcp, leanSettings } = await import("./net/lean"), project = val("--project") || process.cwd();
+        try {
+          console.log(JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }));
+          if (val("--mcp-file")) writeFileSync(val("--mcp-file"), JSON.stringify(leanMcp(project, list("--mcp"))), { mode: 0o600 }); // 0600: a definition can hold a key
+        } catch (e) { console.error(`agentnet: lean: ${(e as Error).message}`); return 1; }
+        return 0;
+      }
       if (j) console.log(j);
       return 0;
     }
