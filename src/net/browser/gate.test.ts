@@ -4,7 +4,8 @@
 // with no Playwright MCP: set PLAYWRIGHT_MCP to its cli.js (`npm i @playwright/mcp` in a folder of your own) to run it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createSocket } from "node:dgram";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -62,6 +63,16 @@ const udp = createSocket("udp4"), udpGot: number[] = []; udp.on("message", (m) =
 const tcp = createServer((c) => { tcpGot++; c.destroy(); }); let tcpGot = 0;
 const fakeDns: Record<string, string[]> = { "me.test": ["127.0.0.1"], "home.test": ["192.168.1.20"] };
 
+// ---- an https page on no list of the browser (root msg 18937): a self-signed certificate made for this test, and the Chrome flag above ----
+const tlsDir = mkdtempSync(join(tmpdir(), "an-tls-"));
+execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(tlsDir, "key.pem"), "-out", join(tlsDir, "cert.pem"), "-days", "1", "-subj", "/CN=amzn.test",
+  "-addext", "subjectAltName=DNS:amzn.test,IP:127.0.0.1"], { stdio: "ignore" });
+const tlsSite = Bun.serve({ port: 0, hostname: "127.0.0.1", tls: { cert: readFileSync(join(tlsDir, "cert.pem")), key: readFileSync(join(tlsDir, "key.pem")) }, fetch(q) {
+  const u = new URL(q.url);
+  if (u.pathname === "/set") return new Response("<title>Open page</title>open", { headers: { "content-type": "text/html", "set-cookie": "ext=1; Path=/; Max-Age=600" } });
+  return new Response("<title>Open page</title>open", { headers: { "content-type": "text/html" } });
+} });
+
 // ---- agents and their grants ----
 let one = { id: "", token: "" }, two = { id: "", token: "" }, none = { id: "", token: "" };
 const pages: Record<string, string[]> = {};
@@ -108,8 +119,8 @@ beforeAll(async () => {
   const make = (name: string) => { const a = createAgent({ name, boss: "root", job: "t", goal: "g", by: "test" }); return { id: agentByToken(a.token)!.id, token: a.token }; };
   one = make("gate-one"); two = make("gate-two"); none = make("gate-none");
   pages[one.id] = ["shop.test"]; pages[two.id] = ["shop.test", "id.test", "localhost", "me.test", "home.test"];
-  w.configureWayOut({ resolve: async (host, port) => (/\.test$/.test(host) && !fakeDns[host] ? { host: "127.0.0.1", port: site.port! } : w.publicAddress(host, port, async (n) => { const a = fakeDns[n] ?? (n === "localhost" ? ["127.0.0.1"] : null); if (!a) throw new Error("no such host"); return a; })) });
-  unsafe = h.startArgs(() => ["--unsafely-treat-insecure-origin-as-secure=http://shop.test"]); // the service worker test needs a secure origin
+  w.configureWayOut({ resolve: async (host, port) => (/\.test$/.test(host) && !fakeDns[host] ? { host: "127.0.0.1", port: port === 443 ? tlsSite.port! : site.port! } : w.publicAddress(host, port, async (n) => { const a = fakeDns[n] ?? (n === "localhost" ? ["127.0.0.1"] : null); if (!a) throw new Error("no such host"); return a; })) });
+  unsafe = h.startArgs(() => ["--unsafely-treat-insecure-origin-as-secure=http://shop.test", "--ignore-certificate-errors"]); // the open https site has a self-signed certificate // the service worker test needs a secure origin
   h.configureBrowsers({ launcher }); // another test file can leave its own launcher
   rmSync(s.browsersDir(), { recursive: true, force: true });
   s.addBrowser({ name: "work" }); s.addBrowser({ name: "fake" });
@@ -264,9 +275,11 @@ test("a page on a host that no list names opens in the agent's cookie-less conte
   expect(sharedSession).toBeDefined(); // the assertions below always run
   {
     fake.jar = [{ name: "sid", domain: "www.amazon.nl", path: "/" }];
-    expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error?.message).toMatch(/shared profile holds a cookie/);
-    fake.jar = [];
+    // root msg 18937: a cookie of an off-list host is a left-over of an open page: it is deleted, then the page opens
+    const cut = fake.sent.length;
     expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error).toBeUndefined();
+    expect(fake.sent.slice(cut).some((x) => x.method === "Network.deleteCookies" && x.params.name === "sid")).toBe(true);
+    fake.jar = [];
   }
   c.close();
 });
@@ -426,6 +439,20 @@ test.skipIf(!chrome)("root msg 18933, real Chrome: a start tab on a granted page
   expect(c.events.filter((e) => ["Target.detachedFromTarget", "Inspector.targetCrashed", "Target.targetCrashed"].includes(e.method ?? "") && (e.sessionId === t0.sessionId || e.params?.targetId === t0.targetId))).toEqual([]);
   c.close();
 }, 30_000);
+
+test.skipIf(!chrome)("root msg 18937, real Chrome: a start tab on an open https page keeps its page when a second tab navigates to a granted page", async () => {
+  const c = await raw(one.token), t0 = await c.tab("about:blank");
+  await c.nav(t0.sessionId, "https://amzn.test/set");
+  for (let i = 0; i < 60 && (await c.js(t0.sessionId, "document.title")) !== "Open page"; i++) await Bun.sleep(250);
+  await Bun.sleep(500);
+  expect(await c.js(t0.sessionId, "document.title")).toBe("Open page");
+  const t1 = await c.tab("about:blank");
+  await c.nav(t1.sessionId, "http://shop.test/blank");
+  await Bun.sleep(800);
+  expect(await c.js(t0.sessionId, "document.title")).toBe("Open page"); // still alive
+  expect(c.events.filter((e) => ["Target.detachedFromTarget", "Inspector.targetCrashed", "Target.targetCrashed"].includes(e.method ?? "") && (e.sessionId === t0.sessionId || e.params?.targetId === t0.targetId))).toEqual([]);
+  c.close();
+}, 40_000);
 
 test.skipIf(!chrome)("a call that is not on the list is refused, also one that Chrome adds later, at the root and in a tab", async () => {
   const c = await raw(one.token), t = await c.tab("http://shop.test/blank");
