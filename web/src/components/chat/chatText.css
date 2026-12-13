@@ -127,7 +127,7 @@ button.agc:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .cx-callout.cx-warn{--t:var(--pend);--tt:var(--cx-tt-warn)}
 .cx-callout.cx-bad{--t:var(--bad);--tt:var(--cx-tt-bad)}
 .cx-callout.cx-note{--t:var(--cx-info);--tt:var(--cx-tt-note)}
-.cx-callout .cx-tile{position:relative;display:grid;place-items:center;width:30px;height:30px;border-radius:9px;color:var(--t);background:color-mix(in srgb,var(--t) 14%,var(--panel));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 38%,transparent)}
+.cx-callout .cx-tile{position:relative;display:grid;place-items:center;width:30px;height:30px;border-radius:7px;color:var(--t);background:color-mix(in srgb,var(--t) 14%,var(--panel));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 38%,transparent)}
 .cx-callout .cx-cbody{position:relative;min-width:0;font-size:15px}
 .cx-callout .cx-cbody > :not(.cx-ctitle){font-size:14px}
 .cx-callout .cx-ctitle{display:block;font-weight:600;color:var(--tt,var(--ink))}

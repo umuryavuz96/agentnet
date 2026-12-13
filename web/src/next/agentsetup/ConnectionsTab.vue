@@ -4,13 +4,16 @@
 // off what its identity gives. First the lists that hold something, then the ideas of the discovery window (IdeasPick.vue: the
 // services of a use or a starter set, given at once), then the empty lists. With nothing at all, the ideas come first.
 // The order follows what is saved, not the draft, so a card never jumps while the owner adds to it.
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Seg from "../ui/Seg.vue";
 import Switch from "../ui/Switch.vue";
 import SetupList from "./SetupList.vue";
 import AddFrom from "./AddFrom.vue";
 import IdeasPick from "./IdeasPick.vue";
+import RowLogo from "../pagekit/RowLogo.vue";
+import { catalogOf, loadCatalog } from "../pagekit/catalogStore";
+import { conn, loadConnections } from "../pagekit/connectionsStore";
 import { addTo, connOrder, connRowsOf, dropGrant, fromWord, grantWord, plusHas, removeFrom, rowsOf, setGrant, setOn, type ConnRow, type Draft, type Grant, type Level, type Library, type SetupView } from "../pagekit/standing";
 
 const p = defineProps<{ level: Level; view: SetupView; draft: Draft; lib: Library; errs: Record<string, string>; readonly: boolean }>();
@@ -26,6 +29,8 @@ const canOff = computed(() => p.level === "agent" && !p.readonly);
 function kind(r: ConnRow, k: Kind) { setGrant(p.draft, r.name, k === "chosen" ? (Array.isArray(r.grant) ? r.grant : []) : k); }
 function tools(r: ConnRow, text: string) { setGrant(p.draft, r.name, text.split(/[\s,]+/).filter(Boolean)); }
 const have = computed(() => conns.value.map((r) => r.name));
+// the rows' logos: which service each connection is (the connections list) and the list's cards; read once if no page read them yet
+onMounted(() => { if (!conn.loaded) void loadConnections(); if (!catalogOf("services").view) void loadCatalog("services"); });
 </script>
 
 <template>
@@ -37,7 +42,7 @@ const have = computed(() => conns.value.map((r) => r.name));
         <p class="as-sub">What the agent may do in each service: read only, all of it, or the tools you choose.</p>
         <div v-if="conns.length" class="as-rows">
           <div v-for="r in conns" :key="r.name" class="as-row cr" :class="{ off: !r.on }">
-            <span class="tx"><span class="nm" :title="r.name">{{ r.label }}</span><span v-if="r.about" class="ab" :title="r.about">{{ r.about }}</span></span>
+            <RowLogo :name="r.name" :label="r.label" /><span class="tx"><span class="nm" :title="r.name">{{ r.label }}</span><span v-if="r.about" class="ab" :title="r.about">{{ r.about }}</span></span>
             <span v-if="r.added" class="as-tag new">New</span>
             <span class="as-tag" :class="{ own: r.mine || r.set }">{{ r.set && !r.mine ? "its own rights" : fromWord(r.from, level) }}</span>
             <span v-if="readonly || !r.on" class="as-tag">{{ grantWord(r.grant) }}</span>
@@ -49,13 +54,13 @@ const have = computed(() => conns.value.map((r) => r.name));
           </div>
         </div>
         <p v-else class="as-none">No service. Add one that you connected on the Connections page.</p>
-        <AddFrom v-if="!readonly" :lib="lib.connections" :have="have" placeholder="Add a service you connected" label="Add a service" @add="setGrant(draft, $event, 'read')" />
+        <AddFrom v-if="!readonly" :lib="lib.connections" :have="have" placeholder="Add a service you connected" label="Add a service" logos @add="setGrant(draft, $event, 'read')" />
         <p v-if="errs.connections" class="as-bad" role="alert">{{ errs.connections }}</p>
       </section>
       <SetupList v-else-if="k === 'browser'" title="Browser accounts" :level="level" :rows="browser" :lib="lib.browser" noun="browser account" :can-off="canOff" :readonly="readonly" :err="errs.browser"
         empty="No browser account. Sign in to one in a browser on the Connections page, then add it here."
         @add="addTo(draft, 'browser', $event)" @remove="removeFrom(draft, 'browser', $event)" @on="(n, on) => setOn(draft, 'browser', n, on)" />
-      <SetupList v-else title="Programs on this computer" :level="level" :rows="servers" :lib="lib.servers" noun="program" :can-off="canOff" :readonly="readonly" :err="errs.servers"
+      <SetupList v-else title="Programs on this computer" :level="level" :rows="servers" :lib="lib.servers" noun="program" logos :can-off="canOff" :readonly="readonly" :err="errs.servers"
         empty="No program. A program is a tool server that runs on this computer."
         @add="addTo(draft, 'servers', $event)" @remove="removeFrom(draft, 'servers', $event)" @on="(n, on) => setOn(draft, 'servers', n, on)" />
     </template>
