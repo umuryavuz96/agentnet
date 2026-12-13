@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, rowSignIns, sentence, windowLook } from "./connections";
+import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, rowSignIns, sentence, statusOf, windowLook } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
@@ -119,4 +119,12 @@ test("the first account of a service in a shared browser other than main is one 
 test("a sign-in in the page says where it shows, not a window", () => {
   const rows = accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", picture: true }) });
   expect(browserStatusOf(rows[0]!, () => "studio")).toMatchObject({ word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
+});
+
+test("a service that takes an API key says key, not sign-in, in its status", () => {
+  const c = { state: "new" as const, reason: null, tools: null, rights: "read" as const };
+  expect(statusOf(c)).toMatchObject({ word: "Not signed in", note: "Agents can use it after you sign in." });
+  expect(statusOf(c, "key")).toMatchObject({ word: "No key yet", note: "Agents can use it after you enter its API key.", signIn: true });
+  expect(statusOf({ ...c, state: "needs-sign-in" }, "key")).toMatchObject({ word: "Needs you", note: "Enter the API key again." });
+  expect(statusOf({ ...c, state: "needs-sign-in", reason: "the service refused the API key" }, "key").note).toBe("The service refused the API key.");
 });

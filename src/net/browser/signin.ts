@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { logEvent } from "../../core/logger";
 import { signInEnd, startSignIn } from "../connections/oauth";
 import { browserService, getConnection, onConnection } from "../connections/store";
-import { publicAddress } from "../linkMeta";
+import { siteRule } from "../publicHost";
+export { siteRule };
 import { holderOf, startChrome } from "./holder";
 import { addBrowser, browsersDir, getBrowser, mustBrowser, profileDir, quietFolder, updateBrowser } from "./store";
 import { hostIn } from "./wayout";
@@ -66,16 +67,6 @@ export function matches(pattern: string, url: string): boolean {
 }
 const atCheck = (entry: BrowserEntry, url: string) => { const c = new URL(entry.check), u = new URL(url); return u.origin === c.origin && u.pathname.startsWith(c.pathname); };
 
-/** An address that the owner typed: https, no user name, not this computer or the home network. null when it is fine, else why not. */
-export function siteRule(u: URL): string | null {
-  if (u.protocol !== "https:") return "the address must start with https://";
-  if (u.username || u.password) return "the address must not hold a user name or a password";
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  const ip = /^[\d.]+$/.test(host) || host.includes(":");
-  if (ip ? !publicAddress(host) : !host.includes(".") || /\.(?:local|localhost|localdomain|home|lan|internal|intranet|corp|arpa|test|invalid)$/.test(host))
-    return "the address must be a site on the internet, not this computer or the home network";
-  return null;
-}
 
 // ---- configuration ------------------------------------------------------------------------------------------------------------
 

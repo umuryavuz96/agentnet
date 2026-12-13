@@ -1,12 +1,16 @@
 <script setup lang="ts">
 // Brains (design file "Brains"): the fixed agent inventory every spawn starts from (brains dir, index.json maps roles to
 // brains), one row each with its average grade and spawn count; the picked brain's detail in the pane at the right (a half
-// sheet on a phone). Read only apart from "Add from Catalog". Data: GET v1/panel/brains; figures: next/pagekit/brains.ts.
+// sheet on a phone). Read only apart from "Add from Catalog", which opens the discovery page of the public catalog's identities
+// (#/brains?add=identities, docs/api.md "Public catalog"). Data: GET v1/panel/brains; figures: next/pagekit/brains.ts.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import { route, toHash } from "../router";
-import BrainImport from "../components/BrainImport.vue";
+import Discover from "../next/pagekit/Discover.vue";
+import IdentityDetail from "../next/pagekit/IdentityDetail.vue";
+import type { Card } from "../next/pagekit/discover";
+import { catalogOf, loadCatalog } from "../next/pagekit/catalogStore";
 import { baseName, brainGroups, changeHead, changes, grade, gradeNote, homePath, sentence, shortDate, SOURCE_LABEL, totalSpawns, version, type BrainsData, type Proposal } from "../next/pagekit/brains";
 import { listKeys } from "../next/pagekit/listKeys";
 import { vMore } from "../next/pagekit/more";
@@ -49,7 +53,15 @@ const det = ref<HTMLElement | null>(null), unfolded = ref<number | null>(null);
 watch(() => shownRow.value?.key, () => { unfolded.value = null; void nextTick(() => det.value?.scrollTo({ top: 0 })); });
 
 const plural = (n: number, w: string) => `${w}${n === 1 ? "" : "s"}`;
-const adding = ref(false);
+const adding = computed(() => route.value.query.add === "identities");
+const catalog = catalogOf("identities");
+watch(adding, (a) => { if (a) void loadCatalog("identities"); }, { immediate: true });
+let fromList = false;
+function discover() { fromList = true; location.hash = toHash({ page: "brains", query: { add: "identities" } }); }
+function backToList() { if (fromList) { fromList = false; history.back(); } else location.replace(toHash({ page: "brains", query: {} })); }
+const idCards = computed<Card[]>(() => (catalog.view?.items ?? []).map((c) => ({ id: c.id, label: c.label, about: c.about, category: c.category, words: c.words, maker: c.author || undefined, group: "list" })));
+const chosenId = ref<string | null>(null);
+const chosen = computed(() => catalog.view?.items.find((c) => c.id === chosenId.value) ?? null);
 /** Add a brain to a location by hand, or remove one. Stored in agentnet's data, never in the repo. */
 const addTo = ref<string | null>(null), nf = ref({ name: "", description: "", text: "" }), locErr = ref("");
 async function addHere(path: string) {
@@ -61,19 +73,26 @@ async function removeHere(path: string, name: string) {
   try { await api("v1/panel/brains/location/remove", { body: { path, name } }); pick(null); await load(); } catch (e) { locErr.value = (e as Error).message; }
 }
 async function added(name: string) {
-  adding.value = false; await load(); pick(name);
+  chosenId.value = null; fromList = false; await load(); pick(name);
   await nextTick(); document.querySelector(".bp .sx-r.cur")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 </script>
 
 <template>
-  <div class="sx bp">
+  <Discover v-if="adding" title="Add an identity" back="Back to Brains" placeholder="Search identities by name, use or author" :cards="idCards" :categories="catalog.view?.categories ?? []"
+    :view="catalog.view" :loading="catalog.loading" :refreshing="catalog.refreshing" :err="catalog.err" top-label="Yours" list-label="All identities" :picked="chosenId"
+    @back="backToList" @refresh="loadCatalog('identities', true)" @choose="(c) => (chosenId = c.id)">
+    <template #mark="{ card }"><Icon name="brain" :size="18" /></template>
+    <template #none="{ q }"><p>No identity matches "{{ q }}".</p></template>
+    <template #detail><IdentityDetail :card="chosen" :taken="brains.map((b) => b.name)" @added="added" /></template>
+  </Discover>
+  <div v-else class="sx bp">
     <div class="sx-top">
       <h1>Brains</h1>
       <span v-if="brains.length" class="sum"><b>{{ brains.length }}</b> {{ plural(brains.length, "brain") }} · <b>{{ total }}</b> {{ plural(total, "spawn") }}</span>
       <div class="acts">
         <button type="button" class="sx-b" :disabled="scanning" @click="scan"><Icon name="refresh-cw" :size="14" />Scan again</button>
-        <button v-if="brains.length" type="button" class="sx-b pri" aria-haspopup="dialog" @click="adding = true"><Icon name="plus" :size="14" />Add from Catalog…</button>
+        <button v-if="brains.length" type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Add from Catalog</button>
       </div>
     </div>
 
@@ -168,7 +187,6 @@ async function added(name: string) {
     <p v-if="brains.length" class="sx-foot">
       <span>Every spawn starts from one brain: the one named with <code>--brain</code>, else the role's brain from <code>index.json</code>, else the role's last word, else <b>{{ data?.default ?? "the default" }}</b>. A repo or folder can have its own list: a spawn there checks the nearest list first and uses a brain of it that fits, else a default. A location brain is never used in another location. Default brains of the same name come from Yours (<code>{{ homePath(data!.dir) }}</code>) before Shipped.</span>
     </p>
-    <BrainImport :open="adding" :taken="brains.map((b) => b.name)" @close="adding = false" @added="added" />
   </div>
 </template>
 

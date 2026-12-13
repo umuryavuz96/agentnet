@@ -17,6 +17,7 @@ import { accountRoutes } from "./net/accounts";
 import { gatewayRoute } from "./net/connections/gateway";
 import { callbackRoute, startConnectionCheck } from "./net/connections/oauth";
 import { connectionRoutes } from "./net/connections/routes";
+import { catalogRoutes } from "./net/catalog/routes";
 import { browserRoutes } from "./net/browser/routes";
 import { joinRoutes } from "./net/browser/joinRoutes";
 import { browserGate, type BrowserGate } from "./net/browser/gate";
@@ -103,7 +104,7 @@ export function buildApp(): Hono<Env> {
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
-  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); browserRoutes(api); joinRoutes(api); pairPanelRoutes(api);
+  loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); catalogRoutes(api); browserRoutes(api); joinRoutes(api); pairPanelRoutes(api);
   agentnetRoutes(api);
   app.route("/api/v1", api);
   loginPageRoute(app);

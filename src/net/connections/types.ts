@@ -1,6 +1,7 @@
 // Connections: the owner signs in once per service, agents use it. The types that the store, the sign-in (oauth.ts), the agents'
 // address (gateway.ts) and the page share. Nothing here that leaves the server holds a secret, except `Secret`, which only oauth.ts reads.
 import type { BrowserEntry } from "../browser/types";
+import type { KeyUse, ServiceAuth } from "../catalog/types";
 
 /** `new`: added, never signed in. `ready`: signed in. `needs-sign-in`: the service refused the sign-in, only the owner can repair it.
  *  `error`: the service answers wrongly; `reason` says what. A network fault changes no state.
@@ -23,7 +24,18 @@ export interface Service {
   clientHelp?: string;
   /** the agents' browser: the sign-in window's first page, the check page, the sites (src/net/browser/types.ts BrowserEntry) */
   browser?: BrowserEntry;
+  /** how it signs in; an own entry signs in with oauth. `none`: connected at once. `key`: the owner pastes an API key (POST .../key) */
+  auth?: ServiceAuth;
+  /** for `key`: where the owner makes it and how it is sent */
+  key?: KeyUse;
+  /** `own`: library/servers.json; `catalog`: the public catalog, or the copy of a connection (docs/api.md "Public catalog") */
+  from: "own" | "catalog";
+  /** the card of the public catalog */
+  about?: string; category?: string; maker?: string; logo?: boolean; color?: string;
 }
+/** What a connection to a service of the public catalog keeps of it. The sign-in, the tokens and the calls use this copy, so a later
+ *  change in the catalog never moves the connection. */
+export interface ServiceCopy { label: string; url: string; auth: ServiceAuth; scopes?: Service["scopes"]; clientHelp?: string; key?: KeyUse }
 
 /** A service as the page lists it: a `Service`, or an entry with only a `browser` field and no API (`url` null). */
 export interface ServiceView extends Omit<Service, "url"> { url: string | null }
@@ -37,6 +49,8 @@ export interface Connection {
   tools: Tool[];
   /** epoch ms */
   added: number;
+  /** the service as it was in the public catalog when the owner connected; absent for an own service, which is read as it is now */
+  copy?: ServiceCopy;
 }
 /** How a sign-in ended. `reason`: why it failed, our own text. */
 export interface SignInEnd { ok: boolean; reason: string | null }
@@ -46,7 +60,7 @@ export interface ConnectionView extends Connection { usedBy: { type: string; age
 
 export interface Client { id: string; secret?: string }
 /** secret.json. Only oauth.ts reads it, and it may add fields. */
-export interface Secret { client?: Client; tokens?: { access: string; refresh?: string; /** epoch ms */ expires?: number } }
+export interface Secret { client?: Client; /** the owner's API key of a service with auth `key` */ apiKey?: string; tokens?: { access: string; refresh?: string; /** epoch ms */ expires?: number } }
 
 /** Answer of a started sign-in: the service's page to open, or a request for the owner's client ID (send it with the next start).
  *  `returnTo`: the return address that the owner gives the service to make that client. */

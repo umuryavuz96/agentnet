@@ -7,7 +7,7 @@ import { bearer, problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { agentByToken } from "../routes";
 import { accessToken } from "./oauth";
-import { getConnection, services, updateConnection } from "./store";
+import { getConnection, readSecret, serviceFor, updateConnection } from "./store";
 import { ConnectionError, type Connection, type Grant, type Grants, type Tool } from "./types";
 
 type Msg = Record<string, unknown> & { params?: Record<string, unknown>; result?: Record<string, unknown> };
@@ -26,8 +26,25 @@ function change(name: string, p: Parameters<typeof updateConnection>[1]) { try {
 
 /** One request to the service with its own token. A refused token is refreshed once. Throws `Away`. */
 async function reach(name: string, token: typeof accessToken, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<Response> {
-  const c = getConnection(name), url = services().find((s) => s.id === c?.service)?.url;
+  const c = getConnection(name), service = c && serviceFor(c), url = service?.url;
   if (!c || !url) throw new Away(`${name} is not connected any more. Go on with other work.`);
+  if (service.auth === "none") { // a service that needs no sign-in gets no key, and never a redirect
+    const r = await fetch(url, { ...init, redirect: "manual", timeout: false } as RequestInit).catch(() => { throw silent(name); });
+    if (r.status !== 401 && (r.status < 300 || r.status > 399)) return r;
+    void r.body?.cancel().catch(() => {});
+    change(name, { state: "error", reason: "the service asks for a sign-in, but the list says that it needs none" });
+    throw silent(name);
+  }
+  if (service.auth === "key") { // the owner's API key, in the header that the list names; never a redirect, so it goes to this address only
+    const k = readSecret(name).apiKey, use = service.key ?? { header: "Authorization", prefix: "Bearer " };
+    if (!k) throw signedOut(name);
+    const r = await fetch(url, { ...init, headers: { ...init.headers, [use.header.toLowerCase()]: use.prefix + k }, redirect: "manual", timeout: false } as RequestInit).catch(() => { throw silent(name); });
+    if (r.status !== 401 && r.status !== 403 && (r.status < 300 || r.status > 399)) return r;
+    void r.body?.cancel().catch(() => {});
+    if (r.status < 400) { logEvent("warn", "connection redirected", { name, status: r.status }); throw silent(name); }
+    change(name, { state: "needs-sign-in", reason: "the service refused the API key" });
+    throw signedOut(name);
+  }
   if (c.state === "new" || c.state === "needs-sign-in") throw signedOut(name);
   const key = (refused?: string) => token(name, refused).catch(() => { throw silent(name); });
   let k = await key();

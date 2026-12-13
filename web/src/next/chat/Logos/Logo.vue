@@ -6,10 +6,11 @@ import { connectorName, logoKey } from "../toolText";
 import { brandOf } from "../../../../../plugin/hooks/providers";
 
 const FILES = import.meta.glob<string>("./*.svg", { query: "?url", import: "default", eager: true });
-const props = withDefaults(defineProps<{ server: string; size?: number }>(), { size: 18 });
+/** `src` and `color`: a logo that is not bundled, such as one of the public catalog (served by agentnet as a plain picture). */
+const props = withDefaults(defineProps<{ server: string; size?: number; src?: string | null; color?: string }>(), { size: 18, src: null, color: undefined });
 const key = computed(() => logoKey(props.server));
-const src = computed(() => FILES[`./connector-${key.value}.svg`] ?? null);
-const mask = computed(() => ({ maskImage: `url("${src.value}")`, WebkitMaskImage: `url("${src.value}")`, background: brandOf(key.value) ?? "var(--an-ink)" }));
+const src = computed(() => FILES[`./connector-${key.value}.svg`] ?? props.src ?? null);
+const mask = computed(() => ({ maskImage: `url("${src.value}")`, WebkitMaskImage: `url("${src.value}")`, background: brandOf(key.value) ?? props.color ?? "var(--an-ink)" }));
 </script>
 
 <template>

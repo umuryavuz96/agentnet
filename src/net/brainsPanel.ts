@@ -40,18 +40,25 @@ export function importBrain(catalogId: string, name: string, today = new Date().
   if (!NAME.test(name)) return { error: "name must be lowercase letters, digits and dashes (max 40)", status: 400 };
   const p = personaOf(catalogId);
   if (!p) return { error: `no persona ${catalogId} in the catalog`, status: 404 };
+  return writeBrain(name, p.entry.description || p.entry.name, p.body, catalogId, today);
+}
+
+/** Write a new brain file from a text (STANDARD.md layout, version 1). `from` names where the text came from. Never overwrites; commits
+ *  when the dir is a git repo. Also the public catalog's identities use it (catalog/routes.ts). */
+export function writeBrain(name: string, description: string, text: string, from: string, today = new Date().toISOString().slice(0, 10)): { name: string; file: string; committed: boolean } | { error: string; status: 400 | 404 | 409 } {
+  if (!NAME.test(name)) return { error: "name must be lowercase letters, digits and dashes (max 40)", status: 400 };
   const dir = brainsDir(), file = join(dir, `${name}.md`);
   if (!existsSync(dir)) return { error: `brains folder ${dir} does not exist`, status: 404 };
   if (existsSync(userBrainFile(name))) return { error: `a brain or note named ${name} already exists`, status: 409 }; // case-insensitive disks: DESIGN.md blocks "design" too
-  const body = p.body.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
-  const desc = (p.entry.description || p.entry.name).replace(/\s+/g, " ").trim().slice(0, 300);
+  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
+  const desc = description.replace(/\s+/g, " ").trim().slice(0, 300);
   const fm = ["---", `name: ${name}`, `description: ${q(desc)}`, "version: 1", "changelog:",
-    `  - {v: 1, date: ${today}, msg: null, change: ${q(`imported from ${catalogId}`)}}`, "reads: []", "skills: []", "---"].join("\n");
-  writeFileSync(file, `${fm}\n${body}\n`, { flag: "wx" });
+    `  - {v: 1, date: ${today}, msg: null, change: ${q(`imported from ${from}`)}}`, "reads: []", "skills: []", "---"].join("\n");
+  try { writeFileSync(file, `${fm}\n${body}\n`, { flag: "wx" }); } catch { return { error: `a brain or note named ${name} already exists`, status: 409 }; }
   let committed = false;
   if (existsSync(join(dir, ".git"))) {
     const git = (...a: string[]) => Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
-    committed = git("add", "--", `${name}.md`) && git("commit", "-q", "-m", `brain(${name}): v1 imported from ${catalogId} (agentnet Brains page)`, "--", `${name}.md`);
+    committed = git("add", "--", `${name}.md`) && git("commit", "-q", "-m", `brain(${name}): v1 imported from ${from} (agentnet Brains page)`, "--", `${name}.md`);
   }
   return { name, file, committed };
 }

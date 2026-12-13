@@ -13,7 +13,7 @@ import { PORT } from "../../core/config";
 import type { Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { readTools } from "./gateway";
-import { getConnection, listConnections, readSecret, services, tell, updateConnection, writeSecret } from "./store";
+import { getConnection, listConnections, readSecret, serviceFor, tell, updateConnection, writeSecret } from "./store";
 import { ConnectionError, type Connection, type Secret, type Service, type SignInEnd, type SignInStart } from "./types";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -57,7 +57,7 @@ const asOurs = (e: unknown, text: string) => ours(e) ?? new ConnectionError(text
 
 const must = (name: string): Connection => { const c = getConnection(name); if (!c) throw new ConnectionError(`no connection ${name}`, 404); return c; };
 const serviceOf = (c: Connection): Service => {
-  const s = services().find((x) => x.id === c.service);
+  const s = serviceFor(c);
   if (!s) throw new ConnectionError(`the service of ${c.name} is no longer in the list of services`, 422);
   return s;
 };
@@ -78,6 +78,8 @@ export const signInEnd = (name: string): SignInEnd | null => ended.get(name) ?? 
 /** Start a sign-in. It uses the client of the secret, else asks the service for one, else answers `needsClient`. */
 export async function startSignIn(name: string): Promise<SignInStart> {
   const c = must(name), service = serviceOf(c), { url } = service, own = stored(name).client, fetchFn = fetchFor(url);
+  if (service.auth === "none") throw new ConnectionError(`${service.label} needs no sign-in`, 422);
+  if (service.auth === "key") throw new ConnectionError(`${service.label} takes an API key, not a sign-in`, 422);
   assertSafe(url, url);
   try {
     // A service says in its 401 where its sign-in data is; without that, the package looks at the known places.

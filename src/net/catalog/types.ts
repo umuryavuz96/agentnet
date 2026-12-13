@@ -1,0 +1,37 @@
+// The public catalog (docs/api.md "Public catalog"): one list per kind at one address. The page imports these types.
+
+/** The kinds that agentnet reads. Teams come later as one more entry of KINDS (catalog.ts). */
+export type CatalogKind = "services" | "identities";
+export interface Category { id: string; label: string }
+
+/** How a service signs in. `key`: the owner pastes an API key once; the gateway sends it as `header: prefix + key`. */
+export type ServiceAuth = "oauth" | "oauth-client" | "key" | "none";
+/** For `key`: the maker's page where the owner makes a key, and how the key is sent. */
+export interface KeyUse { help?: string; header: string; prefix: string }
+/** One service of services.json, with only the fields of the contract that have the right form. */
+export interface ServiceCard {
+  id: string; label: string; about: string; category: string; maker: string; home?: string; url: string; auth: ServiceAuth;
+  clientHelp?: string; key?: KeyUse; scopes?: { read?: string[]; all?: string[] }; words: string[];
+  /** agentnet has its logo: GET /v1/panel/catalog/services/logos/<id>.svg */
+  logo: boolean; color?: string; checked?: string;
+}
+/** One identity of identities.json. Its text is at identities/<id>.md and must have this `sha256`. */
+export interface IdentityCard {
+  id: string; label: string; about: string; category: string; words: string[]; sha256: string; license: string; source: string; author: string; checked?: string;
+}
+export interface CardOf { services: ServiceCard; identities: IdentityCard }
+
+/** The answer of GET /v1/panel/catalog/{kind}. */
+export interface CatalogView<K extends CatalogKind = CatalogKind> {
+  kind: K; categories: Category[]; items: CardOf[K][];
+  /** the `updated` day of the list, as the list says it */
+  updated: string | null;
+  /** epoch ms of the copy, null without one */
+  fetched: number | null;
+  /** `network`: read now; `copy`: the copy on disk; `none`: no copy and no network */
+  source: "network" | "copy" | "none";
+  /** why the last read failed, our own words; null when it did not fail */
+  error: string | null;
+  /** how many entries were left out as bad */
+  dropped: number;
+}
