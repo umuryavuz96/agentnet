@@ -9,10 +9,11 @@ import Chip from "../../chat/Chip.vue";
 import FocusView from "../../chat/FocusView.vue";
 import { usePicFocus } from "../../chat/picFocus";
 import IndexRows from "./IndexRows.vue";
-import { goalKey, goals, loadGoal } from "../../../works/goals";
+import ProjectView from "./ProjectView.vue";
+import { goalKey, goals, levelOf, loadGoal, loadGoals } from "../../../works/goals";
 import { goalPanels, goalRevOf } from "../../../works/goalPanel";
 import { openWork } from "../../../works/panel";
-import { lastWord } from "../../../works/view";
+import { lastWord, stateTone } from "../../../works/view";
 
 const props = defineProps<{ goal: number; tab: string; label: string }>();
 const d = computed(() => goals.detail[props.goal] ?? null);
@@ -28,7 +29,13 @@ const pics = (fs: { kind: string; url?: string; name?: string; path?: string }[]
 const files = (fs: { kind: string; url?: string; name?: string; path?: string }[]) => fs.filter((f) => !(f.url && f.kind !== "file"));
 const short = (c: string) => c.slice(0, 8);
 const pct = (s: { done: number; total: number } | null) => (s && s.total ? Math.round((s.done / s.total) * 100) : 0);
-const tone = (st: string | null) => (st === "done" ? undefined : st === "failed" || st === "blocked" ? "red" : st ? "amber" : "grey");
+const tone = stateTone;
+// a project or an epic (works-projects, AGENT-1161): its own tiles (ProjectView), and the owner, decision, feature and design tiles
+// only when they hold something, as the mock shows them
+// the level comes from the goal list: the tiles wait for its first read, so a project or an epic never draws as a plain goal first
+if (goals.enabled === null) void loadGoals();
+const level = computed(() => { const by = new Map(goals.list.map((g) => [g.id, g])), g = by.get(props.goal); return g ? levelOf(g, by) : null; });
+const lean = computed(() => level.value === "project" || level.value === "epic");
 const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.status === "done").length);
 </script>
 
@@ -39,7 +46,7 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
       <p class="sk-big">The read failed. The list still works.</p>
       <div class="sk-acts"><button type="button" class="sk-bn go" @click="read">Try again<kbd>↩</kbd></button></div>
     </Tile>
-    <template v-else-if="!d || !p">
+    <template v-else-if="!d || !p || goals.enabled === null">
       <section class="sk-t" aria-busy="true" aria-label="Loading"><i class="sk-skl" /><i class="sk-skl" /><i class="sk-skl" /></section>
     </template>
     <template v-else-if="tab === 'status'">
@@ -67,17 +74,19 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
       </Tile>
     </template>
     <template v-else>
-      <Tile label="Goal" id="goal-about">
+      <ProjectView v-if="level === 'project'" :goal="goal" level="project" :head="p.head" :title="d.goal.title" :text="d.goal.description || d.goal.text" />
+      <Tile v-else label="Goal" id="goal-about">
         <b class="gv-ti">{{ d.goal.title }}</b>
         <p v-if="d.goal.description" class="gv-tx">{{ d.goal.description }}</p>
         <p v-else class="sk-nil">No description yet.</p>
         <span class="sk-nm"><span class="sk-st" :data-tone="tone(p.head.status)"><i aria-hidden="true" />{{ p.head.status }}</span><span>{{ lastWord(p.head.updated_at) }}</span><span v-if="p.head.tracked != null">work W{{ p.head.tracked }}</span></span>
-        <button v-if="p.head.parent" type="button" class="gv-rl" @click="openWork(goalKey(p.head.parent.id), { deeper: true })"><span class="mono">Ticket of G{{ p.head.parent.id }}</span><b>{{ p.head.parent.title }}</b></button>
-        <div v-if="p.head.agents.length" class="gv-chips" aria-label="Agents">
+        <button v-if="p.head.parent" type="button" class="gv-rl" @click="openWork(goalKey(p.head.parent.id), { deeper: true })"><span class="mono">{{ level === "epic" ? "Epic" : "Ticket" }} of G{{ p.head.parent.id }}</span><b>{{ p.head.parent.title }}</b></button>
+        <div v-if="level !== 'epic' && p.head.agents.length" class="gv-chips" aria-label="Agents">
           <Chip v-for="a in p.head.agents" :key="a.name" :tone="a.lead ? 'ref' : 'plain'" icon="bot" :text="a.copyOf ? `${a.name} (copy)` : a.lead ? `${a.name} (lead)` : a.name" :strong="a.live" />
         </div>
       </Tile>
-      <Tile label="Related" :count="d.related.length" id="goal-related">
+      <ProjectView v-if="level === 'epic'" :goal="goal" level="epic" :head="p.head" :title="d.goal.title" :text="d.goal.description || d.goal.text" />
+      <Tile v-if="level !== 'epic' || d.related.length" label="Related" :count="d.related.length" id="goal-related">
         <p v-if="!d.related.length" class="sk-nil">No related goals.</p>
         <ul v-else class="sk-ls">
           <li v-for="r in d.related" :key="r.id" class="sk-nr">
@@ -86,7 +95,7 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
           </li>
         </ul>
       </Tile>
-      <Tile label="Owner" :count="d.owner.length" id="goal-owner">
+      <Tile v-if="!lean || d.owner.length" label="Owner" :count="d.owner.length" id="goal-owner">
         <p v-if="!d.owner.length" class="sk-nil">No owner messages on this goal.</p>
         <ul v-else class="sk-ls">
           <li v-for="(m, k) in d.owner" :key="k" class="sk-nr">
@@ -99,7 +108,7 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
           </li>
         </ul>
       </Tile>
-      <Tile label="Decisions" :count="d.decisions.length" id="goal-decisions">
+      <Tile v-if="!lean || d.decisions.length" label="Decisions" :count="d.decisions.length" id="goal-decisions">
         <p v-if="!d.decisions.length" class="sk-nil">No decisions written yet.</p>
         <ul v-else class="sk-ls">
           <li v-for="(x, k) in d.decisions" :key="k" class="sk-nr">
@@ -109,13 +118,13 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
           </li>
         </ul>
       </Tile>
-      <Tile label="Features" :count="d.features.length" id="goal-features" half>
+      <Tile v-if="!lean || d.features.length" label="Features" :count="d.features.length" id="goal-features" half>
         <p v-if="!d.features.length" class="sk-nil">No features filed.</p>
         <ul v-else class="sk-ls">
           <li v-for="(f, k) in d.features" :key="k" class="sk-nr"><b>{{ f.text }}</b><span class="sk-nm"><span>{{ f.from }}</span><span v-if="f.status">{{ f.status }}</span></span></li>
         </ul>
       </Tile>
-      <Tile label="Designs" :count="d.designs.length" id="goal-designs" half>
+      <Tile v-if="!lean || d.designs.length" label="Designs" :count="d.designs.length" id="goal-designs" half>
         <p v-if="!d.designs.length" class="sk-nil">No designs filed.</p>
         <ul v-else class="sk-ls">
           <li v-for="(x, k) in d.designs" :key="k" class="sk-nr">
@@ -131,19 +140,10 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
 
 <style scoped>
 .gv-now{margin:0;font-size:13px;line-height:19px;color:color-mix(in srgb,var(--ink) 82%,transparent)}
-.gv-q{color:var(--pend)}
-.gv-ti{font-size:15px;line-height:22px;color:var(--ink)}
-.gv-tx{margin:0;font-size:14px;line-height:21px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .gv-pics{display:flex;flex-wrap:wrap;gap:6px}
 .gv-pics img{display:block;width:112px;height:80px;object-fit:cover;border-radius:8px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
 .gv-pics.one img{width:100%;height:auto;max-height:180px}
-.gv-chips{display:flex;flex-wrap:wrap;gap:6px}
 .gv-dl{margin:0;padding-left:18px;font-size:13px;line-height:19px;color:color-mix(in srgb,var(--ink) 82%,transparent)}
 .gv-dl .gt{color:var(--muted)}
 .mono{font-family:var(--mono)}
-.gv-rl{all:unset;display:flex;align-items:baseline;gap:8px;min-width:0;cursor:pointer;font-size:14px;line-height:21px;color:var(--ink);border-radius:6px}
-.gv-rl b{font-weight:600;overflow-wrap:anywhere}
-.gv-rl .mono{flex:none;color:var(--muted)}
-.gv-rl:hover b{text-decoration:underline}
-.gv-rl:focus-visible{outline:2px solid var(--accent, currentColor);outline-offset:2px}
 </style>

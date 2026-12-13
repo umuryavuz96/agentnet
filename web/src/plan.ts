@@ -53,7 +53,7 @@ export const plain = (j: Job) => j.legacy === true;
 /** The proof shown on a step: none on open or dropped steps, none on a job planned with the old tools. */
 export const proofs = (j: Job, s: Step): Evidence[] => (j.legacy || s.status !== "done" ? [] : s.evidence);
 
-const OUT = { done: "done", blocked: "blocked", failed: "failed", dropped: "dropped" } as const;
+const OUT = { done: "done", blocked: "blocked", failed: "failed", dropped: "dropped", moved: "moved" } as const;
 /** "Job 2 done", "Job 2 blocked": the word for a closed job; null while it is open. */
 export const jobWord = (j: Job): string | null => (j.closedAt == null ? null : `Job ${j.id} ${OUT[j.outcome ?? "done"]}`);
 

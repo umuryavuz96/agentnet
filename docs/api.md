@@ -584,6 +584,85 @@ never stops or starts the agent: the change counts at its next start. The old fi
 the refusal says what is missing. When the text came from the work folder's `CLAUDE.md`, the output says that file is now double: move
 it away before the next start, or the agent reads the text twice.
 
+## Projects, epics and tickets (works-projects)
+
+A goal sits in a tree: project > epic > ticket. The most depth is 3. A project has `kind` "project" and never a parent. An epic is a top goal, or a goal under a project. A ticket sits under an epic. A ticket never sits directly under a project.
+
+These routes are not in `spec/openapi.yaml`: they have no `/v1` path yet (`V1_PATHS` in `src/net/mount.ts`). They live under the legacy prefix `/api/v1`. The routes under `/agentnet` take the root token. All of them answer RFC 9457 problems (see Errors).
+
+### Root routes (`/api/v1/agentnet/...`, root only; others get 403 `root only`)
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /goals` | `text` as before. New: `kind` "project" with `title`, `text`, `folders` (list of paths); or `parent` `G<n>` to make the goal under that goal | A project: 201 `{goal, kind, title, text, folders, moved}` (`moved`: goals the sort put in it, as `G<n>`). A goal with a parent: 201 `{goal, text, parent}` |
+| `POST /projects/{ref}/folders` | `path`, `remove` (true removes) | `{goal, folders}`; an add also gives `moved` |
+| `POST /projects/{ref}/archive` | `as` "done" or "drop", `reason` | `{goal, status}`. "done" waits until every epic is closed |
+| `POST /projects/{ref}/epics` | `text` (8 characters or more), `title` | 201 `{goal, parent}` |
+| `POST /goals/{ref}/project` | `project` `G<n>`, or `null` / "none" | `{goal, project}`; `project` is null when the goal left every project |
+| `POST /goals/{id}/assign` | `lead` (name, optional), `brief` (file, optional) | See "Assign an epic" |
+
+`POST /goals` refusals: `kind` other than "project" gives 400; `folders` without kind "project" gives 400; a project with a `parent` gives 400; an unknown `parent` gives 404; a parent that breaks the tree rule gives 422.
+
+Folders. A folder belongs to one project. A folder of another project gives 409 `<path> belongs to project G<n>`. Removing a folder that the project does not have gives 404. A goal that the sort moved stays where it is after a remove.
+
+Move. A move by a person is recorded with `by`. The sort never moves that goal again (see docs/project-sort.md). A move keeps `updated_at` of the goal. Moving to none is refused for a ticket (422: move its epic).
+
+### Panel routes (`/api/v1/agentnet-panel/projects`, owner writes)
+
+Same moves, written by the owner. A panel write needs a loopback call or the root token.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /projects` | | `{projects: [{goal, id, title, text, status, folders}]}` |
+| `POST /projects` | `title`, `text`, `folders` | 201 project, plus `moved` |
+| `POST /projects/move` | `goal` `G<n>`, `project` `G<n>` or "none" | `{goal, project}` |
+| `POST /projects/{ref}/folders` | `path` | `{goal, folders, moved}` |
+| `POST /projects/{ref}/folders/remove` | `path` | `{goal, folders}` |
+| `POST /projects/{ref}/archive` | `as`, `reason` | `{goal, status}` |
+| `POST /projects/{ref}/epics` | `text`, `title` | 201 `{goal, parent}` |
+| `POST /projects/epics/{ref}/assign` | `lead` (optional), `brief` | See "Assign an epic" |
+| `POST /projects/epics/{ref}/move` | `lead` (required) | See "Assign an epic" |
+
+### Tree rules and refusals
+
+| Rule | When | Status |
+|---|---|---|
+| depth | A goal under a parent makes depth over 3 (project > epic > ticket) | 422 |
+| project parent | A project gets a parent | 422 |
+| ticket under project | A ticket is put directly under a project, or `ticket_split` runs on a project (make an epic first) | 422 |
+| `lead-goal-narrow` | A lead is given a project or a ticket as its goal. Give it the epic | 422, problem has `rule` |
+| `epic-has-lead` | `assign` without a lead name while a live lead holds the epic | 409, problem has `rule` |
+
+### Assign an epic
+
+`POST /goals/{id}/assign` (root) and `POST /agentnet-panel/projects/epics/{ref}/assign` (owner) run the same function. The `lead` name is optional.
+
+- With a live lead named: that lead gets a job on the epic. A busy lead holds it as a paused job.
+- With no name: the server starts a new lead on the epic. The lead type comes from the project's first folder.
+- A name that is a live agent but no lead gives 422. A name no agent ever had gives 404.
+- A project or a ticket gives 422 `lead-goal-narrow`.
+
+The answer is the job-open or spawn answer, plus `lead`, `goal`, and when they apply `started_lead` (true), `moved_from` (leads whose job on the epic closed), `bossed` (agents of its tickets that now report to the new lead) and `not_bossed` (`[{agent, error}]`). No ticket changes.
+
+Move. `POST .../epics/{ref}/move` needs `lead` (422 without it) and a live lead that holds the epic now (409 `no lead holds G<n>: assign it`). The old lead's job on the epic closes as "moved". Its tickets stay. The agents on them report to the new lead.
+
+### `ticket_split` and tracker keys
+
+`POST /goals/{id}/split` (the `ticket_split` tool; body `tickets`, at most 7) takes root, or the lead whose open job holds the goal. Each ticket may have `key` (a tracker key such as `ABC-12`) and `url` (needs `key`, starts with http:// or https://). The key binds to the ticket's tracked work. Refusals (422): `url` without `key`, a bad `url`, the same key twice in one call. 409: the key is work `G<n>` already. A tickets draft with `meta.parent` `G<n>` splits that epic with the same rules when its create action ends.
+
+### Goal rows (`GET /api/v1/agentnet-panel/goal-works`)
+
+Each goal row has four new fields:
+
+| Field | Meaning |
+|---|---|
+| `kind` | "project", or null |
+| `project_id` | The project above the row, null for a project and for a goal in no project |
+| `lead` | The live lead that holds an epic. Null for a project and for a ticket |
+| `leaves` | `{done, total}` of the leaves under the row. An epic with no tickets counts as one leaf |
+
+For a project or an epic, `updated_at` is the newest activity of its subtree. A move never changes it. `list_agents` and `get_status` add `epic` and `project` (`{goal, title}` or null) to each held goal.
+
 ## Paging (tool answers)
 
 No MCP tool answer may flood an agent's context. The plugin asks the service for `compact=1`; the service then answers a page, newest first, with `total` (all matches, before the cursor) and `next_cursor` (null on the last page; pass it back as `cursor`). Without `compact` every route answers as before (whole snapshots, no paging), so scripts and the web app are unchanged: the web app reads `/v1/panel/*`, not these routes. Long text in a compact answer is cut and ends `…[+N chars]`.

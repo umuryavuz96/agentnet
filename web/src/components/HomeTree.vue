@@ -42,7 +42,8 @@ const countOf = (n: TreeNode) => agentsUnder(n).length;
 /** a folded row's people who need the owner, so a fold never hides a need */
 const underNeed = (r: FlatRow) => (r.open || !r.hasKids ? 0 : r.node.kids.reduce((s, k) => s + needCount(k), 0));
 const rowSel = (r: FlatRow) => (r.node.kind === "dir" ? props.selected === directorName() || (!!dirId.value && props.selected === dirId.value) : r.node.kind === "agent" && props.selected === r.node.id);
-const ICON: Record<GroupNode["kind"], "target" | "circle-dot" | "circle-stop"> = { group: "target", rest: "circle-dot", closed: "circle-stop" };
+const ICON: Record<GroupNode["kind"], "target" | "circle-dot" | "circle-stop"> = // a group's own icon wins (Project: folder)
+  { group: "target", rest: "circle-dot", closed: "circle-stop" };
 const isGroup = (n: TreeNode): n is GroupNode => n.kind !== "agent" && n.kind !== "dir";
 /** Compact shortens a row's goal and step to one line: the row names the whole text (HomeRow's hidden copy) as its description */
 const descOf = (r: FlatRow) => (props.detailed || isGroup(r.node) ? undefined : "hd-" + r.key.replace(/[^\w-]/g, "_"));
@@ -138,7 +139,7 @@ const onMove = (e: PointerEvent) => { pointer = { x: e.clientX, y: e.clientY }; 
       <HomeRow v-else-if="r.node.kind === 'agent' && rowOf(r.node)" class="tb" :row="rowOf(r.node)" :name="rowOf(r.node)!.name" :detailed="detailed" :desc-id="descOf(r)" :sel="rowSel(r)" :lead="r.hasKids" :group-goal="groupGoal(r)" :under="underNeed(r)"
         @details="emit('details', idOf(r))" @open="emit('open', rowOf(r.node)!.name)" @close="emit('close', rowOf(r.node)!.name)" />
       <span v-else-if="isGroup(r.node)" class="tb gh" :title="r.node.num != null ? `G${r.node.num} ${r.node.title}` : r.node.title">
-        <Icon :name="ICON[r.node.kind]" :size="14" class="gi" />
+        <Icon :name="r.node.icon ?? ICON[r.node.kind]" :size="14" class="gi" />
         <span v-if="r.node.num != null" class="gn num">G{{ r.node.num }}</span>
         <b class="gt">{{ r.node.title }}</b>
         <span class="gc num">{{ countOf(r.node) }}</span>

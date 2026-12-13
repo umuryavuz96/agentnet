@@ -138,7 +138,8 @@ export const CAPABILITIES: Capability[] = [
     when: "An auto link is wrong or missing.", example: { call: { goal: 12, agent: "web-dev-1" } } }),
   t({ id: "ticket_split", group: "owner", roles: LEAD, summary: "Root, or a lead for its own work: split work G<n> into child tickets, each with a check line and an optional sub-team.",
     when: "You hold a work and split it into tickets before you spawn members for them.", not_when: "At most 7 tickets a call; a parent closes only after every ticket is done or dropped.",
-    example: { call: { goal: "G12", tickets: [{ title: "Add the parent column", check: "bun test test/x.test.ts passes", team: "backend" }] } } }),
+    detail: "A ticket from an outside tracker gives key (and url): the key binds to the ticket's tracked work, and its row shows the key chip. A member's later work_draft track of that key joins the same work. A tickets draft with meta.parent G<n> makes its tickets this way when you report its create action done.",
+    example: { call: { goal: "G12", tickets: [{ title: "Add the parent column", check: "bun test test/x.test.ts passes", team: "backend", key: "ABC-12" }] } } }),
   t({ id: "goal_switch", group: "owner", roles: LEAD, summary: "A lead that holds more than one goal: make one of them the active goal. Answers that job's plan.",
     when: "Your next work belongs to another goal you hold, or your boss asks you to switch.", not_when: "A member holds one goal and never switches.", detail: "Each held goal is one open job. step_done and report act on the active job only. Root or a lead's boss passes agent.",
     example: { call: { goal: "G12" } } }),
@@ -268,7 +269,9 @@ Answer in this order. Stop at the first yes.
 3. Is the larger goal without a lead, and is more work likely? Spawn a lead on the larger goal.
 4. Is it one closed piece of work? Spawn a plain agent on that goal.
 
-Never give a lead a ticket when its epic has a goal.`;
+Never give a lead a ticket when its epic has a goal.
+Make a project (\`agentnet project new "<name>" --folder <repo>\`) when a repo gets a second top goal: its goals sort under it. A lead holds an epic of a project, never the project.
+Goals form a tree: project > epic > ticket, at most 3 deep. \`agentnet goal assign G<epic> [lead]\` gives an epic to a live lead, or starts a lead when you name none. Name another lead and the epic moves to it. \`ticket_split\` takes an optional tracker \`key\` (and \`url\`) for each ticket.`;
 
 const entry = (c: Capability): string => {
   const out = [`### \`${c.id}\`${c.load === "deferred" ? " (deferred: load it with ToolSearch)" : ""}`, c.summary, `**Use it when:** ${c.when}`];

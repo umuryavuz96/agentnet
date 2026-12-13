@@ -43,7 +43,7 @@ const call = (who: string, path: string, body?: unknown) =>
 const put = (p: string, x: unknown) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, JSON.stringify(x)); return p; };
 const led = mkdtempSync(join(tmpdir(), "an-route-led-")), free = mkdtempSync(join(tmpdir(), "an-route-free-"));
 const tickets = join(cfgDir, "brief-tickets.md");
-let work = 0, epic = 0, plain = 0;
+let work = 0, epic = 0, plain = 0, opsEpic = 0;
 const goal = (t: string) => (oa.rootGoal(t) as { id: number }).id;
 const hello = (t: string) => app.request("/api/v1/agentnet/hello", { method: "POST", headers: { authorization: `Bearer ${t}` } });
 const rowOf = (name: string) => db().query("SELECT * FROM agents WHERE name = ? AND archived_at IS NULL").get(name) as Record<string, unknown> | null;
@@ -56,6 +56,8 @@ beforeAll(async () => {
   work = goal("a work on the led product"); plain = goal("a plain one piece job");
   epic = goal("an epic with tickets under it");
   db().run("UPDATE owner_goals SET parent_id = ? WHERE id = ?", [epic, goal("ticket one of the epic")]);
+  opsEpic = goal("an epic that lead-x holds, with a ticket");
+  db().run("UPDATE owner_goals SET parent_id = ? WHERE id = ?", [opsEpic, goal("ticket one of the held epic")]);
   writeFileSync(tickets, `Goal: G${plain}\n\n## Tickets\n- AGENT-1 the api\n- AGENT-2 the page\n`);
   // the owner's lead for promo video work: a file of the owner's list, and a live lead row of it (no product: it fits any)
   put(join(agentsDir, "base", "setup.json"), {}); put(join(agentsDir, "types", "film-lead", "setup.json"), {});
@@ -63,6 +65,9 @@ beforeAll(async () => {
   for (const [name, i] of [["root", { director: true }], ["lead-x", { lead: true, product: led, standing: true, boss: "root" }], ["film-lead", { lead: true, standing: true, boss: "root", envDef: { def: film } }]] as const) {
     const made = rt.createAgent({ name, job: "t", goal: "g", by: "root", ...i }); tok[name] = made.token; await hello(made.token);
   }
+  // AGENT-1159: the lead of a work is the holder of its epic, not the lead of its folder: lead-x holds work and opsEpic
+  const x = rowOf("lead-x") as { id: string };
+  for (const [g, paused] of [[work, false], [opsEpic, true]] as const) { const bp = join(cfgDir, `brief-held-${g}.md`); writeFileSync(bp, `Goal: G${g}\n`); rt.startJob(x.id, { by: "root", goal: "fixture job", brief: bp, steps: ["x"], paused }); }
 });
 
 describe("1164.1 the multi-agent signal: rows and the brief, never job words", () => {
@@ -194,11 +199,11 @@ describe("1165.7 the lead ends when its epic closes, unless standing", () => {
 });
 
 describe("1164.5 ops work of an epic is not team work (ops types are exempt from the team signal)", () => {
-  test("rootRule: devops on an epic with tickets, led product -> case 2, no team route", () => {
-    expect(rootRule({ job: "release the epic", goal_id: `G${epic}` }, led, "", ["devops"])).toMatchObject({ case: 2 });
+  test("rootRule: devops on a led epic with tickets -> case 2, no team route", () => {
+    expect(rootRule({ job: "release the epic", goal_id: `G${opsEpic}` }, led, "", ["devops"])).toMatchObject({ case: 2 });
   });
   test("rootRule: devops with team: true keeps the team route", () => {
-    expect(rootRule({ team: true, job: "release the epic", goal_id: `G${epic}` }, led, "", ["devops"])).toMatchObject({ case: 0, team: "team: true" });
+    expect(rootRule({ team: true, job: "release the epic", goal_id: `G${opsEpic}` }, led, "", ["devops"])).toMatchObject({ case: 0, team: "team: true" });
   });
   test("route: refuse mode, devops on the epic is spawned (no 422)", async () => {
     mode("refuse");
