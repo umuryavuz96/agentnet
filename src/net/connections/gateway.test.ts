@@ -209,6 +209,22 @@ test("a refused key is refreshed once; refused again, the owner has to sign in",
   expect(statuses).not.toContain(401);
 });
 
+test("an unproven key: the first call that the service takes clears the mark; a refused call makes it needs-sign-in", async () => {
+  writeFileSync(join(agents, "library", "servers.json"), JSON.stringify({ post: { type: "http", url: `http://127.0.0.1:${up.port}/up`, label: "Post" },
+    keyed: { type: "http", url: `http://127.0.0.1:${up.port}/up`, label: "Keyed", headers: { Authorization: "Bearer ${MADE_UP}" }, keys: ["MADE_UP"] } }));
+  for (const [n, k] of [["kk", KEY], ["kx", "made-up-wrong-key"]] as const) {
+    s.addConnection({ name: n, service: "keyed", rights: "all" }); s.writeSecret(n, { apiKey: k });
+    s.updateConnection(n, { state: "ready", unproven: true }); given[`${me} ${n}`] = "all";
+  }
+  await ask("tools/list", {}, { name: "kk" });
+  expect(s.getConnection("kk")!.unproven).toBe(true); // a list proves nothing
+  expect((await ask("tools/call", { name: "find" }, { name: "kk" })).result.content[0].text).toBe("did find");
+  expect(s.getConnection("kk")!.unproven).toBeUndefined();
+  expect((await ask("tools/call", { name: "find" }, { name: "kx" })).result.isError).toBe(true);
+  expect(s.getConnection("kx")).toMatchObject({ state: "needs-sign-in" });
+  expect(s.getConnection("kx")!.unproven).toBeUndefined();
+});
+
 test("signed out: the agent starts, keeps its tools and reads a text; after the sign-in it goes on without a restart", async () => {
   s.updateConnection("mail", { state: "needs-sign-in" });
   const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } });

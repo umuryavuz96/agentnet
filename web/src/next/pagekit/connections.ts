@@ -12,18 +12,35 @@ export const sentence = (s: string) => (s ? (/^\S+\.\S/.test(s.split(" ")[0]!) ?
 export function toolsText(c: Pick<ConnectionView, "tools" | "rights">): string {
   const all = c.tools.length, read = c.tools.filter((t) => t.readOnly).length;
   if (!all) return "No tool list yet";
-  return c.rights === "read" ? `${read} of ${all} tools can read` : `${all} tool${all === 1 ? "" : "s"}`;
+  if (noneReads(c)) return `None of its ${all} tools says that it only reads, so agents get none of them`;
+  // the same words in the window at the end of connecting and on the row: the rights first, then what they give
+  return c.rights === "read" ? `Read only: ${read} of ${all} tools` : `Everything: ${all} tool${all === 1 ? "" : "s"}`;
+}
+/** Read rights, and the service marks no tool as one that only reads: agents get no tool. The page offers to allow all. */
+export const noneReads = (c: Pick<ConnectionView, "tools" | "rights">) => c.rights === "read" && c.tools.length > 0 && !c.tools.some((t) => t.readOnly);
+
+/** What comes after Connect, in one line, from the service's kind of sign-in. */
+export function whatComes(s: Pick<Service, "label" | "auth" | "keyFrom">): string {
+  switch (s.auth) {
+    case "none": return "No sign-in: agentnet reads its tools at once.";
+    case "key": return s.keyFrom?.found ? `Next: agentnet can take the key ${s.keyFrom.name} from your env file.` : `Next: you paste an API key of ${s.label}.`;
+    case "oauth-client": return `Next: you make a client ID on the site of ${s.label}, then sign in.`;
+    default: return `Next: the sign-in page of ${s.label} opens in your browser.`;
+  }
 }
 
 /** The status chip, the line under it and whether the owner can repair it with a sign-in. */
 export interface Status { tone: "" | "ok" | "warn" | "bad" | "info"; word: string; note: string; signIn: boolean }
-/** `auth` is the service's kind of sign-in (ServiceView.auth): a service that takes an API key says key, not sign-in. */
-export function statusOf(c: Pick<ConnectionView, "state" | "reason" | "tools" | "rights">, auth?: string): Status {
-  const why = sentence(c.reason ?? ""), key = auth === "key";
+/** `auth` is the service's kind of sign-in (ServiceView.auth): a service that takes an API key says key, not sign-in, and only a sign-in
+ *  service says Signed in. `label`: the service's name, for a key that it has not checked yet. */
+export function statusOf(c: Pick<ConnectionView, "state" | "reason" | "tools" | "rights"> & { unproven?: boolean }, auth?: string, label = "The service"): Status {
+  const why = sentence(c.reason ?? ""), key = auth === "key", signs = !key && auth !== "none";
   switch (c.state) {
     case "new": return key ? { tone: "", word: "No key yet", note: "Agents can use it after you enter its API key.", signIn: true } : { tone: "", word: "Not signed in", note: "Agents can use it after you sign in.", signIn: true };
     // signed in, but it ends soon and cannot be refreshed
-    case "ready": return why ? { tone: "warn", word: "Ends soon", note: why, signIn: true } : { tone: "ok", word: "Signed in", note: toolsText(c), signIn: false };
+    case "ready": return why ? { tone: "warn", word: "Ends soon", note: why, signIn: true }
+      : c.unproven ? { tone: "info", word: "Key saved", note: `${label} only checks it at the first use.`, signIn: false }
+      : { tone: "ok", word: signs ? "Signed in" : "Connected", note: toolsText(c), signIn: false };
     case "needs-sign-in": return { tone: "warn", word: "Needs you", note: why || (key ? "Enter the API key again." : "Sign in again."), signIn: true };
     case "error": return { tone: "bad", word: "Error", note: why || "The service gives a wrong answer.", signIn: true };
   }

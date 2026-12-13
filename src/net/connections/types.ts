@@ -32,6 +32,14 @@ export interface Service {
   from: "own" | "catalog";
   /** the card of the public catalog */
   about?: string; category?: string; maker?: string; logo?: boolean; icon?: string; color?: string;
+  /** the service's own page, from the public list; never made up */
+  home?: string;
+  /** an own entry that the list has under another id: that id, for its logo */
+  card?: string;
+  /** an own entry that reads its key from the owner's env file: the variable's name, and (in the page's list) whether the file sets it */
+  keyFrom?: { name: string; found?: boolean };
+  /** an own entry without a label of its own (store.ts only; the list's label is used) */
+  unnamed?: boolean;
 }
 /** What a connection to a service of the public catalog keeps of it. The sign-in, the tokens and the calls use this copy, so a later
  *  change in the catalog never moves the connection. */
@@ -49,6 +57,9 @@ export interface Connection {
   tools: Tool[];
   /** epoch ms */
   added: number;
+  /** the service listed its tools without the key too, so the key is not checked yet: the first call that works clears it, a refused
+   *  one makes the state `needs-sign-in`. Absent when the key is checked. */
+  unproven?: true;
   /** the service as it was in the public catalog when the owner connected; absent for an own service, which is read as it is now */
   copy?: ServiceCopy;
 }

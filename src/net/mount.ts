@@ -52,6 +52,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/browsers\/([a-z0-9-]{1,32}\/services\/[A-Za-z0-9][A-Za-z0-9._-]{0,252}\/hosts\/(?:allow|no))$/, (m) => "/api/v1/browsers/" + m[1]],
   [/^\/v1\/panel\/browser-asks(\/[A-Za-z0-9-]{1,32}\/(?:allow|no))?$/, (m) => "/api/v1/browser-asks" + (m[1] ?? "")],
   [/^\/v1\/panel\/who(\/[a-z0-9][a-z0-9_-]{0,63})?$/, (m) => "/api/v1/who" + (m[1] ?? "")],
+  [/^\/v1\/panel\/programs$/, () => "/api/v1/programs"], // the programs of library/servers.json (connections/programs.ts)
   [/^\/v1\/panel\/pair\/(requests|approve|deny)$/, (m) => "/api/v1/pair/" + m[1]],
   [/^\/v1\/panel\/devices(\/[A-Za-z0-9_-]{1,32})?$/, (m) => "/api/v1/pair/devices" + (m[1] ?? "")],
 ];
@@ -98,7 +99,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/agent-import", ...["proposal", "scan", "cancel", "decide", "preview", "apply", "rollback", "stream"].map((x) => `/v1/panel/agent-import/${x}`),
   "/v1/panel/accounts", "/v1/panel/accounts/{id}",
   "/v1/panel/catalog/{kind}", "/v1/panel/catalog/{kind}/refresh", "/v1/panel/catalog/services/logos/{id}.svg", "/v1/panel/catalog/services/icons/{id}.svg", "/v1/panel/catalog/services/icons/{id}.png", "/v1/panel/catalog/identities/{id}/text", "/v1/panel/catalog/identities/{id}/add",
-  "/v1/panel/connections", "/v1/panel/connections/finish", "/v1/panel/connections/{name}", "/v1/panel/connections/{name}/sign-in", "/v1/panel/connections/{name}/key",
+  "/v1/panel/connections", "/v1/panel/connections/finish", "/v1/panel/connections/{name}", "/v1/panel/connections/{name}/sign-in", "/v1/panel/connections/{name}/key", "/v1/panel/programs",
   "/v1/panel/browsers", "/v1/panel/browsers/{name}", "/v1/panel/browsers/{name}/wake", "/v1/panel/browsers/{name}/sleep",
   "/v1/panel/browsers/{name}/sign-in", "/v1/panel/browsers/{name}/sign-in/done", "/v1/panel/browsers/{name}/sign-in/cancel", "/v1/panel/browsers/{name}/sign-in/picture", "/v1/panel/browsers/{name}/sign-in/input",
   "/v1/panel/browsers/{name}/services/{service}",

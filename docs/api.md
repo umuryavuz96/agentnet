@@ -71,8 +71,9 @@ Every route is owner only, the read too: an agent token gets 403.
 | `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes`, `clientHelp` and `browser`. An entry with only a `browser` field is in the list too, with `url` null: it gets a browser, never a connection |
 | `POST /v1/panel/connections {service, name, rights}` | Adds it with the state `new`: 201 `{connection}`. 409 when the name is taken |
 | `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}}` | `{url}`: open this page. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in |
-| `POST /v1/panel/connections/{name}/key {key}` | A service with `auth: "key"` (see "Public catalog"): keep the API key and test it by reading the tools. `{connection}`. 422 when the key is refused (it is not kept), has the wrong form, or the service takes no key. The key is in no answer |
+| `POST /v1/panel/connections/{name}/key {key}` | A service with `auth: "key"` (see "Public catalog"): keep the API key and test it by reading the tools. `{connection}`. 422 when the key is refused (it is not kept), has the wrong form, or the service takes no key. The key is in no answer. When the service lists its tools with no key too, the list proves nothing: the key is kept and the connection gets `unproven: true` until the first tool call that the service takes; a refused call makes it `needs-sign-in` |
 | `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
+| `PATCH /v1/panel/connections/{name} {rights}` | A service with `auth` `none` or `key`: change the rights (`read` or `all`) at once. `{connection}`. 422 for a sign-in service (its scopes came with the sign-in: remove it and sign in again) or a bad value; 404 for no connection |
 | `DELETE /v1/panel/connections/{name}` | Ends the sign-in at the service where it offers that, then deletes the folder |
 
 States: `new` (never signed in), `ready`, `needs-sign-in` (the service refused the sign-in: only the owner can repair it) and `error`
@@ -82,9 +83,26 @@ States: `new` (never signed in), `ready`, `needs-sign-in` (the service refused t
 `connection {name, state}` on every change, also of the tool list, and at the end of every sign-in, good or bad. `state` is null when the
 connection is removed. Read the list again on each frame.
 
-**Services** are the entries of `library/servers.json` (in `AGENTNET_AGENTS_DIR`, default `~/.agents`) with a web address `url` and no `keys`.
+**Services** are the entries of `library/servers.json` (in `AGENTNET_AGENTS_DIR`, default `~/.agents`) with a web address `url` (for an entry with `keys`, see "Every server of the library").
 An entry can add `label`, `scopes {read: [], all: []}` and `clientHelp` (the page where the owner makes a client).
 Name the scopes of `read`: without them agentnet asks for every scope that the service lists.
+
+**Every server of the library.** Each entry of `library/servers.json` shows on the Connections page, as one of two kinds:
+- A **service**: an entry with a web address `url`. An entry without `keys` signs in as above. An entry with `keys` and one header of the
+  form `"<prefix>${NAME}"` (for example `"headers": {"Authorization": "Bearer ${POSTHOG_KEY}"}`) is a service with `auth: "key"`,
+  `key {header, prefix}` from that header, and `keyFrom: {name, found}`: `name` is the variable that holds the key, `found` says whether
+  the owner's env file sets it. The owner's env file is `AGENTNET_KEYS_FILE`, else `env_file` of `config/director.json`, else `~/.env`.
+  An entry with `keys` and no such header is no service.
+- A **program**: an entry with a `command`. It runs on this computer for each agent that names it under `servers`.
+
+An own entry that the public list also has, by id or by the same address (scheme, host and path), takes the list's `about`, `category`,
+`maker`, `logo` and `color`, and its `label` when it has none. `card` is then the id in the list, for the logo. Its address and its sign-in
+stay the owner's.
+
+| Route | Does |
+|---|---|
+| `POST /v1/panel/connections/{name}/key {from: "env"}` | "Use the key you have": agentnet reads the variable `keyFrom.name` from the owner's env file and keeps its value in `secret.json`, then tests it as a pasted key. `{connection}`. 422 when the service has no `keyFrom`, or the file does not set the variable. The value is in no answer, event, log or other file |
+| `GET /v1/panel/programs` | `{programs: [{id, label, about, command, keys, env, types}]}`. `command`: the command in plain form, home as `~`, and only the part after `exec` of a shell line. A value after a flag that names a key, token, secret or password shows as `***`, and so does any long run of letters and digits. `keys` and `env`: the names of the variables it reads, never a value. `types`: the agent types whose setup names it under `servers`. `about`: the entry's `about`, else a line made from the program's name |
 
 **The owner's client**, for a service that gives none: make one for an installed or desktop app, not for a web application. At Google the type
 is "Desktop app": it always gets a refresh token, and a "Web application" client does not by default. The return address is
@@ -111,7 +129,7 @@ Every agentnet reads one public list of things that the owner can add: **service
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/catalog/{kind}` | `kind`: `services` or `identities`. `{kind, categories [{id, label}], items, updated, fetched, source, error, dropped}`. `source`: `network` (read now), `copy` (the copy on disk), `none` (no copy and no network: `items` is empty). `fetched`: epoch ms of the copy, null without one. `error`: why the last read failed, our own text, else null. `dropped`: how many entries were left out as bad. It reads the list again when the copy is older than 6 hours |
+| `GET /v1/panel/catalog/{kind}` | `kind`: `services` or `identities`. `{kind, categories [{id, label, icon?}], items, updated, fetched, source, error, dropped, curated}`. `source`: `network` (read now), `copy` (the copy on disk), `none` (no copy and no network: `items` is empty). `fetched`: epoch ms of the copy, null without one. `error`: why the last read failed, our own text, else null. `dropped`: how many entries were left out as bad. `curated`: `{picks [{id, why}], uses [{id, label, about, items}], sets [{id, label, about, items}], goesWith {id: [ids]}}` from `curated.json`, or null without that file or this kind's part. It holds only ids that `items` has; a bad field is left out and the rest stays. It reads the list again when the copy is older than 6 hours |
 | `POST /v1/panel/catalog/{kind}/refresh` | Reads the list now. The same answer. With no network the copy stays, and `error` says why |
 | `GET /v1/panel/catalog/services/logos/{id}.svg` | The logo of a service, one colour, as a plain picture: `image/svg+xml` with a policy that runs nothing. 404 without one |
 | `GET /v1/panel/catalog/services/icons/{id}.svg` and `{id}.png` | The maker's own icon of a service in its own colours, with the same policy: `image/svg+xml` or `image/png`. The card's `icon` names the file. 404 without one |
@@ -120,7 +138,7 @@ Every agentnet reads one public list of things that the owner can add: **service
 
 **The address** is one setting: `AGENTNET_CATALOG_URL`, else `url` in `$AGENTNET_HOME/config/catalog.json`, else
 `https://raw.githubusercontent.com/umuryavuz96/agentnet-catalog/main/`. The files are `services.json`, `identities.json`,
-`logos/<id>.svg`, `icons/<id>.svg` or `icons/<id>.png`, and `identities/<id>.md` under it. A `file://` address reads a folder on this computer, for example your own copy of the
+`curated.json` (optional), `logos/<id>.svg`, `icons/<id>.svg` or `icons/<id>.png`, and `identities/<id>.md` under it. A `file://` address reads a folder on this computer, for example your own copy of the
 repo. Only the server reads it; the page reads only the routes above.
 
 **The list is somebody else's data.** agentnet keeps only the known fields of the right form, and drops a bad entry and keeps the others.
@@ -132,7 +150,7 @@ The copy is `$AGENTNET_HOME/catalog/`.
 **Services from the list** join the services of `GET /v1/panel/connections`, after the owner's own `library/servers.json`, which wins on
 the same id. Such a service has `from: "catalog"` and the card fields `about`, `category`, `maker`, `auth`, `logo`, `icon`, `color`; an own one has
 `from: "own"`. An own entry that is a service of the list (the same id, else the same address) and the copy of a connection get the
-list's `logo`, `icon` and `color`, so their rows show the same picture. `auth`: `oauth` and `oauth-client` sign in as above. `none`: the connection is `ready` at once and its tools are read.
+list's `logo`, `icon` and `color`, so their rows show the same picture. An own entry with `"auth": "none"` needs no sign-in, any other one without a key header signs in. `auth`: `oauth` and `oauth-client` sign in as above. `none`: the connection is `ready` at once and its tools are read.
 `key`: the connection starts `new`; the owner sends the API key once with `POST /v1/panel/connections/{name}/key {key}` (8-4096
 printable characters, no spaces). agentnet keeps it in `secret.json` like the tokens, tests it at once by reading the tools, and
 answers `{connection}`. A refused key is not kept: 422, and the owner can send another one. The gateway sends it as `header: prefix + key`
@@ -417,8 +435,8 @@ presses the button in it, never the agent. Questions live in memory: a restart o
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/who?connection=<name>&browser=<service>` or `<browser>/<service>` | Who may use it, per agent type: `{limit?, types: [{type, tools?, browser?, version}]}`. `tools`: `off`, `read`, `all` or `some` (a list of tools), with `connection` only; `browser`: `on` or `off`, with `browser` only. `limit`: the connection's own right (`read` or `all`). A setup that does not read is left out |
-| `PUT /v1/panel/who/{type}` `{version, connection, tools}` or `{version, browser, on}` | One change: `tools` is `off`, `read` or `all`; `on` is true or false. Only the text of the value of `connections` or `browser` in that type's `setup.json` changes: every other byte stays (order, spaces, last newline), so the owner's diff shows only the change. Answers the changed choice `{type, tools or browser, version}`. 409 when the file changed after `version` was read: nothing is written. 422 for `tools: "all"` on a read-only connection: a type never gets more than the connection. 404 for an unknown type, connection, browser or service |
+| `GET /v1/panel/who?connection=<name>&browser=<service>` or `<browser>/<service>`, or `?server=<id>` | Who may use it, per agent type: `{limit?, types: [{type, tools?, browser?, server?, direct?, version}]}`. `tools`: `off`, `read`, `all` or `some` (a list of tools), with `connection` only; `browser`: `on` or `off`, with `browser` only; `server`: `on` or `off`, with `server` only (a program of `library/servers.json`, see "Every server of the library"). `direct: true`: the type names the connection's service under `servers` too, so it would get the service twice. `limit`: the connection's own right (`read` or `all`). A setup that does not read is left out |
+| `PUT /v1/panel/who/{type}` `{version, connection, tools, move?}`, `{version, browser, on}` or `{version, server, on}` | One change: `tools` is `off`, `read` or `all`; `on` is true or false. `move: true` (with `tools` read or all): the type gets the connection in place of its direct entry, so the same write takes the service out of `servers`. Only the text of the value of `connections`, `browser` or `servers` in that type's `setup.json` changes: every other byte stays (order, spaces, last newline), so the owner's diff shows only the change. Answers the changed choice `{type, tools or browser, version}`. 409 when the file changed after `version` was read: nothing is written. 422 for `tools: "all"` on a read-only connection: a type never gets more than the connection. 404 for an unknown type, connection, browser or service |
 | `GET /v1/panel/browser-asks` | `{asks: [{id, agent, browser, service, label, address, at}]}`: open questions; `address` is host and path, never a query |
 | `POST /v1/panel/browser-asks/{id}/allow` | Opens the sign-in window at the asked address: `{signIn}` (202). 409 when a sign-in is open already |
 | `POST /v1/panel/browser-asks/{id}/no` | `{ask}`: the tab stays stopped and the agent is told |

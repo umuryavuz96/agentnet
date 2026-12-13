@@ -1,6 +1,7 @@
 // The discovery page's model (Discover.vue): one search over the cards of a kind of the public catalog (docs/api.md "Public catalog").
 // A search word must be in the name, the line, the words, the maker or the category; a word of 4 letters or more may have one typing
 // mistake against a word of the name or the search words. The name counts most. Ties keep the order of the list.
+import { ICONS } from "../../ui/icons";
 
 /** One card of the page. `group`: where it shows when no word is typed; `off`: shown, but it cannot be chosen, with `note` saying why. */
 export interface Card {
@@ -71,4 +72,62 @@ export function fromWhen(fetched: number | null, now = Date.now()): string {
   if (!fetched) return "";
   const d = new Date(fetched), t = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return new Date(now).toDateString() === d.toDateString() ? `today, ${t}` : `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${t}`;
+}
+
+// ---- the window (Discover.vue): shelves from curated.json, rows of the large categories, and the window's place in the address ----
+
+
+/** The cards of a shelf (a pick list, a use, a set, what goes well with one entry), in the shelf's order; an id the list lacks goes. */
+export function shelfCards<T extends Card>(ids: readonly string[], cards: readonly T[]): T[] {
+  const by = new Map(cards.map((c) => [c.id, c]));
+  return ids.flatMap((id) => by.get(id) ?? []);
+}
+
+/** "Because you use Jira": for each entry the owner uses that the list pairs with others, those others that are not used yet. */
+export function because<T extends Card>(goesWith: Readonly<Record<string, readonly string[]>>, on: (c: T) => boolean, cards: readonly T[], max = 2): { id: string; label: string; cards: T[] }[] {
+  const rows: { id: string; label: string; cards: T[] }[] = [];
+  for (const c of cards) {
+    if (rows.length >= max) break;
+    if (!on(c) || !goesWith[c.id]) continue;
+    const more = shelfCards(goesWith[c.id]!, cards).filter((x) => !on(x));
+    if (more.length) rows.push({ id: c.id, label: c.label, cards: more });
+  }
+  return rows;
+}
+
+/** The categories with the most entries of the list, the most first; ties keep the list's order. */
+export function bigCategories(cards: readonly Card[], list: readonly { id: string; label: string }[], n = 4) {
+  return categoriesOf(cards, list).map((c, i) => ({ c, i })).sort((a, b) => b.c.n - a.c.n || a.i - b.i).slice(0, n).map((x) => x.c);
+}
+
+/** A Lucide name the app has, else the grid. The list names the icon; the app draws only what it bundles. */
+export const iconOf = (name: string | undefined): keyof typeof ICONS => (name && Object.hasOwn(ICONS, name) ? (name as keyof typeof ICONS) : "layout-grid");
+/** A card per category: its icon, its number and the names of its first three entries. */
+export function categoryCards(cards: readonly Card[], list: readonly { id: string; label: string; icon?: string }[]) {
+  return categoriesOf(cards, list).map((c) => ({
+    id: c.id, label: c.label, n: c.n, icon: iconOf(list.find((x) => x.id === c.id)?.icon),
+    names: cards.filter((x) => x.category === c.id && x.group !== "top").slice(0, 3).map((x) => x.label),
+  }));
+}
+
+/** A filter of a category (for services: no sign-in, sign-in, API key); the page that uses the window gives them. */
+export interface Filter<T extends Card = Card> { id: string; label: string; test: (c: T) => boolean }
+export function counts<T extends Card>(cards: readonly T[], filters: readonly Filter<T>[]): Record<string, number> {
+  return { all: cards.length, ...Object.fromEntries(filters.map((f) => [f.id, cards.filter(f.test).length])) };
+}
+
+/** The window's place, kept in the address beside `add`, so a reload or a link opens the same tab, category, search or service. */
+export const TABS = ["for-you", "categories", "all", "own"] as const;
+export type Tab = (typeof TABS)[number];
+export const WHERE_KEYS = ["tab", "cat", "f", "shelf", "q", "item", "step"] as const;
+export type Where = { tab: Tab | ""; cat: string; f: string; shelf: string; q: string; item: string; step: string };
+export function whereOf(query: Readonly<Record<string, string>>): Where {
+  const w = Object.fromEntries(WHERE_KEYS.map((k) => [k, (query[k] ?? "").slice(0, 200)])) as Where;
+  if (!(TABS as readonly string[]).includes(w.tab)) w.tab = "";
+  return w;
+}
+/** The page's query with the window's place in it: empty parts are left out, the page's own keys stay. */
+export function queryOf(query: Readonly<Record<string, string>>, w: Where): Record<string, string> {
+  const rest = Object.fromEntries(Object.entries(query).filter(([k]) => !(WHERE_KEYS as readonly string[]).includes(k)));
+  return { ...rest, ...Object.fromEntries(WHERE_KEYS.flatMap((k) => (w[k] ? [[k, w[k]]] : []))) };
 }

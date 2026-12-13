@@ -9,7 +9,7 @@ import Icon from "../ui/Icon.vue";
 import { route, toHash } from "../router";
 import Discover from "../next/pagekit/Discover.vue";
 import IdentityDetail from "../next/pagekit/IdentityDetail.vue";
-import type { Card } from "../next/pagekit/discover";
+import { iconOf, type Card } from "../next/pagekit/discover";
 import { catalogOf, loadCatalog } from "../next/pagekit/catalogStore";
 import { baseName, brainGroups, changeHead, changes, grade, gradeNote, homePath, sentence, shortDate, SOURCE_LABEL, totalSpawns, version, type BrainsData, type Proposal } from "../next/pagekit/brains";
 import { listKeys } from "../next/pagekit/listKeys";
@@ -60,8 +60,11 @@ let fromList = false;
 function discover() { fromList = true; location.hash = toHash({ page: "brains", query: { add: "identities" } }); }
 function backToList() { if (fromList) { fromList = false; history.back(); } else location.replace(toHash({ page: "brains", query: {} })); }
 const idCards = computed<Card[]>(() => (catalog.view?.items ?? []).map((c) => ({ id: c.id, label: c.label, about: c.about, category: c.category, words: c.words, maker: c.author || undefined, group: "list" })));
-const chosenId = ref<string | null>(null);
-const chosen = computed(() => catalog.view?.items.find((c) => c.id === chosenId.value) ?? null);
+const idCard = (id: string) => catalog.view?.items.find((c) => c.id === id) ?? null;
+/** Added: a brain of that name exists, or it was added in this window (the owner may give it another name). */
+const addedIds = ref(new Set<string>());
+const isAdded = (c: Card) => addedIds.value.has(c.id) || brains.value.some((b) => b.name === c.id);
+const catIcon = (id: string) => iconOf(catalog.view?.categories.find((x) => x.id === id)?.icon);
 /** Add a brain to a location by hand, or remove one. Stored in agentnet's data, never in the repo. */
 const addTo = ref<string | null>(null), nf = ref({ name: "", description: "", text: "" }), locErr = ref("");
 async function addHere(path: string) {
@@ -72,27 +75,25 @@ async function removeHere(path: string, name: string) {
   locErr.value = "";
   try { await api("v1/panel/brains/location/remove", { body: { path, name } }); pick(null); await load(); } catch (e) { locErr.value = (e as Error).message; }
 }
-async function added(name: string) {
-  chosenId.value = null; fromList = false; await load(); pick(name);
-  await nextTick(); document.querySelector(".bp .sx-r.cur")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-}
+async function added(id: string, done: (id: string) => void) { addedIds.value = new Set([...addedIds.value, id]); done(id); await load(); }
 </script>
 
 <template>
-  <Discover v-if="adding" title="Add an identity" back="Back to Brains" placeholder="Search identities by name, use or author" :cards="idCards" :categories="catalog.view?.categories ?? []"
-    :view="catalog.view" :loading="catalog.loading" :refreshing="catalog.refreshing" :err="catalog.err" top-label="Yours" list-label="All identities" :picked="chosenId"
-    @back="backToList" @refresh="loadCatalog('identities', true)" @choose="(c) => (chosenId = c.id)">
-    <template #mark="{ card }"><Icon name="brain" :size="18" /></template>
-    <template #none="{ q }"><p>No identity matches "{{ q }}".</p></template>
-    <template #detail><IdentityDetail :card="chosen" :taken="brains.map((b) => b.name)" @added="added" /></template>
+  <Discover :open="adding" title="Add an identity" placeholder="Search identities by name, use or author" :cards="idCards" :categories="catalog.view?.categories ?? []"
+    :curated="catalog.view?.curated ?? null" :view="catalog.view" :loading="catalog.loading" :refreshing="catalog.refreshing" :err="catalog.err"
+    :on="isAdded" on-word="Added" plus="Add" plus-to="item" uses-label="What do you want to get done?" because-label="Because you have"
+    @close="backToList" @refresh="loadCatalog('identities', true)">
+    <template #mark="{ card }"><Icon :name="catIcon(card.category)" :size="20" /></template>
+    <template #body="{ card, done }"><IdentityDetail :card="idCard(card.id)" :taken="brains.map((b) => b.name)" @added="added(card.id, done)" /></template>
+    <template #none="{ q }"><p>No identity matches "{{ q }}". Try a kind of work, such as "review" or "design".</p></template>
   </Discover>
-  <div v-else class="sx bp">
+  <div class="sx bp">
     <div class="sx-top">
       <h1>Brains</h1>
       <span v-if="brains.length" class="sum"><b>{{ brains.length }}</b> {{ plural(brains.length, "brain") }} · <b>{{ total }}</b> {{ plural(total, "spawn") }}</span>
       <div class="acts">
         <button type="button" class="sx-b" :disabled="scanning" @click="scan"><Icon name="refresh-cw" :size="14" />Scan again</button>
-        <button v-if="brains.length" type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Add from Catalog</button>
+        <button v-if="brains.length" type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Add identity</button>
       </div>
     </div>
 
