@@ -234,7 +234,7 @@ export function useAgentnet() {
 /** "stale since" once two pings in a row were missed; null while frames keep arriving. */
 export const staleSince = computed(() => (net.lastFrameAt && net.now - net.lastFrameAt > STALE_MS ? net.lastFrameAt : null));
 
-/** Layout key: the card grid regroups only when the set of id:boss:job changes, never on a status patch. */
+/** Layout key: the map lays out again only when the set of id:boss:job changes, never on a status patch. */
 export const layoutKey = computed(() => Object.values(net.agents).map((a) => `${a.id}:${a.boss ?? ""}:${a.job ?? ""}`).sort().join("|"));
 
 /** The page is shown only when the service is mounted (AGENTNET=1): the snapshot answers 200. */

@@ -19,7 +19,7 @@ export type AgentsTab = (typeof AGENTS_TABS)[number];
 /** The old screens' own prefix once the new screens are the default (landing.ts): "#/old/<page>". */
 export const OLD_PREFIX = "#/old";
 
-/** "#/old/<page>/<part>?q" → "#/<page>?q"; "#/old/office" is the 3D office. Any other hash is unchanged. */
+/** "#/old/<page>/<part>?q" → "#/<page>?q"; "#/old/office" (the removed 3D office) opens the map. Any other hash is unchanged. */
 function withoutOld(hash: string): string {
   const m = /^#\/old(?:\/([a-z]*)[a-z/]*)?(?:\?(.*))?$/.exec(hash);
   if (!m) return hash;

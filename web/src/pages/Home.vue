@@ -1,13 +1,13 @@
 <script setup lang="ts">
-// Home (the live map): reads only /api/v1/agentnet/stream (hello + merge patches + gone + msg + ping).
-// Cards are grouped by boss, the grouping is recomputed only when the id:boss:job set changes, a gone card fades out
-// in 200 ms, and a click opens the side panel with the agent's tasks and message threads. AgmsgView stays as it was.
-import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, shallowRef, watch } from "vue";
+// Home: reads only /api/v1/agentnet/stream (hello + merge patches + gone + msg + ping). Two views: the Tree (projects,
+// goals, agents; compact or detailed, components/HomeTree.vue) and the Map. A row or a card opens the agent's chat beside
+// the page; its small Details button opens the side panel.
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
-import AgentCard from "../components/AgentCard.vue";
+import HomeTree from "../components/HomeTree.vue";
+import { GROUPINGS, groupingOf, viewOf, type View } from "../homeTree";
 import AgentnetFiberMap from "../components/AgentnetFiberMap.vue";
 import MapState from "../components/MapState.vue";
-const Office3D = defineAsyncComponent(() => import("../components/Office3D.vue")); // three.js loads only when 3D is shown
 import AgentnetPanel from "../components/AgentnetPanel.vue";
 import ChatDock from "../components/ChatDock.vue";
 import { shell } from "../next/shell/state";
@@ -27,9 +27,9 @@ import StopSheet from "../next/agents/StopSheet.vue";
 import HookAddSheet from "./HookAddSheet.vue";
 import "../ui/system.css";
 import { openTabs } from "../next/chat/openTabs";
-import { net, placing, useAgentnet, useAgentHooks, useTeams, staleSince, layoutKey, pendingChecks, checkUi, windows, windowCall } from "../net";
+import { net, useAgentnet, useAgentHooks, useTeams, staleSince, pendingChecks, checkUi, windows, windowCall } from "../net";
 import { directorName, rootOpenAction } from "../director";
-import { foldClosed, isGone, liveCount as countLive } from "../next/agents/agent";
+import { isGone, liveCount as countLive } from "../next/agents/agent";
 import { ringedId } from "../mapSelect";
 import { api, toast } from "../ui/api";
 import { route, toHash } from "../router";
@@ -40,34 +40,29 @@ const copied = ref(false);
 async function copyCmd() { try { await navigator.clipboard.writeText(SPAWN_CMD); copied.value = true; setTimeout(() => (copied.value = false), 1500); } catch { toast("Copy failed"); } }
 
 const stop = useAgentnet(), stopTeams = useTeams();
-// Map (org chart) or Cards; the choice is remembered per browser (storage can be blocked: then it is just Map).
-const mode = ref<"map" | "cards">((() => { try { return localStorage.getItem("anv-mode") === "cards" ? "cards" : "map"; } catch { return "map"; } })());
-watch(mode, (m) => { try { localStorage.setItem("anv-mode", m); } catch { /* not remembered */ } });
+// Tree or Map (owner: "a tree view like in orca ... User can still switch to map view"). The Tree is the first view for
+// everybody after the update (the old "anv-mode" and "anv-dim" keys are not read), then the choice is remembered per
+// browser. The hash carries it too (#/home?view=map); an old link's view=2d or view=3d opens the map, view=cards the tree.
+const VIEW = "anv-view", SIZE = "anv-tree-size", GROUP = "anv-tree-group";
+const mode = ref<View>(viewOf(route.value.query.view) ?? (() => { try { return localStorage.getItem(VIEW) === "map" ? "map" : "tree"; } catch { return "tree"; } })());
+try { localStorage.removeItem("anv-mode"); localStorage.removeItem("anv-dim"); } catch { /* storage blocked */ }
+function setMode(m: View) {
+  mode.value = m;
+  try { localStorage.setItem(VIEW, m); } catch { /* not remembered */ }
+  const r = { page: route.value.page, query: { ...route.value.query, view: m } };
+  history.replaceState(history.state, "", toHash(r)); route.value = r;
+}
+watch(() => route.value.query.view, (v) => { const m = viewOf(v); if (m) mode.value = m; });
+// the tree's size: one line per agent, or every row grown to what the map's card shows
+const detailed = ref((() => { try { return localStorage.getItem(SIZE) === "detailed"; } catch { return false; } })());
+watch(detailed, (d) => { try { localStorage.setItem(SIZE, d ? "detailed" : "compact"); } catch { /* not remembered */ } });
+// the tree's grouping: None (the org chart) or a value of the row (homeTree.ts GROUPINGS); remembered too
+const grouping = ref(groupingOf((() => { try { return localStorage.getItem(GROUP); } catch { return null; } })()).id);
+watch(grouping, (g) => { try { localStorage.setItem(GROUP, g); } catch { /* not remembered */ } });
 
-// 2D or 3D map, remembered per device. First visit: the 2D map (owner 9708 "map as default", 9736 old 2D map).
-const dimDefault = (): "2d" | "3d" => "2d";
-const dim = ref<"2d" | "3d">((() => { const q = route.value.query.view; if (q === "2d" || q === "3d") return q; try { const v = localStorage.getItem("anv-dim"); return v === "2d" || v === "3d" ? v : dimDefault(); } catch { return dimDefault(); } })());
-// the hash carries the choice too (#/home?view=3d): a shared link opens the same view
-const setDim = (d: "2d" | "3d") => { dim.value = d; failed3d.value = null; history.replaceState(null, "", toHash({ page: route.value.page, query: { ...route.value.query, view: d } })); route.value = { page: route.value.page, query: { ...route.value.query, view: d } }; try { localStorage.setItem("anv-dim", d); } catch { /* not remembered */ } };
-watch(() => route.value.query.view, (v) => { if (v === "2d" || v === "3d") dim.value = v; });
-const failed3d = ref<string | null>(null);
-const fail3d = (why: string) => { failed3d.value = why; dim.value = "2d"; }; // not remembered: a later load tries 3D again
-
-/** Groups by boss, recomputed only on a layoutKey change (status patches never move a card). */
-const groups = shallowRef<{ boss: string; ids: string[] }[]>([]);
-watch(() => layoutKey.value + "|" + [...placing].join(","), () => { // placing too: agents held back while the team list loads must appear when it clears
-  const by = new Map<string, string[]>();
-  for (const a of Object.values(net.agents)) { if (a.name === directorName() || placing.has(a.name)) continue; /* root has its own Director card; a new agent waits for its team (net.ts placing) */ const b = a.boss ?? directorName(); (by.get(b) ?? by.set(b, []).get(b)!).push(a.id); }
-  const name = (id: string) => net.agents[id]?.name ?? id;
-  groups.value = [...by.entries()].map(([boss, ids]) => ({ boss, ids: ids.sort((x, y) => name(x).localeCompare(name(y))) }))
-    .sort((x, y) => (x.boss === directorName() ? -1 : y.boss === directorName() ? 1 : x.boss.localeCompare(y.boss)));
-}, { immediate: true });
 const rootRow = computed(() => Object.values(net.agents).find((a) => a.name === directorName()) ?? null);
 const count = computed(() => Object.keys(net.agents).length);
 const liveCount = computed(() => countLive(net.agents)); // the chip says live: a closed or failed row is on the board but does not run
-/** Cards: live rows stay in their groups; closed and failed rows sit in one folded row at the bottom. Reads `life`, so a patch moves a card without a layout change. */
-const folded = computed(() => foldClosed(groups.value, net.agents));
-const closedOpen = ref(false);
 
 // ---- side panel: kept open while its agent is in the map (also across a reconnect hello), closed otherwise ----
 const sel = ref<string | null>(null);
@@ -103,7 +98,7 @@ const triageAdded = (_r: unknown, name: string) => { toast(`${name} added`); tip
 /** The tab the agent panel opens on when it is opened from a team's Plans tab; any other way in starts on Now. */
 const startTab = ref<"trail" | undefined>();
 watch(sel, (_n, was) => { if (!was?.startsWith("team:")) startTab.value = undefined; });
-// ---- the chat (owner 8362): a card opens the agent's chat; its small Details button opens the side panel ----
+// ---- the chat (owner 8362): a row or card opens the agent's chat; its small Details button opens the side panel ----
 // The chat lives in the hash (#/home?chat=<name>&mode=panel|full), so a reload keeps it and Back closes it. It opens
 // beside the page, and more chats add up as tabs (owner 9725); "mode=full" puts it over the page (components/ChatDock.vue).
 const chatName = computed(() => route.value.query.chat || null);
@@ -115,7 +110,7 @@ const chatSel = computed(() => {
   if (n === directorName()) return directorName();
   return Object.keys(net.agents).find((k) => net.agents[k]?.name === n && net.agents[k]?.life !== "gone") ?? null;
 });
-/** The card ringed in either view: the open panel's agent, else the agent whose chat is open. */
+/** The row or card ringed in either view: the open panel's agent, else the agent whose chat is open. */
 const ringed = computed(() => ringedId(sel.value, chatSel.value, () => false));
 let chatPushed = false, chatReturn: HTMLElement | null = null;
 watch(chatName, (n) => { if (!n) { chatPushed = false; const t = chatReturn; chatReturn = null; if (t?.isConnected) nextTick(() => t.focus({ preventScroll: true })); } });
@@ -157,7 +152,7 @@ function chatDetails(id: string | null, covering: boolean) {
   if (covering) closeChat();
   sel.value = net.agents[id]?.name === directorName() ? directorName() : id;
 }
-/** The card's Details button: the side panel (Now, Trail, Usage), never the chat. */
+/** The row's or card's Details button: the side panel (Now, Trail, Usage), never the chat. */
 const details = (id: string) => { sel.value = id; };
 const pick = (id: string) => { if (id === directorName() && !rootRow.value) { if (!hadRoot.value) void setUp(); return; } /* a stopped director: its card offers Resume and Start fresh; a click on the card starts nothing */ sel.value = sel.value === id ? null : id; };
 // Hook stream only while something draws hooks (the map lane, or the open panel's Hooks section): Chrome allows
@@ -177,7 +172,7 @@ const onMq = () => { phone.value = mq.matches; };
 mq.addEventListener("change", onMq);
 onUnmounted(() => mq.removeEventListener("change", onMq));
 
-// The panel is the split's right pane: the map or the cards make room for it. Where it does not fit it floats over them
+// The panel is the split's right pane: the map or the tree make room for it. Where it does not fit it floats over them
 // (a narrow window) or rises as a sheet (a phone). Focus moves into it on open and back to the node or card
 // that opened it on close; Esc, the X, the scrim (phone) or a tap outside (desktop) closes it.
 const panel = ref<{ el: HTMLElement | null } | null>(null);
@@ -187,7 +182,7 @@ watch(() => panel.value?.el, (el) => { if (el && wantFocus) { wantFocus = false;
 watch(sel, (id, prev) => {
   if (id && !prev) { returnTo = document.activeElement as HTMLElement | null; wantFocus = true; }
   if (!id && prev) { const t = returnTo; returnTo = null; if (t?.isConnected) t.focus({ preventScroll: true }); }
-  document.documentElement.style.overflow = id && phone.value && !half.value ? "hidden" : "";
+  document.documentElement.style.overflow = id && phone.value ? "hidden" : "";
 });
 // Esc, one layer a press: an open menu or popover takes it first (they stop it); a field being edited inside a panel drops
 // its edit; then the panel. The Sidekick pane takes its own Esc (components/works/SidekickPane.vue).
@@ -204,18 +199,14 @@ const onPUp = (e: PointerEvent) => {
   const d = down; down = null;
   if (!sel.value || phone.value || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
   const t = e.target as Element | null;
-  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .toast, .tt, .cd-pane, .cd-insp, .fv, [role='dialog'], [data-sidekick], [data-sidekick-button], [data-sidekick-refer], .ta-asks")) return;
+  if (!t?.isConnected || panel.value?.el?.contains(t) || t.closest(".nd, .anc, .ti, .toast, .tt, .cd-pane, .cd-insp, .fv, [role='dialog'], [data-sidekick], [data-sidekick-button], [data-sidekick-refer], .ta-asks")) return;
   sel.value = null;
 };
 addEventListener("keydown", onKey); addEventListener("pointerdown", onPDown, true); addEventListener("pointerup", onPUp, true);
 onUnmounted(() => { removeEventListener("keydown", onKey); removeEventListener("pointerdown", onPDown, true); removeEventListener("pointerup", onPUp, true); document.documentElement.style.overflow = ""; });
 /** Map pixels the open panel covers on the right, so the map can slide the picked node out from under it. */
-/** Phone + 3D: the sheet is half height with no backdrop, and the office keeps the picked room in view above it (board page 02, v4-phf). */
-const half = computed(() => !!sel.value && phone.value && mode.value === "map" && dim.value === "3d");
-watch(half, (h) => { document.documentElement.toggleAttribute("data-half", h); }, { immediate: true });
-onUnmounted(() => document.documentElement.removeAttribute("data-half"));
 const floating = computed(() => !!sel.value && !phone.value && !dock.value?.docks);
-const cover = computed(() => (!floating.value || (chatName.value && shell.width < 1700) ? 0 : 452)); // a floating panel's width plus its gap, same as the Cards view push; beside a chat on a smaller window there is no room to push into
+const cover = computed(() => (!floating.value || (chatName.value && shell.width < 1700) ? 0 : 452)); // a floating panel's width plus its gap, same as the tree's push; beside a chat on a smaller window there is no room to push into
 const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // ---- Terminal windows (M8) ----
@@ -262,14 +253,18 @@ const TIP = "Terminal windows on the server Mac";
       </span>
       <button v-if="pendingChecks.length" type="button" class="pill anv-wait" aria-haspopup="dialog" @click="checkUi.id = 0; checkUi.list = true">{{ pendingChecks.length }} waiting for you</button>
       <div class="seg" role="tablist" aria-label="View">
-        <button type="button" role="tab" aria-label="Map" :aria-selected="mode === 'map'" :class="{ on: mode === 'map' }" @click="mode = 'map'"><Icon name="network" :size="14" /><span class="sl">Map</span></button>
-        <button type="button" role="tab" aria-label="Cards" :aria-selected="mode === 'cards'" :class="{ on: mode === 'cards' }" @click="mode = 'cards'"><Icon name="layout-grid" :size="14" /><span class="sl">Cards</span></button>
+        <button type="button" role="tab" aria-label="Tree" :aria-selected="mode === 'tree'" :class="{ on: mode === 'tree' }" @click="setMode('tree')"><Icon name="list-tree" :size="14" /><span class="sl">Tree</span></button>
+        <button type="button" role="tab" aria-label="Map" :aria-selected="mode === 'map'" :class="{ on: mode === 'map' }" @click="setMode('map')"><Icon name="network" :size="14" /><span class="sl">Map</span></button>
       </div>
-      <div v-if="mode === 'map'" class="seg" role="tablist" aria-label="Map dimension">
-        <button type="button" role="tab" :aria-selected="dim === '2d'" :class="{ on: dim === '2d' }" @click="setDim('2d')">2D</button>
-        <button type="button" role="tab" :aria-selected="dim === '3d'" :class="{ on: dim === '3d' }" @click="setDim('3d')">3D</button>
+      <div v-if="mode === 'tree'" class="seg" role="radiogroup" aria-label="Row size">
+        <button type="button" role="radio" :aria-checked="!detailed" :class="{ on: !detailed }" @click="detailed = false">Compact</button>
+        <button type="button" role="radio" :aria-checked="detailed" :class="{ on: detailed }" @click="detailed = true">Detailed</button>
       </div>
-      <template v-if="mode === 'map' && dim === '2d'">
+      <div v-if="mode === 'tree'" class="seg grp-by" role="radiogroup" aria-label="Group by">
+        <span class="seg-l" aria-hidden="true">Group</span>
+        <button v-for="g in GROUPINGS" :key="g.id" type="button" role="radio" :aria-checked="grouping === g.id" :class="{ on: grouping === g.id }" @click="grouping = g.id">{{ g.label }}</button>
+      </div>
+      <template v-if="mode === 'map'">
         <span class="ca"><AnButton small icon="plus" aria-label="Create agent" aria-haspopup="dialog" @click="newAgent = true"><span class="sl">Create agent</span></AnButton></span>
         <MapSettings />
       </template>
@@ -286,43 +281,18 @@ const TIP = "Terminal windows on the server Mac";
 
     <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
       <Transition name="mode" mode="out-in">
-      <Office3D v-if="mode === 'map' && dim === '3d'" key="map3" :selected="ringed" :cover="cover" :half="half" @select="(id: string) => id && pick(id)" @fail="fail3d" />
-      <AgentnetFiberMap :reveal="made" v-else-if="mode === 'map'" key="map" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
-      <section v-else key="cards" class="grid-wrap" aria-label="Live agents">
-        <div class="grp">
-          <h2>Director</h2>
-          <div class="an-grid">
-            <AgentCard :row="rootRow" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" :name="directorName()" dir acts :sel="ringed === directorName()" @pick="openChat(directorName())" @details="details(directorName())" @resume="startRoot(true)" @fresh="startRoot(false)" @open="openWin(directorName())" @close="closeWin(directorName())" />
-          </div>
-        </div>
-        <TransitionGroup name="anc">
-        <div v-for="g in folded.live" :key="g.boss" class="grp">
-          <h2>Reports to {{ g.boss }} <span>{{ g.ids.length }}</span></h2>
-          <TransitionGroup tag="div" name="anc" class="an-grid">
-            <!-- keyed children only (no v-if inside): a gone id leaves the list, so the card gets its 200 ms leave fade -->
-            <AgentCard v-for="id in g.ids.filter((x) => net.agents[x])" :key="id" :id="id" :row="net.agents[id]" :name="net.agents[id].name" acts :sel="ringed === id"
-              @pick="openChat(id)" @details="details(id)" @open="openWin(net.agents[id].name)" @close="closeWin(net.agents[id].name)" />
-          </TransitionGroup>
-        </div>
-        </TransitionGroup>
-        <div v-if="folded.closed.length" class="grp cls" :data-open="closedOpen">
-          <h2><button type="button" class="cls-h" :aria-expanded="closedOpen" aria-controls="cls-body" @click="closedOpen = !closedOpen"><Icon name="chevron-right" :size="14" class="cls-chev" />Closed <span>{{ folded.closed.length }}</span></button></h2>
-          <div id="cls-body" class="cls-body" :inert="!closedOpen"><div class="cls-in">
-            <TransitionGroup tag="div" name="anc" class="an-grid">
-              <AgentCard v-for="id in folded.closed" :key="id" :id="id" :row="net.agents[id]" :name="net.agents[id].name" acts :sel="ringed === id"
-                @pick="openChat(id)" @details="details(id)" @open="openWin(net.agents[id].name)" @close="closeWin(net.agents[id].name)" />
-            </TransitionGroup>
-          </div></div>
-        </div>
+      <AgentnetFiberMap v-if="mode === 'map'" key="map" :reveal="made" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
+      <HomeTree v-else key="tree" :detailed="detailed" :grouping="grouping" :selected="ringed" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun"
+        @select="openChat" @details="details" @open="openWin" @close="closeWin" @resume="startRoot(true)" @fresh="startRoot(false)">
         <div v-if="net.connected && !count" class="empty">
           <p>No live agents. Start one and it shows here within seconds.</p>
           <div class="cmd"><code>{{ SPAWN_CMD }}</code>
             <button type="button" class="cp" :aria-label="copied ? 'Copied' : 'Copy command'" @click="copyCmd"><Icon :name="copied ? 'check' : 'copy'" :size="14" /> {{ copied ? "Copied" : "Copy" }}</button></div>
         </div>
-      </section>
+      </HomeTree>
       </Transition>
 
-      <MapState v-if="mode === 'map'" :count="count" :cmd="SPAWN_CMD" :failed3d="dim === '2d' ? failed3d : null" @try3d="setDim('3d')" />
+      <MapState v-if="mode === 'map'" :count="count" :cmd="SPAWN_CMD" />
 
       <Teleport to="body"><dialog v-if="moveAsk" v-modal class="mv-scrim" @click.self="moveAsk = false" @keydown.esc="moveAsk = false">
         <div class="mv" role="alertdialog" aria-label="Move the director into an agentnet window?">
@@ -331,7 +301,7 @@ const TIP = "Terminal windows on the server Mac";
           <div class="mv-b"><button type="button" class="btn sm ghost" :disabled="moving" @click="moveAsk = false">Cancel</button>
             <button type="button" class="btn sm" :disabled="moving" @click="moveRoot">{{ moving ? "Moving…" : "Move director" }}</button></div>
         </div></dialog></Teleport>
-      <SetupModal :root-live="rootLive" @started="mode = 'map'" />
+      <SetupModal :root-live="rootLive" />
       <RepoSheet :open="repoSheet" mac @close="repoSheet = false" />
       <RestartSheet />
       <StopSheet />
@@ -350,9 +320,6 @@ const TIP = "Terminal windows on the server Mac";
   </ChatDock>
 </template>
 
-<style>
-html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !important;max-height:46dvh !important}
-</style>
 <style scoped>
 .mv-scrim{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:rgba(0,0,0,.45);padding:16px}
 .mv{max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:20px}
@@ -370,6 +337,7 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 .anv:has(> .anv-h.ov)::before{content:"";position:absolute;z-index:4;top:-16px;left:-16px;right:-20px;height:calc(var(--an-space-toolbar,60px) + 28px);background:linear-gradient(var(--an-bg) 60%,color-mix(in srgb,var(--an-bg) 60%,transparent) 85%,transparent);-webkit-mask-image:linear-gradient(var(--an-shade) 75%,transparent);mask-image:linear-gradient(var(--an-shade) 75%,transparent);pointer-events:none}
 .anv-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .anv-pill{color:var(--on)}
+.seg-l{align-self:center;padding:0 6px 0 8px;color:var(--muted);font-size:12px}
 .anv-pill.warn{color:var(--warn)}
 .anv-wait{cursor:pointer;animation:wpop .4s var(--spring)}
 .anv-wait:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
@@ -377,7 +345,7 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 @media (prefers-reduced-motion:reduce){.anv-wait{animation:none}}
 .cl{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
 .nt{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
-.nt + .cl{margin-left:0}
+.nt + .cl,.nt + .nt{margin-left:0}
 /* beside a chat the view switch and the two actions show their marks only; the words slide out under the pointer or the
    keys (canvas "MapSplit") */
 @media (min-width:761px){
@@ -395,37 +363,18 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 .anv-b{flex:1;min-height:0;display:flex;gap:16px;position:relative}
 /* the map runs from the window top (under the header fade) to its bottom edge: no strip of page under it, and the Fit
    button sits inside it at the header line, not clipped by its top edge (owner 10302, 10304) */
-.anv-b > :deep(:is(.fm,.o3)){margin-top:calc(-1 * var(--pad-y,16px));margin-bottom:calc(-1 * var(--pad-y,16px));border-top:0;border-bottom:0;border-radius:0}
-.anv-b.frozen :deep(.fm),.anv-b.frozen :deep(.o3){filter:grayscale(1);opacity:.55;pointer-events:none}
-.grid-wrap{flex:1;min-width:0;overflow-y:auto;padding-bottom:16px;transition:margin-right .3s cubic-bezier(.2,.8,.2,1)}
-.anv-b.pushed .grid-wrap{margin-right:452px}
-@media (prefers-reduced-motion:reduce){.grid-wrap{transition:none}}
-.grp{margin-bottom:24px}
-.grp h2{margin:0 0 8px;color:var(--muted);font:600 13px/1.2 var(--body)}
-.grp h2 span{margin-left:4px;opacity:.7}
-/* the folded Closed row: one header button, the cards open under it (rows 0fr to 1fr; nothing sits below it to jump) */
-.cls-h{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0 8px;margin:0 -8px;border:0;border-radius:9px;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.cls-h:hover{background:var(--panel-2)}
-.cls-h:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
-.cls-chev{transition:transform .2s var(--ease)}
-.cls[data-open="true"] .cls-chev{transform:rotate(90deg)}
-.cls-body{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .25s var(--ease),opacity .2s var(--ease)}
-.cls[data-open="true"] .cls-body{grid-template-rows:1fr;opacity:1}
-.cls-in{min-height:0;overflow:hidden}
-.cls-in .an-grid{padding-top:8px}
-@media (prefers-reduced-motion:reduce){.cls-chev,.cls-body{transition:none}}
-.an-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:1fr;gap:16px;padding:2px}
-.empty{color:var(--muted)}
+.anv-b > :deep(.fm){margin-top:calc(-1 * var(--pad-y,16px));margin-bottom:calc(-1 * var(--pad-y,16px));border-top:0;border-bottom:0;border-radius:0}
+.anv-b.frozen :deep(.fm){filter:grayscale(1);opacity:.55;pointer-events:none}
+/* the tree makes room for a floating panel, as the map does */
+.anv-b > .ht{transition:margin-right .3s cubic-bezier(.2,.8,.2,1)}
+.anv-b.pushed > .ht{margin-right:452px}
+@media (prefers-reduced-motion:reduce){.anv-b > .ht{transition:none}}
+.empty{margin:16px 0 0 20px;color:var(--muted)}
 .empty p{margin:0 0 10px}
 .cmd{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
 .cmd code{flex:1;min-width:0;white-space:normal;word-break:break-word;color:var(--ink);font:12.5px/1.4 var(--mono)}
 .cp{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--ink);font:600 12px var(--body);cursor:pointer;transition:background .15s var(--ease)}
 .cp:hover{background:var(--panel-2)}
-.anc-leave-active{transition:opacity .2s var(--ease),transform .2s var(--ease)}
-.anc-leave-to{opacity:0;transform:scale(.96)}
-.anc-enter-active{transition:opacity .25s var(--ease),transform .25s var(--ease)}
-.anc-enter-from{opacity:0;transform:translateY(6px)}
-.anc-move{transition:transform .25s var(--ease)}
 /* panel motion (the panel itself is AgentnetPanel.vue): slides in over the right edge, a sheet rises on a phone */
 .side-enter-active,.side-leave-active,.sheet-enter-active,.sheet-leave-active{transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .24s var(--ease)}
 .side-enter-from,.side-leave-to{transform:translateX(calc(100% + 24px));opacity:0}
@@ -437,8 +386,7 @@ html[data-half] .side-panel.sheet,html[data-half] .tp.sheet{height:46dvh !import
 .scrim-enter-active,.scrim-leave-active{transition:opacity .22s var(--ease)}
 .scrim-enter-from,.scrim-leave-to{opacity:0}
 @media (max-width:760px){
-  .an-grid{grid-template-columns:1fr}
   .cl{margin-left:0}
 }
-@media (prefers-reduced-motion:reduce){.anc-leave-active,.anc-enter-active,.anc-move{transition:opacity .01s}.side-enter-active,.side-leave-active,.sheet-enter-active,.sheet-leave-active{transition:opacity .2s var(--ease)}.side-enter-from,.side-leave-to,.sheet-enter-from,.sheet-leave-to{transform:none;opacity:0}}
+@media (prefers-reduced-motion:reduce){.side-enter-active,.side-leave-active,.sheet-enter-active,.sheet-leave-active{transition:opacity .2s var(--ease)}.side-enter-from,.side-leave-to,.sheet-enter-from,.sheet-leave-to{transform:none;opacity:0}}
 </style>

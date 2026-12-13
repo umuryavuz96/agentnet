@@ -1,3 +1,0 @@
-# bun reads bunfig.toml only in the folder it runs in: the test guards hold here too.
-[test]
-preload = ["../../../test/preload.ts"]

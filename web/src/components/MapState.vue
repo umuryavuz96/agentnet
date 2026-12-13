@@ -1,13 +1,12 @@
 <script setup lang="ts">
-// States of the Agents map (board page 14): loading, empty, offline, stale, 3D failed, service not answering.
+// States of the Agents map (board page 14): loading, empty, offline, stale, service not answering.
 // One overlay over the map area. It never moves people on old data: offline greys and freezes the map (class set by the page).
 // The "connection lost" line itself is the window's banner stack (ui/BannerStack.vue), not drawn here.
 import { computed, onBeforeUnmount, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, staleSince, retryStream } from "../net";
 
-const props = defineProps<{ count: number; cmd: string; failed3d: string | null }>();
-const emit = defineEmits<{ open2d: []; try3d: [] }>();
+const props = defineProps<{ count: number; cmd: string }>();
 
 const born = Date.now(), waited = ref(0);
 const t = setInterval(() => (waited.value = Date.now() - born), 1_000);
@@ -31,7 +30,6 @@ const rooms: [number, number, number, number][] = [[4, 6, 30, 40], [37, 6, 26, 4
 <template>
   <div class="ms" aria-live="polite">
     <div v-if="stale" class="bar" role="status"><Icon name="loader" :size="16" /><b>Last update {{ mins(stale) }} min ago</b><span>The service answers, but no event came in. Agents stay where they were.</span></div>
-    <div v-else-if="failed3d" class="bar" role="status"><Icon name="circle-x" :size="16" /><b>3D could not start</b><span>{{ failed3d }}. The 2D map shows the same agents, teams and messages.</span><button type="button" class="b" @click="emit('try3d')">Try 3D again</button></div>
 
     <template v-if="state === 'loading' || state === 'slow'">
       <div v-for="(r, i) in rooms" :key="i" class="sk-room" :style="{ left: r[0] + '%', top: r[1] + '%', width: r[2] + '%', height: r[3] + '%' }"><i class="sk" /></div>

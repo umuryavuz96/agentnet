@@ -15,7 +15,7 @@ export const isDirectorName = (n: string | null | undefined): boolean => !!n && 
 
 /** Its start was refused for a sign-in: it waits for the owner, so it stays on the map, in its group in Cards, and keeps its need in the chat. */
 export const waitsToStart = (a: { life?: string; needs?: readonly unknown[] } | null | undefined): boolean => a?.life === "failed" && !!a.needs?.length;
-/** Rows the 2D map draws: the live and the starting ones (a new agent shows at once), one that waits for a sign-in to start, plus the director's row in any life, the same row the Cards view shows. */
+/** Rows the 2D map draws: the live and the starting ones (a new agent shows at once), one that waits for a sign-in to start, plus the director's row in any life, the same row the Home tree shows. */
 export const mapShows = (a: { life?: string; name: string; needs?: readonly unknown[] }, dir: string = directorName()): boolean => a.life === "live" || a.life === "starting" || waitsToStart(a) || a.name === dir;
 
 /** What the director card does when Open gets a reply code. A stopped director is never resumed by Open: the card offers Resume or Start fresh. */
