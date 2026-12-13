@@ -14,7 +14,7 @@ import { builtAt } from "./agent-config";
 import { listBrowsers } from "./browser/store";
 import { withField, withoutField } from "./browser/who";
 import { parseChannel, readEnvFile } from "./channels";
-import { browserService, listConnections } from "./connections/store";
+import { browserService, getConnection, listConnections, serviceFor, services } from "./connections/store";
 import { skillFrontmatter } from "./library";
 import { get, shownState } from "./store";
 
@@ -61,12 +61,18 @@ const bodyOf = (raw: string | null) => (raw ?? "").replace(/^---\n[\s\S]*?\n---\
 
 const skillAbout = (n: string) => skillFrontmatter(read(join(agentsDir(), "library", "skills", n, "SKILL.md")) ?? "").description ?? "";
 const catalog = () => readJson(join(agentsDir(), "library", "servers.json"));
-const serverAbout = (c: Json) => String(c.label ?? c.description ?? c.command ?? c.url ?? "");
+/** A program's title (its label, else its name) and its line under it (its about, else what runs it). */
+const serverLine = (name: string, c: Json) => ({ label: typeof c.label === "string" && c.label ? c.label : name, about: String(c.about ?? c.description ?? c.command ?? c.url ?? "") });
+/** A connection's title and line: those of its service (its library entry, else the public catalog), else its service id. */
+function connLine(name: string): { label: string; about: string } {
+  const c = getConnection(name), id = c?.service ?? name, e = obj(catalog()[id]), s = c ? serviceFor(c) ?? services().find((x) => x.id === id) : null;
+  return { label: s?.label ?? (typeof e.label === "string" ? e.label : id), about: typeof e.about === "string" && e.about ? e.about : services().find((x) => x.id === id)?.about ?? "" };
+}
 const hookRows = (h: Hooks, from: From) => Object.entries(h).flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((x) => ({ event, run: x.command ? x.command.split(/\s+/).map((w) => basename(w.replace(/["']/g, ""))).filter(Boolean)[0] ?? x.type : x.type, from }))));
 
 export interface Effective {
-  skills: { name: string; about: string; from: From }[]; servers: { name: string; about: string; from: From }[];
-  connections: { name: string; grant: unknown; from: From }[]; browser: { item: string; from: From }[];
+  skills: { name: string; about: string; from: From }[]; servers: { name: string; label: string; about: string; from: From }[];
+  connections: { name: string; label: string; about: string; grant: unknown; from: From }[]; browser: { item: string; from: From }[];
   hooks: { event: string; run: string; from: From }[];
   permissions: { allow: { rule: string; from: From }[]; ask: { rule: string; from: From }[]; deny: { rule: string; from: From }[]; defaultMode?: string };
   settings: { key: string; from: From }[]; keys: { name: string; from: From; set: boolean }[]; memory: "project" | "own";
@@ -76,7 +82,7 @@ export interface Effective {
 function effectiveOf(merged: Def, identity: Def | null, own: Json | null, vars: Record<string, string>): Effective {
   const base = readJson(baseFile()), I = identity ?? merged, mine = (k: string, n: string) => !!own && strings(own[k]).includes(n) && !strings((I as unknown as Json)[k]).includes(n);
   const cat = catalog(), src = (k: string) => (n: string): From => (mine(k, n) ? "agent" : "identity");
-  const servers = merged.servers.map((name) => ({ name, about: serverAbout(obj(cat[name])), from: src("servers")(name) }));
+  const servers = merged.servers.map((name) => ({ name, ...serverLine(name, obj(cat[name])), from: src("servers")(name) }));
   const keyFrom = new Map<string, From>(); for (const k of merged.keys) keyFrom.set(k, src("keys")(k));
   for (const s of servers) for (const k of strings(obj(cat[s.name]).keys)) if (!keyFrom.has(k) || s.from === "identity") keyFrom.set(k, s.from);
   const bp = obj(base.permissions), op = own ? obj(own.permissions) : {}, mp = obj(merged.permissions), ip = obj(I.permissions);
@@ -85,7 +91,7 @@ function effectiveOf(merged: Def, identity: Def | null, own: Json | null, vars: 
   const settings = uniq([...Object.keys(obj(base.settings)), ...Object.keys(merged.settings)]).map((key) => ({ key, from: (key in ownSet || (key === "autoMemoryDirectory" && own?.memory) ? "agent" : key in obj(I.settings) ? "identity" : "base") as From }));
   return {
     skills: [...baseSkills().filter((n) => !merged.skills.includes(n)).map((name) => ({ name, about: skillAbout(name), from: "base" as From })), ...merged.skills.map((name) => ({ name, about: skillAbout(name), from: src("skills")(name) }))], servers,
-    connections: Object.entries(merged.connections).map(([name, grant]) => ({ name, grant, from: (name in ownConns ? "agent" : "identity") as From })),
+    connections: Object.entries(merged.connections).map(([name, grant]) => ({ name, ...connLine(name), grant, from: (name in ownConns ? "agent" : "identity") as From })),
     browser: merged.browser.map((item) => ({ item, from: src("browser")(item) })),
     hooks: [...hookRows(isObj(base.hooks) ? base.hooks as Hooks : {}, "base"), ...hookRows(I.hooks, "identity"), ...(own && isObj(own.hooks) ? hookRows(own.hooks as Hooks, "agent") : [])],
     permissions: { allow: rules("allow"), ask: rules("ask"), deny: rules("deny"), ...(typeof mode === "string" ? { defaultMode: mode } : {}) },
@@ -345,8 +351,8 @@ export function setupLibrary() {
   const services = Object.keys(cat).filter((id) => browserService(id)?.browser).sort();
   return {
     skills: skills.map((name) => ({ name, about: skillAbout(name) })),
-    servers: Object.keys(cat).sort().filter((n) => !isObj(cat[n]) || !(cat[n] as Json).browser || (cat[n] as Json).command).map((name) => ({ name, about: serverAbout(obj(cat[name])) })),
-    connections: listConnections().map((c) => ({ name: c.name, about: `${c.service}, ${c.rights}` })),
+    servers: Object.keys(cat).sort().filter((n) => !isObj(cat[n]) || !(cat[n] as Json).browser || (cat[n] as Json).command).map((name) => ({ name, ...serverLine(name, obj(cat[name])) })),
+    connections: listConnections().map((c) => ({ name: c.name, ...connLine(c.name) })),
     browser: [...services.map((item) => ({ item, about: browserService(item)?.label ?? item })), ...listBrowsers().flatMap((b) => Object.keys(b.addresses ?? {}).map((h) => ({ item: b.name === "main" ? h : `${b.name}/${h}`, about: `${b.label || b.name}: ${h}` })))],
     permissions: ["allow", "ask", "deny"].flatMap((k) => strings(base[k]).map((r) => ({ rule: `${k} ${r}`, about: "the base: every agent" }))),
   };

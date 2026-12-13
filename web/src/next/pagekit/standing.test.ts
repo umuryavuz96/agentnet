@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addRule, canEdit, libraryOf, addTo, changeCount, changes, connRowsOf, countsFor, draftOf, dropGrant, fromWord, nameProblem, removeFrom, removeRule, ruleRowsOf, rowsOf, setField, setGrant, setOn, stateWord, tabOfField, tabsOf, tokensWord, viewOf } from "./standing";
+import { addRule, adoptOf, canAdopt, canEdit, lockWord, showChanged, startWay, libraryOf, addTo, changeCount, changes, connRowsOf, countsFor, draftOf, dropGrant, fromWord, nameProblem, removeFrom, removeRule, ruleRowsOf, rowsOf, setField, setGrant, setOn, stateWord, tabOfField, tabsOf, tokensWord, viewOf } from "./standing";
 
 const view = () => viewOf({
   version: "v7",
@@ -57,6 +57,7 @@ describe("words", () => {
   });
   test("state, tokens", () => {
     expect(stateWord({ state: "idle", live: false })).toEqual({ text: "Stopped", tone: "off" });
+    expect(stateWord({ state: "asleep", live: false })).toEqual({ text: "Asleep", tone: "off" });
     expect(stateWord({ state: "idle", live: false, error: "no identity" }).tone).toBe("bad");
     expect(tokensWord(300_000)).toBe("300K");
     expect(tokensWord(1_000_000)).toBe("1M");
@@ -106,6 +107,18 @@ describe("list rows", () => {
     expect(rows.map((r) => r.name)).toEqual(["search", "outline", "summarize"]);
     expect(rows.at(-1)).toMatchObject({ added: true, about: "Shorter text" });
     expect(d.own.skills).toEqual(["summarize"]);
+  });
+  test("a program and a service show their label as the title and their line under it; a name with no label shows itself", () => {
+    const v = viewOf({ version: "1", own: {}, text: {}, agents: [], effective: {
+      servers: [{ name: "house", label: "House know-how", about: "House rules, corrections and project notes", from: "identity" }, { name: "plain", about: "plain-cmd", from: "identity" }],
+      connections: [{ name: "draw-1", label: "Draw", about: "Draws pictures", grant: "read", from: "identity" }],
+    } });
+    const d = draftOf(v);
+    addTo(d, "servers", "shop"); setGrant(d, "mail-1", "read");
+    const lib = libraryOf({ setup: { servers: [{ name: "shop", label: "Shop", about: "Buys things" }], connections: [{ name: "mail-1", label: "Mail", about: "Reads mail" }] } });
+    expect(rowsOf("agent", v.effective.servers, d, "servers", lib.servers).map((r) => [r.name, r.label, r.about])).toEqual([
+      ["house", "House know-how", "House rules, corrections and project notes"], ["plain", "plain", "plain-cmd"], ["shop", "Shop", "Buys things"]]);
+    expect(connRowsOf("agent", v.effective.connections, d, lib.connections).map((r) => [r.name, r.label, r.about])).toEqual([["draw-1", "Draw", "Draws pictures"], ["mail-1", "Mail", "Reads mail"]]);
   });
   test("an identity edits its own and sees the base's", () => {
     const v = view();
@@ -188,7 +201,7 @@ describe("the base", () => {
     ]);
   });
   test("its own skills are its draft", () => {
-    expect(rowsOf("base", base.effective.skills, draftOf(base), "skills")).toEqual([{ name: "search", about: "", from: "base", on: true, mine: true, added: false }]);
+    expect(rowsOf("base", base.effective.skills, draftOf(base), "skills")).toEqual([{ name: "search", label: "search", about: "", from: "base", on: true, mine: true, added: false }]);
   });
 });
 
@@ -204,6 +217,33 @@ describe("switched off after a save", () => {
 });
 
 describe("a standing agent without a file", () => {
+  test("Setup changed shows only for an agent that runs", () => {
+    expect(showChanged({ changed: true, live: true })).toBe(true);
+    expect(showChanged({ changed: true, live: false })).toBe(false);
+    expect(showChanged({ changed: false, live: true })).toBe(false);
+  });
+  test("Start wakes an agent whose row exists (stopped or asleep), starts one that never ran, and never starts a running one", () => {
+    expect(startWay(undefined)).toBe("start");
+    expect(startWay({ life: "gone" })).toBe("start");
+    expect(startWay({ life: "failed", asleepAt: null })).toBe("start");
+    expect(startWay({ life: "live", asleepAt: 5 })).toBe("wake");
+    expect(startWay({ life: "stopping" })).toBe("wake");
+    expect(startWay({ life: "live", asleepAt: null })).toBe("runs");
+    expect(startWay({ life: "starting" })).toBe("runs");
+  });
+  test("a locked row says why in plain words, never a command; only a row on a type's setup can be made changeable", () => {
+    const type = { setup: "type" as const, editable: false, note: "runs on the setup /x/types/a/setup.json: run agentnet agents adopt a to change it here" };
+    expect(lockWord(type)).toBe("Runs on the setup of its type, so it cannot be changed here yet.");
+    expect(lockWord(type)).not.toContain("agentnet");
+    expect(canAdopt(type)).toBe(true);
+    expect(canAdopt({ setup: "shared", editable: false })).toBe(false);
+    expect(canAdopt({ setup: "file", editable: true })).toBe(false);
+  });
+  test("the dry run of adopt reads a short or odd answer", () => {
+    expect(adoptOf({ name: "a", identity: "a", makes: ["one", 2], differs: [{ what: "rules", before: "x", after: "y" }, { before: "no what" }], ok: true }))
+      .toEqual({ name: "a", identity: "a", makes: ["one"], differs: [{ what: "rules", before: "x", after: "y" }], ok: true, reason: "" });
+    expect(adoptOf(null)).toMatchObject({ ok: false, makes: [], differs: [] });
+  });
   test("only an agent with a file opens its setup; an older server without the field counts as one", () => {
     expect(canEdit({ editable: true })).toBe(true);
     expect(canEdit({ editable: false, note: "runs on the shared setup" })).toBe(false);

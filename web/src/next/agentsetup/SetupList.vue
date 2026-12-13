@@ -27,11 +27,11 @@ const have = computed(() => p.rows.map((r) => r.name));
     <p v-if="err" class="as-bad" role="alert">{{ err }}</p>
     <div v-if="rows.length" class="as-rows">
       <div v-for="r in rows" :key="r.name" class="as-row" :class="{ off: !r.on }">
-        <span class="tx"><span class="nm" :title="r.name">{{ r.name }}</span><span v-if="r.about" class="ab" :title="r.about">{{ r.about }}</span></span>
+        <span class="tx"><span class="nm" :title="r.name">{{ r.label }}</span><span v-if="r.about" class="ab" :title="r.about">{{ r.about }}</span></span>
         <span v-if="r.added" class="as-tag new">New</span>
         <span class="as-tag" :class="{ own: r.mine }">{{ fromWord(r.from, level) }}</span>
-        <button v-if="r.mine && !readonly" type="button" class="as-x" :aria-label="`Remove ${r.name}`" @click="emit('remove', r.name)"><Icon name="x" :size="14" /></button>
-        <Switch v-else-if="canOff && !readonly" :model-value="r.on" :label="`${r.name}: ${r.on ? 'on' : 'off'}`" @update:model-value="emit('on', r.name, $event)" />
+        <button v-if="r.mine && !readonly" type="button" class="as-x" :aria-label="`Remove ${r.label}`" @click="emit('remove', r.name)"><Icon name="x" :size="14" /></button>
+        <Switch v-else-if="canOff && !readonly" :model-value="r.on" :label="`${r.label}: ${r.on ? 'on' : 'off'}`" @update:model-value="emit('on', r.name, $event)" />
       </div>
     </div>
     <p v-else class="as-none">{{ empty }}</p>

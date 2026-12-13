@@ -18,7 +18,7 @@ import Icon from "../ui/Icon.vue";
 import { api, toast } from "../ui/api";
 import Discover from "../next/pagekit/Discover.vue";
 import type { Card, Filter } from "../next/pagekit/discover";
-import type { ServiceAuth } from "../../../src/net/catalog/types";
+import { serviceCardsOf, type ServiceCard } from "../next/pagekit/ideas";
 import { catalogOf, loadCatalog, logoOf } from "../next/pagekit/catalogStore";
 import { route, toHash } from "../router";
 
@@ -57,21 +57,8 @@ function backToList() { if (fromList) { fromList = false; history.back(); } else
 async function readCatalog(fresh = false) { await loadCatalog("services", fresh); await loadConnections(); }
 watch(adding, (a) => { if (a) void readCatalog(); }, { immediate: true });
 const SITE = "-site";
-interface ServiceCard extends Card { logo?: boolean; color?: string; auth?: ServiceAuth; home?: string; keyHelp?: string }
-const cards = computed<ServiceCard[]>(() => {
-  const own = conn.services.filter((s) => s.from === "own"), mine = new Set(own.map((s) => s.id));
-  const listed = new Map((catalog.view?.items ?? []).map((c) => [c.id, c]));
-  return [
-    // an own service that the list also has keeps the list's line, words and logo, so a search finds it
-    ...own.map((s): ServiceCard => { const c = listed.get(s.id), use = s.url && s.browser ? "Tools and a browser" : s.url ? "Tools" : "A browser";
-      return { id: s.id, label: s.label, about: c?.about || use, category: c?.category ?? "own", words: c?.words ?? [], maker: c?.maker, logo: c?.logo, color: c?.color, auth: s.auth, home: c?.home, keyHelp: c?.key?.help, group: "top" }; }),
-    { id: SITE, label: "Another site", about: "Any site with a web address, in agentnet's own browser", category: "own", words: ["web", "address", "url", "site"], group: "top" },
-    ...(catalog.view?.items ?? []).filter((c) => !mine.has(c.id)).map((c): ServiceCard => ({
-      id: c.id, label: c.label, about: c.about, category: c.category, words: c.words, maker: c.maker, logo: c.logo, color: c.color, auth: c.auth, home: c.home, keyHelp: c.key?.help,
-      group: "list",
-    })),
-  ];
-});
+const cards = computed<ServiceCard[]>(() => serviceCardsOf(conn.services, catalog.view?.items ?? [],
+  [{ id: SITE, label: "Another site", about: "Any site with a web address, in agentnet's own browser", category: "own", words: ["web", "address", "url", "site"], group: "top" }]));
 /** The filters of a category: what connecting asks for, the property that decides (the service's auth kind). */
 const FILTERS: Filter<ServiceCard>[] = [
   { id: "none", label: "No sign-in", test: (c) => c.auth === "none" },

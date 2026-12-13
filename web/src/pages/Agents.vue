@@ -13,12 +13,13 @@ import Identities from "./Identities.vue";
 import AgentSetup from "../next/agentsetup/AgentSetup.vue";
 import IdentityAbout from "../next/agentsetup/IdentityAbout.vue";
 import NewAgent from "../next/agentsetup/NewAgent.vue";
+import MakeChangeable from "../next/agentsetup/MakeChangeable.vue";
 import Discover from "../next/pagekit/Discover.vue";
 import IdentityDetail from "../next/pagekit/IdentityDetail.vue";
 import { iconOf, type Card } from "../next/pagekit/discover";
 import { catalogOf, loadCatalog } from "../next/pagekit/catalogStore";
 import { brainGroups, homePath, type BrainsData } from "../next/pagekit/brains";
-import { canEdit, plural, stateWord, type Level } from "../next/pagekit/standing";
+import { canAdopt, canEdit, lockWord, plural, showChanged, stateWord, type Level } from "../next/pagekit/standing";
 import { loadStanding, standing } from "../next/pagekit/standingStore";
 import { listKeys } from "../next/pagekit/listKeys";
 
@@ -65,6 +66,14 @@ const modal = computed<{ level: Level; id: string; key: string } | null>(() => {
 const brainOf = computed(() => (modal.value?.level === "identity" ? brainRows.value.find((x) => x.key === modal.value!.key) ?? null : null));
 /** A location's identity has no setup file of its own here: its modal shows what it is, without the setup tabs. */
 const noSetup = computed(() => (brainOf.value?.group.path ? `This identity belongs to ${homePath(brainOf.value.group.path)}: only agents started there use it. Its setup is the location's file.` : undefined));
+/** The agent whose "Make it changeable" window is open (an agent on the setup of its type). */
+const adopting = ref("");
+/** One slot for the button on every row when any row has it, so the columns line up. */
+const anyAdopt = computed(() => standing.rows.some(canAdopt));
+/** The same for "Setup changed": one slot on every row when a running agent has it. */
+const anyChanged = computed(() => standing.rows.some(showChanged));
+function pick(r: (typeof standing.rows)[number]) { if (canEdit(r)) go("agent", r.name); else if (canAdopt(r)) adopting.value = r.name; }
+function adopted(name: string) { adopting.value = ""; go("agent", name); }
 const close = () => setQuery(tab.value === "agents" ? {} : { tab: tab.value });
 function go(level: Level, id: string) {
   if (level === "agent") setQuery({ open: id });
@@ -140,20 +149,23 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
           <AnButton kind="primary" icon="plus" :disabled="!defaults.length" @click="newAgent()">New agent</AnButton>
         </div>
         <div v-else-if="standing.rows.length" class="sx-card lst" role="listbox" aria-label="Standing agents" @keydown="listKeys">
-          <button v-for="r in standing.rows" :key="r.name" :data-agent="r.name" type="button" role="option" class="sx-r pg-r tab row" :class="{ cur: q.open === r.name, ro: !canEdit(r) }" :aria-disabled="!canEdit(r) || undefined" :title="canEdit(r) ? undefined : r.note" :aria-selected="q.open === r.name" :tabindex="q.open === r.name || (!q.open && r === standing.rows[0]) ? 0 : -1" @click="canEdit(r) && go('agent', r.name)">
+          <button v-for="r in standing.rows" :key="r.name" :data-agent="r.name" type="button" role="option" class="sx-r pg-r tab row" :class="{ cur: q.open === r.name, ro: !canEdit(r) && !canAdopt(r) }" :aria-disabled="(!canEdit(r) && !canAdopt(r)) || undefined" :title="canEdit(r) ? undefined : lockWord(r)" :aria-selected="q.open === r.name" :tabindex="q.open === r.name || (!q.open && r === standing.rows[0]) ? 0 : -1" @click="pick(r)">
             <span class="mk"><Icon name="bot" :size="16" /></span>
             <span class="tx">
-              <span class="k"><span class="nm">{{ r.label || r.name }}</span><span v-if="r.label" class="of">{{ r.name }}</span><span class="chip"><Icon name="brain" :size="11" />{{ r.identity || (r.setup === "shared" ? "shared setup" : r.setup === "type" ? "setup of a type" : "no identity") }}</span><span v-if="r.changed" class="stc warn" title="Its files changed after its last start: the change counts at the next start">Setup changed</span></span>
-              <span v-if="!canEdit(r) && r.note" class="s"><Icon name="lock" :size="12" /> {{ r.note }}</span>
+              <span class="k"><span class="nm">{{ r.label || r.name }}</span><span v-if="r.label" class="of">{{ r.name }}</span><span class="chip"><Icon name="brain" :size="11" />{{ r.identity || (r.setup === "shared" ? "shared setup" : r.setup === "type" ? "setup of a type" : "no identity") }}</span></span>
+              <span v-if="!canEdit(r)" class="s"><Icon name="lock" :size="12" /> {{ lockWord(r) }}</span>
               <span v-else-if="r.error" class="s bad" :title="r.error"><Icon name="triangle-alert" :size="12" /> {{ r.error }}</span>
               <span v-else class="s" :title="r.description">{{ r.description || "No description." }}</span>
             </span>
             <span class="sx-v">
               <span class="pg-m d md" :title="r.model ? `model ${r.model}${r.effort ? `, effort ${r.effort}` : ''}` : 'agentnet picks the model'">{{ r.model ?? "auto" }}</span>
               <span class="pg-m d cn" :title="`${r.counts.skills} ${plural(r.counts.skills, 'skill')}, ${r.counts.connections} ${plural(r.counts.connections, 'connection')}`"><Icon name="plug" :size="12" /> {{ r.counts.connections }}</span>
+              <span v-if="r.counts.programs !== undefined" class="pg-m d cn" :title="`${r.counts.programs} ${plural(r.counts.programs, 'program')} on this computer`"><Icon name="toolbox" :size="12" /> {{ r.counts.programs }}</span>
               <span class="sx-st st" :class="stateWord(r).tone">{{ stateWord(r).text }}</span>
+              <span v-if="anyChanged" class="chg"><span v-if="showChanged(r)" title="Its files changed after its last start: the change counts at the next start">Setup changed</span></span>
             </span>
-            <Icon name="chevron-right" :size="14" class="go" :class="{ hid: !canEdit(r) }" />
+            <span v-if="anyAdopt" class="act"><span v-if="canAdopt(r)" class="mkc">Make it changeable</span></span>
+            <Icon name="chevron-right" :size="14" class="go" :class="{ hid: !canEdit(r) && !canAdopt(r) }" />
           </button>
         </div>
       </template>
@@ -166,6 +178,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
           :location="brainOf.group.path" :is-default="!brainOf.group.path && data?.default === brainOf.brain.name" :err="locErr" @remove="removeHere" />
       </template>
     </AgentSetup>
+    <MakeChangeable :name="adopting" @close="adopting = ''" @done="adopted" />
     <NewAgent :open="making" :identities="defaults" :identity="makeFrom" @close="making = false" @made="made" />
   </div>
 </template>
@@ -187,10 +200,17 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 .go{flex:none;color:var(--an-sx-soft)}
 .go.hid{visibility:hidden}
 .row.ro{cursor:default}
+/* the row is the button; this is its word for what a click does (the list card 13, row padding: 6.5) */
+.act{flex:none;display:flex;justify-content:flex-end;width:150px}
+.mkc{flex:none;display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:var(--an-r-in,6.5px);font:var(--an-font-sx-small);color:var(--an-ink);background:var(--an-sx-fill-2);white-space:nowrap}
+.row:hover .mkc{background:var(--an-sx-fill-hover)}
 .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .of{font:var(--an-font-sx-mono);color:var(--an-sx-soft)}
 .bad{color:var(--an-bad)}.row .s.bad{color:var(--an-bad)}.s :deep(svg){vertical-align:-1px}
 .md{width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .cn{width:40px;display:inline-flex;align-items:center;gap:4px}
-.st{width:110px}
+/* running or stopped is a small detail: the list is the agents the owner set up, not who works now */
+.st{width:72px;font:var(--an-font-sx-sub)}
+/* quiet: small text at the end of the row, not a filled chip by the name */
+.chg{flex:none;width:96px;font:var(--an-font-sx-sub);color:var(--an-pend);white-space:nowrap}
 </style>

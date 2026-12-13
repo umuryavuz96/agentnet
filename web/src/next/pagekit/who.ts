@@ -60,7 +60,7 @@ export async function saveChanges(q: WhoQuery, before: readonly Choice[], change
   }
 }
 /** The PUT that moves a type from the direct entry of a service to its connection, in one write: the tools that it has, at least read. */
-export const moveBody = (c: Choice, connection: string) => ({ version: c.version, connection, tools: c.tools === "all" ? "all" : "read", move: true });
+export const moveBody = (c: Pick<Choice, "tools" | "version">, connection: string) => ({ version: c.version, connection, tools: c.tools === "all" ? "all" : "read", move: true });
 /** The chips of a row: each type that uses the account, with what it uses. */
 export function usedChips(types: readonly Choice[]): { type: string; tools: boolean; browser: boolean }[] {
   return types.filter(isChosen).map((c) => ({ type: c.type, tools: !!c.tools && c.tools !== "off", browser: c.browser === "on" }));

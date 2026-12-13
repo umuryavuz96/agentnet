@@ -3,12 +3,12 @@
 // Connections page's window (ConnectSheet.vue), not a copy. After a good sign-in the agent's type gets the connection; the done step
 // says so and offers Restart while the agent runs.
 import { computed, reactive, ref, watch } from "vue";
-import type { Choice, WhoAnswer } from "./who";
+import type { Moved } from "./needConnect";
 import AnButton from "../ui/AnButton.vue";
 import ConnectSheet from "./ConnectSheet.vue";
 import type { Intent } from "./connections";
 import { conn, loadConnections } from "./connectionsStore";
-import { connectionOf, giveType, givenAt, givenKey, givenLine, intentOf, needConnect } from "./needConnect";
+import { connectionOf, giveMove, givenAt, givenKey, givenLine, intentOf, needConnect } from "./needConnect";
 import { directorState } from "../../director";
 import { restartAgent } from "../agents/actions";
 import { api } from "../../ui/api";
@@ -31,9 +31,9 @@ async function connected(service: string) {
   try {
     await loadConnections();
     const name = connectionOf(service, conn.list); if (!name) throw new Error("The connection is not in the list");
-    await giveType(c.type, name, (p) => api<WhoAnswer>(p), (p, body) => api<Choice>(p, { method: "PUT", body }));
+    await giveMove(c, name, (p) => api(p), (p, body) => api<Moved>(p, { method: "PUT", body }));
     givenAt[givenKey(c, n.what)] = Date.now();
-    Object.assign(give, { state: "ok", text: givenLine(agent.value, c.label, live.value) });
+    Object.assign(give, { state: "ok", text: givenLine(agent.value, c.label, live.value, c.agent ? undefined : c.type) });
   } catch (e) { Object.assign(give, { state: "bad", text: (e as Error).message }); }
 }
 function restart() { const a = agent.value; open.value = false; void restartAgent(a); }

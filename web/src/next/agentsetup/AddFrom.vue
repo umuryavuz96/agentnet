@@ -11,7 +11,7 @@ const q = ref(""), at = ref(0), focused = ref(false);
 const hits = computed(() => {
   const t = q.value.trim(), low = t.toLowerCase(), have = new Set(p.have);
   if (!t) return [];
-  const l = p.lib.filter((i) => !have.has(i.name) && (i.name.toLowerCase().includes(low) || i.about.toLowerCase().includes(low))).slice(0, 6);
+  const l = p.lib.filter((i) => !have.has(i.name) && [i.name, i.label ?? "", i.about].some((x) => x.toLowerCase().includes(low))).slice(0, 6);
   return p.free?.test(t) && !have.has(t) && !l.some((i) => i.name === t) ? [...l, { name: t, about: p.freeNote ?? "Add it by this name" }] : l;
 });
 function add(name: string) { emit("add", name); q.value = ""; at.value = 0; }
@@ -32,7 +32,7 @@ const listId = `af-${Math.random().toString(36).slice(2, 8)}`;
       :aria-expanded="focused && hits.length > 0" :aria-controls="listId" @keydown="key" @focus="focused = true" @blur="focused = false" @input="at = 0" />
     <ul v-show="focused && hits.length" :id="listId" class="hits" role="listbox">
       <li v-for="(h, i) in hits" :key="h.name" role="option" :aria-selected="i === at" :class="{ at: i === at }" @pointerdown.prevent="add(h.name)" @pointermove="at = i">
-        <span class="nm">{{ h.name }}</span><span class="ab">{{ h.about }}</span>
+        <span class="nm">{{ "label" in h && h.label ? h.label : h.name }}</span><span class="ab">{{ h.about }}</span>
       </li>
     </ul>
   </div>

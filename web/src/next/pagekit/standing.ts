@@ -17,12 +17,38 @@ export interface Channel { spec: string; state?: string; env_file?: string }
 export interface StandingRow {
   name: string; identity: string; label?: string; description: string; state: string; live: boolean;
   model: string | null; effort: string | null; boss: string | null; copies: Copies;
-  counts: { skills: number; connections: number };
+  /** `programs`: the servers its setup names (a server without the field leaves it out) */
+  counts: { skills: number; connections: number; programs?: number };
   /** why it could not start */ error?: string;
   /** its files are newer than its last start */ changed: boolean;
   /** where its setup lives: only "file" is changed here */ setup?: "file" | "shared" | "type";
   editable?: boolean;
   /** why it cannot be changed here */ note?: string;
+}
+/** How Start gets a standing agent going, from its row in the live list (as the server's liveOf reads it): with no row (or a gone or failed
+ *  one) it starts from its file (POST /v1/panel/standing/{name}/start); a row that exists but does not run (stopped, asleep) wakes with the
+ *  desired state, as Home does, because /start answers 409 for it; a running one is left alone. */
+export type StartWay = "start" | "wake" | "runs";
+export function startWay(a: { life: string; asleepAt?: number | null } | undefined): StartWay {
+  if (!a || a.life === "gone" || a.life === "failed") return "start";
+  return (a.life === "live" || a.life === "starting") && !a.asleepAt ? "runs" : "wake";
+}
+/** "Setup changed" only says something for an agent that runs: a stopped one reads its files at its next start anyway. */
+export const showChanged = (r: Pick<StandingRow, "changed" | "live">): boolean => !!r.changed && r.live;
+/** What a locked row says, in plain words: never the command line text of the server's note. */
+export function lockWord(r: Pick<StandingRow, "setup" | "note">): string {
+  if (r.setup === "type") return "Runs on the setup of its type, so it cannot be changed here yet.";
+  if (r.setup === "shared") return "Runs on the shared setup, so it cannot be changed here yet.";
+  return r.note ?? "";
+}
+/** Only an agent on the setup of a type can be made changeable here (adopt). */
+export const canAdopt = (r: Pick<StandingRow, "setup" | "editable">): boolean => r.setup === "type" && !canEdit(r);
+/** GET v1/panel/standing/:name/adopt: what adopt makes and what differs at the next start. Nothing changes before the yes. */
+export interface AdoptView { name: string; identity: string; makes: string[]; differs: { what: string; before: string; after: string }[]; ok: boolean; reason: string }
+export function adoptOf(x: unknown): AdoptView {
+  const v = isObj(x) ? x : {}, strs = (a: unknown) => (Array.isArray(a) ? a.filter((s): s is string => typeof s === "string") : []);
+  const differs = Array.isArray(v.differs) ? v.differs.flatMap((d) => (isObj(d) && str(d.what) ? [{ what: str(d.what), before: str(d.before), after: str(d.after) }] : [])) : [];
+  return { name: str(v.name), identity: str(v.identity), makes: strs(v.makes), differs, ok: v.ok === true, reason: str(v.reason) };
 }
 /** Its setup opens here when the server says so; a server without the field only lists agents with a file. */
 export const canEdit = (r: Pick<StandingRow, "editable">): boolean => r.editable !== false;
@@ -45,7 +71,8 @@ export interface Own {
   boss?: string; project?: string; channel?: Channel;
 }
 
-export interface Item { name: string; about?: string; from: From }
+/** `label`: the title a program or a service shows (the server sends it); the name stays the key. */
+export interface Item { name: string; label?: string; about?: string; from: From }
 /** A key: its name and whether the env file has it (never its value). */
 export interface KeyItem extends Item { set: boolean }
 export interface ConnItem extends Item { grant: Grant }
@@ -62,7 +89,7 @@ export interface SetupView {
   effective: Effective;
   /** the standing agents this level counts for */ agents: string[];
 }
-export interface LibItem { name: string; about: string }
+export interface LibItem { name: string; label?: string; about: string }
 export interface Library { skills: LibItem[]; servers: LibItem[]; connections: LibItem[]; browser: LibItem[]; permissions: LibItem[] }
 
 // ---------- reading answers that may be short ----------
@@ -76,7 +103,7 @@ const nameOf = (i: Record<string, unknown>) => str(i.name) || str(i.item) || str
 /** A list item: a name, or {name, about, from}. */
 function items(x: unknown): Item[] {
   if (!Array.isArray(x)) return [];
-  return x.flatMap((i) => (typeof i === "string" ? [{ name: i, from: "identity" as From }] : isObj(i) && nameOf(i) ? [{ name: nameOf(i), about: str(i.about) || undefined, from: fromOf(i.from) }] : []));
+  return x.flatMap((i) => (typeof i === "string" ? [{ name: i, from: "identity" as From }] : isObj(i) && nameOf(i) ? [{ name: nameOf(i), ...(str(i.label) ? { label: str(i.label) } : {}), about: str(i.about) || undefined, from: fromOf(i.from) }] : []));
 }
 /** The effective setup of an answer, every list present even when the server left it out. */
 export function effectiveOf(x: unknown): Effective {
@@ -105,7 +132,8 @@ export function libraryOf(x: unknown): Library {
   const list = (k: string) => (Array.isArray(l[k]) ? (l[k] as unknown[]).flatMap((i) => {
     if (typeof i === "string") return [{ name: i, about: "" }];
     const name = isObj(i) ? str(i.name) || str(i.item) || str(i.rule) : "";
-    return name ? [{ name, about: str((i as Record<string, unknown>).about) }] : [];
+    const r = i as Record<string, unknown>;
+    return name ? [{ name, ...(str(r.label) ? { label: str(r.label) } : {}), about: str(r.about) }] : [];
   }) : []);
   return { skills: list("skills"), servers: list("servers"), connections: list("connections"), browser: list("browser"), permissions: list("permissions") };
 }
@@ -128,7 +156,7 @@ export function countsFor(level: Level, agents: readonly string[]): string {
 /** A state as the list says it. */
 export function stateWord(r: Pick<StandingRow, "state" | "live" | "error">): { text: string; tone: "" | "warn" | "bad" | "off" } {
   if (r.error) return { text: "Could not start", tone: "bad" };
-  if (!r.live) return { text: "Stopped", tone: "off" };
+  if (!r.live) return { text: r.state === "asleep" ? "Asleep" : "Stopped", tone: "off" };
   if (r.state === "working") return { text: "Working", tone: "" };
   if (r.state === "waiting") return { text: "Waiting", tone: "warn" };
   return { text: "Idle", tone: "" };
@@ -164,21 +192,27 @@ export function changeCount(v: SetupView, d: Draft): number {
 }
 
 /** One row of a list tab: what the agent gets, where it comes from, and what the draft does to it. */
-export interface Row { name: string; about: string; from: From; on: boolean; mine: boolean; added: boolean }
+/** `label`: its title (the name when the server gave none). */
+export interface Row { name: string; label: string; about: string; from: From; on: boolean; mine: boolean; added: boolean }
+/** A row's title and line: from the merged answer, else from the library, else the name alone. */
+const lineOf = (eff: readonly Item[], lib: readonly LibItem[]) => (n: string): { label: string; about: string } => {
+  const i = eff.find((x) => x.name === n), l = lib.find((x) => x.name === n);
+  return { label: i?.label || l?.label || n, about: i?.about || l?.about || "" };
+};
 /** The rows of one list (skills, servers, browser) for the draft: what the lower levels give (on unless switched off),
  *  what this level has, and what the draft added. A name this level removed in the draft is gone. */
 export function rowsOf(level: Level, eff: readonly Item[], d: Draft, kind: OffKind | "keys", lib: readonly LibItem[] = []): Row[] {
   const own = new Set(ownList(d, kind)), off = new Set(kind === "keys" ? [] : d.own.off?.[kind] ?? []);
-  const about = (n: string) => eff.find((i) => i.name === n)?.about ?? lib.find((i) => i.name === n)?.about ?? "";
+  const line = lineOf(eff, lib);
   const rows: Row[] = [];
   for (const i of eff) {
     if (i.from === level) continue; // this level's own come from the draft below
-    rows.push({ name: i.name, about: i.about ?? "", from: i.from, on: !off.has(i.name), mine: false, added: false });
+    rows.push({ name: i.name, ...line(i.name), from: i.from, on: !off.has(i.name), mine: false, added: false });
   }
   // what this level switched off is not in the merged answer any more: it stays in the list, off, to switch on again
-  for (const n of off) if (!rows.some((r) => r.name === n)) rows.push({ name: n, about: about(n), from: "identity", on: false, mine: false, added: false });
+  for (const n of off) if (!rows.some((r) => r.name === n)) rows.push({ name: n, ...line(n), from: "identity", on: false, mine: false, added: false });
   const had = new Set(eff.filter((i) => i.from === level).map((i) => i.name));
-  for (const n of own) if (!rows.some((r) => r.name === n)) rows.push({ name: n, about: about(n), from: level, on: true, mine: true, added: !had.has(n) });
+  for (const n of own) if (!rows.some((r) => r.name === n)) rows.push({ name: n, ...line(n), from: level, on: true, mine: true, added: !had.has(n) });
   return rows;
 }
 function ownList(d: Draft, kind: OffKind | "keys"): string[] {
@@ -215,10 +249,11 @@ function unOff(d: Draft, kind: OffKind | "keys", name: string) {
 export interface ConnRow extends Row { grant: Grant; set: boolean }
 export function connRowsOf(level: Level, eff: readonly ConnItem[], d: Draft, lib: readonly LibItem[] = []): ConnRow[] {
   const own = d.own.connections ?? {}, off = new Set(d.own.off?.connections ?? []);
-  const rows: ConnRow[] = eff.filter((i) => i.from !== level).map((i) => ({ name: i.name, about: i.about ?? "", from: i.from, on: !off.has(i.name), mine: false, added: false, grant: own[i.name] ?? i.grant, set: i.name in own }));
-  for (const n of off) if (!rows.some((r) => r.name === n)) rows.push({ name: n, about: lib.find((i) => i.name === n)?.about ?? "", from: "identity", on: false, mine: false, added: false, grant: own[n] ?? "read", set: n in own });
+  const line = lineOf(eff, lib);
+  const rows: ConnRow[] = eff.filter((i) => i.from !== level).map((i) => ({ name: i.name, ...line(i.name), from: i.from, on: !off.has(i.name), mine: false, added: false, grant: own[i.name] ?? i.grant, set: i.name in own }));
+  for (const n of off) if (!rows.some((r) => r.name === n)) rows.push({ name: n, ...line(n), from: "identity", on: false, mine: false, added: false, grant: own[n] ?? "read", set: n in own });
   const had = new Set(eff.filter((i) => i.from === level).map((i) => i.name));
-  for (const [n, g] of Object.entries(own)) if (!rows.some((r) => r.name === n)) rows.push({ name: n, about: eff.find((i) => i.name === n)?.about ?? lib.find((i) => i.name === n)?.about ?? "", from: level, on: true, mine: true, added: !had.has(n), grant: g, set: true });
+  for (const [n, g] of Object.entries(own)) if (!rows.some((r) => r.name === n)) rows.push({ name: n, ...line(n), from: level, on: true, mine: true, added: !had.has(n), grant: g, set: true });
   return rows;
 }
 /** Give a connection rights at this level (a new one, or a change of what a lower level gives). */

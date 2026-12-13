@@ -10,6 +10,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import Icon from "../../ui/Icon.vue";
 import { route, toHash } from "../../router";
 import DiscoverCard from "./DiscoverCard.vue";
+import IdeaSet from "./IdeaSet.vue";
+import IdeaTile from "./IdeaTile.vue";
+import { ideasOf } from "./ideas";
 import Sheet from "./Sheet.vue";
 import { because as becauseRows, bigCategories, categoryCards, counts, find, fromWhen, queryOf, shelfCards, WHERE_KEYS, step as stepKey, whereOf, type Card, type Filter, type Tab, type Where } from "./discover";
 import type { CatalogView, Category, Curated, Shelf } from "../../../../src/net/catalog/types";
@@ -91,8 +94,8 @@ const shownTab = computed<Tab | null>(() => (w.q.trim() ? null : tab.value));
 const cur = computed<Curated>(() => props.curated ?? { picks: [], uses: [], sets: [], goesWith: {} });
 const picks = computed(() => cur.value.picks.flatMap((p) => { const c = byId.value.get(p.id); return c ? [{ card: c, why: p.why }] : []; }));
 const allUses = ref(false), allSets = ref(false);
-const uses = computed(() => cur.value.uses.map((u) => ({ ...u, cards: shelfCards(u.items, props.cards) })).filter((u) => u.cards.length));
-const sets = computed(() => cur.value.sets.map((s) => ({ ...s, cards: shelfCards(s.items, props.cards) })).filter((s) => s.cards.length > 1));
+const ideas = computed(() => ideasOf(props.curated, props.cards));
+const uses = computed(() => ideas.value.uses), sets = computed(() => ideas.value.sets);
 const rows = computed(() => becauseRows(cur.value.goesWith, props.on, list.value));
 const big4 = computed(() => bigCategories(props.cards, props.categories, 4).map((c) => ({ ...c, cards: list.value.filter((x) => x.category === c.id) })));
 const cats = computed(() => categoryCards(props.cards, props.categories));
@@ -329,22 +332,14 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
             <section v-if="uses.length" class="dw-sec">
               <header class="sh"><div><h3>{{ usesLabel }}</h3></div><button v-if="uses.length > 8" type="button" class="lnk" @click="allUses = !allUses">{{ allUses ? "Show fewer" : `Show all ${uses.length}` }}</button></header>
               <div class="dw-uses">
-                <button v-for="u in allUses ? uses : uses.slice(0, 8)" :key="u.id" type="button" class="use" @click="go({ tab: w.tab, shelf: `use:${u.id}` })">
-                  <b class="clip">{{ u.label }}</b>
-                  <span class="lg"><span v-for="c in u.cards.slice(0, 4)" :key="c.id" class="tile sm"><slot name="mark" :card="c" /></span><span v-if="u.cards.length > 4" class="more mono">+{{ u.cards.length - 4 }}</span></span>
-                </button>
+                <IdeaTile v-for="u in allUses ? uses : uses.slice(0, 8)" :key="u.id" :idea="u" @open="go({ tab: w.tab, shelf: `use:${u.id}` })"><template #mark="{ card }"><slot name="mark" :card="card" /></template></IdeaTile>
               </div>
             </section>
             <section v-if="sets.length" class="dw-sec">
               <header class="sh"><div><h3>Starter sets</h3><p class="s">They work well together. {{ plus }} them one after the other.</p></div><button v-if="sets.length > 3" type="button" class="lnk" @click="allSets = !allSets">{{ allSets ? "Show fewer" : `Show all ${sets.length}` }}</button></header>
               <div class="dw-grid">
-                <div v-for="s in allSets ? sets : sets.slice(0, 3)" :key="s.id" class="set" role="button" tabindex="0" @click="go({ tab: w.tab, shelf: `set:${s.id}` })" @keydown.enter.self="go({ tab: w.tab, shelf: `set:${s.id}` })">
-                  <span class="lg"><span v-for="c in s.cards.slice(0, 5)" :key="c.id" class="tile"><slot name="mark" :card="c" /></span></span>
-                  <b>{{ s.label }}</b>
-                  <span class="s ab">{{ s.about }}</span>
-                  <span class="nm"><span v-for="c in s.cards" :key="c.id" :class="{ ok: on(c) }"><Icon v-if="on(c)" name="check" :size="12" />{{ c.label }}</span></span>
-                  <button type="button" class="sx-b" :class="{ pri: !s.cards.every(on) }" :disabled="s.cards.every(on)" @click.stop="startSet(s)">{{ s.cards.every(on) ? `All ${onWord.toLowerCase()}` : `${plus} ${s.cards.filter((c) => !on(c)).length}` }}</button>
-                </div>
+                <IdeaSet v-for="s in allSets ? sets : sets.slice(0, 3)" :key="s.id" :idea="s" :on="on" :done="s.cards.every(on)" :act="s.cards.every(on) ? `All ${onWord.toLowerCase()}` : `${plus} ${s.cards.filter((c) => !on(c)).length}`"
+                  @open="go({ tab: w.tab, shelf: `set:${s.id}` })" @act="startSet(s)"><template #mark="{ card }"><slot name="mark" :card="card" /></template></IdeaSet>
               </div>
             </section>
             <section v-for="r in rows" :key="`with-${r.id}`" class="dw-sec">
@@ -452,25 +447,8 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
 .tile :deep(.logo.pic .icon){width:100%;height:100%}
 .tile :deep(.letter){background:transparent;color:var(--an-disc-tile-ink)}
 
-/* uses: 13 corner, 1 edge, 14 inside → its tiles take 7 */
 .dw-uses{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.use{--an-r:var(--dw-r);--an-inset:15px;box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:12px;height:96px;padding:14px;border:0;border-radius:var(--an-r);text-align:left;background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge);cursor:pointer;transition:background var(--an-dur-hover)}
-.use:hover,.set:hover,.cat:hover{background:var(--an-sx-row-hover)}
-.use b{max-width:100%;font:var(--an-font-sx-kb);color:var(--an-ink)}
-.lg{display:flex;align-items:center;gap:6px}
-.use .tile.sm{border-radius:var(--an-r-in)}
-.more{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
-/* starter sets: 13 corner, 1 edge, 16 inside → tiles 7 */
-.set{--an-r:var(--dw-r);--an-inset:17px;box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-height:232px;padding:16px;border-radius:var(--an-r);background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge);cursor:pointer;transition:background var(--an-dur-hover)}
-.set .lg{gap:8px;margin-bottom:4px}
-.set .tile{width:40px;height:40px;border-radius:var(--an-r-in)}
-.set b{font:var(--an-font-sx-kb);color:var(--an-ink)}
-/* the set's line shows whole (curated.json: at most 90 characters); the card grows, never the line shrinks */
-.set .ab{flex:none;margin:0}
-.set .nm{display:flex;flex-wrap:wrap;gap:4px 10px;font:var(--an-font-sx-sub);color:var(--an-ink)}
-.set .nm span{display:inline-flex;align-items:center;gap:3px}
-.set .nm .ok{color:var(--an-ok)}
-.set .sx-b{margin-top:auto;height:32px;border-radius:var(--an-r-in)}
+.cat:hover{background:var(--an-sx-row-hover)}
 /* categories: 13 corner, 1 edge, 14 inside → icon 7 */
 .cat{--an-r:var(--dw-r);--an-inset:15px;box-sizing:border-box;display:flex;align-items:center;gap:12px;min-height:76px;padding:14px;border:0;border-radius:var(--an-r);text-align:left;background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge);cursor:pointer;transition:background var(--an-dur-hover)}
 .ci{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--an-r-in);color:var(--an-sel);background:color-mix(in srgb,var(--an-sel) 14%,transparent)}
@@ -528,5 +506,5 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
 
 .dw-v-enter-active,.dw-v-leave-active{transition:opacity 120ms var(--an-ease-pop)}
 .dw-v-enter-from,.dw-v-leave-to{opacity:0}
-@media (prefers-reduced-motion:reduce){.spin,.dw-sk span,.dw-sk i{animation:none}.dw-v-enter-active,.dw-v-leave-active,.dw-tab::after,.use,.set,.cat,.dw-ic{transition:none}}
+@media (prefers-reduced-motion:reduce){.spin,.dw-sk span,.dw-sk i{animation:none}.dw-v-enter-active,.dw-v-leave-active,.dw-tab::after,.cat,.dw-ic{transition:none}}
 </style>

@@ -27,7 +27,7 @@ beforeEach(() => {
   put(join(dir, "library", "skills", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Test first\n---\nx");
   put(join(dir, "library", "skills", "brand", "SKILL.md"), "---\nname: brand\ndescription: The brand voice\n---\nx");
   put(join(dir, "library", "skills", "pony", "SKILL.md"), "---\nname: pony\ndescription: >\n  Pony tails for\n  long hair.\n---\nx");
-  put(join(dir, "library", "servers.json"), { house: { command: "h", keys: ["HOUSE_KEY"], label: "The house tools" }, shop: { command: "s" } });
+  put(join(dir, "library", "servers.json"), { house: { command: "h", keys: ["HOUSE_KEY"], label: "The house tools", about: "Rules and notes of the house" }, shop: { command: "s" } });
   put(join(dir, "types", "builder", "setup.json"), { description: "builds things", skills: ["tdd"], servers: ["house"], permissions: { allow: ["Bash(ls:*)"] } });
   put(join(dir, "types", "builder", "rules.md"), "builder rules");
   put(join(dir, "brains", "builder.md"), "---\nname: builder\ndescription: A builder\nversion: 2\n---\nYou build small things.\n");
@@ -67,7 +67,7 @@ test("make, list and read one: what it gets with the source of each, key names o
   expect(existsSync(agentFile("helper"))).toBe(true);
   const e = made.json.effective;
   expect(e.skills).toEqual([{ name: "tdd", about: "Test first", from: "identity" }, { name: "brand", about: "The brand voice", from: "agent" }]);
-  expect(e.servers).toEqual([{ name: "house", about: "The house tools", from: "identity" }]);
+  expect(e.servers).toEqual([{ name: "house", label: "The house tools", about: "Rules and notes of the house", from: "identity" }]);
   expect(e.keys).toEqual([{ name: "HOUSE_KEY", from: "identity", set: true }]);
   expect(e.permissions.deny).toContainEqual({ rule: "Bash(sudo rm:*)", from: "base" });
   expect(made.json.text.identity).toContain("You build small things.");
@@ -192,10 +192,23 @@ test("remove: the folder moves to agents/.removed, nothing is deleted", async ()
   expect((await call("DELETE", "/v1/panel/standing/helper")).status).toBe(404);
 });
 
+test("a program and a service say their label and their line apart, for the setup and for the library", async () => {
+  put(join(dir, "library", "servers.json"), { house: { command: "h", label: "The house tools", about: "Rules and notes of the house" }, draw: { type: "http", url: "https://draw.example/mcp", label: "Draw", about: "Draws pictures", auth: "none" } });
+  const { addConnection, removeConnection } = await import("../src/net/connections/store");
+  addConnection({ name: "draw-1", service: "draw", rights: "read" });
+  try {
+    put(agentFile("helper"), { identity: "builder", connections: { "draw-1": "read" } });
+    const e = (await call("GET", "/v1/panel/standing/helper")).json.effective;
+    expect(e.servers).toEqual([{ name: "house", label: "The house tools", about: "Rules and notes of the house", from: "identity" }]);
+    expect(e.connections).toEqual([{ name: "draw-1", label: "Draw", about: "Draws pictures", grant: "read", from: "agent" }]);
+    expect((await call("GET", "/v1/panel/library")).json.setup.connections).toContainEqual({ name: "draw-1", label: "Draw", about: "Draws pictures" });
+  } finally { removeConnection("draw-1"); }
+});
+
 test("the library says what a setup can add", async () => {
   const l = (await call("GET", "/v1/panel/library")).json.setup;
   expect(l.skills).toEqual([{ name: "brand", about: "The brand voice" }, { name: "pony", about: "Pony tails for long hair." }, { name: "tdd", about: "Test first" }]); // a folded description too
-  expect(l.servers).toEqual([{ name: "house", about: "The house tools" }, { name: "shop", about: "s" }]);
+  expect(l.servers).toEqual([{ name: "house", label: "The house tools", about: "Rules and notes of the house" }, { name: "shop", label: "shop", about: "s" }]);
   expect(l.permissions).toEqual([{ rule: "deny Bash(sudo rm:*)", about: "the base: every agent" }]);
 });
 

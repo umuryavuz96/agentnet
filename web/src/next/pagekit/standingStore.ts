@@ -2,7 +2,8 @@
 // change, a new agent, start and stop. One shared list, so the page and Home's "Change the setup" read the same rows.
 import { reactive } from "vue";
 import { api } from "../../ui/api";
-import { libraryOf, viewOf, type Library, type Level, type Own, type SetupView, type StandingRow } from "./standing";
+import { directorState } from "../../director";
+import { adoptOf, libraryOf, startWay, viewOf, type AdoptView, type Library, type Level, type Own, type SetupView, type StandingRow } from "./standing";
 
 export const standing = reactive({ rows: [] as StandingRow[], loaded: false, loading: false, err: "" });
 
@@ -40,10 +41,16 @@ export async function makeAgent(body: { name: string; identity: string; descript
 }
 
 export type Act = "start" | "stop" | "restart";
-/** Start is the standing agent's own (it starts from its file); stop and restart act on the live agent, and a restart builds from the file again. */
+/** Start goes by startWay: from the file when the agent never ran, a wake by the desired state when its row exists, nothing when it runs.
+ *  Stop and restart act on the live agent, and a restart builds from the file again. */
 export async function act(name: string, what: Act): Promise<void> {
   const n = encodeURIComponent(name);
-  await api(what === "start" ? `v1/panel/standing/${n}/start` : `v1/panel/agents/${n}/${what}`, { method: "POST" });
+  if (what === "start") {
+    const way = startWay(Object.values(directorState.agents).find((a) => a.name === name));
+    if (way === "runs") throw new Error(`${name} runs already.`);
+    if (way === "wake") await api(`v1/panel/agents/${n}/desired`, { method: "POST", body: { state: "running" } });
+    else await api(`v1/panel/standing/${n}/start`, { method: "POST" });
+  } else await api(`v1/panel/agents/${n}/${what}`, { method: "POST" });
   await loadStanding();
 }
 
@@ -54,4 +61,14 @@ export const library = lib;
 export async function loadLibrary(force = false): Promise<void> {
   if (lib.data && !force) return;
   try { lib.data = libraryOf(await api("v1/panel/library")); lib.err = ""; } catch (e) { lib.err = (e as Error).message; }
+}
+
+/** The dry run of making an agent on the setup of its type changeable here; it changes nothing. */
+export async function readAdopt(name: string): Promise<AdoptView> {
+  return adoptOf(await api(`v1/panel/standing/${encodeURIComponent(name)}/adopt`));
+}
+/** Make it changeable: the server writes its own file; it does not stop or start. The list is read again. */
+export async function adopt(name: string): Promise<void> {
+  await api(`v1/panel/standing/${encodeURIComponent(name)}/adopt`, { method: "POST", body: {} });
+  await loadStanding();
 }

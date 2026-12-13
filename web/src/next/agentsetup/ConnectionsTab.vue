@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // The Connections tab: the services with their rights (Read, All, or the tools chosen), the browser accounts and the
 // programs on this computer (MCP servers). Each row says where it comes from; an agent may switch off what its identity gives.
+// On top, the ideas of the discovery window (IdeasPick.vue): the services of a use or a starter set, given at once.
 import { computed } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Seg from "../ui/Seg.vue";
 import Switch from "../ui/Switch.vue";
 import SetupList from "./SetupList.vue";
 import AddFrom from "./AddFrom.vue";
+import IdeasPick from "./IdeasPick.vue";
 import { addTo, connRowsOf, dropGrant, fromWord, grantWord, removeFrom, rowsOf, setGrant, setOn, type ConnRow, type Draft, type Grant, type Level, type Library, type SetupView } from "../pagekit/standing";
 
 const p = defineProps<{ level: Level; view: SetupView; draft: Draft; lib: Library; errs: Record<string, string>; readonly: boolean }>();
@@ -25,6 +27,7 @@ const have = computed(() => conns.value.map((r) => r.name));
 
 <template>
   <div class="cn">
+    <IdeasPick v-if="!readonly" :level="level" :view="view" :draft="draft" :lib="lib.connections" />
     <section class="as-card" aria-label="Services">
       <h3 class="as-h">Services <span class="n">{{ conns.filter((r) => r.on).length }}</span></h3>
       <p class="as-sub">What the agent may do in each service: read only, all of it, or the tools you choose.</p>
@@ -32,15 +35,15 @@ const have = computed(() => conns.value.map((r) => r.name));
       <p v-if="errs.connections" class="as-bad" role="alert">{{ errs.connections }}</p>
       <div v-if="conns.length" class="as-rows">
         <div v-for="r in conns" :key="r.name" class="as-row cr" :class="{ off: !r.on }">
-          <span class="tx"><span class="nm">{{ r.name }}</span><span v-if="r.about" class="ab">{{ r.about }}</span></span>
+          <span class="tx"><span class="nm" :title="r.name">{{ r.label }}</span><span v-if="r.about" class="ab" :title="r.about">{{ r.about }}</span></span>
           <span v-if="r.added" class="as-tag new">New</span>
           <span class="as-tag" :class="{ own: r.mine || r.set }">{{ r.set && !r.mine ? "its own rights" : fromWord(r.from, level) }}</span>
           <span v-if="readonly || !r.on" class="as-tag">{{ grantWord(r.grant) }}</span>
-          <Seg v-else class="gr" :items="KINDS" :model-value="kindOf(r.grant)" :label="`${r.name}: rights`" @update:model-value="kind(r, $event)" />
-          <button v-if="r.set && !r.mine && !readonly" type="button" class="as-x" :aria-label="`${r.name}: use the rights it is given`" title="Use the rights it is given" @click="dropGrant(draft, r.name)"><Icon name="rotate-ccw" :size="14" /></button>
-          <button v-if="r.mine && !readonly" type="button" class="as-x" :aria-label="`Remove ${r.name}`" @click="dropGrant(draft, r.name)"><Icon name="x" :size="14" /></button>
-          <Switch v-else-if="canOff" :model-value="r.on" :label="`${r.name}: ${r.on ? 'on' : 'off'}`" @update:model-value="setOn(draft, 'connections', r.name, $event)" />
-          <input v-if="!readonly && r.on && Array.isArray(r.grant)" class="as-in tools" :value="r.grant.join(', ')" :aria-label="`${r.name}: the tools it may use`" placeholder="The tools it may use, with commas between them" @change="tools(r, ($event.target as HTMLInputElement).value)" />
+          <Seg v-else class="gr" :items="KINDS" :model-value="kindOf(r.grant)" :label="`${r.label}: rights`" @update:model-value="kind(r, $event)" />
+          <button v-if="r.set && !r.mine && !readonly" type="button" class="as-x" :aria-label="`${r.label}: use the rights it is given`" title="Use the rights it is given" @click="dropGrant(draft, r.name)"><Icon name="rotate-ccw" :size="14" /></button>
+          <button v-if="r.mine && !readonly" type="button" class="as-x" :aria-label="`Remove ${r.label}`" @click="dropGrant(draft, r.name)"><Icon name="x" :size="14" /></button>
+          <Switch v-else-if="canOff" :model-value="r.on" :label="`${r.label}: ${r.on ? 'on' : 'off'}`" @update:model-value="setOn(draft, 'connections', r.name, $event)" />
+          <input v-if="!readonly && r.on && Array.isArray(r.grant)" class="as-in tools" :value="r.grant.join(', ')" :aria-label="`${r.label}: the tools it may use`" placeholder="The tools it may use, with commas between them" @change="tools(r, ($event.target as HTMLInputElement).value)" />
         </div>
       </div>
       <p v-else class="as-none">No service. Add one that you connected on the Connections page.</p>
