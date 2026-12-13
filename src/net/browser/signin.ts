@@ -150,6 +150,9 @@ async function endAddress(cdp: Cdp, url: string, o: { ms?: number; hosts?: Set<s
     return last;
   } finally { await cdp.send("Target.closeTarget", { targetId }).catch(() => {}); }
 }
+/** Why a check failed, for the log: the name alone ("Error") does not tell a page that did not load from a Chrome that did not start.
+ *  The messages name no page text or address; the stack shows where it failed. */
+const why = (e: unknown) => ({ error: (e as Error).name, message: (e as Error).message, stack: (e as Error).stack?.split("\n").slice(1, 6).map((l) => l.trim()).join(" | ") });
 /** The check page in a new empty folder, never kept: where it ends with no sign-in. */
 async function emptyEnd(browser: string, url: string): Promise<string> {
   const dir = join(browsersDir(), `.check-${randomBytes(6).toString("hex")}`), profile = join(dir, "profile");
@@ -313,7 +316,7 @@ async function close(run: Run): Promise<void> {
     }
   } catch (e) {
     state = "failed"; reason = `agentnet could not check the sign-in: ${e instanceof BrowserError ? e.message : "the browser did not start"}`;
-    logEvent("warn", "browser sign-in check failed", { browser: view.browser, error: (e as Error).name });
+    logEvent("warn", "browser sign-in check failed", { browser: view.browser, ...why(e) });
   }
   holderOf(view.browser).signInOver(); // the agents come back: the check is over
   Object.assign(view, { state, reason, ended: Date.now() });
@@ -397,7 +400,7 @@ export async function noticeAddress(browser: string, url: string): Promise<Recor
 async function recheck(browser: string, service: string, entry: BrowserEntry, signedOutAt: string): Promise<ServiceSignIn["state"] | null> {
   let at: string;
   try { at = await ownEnd(browser, entry.check); } catch (e) { // also a page that did not load: no new truth
-    logEvent("info", "browser sign-in not checked", { browser, service, error: (e as Error).name }); return null; }
+    logEvent("info", "browser sign-in not checked", { browser, service, ...why(e) }); return null; }
   const state = key(at) === signedOutAt ? "needs-sign-in" : "signed-in";
   const was = getBrowser(browser)?.services?.[service]?.state;
   setService(browser, service, { state, reason: state === "needs-sign-in" ? `${labelOf(service)} signed this browser out. Sign in again` : null, signedOutAt });

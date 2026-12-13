@@ -115,7 +115,7 @@ export const chromeLauncher: Launcher = {
     if (cdp) {
       // The first answer proves the line works; a Chrome that ends first (a held folder, a bad switch) is an error, not a hang.
       const first = cdp.send("Browser.getVersion");
-      try { await Promise.race([first, exited.then(() => { throw new Error("ended at once"); })]); } catch (e) { try { p.kill("SIGKILL"); } catch { /* gone */ } throw new BrowserError(`Chrome did not answer on its control line: ${(e as Error).message}`, 502); }
+      try { await Promise.race([first, exited.then(() => { throw new Error(`ended at once (exit code ${p.exitCode}, signal ${p.signalCode})`); })]); } catch (e) { try { p.kill("SIGKILL"); } catch { /* gone */ } throw new BrowserError(`Chrome did not answer on its control line: ${(e as Error).message}`, 502); }
     }
     let quitting: Promise<void> | null = null;
     const quit = () => quitting ??= (async () => {

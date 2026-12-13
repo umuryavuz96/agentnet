@@ -173,6 +173,12 @@ it("a check page that does not load is no sign-in: the last truth stays, and a s
     await call("POST", "/v1/panel/browsers/shaky/sign-in/done");
     expect((await until("shaky", ["signed-in", "closed", "failed", "timeout"])).state).toBe("failed");
     expect(services("shaky").shaky).toMatchObject({ state: "needs-sign-in" });
+    // the log says why, not only "Error": a rare failure on a busy computer could not be told apart without it
+    const { dir } = await import("../../core/config");
+    const failed = readFileSync(join(dir("logs"), "agentnet.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { message: string; attributes?: Record<string, string> })
+      .filter((r) => r.message === "browser sign-in check failed" && r.attributes?.browser === "shaky").at(-1);
+    expect(failed?.attributes).toMatchObject({ message: "the check page did not load" });
+    expect(failed?.attributes?.stack).toContain("endAddress");
   } finally { shaky.stop(); writeFileSync(lib, was); }
 }, 120_000);
 
