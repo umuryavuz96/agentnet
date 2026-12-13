@@ -4,7 +4,8 @@ import { rootOnly } from "../../core/access";
 import { problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { topicKind } from "../topics";
-import { finishSignIn, signInEnd, signOut, startSignIn } from "./oauth";
+import { finishSignIn, signInEnd, signInRunning, signOut, startSignIn } from "./oauth";
+import { firstOrigin, pageOrigin, returnAt, returnSetting } from "./returnTo";
 import { readTools, takesAnyKey } from "./gateway";
 import { addConnection, getConnection, listConnections, onConnection, ownKeys, panelServices, removeConnection, serviceFor, updateConnection, writeSecret } from "./store";
 import { listPrograms } from "./programs";
@@ -19,9 +20,17 @@ function clientOf(x: unknown): Client {
   return { id: c.id, ...(c.secret ? { secret: c.secret as string } : {}) };
 }
 
+/** The query of the address that the owner pasted, from what a phone copies: with or without http://, spaces or line breaks around or
+ *  in it, `&amp;`, words before the address, or only the query part. Never logged or answered: it holds the one-time code. */
+export function pastedAnswer(text: string): URLSearchParams {
+  const t = text.replace(/\s+/g, "").replace(/&amp;/gi, "&"), at = t.search(/(?:^|[?&])(?:code|state|error)=/);
+  return new URLSearchParams(at < 0 ? "" : t.slice(at).replace(/^\?/, "").split("#")[0]);
+}
+const CUT = "This is only the start of the address. Press Share, then Copy, on that page";
+
 export function connectionRoutes(api: Hono<Env>, grants: Grants) {
   topicKind("connections", (_arg, ctx) => onConnection((e) => ctx.write("connection", { ...e })));
-  const view = (c: Connection): ConnectionView => ({ ...c, usedBy: grants.usedBy(c.name), signIn: signInEnd(c.name) });
+  const view = (c: Connection): ConnectionView => ({ ...c, usedBy: grants.usedBy(c.name), signIn: signInEnd(c.name), running: signInRunning(c.name) });
   const body = async (c: Context<Env>) => { const j: unknown = await c.req.json().catch(() => null); return (j && typeof j === "object" ? j : {}) as Record<string, unknown>; };
   const guarded = (run: (c: Context<Env>) => Promise<Response>) => async (c: Context<Env>) => {
     try { return await run(c); } catch (e) {
@@ -37,15 +46,24 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
     return c.json({ connection: view(getConnection(added.name) ?? added) }, 201);
   }));
   api.post("/connections/finish", rootOnly, guarded(async (c) => {
-    const { address } = await body(c);
-    if (typeof address !== "string" || !URL.canParse(address)) throw new ConnectionError("address must be the whole address of the page you landed on", 422);
-    return c.json({ connection: view(getConnection(await finishSignIn(new URL(address).searchParams))!) });
+    const { address } = await body(c), answer = pastedAnswer(typeof address === "string" ? address : "");
+    // no code and no answer of the service: the sign-in stays open for the whole address
+    if (!answer.get("state") || (!answer.get("code") && !answer.get("error"))) throw new ConnectionError(CUT, 422);
+    return c.json({ connection: view(getConnection(await finishSignIn(answer))!) });
+  }));
+  // the return address after a sign-in (returnTo.ts): the owner's fixed https address, saved only after the browser reached this agentnet there
+  api.get("/connections/return", rootOnly, (c) => c.json(returnSetting.get()));
+  api.post("/connections/return/probe", rootOnly, (c) => c.json(returnSetting.probe()));
+  api.put("/connections/return", rootOnly, guarded(async (c) => {
+    const { address, probe } = await body(c);
+    try { return c.json(returnSetting.put(address, probe)); } catch (e) { throw new ConnectionError((e as Error).message, 422); }
   }));
   api.post("/connections/:name/sign-in", rootOnly, guarded(async (c) => {
-    const name = c.req.param("name")!, { client } = await body(c);
+    const name = c.req.param("name")!, { client, origin } = await body(c), page = pageOrigin(c, origin);
     if (!getConnection(name)) throw new ConnectionError(`no connection ${name}`, 404);
-    if (client !== undefined) writeSecret(name, { client: clientOf(client) }); // tokens belong to the client that got them
-    return c.json(await startSignIn(name));
+    // tokens belong to the client that got them; the owner made it for the return address this sign-in asked for
+    if (client !== undefined) writeSecret(name, { client: { ...clientOf(client), returnTo: returnAt(firstOrigin(page)) } });
+    return c.json(await startSignIn(name, page));
   }));
   // a service with auth `key`: the owner's API key, kept like the tokens (secret.json) and tested at once by reading the tools.
   // No answer, event, log or error holds it; a refused key is dropped, so the owner can paste another one. `from: "env"`: the key that

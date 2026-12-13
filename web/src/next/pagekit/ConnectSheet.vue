@@ -13,7 +13,7 @@ import { conn } from "./connectionsStore";
 
 const p = defineProps<{ open: boolean; intent?: Intent | null }>();
 const emit = defineEmits<{ close: []; connected: [string] }>();
-const title = ref(""), big = ref(false);
+const title = ref(""), big = ref(false), keep = ref(false);
 /** The service whose logo the header shows: the one that the intent names. Another site, or a typed one, shows a globe. */
 const service = computed(() => {
   const i = p.intent, id = !i ? null : i.kind === "new" || i.kind === "another" || i.kind === "add-tools" ? i.service : i.kind === "browser" ? (i.typed ? null : i.service)
@@ -23,14 +23,14 @@ const service = computed(() => {
 </script>
 
 <template>
-  <Sheet :open="open" :hidden="big" fit :width="520" :height="560" :label="title" @close="emit('close')">
+  <Sheet :open="open" :hidden="big" :keep="keep" fit :width="520" :height="560" :label="title" @close="emit('close')">
     <header class="head">
       <Logo v-if="service" :server="service.id" :size="22" v-bind="logoOf(service)" />
       <Icon v-else name="globe" :size="20" />
       <h2 class="an-k-title">{{ title }}</h2>
       <button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="16" /></button>
     </header>
-    <ConnectFlow :active="open" :intent="intent ?? null" @close="emit('close')" @title="title = $event" @big="big = $event" @connected="emit('connected', $event)"><template #done><slot name="done" /></template></ConnectFlow>
+    <ConnectFlow :active="open" :intent="intent ?? null" @close="emit('close')" @title="title = $event" @big="big = $event" @keep="keep = $event" @connected="emit('connected', $event)"><template #done><slot name="done" /></template></ConnectFlow>
   </Sheet>
 </template>
 

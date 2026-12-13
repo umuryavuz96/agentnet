@@ -42,7 +42,7 @@ defineSlots<{
   /** the entry's own body in its view: what connecting asks for, or the whole text and Add. `done` when it was added there. */
   body(p: { card: C; done: (id: string) => void; next: () => void }): unknown;
   /** the next step of an entry (connecting): the page puts its flow here and tells the window what happens in it */
-  step(p: { card: C; title: (t: string) => void; big: (b: boolean) => void; done: (id: string) => void; close: () => void }): unknown;
+  step(p: { card: C; title: (t: string) => void; big: (b: boolean) => void; keep: (k: boolean) => void; done: (id: string) => void; close: () => void }): unknown;
   /** the side of the next step: what it asks for and where to get it */
   side(p: { card: C }): unknown;
   /** a line about the entry once it is on (its tools, its rights) */
@@ -83,7 +83,7 @@ const catLabel = (id: string) => props.categories.find((c) => c.id === id)?.labe
 const byId = computed(() => new Map(props.cards.map((c) => [c.id, c])));
 const item = computed(() => (w.item ? byId.value.get(w.item) ?? null : null));
 const endView = computed(() => (item.value && props.endOf?.(item.value)) || { tone: "ok", word: props.onWord, line: `${item.value?.label ?? ""} is ${props.onWord.toLowerCase()}.` });
-const queue = ref<string[]>([]), ended = ref(""), big = ref(false), flowTitle = ref("");
+const queue = ref<string[]>([]), ended = ref(""), big = ref(false), keep = ref(false), flowTitle = ref("");
 type Mode = "results" | "end" | "step" | "item" | "shelf" | "cat" | Tab;
 const mode = computed<Mode>(() => (w.item && ended.value === w.item ? "end" : w.item && w.step === "connect" ? "step" : w.item ? "item" : w.q.trim() ? "results" : w.shelf ? "shelf" : tab.value === "categories" && w.cat ? "cat" : tab.value));
 const depth = computed(() => ["end", "step", "item", "shelf", "cat"].includes(mode.value));
@@ -164,7 +164,7 @@ const backLabel = computed(() => {
 function done(id: string) { big.value = false; queue.value = queue.value.filter((x) => x !== id); ended.value = id; if (w.item !== id) w.item = id; }
 const nextUp = computed(() => byId.value.get(queue.value[0] ?? "") ?? null);
 const nextOne = () => { const n = nextUp.value; if (n) plusOf(n); };
-function stepClosed() { big.value = false; if (mode.value === "step") { w.step = ""; queue.value = []; } }
+function stepClosed() { big.value = false; keep.value = false; if (mode.value === "step") { w.step = ""; queue.value = []; } }
 /** Esc goes up one level. A letter typed anywhere in the window goes to the search (the focus moves before the key lands). */
 function keys(e: KeyboardEvent) {
   if (e.key === "Escape" && depth.value) { e.preventDefault(); e.stopPropagation(); back(); return; }
@@ -203,7 +203,7 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
 </script>
 
 <template>
-  <Sheet :open="open" :hidden="big" :width="1040" :height="height" :label="title" @close="emit('close')">
+  <Sheet :open="open" :hidden="big" :keep="keep" :width="1040" :height="height" :label="title" @close="emit('close')">
     <div class="sx dw" @keydown="keys">
       <header class="dw-top">
         <h2>{{ title }}</h2>
@@ -261,7 +261,7 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
             <div class="dw-step">
             <section class="dw-flow" :aria-label="flowTitle || `${plus} ${item.label}`">
               <header class="fh"><span class="tile"><slot name="mark" :card="item" /></span><h3>{{ flowTitle || `${plus} ${item.label}` }}</h3></header>
-              <div class="fb"><slot name="step" :card="item" :title="(t: string) => (flowTitle = t)" :big="(b: boolean) => (big = b)" :done="done" :close="stepClosed" /></div>
+              <div class="fb"><slot name="step" :card="item" :title="(t: string) => (flowTitle = t)" :big="(b: boolean) => (big = b)" :keep="(k: boolean) => (keep = k)" :done="done" :close="stepClosed" /></div>
             </section>
             <aside class="dw-side">
               <template v-if="queue.length > 1 || (queue.length && queue[0] !== item.id)">

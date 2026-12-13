@@ -43,7 +43,7 @@ test("add, list and remove; folder 0700, files 0600", async () => {
   ] });
   const add = await call("POST", P, MAIL);
   expect(add.status).toBe(201);
-  expect(add.json.connection).toEqual({ ...MAIL, state: "new", reason: null, tools: [], added: expect.any(Number), usedBy: [], signIn: null });
+  expect(add.json.connection).toEqual({ ...MAIL, state: "new", reason: null, tools: [], added: expect.any(Number), usedBy: [], signIn: null, running: null });
   expect((await call("POST", P, MAIL)).status).toBe(409);
   s.writeSecret("mail", { tokens: { access: TOKEN } });
   const d = join(ROOT, "connections", "mail");
@@ -112,7 +112,7 @@ test("no answer, event, log or file route holds a secret", async () => {
   const off = s.onConnection((e) => answers.push(JSON.stringify(e)));
   await call("POST", P, { ...MAIL, client: { id: "i", secret: SECRET } }); // not a field of add
   expect((await call("POST", `${P}/mail/sign-in`, { client: { id: "i", secret: SECRET } })).status).toBeGreaterThanOrEqual(500); // nothing listens at the service
-  expect(s.readSecret("mail")).toEqual({ client: { id: "i", secret: SECRET } });
+  expect(s.readSecret("mail")).toEqual({ client: { id: "i", secret: SECRET, returnTo: expect.stringMatching(/\/connections\/callback$/) } }); // the address it was made for
   for (const client of [{ secret: SECRET }, { id: `${SECRET} ${SECRET}` }, { id: "i", secret: `${SECRET} x` }, SECRET]) expect((await call("POST", `${P}/mail/sign-in`, { client })).status).toBe(422);
   expect((await call("POST", `${P}/none/sign-in`, { client: { id: "i", secret: SECRET } })).status).toBe(404);
   expect((await call("POST", `${P}/finish`, { address: SECRET })).status).toBe(422);

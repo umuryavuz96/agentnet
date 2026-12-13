@@ -3,16 +3,17 @@
 // page, the discovery window). The host gives the size; the steps fill it, or take the height that they need when the host has none.
 // In: `intent` (which service and why), `active` (the host shows it: each time it turns on, the steps start again from the intent).
 // Out: `close` (Cancel, Close or Done), `title` (for the host's header), `connected` (the service id, once the connection is made),
-// `big` (a sign-in in a box shows its own large sheet: the host hides meanwhile and keeps this mounted). Slot `done`: the host's words under
+// `big` (a sign-in in a box shows its own large sheet: the host hides meanwhile and keeps this mounted), `keep` (a sign-in runs on the
+// service's page: a click beside the host does not close it; Esc, X and Cancel do). Slot `done`: the host's words under
 // the done step (NeedConnect.vue: what the agent gets).
 // A service can give tools (an API sign-in on its own page), a browser (a window on the
 // computer where agentnet runs, docs/api.md "Sign-in window"), or both with one sign-in. A next account of a service gets a name, a purpose
 // line and a browser of its own. Another site needs only its address. One size for every step, so nothing jumps. How a sign-in ended
 // comes with the list and the stream (connectionsStore.ts), because the owner is in another window at that moment.
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import "./kit.css";
 import type { SignInView } from "../../../../src/net/browser/types";
-import type { Client, ConnectionView, Rights, SignInStart } from "../../../../src/net/connections/types";
+import type { Client, ConnectionView, Rights, SignInRunning, SignInStart } from "../../../../src/net/connections/types";
 import Icon from "../../ui/Icon.vue";
 import { api, toast } from "../../ui/api";
 import AnButton from "../ui/AnButton.vue";
@@ -24,7 +25,7 @@ import { browserForKind, connectionFor, firstName, homeOf, isThisComputer, isWeb
 import { conn, loadConnections, noteSignIn } from "./connectionsStore";
 
 const props = defineProps<{ active: boolean; intent: Intent | null }>();
-const emit = defineEmits<{ close: []; title: [string]; connected: [string]; big: [boolean] }>();
+const emit = defineEmits<{ close: []; title: [string]; connected: [string]; big: [boolean]; keep: [boolean] }>();
 
 type Step = "form" | "start" | "client" | "key" | "browser" | "window" | "taken" | "done";
 type Use = "both" | "tools" | "web";
@@ -34,6 +35,8 @@ const step = ref<Step>("form"), busy = ref(false), err = ref("");
 const name = ref(""), picked = ref(""), rights = ref<Rights>("read"), use = ref<Use>("both");
 const site = ref(""), account = ref(""), purpose = ref("");
 const apiKey = ref(""), client = reactive({ id: "", secret: "" }), page = ref(""), returnTo = ref(""), address = ref(""), copied = ref(false);
+/** agentnet's own https origin that the service did not take: the sign-in returns to this computer instead */
+const refused = ref("");
 const body = ref<HTMLElement | null>(null);
 /** The window step: which browser and service, a typed site, whether the service was signed in before this try, and a box browser. */
 const win = reactive({ browser: "", service: "", typed: false, kept: false, box: false });
@@ -84,7 +87,12 @@ watch(() => props.active, async (open) => {
   busy.value = false; err.value = ""; address.value = ""; page.value = ""; rights.value = "read"; site.value = ""; account.value = ""; purpose.value = "";
   Object.assign(win, { browser: "", service: "", typed: false, kept: false, box: false });
   const i: Intent = props.intent ?? { kind: "site" };
-  if (i.kind === "tools") { name.value = i.name; step.value = "start"; if (service.value?.auth === "key") { step.value = "key"; await nextTick(); return focusFirst(); } return void start(); } // the service comes from the row only after the step is set
+  if (i.kind === "tools") {
+    name.value = i.name; step.value = "start"; // the service comes from the row only after the step is set
+    if (service.value?.auth === "key") { step.value = "key"; await nextTick(); return focusFirst(); }
+    const r = row.value?.running; if (r && r.until > Date.now()) return resume(r); // the window was closed while its sign-in ran
+    return void start();
+  }
   if (i.kind === "browser") {
     picked.value = i.service; step.value = "start";
     const b = conn.browsers.find((x) => x.name === i.browser);
@@ -204,18 +212,23 @@ async function start(own?: Client) {
   busy.value = true; err.value = ""; address.value = "";
   const at = name.value;
   try {
-    const r = await api<SignInStart>(`v1/panel/connections/${at}/sign-in`, { method: "POST", body: own ? { client: own } : {} });
+    // the page's own origin: the service returns there when it is https and the server sees the same (docs/api.md "The return address")
+    const r = await api<SignInStart>(`v1/panel/connections/${at}/sign-in`, { method: "POST", body: { origin: location.origin, ...(own ? { client: own } : {}) } });
     if (!props.active || at !== name.value) return;
     if ("needsClient" in r) { returnTo.value = r.returnTo; step.value = "client"; return; }
     if (!isWeb(r.url)) throw new Error("the sign-in page of the service has no web address");
     client.secret = "";
-    page.value = r.url; returnTo.value = new URL(r.url).searchParams.get("redirect_uri") ?? returnTo.value;
+    page.value = r.url; returnTo.value = r.returnTo; refused.value = r.refused ?? "";
     await loadConnections();
     if (row.value) row.value.signIn = null; // the end of the sign-in before this one
-    step.value = "browser"; openPage();
+    step.value = "browser"; if (!far.value) openPage(); // else the owner reads where it returns first
   } catch (e) { if (at === name.value) err.value = sentence((e as Error).message); } finally { busy.value = false; }
 }
 const openPage = () => { window.open(page.value, "_blank", "noopener"); };
+/** The started sign-in of the connection, again: its page and its paste box, no new start. */
+function resume(r: SignInRunning) { page.value = r.url; returnTo.value = r.returnTo; refused.value = r.refused ?? ""; err.value = ""; step.value = "browser"; }
+/** The service returns to loopback (agentnet's computer), and this page is open on another device: say so before its page opens. */
+const far = computed(() => { try { return !here && isThisComputer(new URL(returnTo.value).hostname); } catch { return false; } });
 const sendClient = () => { const id = client.id.trim(), secret = client.secret.trim(); if (id) void start({ id, ...(secret ? { secret } : {}) }); };
 function otherClient() { err.value = ""; Object.assign(client, { id: "", secret: "" }); step.value = "client"; }
 
@@ -228,6 +241,16 @@ async function finish() {
     await loadConnections(); name.value = r.connection.name; step.value = "done";
   } catch (e) { err.value = sentence((e as Error).message); } finally { busy.value = false; }
 }
+/** While the owner signs in on the service's page (another tab, or a phone that returned to agentnet's own address), the list is read
+ *  again every few seconds and when this tab shows again: the stream reaches only the Connections page, and a hidden tab gets no frame. */
+let looking: ReturnType<typeof setInterval> | undefined;
+const look = () => { if (!document.hidden) void loadConnections(); };
+watch(() => props.active && step.value === "browser", (on) => {
+  clearInterval(looking); document.removeEventListener("visibilitychange", look);
+  if (on) { looking = setInterval(look, 3000); document.addEventListener("visibilitychange", look); }
+  emit("keep", on); // from the service's page until done or Cancel, a click beside the window does not lose the sign-in
+}, { immediate: true });
+onBeforeUnmount(() => { clearInterval(looking); document.removeEventListener("visibilitychange", look); emit("keep", false); });
 watch(() => (step.value === "browser" ? row.value?.signIn : null), (end) => {
   if (!end) return;
   if (end.ok) { err.value = ""; step.value = "done"; } else { err.value = sentence(end.reason ?? ""); step.value = "start"; }
@@ -296,17 +319,22 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
         </form>
 
         <form v-else-if="step === 'browser'" key="browser" class="step" @submit.prevent="finish">
-          <div class="mid">
+          <!-- the service returns to agentnet's computer, and this is another device: the owner reads that first, and pastes -->
+          <template v-if="far">
+            <p class="note"><Icon name="info" :size="15" /><span><template v-if="refused">{{ label }} does not take agentnet's address {{ refused }}. </template>After you agree, {{ label }} sends you to 127.0.0.1, which opens only on agentnet's computer. Copy the address of that page and paste it here.</span></p>
+            <AnButton kind="primary" icon="external-link" data-first @click="openPage">Open the page of {{ label }}</AnButton>
+          </template>
+          <div v-else class="mid">
             <p class="wait" role="status"><Loading inline />Waiting for you to agree on the page of {{ label }}</p>
             <AnButton kind="primary" icon="external-link" data-first @click="openPage">Open the page again</AnButton>
-            <div class="two"><button type="button" class="lnk" :disabled="busy" @click="start()">Start again</button><button type="button" class="lnk" :disabled="busy" @click="otherClient">Use another client ID</button></div>
           </div>
           <div class="f">
-            <label for="cn-address">Did you land on a page that does not open?</label>
-            <div class="paste"><input id="cn-address" v-model="address" class="an-k-field" type="text" autocomplete="off" spellcheck="false" placeholder="Paste its address" aria-describedby="cn-address-hint" /><AnButton type="submit" :disabled="busy || !address.trim()">Finish</AnButton></div>
-            <p id="cn-address-hint">That happens when you sign in from another computer.</p>
+            <label for="cn-address">{{ far ? "The address of the page that did not open" : "Did you land on a page that does not open?" }}</label>
+            <div class="paste"><input id="cn-address" v-model="address" class="an-k-field" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste its address" :aria-invalid="!!err" aria-describedby="cn-address-hint" /><AnButton type="submit" :disabled="busy || !address.trim()">Finish</AnButton></div>
+            <p v-if="!far" id="cn-address-hint">That happens when you sign in from another computer.</p>
           </div>
           <p class="say" :class="{ bad: err }" :role="err ? 'alert' : undefined">{{ err }}</p>
+          <div class="act sp"><div class="two"><button type="button" class="lnk" :disabled="busy" @click="start()">Start again</button><button type="button" class="lnk" :disabled="busy" @click="otherClient">Use another client ID</button></div><AnButton @click="emit('close')">Cancel</AnButton></div>
         </form>
 
         <form v-else-if="step === 'key'" key="key" class="step" @submit.prevent="sendKey()">
@@ -358,6 +386,7 @@ p{margin:0;font:var(--an-font-small);color:var(--an-muted);overflow-wrap:anywher
 .say{min-height:35px;margin-top:auto}
 .say.bad{color:var(--an-bad)}
 .act{display:flex;justify-content:flex-end;gap:8px}
+.act.sp{justify-content:space-between;align-items:center}
 .mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
 .mid .big{font:var(--an-font-reading);color:var(--an-ink);max-width:38ch}
 .wait{display:flex;align-items:center;gap:8px;color:var(--an-ink)}

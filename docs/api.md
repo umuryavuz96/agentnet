@@ -70,7 +70,10 @@ Every route is owner only, the read too: an agent token gets 403.
 |---|---|
 | `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes`, `clientHelp` and `browser`. An entry with only a `browser` field is in the list too, with `url` null: it gets a browser, never a connection |
 | `POST /v1/panel/connections {service, name, rights}` | Adds it with the state `new`: 201 `{connection}`. 409 when the name is taken |
-| `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}}` | `{url}`: open this page. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in |
+| `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}, origin?}` | `{url, returnTo, refused?}`: open this page; the service sends the browser back to `returnTo`. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in and keeps the address it was made for. `origin`: the page's own origin (see "The return address") |
+| `GET /v1/panel/connections/return` | `{address}`: the fixed https address of this agentnet that every sign-in returns to, or null |
+| `POST /v1/panel/connections/return/probe` | `{probe}`: one-time words for 2 minutes. The page opens `<address>/connections/here?probe=<probe>` in a tab (open, no login): only this agentnet answers it with 200, and it notes the host it was opened under. A tab, not a fetch: the page's CSP reaches no other origin |
+| `PUT /v1/panel/connections/return {address, probe}` | Save the fixed address: an https origin with no path. 422 unless the probe was opened under that host. `{address: null}` clears it |
 | `POST /v1/panel/connections/{name}/key {key}` | A service with `auth: "key"` (see "Public catalog"): keep the API key and test it by reading the tools. `{connection}`. 422 when the key is refused (it is not kept), has the wrong form, or the service takes no key. The key is in no answer. When the service lists its tools with no key too, or to a made-up random key in the same header and with the same prefix (never the owner's), the list proves nothing: the key is kept and the connection gets `unproven: true` until the first tool call that the service takes; a refused call makes it `needs-sign-in` |
 | `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
 | `PATCH /v1/panel/connections/{name} {rights}` | A service with `auth` `none` or `key`: change the rights (`read` or `all`) at once. `{connection}`. 422 for a sign-in service (its scopes came with the sign-in: remove it and sign in again) or a bad value; 404 for no connection |
@@ -106,7 +109,13 @@ stay the owner's.
 
 **The owner's client**, for a service that gives none: make one for an installed or desktop app, not for a web application. At Google the type
 is "Desktop app": it always gets a refresh token, and a "Web application" client does not by default. The return address is
-`http://127.0.0.1:<port>/connections/callback`. A sign-in without a refresh token is `ready` with a `reason` that says when it ends.
+the one the client step shows; the client keeps it. A sign-in without a refresh token is `ready` with a `reason` that says when it ends.
+
+**The return address** (`src/net/connections/returnTo.ts`) is `<origin>/connections/callback`, one for register, start and exchange of a
+sign-in. The origin is the fixed address, else the page's own `origin` when it is https and the Origin and Host of the same request, else
+none: `http://127.0.0.1:<port>/connections/callback`, and from another device the owner pastes the address. When the service refuses the
+https address at its registration, the sign-in uses loopback and answers `refused` with that origin. The one-time `state` stays the proof
+on every address. The return page on agentnet's own address shows a touch screen one button back to agentnet.
 
 **Files:** `$AGENTNET_HOME/connections/<name>/` (0700) holds `connection.json` and `secret.json` (0600). No answer, frame or log line carries
 anything of `secret.json`, and the chat's file route refuses the folder. An agent runs as the same user, so its shell can still open the file.

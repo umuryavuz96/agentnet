@@ -3180,9 +3180,12 @@ paths:
                       type: string
                     secret:
                       type: string
+                origin:
+                  type: string
+                  description: the page's own https origin; used as the return address only when it is the Origin and Host of this request
       responses:
         "200":
-          description: "{url} the service's page to open, or {needsClient: true}"
+          description: "{url, returnTo, refused?} the service's page to open, or {needsClient: true, returnTo}"
         "403":
           description: An agent token
         "404":
@@ -3293,6 +3296,46 @@ paths:
           description: A brain of that name exists
         "422":
           description: Bad name
+  /v1/panel/connections/return:
+    get:
+      summary: panel the fixed https address that every sign-in returns to, or null; owner only
+      responses:
+        "200":
+          description: "{address}"
+        "403":
+          description: An agent token
+    put:
+      summary: panel save or clear the fixed return address; only after the browser reached this agentnet there with the probe; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address]
+              properties:
+                address:
+                  type: string
+                  nullable: true
+                  description: an https origin with no path; null or "" clears it
+                probe:
+                  type: string
+                  description: the words of POST .../return/probe that <address>/connections/here was opened with
+      responses:
+        "200":
+          description: "{address}"
+        "403":
+          description: An agent token
+        "422":
+          description: Not an https origin, or this agentnet did not answer there
+  /v1/panel/connections/return/probe:
+    post:
+      summary: "panel one-time words, 2 minutes: the page opens <address>/connections/here?probe= in a tab, which only this agentnet answers with 200; owner only"
+      responses:
+        "200":
+          description: "{probe}"
+        "403":
+          description: An agent token
   /v1/panel/connections/finish:
     post:
       summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only

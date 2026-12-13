@@ -63,19 +63,23 @@ export interface Connection {
   /** the service as it was in the public catalog when the owner connected; absent for an own service, which is read as it is now */
   copy?: ServiceCopy;
 }
+/** A started sign-in that has not ended: the service's page, where it returns, and until when (epoch ms) it is valid. */
+export interface SignInRunning { url: string; returnTo: string; refused?: string; until: number }
 /** How a sign-in ended. `reason`: why it failed, our own text. */
 export interface SignInEnd { ok: boolean; reason: string | null }
 /** A connection as the API answers it. `usedBy`: the agent types whose setup names it, with their live agents. `signIn`: how its last
  *  sign-in ended; null while none ended since the last start. The page reads it here, because a hidden tab gets no frame. */
-export interface ConnectionView extends Connection { usedBy: { type: string; agents: number }[]; signIn: SignInEnd | null }
+export interface ConnectionView extends Connection { usedBy: { type: string; agents: number }[]; signIn: SignInEnd | null; /** the started sign-in, while valid */ running: SignInRunning | null }
 
-export interface Client { id: string; secret?: string }
+/** `returnTo`: the return address the owner made it for (returnTo.ts); absent on a client made before, which was made for loopback. */
+export interface Client { id: string; secret?: string; returnTo?: string }
 /** secret.json. Only oauth.ts reads it, and it may add fields. */
 export interface Secret { client?: Client; /** the owner's API key of a service with auth `key` */ apiKey?: string; tokens?: { access: string; refresh?: string; /** epoch ms */ expires?: number } }
 
 /** Answer of a started sign-in: the service's page to open, or a request for the owner's client ID (send it with the next start).
- *  `returnTo`: the return address that the owner gives the service to make that client. */
-export type SignInStart = { url: string } | { needsClient: true; returnTo: string };
+ *  `returnTo`: where the service sends the browser back; for a client the owner makes, the address to give the service.
+ *  `refused`: agentnet's own https origin that the service did not take, so the sign-in returns to loopback. */
+export type SignInStart = { url: string; returnTo: string; refused?: string } | { needsClient: true; returnTo: string };
 
 /** Frame `connection` of the panel stream, while the page has the topic `connections` on. Sent on every change and at the end of every
  *  sign-in; `state` is null when the connection is removed. The page then reads the list again. */

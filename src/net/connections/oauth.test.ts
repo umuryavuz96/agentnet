@@ -20,7 +20,8 @@ const OWNER = { id: "owner-client", secret: "shhh-CLIENTSECRET" };
  *  and one use per refresh token (a second use of an old one is refused, as with services that rotate them). */
 function standIn(port = 0) {
   const st = {
-    registers: true, rotates: true, gives: 3600 as number | undefined, keeps: true, revokes: true as boolean | "hangs", iss: undefined as string | undefined,
+    registers: true, rotates: true, /** which return addresses its registration takes: `loopback` refuses every other one */ takes: "any" as "any" | "loopback",
+    registered: [] as string[][], gives: 3600 as number | undefined, keeps: true, revokes: true as boolean | "hangs", iss: undefined as string | undefined,
     /** what the token address answers instead of doing its work */
     answer: null as (() => Response) | null,
     refreshes: 0, hits: [] as string[], revoked: [] as string[], scope: undefined as string | undefined, meta: {} as Record<string, unknown>,
@@ -37,7 +38,10 @@ function standIn(port = 0) {
         code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
         ...(st.registers ? { registration_endpoint: `${base}/auth/register` } : {}), ...(st.revokes ? { revocation_endpoint: `${base}/auth/revoke` } : {}), ...st.meta,
       });
-      case "/auth/register": { const b = await req.json() as { redirect_uris: string[] }, id = `given-${++st.n}`; st.clients.set(id, undefined); return Response.json({ client_id: id, redirect_uris: b.redirect_uris }, { status: 201 }); }
+      case "/auth/register": {
+        const b = await req.json() as { redirect_uris: string[] }; st.registered.push(b.redirect_uris);
+        if (st.takes === "loopback" && b.redirect_uris.some((r) => !r.startsWith("http://127.0.0.1:"))) return bad("invalid_redirect_uri");
+        const id = `given-${++st.n}`; st.clients.set(id, undefined); return Response.json({ client_id: id, redirect_uris: b.redirect_uris }, { status: 201 }); }
       case "/auth/revoke": if (st.revokes === "hangs") return new Promise<Response>(() => {}); st.revoked.push(new URLSearchParams(await req.text()).get("token")!); return new Response(null);
       case "/auth/token": {
         const b = new URLSearchParams(await req.text()), id = b.get("client_id")!, refresh = b.get("grant_type") === "refresh_token";
@@ -66,8 +70,8 @@ const agents = mkdtempSync(join(tmpdir(), "an-oauth-")), f = makeFetch(buildApp(
 let svc: ReturnType<typeof standIn>, root = "", answers: string[] = [], tools: ReturnType<typeof spyOn>;
 const serve = (url: string) => writeFileSync(join(agents, "library", "servers.json"), JSON.stringify({ post: { url, scopes: { read: ["mail.read"] } } }));
 const state = (name = "mail") => s.getConnection(name)!.state;
-const call = async (method: string, path: string, body?: unknown, token = root) => {
-  const r = await f(new Request(`http://x${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }), LOOP);
+const call = async (method: string, path: string, body?: unknown, token = root, headers: Record<string, string> = {}) => {
+  const r = await f(new Request(`http://x${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), LOOP);
   const text = await r.text(); answers.push(text); return { status: r.status, text, type: r.headers.get("content-type") ?? "" };
 };
 const page = async (name = "mail") => { const r = await startSignIn(name); if (!("url" in r)) throw new Error("the service asked for a client"); return r.url; };
@@ -105,7 +109,7 @@ test("a service that gives none asks the owner for a client ID, and signs in wit
   expect(r.url).not.toContain(OWNER.secret);
   expect((await call("POST", "/v1/panel/connections/finish", { address: `${RETURN}?${svc.agree(r.url)}` })).status).toBe(200); // the paste field
   expect(state()).toBe("ready");
-  expect(s.readSecret("mail").client).toEqual(OWNER);
+  expect(s.readSecret("mail").client).toEqual({ ...OWNER, returnTo: RETURN }); // made for the address of this sign-in
   expect(await startSignIn("mail")).toHaveProperty("url"); // the next start asks no more
 });
 
@@ -345,4 +349,151 @@ test("no answer, page, event or log of the whole way holds a secret", async () =
   const logs = readdirSync(join(ROOT, "logs")).map((n) => readFileSync(join(ROOT, "logs", n), "utf8")).join("\n");
   expect(logs).toContain("needs-sign-in");
   for (const text of [...answers, logs]) expect(text).not.toContain("shhh");
+});
+
+// ---- AGENT-1170: the return address of a sign-in from another device ----------------------------------------------------------
+
+const SITE = "https://an.example", BACK = `${SITE}/connections/callback`;
+/** The page on agentnet's own https address: its origin in the body, and the browser's Origin and Host of that same request. */
+const fromSite = (body: Record<string, unknown> = {}, origin = SITE, host = new URL(SITE).host) =>
+  call("POST", "/v1/panel/connections/mail/sign-in", { origin: SITE, ...body }, root, { origin, host });
+const returnOf = (url: string) => new URL(url).searchParams.get("redirect_uri");
+const setting = join(ROOT, "config", "connections.json");
+beforeEach(() => rmSync(setting, { force: true }));
+
+test("a page on https: the service returns there, and register, start and exchange use that one address", async () => {
+  const r = await fromSite(), a = JSON.parse(r.text);
+  expect(r.status).toBe(200);
+  expect(returnOf(a.url)).toBe(BACK);
+  expect(a.returnTo).toBe(BACK);
+  expect(a.refused).toBeUndefined();
+  expect(svc.st.registered).toEqual([[BACK]]);
+  const back = await call("GET", `/connections/callback?${svc.agree(a.url)}`, undefined, "", { host: "an.example", "x-forwarded-proto": "https" });
+  expect(back.status).toBe(200); // the stand-in refuses a code whose return address differs between start and exchange
+  expect(state()).toBe("ready");
+});
+
+test("a service that takes only loopback: the sign-in returns to this computer and says which address was refused", async () => {
+  svc.st.takes = "loopback";
+  const a = JSON.parse((await fromSite()).text);
+  expect(returnOf(a.url)).toBe(RETURN);
+  expect(a).toMatchObject({ returnTo: RETURN, refused: SITE });
+  expect(svc.st.registered).toEqual([[BACK], [RETURN]]);
+  expect((await call("POST", "/v1/panel/connections/finish", { address: `${RETURN}?${svc.agree(a.url)}` })).status).toBe(200);
+  expect(state()).toBe("ready");
+});
+
+test("an origin that is not the request's own, or not https, gives loopback", async () => {
+  for (const [body, origin, host] of [
+    [{ origin: "https://evil.example" }, SITE, "an.example"], // the body names another origin than the browser's
+    [{}, "https://evil.example", "an.example"], // the browser's origin is not the host it asked
+    [{ origin: "http://an.example" }, "http://an.example", "an.example"], // plain http from another device
+    [{ origin: SITE }, "", "an.example"], // no Origin header
+  ] as const) {
+    svc.st.registered = [];
+    const a = JSON.parse((await call("POST", "/v1/panel/connections/mail/sign-in", Object.assign({ origin: SITE }, body), root, origin ? { origin, host } : { host })).text);
+    expect(returnOf(a.url)).toBe(RETURN);
+    expect(a.refused).toBeUndefined();
+    expect(svc.st.registered).toEqual([[RETURN]]);
+  }
+  expect(returnOf(JSON.parse((await call("POST", "/v1/panel/connections/mail/sign-in", {})).text).url)).toBe(RETURN); // the page on this computer
+});
+
+test("the fixed address: saved only after this agentnet answered there, then every sign-in returns there", async () => {
+  expect(JSON.parse((await call("GET", "/v1/panel/connections/return")).text)).toEqual({ address: null });
+  const probe = JSON.parse((await call("POST", "/v1/panel/connections/return/probe")).text).probe as string;
+  expect(probe.length).toBeGreaterThanOrEqual(20);
+  // nothing answered at that address yet: refused
+  expect((await call("PUT", "/v1/panel/connections/return", { address: SITE, probe })).status).toBe(422);
+  // the page opens the address in a tab: this server answers there and notes the host; no secret in it
+  const here = await f(new Request(`http://x/connections/here?probe=${probe}`, { headers: { host: "an.example" } }), LOOP);
+  expect(here.status).toBe(200);
+  expect(await here.text()).toContain("This address opens this agentnet");
+  expect((await f(new Request("http://x/connections/here?probe=nope"), LOOP)).status).toBe(404);
+  for (const bad of ["http://an.example", `${SITE}/agentnet`, `${SITE}?a=1`, "an.example", "https://other.example"])
+    expect((await call("PUT", "/v1/panel/connections/return", { address: bad, probe })).status).toBe(422);
+  const put = await call("PUT", "/v1/panel/connections/return", { address: `${SITE}/`, probe });
+  expect([put.status, JSON.parse(put.text)]).toEqual([200, { address: SITE }]);
+  // a page on plain http, or under another name: the fixed address all the same
+  expect(returnOf(JSON.parse((await call("POST", "/v1/panel/connections/mail/sign-in", {})).text).url)).toBe(BACK);
+  expect(returnOf(JSON.parse((await fromSite({ origin: "https://b.example" }, "https://b.example", "b.example")).text).url)).toBe(BACK);
+  expect(JSON.parse((await call("PUT", "/v1/panel/connections/return", { address: null })).text)).toEqual({ address: null });
+  expect(returnOf(JSON.parse((await call("POST", "/v1/panel/connections/mail/sign-in", {})).text).url)).toBe(RETURN);
+});
+
+test("a client the owner made by hand keeps the address it was made for", async () => {
+  svc.st.registers = false;
+  expect(JSON.parse((await fromSite()).text)).toEqual({ needsClient: true, returnTo: BACK });
+  const a = JSON.parse((await fromSite({ client: OWNER })).text);
+  expect(returnOf(a.url)).toBe(BACK);
+  // later, from this computer: still the address of that client
+  const b = JSON.parse((await call("POST", "/v1/panel/connections/mail/sign-in", {})).text);
+  expect(returnOf(b.url)).toBe(BACK);
+  expect((await call("GET", `/connections/callback?${svc.agree(b.url)}`, undefined, "")).status).toBe(200);
+  // a client made before (no address kept) was made for loopback
+  s.writeSecret("mail", { client: OWNER });
+  expect(returnOf(JSON.parse((await fromSite()).text).url)).toBe(RETURN);
+});
+
+test("the paste box takes what a phone copies", async () => {
+  const forms = [
+    (q: string) => `127.0.0.1:${PORT}/connections/callback?${q}`, // no http://
+    (q: string) => `  \n${RETURN}?${q}\n `, // spaces and line breaks around
+    (q: string) => `${RETURN}?${q.slice(0, 9)}\n${q.slice(9, 30)} ${q.slice(30)}`, // and in it
+    (q: string) => `${RETURN}?${q.replaceAll("&", "&amp;")}`,
+    (q: string) => `Safari cannot open the page. ${RETURN}?${q}`, // text before the address
+    (q: string) => q, // only the query part
+    (q: string) => `?${q}`,
+  ];
+  for (const form of forms) {
+    s.updateConnection("mail", { state: "new" });
+    const r = await call("POST", "/v1/panel/connections/finish", { address: form(svc.agree(await page()).toString()) });
+    expect(r.status, form("q")).toBe(200);
+    expect(state()).toBe("ready");
+  }
+});
+
+test("an address with no code says what is missing and keeps the sign-in open; the code is never echoed", async () => {
+  const q = svc.agree(await page()), code = q.get("code")!;
+  for (const cut of [RETURN, `127.0.0.1:${PORT}/connections`, `${RETURN}?state=${q.get("state")}`, "hello"]) {
+    const r = await call("POST", "/v1/panel/connections/finish", { address: cut });
+    expect(r.status).toBe(422);
+    expect(JSON.parse(r.text).detail).toBe("This is only the start of the address. Press Share, then Copy, on that page");
+  }
+  const bad = await call("POST", "/v1/panel/connections/finish", { address: `${RETURN}?code=${code}&state=nope` });
+  expect(bad.status).toBe(422);
+  expect(bad.text).not.toContain(code);
+  expect((await call("POST", "/v1/panel/connections/finish", { address: `${RETURN}?${q}` })).status).toBe(200); // still open
+  expect(answers.join("\n")).not.toContain(code);
+  await signOut("mail"); // the next file reads no end of this sign-in
+});
+
+test("the return page on agentnet's own address has one button back to agentnet; on loopback none", async () => {
+  const a = JSON.parse((await fromSite()).text);
+  const own = await call("GET", `/connections/callback?${svc.agree(a.url)}`, undefined, "", { host: "an.example" });
+  expect(own.status).toBe(200);
+  expect(own.text).toContain("Signed in");
+  expect(own.text.match(/<a /g)).toHaveLength(1);
+  expect(own.text).toContain(`<a href="${SITE}/#/connections">Back to agentnet</a>`);
+  expect(own.text).toContain("@media (pointer:coarse)"); // a touch screen shows it; a desktop tab is closed
+  const loop = await call("GET", `/connections/callback?${svc.agree(await page())}`, undefined, "");
+  expect(loop.status).toBe(200);
+  expect(loop.text).not.toContain("<a ");
+  await signOut("mail");
+});
+
+test("a running sign-in is in the list while it is valid, so a closed window can show it again", async () => {
+  const list = async () => (JSON.parse((await call("GET", "/v1/panel/connections")).text).connections as { name: string; running: unknown }[]).find((c) => c.name === "mail")!.running;
+  expect(await list()).toBeNull();
+  svc.st.takes = "loopback";
+  const a = JSON.parse((await fromSite()).text);
+  expect(await list()).toEqual({ url: a.url, returnTo: RETURN, refused: SITE, until: expect.any(Number) });
+  setSystemTime(Date.now() + 16 * 60_000);
+  expect(await list()).toBeNull(); // 15 minutes
+  setSystemTime();
+  const b = JSON.parse((await call("POST", "/v1/panel/connections/mail/sign-in", {})).text);
+  expect(await list()).toEqual({ url: b.url, returnTo: RETURN, until: expect.any(Number) });
+  await finishSignIn(svc.agree(b.url));
+  expect(await list()).toBeNull();
+  await signOut("mail");
 });

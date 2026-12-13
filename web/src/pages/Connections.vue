@@ -9,6 +9,7 @@ import ConnectSheet from "../next/pagekit/ConnectSheet.vue";
 import ConnectFlow from "../next/pagekit/ConnectFlow.vue";
 import WhoSheet, { type WhoTarget } from "../next/pagekit/WhoSheet.vue";
 import ChipLine from "../next/pagekit/ChipLine.vue";
+import ReturnAddress from "../next/pagekit/ReturnAddress.vue";
 import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
 import { accountsOf, browserStatusOf, connectionFor, endOf, rowSignIns, isThisComputer, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
@@ -188,8 +189,8 @@ async function remove() {
       <a v-if="card.keyHelp && card.auth === 'key'" class="lnk sd" :href="card.keyHelp" target="_blank" rel="noopener noreferrer"><Icon name="external-link" :size="13" />Get a key on {{ hostOf(card.keyHelp) }}</a>
       <a v-else-if="card.home" class="lnk sd" :href="card.home" target="_blank" rel="noopener noreferrer"><Icon name="external-link" :size="13" />Its page on {{ hostOf(card.home) }}</a>
     </template>
-    <template #step="{ card, title, big, done, close }"><!-- the flow picks its service from the connections list once: an address that opens this step waits for that list -->
-      <ConnectFlow v-if="conn.loaded" :key="card.id" :active="adding" :intent="intentFor(card)" @title="title" @big="big" @connected="done" @close="close" /></template>
+    <template #step="{ card, title, big, keep, done, close }"><!-- the flow picks its service from the connections list once: an address that opens this step waits for that list -->
+      <ConnectFlow v-if="conn.loaded" :key="card.id" :active="adding" :intent="intentFor(card)" @title="title" @big="big" @keep="keep" @connected="done" @close="close" /></template>
     <template #end="{ card }"><p v-if="readyRow(card.id)" class="s">{{ toolsText(readyRow(card.id)!) }}</p></template>
     <template #none="{ q }"><p>No service matches "{{ q }}". You can sign in to any site in agentnet's own browser.</p><button type="button" class="sx-b pri" @click="anotherSite(q)"><Icon name="globe" :size="14" />Another site: {{ q }}</button></template>
   </Discover>
@@ -291,6 +292,8 @@ async function remove() {
               </div>
             </div>
           </section>
+
+          <ReturnAddress />
         </template>
       </div>
     </div>

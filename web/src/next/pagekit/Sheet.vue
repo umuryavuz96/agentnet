@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // A modal sheet over the app, a <dialog> in the top layer: the rest is inert, and popovers and menus go into the dialog.
-// Esc and a click outside close it. The caller gives the Mac app's sheet size. Opens with scale + opacity on the pop curve, instant under Reduce Motion.
+// Esc and a click outside close it (not with `keep`). The caller gives the Mac app's sheet size. Opens with scale + opacity on the pop curve, instant under Reduce Motion.
 // `fit`: the sheet takes the height of what it shows, at most `height`. A later change of its content (a next step, a picture that comes)
 // moves the height smoothly; the first height is set before the first frame, so the sheet never opens at the wrong size.
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { vModal } from "../../ui/modal";
-/** `hidden`: open and mounted, but not shown (another sheet stands in for it meanwhile) */
-const p = defineProps<{ open: boolean; width: number; height: number; label: string; fit?: boolean; hidden?: boolean }>();
+/** `hidden`: open and mounted, but not shown (another sheet stands in for it meanwhile). `keep`: a click outside does not close it
+ *  (work that must not get lost, such as a running sign-in); Esc and the sheet's own buttons still do. */
+const p = defineProps<{ open: boolean; width: number; height: number; label: string; fit?: boolean; hidden?: boolean; keep?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const box = ref<HTMLElement | null>(null), inner = ref<HTMLElement | null>(null), fitH = ref(0), moving = ref(false);
 let seen: ResizeObserver | null = null;
@@ -31,7 +32,7 @@ watch(() => p.open, async (o) => {
 <template>
   <Teleport to="body">
     <Transition name="an-sheet">
-      <dialog v-if="open" v-modal class="an-sheet-wrap an-app" :class="{ hid: hidden }" @pointerdown.self="emit('close')" @keydown.esc.stop.prevent="emit('close')">
+      <dialog v-if="open" v-modal class="an-sheet-wrap an-app" :class="{ hid: hidden }" @pointerdown.self="keep || emit('close')" @keydown.esc.stop.prevent="emit('close')">
         <div v-if="fit" ref="box" class="an-sheet fit" :class="{ moving }" role="dialog" aria-modal="true" :aria-label="label" tabindex="-1" :style="{ '--w': width + 'px', '--h': (fitH ? Math.min(fitH + 40, height) : height) + 'px' }"><div ref="inner" class="an-sheet-in"><slot /></div></div>
         <div v-else ref="box" class="an-sheet" role="dialog" aria-modal="true" :aria-label="label" tabindex="-1" :style="{ '--w': width + 'px', '--h': height + 'px' }"><slot /></div>
       </dialog>
