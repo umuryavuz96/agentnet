@@ -1,11 +1,13 @@
 // AGENT-1177: the agent window shows all that an agent really has, with the source of each thing: every agent (the base), its identity,
 // the agent itself, its work folder, or agentnet. Read from the files, so a stopped agent shows the same. Names only, never a key's value.
-import { beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LOOP, fetchAsRoot } from "./helpers";
 
+const KEEP = ["AGENTNET_AGENTS_DIR", "AGENTNET_BRAINS_DIR", "AGENTNET_HOMES"] as const, was = Object.fromEntries(KEEP.map((k) => [k, process.env[k]]));
+afterAll(() => { for (const k of KEEP) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } }); // bun runs all test files in one process: the next file gets its values back
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-has-"));
 const { buildApp, makeFetch } = await import("../src/server");
 { const { Database } = await import("bun:sqlite"); const { useDatabase } = await import("../src/core/db"); useDatabase(new Database(":memory:")); (await import("../src/net/store"))._reset(); }
