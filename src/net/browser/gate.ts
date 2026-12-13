@@ -73,6 +73,7 @@ type TargetInfo = { targetId: string; type: string; url: string; openerId?: stri
 /** One tab of the browser. `owner` null: agentnet's own tab (job 3's check page), never an agent's. */
 interface Tab { id: string; guard: string; owner: Conn | null; worker?: string; agentSession?: string; go?: () => void; watch?: TabWatch; /** its main page's address */ at?: string;
   /** the agent's cookie-less context when the tab lives there; undefined: the browser's shared profile */ ctx?: string;
+  /** the off-list host this blank shared tab opened: its cookies go when the tab leaves it (cleanOpen) */ openHost?: string;
   /** since when the tab is off the agent's sites */ away?: { since: number; timer?: ReturnType<typeof setTimeout>; told: boolean } }
 type Sess = { kind: "guard"; tab: Tab } | { kind: "agent"; conn: Conn; tab: Tab };
 interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSocket<GateData>; roots: Set<string>; lease: Lease; closed: boolean;
@@ -243,6 +244,7 @@ class Run {
     if (!s) return;
     this.sessions.delete(session);
     const t = s.tab;
+    if (s.kind === "guard" && t.guard === session && t.openHost) void this.cleanOpen(t); // the tab closes: its off-list cookies go
     if (s.kind === "agent") return this.tell(s.conn, { method: "Target.detachedFromTarget", params: { sessionId: session, targetId: t.id } });
     if (t.guard !== session) return;
     this.tabs.delete(t.id); t.watch?.close();
@@ -318,7 +320,14 @@ class Run {
       if (method === "Input.dispatchDragEvent") { const f = (params.data as { files?: unknown } | undefined)?.files; if (f !== undefined && !(Array.isArray(f) && f.length === 0)) throw new Refused("a drag with files from this computer is not allowed"); }
       if (method === "Page.navigate") {
         const kind = this.checkUrl(c, params.url);
-        if (kind !== "blank" && (kind === "open") !== (s.tab.ctx !== undefined)) throw new Refused("a tab does not move between the shared profile and a site outside the list; open a new tab");
+        if (kind === "open" && s.tab.ctx === undefined) {
+          // root (msg 18922): a blank tab of the shared profile may open an off-list page, but only when no cookie of the profile reaches
+          // that address; its cookies go when the tab leaves the page's host (cleanOpen). A tab with a page never moves there.
+          if (s.tab.at !== undefined && s.tab.at !== "about:blank") throw new Refused("a tab with a page does not move to a site outside the list; open a new tab");
+          const jar = await this.cdp.send("Network.getCookies", { urls: [String(params.url)] }, sessionId);
+          if (((jar.cookies as unknown[] | undefined) ?? []).length) throw new Refused("the shared profile holds a cookie for that address; open a new tab");
+          s.tab.openHost = pageUrl(String(params.url))?.hostname;
+        } else if (kind !== "blank" && (kind === "open") !== (s.tab.ctx !== undefined)) throw new Refused("a tab does not move between the shared profile and a site outside the list; open a new tab");
       }
       if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = onlyOnSites(c.sites) + params.source;
       if (method === "Fetch.continueRequest" && params.url !== undefined) throw new Refused("a paused request keeps its address");
@@ -379,7 +388,16 @@ class Run {
   /** Job 5: the tab landed on a page that it may only pass. HOP_MS after it left the agent's sites, when it has not come back (the steps of
    *  a sign-in do not count again), the tab goes blank, and so does each next page off its sites (a page's own script can win against one
    *  blank). The grants hear of it once. Only its own sites or a page that is not on the web (about:blank, not agentnet's blank) end it. */
+  /** Root (msg 18922): the cookies that an off-list page set in the shared profile go when its tab leaves that host (or closes). */
+  private async cleanOpen(tab: Tab, session?: string) {
+    const host = tab.openHost; if (!host) return;
+    tab.openHost = undefined;
+    const r = await this.cdp.send("Network.getCookies", { urls: [`https://${host}/`] }, session).catch(() => ({ cookies: [] }));
+    for (const k of (r.cookies as { name: string; domain: string; path: string }[] | undefined) ?? [])
+      await this.cdp.send("Network.deleteCookies", { name: k.name, domain: k.domain, path: k.path }, session).catch(() => {});
+  }
   private hop(tab: Tab, url: string) {
+    if (tab.openHost && pageUrl(url)?.hostname !== tab.openHost) void this.cleanOpen(tab, tab.guard);
     tab.at = url;
     const o = tab.owner;
     // the blank that agentnet itself made does not end it: the sign-in page's own script can still win the race with it

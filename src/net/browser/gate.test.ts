@@ -76,7 +76,7 @@ const gate = g.browserGate(grants);
 
 // ---- a stand-in Chrome for the browser "fake": no process. It records each call, fails the calls in `fail` ("method session"), and the
 // test says what Chrome tells. It shows the gate's own rules for what a real Chrome does too seldom to test (a race, a refused guard). ----
-const fake = { sent: [] as { method: string; params: any; sessionId?: string }[], tell: (_m: any) => {}, fail: new Set<string>(), n: 0 };
+const fake = { sent: [] as { method: string; params: any; sessionId?: string }[], tell: (_m: any) => {}, fail: new Set<string>(), n: 0, jar: [] as { name: string; domain: string; path: string }[] };
 const fakeCdp: Cdp = {
   async send(method, params = {}, sessionId) {
     fake.sent.push({ method, params, sessionId });
@@ -84,6 +84,7 @@ const fakeCdp: Cdp = {
     if (method === "Target.createTarget") { const id = `T${++fake.n}`; queueMicrotask(() => fake.tell({ method: "Target.attachedToTarget", params: { sessionId: `G-${id}`, targetInfo: { targetId: id, type: "page", url: "about:blank" }, waitingForDebugger: true } })); return { targetId: id }; }
     if (method === "Target.attachToTarget") return { sessionId: `A-${params.targetId}` };
     if (method === "Target.createBrowserContext") return { browserContextId: "CTX-1" };
+    if (method === "Network.getCookies") return { cookies: fake.jar };
     if (method === "Browser.getVersion") return { product: "Stand-in" };
     if (method === "Target.getTargets") return { targetInfos: [] };
     return {};
@@ -259,7 +260,13 @@ test("a page on a host that no list names opens in the agent's cookie-less conte
   expect(fake.sent.slice(from).filter((x) => x.method === "Target.createTarget").at(-1)!.params.browserContextId).toBeUndefined();
   // a tab of the shared profile may not move to the cookie-less context's host, and the reverse
   const sharedSession = c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === shared.result!.targetId)?.params.sessionId as string | undefined;
-  if (sharedSession) expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error?.message).toMatch(/agentnet: .*/);
+  // root (msg 18922): a blank shared tab opens an off-list page only when the profile holds no cookie for that address
+  if (sharedSession) {
+    fake.jar = [{ name: "sid", domain: "www.amazon.nl", path: "/" }];
+    expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error?.message).toMatch(/shared profile holds a cookie/);
+    fake.jar = [];
+    expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error).toBeUndefined();
+  }
   c.close();
 });
 
