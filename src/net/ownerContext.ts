@@ -150,14 +150,15 @@ export function goalSummaries(limit = 50, cursor = 0, now?: SpawnReading): { goa
       parent_id: g.parent_id ?? null, tickets: countOf(g.id), ticket: ticketOf(g), agents: agentsOf(g.id) };
   }) };
 }
-/** One ticket (a goal with parent_id, lead-layer spec 4) as its child row shows it: the agent of its newest job, that job's step bar and
+/** One ticket (a goal with parent_id, lead-layer spec 4) as its child row shows it: the agent of its newest job that is not dropped, that job's step bar and
  *  branch, and the name of the limit that holds it when no job works on it yet (`queued`). */
-/** An agent on a work: the lead first, its copies next to it (lead-layer spec 3.4), then the members in the order they joined. */
+/** An agent on a work: the lead first, its copies next to it (lead-layer spec 3.4), then the members in the order they joined. A link to a dropped job is left out. */
 export interface PanelAgent { name: string; /** the lead row this agent is a copy of */ copyOf: string | null; lead: boolean; live: boolean }
 export function agentsOf(goal: number): PanelAgent[] {
   const seen = new Map<string, PanelAgent>();
   for (const l of linksOf(goal)) {
     if (seen.has(l.agent)) continue;
+    const s = get(l.agent_id); if (s && jobsOf(s).find((x) => x.id === l.job_id)?.outcome === "dropped") continue; // a dropped job does not work on the goal (AGENT-1171)
     const a = db().query("SELECT a.lead, a.archived_at, c.name AS copy_of FROM agents a LEFT JOIN agents c ON c.id = a.copy_of OR c.name = a.copy_of WHERE a.id = ?").get(l.agent_id) as { lead: number | null; archived_at: number | null; copy_of: string | null } | null;
     seen.set(l.agent, { name: l.agent, copyOf: a?.copy_of ?? null, lead: !!a?.lead && !a.copy_of, live: !!a && a.archived_at == null });
   }
@@ -179,7 +180,7 @@ export function ticketsOf(parent: number, limit: (p: number) => string | null = 
   const rows = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL ORDER BY id").all(parent) as GoalRow[];
   let held: string | null | undefined;
   return rows.map((g) => {
-    const links = linksOf(g.id), j = jobsOfGoal(g.id).sort((a, b) => b.openedAt - a.openedAt)[0] ?? null, ended = g.status === "done" || g.status === "dropped";
+    const links = linksOf(g.id), j = jobsOfGoal(g.id).filter((x) => x.state !== "dropped").sort((a, b) => b.openedAt - a.openedAt)[0] ?? null, ended = g.status === "done" || g.status === "dropped";
     const queued = !ended && !j ? (held === undefined ? (held = limit(parent)) : held) : null;
     return { id: g.id, title: titleOf(g, links), status: g.status, agent: j?.agent ?? null, job: j?.job ?? null, jobState: j?.state ?? null, steps: j?.steps ?? null, branch: j?.branch ?? null, queued, updated_at: g.updated_at };
   });

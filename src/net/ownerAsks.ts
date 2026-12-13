@@ -312,12 +312,14 @@ const setGoal = (id: number, f: Partial<GoalRow>, now = Date.now(), reopen?: { b
   const k = Object.keys(f); if (!k.length) return;
   const was = f.status || f.dup_of ? goalById(id) : null; if (was) historyOf(id, was, f, now, reopen);
   db().run(`UPDATE owner_goals SET ${k.map((x) => `${x} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, [...k.map((x) => (f as Record<string, unknown>)[x] as string | number | null), now, id]); };
+/** Called after a goal turns done or dropped, by any path (AGENT-1165: the lead of an epic ends with it). Runs after the change, not inside it. */
+export const goalClosedFns: ((goal: number, status: "done" | "dropped", now: number) => void)[] = [];
 /** The work_events line for a status change (spec 5.1): done, dropped, merged, or reopened (from done or dropped back to work).
  *  `reopen` is root's `goal reopen`: its `reopened` line names who did it and why, from any status. */
 function historyOf(id: number, was: GoalRow, f: Partial<GoalRow>, now: number, reopen?: { by: string; reason?: string }) {
   if (f.dup_of && !was.dup_of) workEvent(id, "merged", {}, { into: f.dup_of }, now);
   const to = f.status; if (!to || to === was.status) return;
-  if (to === "done" || to === "dropped") workEvent(id, to, {}, {}, now);
+  if (to === "done" || to === "dropped") { workEvent(id, to, {}, {}, now); for (const f of goalClosedFns) queueMicrotask(() => { try { f(id, to, now); } catch (x) { logEvent("warn", "goal close handler failed", { goal: id, error: String(x) }); } }); }
   else if (reopen || was.status === "done" || was.status === "dropped") workEvent(id, "reopened", {}, { from: was.status, to, ...reopen }, now);
 }
 const SERVICE = (): AgentRow => ({ ...ADMIN, id: "@agentnet", name: "agentnet" });

@@ -58,7 +58,7 @@ paths:
           description: OK
   /v1/agent/report:
     post:
-      summary: agent report
+      summary: "agent report. A done report closes the job; a non-standing agent stays reachable and the answer carries reachable_until (epoch ms) until its boss grades the job or reachable_min (config/despawn.json, default 10) passes. reachable_min 0, or the failed report of a checker, finishes it in the request: the answer carries finished"
       responses:
         "200":
           description: OK
@@ -416,6 +416,12 @@ paths:
                   type: string
                   enum: [default, acceptEdits, plan, auto, bypassPermissions]
                   description: "claude --permission-mode for the new agent. Missing = Claude's own setting, or the mode of the lost run of this name that this spawn replaces. The reply carries the mode to start claude with."
+                on_demand:
+                  type: boolean
+                  description: "true: do not give the job to an agent of the owner's list; make an agent on demand as before (AGENT-1167)"
+                team:
+                  oneOf: [{ type: string }, { type: boolean }]
+                  description: "A team id to join, or true: the work needs more than one agent, so it goes to a lead (AGENT-1164). A brief `## Tickets` section or a goal_id with tickets does the same. leads.root_rule warn names the lead in warnings; refuse answers 422."
                 lead_type:
                   type: string
                   description: "A lead type of the hierarchy file (lead_types). The agent becomes a lead of that type: its text (a brain named like the type, else the type's `brain`), setup, model, effort and product team. A `role`, or the role of a `name`, that is a lead type does the same; `lead: false` says no. A lead_type that is no lead type is refused (422)."
@@ -424,11 +430,13 @@ paths:
                   description: "The repo folder a lead leads. Default: the project."
       responses:
         "200":
-          description: OK
+          description: "OK. A director spawn answers root_rule and spawn_reason (one plain sentence that says why the director started the agent itself, with no case, number or path; root_rule keeps the rule text for the director; kept on the row and shown by get_status, list_agents and the Home row; AGENT-1164). A lead answers lead_type and member_types (the types its lead type may spawn; AGENT-1165). The answer of root or a lead, a refusal too, carries own_agents {agents: [{name, identity, description (null: none), state, fits, why?}], pick: {name, why, sure, does: job|start|copy|busy|stopped|broken, line} | null, line}. sure: @<name> in the job, or two or more deciding words besides the words of its name, and no tie; else possible, and spawn makes an agent on demand. With no name, role, brain, soul, copy_of, lead or on_demand, spawn follows a sure pick: job opens a job on it, start starts it from its file, copy starts a copy."
+        "409":
+          description: "the agent that fits was stopped by the owner: start it and name it, or pass on_demand: true"
         "403":
           description: "root only; bypassPermissions also needs a root token (the loopback fallback is refused)"
         "422":
-          description: "goal is required: what does done look like? (AGENTNET_REQUIRE_GOAL=0 turns the rule off); or permissionMode is not one of the listed values; or lead_type is no lead type of the hierarchy file"
+          description: "goal is required: what does done look like? (AGENTNET_REQUIRE_GOAL=0 turns the rule off); or permissionMode is not one of the listed values; or lead_type is no lead type of the hierarchy file; or leads.root_rule is refuse and the spawn has no direct case (the error names the lead to use, or `spawn lead_type <type> goal_id G<n>`)"
   /v1/admin/plan-spawn:
     post:
       summary: admin plan spawn (no side effects; GET reads query params)
@@ -442,6 +450,9 @@ paths:
                   type: string
                   enum: [default, acceptEdits, plan, auto, bypassPermissions]
                   description: "Checked and echoed as plan.permissionMode."
+                team:
+                  oneOf: [{ type: string }, { type: boolean }]
+                  description: "A team id, or true: the work needs more than one agent (plan.root_rule names the lead)."
                 lead_type:
                   type: string
                   description: "A lead type of the hierarchy file (lead_types). The agent becomes a lead of that type: its text (a brain named like the type, else the type's `brain`), setup, model, effort and product team. A `role`, or the role of a `name`, that is a lead type does the same; `lead: false` says no. A lead_type that is no lead type is refused (422)."
@@ -450,7 +461,7 @@ paths:
                   description: "The repo folder a lead leads. Default: the project."
       responses:
         "200":
-          description: "OK. plan.lead is {type, product} for a lead spawn (the same rule as /spawn), null for a member."
+          description: "OK. plan.lead is {type, product} for a lead spawn (the same rule as /spawn), null for a member. plan.own_agents lists the owner's agents with their description and the one that fits the job (the same object as the spawn answer); a reason line says what spawn does with it."
         "422":
           description: "job is missing, or permissionMode is not one of the listed values"
   /v1/admin/despawn:
@@ -536,7 +547,7 @@ paths:
         schema:
           type: string
     post:
-      summary: "admin grade a closed job of an agent. Body {grade 1-5, note?, rework?, owner_rounds?, job?, gen?}. Without job and gen: the newest closed job of the newest generation of that name. A wrong job or gen is 404 and lists the closed jobs"
+      summary: "admin grade a closed job of an agent. Body {grade 1-5, note?, rework?, owner_rounds?, job?, gen?}. Without job and gen: the newest closed job of the newest generation of that name. A wrong job or gen is 404 and lists the closed jobs. When the agent waits in its reachable time for this job, the grade finishes it and the answer carries finished"
       responses:
         "200":
           description: OK

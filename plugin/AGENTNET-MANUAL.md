@@ -36,7 +36,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 ### Parts
 
 - **Owner and chat.** The owner talks to the director in the agentnet chat (or a channel such as Telegram or voice that feeds the same asks). Every owner message that asks for work is an *owner goal*. Your reply is markdown with blocks and markers (see the chat section).
-- **Director (root).** One session. Answers chat and small jobs, sends bigger jobs to spawned agents, grades and retires them. The director has spawn, grade, despawn, review and goal tools. A lead has spawn, grade, ticket_split and goal_switch.
+- **Director (root).** One session. Answers chat and small jobs, sends bigger jobs to spawned agents, grades and retires them. The director has spawn, grade, despawn, review and goal tools. A lead has spawn, get_status, grade, ticket_split and goal_switch.
 - **Worker.** A spawned agent with a name, a boss, a job, a plan and a brain (its expertise and rules). A brain comes from the nearest folder list that has one which fits the job (a repo or folder can have its own list; one folder's brain is never used in another), else from your own folder, else from the short core list shipped with agentnet. It reports to its boss. Only a worker that leads a team spawns.
 - **Team.** Agents spawned together share a team channel (`team_send`) and a task board (`team_tasks`). Use the team channel only for what the whole team must see.
 - **Job.** One piece of work with a goal and usually a brief file. New scope is a new job (`job_open`), not more steps on the old one.
@@ -388,7 +388,7 @@ Example: `{"text":"Paste the full test run in every report.","target":"line"}`
 
 ## Director only
 
-The director (root) also has these tools. A lead has spawn, grade, ticket_split and goal_switch, for its own work. Only an agent that leads a team spawns: otherwise ask your boss.
+The director (root) also has these tools. A lead has spawn, get_status, grade, ticket_split and goal_switch, for its own work. Only an agent that leads a team spawns: otherwise ask your boss.
 
 ### Which goal a lead gets
 Answer in this order. Stop at the first yes.
@@ -425,7 +425,7 @@ Example: `{"limit":10}`
 
 ### `get_status`
 
-Root: one live agent's whole status snapshot and its last events (at most 50).
+Root, or a lead for its own members: one live agent's whole status snapshot and its last events (at most 50).
 
 **Use it when:** When the owner asks how a job goes, or before you grade it: read the agent live, not from memory.
 
@@ -439,7 +439,7 @@ Root, or a lead of a team for its own goals: create a new agent and start it. Pi
 
 **Do not:** Run plan_spawn first when unsure where it would land: that changes nothing.
 
-The spawner sets the goal. What the agent may use comes from the setup of its type (types/<type>/setup.json), which follows from its role; add_mcp and add_skill give this one job more from the library, and shared: <reason> keeps the owner's shared setup. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types. Ask for a lead when a product gets more than one ticket, or work that needs a team: give lead_type (a lead type of the hierarchy file), or a name or role that is one. The lead gets that type's text, setup, model and product team. product is the repo it leads; it defaults to the project. plan_spawn shows `lead` before anything starts.
+The spawner sets the goal. What the agent may use comes from the setup of its type (types/<type>/setup.json), which follows from its role; add_mcp and add_skill give this one job more from the library, and shared: <reason> keeps the owner's shared setup. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types. Ask for a lead when a product gets more than one ticket, or work that needs a team: give lead_type (a lead type of the hierarchy file), or a name or role that is one. The lead gets that type's text, setup, model and product team. product is the repo it leads; it defaults to the project. plan_spawn shows `lead` before anything starts. Work for a team (team: true, a brief `## Tickets` section, or a goal with tickets) goes to a lead: root_rule in the answer names it, or says spawn lead_type <type> goal_id G<n> when no lead fits. A lead ends when its epic closes, unless it is standing.
 
 Example: `{"name":"web-dev-1","job":"build the settings page","goal":"the settings page passes the UI gate at 390 and 1920"}`
 

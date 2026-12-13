@@ -44,6 +44,8 @@ const underNeed = (r: FlatRow) => (r.open || !r.hasKids ? 0 : r.node.kids.reduce
 const rowSel = (r: FlatRow) => (r.node.kind === "dir" ? props.selected === directorName() || (!!dirId.value && props.selected === dirId.value) : r.node.kind === "agent" && props.selected === r.node.id);
 const ICON: Record<GroupNode["kind"], "target" | "circle-dot" | "circle-stop"> = { group: "target", rest: "circle-dot", closed: "circle-stop" };
 const isGroup = (n: TreeNode): n is GroupNode => n.kind !== "agent" && n.kind !== "dir";
+/** Compact shortens a row's goal and step to one line: the row names the whole text (HomeRow's hidden copy) as its description */
+const descOf = (r: FlatRow) => (props.detailed || isGroup(r.node) ? undefined : "hd-" + r.key.replace(/[^\w-]/g, "_"));
 
 // ---- motion: rows slide from where they were ----
 const scroller = ref<HTMLElement | null>(null);
@@ -124,16 +126,16 @@ const onMove = (e: PointerEvent) => { pointer = { x: e.clientX, y: e.clientY }; 
 <template>
   <div ref="scroller" class="ht" role="tree" aria-label="Agents" :aria-multiselectable="false" @pointermove="onMove" @pointerleave="pointer = null">
     <div v-for="r in rows" :key="r.key" :data-key="r.key" :class="['ti', 'k-' + r.node.kind, { sel: rowSel(r), det: detailed }]" :style="{ '--d': r.depth }"
-      role="treeitem" :aria-level="r.depth + 1" :aria-setsize="r.size" :aria-posinset="r.pos" :aria-expanded="r.hasKids ? r.open : undefined" :aria-selected="rowSel(r)"
+      role="treeitem" :aria-level="r.depth + 1" :aria-setsize="r.size" :aria-posinset="r.pos" :aria-expanded="r.hasKids ? r.open : undefined" :aria-selected="rowSel(r)" :aria-describedby="descOf(r)"
       :tabindex="r.key === focusKey ? 0 : -1" @click="focusKey = r.key; activate(r)" @keydown="onKey($event, r)" @focus="focusKey = r.key">
       <span class="tg" aria-hidden="true" />
       <span class="tc">
         <button v-if="r.hasKids && !isGroup(r.node)" type="button" tabindex="-1" class="tv" :aria-label="r.open ? 'Fold its people' : 'Show its people'" @click.stop="toggle(r.key)"><Icon name="chevron-right" :size="13" :class="['tvi', { open: r.open }]" /></button>
         <Icon v-else-if="r.hasKids" name="chevron-right" :size="13" :class="['tvi', { open: r.open }]" aria-hidden="true" />
       </span>
-      <HomeRow v-if="r.node.kind === 'dir'" class="tb" :row="dirRow" :name="directorName()" dir :detailed="detailed" :sel="rowSel(r)" :had-root="hadRoot" :stopped="stopped" :last="last" :under="underNeed(r)"
+      <HomeRow v-if="r.node.kind === 'dir'" class="tb" :row="dirRow" :name="directorName()" dir :detailed="detailed" :desc-id="descOf(r)" :sel="rowSel(r)" :had-root="hadRoot" :stopped="stopped" :last="last" :under="underNeed(r)"
         @details="emit('details', directorName())" @open="emit('open', directorName())" @close="emit('close', directorName())" @resume="emit('resume')" @fresh="emit('fresh')" />
-      <HomeRow v-else-if="r.node.kind === 'agent' && rowOf(r.node)" class="tb" :row="rowOf(r.node)" :name="rowOf(r.node)!.name" :detailed="detailed" :sel="rowSel(r)" :lead="r.hasKids" :group-goal="groupGoal(r)" :under="underNeed(r)"
+      <HomeRow v-else-if="r.node.kind === 'agent' && rowOf(r.node)" class="tb" :row="rowOf(r.node)" :name="rowOf(r.node)!.name" :detailed="detailed" :desc-id="descOf(r)" :sel="rowSel(r)" :lead="r.hasKids" :group-goal="groupGoal(r)" :under="underNeed(r)"
         @details="emit('details', idOf(r))" @open="emit('open', rowOf(r.node)!.name)" @close="emit('close', rowOf(r.node)!.name)" />
       <span v-else-if="isGroup(r.node)" class="tb gh" :title="r.node.num != null ? `G${r.node.num} ${r.node.title}` : r.node.title">
         <Icon :name="ICON[r.node.kind]" :size="14" class="gi" />

@@ -1,4 +1,4 @@
-// Step 7b: the server finishes an agent on its accepted done report, and an agent that checks results also on its failed report (docs/internal/one-folder/SPEC-step7b-despawn.md).
+// Step 7b: the server finishes an agent on its accepted done report (after a reachable wait for its boss, AGENT-1171), and an agent that checks results also on its failed report (docs/internal/one-folder/SPEC-step7b-despawn.md).
 // In the same request: a provisional auto grade with notes and the cost record, the handover file, cleanup of the agent's processes and
 // bg jobs (a keep-list is honoured, worktrees are only listed here; owned.ts removes them later), unfinished-work warnings, one message per dependent, despawn through
 // retireAgent, the onDespawn handlers and one AgentFinished event. Root reviews afterwards: the review bucket (auto grades not yet
@@ -16,7 +16,7 @@ import { ownedRunning, stopJob } from "./bgjobs";
 import { jobsOf, openAsks, openJob, openSteps, type Ask, type Job } from "./jobs";
 import { checksResult } from "./leads";
 import { ADMIN, byName, enqueueMessage, goodPid, inTree, resolveTo, retireAgent, type AgentRow } from "./routes";
-import { clearAutoGrade, reviewBucket, setAutoGrade, windowCost } from "./scores";
+import { clearAutoGrade, jobScoreRow, reviewBucket, setAutoGrade, windowCost } from "./scores";
 /** Step 8a: root's grade or confirm replaced an auto grade (fired from scores.ts); lines.ts re-runs keep/revert on it. */
 export { onRegrade, type Regrade } from "./scores";
 import { all, emit, flush, get } from "./store";
@@ -267,7 +267,7 @@ async function runHandlers(p: FinishPayload) {
 }
 
 // ---------- finish ----------
-export interface Finished { grade: number; provisional: true; stopped: Stopped[]; kept: Kept[]; left: string[]; warnings: string[]; handover: string; told: string[] }
+export interface Finished { grade: number; provisional: boolean; stopped: Stopped[]; kept: Kept[]; left: string[]; warnings: string[]; handover: string; told: string[] }
 export const finishDeps: { procs: Procs; git: typeof realGit; serverPid: number } = { procs: realProcs(), git: realGit, serverPid: process.pid };
 /** A standing agent is never auto-finished. */
 export const isStanding = (a: Pick<AgentRow, "standing">) => Number(a.standing ?? 0) === 1;
@@ -283,17 +283,17 @@ export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: 
     const [seen, warnings, left] = await Promise.all([look(a, d.procs), warningsOf(a, job, d.git), worktreesAfter(a.project, a.spawned_at, d.git)]);
     const after = get(a.id);
     if (byName(a.name)?.id !== a.id || (after && openJob(after))) { logEvent("info", "auto-finish skipped: the agent changed during the read", { agent: a.name }); return null; }
-    const c = windowCost(a.id, a.spawned_at, now);
-    graded = setAutoGrade(a.id, job.id, { grade, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "", tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd,
+    const c = windowCost(a.id, a.spawned_at, now), had = jobScoreRow(a.id, job.id), real = had?.grade != null && had.provisional === 0 ? had.grade : null; // the boss graded it in the reachable wait: that grade stays
+    if (real == null) graded = setAutoGrade(a.id, job.id, { grade, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "", tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd,
       wallMs: now - a.spawned_at, model: s.model ?? a.model, effort: s.effort ?? a.effort }, now);
     if (left.length) warnings.push(`worktrees left in place: ${left.join(", ")}`);
     const handover = writeHandover(a, ctx.report, ctx.gotchas, warnings);
     const { stopped, kept } = cleanup(a, seen, d.procs, d.serverPid);
     const told = tellDependents(a, job, ctx.report, ctx.asksAtReport);
     retireAgent(a, "despawn", now, () => { /* cleanup() above stopped the processes and ends the session */ });
-    const finished: Finished = { grade, provisional: true, stopped, kept, left, warnings, handover, told };
-    await runHandlers({ agent: a.name, gen: a.gen, job: job.id, grade, provisional: true, finished });
-    emit({ agent: a.id, type: "AgentFinished", data: { agent: a.name, gen: a.gen, job: job.id, grade, ts: now }, source: "service", ts: now, dedup: `finished:${a.id}:${job.id}` }); flush();
+    const g = real ?? grade, finished: Finished = { grade: g, provisional: real == null, stopped, kept, left, warnings, handover, told };
+    await runHandlers({ agent: a.name, gen: a.gen, job: job.id, grade: g, provisional: real == null, finished });
+    emit({ agent: a.id, type: "AgentFinished", data: { agent: a.name, gen: a.gen, job: job.id, grade: g, ts: now }, source: "service", ts: now, dedup: `finished:${a.id}:${job.id}` }); flush();
     return finished;
   } catch (e) {
     if (graded) clearAutoGrade(a.id, job.id);
@@ -303,6 +303,47 @@ export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: 
     flush();
     throw e;
   }
+}
+
+// ---------- reachable after done (AGENT-1171) ----------
+/** Minutes a finished agent stays reachable for its boss after its done report: `reachable_min` in config/despawn.json, 0-1440, default 10. 0 = finish at once. */
+export function reachableMin(): number {
+  try { const v = (JSON.parse(readFileSync(join(dir("config"), "despawn.json"), "utf8")) as { reachable_min?: unknown }).reachable_min; if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1440) return v; } catch { /* default */ }
+  return 10;
+}
+/** One agent that reported done and waits for its grade. The report context is kept for the finish. */
+export interface Waiting { id: string; name: string; job: number; at: number; until: number; report: string; gotchas?: unknown; asksAtReport: Ask[] }
+const waitFile = () => join(dir("data"), "reachable.json");
+let waiting: Waiting[] | null = null; // cache of the file; the file makes the list survive a restart
+const readWaiting = (): Waiting[] => { if (waiting) return waiting; try { const v = JSON.parse(readFileSync(waitFile(), "utf8")); waiting = Array.isArray(v) ? v : []; } catch { waiting = []; } return waiting; };
+const writeWaiting = (l: Waiting[]) => { waiting = l; mkdirSync(dir("data"), { recursive: true }); writeFileSync(waitFile(), JSON.stringify(l)); };
+export const _resetReachable = () => { writeWaiting([]); };
+export const _forgetReachableCache = () => { waiting = null; };
+/** The agents in the wait, oldest first. */
+export const reachableList = (): Waiting[] => [...readWaiting()];
+/** Put an agent whose done report was accepted on the wait list. Returns the time it finishes unless its boss grades it first. */
+export function holdFinish(a: AgentRow, job: number, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, now = Date.now()): number {
+  const until = now + reachableMin() * 60_000;
+  writeWaiting([...readWaiting().filter((w) => w.id !== a.id), { id: a.id, name: a.name, job, at: now, until, report: ctx.report, gotchas: ctx.gotchas, asksAtReport: ctx.asksAtReport }]);
+  return until;
+}
+const take = (pick: (w: Waiting) => boolean): Waiting[] => { const l = readWaiting(), out = l.filter(pick); if (out.length) writeWaiting(l.filter((w) => !pick(w))); return out; };
+async function finishWaiting(w: Waiting): Promise<Finished | null> {
+  const a = byName(w.name);
+  if (!a || a.id !== w.id) return null; // retired meanwhile (despawn)
+  try { return await finishAgent(a, { report: w.report, gotchas: w.gotchas, asksAtReport: w.asksAtReport }); } catch { return null; /* finishAgent told root */ }
+}
+/** A grade of the waiting job (by the boss or root) finishes the agent at once. */
+export async function finishOnGrade(agentId: string, job: number): Promise<Finished | null> {
+  const [w] = take((x) => x.id === agentId && x.job === job);
+  return w ? finishWaiting(w) : null;
+}
+/** One sweep: drop entries whose agent is gone or has a new open job (a new job keeps it), finish those whose time passed. Returns the finished names. */
+export async function reachableTick(now = Date.now()): Promise<string[]> {
+  take((w) => { const a = byName(w.name), s = a && a.id === w.id ? get(a.id) : undefined; return !s || !!openJob(s); });
+  const done: string[] = [];
+  for (const w of take((x) => x.until <= now)) if (await finishWaiting(w)) done.push(w.name);
+  return done;
 }
 
 // ---------- review bucket ----------
@@ -328,4 +369,7 @@ export function reviewTick(now = Date.now()): boolean {
   return true;
 }
 let reviewTimer: ReturnType<typeof setInterval> | null = null;
-export function startReviewTimer() { if (!reviewTimer) { reviewTimer = setInterval(() => { try { held("tick review", () => reviewTick()); } catch (e) { logEvent("warn", "review tick failed", { error: String(e) }); } }, 60_000); reviewTimer.unref?.(); } }
+export function startReviewTimer() { if (!reviewTimer) { reviewTimer = setInterval(() => {
+  try { held("tick review", () => reviewTick()); } catch (e) { logEvent("warn", "review tick failed", { error: String(e) }); }
+  reachableTick().catch((e) => logEvent("warn", "reachable sweep failed", { error: String(e) })); // the finished agents whose reachable_min passed
+}, 60_000); reviewTimer.unref?.(); } }

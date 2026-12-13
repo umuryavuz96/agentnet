@@ -3,7 +3,7 @@
 // spawn on a led product is "assign G<n> to <lead>": with leads.root_rule warn the spawn goes through and names the rule, with refuse
 // it is a 422. plan_spawn shows the rule that applied. Release, deploy and server work (an ops member type) is case 2.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -70,6 +70,42 @@ describe("rootRule: the four cases", () => {
     const r = rootRule({ goal_id: `G${work}` }, led, "", ["backend"]);
     expect(r).toMatchObject({ case: 0, lead: "lead-x" });
     expect(r.rule).toContain(`assign G${work} to lead-x`);
+  });
+});
+
+describe("rootRule say: one plain sentence (AGENT-1164)", () => {
+  const plain = (s: string) => { expect(s).not.toMatch(/case|\d|\//i); return s; };
+  test("each case says its reason in plain words", () => {
+    const orchard = join(free, "orchard-site"); mkdirSync(orchard);
+    expect(rootRule({ goal_id: `G${work}` }, orchard, "", ["backend"]).say).toBe("orchard-site has no lead running");
+    expect(rootRule({}, "", "", ["backend"]).say).toBe("The work belongs to no project");
+    expect(rootRule({ goal_id: `G${work}` }, led, "", ["devops"]).say).toBe("Release and server work is one agent's job");
+    expect(rootRule({}, led, readFileSync(solo, "utf8"), ["backend"]).say).toBe("A small job for one agent");
+    expect(rootRule({ lead: true }, led, "", ["architect"]).say).toBe("A lead for this project");
+    expect(plain(rootRule({ goal_id: `G${work}` }, led, "", ["backend"]).say)).toBe("Started past the lead lead-x");
+  });
+  test("case 0 with no lead says the work needs a team", () => {
+    const r = rootRule({ team: true }, free, "", ["backend"]);
+    expect(r).toMatchObject({ case: 0, lead: null });
+    expect(r.say).toBe("The work needs a team, and no lead was started");
+  });
+  test("the rule text for the director stays as it was", () => {
+    expect(rootRule({ goal_id: `G${work}` }, led, "", ["backend"]).rule).toContain(`assign G${work} to lead-x`);
+    expect(rootRule({}, "", "", ["backend"]).rule).toBe("case 2: the work has no product");
+  });
+  test("team: \"true\" as text counts like team: true; a team id does not", () => {
+    expect(rootRule({ team: "true" }, free, "", ["backend"])).toMatchObject({ case: 0, team: "team: true" });
+    expect(rootRule({ team: "backend-crew" }, free, "", ["backend"])).toMatchObject({ case: 1 });
+    expect(rootRule({ goal_id: `G${work}`, team: "true" }, led, "", ["devops"])).toMatchObject({ case: 0 });
+    expect(rootRule({ goal_id: `G${work}`, team: "backend-crew" }, led, "", ["devops"])).toMatchObject({ case: 2 });
+  });
+  test("spawn_reason stores and answers the say line", async () => {
+    mode("warn");
+    const r = await post("root", "/spawn", body("backend-say1"));
+    const j = await r.json() as { spawn_reason: string; root_rule: string };
+    expect(j.spawn_reason).toBe("Started past the lead lead-x");
+    expect(j.root_rule).toContain("assign G");
+    expect(db().query("SELECT spawn_reason FROM agents WHERE name = 'backend-say1'").get()).toEqual({ spawn_reason: "Started past the lead lead-x" });
   });
 });
 

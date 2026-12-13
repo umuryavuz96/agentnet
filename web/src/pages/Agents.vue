@@ -19,8 +19,8 @@ import IdentityDetail from "../next/pagekit/IdentityDetail.vue";
 import { iconOf, type Card } from "../next/pagekit/discover";
 import { catalogOf, loadCatalog } from "../next/pagekit/catalogStore";
 import { brainGroups, homePath, type BrainsData } from "../next/pagekit/brains";
-import { canAdopt, canEdit, lockWord, plural, showChanged, stateWord, type Level } from "../next/pagekit/standing";
-import { loadStanding, standing } from "../next/pagekit/standingStore";
+import { AGENTS_SUB, CHANGED_WORD, IDENTITY_WORD, canAdopt, canEdit, countWords, lockWord, showChanged, stateWord, type Level } from "../next/pagekit/standing";
+import { describeAgent, loadStanding, standing } from "../next/pagekit/standingStore";
 import { listKeys } from "../next/pagekit/listKeys";
 
 const q = computed(() => route.value.query);
@@ -70,8 +70,10 @@ const noSetup = computed(() => (brainOf.value?.group.path ? `This identity belon
 const adopting = ref("");
 /** One slot for the button on every row when any row has it, so the columns line up. */
 const anyAdopt = computed(() => standing.rows.some(canAdopt));
-/** The same for "Setup changed": one slot on every row when a running agent has it. */
+/** The same for "Changed: counts after a restart": the state slot is wide enough on every row when a running agent has it. */
 const anyChanged = computed(() => standing.rows.some(showChanged));
+/** A number's slot shows when some row has that number (a zero says nothing); then it is on every row, so the columns line up. */
+const countSlots = computed(() => (["services", "programs"] as const).filter((k) => standing.rows.some((r) => countWords(r.counts).some((c) => c.key === k))));
 function pick(r: (typeof standing.rows)[number]) { if (canEdit(r)) go("agent", r.name); else if (canAdopt(r)) adopting.value = r.name; }
 function adopted(name: string) { adopting.value = ""; go("agent", name); }
 const close = () => setQuery(tab.value === "agents" ? {} : { tab: tab.value });
@@ -109,7 +111,16 @@ const catIcon = (id: string) => iconOf(catalog.view?.categories.find((x) => x.id
 async function added(id: string, done: (id: string) => void) { addedIds.value = new Set([...addedIds.value, id]); done(id); await loadBrains(); }
 
 const ids = ref<InstanceType<typeof Identities> | null>(null);
-const live = computed(() => standing.rows.filter((r) => r.live).length);
+// ---------- a description asked for in place: a row without one offers a field on the row itself ----------
+const describing = ref(""), descText = ref(""), descBusy = ref(false), descErr = ref("");
+const descIn = ref<HTMLInputElement[] | null>(null);
+function askDesc(name: string) { describing.value = name; descText.value = ""; descErr.value = ""; void nextTick(() => descIn.value?.[0]?.focus()); }
+function stopDesc() { const n = describing.value; describing.value = ""; descErr.value = ""; void nextTick(() => document.querySelector<HTMLElement>(`[data-agent="${CSS.escape(n)}"] .dsc-add`)?.focus()); }
+async function saveDesc(name: string) {
+  const t = descText.value.trim(); if (!t || descBusy.value) return;
+  descBusy.value = true; descErr.value = "";
+  try { await describeAgent(name, t); describing.value = ""; } catch (e) { descErr.value = (e as Error).message; } finally { descBusy.value = false; }
+}
 watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySelector(`[data-agent="${CSS.escape(o)}"]`)?.scrollIntoView({ block: "nearest" })); });
 </script>
 
@@ -129,7 +140,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
         <Seg :model-value="tab" :items="TABS" label="Agents or identities" @update:model-value="setTab" />
         <div class="acts">
           <template v-if="tab === 'agents'">
-            <span v-if="standing.rows.length" class="sum"><b>{{ standing.rows.length }}</b> standing · <b>{{ live }}</b> running</span>
+            <span v-if="standing.rows.length" class="sum"><b>{{ standing.rows.length }}</b> set up</span>
             <button type="button" class="sx-b pri" :disabled="!defaults.length" @click="newAgent()"><Icon name="plus" :size="14" />New agent</button>
           </template>
           <template v-else>
@@ -138,7 +149,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
           </template>
         </div>
       </div>
-      <p class="sub">{{ tab === "agents" ? "A standing agent keeps its name and its setup, and starts from them each time." : "Every agent starts from one identity: what it knows and how it works." }}</p>
+      <p class="sub">{{ tab === "agents" ? AGENTS_SUB : IDENTITY_WORD }}</p>
 
       <template v-if="tab === 'agents'">
         <div v-if="standing.err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">Could not load the agents: {{ standing.err }}</span><button type="button" class="sx-b" @click="loadStanding">Retry</button></div>
@@ -148,25 +159,37 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
           <span>A standing agent keeps its name and its setup, and starts from them each time. Make one from an identity.</span>
           <AnButton kind="primary" icon="plus" :disabled="!defaults.length" @click="newAgent()">New agent</AnButton>
         </div>
-        <div v-else-if="standing.rows.length" class="sx-card lst" role="listbox" aria-label="Standing agents" @keydown="listKeys">
-          <button v-for="r in standing.rows" :key="r.name" :data-agent="r.name" type="button" role="option" class="sx-r pg-r tab row" :class="{ cur: q.open === r.name, ro: !canEdit(r) && !canAdopt(r) }" :aria-disabled="(!canEdit(r) && !canAdopt(r)) || undefined" :title="canEdit(r) ? undefined : lockWord(r)" :aria-selected="q.open === r.name" :tabindex="q.open === r.name || (!q.open && r === standing.rows[0]) ? 0 : -1" @click="pick(r)">
+        <div v-else-if="standing.rows.length" class="sx-card lst" :style="{ '--agst-w': anyChanged ? '186px' : '72px' }" role="listbox" aria-label="Standing agents" @keydown="listKeys">
+          <!-- a row is an option, not a button: a row without a description holds its own field and Save -->
+          <div v-for="r in standing.rows" :key="r.name" :data-agent="r.name" role="option" class="sx-r pg-r tab row" :class="{ cur: q.open === r.name, ro: !canEdit(r) && !canAdopt(r) }" :aria-disabled="(!canEdit(r) && !canAdopt(r)) || undefined" :title="canEdit(r) ? undefined : lockWord(r)" :aria-selected="q.open === r.name" :tabindex="q.open === r.name || (!q.open && r === standing.rows[0]) ? 0 : -1" @click="pick(r)" @keydown.enter.self.prevent="pick(r)" @keydown.space.self.prevent="pick(r)">
             <span class="mk"><Icon name="bot" :size="16" /></span>
             <span class="tx">
               <span class="k"><span class="nm">{{ r.label || r.name }}</span><span v-if="r.label" class="of">{{ r.name }}</span><span class="chip"><Icon name="brain" :size="11" />{{ r.identity || (r.setup === "shared" ? "shared setup" : r.setup === "type" ? "setup of a type" : "no identity") }}</span></span>
               <span v-if="!canEdit(r)" class="s"><Icon name="lock" :size="12" /> {{ lockWord(r) }}</span>
               <span v-else-if="r.error" class="s bad" :title="r.error"><Icon name="triangle-alert" :size="12" /> {{ r.error }}</span>
-              <span v-else class="s" :title="r.description">{{ r.description || "No description." }}</span>
+              <span v-else-if="r.description" class="s" :title="r.description">{{ r.description }}</span>
+              <span v-else class="s dsc" @click.stop @keydown.stop>
+                <template v-if="describing === r.name">
+                  <input ref="descIn" v-model="descText" class="dsc-in" :aria-label="`What ${r.name} is for`" placeholder="What is it for? One line, such as: answers questions about the shop" maxlength="200" :disabled="descBusy" @keydown.enter.prevent="saveDesc(r.name)" @keydown.esc.prevent="stopDesc" />
+                  <button type="button" class="dsc-b pri" :disabled="!descText.trim() || descBusy" @click="saveDesc(r.name)">{{ descBusy ? "Saving…" : "Save" }}</button>
+                  <button type="button" class="dsc-b" :disabled="descBusy" @click="stopDesc">Cancel</button>
+                  <span v-if="descErr" class="bad" role="alert">{{ descErr }}</span>
+                </template>
+                <button v-else type="button" class="dsc-add" @click="askDesc(r.name)"><Icon name="plus" :size="12" />No description: add what it is for</button>
+              </span>
             </span>
             <span class="sx-v">
               <span class="pg-m d md" :title="r.model ? `model ${r.model}${r.effort ? `, effort ${r.effort}` : ''}` : 'agentnet picks the model'">{{ r.model ?? "auto" }}</span>
-              <span class="pg-m d cn" :title="`${r.counts.skills} ${plural(r.counts.skills, 'skill')}, ${r.counts.connections} ${plural(r.counts.connections, 'connection')}`"><Icon name="plug" :size="12" /> {{ r.counts.connections }}</span>
-              <span v-if="r.counts.programs !== undefined" class="pg-m d cn" :title="`${r.counts.programs} ${plural(r.counts.programs, 'program')} on this computer`"><Icon name="toolbox" :size="12" /> {{ r.counts.programs }}</span>
-              <span class="sx-st st" :class="stateWord(r).tone">{{ stateWord(r).text }}</span>
-              <span v-if="anyChanged" class="chg"><span v-if="showChanged(r)" title="Its files changed after its last start: the change counts at the next start">Setup changed</span></span>
+              <!-- what each number counts, in words; a zero is left out, its slot stays so the columns line up -->
+              <span v-for="k in countSlots" :key="k" class="pg-m d cn">{{ countWords(r.counts).find((c) => c.key === k)?.text ?? "" }}</span>
+              <span class="agst">
+                <span class="sx-st st" :class="stateWord(r).tone">{{ stateWord(r).text }}</span>
+                <span v-if="showChanged(r)" class="chg" title="Its setup changed after its last start. Open it and press Restart to use the change now.">{{ CHANGED_WORD }}</span>
+              </span>
             </span>
             <span v-if="anyAdopt" class="act"><span v-if="canAdopt(r)" class="mkc">Make it changeable</span></span>
             <Icon name="chevron-right" :size="14" class="go" :class="{ hid: !canEdit(r) && !canAdopt(r) }" />
-          </button>
+          </div>
         </div>
       </template>
       <Identities v-else ref="ids" :data="data" :err="brainsErr" :loading="brainsLoading" :current="modal?.level === 'agent' ? '' : modal?.key ?? ''" @reload="loadBrains" @pick="(k) => setQuery({ tab: 'identities', identity: k })" @base="go('base', '')" />
@@ -208,9 +231,21 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 .of{font:var(--an-font-sx-mono);color:var(--an-sx-soft)}
 .bad{color:var(--an-bad)}.row .s.bad{color:var(--an-bad)}.s :deep(svg){vertical-align:-1px}
 .md{width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
-.cn{width:40px;display:inline-flex;align-items:center;gap:4px}
-/* running or stopped is a small detail: the list is the agents the owner set up, not who works now */
-.st{width:72px;font:var(--an-font-sx-sub)}
-/* quiet: small text at the end of the row, not a filled chip by the name */
-.chg{flex:none;width:96px;font:var(--an-font-sx-sub);color:var(--an-pend);white-space:nowrap}
+/* "2 services", "1 program": the word says what the number counts (G956) */
+.cn{width:76px;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+/* running or stopped is a small detail: the list is the agents the owner set up, not who works now; a changed setup
+   says under it what to do */
+.agst{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:var(--agst-w)}
+.st{font:var(--an-font-sx-sub)}
+.chg{font:var(--an-font-sx-sub);color:var(--an-pend);white-space:nowrap}
+/* no description: the row asks for one in place */
+/* the field and its buttons (20 px) sit on the 17 px line without making the row taller: switching to the field moves nothing */
+.sx-r .s.dsc{display:flex;align-items:center;gap:6px;width:100%;max-width:520px;min-width:0;height:17px}
+.dsc-add{display:inline-flex;align-items:center;gap:4px;height:20px;margin:0 0 0 -4px;padding:0 4px;border:0;border-radius:var(--an-r-in,6.5px);background:none;color:var(--an-sx-soft);font:var(--an-font-sx-sub);cursor:pointer}
+.dsc-add:hover{background:var(--an-sx-fill-hover);color:var(--an-ink)}
+.dsc-add:focus-visible,.dsc-b:focus-visible,.dsc-in:focus-visible{outline:2px solid var(--an-sel);outline-offset:1px}
+.dsc-in{flex:1;min-width:0;height:20px;padding:0 6px;border:0;border-radius:var(--an-r-in,6.5px);box-shadow:inset 0 0 0 1px var(--an-sx-rule);background:var(--an-bg,transparent);color:var(--an-ink);font:var(--an-font-sx-sub)}
+.dsc-b{flex:none;height:20px;padding:0 8px;border:0;border-radius:var(--an-r-in,6.5px);background:var(--an-sx-fill-2);color:var(--an-ink);font:var(--an-font-sx-small);cursor:pointer}
+.dsc-b.pri{background:var(--an-ink);color:var(--an-bg)}
+.dsc-b:disabled{opacity:.5;cursor:default}
 </style>

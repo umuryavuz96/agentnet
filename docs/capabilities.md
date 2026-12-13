@@ -29,7 +29,7 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `propose_skill` | admin | worker, director, scan | deferred | 0.8.0 | Propose a skill for your line: name, summary and files [{path, content}], 64 KB in total. |
 | `propose_rule` | admin | worker, director, scan | deferred | 0.8.0 | Propose a rule (20-300 chars). target line: for your own line; target house: for every agent, the owner decides. |
 | `list_agents` | agents | director | start | 0.8.0 | Root: one compact row per agent (name, life, state, model, boss, goal, doing, cost), newest first. |
-| `get_status` | agents | director | start | 0.8.0 | Root: one live agent's whole status snapshot and its last events (at most 50). |
+| `get_status` | agents | director, lead | start | 0.8.0 | Root, or a lead for its own members: one live agent's whole status snapshot and its last events (at most 50). |
 | `spawn` | agents | director, lead | start | 0.8.0 | Root, or a lead of a team for its own goals: create a new agent and start it. Picks model, effort and persona. |
 | `plan_spawn` | agents | director | start | 0.8.0 | Root: where a new agent would land (name, boss, team, model, effort, persona, lead type), with no side effects. |
 | `grade` | agents | director, lead | start | 0.8.0 | Root, or a lead for its own members: grade a closed job of an agent (1-5) for its scorecard. |

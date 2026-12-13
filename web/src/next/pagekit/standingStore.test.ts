@@ -5,7 +5,7 @@ import "vue"; // loaded first: it would take the stand-in document below for a r
 const g = globalThis as unknown as Record<string, unknown>;
 const added = Object.entries({ location: { href: "http://agentnet.test/", hash: "", pathname: "/" }, document: { hidden: false, addEventListener() {} } }).filter(([key]) => !(key in g));
 for (const [key, value] of added) g[key] = value;
-const { act } = await import("./standingStore");
+const { act, describeAgent } = await import("./standingStore");
 const { directorState } = await import("../../director");
 const { BASE } = await import("../../ui/api");
 for (const [key] of added) delete g[key];
@@ -15,7 +15,7 @@ const calls: string[] = [], real = globalThis.fetch;
 globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
   const at = path.slice(BASE.length);
   calls.push(`${init.method ?? "GET"} ${at}${init.body ? ` ${init.body}` : ""}`);
-  return new Response(JSON.stringify(at === "v1/panel/standing" ? { agents: [] } : {}), { status: 200 });
+  return new Response(JSON.stringify(at === "v1/panel/standing" ? { agents: [] } : at === "v1/panel/standing/a" ? { version: "v3", own: { identity: "web-dev" } } : {}), { status: 200 });
 }) as unknown as typeof fetch;
 afterAll(() => { globalThis.fetch = real; });
 
@@ -36,4 +36,13 @@ test("Start of a running agent calls nothing", async () => {
   live("live", null);
   await expect(act("a", "start")).rejects.toThrow("runs already");
   expect(calls).toEqual([]);
+});
+
+test("a description written on the list row changes only that field, with the file's version (G956)", async () => {
+  await describeAgent("a", "Answers questions about the shop");
+  expect(calls).toEqual([
+    "GET v1/panel/standing/a",
+    'PATCH v1/panel/standing/a {"version":"v3","set":{"description":"Answers questions about the shop"}}',
+    "GET v1/panel/standing",
+  ]);
 });

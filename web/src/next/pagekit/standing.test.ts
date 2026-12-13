@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addRule, adoptOf, canAdopt, canEdit, lockWord, showChanged, startWay, libraryOf, addTo, changeCount, changes, connRowsOf, countsFor, draftOf, dropGrant, fromWord, nameProblem, removeFrom, removeRule, ruleRowsOf, rowsOf, setField, setGrant, setOn, stateWord, tabOfField, tabsOf, tokensWord, viewOf } from "./standing";
+import { addRule, adoptOf, canAdopt, canEdit, lockWord, showChanged, startWay, libraryOf, addTo, changeCount, changes, connRowsOf, countsFor, draftOf, dropGrant, fromWord, nameProblem, removeFrom, removeRule, ruleRowsOf, rowsOf, setField, setGrant, setOn, stateWord, tabOfField, tabsOf, tokensWord, viewOf, AGENTS_SUB, agentOfWord, countWords, CHANGED_WORD, picksOf, skillsSub } from "./standing";
 
 const view = () => viewOf({
   version: "v7",
@@ -249,4 +249,36 @@ describe("a standing agent without a file", () => {
     expect(canEdit({ editable: false, note: "runs on the shared setup" })).toBe(false);
     expect(canEdit({})).toBe(true);
   });
+});
+
+test("a list row says what its numbers count and leaves a zero out (G956 finding 3)", () => {
+  expect(countWords({ skills: 3, connections: 0, programs: 2 })).toEqual([{ key: "programs", text: "2 programs" }]);
+  expect(countWords({ skills: 0, connections: 1, programs: 1 })).toEqual([{ key: "services", text: "1 service" }, { key: "programs", text: "1 program" }]);
+  expect(countWords({ skills: 0, connections: 0 })).toEqual([]);
+});
+
+test("a changed setup says what it means and what to do; the page says these are the agents you set up (G956 finding 4)", () => {
+  expect(CHANGED_WORD).toBe("Changed: counts after a restart");
+  expect(AGENTS_SUB).toContain("agents you set up");
+  expect(AGENTS_SUB).toContain("director starts one when a task fits");
+});
+
+test("the setup window shows an agent's name once when its identity has the same name (G956 finding 8)", () => {
+  expect(agentOfWord("helper", "helper")).toBe("agent");
+  expect(agentOfWord("shop", "web-dev")).toBe("agent of web-dev");
+  expect(agentOfWord("shop", "")).toBe("agent with no identity");
+});
+
+test("Skills offers the library before any search, and speaks of switching off only when there is one to switch (G956 finding 6)", () => {
+  const lib = [{ name: "a", about: "A one" }, { name: "b", about: "B one" }];
+  expect(picksOf(lib, ["a"])).toEqual([{ name: "b", about: "B one" }]);
+  expect(skillsSub([])).toBe("What it can do. Pick a skill from the library below.");
+  expect(skillsSub([{ mine: true }])).toBe("What it can do. Pick a skill from the library below.");
+  expect(skillsSub([{ mine: false }])).toContain("Switch off a skill its identity gives");
+});
+
+test("the Identities row says what its number counts, and leaves a zero out", () => {
+  expect(countWords({ skills: 0, connections: 0, agents: 3 })).toEqual([{ key: "agents", text: "3 agents" }]);
+  expect(countWords({ skills: 0, connections: 0, agents: 1 })).toEqual([{ key: "agents", text: "1 agent" }]);
+  expect(countWords({ skills: 0, connections: 0, agents: 0 })).toEqual([]);
 });

@@ -57,8 +57,8 @@ export function ensureSchema() {
   try { db().run("ALTER TABLE agents ADD COLUMN permission_mode TEXT"); } catch { /* fresh or already added */ } // claude --permission-mode it was spawned with; kept by a respawn
   // Roles are row properties (roles.ts). Added once; the first add backfills the rows that held a role by their start name until then.
   for (const col of ["protected", "singleton", "scan"]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* fresh or already added */ }
-  // Lead layer (docs/plans/lead-layer-spec-2026-12-06.md 2): lead = a product lead or a lead copy, product = the repo it leads, copy_of = the lead row a copy serves, lead_type = a key of hierarchy.json lead_types, edits_code = the spawn said it edits code (1) or not (0), null = its type decides (copies.ts).
-  for (const [col, t] of [["lead", "INTEGER NOT NULL DEFAULT 0"], ["product", "TEXT"], ["copy_of", "TEXT"], ["lead_type", "TEXT"], ["edits_code", "INTEGER"]]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} ${t}`); } catch { /* fresh or already added */ }
+  // Lead layer (docs/plans/lead-layer-spec-2026-12-06.md 2): lead = a product lead or a lead copy, product = the repo it leads, copy_of = the lead row a copy serves, lead_type = a key of hierarchy.json lead_types, edits_code = the spawn said it edits code (1) or not (0), null = its type decides (copies.ts), spawn_reason = the root rule case of a director's direct spawn (AGENT-1164), member_types = a lead's spawnable types, JSON (AGENT-1165).
+  for (const [col, t] of [["lead", "INTEGER NOT NULL DEFAULT 0"], ["product", "TEXT"], ["copy_of", "TEXT"], ["lead_type", "TEXT"], ["edits_code", "INTEGER"], ["spawn_reason", "TEXT"], ["member_types", "TEXT"]]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} ${t}`); } catch { /* fresh or already added */ }
   try {
     db().run("ALTER TABLE agents ADD COLUMN director INTEGER NOT NULL DEFAULT 0");
     db().run("UPDATE agents SET director = 1, protected = 1, singleton = 1, standing = 1 WHERE name = 'root'");

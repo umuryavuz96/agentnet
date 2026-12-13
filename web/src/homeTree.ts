@@ -120,6 +120,10 @@ export function flatten(t: HomeTree, fold: Record<string, boolean>): FlatRow[] {
 /** Every agent id under a node (itself included when it is an agent). */
 export const agentsUnder = (n: TreeNode): string[] => [...(n.kind === "agent" ? [n.id] : []), ...n.kids.flatMap(agentsUnder)];
 
+/** Detailed rows say the state word once (G956): the plan line says it when there is a plan (trail mode other than
+ *  "none"), the first line when it shows nothing else. Only a row with neither shows it beside its chips. */
+export const stateWordShown = (lineText: string, word: string, trailMode: string): boolean => lineText !== word && trailMode === "none";
+
 /** Does this agent need the owner now: a question, a block, a sign-in, an open check. */
 export function needsOwner(r: Pick<AgentRow, "state" | "life"> & Partial<Pick<AgentRow, "needs" | "reported" | "name">>, checks: readonly { agent: string }[] = []): boolean {
   if (isClosed(r)) return false;
@@ -129,3 +133,7 @@ export function needsOwner(r: Pick<AgentRow, "state" | "life"> & Partial<Pick<Ag
 /** Home's two views. An old link's view=2d or view=3d (the map and the removed 3D office) opens the map, view=cards the tree. */
 export type View = "tree" | "map";
 export const viewOf = (q: string | null | undefined): View | null => (q === "map" || q === "2d" || q === "3d" ? "map" : q === "tree" || q === "cards" ? "tree" : null);
+
+/** The mark on a lead's row when nobody works on an epic it holds (null = no mark). `age` is the text for the time since. */
+export const idleEpicMark = (idle: { goal: number; since: number } | null | undefined, age: string): { text: string; tip: string } | null =>
+  idle ? { text: `G${idle.goal} idle ${age}`, tip: `No agent works on G${idle.goal} for ${age}` } : null;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The search that adds to one list of the setup modal: it finds in the library what the list does not have yet.
 // `free` also takes a typed name the library does not have (a rule, a key name). Arrow keys move, Enter adds, Esc clears.
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
 import type { LibItem } from "../pagekit/standing";
 
@@ -14,6 +14,10 @@ const hits = computed(() => {
   const l = p.lib.filter((i) => !have.has(i.name) && [i.name, i.label ?? "", i.about].some((x) => x.toLowerCase().includes(low))).slice(0, 6);
   return p.free?.test(t) && !have.has(t) && !l.some((i) => i.name === t) ? [...l, { name: t, about: p.freeNote ?? "Add it by this name" }] : l;
 });
+const input = ref<HTMLInputElement | null>(null);
+/** Put a pattern in the field with the part to change selected (an example such as "Read a folder"). */
+function fill(text: string, from: number, to: number) { q.value = text; at.value = 0; void nextTick(() => { input.value?.focus(); input.value?.setSelectionRange(from, to); }); }
+defineExpose({ fill });
 function add(name: string) { emit("add", name); q.value = ""; at.value = 0; }
 function key(e: KeyboardEvent) {
   const n = hits.value.length;
@@ -28,7 +32,7 @@ const listId = `af-${Math.random().toString(36).slice(2, 8)}`;
 <template>
   <div class="af">
     <Icon name="search" :size="14" class="ic" />
-    <input v-model="q" class="as-in" type="search" :placeholder="placeholder" :aria-label="label" role="combobox" autocomplete="off"
+    <input ref="input" v-model="q" class="as-in" type="search" :placeholder="placeholder" :aria-label="label" role="combobox" autocomplete="off"
       :aria-expanded="focused && hits.length > 0" :aria-controls="listId" @keydown="key" @focus="focused = true" @blur="focused = false" @input="at = 0" />
     <ul v-show="focused && hits.length" :id="listId" class="hits" role="listbox">
       <li v-for="(h, i) in hits" :key="h.name" role="option" :aria-selected="i === at" :class="{ at: i === at }" @pointerdown.prevent="add(h.name)" @pointermove="at = i">

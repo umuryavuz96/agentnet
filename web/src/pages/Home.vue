@@ -53,6 +53,9 @@ function setMode(m: View) {
   history.replaceState(history.state, "", toHash(r)); route.value = r;
 }
 watch(() => route.value.query.view, (v) => { const m = viewOf(v); if (m) mode.value = m; });
+// the map mounts anew each time it is shown; until it has drawn, its loading state stays over it (MapState waiting)
+const mapDrawn = ref(false);
+watch(mode, (m) => { if (m !== "map") mapDrawn.value = false; });
 // the tree's size: one line per agent, or every row grown to what the map's card shows
 const detailed = ref((() => { try { return localStorage.getItem(SIZE) === "detailed"; } catch { return false; } })());
 watch(detailed, (d) => { try { localStorage.setItem(SIZE, d ? "detailed" : "compact"); } catch { /* not remembered */ } });
@@ -281,7 +284,7 @@ const TIP = "Terminal windows on the server Mac";
 
     <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
       <Transition name="mode" mode="out-in">
-      <AgentnetFiberMap v-if="mode === 'map'" key="map" :reveal="made" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" />
+      <AgentnetFiberMap v-if="mode === 'map'" key="map" :reveal="made" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" @drawn="mapDrawn = true" />
       <HomeTree v-else key="tree" :detailed="detailed" :grouping="grouping" :selected="ringed" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun"
         @select="openChat" @details="details" @open="openWin" @close="closeWin" @resume="startRoot(true)" @fresh="startRoot(false)">
         <div v-if="net.connected && !count" class="empty">
@@ -292,7 +295,7 @@ const TIP = "Terminal windows on the server Mac";
       </HomeTree>
       </Transition>
 
-      <MapState v-if="mode === 'map'" :count="count" :cmd="SPAWN_CMD" />
+      <MapState v-if="mode === 'map'" :count="count" :cmd="SPAWN_CMD" :waiting="!mapDrawn" />
 
       <Teleport to="body"><dialog v-if="moveAsk" v-modal class="mv-scrim" @click.self="moveAsk = false" @keydown.esc="moveAsk = false">
         <div class="mv" role="alertdialog" aria-label="Move the director into an agentnet window?">

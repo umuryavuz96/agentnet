@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { categoriesOf, find, oneMistake, step, type Card } from "./discover";
+import { categoriesOf, find, findClose, oneMistake, step, type Card } from "./discover";
 
 const card = (id: string, more: Partial<Card> = {}): Card => ({ id, label: id[0]!.toUpperCase() + id.slice(1), about: "", category: "dev", words: [], group: "list", ...more });
 const CARDS = [
@@ -101,4 +101,13 @@ test("the address keeps the window's place: tab, category, filter, shelf, search
   expect(WHERE_KEYS).toContain("shelf");
   // a bad tab is no tab
   expect(whereOf({ tab: "evil" }).tab).toBe("");
+});
+
+test("when no card fits every word, the cards that fit the most words come, best first, marked close", () => {
+  const cat = (c: string) => ({ dev: "Development", docs: "Documents", money: "Payments" })[c] ?? "";
+  const r = findClose("track errors", CARDS, cat);
+  expect(r.close).toBe(true);
+  expect(r.cards.map((c) => c.id)).toEqual(["sentry"]);
+  expect(findClose("issues pull", CARDS, cat)).toEqual({ cards: [CARDS[4]], close: false });
+  expect(findClose("zzz qqq", CARDS, cat)).toEqual({ cards: [], close: false });
 });

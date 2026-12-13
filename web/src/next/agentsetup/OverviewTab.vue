@@ -5,7 +5,7 @@
 import { computed } from "vue";
 import AnButton from "../ui/AnButton.vue";
 import Icon from "../../ui/Icon.vue";
-import { setField, stateWord, type Draft, type Level, type SetupView, type StandingRow } from "../pagekit/standing";
+import { CHANGED_WORD, setField, showChanged, stateWord, type Draft, type Level, type SetupView, type StandingRow } from "../pagekit/standing";
 
 const p = defineProps<{
   level: Level; id: string; view: SetupView; draft: Draft; errs: Record<string, string>;
@@ -39,6 +39,7 @@ const boss = computed({ get: () => p.draft.own.boss ?? "", set: (v: string) => s
               <AnButton small icon="circle-stop" :disabled="!!busy" @click="emit('act', 'stop')">{{ busy === "stop" ? "Stopping…" : "Stop" }}</AnButton>
             </template>
           </div>
+          <p v-if="row && showChanged(row)" class="chg" role="status">{{ CHANGED_WORD }}. Press Restart to use the change now.</p>
           <p v-if="row?.error || view.error" class="as-bad" role="alert">{{ row?.error || view.error }}</p>
         </div>
       </div>
@@ -87,6 +88,8 @@ const boss = computed({ get: () => p.draft.own.boss ?? "", set: (v: string) => s
 .idl:hover{background:var(--an-sx-fill-2)}
 .idl:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
 .st{min-height:36px}
+/* a changed setup: what it means and that Restart, beside it, uses it now */
+.chg{margin:4px 0 0;font:var(--an-font-sx-sub);color:var(--an-pend)}
 .st .grow{flex:1}
 .ro{display:flex;align-items:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--an-sx-soft);background:none}
 .ag{width:100%;border-left:0;border-right:0;border-bottom:0;background:none;color:var(--an-ink);cursor:pointer;text-align:left;padding:6px 4px}
