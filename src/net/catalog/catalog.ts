@@ -13,7 +13,7 @@ import type { CardOf, CatalogKind, CatalogView, Category, IdentityCard, KeyUse, 
 export const DEFAULT_ADDRESS = "https://raw.githubusercontent.com/umuryavuz96/agentnet-catalog/main/";
 /** A copy older than this is read again at the next ask. */
 export const MAX_AGE_MS = 6 * 60 * 60_000;
-const LIST_MAX = 2 * 1024 * 1024, LOGO_MAX = 32 * 1024, TEXT_MAX = 200 * 1024, ITEMS_MAX = 2000, ANSWER_MS = 15_000;
+const LIST_MAX = 2 * 1024 * 1024, LOGO_MAX = 32 * 1024, PNG_MAX = 40 * 1024, TEXT_MAX = 200 * 1024, ITEMS_MAX = 2000, ANSWER_MS = 15_000;
 
 /** An error the owner may read: our own words, never what the address answered. */
 export class CatalogError extends Error { constructor(msg: string, readonly status: 404 | 409 | 422 | 502 = 502) { super(msg); } }
@@ -110,7 +110,7 @@ function serviceOf(x: unknown): ServiceCard | null {
   const maker = typeof x.maker === "string" && MAKER.test(x.maker.toLowerCase()) ? x.maker.toLowerCase() : "";
   return {
     id: i, label, about, category, maker, ...some("home", web(x.home)), url, auth, ...some("clientHelp", web(x.clientHelp)), ...some("key", key), ...some("scopes", scopesOf(x.scopes)),
-    words: wordsOf(x.words), logo: x.logo === true, ...some("color", typeof x.color === "string" && COLOR.test(x.color) ? x.color : null), ...some("checked", day(x.checked)),
+    words: wordsOf(x.words), logo: x.logo === true, ...some("icon", x.icon === "svg" || x.icon === "png" ? `${i}.${x.icon}` : null), ...some("color", typeof x.color === "string" && COLOR.test(x.color) ? x.color : null), ...some("checked", day(x.checked)),
   };
 }
 function identityOf(x: unknown): IdentityCard | null {
@@ -149,6 +149,8 @@ interface Copy<K extends CatalogKind = CatalogKind> { address: string; fetched: 
 export const catalogDir = () => join(ROOT, "catalog");
 const copyFile = (k: CatalogKind) => join(catalogDir(), `${k}.json`);
 export const logoFile = (serviceId: string) => join(catalogDir(), "logos", `${serviceId}.svg`);
+/** An icon by its file name `<id>.svg` or `<id>.png` (ServiceCard.icon). */
+export const iconFile = (file: string) => join(catalogDir(), "icons", file);
 const textFile = (identityId: string) => join(catalogDir(), "identities", `${identityId}.md`);
 const mem = new Map<CatalogKind, Copy | null>(), lastError = new Map<CatalogKind, string>(), running = new Map<CatalogKind, Promise<Copy>>();
 /** For the tests. */
@@ -172,6 +174,15 @@ export function plainSvg(b: Buffer): boolean {
   if (!/^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(t)) return false;
   return !/<\s*(?:script|foreignobject|iframe|embed|object|image|audio|video|a|style|link|meta|animate|set|handler)\b|<!(?:entity|doctype)|\bon[a-z]+\s*=|javascript:|data:|@import|url\s*\(\s*['"]?(?!#)|\bhref\s*=\s*['"]?(?!#)/i.test(t);
 }
+const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+/** An icon in PNG: a PNG by its first bytes, square, 256 px at most, 40 KB at most. A picture of this form can run nothing. */
+export function plainPng(b: Buffer): boolean {
+  if (b.length > PNG_MAX || b.length < 33 || !b.subarray(0, 16).equals(PNG_HEAD)) return false;
+  const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
+  return w === h && w >= 16 && w <= 256;
+}
+/** The icon file of a service (`<id>.svg` or `<id>.png`) is taken when it passes its check; else none, and the logo or the letter shows. */
+const iconOk = (file: string, b: Buffer) => (file.endsWith(".png") ? plainPng(b) : plainSvg(b));
 async function takeLogos(items: ServiceCard[]): Promise<void> {
   const queue = [...items];
   const one = async () => {
@@ -180,6 +191,9 @@ async function takeLogos(items: ServiceCard[]): Promise<void> {
       if (s.logo) try { const b = await fetchFile(`logos/${s.id}.svg`, LOGO_MAX * 4); if (plainSvg(b)) { writeAtomic(logoFile(s.id), b); ok = true; } } catch { /* the letter shows */ }
       if (!ok) rmSync(logoFile(s.id), { force: true });
       s.logo = ok;
+      const icon = s.icon;
+      if (icon) try { const b = await fetchFile(`icons/${icon}`, PNG_MAX * 4); if (iconOk(icon, b)) writeAtomic(iconFile(icon), b); else delete s.icon; } catch { delete s.icon; }
+      for (const kind of ["svg", "png"]) if (s.icon !== `${s.id}.${kind}`) rmSync(iconFile(`${s.id}.${kind}`), { force: true });
     }
   };
   await Promise.all(Array.from({ length: 8 }, one));

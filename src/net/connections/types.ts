@@ -31,7 +31,7 @@ export interface Service {
   /** `own`: library/servers.json; `catalog`: the public catalog, or the copy of a connection (docs/api.md "Public catalog") */
   from: "own" | "catalog";
   /** the card of the public catalog */
-  about?: string; category?: string; maker?: string; logo?: boolean; color?: string;
+  about?: string; category?: string; maker?: string; logo?: boolean; icon?: string; color?: string;
 }
 /** What a connection to a service of the public catalog keeps of it. The sign-in, the tokens and the calls use this copy, so a later
  *  change in the catalog never moves the connection. */

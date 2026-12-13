@@ -148,7 +148,7 @@ defineExpose({ focus: () => input.value?.focus() });
 .dv-c.pk{background:color-mix(in srgb,var(--an-sel) 16%,transparent)}
 .dv-c.off{cursor:default;opacity:.6}
 .dv-c.off:hover{background:var(--an-sx-card)}
-.mk{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--an-r-in);background:var(--an-sx-fill)}
+.mk{--logo-r:max(calc(var(--an-r-in) - 6px),calc(var(--an-r-in) / 2));flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--an-r-in);background:var(--an-sx-fill)}
 .lt{font:var(--an-font-sx-h);color:var(--an-sx-soft2)}
 .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .k{display:flex;align-items:center;gap:8px;min-width:0;height:20px;font:var(--an-font-sx-kb);color:var(--an-ink)}

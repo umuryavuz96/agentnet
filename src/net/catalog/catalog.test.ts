@@ -21,7 +21,7 @@ const s = await import("../connections/store");
 const cat = await import("./catalog");
 
 // --- the made-up catalog: a folder served over plain http on this machine
-const files: Record<string, string> = {};
+const files: Record<string, string | Uint8Array<ArrayBuffer>> = {};
 let down = false, served: string[] = [];
 const host = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(q) {
   const path = new URL(q.url).pathname.slice(1); served.push(path);
@@ -43,6 +43,13 @@ const OPEN = `http://127.0.0.1:${mcp.port}/mcp`;
 
 const card = (id: string, more: Record<string, unknown> = {}) => ({ id, label: id[0]!.toUpperCase() + id.slice(1), about: `The ${id} service`, category: "dev", maker: `${id}.example`, home: `https://${id}.example/docs`, url: `https://mcp.${id}.example/mcp`, auth: "oauth", words: ["work"], logo: false, checked: "2026-12-12", ...more });
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20v20H2z"/></svg>`;
+/** A PNG head: the signature and an IHDR chunk of w x h, then `extra` bytes. */
+const png = (w: number, h: number, extra = 0) => {
+  const b = new Uint8Array(33 + extra), v = new DataView(b.buffer);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  v.setUint32(16, w); v.setUint32(20, h); b.set([8, 6, 0, 0, 0], 24);
+  return b;
+};
 const TEXT = "# Reviewer\nYou read code and say what is wrong.\n";
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 function publish(servers: unknown[], identities: unknown[] = []) {
@@ -149,6 +156,43 @@ test("logos: a plain picture is served so that it runs nothing; one with a scrip
   expect(logo.headers.get("content-security-policy")).toContain("default-src 'none'");
   expect(logo.headers.get("x-content-type-options")).toBe("nosniff");
   for (const id of ["evil", "big", "gone", "..%2Fservices", "nope"]) expect((await call("GET", `${C}/services/logos/${id}.svg`)).status).toBe(404);
+});
+
+test("icons: an svg or a png in its own colours is served so that it runs nothing; a bad one is left out", async () => {
+  const COLOURED = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g"><stop stop-color="#f00"/></linearGradient></defs><path fill="url(#g)" d="M2 2h20v20H2z"/></svg>`;
+  publish([card("linear", { icon: "svg" }), card("stripe", { icon: "png" }), card("fake", { icon: "png" }), card("evil", { icon: "svg" }), card("styled", { icon: "svg" }),
+    card("heavy", { icon: "png" }), card("wide", { icon: "png" }), card("huge", { icon: "png" }), card("gone", { icon: "svg" }), card("gif", { icon: "gif" }), card("both", { icon: "svg", logo: true })]);
+  files["icons/linear.svg"] = COLOURED; files["icons/stripe.png"] = png(180, 180, 100); files["icons/fake.png"] = SVG;
+  files["icons/evil.svg"] = `<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/a.png"/></svg>`;
+  files["icons/styled.svg"] = `<svg xmlns="http://www.w3.org/2000/svg"><style>path{fill:url(https://evil.example/x)}</style></svg>`;
+  files["icons/heavy.png"] = png(256, 256, 41 * 1024); files["icons/wide.png"] = png(256, 128); files["icons/huge.png"] = png(512, 512);
+  files["icons/gif.gif"] = "GIF89a"; files["icons/both.svg"] = SVG; files["logos/both.svg"] = SVG;
+  const r = await call("GET", `${C}/services`);
+  expect(r.json.items.map((x: { id: string; icon?: string; logo: boolean }) => [x.id, x.icon ?? null, x.logo])).toEqual([["linear", "linear.svg", false], ["stripe", "stripe.png", false],
+    ["fake", null, false], ["evil", null, false], ["styled", null, false], ["heavy", null, false], ["wide", null, false], ["huge", null, false], ["gone", null, false], ["gif", null, false], ["both", "both.svg", true]]);
+  const svg = await call("GET", `${C}/services/icons/linear.svg`);
+  expect([svg.status, svg.text, svg.headers.get("content-type")]).toEqual([200, COLOURED, "image/svg+xml"]);
+  const pic = await f(new Request(`http://x${C}/services/icons/stripe.png`, { headers: { authorization: `Bearer ${root}` } }), LOOP);
+  expect([pic.status, pic.headers.get("content-type"), pic.headers.get("x-content-type-options")]).toEqual([200, "image/png", "nosniff"]);
+  expect(pic.headers.get("content-security-policy")).toContain("sandbox");
+  expect(new Uint8Array(await pic.arrayBuffer())).toEqual(files["icons/stripe.png"] as Uint8Array<ArrayBuffer>);
+  for (const file of ["fake.png", "evil.svg", "styled.svg", "heavy.png", "wide.png", "huge.png", "gone.svg", "gif.gif", "linear.png", "stripe.svg", "..%2Fservices.json", "nope.svg"])
+    expect([file, (await call("GET", `${C}/services/icons/${file}`)).status]).toEqual([file, 404]);
+  // a later list without the icon takes the file away
+  publish([card("linear")]);
+  await call("POST", `${C}/services/refresh`);
+  expect((await call("GET", `${C}/services/icons/linear.svg`)).status).toBe(404);
+});
+
+test("icons: the owner's own entry with the same address, and the copy of a connection, show the icon of the list", async () => {
+  writeFileSync(join(agents, "library", "servers.json"), JSON.stringify({ mine: { type: "http", url: "https://mine.example/mcp/", label: "Mine" }, other: { type: "http", url: "https://else.example/mcp", label: "Else" } }));
+  publish([card("linear", { icon: "svg", color: "#5e6ad2" }), card("mine-hub", { url: "https://mine.example/mcp", icon: "png" })]);
+  files["icons/linear.svg"] = SVG; files["icons/mine-hub.png"] = png(128, 128);
+  await call("GET", `${C}/services`);
+  expect((await call("POST", P, { service: "linear", name: "linear", rights: "read" })).status).toBe(201);
+  const list = (await call("GET", P)).json.services as { id: string; icon?: string; color?: string }[];
+  expect(list.map((x) => [x.id, x.icon ?? null])).toEqual([["mine", "mine-hub.png"], ["other", null], ["linear", "linear.svg"], ["mine-hub", "mine-hub.png"]]);
+  expect(list.find((x) => x.id === "linear")!.color).toBe("#5e6ad2");
 });
 
 test("services from the list join the connections; the owner's own entry wins on the same id", async () => {

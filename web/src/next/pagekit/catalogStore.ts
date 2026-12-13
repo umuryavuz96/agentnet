@@ -3,6 +3,7 @@
 import { reactive } from "vue";
 import type { CatalogKind, CatalogView } from "../../../../src/net/catalog/types";
 import { api, url } from "../../ui/api";
+import { conn } from "./connectionsStore";
 
 export interface CatalogState<K extends CatalogKind> { view: CatalogView<K> | null; loading: boolean; refreshing: boolean; err: string }
 const states: { [K in CatalogKind]?: CatalogState<K> } = {};
@@ -20,5 +21,13 @@ export async function loadCatalog<K extends CatalogKind>(kind: K, fresh = false)
 }
 /** The logo of a service of the list, served by agentnet as a plain picture. */
 export const catalogLogo = (id: string) => url(`v1/panel/catalog/services/logos/${encodeURIComponent(id)}.svg`);
-/** The props of Logo.vue for a service of the list (a bundled logo still wins). */
-export const logoOf = (s: { id: string; logo?: boolean; color?: string } | undefined | null) => ({ src: s?.logo ? catalogLogo(s.id) : null, color: s?.color });
+/** The maker's own icon of a service of the list, by its file name (`<id>.svg` or `<id>.png`), served by agentnet. */
+export const catalogIcon = (file: string) => url(`v1/panel/catalog/services/icons/${encodeURIComponent(file)}`);
+type Pictured = { id: string; logo?: boolean; icon?: string; color?: string };
+/** The props of Logo.vue for a service: the maker's icon in its own colours when agentnet has one, else the one-colour logo (a bundled
+ *  logo still wins over that), else the letter. The icon comes from the service itself, else from the connections' service of the
+ *  same id (the server gives an own entry the icon of the same service in the list), else from the list. */
+export function logoOf(s: Pictured | undefined | null) {
+  const icon = s && (s.icon ?? conn.services.find((x) => x.id === s.id)?.icon ?? catalogOf("services").view?.items.find((c) => c.id === s.id)?.icon);
+  return { src: s?.logo ? catalogLogo(s.id) : null, color: s?.color, icon: icon ? catalogIcon(icon) : null };
+}

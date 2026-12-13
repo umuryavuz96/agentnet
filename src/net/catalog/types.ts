@@ -13,7 +13,11 @@ export interface ServiceCard {
   id: string; label: string; about: string; category: string; maker: string; home?: string; url: string; auth: ServiceAuth;
   clientHelp?: string; key?: KeyUse; scopes?: { read?: string[]; all?: string[] }; words: string[];
   /** agentnet has its logo: GET /v1/panel/catalog/services/logos/<id>.svg */
-  logo: boolean; color?: string; checked?: string;
+  logo: boolean;
+  /** agentnet has the maker's own icon in its own colours: the file name `<id>.svg` or `<id>.png` of
+   *  GET /v1/panel/catalog/services/icons/<file>. It wins over `logo`. */
+  icon?: string;
+  color?: string; checked?: string;
 }
 /** One identity of identities.json. Its text is at identities/<id>.md and must have this `sha256`. */
 export interface IdentityCard {

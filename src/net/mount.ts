@@ -46,7 +46,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/summary$/, () => A + "summary"],
   [/^\/v1\/panel\/agent-import(\/(?:proposal|scan|cancel|decide|preview|apply|rollback|stream))?$/, (m) => "/api/v1/agent-import" + (m[1] ?? "")],
   [/^\/v1\/panel\/accounts(\/[a-z0-9-]{1,32})?$/, (m) => "/api/v1/accounts" + (m[1] ?? "")],
-  [/^\/v1\/panel\/catalog\/([a-z]{1,20}(?:\/refresh|\/logos\/[a-z0-9-]{1,28}\.svg|\/[a-z0-9-]{1,28}\/(?:text|add))?)$/, (m) => "/api/v1/catalog/" + m[1]], // the public catalog (src/net/catalog)
+  [/^\/v1\/panel\/catalog\/([a-z]{1,20}(?:\/refresh|\/logos\/[a-z0-9-]{1,28}\.svg|\/icons\/[a-z0-9-]{1,28}\.(?:svg|png)|\/[a-z0-9-]{1,28}\/(?:text|add))?)$/, (m) => "/api/v1/catalog/" + m[1]], // the public catalog (src/net/catalog)
   [/^\/v1\/panel\/connections(\/[a-z0-9-]{1,32}(?:\/sign-in|\/key)?)?$/, (m) => "/api/v1/connections" + (m[1] ?? "")],
   [/^\/v1\/panel\/browsers(\/[a-z0-9-]{1,32}(?:\/(?:wake|sleep|sign-in(?:\/(?:done|cancel|picture|input))?|tabs(?:\/[A-Za-z0-9]{1,64}\/(?:picture|take|hand-back|input))?|agents\/[a-z0-9-]{1,64}\/(?:stop|allow)|services\/[a-z0-9.-]{1,253}))?)?$/, (m) => "/api/v1/browsers" + (m[1] ?? "")],
   [/^\/v1\/panel\/browsers\/([a-z0-9-]{1,32}\/services\/[A-Za-z0-9][A-Za-z0-9._-]{0,252}\/hosts\/(?:allow|no))$/, (m) => "/api/v1/browsers/" + m[1]],
@@ -97,7 +97,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/setup", "/v1/panel/setup/install", "/v1/panel/repos",
   "/v1/panel/agent-import", ...["proposal", "scan", "cancel", "decide", "preview", "apply", "rollback", "stream"].map((x) => `/v1/panel/agent-import/${x}`),
   "/v1/panel/accounts", "/v1/panel/accounts/{id}",
-  "/v1/panel/catalog/{kind}", "/v1/panel/catalog/{kind}/refresh", "/v1/panel/catalog/services/logos/{id}.svg", "/v1/panel/catalog/identities/{id}/text", "/v1/panel/catalog/identities/{id}/add",
+  "/v1/panel/catalog/{kind}", "/v1/panel/catalog/{kind}/refresh", "/v1/panel/catalog/services/logos/{id}.svg", "/v1/panel/catalog/services/icons/{id}.svg", "/v1/panel/catalog/services/icons/{id}.png", "/v1/panel/catalog/identities/{id}/text", "/v1/panel/catalog/identities/{id}/add",
   "/v1/panel/connections", "/v1/panel/connections/finish", "/v1/panel/connections/{name}", "/v1/panel/connections/{name}/sign-in", "/v1/panel/connections/{name}/key",
   "/v1/panel/browsers", "/v1/panel/browsers/{name}", "/v1/panel/browsers/{name}/wake", "/v1/panel/browsers/{name}/sleep",
   "/v1/panel/browsers/{name}/sign-in", "/v1/panel/browsers/{name}/sign-in/done", "/v1/panel/browsers/{name}/sign-in/cancel", "/v1/panel/browsers/{name}/sign-in/picture", "/v1/panel/browsers/{name}/sign-in/input",
