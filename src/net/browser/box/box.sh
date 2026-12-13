@@ -21,8 +21,9 @@ if [ "$mode" = window ]; then rm -rf /profile/"${BOX_SAVED_TABS:?}"*; fi
 set -- --user-data-dir=/profile --no-first-run --no-default-browser-check --restore-last-session --password-store=basic \
   --window-position=0,0 --window-size=1280,800 --proxy-server=http://127.0.0.1:3128 --proxy-bypass-list='<-loopback>' "$@"
 if [ "$mode" = control ]; then exec google-chrome-stable --remote-debugging-pipe "$@" 3<&0 4>&1 </dev/null >/dev/null 2>&1; fi
+# --kiosk: the owner sees the web page alone, with no tabs, address bar or menu. screen.py drops the keys and clicks that open more.
 exec 3<&0 # sh gives a job in the background /dev/null as its stdin: the watcher reads the real one through 3
-google-chrome-stable "$@" </dev/null >/dev/null 2>&1 3<&- &
+google-chrome-stable --kiosk "$@" </dev/null >/dev/null 2>&1 3<&- &
 pid=$!
 (cat <&3 >/dev/null; kill -INT "$pid" 2>/dev/null) &
 exec 3<&-
