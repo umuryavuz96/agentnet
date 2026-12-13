@@ -38,8 +38,8 @@ from its file, `copy` starts a copy, `busy` and `broken` make an agent on demand
 **Lead.** Optional `lead_type` (a lead type of `hierarchy.json`) and `product` (the repo it leads; default the project). A `role`, or the role of
 a `name`, that is a lead type is the same ask; `lead: false` says no. The reply adds `lead` and `lead_type`; `plan.lead` is `{type, product}` or null.
 A `lead_type` that is no lead type gives 422 (see "Where a new agent lands" in docs/director.md). A lead's reply adds `member_types`: the types its lead type may spawn.
-**Root rule.** A spawn by the director answers `root_rule` and `spawn_reason` (the same line, kept on the agent row; `get_status`, `list_agents`
-and the Home row carry `spawn_reason`). `team` is a team id to join, or `true`: the work needs more than one agent. That, a brief `## Tickets` section,
+**Root rule.** A spawn by the director answers `root_rule` and `spawn_reason` (one plain sentence for the owner, with no case, number or path, kept on the agent row; `root_rule` keeps the rule text for the director; `get_status`, `list_agents`
+and the Home row carry `spawn_reason`). `team` is a team id to join, or `true` (the text "true" counts too): the work needs more than one agent. That, a brief `## Tickets` section,
 or a goal with tickets sends the work to a lead: `leads.root_rule` `warn` adds the line to `warnings`, `refuse` answers 422. With no lead the line says
 `start one: spawn lead_type <type> goal_id G<n>`. A lead whose epic turns done or dropped finishes like a done report, unless it is standing.
 **Permission mode.** Optional `permissionMode`: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` (runs every command without asking);

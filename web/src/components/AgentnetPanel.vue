@@ -8,7 +8,7 @@
 import "../ui/system.css";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentTrail from "./AgentTrail.vue";
-import { startRows } from "../agentStartRows";
+import { startReason, startRows } from "../agentStartRows";
 import Globe from "../next/pagekit/Globe.vue";
 import { brk } from "../crewTree";
 import TrailLine from "./TrailLine.vue";
@@ -119,6 +119,7 @@ const failed = computed(() => agentFires.value.filter((f) => !f.ok && !f.skipped
 const openId = ref(false), openHooks = ref(false);
 const teamName = computed(() => { const t = teams.list.find((x) => x.members.includes(props.name)); return t ? (t.name || t.id) : null; });
 const projectName = computed(() => r.value?.project?.split("/").filter(Boolean).pop() ?? null);
+const why = computed(() => (r.value ? startReason(r.value) : null));
 
 // ---- action bar (board page 03): Message, Open window, Interrupt, More; Stop asks inside the pane ----
 const menuOpen = ref(false), stopAsk = ref(false), acting = ref("");
@@ -220,6 +221,7 @@ defineExpose({ el });
       <p v-if="r?.goal || r?.job || isRoot" class="goal-t">{{ r?.goal ?? r?.job ?? "Director of every agent · main session" }}</p>
       <TrailLine v-if="r && !isRoot" class="hdtl" :row="r" />
       <p v-if="r?.boss" class="boss">Reports to <a :href="'#/home?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template><template v-if="r.permissionMode"> · Permissions: <span :class="{ byp: isBypass(r.permissionMode) }">{{ modeText(r.permissionMode) }}</span></template></p>
+      <p v-if="why" class="boss why">Why: {{ why }}</p>
       <StandingSwitch v-if="r?.standingSwitch && !gone" :on="!!r.standing" :agent="name" />
       </div></div>
       <div class="tabs" role="tablist" aria-label="Agent sections" @keydown="tabKey">

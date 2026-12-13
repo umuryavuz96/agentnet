@@ -57,8 +57,9 @@ export const mayGrade = (a: AgentRow, t: { boss?: string | null } | null | undef
 
 /** AGENT-1164: does the work need more than one agent? The signal text, or null. Read from the body, the brief and rows, never from the
  *  job's words: `team: true` on the spawn, a `## Tickets` section in the brief, or a named goal that has tickets (child goals). */
+export const teamTrue = (v: unknown): boolean => v === true || (typeof v === "string" && v.trim().toLowerCase() === "true"); // plugin sessions of before AGENT-1164 send team as text; a team id stays a team id
 export function teamSignal(b: Record<string, unknown>, brief: string): string | null {
-  if (b.team === true) return "team: true";
+  if (teamTrue(b.team)) return "team: true";
   if (/^##\s+Tickets\s*$/im.test(brief)) return "the brief has a ## Tickets section";
   const g = goalFor(brief, b.goal_id)?.id ?? 0;
   const kids = g ? db().query("SELECT 1 FROM owner_goals WHERE parent_id = ? AND status != 'dropped' AND dup_of IS NULL LIMIT 1").get(g) : null;
@@ -77,33 +78,33 @@ export function leadTypeFor(project: string | null | undefined): string {
   return h.products.find((x) => (x.product ?? "").toLowerCase() === base && h.director.spawns_leads.includes(x.lead))?.lead ?? h.director.spawns_leads[0]!;
 }
 
-export interface RootRule { case: 0 | 1 | 2 | 3 | 4; rule: string; lead: string | null; /** AGENT-1164: the multi-agent signal */ team?: string; /** AGENT-1165: no lead fits: the lead to start */ start?: { lead_type: string; goal_id: string | null } }
+export interface RootRule { case: 0 | 1 | 2 | 3 | 4; rule: string; /** AGENT-1164: the reason in one plain sentence for the owner (no case, number or path) */ say: string; lead: string | null; /** AGENT-1164: the multi-agent signal */ team?: string; /** AGENT-1165: no lead fits: the lead to start */ start?: { lead_type: string; goal_id: string | null } }
 const SOLO = /^.*\broute=solo\b.*$/m;
 /** Root's direct spawn rule (lead-layer spec 5), read from rows and the brief: the case 1-4 that lets root spawn this itself, or case 0
  *  with the lead to assign the work to. Case 3 is a lead or lead copy; 1 the product has no live lead; 2 no product, or a planned brain or
  *  role of an ops member type (release, deploy, server work: `ops` in hierarchy.json); 4 a brief triage line with route=solo and risk=0.
  *  Work that needs a team (teamSignal) has no direct case: it goes to the owner's fitting lead, else the product's lead, else a new lead. */
 export function rootRule(b: Record<string, unknown>, project: string | null | undefined, brief: string, types: (string | null | undefined)[] = []): RootRule {
-  const p = path(project), x = (c: RootRule["case"], rule: string, lead: string | null = null): RootRule => ({ case: c, rule: `case ${c}: ${rule}`, lead });
-  if (b.lead === true) return x(3, "the spawn is a lead or a lead copy");
+  const p = path(project), x = (c: RootRule["case"], rule: string, say: string, lead: string | null = null): RootRule => ({ case: c, rule: `case ${c}: ${rule}`, say, lead });
+  if (b.lead === true) return x(3, "the spawn is a lead or a lead copy", "A lead for this project");
   const mt = hierarchyConfig().member_types, ops = types.find((t) => t && (mt[t] ?? mt[t.split("-")[0]!])?.ops); // a brain or role (devops, devops-release)
   // a verifier checks one result; ops work of an epic is one agent of the director, unless the spawn says team: true (AGENT-1164)
-  const team = types.some((t) => t && memberFacts(t)?.checks_result) || (ops && b.team !== true) ? null : teamSignal(b, brief);
+  const team = types.some((t) => t && memberFacts(t)?.checks_result) || (ops && !teamTrue(b.team)) ? null : teamSignal(b, brief);
   if (team) {
     const g = goalFor(brief, b.goal_id)?.id ?? 0, gid = g ? `G${g}` : null, head = `no direct case: the work needs a team (${team})`;
     const fit = fittingLead(typeof b.job === "string" ? b.job : "", p), lead = fit?.name ?? leadOf(p)?.name ?? null;
-    if (lead) return { case: 0, rule: `${head}; ${fit ? `the owner's lead ${lead} fits (${fit.why})` : `${p} has a lead, ${lead}`}. Root does not spawn builders for team work: assign ${gid ?? "the work"} to ${lead}`, lead, team };
+    if (lead) return { case: 0, rule: `${head}; ${fit ? `the owner's lead ${lead} fits (${fit.why})` : `${p} has a lead, ${lead}`}. Root does not spawn builders for team work: assign ${gid ?? "the work"} to ${lead}`, say: `Started past the lead ${lead}`, lead, team };
     const lt = leadTypeFor(p);
-    return { case: 0, rule: `${head} and no lead fits${p ? ` on ${p}` : ""}: start one: spawn lead_type ${lt} goal_id ${gid ?? "G<n> (the epic)"}`, lead: null, team, start: { lead_type: lt, goal_id: gid } };
+    return { case: 0, rule: `${head} and no lead fits${p ? ` on ${p}` : ""}: start one: spawn lead_type ${lt} goal_id ${gid ?? "G<n> (the epic)"}`, say: "The work needs a team, and no lead was started", lead: null, team, start: { lead_type: lt, goal_id: gid } };
   }
-  if (!p) return x(2, "the work has no product");
+  if (!p) return x(2, "the work has no product", "The work belongs to no project");
   const led = leadOf(p);
-  if (!led) return x(1, `${p} has no live lead`);
-  if (ops) return x(2, `${ops} is ops work (release, deploy, server)`);
+  if (!led) return x(1, `${p} has no live lead`, `${basename(p)} has no lead running`);
+  if (ops) return x(2, `${ops} is ops work (release, deploy, server)`, "Release and server work is one agent's job");
   const tri = SOLO.exec(brief)?.[0];
-  if (tri && /\brisk=0\b/.test(tri)) return x(4, "the brief's triage says route=solo and risk 0");
+  if (tri && /\brisk=0\b/.test(tri)) return x(4, "the brief's triage says route=solo and risk 0", "A small job for one agent");
   const g = goalFor(brief, b.goal_id)?.id ?? 0;
-  return { case: 0, rule: `no direct case: ${p} has a lead, ${led.name}. Root does not spawn on a led product: assign ${g ? `G${g}` : "the work"} to ${led.name}`, lead: led.name };
+  return { case: 0, rule: `no direct case: ${p} has a lead, ${led.name}. Root does not spawn on a led product: assign ${g ? `G${g}` : "the work"} to ${led.name}`, say: `Started past the lead ${led.name}`, lead: led.name };
 }
 
 /** The one spawn permission check: why caller `a` may not spawn with body `b` into `project`, or null. Called before any row is made.
