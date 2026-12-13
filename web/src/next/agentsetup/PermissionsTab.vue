@@ -31,8 +31,10 @@ const options = computed(() => [
   { value: "", label: p.level === "base" ? "Claude's own setting" : p.level === "identity" ? `As the base says: ${modeText(given.value)}` : `As given: ${modeText(given.value)}`, hint: modeHint(p.level === "base" ? null : given.value) },
   ...MODES.map((m) => ({ value: m, label: modeText(m), hint: modeHint(m) })),
 ]);
-const allow = computed(() => ruleRowsOf(p.level, eff.value.permissions.allow, p.draft, "allow"));
-const deny = computed(() => ruleRowsOf(p.level, eff.value.permissions.deny, p.draft, "deny"));
+/** The rules of this level and those below, then what its work folder and agentnet add: those add up and change in their own files. */
+const allow = computed(() => [...ruleRowsOf(p.level, eff.value.permissions.allow, p.draft, "allow"), ...p.view.has.permissions.allow.map((i) => ({ name: i.name, from: i.from, mine: false, locked: false }))]);
+const deny = computed(() => [...ruleRowsOf(p.level, eff.value.permissions.deny, p.draft, "deny"), ...p.view.has.permissions.deny.map((i) => ({ name: i.name, from: i.from, mine: false, locked: true }))]);
+const hooks = computed(() => [...eff.value.hooks, ...p.view.has.hooks]);
 const keys = computed(() => rowsOf(p.level, eff.value.keys, p.draft, "keys").map((r) => ({ ...r, about: eff.value.keys.find((k) => k.name === r.name)?.set === false ? "Not in its env file" : r.about })));
 const RULE = /^\S.{0,200}$/, KEY = /^[A-Z_][A-Z0-9_]{0,63}$/;
 
@@ -114,9 +116,9 @@ function pick(which: "allow" | "deny", x: PermPick) {
       :free="KEY" place="Add a key by its name, e.g. SHOP_TOKEN" empty="No key." @add="addTo(draft, 'keys', $event)" @remove="removeFrom(draft, 'keys', $event)" />
 
     <section class="as-card" aria-label="Hooks">
-      <h3 class="as-h">Hooks <span class="n">read only</span></h3>
-      <div v-if="eff.hooks.length" class="as-rows">
-        <div v-for="(h, i) in eff.hooks" :key="i" class="as-row">
+      <h3 class="as-h">Hooks <span class="n">{{ hooks.length }} · read only</span></h3>
+      <div v-if="hooks.length" class="as-rows">
+        <div v-for="(h, i) in hooks" :key="i" class="as-row">
           <span class="ev as-tag">{{ h.event }}</span>
           <span class="tx"><span class="nm as-mono" :title="h.command">{{ h.command }}</span></span>
           <span class="as-tag">{{ fromWord(h.from, level) }}</span>

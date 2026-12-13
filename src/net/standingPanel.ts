@@ -20,6 +20,7 @@ import { agentFileOf, agentView, baseView, changeAgent, changeBase, changeIdenti
 import { existsSync, readFileSync } from "node:fs";
 import { db } from "../core/db";
 import { adoptPlan, adoptPreview, adoptRowOf, AdoptRefusal, applyAdopt } from "./standingAdopt";
+import { withCounts, withHas } from "./standingHas";
 
 const TITLE: Record<number, string> = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 502: "Not started" };
 type Json = Record<string, unknown>;
@@ -69,14 +70,14 @@ function adoptNow(name: string, identity: unknown) {
 }
 
 export function standingRoutes(api: Hono<Env>) {
-  api.get("/agentnet-panel/standing", rootOnly, guarded((c) => c.json(listStanding())));
+  api.get("/agentnet-panel/standing", rootOnly, guarded((c) => { const l = listStanding(); return c.json({ ...l, agents: withCounts(l.agents, agentView) }); }));
   api.post("/agentnet-panel/standing", rootOnly, async (c, next) => {
     const b = await body(c); if ("on" in b) return next(); // the standing switch of a live agent or team (teamRoutes.ts)
     return guarded(async () => { const v = makeAgent(b); audit(c.get("actor") ?? "panel", "agentnet.standing.make", v.name, "ok", c.get("trace")); return c.json(v, 201); })(c);
   });
-  api.get("/agentnet-panel/standing/:name", rootOnly, guarded((c) => c.json(agentView(c.req.param("name")!))));
+  api.get("/agentnet-panel/standing/:name", rootOnly, guarded((c) => { const name = c.req.param("name")!; return c.json(withHas("agent", name, agentView(name))); }));
   api.patch("/agentnet-panel/standing/:name", rootOnly, guarded(async (c) => {
-    const name = c.req.param("name")!, v = changeAgent(name, await body(c)); audit(c.get("actor") ?? "panel", "agentnet.standing.change", name, "ok", c.get("trace")); return c.json(v);
+    const name = c.req.param("name")!, v = changeAgent(name, await body(c)); audit(c.get("actor") ?? "panel", "agentnet.standing.change", name, "ok", c.get("trace")); return c.json(withHas("agent", name, v));
   }));
   api.delete("/agentnet-panel/standing/:name", rootOnly, guarded((c) => {
     const name = c.req.param("name")!, v = removeAgent(name); audit(c.get("actor") ?? "panel", "agentnet.standing.remove", name, "ok", c.get("trace")); return c.json(v);
@@ -88,12 +89,12 @@ export function standingRoutes(api: Hono<Env>) {
   api.post("/agentnet-panel/standing/:name/adopt", rootOnly, guarded(async (c) => {
     const name = c.req.param("name")!, v = adoptNow(name, (await body(c)).identity); audit(c.get("actor") ?? "panel", "agentnet.standing.adopt", name, "ok", c.get("trace")); return c.json(v);
   }));
-  api.get("/agentnet-panel/base/setup", rootOnly, guarded((c) => c.json(baseView())));
+  api.get("/agentnet-panel/base/setup", rootOnly, guarded((c) => c.json(withHas("base", "base", baseView()))));
   api.patch("/agentnet-panel/base/setup", rootOnly, guarded(async (c) => {
-    const v = changeBase(await body(c)); audit(c.get("actor") ?? "panel", "agentnet.base.change", "base", "ok", c.get("trace")); return c.json(v);
+    const v = changeBase(await body(c)); audit(c.get("actor") ?? "panel", "agentnet.base.change", "base", "ok", c.get("trace")); return c.json(withHas("base", "base", v));
   }));
-  api.get("/agentnet-panel/identities/:id/setup", rootOnly, guarded((c) => c.json(identityView(c.req.param("id")!))));
+  api.get("/agentnet-panel/identities/:id/setup", rootOnly, guarded((c) => { const id = c.req.param("id")!; return c.json(withHas("identity", id, identityView(id))); }));
   api.patch("/agentnet-panel/identities/:id/setup", rootOnly, guarded(async (c) => {
-    const id = c.req.param("id")!, v = changeIdentity(id, await body(c)); audit(c.get("actor") ?? "panel", "agentnet.identity.change", id, "ok", c.get("trace")); return c.json(v);
+    const id = c.req.param("id")!, v = changeIdentity(id, await body(c)); audit(c.get("actor") ?? "panel", "agentnet.identity.change", id, "ok", c.get("trace")); return c.json(withHas("identity", id, v));
   }));
 }
