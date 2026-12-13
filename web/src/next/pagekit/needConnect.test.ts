@@ -1,7 +1,7 @@
 // AGENT-1139: the sign-in card of a server need opens the connect window, and the type gets the connection in place of its server.
 import { expect, test } from "bun:test";
 import type { Need } from "../../../../src/net/store";
-import { connectionOf, connectText, giveMove, given, givenAt, givenKey, givenLine, intentOf } from "./needConnect";
+import { connectionOf, connectText, giveMove, given, givenLine, intentOf } from "./needConnect";
 
 const c = { service: "sketch", label: "Sketch", type: "designer" };
 const need = (more: Partial<Need> = {}): Need => ({ kind: "mcp-sign-in", what: "draw", why: "w", action: "a", button: "connect", connect: c, at: 100, by: "check", ...more });
@@ -34,17 +34,14 @@ test("an agent on the need: only that agent's own file gets it, by the agent rou
   expect(puts).toEqual([["v1/panel/who/agent/lantern", { version: "a3", connection: "sketch", tools: "all", move: true }]]);
   expect(got.tools).toBe("all");
 });
-test("the card of an agent's own move is that agent's; an identity move counts for every agent of it", () => {
-  expect(givenKey({ type: "designer", agent: "lantern" }, "draw")).not.toBe(givenKey({ type: "designer", agent: "other" }, "draw"));
-  expect(givenKey({ type: "designer" }, "draw")).toBe("designer draw");
-});
-test("after the move the card says so until a newer need comes", () => {
+test("AGENT-1176: the card knows the move from the need itself, which the server keeps: also after a reload, in every page", () => {
   expect(given(need())).toBe(false);
-  givenAt[givenKey(c, "draw")] = 200;
-  expect(given(need())).toBe(true); expect(given(need({ at: 300 }))).toBe(false); expect(given(need({ what: "docs" }))).toBe(false);
+  expect(given(need({ connect: { ...c, given: true } }))).toBe(true);
+  expect(given(need({ connect: undefined, button: "open-terminal" }))).toBe(false);
 });
 test("the window says when the agent gets it", () => {
   expect(givenLine("need-2", "Sketch", false)).toBe("need-2 gets Sketch at its next start.");
   expect(givenLine("need-2", "Sketch", true)).toContain("A restart now cuts off");
+  expect(givenLine("need-2", "Sketch", false)).not.toContain("cuts off"); // AGENT-1176: one that does not run loses nothing
   expect(givenLine("need-2", "Sketch", false, "designer")).toBe("need-2 gets Sketch at its next start. All agents of the identity designer get it too.");
 });

@@ -30,6 +30,7 @@ import { useNow } from "../next/chat/useNow";
 import { same } from "../mapCtx";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
+import { runsNow } from "../next/agents/agent";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -181,7 +182,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 
       <TrailLine :row="row" />
       <!-- Cards view: a sign-in it needs. On the map the strip stands under the card (MapNeeds.vue) -->
-      <div v-if="acts && needs.length" class="fneed"><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :need="n" @token="emit('details')" /></div>
+      <div v-if="acts && needs.length" class="fneed"><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :runs="runsNow(row)" :need="n" @token="emit('details')" /></div>
       <span v-if="foot" class="fft">
         <span v-if="cost || runTime" class="fcost"><RollText v-if="cost" :text="cost" :class="{ shim: st === 'working' }" /><template v-if="cost && runTime"> · </template>{{ runTime }}</span>
         <span v-if="marks.length" class="ftl" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="15" /><Icon v-else :name="m.icon" :size="15" /></template></span>

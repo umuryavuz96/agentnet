@@ -16,6 +16,7 @@ import RunningPin from "./RunningPin.vue";
 import { depth, foldPins, jobPin, moreLine, shelfPins } from "./shelf";
 import { reduced, timing } from "./motion";
 import type { ChatData } from "./useChat";
+import { runsNow } from "../agents/agent";
 
 const props = defineProps<{ chat: ChatData }>();
 const c = props.chat;
@@ -60,7 +61,7 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
       <PinSheet v-for="(p, i) in split.shown" :key="p.key" :depth="depth(i, count, open.has(p.key))" :tint="p.kind === 'ask' || p.kind === 'permit'" :last="i === count - 1" :data-pin="p.key">
         <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string) => c.permit(p.permit.id, option)" :open-terminal="() => void openTerminal(c.name)" />
         <AskPin v-else-if="p.kind === 'ask'" :ask="p.ask" :open="open.has(p.key)" @toggle="toggle(p.key)" />
-        <NeedSignIn v-else-if="p.kind === 'need'" class="need" :agent="c.name" :live="c.agent.value?.life === 'live'" :need="p.need" />
+        <NeedSignIn v-else-if="p.kind === 'need'" class="need" :agent="c.name" :live="c.agent.value?.life === 'live'" :runs="runsNow(c.agent.value)" :need="p.need" />
         <RunningPin v-else-if="p.kind === 'run'" :row="p.row" :job="p.job" :open="open.has(p.key)" @toggle="toggle(p.key)" />
         <ProgressPin v-else :job="p.job" :open="open.has(p.key)" :last="i === count - 1" @toggle="toggle(p.key)" />
       </PinSheet>

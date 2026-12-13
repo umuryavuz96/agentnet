@@ -140,3 +140,30 @@ test("AGENT-1133: a standing agent with its own file gets the connect button too
     });
   } finally { delete process.env.AGENTNET_CATALOG_URL; cat._resetCatalog(); }
 });
+
+test("AGENT-1176: after the move the need says on the server that the setup has the connection; an old report keeps that, a new process clears it", async () => {
+  const cat = await import("../src/net/catalog/catalog"), cs = await import("../src/net/connections/store"), who = await import("../src/net/browser/who"), folder = mkdtempSync(join(tmpdir(), "an-needs-cat-"));
+  put(join(folder, "services.json"), { version: 1, updated: "2026-12-13", categories: [{ id: "design", label: "Design" }], servers: [] });
+  put(join(t, "agents", "library", "servers.json"), { docs: { command: "d" }, mail: { type: "http", url: "https://mail.example/mcp", label: "Mail" } });
+  process.env.AGENTNET_CATALOG_URL = `file://${folder}`; cat.useCatalogNet({ get: async () => { throw new Error("no network in this test"); }, rule: () => null, base: () => null }); cat._resetCatalog();
+  const auth = process.env.AGENTNET_AUTH_CHECK; process.env.AGENTNET_AUTH_CHECK = "0"; n.startNeedsWatch(); // the watch that hears a setup change, no sign-in timer
+  if (auth === undefined) delete process.env.AGENTNET_AUTH_CHECK; else process.env.AGENTNET_AUTH_CHECK = auth;
+  rmSync(cs.connectionsDir(), { recursive: true, force: true });
+  try {
+    await cat.readCatalog("services", true);
+    const a = agent({ servers: ["docs", "mail"] }); prepareEnv(row(a.id), project); a.up();
+    const said = () => { n.serversSaid(a.id, { servers: [{ name: "mail", scope: "user", state: "needs-auth" }] }); flush(); return get(a.id)!.needs!.find((x) => x.what === "mail")!; };
+    expect(said()).toMatchObject({ button: "connect", connect: { service: "mail", label: "Mail", type: a.name } });
+    expect(said().connect!.given).toBeUndefined();
+    cs.addConnection({ name: "mail", service: "mail", rights: "all" });
+    const version = who.listWho({ connection: "mail" }).types.find((x) => x.type === a.name)!.version;
+    who.setWho(a.name, { version, connection: "mail", tools: "read", move: true }); flush();
+    const given = get(a.id)!.needs!.find((x) => x.what === "mail")!;
+    expect(given).toMatchObject({ kind: "mcp-sign-in", button: "connect", connect: { service: "mail", label: "Mail", type: a.name, given: true } });
+    expect(given.why).toContain("Mail is connected");
+    expect(said().connect).toMatchObject({ given: true }); // the old process still says needs-auth: never Open terminal
+    expect(said().button).toBe("connect");
+    n.restarted(a.id, false); expect(rows(a.id)).toEqual(["mcp-sign-in mail"]); // a plugin reload is the same process
+    n.restarted(a.id, true); expect(rows(a.id)).toEqual([]); // a start with the connection
+  } finally { delete process.env.AGENTNET_CATALOG_URL; cat._resetCatalog(); rmSync(cs.connectionsDir(), { recursive: true, force: true }); }
+});

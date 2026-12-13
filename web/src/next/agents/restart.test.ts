@@ -6,12 +6,12 @@ const g = globalThis as unknown as Record<string, unknown>;
 const added = Object.entries({ location: { href: "http://agentnet.test/", hash: "", pathname: "/" }, document: { hidden: false, addEventListener() {} } })
   .filter(([key]) => !(key in g));
 for (const [key, value] of added) g[key] = value;
-const { agentMenu, director, restartAgent, restartItems, sessionMenuItems, watchDirectorRestart } = await import("./actions");
+const { agentMenu, director, restartAgent, restartAsk, restartItems, sessionMenuItems, watchDirectorRestart } = await import("./actions");
 import { directorState } from "../../director";
 directorState.hello = "root"; // the hello frame names the director (src/net/roles.ts)
 for (const [key] of added) delete g[key];
 
-const row = (name: string, life: string) => ({ id: name, name, life }) as Parameters<typeof agentMenu>[0];
+const row = (name: string, life: string, asleepAt: number | null = null) => ({ id: name, name, life, asleepAt }) as Parameters<typeof agentMenu>[0];
 
 const labels = (name: string, life = "live") => restartItems(row(name, life)).map((i) => i.label);
 let sent: unknown;
@@ -92,5 +92,28 @@ describe("reload and restart menu items", () => {
     const real = globalThis.fetch;
     globalThis.fetch = (async () => new Response(JSON.stringify({ restart: { state: "done" } }), { status: 200 })) as unknown as typeof fetch;
     try { expect(await watchDirectorRestart(1, 5)).toBe("done"); } finally { globalThis.fetch = real; }
+  });
+  // AGENT-1176: a stopped or sleeping agent does not run, so the words say Start and nothing is cut off
+  test("a live row that does not run gets Start…, and the question before it says nothing about a cut", () => {
+    expect(labels("reef")).toEqual(["Reload Plugins", "Restart…"]);
+    expect(restartItems(row("reef", "live", 5)).map((i) => i.label)).toEqual(["Reload Plugins", "Start…"]);
+    const start = restartAsk("reef", false, false), again = restartAsk("reef", true, false);
+    expect([start.title, start.button]).toEqual(["Start reef?", "Start"]);
+    expect(start.body).not.toMatch(/cut off/);
+    expect([again.title, again.button]).toEqual(["Restart reef?", "Restart"]);
+    expect(again.body).toMatch(/cut off/);
+    expect(restartAsk("root", true, true).button).toBe("Restart fresh");
+    // a start cuts nothing off: its button and menu item are not red
+    expect([start.danger, again.danger, restartAsk("root", true, true).danger]).toEqual([false, true, true]);
+    expect(restartItems(row("reef", "live", 5)).map((i) => !!i.danger)).toEqual([false, false]);
+    expect(restartItems(row("reef", "live")).map((i) => !!i.danger)).toEqual([false, true]);
+  });
+  test("a refused restart stays with the agent until it is read, not only as a toast", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ title: "Can't do that", detail: "reef has no saved conversation to go on with.", code: "no-conversation" }), { status: 409 })) as unknown as typeof fetch;
+    try { expect(await restartAgent("reef")).toBe(false); } finally { globalThis.fetch = real; }
+    expect(director.refused.reef).toBe("reef has no saved conversation to go on with.");
+    expect(await calls(() => restartAgent("reef"), 202)).toEqual(["POST /v1/panel/agents/reef/restart"]);
+    expect(director.refused.reef).toBeUndefined(); // a new try clears it
   });
 });
