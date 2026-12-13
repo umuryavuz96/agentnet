@@ -7,7 +7,7 @@ import { computed, onMounted, ref } from "vue";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import { brainGroups, grade, homePath, SOURCE_LABEL, version, type BrainsData, type Proposal } from "../next/pagekit/brains";
-import { plural } from "../next/pagekit/standing";
+import { countWords, plural } from "../next/pagekit/standing";
 import { standing } from "../next/pagekit/standingStore";
 import { listKeys } from "../next/pagekit/listKeys";
 
@@ -84,7 +84,7 @@ async function addHere(path: string) {
             <span v-else class="s" :title="r.brain.description">{{ r.brain.description || "No description." }}</span>
           </span>
           <span class="sx-v">
-            <span class="pg-m d ag" :title="`${agentsOf(r.brain.name)} standing ${plural(agentsOf(r.brain.name), 'agent')}`"><Icon name="bot" :size="12" /> {{ agentsOf(r.brain.name) }}</span>
+            <span class="pg-m d ag" :title="`${agentsOf(r.brain.name)} standing ${plural(agentsOf(r.brain.name), 'agent')}`">{{ countWords({ skills: 0, connections: 0, agents: agentsOf(r.brain.name) })[0]?.text ?? "" }}</span>
             <span class="pg-m gr" :title="r.brain.graded ? `average of ${r.brain.graded} graded ${plural(r.brain.graded, 'job')}, 1 to 5` : 'no graded job yet'">{{ grade(r.brain) }}</span>
             <span class="pg-m d sp">{{ r.brain.uses }} {{ plural(r.brain.uses, "start") }}</span>
           </span>
@@ -113,7 +113,7 @@ code{font:var(--an-font-sx-mono);color:var(--an-ink)}
 .go{flex:none;color:var(--an-sx-soft)}
 .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .bad{color:var(--an-bad)}.row .s.bad{color:var(--an-bad)}.s :deep(svg){vertical-align:-1px}
-.ag{width:44px;display:inline-flex;align-items:center;gap:4px}
+.ag{width:76px;display:inline-flex;align-items:center;white-space:nowrap}
 .gr{width:28px;font-weight:700}
 .sp{width:72px}
 .offer{display:grid;gap:6px;padding:12px 16px}

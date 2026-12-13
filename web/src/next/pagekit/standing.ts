@@ -18,7 +18,7 @@ export interface StandingRow {
   name: string; identity: string; label?: string; description: string; state: string; live: boolean;
   model: string | null; effort: string | null; boss: string | null; copies: Copies;
   /** `programs`: the servers its setup names (a server without the field leaves it out) */
-  counts: { skills: number; connections: number; programs?: number };
+  counts: { skills: number; connections: number; programs?: number; agents?: number };
   /** why it could not start */ error?: string;
   /** its files are newer than its last start */ changed: boolean;
   /** where its setup lives: only "file" is changed here */ setup?: "file" | "shared" | "type";
@@ -39,8 +39,9 @@ export const showChanged = (r: Pick<StandingRow, "changed" | "live">): boolean =
 export const CHANGED_WORD = "Changed: counts after a restart";
 /** The numbers of a list row, each with what it counts, visible without hover: services (connections) and programs (the
  *  servers its setup names). A zero says nothing, so it is left out. */
-export function countWords(c: StandingRow["counts"]): { key: "services" | "programs"; text: string }[] {
-  const out: { key: "services" | "programs"; text: string }[] = [];
+export function countWords(c: StandingRow["counts"]): { key: "services" | "programs" | "agents"; text: string }[] {
+  const out: { key: "services" | "programs" | "agents"; text: string }[] = [];
+  if ((c.agents ?? 0) > 0) out.push({ key: "agents", text: `${c.agents} ${plural(c.agents!, "agent")}` });
   if (c.connections > 0) out.push({ key: "services", text: `${c.connections} ${plural(c.connections, "service")}` });
   if ((c.programs ?? 0) > 0) out.push({ key: "programs", text: `${c.programs} ${plural(c.programs!, "program")}` });
   return out;

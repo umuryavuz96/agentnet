@@ -276,3 +276,9 @@ test("Skills offers the library before any search, and speaks of switching off o
   expect(skillsSub([{ mine: true }])).toBe("What it can do. Pick a skill from the library below.");
   expect(skillsSub([{ mine: false }])).toContain("Switch off a skill its identity gives");
 });
+
+test("the Identities row says what its number counts, and leaves a zero out", () => {
+  expect(countWords({ skills: 0, connections: 0, agents: 3 })).toEqual([{ key: "agents", text: "3 agents" }]);
+  expect(countWords({ skills: 0, connections: 0, agents: 1 })).toEqual([{ key: "agents", text: "1 agent" }]);
+  expect(countWords({ skills: 0, connections: 0, agents: 0 })).toEqual([]);
+});

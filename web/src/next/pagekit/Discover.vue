@@ -14,7 +14,7 @@ import IdeaSet from "./IdeaSet.vue";
 import IdeaTile from "./IdeaTile.vue";
 import { ideasOf } from "./ideas";
 import Sheet from "./Sheet.vue";
-import { because as becauseRows, bigCategories, categoryCards, counts, find, fromWhen, queryOf, shelfCards, WHERE_KEYS, step as stepKey, whereOf, type Card, type Filter, type Tab, type Where } from "./discover";
+import { because as becauseRows, bigCategories, categoryCards, counts, findClose, fromWhen, queryOf, shelfCards, WHERE_KEYS, step as stepKey, whereOf, type Card, type Filter, type Tab, type Where } from "./discover";
 import type { CatalogView, Category, Curated, Shelf } from "../../../../src/net/catalog/types";
 import "./kit.css";
 
@@ -120,7 +120,8 @@ const whyOf = (id: string) => cur.value.picks.find((p) => p.id === id)?.why;
 const goesWith = computed(() => (item.value ? shelfCards(cur.value.goesWith[item.value.id] ?? [], props.cards) : []));
 
 // the search: results in place of the tabs; the arrow keys move over them, Enter opens one
-const hits = computed(() => find(w.q, props.cards.filter((c) => !c.off), catLabel));
+const found = computed(() => findClose(w.q, props.cards.filter((c) => !c.off), catLabel));
+const hits = computed(() => found.value.cards);
 const at = ref(-1);
 const optId = (c: Card) => `dw-${c.id}`;
 watch(() => w.q, () => { at.value = w.q.trim() && hits.value.length ? 0 : -1; });
@@ -221,7 +222,7 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
         <nav v-if="mode !== 'results'" class="dw-tabs" aria-label="Views">
           <button v-for="t in tabs" :key="t.id" type="button" class="dw-tab" :class="{ cur: shownTab === t.id }" :aria-current="shownTab === t.id ? 'page' : undefined" @click="setTab(t.id)">{{ t.label }}</button>
         </nav>
-        <p v-else class="dw-n" role="status">{{ hits.length ? `${hits.length} ${hits.length === 1 ? "result" : "results"} for "${w.q.trim()}"` : `Nothing matches "${w.q.trim()}"` }}<span>Esc goes back</span></p>
+        <p v-else class="dw-n" role="status">{{ hits.length ? (found.close ? `Nothing fits every word. ${hits.length} close ${hits.length === 1 ? "match" : "matches"} for "${w.q.trim()}"` : `${hits.length} ${hits.length === 1 ? "result" : "results"} for "${w.q.trim()}"`) : `Nothing matches "${w.q.trim()}"` }}<span>Esc goes back</span></p>
         <span class="dw-from" role="status"><span v-if="status.tone" class="stc" :class="status.tone">{{ status.tone === "warn" ? "Offline" : "Not read" }}</span><span class="clip">{{ status.tone === "warn" ? status.text.replace("Offline · ", "") : status.text }}</span>
           <button type="button" class="dw-ic sm" :disabled="refreshing || loading" aria-label="Read the list again" title="Read the list again" @click="emit('refresh')"><Icon name="refresh-cw" :size="14" :class="{ spin: refreshing }" /></button></span>
       </div>
@@ -505,6 +506,6 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
 @keyframes dw-pulse{50%{opacity:.5}}
 
 .dw-v-enter-active,.dw-v-leave-active{transition:opacity 120ms var(--an-ease-pop)}
-.dw-v-enter-from,.dw-v-leave-to{opacity:0}
+.dw-v-enter-from,.dw-v-leave-to{opacity:.35}
 @media (prefers-reduced-motion:reduce){.spin,.dw-sk span,.dw-sk i{animation:none}.dw-v-enter-active,.dw-v-leave-active,.dw-tab::after,.cat,.dw-ic{transition:none}}
 </style>

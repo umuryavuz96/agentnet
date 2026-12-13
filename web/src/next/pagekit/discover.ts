@@ -36,19 +36,26 @@ function fit(w: string, c: Card, category: string): number {
   return 0;
 }
 
-/** The cards that fit every word, the best first. `category`: the label of each card's category. No word: every card, as it was. */
-export function find<T extends Card>(query: string, cards: readonly T[], category: (id: string) => string = () => ""): T[] {
+/** The cards that fit every word, the best first. When none does, the cards that fit the most words (`close`: true). `category`: the label of each card's category. No word: every card, as it was. */
+export function findClose<T extends Card>(query: string, cards: readonly T[], category: (id: string) => string = () => ""): { cards: T[]; close: boolean } {
   const ws = wordsOf(query);
-  if (!ws.length) return [...cards];
-  const scored: { c: T; n: number; i: number }[] = [];
+  if (!ws.length) return { cards: [...cards], close: false };
+  const scored: { c: T; n: number; k: number; i: number }[] = [];
   cards.forEach((c, i) => {
-    let n = 0;
-    for (const w of ws) { const f = fit(w, c, category(c.category)); if (!f) return; n += f; }
-    scored.push({ c, n, i });
+    let n = 0, k = 0;
+    for (const w of ws) { const f = fit(w, c, category(c.category)); if (f) { n += f; k++; } }
+    if (k) scored.push({ c, n, k, i });
   });
+  const most = Math.max(0, ...scored.map((x) => x.k));
   // a card that cannot be chosen stays at the end of the results
-  return scored.sort((a, b) => Number(!!a.c.off) - Number(!!b.c.off) || b.n - a.n || a.i - b.i).map((x) => x.c);
+  const list = scored.filter((x) => x.k === most).sort((a, b) => Number(!!a.c.off) - Number(!!b.c.off) || b.n - a.n || a.i - b.i).map((x) => x.c);
+  return { cards: list, close: list.length > 0 && most < ws.length };
 }
+/** The cards that fit every word; none when only close matches exist. */
+export const find = <T extends Card>(query: string, cards: readonly T[], category: (id: string) => string = () => ""): T[] => {
+  const r = findClose(query, cards, category);
+  return r.close ? [] : r.cards;
+};
 
 /** Categories with the number of cards in each, in the list's order; a category with no card is left out. */
 export function categoriesOf(cards: readonly Card[], list: readonly { id: string; label: string }[]): { id: string; label: string; n: number }[] {
