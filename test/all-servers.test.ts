@@ -4,7 +4,7 @@
 // service directly and gets its connection too can move to the connection in one write. No value of a key in any answer, log or file but
 // the secret file. Made-up services only.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LOOP, rootToken } from "./helpers";
@@ -52,7 +52,19 @@ afterAll(() => {
 });
 
 const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === "string" ? x : JSON.stringify(x, null, 2) + "\n"); return f; };
-const walk = (d: string): string[] => { try { return readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])); } catch { return []; } };
+/** Every file under `d`. A link to a folder (an agent's config links its rules and skills to the base, agent-config.ts) is walked once
+ *  by its real path: read as a file it gave EISDIR when an earlier file of the run had made one. A link to a file is read like a file. */
+const walk = (d: string, seen = new Set<string>()): string[] => {
+  let real = ""; try { real = realpathSync(d); } catch { return []; }
+  if (seen.has(real)) return []; seen.add(real);
+  try {
+    return readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+      const p = join(d, e.name); let dir = e.isDirectory();
+      if (e.isSymbolicLink()) try { dir = statSync(p).isDirectory(); } catch { return []; } // a broken link holds nothing
+      return dir ? walk(p, seen) : [p];
+    });
+  } catch { return []; }
+};
 const f = makeFetch(buildApp());
 let root = "", t = "", answers: string[] = [];
 const call = async (method: string, path: string, body?: unknown) => {

@@ -106,8 +106,10 @@ let ddl = false;
 const ensure = () => {
   if (ddl) return; ddl = true;
   schema(`CREATE TABLE IF NOT EXISTS library_prompts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, handle TEXT NOT NULL UNIQUE, category TEXT NOT NULL DEFAULT '',
-    text TEXT NOT NULL, created INTEGER NOT NULL, edited INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, used_at INTEGER)`);
-  if (!(db().query("PRAGMA table_info(library_prompts)").all() as { name: string }[]).some((c) => c.name === "meta")) schema(`ALTER TABLE library_prompts ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'`);
+    text TEXT NOT NULL, created INTEGER NOT NULL, edited INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, used_at INTEGER, meta TEXT NOT NULL DEFAULT '{}')`);
+  // A table made before the column gets it here, once, on this database: schema() replays its statements on each next database
+  // (useDatabase), and there an ALTER would fail on a table that has the column ("duplicate column name: meta").
+  if (!(db().query("PRAGMA table_info(library_prompts)").all() as { name: string }[]).some((c) => c.name === "meta")) db().run(`ALTER TABLE library_prompts ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'`);
   schema(`CREATE TABLE IF NOT EXISTS library_uses (id INTEGER PRIMARY KEY AUTOINCREMENT, prompt_id INTEGER NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, vals TEXT NOT NULL DEFAULT '{}')`);
   schema(`CREATE TABLE IF NOT EXISTS library_sources (path TEXT PRIMARY KEY, added INTEGER NOT NULL)`);
 };
