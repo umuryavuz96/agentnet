@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addRule, adoptOf, canAdopt, canEdit, lockWord, showChanged, startWay, libraryOf, addTo, changeCount, changes, connRowsOf, countsFor, draftOf, dropGrant, fromWord, nameProblem, removeFrom, removeRule, ruleRowsOf, rowsOf, setField, setGrant, setOn, stateWord, tabOfField, tabsOf, tokensWord, viewOf, AGENTS_SUB, agentOfWord, countWords, CHANGED_WORD, picksOf, skillsSub } from "./standing";
+import { hasOf, plusHas, textsOf, memoryWord, connOrder, effectiveOf, addRule, adoptOf, canAdopt, canEdit, lockWord, showChanged, startWay, libraryOf, addTo, changeCount, changes, connRowsOf, countsFor, draftOf, dropGrant, fromWord, nameProblem, removeFrom, removeRule, ruleRowsOf, rowsOf, setField, setGrant, setOn, stateWord, tabOfField, tabsOf, tokensWord, viewOf, AGENTS_SUB, agentOfWord, countWords, CHANGED_WORD, picksOf, skillsSub } from "./standing";
 
 const view = () => viewOf({
   version: "v7",
@@ -47,9 +47,13 @@ describe("reading an answer", () => {
 describe("words", () => {
   test("where a part comes from, seen from the level", () => {
     expect(fromWord("identity", "agent")).toBe("from its identity");
-    expect(fromWord("base", "agent")).toBe("from the base");
-    expect(fromWord("agent", "agent")).toBe("its own");
+    expect(fromWord("base", "agent")).toBe("from every agent");
+    expect(fromWord("base", "identity")).toBe("from every agent");
+    expect(fromWord("agent", "agent")).toBe("only this agent");
+    expect(fromWord("identity", "identity")).toBe("its own");
     expect(fromWord("base", "base")).toBe("for every agent");
+    expect(fromWord("work", "agent")).toBe("from its work folder");
+    expect(fromWord("agentnet", "agent")).toBe("from agentnet");
   });
   test("whom a change counts for", () => {
     expect(countsFor("identity", ["a", "b"])).toContain("the 2 agents of this identity");
@@ -281,4 +285,50 @@ test("the Identities row says what its number counts, and leaves a zero out", ()
   expect(countWords({ skills: 0, connections: 0, agents: 3 })).toEqual([{ key: "agents", text: "3 agents" }]);
   expect(countWords({ skills: 0, connections: 0, agents: 1 })).toEqual([{ key: "agents", text: "1 agent" }]);
   expect(countWords({ skills: 0, connections: 0, agents: 0 })).toEqual([]);
+});
+
+describe("all that it really has (GET has, AGENT-1177)", () => {
+  const has = hasOf({
+    work: "/w", texts: [{ part: "base-rules", from: "base", path: "/b/rules.md", text: "r", size: 1 }, { part: "work", from: "work", path: "/w/CLAUDE.md", text: "w", size: 1, when: "x" }, { part: "nope" }],
+    skills: [{ name: "pasta", from: "work", about: "Cooks", path: "/w/.claude/skills/pasta" }, { name: "tdd", from: "work" }], servers: [{ name: "notes", from: "work", state: "switched off in its work folder" }],
+    plugins: [{ name: "agentnet", from: "agentnet" }], permissions: { deny: [{ name: "Read(//x)", from: "agentnet" }] }, hooks: [{ event: "Stop", run: "done.py", from: "work" }],
+    memory: { kind: "folder", path: "/m", from: "identity", file: true }, lost: [{ kind: "skills", name: "tdd", from: "work", used: "identity" }],
+  });
+  test("an answer that may be short reads with every list present; a text without a path is left out", () => {
+    expect(has.texts.map((t) => t.part)).toEqual(["base-rules", "work"]);
+    expect(has.permissions.allow).toEqual([]); expect(has.permissions.deny).toEqual([{ name: "Read(//x)", from: "agentnet" }]);
+    expect(has.hooks).toEqual([{ event: "Stop", command: "done.py", from: "work" }]);
+    expect(hasOf(undefined)).toMatchObject({ work: null, texts: [], skills: [], lost: [], memory: null });
+  });
+  test("the rows of a list get the work folder's, fixed; one that loses says which one counts", () => {
+    const d = { own: { identity: "builder" }, text: { identity: "", own: null, rules: "" } };
+    const rows = plusHas("agent", rowsOf("agent", [{ name: "tdd", from: "identity" }], d, "skills"), has.skills, has.lost, "skills");
+    expect(rows.map((r) => [r.name, r.from, !!r.fixed, r.lost ?? ""])).toEqual([["tdd", "identity", false, ""], ["pasta", "work", true, ""], ["tdd", "work", true, "Not used: the one from its identity has the same name."]]);
+    const off = plusHas("agent", [], has.servers, [], "servers");
+    expect(off[0]!.lost).toBe("Not used: switched off in its work folder.");
+  });
+  test("a work-folder program that a service of its setup replaces says so (AGENT-1176)", () => {
+    const h = hasOf({ servers: [{ name: "notes", from: "work" }], lost: [{ kind: "servers", name: "notes", from: "work", used: "agent", by: "connection" }] });
+    expect(h.lost[0]!.by).toBe("connection");
+    const rows = plusHas("agent", [], h.servers, h.lost, "servers");
+    expect(rows[0]!.lost).toBe("Not used: the service notes of its setup is used in its place.");
+  });
+  test("the texts of the Instructions tab, in order; an editable part of this level keeps its draft", () => {
+    const v = { ...hasOf({ texts: [{ part: "base-rules", from: "base", path: "/b", text: "every", size: 5 }, { part: "identity", from: "identity", path: "/i", text: "who", size: 3 }, { part: "rules", from: "agent", path: "/r", text: "", size: 0 }] }) };
+    const d = { own: {}, text: { identity: "who", own: null, rules: "mine" } };
+    expect(textsOf("agent", v.texts, d).map((t) => [t.part, t.edit])).toEqual([["base-rules", null], ["identity", null], ["rules", "rules"]]);
+    expect(textsOf("agent", v.texts, { ...d, text: { ...d.text, own: "my version" } }).map((t) => [t.part, t.edit])).toEqual([["base-rules", null], ["own", "own"], ["rules", "rules"]]);
+    expect(textsOf("identity", [{ part: "base-rules", from: "base", path: "/b", text: "x", size: 1 }, { part: "identity", from: "identity", path: "/i", text: "", size: 0 }, { part: "identity-rules", from: "identity", path: "/ir", text: "", size: 0 }], d).map((t) => t.edit)).toEqual([null, "identity", "rules"]);
+    expect(textsOf("base", [{ part: "base-rules", from: "base", path: "/b", text: "x", size: 1 }], d).map((t) => t.edit)).toEqual(["rules"]);
+  });
+  test("Connections: what it has first, then the ideas; with nothing at all the ideas come first", () => {
+    expect(connOrder({ effective: effectiveOf({}), has: hasOf({}) })).toEqual(["ideas", "services", "browser", "programs"]);
+    expect(connOrder({ effective: effectiveOf({}), has: hasOf({ servers: [{ name: "notes", from: "work" }] }) })).toEqual(["programs", "ideas", "services", "browser"]);
+    expect(connOrder({ effective: effectiveOf({ connections: [{ name: "mobbin", grant: "read" }] }), has: hasOf({}) }, true)).toEqual(["services", "browser", "programs"]);
+  });
+  test("memory in plain words", () => {
+    expect(memoryWord({ kind: "project", path: "/p", from: "base", file: false }, "agent")).toBe("The project's memory, from every agent.");
+    expect(memoryWord({ kind: "folder", path: "/m", from: "identity", file: true }, "agent")).toBe("A folder its identity names.");
+    expect(memoryWord({ kind: "own", path: "/o", from: "agent", file: false }, "agent")).toBe("Its own memory folder.");
+  });
 });
