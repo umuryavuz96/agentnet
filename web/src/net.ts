@@ -50,6 +50,9 @@ export interface AgentRow {
   /** Every job of this agent, oldest first; the current one is `activeJob`, else the last (plan.ts curJob). Absent on agents folded before jobs existed: read `tasks`. */
   jobs?: Job[]; asks?: Ask[];
   /** The job in hand when a lead holds paused jobs; the goals of its open jobs, the active one first. */
+  /** Set once the director got the notice: a lead holds goal `goal` and no agent works on it since `since` (src/net/idleEpic.ts). */ idle_epic?: { goal: number; since: number } | null;
+  /** Why the director started this agent itself (the root rule line; src/net/leads.ts rowFacts). */ spawn_reason?: string;
+  /** A lead's type and the member types it may start (src/net/leads.ts rowFacts). */ lead_type?: string | null; member_types?: string[];
   activeJob?: number; held?: { goal: number; title: string }[];
   context: { tokens: number; window: number; pct: number; parts?: { id: string; name: string; tokens: number }[] } | null; cost: number | null;
   lastMsg: { dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null;

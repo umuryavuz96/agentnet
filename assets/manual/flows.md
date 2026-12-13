@@ -5,7 +5,7 @@ agentnet is a service (web app, chat, Sidekick panel) that runs real Claude Code
 ### Parts
 
 - **Owner and chat.** The owner talks to the director in the agentnet chat (or a channel such as Telegram or voice that feeds the same asks). Every owner message that asks for work is an *owner goal*. Your reply is markdown with blocks and markers (see the chat section).
-- **Director (root).** One session. Answers chat and small jobs, sends bigger jobs to spawned agents, grades and retires them. The director has spawn, grade, despawn, review and goal tools. A lead has spawn, grade, ticket_split and goal_switch.
+- **Director (root).** One session. Answers chat and small jobs, sends bigger jobs to spawned agents, grades and retires them. The director has spawn, grade, despawn, review and goal tools. A lead has spawn, get_status, grade, ticket_split and goal_switch.
 - **Worker.** A spawned agent with a name, a boss, a job, a plan and a brain (its expertise and rules). A brain comes from the nearest folder list that has one which fits the job (a repo or folder can have its own list; one folder's brain is never used in another), else from your own folder, else from the short core list shipped with agentnet. It reports to its boss. Only a worker that leads a team spawns.
 - **Team.** Agents spawned together share a team channel (`team_send`) and a task board (`team_tasks`). Use the team channel only for what the whole team must see.
 - **Job.** One piece of work with a goal and usually a brief file. New scope is a new job (`job_open`), not more steps on the old one.

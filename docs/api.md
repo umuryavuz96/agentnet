@@ -37,12 +37,28 @@ A spawn with no `name`, `role`, `brain`, `soul`, `copy_of`, `lead` or `on_demand
 from its file, `copy` starts a copy, `busy` and `broken` make an agent on demand, `stopped` (the owner stopped it) is 409. A possible pick makes an agent on demand. Docs: `docs/director.md`.
 **Lead.** Optional `lead_type` (a lead type of `hierarchy.json`) and `product` (the repo it leads; default the project). A `role`, or the role of
 a `name`, that is a lead type is the same ask; `lead: false` says no. The reply adds `lead` and `lead_type`; `plan.lead` is `{type, product}` or null.
-A `lead_type` that is no lead type gives 422 (see "Where a new agent lands" in docs/director.md).
+A `lead_type` that is no lead type gives 422 (see "Where a new agent lands" in docs/director.md). A lead's reply adds `member_types`: the types its lead type may spawn.
+**Root rule.** A spawn by the director answers `root_rule` and `spawn_reason` (the same line, kept on the agent row; `get_status`, `list_agents`
+and the Home row carry `spawn_reason`). `team` is a team id to join, or `true`: the work needs more than one agent. That, a brief `## Tickets` section,
+or a goal with tickets sends the work to a lead: `leads.root_rule` `warn` adds the line to `warnings`, `refuse` answers 422. With no lead the line says
+`start one: spawn lead_type <type> goal_id G<n>`. A lead whose epic turns done or dropped finishes like a done report, unless it is standing.
 **Permission mode.** Optional `permissionMode`: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` (runs every command without asking);
 anything else is 422. Missing means Claude's own setting. The reply carries `permissionMode`, and `spawn-agent.sh` (`--permission-mode MODE`) starts `claude`
 with exactly that value. It is kept on the agent record (`permissionMode` in the snapshot), so a respawn of a lost agent and a standing restart keep it;
 a spawn after a despawn starts unset. `bypassPermissions` needs a root token (`run/root.token` or the live root agent's token), also when it is only kept
 from the last run: the loopback fallback gets 403. For the script, set `AGENTNET_ROOT_TOKEN_FILE`. `plan-spawn` checks the value and echoes `plan.permissionMode`.
+
+## Finish after a done report (`POST /v1/agent/report`, `POST /v1/admin/agents/{name}/grade`)
+
+An accepted done report closes the job. A non-standing agent then stays live and reachable for its boss: `send` and `job_open` reach it.
+The report answers `reachable_until` (epoch ms) and no `finished`. The agent finishes at the first of these:
+- its boss (or root) grades that job: the grade answer then carries `finished`, and the boss's grade stays (no auto grade);
+- `reachable_min` minutes pass: the review timer (every 60 s) finishes it with an auto grade, as before.
+
+A new job (`job_open`) in the wait keeps the agent. Its next done report starts a new wait. `reachable_min` is a key in `config/despawn.json`
+(next to `review_ping_min`): an integer 0-1440, default 10. `0` finishes the agent in the report request, which then answers `finished`.
+The failed report of an agent that checks results finishes it in the request, with no wait. A standing agent never finishes on a report.
+The wait list is stored in `data/reachable.json`, so a restart keeps it.
 
 ## Usage (`GET /v1/panel/usage`, `GET /v1/panel/stop-lines`)
 

@@ -1,12 +1,13 @@
 // Lead layer, scoped spawn (docs/plans/lead-layer-spec-2026-12-06.md 3.3, 3.5, 5; docs/plans/hierarchy-2026-12-06.md 4.1). One rule set read from rows, never from names:
 // the director spawns as before, except on a product that has a live lead; a lead spawns members only for a ticket (a child goal)
 // of the work its open job holds, with itself as boss; every other caller is refused.
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { db } from "../core/db";
 import { ancestorsOf, bossGoals, briefGoals, ensureSchema, goalById, goalFor, goalNum, heldGoals } from "./ownerAsks";
 import { teamsOf } from "./teams";
 import { isDirector, isLead } from "./roles";
 import { freeGb, hierarchyConfig, memberFacts, spawnRule } from "./hierarchy";
+import { ownAgents } from "./ownAgents";
 import { usageModeLater } from "./routing";
 import { get, live } from "./store";
 import type { AgentRow } from "./routes";
@@ -54,18 +55,50 @@ export const mayManage = (a: AgentRow, t: { boss?: string | null } | null | unde
 /** The one grade permission check (a hierarchy table plugs in here later): root, or a lead for its own members. */
 export const mayGrade = (a: AgentRow, t: { boss?: string | null } | null | undefined): boolean => mayManage(a, t);
 
-export interface RootRule { case: 0 | 1 | 2 | 3 | 4; rule: string; lead: string | null }
+/** AGENT-1164: does the work need more than one agent? The signal text, or null. Read from the body, the brief and rows, never from the
+ *  job's words: `team: true` on the spawn, a `## Tickets` section in the brief, or a named goal that has tickets (child goals). */
+export function teamSignal(b: Record<string, unknown>, brief: string): string | null {
+  if (b.team === true) return "team: true";
+  if (/^##\s+Tickets\s*$/im.test(brief)) return "the brief has a ## Tickets section";
+  const g = goalFor(brief, b.goal_id)?.id ?? 0;
+  const kids = g ? db().query("SELECT 1 FROM owner_goals WHERE parent_id = ? AND status != 'dropped' AND dup_of IS NULL LIMIT 1").get(g) : null;
+  return kids ? `G${g} has tickets` : null;
+}
+/** The owner's lead that fits the job (AGENT-1167 ownAgents pick) when the pick is sure and that agent is a lead row of the same product
+ *  (or of none). The match only chooses among leads: the team signal alone decides that the work goes to a lead. */
+function fittingLead(job: string, project: string): { name: string; why: string } | null {
+  const pick = job ? ownAgents(job).pick : null; if (!pick?.sure) return null; // one matching word is never sure
+  const r = db().query("SELECT lead, copy_of, product FROM agents WHERE name = ? AND archived_at IS NULL").get(pick.name) as { lead: number; copy_of: string | null; product: string | null } | null;
+  return r?.lead && !r.copy_of && (!r.product || !project || path(r.product) === project) ? { name: pick.name, why: pick.why } : null;
+}
+/** The lead type a new top lead of a product gets: its `products` entry in hierarchy.json, else the director's first lead type. */
+export function leadTypeFor(project: string | null | undefined): string {
+  const h = hierarchyConfig(), base = project ? basename(path(project)).toLowerCase() : "";
+  return h.products.find((x) => (x.product ?? "").toLowerCase() === base && h.director.spawns_leads.includes(x.lead))?.lead ?? h.director.spawns_leads[0]!;
+}
+
+export interface RootRule { case: 0 | 1 | 2 | 3 | 4; rule: string; lead: string | null; /** AGENT-1164: the multi-agent signal */ team?: string; /** AGENT-1165: no lead fits: the lead to start */ start?: { lead_type: string; goal_id: string | null } }
 const SOLO = /^.*\broute=solo\b.*$/m;
 /** Root's direct spawn rule (lead-layer spec 5), read from rows and the brief: the case 1-4 that lets root spawn this itself, or case 0
  *  with the lead to assign the work to. Case 3 is a lead or lead copy; 1 the product has no live lead; 2 no product, or a planned brain or
- *  role of an ops member type (release, deploy, server work: `ops` in hierarchy.json); 4 a brief triage line with route=solo and risk=0. */
+ *  role of an ops member type (release, deploy, server work: `ops` in hierarchy.json); 4 a brief triage line with route=solo and risk=0.
+ *  Work that needs a team (teamSignal) has no direct case: it goes to the owner's fitting lead, else the product's lead, else a new lead. */
 export function rootRule(b: Record<string, unknown>, project: string | null | undefined, brief: string, types: (string | null | undefined)[] = []): RootRule {
   const p = path(project), x = (c: RootRule["case"], rule: string, lead: string | null = null): RootRule => ({ case: c, rule: `case ${c}: ${rule}`, lead });
   if (b.lead === true) return x(3, "the spawn is a lead or a lead copy");
+  const mt = hierarchyConfig().member_types, ops = types.find((t) => t && (mt[t] ?? mt[t.split("-")[0]!])?.ops); // a brain or role (devops, devops-release)
+  // a verifier checks one result; ops work of an epic is one agent of the director, unless the spawn says team: true (AGENT-1164)
+  const team = types.some((t) => t && memberFacts(t)?.checks_result) || (ops && b.team !== true) ? null : teamSignal(b, brief);
+  if (team) {
+    const g = goalFor(brief, b.goal_id)?.id ?? 0, gid = g ? `G${g}` : null, head = `no direct case: the work needs a team (${team})`;
+    const fit = fittingLead(typeof b.job === "string" ? b.job : "", p), lead = fit?.name ?? leadOf(p)?.name ?? null;
+    if (lead) return { case: 0, rule: `${head}; ${fit ? `the owner's lead ${lead} fits (${fit.why})` : `${p} has a lead, ${lead}`}. Root does not spawn builders for team work: assign ${gid ?? "the work"} to ${lead}`, lead, team };
+    const lt = leadTypeFor(p);
+    return { case: 0, rule: `${head} and no lead fits${p ? ` on ${p}` : ""}: start one: spawn lead_type ${lt} goal_id ${gid ?? "G<n> (the epic)"}`, lead: null, team, start: { lead_type: lt, goal_id: gid } };
+  }
   if (!p) return x(2, "the work has no product");
   const led = leadOf(p);
   if (!led) return x(1, `${p} has no live lead`);
-  const mt = hierarchyConfig().member_types, ops = types.find((t) => t && (mt[t] ?? mt[t.split("-")[0]!])?.ops); // a brain or role (devops, devops-release)
   if (ops) return x(2, `${ops} is ops work (release, deploy, server)`);
   const tri = SOLO.exec(brief)?.[0];
   if (tri && /\brisk=0\b/.test(tri)) return x(4, "the brief's triage says route=solo and risk 0");
@@ -131,4 +164,13 @@ export function spawnLimit(a: AgentRow, now: SpawnReading): Refusal | null {
   }
   if (L.min_free_gb > 0) { const gb = now.freeGb; if (gb < L.min_free_gb) return refusal("min_free_gb", `limit min_free_gb: only ${gb.toFixed(1)} GB of free memory (RAM, not disk), the limit is ${L.min_free_gb} GB`, "queue the ticket or wait for memory; set leads.min_free_gb in config/hierarchy.json to change it", 429); }
   return null;
+}
+
+/** What the agents row adds to a status row (get_status, list_agents, the Home row): why the director spawned it directly (AGENT-1164),
+ *  and for a lead its type and member types (AGENT-1165). */
+export function rowFacts(id: string): { spawn_reason?: string; lead_type?: string | null; member_types?: string[] } {
+  const r = db().query("SELECT spawn_reason, lead, lead_type, member_types FROM agents WHERE id = ?").get(id) as { spawn_reason: string | null; lead: number; lead_type: string | null; member_types: string | null } | null;
+  if (!r) return {};
+  let members: string[] = []; try { members = JSON.parse(r.member_types ?? "[]"); } catch { /* none */ }
+  return { ...(r.spawn_reason ? { spawn_reason: r.spawn_reason } : {}), ...(r.lead ? { lead_type: r.lead_type, member_types: members } : {}) };
 }

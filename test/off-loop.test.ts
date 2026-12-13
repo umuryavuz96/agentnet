@@ -1,7 +1,7 @@
 // G647: a request path waits for no subprocess on the service loop. A spy on Bun.spawnSync pins it; the processes a finish
 // stops stay the same ones. Scratch home, in-memory DB, stubbed procs: no real process is signalled.
-import { beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +10,7 @@ const { agentTokenFile } = await import("../src/core/layout");
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { db, useDatabase } = await import("../src/core/db");
+const { dir } = await import("../src/core/config");
 const { tracing } = await import("../src/core/http");
 type Env = import("../src/core/http").Env;
 const st = await import("../src/net/store");
@@ -28,7 +29,9 @@ const tok: Record<string, string> = {};
 const call = (who: string, method: string, path: string, body?: unknown) =>
   app.request(`/api/v1/agentnet${path}`, { method, headers: { authorization: `Bearer ${tok[who]}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 
+afterAll(() => { rmSync(join(dir("config"), "despawn.json"), { force: true }); });
 beforeAll(() => {
+  mkdirSync(dir("config"), { recursive: true }); writeFileSync(join(dir("config"), "despawn.json"), JSON.stringify({ reachable_min: 0 })); // the finish in the report request (reachable wait: finish-reachable.test.ts)
   useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(new Database(":memory:"));
   tok.root = rt.createAgent({ name: "root", job: "t", by: "test", standing: true }).token;
 });

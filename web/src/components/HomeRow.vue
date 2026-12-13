@@ -20,7 +20,7 @@ import { brk, crewState } from "../crewTree";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText } from "../cardParts";
 import { needKey } from "../needs";
-import { needsOwner, stateWordShown } from "../homeTree";
+import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
 
 const props = defineProps<{
@@ -92,6 +92,7 @@ const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row
 const check = computed(() => (props.row ? pendingChecks.value.find((c) => c.agent === props.row!.name) ?? null : null));
 const needChip = computed(() => (needs.value.length ? (needs.value.length > 1 ? `${needs.value.length} sign-ins` : "Sign in") : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
 
+const idleMark = computed(() => { const i = props.row && !gone.value ? props.row.idle_epic : null; return i ? idleEpicMark(i, short(net.now - i.since)) : null; });
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
 const TIP = "Opens a Terminal window on the server Mac";
 const btnOff = computed(() => gone.value || !windows.available || !!windows.busy);
@@ -110,7 +111,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span class="hr-rl"><span v-if="dir" class="hr-chip role">Director</span></span>
       <span class="hr-goal" :title="goalTip || undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span><span v-fit="{ text: goalShown[0]!.title, on: true, room: 'max' }" class="hr-gt" /><span v-if="goalShown.length > 1" class="num">+{{ goalShown.length - 1 }}</span></template></span>
       <span :class="['hr-ln', { bad: line.bad }]" :title="detailed ? undefined : lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span><span v-fit="{ text: line.text, on: !detailed }" class="hr-tx" /></span>
-      <span class="hr-need"><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
+      <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
           <button type="button" class="hr-btn first sm" @click="emit('resume')">Resume director</button>
           <button type="button" class="hr-btn sm" @click="emit('fresh')">Start fresh</button>
         </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
@@ -189,7 +190,8 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 .hr-no{flex:none;margin-right:6px;font:500 11.5px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
 .hr-rl{display:flex}
 .hr-rl:empty{margin-left:-8px}
-.hr-need{display:flex;justify-content:flex-end;min-width:0}
+.hr-need{display:flex;justify-content:flex-end;gap:6px;min-width:0;overflow:hidden}
+.hr-idle{flex:0 1 auto;min-width:0;max-width:22ch;overflow:hidden}
 .hr-md{min-width:0;overflow:hidden;font-size:12px;color:var(--muted);text-align:right}
 .hr-t{font-size:11.5px;color:var(--muted);text-align:right}
 .hr-chip{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:5px;font-weight:550;font-size:11px;line-height:18px;color:var(--muted);background:color-mix(in srgb,var(--ink) 7%,transparent);white-space:nowrap}

@@ -133,3 +133,7 @@ export function needsOwner(r: Pick<AgentRow, "state" | "life"> & Partial<Pick<Ag
 /** Home's two views. An old link's view=2d or view=3d (the map and the removed 3D office) opens the map, view=cards the tree. */
 export type View = "tree" | "map";
 export const viewOf = (q: string | null | undefined): View | null => (q === "map" || q === "2d" || q === "3d" ? "map" : q === "tree" || q === "cards" ? "tree" : null);
+
+/** The mark on a lead's row when nobody works on an epic it holds (null = no mark). `age` is the text for the time since. */
+export const idleEpicMark = (idle: { goal: number; since: number } | null | undefined, age: string): { text: string; tip: string } | null =>
+  idle ? { text: `G${idle.goal} idle ${age}`, tip: `No agent works on G${idle.goal} for ${age}` } : null;

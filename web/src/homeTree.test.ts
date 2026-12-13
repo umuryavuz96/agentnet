@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentsUnder, viewOf, buildHomeTree, DIRECTOR_KEY, flatten, groupingOf, GROUPINGS, needsOwner, stateWordShown, treeKey, type HomeTree, type TreeNode, type TreeRow } from "./homeTree";
+import { agentsUnder, viewOf, buildHomeTree, DIRECTOR_KEY, flatten, groupingOf, GROUPINGS, needsOwner, idleEpicMark, stateWordShown, treeKey, type HomeTree, type TreeNode, type TreeRow } from "./homeTree";
 
 const row = (name: string, boss: string | null, o: Partial<TreeRow> = {}): TreeRow => ({ id: name + "#1", name, boss, life: "live", ...o });
 const set = (...rs: TreeRow[]) => Object.fromEntries(rs.map((r) => [r.id, r]));
@@ -121,4 +121,10 @@ test("a Detailed row says its state word once (G956 finding 9)", () => {
   expect(stateWordShown("Idle", "Idle", "none")).toBe(false); // the first line says it
   expect(stateWordShown("Bash · ls", "Working", "work")).toBe(false); // the plan line says it
   expect(stateWordShown("Bash · ls", "Working", "none")).toBe(true); // nobody else says it
+});
+
+test("the idle-epic mark: text and hover with the goal and the age; no mark without it", () => {
+  expect(idleEpicMark({ goal: 12, since: 1 }, "12m")).toEqual({ text: "G12 idle 12m", tip: "No agent works on G12 for 12m" });
+  expect(idleEpicMark(null, "12m")).toBeNull();
+  expect(idleEpicMark(undefined, "2h")).toBeNull();
 });

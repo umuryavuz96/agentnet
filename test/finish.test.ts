@@ -1,7 +1,7 @@
 // Step 7b: the server finishes an agent on its accepted done report. Scratch home, fixture agents, stubbed procs (no real process is
 // listed or signalled), an injected clock for the review tick. Spec: docs/internal/one-folder/SPEC-step7b-despawn.md.
-import { beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-finish-"));
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { db, useDatabase } = await import("../src/core/db");
+const { dir } = await import("../src/core/config");
 const { tracing } = await import("../src/core/http");
 type Env = import("../src/core/http").Env;
 const st = await import("../src/net/store");
@@ -53,7 +54,10 @@ const report = (name: string, summary = `Done: ${name} built it.\nMore detail.`,
 const toRoot = () => { const r = rt.byName("root")!; return db().query("SELECT * FROM messages WHERE to_agent IN (?, '@admin') AND from_agent = '@agentnet' ORDER BY id").all(r.id) as { body: string; subject: string }[]; };
 const rowOf = (id: string) => sc.jobScoreRow(id, 1)!;
 
+const despawnCfg = () => join(dir("config"), "despawn.json");
+afterAll(() => { rmSync(despawnCfg(), { force: true }); });
 beforeAll(() => {
+  mkdirSync(dir("config"), { recursive: true }); writeFileSync(despawnCfg(), JSON.stringify({ reachable_min: 0 })); // these tests cover the finish in the report request; the reachable wait: finish-reachable.test.ts
   useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(new Database(":memory:"));
   tok.root = rt.createAgent({ name: "root", job: "t", by: "test", standing: true }).token;
 });
