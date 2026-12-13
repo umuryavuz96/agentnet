@@ -34,6 +34,7 @@ import { isDirectorName } from "../director";
 import { canStop, stopText, stopAgent as stopCall } from "../next/agents/despawn";
 import { api, toast } from "../ui/api";
 import StandingSwitch from "./StandingSwitch.vue";
+import { runsNow, startWord } from "../next/agents/agent";
 
 const props = defineProps<{ row: AgentRow | null; name: string; sheet: boolean; startTab?: "trail" }>();
 const emit = defineEmits<{ close: []; open: []; closeWin: []; chat: [] }>();
@@ -236,7 +237,7 @@ defineExpose({ el });
       <BrowserTab v-else-if="tab === 'browser'" :key="name" :name="name" />
       <p v-else-if="!r" class="none">No live reading for {{ name }} yet.</p>
       <template v-else-if="tab === 'now'">
-        <TransitionGroup name="need"><div v-for="n in needs" :key="needKey(n)" class="need"><NeedSignIn :agent="name" :live="r.life === 'live'" :need="n" focuses /></div></TransitionGroup>
+        <TransitionGroup name="need"><div v-for="n in needs" :key="needKey(n)" class="need"><NeedSignIn :agent="name" :live="r.life === 'live'" :runs="runsNow(r)" :need="n" focuses /></div></TransitionGroup>
         <!-- Now: the loudest block, GitHub Actions style -->
         <section :class="['now', { working: dot === 'working', blocked: !!rep?.blockedOn }]" aria-label="Now">
           <p v-if="rep?.blockedOn" class="blk"><Icon name="triangle-alert" :size="16" /><span>Blocked on {{ rep.blockedOn }}</span></p>
@@ -370,7 +371,7 @@ defineExpose({ el });
         <template v-if="r?.life === 'live'">
           <hr />
           <button type="button" role="menuitem" @click="menuOpen = false; reloadPlugins(r.name)"><Icon name="refresh-cw" :size="16" /> Reload plugins</button>
-          <button type="button" role="menuitem" class="bad" @click="menuOpen = false; director.askRestart = r.name"><Icon name="rotate-ccw" :size="16" /> {{ isRoot ? "Restart fresh…" : "Restart…" }}</button>
+          <button type="button" role="menuitem" class="bad" @click="menuOpen = false; director.askRestart = r.name"><Icon name="rotate-ccw" :size="16" /> {{ isRoot ? "Restart fresh…" : `${startWord(runsNow(r))}…` }}</button>
         </template>
       </div>
     </footer>

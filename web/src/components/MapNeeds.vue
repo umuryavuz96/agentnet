@@ -4,14 +4,14 @@
 // Radii: the strip is 14, padding 7, no border, so its button is 7.
 import NeedSignIn from "./NeedSignIn.vue";
 import { needKey, type Need } from "../needs";
-defineProps<{ agent: string; live: boolean; needs: readonly Need[] }>();
+defineProps<{ agent: string; live: boolean; runs: boolean; needs: readonly Need[] }>();
 const emit = defineEmits<{ open: []; token: [] }>();
 </script>
 
 <template>
   <TransitionGroup name="mneed">
     <div v-for="n in needs" :key="needKey(n)" class="mapneed" @click.stop="emit('open')" @pointerdown.stop @dblclick.stop>
-      <div class="mnin"><NeedSignIn compact :agent="agent" :live="live" :need="n" @token="emit('token')" /></div>
+      <div class="mnin"><NeedSignIn compact :agent="agent" :live="live" :runs="runs" :need="n" @token="emit('token')" /></div>
     </div>
   </TransitionGroup>
 </template>

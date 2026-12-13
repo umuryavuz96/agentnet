@@ -22,6 +22,7 @@ import { costText, marksOf, runText } from "../cardParts";
 import { needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
+import { runsNow } from "../next/agents/agent";
 
 const props = defineProps<{
   row: AgentRow | null; name: string; detailed: boolean; sel?: boolean; lead?: boolean;
@@ -134,7 +135,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
           <span v-if="wordShown" class="hr-word">{{ word }}</span>
         </span>
         <TrailLine :row="row" class="hr-trail" />
-        <div v-if="needs.length" class="hr-needs" @click.stop @keydown.stop><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :need="n" @token="emit('details')" /></div>
+        <div v-if="needs.length" class="hr-needs" @click.stop @keydown.stop><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :runs="runsNow(row)" :need="n" @token="emit('details')" /></div>
         <span class="hr-r foot">
           <span class="hr-cost num"><RollText v-if="cost" :text="cost" /><template v-if="cost && since != null"> · </template>{{ since != null ? runText(since) : "" }}</span>
           <span class="hr-tools" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="14" /><Icon v-else :name="m.icon" :size="14" /></template></span>

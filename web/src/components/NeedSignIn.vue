@@ -3,12 +3,15 @@
 // A key and the lock colour: amber is a question and red is blocked, and an agent can have those at the same time. On the map
 // and in Cards only the first agent with a need says the whole sentence; the others name it in one line. The button is the one
 // the service gives. `compact` (map, card) has no room for the token field: its button asks for the panel, where the field is.
+// `runs`: its process runs now (agents/agent.ts runsNow). When the token or the connection is there, what is left is "Start <agent>" or
+// "Restart <agent>"; a refused one stays here (director.refused) until the owner reads it.
 // A question of agentnet's browser ("X wants to sign in to Y") has its answer here: Allow opens the sign-in window, No tells the agent.
 import { computed, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
-import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, tokenFocus, tokenSaved, type Need } from "../needs";
+import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, saysAll, tokenFocus, tokenSaved, type Need } from "../needs";
 import { useTokenSave } from "../tokenSave";
 import { director, openTerminal } from "../next/agents/actions";
+import { startWord } from "../next/agents/agent";
 import { toHash } from "../router";
 import { api, toast } from "../ui/api";
 import { conn } from "../next/pagekit/connectionsStore";
@@ -17,13 +20,15 @@ import { askConnect, connectText, given } from "../next/pagekit/needConnect";
 /** The app's own router: "#/next/<page>" is the old preview's address and shows Home. */
 const toConnections = () => { location.hash = toHash({ page: "connections", query: {} }); };
 
-const props = defineProps<{ agent: string; live: boolean; need: Need; compact?: boolean; /** takes the focus that a card's button asks for */ focuses?: boolean }>();
+const props = defineProps<{ agent: string; /** its row is live (it may sleep) */ live: boolean; runs: boolean; need: Need; compact?: boolean; /** takes the focus that a card's button asks for */ focuses?: boolean }>();
 const emit = defineEmits<{ token: [] }>();
 const names = computed(() => holdersOf(props.need));
-const whole = computed(() => !props.compact || names.value.length < 2 || names.value[0] === props.agent);
+const saved = computed(() => tokenSaved(props.need) || given(props.need));
+const whole = computed(() => saysAll({ compact: props.compact, names: names.value, me: props.agent, saved: saved.value }));
 const also = computed(() => (whole.value ? alsoLine(names.value, props.agent) : ""));
 const title = computed(() => needTitle(props.need, props.agent));
-const saved = computed(() => tokenSaved(props.need) || given(props.need));
+const word = computed(() => startWord(props.runs));
+const refused = computed(() => (saved.value ? director.refused[props.agent] ?? "" : ""));
 /** A server need that the connect window can do: its button opens that window here (needConnect.ts). */
 const connects = computed(() => props.need.button === "connect" && !!props.need.connect);
 const field = ref<HTMLInputElement | null>(null);
@@ -57,7 +62,7 @@ onMounted(focusField);
   <section class="nsi" :class="{ compact }" :aria-label="`${agent} needs you: ${title}`" :data-need="need.kind">
     <p class="nt"><Icon name="key-round" :size="compact ? 13 : 15" class="nk" /><b>{{ title }}</b></p>
     <template v-if="whole">
-      <p v-if="saved" class="nx">{{ connects ? `${need.connect!.label} is connected.` : "The token is saved." }} {{ live ? "Start the agent again to use it." : "The next start of the agent uses it." }}</p>
+      <p v-if="saved" class="nx">{{ connects ? `${need.connect!.label} is connected.` : "The token is saved." }} {{ word }} it to use it.</p>
       <p v-else-if="ask" class="nx">{{ need.why }}</p>
       <p v-else class="nx">{{ need.why }} <template v-for="(p, i) in actionParts(need.action)" :key="i"><code v-if="p.code">{{ p.text }}</code><template v-else>{{ p.text }}</template></template></p>
       <p v-if="also" class="nx na" :title="names.join(', ')">{{ also }}</p>
@@ -74,10 +79,11 @@ onMounted(focusField);
       <button v-if="need.button === 'open-terminal' || (need.button === 'connect' && !connects)" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
       <button v-else-if="connects && !saved" type="button" class="nb first" @click.stop="askConnect(agent, need)">{{ connectText(need) }}</button>
       <button v-else-if="need.button === 'open-connections'" type="button" class="nb first" @click.stop="toConnections">Open Connections</button>
-      <button v-else-if="saved" type="button" class="nb first" @click.stop="director.askRestart = agent">Restart…</button>
+      <button v-else-if="saved" type="button" class="nb first" @click.stop="director.askRestart = agent">{{ word }} {{ agent }}…</button>
       <button v-else type="button" class="nb first" @click.stop="pickToken">Save token</button>
     </div>
     <p v-if="err || askErr" class="ne" role="alert">{{ err || askErr }}</p>
+    <p v-if="refused" class="ne nr" role="alert"><span>{{ word }} was refused: {{ refused }}</span><button type="button" class="nb second" @click.stop="delete director.refused[agent]">OK</button></p>
   </section>
 </template>
 
@@ -103,6 +109,7 @@ onMounted(focusField);
 .nb:disabled{opacity:.5;cursor:default}
 .nb:focus-visible,.nf input:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 .ne{color:var(--bad);font-size:12.5px}
+.nr{display:flex;align-items:flex-start;gap:8px}.nr span{flex:1;min-width:0}.nsi .nr .nb{flex:none;height:24px;padding:0 10px}
 .compact{gap:6px;font-size:12.5px;line-height:17px}
 .compact .nt{gap:6px}.compact .nt b{font-size:12.5px;line-height:17px}.compact .nk{margin-top:2px}
 .compact .nb{flex:1;height:28px}

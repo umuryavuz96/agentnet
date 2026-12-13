@@ -16,6 +16,7 @@ import { shortenAt, GOAL_MAX } from "../cardParts";
 import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
 import type { MapHook } from "../next/chat/hooks";
 import type { DockLinks } from "../mapPlaces";
+import { runsNow } from "../next/agents/agent";
 
 const props = defineProps<{ id: string; kind: "dir" | "team" | "card" | "quiet" | "field" }>();
 const m = inject(MAP)!;
@@ -77,7 +78,7 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
     <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
     <div v-if="row" class="under">
       <MapAsk :agent="row.name" :ask="ask" @open="m.pick(id)" />
-      <MapNeeds :agent="row.name" :live="row.life === 'live'" :needs="row.life === 'gone' ? [] : row.needs ?? []" @open="m.pick(id)" @token="m.details(id)" />
+      <MapNeeds :agent="row.name" :live="row.life === 'live'" :runs="runsNow(row)" :needs="row.life === 'gone' ? [] : row.needs ?? []" @open="m.pick(id)" @token="m.details(id)" />
     </div>
     <MapTray v-if="row?.bg?.length" :agent="name ?? 'root'" :id="id" :bg="row.bg" />
   </div>

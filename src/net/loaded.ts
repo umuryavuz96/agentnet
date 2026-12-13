@@ -91,5 +91,13 @@ export function loadedOf(name: string, project: string, report?: Report) {
     const f = [join(config, "skills", n.name, "SKILL.md"), join(work, ".claude", "skills", n.name, "SKILL.md"), join(work, ".claude", "commands", `${n.name}.md`)].find((x) => existsSync(x));
     return n.kind === "skill" && f && says(f, /^disable-model-invocation:\s*true/m) ? "only when a person asks for it" : undefined;
   };
-  return { setup: mine?.def ?? null, config, work, project: main, rows: joinRows(mine ? mine.named ?? [] : null, work ? repoNames(work, main) : [], report, { rulesFile: join(config, "CLAUDE.md"), when }) };
+  const rows = joinRows(mine ? mine.named ?? [] : null, work ? repoNames(work, main) : [], report, { rulesFile: join(config, "CLAUDE.md"), when });
+  return { setup: mine?.def ?? null, config, work, project: main, rows: mine ? switchedOff(rows, config) : rows };
+}
+/** A server of the work folder that the agent's own settings switch off, because a connection of its setup has that name (agent-config.ts offInRepo). */
+function switchedOff(rows: LoadedRow[], config: string): LoadedRow[] {
+  const j = readJson(join(config, "settings.json")) as { disabledMcpjsonServers?: unknown }, off = Array.isArray(j.disabledMcpjsonServers) ? j.disabledMcpjsonServers : [];
+  if (!off.length) return rows;
+  const given = new Set(rows.filter((r) => r.kind === "server" && r.from !== "repo").map((r) => r.name));
+  return rows.map((r) => (r.kind === "server" && r.from === "repo" && off.includes(r.name) ? { ...r, loaded: false, state: given.has(r.name) ? `not used: the connection ${r.name} of its setup is used in its place` : "switched off for this agent" } : r));
 }

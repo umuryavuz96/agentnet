@@ -3,6 +3,7 @@
 // additions and what it switched off. The setup modal edits one of three levels: the base (every agent), an identity
 // (every agent of it) or one agent. Pure: the store (standingStore.ts) does the calls; the modal keeps a draft here and
 // sends only what changed.
+import { runsNow } from "../agents/agent";
 
 /** Where a part of the setup comes from: the base, the identity, or the agent itself. */
 export type From = "base" | "identity" | "agent";
@@ -31,7 +32,7 @@ export interface StandingRow {
 export type StartWay = "start" | "wake" | "runs";
 export function startWay(a: { life: string; asleepAt?: number | null } | undefined): StartWay {
   if (!a || a.life === "gone" || a.life === "failed") return "start";
-  return (a.life === "live" || a.life === "starting") && !a.asleepAt ? "runs" : "wake";
+  return runsNow(a) ? "runs" : "wake";
 }
 /** "Setup changed" only says something for an agent that runs: a stopped one reads its files at its next start anyway. */
 export const showChanged = (r: Pick<StandingRow, "changed" | "live">): boolean => !!r.changed && r.live;
