@@ -393,6 +393,40 @@ test.skipIf(!pw)("part 3: no disguise, no file or Chrome page, no cookie call, n
 
 // ======================= more ways past the gate, with a plain CDP client =======================
 
+test("root msg 18933: a start tab with an open page gets no detach, destroyed or crash event when a second tab opens and navigates", async () => {
+  const c = await raw(one.token, FAKE); await c.send("Target.getTargets");
+  const sessionOf = (id: string) => c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === id)?.params.sessionId as string;
+  // tab 0: the start tab, an open page
+  const r0 = await c.send("Target.createTarget", { url: "about:blank" }); const t0 = r0.result!.targetId as string;
+  await until(() => !!sessionOf(t0), 5000, "tab 0 attached"); const s0 = sessionOf(t0);
+  expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, s0)).error).toBeUndefined();
+  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${t0}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
+  // tab 1: a second tab of the same agent, then it navigates to a granted site
+  const r1 = await c.send("Target.createTarget", { url: "about:blank" }); const t1 = r1.result!.targetId as string;
+  await until(() => !!sessionOf(t1), 5000, "tab 1 attached"); const s1 = sessionOf(t1);
+  expect((await c.send("Page.navigate", { url: "https://shop.test/" }, s1)).error).toBeUndefined();
+  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${t1}`, params: { frame: { id: "main", url: "https://shop.test/" } } });
+  await Bun.sleep(300);
+  // tab 0 hears of nothing that ends it, and the gate never closes it
+  const ends = c.events.filter((e) => ["Target.detachedFromTarget", "Inspector.targetCrashed", "Target.targetDestroyed", "Target.targetCrashed"].includes(e.method ?? "") && (e.sessionId === s0 || e.params?.targetId === t0 || e.params?.sessionId === s0));
+  expect(ends).toEqual([]);
+  expect(fake.sent.some((x) => x.method === "Target.closeTarget" && x.params.targetId === t0)).toBe(false);
+  expect(fake.sent.some((x) => x.method === "Page.navigate" && x.sessionId === `G-${t0}` && x.params.url === "about:blank")).toBe(false);
+  // and tab 0 still answers its own calls
+  expect((await c.send("Runtime.evaluate", { expression: "1" }, s0)).error).toBeUndefined();
+  c.close();
+});
+
+test.skipIf(!chrome)("root msg 18933, real Chrome: a start tab on a granted page answers after a second tab opens and navigates", async () => {
+  const c = await raw(one.token), t0 = await c.tab("http://shop.test/blank");
+  const t1 = await c.tab("about:blank");
+  await c.nav(t1.sessionId, "http://shop.test/blank");
+  await Bun.sleep(500);
+  expect(await c.js(t0.sessionId, "document.title")).toBeDefined();
+  expect(c.events.filter((e) => ["Target.detachedFromTarget", "Inspector.targetCrashed", "Target.targetCrashed"].includes(e.method ?? "") && (e.sessionId === t0.sessionId || e.params?.targetId === t0.targetId))).toEqual([]);
+  c.close();
+}, 30_000);
+
 test.skipIf(!chrome)("a call that is not on the list is refused, also one that Chrome adds later, at the root and in a tab", async () => {
   const c = await raw(one.token), t = await c.tab("http://shop.test/blank");
   for (const m of ["Browser.close", "Browser.crash", "Browser.grantPermissions", "Browser.setPermission", "Target.createBrowserContext", "Target.disposeBrowserContext", "Target.exposeDevToolsProtocol", "Target.setRemoteLocations", "Storage.getCookies", "SystemInfo.getInfo", "Tracing.start", "Future.newCall", "Target.sendMessageToTarget"]) {
