@@ -36,12 +36,12 @@ onBeforeUnmount(() => clearTimeout(again));
       <span class="stc info">Signing in</span>
       <button type="button" class="x" aria-label="Close. The sign-in stays open" @click="emit('close')"><Icon name="x" :size="16" /></button>
     </header>
-    <p class="line"><Icon name="lock" :size="14" /><span><b>Look at the address at the top of the picture before you type a password.</b> What you type goes to that site only. agentnet keeps none of it.</span></p>
+    <p class="line"><Icon name="lock" :size="14" /><span><b>Look at the address at the top of the picture before you type a password.</b> What you type goes to that site only. agentnet keeps none of it. A passkey does not work here: use a password, a code or your phone.</span></p>
     <figure class="pic">
       <RemotePage :key="turn" :picture="`${base(view.browser)}/picture`" :input="`${base(view.browser)}/input`" :alt="`The sign-in to ${label}`" @live="live = true" @gone="gone" />
       <div v-if="!live" class="wait" role="status">
-        <p><Loading inline />The browser box starts.</p>
-        <p>The first box makes its image first: that takes some minutes. You can close this. The row of {{ label }} opens it again.</p>
+        <p><Loading inline />Chrome starts.</p>
+        <p class="late">The first time, agentnet gets Google Chrome for Linux (about 150 MB): that takes some minutes. You can close this. The row of {{ label }} opens it again.</p>
       </div>
     </figure>
     <div class="act">
@@ -52,6 +52,7 @@ onBeforeUnmount(() => clearTimeout(again));
 </template>
 
 <style scoped>
+.late{opacity:0;animation:late .2s ease 2.5s forwards}@keyframes late{to{opacity:1}}
 .head{--an-r:var(--an-radius-sheet);--an-inset:20px;display:flex;align-items:center;gap:10px;flex:none;min-height:32px}
 .head h2{flex:1;min-width:0;overflow-wrap:anywhere}
 .x{flex:none;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:var(--an-ink-8);cursor:pointer}

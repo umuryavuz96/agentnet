@@ -80,12 +80,6 @@ export function browserForKind(kind: Kind, service: string, browsers: readonly B
   for (let n = 2; browsers.some((x) => x.name === name); n++) name = `${base}-${n}`;
   return { name, add: kind };
 }
-/** The two ways to sign in. In this page is the default on every computer (the owner's word); the window on agentnet's computer is second. */
-export function whereItems(here: boolean, computer: string): (readonly [Kind, string])[] {
-  return [["box", "In this page"], ["window", here ? "In a window on this computer" : `In a window on ${computer}`]];
-}
-/** Said at the choice of the page while no browser is a box yet (docs/api.md "The download"). */
-export const DOWNLOAD = "The first browser in a box makes its image once: Google Chrome for Linux, about 150 MB, from dl.google.com.";
 /** A free name for a next account: `<service>-<label>`, never one that a browser or a connection has. */
 export function nextName(service: string, label: string, taken: readonly string[]): string {
   const base = `${firstName(service)}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "2"}`.slice(0, 29).replace(/-$/, "");
