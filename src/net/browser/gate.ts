@@ -11,7 +11,7 @@ import { agentByToken } from "../routes";
 import { holderOf } from "./holder";
 import { BROWSER_NAME, getBrowser } from "./store";
 import { BrowserError, CdpError, type Cdp, type CdpMessage, type Lease } from "./types";
-import { hostIn, isPublic, useWayOut, type BrowserReach } from "./wayout";
+import { hostIn, isPublic, markOpenPage, useWayOut, type BrowserReach } from "./wayout";
 import { loadStopped, saveStopped, TabWatch, useGateControl, type GateControl } from "./watch";
 
 /** Who may use which browser, and for which sites. Job 5 answers it from the setups; `noBrowserGrants` lets nobody in. */
@@ -118,6 +118,11 @@ export function guardRule(url: string, page: boolean, who: { sites: string[] } |
 
 /** A public https page that carries no login and names no address of this computer or the home network. The way out checks the address
  *  again when the page loads (wayout.ts publicAddress). */
+/** Root (msg 18924): an open page loads public hosts: not a listed host, not a helper, a public address (the way out checks the address). */
+export function openAllowed(url: string, reach: BrowserReach): boolean {
+  const u = pageUrl(url);
+  return !!u && openable(u) && !hostIn(reach.sites, u.hostname) && !hostIn(reach.helpers, u.hostname);
+}
 export function openable(u: URL): boolean {
   if (u.protocol !== "https:" || u.username || u.password) return false;
   const h = u.hostname.toLowerCase();
@@ -255,15 +260,18 @@ class Run {
   private allowed(tab: Tab, p: Params, ask: boolean): boolean {
     if (!tab.owner && tab.worker === undefined) return true;
     const url = String((p.request as { url?: unknown } | undefined)?.url ?? "");
-    let r = guardRule(url, p.resourceType === "Document", tab.worker !== undefined ? { worker: tab.worker } : { sites: tab.owner!.sites }, this.grants.reach(this.browser));
+    const reach = this.grants.reach(this.browser);
+    let r = guardRule(url, p.resourceType === "Document", tab.worker !== undefined ? { worker: tab.worker } : { sites: tab.owner!.sites }, reach);
     if (r === "stop" && tab.owner && this.grants.passes?.(tab.owner.agentId, this.browser, url)) r = "go";
+    // root (msg 18924): a tab that holds an open page loads the public hosts of its page (scripts, pictures, XHR), never a listed host
+    if (r === "stop" && p.resourceType !== "Document" && (tab.ctx !== undefined || tab.openHost !== undefined) && openAllowed(url, reach)) r = "open";
     if (r !== "go" && ask && tab.owner) {
       const u = pageUrl(url), where = u ? u.hostname + u.pathname : url.slice(0, url.indexOf(":") + 1);
       if (r === "ask") { const a = this.grants.ask; if (a) try { a(tab.owner.agentId, this.browser, where, url); } catch { /* the question is job 5's */ } }
       if (r === "stop" && p.resourceType !== "Document" && u && this.grants.missing) try { const hd = (p.request as { headers?: Record<string, string> }).headers ?? {}; this.grants.missing(tab.owner.agentId, this.browser, url, hd.Referer ?? hd.referer); } catch { /* the line is job 5's */ }
       logEvent("info", "browser request refused", { browser: this.browser, agent: tab.owner.name, host: (u?.hostname ?? where).slice(0, 120), asked: r === "ask" });
     }
-    return r === "go" || (r === "open" && tab.ctx !== undefined);
+    return r === "go" || (r === "open" && (tab.ctx !== undefined || tab.openHost !== undefined));
   }
   private guard(session: string, tab: Tab, p: Params) {
     const ok = this.allowed(tab, p, true);
@@ -321,12 +329,17 @@ class Run {
       if (method === "Page.navigate") {
         const kind = this.checkUrl(c, params.url);
         if (kind === "open" && s.tab.ctx === undefined) {
-          // root (msg 18922): a blank tab of the shared profile may open an off-list page, but only when no cookie of the profile reaches
-          // that address; its cookies go when the tab leaves the page's host (cleanOpen). A tab with a page never moves there.
-          if (s.tab.at !== undefined && s.tab.at !== "about:blank") throw new Refused("a tab with a page does not move to a site outside the list; open a new tab");
+          // root (msg 18922, 18924): a blank shared tab, or one that holds an open page, may open another off-list page. Never when the
+          // profile holds a cookie for that address. The cookies of the page it leaves go first (cleanOpen).
+          const blank = s.tab.at === undefined || s.tab.at === "about:blank";
+          if (!blank && s.tab.openHost === undefined) throw new Refused("a tab with a page does not move to a site outside the list; open a new tab");
           const jar = await this.cdp.send("Network.getCookies", { urls: [String(params.url)] }, sessionId);
           if (((jar.cookies as unknown[] | undefined) ?? []).length) throw new Refused("the shared profile holds a cookie for that address; open a new tab");
-          s.tab.openHost = pageUrl(String(params.url))?.hostname;
+          const host = pageUrl(String(params.url))?.hostname;
+          if (s.tab.openHost !== host) await this.cleanOpen(s.tab, sessionId);
+          s.tab.openHost = host; markOpenPage(this.browser, s.tab.id, true);
+        } else if (kind === "grant" && s.tab.ctx === undefined && s.tab.openHost !== undefined) {
+          throw new Refused("a tab with an open page does not move to a listed site; open a new tab");
         } else if (kind !== "blank" && (kind === "open") !== (s.tab.ctx !== undefined)) throw new Refused("a tab does not move between the shared profile and a site outside the list; open a new tab");
       }
       if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = onlyOnSites(c.sites) + params.source;
@@ -391,7 +404,7 @@ class Run {
   /** Root (msg 18922): the cookies that an off-list page set in the shared profile go when its tab leaves that host (or closes). */
   private async cleanOpen(tab: Tab, session?: string) {
     const host = tab.openHost; if (!host) return;
-    tab.openHost = undefined;
+    tab.openHost = undefined; markOpenPage(this.browser, tab.id, false);
     const r = await this.cdp.send("Network.getCookies", { urls: [`https://${host}/`] }, session).catch(() => ({ cookies: [] }));
     for (const k of (r.cookies as { name: string; domain: string; path: string }[] | undefined) ?? [])
       await this.cdp.send("Network.deleteCookies", { name: k.name, domain: k.domain, path: k.path }, session).catch(() => {});
