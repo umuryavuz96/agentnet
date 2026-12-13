@@ -77,6 +77,7 @@ import { chatGuide } from "./chatGuide";
 import { gitRun, recordOwned } from "./owned";
 import { repoWorktree, standingFolder, joinRepoTeam } from "./repos";
 import { applyCopy, copyWorktree, editsCode, lineName, repoOf, type CopyPlan } from "./copies";
+import { ownAgents, type OwnAgents, type OwnPick } from "./ownAgents";
 
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 const token = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -495,6 +496,15 @@ export function trailsPanelRoute(api: Hono<Env>) {
   });
 }
 
+/** AGENT-1167: the field a spawn names that fixes who does the job (name, role, brain, soul, copy, lead, member or on_demand), or null:
+ *  the choice is open and the owner's agent that fits takes the job. */
+export function fixedChoice(b: Record<string, unknown>): string | null {
+  for (const k of ["name", "role", "brain", "soul", "lead_type"]) if (str(b[k])) return k;
+  if (b.copy_of != null) return "copy_of";
+  if (b.lead === true) return "lead";
+  if (b.kind === "member") return "kind";
+  return b.on_demand === true ? "on_demand" : null;
+}
 /** The runner behind `launch: true`; a test swaps it so no tmux session starts. */
 let launcher: Runner | undefined;
 export const _setLauncher = (r?: Runner) => { launcher = r; };
@@ -1120,7 +1130,8 @@ export function agentnetRoutes(api: Hono<Env>) {
     try {
       const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a, await spawnReading()); // the same checks as /spawn, as reasons
       const rr = b.kind === "member" ? null : rootRule(b, p.project, brief, [p.brain?.name, p.role]), m = hierarchyConfig().leads.root_rule; // lead-layer spec 5: the rule that applied
-      return c.json({ plan: { ...p, reasons: [...p.reasons, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null } });
+      const own = ownAgents(str(b.job) ?? "", a.name), fixed = fixedChoice(b), ownLine = `owner's agents: ${own.line}${own.pick && fixed ? ` Not followed: the spawn names its ${fixed}.` : ""}`;
+      return c.json({ plan: { ...p, reasons: [...p.reasons, ownLine, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null, own_agents: own } });
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   };
   /** An agent with its own channel (channels.ts): standing staff with its own folder and settings. No plan, brain, worktree or job, and nothing
@@ -1146,11 +1157,33 @@ export function agentnetRoutes(api: Hono<Env>) {
   };
   r.get("/plan-spawn", (c: Ctx) => plan(c, Object.fromEntries(new URL(c.req.url).searchParams)));
   r.post("/plan-spawn", async (c: Ctx) => plan(c, await body(c)));
+  /** AGENT-1167: every spawn answer of the director or a lead, a refusal too, lists the owner's agents and the one that fits the job. */
   r.post("/spawn", async (c: Ctx) => {
-    const a = c.get("agent"), b = await body(c);
+    const a = c.get("agent"), b = await body(c), own = b.kind !== "member" && b.channel == null && (isDirector(a) || isLead(a)) ? ownAgents(str(b.job) ?? "", a.name) : null;
+    const res = await spawnRoute(c, b, own);
+    if (!own || !(res.headers.get("content-type") ?? "").includes("json")) return res;
+    return new Response(JSON.stringify({ ...(await res.json() as Record<string, unknown>), own_agents: own }), { status: res.status, headers: res.headers });
+  });
+  /** The pick of the owner's list, when the spawn left the choice open: a job on the free agent, a start of a stopped one, a copy of a
+   *  busy one (in place: `copy_of`, then the copy path below), or a refusal when the owner stopped it. Null: spawn on demand as today. */
+  const followPick = async (c: Ctx, a: AgentRow, b: Record<string, unknown>, p: OwnPick): Promise<Response | null> => {
+    const ge = goalError(b.goal); if (ge) return bad(c, ge);
+    if (p.does === "stopped") return problem(c, 409, "Conflict", p.line);
+    const row = byName(p.name);
+    if (p.does === "job" && row && canTask(a, row)) return openJobRoute(c, { agent: p.name, goal: str(b.goal) ?? str(b.job), job: b.job, brief: b.brief, goal_id: b.goal_id, steps: b.steps, max_steps: b.max_steps, work: b.work });
+    if (p.does === "copy" && row && mayManage(a, row)) { b.copy_of = p.name; return null; }
+    if (p.does !== "start" || !isDirector(a)) return null;
+    const lim = spawnLimit(a, await spawnReading()); if (lim) return problem(c, lim.status, "Limit", lim.error, { rule: lim.rule });
+    const { startStanding } = await import("./standingPanel"), { StandingError } = await import("./standing");
+    try { const v = await startStanding(p.name, { job: str(b.job), goal: str(b.goal), goal_id: str(b.goal_id) }); audit(`agent:${a.name}`, "agentnet.spawn.standing", p.name, "ok", c.get("trace")); return c.json({ ...v, state: "started" }); }
+    catch (e) { if (e instanceof StandingError) return problem(c, e.status, "Not started", e.message); throw e; }
+  };
+  const spawnRoute = async (c: Ctx, b: Record<string, unknown>, own: OwnAgents | null) => {
+    const a = c.get("agent");
     let env: EnvDef | null; try { env = envOfBody(b); } catch (e) { return problem(c, 422, "Setup", (e as Error).message); }
     if (env?.env_file && !isDirector(a)) return problem(c, 403, "Forbidden", "only the director gives an agent an env file"); // it can name secrets
     if (b.channel != null) return spawnChannel(c, a, b, env);
+    if (own?.pick?.sure && !fixedChoice(b)) { const x = await followPick(c, a, b, own.pick); if (x) return x; } // a possible pick: on demand, the director decides
     let cp: CopyPlan | null = null; // copies.ts: copy_of makes the body a copy's body (name, boss, brain, lead fields) before any check
     if (b.copy_of != null) { const x = applyCopy(a, b); if ("error" in x) return problem(c, x.status, x.status === 404 ? "Not Found" : x.status === 409 ? "Conflict" : "Forbidden", x.error); cp = x; if (x.env) env = x.env; } // a copy of a standing agent with a file: that file, no channel
     markLead(b); // AGENT-1169: a lead_type, or a role or name that is a lead type, makes a lead of that type (script, tool and route alike)
@@ -1205,7 +1238,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
       return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, lead: b.lead === true, lead_type: b.lead === true ? str(b.lead_type) ?? null : null, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : e instanceof DefError ? problem(c, 422, "Setup", e.message) : bad(c, (e as Error).message); }
-  });
+  };
   r.post("/agents/:name/placement", async (c: Ctx) => { // spawn.sh after launch: where the pane is ("session:@win.%pane")
     const a = c.get("agent"), t = byName(String(c.req.param("name"))); if (!mayManage(a, t)) return problem(c, 403, "Forbidden", "root only"); // a lead's launcher: its own member
     const b = await body(c);

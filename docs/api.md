@@ -30,6 +30,11 @@ created by placement (it takes the spawning agent's goal). `AGENTNET_REQUIRE_GOA
 (`goal` in the snapshot and `GET /v1/agent/agents`) and shown in the agent panel. `POST /v1/agent/teams` needs `goal` the same way. `plan-spawn` accepts `goal` and ignores it.
 `spawn-agent.sh --goal TEXT` and `council.sh --goal TEXT` pass it (council defaults to "Decision + integrated build for: <job>"); the MCP `spawn` tool lists `goal` as required.
 `POST` or `GET /v1/admin/plan-spawn` (`job` needed) returns `{plan}` with the same fields and no side effects.
+**The owner's agents (AGENT-1167).** `plan.own_agents` and every spawn answer of root or a lead (a refusal too) carry `own_agents`:
+`{ agents: [{ name, identity, description, state, fits, why? }], pick: { name, why, sure, does, line } | null, line }`. `description` is null when the agent has none.
+A fit is sure with `@<name>` in the job, or two or more deciding words besides the words of its name, and no other agent as good; else it is possible.
+A spawn with no `name`, `role`, `brain`, `soul`, `copy_of`, `lead` or `on_demand: true` follows a sure pick by `does`: `job` opens a job on it, `start` starts it
+from its file, `copy` starts a copy, `busy` and `broken` make an agent on demand, `stopped` (the owner stopped it) is 409. A possible pick makes an agent on demand. Docs: `docs/director.md`.
 **Lead.** Optional `lead_type` (a lead type of `hierarchy.json`) and `product` (the repo it leads; default the project). A `role`, or the role of
 a `name`, that is a lead type is the same ask; `lead: false` says no. The reply adds `lead` and `lead_type`; `plan.lead` is `{type, product}` or null.
 A `lead_type` that is no lead type gives 422 (see "Where a new agent lands" in docs/director.md).

@@ -35,7 +35,7 @@ const guarded = (run: (c: Context<Env>) => Promise<Response> | Response) => asyn
 const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : undefined);
 
 /** Start a standing agent from its file. A job without a goal of its own gets one made by root, as the map's Create does. */
-async function start(name: string, b: Json) {
+export async function startStanding(name: string, b: Json) {
   if (!existsSync(agentFileOf(name))) throw new StandingError(`no standing agent ${name}`, 404);
   if (liveOf(name)) throw new StandingError(`${name} runs already`, 409);
   const v = agentView(name); if (v.error) throw new StandingError(v.error, 422);
@@ -82,7 +82,7 @@ export function standingRoutes(api: Hono<Env>) {
     const name = c.req.param("name")!, v = removeAgent(name); audit(c.get("actor") ?? "panel", "agentnet.standing.remove", name, "ok", c.get("trace")); return c.json(v);
   }));
   api.post("/agentnet-panel/standing/:name/start", rootOnly, guarded(async (c) => {
-    const name = c.req.param("name")!, v = await start(name, await body(c)); audit(c.get("actor") ?? "panel", "agentnet.standing.start", name, "ok", c.get("trace")); return c.json(v);
+    const name = c.req.param("name")!, v = await startStanding(name, await body(c)); audit(c.get("actor") ?? "panel", "agentnet.standing.start", name, "ok", c.get("trace")); return c.json(v);
   }));
   api.get("/agentnet-panel/standing/:name/adopt", rootOnly, guarded((c) => c.json(adoptDry(c.req.param("name")!, c.req.query("identity")))));
   api.post("/agentnet-panel/standing/:name/adopt", rootOnly, guarded(async (c) => {

@@ -59,7 +59,7 @@ export function applyCopy(a: AgentRow, b: Record<string, unknown>): CopyPlan | {
   return { orig: src, type, ...(fromFile ? { env: fromFile.env } : {}) };
 }
 /** A standing agent with a file: its `copies` setting decides, for every caller (root and the owner too). Null for any other agent. */
-function fileCopies(src: AgentRow): { env: EnvDef } | { status: 403 | 409; error: string } | null {
+export function fileCopies(src: AgentRow): { env: EnvDef } | { status: 403 | 409; error: string } | null {
   let e: Partial<EnvDef> = {}; try { e = JSON.parse(src.env_def ?? "{}") as Partial<EnvDef>; } catch { return null; }
   if (!e.def || !isAgentFile(e.def)) return null;
   let c: { allowed?: unknown; max?: unknown } = {}; try { c = (JSON.parse(readFileSync(e.def, "utf8")) as { copies?: typeof c }).copies ?? {}; } catch { /* no file: no copies */ }
