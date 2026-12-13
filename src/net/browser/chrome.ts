@@ -2,7 +2,7 @@
 // is open to every program of this user. It is the one part that the closed box (job 7) replaces: types.ts `Launcher`.
 // No disguise: no switch here changes the automation mark or the browser's name.
 import { spawn } from "node:child_process";
-import { existsSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -72,14 +72,27 @@ async function askToQuit(pid: number) {
   await p.exited;
 }
 
+/** Chrome keeps the tabs of its last windows in the folders of the profile that start with this (Sessions, Sessions_Encrypted). The
+ *  cookies are elsewhere: --restore-last-session keeps those with no end date (findings.md 5), and it brings the old tabs back too. */
+export const SAVED_TABS = "Default/Sessions";
+/** The control line's switches beside the pipe: no window of the last session opens, and a hidden page still runs. */
+export const CONTROL_SWITCHES = ["--no-startup-window", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+/** A window shows only the pages it is given: the tabs of earlier windows go, the cookies stay. */
+export function forgetTabs(profile: string): void {
+  const dir = join(profile, dirname(SAVED_TABS)), start = basename(SAVED_TABS);
+  let names: string[] = []; try { names = readdirSync(dir); } catch { return; } // a new profile
+  for (const f of names) if (f.startsWith(start)) rmSync(join(dir, f), { recursive: true, force: true });
+}
+
 export const chromeLauncher: Launcher = {
   async start({ profile, control, args }) {
     checkProfile(profile);
     const bin = findChrome();
     if (!bin) throw new BrowserError("no Chrome found on this computer: install Chrome or Chromium, or set AGENTNET_CHROME to its program", 501);
     await waitForFolder(profile, HELD_MS);
+    if (!control) forgetTabs(profile);
     const p = spawn(bin, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-      ...(control ? ["--remote-debugging-pipe", "--no-startup-window", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"] : []),
+      ...(control ? ["--remote-debugging-pipe", ...CONTROL_SWITCHES] : []),
       "--restore-last-session", // keeps the cookies that have no end date (findings.md 5)
       ...args], { stdio: ["ignore", "ignore", "ignore", ...(control ? ["pipe", "pipe"] as const : [])] });
     p.on("error", (e) => logEvent("warn", "browser process error", { pid: p.pid ?? null, error: e.name })); // first: an "error" with no listener ends the server

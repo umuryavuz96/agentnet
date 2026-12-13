@@ -8,7 +8,7 @@ import ConnectSheet from "../next/pagekit/ConnectSheet.vue";
 import WhoSheet from "../next/pagekit/WhoSheet.vue";
 import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
-import { accountsOf, browserStatusOf, connectionFor, firstName, rowSignIns, isThisComputer, MAIN, rightsText, sentence, statusOf, usedText, type Account, type Intent } from "../next/pagekit/connections";
+import { accountsOf, browserStatusOf, connectionFor, rowSignIns, isThisComputer, MAIN, rightsText, sentence, statusOf, usedText, type Account, type Intent } from "../next/pagekit/connections";
 import { conn, loadConnections, showConnections } from "../next/pagekit/connectionsStore";
 import { vMore } from "../next/pagekit/more";
 import Icon from "../ui/Icon.vue";
@@ -25,9 +25,32 @@ const web = (a: Account) => browserStatusOf(a, computerOf);
 const signIns = (a: Account) => rowSignIns(!!a.tools && !!statusOf(a.tools).signIn, web(a).again);
 const sheet = ref<Intent | null>(null);
 /** The first account is there, so the service can get another one. */
-const canAnother = (a: Account) => a.browser === MAIN && !a.typed && (a.hasBrowser || a.hasTools) && (!!a.tools || a.inBrowser);
+const canAnother = (a: Account) => a.account === null && !a.typed && (a.hasBrowser || a.hasTools) && (!!a.tools || a.inBrowser);
 const browserAgain = (a: Account): Intent => ({ kind: "browser", browser: a.browser, service: a.service, typed: a.typed });
-const addTools = (a: Account): Intent => ({ kind: "add-tools", service: a.service, name: a.browser === MAIN ? firstName(a.service) : connectionFor(a.browser, a.service) });
+const addTools = (a: Account): Intent => ({ kind: "add-tools", service: a.service, name: connectionFor(a.browser, a.service, conn.browsers) });
+/** An open sign-in comes back after a reload of the page, and when another page asks for it (the question's Allow): never a sign-in
+ *  that waits with no sheet. */
+let looked = false;
+const isOpen = (v: { state: string } | undefined) => v?.state === "open" || v?.state === "checking";
+watch(() => conn.loaded, (loaded) => {
+  if (!loaded || looked) return;
+  looked = true;
+  const v = Object.values(conn.signIns).find(isOpen);
+  if (v && !sheet.value && !conn.show) sheet.value = { kind: "show", browser: v.browser };
+}, { immediate: true });
+// The list read before the ask can be older than the sign-in that it asks for: the page waits for that sign-in in the list (each read
+// of the list replaces the one before, so an answer of one read is not the list), for 20 s at most.
+let wanted: { browser: string; until: number } | null = null;
+watch(() => conn.show, (want) => {
+  if (!want) return;
+  conn.show = null; wanted = { browser: want, until: Date.now() + 20_000 };
+  void loadConnections();
+}, { immediate: true });
+watch(() => conn.signIns, (runs) => {
+  if (!wanted) return;
+  if (Date.now() > wanted.until) { wanted = null; return; }
+  if (isOpen(runs[wanted.browser])) { sheet.value = { kind: "show", browser: wanted.browser }; wanted = null; }
+}, { immediate: true });
 
 // Who uses each account: its Tools and its Browser, from the setups of the agent types (who.ts). Read again when an account changes.
 const used = reactive<Record<string, Choice[]>>({}), choosing = ref<Account | null>(null);

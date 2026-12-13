@@ -3210,6 +3210,28 @@ paths:
           description: An agent token
         "409":
           description: No sign-in is open in this browser
+  /v1/panel/browsers/{name}/sign-in/picture:
+    get:
+      summary: panel the box's screen while a sign-in in a box is open, as multipart/x-mixed-replace JPEG parts for an img; owner only
+      responses:
+        "200":
+          description: "multipart/x-mixed-replace; boundary=frame: one image/jpeg part per change; it ends when the sign-in ends"
+        "403":
+          description: An agent token
+        "409":
+          description: No sign-in in a box is open in this browser
+  /v1/panel/browsers/{name}/sign-in/input:
+    post:
+      summary: panel the owner's clicks and keys into the box's screen during a sign-in; owner only
+      responses:
+        "204":
+          description: The events went to the box
+        "403":
+          description: An agent token
+        "409":
+          description: No sign-in in a box is open in this browser
+        "422":
+          description: "events: 1 to 100 of mouse, key or text"
   /v1/panel/browsers/{name}/services/{service}:
     delete:
       summary: panel sign one service out of a browser that holds others; its cookies and site data go; owner only

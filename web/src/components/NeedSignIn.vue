@@ -9,8 +9,12 @@ import Icon from "../ui/Icon.vue";
 import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, tokenFocus, tokenSaved, type Need } from "../needs";
 import { useTokenSave } from "../tokenSave";
 import { director, openTerminal } from "../next/agents/actions";
-import { go } from "../next/router";
+import { toHash } from "../router";
 import { api, toast } from "../ui/api";
+import { conn } from "../next/pagekit/connectionsStore";
+
+/** The app's own router: "#/next/<page>" is the old preview's address and shows the Agents page. */
+const toConnections = () => { location.hash = toHash({ page: "connections", query: {} }); };
 
 const props = defineProps<{ agent: string; live: boolean; need: Need; compact?: boolean; /** takes the focus that a card's button asks for */ focuses?: boolean }>();
 const emit = defineEmits<{ token: [] }>();
@@ -36,7 +40,9 @@ async function answer(how: "allow" | "no") {
     const { asks } = await api<{ asks: { id: string; agent: string; address: string }[] }>("v1/panel/browser-asks");
     const a = asks.find((x) => x.agent === props.agent && x.address === props.need.what);
     if (!a) throw new Error("This question is gone: it was answered, or agentnet started again and the agent asks again");
-    await api(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
+    const r = await api<{ signIn?: { browser: string; picture: boolean } }>(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
+    // a box browser signs in in the page: the Connections page shows its picture, the same as its own Sign in
+    if (how === "allow" && r.signIn?.picture) { conn.show = r.signIn.browser; toConnections(); return; }
     toast(how === "allow" ? "A sign-in window opens. Press the button there yourself" : `${props.agent} does not sign in there`);
   } catch (e) { askErr.value = (e as Error).message; } finally { answering.value = ""; }
 }
@@ -63,7 +69,7 @@ onMounted(focusField);
     </div>
     <div v-else-if="need.button && (!saved || live)" class="nbs">
       <button v-if="need.button === 'open-terminal'" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
-      <button v-else-if="need.button === 'open-connections'" type="button" class="nb first" @click.stop="go('connections')">Open Connections</button>
+      <button v-else-if="need.button === 'open-connections'" type="button" class="nb first" @click.stop="toConnections">Open Connections</button>
       <button v-else-if="saved" type="button" class="nb first" @click.stop="director.askRestart = agent">Restart…</button>
       <button v-else type="button" class="nb first" @click.stop="pickToken">Save token</button>
     </div>

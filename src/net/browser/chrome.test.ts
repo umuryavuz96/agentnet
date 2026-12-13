@@ -15,10 +15,11 @@ const { BrowserError } = await import("./types");
 
 /** shop.test: /login?hand=1 signs in by itself (the stand-in for the owner's hand); /account knows the sign-in by its cookie. */
 function site() {
-  const sess = new Set<string>(), hits: { path: string; signedIn: boolean }[] = [];
+  const sess = new Set<string>(), hits: { path: string; signedIn: boolean; plain: boolean }[] = [];
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(q) {
     const u = new URL(q.url), sid = /(?:^|; )sid=([a-f0-9]+)/.exec(q.headers.get("cookie") ?? "")?.[1], signedIn = !!sid && sess.has(sid);
-    hits.push({ path: u.pathname + u.search, signedIn });
+    hits.push({ path: u.pathname + u.search, signedIn, plain: /(?:^|; )plain=1(?:;|$)/.test(q.headers.get("cookie") ?? "") });
+    if (u.pathname === "/plain") return new Response(`<!doctype html><title>plain</title>`, { headers: { "content-type": "text/html", "set-cookie": "plain=1; Path=/" } }); // no end date
     const html = (b: string) => new Response(`<!doctype html><title>shop</title>${b}`, { headers: { "content-type": "text/html" } });
     if (u.pathname === "/login" && q.method === "POST") {
       const id = crypto.getRandomValues(new Uint8Array(8)).reduce((a, x) => a + x.toString(16).padStart(2, "0"), ""); sess.add(id);
@@ -159,6 +160,32 @@ test.skipIf(!chrome)("signed in after sleep, a restart and a crash of agentnet; 
     await h.endBrowsers();
   }
 }, 120_000);
+
+test.skipIf(!chrome)("a window shows only its own page: the tabs of an earlier window go, a cookie with no end date stays for the window and the agents", async () => {
+  h.configureBrowsers({ launcher: chromeLauncher, sleepAfterMs: 1500 }); offRules(); offRules = h.startArgs(() => [RULES]);
+  if (!s.getBrowser("tabs")) s.addBrowser({ name: "tabs" });
+  /** A sign-in window on the profile, headless; the test reads its tabs and quits it through a port (a real sign-in window has none). */
+  const window = async (path: string) => {
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }), port = free.port; free.stop(true);
+    const from = w.hits.length;
+    const r = await chromeLauncher.start({ profile: s.profileDir("tabs"), control: false, args: ["--headless=new", `--remote-debugging-port=${port}`, RULES, `http://shop.test${path}`] });
+    started.push(r.pid);
+    await until(() => w.hits.slice(from).some((x) => x.path === path), 10_000, `the window's page ${path}`);
+    await Bun.sleep(1500); // restored tabs come with the first page
+    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; url: string }[];
+    const ws = new WebSocket(((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl);
+    await new Promise((ok) => { ws.onopen = ok; }); ws.send(JSON.stringify({ id: 1, method: "Browser.close" })); // a plain quit: Chrome writes its session
+    await r.exited;
+    return { tabs: list.filter((t) => t.type === "page").map((t) => new URL(t.url).pathname + new URL(t.url).search), hit: w.hits.slice(from).find((x) => x.path === path)! };
+  };
+  const first = await window("/plain?try=1");
+  expect(first.tabs).toEqual(["/plain?try=1"]);
+  const second = await window("/login?try=2");
+  expect(second.tabs).toEqual(["/login?try=2"]); // the page of the try before is not restored, and not in front
+  expect(second.hit.plain).toBe(true); // the cookie with no end date stays: that is what --restore-last-session is for
+  const lease = await h.holderOf("tabs").use("agent-a");
+  try { expect((await visit(lease.cdp, "/plain-check")).hit.plain).toBe(true); } finally { lease.release(); await h.holderOf("tabs").sleep(); }
+}, 60_000);
 
 test.skipIf(!chrome)("a Chrome with no control line (the sign-in window of job 3) quits by its process id, with no hard end", async () => {
   if (!s.getBrowser("window")) s.addBrowser({ name: "window" });
