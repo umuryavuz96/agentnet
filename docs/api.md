@@ -450,6 +450,100 @@ request guard does not see WebSockets and the way out knows the browser, not the
 A sign-in page in a frame inside the agent's own site does not count as "on the sign-in page": the gate looks at the tab's main page,
 so `Input.*` and scripts reach that frame.
 
+## Standing agents and identities
+
+An **identity** is who an agent is: a text (a brain file, `<id>.md` in the brains folder or `types/<id>/brain.md`) and what every agent
+of it gets (`types/<id>/setup.json`). A **standing agent** has its own name, stays in the list when it does not run, and is made from
+exactly one identity. Its file is `$AGENTNET_AGENTS_DIR/agents/<name>/setup.json`: every field of a type's setup, as what this agent gets
+on top, and these fields:
+
+| Field | Means |
+|---|---|
+| `identity` | The identity id. It must exist, else the agent cannot start |
+| `description`, `label` | What this one is for; a short name for the page |
+| `off` | `{skills, servers, connections, browser}`: lists of names that the identity gives and this agent does not want |
+| `model`, `effort` | Left out: agentnet picks, as for any spawn |
+| `context_window` | Where it compacts, in tokens. Left out: the default |
+| `memory` | `project` (the project's shared memory) or `own` (its own folder, the default) |
+| `copies` | `{allowed, max}`: its boss may start copies `<name>-c<k>` while its work needs it, at most `max` at a time |
+| `boss`, `project` | Its boss and the folder it works on |
+| `channel` | `{spec, state, env_file?}`: its own chat channel |
+| `env_file` | The file its keys are read from. Its path shows in `own`; its values never do: an answer names keys, never a value |
+
+`agents/<name>/rules.md` holds rules on top. `agents/<name>/identity.md` is its own version of the identity text, used in place of it;
+without it the agent follows the identity's changes. The agent's built `CLAUDE.md` holds, in this order: the base rules, the identity
+text (or `identity.md`), the identity's `rules.md`, then the agent's `rules.md`.
+
+**Merge.** Base, then identity, then agent. Lists (skills, servers, plugins, keys, browser, hooks) add up; `off` takes names away.
+For `permissions`, `settings` and one connection's rights the agent's value wins, key by key. Only `permissions.deny` adds up:
+the identity's rules, then the agent's, without doubles; `effective` shows the identity's ones with `from: "identity"`. A `deny` of
+the base or of the identity stays: no agent file can take it away. The row's `env_def.def` points at the agent file, so a start, a wake, a restart and a reboot build the folder from it.
+`model`, `effort`, `context_window` and `boss` count at every start; `project` and `channel` at a new start (`.../start`).
+A spawn with `--def` of an agent file answers `brain_text: null` and `soul: "<identity>@v<n>"`: the identity text is in the built
+`CLAUDE.md` once, not in the system prompt too.
+A setup of a type works as before for job agents.
+
+| Route (owner only, the reads too) | Does |
+|---|---|
+| `GET /v1/panel/standing` | `{agents: [{name, identity, label?, description, state, live, model, effort, boss, copies, counts: {skills, connections}, error?, changed, setup, editable, note?}]}`. `state`: the live state, else `stopped`. `error`: why it cannot start now. `changed`: its files are newer than its last start. `setup`: `file` (an agent with a file: the routes below change it), `shared` (a standing agent on the shared setup) or `type` (a standing agent on a setup of a type). Only `file` has `editable: true`; the others have a `note` that says why, and only `agentnet agents adopt` changes a `type` agent |
+| `GET /v1/panel/standing/{name}` | `{name, version, file, own, text: {identity, own, rules}, effective, agents}`. `own`: the file as written. `effective`: `{skills: [{name, about, from}], servers: [{name, about, from}], connections: [{name, grant, from}], browser: [{item, from}], hooks: [{event, run, from}], permissions: {allow, ask, deny: [{rule, from}], defaultMode?}, settings: [{key, from}], keys: [{name, from, set}], memory}`. `from` is `base`, `identity` or `agent`. `keys` gives names and whether the env file has them, never a value. `agents`: its live copies |
+| `GET /v1/panel/identities/{id}/setup` | The same form for an identity: `own` is its `setup.json`, `text.identity` its text, `text.rules` its `rules.md`, `agents` its standing agents. 404 for an unknown identity |
+| `GET /v1/panel/base/setup` | The base, what every agent gets, in the same form: `{id: "base", version, file, own, text: {identity: "", own: null, rules}, effective, agents, identities}`. `own` is `base/setup.json`, `text.rules` is `base/rules.md`, every `effective` item has `from: "base"`. `agents`: every standing agent; `identities`: every identity |
+| `PATCH /v1/panel/base/setup` `{version, set: {skills?, settings?, permissions?, default?}, text?: {rules?}}` | `skills` here go to every agent. A deny rule or a hook of the base is never taken away here: 422 names the file to change by hand (`"a deny rule of the base stays: Bash(sudo rm:*). Take it away in the file /home/me/.agents/base/setup.json"`). Every identity and standing agent that starts now must start after it: else 422 names each one (`"helper would not start: skill nope; builder would not start: skill nope"`). 409 when the base changed after `version` was read |
+| `POST /v1/panel/standing` `{name, identity, description, ...fields}` | Makes the files only (201, the form above). 409 when the name has a file. 422 for a bad field or an unknown identity. A body with `on` is the standing switch below |
+| `POST /v1/panel/standing` `{agent or team, on}` | The standing switch of a live agent or a team (unchanged) |
+| `POST /v1/panel/standing/{name}/start` `{job?, goal?, goal_id?}` | Starts it from its file through the launcher of a spawn: `{started, name, output}`. 409 when it runs. 422 when it cannot start (the reason) |
+| `PATCH /v1/panel/standing/{name}` and `PATCH /v1/panel/identities/{id}/setup` `{version, set: {field: value or null}, text?: {own?, rules?, identity?}}` | `set` writes those top-level fields (`null` removes one); `text` writes `identity.md` and `rules.md` (an agent), or the identity text and its `rules.md` (an identity); `""` or `null` removes the file. A new identity text is a new version of its brain file: `version` one higher, one changelog line (`change: "edited on the Agents page"`) when the head lines have a `changelog`, and a commit of only that file when its folder has a `.git`; other work in that folder stays as it is. The answer then has `committed` (`false`: no git, or the commit failed; the file is written all the same). The same text again writes nothing. The change is checked as a start checks it, before anything is written: 422 with the plain reason in `detail` and, when it points at one, the `field` (`{"status":422,"detail":"helper would not start: skill nope","field":"skills"}`). 409 when a file changed after `version` was read. Only the changed fields change in the file: every other byte stays. Answers the new form and `counts_at: "next start"` |
+| `DELETE /v1/panel/standing/{name}` | Only when it does not run (409 else). Moves the folder to `agents/.removed/<name>-<time>`; deletes nothing |
+| `GET /v1/panel/library` | Also `setup: {skills, servers, connections, browser, permissions}`: what a setup can add, each `{name, about}` (`browser`: `{item, about}`; `permissions`: `{rule, about}`, e.g. `{"rule":"deny Bash(sudo rm:*)","about":"the base: every agent"}`). `permissions` are the base's rules; they also show in each `effective` list with `from: "base"`. The account's `skills` and the `prompts` stay as they are |
+
+An identity that standing agents use cannot be removed: its agents would not start.
+
+Example. The identity `builder` gives the skill `tdd`, the server `docs` and `allow Bash(ls:*)`; the base denies `Bash(sudo rm:*)`.
+`POST /v1/panel/standing` with `{"name":"helper","identity":"builder","description":"Answers questions about the shop","skills":["brand"],"servers":["shop"],"off":{"servers":["docs"]},"model":"sonnet","copies":{"allowed":true,"max":2},"env_file":"/home/me/keys.env"}` answers 201:
+
+```json
+{"name":"helper","version":"18dd2c7c4e52362f","file":"/home/me/.agents/agents/helper/setup.json",
+ "own":{"identity":"builder","description":"Answers questions about the shop","skills":["brand"],"servers":["shop"],"off":{"servers":["docs"]},"model":"sonnet","copies":{"allowed":true,"max":2},"env_file":"/home/me/keys.env"},
+ "text":{"identity":"You build small things.","own":null,"rules":null},
+ "effective":{"skills":[{"name":"tdd","about":"Test first","from":"identity"},{"name":"brand","about":"The brand voice","from":"agent"}],
+  "servers":[{"name":"shop","about":"The shop","from":"agent"}],"connections":[],"browser":[],"hooks":[],
+  "permissions":{"allow":[{"rule":"Bash(ls:*)","from":"identity"}],"ask":[],"deny":[{"rule":"Bash(sudo rm:*)","from":"base"}]},
+  "settings":[],"keys":[],"memory":"own"},
+ "agents":[]}
+```
+
+`GET /v1/panel/standing` then answers
+`{"agents":[{"name":"helper","identity":"builder","description":"Answers questions about the shop","state":"stopped","live":false,"model":"sonnet","effort":null,"boss":null,"copies":{"allowed":true,"max":2},"counts":{"skills":2,"connections":0},"changed":false,"setup":"file","editable":true},{"name":"chat","identity":"","description":"","state":"idle","live":true,"model":"sonnet","effort":null,"boss":"root","copies":{"allowed":false},"counts":{"skills":0,"connections":0},"changed":false,"setup":"shared","editable":false,"note":"runs on the shared setup: it cannot be changed here yet"}]}`.
+`PATCH /v1/panel/standing/helper` with `{"version":"18dd2c7c4e52362f","set":{"skills":["nope"]}}` answers 422
+`{"type":"about:blank","title":"Can't do that","status":422,"detail":"helper would not start: skill nope","field":"skills"}`, and with
+`{"version":"18dd2c7c4e52362f","set":{"effort":"high"},"text":{"rules":"Answer in two lines."}}` it answers 200: the form above with
+`"effort":"high"` added at the end of `own`, `"text":{..., "rules":"Answer in two lines."}`, a new `version` and `"counts_at":"next start"`.
+
+**Copies.** For a standing agent with a file, `copies.allowed` decides: its boss (and root, and the owner) may start `<name>-c<k>`
+(`POST /v1/agentnet/spawn {copy_of: "<name>", job, goal}`) up to `max` at a time (left out: 1). Off: 403
+`"copy_of: helper allows no copies (copies.allowed in /home/me/.agents/agents/helper/setup.json)"`. At the limit: 409
+`"copy_of: helper has 1 copies running, its limit is 1 (copies.max in ...)"`. A copy starts from the agent's file and env file, with its
+model and effort, but without its channel, and ends with its work. Job agents: as before.
+
+**Adopt.** `agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]` gives a standing agent that has a setup of its
+own (`env_def.def`, a `types/<type>/setup.json`) a file made from an identity. The identity is one that exists (`--identity`; the
+default is the agent's brain), or a new one made from `--text` (its id is `--identity`, else the agent's name; an id that exists is
+refused). A type made only for this agent (`types/<name>`) becomes the agent's own part, and its `rules.md` becomes
+`agents/<name>/rules.md`. Model, effort, context window, boss, work folder, channel and env file come from the agent's row. The
+command writes the files and sets `env_def.def` to the new file; it refuses when a row of the table "today / after" loses an entry
+or when a file exists already. `--dry-run` opens the database read only, writes nothing and prints the files and the table. The
+command never stops or starts the agent: the change counts at its next start. The old files stay. An agent on the shared setup is
+refused, and the refusal says what is missing. When the text came from the work folder's `CLAUDE.md`, the output says that file is
+now double: move it away before the next start, or the agent reads the text twice.
+
+**The move.** `agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]` turns a standing agent that has a setup of
+its own into one with a file. Its identity is `--identity` (it exists), or a new one made from `--text` (the id is `--identity`, else
+its name; an id that exists is refused). Its old setup becomes its own part; nothing it has today gets lost: skills, servers, keys,
+hooks, rights, memory folder, channel, account, model, boss, work folder. `--dry-run` writes nothing and prints the files and a table
+"today / after". Without it the command writes the files and points the row's `env_def.def` at the new file. It never stops or starts
+an agent: the change counts at its next start. The old files stay. An agent on the shared setup is refused with what is missing.
+
 ## Paging (tool answers)
 
 No MCP tool answer may flood an agent's context. The plugin asks the service for `compact=1`; the service then answers a page, newest first, with `total` (all matches, before the cursor) and `next_cursor` (null on the last page; pass it back as `cursor`). Without `compact` every route answers as before (whole snapshots, no paging), so scripts and the web app are unchanged: the web app reads `/v1/panel/*`, not these routes. Long text in a compact answer is cut and ends `…[+N chars]`.

@@ -2,7 +2,7 @@
 // $AGENTNET_HOME/agents/<name>/claude/ is the agent's CLAUDE_CONFIG_DIR: settings, trust, history and transcripts live there.
 // It is used only when usesOwnDir(agent) holds: the agent's account has a secret file AND claude/base/.complete exists (the import
 // filled the base). Otherwise everything stays on ~/.claude as before, so an account alone never moves agents onto an empty base.
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, chmodSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, chmodSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
@@ -14,6 +14,7 @@ import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, type Name
 import { preAnswerProject } from "./claude-trust";
 import { claudeHome } from "./feed";
 import { showThinking, THINKING_KEY } from "./thinking";
+import { agentTextOf } from "./standing";
 
 export const baseDir = () => join(ROOT, "claude", "base");
 export const agentConfigDir = (name: string) => join(ROOT, "agents", name, "claude");
@@ -165,6 +166,8 @@ function lastGood(name: string): Built | null {
   writeJson(join(last.dir, "settings.json"), readJson(goodSettings(name)), last.dir); return last;
 }
 export const builtOf = (name: string): Built | null => { const b = readJson(builtFile(name)) as unknown as Built; return b.dir ? b : null; };
+/** When the folder of `name` was last built (its last start), epoch ms; null before its first. */
+export const builtAt = (name: string): number | null => { try { return statSync(builtFile(name)).mtimeMs; } catch { return null; } };
 /** Build the folder of agent `name` from its setup. A setup that is broken or names something that is not there: a first start is refused
  *  and nothing is made; a restart (`again`) runs on the last good folder and says why in `missing`. A bad edit stops no running agent. */
 export function buildEnv(name: string, o: { def: string; project: string; /** where it starts; without one, the project */ work?: string;  vars: Record<string, string | undefined>; addSkills?: string[]; addServers?: string[]; again?: boolean }): Built & { missing: string[]; token: { env: string; file: string } | null } {
@@ -187,7 +190,8 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   mkdirSync(join(dir, "skills"));
   const copy = (from: string, to: string) => cpSync(realPath(from), to, { recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE });
   for (const [n, from] of Object.entries(r.skills)) copy(from, join(dir, "skills", n));
-  writeFileSync(join(dir, "CLAUDE.md"), head + r.rules.map((f) => readFileSync(f, "utf8")).join("\n\n") + browserText(d), { mode: 0o600 });
+  const texts = r.rules.map((f) => readFileSync(f, "utf8")), who = agentTextOf(d); if (who) texts.splice(d.common ? 1 : 0, 0, who); // a standing agent: its identity's text after the base rules (standing.ts)
+  writeFileSync(join(dir, "CLAUDE.md"), head + texts.join("\n\n") + browserText(d), { mode: 0o600 });
   const settings = {
     $comment: note, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, relative(root, dir), root)])] },

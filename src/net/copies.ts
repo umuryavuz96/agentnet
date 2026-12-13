@@ -3,7 +3,10 @@
 // spawn rule: whoever may manage the original (root, or the lead it reports to) may start a copy, and maySpawn still checks the type.
 // Isolation only on conflict: a copy that edits code in a repo where another member of its family (the original or a copy) edits code
 // gets `git worktree add <repo>-wt-<copy> -b work/G<m>`; otherwise it shares the checkout. owned.ts removes the worktree after retire.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { isAgentFile, startFields } from "./agentEnv";
+import type { EnvDef } from "./agentStart";
+import { get } from "./store";
 import { db } from "../core/db";
 import { loadBrain } from "./brains";
 import { hierarchyConfig, memberFacts } from "./hierarchy";
@@ -31,15 +34,16 @@ export function copyName(orig: string): string {
   return n;
 }
 
-export interface CopyPlan { orig: AgentRow; type: string | null }
+export interface CopyPlan { orig: AgentRow; type: string | null; /** a standing agent with a file: the copy starts from that file, without the channel */ env?: EnvDef }
 /** Turn a spawn body with `copy_of` into the copy's body (in place): name, boss, brain, soul, lead fields, not standing.
  *  Answers the original and its type for maySpawn, or the refusal. The launcher's second pass (name given) keeps that name. */
-export function applyCopy(a: AgentRow, b: Record<string, unknown>): CopyPlan | { status: 403 | 404; error: string } {
+export function applyCopy(a: AgentRow, b: Record<string, unknown>): CopyPlan | { status: 403 | 404 | 409; error: string } {
   const asked = typeof b.copy_of === "string" ? originName(b.copy_of.trim()) : "";
   const orig = asked ? db().query("SELECT * FROM agents WHERE name = ? AND archived_at IS NULL").get(asked) as AgentRow | null : null;
   if (!orig) return { status: 404, error: `copy_of: no live agent ${asked}` };
   const src = orig.copy_of ? db().query("SELECT * FROM agents WHERE id = ?").get(orig.copy_of) as AgentRow | null ?? orig : orig; // a copy of a copy is a copy of the original
   if (!mayManage(a, src)) return { status: 403, error: `copy_of: only the caller that may spawn ${src.name} (root, or the lead it reports to) starts a copy of it` };
+  const fromFile = fileCopies(src); if (fromFile && "error" in fromFile) return fromFile;
   const h = hierarchyConfig();
   if (typeof b.name !== "string" || !b.name.startsWith(`${src.name}-c`)) b.name = copyName(src.name);
   if (h.copies?.same_boss !== false) b.boss = src.boss ?? undefined;
@@ -51,7 +55,18 @@ export function applyCopy(a: AgentRow, b: Record<string, unknown>): CopyPlan | {
   if (src.lead) { b.lead = true; b.product = src.product ?? undefined; b.lead_type = src.lead_type ?? undefined; }
   b.standing = false; // a copy ends when its work closes
   b.copy_of = src.name;
-  return { orig: src, type };
+  if (fromFile) { const f = startFields(fromFile.env.def) ?? {}; if (f.model) b.model = f.model; if (f.effort) b.effort = f.effort; }
+  return { orig: src, type, ...(fromFile ? { env: fromFile.env } : {}) };
+}
+/** A standing agent with a file: its `copies` setting decides, for every caller (root and the owner too). Null for any other agent. */
+function fileCopies(src: AgentRow): { env: EnvDef } | { status: 403 | 409; error: string } | null {
+  let e: Partial<EnvDef> = {}; try { e = JSON.parse(src.env_def ?? "{}") as Partial<EnvDef>; } catch { return null; }
+  if (!e.def || !isAgentFile(e.def)) return null;
+  let c: { allowed?: unknown; max?: unknown } = {}; try { c = (JSON.parse(readFileSync(e.def, "utf8")) as { copies?: typeof c }).copies ?? {}; } catch { /* no file: no copies */ }
+  if (c.allowed !== true) return { status: 403, error: `copy_of: ${src.name} allows no copies (copies.allowed in ${e.def})` };
+  const max = typeof c.max === "number" ? c.max : 1, live = (db().query("SELECT id FROM agents WHERE copy_of = ? AND archived_at IS NULL").all(src.id) as { id: string }[]).filter((r) => !["gone", "failed"].includes(get(r.id)?.life ?? "starting"));
+  if (live.length >= max) return { status: 409, error: `copy_of: ${src.name} has ${live.length} copies running, its limit is ${max} (copies.max in ${e.def})` };
+  return { env: { def: e.def, ...(e.env_file ? { env_file: e.env_file } : {}) } };
 }
 
 /** The main checkout of the repo `p` is in (a linked worktree's main checkout, else its top level), or null. */

@@ -1142,11 +1142,98 @@ paths:
         "200":
           description: OK
   /v1/panel/standing:
-    post:
-      summary: panel standing
+    get:
+      summary: "panel standing agents made from an identity, kept also when they do not run (docs/api.md, Standing agents and identities); owner only"
       responses:
         "200":
-          description: OK
+          description: "{agents: [{name, identity, label?, description, state, live, model, effort, boss, copies, counts: {skills, connections}, error?, changed, setup: file|shared|type, editable, note?}]}; only setup file is editable"
+        "403":
+          description: An agent token
+    post:
+      summary: "panel {name, identity, description, ...fields} makes the files of a standing agent; {agent or team, on} is the standing switch; owner only"
+      responses:
+        "200":
+          description: "The switch: {agent or team, standing}"
+        "201":
+          description: "The made agent: {name, version, file, own, text, effective, agents}"
+        "409":
+          description: The name has a file already
+        "422":
+          description: A bad field or an unknown identity
+  /v1/panel/standing/{name}:
+    get:
+      summary: "panel one standing agent: its file, its texts and what it gets with the source of each (base, identity, agent); key names only, never a value; owner only"
+      responses:
+        "200":
+          description: "{name, version, file, own, text: {identity, own, rules}, effective, agents}"
+        "404":
+          description: No such standing agent
+    patch:
+      summary: "panel change the file and texts of a standing agent: {version, set, text?}; checked as a start checks it before it is written; owner only"
+      responses:
+        "200":
+          description: "The new form and counts_at: next start"
+        "404":
+          description: No such standing agent
+        "409":
+          description: A file changed after the version was read; nothing is written
+        "422":
+          description: The change would not start (the plain reason); nothing is written
+    delete:
+      summary: "panel remove a standing agent that does not run: its folder moves to agents/.removed; owner only"
+      responses:
+        "200":
+          description: "{removed, moved_to}"
+        "404":
+          description: No such standing agent
+        "409":
+          description: It runs
+  /v1/panel/standing/{name}/start:
+    post:
+      summary: "panel start a standing agent from its file through the launcher of a spawn: {job?, goal?, goal_id?}; owner only"
+      responses:
+        "200":
+          description: "{started, name, output}"
+        "409":
+          description: It runs already
+        "422":
+          description: It cannot start (the plain reason)
+        "502":
+          description: The launcher failed
+  /v1/panel/identities/{id}/setup:
+    get:
+      summary: "panel one identity: its setup.json, its text and rules, what an agent of it gets, and its standing agents; owner only"
+      responses:
+        "200":
+          description: "{id, version, file, own, text: {identity, own, rules}, effective, agents}"
+        "404":
+          description: No such identity
+    patch:
+      summary: "panel change an identity's setup.json and texts: {version, set, text?}; checked as a start checks it before it is written; a new text is a new version of its brain file (version + 1, a changelog line, a commit of that file only); owner only"
+      responses:
+        "200":
+          description: "The new form and counts_at: next start; committed (true or false) when the identity text was written"
+        "404":
+          description: No such identity
+        "409":
+          description: A file changed after the version was read; nothing is written
+        "422":
+          description: The change would not start (the plain reason); nothing is written
+  /v1/panel/base/setup:
+    get:
+      summary: "panel the base, what every agent gets: its setup.json, its rules, the standing agents and identities it counts for; owner only"
+      responses:
+        "200":
+          description: "{id: base, version, file, own, text: {identity, own, rules}, effective, agents, identities}"
+    patch:
+      summary: "panel change the base: {version, set: {skills, settings, permissions, default}, text?: {rules}}; a deny rule or a hook is not taken away here; every identity and standing agent must still start; owner only"
+      responses:
+        "200":
+          description: "The new form and counts_at: next start"
+        "409":
+          description: The base changed after the version was read; nothing is written
+        "422":
+          description: "A deny rule or a hook taken away (the reason names the file), another field, or an identity or standing agent that would not start (each by name); nothing is written"
   /v1/panel/teams:
     get:
       summary: panel teams
@@ -1980,7 +2067,7 @@ paths:
           description: OK
   /v1/panel/library:
     get:
-      summary: panel library, the account's skills (frontmatter only) and its stored prompts with their fields
+      summary: "panel library, the account's skills (frontmatter only), its stored prompts with their fields, and in setup what a setup can add: skills, servers, connections, browser services, permissions, each with one plain line"
       responses:
         "200":
           description: OK

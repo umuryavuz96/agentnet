@@ -14,7 +14,9 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/lines((?:\/[a-z0-9-]+(?:\/[a-z0-9-]+\/[a-z]+|\/[a-z]+)?)?)$/, (m) => "/api/v1/agentnet-panel/lines" + m[1]],
   [/^\/v1\/panel\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|link-sites|avatar|hooks-live|terminal|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/, (m) => A + m[1]],
   [/^\/v1\/panel\/(agents\/[a-z0-9-]+\/(?:score|tasks|message|open|close|schedules|stop|resume|despawn|run-schedule|prompt|send-now|cancel|feed|image|file|ref|history|mcp|loaded|permission|answer|reload|restart|desired))$/, (m) => A + m[1]],
-  [/^\/v1\/panel\/standing$/, () => "/api/v1/agentnet-panel/standing"],
+  [/^\/v1\/panel\/standing((?:\/[a-z0-9][a-z0-9-]{0,39}(?:\/start)?)?)$/, (m) => "/api/v1/agentnet-panel/standing" + m[1]], // standing agents made from an identity (standing.ts)
+  [/^\/v1\/panel\/identities\/([a-z0-9][a-z0-9-]{0,39})\/setup$/, (m) => `/api/v1/agentnet-panel/identities/${m[1]}/setup`],
+  [/^\/v1\/panel\/base\/setup$/, () => "/api/v1/agentnet-panel/base/setup"], // the base: what every agent gets (standing.ts)
   [/^\/v1\/panel\/teams((?:\/[a-z0-9-]+(?:\/(?:archive|members|messages|tasks(?:\/\d+\/(?:start|done|claim))?))?)?)$/, (m) => "/api/v1/agentnet-panel/teams" + m[1]],
   [/^\/v1\/panel\/reviews((?:\/\d+(?:\/(?:verdict|summary|skip|reject|post|undo|finding(?:\/[^/]{1,60}(?:\/comment)?)?))?)?)$/, (m) => "/api/v1/agentnet-panel/reviews" + m[1]],
   [/^\/v1\/panel\/schedules((?:\/preview|\/\d{1,15}(?:\/(?:pause|resume|run))?)?)$/, (m) => "/api/v1/agentnet-panel/schedules" + m[1]],
@@ -78,7 +80,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/lines", "/v1/panel/lines/proposals", "/v1/panel/lines/proposals/{id}/{op}", "/v1/panel/lines/{line}", "/v1/panel/lines/{line}/{op}",
   ...["snapshot", "stream", "watch", "usage", "scores", "discipline", "metrics", "link", "link-sites", "avatar", "hooks-live"].map((x) => `/v1/panel/${x}`), "/v1/panel/windows/close-all", "/v1/panel/terminal", "/v1/panel/commits/{sha}", "/v1/panel/work-commits/{ref}",
   ...["score", "tasks", "message", "open", "close", "schedules", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "feed", "image", "file", "ref", "history", "mcp", "loaded", "permission", "answer", "reload", "restart", "desired"].map((x) => `/v1/panel/agents/{name}/${x}`),
-  "/v1/panel/teams", "/v1/panel/teams/{id}", "/v1/panel/standing",
+  "/v1/panel/teams", "/v1/panel/teams/{id}", "/v1/panel/standing", "/v1/panel/standing/{name}", "/v1/panel/standing/{name}/start", "/v1/panel/identities/{id}/setup", "/v1/panel/base/setup",
   ...["archive", "members", "messages", "tasks"].map((x) => `/v1/panel/teams/${"{id}"}/${x}`),
   "/v1/panel/teams/{id}/tasks/{tid}/{op}",
   "/v1/panel/checks", "/v1/panel/checks/{id}/resolve", "/v1/panel/goals", "/v1/panel/goals/usage", "/v1/panel/goals/{id}/missing", "/v1/panel/goals/{id}/heart", "/v1/panel/items/{id}/mark",

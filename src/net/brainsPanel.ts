@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Hono } from "hono";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
-import { brainsDir, listBrains, userBrainFile } from "./brains";
+import { brainsDir, commitBrainFile, listBrains, userBrainFile } from "./brains";
 import { acceptBrains, hasLocationBrain, scanConnected } from "./workspaceBrains";
 import { addLocationBrain, removeLocationBrain } from "./locations";
 import { audit } from "../core/logger";
@@ -55,12 +55,7 @@ export function writeBrain(name: string, description: string, text: string, from
   const fm = ["---", `name: ${name}`, `description: ${q(desc)}`, "version: 1", "changelog:",
     `  - {v: 1, date: ${today}, msg: null, change: ${q(`imported from ${from}`)}}`, "reads: []", "skills: []", "---"].join("\n");
   try { writeFileSync(file, `${fm}\n${body}\n`, { flag: "wx" }); } catch { return { error: `a brain or note named ${name} already exists`, status: 409 }; }
-  let committed = false;
-  if (existsSync(join(dir, ".git"))) {
-    const git = (...a: string[]) => Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
-    committed = git("add", "--", `${name}.md`) && git("commit", "-q", "-m", `brain(${name}): v1 imported from ${from} (agentnet Brains page)`, "--", `${name}.md`);
-  }
-  return { name, file, committed };
+  return { name, file, committed: commitBrainFile(file, `brain(${name}): v1 imported from ${from} (agentnet Brains page)`) };
 }
 
 /** What a repo scan offers: the proposals (with their text) and whether the repo's location list holds the name already. Reads only. */

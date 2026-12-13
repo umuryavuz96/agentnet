@@ -52,6 +52,11 @@ describe("resolveDef", () => {
     expect(r.rules).toEqual([m.rules]); expect(r.hooks).toEqual({ PreToolUse: [hook(`python3 ${m.guard}`)] }); expect(r.hookFiles).toEqual([m.guard]); expect(r.settings).toEqual({ autoMode: { on: 1 } });
     expect(r.permissions).toEqual({ defaultMode: "auto", allow: ["Read"], deny: ["Bash(sudo rm:*)"] });
   });
+  test("a server entry reaches Claude Code without the fields that are only for agentnet's pages", () => {
+    const m = machine();
+    put(join(m.lib, "servers.json"), { shop: { command: "s", args: ["--x"], keys: [], label: "Shop", about: "buys", scopes: ["read"], clientHelp: "see docs", browser: "main", auth: { kind: "oauth" } } });
+    expect(resolveDef(m.def("servers: [shop]"), m.where).mcpServers).toEqual({ shop: { command: "s", args: ["--x"] } });
+  });
   test("each named thing that is not there is named, all at once", () => {
     const m = machine(); rmSync(m.guard); rmSync(m.rules); const r = resolveDef(m.def("skills: [tdd, nope]\nservers: [ghost, keyed, careless]\nplugins: [none]\nkeys: [NO_SUCH]\nhooks: { Stop: [{ hooks: [{ type: command, command: 'python3 /no/hook.py' }] }] }"), { ...m.where, vars: {} });
     expect(r.missing).toEqual(["skill nope", "plugin none", "server ghost", "key NO_SUCH", "key SHOP_KEY", "key OTHER (not in the keys of the server careless)", `rule file ${m.rules}`, `hook file ${m.guard}`, "hook file /no/hook.py"]);
