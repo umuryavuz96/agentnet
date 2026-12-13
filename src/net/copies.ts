@@ -4,6 +4,7 @@
 // Isolation only on conflict: a copy that edits code in a repo where another member of its family (the original or a copy) edits code
 // gets `git worktree add <repo>-wt-<copy> -b work/G<m>`; otherwise it shares the checkout. owned.ts removes the worktree after retire.
 import { existsSync, readFileSync } from "node:fs";
+import { typeOf } from "./agentName";
 import { isAgentFile, startFields } from "./agentEnv";
 import type { EnvDef } from "./agentStart";
 import { get } from "./store";
@@ -20,7 +21,7 @@ const originName = (copyOf: string) => copyOf.split("#")[0]!;
 /** The line an agent belongs to: a copy keeps its original's line. */
 export const lineName = (a: { name: string; copy_of?: string | null }) => (a.copy_of ? originName(a.copy_of) : a.name);
 /** The hierarchy type of a row: its lead_type, else the brain id `<type>@v<n>` of its soul. */
-export const typeOf = (a: { lead_type?: string | null; soul?: string | null }) => a.lead_type || (a.soul ?? "").split("@")[0] || null;
+export { typeOf } from "./agentName"; // moved to agentName.ts: agentHome.ts needs it and must not import this module (an import cycle through finish.ts crashed the boot)
 /** Does row `a` edit code? Its own edits_code when the spawn said so, else its type's `builds` in hierarchy.json. */
 export function editsCode(a: { edits_code?: number | null; lead_type?: string | null; soul?: string | null }): boolean {
   if (a.edits_code === 0 || a.edits_code === 1) return a.edits_code === 1;
