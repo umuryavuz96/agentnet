@@ -120,6 +120,20 @@ export function browserService(id: string): { label: string; url: string | null;
   return isObj(e) ? { label: typeof e.label === "string" ? e.label : id, url: isWeb(e.url) ? e.url : null, browser: browserOf(e.browser) } : null;
 }
 
+/** A server entry of the library is that service: its web address is the service's address. */
+export function isServerOf(name: string, url: string): boolean {
+  const e = Object.hasOwn(library(), name) ? library()[name] : null;
+  return isObj(e) && isWeb(e.url) && sameAddress(e.url) === sameAddress(url);
+}
+/** The service of the connect window that a server entry of the library is: the own service of that name at its address, else a
+ *  service of the list at its address (matched by the address, never by the name alone). Null when the entry has no web address or none is there. */
+export function serviceOfServer(name: string): { id: string; label: string } | null {
+  const e = Object.hasOwn(library(), name) ? library()[name] : null;
+  if (!isObj(e) || !isWeb(e.url)) return null;
+  const at = panelServices().filter((s) => s.url && sameAddress(s.url) === sameAddress(e.url as string)), s = at.find((x) => x.id === name) ?? at[0];
+  return s ? { id: s.id, label: s.label } : null;
+}
+
 export function getConnection(name: string): Connection | null {
   const c = CONNECTION_NAME.test(name) ? readJson(join(folder(name), "connection.json")) : null;
   return isObj(c) ? { ...(c as unknown as Connection), name } : null;

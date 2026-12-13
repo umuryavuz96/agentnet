@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The Connections page's sheet around ConnectFlow.vue: the header (the service's logo, the flow's title, the close button) and the frame.
-// It stays open, hidden, while a sign-in in a box shows its own large sheet, so the flow keeps its state.
+// `connected` and the slot `done` pass through to the flow (NeedConnect.vue uses them). It stays open, hidden, while a sign-in in a box shows its own large sheet, so the flow keeps its state.
 import { computed, ref } from "vue";
 import "./kit.css";
 import Icon from "../../ui/Icon.vue";
@@ -12,7 +12,7 @@ import type { Intent } from "./connections";
 import { conn } from "./connectionsStore";
 
 const p = defineProps<{ open: boolean; intent?: Intent | null }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; connected: [string] }>();
 const title = ref(""), big = ref(false);
 /** The service whose logo the header shows: the one that the intent names. Another site, or a typed one, shows a globe. */
 const service = computed(() => {
@@ -30,7 +30,7 @@ const service = computed(() => {
       <h2 class="an-k-title">{{ title }}</h2>
       <button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="16" /></button>
     </header>
-    <ConnectFlow :active="open" :intent="intent ?? null" @close="emit('close')" @title="title = $event" @big="big = $event" />
+    <ConnectFlow :active="open" :intent="intent ?? null" @close="emit('close')" @title="title = $event" @big="big = $event" @connected="emit('connected', $event)"><template #done><slot name="done" /></template></ConnectFlow>
   </Sheet>
 </template>
 

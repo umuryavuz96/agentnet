@@ -3,7 +3,8 @@
 // page, the discovery window). The host gives the size; the steps fill it, or take the height that they need when the host has none.
 // In: `intent` (which service and why), `active` (the host shows it: each time it turns on, the steps start again from the intent).
 // Out: `close` (Cancel, Close or Done), `title` (for the host's header), `connected` (the service id, once the connection is made),
-// `big` (a sign-in in a box shows its own large sheet: the host hides meanwhile and keeps this mounted).
+// `big` (a sign-in in a box shows its own large sheet: the host hides meanwhile and keeps this mounted). Slot `done`: the host's words under
+// the done step (NeedConnect.vue: what the agent gets).
 // A service can give tools (an API sign-in on its own page), a browser (a window on the
 // computer where agentnet runs, docs/api.md "Sign-in window"), or both with one sign-in. A next account of a service gets a name, a purpose
 // line and a browser of its own. Another site needs only its address. One size for every step, so nothing jumps. How a sign-in ended
@@ -327,6 +328,7 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
           <div class="mid">
             <template v-if="row && status"><span class="stc" :class="status.tone">{{ status.word }}</span><p class="big">{{ toolsText(row) }}</p><p v-if="row.reason || row.unproven">{{ status.note }}</p></template>
             <p v-if="err" class="say bad" role="alert">{{ err }}</p>
+            <slot name="done" />
           </div>
           <div class="act">
             <AnButton v-if="row && noneReads(row) && (service?.auth === 'none' || service?.auth === 'key')" :disabled="busy" @click="allowAll">Allow all its tools</AnButton>

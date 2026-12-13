@@ -130,7 +130,13 @@ export interface ChannelView { id: string; server: string; state: "ok" | "down" 
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
 /** Something only a person can do for the agent (needs.ts). `what`: the account, the server or the connection; `action`: what to do, in a sentence; `button`: where
  *  it is done: save a token for the account `what`, the agent's own terminal, or the Connections page; null = only the sentence. `by`: a check said it, or a turn that failed. */
-export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | null; at: number; by: "check" | "turn" }
+/** A server need that the connect window can do (needs.ts connectOf): the window's service, its label, and the agent type whose direct entry the connection takes the place of. */
+export interface NeedConnect { service: string; label: string; type: string }
+export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
+const connectOf = (x: unknown): { connect?: NeedConnect } => {
+  const c = x && typeof x === "object" ? x as Record<string, unknown> : null;
+  return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type } } : {};
+};
 export interface Snapshot {
   id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
   /** Where it runs (paneOf.ts): from the agents row; absent on folds from before it existed (originOf reads the roles). */ origin?: AgentOrigin;
@@ -287,7 +293,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "OwnerReleased": n.ownerHoldAt = null; break;
     case "NeedChanged": {
       const rest = (s.needs ?? []).filter((x) => x.kind !== d.kind || x.what !== d.what), action = str(d.action);
-      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
+      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], ...connectOf(d.connect), at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
     }
     case "WindowChanged": n.window = { open: d.open === true }; break;
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;

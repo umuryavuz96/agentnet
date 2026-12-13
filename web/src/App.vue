@@ -18,6 +18,7 @@ import { loadWorks } from "./works/store";
 import { pageOn } from "./pageGates";
 import { useAgentnet, useUsage, usage } from "./net";
 import PairSheet from "./next/pagekit/PairSheet.vue";
+import NeedConnect from "./next/pagekit/NeedConnect.vue";
 import Usage from "./pages/Usage.vue";
 import Scores from "./pages/Scores.vue";
 import Trails from "./pages/Trails.vue";
@@ -168,6 +169,7 @@ useOldDesktop({ page: () => page.value, folded: () => folded.value, canFold: () 
       <button type="button" :class="{ on: menu || MORE.includes(page) }" :aria-expanded="menu" @click="menu = !menu"><Icon name="ellipsis" :size="20" /><span>More</span></button>
     </nav>
     <PairSheet />
+    <NeedConnect />
     <CommandPalette v-if="!em.embed" :open="palette" :nav="NAV" @close="palette = false" />
     <Toast />
   </div>

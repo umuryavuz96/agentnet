@@ -99,3 +99,23 @@ test("what a process needed goes with the process", () => {
   const a = agent(); prepareEnv(row(a.id), project); a.up(); n.serversSaid(a.id, { servers: [{ name: "docs", scope: "user", state: "needs-auth" }] }); expect(rows(a.id)).toEqual(["mcp-sign-in docs"]);
   emit({ agent: a.id, type: "AgentGone", data: { reason: "end" }, source: "service" }); expect(rows(a.id)).toEqual([]);
 });
+
+test("AGENT-1139: a server that wants a sign-in and that the connect window can do names that service, matched by its address", async () => {
+  const cat = await import("../src/net/catalog/catalog"), folder = mkdtempSync(join(tmpdir(), "an-needs-cat-"));
+  const card = (id: string, url: string, label: string) => ({ id, label, about: `About ${id}`, category: "design", maker: "maker.example", url, auth: "oauth", words: [] });
+  put(join(folder, "services.json"), { version: 1, updated: "2026-12-12", categories: [{ id: "design", label: "Design" }], servers: [card("sketch", "https://Draw.example/mcp/", "Sketch")] });
+  put(join(t, "agents", "library", "servers.json"), {
+    docs: { command: "d" }, mail: { type: "http", url: "https://mail.example/mcp", label: "Mail" },
+    draw: { type: "http", url: "https://draw.example/mcp", headers: { A: "${X_ONE}${X_TWO}" }, keys: ["X_ONE", "X_TWO"] }, // no own service: only the catalog has it
+    other: { type: "http", url: "https://other.example/mcp", headers: { A: "${X_ONE}${X_TWO}" }, keys: ["X_ONE", "X_TWO"] }, // nobody has it
+  });
+  process.env.AGENTNET_CATALOG_URL = `file://${folder}`; cat.useCatalogNet({ get: async () => { throw new Error("no network in this test"); }, rule: () => null, base: () => null }); cat._resetCatalog();
+  try {
+    await cat.readCatalog("services", true);
+    const a = agent({ servers: ["docs", "mail", "draw", "other"], keys: ["X_ONE", "X_TWO"] }); prepareEnv(row(a.id), project, { vars: { X_ONE: "1", X_TWO: "2" } }); a.up();
+    n.serversSaid(a.id, { servers: ["docs", "mail", "draw", "other"].map((name) => ({ name, scope: "user", state: "needs-auth" })) }); flush();
+    const by = Object.fromEntries((get(a.id)!.needs ?? []).map((x) => [x.what, x.connect ?? null]));
+    expect(by).toEqual({ docs: null, mail: { service: "mail", label: "Mail", type: a.name }, draw: { service: "sketch", label: "Sketch", type: a.name }, other: null });
+    expect(get(a.id)!.needs!.find((x) => x.what === "docs")!.button).toBe("open-terminal");
+  } finally { delete process.env.AGENTNET_CATALOG_URL; cat._resetCatalog(); }
+});

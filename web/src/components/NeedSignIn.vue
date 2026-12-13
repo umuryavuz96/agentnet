@@ -12,6 +12,7 @@ import { director, openTerminal } from "../next/agents/actions";
 import { toHash } from "../router";
 import { api, toast } from "../ui/api";
 import { conn } from "../next/pagekit/connectionsStore";
+import { askConnect, connectText, given } from "../next/pagekit/needConnect";
 
 /** The app's own router: "#/next/<page>" is the old preview's address and shows Home. */
 const toConnections = () => { location.hash = toHash({ page: "connections", query: {} }); };
@@ -22,7 +23,9 @@ const names = computed(() => holdersOf(props.need));
 const whole = computed(() => !props.compact || names.value.length < 2 || names.value[0] === props.agent);
 const also = computed(() => (whole.value ? alsoLine(names.value, props.agent) : ""));
 const title = computed(() => needTitle(props.need, props.agent));
-const saved = computed(() => tokenSaved(props.need));
+const saved = computed(() => tokenSaved(props.need) || given(props.need));
+/** A server need that the connect window can do: its button opens that window here (needConnect.ts). */
+const connects = computed(() => props.need.button === "connect" && !!props.need.connect);
 const field = ref<HTMLInputElement | null>(null);
 const { err, saving, save } = useTokenSave(field, () => props.need.what, () => { savedAt[props.need.what] = Date.now(); });
 const token = computed(() => props.need.button === "save-token" && !saved.value);
@@ -54,7 +57,7 @@ onMounted(focusField);
   <section class="nsi" :class="{ compact }" :aria-label="`${agent} needs you: ${title}`" :data-need="need.kind">
     <p class="nt"><Icon name="key-round" :size="compact ? 13 : 15" class="nk" /><b>{{ title }}</b></p>
     <template v-if="whole">
-      <p v-if="saved" class="nx">The token is saved. {{ live ? "Start the agent again to use it." : "The next start of the agent uses it." }}</p>
+      <p v-if="saved" class="nx">{{ connects ? `${need.connect!.label} is connected.` : "The token is saved." }} {{ live ? "Start the agent again to use it." : "The next start of the agent uses it." }}</p>
       <p v-else-if="ask" class="nx">{{ need.why }}</p>
       <p v-else class="nx">{{ need.why }} <template v-for="(p, i) in actionParts(need.action)" :key="i"><code v-if="p.code">{{ p.text }}</code><template v-else>{{ p.text }}</template></template></p>
       <p v-if="also" class="nx na" :title="names.join(', ')">{{ also }}</p>
@@ -68,7 +71,8 @@ onMounted(focusField);
       <button type="button" class="nb second" :disabled="!!answering" @click.stop="answer('no')">No</button>
     </div>
     <div v-else-if="need.button && (!saved || live)" class="nbs">
-      <button v-if="need.button === 'open-terminal'" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
+      <button v-if="need.button === 'open-terminal' || (need.button === 'connect' && !connects)" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
+      <button v-else-if="connects && !saved" type="button" class="nb first" @click.stop="askConnect(agent, need)">{{ connectText(need) }}</button>
       <button v-else-if="need.button === 'open-connections'" type="button" class="nb first" @click.stop="toConnections">Open Connections</button>
       <button v-else-if="saved" type="button" class="nb first" @click.stop="director.askRestart = agent">Restart…</button>
       <button v-else type="button" class="nb first" @click.stop="pickToken">Save token</button>

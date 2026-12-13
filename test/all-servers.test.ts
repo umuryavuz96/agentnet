@@ -207,6 +207,20 @@ test("a type that names the service directly and gets its connection too is mark
   expect(JSON.parse(readFileSync(setup("alpha"), "utf8"))).toEqual({ servers: ["py"], connections: { plain: "all" } });
 });
 
+test("AGENT-1139: move also takes out a direct entry of another name at the connection's address", async () => {
+  files["services.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "design", label: "Design" }], servers: [{ id: "sketch", label: "Sketch", about: "Draws", category: "design", maker: "sketch.example", url: "https://draw.example/mcp", auth: "oauth", words: [] }] });
+  put(join(t, "agents", "library", "servers.json"), { draw: { type: "http", url: "https://Draw.example/mcp/", headers: { A: "${X_ONE}${X_TWO}" }, keys: ["X_ONE", "X_TWO"] }, py: { command: "py" } });
+  await call("POST", "/v1/panel/catalog/services/refresh");
+  expect((await call("POST", P, { service: "sketch", name: "sketch", rights: "read" })).status).toBe(201);
+  put(setup("alpha"), { servers: ["draw", "py"] });
+  const who = await call("GET", "/v1/panel/who?connection=sketch");
+  expect(who.json.types.map((c: any) => [c.type, c.direct ?? false])).toEqual([["alpha", true]]);
+  const moved = await call("PUT", "/v1/panel/who/alpha", { version: who.json.types[0].version, connection: "sketch", tools: "read", move: true });
+  expect(moved.status).toBe(200);
+  expect(JSON.parse(readFileSync(setup("alpha"), "utf8"))).toEqual({ servers: ["py"], connections: { sketch: "read" } });
+  cat._resetCatalog(); // the next test reads its own list
+});
+
 test("an own entry that the public list has, by id or by address, takes the list's line, maker and logo; its address stays its own", async () => {
   const card = (id: string, url: string, more = {}) => ({ id, label: `${id[0]!.toUpperCase()}${id.slice(1)} Co`, about: `The ${id} service`, category: "design", maker: `${id}.example`, home: `https://${id}.example/docs`, url, auth: "oauth", words: ["work"], logo: false, color: "#112233", checked: "2026-12-12", ...more });
   files["services.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "design", label: "Design" }], servers: [card("shots", "https://mcp.shots.example/mcp"), card("plain", "https://other.example/mcp")] });

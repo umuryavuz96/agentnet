@@ -6,7 +6,8 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wr
 import { join } from "node:path";
 import { agentsDir, BROWSER_ITEM, readDef, typeDir } from "../agentEnv";
 import { programIds } from "../connections/programs";
-import { browserService, getConnection } from "../connections/store";
+import { browserService, getConnection, isServerOf, serviceFor } from "../connections/store";
+import type { Connection } from "../connections/types";
 import type { Grant, Rights } from "../connections/types";
 import { getBrowser } from "./store";
 import { BrowserError } from "./types";
@@ -39,12 +40,19 @@ function mustProgram(id: unknown): string {
   return id;
 }
 
+/** A server name under `servers` that is the connection's service: its id, or a library entry at the service's address (an own entry
+ *  that the catalog has under another id). */
+function directOf(c: Connection): (server: string) => boolean {
+  const url = serviceFor(c)?.url;
+  return (server) => server === c.service || (!!url && isServerOf(server, url));
+}
+
 function choiceOf(type: string, text: string, q: Query): TypeChoice {
   const d = readDef(fileOf(type)), out: TypeChoice = { type, version: versionOf(text) };
   if (q.connection) {
     out.tools = toolsOf(d.connections[q.connection]);
-    const service = getConnection(q.connection)?.service;
-    if (service && d.servers.includes(service)) out.direct = true;
+    const c = getConnection(q.connection);
+    if (c && d.servers.some(directOf(c))) out.direct = true;
   }
   if (q.server) out.server = d.servers.includes(q.server) ? "on" : "off";
   if (q.browser) out.browser = d.browser.some((x) => norm(x) === norm(q.browser!)) ? "on" : "off";
@@ -80,7 +88,7 @@ export function setWho(type: string, v: WhoChange): TypeChoice {
     if (v.move && v.tools === "off") throw new BrowserError("a move gives the connection: tools must be read or all", 422);
     const { [c.name]: _, ...rest } = d.connections;
     key = "connections"; value = v.tools === "off" ? rest : { ...d.connections, [c.name]: v.tools };
-    if (v.move) also = ["servers", d.servers.filter((s) => s !== c.service)]; // one write: never a start that sees both
+    if (v.move) { const direct = directOf(c); also = ["servers", d.servers.filter((s) => !direct(s))]; } // one write: never a start that sees both
   } else if (isServer) {
     const id = mustProgram(v.server);
     if (typeof v.on !== "boolean") throw new BrowserError("on must be true or false", 422);
