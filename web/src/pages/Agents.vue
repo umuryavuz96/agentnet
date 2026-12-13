@@ -134,7 +134,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
     <template #none="{ q: text }"><p>No identity matches "{{ text }}". Try a kind of work, such as "review" or "design".</p></template>
   </Discover>
   <div class="sx ap">
-    <div class="col">
+    <div class="col sx-page">
       <div class="sx-top">
         <h1>Agents</h1>
         <Seg :model-value="tab" :items="TABS" label="Agents or identities" @update:model-value="setTab" />
@@ -209,8 +209,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 <style scoped>
 /* the owner's page shape for Agents (like the Claude app's connectors): a centred column, not the full width */
 /* the same header place and size as Connections: a switch between the two pages moves nothing */
-.col{display:flex;flex-direction:column;gap:20px;flex:1;min-height:0;width:100%;max-width:960px;margin:0 auto;padding:8px 0 0}
-.col .sx-top{margin:0}
+.col{flex:1;min-height:0}
 .sub{margin:-16px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 .sum{min-width:0;font:var(--an-font-sx-k);font-weight:400;color:var(--an-muted);white-space:nowrap}
 .sum b{font-family:var(--an-mono);font-weight:600;color:var(--an-ink);font-variant-numeric:tabular-nums}
