@@ -1,5 +1,7 @@
 // agentnet HTTP API (/api/v1/agentnet/*): identity by per-agent token, the message outbox with a server-owned cursor,
 // the one hierarchy check, status posts, and root-only spawn/despawn. Mounted only with AGENTNET=1.
+import "./toolsets/builtin";
+import { callTool, changedToolsets, sentToolsets, toolsetsOf, toolsetsOn, ToolsetError } from "./toolsets/registry";
 import type { Hono, Context } from "hono";
 import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
@@ -125,7 +127,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -640,7 +642,9 @@ export function agentnetRoutes(api: Hono<Env>) {
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
-    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
+    const sets = toolsetsOn() ? { toolsets: toolsetsOf(a) } : {};
+    if (sets.toolsets) sentToolsets(a.id, sets.toolsets); // hello carries the sets now: a mark from before is spent
+    return c.json({ ...sets, agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
@@ -673,9 +677,18 @@ export function agentnetRoutes(api: Hono<Env>) {
     const own = ownerTake(a.name), endCommands = cutEndsCommands(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
     const names = nameMap(), out = msgs.map((m) => pub(m, names));
     const me = byName(a.name), leads = !!me && !isDirector(me) && isLead(me); // read now: an agent made lead mid-session gets its tools on this answer
-    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut, ...(endCommands ? { endCommands } : {}) }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
+    const changed = changedToolsets(a), sets = changed ? { toolsets: changed } : {}; // a setup change: the new sets on this answer (toolsets/registry.ts)
+    return c.json({ ...sets, messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut, ...(endCommands ? { endCommands } : {}) }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
   });
   // The session's MCP servers as the plugin reads them (after hello, a switch, or the panel asking).
+  // A call of a built-in tool set's tool (toolsets/registry.ts): the set and the grant are read again at this call.
+  r.post("/toolsets/call", async (c: Ctx) => {
+    const a = c.get("agent"), b = await body(c);
+    const tool = typeof b.tool === "string" ? b.tool : "", args = b.args && typeof b.args === "object" && !Array.isArray(b.args) ? b.args as Record<string, unknown> : {};
+    const token = (c.req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+    try { return c.json(await callTool({ id: a.id, name: a.name, token }, tool, args)); }
+    catch (e) { if (e instanceof ToolsetError) return problem(c, e.status, e.status === 403 ? "Forbidden" : "Not Found", e.message); throw e; }
+  });
   r.post("/mcp", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
     const loaded = readReport(b.loaded); if (loaded) { loadedSaid(a.name, loaded); serversSaid(a.id, loaded); flush(); } // what the session loaded comes in a post of its own (loaded.ts)
