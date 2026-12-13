@@ -26,7 +26,7 @@ function walk(d: string, out: string[] = []): string[] {
   }
   return out;
 }
-const FILES = ["src", "plugin", "web/src", "desktop/src"].flatMap((d) => walk(join(REPO, d))).map((p) => ({ rel: relative(REPO, p), text: readFileSync(p, "utf8") }));
+const FILES = ["src", "plugin", "web/src", "desktop/src"].flatMap((d) => walk(join(REPO, d))).filter((p) => !p.includes("/.claude-plugin/types/")) /* Claude Code writes these here, git does not have them */.map((p) => ({ rel: relative(REPO, p), text: readFileSync(p, "utf8") }));
 /** Files holding a line that matches `re`, as repo-relative paths. */
 const hits = (re: RegExp) => [...new Set(FILES.filter((f) => f.text.split("\n").some((l) => re.test(l))).map((f) => f.rel))].sort();
 
