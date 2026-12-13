@@ -1,7 +1,8 @@
 // AGENT-1113 job 7: a browser of the kind "box". Google Chrome in a closed container box; the owner signs in through the picture of its
 // screen inside agentnet; then an agent works in it, still signed in after sleep and after a restart of agentnet. Made-up sites only
 // (*.test on a local port). The box tests skip with one line where no container service runs (the public CI). The Playwright part also
-// needs PLAYWRIGHT_MCP: the cli.js of @playwright/mcp. BOX_COST=1 measures the delay from a key to the picture and the bytes of a minute.
+// needs PLAYWRIGHT_MCP: the cli.js of @playwright/mcp. BOX_TESTS=0 skips them all: a run that must not depend on how full this computer's
+// container machine is (scripts/sync-public.sh). BOX_COST=1 measures the delay from a key to the picture and the bytes of a minute.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -21,8 +22,8 @@ const { chromeLauncher } = await import("./chrome");
 const { buildApp, makeFetch } = await import("../../server");
 
 const docker = (...a: string[]) => { const p = Bun.spawnSync(["docker", ...a], { stdout: "pipe", stderr: "pipe" }); return { ok: p.exitCode === 0, out: p.stdout.toString().trim() }; };
-const READY = (await box.boxStatus()).ready, it = READY ? test : test.skip;
-if (!READY) console.log("box.test: no container service runs here; the box tests are skipped");
+const OFF = process.env.BOX_TESTS === "0", READY = !OFF && (await box.boxStatus()).ready, it = READY ? test : test.skip;
+if (!READY) console.log(`box.test: ${OFF ? "BOX_TESTS=0" : "no container service runs here"}; the box tests are skipped`);
 const PW = process.env.PLAYWRIGHT_MCP ?? "", pwIt = READY && PW && existsSync(PW) ? test : test.skip;
 if (READY && !(PW && existsSync(PW))) console.log("box.test: the Playwright part is skipped; set PLAYWRIGHT_MCP to the cli.js of @playwright/mcp to run it");
 const costIt = READY && process.env.BOX_COST ? test : test.skip;
