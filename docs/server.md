@@ -160,6 +160,7 @@ agentnet spawn my-bot --project ~/bots/my-bot --channel plugin:telegram@claude-p
 - `--channel server:<name>` uses an MCP server of the folder's `.mcp.json` as the channel. With `--mcp a,b` the agent loads only those servers: this works with a `server:` channel only.
 - `--env-file <file>` gives the agent variables. agentnet reads the file again at every start. A token or a state folder in it is ignored.
 - All other agents keep channel plugins off.
+- An agent with a file of its own (`agents/<name>/setup.json`) names its channel there. A restart, a wake and a start read the file again. If it names another channel than the agent has, agentnet checks it first (the checks of a new spawn). A refusal says the reason, stops nothing and keeps the old record. Else it writes the new channel to the agent and to its saved command line. A file without a channel changes nothing.
 - `--channel none` starts the same kind of agent with nothing to poll: its folder says who it is, it has no plan, it never sleeps, and agentnet brings it back after a crash or a restart. Another program types in its terminal, or its boss writes to it. It needs `--project` and takes no `--channel-state` or `--env-file`. Its terminal closes when Claude Code ends, so typed text never reaches a shell.
 
 agentnet looks at the channel every 15 seconds. `agentnet status`, `agentnet doctor` and the `channel` field of `GET /agents` show it:
