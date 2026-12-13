@@ -1,0 +1,212 @@
+import { describe, expect, test } from "bun:test";
+import { addRule, canEdit, libraryOf, addTo, changeCount, changes, connRowsOf, countsFor, draftOf, dropGrant, fromWord, nameProblem, removeFrom, removeRule, ruleRowsOf, rowsOf, setField, setGrant, setOn, stateWord, tabOfField, tabsOf, tokensWord, viewOf } from "./standing";
+
+const view = () => viewOf({
+  version: "v7",
+  own: { identity: "writer", description: "Writes the weekly notes", skills: ["proofread"], connections: { calendar: "read" }, model: "sonnet" },
+  text: { identity: "You write.", own: null, rules: "" },
+  effective: {
+    skills: [{ name: "search", about: "Find text", from: "base" }, { name: "outline", from: "identity" }, { name: "proofread", from: "agent" }],
+    servers: [], browser: ["mail.example"],
+    connections: [{ name: "drive", grant: "all", from: "identity" }, { name: "calendar", grant: "read", from: "agent" }],
+    permissions: { defaultMode: "default", allow: [{ rule: "Bash(ls:*)", from: "identity" }], ask: [], deny: [{ rule: "Bash(rm:*)", from: "base" }, { rule: "WebFetch", from: "identity" }] },
+    keys: [{ name: "NOTES_TOKEN", from: "identity", set: false }], hooks: [{ event: "Stop", run: "notify", from: "base" }], settings: [{ key: "theme", from: "base" }], memory: "own",
+  },
+  agents: ["notes-1"],
+});
+
+describe("reading an answer", () => {
+  test("a short answer still has every list", () => {
+    const v = viewOf({ version: 3 });
+    expect(v.version).toBe("3");
+    expect(v.effective.skills).toEqual([]);
+    expect(v.effective.permissions).toEqual({ mode: null, allow: [], ask: [], deny: [] });
+    expect(v.text).toEqual({ identity: "", own: null, rules: "" });
+    expect(v.effective.memory).toBe("own");
+  });
+  test("a name alone is an item of the identity", () => {
+    expect(view().effective.browser).toEqual([{ name: "mail.example", from: "identity" }]);
+  });
+  test("the server's item, rule, run and key fields", () => {
+    const v = view();
+    expect(v.effective.permissions.mode).toBe("default");
+    expect(v.effective.permissions.deny[0]).toEqual({ name: "Bash(rm:*)", from: "base" });
+    expect(v.effective.hooks).toEqual([{ event: "Stop", command: "notify", from: "base" }]);
+    expect(v.effective.keys).toEqual([{ name: "NOTES_TOKEN", from: "identity", set: false }]);
+    expect(viewOf({ effective: { browser: [{ item: "shop/mail", from: "agent" }] } }).effective.browser[0]!.name).toBe("shop/mail");
+  });
+  test("the library's setup lists", () => {
+    const l = libraryOf({ skills: [{ name: "account-skill" }], prompts: [], setup: { skills: [{ name: "tdd", about: "Test first" }], browser: [{ item: "mail", about: "Mail" }], permissions: [{ rule: "deny Bash(sudo rm:*)", about: "the base: every agent" }] } });
+    expect(l.skills).toEqual([{ name: "tdd", about: "Test first" }]);
+    expect(l.browser).toEqual([{ name: "mail", about: "Mail" }]);
+    expect(l.permissions[0]!.name).toBe("deny Bash(sudo rm:*)");
+    expect(l.servers).toEqual([]);
+  });
+});
+
+describe("words", () => {
+  test("where a part comes from, seen from the level", () => {
+    expect(fromWord("identity", "agent")).toBe("from its identity");
+    expect(fromWord("base", "agent")).toBe("from the base");
+    expect(fromWord("agent", "agent")).toBe("its own");
+    expect(fromWord("base", "base")).toBe("for every agent");
+  });
+  test("whom a change counts for", () => {
+    expect(countsFor("identity", ["a", "b"])).toContain("the 2 agents of this identity");
+    expect(countsFor("base", [])).toContain("every agent");
+  });
+  test("state, tokens", () => {
+    expect(stateWord({ state: "idle", live: false })).toEqual({ text: "Stopped", tone: "off" });
+    expect(stateWord({ state: "idle", live: false, error: "no identity" }).tone).toBe("bad");
+    expect(tokensWord(300_000)).toBe("300K");
+    expect(tokensWord(1_000_000)).toBe("1M");
+  });
+  test("a new name", () => {
+    expect(nameProblem("Bad Name", [])).toContain("lowercase");
+    expect(nameProblem("notes-1", ["notes-1"])).toContain("exists");
+    expect(nameProblem("notes-2", ["notes-1"])).toBe("");
+  });
+});
+
+describe("the draft", () => {
+  test("no change, no body", () => {
+    const v = view();
+    expect(changes(v, draftOf(v))).toBeNull();
+  });
+  test("only what changed goes to the server; a removed field is null", () => {
+    const v = view(), d = draftOf(v);
+    setField(d, "model", undefined);
+    d.text.rules = "Answer in short lines.";
+    expect(changes(v, d)).toEqual({ set: { model: null }, text: { rules: "Answer in short lines." } });
+    expect(changeCount(v, d)).toBe(2);
+  });
+  test("the draft is a copy: the view stays as it was", () => {
+    const v = view(), d = draftOf(v);
+    addTo(d, "skills", "summarize");
+    expect(v.own.skills).toEqual(["proofread"]);
+  });
+});
+
+describe("list rows", () => {
+  test("lower levels first, then this level's own; a switched-off one stays, marked off", () => {
+    const v = view(), d = draftOf(v);
+    setOn(d, "skills", "outline", false);
+    expect(rowsOf("agent", v.effective.skills, d, "skills").map((r) => [r.name, r.from, r.on, r.mine])).toEqual([
+      ["search", "base", true, false], ["outline", "identity", false, false], ["proofread", "agent", true, true],
+    ]);
+    expect(d.own.off).toEqual({ skills: ["outline"] });
+    setOn(d, "skills", "outline", true);
+    expect(d.own.off).toBeUndefined();
+  });
+  test("added and removed in the draft", () => {
+    const v = view(), d = draftOf(v);
+    addTo(d, "skills", "summarize");
+    removeFrom(d, "skills", "proofread");
+    const rows = rowsOf("agent", v.effective.skills, d, "skills", [{ name: "summarize", about: "Shorter text" }]);
+    expect(rows.map((r) => r.name)).toEqual(["search", "outline", "summarize"]);
+    expect(rows.at(-1)).toMatchObject({ added: true, about: "Shorter text" });
+    expect(d.own.skills).toEqual(["summarize"]);
+  });
+  test("an identity edits its own and sees the base's", () => {
+    const v = view();
+    const iv = { ...v, own: { skills: ["outline"] } }, d = draftOf(iv);
+    expect(rowsOf("identity", v.effective.skills, d, "skills").map((r) => [r.name, r.mine])).toEqual([["search", false], ["proofread", false], ["outline", true]]);
+  });
+});
+
+describe("connections", () => {
+  test("rights of a lower level can be changed here, and given back", () => {
+    const v = view(), d = draftOf(v);
+    setGrant(d, "drive", "read");
+    let rows = connRowsOf("agent", v.effective.connections, d);
+    expect(rows.find((r) => r.name === "drive")).toMatchObject({ grant: "read", set: true, mine: false });
+    dropGrant(d, "drive");
+    rows = connRowsOf("agent", v.effective.connections, d);
+    expect(rows.find((r) => r.name === "drive")).toMatchObject({ grant: "all", set: false });
+    expect(changes(v, d)).toBeNull();
+  });
+  test("chosen tools", () => {
+    const v = view(), d = draftOf(v);
+    setGrant(d, "calendar", ["list_events"]);
+    expect(changes(v, d)).toEqual({ set: { connections: { calendar: ["list_events"] } } });
+  });
+});
+
+describe("permissions", () => {
+  test("deny lists add up: a deny of the base and one of the identity are both locked for an agent", () => {
+    const v = view(), d = draftOf(v);
+    const rows = ruleRowsOf("agent", v.effective.permissions.deny, d, "deny");
+    expect(rows.map((r) => [r.name, r.locked])).toEqual([["Bash(rm:*)", true], ["WebFetch", true]]);
+  });
+  test("add and remove a rule of this level", () => {
+    const v = view(), d = draftOf(v);
+    addRule(d, "allow", "Read");
+    expect(d.own.permissions).toEqual({ allow: ["Read"] });
+    removeRule(d, "allow", "Read");
+    expect(d.own.permissions).toBeUndefined();
+  });
+  // the agent's list wins key by key: the first own rule starts from the rules it is given, so none goes away unseen
+  test("the first own allow rule keeps the rules it is given; an own deny list only adds, the given blocks stay", () => {
+    const v = viewOf({ own: { identity: "writer" }, effective: { permissions: { allow: [{ rule: "Bash(ls:*)", from: "identity" }], deny: [{ rule: "Bash(rm:*)", from: "base" }, { rule: "WebFetch", from: "identity" }] } } });
+    const d = draftOf(v);
+    addRule(d, "allow", "Read", v.effective.permissions.allow);
+    addRule(d, "deny", "Write", v.effective.permissions.deny);
+    expect(d.own.permissions).toEqual({ allow: ["Bash(ls:*)", "Read"], deny: ["Write"] });
+    expect(ruleRowsOf("agent", v.effective.permissions.allow, d, "allow")).toEqual([
+      { name: "Bash(ls:*)", from: "identity", mine: true, locked: false }, { name: "Read", from: "agent", mine: true, locked: false },
+    ]);
+    expect(ruleRowsOf("agent", v.effective.permissions.deny, d, "deny").map((r) => [r.name, r.mine, r.locked])).toEqual([["Bash(rm:*)", false, true], ["WebFetch", false, true], ["Write", true, false]]);
+  });
+  test("a list of its own shows only its own rules: a given one it took out does not count", () => {
+    const v = viewOf({ own: { identity: "writer", permissions: { allow: ["Read"] } }, effective: { permissions: { allow: [{ rule: "Read", from: "agent" }] } } });
+    const d = draftOf(v);
+    expect(ruleRowsOf("agent", v.effective.permissions.allow, d, "allow").map((r) => r.name)).toEqual(["Read"]);
+  });
+});
+
+describe("tabs", () => {
+  test("the base shows its lists only", () => {
+    expect(tabsOf("base").map(([t]) => t)).toEqual(["instructions", "skills", "connections", "permissions"]);
+    expect(tabsOf("agent").length).toBe(6);
+    expect(tabsOf("identity").map(([t]) => t)).not.toContain("run");
+  });
+  test("a refused field names its tab", () => {
+    expect(tabOfField("connections.drive")).toBe("connections");
+    expect(tabOfField("copies.max")).toBe("run");
+    expect(tabOfField("permissions.deny[0]")).toBe("permissions");
+    expect(tabOfField(undefined)).toBeNull();
+  });
+});
+
+describe("the base", () => {
+  const base = viewOf({ version: "b1", own: { skills: ["search"], permissions: { deny: ["Bash(rm:*)"] } }, effective: { skills: [{ name: "search", from: "base" }], permissions: { deny: [{ rule: "Bash(rm:*)", from: "base" }] } } });
+  test("its own block stays, a new one can go again", () => {
+    const d = draftOf(base);
+    addRule(d, "deny", "WebFetch");
+    expect(ruleRowsOf("base", base.effective.permissions.deny, d, "deny")).toEqual([
+      { name: "Bash(rm:*)", from: "base", mine: true, locked: true }, { name: "WebFetch", from: "base", mine: true, locked: false },
+    ]);
+  });
+  test("its own skills are its draft", () => {
+    expect(rowsOf("base", base.effective.skills, draftOf(base), "skills")).toEqual([{ name: "search", about: "", from: "base", on: true, mine: true, added: false }]);
+  });
+});
+
+describe("switched off after a save", () => {
+  test("a name the agent switched off stays in the list, off, though the merged answer leaves it out", () => {
+    const v = viewOf({ own: { identity: "writer", off: { skills: ["outline"], connections: ["calendar"] } }, effective: { skills: [{ name: "search", from: "base" }] } });
+    const d = draftOf(v);
+    expect(rowsOf("agent", v.effective.skills, d, "skills", [{ name: "outline", about: "Plan the text" }]).map((r) => [r.name, r.on, r.about])).toEqual([["search", true, ""], ["outline", false, "Plan the text"]]);
+    setOn(d, "skills", "outline", true);
+    expect(d.own.off).toEqual({ connections: ["calendar"] });
+    expect(connRowsOf("agent", [], d).map((r) => [r.name, r.on])).toEqual([["calendar", false]]);
+  });
+});
+
+describe("a standing agent without a file", () => {
+  test("only an agent with a file opens its setup; an older server without the field counts as one", () => {
+    expect(canEdit({ editable: true })).toBe(true);
+    expect(canEdit({ editable: false, note: "runs on the shared setup" })).toBe(false);
+    expect(canEdit({})).toBe(true);
+  });
+});

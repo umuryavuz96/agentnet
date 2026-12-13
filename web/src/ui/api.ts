@@ -10,7 +10,7 @@ export const writeRefused = ref(false);
 /** A read ends in content or an error within this time: a request queued behind full browser connections never settles by itself. */
 export const READ_DEADLINE_MS = 10_000;
 
-/** Call the API. `path` is relative to BASE with no leading slash: api("v1/panel/teams"). Throws an Error with the server's problem detail, its `code` and the `field` it is about.
+/** Call the API. `path` is relative to BASE with no leading slash: api("v1/panel/teams"). Throws an Error with the server's problem detail, the HTTP `status`, its `code` and the `field` it is about.
  *  A GET rejects after READ_DEADLINE_MS with "The read took too long"; a write has no deadline (it must not be cut). */
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = init.method ?? (init.body === undefined ? "GET" : "POST");
@@ -29,7 +29,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
     if (signal?.aborted) throw new Error("The read took too long");
     throw e;
   }
-  if (!r.ok) throw Object.assign(new Error(data.detail ?? (Array.isArray(data.errors) && data.errors.length ? data.errors.join("; ") : null) ?? data.title ?? `HTTP ${r.status}`), { code: data.code as string | undefined, field: data.field as string | undefined }, Array.isArray(data.errors) ? { errors: data.errors as string[] } : {});
+  if (!r.ok) throw Object.assign(new Error(data.detail ?? (Array.isArray(data.errors) && data.errors.length ? data.errors.join("; ") : null) ?? data.title ?? `HTTP ${r.status}`), { status: r.status, code: data.code as string | undefined, field: data.field as string | undefined }, Array.isArray(data.errors) ? { errors: data.errors as string[] } : {});
   return data as T;
 }
 

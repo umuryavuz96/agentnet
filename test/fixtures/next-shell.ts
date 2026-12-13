@@ -72,7 +72,7 @@ await call(token, "/bg", { items: [{ id: "bg:bshbuild", kind: "shell", state: "d
 const live = await start("bshserve", "bun run serve --port 3418", "Run the tide table server", now - 65_000, "$ bun run serve --port 3418\n");
 row("assistant", [{ type: "text", text: "The build passed. The server is running." }], Date.now());
 await call(token, "/events", { events: [{ type: "TurnStarted", data: { turn: "sh-turn" } }] });
-console.log(`ready: open ${base}/#/next/agents?chat=${AGENT}`);
+console.log(`ready: open ${base}/#/home?chat=${AGENT}`);
 
 let tick = 0;
 setInterval(() => {

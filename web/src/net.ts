@@ -252,7 +252,7 @@ export async function loadTeams() { try {
   const r = await api<{ teams: Team[] }>("v1/panel/teams");
   if (JSON.stringify(r.teams) !== JSON.stringify(teams.list)) teams.list = r.teams; // a poll that says nothing new redraws nothing
 } catch { /* keeps the last list; the route is absent on an older server */ } }
-/** Poll while the Agents page is open; returns the stop function. */
+/** Poll while Home is open; returns the stop function. */
 /** New agents wait here until the team list has been re-read (at most ~1 s). Teams are polled every 5 s, so without this a
  *  freshly spawned team member was drawn under its boss first and jumped into its team a few seconds later (user report 2026-11-09). */
 export const placing = reactive(new Set<string>());

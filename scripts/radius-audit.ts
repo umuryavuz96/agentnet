@@ -81,7 +81,7 @@ const scenes: { name: string; hash: string; steps?: ((p: any) => Promise<void>)[
     hash: `#/next/chat/${a}`,
     steps: [click("text=Show more"), click("[aria-label='More']"), click("button:has-text('sonnet')"), click("[class*=tool] >> nth=0"), click("[aria-expanded='false']:has-text('Tool calls')")],
   })),
-  { name: "agents+panel", hash: "#/agents", steps: [click("[aria-label*='anel']"), click("text=New team")] },
+  { name: "home+panel", hash: "#/home", steps: [click("[aria-label*='anel']"), click("text=New team")] },
   { name: "works+sidekick", hash: "#/works", steps: [click("button >> nth=2"), click("button >> nth=4")] },
   { name: "settings+dialogs", hash: "#/settings", steps: [click("button:has-text('Add')"), click("button >> nth=6")] },
   { name: "hooks+sheet", hash: "#/hooks", steps: [click("button:has-text('Add')")] },

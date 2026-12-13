@@ -34,7 +34,7 @@ function plan(): Plan {
   const el = host.value!;
   const tl = teams.list.filter((t) => t.state === "active").map((t) => ({ id: t.id, name: t.name, lead: t.lead, members: t.members.map(strip), goal: cleanFn(t.goal) }));
   const agents: { name: string; director?: boolean; model: string | null; state: PState; boss: string | null; doing: string; idleSince?: number; wait?: string | null }[] = live().map((a) => ({ name: strip(a.name), director: !!a.director, model: modelName(a.model)?.text ?? null, state: stateOf(a), boss: a.boss ? strip(a.boss) : null, doing: cleanFn(a.doing), idleSince: a.stateSince, wait: a.waitingOn }));
-  // #/agents?sim=20 pads the office with sample people (measuring only, never in normal use)
+  // #/home?sim=20 pads the office with sample people (measuring only, never in normal use)
   for (let i = 0, n = sim(); agents.length < n; i++) { const t = tl[i % Math.max(1, tl.length)]; const name = `sample-${i + 1}`; t?.members.push(name); agents.push({ name, model: "sonnet", state: (["working", "idle", "blocked"] as const)[i % 3], boss: null, doing: "sample" }); }
   const p = makePlanFn!({ agents, teams: tl, aspect: el.clientWidth / Math.max(1, el.clientHeight) });
   rooms = p.rooms.filter((r) => r.t).map((r) => r.id);

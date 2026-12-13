@@ -22,6 +22,8 @@ const props = defineProps<{
   loading: boolean; refreshing: boolean; err?: string;
   /** whether the owner has this entry already, and the word for it ("Connected", "Added") */
   on: (c: C) => boolean; onWord: string;
+  /** The end view's word, tone and line for an entry; without it the end view says onWord. */
+  endOf?: (c: C) => { tone: string; word: string; line: string } | null;
   /** the verb of + ("Connect", "Add") and where + goes: a next step, or the entry itself (where its own Add is) */
   plus: string; plusTo: "step" | "item";
   /** "What do you want to do?", "Because you use" */
@@ -77,6 +79,7 @@ const tab = computed<Tab>(() => (tabs.value.some((t) => t.id === w.tab) ? (w.tab
 const catLabel = (id: string) => props.categories.find((c) => c.id === id)?.label ?? id;
 const byId = computed(() => new Map(props.cards.map((c) => [c.id, c])));
 const item = computed(() => (w.item ? byId.value.get(w.item) ?? null : null));
+const endView = computed(() => (item.value && props.endOf?.(item.value)) || { tone: "ok", word: props.onWord, line: `${item.value?.label ?? ""} is ${props.onWord.toLowerCase()}.` });
 const queue = ref<string[]>([]), ended = ref(""), big = ref(false), flowTitle = ref("");
 type Mode = "results" | "end" | "step" | "item" | "shelf" | "cat" | Tab;
 const mode = computed<Mode>(() => (w.item && ended.value === w.item ? "end" : w.item && w.step === "connect" ? "step" : w.item ? "item" : w.q.trim() ? "results" : w.shelf ? "shelf" : tab.value === "categories" && w.cat ? "cat" : tab.value));
@@ -239,8 +242,8 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
           <!-- the end of a step: on, who uses it, the next of a set, back to the list -->
           <div v-else-if="mode === 'end' && item" key="end" class="dw-v dw-end">
             <span class="tile big"><slot name="mark" :card="item" /></span>
-            <span class="stc ok">{{ onWord }}</span>
-            <p class="hd">{{ item.label }} is {{ onWord.toLowerCase() }}.</p>
+            <span class="stc" :class="endView.tone">{{ endView.word }}</span>
+            <p class="hd">{{ endView.line }}</p>
             <slot name="end" :card="item" />
             <div class="acts">
               <button v-if="plusTo === 'step'" type="button" class="sx-b" :class="{ pri: !nextUp }" @click="emit('agents', item.id)"><Icon name="users" :size="14" />Choose agents</button>

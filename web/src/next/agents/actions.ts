@@ -1,5 +1,5 @@
-// What the Agents page and the inspector do to an agent: open its chat, show its details, open or close its terminal
-// window on the server Mac. The routes are the old panel's (pages/Agents.vue, AgentnetPanel.vue).
+// What Home and the inspector do to an agent: open its chat, show its details, open or close its terminal
+// window on the server Mac. The routes are the old panel's (pages/Home.vue, AgentnetPanel.vue).
 import { reactive } from "vue";
 import { windowCall, type AgentRow } from "../../net";
 import { directorName } from "../../director";

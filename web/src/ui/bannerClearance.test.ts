@@ -18,7 +18,7 @@ test("no banner, a stack above, or a stack beside: no move", () => {
 test("the stack publishes its box and the tip uses it, with no page between them", () => {
   expect(read("ui/BannerStack.vue")).toContain("bannerBox.value =");
   expect(read("components/TriageTip.vue")).toContain("bannerClearance(bannerBox.value");
-  expect(read("pages/Agents.vue")).not.toContain("bannerBox");
+  expect(read("pages/Home.vue")).not.toContain("bannerBox");
 });
 
 // G801: a banner that comes after the tip is open must not move it. The later arrival takes the free place.

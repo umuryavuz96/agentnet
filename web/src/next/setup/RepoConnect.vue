@@ -44,7 +44,7 @@ defineExpose({ load, props });
       </span>
     </label>
     <p v-if="err" class="bad" role="alert">{{ err }}</p>
-    <p v-if="found" class="hint" role="status">{{ found }} agent {{ found === 1 ? "file" : "files" }} found in your repos. <a :href="toHash({ page: 'brains', query: {} })">Review them as brains</a></p>
+    <p v-if="found" class="hint" role="status">{{ found }} agent {{ found === 1 ? "file" : "files" }} found in your repos. <a :href="toHash({ page: 'agents', query: { tab: 'identities' } })">Review them as brains</a></p>
     <ul v-if="repos.length" class="list" aria-label="Connected repos">
       <li v-for="r in repos" :key="r.id"><b>{{ r.name }}</b><code :title="r.path">{{ r.path }}</code><button type="button" class="rm" :aria-label="`Disconnect ${r.name}`" @click="remove(r.id)">Disconnect</button></li>
     </ul>

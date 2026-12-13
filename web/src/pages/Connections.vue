@@ -11,7 +11,7 @@ import WhoSheet, { type WhoTarget } from "../next/pagekit/WhoSheet.vue";
 import ChipLine from "../next/pagekit/ChipLine.vue";
 import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
-import { accountsOf, browserStatusOf, connectionFor, rowSignIns, isThisComputer, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
+import { accountsOf, browserStatusOf, connectionFor, endOf, rowSignIns, isThisComputer, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
 import { conn, loadConnections, showConnections } from "../next/pagekit/connectionsStore";
 import { vMore } from "../next/pagekit/more";
 import Icon from "../ui/Icon.vue";
@@ -103,6 +103,8 @@ function intentFor(c: Card): Intent {
 const win = ref<{ connect: (id: string) => void } | null>(null);
 function anotherSite(q: string) { siteQ.value = q; win.value?.connect(SITE); }
 const readyRow = (id: string) => conn.list.find((c) => c.service === id && c.state === "ready") ?? null;
+/** The window's end view says what the row and the sheet say (statusOf): a key the service has not checked yet is saved, not connected. */
+const endOfCard = (c: { id: string; label: string }) => { const r = readyRow(c.id); return r ? endOf(statusOf(r, authOf(c.id), c.label), c.label) : null; };
 /** "Choose agents" at the end of a connecting: the window closes, and the sheet of who uses the new account opens on this page. */
 function chooseAgents(id: string) {
   backToList();
@@ -185,7 +187,7 @@ async function remove() {
 </script>
 
 <template>
-  <Discover ref="win" :open="adding" title="Connect a service" placeholder="Search services by name, use or maker" :cards="cards" :categories="catalog.view?.categories ?? []"
+  <Discover ref="win" :open="adding" title="Connect a service" placeholder="Search services by name, use or maker" :cards="cards" :categories="catalog.view?.categories ?? []" :end-of="endOfCard"
     :curated="catalog.view?.curated ?? null" :view="catalog.view" :loading="catalog.loading" :refreshing="catalog.refreshing" :err="catalog.err"
     :on="isOn" on-word="Connected" plus="Connect" plus-to="step" uses-label="What do you want to do?" because-label="Because you use" own-label="Your own" :filters="FILTERS"
     @close="backToList" @refresh="readCatalog(true)" @agents="chooseAgents">

@@ -81,7 +81,7 @@ await call(token, "/hello", { session: SESSION, pid: null, version: "fixture", c
 await events("TurnStarted");
 await call(token, "/bg", { items: [{ id: "fx-build", kind: "shell", label: "Building the page", state: "running", startedAt: Date.now() }] });
 await call(token, "/checks", { question: "Do the harbour lights blink on your screen?", detail: "Open the lights page and watch it for ten seconds.", options: [{ label: "Yes, they blink", tone: "good" }, { label: "No", tone: "bad" }, { label: "Not sure", tone: "neutral" }] });
-console.log(`ready: open ${base}/#/next/agents?chat=${AGENT}`);
+console.log(`ready: open ${base}/#/home?chat=${AGENT}`);
 
 let busy = true, rest: ReturnType<typeof setTimeout> | undefined;
 const held: string[] = [];

@@ -120,7 +120,7 @@ Common native frame: PageScreen.swift:12-22 (min 480x400); PageHead h60, title 2
 | Lines | Lines/LinesScreen.swift:43-215 | partial: Lines.vue:83-88,194,236 | **No retire / fork / activate** | table + reading pane min(560,max(380,.38w)) (:68) | canvas-build/pages/lines-1440-dark.png |
 | Hooks | Admin/HooksScreen.swift:84-290,370-447 | yes: Hooks.vue:52,66,106; HookAddSheet.vue | - | 3 equal cards + table; undo capsule 10 s; detail sheet 720x560; add min 520x540 | canvas-build/pages/hooks-1440-dark.png (buttons, switch column old) |
 | Routing | Admin/RoutingScreen.swift:83-300 | yes: Routing.vue:57,197,272-305 | No ⌘S | Picks spans 9:20 (:105); Rules wide form | canvas-build/pages/routing-1440-dark.png |
-| Brains | Brains/BrainsScreen.swift:20-263 | yes: Brains.vue:62,74,103 | Show in Finder | table + detail 340-420 (:46); import sheet min 560x560 | canvas-build/pages/brains-1440-dark.png |
+| Brains | Brains/BrainsScreen.swift:20-263 | yes: Identities.vue (was Brains.vue) | Show in Finder | table + detail 340-420 (:46); import sheet min 560x560 | canvas-build/pages/brains-1440-dark.png |
 | Evals | Stats/EvalsScreen.swift:22-270 | yes: Evals.vue:50-98 | ⌘R | system strip; brain list min(300,max(220,.2w)) (:48) + charts | none |
 
 ### Web only

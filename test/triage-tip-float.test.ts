@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // G759: over the map the triage tip floats. It takes no layout room, so a late answer never moves the map's box.
-const page = readFileSync(join(import.meta.dir, "../web/src/pages/Agents.vue"), "utf8");
+const page = readFileSync(join(import.meta.dir, "../web/src/pages/Home.vue"), "utf8");
 const css = page.split("<style scoped>")[1].split("</style>")[0].replace(/\/\*[\s\S]*?\*\//g, "");
 const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.>]/g, "\\$&")}\\{([^}]*)\\}`))?.[1] ?? "";
 

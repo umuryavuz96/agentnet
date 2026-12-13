@@ -4,7 +4,7 @@ const { sameOrigin } = require("./links");
 
 // A link comes from any app, so each kind takes only its own exact form: no URL parser (it folds "..") and no decoding.
 const KINDS = {
-  chat: [/^[a-z0-9][a-z0-9-]{1,39}$/, (agent) => `#/agents?chat=${agent}`], // src/net/agentName.ts NAME_RE
+  chat: [/^[a-z0-9][a-z0-9-]{1,39}$/, (agent) => `#/home?chat=${agent}`], // src/net/agentName.ts NAME_RE
   work: [/^[Ww]?\d{1,9}$/, (id) => `#/works?work=${id.toLowerCase()}`],
   goal: [/^[Gg]\d{1,9}$/, (id) => `#/works?work=${id.toLowerCase()}`],
 };

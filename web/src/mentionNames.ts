@@ -20,14 +20,14 @@ export const mentionNames = computed(() => {
   return [...s].sort();
 });
 
-/** Open the agent's chat, as clicking its card does (Agents.vue openChat): the chat lives in the hash. In a chat's own
+/** Open the agent's chat, as clicking its card does (Home.vue openChat): the chat lives in the hash. In a chat's own
  *  window it opens that agent's own window. */
 export function openAgentChat(name: string): void {
   if (location.hash.startsWith("#/next/chat/")) return openChatWindow(name);
-  const cur = route.value, onAgents = cur.page === "agents";
+  const cur = route.value, onAgents = cur.page === "home";
   const query: Record<string, string> = onAgents ? { ...cur.query } : {};
   query.chat = name;
   query.mode = onAgents && cur.query.chat ? cur.query.mode || "panel" : "panel";
   delete query.agent; delete query.team;
-  location.hash = toHash({ page: "agents", query });
+  location.hash = toHash({ page: "home", query });
 }

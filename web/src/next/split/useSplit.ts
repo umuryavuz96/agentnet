@@ -9,7 +9,7 @@ import { fullKey, fullOf, fullSlides, leaves, paneWidth, splitMode, type SplitMo
 
 type Shown = { mode: SplitMode; agent: string; full: boolean | undefined; details: string | null; docked: boolean };
 
-/** `onAgents` and `room` are the split's own. The rest is the old Agents page's details panel (components/ChatDock.vue):
+/** `onAgents` and `room` are the split's own. The rest is the old Home's details panel (components/ChatDock.vue):
  *  `details` is what it shows, `docked` whether it sits in the split, `taken` the width it takes there, and
  *  `holdsBoth` whether a chat and the panel fit together, so opening the chat keeps the panel. */
 type Input = { onAgents: boolean; room: number; details?: string | null; docked?: boolean; taken?: number; holdsBoth?: boolean };

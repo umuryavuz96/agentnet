@@ -20,7 +20,7 @@ export function postRoute(hash: string): void {
 }
 
 /** On every hashchange: a non-canonical hash (the host sent the alias "#/teams?team=x") would come back normalized as
- *  "#/agents?team=x", a string the host never sent. Remember the normalized form so it is not posted back.
+ *  "#/home?team=x", a string the host never sent. Remember the normalized form so it is not posted back.
  *  A canonical hash is left alone: an in-frame click looks the same as a host-set hash, and the click must reach the host. */
 export function noteHostHash(raw: string): void {
   const norm = toHash(parseHash(raw));

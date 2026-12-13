@@ -13,7 +13,7 @@ import { toHash } from "../router";
 import { api, toast } from "../ui/api";
 import { conn } from "../next/pagekit/connectionsStore";
 
-/** The app's own router: "#/next/<page>" is the old preview's address and shows the Agents page. */
+/** The app's own router: "#/next/<page>" is the old preview's address and shows Home. */
 const toConnections = () => { location.hash = toHash({ page: "connections", query: {} }); };
 
 const props = defineProps<{ agent: string; live: boolean; need: Need; compact?: boolean; /** takes the focus that a card's button asks for */ focuses?: boolean }>();

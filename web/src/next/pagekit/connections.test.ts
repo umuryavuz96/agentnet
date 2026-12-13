@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, sentence, statusOf, toolsText, whatComes, windowLook } from "./connections";
+import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, endOf, sentence, statusOf, toolsText, whatComes, windowLook } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
@@ -153,4 +153,12 @@ test("before Connect, the window says what comes next for each kind of service",
   expect(whatComes({ label: "Keys", auth: "key", keyFrom: { name: "K_KEY", found: true } })).toBe("Next: agentnet can take the key K_KEY from your env file.");
   expect(whatComes({ label: "Mail", auth: "oauth" })).toBe("Next: the sign-in page of Mail opens in your browser.");
   expect(whatComes({ label: "Mail", auth: "oauth-client" })).toBe("Next: you make a client ID on the site of Mail, then sign in.");
+});
+
+test("the window's end view says what statusOf says: an unproven key is saved, not connected", () => {
+  const tools = [{ name: "a", readOnly: true }], c = { state: "ready" as const, reason: null, tools, rights: "read" as const };
+  expect(endOf(statusOf({ ...c, unproven: true }, "key", "Render"), "Render")).toEqual({ tone: "info", word: "Key saved", line: "Key saved. Render only checks it at the first use." });
+  expect(endOf(statusOf(c, "key", "Render"), "Render")).toEqual({ tone: "ok", word: "Connected", line: "Render is connected." });
+  expect(endOf(statusOf(c, "oauth", "Gmail"), "Gmail")).toEqual({ tone: "ok", word: "Signed in", line: "Gmail is signed in." });
+  expect(endOf(statusOf({ ...c, reason: "the sign-in ends in 2 days" }, "oauth", "Gmail"), "Gmail")).toEqual({ tone: "warn", word: "Ends soon", line: "Ends soon. The sign-in ends in 2 days." });
 });

@@ -6,6 +6,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import Loading from "../next/ui/Loading.vue";
 import { api } from "../ui/api";
+import { toHash } from "../router";
+import { loadStanding, standing } from "../next/pagekit/standingStore";
+import { canEdit } from "../next/pagekit/standing";
 import { faultOf, faultsOf, fromWord, groupsOf, KINDS, nameOf, setupName, shortWord, stateWord, summaryOf, type Group, type Loaded, type LoadedRow } from "../loaded";
 
 const props = defineProps<{ name: string }>();
@@ -18,7 +21,9 @@ async function read() {
   if (!off) timer = setTimeout(() => void read(), !err.value && reads < 4 && data.value?.at === was || reads === 1 ? 2_000 : 15_000);
 }
 const late = setTimeout(() => { slow.value = true; }, 300); // a quick answer shows no grey bars
-onMounted(() => void read());
+onMounted(() => { void read(); if (!standing.loaded) void loadStanding(); });
+/** A standing agent made from an identity has a setup to change: its modal on the Agents page. */
+const setupHref = computed(() => (standing.rows.some((r) => r.name === props.name && canEdit(r)) ? toHash({ page: "agents", query: { open: props.name } }) : ""));
 onBeforeUnmount(() => { off = true; clearTimeout(timer); clearTimeout(late); });
 
 const faults = computed(() => faultsOf(data.value?.rows ?? []));
@@ -38,7 +43,7 @@ const WRONG = [
     <template v-if="data">
       <header class="ld-h">
         <p class="ld-s">{{ summaryOf(data) }}</p>
-        <p v-if="data.setup" class="ld-f" :title="data.setup">Setup: <span class="mono">{{ setupName(data.setup) }}</span></p>
+        <p v-if="data.setup || setupHref" class="ld-f" :title="data.setup ?? undefined"><template v-if="data.setup">Setup: <span class="mono">{{ setupName(data.setup) }}</span></template><a v-if="setupHref" class="ld-ch" :href="setupHref"><Icon name="sliders" :size="13" />Change the setup</a></p>
         <p v-if="err" class="ld-f" role="status">The last read failed: {{ err }}</p>
       </header>
       <template v-for="w in WRONG" :key="w.id">
@@ -68,6 +73,9 @@ const WRONG = [
 </template>
 
 <style scoped>
+.ld-ch{display:inline-flex;align-items:center;gap:4px;margin-left:10px;color:var(--an-sel);text-decoration:none;font-weight:600}
+.ld-ch:hover{text-decoration:underline}
+.ld-ch:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px;border-radius:4px}
 .ld{display:grid;gap:12px;min-width:0}
 .ld p,.ld h3,.ld h4,.ld ul{margin:0}.ld ul{padding:0;list-style:none}
 .ap-num{font-variant-numeric:tabular-nums}.mono{font-family:var(--mono);font-size:12px}

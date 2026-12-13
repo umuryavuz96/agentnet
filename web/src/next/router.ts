@@ -2,7 +2,7 @@
 // before this module loads and on every later change (landing.ts, main.ts).
 //   #/next/<page>?k=v          a page in the main window (the Mac app's Page enum, router.ts PAGES)
 //   #/next/chat/<agent>        the chat-only window (part D: window.open, one window name per agent)
-// Anything else under #/next falls back to the Agents page.
+// Anything else under #/next falls back to Home.
 import { ref } from "vue";
 import { PAGES, type Page } from "../router";
 
@@ -22,7 +22,7 @@ function readQuery(s: string | undefined): Record<string, string> | null {
 }
 
 export function parseNext(hash: string): NextRoute {
-  const home: NextRoute = { kind: "page", page: "agents", query: {} };
+  const home: NextRoute = { kind: "page", page: "home", query: {} };
   if (!isNextHash(hash)) return home;
   const [path, search] = hash.slice(NEXT_PREFIX.length).split("?", 2);
   const query = readQuery(search);
@@ -46,7 +46,7 @@ export function nextHash(r: NextRoute): string {
 /** The hash of a page of the new screens, for links: pageHash("usage") is "#/next/usage". */
 export const pageHash = (page: Page, query: Record<string, string> = {}) => nextHash({ kind: "page", page, query });
 
-export const nextRoute = ref<NextRoute>(typeof location === "undefined" ? { kind: "page", page: "agents", query: {} } : parseNext(location.hash));
+export const nextRoute = ref<NextRoute>(typeof location === "undefined" ? { kind: "page", page: "home", query: {} } : parseNext(location.hash));
 if (typeof addEventListener !== "undefined") addEventListener("hashchange", () => { if (isNextHash(location.hash)) nextRoute.value = parseNext(location.hash); });
 
 export function go(page: Page, query: Record<string, string> = {}) { location.hash = pageHash(page, query); }

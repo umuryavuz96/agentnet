@@ -32,7 +32,7 @@ describe("the 2D map shows what Cards shows", () => {
 });
 
 describe("Open never resumes silently (source guard)", () => {
-  const src = require("node:fs").readFileSync(new URL("./pages/Agents.vue", import.meta.url), "utf8") as string;
+  const src = require("node:fs").readFileSync(new URL("./pages/Home.vue", import.meta.url), "utf8") as string;
   const body = (head: string) => { const i = src.indexOf(head); return src.slice(i, src.indexOf("\n", i)); };
   test("the Open path (win) and the card click (pick) never call startRoot", () => {
     const win = src.slice(src.indexOf("async function win("), src.indexOf("const moveAsk"));

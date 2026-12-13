@@ -46,6 +46,11 @@ export function statusOf(c: Pick<ConnectionView, "state" | "reason" | "tools" | 
   }
 }
 
+/** The end view of the connect window, from the same status as the row and the sheet: "<Service> is connected." only when it is. */
+export function endOf(st: Status, label: string): { tone: Status["tone"]; word: string; line: string } {
+  return { tone: st.tone, word: st.word, line: st.tone === "ok" ? `${label} is ${st.word.toLowerCase()}.` : `${st.word}. ${st.note}` };
+}
+
 export const usedText = (u: ConnectionView["usedBy"][number]) => (u.agents > 1 ? `${u.type} (${u.agents} agents)` : u.type);
 
 /** The first free name for a service: its id, then id-2, id-3. */

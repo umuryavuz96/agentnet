@@ -1,5 +1,5 @@
 // The split view's rules as pure functions (agentnet-mac Sources/Chat/Header/ChatSplit.swift SplitLayout,
-// Shell/AccountScreen.swift). A chat is either off the screen, beside the Agents page, or covering the page.
+// Shell/AccountScreen.swift). A chat is either off the screen, beside Home, or covering the page.
 import { INSPECTOR, SIZE, SPLIT, canSplit, inspectorFits, splitWidth } from "../shell/layout";
 
 export type SplitMode = "page" | "both" | "pane";
@@ -21,7 +21,7 @@ export const inspectorBesideSplit = (content: number, room: number) => inspector
 
 const INSPECTOR_DEFAULT = 440; // ui/panelResize.ts DEFAULT_W
 
-/** What the Agents page's details panel takes from the split's room: its 440 and the gap to the window's edge. */
+/** What Home's details panel takes from the split's room: its 440 and the gap to the window's edge. */
 export const DETAILS_ROOM = 452;
 
 /** The details panel opens as the split's pane where it fits: beside the page, or right of the chat where the page,
@@ -34,13 +34,13 @@ export const detailsMax = (room: number, chat: boolean) =>
   room - (chat ? SPLIT.min + SPLIT.divider + SPLIT.pageMin : SPLIT.pageMin) - (DETAILS_ROOM - INSPECTOR_DEFAULT);
 
 /** The Sidekick pane is the shell's right column where a chat's minimum stays beside it, else it floats over the right
- *  side. It takes its width first: the Agents page splits what is left (details floats, then the chat covers the page). */
+ *  side. It takes its width first: Home splits what is left (details floats, then the chat covers the page). */
 export const SIDEKICK_MIN = SPLIT.min;
 export const sidekickDocks = (room: number) => room - SIDEKICK_MIN >= SPLIT.min;
 /** The widest it may be dragged: beside an open chat the page and the chat keep their minimum, else the page does. */
 export const sidekickMax = (room: number, chat: boolean) => Math.max(SIDEKICK_MIN, room - (chat ? SPLIT.pageMin + SPLIT.divider + SPLIT.min : SPLIT.pageMin));
 
-/** `page`: no chat. `both`: the chat beside the Agents page. `pane`: the chat covers the page. */
+/** `page`: no chat. `both`: the chat beside Home. `pane`: the chat covers the page. */
 export function splitMode(chat: { beside: boolean } | null, onAgents: boolean, room: number): SplitMode {
   if (!chat) return "page";
   return chat.beside && onAgents && canSplit(room) ? "both" : "pane";
