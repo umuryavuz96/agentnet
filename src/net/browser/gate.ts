@@ -85,6 +85,9 @@ const openTab = (t: Tab) => t.ctx !== undefined || t.openHost !== undefined;
 const pageUrl = (u: unknown): URL | null => { try { const x = new URL(String(u ?? "")); return /^https?:$/.test(x.protocol) ? x : null; } catch { return null; } };
 /** While the owner holds a tab (watch.ts), the agent still hears that its frames load, land and close, so its tool keeps track; nothing
  *  else: no picture, no console, no binding, no network event, no dialog. An address keeps no query: it can hold what the owner typed. */
+/** Targets that may run when their own guard fails: Chrome sends their requests through their tab's guard, and a service or shared worker
+ *  also has the browser-wide guard of newTarget. A worker left stopped (AGENT-1192) stalls the page that waits for it. */
+const UNGUARDED_OK = new Set(["worker", "service_worker", "shared_worker"]);
 const HELD_PASS = new Set(["Target.attachedToTarget", "Target.detachedFromTarget", "Target.targetInfoChanged", "Inspector.detached", "Inspector.targetCrashed",
   "Page.frameAttached", "Page.frameDetached", "Page.frameNavigated", "Page.navigatedWithinDocument", "Page.frameStartedLoading", "Page.frameStoppedLoading",
   "Page.lifecycleEvent", "Page.loadEventFired", "Page.domContentEventFired", "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared"]);
@@ -244,7 +247,7 @@ class Run {
   private async child(session: string, tab: Tab, type: string) {
     this.sessions.set(session, { kind: "guard", tab });
     if (tab.owner) try { await this.guardOn(session); } catch (e) {
-      if (type !== "worker") return logEvent("warn", "browser frame not guarded: it stays stopped", { browser: this.browser, type: type.slice(0, 40), error: (e as Error).message.slice(0, 120) });
+      if (!UNGUARDED_OK.has(type)) return logEvent("warn", "browser frame not guarded: it stays stopped", { browser: this.browser, type: type.slice(0, 40), error: (e as Error).message.slice(0, 120) });
     }
     await this.cdp.send("Runtime.runIfWaitingForDebugger", {}, session).catch(() => {});
   }
