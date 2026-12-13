@@ -1,12 +1,13 @@
 // agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]: turn a standing agent with a setup of its own into one with
-// a file (standing.ts). Its identity is one that exists, or a new one made from a text. The old setup becomes its own part, and nothing it
-// has today gets lost. A dry run writes nothing and prints the files and a table "today / after". It never stops or starts an agent: the
+// a file (standing.ts). An agent on types/<name>/setup.json keeps that folder as its identity (--text adds the identity text to it), and
+// its file holds only its own part. Else its identity is one that exists, or a new one made from a text, and the old setup becomes its
+// own part. Nothing it has today gets lost. A dry run writes nothing and prints the files and a table "today / after". It never stops or starts an agent: the
 // change counts at its next start. The old files stay.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import type { Database } from "bun:sqlite";
 import { AGENT_FIELDS, agentsDir, emptyIdentity, identityExists, isAgentFile, mergeOwn, readDef, resolveDef, typeDir, type Def, type Hooks } from "./agentEnv";
-import { brainsDir } from "./brains";
+import { brainNames, brainsDir } from "./brains";
 import { readEnvFile } from "./channels";
 import { agentFileOf, agentFolder } from "./standing";
 
@@ -20,9 +21,12 @@ const read = (f: string): string | null => { try { return readFileSync(f, "utf8"
 export interface AdoptRow { id: string; name: string; standing: number | null; env_def: string | null; channel: string | null; soul: string | null; model: string | null; effort: string | null; compact_window: number | null; boss: string | null; project: string | null; job: string | null }
 export interface AdoptOptions { identity?: string; text?: string }
 export interface AdoptPlan {
-  name: string; identity: string; newIdentity: boolean; file: string;
+  name: string; identity: string; /** a new type folder and text */ newIdentity: boolean;
+  /** its own type folder (types/<name>) is the identity */ ownType: boolean; /** a new identity text is written */ newText: boolean;
+  file: string; /** the setup it runs on today */ old: string;
   writes: { path: string; text: string }[]; envDef: Json;
-  table: { what: string; today: string; after: string; ok: boolean }[];
+  /** ok: nothing of today is lost; same: today and after are equal */
+  table: { what: string; today: string; after: string; ok: boolean; same: boolean }[];
   notes: string[];
 }
 export class AdoptRefusal extends Error {}
@@ -39,23 +43,31 @@ export function adoptPlan(row: AdoptRow | null, o: AdoptOptions): AdoptPlan {
   if (existsSync(agentFileOf(name))) throw new AdoptRefusal(`${agentFileOf(name)} exists already`);
   const old = readDef(def), oldRaw = JSON.parse(read(def) ?? "{}") as Json, oldDesc = typeof oldRaw.description === "string" ? oldRaw.description : null, oldType = basename(dirname(def)), soulBrain = (row.soul ?? "").split("@")[0] ?? "";
   // the identity
-  let id = o.identity ?? "", newIdentity = false;
+  let id = o.identity ?? "", newIdentity = false, newText = false;
   const writes: { path: string; text: string }[] = [], notes: string[] = [];
-  if (o.text) {
+  const hasText = (x: string) => brainNames().includes(x), headOf = (x: string, text: string) => `---\nname: ${x}\ndescription: ${JSON.stringify(oldDesc ?? row.job ?? `${name}'s identity`)}\nversion: 1\n---\n${text.endsWith("\n") ? text : `${text}\n`}`;
+  const readText = (f: string) => { const t = read(f); if (!t?.trim()) throw new AdoptRefusal(`cannot read the text ${f}`); return t; };
+  const ownType = oldType === name && (!id || id === name);
+  if (ownType) { // types/<name> is the identity; --text adds its text
+    id = name;
+    if (o.text) {
+      if (hasText(id)) throw new AdoptRefusal(`the identity text ${id} exists already: leave out --text`);
+      newText = true; writes.push({ path: join(brainsDir(), `${id}.md`), text: headOf(id, readText(o.text)) });
+    }
+  } else if (o.text) {
     id ||= name; if (identityExists(id)) throw new AdoptRefusal(`the identity ${id} exists already: name a new one with --identity, or leave out --text`);
-    const text = read(o.text); if (!text?.trim()) throw new AdoptRefusal(`cannot read the text ${o.text}`);
-    newIdentity = true;
-    const desc = JSON.stringify(oldDesc ?? row.job ?? `${name}'s identity`);
-    writes.push({ path: join(brainsDir(), `${id}.md`), text: `---\nname: ${id}\ndescription: ${desc}\nversion: 1\n---\n${text.endsWith("\n") ? text : `${text}\n`}` });
+    newIdentity = newText = true;
+    writes.push({ path: join(brainsDir(), `${id}.md`), text: headOf(id, readText(o.text)) });
     writes.push({ path: join(typeDir(id), "setup.json"), text: `${JSON.stringify({ description: oldDesc ?? row.job ?? `${name}'s identity` }, null, 2)}\n` });
-    const work = typeof e?.work === "string" ? e.work : row.project;
-    if (work && existsSync(join(work, "CLAUDE.md")) && (dirname(o.text) === work || read(join(work, "CLAUDE.md"))?.trim() === text.trim())) notes.push(`${join(work, "CLAUDE.md")} is now double: its text is the identity text of ${id}, and Claude Code reads it from the work folder too. Move it away before the next start`);
   } else {
     id ||= identityExists(oldType) && oldType !== name ? oldType : soulBrain;
     if (!id) throw new AdoptRefusal(`name its identity with --identity <id>, or make a new one from its text with --text <file>`);
     if (!identityExists(id)) throw new AdoptRefusal(`the identity ${id} does not exist: name one that exists, or make it with --text <file>`);
   }
-  if (id === oldType && oldType === name) throw new AdoptRefusal(`types/${name} is made only for ${name}: it becomes its own part. Name another identity with --identity, or make one with --text <file> --identity <new id>`);
+  if (o.text) {
+    const work = typeof e?.work === "string" ? e.work : row.project, text = read(o.text) ?? "";
+    if (work && existsSync(join(work, "CLAUDE.md")) && (dirname(o.text) === work || read(join(work, "CLAUDE.md"))?.trim() === text.trim())) notes.push(`${join(work, "CLAUDE.md")} is now double: its text is the identity text of ${id}, and Claude Code reads it from the work folder too. Move it away before the next start`);
+  }
   const I = !newIdentity && existsSync(join(typeDir(id), "setup.json")) ? readDef(join(typeDir(id), "setup.json")) : emptyIdentity(id);
   // its own part: the old setup when it is not the identity's, with lists that keep what the identity gives
   const raw = oldRaw, own: Json = { identity: id }, ip = I.permissions as unknown as Json;
@@ -81,14 +93,14 @@ export function adoptPlan(row: AdoptRow | null, o: AdoptOptions): AdoptPlan {
   const hooks = (h: Hooks) => Object.entries(h).flatMap(([ev, g]) => g.flatMap((x) => x.hooks.map((y) => `${ev} ${y.command ?? y.type}`)));
   const perm = (p: unknown, k: string) => strings((p as Json)[k]).map((x) => `${k} ${x}`);
   const rules0 = [...r0.rules.map((f) => relative(agentsDir(), f)), ...(soulBrain ? [`brain ${soulBrain} (system prompt)`] : [])];
-  const rules1 = [...r0.rules.filter((f) => !f.startsWith(dirname(def))).map((f) => relative(agentsDir(), f)), `identity text ${id}${newIdentity ? " (new)" : ""}`, ...(existsSync(join(typeDir(id), "rules.md")) ? [`types/${id}/rules.md`] : []), ...(keepRules ? [`agents/${name}/rules.md (from types/${oldType}/rules.md)`] : [])];
+  const text1 = newText || hasText(id), rules1 = [...r0.rules.filter((f) => !f.startsWith(dirname(def))).map((f) => relative(agentsDir(), f)), text1 ? `identity text ${id}${newText ? " (new)" : ""}` : "no identity text", ...(existsSync(join(typeDir(id), "rules.md")) ? [`types/${id}/rules.md`] : []), ...(keepRules ? [`agents/${name}/rules.md (from types/${oldType}/rules.md)`] : [])];
   const table: AdoptPlan["table"] = [];
   const list = (what: string, a: string[], b: string[]) => { // a long list shows its count and only what differs
     const lost = a.filter((x) => !b.includes(x)), added = b.filter((x) => !a.includes(x)), long = a.length > 8 || b.length > 8;
     const diff = [...added.map((x) => `+ ${x}`), ...lost.map((x) => `- ${x}`)].join(", ");
-    table.push({ what, today: long ? `${a.length}` : a.join(", ") || "-", after: long ? `${b.length}${diff ? ` (${diff})` : ", the same"}` : b.join(", ") || "-", ok: !lost.length });
+    table.push({ what, today: long ? `${a.length}` : a.join(", ") || "-", after: long ? `${b.length}${diff ? ` (${diff})` : ", the same"}` : b.join(", ") || "-", ok: !lost.length, same: !diff });
   };
-  const one = (what: string, a: unknown, b: unknown) => table.push({ what, today: a == null || a === "" ? "-" : String(a), after: b == null || b === "" ? "-" : String(b), ok: String(a ?? "") === String(b ?? "") });
+  const one = (what: string, a: unknown, b: unknown) => { const ok = String(a ?? "") === String(b ?? ""); table.push({ what, today: a == null || a === "" ? "-" : String(a), after: b == null || b === "" ? "-" : String(b), ok, same: ok }); };
   list("skills", Object.keys(r0.skills).sort(), Object.keys(r1.skills).sort());
   list("servers", Object.keys(r0.mcpServers).sort(), Object.keys(r1.mcpServers).sort());
   list("keys (names)", r0.env.slice().sort(), r1.env.slice().sort());
@@ -101,9 +113,10 @@ export function adoptPlan(row: AdoptRow | null, o: AdoptOptions): AdoptPlan {
   one("env file", e?.env_file, own.env_file);
   one("model", row.model, own.model); one("effort", row.effort, own.effort); one("context window", row.compact_window, own.context_window);
   one("boss", row.boss, own.boss); one("work folder", e?.work ?? row.project, e?.work ?? row.project);
-  table.push({ what: "rules and text", today: rules0.join(", "), after: rules1.join(", "), ok: true });
+  // a brain it starts with today is lost when the identity has no text after (its own type folder with no --text)
+  table.push({ what: "rules and text", today: rules0.join(", "), after: rules1.join(", "), ok: !soulBrain || text1, same: rules0.join(", ") === rules1.join(", ") });
   if (r1.missing.length) notes.push(`after the move it would not start: missing ${r1.missing.join(", ")}`);
-  return { name, identity: id, newIdentity, file, writes, envDef: { ...e, def: file }, table, notes };
+  return { name, identity: id, newIdentity, ownType, newText, file, old: def, writes, envDef: { ...e, def: file }, table, notes };
 }
 
 /** The plan as the owner reads it: the files, then the table. */
@@ -114,11 +127,36 @@ export function planText(p: AdoptPlan, dry: boolean): string {
   return [head, ...files, `${dry ? "would set" : "set"} env_def.def of ${p.name} to ${p.file}`, "", ...table, ...(p.notes.length ? ["", ...p.notes.map((n) => `NOTE: ${n}`)] : [])].join("\n");
 }
 
+/** Why the plan cannot be done, or null: something would get lost, it would not start, or a file exists already. */
+export function adoptBlock(p: AdoptPlan): string | null {
+  const lost = p.table.filter((r) => !r.ok); if (lost.length) return `something would get lost: ${lost.map((r) => r.what).join(", ")}`;
+  const no = p.notes.find((n) => n.startsWith("after the move it would not start")); if (no) return no;
+  const there = p.writes.find((w) => existsSync(w.path)); return there ? `${there.path} exists already` : null;
+}
+
+/** The words of a field of the agent's own part. */
+const WORDS: Record<string, string> = { context_window: "context window", project: "work folder", env_file: "env file" };
+/** The plan as the page shows it: what it makes and what differs at the next start, in plain lines. Paths and names only, never a value. */
+export function adoptPreview(p: AdoptPlan) {
+  const rel = (f: string) => (f.startsWith(`${agentsDir()}/`) ? relative(agentsDir(), f) : f);
+  const own = JSON.parse(p.writes.find((w) => w.path === p.file)?.text ?? "{}") as Json, parts = Object.keys(own).filter((k) => k !== "identity").map((k) => WORDS[k] ?? k);
+  const makes = [p.ownType ? `identity ${p.identity}: its own folder ${rel(dirname(p.old))}, as it is` : `identity ${p.identity}${p.newIdentity ? ": new" : ""}`,
+    ...p.writes.map((w) => w.path === p.file ? `${rel(w.path)}: its own part${parts.length ? ` (${parts.join(", ")})` : ""}`
+      : w.path.endsWith(".md") && dirname(w.path) !== dirname(p.file) ? `${rel(w.path)}: the identity text of ${p.identity}`
+      : basename(w.path) === "rules.md" ? `${rel(w.path)}: its rules, from ${rel(join(dirname(p.old), "rules.md"))}`
+      : `${rel(w.path)}: the setup of the new identity ${p.identity}`),
+    `its next start reads ${rel(p.file)}; ${rel(p.old)} stays`];
+  const block = adoptBlock(p);
+  return { name: p.name, identity: p.identity, makes, differs: p.table.filter((r) => !r.same).map((r) => ({ what: r.what, before: r.today, after: r.after })), ok: !block, ...(block ? { reason: block } : {}) };
+}
+
+/** The row of a name that adopt reads, or null. */
+export const adoptRowOf = (d: Database, name: string) =>
+  d.query("SELECT id, name, standing, env_def, channel, soul, model, effort, compact_window, boss, project, job FROM agents WHERE name = ? AND archived_at IS NULL ORDER BY gen DESC").get(name) as AdoptRow | null;
+
 /** Write the files and point the row at the new file. Refused when something would get lost or it would not start. */
 export function applyAdopt(p: AdoptPlan, d: Database): void {
-  const lost = p.table.filter((r) => !r.ok); if (lost.length) throw new AdoptRefusal(`something would get lost: ${lost.map((r) => r.what).join(", ")}. Nothing is written`);
-  if (p.notes.some((n) => n.startsWith("after the move it would not start"))) throw new AdoptRefusal(`${p.notes[0]}. Nothing is written`);
-  for (const w of p.writes) { if (existsSync(w.path)) throw new AdoptRefusal(`${w.path} exists already. Nothing is written`); }
+  const block = adoptBlock(p); if (block) throw new AdoptRefusal(`${block}. Nothing is written`);
   for (const w of p.writes) { mkdirSync(dirname(w.path), { recursive: true, mode: 0o700 }); writeFileSync(w.path, w.text, { mode: 0o600, flag: "wx" }); }
   d.run("UPDATE agents SET env_def = ? WHERE name = ? AND archived_at IS NULL", [JSON.stringify(p.envDef), p.name]);
 }
@@ -130,8 +168,7 @@ export async function adoptCommand(args: string[], open: (readonly: boolean) => 
   if (!name) { console.error("usage: agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]"); return 2; }
   const dry = args.includes("--dry-run"), d = open(dry);
   try {
-    const row = d.query("SELECT id, name, standing, env_def, channel, soul, model, effort, compact_window, boss, project, job FROM agents WHERE name = ? AND archived_at IS NULL ORDER BY gen DESC").get(name) as AdoptRow | null;
-    const p = adoptPlan(row, { identity: val("--identity"), text: val("--text") });
+    const p = adoptPlan(adoptRowOf(d, name), { identity: val("--identity"), text: val("--text") });
     if (!dry) applyAdopt(p, d);
     console.log(planText(p, dry)); return 0;
   } catch (e) {

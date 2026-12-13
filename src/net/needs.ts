@@ -1,10 +1,10 @@
 // What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
 // Three kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { namedIn, readDef, typeDir } from "./agentEnv";
+import { isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
 import { authCheckOff, authCommand, withConfigEnv } from "./director";
@@ -112,14 +112,25 @@ export function serversSaid(id: string, report: Report | undefined) {
   for (const name of want) { const connect = connectOf(a, name); setNeed(id, "mcp-sign-in", name, connect ? { ...CONNECT_TODO, connect, why: WHY.mcp } : { ...MCP_TODO, why: WHY.mcp }); }
 }
 const CONNECT_TODO: Todo = { action: "Connect it once: the agent then uses the connection in place of this server.", button: "connect" };
-/** The connect window can do a server need when the agent's type names the server under `servers` (so a move can take its place) and the
- *  server's address is a service of the window (connections/store.ts serviceOfServer). A server of the repo or of no type stays in the terminal. */
+/** The connect window can do a server need when a setup of the agent names the server under `servers` (so a move can take its place) and
+ *  the server's address is a service of the window (connections/store.ts serviceOfServer). The place: the agent's type; for a standing
+ *  agent with a file, its own part when that names the server (`agent`), else its identity. A server of the repo or of no setup stays in
+ *  the terminal. */
 function connectOf(a: Row, server: string): NeedConnect | null {
   try {
     const env = a.env_def ? JSON.parse(a.env_def) as { def?: string } : null, def = env?.def; if (!def) return null;
-    const type = basename(dirname(def)); if (join(typeDir(type), "setup.json") !== def || !readDef(def).servers.includes(server)) return null;
-    const s = serviceOfServer(server); return s ? { service: s.id, label: s.label, type } : null;
+    const place = placeOf(def, server); if (!place) return null;
+    const s = serviceOfServer(server); return s ? { service: s.id, label: s.label, ...place } : null;
   } catch { return null; }
+}
+/** Where a setup file names `server`: the type, or a standing agent's own part (`agent`) or its identity. Null when no such file names it. */
+function placeOf(def: string, server: string): { type: string; agent?: string } | null {
+  const names = (f: string) => existsSync(f) && readDef(f).servers.includes(server);
+  if (!isAgentFile(def)) { const type = basename(dirname(def)); return join(typeDir(type), "setup.json") === def && names(def) ? { type } : null; }
+  const own = JSON.parse(readFileSync(def, "utf8")) as { identity?: unknown; servers?: unknown }, id = String(own.identity ?? "");
+  if (!readDef(def).servers.includes(server)) return null; // switched off
+  if (Array.isArray(own.servers) && own.servers.includes(server)) return { type: id, agent: basename(dirname(def)) };
+  return names(join(typeDir(id), "setup.json")) ? { type: id } : null;
 }
 
 // ---------- connections ----------

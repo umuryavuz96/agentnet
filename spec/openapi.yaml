@@ -1146,7 +1146,7 @@ paths:
       summary: "panel standing agents made from an identity, kept also when they do not run (docs/api.md, Standing agents and identities); owner only"
       responses:
         "200":
-          description: "{agents: [{name, identity, label?, description, state, live, model, effort, boss, copies, counts: {skills, connections}, error?, changed, setup: file|shared|type, editable, note?}]}; only setup file is editable"
+          description: "{agents: [{name, identity, label?, description, state, live, model, effort, boss, copies, counts: {skills, connections, programs}, error?, changed, setup: file|shared|type, editable, note?}]}; only setup file is editable"
         "403":
           description: An agent token
     post:
@@ -1200,6 +1200,23 @@ paths:
           description: It cannot start (the plain reason)
         "502":
           description: The launcher failed
+  /v1/panel/standing/{name}/adopt:
+    get:
+      summary: "panel the dry run of adopt for a standing agent without a file: ?identity= (optional); changes nothing; owner only"
+      responses:
+        "200":
+          description: "{name, identity, makes: [line], differs: [{what, before, after}], ok, reason?}; a refusal is ok: false with its reason"
+        "404":
+          description: No agent of that name
+    post:
+      summary: "panel adopt a standing agent: {identity?}; writes its file and points its next start at it; it never stops or starts the agent; owner only"
+      responses:
+        "200":
+          description: "Its new row of GET /v1/panel/standing (setup: file, editable: true)"
+        "404":
+          description: No agent of that name
+        "422":
+          description: It cannot adopt (the plain reason in detail); nothing is written
   /v1/panel/identities/{id}/setup:
     get:
       summary: "panel one identity: its setup.json, its text and rules, what an agent of it gets, and its standing agents; owner only"
@@ -3588,6 +3605,27 @@ paths:
           description: The setup changed since the version was read; nothing is written
         "422":
           description: More than the connection's own right, or a bad value
+  /v1/panel/who/agent/{name}:
+    get:
+      summary: "panel a standing agent's choice for a connection, as its file merges with its identity: ?connection=; owner only"
+      responses:
+        "200":
+          description: "{agent, tools, direct?, version}"
+        "404":
+          description: No standing agent with a file, or no such connection
+        "422":
+          description: No connection given
+    put:
+      summary: "panel a connection's tools in a standing agent's own file: {version, connection, tools, move?}; move takes out its own entry of that service and puts one of its identity under off.servers; the identity's file stays; owner only"
+      responses:
+        "200":
+          description: "{agent, tools, direct?, version}"
+        "404":
+          description: No standing agent with a file, or no such connection
+        "409":
+          description: The file changed since the version was read; nothing is written
+        "422":
+          description: A program or browser service (use PATCH /v1/panel/standing/{name}), more than the connection's right, or a bad value
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address

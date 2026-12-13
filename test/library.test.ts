@@ -126,3 +126,15 @@ test("the next database opens when its prompt table has the meta column already 
     expect((fresh.query("PRAGMA table_info(library_prompts)").all() as { name: string }[]).some((c) => c.name === "meta")).toBe(true);
   } finally { useDatabase(new Database(":memory:")); (await import("../src/net/store"))._reset(); }
 });
+
+test("one frontmatter reader: a folded or block description gives its text, also when the YAML does not parse", async () => {
+  const { skillFrontmatter } = await import("../src/net/library");
+  const fm = (head: string) => skillFrontmatter(`---\nname: x\n${head}---\nbody\n`).description;
+  expect(fm("description: >\n  Pony tails for\n  long hair.\n")).toBe("Pony tails for long hair.");
+  expect(fm("description: >-\n  Folded, no end line.\n")).toBe("Folded, no end line.");
+  expect(fm("description: |\n  Line one.\n  Line two.\n")).toBe("Line one. Line two.");
+  expect(fm("description: Plain text\n")).toBe("Plain text");
+  // a bare colon in another field: the YAML does not parse, and the line reader reads the block too
+  expect(skillFrontmatter("---\nname: x\nwhen: use it: now\ndescription: >\n  Pony tails for\n  long hair.\nversion: 1\n---\n")).toEqual({ name: "x", when: "use it: now", description: "Pony tails for long hair.", version: "1" });
+  expect(skillFrontmatter("---\nname: x\nwhen: a: b\ndescription: |-\n  One.\n\n  Two.\n---\n").description).toBe("One. Two.");
+});

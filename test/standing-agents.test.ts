@@ -26,6 +26,7 @@ beforeEach(() => {
   put(join(dir, "base", "setup.json"), { permissions: { deny: ["Bash(sudo rm:*)"] }, settings: { skipAutoPermissionPrompt: true } }); put(join(dir, "base", "rules.md"), "core rules");
   put(join(dir, "library", "skills", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Test first\n---\nx");
   put(join(dir, "library", "skills", "brand", "SKILL.md"), "---\nname: brand\ndescription: The brand voice\n---\nx");
+  put(join(dir, "library", "skills", "pony", "SKILL.md"), "---\nname: pony\ndescription: >\n  Pony tails for\n  long hair.\n---\nx");
   put(join(dir, "library", "servers.json"), { house: { command: "h", keys: ["HOUSE_KEY"], label: "The house tools" }, shop: { command: "s" } });
   put(join(dir, "types", "builder", "setup.json"), { description: "builds things", skills: ["tdd"], servers: ["house"], permissions: { allow: ["Bash(ls:*)"] } });
   put(join(dir, "types", "builder", "rules.md"), "builder rules");
@@ -71,7 +72,7 @@ test("make, list and read one: what it gets with the source of each, key names o
   expect(e.permissions.deny).toContainEqual({ rule: "Bash(sudo rm:*)", from: "base" });
   expect(made.json.text.identity).toContain("You build small things.");
   const list = await call("GET", "/v1/panel/standing");
-  expect(list.json.agents).toEqual([expect.objectContaining({ name: "helper", identity: "builder", description: "helps", state: "stopped", live: false, counts: { skills: 2, connections: 0 }, changed: false })]);
+  expect(list.json.agents).toEqual([expect.objectContaining({ name: "helper", identity: "builder", description: "helps", state: "stopped", live: false, counts: { skills: 2, connections: 0, programs: 1 }, changed: false })]);
   expect((await call("GET", "/v1/panel/standing/helper")).json.version).toBe(made.json.version);
   expect((await make()).status).toBe(409);
   expect((await call("POST", "/v1/panel/standing", { name: "other", identity: "nobody" })).status).toBe(422);
@@ -193,7 +194,7 @@ test("remove: the folder moves to agents/.removed, nothing is deleted", async ()
 
 test("the library says what a setup can add", async () => {
   const l = (await call("GET", "/v1/panel/library")).json.setup;
-  expect(l.skills).toEqual([{ name: "brand", about: "The brand voice" }, { name: "tdd", about: "Test first" }]);
+  expect(l.skills).toEqual([{ name: "brand", about: "The brand voice" }, { name: "pony", about: "Pony tails for long hair." }, { name: "tdd", about: "Test first" }]); // a folded description too
   expect(l.servers).toEqual([{ name: "house", about: "The house tools" }, { name: "shop", about: "s" }]);
   expect(l.permissions).toEqual([{ rule: "deny Bash(sudo rm:*)", about: "the base: every agent" }]);
 });
@@ -228,6 +229,57 @@ test("the list shows the standing agents without a file too, with the setup they
     const l = (await call("GET", "/v1/panel/standing")).json.agents as any[];
     expect(l.map((a) => [a.name, a.setup, a.editable])).toEqual([["helper", "file", true], ["chat", "shared", false], ["typed", "type", false]]);
     expect(l[1].note).toContain("shared setup"); expect(l[2].note).toContain("agentnet agents adopt typed");
+    expect(l.map((a) => [a.name, a.counts])).toEqual([["helper", { skills: 1, connections: 0, programs: 1 }], ["chat", { skills: 0, connections: 0, programs: 0 }], ["typed", { skills: 1, connections: 0, programs: 1 }]]); // a type's setup counts too
     expect((await call("GET", "/v1/panel/standing/chat")).status).toBe(404);
   } finally { db().run("DELETE FROM agents WHERE id IN ('chat#1', 'typed#1', 'worker#1')"); }
+});
+
+test("adopt as an owner route: GET is the dry run in plain lines, POST does it and answers the new row", async () => {
+  const { db } = await import("../src/core/db");
+  put(join(dir, "types", "typed", "setup.json"), { description: "a bot", servers: ["house"] });
+  const envDef = JSON.stringify({ def: join(dir, "types", "typed", "setup.json"), env_file: envFile });
+  db().run("INSERT INTO agents (id, name, gen, spawned_at, standing, env_def, model, boss) VALUES ('typed#1', 'typed', 1, 1, 1, ?, 'sonnet', 'root')", [envDef]);
+  db().run("INSERT INTO agents (id, name, gen, spawned_at, standing, env_def) VALUES ('chat#1', 'chat', 1, 1, 1, NULL)");
+  try {
+    const g = await call("GET", "/v1/panel/standing/typed/adopt");
+    expect(g.status).toBe(200);
+    expect(g.json).toMatchObject({ name: "typed", identity: "typed", ok: true });
+    expect(g.json.reason).toBeUndefined();
+    expect(g.json.makes).toEqual([
+      "identity typed: its own folder types/typed, as it is",
+      "agents/typed/setup.json: its own part (description, model, boss, env file)",
+      "its next start reads agents/typed/setup.json; types/typed/setup.json stays",
+    ]);
+    expect(g.json.differs).toEqual([{ what: "rules and text", before: "base/rules.md", after: "base/rules.md, no identity text" }]);
+    expect(existsSync(join(dir, "agents", "typed"))).toBe(false); // the dry run writes nothing
+    expect((await call("GET", "/v1/panel/standing/typed/adopt?identity=builder")).json).toMatchObject({ identity: "builder", ok: true });
+    const shared = await call("GET", "/v1/panel/standing/chat/adopt");
+    expect(shared.status).toBe(200); expect(shared.json).toMatchObject({ name: "chat", ok: false, makes: [], differs: [] }); expect(shared.json.reason).toContain("runs on the shared setup");
+    expect((await call("GET", "/v1/panel/standing/nobody/adopt")).status).toBe(404);
+
+    const p = await call("POST", "/v1/panel/standing/typed/adopt", {});
+    expect(p.status).toBe(200);
+    expect(p.json).toMatchObject({ name: "typed", identity: "typed", setup: "file", editable: true, model: "sonnet", boss: "root" });
+    expect(JSON.parse((db().query("SELECT env_def FROM agents WHERE id = 'typed#1'").get() as { env_def: string }).env_def).def).toBe(agentFile("typed"));
+    expect(JSON.parse(readFileSync(agentFile("typed"), "utf8"))).toEqual({ identity: "typed", description: "a bot", model: "sonnet", boss: "root", env_file: envFile });
+    const again = await call("POST", "/v1/panel/standing/typed/adopt", {});
+    expect(again.status).toBe(422); expect(again.json.detail).toContain("has a file already");
+    expect((await call("POST", "/v1/panel/standing/chat/adopt", {})).status).toBe(422);
+  } finally { db().run("DELETE FROM agents WHERE id IN ('typed#1', 'chat#1')"); }
+});
+
+test("a stopped or asleep agent says so and is not live; a running one is", async () => {
+  const { db } = await import("../src/core/db"), { createAgent } = await import("../src/net/routes"), { emit, flush } = await import("../src/net/store");
+  await make();
+  const mk = (name: string) => { const a = createAgent({ name, job: "t", by: "t" }); db().run("UPDATE agents SET standing = 1, env_def = ? WHERE id = ?", [JSON.stringify({ def: join(dir, "types", "builder", "setup.json") }), a.id]); emit({ agent: a.id, type: "AgentConnected", data: { pid: process.pid, session: `s-${name}` }, source: "mod" }); return a.id; };
+  const ids = { runs: mk("runs"), sleeps: mk("sleeps"), stopped: mk("stopped") };
+  emit({ agent: ids.sleeps, type: "AgentSlept", data: {}, source: "service" });
+  db().run("UPDATE agents SET desired = 'stopped' WHERE id = ?", [ids.stopped]); emit({ agent: ids.stopped, type: "DesiredChanged", data: { desired: "stopped" }, source: "service" }); emit({ agent: ids.stopped, type: "AgentSlept", data: {}, source: "service" });
+  flush();
+  try {
+    const l = (await call("GET", "/v1/panel/standing")).json.agents as any[], at = (n: string) => l.find((a) => a.name === n);
+    expect([at("runs").state, at("runs").live]).toEqual(["idle", true]);
+    expect([at("sleeps").state, at("sleeps").live]).toEqual(["asleep", false]);
+    expect([at("stopped").state, at("stopped").live]).toEqual(["stopped", false]);
+  } finally { db().run("DELETE FROM agents WHERE id IN (?, ?, ?)", Object.values(ids)); }
 });

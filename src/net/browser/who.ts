@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentsDir, BROWSER_ITEM, readDef, typeDir } from "../agentEnv";
+import { agentsDir, BROWSER_ITEM, readDef, standingDir, typeDir } from "../agentEnv";
 import { programIds } from "../connections/programs";
 import { browserService, getConnection, isServerOf, serviceFor } from "../connections/store";
 import type { Connection } from "../connections/types";
@@ -101,13 +101,68 @@ export function setWho(type: string, v: WhoChange): TypeChoice {
   }
   if (v.version !== versionOf(text)) throw new BrowserError(`the setup of ${type} changed meanwhile: read it again`, 409);
   const one = withField(text, key, value), next = also ? withField(one, also[0], also[1]) : one;
-  if (next !== text) {
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, next, { mode: statSync(file).mode & 0o777 });
-    if (readFileSync(file, "utf8") !== text) { rmSync(tmp, { force: true }); throw new BrowserError(`the setup of ${type} changed meanwhile: read it again`, 409); }
-    renameSync(tmp, file);
-  }
+  writeKept(file, text, next, `the setup of ${type}`);
   return choiceOf(type, next, isTools ? { connection: v.connection as string } : isServer ? { server: v.server as string } : { browser: v.browser as string });
+}
+
+/** Write `next` in place of `text`, unless the file changed meanwhile (409). */
+function writeKept(file: string, text: string, next: string, what: string) {
+  if (next === text) return;
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, next, { mode: statSync(file).mode & 0o777 });
+  if (readFileSync(file, "utf8") !== text) { rmSync(tmp, { force: true }); throw new BrowserError(`${what} changed meanwhile: read it again`, 409); }
+  renameSync(tmp, file);
+}
+
+// ---- a standing agent's own file (agents/<name>/setup.json): a connection's tools, and the move of the connect window ----------------
+
+const AGENT = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const agentFile = (name: string) => join(standingDir(), name, "setup.json");
+/** The choice of a standing agent for a connection, as its start merges its file with its identity. */
+export interface AgentChoice { agent: string; tools: Tools; direct?: true; version: string }
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
+function agentChoiceOf(name: string, text: string, connection: string): AgentChoice {
+  const d = readDef(agentFile(name), text), c = getConnection(connection), out: AgentChoice = { agent: name, tools: toolsOf(d.connections[connection]), version: versionOf(text) };
+  if (c && d.servers.some(directOf(c))) out.direct = true;
+  return out;
+}
+function mustAgent(name: string): string {
+  if (!AGENT.test(name) || !existsSync(agentFile(name))) throw new BrowserError(`no standing agent ${name} with a file`, 404);
+  return readFileSync(agentFile(name), "utf8");
+}
+export function whoOfAgent(name: string, q: Query): AgentChoice {
+  const text = mustAgent(name);
+  if (!q.connection) throw new BrowserError("give connection", 422);
+  if (!getConnection(q.connection)) throw new BrowserError(`no connection ${q.connection}`, 404);
+  return agentChoiceOf(name, text, q.connection);
+}
+/** A connection's tools in a standing agent's own file. `move`: in place of the direct entry of its service: its own entry goes, and an
+ *  entry that its identity gives goes under its `off`; the identity's file stays. Programs and browser services: PATCH /v1/panel/standing. */
+export function setWhoOfAgent(name: string, v: WhoChange): AgentChoice {
+  const file = agentFile(name), text = mustAgent(name);
+  if (v.browser !== undefined || v.server !== undefined) throw new BrowserError(`${name} has a file: change its programs and browser services with PATCH /v1/panel/standing/${name}`, 422);
+  const c = typeof v.connection === "string" ? getConnection(v.connection) : null;
+  if (!c) throw new BrowserError(`no connection ${String(v.connection)}`, 404);
+  if (v.tools !== "off" && v.tools !== "read" && v.tools !== "all") throw new BrowserError("tools must be off, read or all", 422);
+  if (v.tools === "all" && c.rights === "read") throw new BrowserError(`the connection ${c.name} has read rights only: an agent cannot get more`, 422);
+  if (v.move !== undefined && v.move !== true) throw new BrowserError("move must be true or left out", 422);
+  if (v.move && v.tools === "off") throw new BrowserError("a move gives the connection: tools must be read or all", 422);
+  if (v.version !== versionOf(text)) throw new BrowserError(`the file of ${name} changed meanwhile: read it again`, 409);
+  const own = JSON.parse(text) as Record<string, unknown>, d = readDef(file, text), conns = isObj(own.connections) ? own.connections : {}, off = isObj(own.off) ? { ...own.off } : {};
+  const offOf = (k: string, add: string[], take: string[] = []) => { const l = [...new Set([...strings(off[k]), ...add])].filter((x) => !take.includes(x)); if (l.length) off[k] = l; else delete off[k]; };
+  const { [c.name]: _, ...rest } = conns;
+  let next = withField(text, "connections", v.tools === "off" ? rest : { ...conns, [c.name]: v.tools });
+  offOf("connections", v.tools === "off" && c.name in d.connections && !(c.name in conns) ? [c.name] : [], v.tools === "off" ? [] : [c.name]); // the identity gives it: off here
+  if (v.move) {
+    const direct = directOf(c), mine = strings(own.servers);
+    if (mine.some(direct)) next = withField(next, "servers", mine.filter((s) => !direct(s)));
+    offOf("servers", d.servers.filter((s) => direct(s) && !mine.includes(s))); // one write: never a start that sees both
+  }
+  if (JSON.stringify(off) !== JSON.stringify(isObj(own.off) ? own.off : {})) next = Object.keys(off).length ? withField(next, "off", off) : withoutField(next, "off");
+  try { readDef(file, next); } catch (e) { throw new BrowserError((e as Error).message, 422); }
+  writeKept(file, text, next, `the file of ${name}`);
+  return agentChoiceOf(name, next, c.name);
 }
 
 // ---- one field of a JSON file, every other byte kept ----------------------------------------------------------------------------

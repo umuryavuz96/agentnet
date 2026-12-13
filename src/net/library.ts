@@ -11,16 +11,23 @@ const claudeDir = () => process.env.AGENTNET_CLAUDE_DIR ?? join(homedir(), ".cla
 
 export interface Skill { name: string; description: string; source: "mine" | "plugin" | "project"; plugin: string | null; path: string; files: string[] }
 
-/** The frontmatter of a SKILL.md as strings. Falls back to line parsing when the YAML does not parse (a bare colon in a description). */
-function frontmatter(raw: string): Record<string, string> {
+/** The frontmatter of a SKILL.md as strings, white space made one space. The one reader for every place that shows a skill's line.
+ *  Falls back to line parsing when the YAML does not parse (a bare colon in a description); that reads block scalars (`>`, `|`) too. */
+export function skillFrontmatter(raw: string): Record<string, string> {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
   if (!m) return {};
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = {}, one = (v: string) => v.replace(/\s+/g, " ").trim();
   try {
     const y = (Bun.YAML.parse(m[1]!) ?? {}) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(y)) if (typeof v === "string") out[k] = v.replace(/\s+/g, " ").trim();
+    for (const [k, v] of Object.entries(y)) if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") out[k] = one(String(v));
   } catch {
-    for (const l of m[1]!.split("\n")) { const k = /^([A-Za-z_-]+):\s*(.*)$/.exec(l); if (k) out[k[1]!] = k[2]!.replace(/^["']|["']$/g, "").trim(); }
+    const lines = m[1]!.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const k = /^([A-Za-z_-]+):\s*(.*)$/.exec(lines[i]!); if (!k) continue;
+      let v = k[2]!;
+      if (/^[>|][+-]?$/.test(v)) { const block: string[] = []; while (i + 1 < lines.length && /^(\s|$)/.test(lines[i + 1]!)) block.push(lines[++i]!); v = block.join(" "); }
+      out[k[1]!] = one(v.replace(/^["']|["']$/g, ""));
+    }
   }
   return out;
 }
@@ -34,7 +41,7 @@ function skillsIn(dir: string, source: Skill["source"], plugin: string | null): 
     const file = join(folder, "SKILL.md");
     if (!existsSync(file)) continue;
     let fm: Record<string, string> = {};
-    try { fm = frontmatter(readFileSync(file, "utf8")); } catch { /* unreadable: listed by folder name */ }
+    try { fm = skillFrontmatter(readFileSync(file, "utf8")); } catch { /* unreadable: listed by folder name */ }
     const files = readdirSync(folder).filter((n) => !n.startsWith(".")).sort();
     out.push({ name: fm.name || e.name, description: fm.description ?? "", source, plugin, path: folder, files });
   }

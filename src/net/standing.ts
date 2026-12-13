@@ -15,7 +15,8 @@ import { listBrowsers } from "./browser/store";
 import { withField, withoutField } from "./browser/who";
 import { parseChannel, readEnvFile } from "./channels";
 import { browserService, listConnections } from "./connections/store";
-import { get } from "./store";
+import { skillFrontmatter } from "./library";
+import { get, shownState } from "./store";
 
 type Json = Record<string, unknown>;
 export type From = "base" | "identity" | "agent";
@@ -58,7 +59,7 @@ const bodyOf = (raw: string | null) => (raw ?? "").replace(/^---\n[\s\S]*?\n---\
 
 // ---- what it gets, and from where -----------------------------------------------------------------------------------------------
 
-const skillAbout = (n: string) => { const t = read(join(agentsDir(), "library", "skills", n, "SKILL.md")) ?? ""; const m = /^description:\s*(.*)$/m.exec(/^---\n([\s\S]*?)\n---/.exec(t)?.[1] ?? ""); return m ? m[1]!.trim().replace(/^["']|["']$/g, "") : ""; };
+const skillAbout = (n: string) => skillFrontmatter(read(join(agentsDir(), "library", "skills", n, "SKILL.md")) ?? "").description ?? "";
 const catalog = () => readJson(join(agentsDir(), "library", "servers.json"));
 const serverAbout = (c: Json) => String(c.label ?? c.description ?? c.command ?? c.url ?? "");
 const hookRows = (h: Hooks, from: From) => Object.entries(h).flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((x) => ({ event, run: x.command ? x.command.split(/\s+/).map((w) => basename(w.replace(/["']/g, ""))).filter(Boolean)[0] ?? x.type : x.type, from }))));
@@ -123,13 +124,15 @@ const identityVersion = (id: string) => { const f = identityFiles(id); return ve
 const copiesOf = (name: string): string[] => {
   try { return (db().query("SELECT c.name FROM agents c JOIN agents o ON c.copy_of = o.id WHERE o.name = ? AND c.archived_at IS NULL ORDER BY c.name").all(name) as { name: string }[]).map((r) => r.name); } catch { return []; }
 };
-/** The live row of a name and its life, or null. */
+/** The live row of a name and its life, or null. `state`: the word every list shows (store.ts shownState); `runs`: its process runs. */
 interface LiveRow { id: string; model: string | null; effort: string | null; boss: string | null }
-export function liveOf(name: string): (LiveRow & { life: string; state: string }) | null {
+export function liveOf(name: string): (LiveRow & { life: string; state: string; runs: boolean }) | null {
   let row: LiveRow | null; try { row = db().query("SELECT id, model, effort, boss FROM agents WHERE name = ? AND archived_at IS NULL").get(name) as LiveRow | null; } catch { return null; }
   const s = row ? get(row.id) : null; if (!row || !s || ["gone", "failed"].includes(s.life)) return null;
-  return { ...row, life: s.life, state: s.state };
+  return { ...row, life: s.life, state: s.life === "live" ? shownState(s) : s.life, runs: s.life === "live" && !s.asleepAt };
 }
+/** The list's state and live of a name. */
+const stateOf = (live: ReturnType<typeof liveOf>) => ({ state: live?.state ?? "stopped", live: !!live?.runs });
 
 export function agentView(name: string) {
   if (!NAME.test(name) || !existsSync(agentFileOf(name))) throw new StandingError(`no standing agent ${name}`, 404);
@@ -155,15 +158,20 @@ export function identityView(id: string) {
 
 /** The newest change of the files a start reads, epoch ms. */
 const filesAt = (name: string, id: string) => Math.max(...[...Object.values(agentFiles(name).texts), agentFileOf(name), identitySetup(id), identityBrain(id), join(typeDir(id), "rules.md")].map((p) => { try { return statSync(p).mtimeMs; } catch { return 0; } }));
+/** How many skills, connections and programs (servers) a setup names; all 0 for the shared setup (null) or one that does not read. */
+function countsOf(file: string | null, raw?: string) {
+  try { if (file) { const d = readDef(file, raw); return { skills: d.skills.length, connections: Object.keys(d.connections).length, programs: d.servers.length }; } } catch { /* error says it */ }
+  return { skills: 0, connections: 0, programs: 0 };
+}
 export function listStanding() {
   return { agents: [
     ...standingNames().map((name) => {
       const raw = read(agentFileOf(name)) ?? "{}", own = (() => { try { return JSON.parse(raw) as Json; } catch { return {} as Json; } })(), id = typeof own.identity === "string" ? own.identity : "";
       const live = liveOf(name), problems = startProblems(agentFileOf(name), raw), at = builtAt(name);
-      let counts = { skills: 0, connections: 0 }; try { const d = readDef(agentFileOf(name), raw); counts = { skills: d.skills.length, connections: Object.keys(d.connections).length }; } catch { /* error says it */ }
+      const counts = countsOf(agentFileOf(name), raw);
       return {
         name, identity: id, ...(typeof own.label === "string" ? { label: own.label } : {}), description: typeof own.description === "string" ? own.description : "",
-        state: live ? (live.life === "live" ? live.state : live.life) : "stopped", live: live?.life === "live",
+        ...stateOf(live),
         model: typeof own.model === "string" ? own.model : live?.model ?? null, effort: typeof own.effort === "string" ? own.effort : live?.effort ?? null,
         boss: typeof own.boss === "string" ? own.boss : live?.boss ?? null, copies: isObj(own.copies) ? own.copies : { allowed: false },
         counts, ...(problems.length ? { error: problemText(name, problems) } : {}), changed: at != null && filesAt(name, id) > at,
@@ -181,8 +189,8 @@ function otherStanding() {
   return rows.filter((r) => !own.has(r.name)).map((r) => {
     const def = (() => { try { const e = JSON.parse(r.env_def ?? "null") as Json | null; return typeof e?.def === "string" ? e.def : null; } catch { return null; } })(), live = liveOf(r.name);
     return {
-      name: r.name, identity: "", description: "", state: live ? (live.life === "live" ? live.state : live.life) : "stopped", live: live?.life === "live",
-      model: r.model, effort: r.effort, boss: r.boss, copies: { allowed: false }, counts: { skills: 0, connections: 0 }, changed: false,
+      name: r.name, identity: "", description: "", ...stateOf(live),
+      model: r.model, effort: r.effort, boss: r.boss, copies: { allowed: false }, counts: def ? countsOf(def) : countsOf(null), changed: false,
       setup: def ? "type" : "shared", editable: false,
       note: def ? `runs on the setup ${def}: run agentnet agents adopt ${r.name} to change it here` : "runs on the shared setup: it cannot be changed here yet",
     };

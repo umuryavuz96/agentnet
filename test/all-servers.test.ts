@@ -219,6 +219,27 @@ test("a type that names the service directly and gets its connection too is mark
   expect(JSON.parse(readFileSync(setup("alpha"), "utf8"))).toEqual({ servers: ["py"], connections: { plain: "all" } });
 });
 
+test("AGENT-1133: move in a standing agent's own file: its own entry goes, an entry of its identity is switched off there; the identity stays", async () => {
+  await call("POST", P, { service: "plain", name: "plain", rights: "all" });
+  const own = join(t, "agents", "agents", "helper", "setup.json");
+  put(setup("ident"), { servers: ["py"] }); put(own, { identity: "ident", servers: ["plain"] });
+  expect((await call("GET", "/v1/panel/who/agent/nobody?connection=plain")).status).toBe(404);
+  const who = await call("GET", "/v1/panel/who/agent/helper?connection=plain");
+  expect(who.json).toMatchObject({ agent: "helper", tools: "off", direct: true });
+  expect((await call("PUT", "/v1/panel/who/agent/helper", { version: who.json.version, server: "py", on: false })).status).toBe(422); // only a connection here
+  const moved = await call("PUT", "/v1/panel/who/agent/helper", { version: who.json.version, connection: "plain", tools: "all", move: true });
+  expect(moved.status).toBe(200); expect(moved.json).toMatchObject({ agent: "helper", tools: "all" }); expect(moved.json.direct).toBeUndefined();
+  expect(JSON.parse(readFileSync(own, "utf8"))).toEqual({ identity: "ident", servers: [], connections: { plain: "all" } });
+  expect((await call("PUT", "/v1/panel/who/agent/helper", { version: who.json.version, connection: "plain", tools: "read", move: true })).status).toBe(409);
+  // the identity names it: the agent's own part switches it off; the identity's file does not change
+  const idText = JSON.stringify({ servers: ["plain", "py"] }, null, 2) + "\n"; put(setup("ident"), idText); put(own, { identity: "ident" });
+  const w2 = await call("GET", "/v1/panel/who/agent/helper?connection=plain"); expect(w2.json.direct).toBe(true);
+  expect((await call("PUT", "/v1/panel/who/agent/helper", { version: w2.json.version, connection: "plain", tools: "read", move: true })).status).toBe(200);
+  expect(JSON.parse(readFileSync(own, "utf8"))).toEqual({ identity: "ident", connections: { plain: "read" }, off: { servers: ["plain"] } });
+  expect(readFileSync(setup("ident"), "utf8")).toBe(idText);
+  expect((await call("GET", "/v1/panel/who/agent/helper?connection=plain")).json.direct).toBeUndefined();
+});
+
 test("AGENT-1139: move also takes out a direct entry of another name at the connection's address", async () => {
   files["services.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "design", label: "Design" }], servers: [{ id: "sketch", label: "Sketch", about: "Draws", category: "design", maker: "sketch.example", url: "https://draw.example/mcp", auth: "oauth", words: [] }] });
   put(join(t, "agents", "library", "servers.json"), { draw: { type: "http", url: "https://Draw.example/mcp/", headers: { A: "${X_ONE}${X_TWO}" }, keys: ["X_ONE", "X_TWO"] }, py: { command: "py" } });

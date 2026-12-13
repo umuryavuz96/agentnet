@@ -13,7 +13,7 @@ import { holderOf } from "./holder";
 import { answerAsk, answerHosts, listAsks } from "./join";
 import { mustBrowser, namesOf, updateBrowser } from "./store";
 import { BrowserError } from "./types";
-import { listWho, setWho } from "./who";
+import { listWho, setWho, setWhoOfAgent, whoOfAgent } from "./who";
 
 const TITLE: Record<number, string> = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 502: "Bad Gateway" };
 
@@ -30,6 +30,8 @@ export function joinRoutes(api: Hono<Env>) {
 
   api.get("/who", rootOnly, guarded((c) => c.json(listWho({ connection: c.req.query("connection") || undefined, browser: c.req.query("browser") || undefined, server: c.req.query("server") || undefined }))));
   api.put("/who/:type", rootOnly, guarded(async (c) => c.json(setWho(c.req.param("type")!, await body(c)))));
+  api.get("/who/agent/:name", rootOnly, guarded((c) => c.json(whoOfAgent(c.req.param("name")!, { connection: c.req.query("connection") || undefined }))));
+  api.put("/who/agent/:name", rootOnly, guarded(async (c) => c.json(setWhoOfAgent(c.req.param("name")!, await body(c)))));
 
   api.get("/browser-asks", rootOnly, (c) => c.json({ asks: listAsks() }));
   api.post("/browser-asks/:id/:answer", rootOnly, guarded(async (c) => {

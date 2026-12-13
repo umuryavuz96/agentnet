@@ -54,16 +54,60 @@ test("the type made only for the agent becomes its own part; the dry run writes 
   expect(existsSync(join(dir, "agents"))).toBe(false);
 });
 
-test("the identity's own type cannot be the identity, and an unknown identity is refused", () => {
-  expect(refusal(() => adoptPlan(row(), { identity: "helper" }))).toContain("made only for helper");
+test("an unknown identity is refused", () => {
   expect(refusal(() => adoptPlan(row(), { identity: "nobody" }))).toContain("does not exist");
-  expect(refusal(() => adoptPlan(row(), {}))).toContain("--identity");
-  expect(adoptPlan(row({ soul: "builder@v2" }), {}).identity).toBe("builder"); // its brain is the default
+});
+
+test("an agent on types/<name> with no text <name> yet: that type folder is its identity, and its own file holds only its own part", () => {
+  for (const o of [{}, { identity: "helper" }]) {
+    const p = adoptPlan(row(), o);
+    expect(p).toMatchObject({ identity: "helper", newIdentity: false, ownType: true });
+    expect(p.writes.map((w) => w.path)).toEqual([join(dir, "agents", "helper", "setup.json")]); // types/helper and its rules.md stay as they are
+    expect(JSON.parse(p.writes[0]!.text)).toEqual({ identity: "helper", description: "helps on chat", model: "sonnet", effort: "high", context_window: 150000, boss: "lead", project: work, env_file: envFile, channel: { spec: "server:telegram", state: join(work, "chan"), env_file: envFile } });
+    expect(p.table.filter((r) => !r.ok)).toEqual([]);
+    expect(p.table.find((r) => r.what === "rules and text")!.after).toContain("types/helper/rules.md");
+    expect(p.table.find((r) => r.what === "rules and text")!.after).toContain("no identity text");
+  }
+});
+
+test("--text adds the text to the type folder's identity: no 'exists already', and the setup of the type is not written", () => {
+  const t = put(join(work, "notes", "who.md"), "You help people on chat.\n");
+  const p = adoptPlan(row(), { text: t });
+  expect(p).toMatchObject({ identity: "helper", newIdentity: false, ownType: true, newText: true });
+  expect(p.writes.map((w) => w.path)).toEqual([join(dir, "brains", "helper.md"), join(dir, "agents", "helper", "setup.json")]);
+  expect(p.writes[0]!.text).toBe('---\nname: helper\ndescription: "helps on chat"\nversion: 1\n---\nYou help people on chat.\n');
+  expect(p.table.find((r) => r.what === "rules and text")!.after).toContain("identity text helper (new)");
+  // once the text is there, the type folder with its text is the identity; a second text is refused
+  put(join(dir, "brains", "helper.md"), "---\nname: helper\n---\nOld text.\n");
+  expect(adoptPlan(row(), {})).toMatchObject({ identity: "helper", ownType: true, newText: false });
+  expect(refusal(() => adoptPlan(row(), { text: t }))).toContain("the identity text helper exists already");
+});
+
+test("a brain it starts with today and no text after is a loss: the table says so and apply refuses", () => {
+  const p = adoptPlan(row({ soul: "builder@v2" }), {});
+  expect(p.identity).toBe("helper");
+  const r = p.table.find((x) => x.what === "rules and text")!;
+  expect(r.today).toContain("brain builder (system prompt)"); expect(r.ok).toBe(false);
+  expect(refusal(() => applyAdopt(p, new Database(":memory:")))).toContain("would get lost: rules and text");
+  expect(adoptPlan(row({ soul: "builder@v2" }), { identity: "builder" }).table.find((x) => x.what === "rules and text")!.ok).toBe(true); // its brain as the identity
+});
+
+test("apply on the type folder's identity: the start resolves the same, with the type's rules", () => {
+  const d = new Database(":memory:");
+  d.run("CREATE TABLE agents (id TEXT, name TEXT, standing INTEGER, env_def TEXT, channel TEXT, soul TEXT, model TEXT, effort TEXT, compact_window INTEGER, boss TEXT, project TEXT, job TEXT, archived_at INTEGER, gen INTEGER)");
+  const r = row(); d.run("INSERT INTO agents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,1)", [r.id, r.name, r.standing, r.env_def, r.channel, r.soul, r.model, r.effort, r.compact_window, r.boss, r.project, r.job]);
+  const before = resolveDef(readDef(oldDef), { project: work, vars: {} });
+  applyAdopt(adoptPlan(r, {}), d);
+  const after = resolveDef(readDef(join(dir, "agents", "helper", "setup.json")), { project: work, vars: {} });
+  expect(after.mcpServers).toEqual(before.mcpServers); expect(after.env.slice().sort()).toEqual(before.env.slice().sort());
+  expect(after.permissions).toEqual(before.permissions); expect(after.settings).toEqual(before.settings);
+  expect(after.rules).toEqual(before.rules);
+  expect(readFileSync(oldDef, "utf8")).toContain("helps on chat"); // the type folder is not changed
 });
 
 test("--text makes a new identity from the work folder's CLAUDE.md and says that file is now double", () => {
   put(join(work, "CLAUDE.md"), "You help people on chat.\n");
-  expect(refusal(() => adoptPlan(row(), { text: join(work, "CLAUDE.md") }))).toContain("exists already"); // types/helper exists
+  expect(adoptPlan(row(), { text: join(work, "CLAUDE.md") }).notes.join("\n")).toContain(`${join(work, "CLAUDE.md")} is now double`); // the text added to types/helper
   const p = adoptPlan(row(), { text: join(work, "CLAUDE.md"), identity: "chat-helper" });
   expect(p.newIdentity).toBe(true);
   expect(p.writes.map((w) => w.path)).toContain(join(dir, "brains", "chat-helper.md"));
@@ -102,7 +146,7 @@ test("the command: --dry-run opens the database read only and changes nothing", 
 });
 
 test("apply refuses and writes nothing when a row of the table is lost", () => {
-  const p = adoptPlan(row(), { identity: "builder" }); p.table.push({ what: "servers", today: "x", after: "-", ok: false });
+  const p = adoptPlan(row(), { identity: "builder" }); p.table.push({ what: "servers", today: "x", after: "-", ok: false, same: false });
   expect(refusal(() => applyAdopt(p, new Database(":memory:")))).toContain("would get lost: servers");
   expect(existsSync(join(dir, "agents"))).toBe(false);
 });

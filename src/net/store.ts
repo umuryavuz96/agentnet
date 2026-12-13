@@ -131,11 +131,13 @@ export interface ChannelView { id: string; server: string; state: "ok" | "down" 
 /** Something only a person can do for the agent (needs.ts). `what`: the account, the server or the connection; `action`: what to do, in a sentence; `button`: where
  *  it is done: save a token for the account `what`, the agent's own terminal, or the Connections page; null = only the sentence. `by`: a check said it, or a turn that failed. */
 /** A server need that the connect window can do (needs.ts connectOf): the window's service, its label, and the agent type whose direct entry the connection takes the place of. */
-export interface NeedConnect { service: string; label: string; type: string }
+/** `type`: the setup whose `servers` entry the connection takes the place of (a type, or a standing agent's identity). `agent`: a standing
+ *  agent whose own file names the server: the move goes there (PUT /v1/panel/who/agent/{agent}), not to the type. */
+export interface NeedConnect { service: string; label: string; type: string; agent?: string }
 export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
 const connectOf = (x: unknown): { connect?: NeedConnect } => {
   const c = x && typeof x === "object" ? x as Record<string, unknown> : null;
-  return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type } } : {};
+  return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type, ...(typeof c.agent === "string" ? { agent: c.agent } : {}) } } : {};
 };
 export interface Snapshot {
   id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
@@ -348,6 +350,8 @@ export function desiredOf(id: string): Desired | null {
   return r?.desired ?? null;
 }
 /** A card leaves the board only when its agent is retired. A lost or failed one stays (presence.ts). A fold with no agents row keeps the old rule. */
+/** The state word that every list shows: an agent that sleeps says asleep, or stopped when the owner stopped it; else its state. */
+export const shownState = (s: Pick<Snapshot, "id" | "asleepAt" | "state">, desired: Desired | null = desiredOf(s.id)): string => (s.asleepAt ? (desired === "stopped" ? "stopped" : "asleep") : s.state);
 const isRemoved = (desired: Desired | null, s: Snapshot): boolean => (desired ?? (s.life === "gone" || s.life === "failed" ? "retired" : "running")) === "retired";
 /** Queue one event; the writer commits it within DRAIN_MS. `transient` applies to the fold in memory only (ToolStarted). */
 export function emit(p: Pending) { queue.push(p); timer ??= setTimeout(() => { timer = null; flush(); }, DRAIN_MS); }

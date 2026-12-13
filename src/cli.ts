@@ -42,7 +42,8 @@ const HELP = `agentnet: a local network for Claude Code agents
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
   agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]   give a standing agent with a setup of its own a file made from an
-                            identity: an existing one, or a new one from a text. --dry-run writes nothing and prints the files and a table
+                            identity. On types/<name>: that folder is its identity, --text adds its text. Else an existing one, or a new one
+                            from a text. --dry-run writes nothing and prints the files and a table
                             "today / after". It never stops or starts the agent; the change counts at its next start. The old files stay
   status                    health and agent list of the running server
   claim-home                after you copied or moved the data folder: its agents may start from this folder (stop the service of the old folder first)

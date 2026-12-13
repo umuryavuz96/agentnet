@@ -5,6 +5,7 @@
 //   PATCH  /v1/panel/standing/{name}                 {version, set, text?}
 //   DELETE /v1/panel/standing/{name}                 moves its folder to agents/.removed
 //   POST   /v1/panel/standing/{name}/start           starts it through the launcher of a spawn
+//   GET    /v1/panel/standing/{name}/adopt           the dry run of adopt (standingAdopt.ts); POST does it and answers the new row
 //   GET    /v1/panel/identities/{id}/setup, PATCH    the same for an identity
 //   GET    /v1/panel/base/setup, PATCH               the same for the base: what every agent gets
 import type { Context, Hono } from "hono";
@@ -17,6 +18,8 @@ import { currentLauncher } from "./routes";
 import { launchArgv } from "./spawnLaunch";
 import { agentFileOf, agentView, baseView, changeAgent, changeBase, changeIdentity, identityView, listStanding, liveOf, makeAgent, removeAgent, StandingError, startArgv } from "./standing";
 import { existsSync, readFileSync } from "node:fs";
+import { db } from "../core/db";
+import { adoptPlan, adoptPreview, adoptRowOf, AdoptRefusal, applyAdopt } from "./standingAdopt";
 
 const TITLE: Record<number, string> = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 502: "Not started" };
 type Json = Record<string, unknown>;
@@ -45,6 +48,26 @@ async function start(name: string, b: Json) {
   return { started: true, name, output: r.output };
 }
 
+/** The adopt plan of a standing agent without a file. 404 for a name with no row. */
+function planOf(name: string, identity: unknown) {
+  const row = adoptRowOf(db(), name); if (!row) throw new StandingError(`no agent ${name}`, 404);
+  return adoptPlan(row, { identity: str(identity) });
+}
+const refusal = (e: unknown) => e instanceof AdoptRefusal || e instanceof DefError;
+/** GET: what adopt makes and what differs; a refusal is ok: false with its reason. */
+function adoptDry(name: string, identity: unknown) {
+  try { return adoptPreview(planOf(name, identity)); } catch (e) {
+    if (!refusal(e)) throw e;
+    return { name, identity: "", makes: [] as string[], differs: [] as { what: string; before: string; after: string }[], ok: false, reason: (e as Error).message };
+  }
+}
+/** POST: adopt it, then its new row of the list. */
+function adoptNow(name: string, identity: unknown) {
+  try { applyAdopt(planOf(name, identity), db()); } catch (e) { if (refusal(e)) throw new StandingError((e as Error).message, 422); throw e; }
+  const row = listStanding().agents.find((a) => a.name === name); if (!row) throw new StandingError(`${name} has no row after adopt`, 422);
+  return row;
+}
+
 export function standingRoutes(api: Hono<Env>) {
   api.get("/agentnet-panel/standing", rootOnly, guarded((c) => c.json(listStanding())));
   api.post("/agentnet-panel/standing", rootOnly, async (c, next) => {
@@ -60,6 +83,10 @@ export function standingRoutes(api: Hono<Env>) {
   }));
   api.post("/agentnet-panel/standing/:name/start", rootOnly, guarded(async (c) => {
     const name = c.req.param("name")!, v = await start(name, await body(c)); audit(c.get("actor") ?? "panel", "agentnet.standing.start", name, "ok", c.get("trace")); return c.json(v);
+  }));
+  api.get("/agentnet-panel/standing/:name/adopt", rootOnly, guarded((c) => c.json(adoptDry(c.req.param("name")!, c.req.query("identity")))));
+  api.post("/agentnet-panel/standing/:name/adopt", rootOnly, guarded(async (c) => {
+    const name = c.req.param("name")!, v = adoptNow(name, (await body(c)).identity); audit(c.get("actor") ?? "panel", "agentnet.standing.adopt", name, "ok", c.get("trace")); return c.json(v);
   }));
   api.get("/agentnet-panel/base/setup", rootOnly, guarded((c) => c.json(baseView())));
   api.patch("/agentnet-panel/base/setup", rootOnly, guarded(async (c) => {

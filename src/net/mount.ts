@@ -14,7 +14,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/lines((?:\/[a-z0-9-]+(?:\/[a-z0-9-]+\/[a-z]+|\/[a-z]+)?)?)$/, (m) => "/api/v1/agentnet-panel/lines" + m[1]],
   [/^\/v1\/panel\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|link-sites|avatar|hooks-live|terminal|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/, (m) => A + m[1]],
   [/^\/v1\/panel\/(agents\/[a-z0-9-]+\/(?:score|tasks|message|open|close|schedules|stop|resume|despawn|run-schedule|prompt|send-now|cancel|feed|image|file|ref|history|mcp|loaded|permission|answer|reload|restart|desired))$/, (m) => A + m[1]],
-  [/^\/v1\/panel\/standing((?:\/[a-z0-9][a-z0-9-]{0,39}(?:\/start)?)?)$/, (m) => "/api/v1/agentnet-panel/standing" + m[1]], // standing agents made from an identity (standing.ts)
+  [/^\/v1\/panel\/standing((?:\/[a-z0-9][a-z0-9-]{0,39}(?:\/(?:start|adopt))?)?)$/, (m) => "/api/v1/agentnet-panel/standing" + m[1]], // standing agents made from an identity (standing.ts)
   [/^\/v1\/panel\/identities\/([a-z0-9][a-z0-9-]{0,39})\/setup$/, (m) => `/api/v1/agentnet-panel/identities/${m[1]}/setup`],
   [/^\/v1\/panel\/base\/setup$/, () => "/api/v1/agentnet-panel/base/setup"], // the base: what every agent gets (standing.ts)
   [/^\/v1\/panel\/teams((?:\/[a-z0-9-]+(?:\/(?:archive|members|messages|tasks(?:\/\d+\/(?:start|done|claim))?))?)?)$/, (m) => "/api/v1/agentnet-panel/teams" + m[1]],
@@ -53,6 +53,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/browsers(\/[a-z0-9-]{1,32}(?:\/(?:wake|sleep|sign-in(?:\/(?:done|cancel|picture|input))?|tabs(?:\/[A-Za-z0-9]{1,64}\/(?:picture|take|hand-back|input))?|agents\/[a-z0-9-]{1,64}\/(?:stop|allow)|services\/[a-z0-9.-]{1,253}))?)?$/, (m) => "/api/v1/browsers" + (m[1] ?? "")],
   [/^\/v1\/panel\/browsers\/([a-z0-9-]{1,32}\/services\/[A-Za-z0-9][A-Za-z0-9._-]{0,252}\/hosts\/(?:allow|no))$/, (m) => "/api/v1/browsers/" + m[1]],
   [/^\/v1\/panel\/browser-asks(\/[A-Za-z0-9-]{1,32}\/(?:allow|no))?$/, (m) => "/api/v1/browser-asks" + (m[1] ?? "")],
+  [/^\/v1\/panel\/who\/agent\/([a-z0-9][a-z0-9-]{0,39})$/, (m) => `/api/v1/who/agent/${m[1]}`], // a standing agent's own file (browser/who.ts)
   [/^\/v1\/panel\/who(\/[a-z0-9][a-z0-9_-]{0,63})?$/, (m) => "/api/v1/who" + (m[1] ?? "")],
   [/^\/v1\/panel\/programs$/, () => "/api/v1/programs"], // the programs of library/servers.json (connections/programs.ts)
   [/^\/v1\/panel\/pair\/(requests|approve|deny)$/, (m) => "/api/v1/pair/" + m[1]],
@@ -80,7 +81,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/lines", "/v1/panel/lines/proposals", "/v1/panel/lines/proposals/{id}/{op}", "/v1/panel/lines/{line}", "/v1/panel/lines/{line}/{op}",
   ...["snapshot", "stream", "watch", "usage", "scores", "discipline", "metrics", "link", "link-sites", "avatar", "hooks-live"].map((x) => `/v1/panel/${x}`), "/v1/panel/windows/close-all", "/v1/panel/terminal", "/v1/panel/commits/{sha}", "/v1/panel/work-commits/{ref}",
   ...["score", "tasks", "message", "open", "close", "schedules", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "feed", "image", "file", "ref", "history", "mcp", "loaded", "permission", "answer", "reload", "restart", "desired"].map((x) => `/v1/panel/agents/{name}/${x}`),
-  "/v1/panel/teams", "/v1/panel/teams/{id}", "/v1/panel/standing", "/v1/panel/standing/{name}", "/v1/panel/standing/{name}/start", "/v1/panel/identities/{id}/setup", "/v1/panel/base/setup",
+  "/v1/panel/teams", "/v1/panel/teams/{id}", "/v1/panel/standing", "/v1/panel/standing/{name}", "/v1/panel/standing/{name}/start", "/v1/panel/standing/{name}/adopt", "/v1/panel/identities/{id}/setup", "/v1/panel/base/setup",
   ...["archive", "members", "messages", "tasks"].map((x) => `/v1/panel/teams/${"{id}"}/${x}`),
   "/v1/panel/teams/{id}/tasks/{tid}/{op}",
   "/v1/panel/checks", "/v1/panel/checks/{id}/resolve", "/v1/panel/goals", "/v1/panel/goals/usage", "/v1/panel/goals/{id}/missing", "/v1/panel/goals/{id}/heart", "/v1/panel/items/{id}/mark",
@@ -108,7 +109,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/browsers/{name}/tabs", ...["picture", "take", "hand-back", "input"].map((x) => `/v1/panel/browsers/{name}/tabs/{tab}/${x}`),
   "/v1/panel/browsers/{name}/agents/{agent}/stop", "/v1/panel/browsers/{name}/agents/{agent}/allow",
   "/v1/panel/browsers/{name}/services/{service}/hosts/allow", "/v1/panel/browsers/{name}/services/{service}/hosts/no",
-  "/v1/panel/browser-asks", "/v1/panel/browser-asks/{id}/allow", "/v1/panel/browser-asks/{id}/no", "/v1/panel/who", "/v1/panel/who/{type}",
+  "/v1/panel/browser-asks", "/v1/panel/browser-asks/{id}/allow", "/v1/panel/browser-asks/{id}/no", "/v1/panel/who", "/v1/panel/who/{type}", "/v1/panel/who/agent/{name}",
   "/v1/pair/start", "/v1/pair/poll", "/v1/panel/pair/requests", "/v1/panel/pair/approve", "/v1/panel/pair/deny", "/v1/panel/devices", "/v1/panel/devices/{id}",
 ];
 
