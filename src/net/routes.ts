@@ -59,7 +59,8 @@ import { prepareConfig, usesOwnDir } from "./agent-config";
 import { defaultDef, startFields } from "./agentEnv";
 import { makePlace, workOf, DefError } from "./agentHome";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
-import { readReport } from "./loaded";
+import { aboveSaid, readReport } from "./loaded";
+import { sessionList, sessionRead, sessionSearch } from "./sessions";
 import { restarted, serversSaid, turnOver } from "./needs";
 import { showThinking } from "./thinking";
 import { activeStep, addError, briefSteps, cleanSteps, currentJob, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
@@ -127,7 +128,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|sessions\/(list|read|search)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -691,7 +692,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   });
   r.post("/mcp", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
-    const loaded = readReport(b.loaded); if (loaded) { loadedSaid(a.name, loaded); serversSaid(a.id, loaded); flush(); } // what the session loaded comes in a post of its own (loaded.ts)
+    const loaded = readReport(b.loaded); if (loaded) { loadedSaid(a.name, loaded); serversSaid(a.id, loaded); aboveSaid(a, loaded); flush(); } // what the session loaded comes in a post of its own (loaded.ts)
     else mcpReported(a.name, b.servers);
     return c.body(null, 204);
   });
@@ -1025,6 +1026,10 @@ export function agentnetRoutes(api: Hono<Env>) {
     const note = op === "done" && hasNoteFields(b) ? noteFor(a, task.text, b) : null;
     return c.json({ tasks: get(a.id)!.tasks, ...(note ? { note } : {}) });
   });
+  // session_list, session_read, session_search: the caller's own older sessions (sessions.ts). No argument names an agent: the token does.
+  r.post("/sessions/list", async (c: Ctx) => c.json({ sessions: sessionList(c.get("agent").name) }));
+  r.post("/sessions/read", async (c: Ctx) => { const b = await body(c), x = sessionRead(c.get("agent").name, { hit: b.hit === undefined ? undefined : Number(b.hit), session: typeof b.session === "string" ? b.session : undefined, offset: Number(b.offset) || 0 }); return x.ok ? c.json(x) : bad(c, x.detail); });
+  r.post("/sessions/search", async (c: Ctx) => { const b = await body(c), q = typeof b.query === "string" ? b.query : ""; return q.trim() ? c.json(sessionSearch(c.get("agent").name, q)) : bad(c, "query is required"); });
   r.post("/trail/search", async (c: Ctx) => { // trail_search: FTS5 (notes + Entire) first, cass fills up to 3; compact text for the model
     const a = c.get("agent"), b = await body(c), q = typeof b.query === "string" ? b.query.slice(0, 500) : "";
     if (!q.trim()) return bad(c, "query is required");

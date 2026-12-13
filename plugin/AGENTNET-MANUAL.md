@@ -310,6 +310,38 @@ Search past work: agent decision notes, checkpoints, past Claude sessions. At mo
 
 Example: `{"query":"capability registry tool descriptions"}`
 
+### `session_list` (deferred: load it with ToolSearch)
+
+List your own earlier sessions as a compact table: name, start, end, goal, which handoff files exist.
+
+**Use it when:** You need to know which earlier sessions of yours exist, before session_search or session_read.
+
+**Do not:** Only your own history: there is no agent argument, the server finds you by your token.
+
+Example: `{}`
+
+### `session_search` (deferred: load it with ToolSearch)
+
+Search your own earlier sessions (transcripts, handoffs). At most 5 ranked hits of about 300 characters, plus a total.
+
+**Use it when:** You need what you decided or did in an earlier session. Words must all match, "a phrase" in quotes, the last word may be a prefix.
+
+**Do not:** Only your own history. Never returns a whole transcript.
+
+Each hit has an id, session, time, role and a snippet with the match in [brackets]. Open one hit with session_read.
+
+Example: `{"query":"migration \"rate limit\""}`
+
+### `session_read` (deferred: load it with ToolSearch)
+
+Read one search hit with the turns around it, or the handoff of one session. At most 4 KB a call; offset pages.
+
+**Use it when:** A session_search hit looks right and you need its context: give `hit`. Or give `session` (a name from session_list) for its handoff files.
+
+**Do not:** Only your own history. A hit id of another agent opens nothing.
+
+Example: `{"hit":42}`
+
 #### The owner
 
 ### `ask_owner_check`
