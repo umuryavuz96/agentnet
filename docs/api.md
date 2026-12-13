@@ -314,6 +314,9 @@ Code: `src/net/browser/join.ts` (grants, questions, helper hosts), `src/net/brow
 "browser": ["shop", "work/mail", "tickets.example.com"]
 ```
 
+The Connections page signs in to websites in one shared browser (`main`, or `page` when `main` is of the other kind). A service with
+`asks` (an account that other sites let the owner sign in with) gets a browser of its own, named as the service, from its first account on.
+
 Each item is `<service>` (in the browser `main`) or `<browser>/<service>` (another browser, for example a second account of the same
 service). A service is an entry of `library/servers.json` with a `browser` field, or a typed address of that browser (its host). An item
 that names no such service, or a browser other than `main` that is not there, refuses the start with a plain reason, as `connections`
