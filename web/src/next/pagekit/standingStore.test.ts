@@ -1,15 +1,23 @@
 // act("start") through the real store, with the network stubbed: which route Start calls for each life of the agent's live row.
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import "vue"; // loaded first: it would take the stand-in document below for a real one
 
-const calls: string[] = [];
-mock.module("../../ui/api", () => ({
-  api: async (path: string, init: { method?: string; body?: unknown } = {}) => {
-    calls.push(`${init.method ?? "GET"} ${path}${init.body ? ` ${JSON.stringify(init.body)}` : ""}`);
-    return path === "v1/panel/standing" ? { agents: [] } : {};
-  },
-}));
+const g = globalThis as unknown as Record<string, unknown>;
+const added = Object.entries({ location: { href: "http://agentnet.test/", hash: "", pathname: "/" }, document: { hidden: false, addEventListener() {} } }).filter(([key]) => !(key in g));
+for (const [key, value] of added) g[key] = value;
 const { act } = await import("./standingStore");
 const { directorState } = await import("../../director");
+const { BASE } = await import("../../ui/api");
+for (const [key] of added) delete g[key];
+
+// fetch is stubbed, not the api module: a module mock stays for every other test file of the run
+const calls: string[] = [], real = globalThis.fetch;
+globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+  const at = path.slice(BASE.length);
+  calls.push(`${init.method ?? "GET"} ${at}${init.body ? ` ${init.body}` : ""}`);
+  return new Response(JSON.stringify(at === "v1/panel/standing" ? { agents: [] } : {}), { status: 200 });
+}) as unknown as typeof fetch;
+afterAll(() => { globalThis.fetch = real; });
 
 const live = (life: string, asleepAt: number | null) => { directorState.agents = { "a#1": { id: "a#1", name: "a", life, asleepAt } } as never; };
 afterEach(() => { calls.length = 0; directorState.agents = {}; });
