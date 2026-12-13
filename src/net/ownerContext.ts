@@ -7,7 +7,8 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { db, schema } from "../core/db";
 import { jobsOf, openJob, type Job } from "./jobs";
-import { ensureSchema as ownerSchema, goalById, itemsOf, keepFiles, linksOf, relatedOf, type ChainRole, type GoalRow, type OwnerFile, type Related } from "./ownerAsks";
+import { ensureSchema as ownerSchema, goalById, itemsOf, keepFiles, levelOf, linksOf, relatedOf, type ChainRole, type GoalRow, type OwnerFile, type Related } from "./ownerAsks";
+import { leadsByGoal, treeIndex } from "./projects";
 import { spawnLimit, type SpawnReading } from "./leads";
 import { isLead } from "./roles";
 import type { AgentRow } from "./routes";
@@ -118,7 +119,10 @@ export function goalContext(goal: number): GoalContext | null {
 export interface GoalSummary { id: number; text: string; /** the model's or root's title, else the newest job's line, else the owner's first words */ title: string;
   /** the light model's 2-4 sentences on the work, null until it wrote them */ description: string | null; status: string; source: string; created_at: number; updated_at: number;
   counts: { owner: number; files: number; features: number; designs: number; jobs: number }; jobs: { agent: string; job: number; state: string }[];
-  /** lead layer (spec 4): the work a ticket belongs to; a work's tickets done of all; a ticket's child row */ parent_id: number | null; tickets: { done: number; total: number } | null; ticket: TicketLine | null; agents: PanelAgent[] }
+  /** lead layer (spec 4): the work a ticket belongs to; a work's tickets done of all; a ticket's child row */ parent_id: number | null; tickets: { done: number; total: number } | null; ticket: TicketLine | null; agents: PanelAgent[];
+  /** works-projects spec 2: 'project' or null; the top project above the row (null on a project and on a goal with no project); the live lead
+   *  that holds an epic (null on a project or a ticket); the done leaves of the subtree (an epic with no tickets is 1 leaf) */
+  kind: string | null; project_id: number | null; lead: string | null; leaves: { done: number; total: number } }
 /** The first line of `text`, cut between words to at most `max` characters, with an ellipsis when cut. */
 export function cutTitle(text: string, max = 60): string {
   const t = text.split("\n")[0]!.replace(/\s+/g, " ").trim(); if (t.length <= max) return t;
@@ -139,15 +143,16 @@ function titleOf(g: GoalRow, links: readonly { agent_id: string; at: number }[])
 export function goalSummaries(limit = 50, cursor = 0, now?: SpawnReading): { goals: GoalSummary[]; next_cursor: number | null } {
   ensureSchema();
   const gs = db().query(`SELECT * FROM owner_goals WHERE dup_of IS NULL ${cursor ? "AND id < ?" : ""} ORDER BY id DESC LIMIT ?`).all(...(cursor ? [cursor, limit + 1] : [limit + 1])) as GoalRow[];
-  const page = gs.slice(0, limit), kids = new Map<number, TicketLine[]>();
+  const page = gs.slice(0, limit), kids = new Map<number, TicketLine[]>(), tree = treeIndex(), leads = leadsByGoal();
   const ticketOf = (g: GoalRow) => { const p = g.parent_id; if (p == null) return null; if (!kids.has(p)) kids.set(p, ticketsOf(p, (x) => queueLimit(x, now))); return kids.get(p)!.find((t) => t.id === g.id) ?? null; };
   const countOf = (id: number) => { const r = db().query("SELECT count(*) AS total, sum(status = 'done') AS done FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").get(id) as { total: number; done: number | null };
     return r.total ? { done: r.done ?? 0, total: r.total } : null; };
   return { next_cursor: gs.length > limit ? page.at(-1)!.id : null, goals: page.map((g) => {
     const owner = chainOf(g.id), links = linksOf(g.id), jobs = links.map((l) => { const s = get(l.agent_id), j = s ? jobsOf(s).find((x) => x.id === l.job_id) : undefined; return { agent: l.agent, job: l.job_id, state: !j ? "unknown" : j.closedAt == null ? "open" : j.outcome ?? "closed" }; });
-    return { id: g.id, text: g.text.split("\n")[0]!.slice(0, 200), title: titleOf(g, links), description: g.description ?? null, status: g.status, source: g.source, created_at: g.created_at, updated_at: g.updated_at,
+    return { id: g.id, text: g.text.split("\n")[0]!.slice(0, 200), title: titleOf(g, links), description: g.description ?? null, status: g.status, source: g.source, created_at: g.created_at, updated_at: g.kind === "project" || levelOf(g) === "epic" ? tree.last(g.id) : g.updated_at,
       counts: { owner: owner.length, files: owner.reduce((n, m) => n + m.files.length, 0), features: featuresOfGoal(g.id).length, designs: picturesOfGoal(g.id).length, jobs: jobs.length }, jobs,
-      parent_id: g.parent_id ?? null, tickets: countOf(g.id), ticket: ticketOf(g), agents: agentsOf(g.id) };
+      parent_id: g.parent_id ?? null, tickets: countOf(g.id), ticket: ticketOf(g), agents: agentsOf(g.id),
+      kind: g.kind ?? null, project_id: tree.projectOf(g.id), lead: levelOf(g) === "epic" ? leads.get(g.id) ?? null : null, leaves: tree.leaves(g.id) };
   }) };
 }
 /** One ticket (a goal with parent_id, lead-layer spec 4) as its child row shows it: the agent of its newest job that is not dropped, that job's step bar and

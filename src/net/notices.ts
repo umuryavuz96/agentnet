@@ -4,7 +4,7 @@ import { db } from "../core/db";
 import { ROOT } from "../core/config";
 import { readCache } from "../update/check";
 import { waitingPermits } from "./permits";
-import { ensureSchema as goalSchema, linksOf } from "./ownerAsks";
+import { ensureSchema as goalSchema, linksOf, ownerGoalSql } from "./ownerAsks";
 import { ensureSchema as workSchema } from "./works/store";
 import { checksResult } from "./leads";
 import { currentUsage, stopLines } from "./routing";
@@ -42,7 +42,7 @@ export function notices(now = Date.now(), d: NoticeDeps = read()): Notice[] {
   for (const w of db().query("SELECT id, title, status_at FROM works WHERE status = 'waiting' ORDER BY id").all() as { id: number; title: string; status_at: number | null }[])
     out.push({ kind: "work", id: `${w.id}@${w.status_at}`, title: "Ready for your decision", body: w.title, page: `#/works?work=${w.id}` });
   // the owner's own asks: a goal root made and a ticket of a larger goal are not the owner's
-  for (const g of db().query("SELECT id, title, text, done_at FROM owner_goals WHERE status = 'done' AND source != 'root' AND parent_id IS NULL AND dup_of IS NULL AND done_at >= ? ORDER BY id").all(now - RECENT_MS) as Row[])
+  for (const g of db().query(`SELECT id, title, text, done_at FROM owner_goals WHERE status = 'done' AND source != 'root' AND ${ownerGoalSql()} AND dup_of IS NULL AND done_at >= ? ORDER BY id`).all(now - RECENT_MS) as Row[])
     out.push({ kind: "goal", id: `${g.id}@${g.done_at}`, title: `G${g.id} is done`, body: (g.title ?? g.text).slice(0, 240), page: `#/works?work=G${g.id}` });
   for (const g of db().query("SELECT id, title, text, done_at FROM owner_goals WHERE status = 'stuck' AND dup_of IS NULL ORDER BY id").all() as Row[]) {
     const agent = linksOf(g.id).at(-1)?.agent;

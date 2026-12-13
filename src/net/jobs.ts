@@ -23,7 +23,7 @@ export interface Step {
   /** Work tool calls the server saw while the step was active. Absent on steps taken over from an old task list. */
   workCalls?: number;
 }
-export type Outcome = "done" | "blocked" | "failed" | "dropped";
+export type Outcome = "done" | "blocked" | "failed" | "dropped" | /** the epic went to another lead (epicAssign.ts) */ "moved";
 export interface Job {
   id: number; goal: string | null; brief: string | null; openedBy: string; openedAt: number; closedAt: number | null; outcome: Outcome | null;
   /** Steps in the plan when it was set: the fixed total. Steps added later are counted apart. */
@@ -231,7 +231,7 @@ export function foldJob(n: Snapshot, e: Event): void {
       put(activate({ ...j, steps: j.steps.map((x) => (x.n === id ? { ...x, status: "dropped", closedAt: at, reason: String(d.reason ?? "").slice(0, 200) } : x)) }, at, id ?? undefined));
       break;
     }
-    case "JobClosed": if (j) { const o = str(d.outcome); close(o === "blocked" || o === "failed" || o === "dropped" ? o : "done", str(d.reason) ?? o ?? "closed"); } break;
+    case "JobClosed": if (j) { const o = str(d.outcome); close(o === "blocked" || o === "failed" || o === "dropped" || o === "moved" ? o : "done", str(d.reason) ?? o ?? "closed"); } break;
     case "AgentGone": for (const o of jobs.filter((x) => x.closedAt == null)) { j = o; const ph = n.reported?.phase; close(ph === "blocked" || ph === "failed" ? ph : openSteps(o).length ? "dropped" : "done", "despawn"); } break; // close-out: nothing stays open on a gone agent
     case "JobGraded": { const id = num(d.job); jobs = jobs.map((x) => (x.id === id ? { ...x, grade: num(d.grade), gradeNote: str(d.note) } : x)); break; }
   }

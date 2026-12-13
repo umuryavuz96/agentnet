@@ -132,3 +132,17 @@ test("the wait list survives a restart: it is stored on disk", async () => {
   const until = fin.reachableList().find((w) => w.name === a.name)!.until;
   expect(await fin.reachableTick(until)).toEqual([a.name]);
 });
+
+// AGENT-1160 (lead-check.md §2): a lead's follow-up to its member after the member's done report reaches the member
+test("a lead boss's follow-up after its member's done report is delivered, inside reachable_min", async () => {
+  const lead = `lead-rx-${++n}`, made = rt.createAgent({ name: lead, boss: "root", job: "t", goal: "g", by: "test", lead: true, standing: true }, Date.now() - 60_000);
+  tok[lead] = made.token;
+  await call(lead, "POST", "/hello", { session: `s-${lead}`, pid: 50_000 + n });
+  const m = await agent({ boss: lead });
+  expect((await report(m.name)).body.finished).toBeUndefined();
+  const sent = await j(call(lead, "POST", "/send", { to: m.name, body: "one follow-up question", kind: "question" }));
+  expect(sent.status).toBe(200);
+  const got = await j(call(m.name, "POST", "/inbox", {}));
+  expect(got.status).toBe(200);
+  expect(JSON.stringify(got.body)).toContain("one follow-up question");
+});

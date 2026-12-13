@@ -10,6 +10,8 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [new RegExp(`^/v1/agent/(${TEAM})$`), (m) => A + m[1]],
   [/^\/v1\/admin\/(spawn|plan-spawn|despawn|trail\/inject|adopt\/(?:facts|report|apply))$/, (m) => A + m[1]],
   [/^\/v1\/admin\/(agents\/[a-z0-9-]+\/(?:placement|launch|grade|asks\/\d+\/close))$/, (m) => A + m[1]],
+  [/^\/v1\/panel\/projects((?:\/move|\/\d+\/(?:folders(?:\/remove)?|archive|epics)|\/epics\/\d+\/(?:assign|move))?)$/, (m) => "/api/v1/agentnet-panel/projects" + m[1]], // projects in the goal tree (works/projectPanel.ts)
+  [/^\/v1\/admin\/(projects\/\d+\/(?:folders|archive|epics)|goals\/\d+\/(?:assign|project))$/, (m) => A + m[1]],
   [/^\/v1\/admin\/(agent-lines(?:\/[a-z0-9-]+)?)$/, (m) => A + m[1]],
   [/^\/v1\/panel\/lines((?:\/[a-z0-9-]+(?:\/[a-z0-9-]+\/[a-z]+|\/[a-z]+)?)?)$/, (m) => "/api/v1/agentnet-panel/lines" + m[1]],
   [/^\/v1\/panel\/(snapshot|stream|watch|usage|scores|discipline|metrics|link|link-sites|avatar|hooks-live|terminal|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/, (m) => A + m[1]],
@@ -78,6 +80,8 @@ export const V1_PATHS: string[] = [
   ...["archive", "members", "messages", "tasks"].map((x) => `/v1/agent/teams/${"{id}"}/${x}`),
   "/v1/agent/teams/{id}/tasks/{tid}/{op}",
   "/v1/admin/spawn", "/v1/admin/plan-spawn", "/v1/admin/despawn", "/v1/admin/trail/inject", "/v1/admin/adopt/facts", "/v1/admin/adopt/report", "/v1/admin/adopt/apply", "/v1/admin/agents/{name}/placement", "/v1/admin/agents/{name}/launch", "/v1/admin/agents/{name}/grade", "/v1/admin/agents/{name}/asks/{msg}/close", "/v1/admin/agent-lines", "/v1/admin/agent-lines/{line}",
+  "/v1/panel/projects", "/v1/panel/projects/move", "/v1/panel/projects/{ref}/folders", "/v1/panel/projects/{ref}/folders/remove", "/v1/panel/projects/{ref}/archive", "/v1/panel/projects/{ref}/epics", "/v1/panel/projects/epics/{ref}/assign", "/v1/panel/projects/epics/{ref}/move",
+  "/v1/admin/projects/{ref}/folders", "/v1/admin/projects/{ref}/archive", "/v1/admin/projects/{ref}/epics", "/v1/admin/goals/{id}/assign", "/v1/admin/goals/{id}/project",
   "/v1/panel/lines", "/v1/panel/lines/proposals", "/v1/panel/lines/proposals/{id}/{op}", "/v1/panel/lines/{line}", "/v1/panel/lines/{line}/{op}",
   ...["snapshot", "stream", "watch", "usage", "scores", "discipline", "metrics", "link", "link-sites", "avatar", "hooks-live"].map((x) => `/v1/panel/${x}`), "/v1/panel/windows/close-all", "/v1/panel/terminal", "/v1/panel/commits/{sha}", "/v1/panel/work-commits/{ref}",
   ...["score", "tasks", "message", "open", "close", "schedules", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "feed", "image", "file", "ref", "history", "mcp", "loaded", "permission", "answer", "reload", "restart", "desired"].map((x) => `/v1/panel/agents/{name}/${x}`),

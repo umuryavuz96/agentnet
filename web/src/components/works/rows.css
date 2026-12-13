@@ -1,0 +1,43 @@
+/* The Works list's rows (SidekickWorks board ".sw-*"), shared by pages/Works.vue and its row components (Row, TicketRow, ProjectRow,
+   EpicRow). The kit (pagekit/sx.css) gives .sx-r. Every class starts with "wk-": the Works page is their only user. */
+.sx-r.wk-r{align-items:flex-start;cursor:pointer;transition:background .14s}
+.sx-r.wk-r:not(.cur):hover{background:color-mix(in srgb,var(--an-ink) 13%,transparent)}
+.sx-r.wk-r:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
+.wk-id{flex:none;width:52px;font:500 12px/20px var(--an-mono);color:var(--an-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wk-un{padding:0 6px;border-radius:4px;font-size:11.5px;line-height:18px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 22%,transparent)}
+.wk-m{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.wk-m b{font:600 14px/20px var(--an-sans);overflow-wrap:anywhere}
+.wk-ln{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;min-height:21px;font-size:12.5px;color:var(--an-muted)} /* holds its 21 px chip: every row 62 high, the paused one too */
+.wk-ln > *{flex:none;max-width:100%}
+.wk-ln .agc{margin:0}
+.wk-n{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--an-mono);color:var(--an-pend)}
+.wk-n:empty{display:none} /* no questions: no gap at the line's end */
+.wk-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--an-pend)}
+.wk-p{flex:none;width:58px;height:20px;display:flex;align-items:center;gap:6px;font:500 12px var(--an-mono);font-variant-numeric:tabular-nums}
+.wk-t{flex:none;width:64px;text-align:right;font:500 11.5px/20px var(--an-mono);color:var(--an-muted);white-space:nowrap}
+.wk-ring{flex:none;width:14px;height:14px;transform:rotate(-90deg);fill:none;stroke-width:2.6;stroke-linecap:round}
+.wk-ring .tk{stroke:color-mix(in srgb,var(--an-ink) 16%,transparent)}
+.wk-ring .vl{stroke:var(--an-on)}
+/* a ticket: a child row under its work, its id indented, a quiet left rule. Under an epic it goes one step deeper. */
+.sx-r.wk-kid{padding-left:28px;box-shadow:inset 14px 0 0 -12px color-mix(in srgb,var(--an-ink) 22%,transparent)}
+.sx-r.wk-kid.wk-ep{padding-left:34px}
+.sx-r.wk-kid.wk-deep{padding-left:56px}
+.wk-st{display:inline-flex;align-items:center;gap:5px;color:var(--an-ink)}
+.wk-st i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--an-muted)}
+.wk-st[data-tone="on"] i{background:var(--an-on)}.wk-st[data-tone="bad"] i{background:var(--an-bad)}.wk-st[data-tone="pend"] i{background:var(--an-pend)}
+.wk-sb{display:inline-flex;align-items:center;gap:6px;font:500 11.5px var(--an-mono);font-variant-numeric:tabular-nums}
+.wk-bar{display:block;width:56px;height:5px;border-radius:3px;background:color-mix(in srgb,var(--an-ink) 14%,transparent);overflow:hidden}
+.wk-bar b{display:block;height:100%;border-radius:3px;background:var(--an-on)}
+.wk-br{font:500 11.5px var(--an-mono);overflow-wrap:anywhere}
+.wk-q-l{color:var(--an-pend)}
+/* a project or an epic folds: the chevron sits in the id column, before the id, and turns down when open */
+.wk-tg{position:relative;display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;margin:0 4px 0 0;padding:0;border:0;border-radius:3px;background:none;color:inherit;vertical-align:-2px;cursor:pointer;opacity:.7}
+.wk-tg::after{content:"";position:absolute;inset:-6px -4px} /* a 25 px hit area, no bigger box */
+.wk-tg svg{transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+.wk-tg.on svg{transform:rotate(90deg)}
+.wk-tg:hover{opacity:1}
+.wk-tg:focus-visible{outline:2px solid var(--an-sel);outline-offset:1px}
+/* a project's folders on its row: the folder glyph and the folder's last part */
+.wk-fo{display:inline-flex;align-items:center;gap:4px;font:500 12px var(--an-mono);opacity:.8}
+@media (max-width:760px){.wk-p{display:none}}
+@media (prefers-reduced-motion:reduce){.sx-r.wk-r,.wk-tg svg{transition:none}}

@@ -98,9 +98,50 @@ test("needs the owner: a question, a block, a sign-in or a check; a closed agent
   expect(needsOwner({ ...base, life: "gone", state: "waiting" })).toBe(false);
 });
 
-test("the groupings: None and Goal only (no empty options); an unknown id is None", () => {
-  expect(GROUPINGS.map((g) => g.id)).toEqual(["none", "goal"]);
-  expect(groupingOf("epic").id).toBe("none");
+test("the groupings: None, Goal, Project and Epic; an unknown id is None", () => {
+  expect(GROUPINGS.map((g) => g.id)).toEqual(["none", "goal", "project", "epic"]);
+  expect(GROUPINGS.map((g) => g.label)).toEqual(["None", "Goal", "Project", "Epic"]);
+  expect(groupingOf("team").id).toBe("none");
+});
+
+// A made-up board: project P1 "Garden app" with epics E11 and E12, project P2 "Tide site" with epic E21.
+const P1 = { goal: 1, title: "Garden app" }, P2 = { goal: 2, title: "Tide site" };
+const E11 = { goal: 11, title: "Seed list" }, E12 = { goal: 12, title: "Watering plan" }, E21 = { goal: 21, title: "Tide tables" };
+/** A held goal with its place: a ticket under an epic, the epic itself, or a goal in a project with no epic. */
+const at = (n: number, epic: typeof E11 | null, project: typeof P1 | null) => ({ held: [{ goal: n, title: "T" + n, epic, project }] });
+const PROJECT = groupingOf("project"), EPIC = groupingOf("epic");
+const BOARD = set(ROOT,
+  row("lead-a", "root", at(11, E11, P1)), row("dev-a1", "lead-a", at(111, E11, P1)), row("dev-a2", "lead-a", at(112, E11, P1)),
+  row("lead-b", "root", at(12, E12, P1)), row("dev-b1", "lead-b", at(121, E12, P1)),
+  row("lead-c", "root", at(21, E21, P2)), row("dev-c1", "lead-c", at(211, E21, P2)),
+  row("pm", "root", at(1, null, P1)), row("loose", "root", at(30, null, null)), row("voice", "root"),
+);
+
+test("by project: project groups hold their epic groups; a lead and its members share the epic; no project last", () => {
+  const t = buildHomeTree(BOARD, "root", PROJECT);
+  expect(show(BOARD, t)).toEqual(["D", "Tide site[Tide tables[lead-c(dev-c1)]]", "Garden app[pm,Watering plan[lead-b(dev-b1)],Seed list[lead-a(dev-a1,dev-a2)]]", "No project[loose,voice]"]);
+  const groups = t.filter((n): n is Extract<TreeNode, { kind: "group" }> => n.kind === "group");
+  expect(groups.map((g) => [g.num, g.icon])).toEqual([[2, "folder"], [1, "folder"]]);
+  const epic = groups[1]!.kids.find((n) => n.kind === "group")!;
+  expect(epic).toMatchObject({ kind: "group", num: 12, icon: "target" });
+  expect(ids(t)).toEqual(Object.keys(BOARD).filter((k) => k !== "root#1").sort());
+});
+
+test("by project: a project never nests inside another project, even when its lead reports to an agent there", () => {
+  const R = set(ROOT, row("pm", "root", at(1, null, P1)), row("lead-c", "pm", at(21, E21, P2)));
+  expect(show(R, buildHomeTree(R, "root", PROJECT))).toEqual(["D", "Tide site[Tide tables[lead-c]]", "Garden app[pm]"]);
+});
+
+test("by epic: epic groups only, newest first, flat; an agent on no epic sits in No epic", () => {
+  expect(show(BOARD, buildHomeTree(BOARD, "root", EPIC))).toEqual(["D", "Tide tables[lead-c(dev-c1)]", "Watering plan[lead-b(dev-b1)]", "Seed list[lead-a(dev-a1,dev-a2)]", "No epic[loose,pm,voice]"]);
+});
+
+test("the key moves when an agent's epic or project changes, not when a status changes", () => {
+  const a = row("a", "root", at(111, E11, P1)), k = treeKey(set(a));
+  expect(treeKey(set({ ...a, state: "working" } as TreeRow))).toBe(k);
+  expect(treeKey(set({ ...a, ...at(111, E12, P1) }))).not.toBe(k);
+  expect(treeKey(set({ ...a, ...at(111, E11, P2) }))).not.toBe(k);
+  expect(treeKey(set({ ...a, ...at(111, null, P1) }))).not.toBe(k);
 });
 
 test("old Home links open a view that still exists", () => {

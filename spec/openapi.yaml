@@ -1849,6 +1849,155 @@ paths:
           description: OK
         "404":
           description: no such reference, or it has no crop
+  /v1/panel/projects:
+    get:
+      summary: 'panel projects: every project with its folders. {projects:[{goal,id,title,text,status,folders}]}'
+      responses:
+        "200":
+          description: OK
+    post:
+      summary: 'panel project new: body {title, text?, folders?}. 201 project, plus moved'
+      responses:
+        "200":
+          description: OK
+  /v1/panel/projects/move:
+    post:
+      summary: 'panel move: body {goal, project} (project is G<n> or none). {goal, project}'
+      responses:
+        "200":
+          description: OK
+  /v1/panel/projects/{ref}/folders:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel project folder add: body {path}. {goal, folders, moved}'
+      responses:
+        "200":
+          description: OK
+  /v1/panel/projects/{ref}/folders/remove:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel project folder remove: body {path}. {goal, folders}'
+      responses:
+        "200":
+          description: OK
+  /v1/panel/projects/{ref}/archive:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel project archive: body {as: done|drop, reason?}. {goal, status}'
+      responses:
+        "200":
+          description: OK
+  /v1/panel/projects/{ref}/epics:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel new epic in a project: body {text, title?}. 201 {goal, parent}'
+      responses:
+        "200":
+          description: OK
+  /v1/panel/projects/epics/{ref}/assign:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel epic assign: body {lead?, brief?}. No lead name starts a new lead; a name opens a job on that lead. The job-open or spawn answer plus lead, goal'
+      responses:
+        "200":
+          description: OK
+  /v1/panel/projects/epics/{ref}/move:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'panel epic move: body {lead} (required). The live lead that holds it now is replaced. 409 when no lead holds it'
+      responses:
+        "200":
+          description: OK
+  /v1/admin/projects/{ref}/folders:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'root project folder: body {path, remove?}. {goal, folders}'
+      responses:
+        "200":
+          description: OK
+  /v1/admin/projects/{ref}/archive:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'root project archive: body {as: done|drop, reason?}. {goal, status}'
+      responses:
+        "200":
+          description: OK
+  /v1/admin/projects/{ref}/epics:
+    parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'root new epic in a project: body {text, title?}. 201 {goal, parent}'
+      responses:
+        "200":
+          description: OK
+  /v1/admin/goals/{id}/assign:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'root epic assign: body {lead?, brief?}. No lead name starts a new lead; a name opens a job on that lead or moves the epic to it'
+      responses:
+        "200":
+          description: OK
+  /v1/admin/goals/{id}/project:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: 'root goal move: body {project} (G<n> or none). {goal, project}'
+      responses:
+        "200":
+          description: OK
   /v1/panel/projects/sources:
     get:
       summary: 'panel project sources: which sources are on per project. ProjectSource[]'
