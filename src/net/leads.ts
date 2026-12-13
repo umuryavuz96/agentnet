@@ -3,7 +3,7 @@
 // of the work its open job holds, with itself as boss; every other caller is refused.
 import { basename, resolve } from "node:path";
 import { db } from "../core/db";
-import { ancestorsOf, bossGoals, briefGoals, ensureSchema, goalById, goalFor, goalNum, heldGoals } from "./ownerAsks";
+import { ancestorsOf, bossGoals, briefGoals, ensureSchema, goalById, goalFor, goalNum, heldGoals, levelOf } from "./ownerAsks";
 import { teamsOf } from "./teams";
 import { isDirector, isLead } from "./roles";
 import { freeGb, hierarchyConfig, memberFacts, spawnRule } from "./hierarchy";
@@ -12,12 +12,21 @@ import { usageModeLater } from "./routing";
 import { get, live } from "./store";
 import type { AgentRow } from "./routes";
 
-export interface Refusal { status: 403 | 422 | 429; error: string; rule?: string }
+export interface Refusal { status: 403 | 409 | 422 | 429; error: string; rule?: string }
 /** The one refusal shape (goal-handover spec 4): the rule, what is true now, and one action. */
 export const refusal = (rule: string, fact: string, fix: string, status: Refusal["status"] = 403, what = "spawn"): Refusal => ({ status, rule, error: `agentnet: ${what} refused (${rule}): ${fact}. Do: ${fix}.` });
 const gs = (ids: number[]) => ids.map((x) => `G${x}`).join(", ");
+/** The live leads that hold `goal`, oldest first. More than one only while an epic moves (epicAssign.ts). */
+export const leadHolds = (): { name: string; goals: number[] }[] => live().filter((s) => !s.director && (db().query("SELECT lead FROM agents WHERE id = ?").get(s.id) as { lead: number | null } | null)?.lead).map((s) => ({ name: s.name, goals: heldGoals(s.name) }));
+export const holdersOf = (goal: number): string[] => leadHolds().filter((l) => l.goals.includes(goal)).map((l) => l.name);
 /** The live lead that holds `goal`, or null. */
-const holderOf = (goal: number): string | null => live().find((s) => !s.director && (db().query("SELECT lead FROM agents WHERE id = ?").get(s.id) as { lead: number | null } | null)?.lead && heldGoals(s.name).includes(goal))?.name ?? null;
+const holderOf = (goal: number): string | null => holdersOf(goal)[0] ?? null;
+/** The live lead of a work: the holder of the goal itself or of the nearest goal above it (its epic), with that goal (works-projects spec 3).
+ *  Two epics of one repo each have their own lead; the repo folder decides nothing. */
+export function epicHolder(goal: number): { lead: string; goal: number } | null {
+  for (const g of goal ? [goal, ...ancestorsOf(goal)] : []) { const h = holderOf(g); if (h) return { lead: h, goal: g }; }
+  return null;
+}
 /** `goal`: the child agent works on it (0: none named). `under`: the server makes a child goal under it for the new member. */
 export type ChildGoal = { goal: number } | { under: number } | Refusal;
 /** The spawner sets the goal (goal-handover spec 2). One function for /spawn and /jobs: `a` is the caller, `b` the body (`lead`, `goal_id`),
@@ -31,7 +40,9 @@ export function goalForChild(a: AgentRow, b: Record<string, unknown>, brief: str
   if (isDirector(a)) {
     if (!named || childType === undefined) return { goal: named };
     const above = ancestorsOf(named);
-    if (lead) return above.length ? refusal("lead-goal-narrow", `G${named} is a ticket of G${above[0]}`, `give the lead G${above[0]}`, 422) : { goal: named };
+    if (lead) { const g = goalById(named); // a lead holds an epic (on top or under a project), never a ticket or a project (works-projects spec 2)
+      if (g?.kind === "project") return refusal("lead-goal-narrow", `G${named} is a project`, `give the lead an epic of G${named}`, 422);
+      return g && levelOf(g) === "ticket" ? refusal("lead-goal-narrow", `G${named} is a ticket of G${above[0]}`, `give the lead G${above[0]}`, 422) : { goal: named }; }
     if (!verifier) for (const p of above) { const h = holderOf(p); if (h) return refusal("goal-has-lead", `G${p} has lead ${h}`, `send the work to ${h}`, 422); }
     return { goal: named };
   }
@@ -43,13 +54,6 @@ export function goalForChild(a: AgentRow, b: Record<string, unknown>, brief: str
   return refusal("goal-not-held", held.length ? `G${g} is not under ${gs(held)}` : `G${g} is not yours: your open job holds no goal`, "use a held goal, or leave goal_id out");
 }
 const path = (p: string | null | undefined) => (p ? resolve(p).replace(/\/+$/, "") : "");
-
-/** The live lead row of a product (repo folder), or null. */
-export function leadOf(project: string | null | undefined): AgentRow | null {
-  const p = path(project); if (!p) return null;
-  const rows = db().query("SELECT * FROM agents WHERE lead = 1 AND copy_of IS NULL AND archived_at IS NULL AND product IS NOT NULL").all() as AgentRow[];
-  return rows.find((r) => path(r.product) === p) ?? null;
-}
 /** May `a` manage row `t` (its launch record, pane, handover, config, grade)? The director may; a lead may for its own members. */
 export const mayManage = (a: AgentRow, t: { boss?: string | null } | null | undefined): boolean => isDirector(a) || (isLead(a) && !!t && t.boss === a.name);
 /** The one grade permission check (a hierarchy table plugs in here later): root, or a lead for its own members. */
@@ -81,30 +85,30 @@ export function leadTypeFor(project: string | null | undefined): string {
 export interface RootRule { case: 0 | 1 | 2 | 3 | 4; rule: string; /** AGENT-1164: the reason in one plain sentence for the owner (no case, number or path) */ say: string; lead: string | null; /** AGENT-1164: the multi-agent signal */ team?: string; /** AGENT-1165: no lead fits: the lead to start */ start?: { lead_type: string; goal_id: string | null } }
 const SOLO = /^.*\broute=solo\b.*$/m;
 /** Root's direct spawn rule (lead-layer spec 5), read from rows and the brief: the case 1-4 that lets root spawn this itself, or case 0
- *  with the lead to assign the work to. Case 3 is a lead or lead copy; 1 the product has no live lead; 2 no product, or a planned brain or
- *  role of an ops member type (release, deploy, server work: `ops` in hierarchy.json); 4 a brief triage line with route=solo and risk=0.
- *  Work that needs a team (teamSignal) has no direct case: it goes to the owner's fitting lead, else the product's lead, else a new lead. */
+ *  with the lead to assign the work to. Case 3 is a lead or lead copy; 1 no live lead holds the work or its epic; 2 no product, or a
+ *  planned brain or role of an ops member type (release, deploy, server work: `ops` in hierarchy.json); 4 a brief triage line with
+ *  route=solo and risk=0. The lead is the epic holder (epicHolder), never the lead of the folder: two epics of one repo have two leads.
+ *  Work that needs a team (teamSignal) has no direct case: it goes to the owner's fitting lead, else the epic's lead, else a new lead. */
 export function rootRule(b: Record<string, unknown>, project: string | null | undefined, brief: string, types: (string | null | undefined)[] = []): RootRule {
   const p = path(project), x = (c: RootRule["case"], rule: string, say: string, lead: string | null = null): RootRule => ({ case: c, rule: `case ${c}: ${rule}`, say, lead });
   if (b.lead === true) return x(3, "the spawn is a lead or a lead copy", "A lead for this project");
   const mt = hierarchyConfig().member_types, ops = types.find((t) => t && (mt[t] ?? mt[t.split("-")[0]!])?.ops); // a brain or role (devops, devops-release)
+  const g = goalFor(brief, b.goal_id)?.id ?? 0, held = epicHolder(g), gid = held ? `G${held.goal}` : g ? `G${g}` : null;
   // a verifier checks one result; ops work of an epic is one agent of the director, unless the spawn says team: true (AGENT-1164)
   const team = types.some((t) => t && memberFacts(t)?.checks_result) || (ops && !teamTrue(b.team)) ? null : teamSignal(b, brief);
   if (team) {
-    const g = goalFor(brief, b.goal_id)?.id ?? 0, gid = g ? `G${g}` : null, head = `no direct case: the work needs a team (${team})`;
-    const fit = fittingLead(typeof b.job === "string" ? b.job : "", p), lead = fit?.name ?? leadOf(p)?.name ?? null;
-    if (lead) return { case: 0, rule: `${head}; ${fit ? `the owner's lead ${lead} fits (${fit.why})` : `${p} has a lead, ${lead}`}. Root does not spawn builders for team work: assign ${gid ?? "the work"} to ${lead}`, say: `Started past the lead ${lead}`, lead, team };
+    const head = `no direct case: the work needs a team (${team})`;
+    const fit = fittingLead(typeof b.job === "string" ? b.job : "", p), lead = fit?.name ?? held?.lead ?? null;
+    if (lead) return { case: 0, rule: `${head}; ${fit ? `the owner's lead ${lead} fits (${fit.why})` : `${gid} has a lead, ${lead}`}. Root does not spawn builders for team work: assign ${gid ?? "the work"} to ${lead}`, say: `Started past the lead ${lead}`, lead, team };
     const lt = leadTypeFor(p);
     return { case: 0, rule: `${head} and no lead fits${p ? ` on ${p}` : ""}: start one: spawn lead_type ${lt} goal_id ${gid ?? "G<n> (the epic)"}`, say: "The work needs a team, and no lead was started", lead: null, team, start: { lead_type: lt, goal_id: gid } };
   }
   if (!p) return x(2, "the work has no product", "The work belongs to no project");
-  const led = leadOf(p);
-  if (!led) return x(1, `${p} has no live lead`, `${basename(p)} has no lead running`);
+  if (!held) return x(1, `${gid ?? "the work"} has no live lead`, "The work has no lead running");
   if (ops) return x(2, `${ops} is ops work (release, deploy, server)`, "Release and server work is one agent's job");
   const tri = SOLO.exec(brief)?.[0];
   if (tri && /\brisk=0\b/.test(tri)) return x(4, "the brief's triage says route=solo and risk 0", "A small job for one agent");
-  const g = goalFor(brief, b.goal_id)?.id ?? 0;
-  return { case: 0, rule: `no direct case: ${p} has a lead, ${led.name}. Root does not spawn on a led product: assign ${g ? `G${g}` : "the work"} to ${led.name}`, say: `Started past the lead ${led.name}`, lead: led.name };
+  return { case: 0, rule: `no direct case: ${gid} has a lead, ${held.lead}. Root does not spawn on a led work: assign ${gid} to ${held.lead}`, say: `Started past the lead ${held.lead}`, lead: held.lead };
 }
 
 /** The one spawn permission check: why caller `a` may not spawn with body `b` into `project`, or null. Called before any row is made.
