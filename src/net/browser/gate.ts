@@ -4,13 +4,14 @@
 // What an agent may call is a short list of named methods; every other call is refused, also one that Chrome adds later. Cookie values never reach an
 // agent. The way out (wayout.ts) holds for what a page does by itself. No disguise: no call that hides the automation or changes the
 // browser's name passes, and the gate adds none.
+import { isIP } from "node:net";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { logEvent } from "../../core/logger";
 import { agentByToken } from "../routes";
 import { holderOf } from "./holder";
 import { BROWSER_NAME, getBrowser } from "./store";
 import { BrowserError, CdpError, type Cdp, type CdpMessage, type Lease } from "./types";
-import { hostIn, useWayOut, type BrowserReach } from "./wayout";
+import { hostIn, isPublic, useWayOut, type BrowserReach } from "./wayout";
 import { loadStopped, saveStopped, TabWatch, useGateControl, type GateControl } from "./watch";
 
 /** Who may use which browser, and for which sites. Job 5 answers it from the setups; `noBrowserGrants` lets nobody in. */
@@ -68,12 +69,14 @@ const scrubbed = (method: string, v: unknown) => (/^(Network|Fetch)\./.test(meth
 
 class Refused extends Error {}
 type Params = Record<string, unknown>;
-type TargetInfo = { targetId: string; type: string; url: string; openerId?: string };
+type TargetInfo = { targetId: string; type: string; url: string; openerId?: string; browserContextId?: string };
 /** One tab of the browser. `owner` null: agentnet's own tab (job 3's check page), never an agent's. */
 interface Tab { id: string; guard: string; owner: Conn | null; worker?: string; agentSession?: string; go?: () => void; watch?: TabWatch; /** its main page's address */ at?: string;
+  /** the agent's cookie-less context when the tab lives there; undefined: the browser's shared profile */ ctx?: string;
   /** since when the tab is off the agent's sites */ away?: { since: number; timer?: ReturnType<typeof setTimeout>; told: boolean } }
 type Sess = { kind: "guard"; tab: Tab } | { kind: "agent"; conn: Conn; tab: Tab };
-interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSocket<GateData>; roots: Set<string>; lease: Lease; closed: boolean }
+interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSocket<GateData>; roots: Set<string>; lease: Lease; closed: boolean;
+  /** the cookie-less context of this agent, made on its first off-list page (root, msg 18908); disposed with the line */ ctx?: string; ctxMaking?: Promise<string> }
 export interface GateData { browser: string; agentId: string; name: string; sites: string[]; lease: Lease; run: Run; conn?: Conn }
 
 const pageUrl = (u: unknown): URL | null => { try { const x = new URL(String(u ?? "")); return /^https?:$/.test(x.protocol) ? x : null; } catch { return null; } };
@@ -100,13 +103,26 @@ const onlyOnSites = (sites: string[]) => `{const h=location.hostname.toLowerCase
 /** The guard's rule for one request of an agent's tab (`sites`) or of a worker that no agent drives (`worker`: its own host). Pages: the
  *  agent's own sites; an address of the asks list: "ask". Pictures, scripts and the rest: those and the helpers. data:, blob: and about:
  *  leave nothing to the network; every other address that is not http(s) (file:, chrome:, view-source: ...) stops. */
-export function guardRule(url: string, page: boolean, who: { sites: string[] } | { worker: string }, reach: BrowserReach): "go" | "stop" | "ask" {
+export function guardRule(url: string, page: boolean, who: { sites: string[] } | { worker: string }, reach: BrowserReach): "go" | "stop" | "ask" | "open" {
   if (/^(data|blob|about):/i.test(url)) return "go";
   const u = pageUrl(url);
   if (!u) return "stop";
   if ("worker" in who) return u.hostname === who.worker || hostIn(reach.helpers, u.hostname) ? "go" : "stop";
   if (page && matches(reach.asks, u)) return "ask";
-  return hostIn(who.sites, u.hostname) || (!page && hostIn(reach.helpers, u.hostname)) ? "go" : "stop";
+  if (hostIn(who.sites, u.hostname)) return "go";
+  if (!page) return hostIn(reach.helpers, u.hostname) ? "go" : "stop";
+  // A page on a host that no list names opens in a cookie-less context (root, msg 18908); a host of the browser's list stays gated.
+  return hostIn(reach.sites, u.hostname) || hostIn(reach.helpers, u.hostname) || !openable(u) ? "stop" : "open";
+}
+
+/** A public https page that carries no login and names no address of this computer or the home network. The way out checks the address
+ *  again when the page loads (wayout.ts publicAddress). */
+export function openable(u: URL): boolean {
+  if (u.protocol !== "https:" || u.username || u.password) return false;
+  const h = u.hostname.toLowerCase();
+  if (h === "localhost" || /\.(local|home|lan)$/.test(h)) return false;
+  const ip = h.replace(/^\[|\]$/g, "");
+  return isIP(ip) ? isPublic(ip) : true;
 }
 
 /** The gate of one run of one browser: it lives as long as that Chrome. */
@@ -194,7 +210,7 @@ class Run {
       if (!opener) { void this.cdp.send("Target.closeTarget", { targetId: ti.targetId }).catch(() => {}); return; }
       owner = opener.owner;
     } else { await Promise.allSettled([...this.pending]); owner = this.owners.get(ti.targetId) ?? null; }
-    const tab: Tab = { id: ti.targetId, guard, owner };
+    const tab: Tab = { id: ti.targetId, guard, owner, ...(owner?.ctx && ti.browserContextId === owner.ctx ? { ctx: owner.ctx } : {}) };
     this.tabs.set(tab.id, tab); this.sessions.set(guard, { kind: "guard", tab });
     if (!owner) return void run();
     if (owner.closed) { void this.cdp.send("Target.closeTarget", { targetId: tab.id }).catch(() => {}); return; }
@@ -245,7 +261,7 @@ class Run {
       if (r === "stop" && p.resourceType !== "Document" && u && this.grants.missing) try { const hd = (p.request as { headers?: Record<string, string> }).headers ?? {}; this.grants.missing(tab.owner.agentId, this.browser, url, hd.Referer ?? hd.referer); } catch { /* the line is job 5's */ }
       logEvent("info", "browser request refused", { browser: this.browser, agent: tab.owner.name, host: (u?.hostname ?? where).slice(0, 120), asked: r === "ask" });
     }
-    return r === "go";
+    return r === "go" || (r === "open" && tab.ctx !== undefined);
   }
   private guard(session: string, tab: Tab, p: Params) {
     const ok = this.allowed(tab, p, true);
@@ -265,16 +281,25 @@ class Run {
     c.closed = true; this.conns.delete(c);
     for (const t of this.tabs.values()) if (t.owner === c) { t.watch?.close(); void this.cdp.send("Target.closeTarget", { targetId: t.id }).catch(() => {}); } // its pictures end at once
     for (const [k, s] of this.sessions) if (s.kind === "agent" && s.conn === c) this.sessions.delete(k);
+    if (c.ctx) void this.cdp.send("Target.disposeBrowserContext", { browserContextId: c.ctx }).catch(() => {}); // its cookies end with its line
     c.lease.release();
   }
   private tell(c: Conn, m: unknown) { if (!c.closed && c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); }
   private mine(c: Conn, targetId: unknown): Tab | null { const t = this.tabs.get(String(targetId)); return t?.owner === c ? t : null; }
-  private checkUrl(c: Conn, url: unknown) {
+  /** An address of an agent's own call: "blank", "grant" (its sites, the shared profile) or "open" (public, no list: its cookie-less context). */
+  private checkUrl(c: Conn, url: unknown): "blank" | "grant" | "open" {
     const s = String(url ?? "");
-    if (s === "" || s === "about:blank") return;
+    if (s === "" || s === "about:blank") return "blank";
     const u = pageUrl(s);
     if (!u) throw new Refused("only web addresses");
-    if (!hostIn(c.sites, u.hostname)) throw new Refused(`${u.hostname} is not on the list of this agent`);
+    if (hostIn(c.sites, u.hostname)) return "grant";
+    if (guardRule(s, true, { sites: [] }, this.grants.reach(this.browser)) === "open") return "open";
+    throw new Refused(`${u.hostname} is not on the list of this agent`);
+  }
+  /** The agent's cookie-less context: one per line, made by the gate itself (an agent never names a context). */
+  private contextOf(c: Conn): Promise<string> {
+    c.ctxMaking ??= this.cdp.send("Target.createBrowserContext", {}).then((r) => (c.ctx = r.browserContextId as string));
+    return c.ctxMaking;
   }
 
   async message(c: Conn, raw: string) {
@@ -291,7 +316,10 @@ class Run {
       if (!s || s.kind !== "agent" || s.conn !== c) throw new Refused("no such tab");
       if (!TAB.has(method)) throw new Refused(`${method} is not allowed`);
       if (method === "Input.dispatchDragEvent") { const f = (params.data as { files?: unknown } | undefined)?.files; if (f !== undefined && !(Array.isArray(f) && f.length === 0)) throw new Refused("a drag with files from this computer is not allowed"); }
-      if (method === "Page.navigate") this.checkUrl(c, params.url);
+      if (method === "Page.navigate") {
+        const kind = this.checkUrl(c, params.url);
+        if (kind !== "blank" && (kind === "open") !== (s.tab.ctx !== undefined)) throw new Refused("a tab does not move between the shared profile and a site outside the list; open a new tab");
+      }
       if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = onlyOnSites(c.sites) + params.source;
       if (method === "Fetch.continueRequest" && params.url !== undefined) throw new Refused("a paused request keeps its address");
       if (method === "Runtime.runIfWaitingForDebugger" && s.tab.agentSession === sessionId) s.tab.go?.();
@@ -324,8 +352,8 @@ class Run {
         break;
       case "Target.createTarget":
         if (p.browserContextId !== undefined) throw new Refused("a new empty profile is not allowed");
-        this.checkUrl(c, p.url);
-        return { targetId: await this.create(c, String(p.url || "about:blank")) };
+        const kind = this.checkUrl(c, p.url);
+        return { targetId: await this.create(c, String(p.url || "about:blank"), kind === "open" ? await this.contextOf(c) : undefined) };
       case "Target.closeTarget": case "Target.activateTarget":
         if (this.mine(c, p.targetId)) return this.cdp.send(method, { targetId: p.targetId });
         break;
@@ -367,8 +395,8 @@ class Run {
     }, Math.max(0, away.since + HOP_MS - Date.now()));
   }
   /** A tool expects to hear of the new tab before the answer to its call, as Chrome does it. */
-  private async create(c: Conn, url: string): Promise<string> {
-    const p = this.cdp.send("Target.createTarget", { url, newWindow: true, background: true }).then((r) => { this.owners.set(r.targetId as string, c); return r.targetId as string; });
+  private async create(c: Conn, url: string, ctx?: string): Promise<string> {
+    const p = this.cdp.send("Target.createTarget", { url, newWindow: true, background: true, ...(ctx ? { browserContextId: ctx } : {}) }).then((r) => { this.owners.set(r.targetId as string, c); return r.targetId as string; });
     this.pending.add(p);
     const id = await p.finally(() => this.pending.delete(p));
     if (!this.tabs.get(id)?.agentSession) await Promise.race([new Promise<void>((r) => this.told.set(id, r)), Bun.sleep(5000)]);

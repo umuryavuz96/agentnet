@@ -427,6 +427,10 @@ which account, ask your boss. An agent reads them at its next start.
 
 **Grants** (`BrowserGrants` in `gate.ts`, read from the setup at each call, so a change counts at once):
 - an agent's sites in a browser: the `sites` of each service that its setup names in that browser. None named: 403 at the gate.
+- **Open pages (G940):** an agent may open any public https page whose host is on no list of the browser. `guardRule` returns `open`; the gate
+  makes the agent its own cookie-less context (`Target.createBrowserContext`, one per line, disposed when the line closes) and opens the page there.
+  A granted site stays in the shared profile. A tab never moves between the shared profile and an open page: `Page.navigate` across the line refuses.
+  Still refused: private, local and `.local`/`.home`/`.lan` addresses, localhost, `user:pass`, non-https, and every host of the browser's list that the agent is not granted.
 - the browser's whole list (the way out): the `sites` of every service of that browser (`services` and `addresses` in `browser.json`),
   plus the hosts of each service's `start`, `check` and `signedOutAt` (agentnet opens the check page through the way out). Those extra
   hosts never become sites of an agent. Helpers: the registry's and the learned and allowed hosts below. Asks: the `asks` of each service.
