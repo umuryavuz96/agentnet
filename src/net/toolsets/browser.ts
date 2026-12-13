@@ -19,8 +19,9 @@ const ACCOUNT = "browser_account", IDLE_MS = 10 * 60_000, POOL_MAX = 16;
 const uniq = <T>(l: T[]) => [...new Set(l)];
 
 let program = (): string[] => ["npx", "-y", PLAYWRIGHT_MCP];
-/** Tests: the program in place of Playwright MCP (a fake MCP server). */
-export function configureBrowserSet(o: { program?: () => string[] }): void { if (o.program) program = o.program; }
+let gate = (browser: string) => `ws://${HOST}:${PORT}/browsers/${browser}/cdp`;
+/** Tests: the program in place of Playwright MCP (a fake MCP server), and the gate's address (a fake CDP server). */
+export function configureBrowserSet(o: { program?: () => string[]; gate?: (browser: string) => string }): void { if (o.program) program = o.program; if (o.gate) gate = o.gate; }
 
 // ---- accounts: the agent's browsers as slugs of their owner's labels ----
 
@@ -51,7 +52,7 @@ interface Child { mcp: StdioMcp; agentId: string; browser: string; last: number;
 const POOL = new Map<string, Child>();
 const keyOf = (agentId: string, browser: string) => `${agentId}\n${browser}`;
 /** The command line of a child: the program and the gate's address. Never a token. */
-export const childArgs = (_agentId: string, browser: string) => [...program(), "--cdp-endpoint", `ws://${HOST}:${PORT}/browsers/${browser}/cdp`];
+export const childArgs = (_agentId: string, browser: string) => [...program(), "--cdp-endpoint", gate(browser)];
 function envOf(token: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const k of BASIC_ENV) if (process.env[k] !== undefined) env[k] = process.env[k]!;

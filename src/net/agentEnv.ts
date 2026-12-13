@@ -95,7 +95,7 @@ export const AGENT_FIELDS: typeof FIELDS = {
   boss: (x) => typeof x === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(x), project: isPath, env_file: isPath,
   channel: (x) => isObj(x) && typeof x.spec === "string" && typeof x.state === "string" && (x.env_file === undefined || isPath(x.env_file)) && Object.keys(x).every((k) => ["spec", "state", "env_file"].includes(k)),
 };
-export const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, skills: FIELDS.skills!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean", builtin_toolsets: (x) => typeof x === "boolean" };
+export const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, skills: FIELDS.skills!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean", builtin_toolsets: (x) => typeof x === "boolean" || (Array.isArray(x) && x.every((v) => typeof v === "string")) };
 /** The skills that the base gives every agent. */
 export const baseSkills = () => strings(readJson(baseFile())?.skills);
 const badFields = (j: Json, fields: typeof FIELDS) => Object.keys(j).filter((k) => !fields[k]?.(j[k]));

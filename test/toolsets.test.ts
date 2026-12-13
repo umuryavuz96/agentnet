@@ -38,7 +38,7 @@ const call = async (method: string, path: string, token: string, body?: unknown)
   const r = await f(new Request(`http://x${path}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: body === undefined ? undefined : JSON.stringify(body) }), LOOP);
   return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, any> };
 };
-const switchOn = (on: boolean) => put(join(t, "agents", "base", "setup.json"), on ? { builtin_toolsets: true } : {});
+const switchOn = (on: boolean) => put(join(t, "agents", "base", "setup.json"), on ? { builtin_toolsets: true } : { builtin_toolsets: false });
 const names = (j: Record<string, any>) => ((j.toolsets ?? []) as { tools: { name: string }[] }[]).flatMap((s) => s.tools.map((x) => x.name));
 
 beforeEach(() => {
