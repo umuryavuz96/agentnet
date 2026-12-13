@@ -183,6 +183,17 @@ test("the picture and the input of a sign-in are the owner's only; with no box s
 // ======================= with a container service =======================
 
 let firstId = "";
+it("a new box profile starts with Chrome's own questions off", async () => {
+  if (!s.getBrowser("quiet-box")) s.addBrowser({ name: "quiet-box", kind: "box" });
+  const read = async () => { const p = Bun.spawn(["docker", "exec", [...box.liveBoxes].at(-1)!, "cat", "/profile/Default/Preferences"], { stdout: "pipe" }); return JSON.parse(await new Response(p.stdout).text()); };
+  (await h.holderOf("quiet-box").use("agent")).release();
+  const first = await read();
+  await h.holderOf("quiet-box").sleep();
+  expect(first.credentials_enable_service).toBe(false);
+  expect(first.signin.allowed_on_next_startup).toBe(false);
+  expect(first.profile.password_manager_enabled).toBe(false);
+}, 120_000);
+
 it("the box starts, sleeps, wakes and ends by its id, on its own volume, with no right it does not need", async () => {
   enoughMemory();
   const r = await call("POST", "/v1/panel/browsers", { name: "boxa", kind: "box" });
