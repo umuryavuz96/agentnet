@@ -5,7 +5,7 @@ const key = (code: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey"
   ({ code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
 
 test("⌘1 to ⌘9 are the first nine pages in sidebar order, in Electron only", () => {
-  expect(NUMBERED).toEqual(["reviews", "agents", "activity", "search", "usage", "scores", "trails", "lines", "evals"]);
+  expect(NUMBERED).toEqual(["reviews", "home", "activity", "search", "usage", "scores", "trails", "lines", "evals"]);
   expect(shellKey(key("Digit1"), true)).toEqual({ kind: "page", page: "reviews" });
   expect(shellKey(key("Digit9"), true)).toEqual({ kind: "page", page: "evals" });
   expect(shellKey(key("Digit1"), false)).toBeNull();

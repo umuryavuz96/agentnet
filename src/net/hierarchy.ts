@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { dir } from "../core/config";
 import { runLater } from "../core/run";
 import { brainFacts, brainNames } from "./brains";
+import { roleOfName } from "./agentName";
 
 export type Level = "top" | "sub";
 export interface LeadType { does: string; brain: string; level: Level; members: string[]; subteam_leads?: string[]; /** A top lead with any_brain also spawns every type that has a brain file (no config edit for a new brain). */ any_brain?: boolean; /** The model and effort of a standing lead of this type (unset: LEAD_PICK_DEFAULT). */ model?: string; effort?: string }
@@ -48,6 +49,22 @@ export const LEAD_PICK_DEFAULT = { model: "opus", effort: "medium" };
 export function leadPick(type: string): string | null {
   const t = hierarchyConfig().lead_types[type];
   return t ? `${t.model ?? LEAD_PICK_DEFAULT.model}/${t.effort ?? LEAD_PICK_DEFAULT.effort}` : null;
+}
+
+/** The one lead rule (AGENT-1169): the lead type a spawn body asks for, or null. A `lead_type` field asks for that type (a wrong one is
+ *  refused by maySpawn); else a `role`, else the role of the `name`, that is a lead type of hierarchy.json and no member type. `lead: false`
+ *  says no, and a copy keeps the fields of its original (copies.ts). The script, the spawn tool and plan_spawn all pass through it. */
+export function leadAsked(b: Record<string, unknown>, h: Hierarchy = hierarchyConfig()): string | null {
+  if (b.lead === false || b.copy_of != null) return null;
+  const s = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+  if (s(b.lead_type)) return s(b.lead_type);
+  const role = s(b.role) || (s(b.name) ? roleOfName(s(b.name)) : "");
+  return role && h.lead_types[role] && !h.member_types[role] ? role : null;
+}
+/** Make the asked lead explicit in the body (lead and lead_type), so every later check and the launcher read it from fields. */
+export function markLead<T extends Record<string, unknown>>(b: T): T {
+  const type = leadAsked(b); if (type) Object.assign(b, { lead: true, lead_type: type });
+  return b;
 }
 
 export interface MemberFacts { does: string; builds: boolean; checks_result?: boolean; ops?: boolean }

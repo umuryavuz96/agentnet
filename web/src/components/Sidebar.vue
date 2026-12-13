@@ -71,7 +71,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); });
     </div>
     <div class="snav">
       <div class="head" data-titlebar="drag">
-        <a class="brand" href="#/agents" aria-label="agentnet home"><BrandLockup :height="22" /></a>
+        <a class="brand" href="#/home" aria-label="agentnet home"><BrandLockup :height="22" /></a>
         <SidekickButton />
         <button type="button" class="colbtn" title="Collapse the sidebar (⌃⌘S)" aria-label="Collapse sidebar" aria-keyshortcuts="Control+Meta+S" @click="emit('toggle')"><Icon name="panel-left" :size="16" /></button>
       </div>

@@ -2,14 +2,14 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserStatusOf, nextName, rowSignIns, sentence, windowLook } from "./connections";
+import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, endOf, sentence, statusOf, toolsText, whatComes, windowLook } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
 const conn = (name: string, service: string): ConnectionView => ({ name, service, rights: "read", state: "ready", reason: null, tools: [], added: 1, usedBy: [], signIn: null });
 const br = (name: string, p: Partial<BrowserView> = {}): BrowserView => ({ name, created: 1, lastWake: null, state: "asleep", agents: [], sleepsAt: null, ...p });
 const ok = { state: "signed-in" as const, at: 1, reason: null, signedOutAt: "https://shop.example/login" };
-const run = (p: Partial<SignInView>): SignInView => ({ browser: "main", service: "shop", connection: null, onePress: false, state: "open", reason: null, started: 1, ended: null, computer: "box", ...p });
+const run = (p: Partial<SignInView>): SignInView => ({ browser: "main", service: "shop", connection: null, onePress: false, state: "open", reason: null, started: 1, ended: null, computer: "box", picture: false, ...p });
 
 test("one row per account: the first in main beside its connection, a next account in its own browser", () => {
   const rows = accountsOf([conn("mail", "mail"), conn("mail-work", "mail"), conn("code", "code")], services, [
@@ -77,4 +77,88 @@ test("a row whose tools and browser both need a sign-in gives each part its own 
   expect(rowSignIns(true, false)).toEqual({ button: "tools", browserLink: false });
   expect(rowSignIns(false, true)).toEqual({ button: "browser", browserLink: false });
   expect(rowSignIns(false, false)).toEqual({ button: null, browserLink: false });
+});
+
+test("a new service signs in where the owner chooses: main when it has that kind, else a shared browser of that kind, else a new one", () => {
+  const box = { kind: "box" as const };
+  expect(browserForKind("box", "shop", [], services)).toEqual({ name: "main", add: "box" });
+  expect(browserForKind("window", "shop", [br("main")], services)).toEqual({ name: "main", add: null });
+  expect(browserForKind("box", "shop", [br("main")], services)).toEqual({ name: "page", add: "box" });
+  expect(browserForKind("box", "shop", [br("main"), br("page", box)], services)).toEqual({ name: "page", add: null });
+  // page holds shop already, and a next account's own box (it has a label) is never shared
+  expect(browserForKind("box", "shop", [br("main"), br("page", { ...box, services: { shop: ok } }), br("mail-work", { ...box, label: "Work" })], services)).toEqual({ name: "page-2", add: "box" });
+  expect(browserForKind("window", "shop", [br("main", box), br("window", { services: { shop: ok } })], services)).toEqual({ name: "window-2", add: "window" });
+  expect(browserForKind("box", "shop", [br("main", box)], services)).toEqual({ name: "main", add: null });
+});
+
+test("an account that other sites let you sign in with has its own browser from the first one on, and no website goes there", () => {
+  const box = { kind: "box" as const }, all: ServiceView[] = [...services, { id: "idp", label: "Idp", url: null, browser: { ...SHOP, asks: ["idp.example/oauth/*"] } }];
+  expect(browserForKind("box", "idp", [], all)).toEqual({ name: "idp", add: "box" });
+  expect(browserForKind("box", "idp", [br("main", box)], all)).toEqual({ name: "idp", add: "box" });
+  expect(browserForKind("box", "idp", [br("idp", box)], all)).toEqual({ name: "idp", add: null }); // a first try that was cancelled
+  expect(browserForKind("box", "idp", [br("idp")], all)).toEqual({ name: "idp-2", add: "box" }); // a browser's kind never changes
+  expect(browserForKind("box", "news.example", [br("idp", box)], all)).toEqual({ name: "main", add: "box" });
+  expect(browserForKind("box", "news.example", [br("main"), br("idp", { ...box, services: { idp: ok } })], all)).toEqual({ name: "page", add: "box" });
+  const list = [br("idp", { ...box, services: { idp: ok } }), br("main", { ...box, services: { shop: ok } })], rows = accountsOf([], all, list, {});
+  expect(rows.map((r) => [r.key, r.account, browserStatusOf(r, () => "").note])).toEqual([["idp/idp", null, "In a browser of its own."], ["main/shop", null, "In the browser of your websites."]]);
+  expect(browserFor({ name: "idp", service: "idp" }, list)).toBe("idp");
+  expect(connectionFor("idp", "idp", list)).toBe("idp");
+});
+
+test("the first account of a service in a shared browser other than main is one row with its tools, and an agent names it browser/service", () => {
+  const page = br("page", { kind: "box", services: { mail: ok } });
+  const rows = accountsOf([conn("mail", "mail")], services, [br("main"), page], {});
+  expect(rows.map((r) => [r.key, r.tools?.name ?? null, r.web?.state ?? null, r.account])).toEqual([["page/mail", "mail", "signed-in", null]]);
+  expect(browserFor({ name: "mail", service: "mail" }, [br("main"), page])).toBe("page");
+  expect(connectionFor("page", "mail", [br("main"), page])).toBe("mail");
+  expect(connectionFor("mail-work", "mail", [br("mail-work", { label: "Work" })])).toBe("mail-work");
+  expect(accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", state: "refused", ended: 2 }) })).toEqual([]); // shared like main
+  expect(browserStatusOf(rows[0]!, () => "")).toMatchObject({ note: "In the browser of your websites." });
+});
+
+test("a sign-in in the page says where it shows, not a window", () => {
+  const rows = accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", picture: true }) });
+  expect(browserStatusOf(rows[0]!, () => "studio")).toMatchObject({ word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
+});
+
+test("a service that takes an API key says key, not sign-in, in its status", () => {
+  const c = { state: "new" as const, reason: null, tools: null, rights: "read" as const };
+  expect(statusOf(c)).toMatchObject({ word: "Not signed in", note: "Agents can use it after you sign in." });
+  expect(statusOf(c, "key")).toMatchObject({ word: "No key yet", note: "Agents can use it after you enter its API key.", signIn: true });
+  expect(statusOf({ ...c, state: "needs-sign-in" }, "key")).toMatchObject({ word: "Needs you", note: "Enter the API key again." });
+  expect(statusOf({ ...c, state: "needs-sign-in", reason: "the service refused the API key" }, "key").note).toBe("The service refused the API key.");
+});
+
+test("only a sign-in service says Signed in; a key that the service has not checked yet says so until a call works", () => {
+  const tools = [{ name: "a", readOnly: true }, { name: "b", readOnly: false }], c = { state: "ready" as const, reason: null, tools, rights: "read" as const };
+  expect(statusOf(c, "oauth").word).toBe("Signed in");
+  expect(statusOf(c).word).toBe("Signed in");
+  expect(statusOf(c, "none")).toMatchObject({ tone: "ok", word: "Connected", note: "Read only: 1 of 2 tools" });
+  expect(statusOf(c, "key").word).toBe("Connected");
+  expect(statusOf({ ...c, unproven: true }, "key", "Loose")).toMatchObject({ tone: "info", word: "Key saved", note: "Loose only checks it at the first use.", signIn: false });
+});
+
+test("no tool that says it only reads, with read rights: plain words, and the offer to allow all", () => {
+  const tools = [{ name: "a", readOnly: false }, { name: "b", readOnly: false }, { name: "c", readOnly: false }];
+  expect(toolsText({ tools, rights: "read" })).toBe("None of its 3 tools says that it only reads, so agents get none of them");
+  expect(noneReads({ tools, rights: "read" })).toBe(true);
+  expect(noneReads({ tools, rights: "all" })).toBe(false);
+  expect(noneReads({ tools: [], rights: "read" })).toBe(false);
+  expect(noneReads({ tools: [{ name: "a", readOnly: true }], rights: "read" })).toBe(false);
+});
+
+test("before Connect, the window says what comes next for each kind of service", () => {
+  expect(whatComes({ label: "Open", auth: "none" })).toBe("No sign-in: agentnet reads its tools at once.");
+  expect(whatComes({ label: "Keys", auth: "key" })).toBe("Next: you paste an API key of Keys.");
+  expect(whatComes({ label: "Keys", auth: "key", keyFrom: { name: "K_KEY", found: true } })).toBe("Next: agentnet can take the key K_KEY from your env file.");
+  expect(whatComes({ label: "Mail", auth: "oauth" })).toBe("Next: the sign-in page of Mail opens in your browser.");
+  expect(whatComes({ label: "Mail", auth: "oauth-client" })).toBe("Next: you make a client ID on the site of Mail, then sign in.");
+});
+
+test("the window's end view says what statusOf says: an unproven key is saved, not connected", () => {
+  const tools = [{ name: "a", readOnly: true }], c = { state: "ready" as const, reason: null, tools, rights: "read" as const };
+  expect(endOf(statusOf({ ...c, unproven: true }, "key", "Render"), "Render")).toEqual({ tone: "info", word: "Key saved", line: "Key saved. Render only checks it at the first use." });
+  expect(endOf(statusOf(c, "key", "Render"), "Render")).toEqual({ tone: "ok", word: "Connected", line: "Render is connected." });
+  expect(endOf(statusOf(c, "oauth", "Gmail"), "Gmail")).toEqual({ tone: "ok", word: "Signed in", line: "Gmail is signed in." });
+  expect(endOf(statusOf({ ...c, reason: "the sign-in ends in 2 days" }, "oauth", "Gmail"), "Gmail")).toEqual({ tone: "warn", word: "Ends soon", line: "Ends soon. The sign-in ends in 2 days." });
 });

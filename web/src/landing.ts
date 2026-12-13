@@ -20,8 +20,8 @@ export function landing(hash: string, _mode: App): Landing {
   if (!isUnder(hash, "#/next")) return { app: "old", hash };
   const [path, search] = hash.slice("#/next".length).split("?", 2);
   const name = path.split("/").filter(Boolean)[0] ?? "";
-  const { query } = parseHash(`#/agents${search ? "?" + search : ""}`);
-  return { app: "old", hash: `#/${(PAGES as readonly string[]).includes(name) ? name : "agents"}${pageQuery(query)}` };
+  const { query } = parseHash(`#/home${search ? "?" + search : ""}`);
+  return { app: "old", hash: `#/${(PAGES as readonly string[]).includes(name) ? name : "home"}${pageQuery(query)}` };
 }
 
 /** The app of a window that starts on this hash. */

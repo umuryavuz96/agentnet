@@ -46,7 +46,7 @@ onBeforeUnmount(() => { if (!gone) { gone = true; void handBack(p.tab).catch(() 
 .head h2{margin:0;font:600 17px/1.2 var(--an-font-sx-t, inherit);color:var(--an-ink)}
 .x{display:grid;place-items:center;width:36px;height:36px;margin-left:auto;border:0;border-radius:50%;background:var(--an-ink-6);color:var(--an-ink);cursor:pointer}
 .line{display:flex;align-items:center;gap:8px;margin:0;color:var(--an-ink-2, var(--an-ink));font-size:13px}
-.pic{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;border:1px solid var(--an-ink-12);border-radius:var(--an-radius-field);overflow:hidden;background:var(--an-sx-fill)}
+.pic{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;border:1px solid var(--an-ink-12);border-radius:calc(var(--an-radius-sheet) / 2);overflow:hidden;background:var(--an-sx-fill)}
 .addr{display:flex;align-items:center;gap:6px;height:28px;flex:none;padding:0 10px;border-bottom:1px solid var(--an-ink-12);color:var(--an-ink-2, var(--an-ink));font:12px/1 ui-monospace,monospace;white-space:nowrap;overflow:hidden}
 .act{display:flex;justify-content:space-between;gap:8px}
 </style>

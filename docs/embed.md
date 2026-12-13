@@ -14,7 +14,7 @@ and at any prefix.
 ## 2. The iframe
 
 ```html
-<iframe src="/agentnet/?embed=1&theme=dark#/agents"></iframe>
+<iframe src="/agentnet/?embed=1&theme=dark#/home"></iframe>
 ```
 
 Query parameters:
@@ -22,9 +22,10 @@ Query parameters:
 - `embed=1` removes the top bar and the outer padding. The page fills the frame, and the host draws its own chrome.
 - `theme=light|dark` fixes the colour theme. Without it the app follows `prefers-color-scheme`. Other values are ignored.
 
-The hash is `#/<page>?<query>`. Pages: `agents`, `usage`, `scores`, `trails`, `search`, `hooks`, `routing`, `personas`.
-On the Agents page the query key `agent` opens that agent's panel. `#/teams?team=<id>` is an alias that opens the
-team panel on the Agents page. An empty or unknown hash opens Agents.
+The hash is `#/<page>?<query>`. Pages: `home`, `agents`, `usage`, `scores`, `trails`, `search`, `hooks`, `routing`.
+On Home the query key `agent` opens that agent's panel. `#/teams?team=<id>` is an alias that opens the team panel on
+Home. An empty or unknown hash opens Home. Home was once called Agents: `#/agents` with a query of Home
+(`agent`, `chat`, `team`, `view`) still opens Home, and `#/brains` and `#/personas` open the identities of the Agents page.
 
 ## 3. Messages from the frame
 

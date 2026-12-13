@@ -1,6 +1,7 @@
 // The agents' signed-in browser (AGENT-1113): agentnet holds one Chrome per name, signed in once by the owner, and agents use it.
 // These types are shared by the folder (store.ts), the start of Chrome (chrome.ts), the life of one browser (holder.ts), the owner's
 // routes (routes.ts) and the later jobs. Each type says who uses it. Nothing here that leaves the server holds a cookie or a secret.
+import type { OwnerEvent } from "./watch";
 
 /** `asleep`: no Chrome runs. `starting`: Chrome starts. `awake`: Chrome runs with the control pipe. `stopping`: Chrome gets the quit
  *  request. `sign-in`: job 3 (signin.ts) sets it while the owner signs in, in a Chrome with no control line; agents wait. */
@@ -26,6 +27,10 @@ export interface BrowserRecord {
   blocked?: Record<string, string[]>;
   /** one open question per service: an agent's page loaded from these hosts, which are on no list (join.ts) */
   missing?: Record<string, MissingHosts>;
+  /** "box": Chrome in a closed container box, its profile a volume of its own (box.ts); absent: Chrome on this computer. Never changes. */
+  kind?: "box";
+  /** the box's container volume, by its exact name */
+  volume?: string;
 }
 /** Hosts that a service's pages need and that are on no list: the owner answers Allow or No for all of them at once. */
 export interface MissingHosts { hosts: string[]; /** the agent whose page asked first */ agent: string; /** epoch ms */ at: number }
@@ -59,6 +64,8 @@ export interface SignInView {
   ended: number | null;
   /** the computer that shows the window */
   computer: string;
+  /** true for a browser in a box: the sign-in shows as a picture inside agentnet (box.ts), not as a window on `computer` */
+  picture: boolean;
 }
 
 /** A browser as the owner's routes answer it (routes.ts, the pages of job 4). */
@@ -83,7 +90,7 @@ export class CdpError extends Error { constructor(method: string, readonly cdp: 
 
 /** What a launcher gets. `profile` is always a folder in `$AGENTNET_HOME/browsers/`. `control`: with the pipe (the agents' browser), or
  *  without any control line (job 3's sign-in window). `args`: more switches (job 2's way out adds its proxy here). */
-export interface LaunchOptions { profile: string; control: boolean; args: string[] }
+export interface LaunchOptions { profile: string; control: boolean; args: string[]; /** a sign-in or agentnet's own check: a box may reach every public host for this run */ open?: boolean }
 /** One started Chrome. `cdp` is null without control. `quit` ends this one process by its id, never by a name, and lets it write its
  *  files first: a SIGTERM right after a sign-in loses it. */
 export interface Launched {
@@ -92,9 +99,15 @@ export interface Launched {
   /** resolves when the process has ended, for any reason */
   exited: Promise<void>;
   quit(): Promise<void>;
+  /** a box: its screen for the owner, while it runs with no control line */
+  screen?: Screen;
+  /** a box: the visits of its history file since `since` (epoch ms), with Chrome's transition marks (the window reads the file itself) */
+  visits?(since: number): Promise<{ url: string; t: number }[]>;
 }
+/** A screen that the owner sees and uses: a picture route reads `watch`, an input route calls `input` (watch.ts pictureResponse). */
+export interface Screen { watch(frame: (jpeg: Uint8Array) => void, end: () => void): () => void; input(events: OwnerEvent[]): Promise<void> }
 /** How a browser starts. chrome.ts starts Chrome on this computer; job 7's closed box (box.ts) gives another launcher with the same edge. */
-export interface Launcher { start(o: LaunchOptions): Promise<Launched> }
+export interface Launcher { start(o: LaunchOptions): Promise<Launched>; /** the system its Chrome runs on, when not this computer's (a box: "linux") */ platform?: NodeJS.Platform }
 
 /** An agent's use of a browser: it keeps the browser awake. Job 2 takes one per agent connection and releases it when that closes.
  *  `ended` resolves when this run of the browser ends (sleep, crash, removal): job 2 then closes the agent's connection. */
@@ -115,4 +128,4 @@ export interface BrowserEntry {
 }
 
 /** An error that the owner may read. 501: no Chrome on this computer, or a part that this system does not have. */
-export class BrowserError extends Error { constructor(msg: string, readonly status: 404 | 409 | 422 | 501 | 502) { super(msg); } }
+export class BrowserError extends Error { constructor(msg: string, readonly status: 404 | 409 | 422 | 501 | 502 | 503) { super(msg); } }

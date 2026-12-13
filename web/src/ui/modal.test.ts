@@ -44,9 +44,9 @@ test("the caller's state closes a modal, never the browser alone", () => {
 
 test("every full-screen modal is a <dialog v-modal>", () => {
   for (const [file, cls] of [
-    ["next/pagekit/Sheet.vue", "an-sheet-wrap"], ["components/UpdateSheet.vue", "us-wrap"], ["components/BrainImport.vue", "bi-back"],
+    ["next/pagekit/Sheet.vue", "an-sheet-wrap"], ["components/UpdateSheet.vue", "us-wrap"],
     ["components/CommandPalette.vue", "pw"], ["pages/HookAddSheet.vue", "hs-wrap"], ["components/AgentnetTeamForm.vue", "tf-scrim"],
-    ["components/CheckSheet.vue", "cs-wrap"], ["pages/Agents.vue", "mv-scrim"], ["components/AgentnetDirectorSetup.vue", "ds"],
+    ["components/CheckSheet.vue", "cs-wrap"], ["pages/Home.vue", "mv-scrim"], ["components/AgentnetDirectorSetup.vue", "ds"],
     ["components/chat/FocusView.vue", "fv"],
   ] as const) {
     const tag = src(file).match(new RegExp(`<(\\w+)\\b[^<>]*?(?:class="${cls}[" ]|:class="\\['${cls}')`))?.[0] ?? "";

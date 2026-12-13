@@ -51,8 +51,14 @@ test("a model the owner names wins over the lead type", async () => {
   expect(r.audit).toContain("explicit:sonnet");
 });
 
-test("a spawn that is not a standing lead is still sized from its brief", async () => {
+test("AGENT-1169: a lead of a type that is not standing also gets its lead type's model", async () => {
   const r = await plan(lead({ standing: false }));
+  expect([r.model, r.effort]).toEqual(["opus", "medium"]);
+  expect(r.audit).toContain("lead type product-lead: opus/medium");
+});
+
+test("a member is still sized from its brief", async () => {
+  const r = await plan({ name: "backend-7", brief, job: "standing lead" });
   expect(r.model).toBe("haiku");
   expect(r.audit).not.toContain("lead type");
 });

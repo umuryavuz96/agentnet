@@ -139,6 +139,13 @@
 
   /* the design file's page layout (canvas mac.css ".sx", 30 Nov): tiles on top, sections of rows, round controls */
   --an-sx-card:#1d1d22; --an-sx-det:#22222a; --an-sx-pop:#2b2b33;
+  /* the light tile under a service's logo in the discovery window: one-colour marks in their brand colour read on it in both themes */
+  --an-disc-tile:#ececef; --an-disc-tile-edge:transparent;
+  /* the ink on that light tile (a letter, a category icon), the same in both themes; the window's title and the name of an entry */
+  --an-disc-tile-ink:#3a3a3c;
+  /* the light plate under a maker's icon in the dark theme (Logo.vue .pic), so a black mark shows */
+  --an-logo-plate:#f4f4f6;
+  --an-font-disc-title:650 17px/1.35 var(--an-sans); --an-font-disc-name:700 22px/1.15 var(--an-sans); --an-font-disc-letter:600 16px/1 var(--an-sans);
   --an-sx-edge:color-mix(in srgb,var(--an-sheen) 9%,transparent); --an-sx-rule:color-mix(in srgb,var(--an-sheen) 7%,transparent);
   --an-sx-edge-2:color-mix(in srgb,var(--an-sheen) 14%,transparent);
   --an-sx-soft:#a9a9b4; --an-sx-soft2:#c9c9d2; --an-sx-dim:#7d7d88;
@@ -186,6 +193,7 @@
   --an-glass-shadow:0 3px 10px rgba(0,0,0,.08);
   --an-pop-fill:#fefefe;
   --an-sx-card:#ffffff; --an-sx-det:#ffffff; --an-sx-pop:#ffffff;
+  --an-disc-tile:#ffffff; --an-disc-tile-edge:color-mix(in srgb,var(--an-ink) 10%,transparent);
   --an-sx-edge:color-mix(in srgb,var(--an-ink) 12%,transparent); --an-sx-rule:color-mix(in srgb,var(--an-ink) 8%,transparent);
   --an-sx-edge-2:color-mix(in srgb,var(--an-ink) 16%,transparent);
   --an-sx-soft:#62626b; --an-sx-soft2:#3c3c44; --an-sx-dim:#7a7a83;

@@ -19,8 +19,9 @@ const cs = await import("../connections/store"), oauth = await import("../connec
 /** The shop: /login?hand=1 signs in by itself (the stand-in for the owner's hand), /login?hand=refuse goes to /rejected (the site does not
  *  accept this browser), /login waits. /account knows the sign-in by its cookie, else it goes to /login. */
 function shop() {
-  const sess = new Set<string>(); let broken = false;
+  const sess = new Set<string>(); let broken = false, slow = 0;
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(q) {
+    if (slow) await Bun.sleep(slow);
     if (broken) return new Response("<!doctype html><h1>Down</h1>", { status: 503, headers: { "content-type": "text/html" } });
     const u = new URL(q.url), sid = /(?:^|; )sid=([a-f0-9]+)/.exec(q.headers.get("cookie") ?? "")?.[1], signedIn = !!sid && sess.has(sid);
     const html = (b: string) => new Response(`<!doctype html><title>shop</title>${b}`, { headers: { "content-type": "text/html" } });
@@ -35,7 +36,7 @@ function shop() {
     if (u.pathname === "/account") return signedIn ? html("<h1>Signed in as tester</h1>") : new Response(null, { status: 302, headers: { location: "/login?from=account" } });
     return new Response("no", { status: 404 });
   } });
-  return { url: `http://127.0.0.1:${srv.port}`, signOutAll: () => sess.clear(), setBroken: (b: boolean) => { broken = b; }, stop: () => srv.stop(true) };
+  return { url: `http://127.0.0.1:${srv.port}`, signOutAll: () => sess.clear(), setBroken: (b: boolean) => { broken = b; }, setSlow: (ms: number) => { slow = ms; }, stop: () => srv.stop(true) };
 }
 
 /** A service with an API and a browser sign-in in one (its cookie has another name than the shop's). Its consent page signs the
@@ -172,7 +173,25 @@ it("a check page that does not load is no sign-in: the last truth stays, and a s
     await call("POST", "/v1/panel/browsers/shaky/sign-in/done");
     expect((await until("shaky", ["signed-in", "closed", "failed", "timeout"])).state).toBe("failed");
     expect(services("shaky").shaky).toMatchObject({ state: "needs-sign-in" });
+    // the log says why, not only "Error": a rare failure on a busy computer could not be told apart without it
+    const { dir } = await import("../../core/config");
+    const failed = readFileSync(join(dir("logs"), "agentnet.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { message: string; attributes?: Record<string, string> })
+      .filter((r) => r.message === "browser sign-in check failed" && r.attributes?.browser === "shaky").at(-1);
+    expect(failed?.attributes).toMatchObject({ message: "the check page did not load" });
+    expect(failed?.attributes?.stack).toContain("endAddress");
   } finally { shaky.stop(); writeFileSync(lib, was); }
+}, 120_000);
+
+it("a check page that answers slowly is checked when it has loaded, not taken for a page that did not load", async () => {
+  const slow = shop(), lib = join(agents, "library", "servers.json"), was = readFileSync(lib, "utf8");
+  writeFileSync(lib, JSON.stringify({ ...JSON.parse(was), slow: { browser: { start: `${slow.url}/login?hand=1`, check: `${slow.url}/account`, sites: ["127.0.0.1"] } } }));
+  try {
+    expect((await call("POST", "/v1/panel/browsers/slow/sign-in", { service: "slow" })).status).toBe(202);
+    expect((await until("slow", ["signed-in", "closed", "failed", "timeout"])).state).toBe("signed-in");
+    slow.signOutAll();
+    slow.setSlow(2500); // a busy site, or a busy computer: the first byte comes after the check's still time of 1 s
+    expect(await si.noticeAddress("slow", `${slow.url}/login`)).toEqual({ slow: "needs-sign-in" });
+  } finally { slow.stop(); writeFileSync(lib, was); }
 }, 120_000);
 
 it("an end that comes while the window still opens leaves no window behind", async () => {

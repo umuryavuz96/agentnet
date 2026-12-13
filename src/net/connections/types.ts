@@ -1,6 +1,7 @@
 // Connections: the owner signs in once per service, agents use it. The types that the store, the sign-in (oauth.ts), the agents'
 // address (gateway.ts) and the page share. Nothing here that leaves the server holds a secret, except `Secret`, which only oauth.ts reads.
 import type { BrowserEntry } from "../browser/types";
+import type { KeyUse, ServiceAuth } from "../catalog/types";
 
 /** `new`: added, never signed in. `ready`: signed in. `needs-sign-in`: the service refused the sign-in, only the owner can repair it.
  *  `error`: the service answers wrongly; `reason` says what. A network fault changes no state.
@@ -23,7 +24,26 @@ export interface Service {
   clientHelp?: string;
   /** the agents' browser: the sign-in window's first page, the check page, the sites (src/net/browser/types.ts BrowserEntry) */
   browser?: BrowserEntry;
+  /** how it signs in; an own entry signs in with oauth. `none`: connected at once. `key`: the owner pastes an API key (POST .../key) */
+  auth?: ServiceAuth;
+  /** for `key`: where the owner makes it and how it is sent */
+  key?: KeyUse;
+  /** `own`: library/servers.json; `catalog`: the public catalog, or the copy of a connection (docs/api.md "Public catalog") */
+  from: "own" | "catalog";
+  /** the card of the public catalog */
+  about?: string; category?: string; maker?: string; logo?: boolean; icon?: string; color?: string;
+  /** the service's own page, from the public list; never made up */
+  home?: string;
+  /** an own entry that the list has under another id: that id, for its logo */
+  card?: string;
+  /** an own entry that reads its key from the owner's env file: the variable's name, and (in the page's list) whether the file sets it */
+  keyFrom?: { name: string; found?: boolean };
+  /** an own entry without a label of its own (store.ts only; the list's label is used) */
+  unnamed?: boolean;
 }
+/** What a connection to a service of the public catalog keeps of it. The sign-in, the tokens and the calls use this copy, so a later
+ *  change in the catalog never moves the connection. */
+export interface ServiceCopy { label: string; url: string; auth: ServiceAuth; scopes?: Service["scopes"]; clientHelp?: string; key?: KeyUse }
 
 /** A service as the page lists it: a `Service`, or an entry with only a `browser` field and no API (`url` null). */
 export interface ServiceView extends Omit<Service, "url"> { url: string | null }
@@ -37,20 +57,29 @@ export interface Connection {
   tools: Tool[];
   /** epoch ms */
   added: number;
+  /** the service listed its tools without the key too, so the key is not checked yet: the first call that works clears it, a refused
+   *  one makes the state `needs-sign-in`. Absent when the key is checked. */
+  unproven?: true;
+  /** the service as it was in the public catalog when the owner connected; absent for an own service, which is read as it is now */
+  copy?: ServiceCopy;
 }
+/** A started sign-in that has not ended: the service's page, where it returns, and until when (epoch ms) it is valid. */
+export interface SignInRunning { url: string; returnTo: string; refused?: string; until: number }
 /** How a sign-in ended. `reason`: why it failed, our own text. */
 export interface SignInEnd { ok: boolean; reason: string | null }
 /** A connection as the API answers it. `usedBy`: the agent types whose setup names it, with their live agents. `signIn`: how its last
  *  sign-in ended; null while none ended since the last start. The page reads it here, because a hidden tab gets no frame. */
-export interface ConnectionView extends Connection { usedBy: { type: string; agents: number }[]; signIn: SignInEnd | null }
+export interface ConnectionView extends Connection { usedBy: { type: string; agents: number }[]; signIn: SignInEnd | null; /** the started sign-in, while valid */ running: SignInRunning | null }
 
-export interface Client { id: string; secret?: string }
+/** `returnTo`: the return address the owner made it for (returnTo.ts); absent on a client made before, which was made for loopback. */
+export interface Client { id: string; secret?: string; returnTo?: string }
 /** secret.json. Only oauth.ts reads it, and it may add fields. */
-export interface Secret { client?: Client; tokens?: { access: string; refresh?: string; /** epoch ms */ expires?: number } }
+export interface Secret { client?: Client; /** the owner's API key of a service with auth `key` */ apiKey?: string; tokens?: { access: string; refresh?: string; /** epoch ms */ expires?: number } }
 
 /** Answer of a started sign-in: the service's page to open, or a request for the owner's client ID (send it with the next start).
- *  `returnTo`: the return address that the owner gives the service to make that client. */
-export type SignInStart = { url: string } | { needsClient: true; returnTo: string };
+ *  `returnTo`: where the service sends the browser back; for a client the owner makes, the address to give the service.
+ *  `refused`: agentnet's own https origin that the service did not take, so the sign-in returns to loopback. */
+export type SignInStart = { url: string; returnTo: string; refused?: string } | { needsClient: true; returnTo: string };
 
 /** Frame `connection` of the panel stream, while the page has the topic `connections` on. Sent on every change and at the end of every
  *  sign-in; `state` is null when the connection is removed. The page then reads the list again. */

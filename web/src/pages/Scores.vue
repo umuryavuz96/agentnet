@@ -54,7 +54,7 @@ const pc = (n: number | null | undefined) => (n == null ? "–" : Math.round(n) 
 const since = computed(() => { const f = d.value?.discipline.days[0]; return f && f.jobs != null ? new Date(f.day + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : ""; });
 
 type Kind = "agents" | "roles" | "brains" | "trends";
-const KINDS = [["agents", "Agents"], ["roles", "Roles"], ["brains", "Brains"], ["trends", "Trends"]] as const;
+const KINDS = [["agents", "Agents"], ["roles", "Roles"], ["brains", "Identities"], ["trends", "Trends"]] as const;
 const kind = ref<Kind>("agents");
 const best = computed(() => [...scored.value].sort((a, b) => b.score! - a.score! || b.graded - a.graded).slice(0, 20));
 const low = computed(() => [...scored.value].sort((a, b) => a.score! - b.score! || a.graded - b.graded).slice(0, 10));
@@ -157,7 +157,7 @@ const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0
                   <div class="pg-bar"><b :style="{ transform: scale(g.score) }" /></div>
                   <span class="pg-m sv">{{ g.score ?? "–" }}</span><span class="pg-m gr" :class="few(g.graded) ? 'few' : 'd'" :title="`${g.graded} of ${g.tasks} tasks graded`">{{ g.graded }}/{{ g.tasks }}</span><span class="pg-m d money">{{ money(g.costPerTask) }}</span>
                 </div>
-                <p v-if="!groups.length" class="empty">{{ kind === "brains" ? "No job from a brain has closed yet." : "Nothing scored here yet." }}</p>
+                <p v-if="!groups.length" class="empty">{{ kind === "brains" ? "No job from an identity has closed yet." : "Nothing scored here yet." }}</p>
               </template>
             </div>
           </section>

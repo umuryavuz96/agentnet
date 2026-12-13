@@ -37,7 +37,6 @@
     "hono": "4",
     "lucide-vue-next": "^1.0.0",
     "marked": "18.2.1",
-    "three": "0.170.0",
     "tree-sitter-wasms": "^0.1.13",
     "vue": "3",
     "web-tree-sitter": "0.25.10"

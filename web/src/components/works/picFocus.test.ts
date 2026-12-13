@@ -58,10 +58,10 @@ test("a picture with a name and no extension reads as Image; a file keeps its ty
   expect(await foot("/a.b/shots/home-1920.png")).toBe("PNG");
 });
 
-// The Agents page dismisses its panel on a tap outside it. The viewer is teleported to <body>, so its dim area read as outside:
+// Home dismisses its panel on a tap outside it. The viewer is teleported to <body>, so its dim area read as outside:
 // a click there closed the picture and the Sidekick with it. Esc, Close and the dim area all return to the panel.
-test("a tap on the viewer does not dismiss the Agents page panel", () => {
-  const agents = readFileSync(join(works, "..", "..", "pages", "Agents.vue"), "utf8");
+test("a tap on the viewer does not dismiss the Home panel", () => {
+  const agents = readFileSync(join(works, "..", "..", "pages", "Home.vue"), "utf8");
   const ignored = /t\.closest\("([^"]+)"\)\) return;\s*\n\s*sel\.value = null;/.exec(agents)![1]!.split(",").map((x) => x.trim());
   const root = /ref="root" v-modal :class="\['([a-z-]+)'/.exec(readFileSync(join(works, "..", "chat", "FocusView.vue"), "utf8"))![1];
   expect(ignored).toContain(`.${root}`);

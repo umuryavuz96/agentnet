@@ -112,3 +112,29 @@ test("import skills: a project folder adds its .claude/skills as source project;
   const l = await (await call("/v1/panel/library")).json() as { skills: { name: string; source: string; plugin: string | null }[] };
   expect(l.skills.filter((s) => s.source === "project")).toEqual([expect.objectContaining({ name: "design-board", plugin: "agentnet-web" })]);
 });
+
+test("the next database opens when its prompt table has the meta column already (a test's file, a copy after a migration)", async () => {
+  const { Database } = await import("bun:sqlite"), { useDatabase } = await import("../src/core/db"), { listPrompts } = await import("../src/net/library");
+  listPrompts(); // the library's tables are known now, registered on a fresh database
+  const had = new Database(":memory:");
+  had.run(`CREATE TABLE library_prompts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, handle TEXT NOT NULL UNIQUE, category TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL, created INTEGER NOT NULL, edited INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, used_at INTEGER, meta TEXT NOT NULL DEFAULT '{}')`);
+  try {
+    expect(() => useDatabase(had)).not.toThrow();
+    expect((had.query("PRAGMA table_info(library_prompts)").all() as { name: string }[]).filter((c) => c.name === "meta")).toHaveLength(1);
+    const fresh = new Database(":memory:"); useDatabase(fresh); // a fresh database gets the column too
+    expect((fresh.query("PRAGMA table_info(library_prompts)").all() as { name: string }[]).some((c) => c.name === "meta")).toBe(true);
+  } finally { useDatabase(new Database(":memory:")); (await import("../src/net/store"))._reset(); }
+});
+
+test("one frontmatter reader: a folded or block description gives its text, also when the YAML does not parse", async () => {
+  const { skillFrontmatter } = await import("../src/net/library");
+  const fm = (head: string) => skillFrontmatter(`---\nname: x\n${head}---\nbody\n`).description;
+  expect(fm("description: >\n  Pony tails for\n  long hair.\n")).toBe("Pony tails for long hair.");
+  expect(fm("description: >-\n  Folded, no end line.\n")).toBe("Folded, no end line.");
+  expect(fm("description: |\n  Line one.\n  Line two.\n")).toBe("Line one. Line two.");
+  expect(fm("description: Plain text\n")).toBe("Plain text");
+  // a bare colon in another field: the YAML does not parse, and the line reader reads the block too
+  expect(skillFrontmatter("---\nname: x\nwhen: use it: now\ndescription: >\n  Pony tails for\n  long hair.\nversion: 1\n---\n")).toEqual({ name: "x", when: "use it: now", description: "Pony tails for long hair.", version: "1" });
+  expect(skillFrontmatter("---\nname: x\nwhen: a: b\ndescription: |-\n  One.\n\n  Two.\n---\n").description).toBe("One. Two.");
+});

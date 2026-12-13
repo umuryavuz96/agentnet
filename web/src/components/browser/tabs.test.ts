@@ -90,3 +90,10 @@ test("text with no key of its own goes as text; a composition waits for its end"
   expect(inputText({ inputType: "insertCompositionText", data: "é", isComposing: true })).toBeNull();
   expect(inputText({ inputType: "deleteContentBackward", data: null, isComposing: false })).toBeNull();
 });
+
+test("a button released outside the picture still lands on the page: the point is held at the nearest edge", () => {
+  const box = { left: 0, top: 0, width: 200, height: 100 }, natural = { width: 200, height: 100 };
+  expect(pointOn(box, natural, 250, -20)).toBeNull(); // a move outside is no page
+  expect(pointOn(box, natural, 250, -20, true)).toEqual({ x: 1, y: 0 });
+  expect(pointOn(box, natural, 50, 50, true)).toEqual({ x: 0.25, y: 0.5 });
+});

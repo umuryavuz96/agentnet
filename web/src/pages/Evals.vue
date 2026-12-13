@@ -62,7 +62,7 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
     <div class="sx-top">
       <h1>Evals</h1>
       <div class="acts">
-        <Seg v-if="tabs.length > 0" :items="tabs" :model-value="brain?.name ?? ''" label="Brain" @update:model-value="picked = String($event)" />
+        <Seg v-if="tabs.length > 0" :items="tabs" :model-value="brain?.name ?? ''" label="Identity" @update:model-value="picked = String($event)" />
         <button type="button" class="sx-b ico" aria-label="Reload" title="Reload" @click="load"><Icon name="refresh-cw" :size="14" /></button>
       </div>
     </div>
@@ -115,7 +115,7 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
         </section>
         <section class="sx-sec" :aria-label="`${brain.name} lessons`">
           <h2 class="sx-h" style="--th:40"><Icon name="layers" :size="14" />Lessons<b class="cnt2">{{ lessons.length }}</b><i class="grow" /><span v-if="brain.due" class="ev-hint">{{ brain.due.why }}</span></h2>
-          <p v-if="!lessons.length" class="sx-foot">No lessons in this brain yet.</p>
+          <p v-if="!lessons.length" class="sx-foot">No lessons in this identity yet.</p>
           <ul v-else class="sx-card">
             <li v-for="l in lessons" :key="l.id" class="sx-r ev-l">
               <span class="tx">

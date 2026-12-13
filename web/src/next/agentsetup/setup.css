@@ -1,0 +1,35 @@
+/* The setup modal's parts (AgentSetup.vue and its tabs). Corners are concentric (tokens.css): the sheet is 26 with 20
+   inside, so a card in it takes 13; a card is 13 with 1 edge and 12 inside, so a field or button in it takes 6.5. */
+.as-card{--an-r:13px;--an-inset:13px;display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px;border-radius:13px;background:var(--an-sx-card);box-shadow:inset 0 0 0 1px var(--an-sx-edge)}
+.as-card button.an-btn{border-radius:var(--an-r-in)}
+.as-h{display:flex;align-items:center;gap:8px;min-width:0;margin:0;font:var(--an-font-sx-kb);color:var(--an-ink)}
+.as-h .n{font-weight:400;color:var(--an-sx-soft)}
+.as-h .grow{flex:1}
+.as-sub{margin:0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.as-in{box-sizing:border-box;width:100%;min-width:0;height:36px;padding:0 10px;border:0;border-radius:var(--an-r-in);background:var(--an-sx-fill);box-shadow:inset 0 0 0 1px var(--an-sx-edge-2);color:var(--an-ink);font:var(--an-font-sx-v);outline:0}
+.as-in:focus-visible{box-shadow:inset 0 0 0 2px var(--an-sel)}
+.as-in.bad{box-shadow:inset 0 0 0 2px var(--an-bad)}
+textarea.as-in{height:auto;padding:8px 10px;line-height:1.5;resize:none}
+textarea.as-in.mono{font:var(--an-font-sx-mono);line-height:1.5}
+.as-bad{margin:0;font:var(--an-font-sx-sub);color:var(--an-bad);overflow-wrap:anywhere}
+.as-rows{display:flex;flex-direction:column;min-width:0}
+.as-row{display:flex;align-items:center;gap:12px;min-width:0;min-height:44px;padding:6px 0;border-top:1px solid var(--an-sx-edge)}
+.as-row:first-child{border-top:0}
+.as-row .tx{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.as-row .nm{font:var(--an-font-sx-k);color:var(--an-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.as-row .ab{font:var(--an-font-sx-sub);color:var(--an-sx-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.as-row.off .nm,.as-row.off .ab{color:var(--an-muted);text-decoration:line-through}
+.as-tag{flex:none;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:6px;font:var(--an-font-chip);white-space:nowrap;background:var(--an-sx-fill);color:var(--an-sx-soft2)}
+.as-tag.own{background:color-mix(in srgb,var(--an-sel) 14%,transparent);color:var(--an-ink)}
+.as-tag.new{background:color-mix(in srgb,var(--an-on) 16%,transparent);color:var(--an-ink)}
+.as-tag.warn{background:color-mix(in srgb,var(--an-pend) 18%,transparent);color:var(--an-ink)}
+.as-tag.bad{background:color-mix(in srgb,var(--an-bad) 14%,transparent);color:var(--an-bad)}
+.as-x{flex:none;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--an-r-in);background:none;color:var(--an-sx-soft);cursor:pointer}
+.as-x:hover{background:var(--an-sx-fill-2);color:var(--an-ink)}
+.as-x:focus-visible{outline:2px solid var(--an-sel);outline-offset:-2px}
+.as-none{margin:0;padding:8px 0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
+.as-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.as-lbl{font:var(--an-font-sx-lbl);color:var(--an-sx-soft)}
+.as-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.as-line{display:flex;align-items:center;gap:10px;min-width:0}
+.as-mono{font:var(--an-font-sx-mono);color:var(--an-ink);overflow-wrap:anywhere}

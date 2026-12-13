@@ -8,7 +8,7 @@ const { toastMsg, runToastAction } = await import("../ui/api");
 
 const head = (id: number, agent: string, extra: Record<string, unknown> = {}) => ({ id, kind: "tickets", title: "D" + id, agent, chats: [{ agent }], status: "open", statusBy: "agent", statusReason: null, statusAt: 1, rev: 1, parent: null, needsOwner: false, chip: { label: "D" + id, questions: 0, percent: null }, run: null, ...extra }) as never;
 const ev = (h: { id: number; rev: number; chip: unknown }) => ({ id: h.id, rev: h.rev, changed: ["created"], chip: h.chip, head: h }) as never;
-beforeEach(() => { S.resetWorks(); S.works.enabled = true; route.value = { page: "agents", query: { chat: "alpha" } }; });
+beforeEach(() => { S.resetWorks(); S.works.enabled = true; route.value = { page: "home", query: { chat: "alpha" } }; });
 
 test("open writes work=<id> into the address, a switch replaces it, dismiss removes it and keeps the rest", () => {
   P.openWork(4);

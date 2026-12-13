@@ -8,6 +8,7 @@ import Icon from "../../ui/Icon.vue";
 import AnButton from "../ui/AnButton.vue";
 import Loading from "../ui/Loading.vue";
 import { isThisComputer, windowLook } from "./connections";
+import { conn } from "./connectionsStore";
 
 const p = defineProps<{ view: SignInView; label: string; tools: boolean; kept: boolean; typed: boolean; busy: boolean }>();
 const emit = defineEmits<{ done: []; cancel: []; close: []; again: []; tools: [] }>();
@@ -33,6 +34,7 @@ const waiting = computed(() => look.value.next === "wait");
         </li>
       </ol>
       <p v-if="view.state === 'open' && !here" class="where"><Icon name="monitor" :size="14" />The window is open on {{ view.computer }}, not on this device.</p>
+      <p v-if="view.state === 'open' && !here && conn.box.ready">This account's browser lives there. To sign in from this device, connect the account again in this page, as a new account.</p>
     </div>
     <div class="act">
       <template v-if="view.state === 'open'">

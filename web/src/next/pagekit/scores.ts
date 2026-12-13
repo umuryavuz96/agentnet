@@ -3,7 +3,7 @@
 import type { AgentScoreRow, GroupScoreRow, ScoresData } from "../../net";
 
 export type Kind = "agents" | "roles" | "brains" | "trends";
-export const KINDS: readonly (readonly [Kind, string])[] = [["agents", "Agents"], ["roles", "Roles"], ["brains", "Brains"], ["trends", "Trends"]];
+export const KINDS: readonly (readonly [Kind, string])[] = [["agents", "Agents"], ["roles", "Roles"], ["brains", "Identities"], ["trends", "Trends"]];
 export type Group = GroupScoreRow & { versions?: number[] };
 
 export const band = (s: number) => (s >= 80 ? "great" : s >= 60 ? "good" : s >= 40 ? "fair" : "poor");

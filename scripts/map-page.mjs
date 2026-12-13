@@ -53,7 +53,7 @@ async function fresh(base, n, grow) {
 
 /** Runs in the page before its scripts: the map view is chosen and the event stream is one the script drives (window.__es). */
 export function fakeStream(snap) {
-  localStorage.setItem("anv-mode", "map"); localStorage.setItem("anv-dim", "2d");
+  localStorage.setItem("anv-view", "map");
   const Real = window.EventSource;
   window.EventSource = class extends EventTarget {
     static CLOSED = 2;

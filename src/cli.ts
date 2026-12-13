@@ -41,6 +41,10 @@ const HELP = `agentnet: a local network for Claude Code agents
   team check|add|list|remove|run|runs|stop|find   team packs: a team of agents with its flows, in one folder or git repository
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
+  agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]   give a standing agent with a setup of its own a file made from an
+                            identity. On types/<name>: that folder is its identity, --text adds its text. Else an existing one, or a new one
+                            from a text. --dry-run writes nothing and prints the files and a table
+                            "today / after". It never stops or starts the agent; the change counts at its next start. The old files stay
   status                    health and agent list of the running server
   claim-home                after you copied or moved the data folder: its agents may start from this folder (stop the service of the old folder first)
   login                     print a one-time sign-in link for the web panel (one use, 60 s)
@@ -670,6 +674,12 @@ async function main(): Promise<number> {
       console.log(r.out.trimEnd().split("\n").slice(-Number(n)).join("\n")); return 0;
     }
     case "adopt": return adopt(rest);
+    case "agents": {
+      if (rest[0] !== "adopt") { console.error("usage: agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]"); return 2; }
+      const { Database } = await import("bun:sqlite"), file = join(ROOT, "data", "agentnet.db");
+      if (!existsSync(file)) { console.error(`agentnet: no database at ${file}`); return 1; }
+      return (await import("./net/standingAdopt")).adoptCommand(rest.slice(1), (readonly) => { const d = new Database(file, readonly ? { readonly: true } : {}); d.run("PRAGMA busy_timeout = 5000"); return d; });
+    }
     case "trust": { // agentnet trust <dir> [--enable a,b | --enable-folder (each server the folder declares)]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
       const i = rest.indexOf("--enable"), folder = rest.includes("--enable-folder"), dir = rest.filter((x, k) => x !== "--enable" && x !== "--enable-folder" && (i < 0 || k !== i + 1))[0];
       if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b | --enable-folder]"); return 2; }

@@ -7,8 +7,12 @@ import { bearer, problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { agentByToken } from "../routes";
 import { accessToken } from "./oauth";
-import { getConnection, services, updateConnection } from "./store";
+import { getConnection, readSecret, serviceFor, updateConnection } from "./store";
+import type { KeyUse } from "../catalog/types";
 import { ConnectionError, type Connection, type Grant, type Grants, type Tool } from "./types";
+
+/** How a key goes to a service whose entry names no header: the one `reach` and the key check share. */
+const BEARER: KeyUse = { header: "Authorization", prefix: "Bearer " };
 
 type Msg = Record<string, unknown> & { params?: Record<string, unknown>; result?: Record<string, unknown> };
 const isObj = (x: unknown): x is Msg => !!x && typeof x === "object" && !Array.isArray(x);
@@ -26,8 +30,25 @@ function change(name: string, p: Parameters<typeof updateConnection>[1]) { try {
 
 /** One request to the service with its own token. A refused token is refreshed once. Throws `Away`. */
 async function reach(name: string, token: typeof accessToken, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<Response> {
-  const c = getConnection(name), url = services().find((s) => s.id === c?.service)?.url;
+  const c = getConnection(name), service = c && serviceFor(c), url = service?.url;
   if (!c || !url) throw new Away(`${name} is not connected any more. Go on with other work.`);
+  if (service.auth === "none") { // a service that needs no sign-in gets no key, and never a redirect
+    const r = await fetch(url, { ...init, redirect: "manual", timeout: false } as RequestInit).catch(() => { throw silent(name); });
+    if (r.status !== 401 && (r.status < 300 || r.status > 399)) return r;
+    void r.body?.cancel().catch(() => {});
+    change(name, { state: "error", reason: "the service asks for a sign-in, but the list says that it needs none" });
+    throw silent(name);
+  }
+  if (service.auth === "key") { // the owner's API key, in the header that the list names; never a redirect, so it goes to this address only
+    const k = readSecret(name).apiKey, use = service.key ?? BEARER;
+    if (!k) throw signedOut(name);
+    const r = await fetch(url, { ...init, headers: { ...init.headers, [use.header.toLowerCase()]: use.prefix + k }, redirect: "manual", timeout: false } as RequestInit).catch(() => { throw silent(name); });
+    if (r.status !== 401 && r.status !== 403 && (r.status < 300 || r.status > 399)) return r;
+    void r.body?.cancel().catch(() => {});
+    if (r.status < 400) { logEvent("warn", "connection redirected", { name, status: r.status }); throw silent(name); }
+    change(name, { state: "needs-sign-in", reason: "the service refused the API key" });
+    throw signedOut(name);
+  }
   if (c.state === "new" || c.state === "needs-sign-in") throw signedOut(name);
   const key = (refused?: string) => token(name, refused).catch(() => { throw silent(name); });
   let k = await key();
@@ -132,6 +153,8 @@ export function gatewayRoute(app: Hono<Env>, grants: Grants, token = accessToken
       c.req.raw.headers.forEach((v, k) => { if (/^(accept|content-type|last-event-id|mcp-.+)$/.test(k)) headers[k] = v; }); // nothing else of the agent goes out
       // the body as it was read here, so the service cannot read another call in it
       const r = await reach(name, token, { method, headers, body: method === "POST" ? JSON.stringify(body) : undefined, signal: c.req.raw.signal });
+      // a call that the service took with the key proves the key (an unproven one, routes.ts /key)
+      if (r.ok && getConnection(name)?.unproven && msgs.some((m) => m.method === "tools/call")) change(name, { unproven: false });
       const out = new Headers();
       r.headers.forEach((v, k) => { if (/^(content-type|cache-control|retry-after|mcp-.+)$/.test(k)) out.set(k, v); });
       if (typeOf(r).startsWith("text/event-stream")) return new Response(r.body?.pipeThrough(eventStream((m) => cut(name, grant, m))), { status: r.status, headers: out });
@@ -145,6 +168,31 @@ export function gatewayRoute(app: Hono<Env>, grants: Grants, token = accessToken
       throw e;
     }
   });
+}
+
+/** The service lists its tools to a caller with no key, or with a made-up key of the same form (the same header and prefix,
+ *  random letters): then a good tool list says nothing of the owner's key, and the key is unproven until a call works. A network
+ *  fault or a refusal of both answers false. Never sends the owner's key. */
+export async function takesAnyKey(url: string | null | undefined, key: KeyUse = BEARER): Promise<boolean> {
+  if (!url) return false;
+  if (await listsTools(url, {})) return true;
+  const made = [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return listsTools(url, { [key.header]: key.prefix + made });
+}
+
+/** `initialize` and `tools/list` with these headers only, and the answer holds a tool list. */
+async function listsTools(url: string, extra: Record<string, string>): Promise<boolean> {
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", ...extra }, signal = AbortSignal.timeout(10_000);
+  const send = (body: unknown) => fetch(url, { method: "POST", headers, body: JSON.stringify(body), redirect: "manual", signal });
+  try {
+    const hi = await send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "agentnet", version: VERSION } } });
+    void hi.body?.cancel().catch(() => {});
+    if (!hi.ok) return false;
+    if (hi.headers.get("mcp-session-id")) headers["mcp-session-id"] = hi.headers.get("mcp-session-id")!;
+    const list = await send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }), text = list.ok ? await list.text() : "";
+    if (!list.ok) void list.body?.cancel().catch(() => {});
+    return list.ok && /"tools"\s*:\s*\[/.test(text);
+  } catch { return false; }
 }
 
 /** Read the service's tool list with the connection's own sign-in and keep it. Never throws for the service: a wrong answer is the state

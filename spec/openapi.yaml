@@ -416,13 +416,19 @@ paths:
                   type: string
                   enum: [default, acceptEdits, plan, auto, bypassPermissions]
                   description: "claude --permission-mode for the new agent. Missing = Claude's own setting, or the mode of the lost run of this name that this spawn replaces. The reply carries the mode to start claude with."
+                lead_type:
+                  type: string
+                  description: "A lead type of the hierarchy file (lead_types). The agent becomes a lead of that type: its text (a brain named like the type, else the type's `brain`), setup, model, effort and product team. A `role`, or the role of a `name`, that is a lead type does the same; `lead: false` says no. A lead_type that is no lead type is refused (422)."
+                product:
+                  type: string
+                  description: "The repo folder a lead leads. Default: the project."
       responses:
         "200":
           description: OK
         "403":
           description: "root only; bypassPermissions also needs a root token (the loopback fallback is refused)"
         "422":
-          description: "goal is required: what does done look like? (AGENTNET_REQUIRE_GOAL=0 turns the rule off); or permissionMode is not one of the listed values"
+          description: "goal is required: what does done look like? (AGENTNET_REQUIRE_GOAL=0 turns the rule off); or permissionMode is not one of the listed values; or lead_type is no lead type of the hierarchy file"
   /v1/admin/plan-spawn:
     post:
       summary: admin plan spawn (no side effects; GET reads query params)
@@ -436,9 +442,15 @@ paths:
                   type: string
                   enum: [default, acceptEdits, plan, auto, bypassPermissions]
                   description: "Checked and echoed as plan.permissionMode."
+                lead_type:
+                  type: string
+                  description: "A lead type of the hierarchy file (lead_types). The agent becomes a lead of that type: its text (a brain named like the type, else the type's `brain`), setup, model, effort and product team. A `role`, or the role of a `name`, that is a lead type does the same; `lead: false` says no. A lead_type that is no lead type is refused (422)."
+                product:
+                  type: string
+                  description: "The repo folder a lead leads. Default: the project."
       responses:
         "200":
-          description: OK
+          description: "OK. plan.lead is {type, product} for a lead spawn (the same rule as /spawn), null for a member."
         "422":
           description: "job is missing, or permissionMode is not one of the listed values"
   /v1/admin/despawn:
@@ -1142,11 +1154,115 @@ paths:
         "200":
           description: OK
   /v1/panel/standing:
-    post:
-      summary: panel standing
+    get:
+      summary: "panel standing agents made from an identity, kept also when they do not run (docs/api.md, Standing agents and identities); owner only"
       responses:
         "200":
-          description: OK
+          description: "{agents: [{name, identity, label?, description, state, live, model, effort, boss, copies, counts: {skills, connections, programs}, error?, changed, setup: file|shared|type, editable, note?}]}; only setup file is editable"
+        "403":
+          description: An agent token
+    post:
+      summary: "panel {name, identity, description, ...fields} makes the files of a standing agent; {agent or team, on} is the standing switch; owner only"
+      responses:
+        "200":
+          description: "The switch: {agent or team, standing}"
+        "201":
+          description: "The made agent: {name, version, file, own, text, effective, agents}"
+        "409":
+          description: The name has a file already
+        "422":
+          description: A bad field or an unknown identity
+  /v1/panel/standing/{name}:
+    get:
+      summary: "panel one standing agent: its file, its texts and what it gets with the source of each (base, identity, agent); key names only, never a value; owner only"
+      responses:
+        "200":
+          description: "{name, version, file, own, text: {identity, own, rules}, effective, agents}"
+        "404":
+          description: No such standing agent
+    patch:
+      summary: "panel change the file and texts of a standing agent: {version, set, text?}; checked as a start checks it before it is written; owner only"
+      responses:
+        "200":
+          description: "The new form and counts_at: next start"
+        "404":
+          description: No such standing agent
+        "409":
+          description: A file changed after the version was read; nothing is written
+        "422":
+          description: The change would not start (the plain reason); nothing is written
+    delete:
+      summary: "panel remove a standing agent that does not run: its folder moves to agents/.removed; owner only"
+      responses:
+        "200":
+          description: "{removed, moved_to}"
+        "404":
+          description: No such standing agent
+        "409":
+          description: It runs
+  /v1/panel/standing/{name}/start:
+    post:
+      summary: "panel start a standing agent from its file through the launcher of a spawn: {job?, goal?, goal_id?}; owner only"
+      responses:
+        "200":
+          description: "{started, name, output}"
+        "409":
+          description: It runs already
+        "422":
+          description: It cannot start (the plain reason)
+        "502":
+          description: The launcher failed
+  /v1/panel/standing/{name}/adopt:
+    get:
+      summary: "panel the dry run of adopt for a standing agent without a file: ?identity= (optional); changes nothing; owner only"
+      responses:
+        "200":
+          description: "{name, identity, makes: [line], differs: [{what, before, after}], ok, reason?}; a refusal is ok: false with its reason"
+        "404":
+          description: No agent of that name
+    post:
+      summary: "panel adopt a standing agent: {identity?}; writes its file and points its next start at it; it never stops or starts the agent; owner only"
+      responses:
+        "200":
+          description: "Its new row of GET /v1/panel/standing (setup: file, editable: true)"
+        "404":
+          description: No agent of that name
+        "422":
+          description: It cannot adopt (the plain reason in detail); nothing is written
+  /v1/panel/identities/{id}/setup:
+    get:
+      summary: "panel one identity: its setup.json, its text and rules, what an agent of it gets, and its standing agents; owner only"
+      responses:
+        "200":
+          description: "{id, version, file, own, text: {identity, own, rules}, effective, agents}"
+        "404":
+          description: No such identity
+    patch:
+      summary: "panel change an identity's setup.json and texts: {version, set, text?}; checked as a start checks it before it is written; a new text is a new version of its brain file (version + 1, a changelog line, a commit of that file only); owner only"
+      responses:
+        "200":
+          description: "The new form and counts_at: next start; committed (true or false) when the identity text was written"
+        "404":
+          description: No such identity
+        "409":
+          description: A file changed after the version was read; nothing is written
+        "422":
+          description: The change would not start (the plain reason); nothing is written
+  /v1/panel/base/setup:
+    get:
+      summary: "panel the base, what every agent gets: its setup.json, its rules, the standing agents and identities it counts for; owner only"
+      responses:
+        "200":
+          description: "{id: base, version, file, own, text: {identity, own, rules}, effective, agents, identities}"
+    patch:
+      summary: "panel change the base: {version, set: {skills, settings, permissions, default}, text?: {rules}}; a deny rule or a hook is not taken away here; every identity and standing agent must still start; owner only"
+      responses:
+        "200":
+          description: "The new form and counts_at: next start"
+        "409":
+          description: The base changed after the version was read; nothing is written
+        "422":
+          description: "A deny rule or a hook taken away (the reason names the file), another field, or an identity or standing agent that would not start (each by name); nothing is written"
   /v1/panel/teams:
     get:
       summary: panel teams
@@ -1980,7 +2096,7 @@ paths:
           description: OK
   /v1/panel/library:
     get:
-      summary: panel library, the account's skills (frontmatter only) and its stored prompts with their fields
+      summary: "panel library, the account's skills (frontmatter only), its stored prompts with their fields, and in setup what a setup can add: skills, servers, connections, browser services, permissions, each with one plain line"
       responses:
         "200":
           description: OK
@@ -3030,6 +3146,25 @@ paths:
         "422":
           description: Bad name, service or rights
   /v1/panel/connections/{name}:
+    patch:
+      summary: panel change the rights of a service with no sign-in or with a key; owner only
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rights]
+              properties:
+                rights: { type: string, enum: [read, all] }
+      responses:
+        "200":
+          description: "{connection}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection
+        "422":
+          description: A sign-in service (its scopes came with the sign-in), or a bad value
     delete:
       summary: panel end the sign-in at the service and delete the connection; owner only
       responses:
@@ -3057,9 +3192,12 @@ paths:
                       type: string
                     secret:
                       type: string
+                origin:
+                  type: string
+                  description: the page's own https origin; used as the return address only when it is the Origin and Host of this request
       responses:
         "200":
-          description: "{url} the service's page to open, or {needsClient: true}"
+          description: "{url, returnTo, refused?} the service's page to open, or {needsClient: true, returnTo}"
         "403":
           description: An agent token
         "404":
@@ -3068,6 +3206,148 @@ paths:
           description: Bad client
         "502":
           description: The service does not answer as it should
+  /v1/panel/connections/{name}/key:
+    post:
+      summary: "panel give the API key of a service that takes one, or {from: env}: take it from the owner's env file; kept in secret.json, never answered, tested at once; owner only"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                from:
+                  type: string
+                  enum: [env]
+      responses:
+        "200":
+          description: "{connection} in state ready"
+        "403":
+          description: An agent token
+        "404":
+          description: No such connection
+        "422":
+          description: Not a key service, a bad key, no such key in the env file, or the service refused the key (not kept)
+  /v1/panel/programs:
+    get:
+      summary: "panel the programs of library/servers.json: id, label, about, command in plain form (no value), names of keys and env, types that name it; owner only"
+      responses:
+        "200":
+          description: "{programs: [{id, label, about, command, keys, env, types}]}"
+        "403":
+          description: An agent token
+  /v1/panel/catalog/{kind}:
+    get:
+      summary: panel the public catalog of one kind (services, identities), from the copy on disk; owner only
+      responses:
+        "200":
+          description: "{kind, items, categories, source, updated, err?}"
+        "404":
+          description: No such kind
+  /v1/panel/catalog/{kind}/refresh:
+    post:
+      summary: panel read the public catalog of one kind again now; owner only
+      responses:
+        "200":
+          description: The same view as the GET
+        "404":
+          description: No such kind
+  /v1/panel/catalog/services/logos/{id}.svg:
+    get:
+      summary: panel the logo of a service of the catalog, from the copy on disk; owner only
+      responses:
+        "200":
+          description: An SVG image
+        "404":
+          description: No such logo
+  /v1/panel/catalog/services/icons/{id}.svg:
+    get:
+      summary: panel the maker's own icon of a service of the catalog in its own colours (SVG), from the copy on disk; owner only
+      responses:
+        "200":
+          description: An SVG image
+        "404":
+          description: No such icon
+  /v1/panel/catalog/services/icons/{id}.png:
+    get:
+      summary: panel the maker's own icon of a service of the catalog in its own colours (PNG), from the copy on disk; owner only
+      responses:
+        "200":
+          description: An PNG image
+        "404":
+          description: No such icon
+  /v1/panel/catalog/identities/{id}/text:
+    get:
+      summary: panel the whole text of an identity of the catalog, checked against its sha256; owner only
+      responses:
+        "200":
+          description: "{identity, text}"
+        "404":
+          description: No such identity
+        "502":
+          description: The text does not match its sha256, or the catalog does not answer
+  /v1/panel/catalog/identities/{id}/add:
+    post:
+      summary: panel add an identity of the catalog as a brain; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: "{brain}"
+        "409":
+          description: A brain of that name exists
+        "422":
+          description: Bad name
+  /v1/panel/connections/return:
+    get:
+      summary: panel the fixed https address that every sign-in returns to, or null; owner only
+      responses:
+        "200":
+          description: "{address}"
+        "403":
+          description: An agent token
+    put:
+      summary: panel save or clear the fixed return address; only after the browser reached this agentnet there with the probe; owner only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address]
+              properties:
+                address:
+                  type: string
+                  nullable: true
+                  description: an https origin with no path; null or "" clears it
+                probe:
+                  type: string
+                  description: the words of POST .../return/probe that <address>/connections/here was opened with
+      responses:
+        "200":
+          description: "{address}"
+        "403":
+          description: An agent token
+        "422":
+          description: Not an https origin, or this agentnet did not answer there
+  /v1/panel/connections/return/probe:
+    post:
+      summary: "panel one-time words, 2 minutes: the page opens <address>/connections/here?probe= in a tab, which only this agentnet answers with 200; owner only"
+      responses:
+        "200":
+          description: "{probe}"
+        "403":
+          description: An agent token
   /v1/panel/connections/finish:
     post:
       summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only
@@ -3210,6 +3490,28 @@ paths:
           description: An agent token
         "409":
           description: No sign-in is open in this browser
+  /v1/panel/browsers/{name}/sign-in/picture:
+    get:
+      summary: panel the box's screen while a sign-in in a box is open, as multipart/x-mixed-replace JPEG parts for an img; owner only
+      responses:
+        "200":
+          description: "multipart/x-mixed-replace; boundary=frame: one image/jpeg part per change; it ends when the sign-in ends"
+        "403":
+          description: An agent token
+        "409":
+          description: No sign-in in a box is open in this browser
+  /v1/panel/browsers/{name}/sign-in/input:
+    post:
+      summary: panel the owner's clicks and keys into the box's screen during a sign-in; owner only
+      responses:
+        "204":
+          description: The events went to the box
+        "403":
+          description: An agent token
+        "409":
+          description: No sign-in in a box is open in this browser
+        "422":
+          description: "events: 1 to 100 of mouse, key or text"
   /v1/panel/browsers/{name}/services/{service}:
     delete:
       summary: panel sign one service out of a browser that holds others; its cookies and site data go; owner only
@@ -3336,28 +3638,49 @@ paths:
           description: No open question with this id
   /v1/panel/who:
     get:
-      summary: "panel who may use it: each type's choice for ?connection= (tools off, read, all or some) and ?browser=<service> or <browser>/<service> (on, off), with the file's version; owner only"
+      summary: "panel who may use it: each type's choice for ?connection= (tools off, read, all or some) and ?browser=<service> or <browser>/<service> (on, off) and ?server=<program> (on, off), with the file's version; direct marks a type that names the connection's service under servers; owner only"
       responses:
         "200":
-          description: "{limit?: read|all, types: [{type, tools?, browser?, version}]}"
+          description: "{limit?: read|all, types: [{type, tools?, browser?, server?, direct?, version}]}"
         "403":
           description: An agent token
         "404":
           description: No such connection, browser or service
   /v1/panel/who/{type}:
     put:
-      summary: "panel change one choice of a type: {version, connection, tools} or {version, browser, on}; only that value in its setup.json changes; owner only"
+      summary: "panel change one choice of a type: {version, connection, tools, move?}, {version, browser, on} or {version, server, on}; only that value in its setup.json changes (move: also servers); owner only"
       responses:
         "200":
-          description: "{type, tools?, browser?, version}"
+          description: "{type, tools?, browser?, server?, version}"
         "403":
           description: An agent token
         "404":
-          description: No such type, connection, browser or service
+          description: No such type, connection, browser, service or program
         "409":
           description: The setup changed since the version was read; nothing is written
         "422":
           description: More than the connection's own right, or a bad value
+  /v1/panel/who/agent/{name}:
+    get:
+      summary: "panel a standing agent's choice for a connection, as its file merges with its identity: ?connection=; owner only"
+      responses:
+        "200":
+          description: "{agent, tools, direct?, version}"
+        "404":
+          description: No standing agent with a file, or no such connection
+        "422":
+          description: No connection given
+    put:
+      summary: "panel a connection's tools in a standing agent's own file: {version, connection, tools, move?}; move takes out its own entry of that service and puts one of its identity under off.servers; the identity's file stays; owner only"
+      responses:
+        "200":
+          description: "{agent, tools, direct?, version}"
+        "404":
+          description: No standing agent with a file, or no such connection
+        "409":
+          description: The file changed since the version was read; nothing is written
+        "422":
+          description: A program or browser service (use PATCH /v1/panel/standing/{name}), more than the connection's right, or a bad value
   /v1/pair/start:
     post:
       summary: pair start (open, RFC 8628 device authorization): user code, device code, 10 min expiry; rate-limited per address

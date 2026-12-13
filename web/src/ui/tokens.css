@@ -8,7 +8,6 @@
   --bar-h:52px;
   /* pending = waiting for the owner (amber), readable on both themes */
   --pend:#ffb21e; --pend-bg:rgba(255,178,30,.14); --pend-ink:#ffcf6b;
-  --floor:#232326; --wall:#1f1f24; /* 3D map only */
   /* agent trail (map board 10-agent-trail): the fiber rail, its lit part and the light that runs down it */
   --fiber:#4a60a6; --lit:#dce7ff; --head:#ffffff; --tr-track:rgba(150,175,255,.14);
   --card:#1e1e21; /* a card lifted over the panel (chat trail, cards) */
@@ -25,7 +24,6 @@
   --on:#0e7550; --on-bg:rgba(14,117,80,.12); --off:#686870; --warn:#a86500; --warn-bg:rgba(168,101,0,.12); --bad:#c8202b; --bad-bg:rgba(200,32,43,.1); --bad-fill:#c8202b;
   --accent:#16161a; --sel:#1f6fd6; --track:#e3e3e8; --lock:#5b52c9; --chrome:#55585e;
   --pend:#9a5b00; --pend-bg:rgba(154,91,0,.12); --pend-ink:#7a4800;
-  --floor:#e4e4e8; --wall:#d8d8de;
   --glass:#fbfbfc; --glass-b:rgba(22,22,26,.1); --glass-hi:rgba(255,255,255,.9); --glass-sh:0 10px 30px -14px rgba(22,22,26,.28);
   --card:#fbfbfc; --tile:#ffffff; --tile-hi:#fbfbfc; --fiber:#9fadcf; --lit:#3557c8; --head:#3557c8; --tr-track:rgba(40,70,170,.13);
   color-scheme:light;

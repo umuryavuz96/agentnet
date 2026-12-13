@@ -31,7 +31,7 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `list_agents` | agents | director | start | 0.8.0 | Root: one compact row per agent (name, life, state, model, boss, goal, doing, cost), newest first. |
 | `get_status` | agents | director | start | 0.8.0 | Root: one live agent's whole status snapshot and its last events (at most 50). |
 | `spawn` | agents | director, lead | start | 0.8.0 | Root, or a lead of a team for its own goals: create a new agent and start it. Picks model, effort and persona. |
-| `plan_spawn` | agents | director | start | 0.8.0 | Root: where a new agent would land (name, boss, team, model, effort, persona), with no side effects. |
+| `plan_spawn` | agents | director | start | 0.8.0 | Root: where a new agent would land (name, boss, team, model, effort, persona, lead type), with no side effects. |
 | `grade` | agents | director, lead | start | 0.8.0 | Root, or a lead for its own members: grade a closed job of an agent (1-5) for its scorecard. |
 | `despawn` | agents | director | start | 0.8.0 | Root: retire an agent (token revoked, session closed). |
 | `review_list` | agents | director | start | 0.8.0 | Root: the auto grades waiting for review. A done report gives a provisional grade. |

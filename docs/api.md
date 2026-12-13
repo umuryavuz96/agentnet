@@ -30,6 +30,9 @@ created by placement (it takes the spawning agent's goal). `AGENTNET_REQUIRE_GOA
 (`goal` in the snapshot and `GET /v1/agent/agents`) and shown in the agent panel. `POST /v1/agent/teams` needs `goal` the same way. `plan-spawn` accepts `goal` and ignores it.
 `spawn-agent.sh --goal TEXT` and `council.sh --goal TEXT` pass it (council defaults to "Decision + integrated build for: <job>"); the MCP `spawn` tool lists `goal` as required.
 `POST` or `GET /v1/admin/plan-spawn` (`job` needed) returns `{plan}` with the same fields and no side effects.
+**Lead.** Optional `lead_type` (a lead type of `hierarchy.json`) and `product` (the repo it leads; default the project). A `role`, or the role of
+a `name`, that is a lead type is the same ask; `lead: false` says no. The reply adds `lead` and `lead_type`; `plan.lead` is `{type, product}` or null.
+A `lead_type` that is no lead type gives 422 (see "Where a new agent lands" in docs/director.md).
 **Permission mode.** Optional `permissionMode`: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` (runs every command without asking);
 anything else is 422. Missing means Claude's own setting. The reply carries `permissionMode`, and `spawn-agent.sh` (`--permission-mode MODE`) starts `claude`
 with exactly that value. It is kept on the agent record (`permissionMode` in the snapshot), so a respawn of a lost agent and a standing restart keep it;
@@ -70,8 +73,13 @@ Every route is owner only, the read too: an agent token gets 403.
 |---|---|
 | `GET /v1/panel/connections` | `{connections, services}`. A connection: `name`, `service`, `rights` (`read` or `all`), `state`, `reason`, `tools [{name, readOnly}]`, `added`, `usedBy [{type, agents}]`, `signIn {ok, reason}`: how its last sign-in ended, null while none ended since the last start. A service: `id`, `label`, `url`, and optional `scopes`, `clientHelp` and `browser`. An entry with only a `browser` field is in the list too, with `url` null: it gets a browser, never a connection |
 | `POST /v1/panel/connections {service, name, rights}` | Adds it with the state `new`: 201 `{connection}`. 409 when the name is taken |
-| `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}}` | `{url}`: open this page. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in |
+| `POST /v1/panel/connections/{name}/sign-in {client?: {id, secret?}, origin?}` | `{url, returnTo, refused?}`: open this page; the service sends the browser back to `returnTo`. `{needsClient: true, returnTo}`: ask the owner for a client ID and send it with the same call; `returnTo` is the return address that the owner gives the service. A new client replaces the stored sign-in and keeps the address it was made for. `origin`: the page's own origin (see "The return address") |
+| `GET /v1/panel/connections/return` | `{address}`: the fixed https address of this agentnet that every sign-in returns to, or null |
+| `POST /v1/panel/connections/return/probe` | `{probe}`: one-time words for 2 minutes. The page opens `<address>/connections/here?probe=<probe>` in a tab (open, no login): only this agentnet answers it with 200, and it notes the host it was opened under. A tab, not a fetch: the page's CSP reaches no other origin |
+| `PUT /v1/panel/connections/return {address, probe}` | Save the fixed address: an https origin with no path. 422 unless the probe was opened under that host. `{address: null}` clears it |
+| `POST /v1/panel/connections/{name}/key {key}` | A service with `auth: "key"` (see "Public catalog"): keep the API key and test it by reading the tools. `{connection}`. 422 when the key is refused (it is not kept), has the wrong form, or the service takes no key. The key is in no answer. When the service lists its tools with no key too, or to a made-up random key in the same header and with the same prefix (never the owner's), the list proves nothing: the key is kept and the connection gets `unproven: true` until the first tool call that the service takes; a refused call makes it `needs-sign-in` |
 | `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
+| `PATCH /v1/panel/connections/{name} {rights}` | A service with `auth` `none` or `key`: change the rights (`read` or `all`) at once. `{connection}`. 422 for a sign-in service (its scopes came with the sign-in: remove it and sign in again) or a bad value; 404 for no connection |
 | `DELETE /v1/panel/connections/{name}` | Ends the sign-in at the service where it offers that, then deletes the folder |
 
 States: `new` (never signed in), `ready`, `needs-sign-in` (the service refused the sign-in: only the owner can repair it) and `error`
@@ -81,13 +89,36 @@ States: `new` (never signed in), `ready`, `needs-sign-in` (the service refused t
 `connection {name, state}` on every change, also of the tool list, and at the end of every sign-in, good or bad. `state` is null when the
 connection is removed. Read the list again on each frame.
 
-**Services** are the entries of `library/servers.json` (in `AGENTNET_AGENTS_DIR`, default `~/.agents`) with a web address `url` and no `keys`.
+**Services** are the entries of `library/servers.json` (in `AGENTNET_AGENTS_DIR`, default `~/.agents`) with a web address `url` (for an entry with `keys`, see "Every server of the library").
 An entry can add `label`, `scopes {read: [], all: []}` and `clientHelp` (the page where the owner makes a client).
 Name the scopes of `read`: without them agentnet asks for every scope that the service lists.
 
+**Every server of the library.** Each entry of `library/servers.json` shows on the Connections page, as one of two kinds:
+- A **service**: an entry with a web address `url`. An entry without `keys` signs in as above. An entry with `keys` and one header of the
+  form `"<prefix>${NAME}"` (for example `"headers": {"Authorization": "Bearer ${POSTHOG_KEY}"}`) is a service with `auth: "key"`,
+  `key {header, prefix}` from that header, and `keyFrom: {name, found}`: `name` is the variable that holds the key, `found` says whether
+  the owner's env file sets it. The owner's env file is `AGENTNET_KEYS_FILE`, else `env_file` of `config/director.json`, else `~/.env`.
+  An entry with `keys` and no such header is no service.
+- A **program**: an entry with a `command`. It runs on this computer for each agent that names it under `servers`.
+
+An own entry that the public list also has, by id or by the same address (scheme, host and path), takes the list's `about`, `category`,
+`maker`, `logo` and `color`, and its `label` when it has none. `card` is then the id in the list, for the logo. Its address and its sign-in
+stay the owner's.
+
+| Route | Does |
+|---|---|
+| `POST /v1/panel/connections/{name}/key {from: "env"}` | "Use the key you have": agentnet reads the variable `keyFrom.name` from the owner's env file and keeps its value in `secret.json`, then tests it as a pasted key. `{connection}`. 422 when the service has no `keyFrom`, or the file does not set the variable. The value is in no answer, event, log or other file |
+| `GET /v1/panel/programs` | `{programs: [{id, label, about, command, keys, env, types}]}`. `command`: the command in plain form, home as `~`, and only the part after `exec` of a shell line. A value after a flag that names a key, token, secret or password shows as `***`, and so does any long run of letters and digits. `keys` and `env`: the names of the variables it reads, never a value. `types`: the agent types whose setup names it under `servers`. `about`: the entry's `about`, else a line made from the program's name |
+
 **The owner's client**, for a service that gives none: make one for an installed or desktop app, not for a web application. At Google the type
 is "Desktop app": it always gets a refresh token, and a "Web application" client does not by default. The return address is
-`http://127.0.0.1:<port>/connections/callback`. A sign-in without a refresh token is `ready` with a `reason` that says when it ends.
+the one the client step shows; the client keeps it. A sign-in without a refresh token is `ready` with a `reason` that says when it ends.
+
+**The return address** (`src/net/connections/returnTo.ts`) is `<origin>/connections/callback`, one for register, start and exchange of a
+sign-in. The origin is the fixed address, else the page's own `origin` when it is https and the Origin and Host of the same request, else
+none: `http://127.0.0.1:<port>/connections/callback`, and from another device the owner pastes the address. When the service refuses the
+https address at its registration, the sign-in uses loopback and answers `refused` with that origin. The one-time `state` stays the proof
+on every address. The return page on agentnet's own address shows a touch screen one button back to agentnet.
 
 **Files:** `$AGENTNET_HOME/connections/<name>/` (0700) holds `connection.json` and `secret.json` (0600). No answer, frame or log line carries
 anything of `secret.json`, and the chat's file route refuses the folder. An agent runs as the same user, so its shell can still open the file.
@@ -102,6 +133,48 @@ read-only, also `all` and a list: the service can give wider rights than agentne
 a `headersHelper` that sends the agent's own token into the agent's folder, never a key. A name that is not a connection refuses the start;
 a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
 when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
+
+## Public catalog
+
+Every agentnet reads one public list of things that the owner can add: **services** (MCP servers with a web address) and **identities**
+(who an agent is). Teams come later in the same form. Types: `src/net/catalog/types.ts`. Every route is owner only, the reads too.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/catalog/{kind}` | `kind`: `services` or `identities`. `{kind, categories [{id, label, icon?}], items, updated, fetched, source, error, dropped, curated}`. `source`: `network` (read now), `copy` (the copy on disk), `none` (no copy and no network: `items` is empty). `fetched`: epoch ms of the copy, null without one. `error`: why the last read failed, our own text, else null. `dropped`: how many entries were left out as bad. `curated`: `{picks [{id, why}], uses [{id, label, about, items}], sets [{id, label, about, items}], goesWith {id: [ids]}}` from `curated.json`, or null without that file or this kind's part. It holds only ids that `items` has; a bad field is left out and the rest stays. It reads the list again when the copy is older than 6 hours |
+| `POST /v1/panel/catalog/{kind}/refresh` | Reads the list now. The same answer. With no network the copy stays, and `error` says why |
+| `GET /v1/panel/catalog/services/logos/{id}.svg` | The logo of a service, one colour, as a plain picture: `image/svg+xml` with a policy that runs nothing. 404 without one |
+| `GET /v1/panel/catalog/services/icons/{id}.svg` and `{id}.png` | The maker's own icon of a service in its own colours, with the same policy: `image/svg+xml` or `image/png`. The card's `icon` names the file. 404 without one |
+| `GET /v1/panel/catalog/identities/{id}/text` | `{identity, text}`: the whole text, read from the list's address and checked against its `sha256`. 422 when the text is not the one that the list names |
+| `POST /v1/panel/catalog/identities/{id}/add {name}` | Adds the identity as a new brain with that name (version 1): 201 `{name, file, committed}`. 409 when the name is taken: it never writes over a brain. 422 for a bad name or a text that does not match |
+
+**The address** is one setting: `AGENTNET_CATALOG_URL`, else `url` in `$AGENTNET_HOME/config/catalog.json`, else
+`https://raw.githubusercontent.com/umuryavuz96/agentnet-catalog/main/`. The files are `services.json`, `identities.json`,
+`curated.json` (optional), `logos/<id>.svg`, `icons/<id>.svg` or `icons/<id>.png`, and `identities/<id>.md` under it. A `file://` address reads a folder on this computer, for example your own copy of the
+repo. Only the server reads it; the page reads only the routes above.
+
+**The list is somebody else's data.** agentnet keeps only the known fields of the right form, and drops a bad entry and keeps the others.
+Every address in it is https on a public host. A list over 2 MB, a logo or an SVG icon over 32 KB, a PNG icon over 40 KB and a text over 200 KB are refused. A logo or an SVG icon with a
+script, an event, a style block, a link out or an embedded thing is left out. A PNG icon must start with the PNG signature and be square,
+256 px at most. An entry says `"icon": "svg"` or `"png"`; the card that agentnet serves has `icon: "<id>.svg"` only when it took the file. Nothing in the list can start a program: a service is only a web address.
+The copy is `$AGENTNET_HOME/catalog/`.
+
+**Services from the list** join the services of `GET /v1/panel/connections`, after the owner's own `library/servers.json`, which wins on
+the same id. Such a service has `from: "catalog"` and the card fields `about`, `category`, `maker`, `auth`, `logo`, `icon`, `color`; an own one has
+`from: "own"`. An own entry that is a service of the list (the same id, else the same address) and the copy of a connection get the
+list's `logo`, `icon` and `color`, so their rows show the same picture. An own entry with `"auth": "none"` needs no sign-in, any other one without a key header signs in. `auth`: `oauth` and `oauth-client` sign in as above. `none`: the connection is `ready` at once and its tools are read.
+`key`: the connection starts `new`; the owner sends the API key once with `POST /v1/panel/connections/{name}/key {key}` (8-4096
+printable characters, no spaces). agentnet keeps it in `secret.json` like the tokens, tests it at once by reading the tools, and
+answers `{connection}`. A refused key is not kept: 422, and the owner can send another one. The gateway sends it as `header: prefix + key`
+from the entry's `key` field (`{help?, header, prefix}`; left out: `Authorization` and `Bearer `). A header that could take over the call
+(`Host`, `Cookie`, `Content-*`, `Sec-*`, `Mcp-*`, `X-Forwarded-*` and the like) drops the entry. No answer, event, log or error holds the
+key, and agents never see it. A key that the service stops taking sets `needs-sign-in`. `sign-in` answers 422 for such a service.
+**A connection never moves by itself.** When the owner adds a connection to a service from the list, its address, `auth`, `scopes`,
+`clientHelp` and `key` are copied into `connection.json` (`copy`). The sign-in, the tokens and the agents' calls use that copy. A later change or
+removal in the list changes no connection.
+
+**Identities:** the text becomes the instructions of an agent, so the page shows it whole before the owner adds it. An added identity is
+the owner's own copy: a later change in the list changes nothing.
 
 ## Browsers
 
@@ -237,6 +310,73 @@ the browser's part of it.
 **Stream:** with the topic `browsers` on, the panel stream also sends the frame `tab` (`{browser, tab}`) when a tab opens, lands, gets a
 step, changes hands or closes (`tab.closed: true`).
 
+### Browser in a box
+
+A browser of the kind `box` runs in a closed box: Google Chrome, unchanged, on a virtual screen in a container. The owner signs in
+through the picture of that screen inside agentnet, so the sign-in works from any computer that opens agentnet. Code:
+`src/net/browser/box.ts`, the image in `src/net/browser/box/`. Every route is owner only: an agent's token gets 403, also the director's.
+
+| Route | Does |
+|---|---|
+| `POST /v1/panel/browsers {name, kind: "box"}` | Adds a browser in a box. `kind` is `window` (the default: Chrome on this computer) or `box`, and it never changes: a sign-in is tied to the machine it was made on. 501 with one sentence when no container service runs here |
+| `GET /v1/panel/browsers` | Also `box: {ready, reason}`: `ready` is true when a container service runs; `reason` is one sentence for the owner when not. Each browser has `kind` |
+| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. In a box the window has no screen of this computer: `signIn.picture` is true and `no-screen` never comes |
+| `GET /v1/panel/browsers/{name}/sign-in/picture` | The box's screen while a sign-in is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. It ends when the sign-in ends. 409 when no sign-in in a box is open in this browser |
+| `POST /v1/panel/browsers/{name}/sign-in/input {events}` | The owner's clicks and keys into the box's screen: 204. The events of `tabs/{tab}/input`, at most 100. 409 when no sign-in in a box is open in this browser |
+
+**Which kind, for the owner** (the page says it before the sign-in starts):
+- `window`: the sign-in opens a Chrome window on the computer where agentnet runs, so the owner must sit at that computer. A passkey and the computer's saved passwords work there. It uses this computer's memory while awake.
+- `box`: the sign-in shows as a picture inside agentnet, so it works from any computer or phone that opens agentnet. A passkey does not work through the picture: use a password with a code, or the phone prompt. It runs in the container service with a memory limit of 700 MB.
+
+**The states** of the sign-in are those of the window: `open`, `checking`, `signed-in`, `refused`, `closed` (the owner closed the box's
+window, or pressed Done with no sign-in), `cancelled`, `timeout`, `failed`, `cannot-tell`.
+
+**No control line during the sign-in:** the picture and the input go through the box's virtual screen, never through the browser's
+debug protocol. After the sign-in the box starts the browser with its control pipe, and the rest is the code of a window browser:
+the check, the gate, the way out, sleep, watch and stop.
+
+**What the owner types** goes to the box's screen only: no log, no event, no file, no message, no error text. No picture is kept.
+
+**The box:** no network of its own (`--network none`): the way out reaches it through `docker exec`, and nothing else does. No port is
+open. No folder of this computer is in it; its profile is a container volume of its own. It runs as a user with no rights, with no
+Linux capability, a read-only system, and a memory limit. agentnet starts, sleeps and ends it by its container id. When agentnet ends,
+also when it is killed, the box ends itself. agentnet never installs or starts the container service.
+
+**Rights beyond the container service's default:** one. The box's system-call filter (`box/seccomp.json`) is the default profile of
+moby/profiles (commit `a0fa70805f74`) plus `clone`, `unshare` and `chroot` with no limit on their arguments. Chrome's own sandbox needs
+them: it puts each page in new user, PID and network namespaces and moves it into an empty root. Without them Chrome would need
+`--no-sandbox`, which removes its sandbox. No Linux capability is added (`--cap-drop ALL`), and `no-new-privileges` is on.
+
+**The download:** only after the owner adds a browser in a box, agentnet makes the box's image once. It downloads Google Chrome
+159.0.8154.58 for Linux from Google's own package list (`dl.google.com`): 141.6 MB for arm64, 151.9 MB for amd64. It checks the
+package's SHA-256 against `box/chrome.json` before it uses a byte, and unpacks it on this computer. The rest of the image is
+`debian:trixie-slim` by its digest and Debian's packages from `snapshot.debian.org` at 2026-12-01. Chrome is not changed: no switch hides
+automation, and its name and fingerprint are Chrome's own. On disk the image takes 1.32 GB (`docker system df -v`): 632.6 MB of base (Debian and its packages) and 689.3 MB of Chrome. Packed it is 367,720,042 bytes (`docker image inspect`, base 148,213,134). A change of the box's files makes a new image; agentnet does not remove the old one.
+
+**Measured** (`BOX_COST=1 bun test src/net/browser/box.test.ts`, this computer, the picture read on loopback): a key to the new
+picture takes 104 ms in the median, 113 ms at p90, 118 ms at most (20 keys). The screen is read 10 times a second at most, so about
+100 ms of that is the wait for the next read. Typing 4 keys a second for one minute sends 13.58 MB in 236 pictures; a still screen sends
+nothing (0 bytes in a minute). The box uses 227 MB with no tab and 360 MB with a large page (4 MB of script data, 16,000 elements), under
+its limit of 700 MB. Not measured: a real home network or another network; the bytes are the same there, the delay grows by the
+network's own time.
+
+**Memory:** before a box starts, agentnet reads the free memory of the container machine. A box needs about 360 MB (the measure
+above, with a large page). With less free, an awake box with no agent and no sign-in sleeps first. With still too little, the start
+answers 503 with one sentence for the owner and the agent: `not enough memory in the container service for a browser: X MB free, it
+needs about 360 MB`. agentnet never changes the container service's memory.
+
+**The window's tabs:** a sign-in window, in a box or on this computer, shows only its own first page. Chrome starts with
+`--restore-last-session`, because only that keeps the cookies with no end date of a signed-in account. That switch also brings back the
+tabs of the last window, so each window start first removes Chrome's saved tabs (`Default/Sessions*` in the profile). The cookies stay:
+they are in Chrome's cookie file. The agents' browser opens no window of the last session (`--no-startup-window`).
+
+**Keys:** the box's Chrome runs on Linux (`Launcher.platform`), so a Mac's Cmd becomes Control, and the Mac editing commands are off,
+in the sign-in picture and in a tab of a box browser. The events are those of `tabs/{tab}/input`.
+
+**The wall, and what still passes it:** a program of this computer cannot read the box's profile in its folder: the folder holds no
+cookie. Whoever may use the container service can: with this computer's user, `docker cp`, `docker exec` or a new container with the
+volume read it. The container machine's disk file is readable by the same user too. The volume is not encrypted.
+
 ### Agents in the browser
 
 Code: `src/net/browser/join.ts` (grants, questions, helper hosts), `src/net/browser/who.ts` and `src/net/browser/joinRoutes.ts`.
@@ -246,6 +386,9 @@ Code: `src/net/browser/join.ts` (grants, questions, helper hosts), `src/net/brow
 ```json
 "browser": ["shop", "work/mail", "tickets.example.com"]
 ```
+
+The Connections page signs in to websites in one shared browser (`main`, or `page` when `main` is of the other kind). A service with
+`asks` (an account that other sites let the owner sign in with) gets a browser of its own, named as the service, from its first account on.
 
 Each item is `<service>` (in the browser `main`) or `<browser>/<service>` (another browser, for example a second account of the same
 service). A service is an entry of `library/servers.json` with a `browser` field, or a typed address of that browser (its host). An item
@@ -304,8 +447,11 @@ presses the button in it, never the agent. Questions live in memory: a restart o
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/who?connection=<name>&browser=<service>` or `<browser>/<service>` | Who may use it, per agent type: `{limit?, types: [{type, tools?, browser?, version}]}`. `tools`: `off`, `read`, `all` or `some` (a list of tools), with `connection` only; `browser`: `on` or `off`, with `browser` only. `limit`: the connection's own right (`read` or `all`). A setup that does not read is left out |
-| `PUT /v1/panel/who/{type}` `{version, connection, tools}` or `{version, browser, on}` | One change: `tools` is `off`, `read` or `all`; `on` is true or false. Only the text of the value of `connections` or `browser` in that type's `setup.json` changes: every other byte stays (order, spaces, last newline), so the owner's diff shows only the change. Answers the changed choice `{type, tools or browser, version}`. 409 when the file changed after `version` was read: nothing is written. 422 for `tools: "all"` on a read-only connection: a type never gets more than the connection. 404 for an unknown type, connection, browser or service |
+| `GET /v1/panel/who?connection=<name>&browser=<service>` or `<browser>/<service>`, or `?server=<id>` | Who may use it, per agent type: `{limit?, types: [{type, tools?, browser?, server?, direct?, version}]}`. `tools`: `off`, `read`, `all` or `some` (a list of tools), with `connection` only; `browser`: `on` or `off`, with `browser` only; `server`: `on` or `off`, with `server` only (a program of `library/servers.json`, see "Every server of the library"). `direct: true`: the type names the connection's service under `servers` too, so it would get the service twice. `limit`: the connection's own right (`read` or `all`). A setup that does not read is left out |
+| `PUT /v1/panel/who/{type}` `{version, connection, tools, move?}`, `{version, browser, on}` or `{version, server, on}` | One change: `tools` is `off`, `read` or `all`; `on` is true or false. `move: true` (with `tools` read or all): the type gets the connection in place of its direct entry, so the same write takes the service out of `servers`. Only the text of the value of `connections`, `browser` or `servers` in that type's `setup.json` changes: every other byte stays (order, spaces, last newline), so the owner's diff shows only the change. Answers the changed choice `{type, tools or browser, version}`. 409 when the file changed after `version` was read: nothing is written. 422 for `tools: "all"` on a read-only connection: a type never gets more than the connection. 404 for an unknown type, connection, browser or service |
+| `GET /v1/panel/who/agent/{name}?connection=` | The choice of a standing agent with a file (`agents/<name>/setup.json`) for a connection, as its start merges the file with its identity: `{agent, tools, direct?, version}`. `version` is a hash of its own file. 404 for an agent without a file or an unknown connection |
+| `PUT /v1/panel/who/agent/{name}` `{version, connection, tools, move?}` | A connection's tools in the agent's own file; its identity's file never changes. `move: true`: the agent's own `servers` entry of that service goes, and one that its identity gives goes under its `off.servers`, in the same write. `tools: "off"` for a connection that the identity gives puts it under `off.connections`. Answers the new choice. 409 when the file changed after `version` was read; 422 for a program or a browser service (that is `PATCH /v1/panel/standing/{name}`) or a bad value |
+| The connect button of a server need | A need `mcp-sign-in` gets `button: "connect"` and `connect: {service, label, type, agent?}` when a setup of the agent names the server under `servers` and the connect window has its service. `type`: the setup whose entry the connection takes the place of: the agent's type, or for a standing agent with a file its identity, with `PUT /v1/panel/who/{type}`. `agent`: the agent's own file names the server: the move goes there, with `PUT /v1/panel/who/agent/{agent}`. A server that the agent's `off` switches off, or that only its repo names, keeps the terminal button |
 | `GET /v1/panel/browser-asks` | `{asks: [{id, agent, browser, service, label, address, at}]}`: open questions; `address` is host and path, never a query |
 | `POST /v1/panel/browser-asks/{id}/allow` | Opens the sign-in window at the asked address: `{signIn}` (202). 409 when a sign-in is open already |
 | `POST /v1/panel/browser-asks/{id}/no` | `{ask}`: the tab stays stopped and the agent is told |
@@ -318,6 +464,103 @@ request guard does not see WebSockets and the way out knows the browser, not the
 `HttpOnly`. A program of the same computer user can copy the browser folder with the sign-in: only another user or a closed box stops that.
 A sign-in page in a frame inside the agent's own site does not count as "on the sign-in page": the gate looks at the tab's main page,
 so `Input.*` and scripts reach that frame.
+
+## Standing agents and identities
+
+An **identity** is who an agent is: a text (a brain file, `<id>.md` in the brains folder or `types/<id>/brain.md`) and what every agent
+of it gets (`types/<id>/setup.json`). A **standing agent** has its own name, stays in the list when it does not run, and is made from
+exactly one identity. Its file is `$AGENTNET_AGENTS_DIR/agents/<name>/setup.json`: every field of a type's setup, as what this agent gets
+on top, and these fields:
+
+| Field | Means |
+|---|---|
+| `identity` | The identity id. It must exist, else the agent cannot start |
+| `description`, `label` | What this one is for; a short name for the page |
+| `off` | `{skills, servers, connections, browser}`: lists of names that the identity gives and this agent does not want |
+| `model`, `effort` | Left out: agentnet picks, as for any spawn |
+| `context_window` | Where it compacts, in tokens. Left out: the default |
+| `memory` | `project` (the project's shared memory) or `own` (its own folder, the default) |
+| `copies` | `{allowed, max}`: its boss may start copies `<name>-c<k>` while its work needs it, at most `max` at a time |
+| `boss`, `project` | Its boss and the folder it works on |
+| `channel` | `{spec, state, env_file?}`: its own chat channel |
+| `env_file` | The file its keys are read from. Its path shows in `own`; its values never do: an answer names keys, never a value |
+
+`agents/<name>/rules.md` holds rules on top. `agents/<name>/identity.md` is its own version of the identity text, used in place of it;
+without it the agent follows the identity's changes. The agent's built `CLAUDE.md` holds, in this order: the base rules, the identity
+text (or `identity.md`), the identity's `rules.md`, then the agent's `rules.md`.
+
+**Merge.** Base, then identity, then agent. Lists (skills, servers, plugins, keys, browser, hooks) add up; `off` takes names away.
+For `permissions`, `settings` and one connection's rights the agent's value wins, key by key. Only `permissions.deny` adds up:
+the identity's rules, then the agent's, without doubles; `effective` shows the identity's ones with `from: "identity"`. A `deny` of
+the base or of the identity stays: no agent file can take it away. The row's `env_def.def` points at the agent file, so a start, a wake, a restart and a reboot build the folder from it.
+`model`, `effort`, `context_window` and `boss` count at every start; `project` and `channel` at a new start (`.../start`).
+A spawn with `--def` of an agent file answers `brain_text: null` and `soul: "<identity>@v<n>"`: the identity text is in the built
+`CLAUDE.md` once, not in the system prompt too.
+A setup of a type works as before for job agents.
+
+| Route (owner only, the reads too) | Does |
+|---|---|
+| `GET /v1/panel/standing` | `{agents: [{name, identity, label?, description, state, live, model, effort, boss, copies, counts: {skills, connections, programs}, error?, changed, setup, editable, note?}]}`. `state`: the state word of every list: `asleep` while it sleeps, `stopped` when the owner stopped it or it does not run, else its live state. `live`: its process runs now (`false` for `asleep` and `stopped`). `counts`: the skills, connections and programs (servers) its setup names, also for a `type` agent; all `0` for a `shared` one. `error`: why it cannot start now. `changed`: its files are newer than its last start. `setup`: `file` (an agent with a file: the routes below change it), `shared` (a standing agent on the shared setup) or `type` (a standing agent on a setup of a type). Only `file` has `editable: true`; the others have a `note` that says why, and only adopt (`agentnet agents adopt` or `POST /v1/panel/standing/{name}/adopt`) changes a `type` agent |
+| `GET /v1/panel/standing/{name}` | `{name, version, file, own, text: {identity, own, rules}, effective, agents}`. `own`: the file as written. `effective`: `{skills: [{name, about, from}], servers: [{name, about, from}], connections: [{name, grant, from}], browser: [{item, from}], hooks: [{event, run, from}], permissions: {allow, ask, deny: [{rule, from}], defaultMode?}, settings: [{key, from}], keys: [{name, from, set}], memory}`. `from` is `base`, `identity` or `agent`. `keys` gives names and whether the env file has them, never a value. `agents`: its live copies |
+| `GET /v1/panel/identities/{id}/setup` | The same form for an identity: `own` is its `setup.json`, `text.identity` its text, `text.rules` its `rules.md`, `agents` its standing agents. 404 for an unknown identity |
+| `GET /v1/panel/base/setup` | The base, what every agent gets, in the same form: `{id: "base", version, file, own, text: {identity: "", own: null, rules}, effective, agents, identities}`. `own` is `base/setup.json`, `text.rules` is `base/rules.md`, every `effective` item has `from: "base"`. `agents`: every standing agent; `identities`: every identity |
+| `PATCH /v1/panel/base/setup` `{version, set: {skills?, settings?, permissions?, default?}, text?: {rules?}}` | `skills` here go to every agent. A deny rule or a hook of the base is never taken away here: 422 names the file to change by hand (`"a deny rule of the base stays: Bash(sudo rm:*). Take it away in the file /home/me/.agents/base/setup.json"`). Every identity and standing agent that starts now must start after it: else 422 names each one (`"helper would not start: skill nope; builder would not start: skill nope"`). 409 when the base changed after `version` was read |
+| `POST /v1/panel/standing` `{name, identity, description, ...fields}` | Makes the files only (201, the form above). 409 when the name has a file. 422 for a bad field or an unknown identity. A body with `on` is the standing switch below |
+| `POST /v1/panel/standing` `{agent or team, on}` | The standing switch of a live agent or a team (unchanged) |
+| `POST /v1/panel/standing/{name}/start` `{job?, goal?, goal_id?}` | Starts it from its file through the launcher of a spawn: `{started, name, output}`. 409 when it runs. 422 when it cannot start (the reason) |
+| `PATCH /v1/panel/standing/{name}` and `PATCH /v1/panel/identities/{id}/setup` `{version, set: {field: value or null}, text?: {own?, rules?, identity?}}` | `set` writes those top-level fields (`null` removes one); `text` writes `identity.md` and `rules.md` (an agent), or the identity text and its `rules.md` (an identity); `""` or `null` removes the file. A new identity text is a new version of its brain file: `version` one higher, one changelog line (`change: "edited on the Agents page"`) when the head lines have a `changelog`, and a commit of only that file when its folder has a `.git`; other work in that folder stays as it is. The answer then has `committed` (`false`: no git, or the commit failed; the file is written all the same). The same text again writes nothing. The change is checked as a start checks it, before anything is written: 422 with the plain reason in `detail` and, when it points at one, the `field` (`{"status":422,"detail":"helper would not start: skill nope","field":"skills"}`). 409 when a file changed after `version` was read. Only the changed fields change in the file: every other byte stays. Answers the new form and `counts_at: "next start"` |
+| `GET /v1/panel/standing/{name}/adopt` `?identity=` | The dry run of adopt (below) for a standing agent without a file; it changes nothing: `{name, identity, makes: [line], differs: [{what, before, after}], ok, reason?}`. `makes`: the identity and each file it writes, in plain lines. `differs`: each row of the table "today / after" that is not the same. `ok: false` with `reason` when it cannot adopt (on the shared setup, something would get lost, it would not start, a file exists). 404 for a name with no agent. Paths and names only, never a value |
+| `POST /v1/panel/standing/{name}/adopt` `{identity?}` | Adopt: writes the files and points the row's `env_def.def` at the new file. It never stops or starts the agent: the change counts at its next start. Answers its new row of the list (`setup: "file"`, `editable: true`). 422 with the reason in `detail` when it cannot adopt; nothing is written. An identity text comes after, with `PATCH /v1/panel/identities/{id}/setup` `text.identity` |
+| `DELETE /v1/panel/standing/{name}` | Only when it does not run (409 else). Moves the folder to `agents/.removed/<name>-<time>`; deletes nothing |
+| `GET /v1/panel/library` | Also `setup: {skills, servers, connections, browser, permissions}`: what a setup can add, each `{name, about}` (`browser`: `{item, about}`; `permissions`: `{rule, about}`, e.g. `{"rule":"deny Bash(sudo rm:*)","about":"the base: every agent"}`). `permissions` are the base's rules; they also show in each `effective` list with `from: "base"`. The account's `skills` and the `prompts` stay as they are |
+
+An identity that standing agents use cannot be removed: its agents would not start.
+
+Example. The identity `builder` gives the skill `tdd`, the server `docs` and `allow Bash(ls:*)`; the base denies `Bash(sudo rm:*)`.
+`POST /v1/panel/standing` with `{"name":"helper","identity":"builder","description":"Answers questions about the shop","skills":["brand"],"servers":["shop"],"off":{"servers":["docs"]},"model":"sonnet","copies":{"allowed":true,"max":2},"env_file":"/home/me/keys.env"}` answers 201:
+
+```json
+{"name":"helper","version":"18dd2c7c4e52362f","file":"/home/me/.agents/agents/helper/setup.json",
+ "own":{"identity":"builder","description":"Answers questions about the shop","skills":["brand"],"servers":["shop"],"off":{"servers":["docs"]},"model":"sonnet","copies":{"allowed":true,"max":2},"env_file":"/home/me/keys.env"},
+ "text":{"identity":"You build small things.","own":null,"rules":null},
+ "effective":{"skills":[{"name":"tdd","about":"Test first","from":"identity"},{"name":"brand","about":"The brand voice","from":"agent"}],
+  "servers":[{"name":"shop","about":"The shop","from":"agent"}],"connections":[],"browser":[],"hooks":[],
+  "permissions":{"allow":[{"rule":"Bash(ls:*)","from":"identity"}],"ask":[],"deny":[{"rule":"Bash(sudo rm:*)","from":"base"}]},
+  "settings":[],"keys":[],"memory":"own"},
+ "agents":[]}
+```
+
+`GET /v1/panel/standing` then answers
+`{"agents":[{"name":"helper","identity":"builder","description":"Answers questions about the shop","state":"stopped","live":false,"model":"sonnet","effort":null,"boss":null,"copies":{"allowed":true,"max":2},"counts":{"skills":2,"connections":0,"programs":1},"changed":false,"setup":"file","editable":true},{"name":"chat","identity":"","description":"","state":"idle","live":true,"model":"sonnet","effort":null,"boss":"root","copies":{"allowed":false},"counts":{"skills":0,"connections":0,"programs":0},"changed":false,"setup":"shared","editable":false,"note":"runs on the shared setup: it cannot be changed here yet"}]}`.
+`PATCH /v1/panel/standing/helper` with `{"version":"18dd2c7c4e52362f","set":{"skills":["nope"]}}` answers 422
+`{"type":"about:blank","title":"Can't do that","status":422,"detail":"helper would not start: skill nope","field":"skills"}`, and with
+`{"version":"18dd2c7c4e52362f","set":{"effort":"high"},"text":{"rules":"Answer in two lines."}}` it answers 200: the form above with
+`"effort":"high"` added at the end of `own`, `"text":{..., "rules":"Answer in two lines."}`, a new `version` and `"counts_at":"next start"`.
+
+**Copies.** For a standing agent with a file, `copies.allowed` decides: its boss (and root, and the owner) may start `<name>-c<k>`
+(`POST /v1/agentnet/spawn {copy_of: "<name>", job, goal}`) up to `max` at a time (left out: 1). Off: 403
+`"copy_of: helper allows no copies (copies.allowed in /home/me/.agents/agents/helper/setup.json)"`. At the limit: 409
+`"copy_of: helper has 1 copies running, its limit is 1 (copies.max in ...)"`. A copy starts from the agent's file and env file, with its
+model and effort, but without its channel, and ends with its work. Job agents: as before.
+
+**Adopt.** `agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]` (and the two routes above, without `--text`) gives a standing agent that has a setup of its
+own (`env_def.def`, a `types/<type>/setup.json`) a file made from an identity.
+- An agent on `types/<name>/setup.json` (a type with its own name): that type folder is its identity, also when there is no identity
+  text `<name>` yet. `--text` writes that text (`brains/<name>.md`, version 1); a text that exists is refused, not overwritten. The
+  folder stays as it is, its `rules.md` too. The agent's file holds only its own part: identity, description, model, effort, context
+  window, boss, work folder, channel and env file. A brain the agent starts with today is lost when its identity has no text after:
+  that row of the table says `NO`. Add the text with `--text`, or name the brain with `--identity`.
+- Any other agent, or `--identity <id>` with another id: the identity is one that exists (the default is the agent's brain, or the
+  type it runs on), or a new one made from `--text` (its id is `--identity`, else the agent's name; an id that exists is refused).
+  The old setup becomes the agent's own part, and its `rules.md` becomes `agents/<name>/rules.md`.
+
+Model, effort, context window, boss, work folder, channel and env file come from the agent's row. The command writes the files and
+sets `env_def.def` to the new file. It refuses when a row of the table "today / after" (skills, servers, keys, hooks, rights,
+settings, memory folder, account, channel, env file, model, effort, context window, boss, work folder, rules and text) loses an entry,
+or when a file exists already. `--dry-run` opens the database read only, writes nothing and prints the files and the table. The command
+never stops or starts the agent: the change counts at its next start. The old files stay. An agent on the shared setup is refused, and
+the refusal says what is missing. When the text came from the work folder's `CLAUDE.md`, the output says that file is now double: move
+it away before the next start, or the agent reads the text twice.
 
 ## Paging (tool answers)
 

@@ -15,7 +15,7 @@ let at = 0;
   back() { if (at > 0) { at--; route.value = parseHash(stack[at]!.hash); } },
 };
 const level = () => [route.value.query.work, route.value.query.wtab, route.value.query.wframe].filter(Boolean).join("/") || "closed";
-beforeEach(() => { S.resetWorks(); S.works.enabled = true; route.value = { page: "agents", query: { chat: "alpha" } }; stack.length = 0; stack.push({ state: null, hash: "#/agents?chat=alpha" }); at = 0; });
+beforeEach(() => { S.resetWorks(); S.works.enabled = true; route.value = { page: "home", query: { chat: "alpha" } }; stack.length = 0; stack.push({ state: null, hash: "#/home?chat=alpha" }); at = 0; });
 const walk = (back: () => void, n: number) => Array.from({ length: n }, () => { back(); return level(); });
 
 for (const [who, back] of [["the panel's Back", () => P.up()], ["the browser's Back", () => history.back()]] as const) {
@@ -32,7 +32,7 @@ test("a sideways move adds no level: another tab, the next frame", () => {
 test("a work opened straight from the chat, and a deep link, still go up one level at a time", () => {
   P.openWork(4); P.setTab("design");
   expect(walk(() => P.up(), 2)).toEqual(["4", "home"]);
-  route.value = { page: "agents", query: { chat: "alpha", work: "4", wtab: "design", wframe: "8" } };
+  route.value = { page: "home", query: { chat: "alpha", work: "4", wtab: "design", wframe: "8" } };
   stack.length = 0; stack.push({ state: null, hash: "" }); at = 0;
   expect(walk(() => P.up(), 3)).toEqual(["4/design", "4", "home"]);
 });

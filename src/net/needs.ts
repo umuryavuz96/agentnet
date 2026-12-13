@@ -1,10 +1,10 @@
 // What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
 // Three kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { namedIn, readDef } from "./agentEnv";
+import { isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
 import { authCheckOff, authCommand, withConfigEnv } from "./director";
@@ -13,8 +13,8 @@ import { loadedOf, type Report } from "./loaded";
 import { isDirector } from "./roles";
 import type { AgentRow } from "./routes";
 import { checkSignIn, refreshSignIn, signInDue, WATCH_MS, type SignIn } from "./signin";
-import { emit, flush, get, live, type Need } from "./store";
-import { getConnection, onConnection } from "./connections/store";
+import { emit, flush, get, live, type Need, type NeedConnect } from "./store";
+import { getConnection, onConnection, serviceOfServer } from "./connections/store";
 import { getBrowser, onBrowser } from "./browser/store";
 import type { ConnectionEvent, ConnectionState } from "./connections/types";
 import { db } from "../core/db";
@@ -30,10 +30,11 @@ const MCP_TODO: Todo = { action: "Open the agent's terminal, run /mcp and sign i
 const WHY = { browser: "The browser is not signed in to this service: its pages do not work for the agent.", none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work.", connection: "The connection waits for a sign-in before its tools work." };
 
 /** Open a need (`todo`) or clear it (null). Says nothing when it is so already. */
-export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string }) | null, by: Need["by"] = "check") {
-  const has = get(id)?.needs?.some((x) => x.kind === kind && x.what === what) ?? false;
-  if (has === !!todo) return;
-  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
+export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect }) | null, by: Need["by"] = "check") {
+  const had = get(id)?.needs?.find((x) => x.kind === kind && x.what === what), same = (a?: NeedConnect, b?: NeedConnect) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (!had && !todo) return;
+  if (had && todo && had.button === todo.button && same(had.connect, todo.connect)) return;
+  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
 }
 
 // ---------- the Claude sign-in ----------
@@ -108,7 +109,28 @@ export function serversSaid(id: string, report: Report | undefined) {
   const a = rowOf(id); if (!a || !report?.servers) return;
   const want = new Set(report.servers.some((s) => s.state === "needs-auth") ? loadedOf(a.name, a.project ?? "", report).rows.filter((r) => r.kind === "server" && r.defined && r.state === "needs-auth").map((r) => r.name) : []);
   for (const x of get(id)?.needs ?? []) if (x.kind === "mcp-sign-in" && !want.has(x.what)) setNeed(id, x.kind, x.what, null);
-  for (const name of want) setNeed(id, "mcp-sign-in", name, { ...MCP_TODO, why: WHY.mcp });
+  for (const name of want) { const connect = connectOf(a, name); setNeed(id, "mcp-sign-in", name, connect ? { ...CONNECT_TODO, connect, why: WHY.mcp } : { ...MCP_TODO, why: WHY.mcp }); }
+}
+const CONNECT_TODO: Todo = { action: "Connect it once: the agent then uses the connection in place of this server.", button: "connect" };
+/** The connect window can do a server need when a setup of the agent names the server under `servers` (so a move can take its place) and
+ *  the server's address is a service of the window (connections/store.ts serviceOfServer). The place: the agent's type; for a standing
+ *  agent with a file, its own part when that names the server (`agent`), else its identity. A server of the repo or of no setup stays in
+ *  the terminal. */
+function connectOf(a: Row, server: string): NeedConnect | null {
+  try {
+    const env = a.env_def ? JSON.parse(a.env_def) as { def?: string } : null, def = env?.def; if (!def) return null;
+    const place = placeOf(def, server); if (!place) return null;
+    const s = serviceOfServer(server); return s ? { service: s.id, label: s.label, ...place } : null;
+  } catch { return null; }
+}
+/** Where a setup file names `server`: the type, or a standing agent's own part (`agent`) or its identity. Null when no such file names it. */
+function placeOf(def: string, server: string): { type: string; agent?: string } | null {
+  const names = (f: string) => existsSync(f) && readDef(f).servers.includes(server);
+  if (!isAgentFile(def)) { const type = basename(dirname(def)); return join(typeDir(type), "setup.json") === def && names(def) ? { type } : null; }
+  const own = JSON.parse(readFileSync(def, "utf8")) as { identity?: unknown; servers?: unknown }, id = String(own.identity ?? "");
+  if (!readDef(def).servers.includes(server)) return null; // switched off
+  if (Array.isArray(own.servers) && own.servers.includes(server)) return { type: id, agent: basename(dirname(def)) };
+  return names(join(typeDir(id), "setup.json")) ? { type: id } : null;
 }
 
 // ---------- connections ----------

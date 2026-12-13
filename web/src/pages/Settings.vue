@@ -5,7 +5,6 @@
 // devices, and this device. The desktop app adds its own updater, its saved servers and the service controls.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { themePref, setThemePref, type ThemePref } from "../theme";
-import { officeBlur, setOfficeBlur } from "../office3d/prefs";
 import UpdateSheet from "../components/UpdateSheet.vue";
 import UpdateNotes from "../components/UpdateNotes.vue";
 import AgentnetImportAccount from "../components/AgentnetImportAccount.vue";
@@ -71,7 +70,7 @@ const ask = () => { confirming.value = true; nextTick(() => cancelBtn.value?.foc
 const cancel = () => { confirming.value = false; nextTick(() => askBtn.value?.focus()); };
 async function reset() {
   if (busy.value) return; busy.value = true;
-  try { await api("v1/panel/director/reset", { method: "POST" }); confirming.value = false; toast("Director reset. Set it up again on the Agents page."); location.hash = "#/agents"; }
+  try { await api("v1/panel/director/reset", { method: "POST" }); confirming.value = false; toast("Director reset. Set it up again on Home."); location.hash = "#/agents"; }
   catch (e) { toast((e as Error).message || "Could not reset the director"); }
   finally { busy.value = false; }
 }
@@ -106,7 +105,6 @@ async function revoke(d: Device) {
 
 // ---- this device ----
 const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as const;
-const ONOFF = [["on", "On"], ["off", "Off"]] as const;
 const device = app?.platform === "darwin" ? "This Mac" : "This device";
 
 // ---- notifications (desktop app): what it can show, a test, one switch per kind ----
@@ -176,7 +174,7 @@ async function copyDiagnostics() {
       <div class="sx-tile" style="--th:262">
         <span class="t"><Icon name="bot" :size="14" />Director</span>
         <span class="n"><span class="clip">{{ dir ? dir.sessionName || "Not set up" : "…" }}</span><small v-if="dir?.sessionName">in {{ dirFolder }}</small></span>
-        <div class="f"><span class="sx-st" :class="dirTone">{{ dirWord }}</span><span class="grow" /><a class="sx-b" href="#/agents">Open its window</a></div>
+        <div class="f"><span class="sx-st" :class="dirTone">{{ dirWord }}</span><span class="grow" /><a class="sx-b" href="#/home">Open its window</a></div>
       </div>
       <div class="sx-tile" style="--th:307">
         <span class="t"><Icon name="user" :size="14" />Account</span>
@@ -224,14 +222,14 @@ async function copyDiagnostics() {
             <div class="sx-card">
               <div class="sx-r">
                 <span class="st-k"><span class="k">Runs in {{ dirFolder === "–" ? "unknown" : dirFolder }}</span><span class="s">{{ dir?.sessionName ? `tmux session ${dir.sessionName}` : "no session" }}</span></span>
-                <span class="sx-v"><a class="sx-b" href="#/agents?setup=1">Set up again…</a><button ref="askBtn" type="button" class="sx-b dng" :disabled="busy || confirming" :aria-expanded="confirming" @click="ask">Reset…</button></span>
+                <span class="sx-v"><a class="sx-b" href="#/home?setup=1">Set up again…</a><button ref="askBtn" type="button" class="sx-b dng" :disabled="busy || confirming" :aria-expanded="confirming" @click="ask">Reset…</button></span>
               </div>
               <Transition name="cf">
                 <div v-if="confirming" class="cf" role="alertdialog" aria-label="Reset the director?" @keydown.esc.stop="cancel">
                   <div class="cf-clip"><div class="cf-in">
                     <div class="cf-tx">
                       <b>Reset the director?</b>
-                      <p>The director stops now and its folder and session are forgotten. Kept: agents, teams, tasks, scores and conversation files. You set it up again from the Agents page.</p>
+                      <p>The director stops now and its folder and session are forgotten. Kept: agents, teams, tasks, scores and conversation files. You set it up again from Home.</p>
                     </div>
                     <div class="cf-act">
                       <button ref="cancelBtn" type="button" class="sx-b" :disabled="busy" @click="cancel">Cancel</button>
@@ -293,7 +291,6 @@ async function copyDiagnostics() {
             <h2 id="st-this" class="sx-h" style="--th:212"><Icon name="laptop" :size="14" />{{ device }}</h2>
             <div class="sx-card">
               <div class="sx-r"><span class="st-k"><span class="k">Theme</span></span><span class="sx-v"><Seg :model-value="themePref" :items="THEMES" label="Theme" @update:model-value="setThemePref($event as ThemePref)" /></span></div>
-              <div class="sx-r"><span class="st-k"><span class="k">3D office blur</span><span class="s">Soft blur at the top and bottom of the 3D office</span></span><span class="sx-v"><Seg :model-value="officeBlur ? 'on' : 'off'" :items="ONOFF" label="3D office blur" @update:model-value="setOfficeBlur($event === 'on')" /></span></div>
               <div class="sx-r"><span class="st-k"><span class="k">Motion</span><span class="s">Follows Reduce Motion in the system settings</span></span><span class="sx-v">System</span></div>
             </div>
           </section>

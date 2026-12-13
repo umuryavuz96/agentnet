@@ -264,7 +264,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
             <li><i>2</i><span>{{ modeRule(pickedPick.d) }}</span></li>
             <li class="last"><i>3</i><span>Ran as <code>{{ pickedPick.d.model }} · {{ pickedPick.d.effort }}</code>.<template v-if="pickedPick.d.override"> Explicit model overrode routing: <code>{{ pickedPick.d.override }}</code>.</template></span></li>
           </ol>
-          <div class="rp-acts"><a class="sx-b" :href="'#/agents?agent=' + encodeURIComponent(pickedPick.d.agent)"><Icon name="arrow-right" :size="13" />Open {{ pickedPick.d.agent }}</a><button type="button" class="sx-b" @click="setView('rules')"><Icon name="sliders" :size="13" />See the rules</button></div>
+          <div class="rp-acts"><a class="sx-b" :href="'#/home?agent=' + encodeURIComponent(pickedPick.d.agent)"><Icon name="arrow-right" :size="13" />Open {{ pickedPick.d.agent }}</a><button type="button" class="sx-b" @click="setView('rules')"><Icon name="sliders" :size="13" />See the rules</button></div>
         </aside>
       </div>
     </template>

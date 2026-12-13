@@ -240,6 +240,13 @@ describe("the type of the agent decides, without a flag, once the owner says so"
       const twice = await ask({ name: "pr-reviewer-3" }); expect(twice.status).toBeGreaterThanOrEqual(400); expect(twice.text).toContain("pr-reviewer-3");
     } finally { rt._setLauncher(); if (keep.AGENTNET_OWNER_ASKS === undefined) delete process.env.AGENTNET_OWNER_ASKS; else process.env.AGENTNET_OWNER_ASKS = keep.AGENTNET_OWNER_ASKS; }
   }, 120_000);
+  test("AGENT-1169: `spawn-agent.sh @product-lead` starts a lead of that type, with its text and its setup", async () => {
+    types(true); def("product-lead"); brain("architect"); // hierarchy.json (the example): product-lead has brain architect
+    const s = await boot("@product-lead", "--role", "product-lead"), r = row("product-lead-1")!;
+    expect(r).toMatchObject({ lead: 1, lead_type: "product-lead", soul: "architect@v1" });
+    expect(JSON.parse(r.env_def).def).toBe(join(t, "agents", "types", "product-lead", "setup.json"));
+    expect(readFileSync(s.after("--append-system-prompt-file"), "utf8")).toStartWith("# Brain: architect v1");
+  }, 30_000);
   test("off: as before", async () => { types(false); const s = await boot("be-1", "--brain", "backend"); expect(s.env.CLAUDE_CONFIG_DIR).toBeUndefined(); expect(row("be-1")!.env_def).toBeNull(); }, 30_000);
 });
 
@@ -266,4 +273,39 @@ describe("without --def", () => {
     const s = await boot("back-1"); expect(s.env.CLAUDE_CONFIG_DIR).toBeUndefined(); expect(cfg.configDirOf("back-1")).toBe(join(t, ".claude"));
   }, 30_000);
   test("no star stands for every server", () => { for (const f of ["scripts/spawn-agent.sh", "src/net/claude-trust.ts"]) expect(readFileSync(join(REPO, f), "utf8")).not.toMatch(/MCP='\*'|has\("\*"\)/); });
+});
+
+describe("a standing agent from its file (agents/<name>/setup.json)", () => {
+  const file = (name: string, x: object) => put(join(t, "agents", "agents", name, "setup.json"), x);
+  test("spawn, restart and wake: identity and own part, the identity text once, its model, effort and window at every start", async () => {
+    brain("builder"); def("builder", "skills: [tdd]\nservers: [house]\n"); put(join(t, "agents", "types", "builder", "rules.md"), "builder rules");
+    const f = file("helper", { identity: "builder", skills: ["brand"], model: "sonnet", effort: "low", context_window: 200000 }); put(join(dirname(f), "rules.md"), "helper rules");
+    const one = await boot("helper", "--def", f, "--standing"), d = cfg.ownConfigDir("helper");
+    isolated(one, d, [TOKEN]);
+    expect(one.after("--model")).toBe("sonnet"); expect(one.after("--effort")).toBe("low"); expect(one.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200k");
+    const md = readFileSync(join(d, "CLAUDE.md"), "utf8"), soul = readFileSync(one.after("--append-system-prompt-file"), "utf8");
+    expect(md.split("You are builder.")).toHaveLength(2); expect(soul).not.toContain("You are builder."); // the identity text once: in CLAUDE.md, not in the system prompt too
+    expect(md.indexOf("rules")).toBeLessThan(md.indexOf("You are builder.")); expect(md.indexOf("You are builder.")).toBeLessThan(md.indexOf("builder rules")); expect(md.indexOf("builder rules")).toBeLessThan(md.indexOf("helper rules"));
+    expect(readdirSync(join(d, "skills")).sort()).toEqual(["brand", "tdd"]); expect(Object.keys(json(join(d, ".claude.json")).mcpServers)).toEqual(["house"]);
+    expect(row("helper")).toMatchObject({ model: "sonnet", effort: "low", compact_window: 200000, soul: "builder@v1", standing: 1 });
+    file("helper", { identity: "builder", off: { servers: ["house"] }, model: "haiku", effort: "high", context_window: 120000, boss: "root" }); // the owner changed it: the next start follows
+    const two = (await again("helper", one)).run();
+    expect(two.after("--model")).toBe("haiku"); expect(two.after("--effort")).toBe("high"); expect(two.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("120k"); expect(two.argv.filter((a) => a === "--model")).toHaveLength(1);
+    expect(Object.keys(json(join(d, ".claude.json")).mcpServers ?? {})).toEqual([]); expect(readFileSync(join(d, "CLAUDE.md"), "utf8")).not.toContain("helper rules\n\nhelper rules");
+    expect(row("helper")).toMatchObject({ model: "haiku", effort: "high", compact_window: 120000, boss: "root" });
+  }, 30_000);
+  test("copies follow copies.allowed and copies.max, also for root; a copy gets the file without the channel", async () => {
+    brain("builder"); def("builder", "servers: [stub]\n");
+    const f = file("helper", { identity: "builder", copies: { allowed: false, max: 1 } }); await boot("helper", "--def", f, "--standing", "--channel", "server:stub", "--channel-state", state, "--env-file", envFile);
+    const copy = (n = 1) => fetch(`${server.url}api/v1/agentnet/spawn`, { method: "POST", headers: { authorization: `Bearer ${readFileSync(rootToken, "utf8").trim()}`, "content-type": "application/json" }, body: JSON.stringify({ copy_of: "helper", job: `extra work ${n}`, goal: "the extra work is done" }) });
+    const off = await copy(); expect(off.status).toBe(403); expect(await off.text()).toContain(`copies.allowed in ${f}`);
+    file("helper", { identity: "builder", copies: { allowed: true, max: 1 } });
+    const one = await copy(); expect(one.status).toBe(201); const c = row("helper-c1")!;
+    expect(c).toMatchObject({ copy_of: row("helper")!.id, channel: null, standing: 0 }); expect(JSON.parse(c.env_def)).toMatchObject({ def: f, env_file: envFile });
+    const full = await copy(2); expect(full.status).toBe(409); expect(await full.text()).toContain("copies.max");
+  }, 30_000);
+  test("an identity that is gone: the start is refused with the reason, nothing is made", async () => {
+    const f = file("lost", { identity: "nobody" }), r = await spawn("lost", "--def", f, "--standing", "--print-boot");
+    expect(r.code).not.toBe(0); expect(r.err).toContain("identity nobody"); expect(row("lost")).toBeNull();
+  }, 30_000);
 });

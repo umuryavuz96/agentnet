@@ -54,7 +54,7 @@ const picked = computed(() => rows.value.find((r) => r.key === sel.value) ?? nul
 const det = ref<HTMLElement | null>(null);
 function pick(r: Row) { sel.value = r.key; sheet.value = true; void nextTick(() => det.value?.scrollTo({ top: 0 })); }
 const when = (ms: number) => (new Date(ms).toDateString() === new Date(net.now).toDateString() ? clock(ms) : `${dayLabel(ms, net.now)} · ${clock(ms)}`);
-const openTeam = (id: string) => { location.hash = "#/agents?team=" + encodeURIComponent(id); };
+const openTeam = (id: string) => { location.hash = "#/home?team=" + encodeURIComponent(id); };
 
 // A message that arrives while the page is open slides in; scrolled down, an "N new" pill shows instead of a moving list.
 const box = ref<HTMLElement | null>(null);

@@ -10,7 +10,7 @@ import { inferRole, placementConfig } from "./placement";
 import { db } from "../core/db";
 import { ensureSchema } from "./store";
 
-export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a standing agent with a lead type takes its type's model, not the size of its boot brief */ standing?: boolean; leadType?: string; /** an agent name: route a model other than that agent's, and no weaker pick where one step reaches higher (a verifier of its work) */ unlike?: string }
+export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a lead of a type (or a standing agent with one) takes its type's model, not the size of its boot brief */ standing?: boolean; lead?: boolean; leadType?: string; /** an agent name: route a model other than that agent's, and no weaker pick where one step reaches higher (a verifier of its work) */ unlike?: string }
 export interface Routed { model?: string; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation. */
 export class RouteBlocked extends Error {}
@@ -61,7 +61,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
   const risk = i.risk ?? bf?.risk, ask = i.ask || bf?.ask;
   // The alias, so the picker logs it and warns when it overrides the routed model.
   const explicit = alias(i.model);
-  const lead = i.standing && i.leadType ? leadPick(i.leadType) : null;
+  const lead = (i.standing || i.lead) && i.leadType ? leadPick(i.leadType) : null; // AGENT-1169: every lead of a type, not only a standing one
   const lines: string[] = [];
   // Usage comes from the service's own reading (the same one the Routing page shows), so the picker never depends on the service's env.
   // Per window with the hours left, so each one meets its own stop line and its own pace in the picker.

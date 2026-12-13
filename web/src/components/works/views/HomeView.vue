@@ -68,7 +68,7 @@ async function trackThis() {
 }
 const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 function openQ(q: HomeQuestion) {
-  if (q.kind === "check" && route.value.page === "agents") { checkUi.id = Number(q.key.slice(1)); checkUi.list = false; return; }
+  if (q.kind === "check" && route.value.page === "home") { checkUi.id = Number(q.key.slice(1)); checkUi.list = false; return; }
   openWork(QUESTIONS);
 }
 </script>

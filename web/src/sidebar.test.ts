@@ -38,7 +38,7 @@ describe("sidebar", () => {
   // Both were once built on the new screens only, and went out of sight when the old ones became the default again.
   test("the old screens carry the first-open checklist and the app's server switcher", async () => {
     const read = (f: string) => Bun.file(new URL(f, import.meta.url)).text();
-    expect(await read("./pages/Agents.vue")).toContain("<SetupModal ");
+    expect(await read("./pages/Home.vue")).toContain("<SetupModal ");
     const side = await read("./components/Sidebar.vue");
     expect(side).toContain("<AccountMenu ");
     expect(side).toContain("<AddServer />");

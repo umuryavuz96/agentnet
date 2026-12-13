@@ -30,7 +30,7 @@ export function mainButton(s: PluginStatus | null): { label: string; disabled: b
 }
 /** One line under the row. */
 export const hint = (s: PluginStatus | null): string =>
-  !s ? "" : s.state === "no-claude" ? "Install Claude Code first (Setup on the Agents page)."
+  !s ? "" : s.state === "no-claude" ? "Install Claude Code first (Setup on Home)."
     : s.installed ? "A claude session you start in a terminal joins agentnet. Open sessions pick it up after /reload-plugins." : "Adds the agentnet plugin to your own Claude Code (user scope). Nothing changes until you press the button.";
 
 export const load = () => api<PluginStatus>("v1/panel/plugin-install").then((s) => { tp.status = s; tp.error = ""; }, (e: Error) => { tp.error = e.message; });

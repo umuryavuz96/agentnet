@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { computed, reactive } from "vue";
 import type { AgentRow, Job } from "../../net";
-import { activeStep, contextLine, elapsed, family, foldClosed, liveCount, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
+import { activeStep, contextLine, elapsed, family, liveCount, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
 
 const job = (steps: [number, string, string][]) => ({ id: 3, goal: "", brief: null, openedAt: 0, closedAt: null, outcome: null, plan: null, steps: steps.map(([n, text, status]) => ({ n, text, status, evidence: [] })) }) as unknown as Job;
 
@@ -57,15 +57,6 @@ test("the popover shows the steps around the active one", () => {
 });
 
 const row = (name: string, life: string) => ({ name, life }) as Pick<AgentRow, "name" | "life">;
-
-test("closed and failed rows leave their groups for one Closed list; live rows keep their place", () => {
-  const rows = { a: row("alpha", "live"), b: row("bravo", "gone"), c: row("charlie", "failed"), d: row("delta", "gone"), e: row("echo", "starting"), f: row("foxtrot", "stopping") };
-  const f = foldClosed([{ boss: "root", ids: ["a", "b", "c"] }, { boss: "web-dev", ids: ["d"] }, { boss: "qa", ids: ["e", "f", "x"] }], rows);
-  expect(f.live).toEqual([{ boss: "root", ids: ["a"] }, { boss: "qa", ids: ["e", "f"] }]); // a group with no live card is gone; a missing row is skipped
-  expect(f.closed).toEqual(["b", "c", "d"]); // by name
-  const held = { ...row("golf", "failed"), needs: [{}] } as never; // its start was refused for a sign-in: it waits for the owner, so it is not closed
-  expect(foldClosed([{ boss: "root", ids: ["g"] }], { g: held })).toEqual({ live: [{ boss: "root", ids: ["g"] }], closed: [] });
-});
 
 test("the live chip follows spawn, close and gone without a reload", () => {
   const agents = reactive<Record<string, Pick<AgentRow, "name" | "life">>>({ a: row("a", "live"), b: row("b", "live") });

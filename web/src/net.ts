@@ -234,7 +234,7 @@ export function useAgentnet() {
 /** "stale since" once two pings in a row were missed; null while frames keep arriving. */
 export const staleSince = computed(() => (net.lastFrameAt && net.now - net.lastFrameAt > STALE_MS ? net.lastFrameAt : null));
 
-/** Layout key: the card grid regroups only when the set of id:boss:job changes, never on a status patch. */
+/** Layout key: the map lays out again only when the set of id:boss:job changes, never on a status patch. */
 export const layoutKey = computed(() => Object.values(net.agents).map((a) => `${a.id}:${a.boss ?? ""}:${a.job ?? ""}`).sort().join("|"));
 
 /** The page is shown only when the service is mounted (AGENTNET=1): the snapshot answers 200. */
@@ -252,7 +252,7 @@ export async function loadTeams() { try {
   const r = await api<{ teams: Team[] }>("v1/panel/teams");
   if (JSON.stringify(r.teams) !== JSON.stringify(teams.list)) teams.list = r.teams; // a poll that says nothing new redraws nothing
 } catch { /* keeps the last list; the route is absent on an older server */ } }
-/** Poll while the Agents page is open; returns the stop function. */
+/** Poll while Home is open; returns the stop function. */
 /** New agents wait here until the team list has been re-read (at most ~1 s). Teams are polled every 5 s, so without this a
  *  freshly spawned team member was drawn under its boss first and jumped into its team a few seconds later (user report 2026-11-09). */
 export const placing = reactive(new Set<string>());

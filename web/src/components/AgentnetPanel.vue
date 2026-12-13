@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The agent detail panel (Agents page). Desktop: the split's right pane, so the map or the cards make room for it
+// The agent detail panel (Home). Desktop: the split's right pane, so the map or the cards make room for it
 // (ChatDock.vue); in a window too narrow for that it floats over their right edge. Phone: a bottom sheet (the view
 // teleports it to <body>). Layout after Vercel's
 // deployment drawer and the GitHub Actions run sidebar (docs/research/agent-panel.md): header, a row of key numbers,
@@ -98,7 +98,7 @@ const goalReview = computed(() => !!r.value?.goal && r.value.life === "live" && 
 const idRows = computed(() => {
   const x = r.value; if (!x) return [];
   const rows: [string, string | null, string?][] = [
-    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Brain", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", x.audit ?? null],
+    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Identity", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", x.audit ?? null],
     ["Project", x.project?.split("/").filter(Boolean).pop() ?? null, x.project ?? undefined], ["Up since", x.spawnedAt ? `${new Date(x.spawnedAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${since(x.spawnedAt)})` : null],
     ["Session", x.session ? x.session.slice(0, 8) : null, x.session ?? undefined], ["PID", x.pid ? String(x.pid) : null],
   ];
@@ -217,7 +217,7 @@ defineExpose({ el });
       <div class="fold-r hdf"><div class="fold-in">
       <p v-if="r?.goal || r?.job || isRoot" class="goal-t">{{ r?.goal ?? r?.job ?? "Director of every agent · main session" }}</p>
       <TrailLine v-if="r && !isRoot" class="hdtl" :row="r" />
-      <p v-if="r?.boss" class="boss">Reports to <a :href="'#/agents?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template><template v-if="r.permissionMode"> · Permissions: <span :class="{ byp: isBypass(r.permissionMode) }">{{ modeText(r.permissionMode) }}</span></template></p>
+      <p v-if="r?.boss" class="boss">Reports to <a :href="'#/home?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template><template v-if="r.permissionMode"> · Permissions: <span :class="{ byp: isBypass(r.permissionMode) }">{{ modeText(r.permissionMode) }}</span></template></p>
       <StandingSwitch v-if="r?.standingSwitch && !gone" :on="!!r.standing" :agent="name" />
       </div></div>
       <div class="tabs" role="tablist" aria-label="Agent sections" @keydown="tabKey">
@@ -320,7 +320,7 @@ defineExpose({ el });
         <AgentnetScore v-if="!isRoot" :only="name" class="ap-score" />
       <section v-if="r && idRows.length" class="sec fold">
         <button type="button" class="fh" :aria-expanded="openId" aria-controls="ap-id" @click="openId = !openId">
-          <span>Details</span><span class="ap-hint">{{ isRoot ? "session, pid" : "project, session, brain" }}</span><Icon name="chevron-down" :size="16" class="cv-i" />
+          <span>Details</span><span class="ap-hint">{{ isRoot ? "session, pid" : "project, session, identity" }}</span><Icon name="chevron-down" :size="16" class="cv-i" />
         </button>
         <div id="ap-id" class="fb" :class="{ 'is-open': openId }" :inert="!openId || undefined">
           <div><dl class="ap-kv"><template v-for="[k, v, full] in idRows" :key="k"><dt>{{ k }}</dt><dd :title="full ?? v" class="mono">{{ v }}</dd></template></dl></div>
@@ -360,7 +360,7 @@ defineExpose({ el });
       </div>
       <div v-if="menuOpen && !stopAsk" class="menu" role="menu">
         <button type="button" role="menuitem" :disabled="!windows.available || !!windows.busy" @click="menuOpen = false; emit('closeWin')"><Icon name="x" :size="16" /> Close window</button>
-        <a v-if="teamName" role="menuitem" :href="'#/agents?team=' + encodeURIComponent(teams.list.find((x) => x.members.includes(name))?.id ?? '')" @click="menuOpen = false"><Icon name="users" :size="16" /> Open team</a>
+        <a v-if="teamName" role="menuitem" :href="'#/home?team=' + encodeURIComponent(teams.list.find((x) => x.members.includes(name))?.id ?? '')" @click="menuOpen = false"><Icon name="users" :size="16" /> Open team</a>
         <hr v-if="canAct" />
         <button v-if="canAct" type="button" role="menuitem" class="bad" @click="menuOpen = false; stopAsk = true"><Icon name="square" :size="16" /> Stop agent</button>
         <template v-if="r?.life === 'live'">

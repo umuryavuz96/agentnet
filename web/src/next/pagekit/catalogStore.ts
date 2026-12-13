@@ -1,0 +1,33 @@
+// One kind of the public catalog for a discovery page (docs/api.md "Public catalog"): the list as the server keeps it, read once per
+// page visit, and read from its address again when the owner presses Refresh. The page never calls another site.
+import { reactive } from "vue";
+import type { CatalogKind, CatalogView } from "../../../../src/net/catalog/types";
+import { api, url } from "../../ui/api";
+import { conn } from "./connectionsStore";
+
+export interface CatalogState<K extends CatalogKind> { view: CatalogView<K> | null; loading: boolean; refreshing: boolean; err: string }
+const states: { [K in CatalogKind]?: CatalogState<K> } = {};
+
+export function catalogOf<K extends CatalogKind>(kind: K): CatalogState<K> {
+  return (states[kind] ??= reactive({ view: null, loading: false, refreshing: false, err: "" }) as never) as CatalogState<K>;
+}
+/** Read the list; `fresh`: from its address now. A failed read keeps what the page shows. */
+export async function loadCatalog<K extends CatalogKind>(kind: K, fresh = false): Promise<void> {
+  const s = catalogOf(kind);
+  if (fresh) s.refreshing = true; else s.loading = !s.view;
+  try { s.view = await api<CatalogView<K>>(`v1/panel/catalog/${kind}${fresh ? "/refresh" : ""}`, fresh ? { method: "POST" } : {}); s.err = ""; }
+  catch (e) { s.err = (e as Error).message; }
+  finally { s.loading = false; s.refreshing = false; }
+}
+/** The logo of a service of the list, served by agentnet as a plain picture. */
+export const catalogLogo = (id: string) => url(`v1/panel/catalog/services/logos/${encodeURIComponent(id)}.svg`);
+/** The maker's own icon of a service of the list, by its file name (`<id>.svg` or `<id>.png`), served by agentnet. */
+export const catalogIcon = (file: string) => url(`v1/panel/catalog/services/icons/${encodeURIComponent(file)}`);
+type Pictured = { id: string; logo?: boolean; icon?: string; color?: string };
+/** The props of Logo.vue for a service: the maker's icon in its own colours when agentnet has one, else the one-colour logo (a bundled
+ *  logo still wins over that), else the letter. The icon comes from the service itself, else from the connections' service of the
+ *  same id (the server gives an own entry the icon of the same service in the list), else from the list. */
+export function logoOf(s: Pictured | undefined | null) {
+  const icon = s && (s.icon ?? conn.services.find((x) => x.id === s.id)?.icon ?? catalogOf("services").view?.items.find((c) => c.id === s.id)?.icon);
+  return { src: s?.logo ? catalogLogo(s.id) : null, color: s?.color, icon: icon ? catalogIcon(icon) : null };
+}

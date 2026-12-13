@@ -1,0 +1,23 @@
+// AGENT-1136: the maker's own icon reaches Logo.vue from the one hand-off, logoOf: from the service, else from the connections'
+// service of the same id (an own entry that the server matched by address), else from the list.
+import { expect, test } from "bun:test";
+import "vue"; // loaded before the stand-in document below
+// the page's globals that the stores read when they load
+class Stream { addEventListener() {} close() {} }
+Object.assign(globalThis, { location: new URL("http://page.test/"), document: { addEventListener() {}, hidden: false, hasFocus: () => true, documentElement: { dataset: {} } }, addEventListener() {}, EventSource: Stream });
+const { catalogOf, logoOf } = await import("./catalogStore");
+const { conn } = await import("./connectionsStore");
+
+const ICON = "v1/panel/catalog/services/icons/";
+test("logoOf hands the icon to Logo: the service's own, the connections' one, the list's one; none gives the logo or the letter", () => {
+  conn.services = [{ id: "mine", label: "Mine", url: "https://mine.example/mcp", from: "own", icon: "hub.png" }] as never;
+  catalogOf("services").view = { items: [{ id: "linear", icon: "linear.svg" }] } as never;
+  expect(logoOf({ id: "stripe", icon: "stripe.png", color: "#635bff" })).toMatchObject({ src: null, color: "#635bff" });
+  expect(logoOf({ id: "stripe", icon: "stripe.png" }).icon).toEndWith(`${ICON}stripe.png`);
+  expect(logoOf({ id: "mine" }).icon).toEndWith(`${ICON}hub.png`);
+  expect(logoOf({ id: "linear", logo: true }).icon).toEndWith(`${ICON}linear.svg`);
+  expect(logoOf({ id: "linear", logo: true }).src).toEndWith("v1/panel/catalog/services/logos/linear.svg");
+  expect(logoOf({ id: "plain", logo: true })).toMatchObject({ icon: null, src: expect.stringContaining("logos/plain.svg") });
+  expect(logoOf({ id: "none" })).toMatchObject({ icon: null, src: null });
+  expect(logoOf(null)).toMatchObject({ icon: null, src: null });
+});

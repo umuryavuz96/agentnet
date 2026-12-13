@@ -98,7 +98,7 @@ async function call<T>(token: string, path: string, body?: unknown): Promise<T> 
   return (text ? JSON.parse(text) : undefined) as T;
 }
 async function director(): Promise<void> {
-  console.log(`ready: http://127.0.0.1:${port}/#/next/agents`);
+  console.log(`ready: http://127.0.0.1:${port}/#/home`);
   for (;;) {
     while (!existsSync(join(screen, "session"))) await Bun.sleep(100);
     await released("hold-start");

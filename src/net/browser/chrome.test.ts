@@ -1,7 +1,7 @@
 // AGENT-1113 job 1 with a real Chrome and a made-up site (shop.test, on a local port): the sign-in stays after sleep, after a restart of
 // agentnet and after a crash of agentnet; no open port; the folder stays 0700; Chrome ends by its process id. Skipped with no Chrome, and on
 // Linux with no screen: this Chrome has a window, and it ends at once there.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,10 +15,11 @@ const { BrowserError } = await import("./types");
 
 /** shop.test: /login?hand=1 signs in by itself (the stand-in for the owner's hand); /account knows the sign-in by its cookie. */
 function site() {
-  const sess = new Set<string>(), hits: { path: string; signedIn: boolean }[] = [];
+  const sess = new Set<string>(), hits: { path: string; signedIn: boolean; plain: boolean }[] = [];
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(q) {
     const u = new URL(q.url), sid = /(?:^|; )sid=([a-f0-9]+)/.exec(q.headers.get("cookie") ?? "")?.[1], signedIn = !!sid && sess.has(sid);
-    hits.push({ path: u.pathname + u.search, signedIn });
+    hits.push({ path: u.pathname + u.search, signedIn, plain: /(?:^|; )plain=1(?:;|$)/.test(q.headers.get("cookie") ?? "") });
+    if (u.pathname === "/plain") return new Response(`<!doctype html><title>plain</title>`, { headers: { "content-type": "text/html", "set-cookie": "plain=1; Path=/" } }); // no end date
     const html = (b: string) => new Response(`<!doctype html><title>shop</title>${b}`, { headers: { "content-type": "text/html" } });
     if (u.pathname === "/login" && q.method === "POST") {
       const id = crypto.getRandomValues(new Uint8Array(8)).reduce((a, x) => a + x.toString(16).padStart(2, "0"), ""); sess.add(id);
@@ -160,13 +161,62 @@ test.skipIf(!chrome)("signed in after sleep, a restart and a crash of agentnet; 
   }
 }, 120_000);
 
+test.skipIf(!chrome)("a window shows only its own page: the tabs of an earlier window go, a cookie with no end date stays for the window and the agents", async () => {
+  h.configureBrowsers({ launcher: chromeLauncher, sleepAfterMs: 1500 }); offRules(); offRules = h.startArgs(() => [RULES]);
+  if (!s.getBrowser("tabs")) s.addBrowser({ name: "tabs" });
+  /** A sign-in window on the profile, headless; the test reads its tabs and quits it through a port (a real sign-in window has none). */
+  const window = async (path: string) => {
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }), port = free.port; free.stop(true);
+    const from = w.hits.length;
+    const r = await chromeLauncher.start({ profile: s.profileDir("tabs"), control: false, args: ["--headless=new", `--remote-debugging-port=${port}`, RULES, `http://shop.test${path}`] });
+    started.push(r.pid);
+    await until(() => w.hits.slice(from).some((x) => x.path === path), 10_000, `the window's page ${path}`);
+    await Bun.sleep(1500); // restored tabs come with the first page
+    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; url: string }[];
+    const ws = new WebSocket(((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl);
+    await new Promise((ok) => { ws.onopen = ok; }); ws.send(JSON.stringify({ id: 1, method: "Browser.close" })); // a plain quit: Chrome writes its session
+    await r.exited;
+    return { tabs: list.filter((t) => t.type === "page").map((t) => new URL(t.url).pathname + new URL(t.url).search), hit: w.hits.slice(from).find((x) => x.path === path)! };
+  };
+  const first = await window("/plain?try=1");
+  expect(first.tabs).toEqual(["/plain?try=1"]);
+  const second = await window("/login?try=2");
+  expect(second.tabs).toEqual(["/login?try=2"]); // the page of the try before is not restored, and not in front
+  expect(second.hit.plain).toBe(true); // the cookie with no end date stays: that is what --restore-last-session is for
+  const lease = await h.holderOf("tabs").use("agent-a");
+  try { expect((await visit(lease.cdp, "/plain-check")).hit.plain).toBe(true); } finally { lease.release(); await h.holderOf("tabs").sleep(); }
+}, 60_000);
+
 test.skipIf(!chrome)("a Chrome with no control line (the sign-in window of job 3) quits by its process id, with no hard end", async () => {
   if (!s.getBrowser("window")) s.addBrowser({ name: "window" });
   const r = await chromeLauncher.start({ profile: s.profileDir("window"), control: false, args: ["--app=about:blank"] });
   started.push(r.pid);
   expect(r.cdp).toBeNull();
   await Bun.sleep(1500); // the window is up
-  const t = Date.now(); await r.quit();
+  const kills = spyOn(process, "kill");
+  try { await r.quit(); expect(kills.mock.calls.filter((c) => c[0] === r.pid && c[1] === "SIGKILL")).toEqual([]); } finally { kills.mockRestore(); } // no hard end
   expect(alive(r.pid)).toBe(false);
-  expect(Date.now() - t).toBeLessThan(9000); // the quit request worked: the hard end comes only after 10 s
-}, 30_000);
+}, 60_000);
+
+test.skipIf(!chrome)("a start waits until an old Chrome on the folder is gone, also when it ends late on a busy computer", async () => {
+  if (!s.getBrowser("late")) s.addBrowser({ name: "late" });
+  // An old Chrome whose agentnet ended ends itself, but on a busy computer it took 10.3 s (6 of 6 tries at load 140). SIGSTOP stands in
+  // for that: it holds the folder for 7 s, then quits. A new Chrome started meanwhile hands its start to the old one and ends at once.
+  const old = await chromeLauncher.start({ profile: s.profileDir("late"), control: true, args: [] }); started.push(old.pid);
+  process.kill(old.pid, "SIGSTOP");
+  setTimeout(() => { process.kill(old.pid, "SIGCONT"); void old.quit(); }, 7000);
+  const r = await chromeLauncher.start({ profile: s.profileDir("late"), control: true, args: [] }); started.push(r.pid);
+  expect(alive(old.pid)).toBe(false);
+  expect(await r.cdp!.send("Browser.getVersion")).toHaveProperty("product");
+  await r.quit();
+}, 60_000);
+
+test.skipIf(!chrome)("a window that quits right after its start quits by the request, with no hard end", async () => {
+  if (!s.getBrowser("quick")) s.addBrowser({ name: "quick" });
+  // The quit request reaches a Chrome only once macOS knows it as an app: one sent at the start was lost (4 of 4 tries).
+  const r = await chromeLauncher.start({ profile: s.profileDir("quick"), control: false, args: [`http://127.0.0.1:${w.port}/plain`] });
+  started.push(r.pid);
+  const kills = spyOn(process, "kill");
+  try { await r.quit(); expect(kills.mock.calls.filter((c) => c[0] === r.pid && c[1] === "SIGKILL")).toEqual([]); } finally { kills.mockRestore(); } // no hard end
+  expect(alive(r.pid)).toBe(false);
+}, 60_000);

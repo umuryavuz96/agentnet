@@ -8,7 +8,10 @@ import { logEvent } from "../../core/logger";
 import { assertInHome } from "../../core/paths";
 import { redact } from "../../core/redact";
 import type { BrowserEntry } from "../browser/types";
-import { ConnectionError, type Connection, type ConnectionEvent, type Rights, type Secret, type Service, type ServiceView } from "./types";
+import { cards, keyOf } from "../catalog/catalog";
+import type { KeyUse, ServiceCard } from "../catalog/types";
+import { readEnvFile } from "../channels";
+import { ConnectionError, type Connection, type ConnectionEvent, type Rights, type Secret, type Service, type ServiceCopy, type ServiceView } from "./types";
 
 /** A name is one folder, never a path. */
 export const CONNECTION_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -32,27 +35,103 @@ function browserOf(x: unknown): BrowserEntry | null {
   if (!isObj(x) || !isWeb(x.start) || !isWeb(x.check) || !words(x.sites) || (x.asks !== undefined && !words(x.asks)) || (x.refused !== undefined && !words(x.refused)) || (x.helpers !== undefined && !words(x.helpers))) return null;
   return { start: x.start, check: x.check, sites: x.sites, ...(x.asks ? { asks: x.asks as string[] } : {}), ...(x.refused ? { refused: x.refused as string[] } : {}), ...(x.helpers ? { helpers: x.helpers as string[] } : {}) };
 }
-/** The services that a person can sign in to: entries of library/servers.json with a web address and no `keys`. */
-export function services(): Service[] {
-  return Object.entries(library()).flatMap(([id, e]) => (isObj(e) && isWeb(e.url) && !e.keys ? [{
-    id, label: typeof e.label === "string" ? e.label : id, url: e.url,
-    ...(isObj(e.scopes) ? { scopes: e.scopes as Service["scopes"] } : {}), ...(isWeb(e.clientHelp) ? { clientHelp: e.clientHelp } : {}),
-    ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
-  }] : []));
+/** The owner's env file, where "Use the key you have" reads a key: AGENTNET_KEYS_FILE, else `env_file` of config/director.json, else ~/.env. */
+export function keysFile(): string {
+  const d = readJson(join(ROOT, "config", "director.json")), f = isObj(d) && typeof d.env_file === "string" && d.env_file ? d.env_file : null;
+  return (process.env.AGENTNET_KEYS_FILE || f || join(homedir(), ".env")).replace(/^~(?=\/)/, homedir());
 }
-/** What the Connections page lists: the services with an API, then each entry with a whole `browser` field and no web address. */
+/** The variables of the owner's env file. Only the server reads them; no answer holds a value. */
+export const ownKeys = (): Record<string, string> => (existsSync(keysFile()) ? readEnvFile(keysFile()) : {});
+/** How an own entry with `keys` sends its key: one header of the form "<prefix>${NAME}", NAME one of its keys, the header allowed by the
+ *  rule of the list (catalog.ts keyOf). Null: the entry is no service. */
+function keyHeaderOf(e: Record<string, unknown>): (KeyUse & { name: string }) | null {
+  const h = isObj(e.headers) ? Object.entries(e.headers) : [], m = h.length === 1 && typeof h[0]![1] === "string" ? /^([^$]*)\$\{(\w+)\}$/.exec(h[0]![1]) : null;
+  const use = m && words(e.keys) && e.keys.includes(m[2]!) ? keyOf({ header: h[0]![0], prefix: m[1] }) : null;
+  return use && m ? { header: use.header, prefix: use.prefix, name: m[2]! } : null;
+}
+/** The owner's own services: entries of library/servers.json with a web address, and no `keys` or one key in one header. */
+function ownServices(): Service[] {
+  return Object.entries(library()).flatMap(([id, e]) => {
+    if (!isObj(e) || !isWeb(e.url)) return [];
+    const k = e.keys ? keyHeaderOf(e) : null;
+    if (e.keys && !k) return [];
+    return [{
+      id, label: typeof e.label === "string" ? e.label : id, url: e.url, from: "own" as const, ...(typeof e.label === "string" ? {} : { unnamed: true }),
+      ...(isObj(e.scopes) ? { scopes: e.scopes as Service["scopes"] } : {}), ...(isWeb(e.clientHelp) ? { clientHelp: e.clientHelp } : {}),
+      ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
+      ...(k ? { auth: "key" as const, key: { header: k.header, prefix: k.prefix }, keyFrom: { name: k.name } } : e.auth === "none" ? { auth: "none" as const } : {}),
+    }];
+  });
+}
+/** The card of the public list that an own entry is: the same id, else the same address. */
+function cardOf(s: Pick<Service, "id" | "url">, list: readonly ServiceCard[]): ServiceCard | undefined {
+  return list.find((c) => c.id === s.id) ?? list.find((c) => sameAddress(c.url) === sameAddress(s.url));
+}
+/** What a row shows of a card of the list: its logo, its icon, its colour. */
+const pictureOf = (c: ServiceCard): Pick<Service, "logo" | "icon" | "color"> => ({ logo: c.logo, ...(c.icon ? { icon: c.icon } : {}), ...(c.color ? { color: c.color } : {}) });
+/** An address as one service: the host and the path, without the scheme's case or a last "/". */
+const sameAddress = (u: string) => { try { const x = new URL(u); return `${x.host}${x.pathname.replace(/\/+$/, "")}`.toLowerCase(); } catch { return u; } };
+/** A card of the public catalog as a service; `key` is not offered. */
+const fromCard = (c: ServiceCard): Service => ({
+  id: c.id, label: c.label, url: c.url, from: "catalog", auth: c.auth, about: c.about, category: c.category, maker: c.maker, ...pictureOf(c), ...(c.home ? { home: c.home } : {}),
+  ...(c.scopes ? { scopes: c.scopes } : {}), ...(c.clientHelp ? { clientHelp: c.clientHelp } : {}), ...(c.key ? { key: c.key } : {}), ...(c.color ? { color: c.color } : {}),
+});
+const fromCopy = (id: string, c: ServiceCopy): Service => ({ id, label: c.label, url: c.url, from: "catalog", auth: c.auth, ...(c.scopes ? { scopes: c.scopes } : {}), ...(c.clientHelp ? { clientHelp: c.clientHelp } : {}), ...(c.key ? { key: c.key } : {}) });
+/** The services that a person can sign in to: the own ones, then those of the public catalog's copy; the own entry wins on the same id. */
+export function services(): Service[] {
+  const own = ownServices(), list = cards("services"), ids = new Set([...own.map((s) => s.id), ...own.flatMap((s) => cardOf(s, list)?.id ?? [])]);
+  return [...own, ...list.flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
+}
+/** The service that a connection uses: its own copy, else the owner's entry as it is now. Never the catalog of now: a changed address
+ *  there must never get the owner's tokens. */
+export function serviceFor(c: Pick<Connection, "service" | "copy">): Service | null {
+  return c.copy ? fromCopy(c.service, c.copy) : ownServices().find((s) => s.id === c.service) ?? null;
+}
+/** What the Connections page lists: the own services with an API, each own entry with a whole `browser` field and no web address, the
+ *  copies of connections to catalog services, then the rest of the catalog. */
 export function panelServices(): ServiceView[] {
-  const api = services(), ids = new Set(api.map((s) => s.id));
-  return [...api, ...Object.entries(library()).flatMap(([id, e]) => {
+  const list = cards("services"), keys = ownServices().some((s) => s.keyFrom) ? ownKeys() : {};
+  // an own entry that the list has takes its card (line, maker, logo; the label when it has none); its address and sign-in stay its own
+  const own = ownServices().map(({ unnamed, ...s }): Service => {
+    const k = cardOf(s, list), found = s.keyFrom ? { keyFrom: { name: s.keyFrom.name, found: !!keys[s.keyFrom.name] } } : {};
+    return k ? { ...s, ...found, ...(unnamed ? { label: k.label } : {}), about: k.about, category: k.category, maker: k.maker, ...pictureOf(k), ...(k.home ? { home: k.home } : {}), ...(k.id !== s.id ? { card: k.id } : {}) } : { ...s, ...found };
+  });
+  const ids = new Set([...own.map((s) => s.id), ...own.flatMap((s) => s.card ?? [])]);
+  const browsers = Object.entries(library()).flatMap(([id, e]) => {
     const browser = isObj(e) && !ids.has(id) && !isWeb(e.url) && !e.keys ? browserOf(e.browser) : null;
-    return browser ? [{ id, label: typeof (e as Record<string, unknown>).label === "string" ? (e as { label: string }).label : id, url: null, browser }] : [];
-  })];
+    return browser ? [{ id, label: typeof (e as Record<string, unknown>).label === "string" ? (e as { label: string }).label : id, url: null, from: "own" as const, browser }] : [];
+  });
+  for (const b of browsers) ids.add(b.id);
+  // a copy shows with the card of the list when the list still has it (logo, icon, line, maker); its address and auth stay the copy's
+  const card = new Map(list.map((c) => [c.id, c]));
+  const copies = listConnections().flatMap((c) => {
+    if (!c.copy || ids.has(c.service) || !ids.add(c.service)) return [];
+    const k = card.get(c.service);
+    return [{ ...fromCopy(c.service, c.copy), ...(k ? { about: k.about, category: k.category, maker: k.maker, ...pictureOf(k), ...(k.home ? { home: k.home } : {}) } : {}) }];
+  });
+  // an own browser entry that is a service of the list (the same id) shows the list's picture; the rest of it stays the owner's
+  const shown = browsers.map((s) => { const k = card.get(s.id); return k ? { ...s, ...pictureOf(k) } : s; });
+  return [...own, ...shown, ...copies, ...list.flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
 }
 /** An entry of library/servers.json for the agents' browser, also one with no API (no `url`): null when there is no entry `id`;
  *  `browser` null when the entry has no whole `browser` field. */
 export function browserService(id: string): { label: string; url: string | null; browser: BrowserEntry | null } | null {
   const e = Object.hasOwn(library(), id) ? library()[id] : null;
   return isObj(e) ? { label: typeof e.label === "string" ? e.label : id, url: isWeb(e.url) ? e.url : null, browser: browserOf(e.browser) } : null;
+}
+
+/** A server entry of the library is that service: its web address is the service's address. */
+export function isServerOf(name: string, url: string): boolean {
+  const e = Object.hasOwn(library(), name) ? library()[name] : null;
+  return isObj(e) && isWeb(e.url) && sameAddress(e.url) === sameAddress(url);
+}
+/** The service of the connect window that a server entry of the library is: the own service of that name at its address, else a
+ *  service of the list at its address (matched by the address, never by the name alone). Null when the entry has no web address or none is there. */
+export function serviceOfServer(name: string): { id: string; label: string } | null {
+  const e = Object.hasOwn(library(), name) ? library()[name] : null;
+  if (!isObj(e) || !isWeb(e.url)) return null;
+  const at = panelServices().filter((s) => s.url && sameAddress(s.url) === sameAddress(e.url as string)), s = at.find((x) => x.id === name) ?? at[0];
+  return s ? { id: s.id, label: s.label } : null;
 }
 
 export function getConnection(name: string): Connection | null {
@@ -76,10 +155,13 @@ function write(name: string, file: "connection.json" | "secret.json", value: Con
 export function addConnection(v: { name?: unknown; service?: unknown; rights?: unknown }): Connection {
   const { name, service, rights } = v;
   if (typeof name !== "string" || !CONNECTION_NAME.test(name)) throw new ConnectionError("name must be 1-32 lowercase letters, digits or dashes, and start with a letter or digit", 422);
-  if (!services().some((s) => s.id === service)) throw new ConnectionError("service must be one of the services in the list", 422);
+  const svc = services().find((s) => s.id === service);
+  if (!svc) throw new ConnectionError("service must be one of the services in the list", 422);
   if (!RIGHTS.includes(rights)) throw new ConnectionError("rights must be read or all", 422);
   if (existsSync(folder(name))) throw new ConnectionError(`there is a connection ${name} already`, 409);
-  const c: Connection = { name, service: service as string, rights: rights as Rights, state: "new", reason: null, tools: [], added: Date.now() };
+  // a service of the catalog is copied now: the sign-in, the tokens and the calls use this copy (docs/api.md "Public catalog")
+  const copy: ServiceCopy | null = svc.from === "catalog" ? { label: svc.label, url: svc.url, auth: svc.auth ?? "oauth", ...(svc.scopes ? { scopes: svc.scopes } : {}), ...(svc.clientHelp ? { clientHelp: svc.clientHelp } : {}), ...(svc.key ? { key: svc.key } : {}) } : null;
+  const c: Connection = { name, service: svc.id, rights: rights as Rights, state: svc.auth === "none" ? "ready" : "new", reason: null, tools: [], added: Date.now(), ...(copy ? { copy } : {}) };
   write(name, "connection.json", c);
   logEvent("info", "connection added", { name, service: c.service, rights: c.rights });
   tell({ name, state: c.state });
@@ -87,12 +169,14 @@ export function addConnection(v: { name?: unknown; service?: unknown; rights?: u
 }
 
 /** Change the state or the tool list. A new state without a `reason` clears the old one. 404 when the connection is gone. */
-export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools">>): Connection {
+export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools" | "rights">> & { unproven?: boolean }): Connection {
   const old = must(name), c: Connection = {
     ...old, state: p.state ?? old.state,
     reason: p.reason ? redact(p.reason).slice(0, 200) : p.state || p.reason === null ? null : old.reason,
     tools: p.tools ? p.tools.map((t) => ({ name: t.name, readOnly: t.readOnly === true })) : old.tools,
   };
+  if (p.rights) { if (!RIGHTS.includes(p.rights)) throw new ConnectionError("rights must be read or all", 422); c.rights = p.rights; }
+  if (p.unproven === true) c.unproven = true; else if (p.unproven === false || (p.state && p.state !== "ready")) delete c.unproven;
   if (JSON.stringify(c) === JSON.stringify(old)) return c;
   write(name, "connection.json", c);
   if (c.state !== old.state) logEvent("info", "connection state", { name, state: c.state, was: old.state });

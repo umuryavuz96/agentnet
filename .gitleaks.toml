@@ -68,3 +68,9 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^src/net/browser/(gate|watch|wayout)\.test\.ts$''']
 regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^src/net/catalog/catalog\.test\.ts$''']
+regexes = ['''^(wrong|revoked)-key-0123456789$''']

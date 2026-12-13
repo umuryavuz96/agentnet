@@ -5,6 +5,7 @@
 import { chmodSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
+import { chromePlatform } from "./holder";
 import { browsersDir } from "./store";
 import type { Cdp } from "./types";
 
@@ -218,7 +219,7 @@ export class TabWatch {
       if (this.held !== "owner" || this.closed) return;
       if (e.kind === "text") { await this.cdp.send("Input.insertText", { text: e.text }, this.session); continue; }
       if (e.kind === "key") {
-        await this.cdp.send("Input.dispatchKeyEvent", keyParams(e, process.platform === "darwin"), this.session);
+        await this.cdp.send("Input.dispatchKeyEvent", keyParams(e, chromePlatform(this.browser) === "darwin"), this.session);
         continue;
       }
       if (!box) { const m = await this.cdp.send("Page.getLayoutMetrics", {}, this.session); const v = (m.cssVisualViewport ?? m.layoutViewport) as { clientWidth: number; clientHeight: number }; box = { w: v.clientWidth, h: v.clientHeight }; }

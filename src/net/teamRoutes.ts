@@ -119,5 +119,5 @@ export function teamRoutes(r: Hono<Env>, actorOf: (c: Context) => A, base = "/te
   });
 }
 
-/** Panel-auth mount (the Agents page): everything under /agentnet-panel/teams acts as root. */
+/** Panel-auth mount (Home): everything under /agentnet-panel/teams acts as root. */
 export function agentnetTeamPanelRoutes(api: Hono<Env>) { teamRoutes(api as never, () => ADMIN, "/agentnet-panel/teams"); }
