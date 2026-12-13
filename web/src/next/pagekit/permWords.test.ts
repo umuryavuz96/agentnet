@@ -25,6 +25,13 @@ test("a long list reads as a few phrases with counts, never cut", () => {
   expect(summaryOf([])).toEqual([]);
 });
 
+test("path rules group by what they let it do, with a count, so a long list of folders stays short", () => {
+  const paths = ["~/.env", "~/scripts/**", "~/notes/**", "/opt/etc/**", "/srv/a/**", "/srv/b/**"];
+  const s = summaryOf([...paths.flatMap((x) => [`Read(/${x})`, `Edit(/${x})`]), "Read(~/one/**)"]);
+  expect(s).toEqual(["read 7 paths: /~/.env, /~/scripts/**, /~/notes/** and 4 more", "change 6 paths: /~/.env, /~/scripts/**, /~/notes/** and 3 more"]);
+  expect(summaryOf(["Edit(~/a/**)"])).toEqual(["change ~/a/**"]);
+});
+
 test("what it asks for follows the mode, in the words the mode picker uses", () => {
   expect(askWord("default")).toBe("Anything else: a tool or command not in the list above.");
   expect(askWord(null)).toBe("Anything else: a tool or command not in the list above.");
@@ -38,8 +45,8 @@ test("rules a lower level gives fold under one count; the level's own stay open"
   const f = foldOf(rows, "agent");
   expect(f.open.map((r) => r.name)).toEqual(["Bash(make:*)"]);
   expect(f.given.map((r) => r.name)).toEqual(["Read", "Bash(git:*)"]);
-  expect(f.label).toBe("2 rules from the base");
-  expect(foldOf([{ name: "Read", from: "base" as const }, { name: "Grep", from: "identity" as const }], "agent").label).toBe("2 rules from the base and its identity");
+  expect(f.label).toBe("2 rules from every agent");
+  expect(foldOf([{ name: "Read", from: "base" as const }, { name: "Grep", from: "identity" as const }], "agent").label).toBe("2 rules from every agent and its identity");
 });
 
 test("the examples to pick write plain patterns; one already there is not offered again", () => {

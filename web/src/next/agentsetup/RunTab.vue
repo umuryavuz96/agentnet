@@ -6,9 +6,9 @@ import Select from "../../ui/Select.vue";
 import Seg from "../ui/Seg.vue";
 import Switch from "../ui/Switch.vue";
 import { lists } from "../../lists";
-import { setField, tokensWord, type Draft } from "../pagekit/standing";
+import { memoryWord, setField, tokensWord, type Draft, type Memory } from "../pagekit/standing";
 
-const p = defineProps<{ draft: Draft; errs: Record<string, string> }>();
+const p = defineProps<{ draft: Draft; errs: Record<string, string>; /** the memory it keeps now, read from the files */ memory: Memory | null }>();
 const pick = (l: readonly string[], now: string | undefined) => [
   { value: "", label: "agentnet picks", hint: "The routing decides at each start" },
   ...[...l, ...(now && !l.includes(now) ? [now] : [])].map((m) => ({ value: m, label: m })),
@@ -57,6 +57,10 @@ function setCopies(c: { allowed: boolean; max: number }) { setField(p.draft, "co
       <h3 class="as-h">Memory</h3>
       <Seg v-model="memory" class="mem" :items="MEMORY" label="Memory" fill />
       <p class="as-sub">{{ memory === "own" ? "It keeps its own memory folder: what it learns stays with it." : "It shares the memory of the project it works on with the other agents there." }}</p>
+      <div v-if="p.memory" class="now">
+        <span class="as-lbl">Now</span>
+        <span class="tx"><span class="as-v">{{ memoryWord(p.memory, "agent") }} {{ p.memory.file ? "It reads MEMORY.md there at every start." : "No MEMORY.md there yet." }}</span><span v-if="p.memory.path" class="pth" :title="p.memory.path">{{ p.memory.path }}</span></span>
+      </div>
       <p v-if="errs.memory" class="as-bad" role="alert">{{ errs.memory }}</p>
     </section>
 
@@ -79,4 +83,7 @@ function setCopies(c: { allowed: boolean; max: number }) { setField(p.draft, "co
 .num{width:120px;flex:none}
 .mem{max-width:360px}
 .tx{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+.now{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;align-items:baseline;padding-top:8px;border-top:1px solid var(--an-sx-edge)}
+.as-v{font:var(--an-font-sx-v);color:var(--an-ink)}
+.pth{font:var(--an-font-sx-mono);color:var(--an-sx-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>

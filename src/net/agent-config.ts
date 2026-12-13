@@ -145,7 +145,7 @@ export function projectOf(project: string): string {
 }
 /** `"autoMemoryDirectory": "$PROJECT_MEMORY"` in the settings of a setup: the owner's own memory of the project, which each agent there then reads and
  *  writes. Without that setting an agent has a memory of its own in its home. */
-const memoryDir = (project: string) => join(claudeHome(), "projects", projectOf(project).replace(/[^a-zA-Z0-9]/g, "-"), "memory");
+export const memoryDir = (project: string) => join(claudeHome(), "projects", projectOf(project).replace(/[^a-zA-Z0-9]/g, "-"), "memory");
 /** What the folder was built from; names only, no value. Kept beside the agent's records: in the folder is nothing but Claude Code's own files. */
 export interface Built {
   dir: string; def: string; name: string; chrome: boolean; account: string;
