@@ -416,13 +416,19 @@ paths:
                   type: string
                   enum: [default, acceptEdits, plan, auto, bypassPermissions]
                   description: "claude --permission-mode for the new agent. Missing = Claude's own setting, or the mode of the lost run of this name that this spawn replaces. The reply carries the mode to start claude with."
+                lead_type:
+                  type: string
+                  description: "A lead type of the hierarchy file (lead_types). The agent becomes a lead of that type: its text (a brain named like the type, else the type's `brain`), setup, model, effort and product team. A `role`, or the role of a `name`, that is a lead type does the same; `lead: false` says no. A lead_type that is no lead type is refused (422)."
+                product:
+                  type: string
+                  description: "The repo folder a lead leads. Default: the project."
       responses:
         "200":
           description: OK
         "403":
           description: "root only; bypassPermissions also needs a root token (the loopback fallback is refused)"
         "422":
-          description: "goal is required: what does done look like? (AGENTNET_REQUIRE_GOAL=0 turns the rule off); or permissionMode is not one of the listed values"
+          description: "goal is required: what does done look like? (AGENTNET_REQUIRE_GOAL=0 turns the rule off); or permissionMode is not one of the listed values; or lead_type is no lead type of the hierarchy file"
   /v1/admin/plan-spawn:
     post:
       summary: admin plan spawn (no side effects; GET reads query params)
@@ -436,9 +442,15 @@ paths:
                   type: string
                   enum: [default, acceptEdits, plan, auto, bypassPermissions]
                   description: "Checked and echoed as plan.permissionMode."
+                lead_type:
+                  type: string
+                  description: "A lead type of the hierarchy file (lead_types). The agent becomes a lead of that type: its text (a brain named like the type, else the type's `brain`), setup, model, effort and product team. A `role`, or the role of a `name`, that is a lead type does the same; `lead: false` says no. A lead_type that is no lead type is refused (422)."
+                product:
+                  type: string
+                  description: "The repo folder a lead leads. Default: the project."
       responses:
         "200":
-          description: OK
+          description: "OK. plan.lead is {type, product} for a lead spawn (the same rule as /spawn), null for a member."
         "422":
           description: "job is missing, or permissionMode is not one of the listed values"
   /v1/admin/despawn:

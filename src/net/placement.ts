@@ -10,10 +10,11 @@ import { ensureSchema, live } from "./store";
 import { directorName, isDirector } from "./roles";
 import { getTeam, liveAgent, teamsOf, slug, TEAM_ID, NAME_RE } from "./teams";
 import { hierarchyConfig } from "./hierarchy";
+import { roleOfName } from "./agentName";
 import { compactFor, windowTokens } from "./compact";
 import { routeSpawn, type RouteInput, type Routed } from "./autoroute";
 import { wsRoleSoul } from "./workspace";
-import { isDefaultBrain, pickBrain, type Brain } from "./brains";
+import { brainNames, isDefaultBrain, pickBrain, type Brain } from "./brains";
 import { pickTeam, teamLine } from "../packs/match";
 import type { TeamPick } from "../packs/types";
 
@@ -64,6 +65,8 @@ export interface Plan extends Routed {
   brain: Brain | null;
   /** The installed team pack that fits the job: a hint for the director, it changes nothing else in the plan. */
   pack: TeamPick | null;
+  /** A lead spawn: its lead type (null: a lead copy or row without one) and the product it leads (default the project). Null: a member. */
+  lead: { type: string | null; product: string | null } | null;
 }
 
 const normPath = (p?: string) => (p ? resolve(p.replace(/^~(?=$|\/)/, homedir())).replace(/\/+$/, "") : null);
@@ -148,9 +151,18 @@ function leadTeam(i: PlanInput, name: string, project: string | null, reasons: s
   return { team: { id: t.id, action: "join", lead: t.lead, members: [...new Set([...t.members, name])] }, keepBoss: true };
 }
 
-/** The brain of a spawn: an explicit one, else the passed role, else the passed need (each only past the default brain), else the plan's role. */
+/** The brain of a lead of a type (AGENT-1169): its own text (a brain named like the type) wins over the `brain` of hierarchy.json. Null when
+ *  neither file exists: the spawn then picks as for any other role. */
+function leadBrain(i: PlanInput, role: string, project?: string | null): Brain | null {
+  const type = i.lead ? i.leadType : undefined, t = type ? hierarchyConfig().lead_types[type] : undefined; if (!type || !t) return null;
+  const names = brainNames(), own = names.includes(type), name = own ? type : t.brain;
+  const b = own || names.includes(name) ? pickBrain(role, name, project) : null;
+  return b && { ...b, why: `brain ${b.id}: ${own ? `the own text of lead type ${type}` : `lead type ${type} (brain ${name} in hierarchy.json)`}` };
+}
+/** The brain of a spawn: an explicit one, else a lead type's, else the passed role, else the passed need (each only past the default brain), else the plan's role. */
 function spawnBrain(i: PlanInput, role: string, project?: string | null): Brain | null {
   if (i.brain) return pickBrain(role, i.brain, project);
+  const lead = leadBrain(i, role, project); if (lead) return lead;
   for (const [from, value] of [["role", i.role], ["need", i.need]] as const) {
     const b = value ? pickBrain(value, undefined, project) : null;
     if (b && (b.source === "location" || !isDefaultBrain(b.name))) return { ...b, why: `${b.why} (from ${from})` };
@@ -164,9 +176,10 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   const cfg = placementConfig(), reasons: string[] = [];
   let project = normPath(i.project);
   let name = i.name, role: string;
-  if (name) { role = name.replace(/-g?\d+(-.*)?$/i, ""); reasons.push(`name ${name}: explicit`); }
+  if (name) { role = roleOfName(name); reasons.push(`name ${name}: explicit`); }
   else {
     if (i.role) { role = i.role; reasons.push(`role ${role}: explicit`); }
+    else if (i.lead && i.leadType) { role = i.leadType; reasons.push(`role ${role}: the lead type`); }
     else { const r = inferRole(i.job ?? "", cfg); role = r.role; reasons.push(r.why); }
     name = nextName(role, cfg.naming); reasons.push(`name ${name}: lowest ${role} number no live agent holds`);
   }
@@ -206,7 +219,9 @@ export async function planSpawn(i: PlanInput, opts: { log?: boolean } = {}): Pro
   const routed = await routeSpawn({ ...i, soul, name, brainName: brain?.name, noLog: !(opts.log ?? false) });
   if (i.model) reasons.push(`model ${i.model}: explicit`); else if (routed.model) reasons.push(`model ${routed.model}, effort ${routed.effort}: routed${i.unlike ? `, unlike ${i.unlike}` : ""}`);
   if (soul && !ws) reasons.push(`soul ${soul}: explicit`);
+  const lead = i.lead ? { type: i.leadType ?? null, product: normPath(i.product) ?? project } : null;
+  if (lead) reasons.push(`lead ${lead.type ?? "(no type)"}: product ${lead.product ?? "(none)"}${i.product ? "" : ", the project"}`);
   const pack = i.brain || i.lead || i.copyOf ? null : pickTeam(i.job ?? "");
   if (pack) reasons.push(teamLine(pack));
-  return { ...routed, warnings: [...warnings, ...routed.warnings], brain, pack, ...(ws ? { workspaceProject: true as const } : {}), name, role, boss, project, team, reasons: [...reasons, `compact window ${compactFor(name)}`], compactWindow: windowTokens(compactFor(name)) };
+  return { ...routed, warnings: [...warnings, ...routed.warnings], brain, pack, lead, ...(ws ? { workspaceProject: true as const } : {}), name, role, boss, project, team, reasons: [...reasons, `compact window ${compactFor(name)}`], compactWindow: windowTokens(compactFor(name)) };
 }

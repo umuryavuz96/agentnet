@@ -166,9 +166,10 @@ RESP="$(curl -s -m 30 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json
 TOKEN_FILE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("token_file",""))' 2>/dev/null || true)"
 [ -n "$TOKEN_FILE" ] || die "spawn refused: $RESP"
 # The service routed model/effort/soul: use what it chose (an explicit --model/--soul comes back unchanged).
-RNAME="-"; IFS=$'\t' read -r MODEL_ID EFFORT SOUL COMPACT RBOSS RPROJECT RNAME RBRAIN < <(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; r=json.load(sys.stdin); print("\t".join(str(r.get(k) or "-") for k in ("model","effort","soul","compact_window","boss","project","name","brain"))); [print("spawn-agent: auto "+l, file=sys.stderr) for l in (r.get("audit") or "").split("\n") if l]; [print("spawn-agent: "+w, file=sys.stderr) for w in r.get("warnings") or []]') || true
+RNAME="-"; IFS=$'\t' read -r MODEL_ID EFFORT SOUL COMPACT RBOSS RPROJECT RNAME RBRAIN RLEAD RLEADT < <(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; r=json.load(sys.stdin); print("\t".join(str(r.get(k) or "-") for k in ("model","effort","soul","compact_window","boss","project","name","brain","lead","lead_type"))); [print("spawn-agent: auto "+l, file=sys.stderr) for l in (r.get("audit") or "").split("\n") if l]; [print("spawn-agent: "+w, file=sys.stderr) for w in r.get("warnings") or []]') || true
 [ "$MODEL_ID" != "-" ] || MODEL_ID=""; [ "$EFFORT" != "-" ] || EFFORT=""; [ "$SOUL" != "-" ] || SOUL=""; [ "$COMPACT" != "-" ] || COMPACT=""; [ "$RBOSS" = "-" ] || BOSS="$RBOSS"; [ -n "$BOSS" ] || BOSS=root
 [ "$RNAME" = "-" ] || NAME="$RNAME"; [ "${RBRAIN:--}" = "-" ] || BRAIN="$RBRAIN"   # the name the service chose (also the explicit one, unchanged)
+[ "${RLEAD:--}" != True ] || { LEAD=1; [ "${RLEADT:--}" = "-" ] || LEAD_TYPE="$RLEADT"; }   # AGENT-1169: a name or role that is a lead type made a lead
 OWN_CONFIG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("own_config") else "")' 2>/dev/null || true)"
 [ -n "$NAME" ] || die "service gave no agent name: $RESP"
 # The service is the gate for the permission mode (bypass needs a root token) and keeps it across a respawn: claude gets only what it confirmed.

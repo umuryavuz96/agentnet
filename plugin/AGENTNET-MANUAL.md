@@ -439,13 +439,13 @@ Root, or a lead of a team for its own goals: create a new agent and start it. Pi
 
 **Do not:** Run plan_spawn first when unsure where it would land: that changes nothing.
 
-The spawner sets the goal. What the agent may use comes from the setup of its type (types/<type>/setup.json), which follows from its role; add_mcp and add_skill give this one job more from the library, and shared: <reason> keeps the owner's shared setup. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types.
+The spawner sets the goal. What the agent may use comes from the setup of its type (types/<type>/setup.json), which follows from its role; add_mcp and add_skill give this one job more from the library, and shared: <reason> keeps the owner's shared setup. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types. Ask for a lead when a product gets more than one ticket, or work that needs a team: give lead_type (a lead type of the hierarchy file), or a name or role that is one. The lead gets that type's text, setup, model and product team. product is the repo it leads; it defaults to the project. plan_spawn shows `lead` before anything starts.
 
 Example: `{"name":"web-dev-1","job":"build the settings page","goal":"the settings page passes the UI gate at 390 and 1920"}`
 
 ### `plan_spawn`
 
-Root: where a new agent would land (name, boss, team, model, effort, persona), with no side effects.
+Root: where a new agent would land (name, boss, team, model, effort, persona, lead type), with no side effects.
 
 **Use it when:** You are unsure where a new agent would go. spawn uses the same plan for every field you leave out.
 

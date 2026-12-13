@@ -240,6 +240,13 @@ describe("the type of the agent decides, without a flag, once the owner says so"
       const twice = await ask({ name: "pr-reviewer-3" }); expect(twice.status).toBeGreaterThanOrEqual(400); expect(twice.text).toContain("pr-reviewer-3");
     } finally { rt._setLauncher(); if (keep.AGENTNET_OWNER_ASKS === undefined) delete process.env.AGENTNET_OWNER_ASKS; else process.env.AGENTNET_OWNER_ASKS = keep.AGENTNET_OWNER_ASKS; }
   }, 120_000);
+  test("AGENT-1169: `spawn-agent.sh @product-lead` starts a lead of that type, with its text and its setup", async () => {
+    types(true); def("product-lead"); brain("architect"); // hierarchy.json (the example): product-lead has brain architect
+    const s = await boot("@product-lead", "--role", "product-lead"), r = row("product-lead-1")!;
+    expect(r).toMatchObject({ lead: 1, lead_type: "product-lead", soul: "architect@v1" });
+    expect(JSON.parse(r.env_def).def).toBe(join(t, "agents", "types", "product-lead", "setup.json"));
+    expect(readFileSync(s.after("--append-system-prompt-file"), "utf8")).toStartWith("# Brain: architect v1");
+  }, 30_000);
   test("off: as before", async () => { types(false); const s = await boot("be-1", "--brain", "backend"); expect(s.env.CLAUDE_CONFIG_DIR).toBeUndefined(); expect(row("be-1")!.env_def).toBeNull(); }, 30_000);
 });
 

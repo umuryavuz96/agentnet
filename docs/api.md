@@ -30,6 +30,9 @@ created by placement (it takes the spawning agent's goal). `AGENTNET_REQUIRE_GOA
 (`goal` in the snapshot and `GET /v1/agent/agents`) and shown in the agent panel. `POST /v1/agent/teams` needs `goal` the same way. `plan-spawn` accepts `goal` and ignores it.
 `spawn-agent.sh --goal TEXT` and `council.sh --goal TEXT` pass it (council defaults to "Decision + integrated build for: <job>"); the MCP `spawn` tool lists `goal` as required.
 `POST` or `GET /v1/admin/plan-spawn` (`job` needed) returns `{plan}` with the same fields and no side effects.
+**Lead.** Optional `lead_type` (a lead type of `hierarchy.json`) and `product` (the repo it leads; default the project). A `role`, or the role of
+a `name`, that is a lead type is the same ask; `lead: false` says no. The reply adds `lead` and `lead_type`; `plan.lead` is `{type, product}` or null.
+A `lead_type` that is no lead type gives 422 (see "Where a new agent lands" in docs/director.md).
 **Permission mode.** Optional `permissionMode`: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` (runs every command without asking);
 anything else is 422. Missing means Claude's own setting. The reply carries `permissionMode`, and `spawn-agent.sh` (`--permission-mode MODE`) starts `claude`
 with exactly that value. It is kept on the agent record (`permissionMode` in the snapshot), so a respawn of a lost agent and a standing restart keep it;
