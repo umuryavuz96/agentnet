@@ -35,6 +35,37 @@ export function startWay(a: { life: string; asleepAt?: number | null } | undefin
 }
 /** "Setup changed" only says something for an agent that runs: a stopped one reads its files at its next start anyway. */
 export const showChanged = (r: Pick<StandingRow, "changed" | "live">): boolean => !!r.changed && r.live;
+/** What a changed setup means and what to do, in plain words (the list row and the window's state line). */
+export const CHANGED_WORD = "Changed: counts after a restart";
+/** The numbers of a list row, each with what it counts, visible without hover: services (connections) and programs (the
+ *  servers its setup names). A zero says nothing, so it is left out. */
+export function countWords(c: StandingRow["counts"]): { key: "services" | "programs"; text: string }[] {
+  const out: { key: "services" | "programs"; text: string }[] = [];
+  if (c.connections > 0) out.push({ key: "services", text: `${c.connections} ${plural(c.connections, "service")}` });
+  if ((c.programs ?? 0) > 0) out.push({ key: "programs", text: `${c.programs} ${plural(c.programs!, "program")}` });
+  return out;
+}
+/** What an identity is, in one sentence: the Identities tab and the make window say the same. */
+export const IDENTITY_WORD = "Every agent starts from one identity: what it knows and how it works.";
+/** The word beside an agent's name in its setup window: "agent of web-dev", or only "agent" when the identity has the
+ *  agent's own name (else it reads "helper agent of helper"). */
+export function agentOfWord(name: string, identity: string | undefined): string {
+  if (!identity) return "agent with no identity";
+  return identity === name ? "agent" : `agent of ${identity}`;
+}
+/** The library items a list does not have yet, to pick from before any search (each with its one line). */
+export const picksOf = (lib: readonly LibItem[], have: readonly string[]): LibItem[] => {
+  const h = new Set(have);
+  return lib.filter((i) => !h.has(i.name));
+};
+/** The line under an agent's Skills: it speaks of switching off only when a lower level gives a skill to switch off. */
+export function skillsSub(rows: readonly Pick<Row, "mine">[]): string {
+  return rows.some((r) => !r.mine)
+    ? "What it can do. Switch off a skill its identity gives, or add its own from the library."
+    : "What it can do. Pick a skill from the library below.";
+}
+/** The line under the Agents title: the agents the owner set up, never who runs now (that is Home). */
+export const AGENTS_SUB = "These are the agents you set up. The director starts one when a task fits.";
 /** What a locked row says, in plain words: never the command line text of the server's note. */
 export function lockWord(r: Pick<StandingRow, "setup" | "note">): string {
   if (r.setup === "type") return "Runs on the setup of its type, so it cannot be changed here yet.";

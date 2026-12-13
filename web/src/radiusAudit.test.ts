@@ -93,3 +93,13 @@ test("the footer buttons of every sheet take the sheet's corner, sheet 26 / padd
   expect(violates(c)).toBe(false);
   expect(violates({ ...c, inner: 18 })).toBe(true);
 });
+
+test("a chip in the owner's bubble takes the bubble's corner, bubble 14 / border 1 + padding 12 gives 7, never a pill", async () => {
+  const vue = readFileSync(new URL("./next/chat/OwnerBubble.vue", import.meta.url), "utf8");
+  expect(vue).toContain(".bub{--an-r:var(--an-radius-card);--an-inset:13px}");
+  expect(vue).toContain(".bub :deep(:is(.cx-chip[class],.agc)){border-radius:var(--an-r-in)}");
+  const { violates } = await import("./radiusRule");
+  const c = { outer: 14, gx: 13, gy: 10, inner: 7, innerMin: 21 }; // measured on chat/root at 1920
+  expect(violates(c)).toBe(false);
+  expect(violates({ ...c, inner: 10.5 })).toBe(true);
+});

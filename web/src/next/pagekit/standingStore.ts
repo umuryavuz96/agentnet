@@ -34,6 +34,14 @@ export async function saveSetup(level: Level, id: string, version: string, body:
   return viewOf(await api(setupPath(level, id), { method: "PATCH", body: { version, ...body } }));
 }
 
+/** Write an agent's description from its list row (it had none): reads the file's version, changes only that field, reads
+ *  the list again. A refusal throws with the server's reason. */
+export async function describeAgent(name: string, description: string): Promise<void> {
+  const v = await readSetup("agent", name);
+  await saveSetup("agent", name, v.version, { set: { description } });
+  await loadStanding();
+}
+
 /** Make the files of a new standing agent; it does not start. */
 export async function makeAgent(body: { name: string; identity: string; description: string } & Own): Promise<void> {
   await api("v1/panel/standing", { body });

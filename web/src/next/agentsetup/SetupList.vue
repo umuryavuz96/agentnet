@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // One list of the setup modal (skills, programs, browser accounts): what the agent gets with where each comes from,
 // a switch for what a lower level gives (an agent only) and a remove button for this level's own. The search at the
-// top adds from the library.
+// top adds from the library; with `browse` the library's items also stand below, each with its one line, to pick
+// before any search.
 import { computed } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Switch from "../ui/Switch.vue";
 import AddFrom from "./AddFrom.vue";
-import { fromWord, type Level, type LibItem, type Row } from "../pagekit/standing";
+import AnButton from "../ui/AnButton.vue";
+import { vFit } from "../pagekit/fitText";
+import { fromWord, picksOf, type Level, type LibItem, type Row } from "../pagekit/standing";
 
 const p = defineProps<{
   title: string; level: Level; rows: readonly Row[]; lib: readonly LibItem[];
@@ -14,9 +17,11 @@ const p = defineProps<{
   /** an agent may switch off what a lower level gives */ canOff: boolean;
   readonly?: boolean; empty: string; err?: string; sub?: string;
   /** also takes a typed name the library does not have, with this placeholder */ free?: RegExp; place?: string;
+  /** list the library's items under the list, to pick without a search */ browse?: boolean;
 }>();
 const emit = defineEmits<{ add: [name: string]; remove: [name: string]; on: [name: string, on: boolean] }>();
 const have = computed(() => p.rows.map((r) => r.name));
+const picks = computed(() => (p.browse && !p.readonly ? picksOf(p.lib, have.value) : []));
 </script>
 
 <template>
@@ -27,7 +32,7 @@ const have = computed(() => p.rows.map((r) => r.name));
     <p v-if="err" class="as-bad" role="alert">{{ err }}</p>
     <div v-if="rows.length" class="as-rows">
       <div v-for="r in rows" :key="r.name" class="as-row" :class="{ off: !r.on }">
-        <span class="tx"><span class="nm" :title="r.name">{{ r.label }}</span><span v-if="r.about" class="ab" :title="r.about">{{ r.about }}</span></span>
+        <span class="tx"><span class="nm" :title="r.name">{{ r.label }}</span><span v-if="r.about" v-fit="{ text: r.about, on: true }" class="ab" :title="r.about" /></span>
         <span v-if="r.added" class="as-tag new">New</span>
         <span class="as-tag" :class="{ own: r.mine }">{{ fromWord(r.from, level) }}</span>
         <button v-if="r.mine && !readonly" type="button" class="as-x" :aria-label="`Remove ${r.label}`" @click="emit('remove', r.name)"><Icon name="x" :size="14" /></button>
@@ -35,5 +40,18 @@ const have = computed(() => p.rows.map((r) => r.name));
       </div>
     </div>
     <p v-else class="as-none">{{ empty }}</p>
+    <template v-if="picks.length">
+      <h4 class="as-h lib">In the library <span class="n">{{ picks.length }}</span></h4>
+      <div class="as-rows">
+        <div v-for="i in picks" :key="i.name" class="as-row">
+          <span class="tx"><span class="nm">{{ i.label ?? i.name }}</span><span v-if="i.about" v-fit="{ text: i.about, on: true }" class="ab" :title="i.about" /></span>
+          <AnButton small icon="plus" :aria-label="`Add ${i.label ?? i.name}`" @click="emit('add', i.name)">Add</AnButton>
+        </div>
+      </div>
+    </template>
   </section>
 </template>
+
+<style scoped>
+.lib{margin-top:6px;padding-top:12px;border-top:1px solid var(--an-sx-edge)}
+</style>

@@ -40,7 +40,7 @@ import { needKey } from "../needs";
 import { MAP, same, type Flight, type MapCtx, type Line, type Person, type Port, type Quiet, type Region } from "../mapCtx";
 
 const props = defineProps<{ selected: string | null; cover?: number; /** pixels at the top that something lies over: the camera keeps the cards below them */ inset?: number; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null; /** an agent the owner just made: show it */ reveal?: string | null }>();
-const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: []; fresh: [] }>();
+const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: []; fresh: []; /** the first layout is placed and its draw starts */ drawn: [] }>();
 
 const strip = (n: string) => n.replace(/#\d+$/, "");
 const live = computed(() => Object.values(net.agents).filter((a) => mapShows(a) && !placing.has(a.name)));
@@ -805,6 +805,8 @@ const sheetOpen = computed(() => narrow.value && !!selId.value);
 
 /** The map waits (hidden) for the team list, so the load motion plays once on the settled layout; at most half a second. */
 const ready = ref(false), lit = ref(false); let readyT = 0;
+// the page keeps its loading state over the map until here, so a reload never shows an empty map (G956)
+watch(lit, (l) => { if (l) emit("drawn"); });
 void loadMapPrefs();
 watch([() => live.value.length > 0, () => teams.list.length, () => mapPrefs.loaded], ([has, tn, loaded]) => {
   if (ready.value || !has || !loaded) return;

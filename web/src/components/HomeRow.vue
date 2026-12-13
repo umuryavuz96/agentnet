@@ -14,13 +14,14 @@ import RollText from "./RollText.vue";
 import Logo from "../next/chat/Logos/Logo.vue";
 import { net, windows, humanDoing, ctxView, pendingChecks, type AgentRow } from "../net";
 import { curJob, endedText, planCount, planLine } from "../plan";
-import { short } from "../trailView";
+import { short, trailView } from "../trailView";
 import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText } from "../cardParts";
 import { needKey } from "../needs";
-import { needsOwner } from "../homeTree";
+import { needsOwner, stateWordShown } from "../homeTree";
+import { vFit } from "../next/pagekit/fitText";
 
 const props = defineProps<{
   row: AgentRow | null; name: string; detailed: boolean; sel?: boolean; lead?: boolean;
@@ -30,6 +31,8 @@ const props = defineProps<{
   under?: number;
   /** the director's row: offers Resume or Start fresh when it is not running, the set-up when it never ran */
   dir?: boolean; hadRoot?: boolean; stopped?: boolean; last?: { dir: string | null; at: number } | null;
+  /** Compact: the id of the hidden whole text (goal and step) that the tree row names as its description */
+  descId?: string;
 }>();
 const emit = defineEmits<{ details: []; open: []; close: []; resume: []; fresh: [] }>();
 
@@ -68,10 +71,17 @@ const line = computed<{ no?: string; text: string; bad?: boolean }>(() => {
 /** Detailed: what it does now, beside the chips, unless the first line already says it. */
 const doingShown = computed(() => { const d = doing.value, t = line.value.text; return d && !d.startsWith(t) && !t.startsWith(d) ? d : ""; });
 const lineTip = computed(() => (line.value.no ? `${line.value.no} ${line.value.text}` : line.value.text));
+/** Detailed: the state word stands once on a row (homeTree.ts stateWordShown) */
+const wordShown = computed(() => !!props.row && stateWordShown(line.value.text, word.value, trailView(props.row, check.value).mode));
 const grew = computed(() => { const j = props.row ? curJob(props.row) : null; return !!j && !j.legacy && planCount(j).grew; });
 const isLead = computed(() => props.lead ?? Object.values(net.agents).some((a) => a.boss === props.name && a.name !== props.name && a.life !== "gone"));
 const winOpen = computed(() => (props.row?.window as { open?: boolean } | undefined)?.open === true);
 const goalShown = computed(() => { const h = props.row?.held ?? []; return h.length && (h[0]!.goal !== props.groupGoal || h.length > 1) ? h : []; });
+/** Detailed: the chip row shows only with something in it, so a wrapped step text has no empty line under it */
+const chipsAny = computed(() => !!props.row && ((isLead.value && !props.dir) || (props.row.standing && !props.dir) || winOpen.value || grew.value || isBypass(props.row.permissionMode) || !!doingShown.value || wordShown.value));
+const goalTip = computed(() => goalShown.value.map((g) => `G${g.goal} ${g.title}`).join("\n"));
+/** the whole goal and step text for a screen reader, where Compact shows them shortened to one line */
+const desc = computed(() => [goalTip.value.replace(/\n/g, ", "), lineTip.value].filter(Boolean).join(". "));
 
 const ctxv = computed(() => ctxView(props.row));
 const tok = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "k");
@@ -98,8 +108,8 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span class="hr-av" aria-hidden="true"><Globe :name="name" :size="18" :state="globe" /></span>
       <b class="hr-nm" :title="name">{{ row ? brk(name) : hadRoot ? "Director" : "Set up your director" }}</b>
       <span class="hr-rl"><span v-if="dir" class="hr-chip role">Director</span></span>
-      <span class="hr-goal" :title="goalShown.length ? goalShown.map((g) => `G${g.goal} ${g.title}`).join('\n') : undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span> {{ goalShown[0]!.title }}<template v-if="goalShown.length > 1"> +{{ goalShown.length - 1 }}</template></template></span>
-      <span :class="['hr-ln', { bad: line.bad }]" :title="lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span>{{ line.text }}</span>
+      <span class="hr-goal" :title="goalTip || undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span><span v-fit="{ text: goalShown[0]!.title, on: true, room: 'max' }" class="hr-gt" /><span v-if="goalShown.length > 1" class="num">+{{ goalShown.length - 1 }}</span></template></span>
+      <span :class="['hr-ln', { bad: line.bad }]" :title="detailed ? undefined : lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span><span v-fit="{ text: line.text, on: !detailed }" class="hr-tx" /></span>
       <span class="hr-need"><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
           <button type="button" class="hr-btn first sm" @click="emit('resume')">Resume director</button>
           <button type="button" class="hr-btn sm" @click="emit('fresh')">Start fresh</button>
@@ -109,17 +119,18 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>
       <span v-else class="hr-det" aria-hidden="true" />
     </span>
+    <span v-if="descId && !detailed" :id="descId" hidden>{{ desc }}</span>
 
     <span v-if="detailed" class="hr-more">
       <template v-if="row">
-        <span class="hr-r chips">
+        <span v-if="chipsAny" class="hr-r chips">
           <span v-if="isLead && !dir" class="hr-chip role">Lead</span>
           <span v-if="row.standing && !dir" class="hr-chip" title="Standing: not finished or put to sleep">Standing</span>
           <span v-if="winOpen" class="hr-chip on" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
           <span v-if="grew" class="hr-chip pend" title="The plan grew by more than half of the brief's steps">Scope grew</span>
           <span v-if="isBypass(row.permissionMode)" class="hr-chip bad" :title="modeText(row.permissionMode)">Bypass</span>
-          <span class="hr-do" :title="doingShown || undefined">{{ doingShown }}</span>
-          <span class="hr-word">{{ word }}</span>
+          <span class="hr-do">{{ doingShown }}</span>
+          <span v-if="wordShown" class="hr-word">{{ word }}</span>
         </span>
         <TrailLine :row="row" class="hr-trail" />
         <div v-if="needs.length" class="hr-needs" @click.stop @keydown.stop><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :need="n" @token="emit('details')" /></div>
@@ -162,13 +173,20 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 .hr-av{display:grid;place-items:center;width:18px;height:18px}
 .hr-nm{min-width:0;max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13px}
 /* the goal is text on the row (the org chart has no goal level): one line, up to 60 characters, the whole goal on hover */
-.hr-goal{min-width:0;max-width:60ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
+/* the goal title is shortened to 60 characters' room by v-fit (pagekit/fitText.ts), so nothing is clipped */
+.hr-goal{display:flex;align-items:baseline;gap:4px;min-width:0;white-space:nowrap;color:var(--muted);font-size:12px}
 .hr-goal:empty{margin-left:-8px}
-.hr-goal .num{font-size:11px}
-.hr-ln{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--ink) 72%,var(--muted))}
+.hr-goal .num{flex:none;font-size:11px}
+.hr-gt{min-width:0;max-width:60ch;overflow:hidden;white-space:nowrap}
+/* the line it works on: Compact shortens it to the room of the line (v-fit), Detailed shows all of it on more lines */
+.hr-ln{display:flex;align-items:baseline;min-width:0;white-space:nowrap;color:color-mix(in srgb,var(--ink) 72%,var(--muted))}
+.hr-tx{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap}
+.hr.det .hr-1{grid-template-rows:34px auto;height:auto;min-height:34px}
+.hr.det .hr-ln{display:block;grid-column:6;grid-row:1 / span 2;align-self:start;padding:8px 0;line-height:18px;white-space:normal;overflow-wrap:anywhere}
+.hr.det .hr-tx{display:inline;overflow:visible;white-space:normal}
 .hr-ln.bad{color:var(--bad)}
 .hr[data-s="waiting"] .hr-ln{color:var(--warn)}
-.hr-no{margin-right:6px;font:500 11.5px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
+.hr-no{flex:none;margin-right:6px;font:500 11.5px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
 .hr-rl{display:flex}
 .hr-rl:empty{margin-left:-8px}
 .hr-need{display:flex;justify-content:flex-end;min-width:0}
@@ -191,11 +209,12 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 /* detailed: the first line stays where it is; the rest opens under the name column */
 .hr-more{display:grid;gap:6px;padding:0 34px 10px 48px;min-width:0}
 .hr-r{display:flex;align-items:center;gap:6px;min-width:0;min-height:18px;font-size:12px;line-height:18px}
-.hr-r.chips{flex-wrap:nowrap;overflow:hidden}
+.hr-r.chips{flex-wrap:nowrap;align-items:flex-start;overflow:hidden}
 .hr-word{flex:none;margin-left:auto;color:var(--sc);font-weight:600;white-space:nowrap}
 .hr[data-s="idle"] .hr-word{color:var(--muted)}
 .hr-r.do{display:block;height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
-.hr-do{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+/* what it does now: all of it, on more lines when it is long (Detailed never cuts a text) */
+.hr-do{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--muted)}
 .hr-trail{min-height:20px}
 .hr-needs{--nb-r:4px;max-width:640px;display:grid;gap:8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--lock) 8%,transparent)}
 .hr-r.foot{gap:12px;min-height:20px}

@@ -6,7 +6,7 @@ import { computed, ref, watch } from "vue";
 import Sheet from "../pagekit/Sheet.vue";
 import AnButton from "../ui/AnButton.vue";
 import Select from "../../ui/Select.vue";
-import { nameProblem } from "../pagekit/standing";
+import { IDENTITY_WORD, nameProblem } from "../pagekit/standing";
 import { makeAgent, refusalOf, standing } from "../pagekit/standingStore";
 
 const p = defineProps<{ open: boolean; identities: readonly { name: string; description: string }[]; identity?: string }>();
@@ -17,6 +17,8 @@ watch(() => p.open, (o) => {
   identity.value = p.identity ?? p.identities[0]?.name ?? ""; name.value = ""; description.value = ""; errs.value = {}; err.value = "";
 }, { immediate: true });
 const options = computed(() => p.identities.map((i) => ({ value: i.name, label: i.name, hint: i.description })));
+/** the chosen identity's one line, shown under the closed choice */
+const about = computed(() => p.identities.find((i) => i.name === identity.value)?.description ?? "");
 const nameErr = computed(() => nameProblem(name.value.trim(), standing.rows.map((r) => r.name)));
 const ready = computed(() => !!identity.value && !!name.value.trim() && !nameErr.value && !!description.value.trim() && !busy.value);
 async function make() {
@@ -44,7 +46,9 @@ async function make() {
     <form class="fm" @submit.prevent="make">
       <div class="as-field">
         <span class="as-lbl">Identity</span>
+        <p class="as-sub">{{ IDENTITY_WORD }}</p>
         <Select v-model="identity" :options="options" label="Identity" id="na-identity" :invalid="!!errs.identity" />
+        <p v-if="about" class="as-sub about" >{{ about }}</p>
         <p v-if="errs.identity" class="as-bad" role="alert">{{ errs.identity }}</p>
       </div>
       <label class="as-field">
@@ -73,4 +77,6 @@ async function make() {
 .fm{display:flex;flex-direction:column;gap:14px;flex:1;min-height:0;overflow:auto}
 .ft{display:flex;align-items:center;gap:8px;flex:none}
 .grow{flex:1;min-width:0}
+/* the chosen identity's line, whole: room for two lines always, so most choices move nothing; the window keeps its size */
+.about{min-height:2lh;color:var(--an-ink)}
 </style>

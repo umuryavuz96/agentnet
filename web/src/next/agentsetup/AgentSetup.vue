@@ -17,7 +17,7 @@ import SetupList from "./SetupList.vue";
 import ConnectionsTab from "./ConnectionsTab.vue";
 import PermissionsTab from "./PermissionsTab.vue";
 import RunTab from "./RunTab.vue";
-import { addTo, changeCount, changes, countsFor, draftOf, removeFrom, rowsOf, setOn, tabOfField, tabsOf, type Draft, type Level, type SetupView, type Tab } from "../pagekit/standing";
+import { addTo, agentOfWord, changeCount, changes, countsFor, draftOf, removeFrom, rowsOf, setOn, skillsSub, tabOfField, tabsOf, type Draft, type Level, type SetupView, type Tab } from "../pagekit/standing";
 import { act, library, loadLibrary, loadStanding, readSetup, refusalOf, saveSetup, standing, type Act, type Refusal } from "../pagekit/standingStore";
 
 const p = defineProps<{
@@ -96,7 +96,7 @@ const icon = computed(() => (p.level === "base" ? "layers" : p.level === "identi
     <header class="hd">
       <span class="ic"><Icon :name="icon" :size="18" /></span>
       <div class="tt">
-        <h2>{{ title }} <span class="lv">{{ level === "agent" ? `agent of ${draft.own.identity || "no identity"}` : level === "identity" ? "identity" : "for every agent" }}</span></h2>
+        <h2>{{ title }} <span class="lv">{{ level === "agent" ? agentOfWord(id, draft.own.identity) : level === "identity" ? "identity" : "for every agent" }}</span></h2>
         <p class="who" :class="{ all: level !== 'agent' }">{{ countsFor(level, view?.agents ?? []) }}</p>
       </div>
       <button ref="closeBtn" type="button" class="as-x cl" aria-label="Close" @click="requestClose"><Icon name="x" :size="16" /></button>
@@ -111,7 +111,7 @@ const icon = computed(() => (p.level === "base" ? "layers" : p.level === "identi
           @identity="(i) => go(() => emit('go', 'identity', i))" @agent="(a) => go(() => emit('go', 'agent', a))" @new-from="(i) => go(() => emit('newFrom', i))" @act="run"><template #about><slot name="about" /></template></OverviewTab>
         <InstructionsTab v-else-if="tab === 'instructions'" :level="level" :view="view" :draft="draft" :errs="errs" />
         <SetupList v-else-if="tab === 'skills'" title="Skills" :level="level" :rows="skills" :lib="lib.skills" noun="skill" :can-off="level === 'agent'" :err="errs.skills"
-          :sub="level === 'agent' ? 'What it can do. Switch off a skill its identity gives, or add its own.' : undefined" empty="No skill."
+          :sub="level === 'agent' ? skillsSub(skills) : undefined" empty="No skill yet." browse
           @add="addTo(draft, 'skills', $event)" @remove="removeFrom(draft, 'skills', $event)" @on="(n, on) => setOn(draft, 'skills', n, on)" />
         <ConnectionsTab v-else-if="tab === 'connections'" :level="level" :view="view" :draft="draft" :lib="lib" :errs="errs" :readonly="level === 'base'" />
         <PermissionsTab v-else-if="tab === 'permissions'" :level="level" :view="view" :draft="draft" :errs="errs" />
