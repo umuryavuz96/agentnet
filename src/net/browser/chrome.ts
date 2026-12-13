@@ -53,10 +53,17 @@ function checkProfile(profile: string) {
   const at = real(profile), base = real(browsersDir());
   if (!at || !base || dirname(dirname(at)) !== base || basename(at) !== "profile") throw new BrowserError(`refusing a browser folder outside ${browsersDir()}: ${profile}`, 422);
 }
-const QUIT_MS = 10_000, HELD_MS = 5000;
+/** HELD_MS bounds only the wait for an old Chrome that never ends; the wait itself ends when the process is gone. An old Chrome whose
+ *  agentnet ended ends by itself: in under 0.1 s, but in 10.3 s on a computer at load 140 (6 of 6 tries). The bound was 5 s, and a start
+ *  after a restart on a busy computer then failed: "Chrome did not answer on its control line: ended at once". */
+const HELD_MS = 30_000;
+/** QUIT_MS bounds only the wait for a Chrome that does not end after the quit request: then it is ended hard, which can lose the newest
+ *  cookies. A Chrome on a busy computer (load 60) took up to 7.8 s with the control line (31 quits) and up to 15.3 s as a window (17 quits)
+ *  to end by itself. The bound was 10 s, and such a Chrome was ended hard 0.3 s before its own end (10.3 s at load 140). */
+export const QUIT_MS = 30_000;
 /** Chrome's lock in its folder names the host and process that holds it: `<host>-<pid>`. After a restart of agentnet the old Chrome can
- *  still end for a moment; a new one on the same folder would then end at once. So wait while that process lives, up to `ms`, and never
- *  end it. After the time the start goes on: Chrome clears a lock that a dead process left. */
+ *  still end for a while; a new one on the same folder would then hand its start to the old one and end at once. So wait until that
+ *  process is gone, up to `ms`, and never end it. After the time the start goes on: Chrome clears a lock that a dead process left. */
 export async function waitForFolder(profile: string, ms: number): Promise<void> {
   let target = ""; try { target = readlinkSync(join(profile, "SingletonLock")); } catch { return; }
   const i = target.lastIndexOf("-"), pid = Number(target.slice(i + 1));
@@ -65,11 +72,17 @@ export async function waitForFolder(profile: string, ms: number): Promise<void> 
   for (const end = Date.now() + ms; alive() && Date.now() < end;) await Bun.sleep(50);
   if (alive()) logEvent("warn", "browser folder still held by another process", { pid });
 }
-/** macOS: the app's own quit request to this one process id; Chrome writes its files first. Elsewhere SIGINT, which keeps a sign-in too. */
-async function askToQuit(pid: number) {
+/** macOS: the app's own quit request to this one process id; Chrome writes its files first. macOS drops the request while it does not
+ *  know the new Chrome as an app yet (a quit right after the start: 4 of 4 tries ended hard), so it goes again each second until the
+ *  process is gone, up to `ms`. Elsewhere SIGINT once, which keeps a sign-in too: a second SIGINT would end Chrome hard. */
+async function askToQuit(pid: number, exited: Promise<void>, ms: number) {
   if (process.platform !== "darwin") { try { process.kill(pid, "SIGINT"); } catch { /* ended already */ } return; }
-  const p = Bun.spawn(["/usr/bin/osascript", "-l", "JavaScript", "-e", `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}).terminate`], { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5000 });
-  await p.exited;
+  let gone = false; void exited.then(() => { gone = true; });
+  for (const end = Date.now() + ms; !gone && Date.now() < end;) {
+    const p = Bun.spawn(["/usr/bin/osascript", "-l", "JavaScript", "-e", `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}).terminate`], { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5000 });
+    await p.exited;
+    await Promise.race([exited, Bun.sleep(1000)]);
+  }
 }
 
 /** Chrome keeps the tabs of its last windows in the folders of the profile that start with this (Sessions, Sessions_Encrypted). The
@@ -109,7 +122,7 @@ export const chromeLauncher: Launcher = {
       const gone = () => p.exitCode !== null || p.signalCode !== null;
       if (gone()) return;
       if (cdp) await Promise.race([cdp.send("Browser.close").catch(() => {}), Bun.sleep(QUIT_MS)]);
-      else await askToQuit(pid);
+      else void askToQuit(pid, exited, QUIT_MS);
       if (await Promise.race([exited.then(() => true), Bun.sleep(QUIT_MS).then(() => false)])) return;
       logEvent("warn", "browser did not quit in time, ended hard", { pid }); // the last resort; it can lose the newest cookies
       try { process.kill(pid, "SIGKILL"); } catch { /* ended meanwhile */ }

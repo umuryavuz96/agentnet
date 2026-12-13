@@ -1,7 +1,7 @@
 // AGENT-1113 job 1 with a real Chrome and a made-up site (shop.test, on a local port): the sign-in stays after sleep, after a restart of
 // agentnet and after a crash of agentnet; no open port; the folder stays 0700; Chrome ends by its process id. Skipped with no Chrome, and on
 // Linux with no screen: this Chrome has a window, and it ends at once there.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -193,7 +193,30 @@ test.skipIf(!chrome)("a Chrome with no control line (the sign-in window of job 3
   started.push(r.pid);
   expect(r.cdp).toBeNull();
   await Bun.sleep(1500); // the window is up
-  const t = Date.now(); await r.quit();
+  const kills = spyOn(process, "kill");
+  try { await r.quit(); expect(kills.mock.calls.filter((c) => c[0] === r.pid && c[1] === "SIGKILL")).toEqual([]); } finally { kills.mockRestore(); } // no hard end
   expect(alive(r.pid)).toBe(false);
-  expect(Date.now() - t).toBeLessThan(9000); // the quit request worked: the hard end comes only after 10 s
-}, 30_000);
+}, 60_000);
+
+test.skipIf(!chrome)("a start waits until an old Chrome on the folder is gone, also when it ends late on a busy computer", async () => {
+  if (!s.getBrowser("late")) s.addBrowser({ name: "late" });
+  // An old Chrome whose agentnet ended ends itself, but on a busy computer it took 10.3 s (6 of 6 tries at load 140). SIGSTOP stands in
+  // for that: it holds the folder for 7 s, then quits. A new Chrome started meanwhile hands its start to the old one and ends at once.
+  const old = await chromeLauncher.start({ profile: s.profileDir("late"), control: true, args: [] }); started.push(old.pid);
+  process.kill(old.pid, "SIGSTOP");
+  setTimeout(() => { process.kill(old.pid, "SIGCONT"); void old.quit(); }, 7000);
+  const r = await chromeLauncher.start({ profile: s.profileDir("late"), control: true, args: [] }); started.push(r.pid);
+  expect(alive(old.pid)).toBe(false);
+  expect(await r.cdp!.send("Browser.getVersion")).toHaveProperty("product");
+  await r.quit();
+}, 60_000);
+
+test.skipIf(!chrome)("a window that quits right after its start quits by the request, with no hard end", async () => {
+  if (!s.getBrowser("quick")) s.addBrowser({ name: "quick" });
+  // The quit request reaches a Chrome only once macOS knows it as an app: one sent at the start was lost (4 of 4 tries).
+  const r = await chromeLauncher.start({ profile: s.profileDir("quick"), control: false, args: [`http://127.0.0.1:${w.port}/plain`] });
+  started.push(r.pid);
+  const kills = spyOn(process, "kill");
+  try { await r.quit(); expect(kills.mock.calls.filter((c) => c[0] === r.pid && c[1] === "SIGKILL")).toEqual([]); } finally { kills.mockRestore(); } // no hard end
+  expect(alive(r.pid)).toBe(false);
+}, 60_000);

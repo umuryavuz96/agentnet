@@ -13,7 +13,7 @@ import { connect, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { logEvent } from "../../core/logger";
-import { CONTROL_SWITCHES, pipeCdp, SAVED_TABS } from "./chrome";
+import { CONTROL_SWITCHES, pipeCdp, QUIT_MS, SAVED_TABS } from "./chrome";
 import { kindLauncher, sleepIdle } from "./holder";
 import { browsersDir, getBrowser, QUIET } from "./store";
 import { BrowserError, type Launched, type Launcher, type Screen } from "./types";
@@ -21,7 +21,7 @@ import { keyParams, type OwnerEvent } from "./watch";
 import { openWayOut } from "./wayout";
 
 const DIR = join(import.meta.dir, "box");
-const QUIT_MS = 10_000, CHECK_MS = 10_000;
+const CHECK_MS = 10_000; // QUIT_MS: the same time as for a Chrome on this computer (chrome.ts)
 const cfg: { docker: string; memory: string; freeMb: (() => Promise<number>) | null } = { docker: process.env.AGENTNET_DOCKER || "docker", memory: "700m", freeMb: null };
 /** Tests: another container program (one that is missing stands for a computer with no container service), another memory limit,
  *  another reading of the free memory (null: the container machine's own). */
