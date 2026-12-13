@@ -8,7 +8,11 @@ import { logEvent } from "../../core/logger";
 import { agentByToken } from "../routes";
 import { accessToken } from "./oauth";
 import { getConnection, readSecret, serviceFor, updateConnection } from "./store";
+import type { KeyUse } from "../catalog/types";
 import { ConnectionError, type Connection, type Grant, type Grants, type Tool } from "./types";
+
+/** How a key goes to a service whose entry names no header: the one `reach` and the key check share. */
+const BEARER: KeyUse = { header: "Authorization", prefix: "Bearer " };
 
 type Msg = Record<string, unknown> & { params?: Record<string, unknown>; result?: Record<string, unknown> };
 const isObj = (x: unknown): x is Msg => !!x && typeof x === "object" && !Array.isArray(x);
@@ -36,7 +40,7 @@ async function reach(name: string, token: typeof accessToken, init: { method: st
     throw silent(name);
   }
   if (service.auth === "key") { // the owner's API key, in the header that the list names; never a redirect, so it goes to this address only
-    const k = readSecret(name).apiKey, use = service.key ?? { header: "Authorization", prefix: "Bearer " };
+    const k = readSecret(name).apiKey, use = service.key ?? BEARER;
     if (!k) throw signedOut(name);
     const r = await fetch(url, { ...init, headers: { ...init.headers, [use.header.toLowerCase()]: use.prefix + k }, redirect: "manual", timeout: false } as RequestInit).catch(() => { throw silent(name); });
     if (r.status !== 401 && r.status !== 403 && (r.status < 300 || r.status > 399)) return r;
@@ -166,11 +170,19 @@ export function gatewayRoute(app: Hono<Env>, grants: Grants, token = accessToken
   });
 }
 
-/** The service answers `initialize` and `tools/list` with no key at all: then a good tool list says nothing of the key. A network fault
- *  or any refusal answers false. Never sends a key. */
-export async function answersWithoutKey(url: string | null | undefined): Promise<boolean> {
+/** The service lists its tools to a caller with no key, or with a made-up key of the same form (the same header and prefix,
+ *  random letters): then a good tool list says nothing of the owner's key, and the key is unproven until a call works. A network
+ *  fault or a refusal of both answers false. Never sends the owner's key. */
+export async function takesAnyKey(url: string | null | undefined, key: KeyUse = BEARER): Promise<boolean> {
   if (!url) return false;
-  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" }, signal = AbortSignal.timeout(10_000);
+  if (await listsTools(url, {})) return true;
+  const made = [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return listsTools(url, { [key.header]: key.prefix + made });
+}
+
+/** `initialize` and `tools/list` with these headers only, and the answer holds a tool list. */
+async function listsTools(url: string, extra: Record<string, string>): Promise<boolean> {
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", ...extra }, signal = AbortSignal.timeout(10_000);
   const send = (body: unknown) => fetch(url, { method: "POST", headers, body: JSON.stringify(body), redirect: "manual", signal });
   try {
     const hi = await send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "agentnet", version: VERSION } } });

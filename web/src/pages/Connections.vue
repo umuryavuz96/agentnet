@@ -8,6 +8,7 @@ import Logo from "../next/chat/Logos/Logo.vue";
 import ConnectSheet from "../next/pagekit/ConnectSheet.vue";
 import ConnectFlow from "../next/pagekit/ConnectFlow.vue";
 import WhoSheet, { type WhoTarget } from "../next/pagekit/WhoSheet.vue";
+import ChipLine from "../next/pagekit/ChipLine.vue";
 import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
 import { accountsOf, browserStatusOf, connectionFor, rowSignIns, isThisComputer, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
@@ -232,7 +233,7 @@ async function remove() {
                     <b>{{ a.label }}<span v-if="a.account" class="acc"> · {{ a.account }}</span></b>
                     <span v-if="a.purpose" class="s">{{ a.purpose }}</span>
                     <span class="used">
-                      <span v-for="c in chipsOf(a)" :key="c.type" class="chip" :title="[c.tools && 'tools', c.browser && 'browser'].filter(Boolean).join(' and ')">{{ c.text }}<Icon v-if="c.tools" name="wrench" :size="11" /><Icon v-if="c.browser" name="globe" :size="11" /></span>
+                      <ChipLine v-if="chipsOf(a).length" :items="chipsOf(a).map((c) => ({ key: c.type, text: c.text, tools: c.tools, browser: c.browser, title: [c.tools && 'tools', c.browser && 'browser'].filter(Boolean).join(' and ') }))" />
                       <span v-if="!chipsOf(a).length" class="s">No agent yet</span>
                       <button v-if="whoQuery(a)" type="button" class="lnk" :disabled="removing === a.key" :aria-label="`Choose who uses ${a.label}${a.account ? ` ${a.account}` : ''}`" @click="choosing = accountTarget(a)"><Icon :name="chipsOf(a).length ? 'users' : 'user-plus'" :size="13" />{{ chipsOf(a).length ? "Change" : "Choose agents" }}</button>
                     </span>
@@ -280,7 +281,7 @@ async function remove() {
                   </div>
                 </div>
                 <div class="used">
-                  <span v-for="ty in p.types" :key="ty" class="chip">{{ ty }}</span>
+                  <ChipLine v-if="p.types.length" :items="p.types.map((ty) => ({ key: ty, text: ty }))" />
                   <span v-if="!p.types.length" class="s">No agent yet</span>
                 </div>
                 <div class="do"><button type="button" class="sx-b" :aria-label="`Choose the agents that run ${p.label}`" @click="choosing = programTarget(p)"><Icon :name="p.types.length ? 'users' : 'user-plus'" :size="14" />{{ p.types.length ? "Change" : "Choose agents" }}</button></div>
@@ -353,7 +354,9 @@ a.sd:hover{text-decoration:underline}
 .lnk{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:0;border:0;background:none;color:var(--an-sel);font:var(--an-font-sx-v);cursor:pointer;white-space:nowrap}
 .lnk:hover{text-decoration:underline}
 .lnk:disabled{opacity:.5;pointer-events:none}
-.used{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+/* one line: ChipLine shrinks to the room and shows "+N"; the link beside it stays whole */
+.used{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-width:0}
+.used .lnk,.used > .s{flex:none}
 .used .chip{display:inline-flex;align-items:center;gap:5px}
 .do{display:flex;justify-content:flex-end;gap:8px}
 .ic{width:36px;padding:0;justify-content:center}
