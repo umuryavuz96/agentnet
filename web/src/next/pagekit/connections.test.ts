@@ -102,8 +102,8 @@ test("the first account of a service in a shared browser other than main is one 
   expect(browserStatusOf(rows[0]!, () => "")).toMatchObject({ note: "In agentnet's browser." });
 });
 
-test("where to sign in: on agentnet's computer the window is first, on another computer the page is first", () => {
-  expect(whereItems(true, "studio")).toEqual([["window", "In a window on this computer"], ["box", "In this page"]]);
+test("where to sign in: in this page is first on every computer", () => {
+  expect(whereItems(true, "studio")).toEqual([["box", "In this page"], ["window", "In a window on this computer"]]);
   expect(whereItems(false, "studio")).toEqual([["box", "In this page"], ["window", "In a window on studio"]]);
 });
 

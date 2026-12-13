@@ -80,10 +80,9 @@ export function browserForKind(kind: Kind, service: string, browsers: readonly B
   for (let n = 2; browsers.some((x) => x.name === name); n++) name = `${base}-${n}`;
   return { name, add: kind };
 }
-/** The two ways to sign in, the likely one first: the window on agentnet's own computer, the page on any other. */
+/** The two ways to sign in. In this page is the default on every computer (the owner's word); the window on agentnet's computer is second. */
 export function whereItems(here: boolean, computer: string): (readonly [Kind, string])[] {
-  const page = ["box", "In this page"] as const, win = ["window", here ? "In a window on this computer" : `In a window on ${computer}`] as const;
-  return here ? [win, page] : [page, win];
+  return [["box", "In this page"], ["window", here ? "In a window on this computer" : `In a window on ${computer}`]];
 }
 /** Said at the choice of the page while no browser is a box yet (docs/api.md "The download"). */
 export const DOWNLOAD = "The first browser in a box makes its image once: Google Chrome for Linux, about 150 MB, from dl.google.com.";

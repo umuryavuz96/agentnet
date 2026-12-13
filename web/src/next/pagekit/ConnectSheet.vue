@@ -34,9 +34,9 @@ const client = reactive({ id: "", secret: "" }), page = ref(""), returnTo = ref(
 const body = ref<HTMLElement | null>(null), pickBtn = ref<HTMLElement | null>(null), picking = ref(false);
 /** The window step: which browser and service, a typed site, whether the service was signed in before this try, and a box browser. */
 const win = reactive({ browser: "", service: "", typed: false, kept: false, box: false });
-/** Where a new browser signs in: a window on agentnet's computer or the page (a box). The likely one first: the page on another computer. */
+/** Where a new browser signs in: a window on agentnet's computer or the page (a box), which is the default. */
 const here = isThisComputer(location.hostname);
-const where = ref<Kind>("window");
+const where = ref<Kind>("box");
 const computerName = computed(() => Object.values(conn.signIns)[0]?.computer ?? "agentnet's computer");
 const wheres = computed(() => whereItems(here, computerName.value));
 const anyBox = computed(() => conn.browsers.some((b) => b.kind === "box"));
@@ -86,7 +86,7 @@ watch(() => props.open, async (open) => {
   if (!open) return;
   busy.value = false; err.value = ""; address.value = ""; page.value = ""; rights.value = "read"; site.value = ""; account.value = ""; purpose.value = "";
   Object.assign(win, { browser: "", service: "", typed: false, kept: false, box: false });
-  where.value = conn.box.ready && !here ? "box" : "window";
+  where.value = "box";
   const i = props.intent ?? { kind: "new" };
   if (i.kind === "tools") { name.value = i.name; step.value = "start"; return void start(); }
   if (i.kind === "browser") { picked.value = i.service; step.value = "start"; return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service }); }
@@ -230,7 +230,7 @@ const copy = () => navigator.clipboard.writeText(returnTo.value).then(() => { co
           <div v-if="other" class="f">
             <label for="cn-site">Its web address</label>
             <input id="cn-site" v-model="site" class="an-k-field" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="shop.example" aria-describedby="cn-site-hint" />
-            <p id="cn-site-hint">agentnet opens this address in a window. Sign in there as you always do.</p>
+            <p id="cn-site-hint">agentnet opens this address. Sign in there as you always do.</p>
           </div>
           <div v-if="next" class="two-f">
             <div class="f"><label for="cn-account">Name of this account</label><input id="cn-account" v-model="account" class="an-k-field" :data-first="intent?.kind === 'another' ? '' : undefined" type="text" maxlength="40" autocomplete="off" placeholder="Work" /></div>
