@@ -126,7 +126,7 @@ describe("1164.3 a direct builder spawn keeps its reason", () => {
     const r = await call("root", "/spawn", { name: "backend-d1", job: "fix one route", goal: "the route answers 200", goal_id: `G${plain}`, project: free });
     expect(r.status).toBe(201);
     const j = await r.json() as { spawn_reason: string };
-    expect(j.spawn_reason).toContain("case 1");
+    expect(j.spawn_reason).toEndWith("has no lead running");
     expect(rowOf("backend-d1")?.spawn_reason).toBe(j.spawn_reason);
     const gs = await (await call("root", "/agents/backend-d1?compact=1")).json() as { agent: { spawn_reason: string } };
     expect(gs.agent.spawn_reason).toBe(j.spawn_reason);
@@ -135,10 +135,10 @@ describe("1164.3 a direct builder spawn keeps its reason", () => {
     const home = Object.values(snapshot().agents).find((x) => x.name === "backend-d1") as { spawn_reason?: string };
     expect(home.spawn_reason).toBe(j.spawn_reason);
   });
-  test("warn mode case 0 keeps the advice as its reason", async () => {
+  test("warn mode case 0 says in plain words that the lead was passed", async () => {
     const r = await call("root", "/spawn", { name: "backend-d2", job: "add an api route", goal: "the route answers 200", goal_id: `G${work}`, project: led });
     expect(r.status).toBe(201);
-    expect(String(rowOf("backend-d2")?.spawn_reason)).toContain("assign G");
+    expect(String(rowOf("backend-d2")?.spawn_reason)).toStartWith("Started past the lead ");
   });
 });
 
