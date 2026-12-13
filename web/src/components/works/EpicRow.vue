@@ -10,7 +10,7 @@ import AgentRef from "../../next/pagekit/AgentRef.vue";
 import { lastWord, workKey, type WorkView } from "../../works/view";
 import { toolOf } from "../../works/tool";
 import { works } from "../../works/store";
-import type { GoalRow, ListRow } from "../../works/goals";
+import { costLabel, type GoalRow, type ListRow } from "../../works/goals";
 
 const props = defineProps<{ r: ListRow; agents: readonly string[]; open: boolean | null; cur?: boolean }>();
 defineEmits<{ pick: []; fold: [] }>();
@@ -34,6 +34,7 @@ const logo = (x: WorkView) => toolOf(works.byId[x.id] ?? null) ?? undefined;
     <template v-for="a in agents.slice(0, SHOWN)" :key="a"><AgentRef :name="a" /><span v-if="a === lead" class="wk-un">lead</span></template>
     <span v-if="agents.length > SHOWN">+{{ agents.length - SHOWN }}</span>
     <span>{{ state }}</span>
+    <span v-if="costLabel(g.cost_total_usd)" class="wk-un wk-cost" title="Summed job cost (USD): this epic and its tickets">{{ costLabel(g.cost_total_usd) }}</span>
     <Chip v-if="w && workKey(w)" tone="ref" :logo="logo(w)" :text="workKey(w)!" />
     <template #n><template v-if="q"><i class="wk-dot" />{{ q }}</template></template>
     <template #p><Ring :value="pct" />{{ g.leaves.done }}/{{ g.leaves.total }}</template>
