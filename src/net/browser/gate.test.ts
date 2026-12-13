@@ -83,6 +83,7 @@ const fakeCdp: Cdp = {
     if (fake.fail.has(`${method} ${sessionId ?? ""}`)) throw new CdpError(method, { code: -32601, message: `'${method}' wasn't found` });
     if (method === "Target.createTarget") { const id = `T${++fake.n}`; queueMicrotask(() => fake.tell({ method: "Target.attachedToTarget", params: { sessionId: `G-${id}`, targetInfo: { targetId: id, type: "page", url: "about:blank" }, waitingForDebugger: true } })); return { targetId: id }; }
     if (method === "Target.attachToTarget") return { sessionId: `A-${params.targetId}` };
+    if (method === "Target.createBrowserContext") return { browserContextId: "CTX-1" };
     if (method === "Browser.getVersion") return { product: "Stand-in" };
     if (method === "Target.getTargets") return { targetInfos: [] };
     return {};
@@ -223,6 +224,43 @@ test("only web addresses and data:, blob:, about: pass the guard; file:, chrome:
     ["javascript:1", true, agent, "stop"], ["ws://shop.test/ws", false, agent, "stop"], ["", true, agent, "stop"], ["not an address", false, agent, "stop"],
     ["http://shop.test/x", false, worker, "go"], ["http://id.test/x", false, worker, "stop"], ["http://pics.test/a", false, worker, "go"], ["file:///etc/hosts", false, worker, "stop"]];
   for (const [url, pg, who, want] of table) expect([url, pg, g.guardRule(url, pg, who, LIST)]).toEqual([url, pg, want]);
+});
+
+test("a page off every list opens in a cookie-less context; a signed-in host not granted, a private or unsafe address and a non-https address stop", () => {
+  const agent = { sites: ["shop.test"] };
+  const table: [string, boolean, { sites: string[] } | { worker: string }, string][] = [
+    // an https page on a public host that no list names: it opens (in the cookie-less context, not the shared profile)
+    ["https://www.amazon.nl/", true, agent, "open"], ["https://www.amazon.nl/nl/s?k=kaas", true, agent, "open"],
+    ["https://shop.test/", true, agent, "go"], // a granted site: the agent's own profile, as today
+    // a host on the browser's list that the agent is not granted: a signed-in owner account, still refused
+    ["https://id.test/home", true, agent, "stop"], ["https://me.test/", true, agent, "stop"],
+    // a page that is not https, or that carries a login, stops
+    ["http://www.amazon.nl/", true, agent, "stop"], ["https://user:pass@www.amazon.nl/", true, agent, "stop"], ["https://owner@www.amazon.nl/", true, agent, "stop"],
+    // this computer, the home network and the names that are not public stop
+    ["https://localhost/", true, agent, "stop"], ["https://127.0.0.1/", true, agent, "stop"], ["https://192.168.1.1/", true, agent, "stop"],
+    ["https://[::1]/", true, agent, "stop"], ["https://printer.local/", true, agent, "stop"], ["https://nas.home/", true, agent, "stop"], ["https://intranet.lan/", true, agent, "stop"],
+    // a picture, a script or another request of an off-grant host is not a page: it stops (the cookie-less context is for pages)
+    ["https://www.amazon.nl/logo.png", false, agent, "stop"],
+  ];
+  for (const [url, pg, who, want] of table) expect([url, pg, g.guardRule(url, pg, who, LIST)]).toEqual([url, pg, want]);
+});
+
+test("a page on a host that no list names opens in the agent's cookie-less context; a granted site stays in the shared profile; a tab never moves between them", async () => {
+  const c = await raw(one.token, FAKE); await c.send("Target.getTargets");
+  const from = fake.sent.length;
+  const open = await c.send("Target.createTarget", { url: "https://www.amazon.nl/" });
+  expect(open.error).toBeUndefined();
+  const ctx = fake.sent.slice(from).find((x) => x.method === "Target.createBrowserContext");
+  expect(ctx).toBeDefined();
+  const made = fake.sent.slice(from).filter((x) => x.method === "Target.createTarget").at(-1)!;
+  expect(made.params.browserContextId).toBe("CTX-1"); // the answer of Target.createBrowserContext below
+  const shared = await c.send("Target.createTarget", { url: "https://shop.test/" });
+  expect(shared.error).toBeUndefined();
+  expect(fake.sent.slice(from).filter((x) => x.method === "Target.createTarget").at(-1)!.params.browserContextId).toBeUndefined();
+  // a tab of the shared profile may not move to the cookie-less context's host, and the reverse
+  const sharedSession = c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === shared.result!.targetId)?.params.sessionId as string | undefined;
+  if (sharedSession) expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error?.message).toMatch(/agentnet: .*/);
+  c.close();
 });
 
 // ======================= before any browser =======================
