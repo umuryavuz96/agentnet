@@ -12,6 +12,7 @@ import { logEvent } from "../core/logger";
 import { outOfBundle } from "../core/pluginDir";
 import { clearActivity } from "./activity";
 import { startFromDef } from "./agentStart";
+import { channelWanted, keepChannel, rowChannel, withChannelArgv } from "./channelFile";
 import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
@@ -131,7 +132,8 @@ export async function stopSession(session: string, pid: number, d: AgentDeps): P
 
 /** Wait for an old poller of the agent's channel to end. Answers why the channel is still taken, or null: free, or no channel. */
 export async function channelTaken(name: string, d: AgentDeps): Promise<string | null> {
-  const c = channelOf(byName(name)?.channel); if (!c) return null;
+  const a = byName(name), w = channelWanted(a, true); if (w.problem) return w.problem; // the file of an agent may name another channel than the row (channelFile.ts)
+  const c = w.next ? channelOf(JSON.stringify(w.next)) : channelOf(a?.channel); if (!c) return null;
   for (const until = d.now() + CHANNEL_MS; ; await d.sleep(POLL_MS)) {
     const held = holderOf(c.state); if (!held) return null;
     if (d.now() >= until) return `A live process uses ${c.state} (${held.file}: pid ${held.pid}). Two pollers on one bot lose messages, so ${name} was not started.`;
@@ -155,13 +157,16 @@ export async function startSession(o: { id: string; name: string; session: strin
     return end(detail);
   };
   try {
-    const channel = channelOf(byName(name)?.channel), taken = await channelTaken(name, d); if (taken) return lost(taken);
+    const row = byName(name), channel = channelOf(row?.channel), taken = await channelTaken(name, d); if (taken) return lost(taken);
+    const next = channelWanted(row).next, was = rowChannel(row?.channel); // the channel the agent's file names now (channelFile.ts)
     const dir = join(ROOT, "run", "restart"), script = join(dir, `${name}-${d.now()}.sh`);
     mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
-    const built = startFromDef(byName(name), o.launch), launch = built?.launch ?? o.launch; // an agent with a setup of its own: its folder is made again (agentStart.ts)
+    const from = next ? { ...o.launch, argv: withChannelArgv(o.launch.argv, was, next) } : o.launch;
+    const built = startFromDef(next ? { ...row!, channel: JSON.stringify(next) } : row, from), launch = built?.launch ?? from;
+    if (next) keepChannel(id, was, next); // after the start was made: a refusal above leaves the old record // an agent with a setup of its own: its folder is made again (agentStart.ts)
     if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
-    const was = channel && !built ? withChannelEnv(channel, launch.env) : launch.env;
-    const env = was.AGENTNET_MOD ? { ...was, AGENTNET_MOD: outOfBundle(was.AGENTNET_MOD) } : was; // the manual is read from there
+    const had = channel && !built && !next ? withChannelEnv(channel, launch.env) : launch.env;
+    const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
     writeFileSync(script, startScript(withStatusLine(resumeArgv(launch.argv, o.conversation, o.model, o.prompt, get(id)?.effort), claudeConfigDir(env)), env), { mode: 0o600 });
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
@@ -206,6 +211,7 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
   if (!t.ok) return t;
   const { id, pid, session, tokenFile, conversation, launch } = t;
   if (t.snap.turn && !force) return no("working", inTurn(name));
+  const wanted = channelWanted(byName(name), true); if (wanted.problem) return no("channel-held", `${wanted.problem} Nothing was stopped.`);
 
   holdAgent(id, pid);
   logEvent("info", "agentnet: agent restart asked", { by, agent: name, session, pid, conversation });
