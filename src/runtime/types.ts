@@ -24,6 +24,8 @@ export interface ModelInfo { match: string; in: number; out: number; cacheRead?:
 export interface Caps {
   resume: boolean; interrupt: boolean; screen: boolean; permissions: boolean; mcp: boolean; plugin: boolean;
   channels: boolean; sleep: boolean; ownDir: boolean; transcript: boolean; accountWindows: boolean;
+  /** The agent runs a process of its own (a pid, a launch spec). False: a loop inside the server, started and stopped through the adapter alone. */
+  process: boolean;
 }
 
 /** An agent's running session as the adapter knows it. */
