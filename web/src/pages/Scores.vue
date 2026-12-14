@@ -7,6 +7,7 @@ import Icon from "../ui/Icon.vue";
 import MetricsTrend from "../components/MetricsTrend.vue";
 import Seg from "../next/ui/Seg.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
+import { modelText } from "../next/agents/agent";
 import { band } from "../next/pagekit/scores";
 import { vMore } from "../next/pagekit/more";
 import { DISCIPLINE_CHECKS as CHK, scores, useScores, type GroupScoreRow } from "../net";
@@ -16,7 +17,7 @@ const stop = useScores();
 onBeforeUnmount(stop);
 const d = computed(() => scores.data);
 const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const short = (m: string | null) => (m ? m.replace(/^claude-/, "").replace(/-(\d)-(\d)$/, " $1.$2").replace(/-/g, " ") : "–");
+const short = (m: string | null) => modelText(m) || "–";
 
 const byModel = computed(() => (d.value?.byModel ?? []).filter((m) => m.score != null).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)));
 const FALLBACK = "Grade next to cost: is the dearer model worth it?";

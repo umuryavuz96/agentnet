@@ -7,7 +7,7 @@ import { api, toast } from "../../ui/api";
 import { shell } from "../shell/state";
 import { openChatWindow } from "../chat/windows";
 import type { MenuItem } from "../ui/menu";
-import { isGone, runsNow, startWord } from "./agent";
+import { can, isGone, runsNow, startWord } from "./agent";
 import { rowOf } from "../chat/view";
 import { marked, type ChildLink } from "./children";
 import { panelOf } from "../chat/questions";
@@ -104,8 +104,10 @@ export function agentMenu(a: AgentRow): MenuItem[] {
     { label: "Open Chat in New Window", icon: "app-window", run: () => openChatWindow(a.name) },
     { label: "Open Chat Here", icon: "panel-right", run: () => chatBeside(a.name) },
     { label: "Show Details", icon: "info", keys: "⌥⌘I", run: () => showDetails(a) },
-    { label: "Open Terminal Window", icon: "square-terminal", sep: true, disabled: isGone(a), run: () => void openTerminal(a.name) },
-    { label: "Close Terminal Window", icon: "x", disabled: isGone(a), run: () => void closeTerminal(a.name) },
+    ...(can(a, "screen") ? <MenuItem[]>[
+      { label: "Open Terminal Window", icon: "square-terminal", sep: true, disabled: isGone(a), run: () => void openTerminal(a.name) },
+      { label: "Close Terminal Window", icon: "x", disabled: isGone(a), run: () => void closeTerminal(a.name) },
+    ] : []),
     ...restartItems(a),
   ];
 }

@@ -3,12 +3,13 @@
 // requests. Figures come from the usage feed's `models` block (src/net/usage.ts); nothing here prices or estimates.
 import type { ModelUse, ModelWindow } from "../../net";
 import { modelName } from "../../crewTree";
+import { catalogFamilies, familySlot, modelInfoOf } from "../agents/agent";
 import { tokensText, usd } from "./usage";
 
 export type Measure = "cost" | "tokens" | "requests";
 export const MEASURES: readonly (readonly [Measure, string])[] = [["cost", "Cost"], ["tokens", "Tokens"], ["requests", "Requests"]];
-/** Family order of the bars and each family's hue (CSS --bd-<family><step>); a model of another family is grey. */
-export const FAMILIES = ["opus", "fable", "sonnet", "haiku"] as const;
+/** The bars run in the order of the adapter's hue slots (catalogFamilies, from the usage feed `catalog`); slot n has the hue class `m<n>`
+ *  (ModelBreakdown.vue). A model whose family has no slot is grey. */
 /** At most this many columns; past it, the smallest models fold into one "N more" bar. */
 export const MAX_COLS = 6;
 
@@ -17,8 +18,8 @@ export interface Col { key: string; label: string; title: string; hue: string; o
 export interface Breakdown { total: number; cols: Col[]; parts: string[]; axis: number[] }
 
 const nameOf = (m: string) => modelName(m)?.text ?? "–";
-const famOf = (m: string) => FAMILIES.find((f) => m.toLowerCase().includes(f)) ?? null;
-/** "claude-opus-5-5" -> [5, 5]: a newer version sorts first in its family. */
+const famOf = (m: string) => { const f = modelInfoOf(m)?.family; return f && familySlot(f) !== null ? f : null; };
+/** An id with two version numbers ("…-5-5") gives [5, 5]: a newer version sorts first in its family. */
 const ver = (m: string) => (/(\d+)-(\d+)(?:-\d{8})?$/.exec(m) ?? /(\d+)(?:-\d{8})?$/.exec(m))?.slice(1).map(Number) ?? [0];
 const newer = (a: string, b: string) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0); return a.localeCompare(b); };
 /** Input, output and cache written: the tokens rule here and in Who used it. Cache reads are re-reads of the same context. */
@@ -54,7 +55,7 @@ export function niceTop(max: number): number {
 /** The bars of a window in a measure. A model with no figure in the measure is not shown; a model with no price has no cost. */
 export function breakdown(w: ModelWindow | null | undefined, measure: Measure): Breakdown {
   const models = (w?.models ?? []).filter((m) => (measure === "cost" ? m.cost != null : true) && tokensOf(m) + m.turns > 0);
-  models.sort((a, b) => { const fa = famOf(a.model), fb = famOf(b.model), ia = fa ? FAMILIES.indexOf(fa) : 99, ib = fb ? FAMILIES.indexOf(fb) : 99; return ia - ib || newer(a.model, b.model); });
+  models.sort((a, b) => { const fam = catalogFamilies(), fa = famOf(a.model), fb = famOf(b.model), ia = fa ? fam.indexOf(fa) : 99, ib = fb ? fam.indexOf(fb) : 99; return ia - ib || newer(a.model, b.model); });
   // Which ones fold does not depend on the measure, so switching keeps the columns.
   const keep = new Set(models.length > MAX_COLS ? [...models].sort((a, b) => tokensOf(b) - tokensOf(a) || b.turns - a.turns).slice(0, MAX_COLS - 1).map((m) => m.model) : models.map((m) => m.model));
   const newest = new Map<string, string>();
@@ -62,7 +63,7 @@ export function breakdown(w: ModelWindow | null | undefined, measure: Measure): 
   const cols: Col[] = models.filter((m) => keep.has(m.model)).map((m) => {
     const f = famOf(m.model), parts = partsOf(m, measure);
     const label = nameOf(m.model);
-    return { key: m.model, label, title: label, hue: f ?? "more", old: !!f && newest.get(f) !== m.model, fold: null, parts, value: 0, share: 0, models: [m] };
+    return { key: m.model, label, title: label, hue: f ? `m${familySlot(f)}` : "more", old: !!f && newest.get(f) !== m.model, fold: null, parts, value: 0, share: 0, models: [m] };
   });
   const rest = models.filter((m) => !keep.has(m.model));
   if (rest.length) {

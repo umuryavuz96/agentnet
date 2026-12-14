@@ -11,7 +11,9 @@ import Icon from "../ui/Icon.vue";
 import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, saysAll, tokenFocus, tokenSaved, type Need } from "../needs";
 import { useTokenSave } from "../tokenSave";
 import { director, openTerminal } from "../next/agents/actions";
-import { startWord } from "../next/agents/agent";
+import { can, startWord } from "../next/agents/agent";
+import { net } from "../net";
+import { rowOf } from "../next/chat/view";
 import { toHash } from "../router";
 import { api, toast } from "../ui/api";
 import { conn } from "../next/pagekit/connectionsStore";
@@ -76,7 +78,7 @@ onMounted(focusField);
       <button type="button" class="nb second" :disabled="!!answering" @click.stop="answer('no')">No</button>
     </div>
     <div v-else-if="need.button && (!saved || live)" class="nbs">
-      <button v-if="need.button === 'open-terminal' || (need.button === 'connect' && !connects)" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
+      <button v-if="(need.button === 'open-terminal' || (need.button === 'connect' && !connects)) && can(rowOf(net.agents, agent), 'screen')" type="button" class="nb first" @click.stop="openTerminal(agent)">Open terminal</button>
       <button v-else-if="connects && !saved" type="button" class="nb first" @click.stop="askConnect(agent, need)">{{ connectText(need) }}</button>
       <button v-else-if="need.button === 'open-connections'" type="button" class="nb first" @click.stop="toConnections">Open Connections</button>
       <button v-else-if="saved" type="button" class="nb first" @click.stop="director.askRestart = agent">{{ word }} {{ agent }}…</button>

@@ -1,5 +1,6 @@
 // The Reviews page's pure parts: ages, tabs, which review opens next, the hold's countdown, the model's short name and the
 // diff line split around the span the agent marked. Types come from the server file, so page and service never disagree.
+import { family, familySlot, modelText } from "../next/agents/agent";
 import type { ReviewCard, ReviewQueue } from "../../../src/net/works/reviews";
 
 export type { ReviewCard, ReviewQueue, ReviewDetail, ReviewState, Decided } from "../../../src/net/works/reviews";
@@ -50,12 +51,11 @@ export function holdView(h: { until: number; ms: number }, now: number): { secs:
   return { secs: Math.ceil(left / 1000), frac: h.ms > 0 ? Math.min(1, left / h.ms) : 0 };
 }
 
-/** "claude-opus-5-5" -> "opus 5.5"; an id with no known family is shown as it is. */
-export function modelLabel(id: string | null): string {
-  const m = /(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?/.exec(id ?? "");
-  return m ? `${m[1]} ${m[2]}${m[3] ? "." + m[3] : ""}` : id ?? "";
-}
-export const modelFamily = (id: string | null) => /(opus|sonnet|haiku|fable)/.exec(id ?? "")?.[1] ?? "other";
+/** An id is shown as its short label; an id with no known family is shown as it is. */
+export const modelLabel = (id: string | null): string => (id ? modelText(id) : "");
+export const modelFamily = (id: string | null) => (id ? family(id) : "other");
+/** The hue slot of the model's family (the usage chart's order), "" for none: the dot stays grey. */
+export const modelSlot = (id: string | null): string => { const n = id ? familySlot(family(id)) : null; return n === null ? "" : String(n); };
 
 /** One diff line split around the marked span: [before, span, after]; no span when the mark does not occur. */
 export function splitMark(text: string, mark: string | undefined): [string, string, string] | null {

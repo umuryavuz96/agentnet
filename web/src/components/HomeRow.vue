@@ -22,7 +22,7 @@ import { costText, marksOf, runText } from "../cardParts";
 import { needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
-import { runsNow } from "../next/agents/agent";
+import { can, runsNow } from "../next/agents/agent";
 import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 
@@ -120,10 +120,10 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span class="hr-goal" :title="goalTip || undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span><span v-fit="{ text: goalShown[0]!.title, on: true, room: 'max' }" class="hr-gt" /><span v-if="goalShown.length > 1" class="num">+{{ goalShown.length - 1 }}</span></template></span>
       <span :class="['hr-ln', { bad: line.bad }]" :title="detailed && !line.bad ? undefined : lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span><span v-fit="{ text: line.text, on: !detailed }" class="hr-tx" /></span>
       <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
-          <button type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
+          <button v-if="can(row, 'resume')" type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
         </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
-      <span class="hr-md"><ModelLabel v-if="row?.model" :model="row.model" /></span>
+      <span class="hr-md"><ModelLabel v-if="row?.model" :model="row.model" :info="row.modelInfo" /></span>
       <span class="hr-t num" :title="since != null ? `Running for ${runText(since)}` : undefined">{{ since != null ? short(since) : "" }}</span>
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>
       <span v-else class="hr-det" aria-hidden="true" />
@@ -155,12 +155,12 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span v-else-if="hadRoot && folder" class="hr-r do" :title="last?.dir ?? undefined"><span class="num">{{ folder }}</span></span>
       <span class="hr-r acts" @click.stop @keydown.stop>
         <template v-if="offer">
-          <button type="button" class="hr-btn first" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="13" /></template></button>
+          <button v-if="can(row, 'resume')" type="button" class="hr-btn first" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="13" /></template></button>
           <button type="button" class="hr-btn" :disabled="boot" @click="emit('fresh')">Start fresh</button>
         </template>
         <template v-else-if="row">
-          <button type="button" class="hr-btn" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="13" /> Open</button>
-          <button type="button" class="hr-btn" :disabled="btnOff" :title="gone ? 'Agent is gone' : 'Closes its Terminal window; the agent keeps running'" :aria-label="`Close ${name} window`" @click="emit('close')"><Icon name="x" :size="13" /> Close</button>
+          <button v-if="can(row, 'screen')" type="button" class="hr-btn" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="13" /> Open</button>
+          <button v-if="can(row, 'screen')" type="button" class="hr-btn" :disabled="btnOff" :title="gone ? 'Agent is gone' : 'Closes its Terminal window; the agent keeps running'" :aria-label="`Close ${name} window`" @click="emit('close')"><Icon name="x" :size="13" /> Close</button>
         </template>
         <span v-else-if="!hadRoot" class="hr-btn first">Set up now <Icon name="arrow-up-right" :size="13" /></span>
       </span>

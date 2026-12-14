@@ -1,5 +1,6 @@
 // Scores as data (agentnet-mac Sources/Screens/Stats/ScoresScreen.swift, old pages/Scores.vue): the average grade, the
 // models next to their cost, and the rankings.
+import { modelInfoOf } from "../agents/agent";
 import type { AgentScoreRow, GroupScoreRow, ScoresData } from "../../net";
 
 export type Kind = "agents" | "roles" | "brains" | "trends";
@@ -14,7 +15,7 @@ export function average(d: ScoresData): number | null {
   const m = byModel(d), n = m.reduce((a, x) => a + x.graded, 0);
   return n ? Math.round(m.reduce((a, x) => a + x.score! * x.graded, 0) / n) : null;
 }
-const family = (key: string) => /(opus|sonnet|haiku|fable)/i.exec(key)?.[1]?.toLowerCase() ?? key;
+const family = (key: string) => modelInfoOf(key)?.family ?? key;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** "Fable: 5.8× Sonnet per task": the dearest model per task against the baseline the server names (the routing builder model). */
 export function costNote(d: ScoresData): string | null {

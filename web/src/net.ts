@@ -6,6 +6,7 @@ import { frames, helloed, onNewFrame, registerFrame } from "./frames";
 import { reactive, computed, watch } from "vue";
 import { api, url } from "./ui/api";
 import { keepAddress } from "./afterLogin";
+import { setCatalog } from "./next/agents/catalog";
 import { directorState } from "./director";
 
 export type Life = "starting" | "live" | "stopping" | "gone" | "failed";
@@ -38,6 +39,8 @@ export interface Ask { id: number; from: string; subject: string; at: number; cl
 /** One live agent: the service's `Snapshot` fold (server/agentnet/store.ts) plus the precomputed `doing` (stream.ts). */
 export interface AgentRow {
   id: string; name: string; /** Roles from the service row (src/net/roles.ts): never decide by a name. */ director?: boolean; protected?: boolean; /** Where it runs (src/net/paneOf.ts). */ origin?: "spawned" | "terminal" | "director"; job: string | null; boss: string | null; model: string | null; effort: string | null;
+  /** What its runtime adapter can do (src/runtime/types.ts Caps): the controls read flags, never a provider name. Absent on old snapshots. */ caps?: import("../../src/runtime/types").Caps;
+  /** Its model as the adapter labels it (src/runtime/modelInfo.ts); null when unknown, absent on old snapshots. */ modelInfo?: import("./next/agents/agent").ModelInfo | null;
   /** Is it there, and why not (src/net/presence.ts). */ presence?: import("../../src/net/presence").PresenceView;
   life: Life; lifeSince: number; state: Activity; stateSince: number;
   /** No turn is open and background work still runs: the service's words for it. `state` is then "working". */
@@ -356,7 +359,7 @@ export interface UsageWindow { since: number; kind: string; accountPct: number |
 /** One model in a usage window (src/net/usage.ts ModelUse): tokens, turns and list-price dollars per part. */
 export interface ModelUse { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; turns: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null }
 export interface ModelWindow { models: ModelUse[]; prev: { cost: number | null; tokens: number; turns: number } | null }
-export interface UsageData { at: number; windows: { fiveHour: UsageWindow; weekly: UsageWindow }; account?: { readAt: number | null; reason: string | null }; agents: UsageAgent[]; models?: { weekly: ModelWindow; fiveHour: ModelWindow } }
+export interface UsageData { at: number; windows: { fiveHour: UsageWindow; weekly: UsageWindow }; account?: { readAt: number | null; reason: string | null }; agents: UsageAgent[]; models?: { weekly: ModelWindow; fiveHour: ModelWindow }; /** the adapters' model rows (maker, family, hue slot), no prices */ catalog?: import("./next/agents/catalog").CatalogRow[] }
 export const usage = reactive({ data: null as UsageData | null, err: "" });
 /** Work the agent did itself: input plus output tokens. Cache reads are re-reads of the same context and would drown everything else. */
 export const worked = (t: Tokens) => t.input + t.output;
@@ -364,7 +367,7 @@ let uTimer: ReturnType<typeof setInterval> | undefined;
 let uUsers = 0;
 async function loadUsage() {
   if (document.hidden) return;
-  try { const r = await fetch(url("v1/panel/usage")); if (!r.ok) throw new Error(`HTTP ${r.status}`); usage.data = await r.json() as UsageData; usage.err = ""; }
+  try { const r = await fetch(url("v1/panel/usage")); if (!r.ok) throw new Error(`HTTP ${r.status}`); const d = await r.json() as UsageData; setCatalog(d.catalog); usage.data = d; usage.err = ""; }
   catch (e) { usage.err = (e as Error).message; }
 }
 /** Ref-counted poll every 30 s while a view shows usage (it is a computed total, not a stream: no extra connection). */

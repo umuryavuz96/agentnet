@@ -142,7 +142,7 @@ test("models: the built-in table, then the file named by AGENTNET_PRICES_FILE fi
   const f = join(mkdtempSync(join(tmpdir(), "an-rt-")), "p.json");
   writeFileSync(f, JSON.stringify({ models: [{ match: "zzz", in: 1, out: 2 }] }));
   const was = process.env.AGENTNET_PRICES_FILE; process.env.AGENTNET_PRICES_FILE = f;
-  try { expect(rt.models()[0]).toEqual({ match: "zzz", in: 1, out: 2 }); expect(rt.models().length).toBe(built.length + 1); } finally { if (was === undefined) delete process.env.AGENTNET_PRICES_FILE; else process.env.AGENTNET_PRICES_FILE = was; }
+  try { expect(rt.models()[0]).toEqual({ match: "zzz", in: 1, out: 2, vendor: "anthropic" }); expect(rt.models().length).toBe(built.length + 1); } finally { if (was === undefined) delete process.env.AGENTNET_PRICES_FILE; else process.env.AGENTNET_PRICES_FILE = was; }
   process.env.AGENTNET_PRICES_FILE = "/nonexistent/prices.json";
   try { expect(rt.models()).toEqual(built); } finally { if (was === undefined) delete process.env.AGENTNET_PRICES_FILE; else process.env.AGENTNET_PRICES_FILE = was; }
 });

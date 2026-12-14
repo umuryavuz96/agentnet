@@ -10,7 +10,7 @@ import { renderCell } from "../md";
 import { act } from "./store";
 import { vRefer } from "../works/referMenu";
 import type { RefMake } from "../../../src/net/works/api";
-import { modelLabel, REASON_LABEL, RISK_LABEL, signedAdd, signedDel, splitMark, VERDICT_LABEL, VERDICT_ORDER, ageText, type ReviewCard, type ReviewDetail } from "./model";
+import { modelLabel, modelSlot, REASON_LABEL, RISK_LABEL, signedAdd, signedDel, splitMark, VERDICT_LABEL, VERDICT_ORDER, ageText, type ReviewCard, type ReviewDetail } from "./model";
 
 // compact: the Sidekick's form (owner 11947): one column, keys only while focus is inside it, Undo in its own action bar.
 // readOnly: the Sidekick's work is acting or ended: nothing can change. referOf: a finding as a chat reference (Sidekick only).
@@ -140,7 +140,7 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
       <h2>{{ card.title }}</h2>
       <div class="l1">
         <span>Prepared by</span><AgentRef :name="card.agent" />
-        <i class="sep" /><span class="mdl"><span class="fam" :data-fam="modelLabel(card.model).split(' ')[0]" />{{ modelLabel(card.model) || "model unknown" }}</span>
+        <i class="sep" /><span class="mdl"><span class="fam" :data-slot="modelSlot(card.model)" />{{ modelLabel(card.model) || "model unknown" }}</span>
         <i class="sep" /><span>{{ age }} ago</span>
         <span class="rv-chip" :class="d.risk === 'high' ? 'bad' : d.risk === 'medium' ? 'warn' : ''">{{ RISK_LABEL[d.risk] }}</span>
         <span v-if="unsureN" class="rv-sure u"><Icon name="circle-question" :size="13" />Unsure on {{ unsureN }} of {{ items.length }} {{ items.length === 1 ? "finding" : "findings" }}</span>
@@ -293,7 +293,7 @@ const prLabel = computed(() => (props.card.repo ? `${props.card.repo}` : s(meta.
 h2{margin:0;font:650 22px/1.25 var(--body);letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mdl{display:inline-flex;align-items:center;gap:6px;font:500 12px var(--mono)}
 .fam{width:9px;height:9px;border-radius:50%;background:var(--muted)}
-.fam[data-fam=opus]{background:#5da0eb}.fam[data-fam=sonnet]{background:#ad8be7}.fam[data-fam=haiku]{background:#1fafa5}.fam[data-fam=fable]{background:#cd9117}
+.fam[data-slot="0"]{background:#5da0eb}.fam[data-slot="1"]{background:#cd9117}.fam[data-slot="2"]{background:#ad8be7}.fam[data-slot="3"]{background:#1fafa5}
 .rv-lock{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 11px 0 9px;border-radius:999px;font:600 12.5px var(--body);color:var(--ink);background:color-mix(in srgb,var(--ink) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 16%,transparent);white-space:nowrap}
 .rv-lock .i{color:var(--muted)}
 .rv-lock.ok{color:var(--on);background:color-mix(in srgb,var(--on) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--on) 35%,transparent)}.rv-lock.ok .i{color:var(--on)}

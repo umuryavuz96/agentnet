@@ -6,7 +6,7 @@ import { api, toast } from "../../ui/api";
 import Confirm from "../pagekit/Confirm.vue";
 import { openTabs } from "../chat/openTabs";
 import { shell } from "../shell/state";
-import { isGone } from "./agent";
+import { can, isGone } from "./agent";
 import { isStopKey, stopTarget } from "./stop";
 
 const props = defineProps<{ windowAgent: string | null }>();
@@ -18,7 +18,7 @@ function key(e: KeyboardEvent) {
   if (!isStopKey(e) || shell.palette) return;
   const inspected = shell.inspector?.kind === "agent" ? net.agents[shell.inspector.id]?.name ?? null : null;
   const name = stopTarget({ window: props.windowAgent, inspected, chat: chat.value, last: last.value });
-  if (!name || !Object.values(net.agents).some((a) => a.name === name && !isGone(a))) return;
+  if (!name || !Object.values(net.agents).some((a) => a.name === name && !isGone(a) && can(a, "interrupt"))) return;
   e.preventDefault();
   asked.value = name;
 }

@@ -11,7 +11,7 @@ import { currentUsage } from "./routing";
 import { planWindows } from "./claudeUsage";
 import { agentnetScoreRoutes } from "./scores";
 import { costUsd, priceFor, type Tok } from "../core/prices";
-import { allModels, providerOf, resolveRuntime, type Runtime, type Usage } from "../runtime";
+import { allCatalog, allModels, providerOf, resolveRuntime, type Runtime, type Usage } from "../runtime";
 
 const FIVE_H = 5 * 3600_000, WEEK = 7 * 86400_000;
 export type Tokens = Usage;
@@ -85,6 +85,7 @@ export function usageByAgent(now = Date.now()) {
     },
     agents,
     models: { weekly: modelWindow(win.weekly, win.weekPrev), fiveHour: modelWindow(win.fiveHour, win.fivePrev) },
+    catalog: allCatalog(), // the adapters' model rows without prices: the web reads maker, family and hue slot from them
   };
 }
 
