@@ -9,7 +9,7 @@ const { ROOT } = await import("../src/core/config");
 const { db } = await import("../src/core/db");
 const { createAgent } = await import("../src/net/routes");
 const { emit, flush, get, onBoard, onPatch } = await import("../src/net/store");
-const n = await import("../src/net/needs"), sign = await import("../src/runtime/signin");
+const n = await import("../src/net/needs"), { setNeed } = n, sign = await import("../src/runtime/signin");
 const { prepareEnv } = await import("../src/net/agentStart"), { ownConfigDir } = await import("../src/net/agent-config");
 
 const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
@@ -196,4 +196,30 @@ test("G940: a removed browser leaves no sign-in need; a missing browser never as
   writeFileSync(setupOf(c.name), JSON.stringify({ browser: [] })); who.announceSetup(setupOf(c.name));
   expect(rows(c.id)).toEqual([]);
   } finally { for (const name of made) if (bs.getBrowser(name)) bs.removeBrowser(name); }
+});
+
+test("G940: a stale browser need clears at boot, on a setup file edit with no restart, and a valid need stays", async () => {
+  const bs = await import("../src/net/browser/store");
+  const SITE = "shop.example.com", setupOf = (name: string) => join(t, "agents", "types", name, "setup.json");
+  const site = { start: `https://${SITE}/`, check: `https://${SITE}/`, sites: [SITE] };
+  const lost = { addresses: { [SITE]: site }, services: { [SITE]: { state: "needs-sign-in" as const, at: 2, reason: "lost", signedOutAt: "https://id.example/signin" } } };
+  const made = !bs.getBrowser("keep1"); if (made) bs.addBrowser({ name: "keep1" }); bs.updateBrowser("keep1", lost);
+  const auth = process.env.AGENTNET_AUTH_CHECK; process.env.AGENTNET_AUTH_CHECK = "0";
+  try {
+    // (a) a need kept from before names a browser the setup no longer lists: boot clears it
+    const a = agent({ browser: [] }); prepareEnv(row(a.id), project); a.up();
+    setNeed(a.id, "browser-sign-in", `old/${SITE}`, { action: "x", button: "open-connections", why: "w" });
+    expect(rows(a.id)).toEqual([`browser-sign-in old/${SITE}`]);
+    n.startNeedsWatch(); expect(rows(a.id)).toEqual([]);
+    // (c) a listed browser that is not signed in keeps its need through boot
+    const v = agent({ browser: [`keep1/${SITE}`] }); prepareEnv(row(v.id), project); v.up();
+    expect(rows(v.id)).toEqual([`browser-sign-in keep1/${SITE}`]); n.startNeedsWatch(); expect(rows(v.id)).toEqual([`browser-sign-in keep1/${SITE}`]);
+    // (b) a hand edit of the file on disk, no announce, no restart
+    const stop = n.watchSetups(20);
+    try {
+      writeFileSync(setupOf(v.name), JSON.stringify({ browser: [] }));
+      for (let i = 0; i < 50 && rows(v.id).length; i++) await Bun.sleep(40);
+      expect(rows(v.id)).toEqual([]);
+    } finally { stop(); }
+  } finally { if (auth === undefined) delete process.env.AGENTNET_AUTH_CHECK; else process.env.AGENTNET_AUTH_CHECK = auth; if (made && bs.getBrowser("keep1")) bs.removeBrowser("keep1"); }
 });

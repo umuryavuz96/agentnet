@@ -1,13 +1,13 @@
 // What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
 // Three kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { providerOf, resolveRuntime, type Runtime } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { API_KIND } from "../runtime/api";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { BROWSER_ITEM, isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
+import { agentsDir, BROWSER_ITEM, isAgentFile, namedIn, readDef, standingDir, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
 import { authCheckOff, authCommand, withConfigEnv } from "./director";
@@ -103,8 +103,19 @@ export async function checkSignIns(ask: (command: string) => Promise<SignIn> = c
   }
 }
 let timer: ReturnType<typeof setInterval> | null = null, watching = false;
+/** A hand edit of a setup file (types/<type>/setup.json, a standing agent's setup.json) never passes browser/who.ts, so one fs watch on both
+ *  folders announces it. A burst of events is one run of setupChanged. Returns the stop function. */
+export function watchSetups(wait = 150): () => void {
+  const ws: FSWatcher[] = []; let t: ReturnType<typeof setTimeout> | null = null;
+  const fire = () => { if (t) clearTimeout(t); t = setTimeout(() => { t = null; try { setupChanged(); } catch { /* the next change tries again */ } }, wait); t.unref?.(); };
+  for (const dir of [join(agentsDir(), "types"), standingDir()]) {
+    try { if (existsSync(dir)) { const w = watch(dir, { recursive: true }, (_e, f) => { if (!f || basename(String(f)) === "setup.json") fire(); }); w.on("error", () => { /* a folder that left stops its watch */ }); w.unref?.(); ws.push(w); } } catch { /* no watch: the start of an agent still reads its setup */ }
+  }
+  return () => { if (t) clearTimeout(t); for (const w of ws) w.close(); };
+}
 export function startNeedsWatch() {
-  if (!watching) { watching = true; onConnection(connectionChanged); onBrowser(browserChanged); onSetup(setupChanged); } // a connection need does not ask Claude Code, so it does not wait for the auth check
+  try { setupChanged(); } catch { /* the next change tries again */ } // boot: a need kept from before reads its setup and its browsers again
+  if (!watching) { watching = true; onConnection(connectionChanged); onBrowser(browserChanged); onSetup(setupChanged); watchSetups(); } // a connection need does not ask Claude Code, so it does not wait for the auth check
   if (timer || authCheckOff()) return;
   timer = setInterval(() => { void held("tick needs", () => checkSignIns()).catch(() => { /* next tick */ }); }, WATCH_MS); timer.unref?.();
 }
