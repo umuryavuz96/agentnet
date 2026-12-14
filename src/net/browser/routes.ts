@@ -7,6 +7,7 @@ import { agentByToken } from "../routes";
 import { logEvent } from "../../core/logger";
 import { OutsideHomeError } from "../../core/paths";
 import { topicKind } from "../topics";
+import { room } from "./room";
 import { boxStatus, ensureBoxImage, mustBox, removeBoxVolume } from "./box";
 import { forgetBrowser, holderOf } from "./holder";
 import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, signInOf, signInScreen, signOutService } from "./signin";
@@ -40,7 +41,7 @@ export function browserRoutes(api: Hono<Env>) {
     }
   };
   const view = (name: string) => holderOf(name).view();
-  api.get("/browsers", rootOnly, async (c) => c.json({ browsers: listBrowsers().map((b) => view(b.name)), box: await boxStatus() }));
+  api.get("/browsers", rootOnly, async (c) => c.json({ browsers: listBrowsers().map((b) => view(b.name)), room: room(), box: await boxStatus() }));
   /** A box needs the container service; its image is made at once in the background, so the first sign-in waits less. */
   const boxFirst = async (b: Record<string, unknown>, name: unknown) => {
     if (b.kind !== "box" || (typeof name === "string" && getBrowser(name))) return;
