@@ -12,7 +12,7 @@ import { DefError } from "./agentHome";
 import { brainNames, brainsDir, commitBrainFile, loadBrain, nextBrainHead, userBrainFile } from "./brains";
 import { builtAt } from "./agent-config";
 import { listBrowsers } from "./browser/store";
-import { withField, withoutField } from "./browser/who";
+import { announceSetup, withField, withoutField } from "./browser/who";
 import { parseChannel, readEnvFile } from "./channels";
 import { browserService, getConnection, listConnections, serviceFor, services } from "./connections/store";
 import { skillFrontmatter } from "./library";
@@ -222,6 +222,7 @@ function writeAll(changes: { file: string; text: string | null }[], stillSame: (
   const tmp = todo.map((c) => { if (c.text === null) return null; mkdirSync(dirname(c.file), { recursive: true }); const t = `${c.file}.${process.pid}.tmp`; writeFileSync(t, c.text, { mode: existsSync(c.file) ? statSync(c.file).mode & 0o777 : 0o600 }); return t; });
   if (!stillSame()) { for (const t of tmp) if (t) rmSync(t, { force: true }); throw new StandingError(`${what} changed meanwhile: read it again`, 409); }
   todo.forEach((c, i) => (c.text === null ? rmSync(c.file, { force: true }) : renameSync(tmp[i]!, c.file)));
+  for (const c of todo) announceSetup(c.file);
 }
 const textOrNull = (x: unknown) => (typeof x === "string" && x.trim() ? x : null); // as the owner wrote it
 

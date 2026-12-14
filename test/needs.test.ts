@@ -167,3 +167,33 @@ test("AGENT-1176: after the move the need says on the server that the setup has 
     n.restarted(a.id, true); expect(rows(a.id)).toEqual([]); // a start with the connection
   } finally { delete process.env.AGENTNET_CATALOG_URL; cat._resetCatalog(); rmSync(cs.connectionsDir(), { recursive: true, force: true }); }
 });
+
+test("G940: a removed browser leaves no sign-in need; a missing browser never asks; a setup change clears the need without a restart", async () => {
+  const bs = await import("../src/net/browser/store"), who = await import("../src/net/browser/who");
+  const auth = process.env.AGENTNET_AUTH_CHECK; process.env.AGENTNET_AUTH_CHECK = "0"; n.startNeedsWatch();
+  if (auth === undefined) delete process.env.AGENTNET_AUTH_CHECK; else process.env.AGENTNET_AUTH_CHECK = auth;
+  const setupOf = (name: string) => join(t, "agents", "types", name, "setup.json");
+  const SITE = "shop.example.com", site = { start: `https://${SITE}/`, check: `https://${SITE}/`, sites: [SITE] };
+  const lost = { addresses: { [SITE]: site }, services: { [SITE]: { state: "needs-sign-in" as const, at: 2, reason: "lost", signedOutAt: "https://id.example/signin" } } };
+  const made = ["google", "main", "gone", "work"].filter((name) => !bs.getBrowser(name));
+  for (const name of ["google", "main", "gone", "work"]) { if (made.includes(name)) bs.addBrowser({ name }); bs.updateBrowser(name, lost); }
+  try {
+  // 1. the owner removes the browser: the setups that name it lose the line, and the need goes with it
+  const a = agent({ browser: [`google/${SITE}`, SITE] }); prepareEnv(row(a.id), project); a.up();
+  expect(rows(a.id)).toEqual([`browser-sign-in google/${SITE}`, `browser-sign-in main/${SITE}`]);
+  bs.removeBrowser("google");
+  expect(who.dropBrowserFromSetups("google")).toEqual([setupOf(a.name)]);
+  expect(JSON.parse(await Bun.file(setupOf(a.name)).text()).browser).toEqual([SITE]);
+  expect(rows(a.id)).toEqual([`browser-sign-in main/${SITE}`]); // the bare service of the default browser still waits for its first sign-in
+  // 2. a record that is gone never asks, also when a setup still names it
+  const b = agent({ browser: [`gone/${SITE}`] }); prepareEnv(row(b.id), project); b.up();
+  expect(rows(b.id)).toEqual([`browser-sign-in gone/${SITE}`]);
+  bs.removeBrowser("gone"); n.browserNeeds(row(b.id));
+  expect(rows(b.id)).toEqual([]);
+  // 3. a hand-made change of a setup is announced by its writer: the need clears with no restart
+  const c = agent({ browser: [`work/${SITE}`] }); prepareEnv(row(c.id), project); c.up();
+  expect(rows(c.id)).toEqual([`browser-sign-in work/${SITE}`]);
+  writeFileSync(setupOf(c.name), JSON.stringify({ browser: [] })); who.announceSetup(setupOf(c.name));
+  expect(rows(c.id)).toEqual([]);
+  } finally { for (const name of made) if (bs.getBrowser(name)) bs.removeBrowser(name); }
+});

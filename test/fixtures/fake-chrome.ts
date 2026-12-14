@@ -13,6 +13,7 @@ process.on("SIGINT", () => process.exit(0));
 /** A 1x1 JPEG: the picture of every page. */
 export const FAKE_JPEG = Buffer.concat([Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64"), Buffer.from([0xff, 0xd9])]);
 
+const STARTED = Date.now();
 if (argv.includes("--remote-debugging-pipe")) {
   type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; hidden: boolean };
   const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
@@ -41,6 +42,8 @@ if (argv.includes("--remote-debugging-pipe")) {
       case "Browser.getVersion": return { protocolVersion: "1.3", product: "FakeChrome/1.0", revision: "fake", userAgent: "FakeChrome/1.0", jsVersion: "fake" };
       case "Target.createBrowserContext": return { browserContextId: `CTX-${++n}` };
       case "Target.createTarget": {
+        // Like Chrome 158: a hidden page is refused until the browser's remote debugging has started (AGENTNET_FAKE_HIDDEN_AFTER_MS after the start).
+        if (p.hidden && Date.now() - STARTED < Number(process.env.AGENTNET_FAKE_HIDDEN_AFTER_MS ?? 0)) throw { code: -32000, message: "Hidden target can be created only when remote debugging is enabled" };
         const t: Target = { targetId: `T${++n}`, type: "page", url: "about:blank", title: "", hidden: !!p.hidden, ...(p.browserContextId ? { browserContextId: p.browserContextId } : {}) };
         targets.set(t.targetId, t);
         queueMicrotask(() => { out({ method: "Target.targetCreated", params: { targetInfo: info(t) } }); if (p.url && p.url !== "about:blank") navigate(t, p.url); });

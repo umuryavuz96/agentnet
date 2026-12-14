@@ -7,7 +7,7 @@ import { providerOf, resolveRuntime, type Runtime } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { API_KIND } from "../runtime/api";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
+import { BROWSER_ITEM, isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
 import { authCheckOff, authCommand, withConfigEnv } from "./director";
@@ -149,6 +149,7 @@ function givenOf(a: Row, server: string, had?: NeedConnect): NeedConnect | null 
 export function setupChanged() {
   for (const s of live()) {
     const a = rowOf(s.id); if (!a) continue;
+    browserNeeds(a); // the browser list of the setup is read again: a line that left the setup takes its need with it
     for (const x of s.needs ?? []) if (x.kind === "mcp-sign-in" && x.button === "connect") setNeed(a.id, x.kind, x.what, serverTodo(a, x.what));
   }
 }
@@ -199,13 +200,21 @@ export function connectionChanged(e: ConnectionEvent) {
 function browsersOf(a: Row): string[] {
   try { const env = a.env_def ? JSON.parse(a.env_def) as { def?: string } : null; return env?.def ? namedIn(readDef(env.def)).map((x) => `${x.browser}/${x.service}`) : []; } catch { return []; }
 }
+/** The setup names this item with a browser in front (`google/google`), not as a bare service for the default browser. */
+function explicitIn(a: Row, what: string): boolean {
+  try {
+    const env = a.env_def ? JSON.parse(a.env_def) as { def?: string } : null;
+    return !!env?.def && readDef(env.def).browser.some((s) => BROWSER_ITEM.exec(s)?.[1] !== undefined && `${BROWSER_ITEM.exec(s)![1]}/${BROWSER_ITEM.exec(s)![2]}` === what);
+  } catch { return false; }
+}
 /** A need for each browser service of its setup that is not signed in, and none for the others. At each start and at each change of a browser. */
 export function browserNeeds(a: Row) {
   const named = browsersOf(a);
   for (const x of get(a.id)?.needs ?? []) if (x.kind === "browser-sign-in" && !named.includes(x.what)) setNeed(a.id, x.kind, x.what, null);
   for (const what of named) {
     const [browser, service] = what.split("/") as [string, string];
-    setNeed(a.id, "browser-sign-in", what, getBrowser(browser)?.services?.[service]?.state === "signed-in" ? null : { ...CONNECTION_TODO, why: WHY.browser });
+    const rec = getBrowser(browser); // a record that is gone (removed) has nothing to sign in to: only the owner's first sign-in makes the default browser
+    setNeed(a.id, "browser-sign-in", what, rec ? (rec.services?.[service]?.state === "signed-in" ? null : { ...CONNECTION_TODO, why: WHY.browser }) : explicitIn(a, what) ? null : { ...CONNECTION_TODO, why: WHY.browser });
   }
 }
 /** A browser record changed (store.ts onBrowser): each live agent that names it shows or clears the need. */

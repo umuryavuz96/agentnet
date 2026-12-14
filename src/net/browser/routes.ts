@@ -12,6 +12,7 @@ import { forgetBrowser, holderOf } from "./holder";
 import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, resignIn, signInOf, signInScreen, signOutService } from "./signin";
 import { addBrowser, getBrowser, listBrowsers, mustBrowser, onBrowser, removeBrowser } from "./store";
 import { BrowserError } from "./types";
+import { dropBrowserFromSetups } from "./who";
 import { gateControl, onTab, ownerEvents, pictureResponse, tabOf, tabsOf } from "./watch";
 
 const TITLE = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable" } as const;
@@ -52,7 +53,7 @@ export function browserRoutes(api: Hono<Env>) {
   api.delete("/browsers/:name", rootOnly, guarded(async (c) => {
     const name = c.req.param("name")!;
     if (getBrowser(name)) { await endSignIns(name); await forgetBrowser(name); } // the window and the browser end before the folder goes
-    removeBrowser(name); gateControl()?.forget(name);
+    removeBrowser(name); dropBrowserFromSetups(name); gateControl()?.forget(name);
     return c.json({ removed: name });
   }));
   // One service out of a shared browser: its cookies go, the other services stay (signin.ts signOutService).
