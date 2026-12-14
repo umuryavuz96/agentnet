@@ -164,6 +164,7 @@ class Run {
   private event(m: CdpMessage) {
     const p = (m.params ?? {}) as Params, sid = m.sessionId;
     if (!sid) {
+      if (m.method === "Target.targetDestroyed" || m.method === "Target.targetCrashed") { const t = this.tabs.get(String(p.targetId)); if (t) void this.cleanOpen(t); } // root msg 18937: a crashed tab leaves nothing behind
       if (m.method === "Target.attachedToTarget") void this.newTarget(p.sessionId as string, p.targetInfo as TargetInfo).catch((e) => logEvent("warn", "browser tab not guarded", { browser: this.browser, error: (e as Error).message.slice(0, 120) }));
       else if (m.method === "Target.detachedFromTarget") this.detached(p.sessionId as string);
       return;
@@ -172,6 +173,7 @@ class Run {
     if (!s) return;
     if (s.kind === "guard") {
       if (m.method === "Fetch.requestPaused") this.guard(sid, s.tab, p);
+      else if (m.method === "Inspector.targetCrashed") void this.cleanOpen(s.tab, sid); // root msg 18937: a crashed open page leaves no cookie
       else if (m.method === "Target.attachedToTarget") void this.child(p.sessionId as string, s.tab, (p.targetInfo as TargetInfo | undefined)?.type ?? "").catch(() => {});
       else if (m.method === "Target.detachedFromTarget") this.sessions.delete(p.sessionId as string);
       else if (m.method === "Page.screencastFrame") s.tab.watch?.frame(p);
@@ -335,10 +337,10 @@ class Run {
           // profile holds a cookie for that address. The cookies of the page it leaves go first (cleanOpen).
           const blank = s.tab.at === undefined || s.tab.at === "about:blank";
           if (!blank && s.tab.openHost === undefined) throw new Refused("a tab with a page does not move to a site outside the list; open a new tab");
-          const jar = await this.cdp.send("Network.getCookies", { urls: [String(params.url)] }, sessionId);
-          if (((jar.cookies as unknown[] | undefined) ?? []).length) throw new Refused("the shared profile holds a cookie for that address; open a new tab");
+          // root msg 18937: a cookie of an off-list host is a left-over of an open page, never an owner login (those are on listed hosts)
           const host = pageUrl(String(params.url))?.hostname;
           if (s.tab.openHost !== host) await this.cleanOpen(s.tab, sessionId);
+          if (host) await this.cleanHost(host, sessionId);
           s.tab.openHost = host; markOpenPage(this.browser, s.tab.id, true);
         } else if (kind === "grant" && s.tab.ctx === undefined && s.tab.openHost !== undefined) {
           throw new Refused("a tab with an open page does not move to a listed site; open a new tab");
@@ -407,9 +409,15 @@ class Run {
   private async cleanOpen(tab: Tab, session?: string) {
     const host = tab.openHost; if (!host) return;
     tab.openHost = undefined; markOpenPage(this.browser, tab.id, false);
+    await this.cleanHost(host, session);
+  }
+  /** The cookies and storage of one off-list host, in the shared profile. Only that host's own cookies: a parent domain's cookie may be a
+   *  listed site's login. */
+  private async cleanHost(host: string, session?: string) {
     const r = await this.cdp.send("Network.getCookies", { urls: [`https://${host}/`] }, session).catch(() => ({ cookies: [] }));
     for (const k of (r.cookies as { name: string; domain: string; path: string }[] | undefined) ?? [])
-      await this.cdp.send("Network.deleteCookies", { name: k.name, domain: k.domain, path: k.path }, session).catch(() => {});
+      if (k.domain.replace(/^\./, "").toLowerCase() === host.toLowerCase()) await this.cdp.send("Network.deleteCookies", { name: k.name, domain: k.domain, path: k.path }, session).catch(() => {});
+    await this.cdp.send("Storage.clearDataForOrigin", { origin: `https://${host}`, storageTypes: "all" }).catch(() => {});
   }
   private hop(tab: Tab, url: string) {
     if (tab.openHost && pageUrl(url)?.hostname !== tab.openHost) void this.cleanOpen(tab, tab.guard);
