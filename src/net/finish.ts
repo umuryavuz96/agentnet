@@ -321,13 +321,18 @@ export const _resetReachable = () => { writeWaiting([]); };
 export const _forgetReachableCache = () => { waiting = null; };
 /** The agents in the wait, oldest first. */
 export const reachableList = (): Waiting[] => [...readWaiting()];
+/** Put the wait on the agent's row (FinishAtChanged folds to `finishAt`), so a card shows a countdown from the stream. No `until`: the wait ended. */
+function tellFinish(id: string, until?: number): void {
+  try { emit({ agent: id, type: "FinishAtChanged", data: until ? { until } : {}, source: "service" }); } catch { /* a test with no store */ }
+}
 /** Put an agent whose done report was accepted on the wait list. Returns the time it finishes unless its boss grades it first. */
 export function holdFinish(a: AgentRow, job: number, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, now = Date.now()): number {
   const until = now + reachableMin() * 60_000;
   writeWaiting([...readWaiting().filter((w) => w.id !== a.id), { id: a.id, name: a.name, job, at: now, until, report: ctx.report, gotchas: ctx.gotchas, asksAtReport: ctx.asksAtReport }]);
+  tellFinish(a.id, until);
   return until;
 }
-const take = (pick: (w: Waiting) => boolean): Waiting[] => { const l = readWaiting(), out = l.filter(pick); if (out.length) writeWaiting(l.filter((w) => !pick(w))); return out; };
+const take = (pick: (w: Waiting) => boolean): Waiting[] => { const l = readWaiting(), out = l.filter(pick); if (out.length) { writeWaiting(l.filter((w) => !pick(w))); for (const w of out) tellFinish(w.id); } return out; };
 async function finishWaiting(w: Waiting): Promise<Finished | null> {
   const a = byName(w.name);
   if (!a || a.id !== w.id) return null; // retired meanwhile (despawn)

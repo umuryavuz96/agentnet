@@ -153,6 +153,8 @@ export interface Snapshot {
   asleepAt?: number | null;
   /** A fresh restart in progress (agentFresh.ts): the phase and when the run began. Absent when none runs. */
   fresh?: { state: "asking" | "stopping" | "rotating" | "starting"; since: number } | null;
+  /** The time (ms) the server finishes this agent after its done report, unless the boss grades it first (finish.ts reachable wait). Absent when it does not wait. */
+  finishAt?: number | null;
   /** Only an agent with its own channel. */
   channel?: ChannelView;
   /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
@@ -247,6 +249,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     }
     case "AgentStopping": life("stopping"); break;
     case "FreshChanged": n.fresh = typeof d.state === "string" ? { state: d.state as NonNullable<Snapshot["fresh"]>["state"], since: num(d.since) ?? at } : null; break;
+    case "FinishAtChanged": n.finishAt = num(d.until) ?? null; break;
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
     case "AgentGone": if (s.asleepAt) n.asleepAt = null; if (s.needs) n.needs = []; // a process that is gone needs nothing; a refused start says it again
       n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
