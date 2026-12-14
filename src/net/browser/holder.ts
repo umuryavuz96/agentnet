@@ -2,6 +2,7 @@
 // agentnet ends it with no code here: the control pipe breaks and Chrome ends itself, also when agentnet is killed (chrome.test.ts).
 import { logEvent } from "../../core/logger";
 import { chromeLauncher } from "./chrome";
+import { nativeSignIn } from "./nativeSignin";
 import { ensureFolders, getBrowser, mustBrowser, profileDir, updateBrowser } from "./store";
 import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
 
@@ -96,8 +97,8 @@ class Holder {
     })();
   }
 
-  /** The sign-in window (signin.ts): the browser quits, so each agent's lease ends, and a Chrome with no control line opens on the same
-   *  folder with `args` (its first page last). Until `signInOver`, the state is `sign-in` and wake and use wait. */
+  /** The sign-in page (signin.ts): the browser quits, so each agent's lease ends, and a Chrome opens on the same folder with `args`
+   *  (its first page last): a hidden page with a picture and input (nativeSignin.ts), or a box's own screen. Until `signInOver`, the state is `sign-in` and wake and use wait. */
   async openWindow(args: string[]): Promise<Launched> {
     if (this.signIn) throw new BrowserError(`a sign-in is open in ${this.name} already`, 409);
     let over = () => {}; const done = new Promise<void>((r) => { over = r; });
@@ -106,7 +107,11 @@ class Holder {
       await this.sleep();
       mustBrowser(this.name); ensureFolders(this.name);
       this.state = "sign-in";
-      return await launcherOf(this.name).start({ profile: profileDir(this.name), control: false, args, open: true });
+      const l = launcherOf(this.name);
+      if (l.ownScreen) return await l.start({ profile: profileDir(this.name), control: false, args, open: true });
+      // Native Chrome: the control pipe and a hidden page, the picture by screenshots (nativeSignin.ts). The one place that differs by method.
+      const run = await l.start({ profile: profileDir(this.name), control: true, args: [], open: true });
+      try { return await nativeSignIn(run, args.at(-1)!, chromePlatform(this.name) === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
     } catch (e) { this.signInOver(); throw e; }
   }
   /** The window has ended: the agents may wake the browser again. */

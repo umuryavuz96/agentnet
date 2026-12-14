@@ -1,0 +1,64 @@
+// The owner's sign-in in native Chrome (spec docs/plans/browser-native-2026-12-14.md section 5): Chrome runs with the control pipe, the
+// page is a HIDDEN target (Target.createTarget {hidden: true}: no window, no Dock icon). The picture is a Page.captureScreenshot loop
+// (a screencast gives no frame on a hidden target); the owner's input is Input.* on that target. The visits for the end check come from
+// the page's own navigations, not from Chrome's history file. A page that opens another page (a "sign in with" popup) would get a window:
+// it is closed and its address loads in the hidden target.
+import { logEvent } from "../../core/logger";
+import type { Cdp, Launched, Screen } from "./types";
+import { dispatchOwnerEvents, type OwnerEvent } from "./watch";
+
+/** Chrome's mark of the last visit of a navigation (ui::PAGE_TRANSITION_CHAIN_END). Every committed navigation of this page is one. */
+export const CHAIN_END = 0x20000000;
+export const SIGNIN_SIZE = { width: 1280, height: 900 };
+export const SHOT_MS = 500;
+
+/** Chrome (started with the control pipe, on the saved folder) turned into a sign-in browser: `screen` and `visits` are the seam that signin.ts reads. */
+export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean, shotMs = SHOT_MS): Promise<Launched> {
+  const cdp = run.cdp!;
+  const visits: { url: string; t: number; at: number }[] = [];
+  const viewers = new Set<{ frame: (jpeg: Uint8Array) => void; end: () => void }>();
+  let closed = false, main = "", session = "", timer: ReturnType<typeof setInterval> | null = null, shooting = false, last = "";
+
+  const off = cdp.on((m) => {
+    const p = (m.params ?? {}) as Record<string, any>;
+    if (m.method === "Page.frameNavigated" && m.sessionId === session && !p.frame?.parentId && typeof p.frame?.url === "string") visits.push({ url: p.frame.url, t: CHAIN_END, at: Date.now() });
+    else if (m.method === "Page.navigatedWithinDocument" && m.sessionId === session && typeof p.url === "string") visits.push({ url: p.url, t: CHAIN_END, at: Date.now() });
+    else if ((m.method === "Target.targetCreated" || m.method === "Target.targetInfoChanged") && p.targetInfo?.type === "page" && p.targetInfo.targetId !== main) {
+      const { targetId, url } = p.targetInfo as { targetId: string; url: string };
+      if (!/^https?:/.test(url)) return; // a blank page of a popup: its address comes in the next message
+      void cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+      if (session) void cdp.send("Page.navigate", { url }, session).catch(() => {});
+    } else if (m.method === "Target.targetDestroyed" && p.targetId === main) end();
+  });
+  function end() { if (closed) return; closed = true; off(); if (timer) clearInterval(timer); timer = null; for (const v of [...viewers]) { viewers.delete(v); try { v.end(); } catch { /* gone */ } } }
+  void run.exited.then(end);
+
+  await cdp.send("Target.setDiscoverTargets", { discover: true });
+  main = String(((await cdp.send("Target.createTarget", { url: "about:blank", hidden: true, ...SIGNIN_SIZE })) as { targetId: string }).targetId);
+  session = String(((await cdp.send("Target.attachToTarget", { targetId: main, flatten: true })) as { sessionId: string }).sessionId);
+  await cdp.send("Page.enable", {}, session);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { ...SIGNIN_SIZE, deviceScaleFactor: 1, mobile: false }, session);
+  await cdp.send("Page.navigate", { url: startUrl }, session);
+
+  const shoot = async () => {
+    if (shooting || closed || !viewers.size) return;
+    shooting = true;
+    try { const r = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 70 }, session); if (typeof r.data === "string" && r.data !== last) { last = r.data; const jpeg = Buffer.from(r.data, "base64"); for (const v of viewers) v.frame(jpeg); } }
+    catch { /* the page ends; end() ends the viewers */ } finally { shooting = false; }
+  };
+  const screen: Screen = {
+    watch(frame, done) {
+      if (closed) { done(); return () => {}; }
+      const v = { frame, end: done }; viewers.add(v);
+      if (viewers.size === 1) { last = ""; timer = setInterval(() => void shoot(), shotMs); (timer as { unref?: () => void }).unref?.(); void shoot(); }
+      return () => { if (!viewers.delete(v)) return; if (!viewers.size && timer) { clearInterval(timer); timer = null; } };
+    },
+    async input(events: OwnerEvent[]) { if (!closed) await dispatchOwnerEvents(cdp as Cdp, session, events, mac, () => !closed); },
+  };
+  return {
+    ...run,
+    screen,
+    visits: async (since) => visits.filter((v) => v.at >= since).map(({ url, t }) => ({ url, t })),
+    quit: async () => { end(); logEvent("info", "browser sign-in page closed", { pid: run.pid }); await run.quit(); },
+  };
+}

@@ -64,7 +64,7 @@ const title = computed(() => {
 const status = computed(() => (row.value ? statusOf(row.value, service.value?.auth, label.value) : null));
 const view = computed<SignInView | null>(() => (win.browser ? conn.signIns[win.browser] ?? null : null));
 /** An open sign-in in a box shows in the large sheet with its picture; its end comes back to this sheet. */
-const big = computed(() => step.value === "window" && !!view.value?.picture && view.value.state === "open");
+const big = computed(() => step.value === "window" && view.value?.state === "open");
 watch(big, (b) => emit("big", b), { immediate: true });
 watch(title, (x) => emit("title", x), { immediate: true });
 watch(step, (s) => { if (s === "done" && serviceId.value) emit("connected", serviceId.value); });
@@ -100,7 +100,7 @@ watch(() => props.active, async (open) => {
     if (!i.typed && i.browser === MAIN && !b?.services?.[i.service]) { const t = browserForKind(kind.value, i.service, conn.browsers, conn.services); return void openWindow(t.name, i.service, false, { service: i.service, ...withKind(t.add) }); }
     return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service });
   }
-  if (i.kind === "show") { const v = conn.signIns[i.browser]; if (v) { Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), box: v.picture }); step.value = "window"; } return; }
+  if (i.kind === "show") { const v = conn.signIns[i.browser]; if (v) { Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), box: true }); step.value = "window"; } return; }
   if (i.kind === "add-tools") { pick(i.service); use.value = "tools"; name.value = i.name; return void add(); }
   step.value = "form";
   pick(i.kind === "another" || i.kind === "new" ? i.service : OTHER); // the discovery page chose it (Connections.vue)
@@ -180,7 +180,7 @@ async function windowCall(op: "done" | "cancel") {
 const again = () => void openWindow(win.browser, win.service, win.typed, win.typed ? { address: conn.browsers.find((b) => b.name === win.browser)?.addresses?.[win.service]?.start ?? `https://${win.service}/` } : { service: win.service });
 /** The site did not take the browser: its tools are the other way in, signed in on the service's own page. */
 function useTools() { picked.value = win.service; use.value = "tools"; name.value = connectionFor(win.browser, win.service, conn.browsers); void add(); }
-function showOpen() { const v = openRun.value; if (!v) return; Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), kept: false, box: v.picture }); step.value = "window"; }
+function showOpen() { const v = openRun.value; if (!v) return; Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), kept: false, box: true }); step.value = "window"; }
 const otherLabel = computed(() => { const v = openRun.value; return v ? conn.services.find((s) => s.id === v.service)?.label ?? v.service : ""; });
 
 /** Ask for the sign-in page of the tools. `own`: the client ID that the owner made. */

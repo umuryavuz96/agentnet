@@ -170,9 +170,6 @@ test("a box starts only with room in the container service: an idle box sleeps f
 test("the kind is window or box, and it never changes", async () => {
   expect((await call("POST", "/v1/panel/browsers", { name: "odd-kind", kind: "cloud" })).status).toBe(422);
   if (!s.getBrowser("plain-two")) s.addBrowser({ name: "plain-two" });
-  si.configureSignIn({ hasScreen: () => false }); // a window browser: no window opens on this computer in a test
-  try { expect((await call("POST", "/v1/panel/browsers/plain-two/sign-in", { service: "shop", kind: "box" })).json.signIn).toMatchObject({ state: "no-screen", picture: false }); }
-  finally { si.configureSignIn({ hasScreen: undefined }); }
   expect(s.getBrowser("plain-two")!.kind ?? "window").toBe("window");
 });
 
@@ -258,7 +255,7 @@ it("the owner signs in through the picture: no control line meanwhile, then the 
   enoughMemory();
   const r = await call("POST", "/v1/panel/browsers/boxa/sign-in", { service: "shop", kind: "box" });
   expect(r.status).toBe(202);
-  expect(r.json.signIn).toMatchObject({ browser: "boxa", service: "shop", state: "open", picture: true });
+  expect(r.json.signIn).toMatchObject({ browser: "boxa", service: "shop", state: "open" });
   expect(h.holderOf("boxa").view().state).toBe("sign-in");
   const jpeg = await firstPicture("boxa");
   expect([jpeg[0], jpeg[1]]).toEqual([0xff, 0xd8]);

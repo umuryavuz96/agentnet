@@ -104,6 +104,21 @@ const tabs = new Map<string, Map<string, TabWatch>>();
 export const tabsOf = (browser: string): TabWatch[] => [...(tabs.get(browser)?.values() ?? [])];
 export const tabOf = (browser: string, id: string): TabWatch | null => tabs.get(browser)?.get(id) ?? null;
 
+/** The owner's events on a page's session: keys, text, and mouse at places from 0 to 1 of the page. Stops when `alive` says no. */
+export async function dispatchOwnerEvents(cdp: Cdp, session: string, events: OwnerEvent[], mac: boolean, alive: () => boolean): Promise<void> {
+  let box: { w: number; h: number } | null = null;
+  for (const e of events) {
+    if (!alive()) return;
+    if (e.kind === "text") { await cdp.send("Input.insertText", { text: e.text }, session); continue; }
+    if (e.kind === "key") { await cdp.send("Input.dispatchKeyEvent", keyParams(e, mac), session); continue; }
+    if (!box) { const m = await cdp.send("Page.getLayoutMetrics", {}, session); const v = (m.cssVisualViewport ?? m.layoutViewport) as { clientWidth: number; clientHeight: number }; box = { w: v.clientWidth, h: v.clientHeight }; }
+    const x = e.x * box.w, y = e.y * box.h;
+    const type = { down: "mousePressed", up: "mouseReleased", move: "mouseMoved", wheel: "mouseWheel" }[e.action];
+    await cdp.send("Input.dispatchMouseEvent", { type, x, y, button: e.action === "move" || e.action === "wheel" ? "none" : (e.button ?? "left"),
+      clickCount: e.action === "down" || e.action === "up" ? (e.clicks ?? 1) : 0, ...(e.action === "wheel" ? { deltaX: e.dx ?? 0, deltaY: e.dy ?? 0 } : {}) }, session);
+  }
+}
+
 /** One agent's tab, on the gate's own session of it (`session`): pictures, last steps, the owner's hold. */
 export class TabWatch {
   address = "";
@@ -214,20 +229,7 @@ export class TabWatch {
   }
   /** The owner's clicks and keys, sent on the gate's session: they reach the page only. Nothing of them is kept or logged. */
   async input(events: OwnerEvent[]): Promise<void> {
-    let box: { w: number; h: number } | null = null;
-    for (const e of events) {
-      if (this.held !== "owner" || this.closed) return;
-      if (e.kind === "text") { await this.cdp.send("Input.insertText", { text: e.text }, this.session); continue; }
-      if (e.kind === "key") {
-        await this.cdp.send("Input.dispatchKeyEvent", keyParams(e, chromePlatform(this.browser) === "darwin"), this.session);
-        continue;
-      }
-      if (!box) { const m = await this.cdp.send("Page.getLayoutMetrics", {}, this.session); const v = (m.cssVisualViewport ?? m.layoutViewport) as { clientWidth: number; clientHeight: number }; box = { w: v.clientWidth, h: v.clientHeight }; }
-      const x = e.x * box.w, y = e.y * box.h;
-      const type = { down: "mousePressed", up: "mouseReleased", move: "mouseMoved", wheel: "mouseWheel" }[e.action];
-      await this.cdp.send("Input.dispatchMouseEvent", { type, x, y, button: e.action === "move" || e.action === "wheel" ? "none" : (e.button ?? "left"),
-        clickCount: e.action === "down" || e.action === "up" ? (e.clicks ?? 1) : 0, ...(e.action === "wheel" ? { deltaX: e.dx ?? 0, deltaY: e.dy ?? 0 } : {}) }, this.session);
-    }
+    await dispatchOwnerEvents(this.cdp, this.session, events, chromePlatform(this.browser) === "darwin", () => this.held === "owner" && !this.closed);
   }
 
   /** The tab closed, or its agent was stopped: pictures end, waiting calls go on (and fail at Chrome), the owner's routes forget it. */

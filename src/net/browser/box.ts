@@ -215,7 +215,7 @@ async function quietVolume(volume: string, tag: string): Promise<void> {
  *  box's memory. `open`: a sign-in or agentnet's own check: the way out passes every public host, for this run only. Else the way out of the
  *  agents' list (`--proxy-server` in `args`), else no network at all. */
 export const boxLauncher: Launcher = {
-  platform: "linux",
+  platform: "linux", ownScreen: true,
   async start({ profile, control, args, open }) {
     await mustBox();
     const name = basename(dirname(profile)), rec = getBrowser(name);
