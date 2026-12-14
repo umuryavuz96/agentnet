@@ -34,6 +34,10 @@ export function runtimeFor(id: string): Runtime {
   return resolveRuntime(r);
 }
 
+/** Does the agent's adapter run no process of its own? Such an agent is a loop inside the server: it has no pid and no terminal, so
+ *  sleep, wake and start go through the adapter alone. caps.process decides, never a provider name. */
+export const runsNoProcess = (id: string): boolean => !runtimeFor(id).caps.process;
+
 /** The transcript file of an agent (a status snapshot or any object with its name, session, project and pid), found by the adapter of its
  *  provider; null while it has none. `conversation` is the session id to look for (default: the object's own). The tmux session of the
  *  handle stays empty: the file does not depend on it. */

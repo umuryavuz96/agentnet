@@ -119,7 +119,7 @@ const unescapePct = (c: string) => c.replace(/\\%/g, "%");
 export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}) {
   const refused = (c: Context<Env>, r: Refusal) =>
     problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
-  const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session ? { ok: true as const, session } : null; };
+  const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session !== null ? { ok: true as const, session } : null; }; // "" = a loop with no terminal started
   /** A live agent with no process (the owner stopped it, or a wake did not go): Restart starts it as Start does, with Start's refusals. */
   const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; return s?.life === "live" && s.asleepAt ? startAgent(name) : null; };
   api.post("/agentnet/agents/:name/reload", async (c) => {

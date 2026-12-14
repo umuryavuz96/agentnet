@@ -36,7 +36,7 @@ const spec = { id: "api-dev#1", name: "api-dev", session: "", tokenFile, convers
 test("caps: no screen, no transcript, resume and sleep", () => {
   const rt = apiRuntime({ config: () => cfg });
   expect(rt.kind).toBe(API_KIND);
-  expect(rt.caps).toEqual({ resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false });
+  expect(rt.caps).toEqual({ resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false, process: false });
 });
 
 test("models come from the config entry", () => {
