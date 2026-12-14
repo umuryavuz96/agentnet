@@ -9,7 +9,7 @@ import PRICES from "../core/modelPrices.json";
 import { readUsage } from "../net/claudeUsage";
 import { developmentAsk, pressPermission } from "../net/paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
-import { claudeCommand } from "./claudeStart";
+import { claudeCommand, transcriptSlug } from "./claudeStart";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, ModelInfo, Runtime, Tok, Usage } from "./types";
 
@@ -66,7 +66,7 @@ function claudeModels(extra = process.env.AGENTNET_PRICES_FILE): ModelInfo[] {
 const agentConfig = () => require("../net/agent-config") as typeof import("../net/agent-config");
 export const claudeHome = () => process.env.AGENTNET_CLAUDE_HOME ?? join(homedir(), ".claude");
 /** The transcript folder of a working dir; with an agent, inside that agent's own config dir when it runs on one (agent-config.ts). */
-export const projectDir = (cwd: string, agent?: string | null) => join(agent ? agentConfig().configDirOf(agent) : claudeHome(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+export const projectDir = (cwd: string, agent?: string | null) => join(agent ? agentConfig().configDirOf(agent) : claudeHome(), "projects", transcriptSlug(cwd));
 /** The session's own transcript: status-row session -> its jsonl; else ~/.claude/sessions/<pid>.json -> session + cwd; else null.
  *  Never "the newest jsonl of the project folder": Claude Code writes a session's file only after its first prompt, and until
  *  then the newest file there is another session's (the one before a director reset, a hook's `claude -p`, a teammate). */
