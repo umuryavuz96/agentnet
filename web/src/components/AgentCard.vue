@@ -29,6 +29,7 @@ import { hookCard, type MapHook } from "../next/chat/hooks";
 import { useNow } from "../next/chat/useNow";
 import { same } from "../mapCtx";
 import { useDirectorLaunch } from "../ui/directorLaunch";
+import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 import { runsNow } from "../next/agents/agent";
@@ -54,9 +55,11 @@ const isRoot = computed(() => props.dir || !!props.row?.director);
 /** A director that is not running (its row is gone, or Open found no session): the card offers Resume and Start fresh, never Open. */
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
 const boot = computed(() => isRoot.value && launch.busy.value && props.row?.life !== "live");
+const failText = computed(() => launchErrorLine(launch.error.value, boot.value)?.text ?? null);
 const offer = computed(() => isRoot.value && !!props.hadRoot && (!!props.stopped || gone.value || boot.value));
 type St = "setup" | "notrunning" | "starting" | "stopping" | "closed" | "failed" | "working" | "idle" | "waiting" | "blocked";
-const st = computed<St>(() => {
+const st = computed<St>(() => directorRowState(st0.value, !!isRoot.value, boot.value));
+const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   if (isRoot.value && gone.value) return "notrunning";
@@ -201,7 +204,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
       </span>
     </template>
     <template v-else>
-      <span class="fline">{{ hadRoot ? "The director ran before and is not running now." : "No director connected yet." }}</span>
+      <span class="fline" :title="failText ?? undefined">{{ failText ?? (hadRoot ? "The director ran before and is not running now." : "No director connected yet.") }}</span>
       <span v-if="hadRoot && folder" class="flast" :title="last?.dir ?? undefined"><span class="mono">{{ folder }}</span><span v-if="ago">last active {{ ago }}</span></span>
       <span v-if="hadRoot" class="acts" @click.stop @keydown.stop>
         <button type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
