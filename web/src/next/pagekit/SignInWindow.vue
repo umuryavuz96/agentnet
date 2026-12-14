@@ -1,23 +1,21 @@
 <script setup lang="ts">
-// The sign-in window step of the Connect sheet: a browser window is open on the computer where agentnet runs, and the owner signs in
-// there. Every state of docs/api.md "Sign-in window" has its chip, one title, one line and the way on (connections.ts windowLook).
+// The sign-in result step of the Connect sheet: the sign-in itself is the large sheet with the page picture (SignInPicture.vue).
+// Every state of docs/api.md "Sign-in window" has its chip, one title, one line and the way on (connections.ts windowLook).
 // The state comes from the store (the `sign-in` frame, and the route after a reload), so this part only shows it.
 import { computed } from "vue";
 import type { SignInView } from "../../../../src/net/browser/types";
 import Icon from "../../ui/Icon.vue";
 import AnButton from "../ui/AnButton.vue";
 import Loading from "../ui/Loading.vue";
-import { isThisComputer, windowLook } from "./connections";
-import { conn } from "./connectionsStore";
+import { windowLook } from "./connections";
 
 const p = defineProps<{ view: SignInView; label: string; tools: boolean; kept: boolean; typed: boolean; busy: boolean }>();
 const emit = defineEmits<{ done: []; cancel: []; close: []; again: []; tools: [] }>();
 
-const here = isThisComputer(location.hostname);
-const look = computed(() => windowLook(p.view, p.label, here ? "on this computer" : `on ${p.view.computer}`, { tools: p.tools, kept: p.kept, typed: p.typed }));
+const look = computed(() => windowLook(p.view, p.label, { tools: p.tools, kept: p.kept, typed: p.typed }));
 /** The three steps of a window that agentnet can see the end of: 0 sign in, 1 check, 2 closed. */
 const at = computed(() => (p.view.state === "open" ? 0 : p.view.state === "checking" ? 1 : 2));
-const STEPS = ["You sign in, in the window", "agentnet checks the sign-in", "The window closes by itself"];
+const STEPS = ["You sign in, in the page", "agentnet checks the sign-in", "The page closes by itself"];
 const waiting = computed(() => look.value.next === "wait");
 </script>
 
@@ -33,8 +31,6 @@ const waiting = computed(() => look.value.next === "wait");
           <span class="dot"><Icon v-if="i < at" name="check" :size="12" /><Loading v-else-if="i === at" inline /></span>{{ s }}
         </li>
       </ol>
-      <p v-if="view.state === 'open' && !here" class="where"><Icon name="monitor" :size="14" />The window is open on {{ view.computer }}, not on this device.</p>
-      <p v-if="view.state === 'open' && !here && conn.box.ready">This account's browser lives there. To sign in from this device, connect the account again in this page, as a new account.</p>
     </div>
     <div class="act">
       <template v-if="view.state === 'open'">
@@ -63,6 +59,5 @@ p{margin:0;font:var(--an-font-small);color:var(--an-muted);max-width:44ch;overfl
 .three li.now{color:var(--an-ink);font-weight:600}
 .dot{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--an-ink-12, var(--an-ink-8))}
 .past .dot{background:var(--an-on);box-shadow:none;color:var(--an-on-accent)}
-.where{display:flex;align-items:center;gap:6px;color:var(--an-ink)}
 .act{display:flex;justify-content:flex-end;gap:8px;margin-top:auto}
 </style>

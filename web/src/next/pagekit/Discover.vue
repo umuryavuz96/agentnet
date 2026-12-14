@@ -29,6 +29,8 @@ const props = defineProps<{
   endOf?: (c: C) => { tone: string; word: string; line: string } | null;
   /** the verb of + ("Connect", "Add") and where + goes: a next step, or the entry itself (where its own Add is) */
   plus: string; plusTo: "step" | "item";
+  /** A second go at an entry that the owner has already: the verb ("Add another account") and which entries take one. The only way to a next account. */
+  again?: { word: string; can: (c: C) => boolean };
   /** "What do you want to do?", "Because you use" */
   usesLabel: string; becauseLabel: string;
   /** the tab of the owner's own entries (cards of group "top"); left out when there are none */
@@ -289,6 +291,7 @@ defineExpose({ connect: (id: string) => { const c = byId.value.get(id); if (c) p
                 <div class="tx"><h3>{{ item.label }}</h3><p class="s">{{ catLabel(item.category) }}<template v-if="item.maker"> · <span class="mono">{{ item.maker }}</span></template></p></div>
                 <span v-if="on(item)" class="stc ok">{{ onWord }}</span>
                 <button v-else-if="plusTo === 'step'" type="button" class="sx-b pri" @click="plusOf(item)"><Icon name="plus" :size="14" />{{ plus }}</button>
+                <button v-if="on(item) && plusTo === 'step' && again?.can(item)" type="button" class="sx-b" @click="plusOf(item)"><Icon name="plus" :size="14" />{{ again.word }}</button>
               </header>
               <p class="ab">{{ whyOf(item.id) ?? item.about }}</p>
               <slot name="body" :card="item" :done="done" :next="() => plusOf(item!)" />
