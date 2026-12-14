@@ -22,7 +22,7 @@ const cs = await import("../src/net/connections/store");
 const bs = await import("../src/net/browser/store");
 const h = await import("../src/net/browser/holder");
 const si = await import("../src/net/browser/signin");
-const { findChrome } = await import("../src/net/browser/chrome");
+import { realChrome } from "./real-chrome";
 const j = await import("../src/net/browser/join");
 const n = await import("../src/net/needs");
 
@@ -291,7 +291,7 @@ test("who may use it: per type, tools and browser apart; a change keeps every ot
 
 // ---------------- helper hosts are learned by agentnet's own check (a real Chrome) ----------------
 
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome(), it = chrome ? test : test.skip;
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome(), it = chrome ? test : test.skip;
 it("after a sign-in the hosts of the check page and of the sites' first pages are kept as helpers of that service; the service's sites are not", async () => {
   const pic = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(new Uint8Array([71, 73, 70]), { headers: { "content-type": "image/gif" } }) });
   const sess = new Set<string>();

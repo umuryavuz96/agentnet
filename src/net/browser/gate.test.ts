@@ -20,11 +20,12 @@ const s = await import("./store");
 const h = await import("./holder");
 const w = await import("./wayout");
 const g = await import("./gate");
-const { chromeLauncher, findChrome } = await import("./chrome");
+import { realChrome } from "../../../test/real-chrome";
+const { chromeLauncher } = await import("./chrome");
 const { buildApp, makeFetch } = await import("../../server");
 
 // No Chrome, or Linux with no screen (this Chrome has a window and ends at once there): the real-Chrome tests are skipped.
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome(), PW = process.env.PLAYWRIGHT_MCP ?? "", pw = !!chrome && !!PW && existsSync(PW);
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome(), PW = process.env.PLAYWRIGHT_MCP ?? "", pw = !!chrome && !!PW && existsSync(PW);
 if (chrome && !pw) console.log("gate.test: the Playwright part is skipped; set PLAYWRIGHT_MCP to the cli.js of @playwright/mcp to run it");
 const T = 60_000;
 const until = async (ok: () => boolean, ms: number, what: string) => { const t = Date.now(); while (!ok()) { if (Date.now() - t > ms) throw new Error(`no ${what} in ${ms} ms`); await Bun.sleep(50); } };
