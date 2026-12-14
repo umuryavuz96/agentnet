@@ -13,6 +13,7 @@ import { isAbsolute, join } from "node:path";
 import { brainNames } from "./brains";
 import { directorConfig } from "./rootRestart";
 import { runtimeOfName } from "../runtime";
+import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { directorName, directorRow } from "./roles";
 import { inUse } from "./owned";
 import { emit, flush, get } from "./store";
@@ -101,7 +102,7 @@ export function startFromDef<L extends { argv: string[]; env: Record<string, str
 /** Its folder, its flags (`last`: those of the start before) and only its own variables. `now`: the variables of the start before. */
 function remake(a: Row, project: string, now: Record<string, string | undefined>, own = OWN_VARS): Remade {
   const vars = varsOf(envDefOf(a.env_def)!), last = builtOf(a.name)?.args ?? [], b = prepareEnv(a, project, { again: true, vars }), pick = (from: Record<string, string | undefined>, names: string[]) => Object.fromEntries(names.flatMap((n) => (from[n] !== undefined ? [[n, from[n]!]] : [])));
-  const env = { ...pick(now, [...BASIC_ENV, ...own]), ...pick(vars, b.env), ...b.fixed, CLAUDE_CONFIG_DIR: b.dir, ...(b.token ? { [b.token.env]: readFileSync(b.token.file, "utf8").trim() } : {}) };
+  const env = { ...pick(now, [...BASIC_ENV, ...own]), ...pick(vars, b.env), ...b.fixed, [CONFIG_DIR_ENV]: b.dir, ...(b.token ? { [b.token.env]: readFileSync(b.token.file, "utf8").trim() } : {}) };
   return { args: b.args, last, env, dir: b.dir, work: b.work, missing: b.missing };
 }
 export interface Remade { args: string[]; last: string[]; env: Record<string, string>; dir: string; work: string; missing: string[] }

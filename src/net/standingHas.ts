@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { agentHome, homesDir } from "./agentHome";
 import { baseFile, browserText, emptyIdentity, readDef, typeDir, type Def } from "./agentEnv";
+import { projectClaudeDir } from "../core/layout";
 import { denyRules, memoryDir, ownConfigDir, ownTranscriptDeny, projectOf, workDirOf } from "./agent-config";
 import { userBrainFile } from "./brains";
 import { skillFrontmatter } from "./library";
@@ -94,10 +95,10 @@ function hasOf(level: Level, eff: Eff, o: { name?: string; own?: Json; id?: stri
   if (memory.file) texts.push(textAt("memory", memory.from, join(memory.path, "MEMORY.md"), read(join(memory.path, "MEMORY.md"))));
 
   // the work folder's skills (and commands) and programs; of two with one name Claude Code uses one
-  const skillPath = (n: string) => [join(work ?? "", ".claude", "skills", n), join(work ?? "", ".claude", "commands", `${n}.md`)].find((p) => existsSync(p)) ?? "";
+  const skillPath = (n: string) => [projectClaudeDir(work ?? "", "skills", n), projectClaudeDir(work ?? "", "commands", `${n}.md`)].find((p) => existsSync(p)) ?? "";
   const about = (p: string) => skillFrontmatter(read(p.endsWith(".md") ? p : join(p, "SKILL.md")) ?? "").description ?? "";
   const skills: HasItem[] = named.filter((n) => n.kind === "skill").map((n) => { const path = skillPath(n.name); return { name: n.name, from: from(n.from), ...(about(path) ? { about: about(path) } : {}), path }; });
-  const off = new Set(work ? [join(work, ".claude", "settings.json"), join(work, ".claude", "settings.local.json")].flatMap((f) => (Array.isArray(readJson(f).disabledMcpjsonServers) ? readJson(f).disabledMcpjsonServers as string[] : [])) : []);
+  const off = new Set(work ? [projectClaudeDir(work, "settings.json"), projectClaudeDir(work, "settings.local.json")].flatMap((f) => (Array.isArray(readJson(f).disabledMcpjsonServers) ? readJson(f).disabledMcpjsonServers as string[] : [])) : []);
   // as agent-config.ts offInRepo writes it: the setup's own list, then a connection of its setup in place of a work-folder program of that name
   const offHere = new Set(Array.isArray(def?.settings.disabledMcpjsonServers) ? (def!.settings.disabledMcpjsonServers as unknown[]).filter((x): x is string => typeof x === "string") : []);
   const conn = (name: string) => eff.connections.find((c) => c.name === name);

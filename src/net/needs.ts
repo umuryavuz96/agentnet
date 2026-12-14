@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { providerOf, resolveRuntime, type Runtime } from "../runtime";
+import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
@@ -45,7 +46,7 @@ function signInOf(a: Row): { what: string; todo: Todo; file: string | null; comm
   const env = a.env_def ? JSON.parse(a.env_def) as { def: string; dir?: string } : null; let account: string | null = a.account ?? DEFAULT_ACCOUNT, seat = false;
   if (env) try { const d = readDef(env.def); account = d.account === "own" ? null : d.account; seat = d.chrome; } catch { /* the start says what is wrong with it */ }
   const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountFile(account) : null, token = !!env && !!account && !seat;
-  const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.file) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `CLAUDE_CONFIG_DIR='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
+  const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.file) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `${CONFIG_DIR_ENV}='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
   return {
     what: token || acc ? account! : env ? a.name : "claude", file: acc?.file ?? null, command, shared: acc?.file ?? command,
     todo: token || acc ? { action: "Run `claude setup-token`, save the token for this account, then start the agent again.", button: "save-token" } : env ? { action: "Open the agent's terminal and run /login.", button: "open-terminal" } : { action: "Run `claude auth login` in a terminal on this machine.", button: null },

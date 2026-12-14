@@ -9,6 +9,10 @@
 # PATH_ALLOWED is empty since move 5: the resume transcript checks live in src/runtime/claudeStart.ts. The list may not grow.
 # Fourth check: no file outside src/runtime/ names send-keys. Fifth: nobody imports interrupt from windows.ts (it is gone).
 #
+# Tenth (move 7): the agent folders have one path source, src/core/layout.ts. This counts the non-test source files outside src/runtime/ and
+# core/layout.ts that build a path (a join or resolve call on a code line, comment lines left out) with "projects", "sessions" or .claude, and
+# fails when the count is above scripts/verify/runtime-seam-paths.count. The broad word grep of the brief (comments too) is printed for the record.
+#
 #   scripts/verify/runtime-seam.sh            check; exit 1 when the count rose or a moved symbol is used again
 #   scripts/verify/runtime-seam.sh --record   write today's count to the count file (refused when it is higher than recorded)
 #   scripts/verify/runtime-seam.sh --list     print the files that are counted
@@ -21,9 +25,15 @@ MOVED=("loadPrices" "tokOf" "transcriptFor" "inputReady" "resumeArgv" "freshArgv
 
 PATH_ALLOWED=()
 
+PATHS_FILE=scripts/verify/runtime-seam-paths.count
+# files with a path join of "projects", "sessions" or .claude on a code line; --list-paths prints the files
+path_files() { grep -rn -E '"projects"|"sessions"|\.claude' src --include='*.ts' | grep -vE '\.test\.ts:|^src/runtime/|^src/core/layout\.ts:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|/\*)' | grep -E '(join|resolve)\(' | cut -d: -f1 | sort -u; }
+words_files() { grep -rlE '"projects"|"sessions"|\.claude' src --include='*.ts' | grep -vE '\.test\.ts$|^src/runtime/|^src/core/layout\.ts$' | sort; }
+
 files() { grep -rliE 'claude|tmux' src --include='*.ts' | grep -vE '\.test\.ts$|^src/runtime/' | sort; }
 
 if [ "${1:-}" = "--list" ]; then files; exit 0; fi
+if [ "${1:-}" = "--list-paths" ]; then path_files; exit 0; fi
 
 now=$(files | wc -l | tr -d ' ')
 rec=""; [ -f "$COUNT_FILE" ] && rec=$(tr -d ' \n' < "$COUNT_FILE")
@@ -31,7 +41,10 @@ status=0
 
 if [ "${1:-}" = "--record" ]; then
   if [ -n "$rec" ] && [ "$now" -gt "$rec" ]; then echo "refused: count $now is above the recorded $rec"; exit 1; fi
-  echo "$now" > "$COUNT_FILE"; echo "recorded $now (was ${rec:-none})"; exit 0
+  echo "$now" > "$COUNT_FILE"; echo "recorded $now (was ${rec:-none})"
+  pnow=$(path_files | wc -l | tr -d ' '); prec=""; [ -f "$PATHS_FILE" ] && prec=$(tr -d ' \n' < "$PATHS_FILE")
+  if [ -n "$prec" ] && [ "$pnow" -gt "$prec" ]; then echo "refused: path-join count $pnow is above the recorded $prec"; exit 1; fi
+  echo "$pnow" > "$PATHS_FILE"; echo "recorded path-join count $pnow (was ${prec:-none})"; exit 0
 fi
 
 if [ -z "$rec" ]; then echo "FAIL no recorded count in $COUNT_FILE"; exit 1; fi
@@ -80,4 +93,11 @@ else echo "PASS no replace(/^claude- model parser in web/src"; fi
 wf=$(grep -rlE '(opus|sonnet|haiku|fable)' web/src --include='*.ts' --include='*.vue' --include='*.css' | grep -vE '\.test\.ts$|/(pagekit/routing\.ts|pages/Routing\.vue)$' || true)
 if [ -n "$wf" ]; then echo "FAIL a web file names a model family (read modelInfoOf / the catalog):"; echo "$wf" | sed 's/^/  /'; status=1
 else echo "PASS no model family name in web/src (routing page excepted)"; fi
+# Tenth (move 7): the path-join count may only fall.
+pnow=$(path_files | wc -l | tr -d ' '); prec=""; [ -f "$PATHS_FILE" ] && prec=$(tr -d ' \n' < "$PATHS_FILE")
+if [ -z "$prec" ]; then echo "FAIL no recorded path-join count in $PATHS_FILE"; status=1
+elif [ "$pnow" -gt "$prec" ]; then echo "FAIL files outside src/runtime and core/layout.ts that join a path with projects, sessions or .claude: $pnow, recorded $prec (the count may only fall):"; path_files | sed 's/^/  /'; status=1
+elif [ "$pnow" -lt "$prec" ]; then echo "PASS path joins of projects/sessions/.claude outside layout.ts: $pnow, recorded $prec (lower: run --record and commit)"
+else echo "PASS path joins of projects/sessions/.claude outside layout.ts: $pnow, recorded $prec"; fi
+echo "INFO word grep (comments too) of the same three words: $(words_files | wc -l | tr -d ' ') files"
 exit $status

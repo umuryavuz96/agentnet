@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { channelPluginIds } from "./channelPlugins";
 import { claudeJsonPath } from "./claude-trust";
+import { projectClaudeDir } from "../core/layout";
 import { claudeConfigDir } from "./statusLineSettings";
 
 type Json = Record<string, unknown>;
@@ -19,7 +20,7 @@ const STUBBORN = ["design", "doctor", "plugin-authoring"];
 
 function skillNames(configDir: string, project: string): string[] {
   const out = new Set<string>();
-  for (const base of [configDir, ...upward(project).map((d) => join(d, ".claude"))]) {
+  for (const base of [configDir, ...upward(project).map((d) => projectClaudeDir(d))]) {
     for (const n of ls(join(base, "skills"))) if (existsSync(join(base, "skills", n, "SKILL.md"))) out.add(n);
     for (const n of ls(join(base, "commands"))) if (n.endsWith(".md")) out.add(n.slice(0, -3));
   }
@@ -30,7 +31,7 @@ function skillNames(configDir: string, project: string): string[] {
 
 function pluginIds(configDir: string, project: string): string[] {
   const out = new Set(Object.keys(obj(read(join(configDir, "plugins", "installed_plugins.json")).plugins)));
-  for (const base of [configDir, ...upward(project).map((d) => join(d, ".claude"))])
+  for (const base of [configDir, ...upward(project).map((d) => projectClaudeDir(d))])
     for (const f of ["settings.json", "settings.local.json"]) for (const id of Object.keys(obj(read(join(base, f)).enabledPlugins))) out.add(id);
   const synced = join(configDir, "plugins", "synced"); // plugins of the claude.ai account
   for (const acct of ls(synced)) for (const n of ls(join(synced, acct))) if (existsSync(join(synced, acct, n, ".claude-plugin"))) out.add(`${n}@synced`);

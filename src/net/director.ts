@@ -11,7 +11,8 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Hono } from "hono";
 import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabilities";
 import { HOST, PORT, ROOT } from "../core/config";
-import { soulsDir } from "../core/layout";
+import { claudeStateFile, soulsDir } from "../core/layout";
+import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { problem, type Env } from "../core/http";
 import { db } from "../core/db";
 import { ownsRow } from "./owns";
@@ -125,7 +126,7 @@ export function killScanSession(session: string = scanSession(), t: Tmux = realT
 
 /** Give the whole command the config dir and the account secret. A prefix (`VAR=x cd ...`) applies to `cd` only and claude never saw them:
  *  it ran on ~/.claude, sat at the login screen when that was not signed in, and Resume found no transcript. The secret is read by the shell, never put in the text. */
-export const withConfigEnv = (cmd: string, configDir: string, env: string, file: string): string => `export CLAUDE_CONFIG_DIR=${shq(configDir)} ${env}="$(cat ${shq(file)})" && ${cmd}`;
+export const withConfigEnv = (cmd: string, configDir: string, env: string, file: string): string => `export ${CONFIG_DIR_ENV}=${shq(configDir)} ${env}="$(cat ${shq(file)})" && ${cmd}`;
 /** The director's own config dir name under agents/ (step 3): used only when the default account has a secret and the base is complete. */
 const DIRECTOR_DIR = "director";
 const directorOwnDir = () => usesOwnDir({ account: DEFAULT_ACCOUNT });
@@ -226,7 +227,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
       const p = prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
       if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
       // clean mode runs in the director's home and attaches the picked folder with --add-dir: that folder is trusted too, or the first start stops at Claude Code's trust question
-      if (d.dir !== cwd) { const tr = preAnswerProject(d.dir, { file: join(p.dir, ".claude.json"), backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
+      if (d.dir !== cwd) { const tr = preAnswerProject(d.dir, { file: claudeStateFile(p.dir), backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
     } catch (e) { logEvent("warn", "director config dir not prepared", { error: (e as Error).message }); }
   } else if (!own) {
     const tr = acceptTrust(trusted); // the start folder and the picked one; no account or no complete base: ~/.claude as before (removed at step 6)
