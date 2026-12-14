@@ -261,7 +261,8 @@ test("a page on a host that no list names opens in the agent's cookie-less conte
   // a tab of the shared profile may not move to the cookie-less context's host, and the reverse
   const sharedSession = c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === shared.result!.targetId)?.params.sessionId as string | undefined;
   // root (msg 18922): a blank shared tab opens an off-list page only when the profile holds no cookie for that address
-  if (sharedSession) {
+  expect(sharedSession).toBeDefined(); // the assertions below always run
+  {
     fake.jar = [{ name: "sid", domain: "www.amazon.nl", path: "/" }];
     expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error?.message).toMatch(/shared profile holds a cookie/);
     fake.jar = [];
