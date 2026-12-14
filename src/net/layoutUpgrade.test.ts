@@ -42,7 +42,7 @@ test("a home with no account secret: no type setup, safe defaults on the shared 
   const m = JSON.parse(readFileSync(join(ROOT, "data", "layout-v2.json"), "utf8"));
   expect(m.signin).toBe(false);
   expect(layoutNotice()).toBe(`2 agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old claude/base/settings.json is kept and not used for new agents.`);
-  rmSync(join(ROOT, "data", "layout-v2.json")); // the later tests run the step again, with an account
+  rmSync(join(ROOT, "data", "layout-v2.json")); rmSync(join(ROOT, "backups"), { recursive: true }); for (const d of ["base", "types", "library"]) rmSync(join(agents, d), { recursive: true }); // the later tests run the step again, with an account
   put(join(ROOT, "accounts", "main", "oauth-token"), "made-up\n");
 });
 
