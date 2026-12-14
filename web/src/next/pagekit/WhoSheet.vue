@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// "Who uses <it>?" for an account or a program: per agent type its Tools, its Browser and the program, each apart (who.ts, docs/api.md
-// "Who may use it"). Nobody is chosen at first; a tick gives Tools read only, Browser on, the program on. The rows keep the order of the
+// "Who uses <it>?" for an account or a program: one checkbox per agent type, and one more control only where there is a real choice:
+// Tools Read | All for a connection (who.ts, docs/api.md "Who may use it"). Nobody is chosen at first; a tick gives Tools read only,
+// Browser on, the program on, whichever the account has. An untick turns all off. The rows keep the order of the
 // opening (chosen ones on top), so a tick never moves a row. Save sends only the changes, one per field. A type that names the service
 // directly too is said, with the move to the connection in one write.
 import { computed, reactive, ref, watch } from "vue";
@@ -9,7 +10,7 @@ import Icon from "../../ui/Icon.vue";
 import AnButton from "../ui/AnButton.vue";
 import Seg from "../ui/Seg.vue";
 import Sheet from "./Sheet.vue";
-import { changesOf, changeText, isChosen, moveBody, saveChanges, ticked, whoPath, type Choice, type WhoAnswer, type WhoQuery } from "./who";
+import { changesOf, changeText, isChosen, moveBody, saveChanges, tickFor, whoPath, type Choice, type WhoAnswer, type WhoQuery } from "./who";
 
 /** What the sheet is for: `key` changes when another one opens, `title` is its name, `service` the label for the direct entry. */
 export interface WhoTarget { key: string; title: string; query: WhoQuery; service?: string }
@@ -38,11 +39,17 @@ const before = computed(() => new Map((got.value?.types ?? []).map((c) => [c.typ
 const changes = computed(() => (got.value ? changesOf(got.value.types, set) : []));
 const summary = computed(() => changes.value.map((c) => changeText(c, before.value.get(c.type))).join(", "));
 const readOnly = computed(() => got.value?.limit === "read");
-const TOOLS_ALL = [["off", "Off"], ["read", "Read only"], ["all", "Everything"]] as const;
-const toolItems = (t: string) => [...(readOnly.value ? TOOLS_ALL.slice(0, 2) : TOOLS_ALL), ...(set[t]?.tools === "some" ? [["some", "Some tools"] as const] : [])];
-const BROWSER = [["off", "Off"], ["on", "On"]] as const;
-const cols = computed(() => ["minmax(0,1fr)", q.value?.connection ? "300px" : "", q.value?.browser || q.value?.server ? "120px" : ""].filter(Boolean).join(" "));
-const tick = (t: string, on: boolean) => { if (q.value) set[t] = ticked(q.value, on); };
+const TOOLS = [["read", "Read"], ["all", "All"]] as const;
+const toolItems = (t: string) => [...TOOLS, ...(set[t]?.tools === "some" ? [["some", "Some"] as const] : [])];
+/** The Tools choice shows for a ticked type of a connection that is not read only (read is then the only right), or that holds a list of tools. */
+const toolsChoice = (t: string) => !!q.value?.connection && isChosen(set[t] ?? {}) && (!readOnly.value || set[t]?.tools === "some");
+const lead = computed(() => {
+  const x = q.value; if (!x) return "";
+  const gives = x.connection && x.browser ? "tools and the browser" : x.connection ? "tools" : x.browser ? "the browser" : "the program";
+  return `A tick gives ${gives}.`;
+});
+const cols = computed(() => (q.value?.connection && !readOnly.value ? "minmax(0,1fr) 160px" : "minmax(0,1fr)"));
+const tick = (t: string, on: boolean) => { if (q.value) set[t] = tickFor(q.value, on, before.value.get(t)); };
 
 /** The type keeps only the connection: the direct entry goes in the same write. A change waiting in the sheet is kept. */
 async function move(type: string) {
@@ -75,21 +82,17 @@ async function save() {
       <h2>Who uses {{ target?.title }}?</h2>
       <button type="button" class="x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="18" /></button>
     </header>
-    <p class="lead">Choose the agent types that may use it. Every agent of a chosen type gets what you set here.<template v-if="q?.server"> The program runs on this computer for each agent of the type.</template><template v-if="q?.connection && readOnly"> Tools can never be more than the connection: it is read only.</template></p>
+    <p class="lead">Choose the agent types that may use it. {{ lead }} Every agent of a chosen type gets it.<template v-if="q?.server"> The program runs on this computer for each agent of the type.</template><template v-if="q?.connection && readOnly"> Tools can never be more than the connection: it is read only.</template></p>
     <label class="find"><Icon name="search" :size="15" /><input v-model="find" type="search" placeholder="Find an agent type" aria-label="Find an agent type" /><span v-if="got" class="n">{{ got.types.length }} types</span></label>
     <div class="box" role="list" aria-label="Agent types" :style="{ '--cols': cols }">
-      <div class="colh" aria-hidden="true"><span>Agent type</span><span v-if="q?.connection"><Icon name="wrench" :size="12" />Tools</span><span v-if="q?.browser"><Icon name="globe" :size="12" />Browser</span><span v-if="q?.server"><Icon name="square-terminal" :size="12" />Program</span></div>
+      <div class="colh" aria-hidden="true"><span>Agent type</span><span v-if="q?.connection && !readOnly"><Icon name="wrench" :size="12" />Tools</span></div>
       <p v-if="!got && !err" class="msg" role="status">Reading the agent types…</p>
       <p v-else-if="got && !got.types.length" class="msg">No agent type yet. Make one on the Agents page first.</p>
       <template v-for="[title, list] in ([['Chosen', order.chosen], ['Other types', order.other]] as const)" :key="title">
         <p v-if="shown(list).length" class="grp">{{ title }} · {{ shown(list).length }}</p>
         <div v-for="t in shown(list)" :key="t" class="row" role="listitem" :class="{ on: isChosen(set[t] ?? {}) }">
           <label class="pick"><input type="checkbox" :checked="isChosen(set[t] ?? {})" :aria-label="`${t} may use it`" @change="tick(t, ($event.target as HTMLInputElement).checked)" /><b>{{ t }}</b></label>
-          <template v-if="isChosen(set[t] ?? {})">
-            <Seg v-if="q?.connection" :model-value="set[t]!.tools ?? 'off'" :items="toolItems(t)" :label="`Tools for ${t}`" @update:model-value="(v) => (set[t]!.tools = v)" />
-            <Seg v-if="q?.browser" :model-value="set[t]!.browser ?? 'off'" :items="BROWSER" :label="`Browser for ${t}`" @update:model-value="(v) => (set[t]!.browser = v)" />
-            <Seg v-if="q?.server" :model-value="set[t]!.server ?? 'off'" :items="BROWSER" :label="`Program for ${t}`" @update:model-value="(v) => (set[t]!.server = v)" />
-          </template>
+          <Seg v-if="toolsChoice(t)" :model-value="set[t]!.tools ?? 'read'" :items="toolItems(t)" :label="`Tools for ${t}`" @update:model-value="(v) => (set[t]!.tools = v)" />
           <p v-if="q?.connection && before.get(t)?.direct" class="dir">
             <Icon name="triangle-alert" :size="13" />
             <span>{{ isChosen(before.get(t)!) ? `${t} gets ${target?.service ?? "it"} twice: from its own setup and through this connection.` : `${t} uses ${target?.service ?? "it"} directly from its own setup, not this connection.` }}</span>
