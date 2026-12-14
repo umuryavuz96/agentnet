@@ -3,7 +3,7 @@
 
 /** The entry script this page runs ("assets/index-AbC123.js"); "" in a dev server or a test. */
 export function ownBuild(doc: Pick<Document, "querySelector"> | undefined = typeof document === "undefined" ? undefined : document): string {
-  const src = doc?.querySelector('script[type="module"][src*="assets/"]')?.getAttribute("src") ?? "";
+  const src = doc?.querySelector?.('script[type="module"][src*="assets/"]')?.getAttribute("src") ?? "";
   return /assets\/[^"?#]+\.js$/.exec(src)?.[0] ?? "";
 }
 /** Is the page being typed in? A reload then waits, so no text is lost. */

@@ -70,9 +70,9 @@ describe("a director not named root behaves as root does", () => {
     expect(st.get(id("boss-x"))?.life).not.toBe("gone");
     expect((await call("boss-x", "POST", "/despawn", { agent: "dev-1" })).status).toBe(200); // a director may despawn others
   });
-  test("restart refuses it: the director has its own restart", () => {
+  test("restart does not refuse it by role: the director restarts as any agent does (d632bf1d), a refusal is about its process", () => {
     const r = ar.restartAgent("boss-x", "test", { tmux });
-    expect(r.ok).toBe(false); expect(!r.ok && r.code).toBe("director");
+    expect(r.ok).toBe(false); expect(!r.ok && r.code).not.toBe("director"); // no live process in this test: not-found
   });
   test("step_add accepts a task from the director, not only from the boss", async () => {
     rt.startJob(id("dev-1"), { by: "lead-1", goal: "g", steps: ["one", "two"] }); st.flush();
