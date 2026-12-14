@@ -44,7 +44,7 @@ const targetOf = (h: Handle): string => h.terminal ?? sessionTarget(h.session);
 const PRESS_PAUSE_MS = 250;
 /** The command menu opens first: the Enter that runs a typed command waits for it. */
 const MENU_MS = 300;
-const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: true, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true };
+const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: true, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 /** Tokens of a transcript usage object: [in, out, cache read, cache write 5m, cache write 1h, 1]. A write with no split counts as 5m. */
