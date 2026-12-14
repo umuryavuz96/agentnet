@@ -109,6 +109,28 @@ const setupSubs = new Set<(file: string) => void>();
 /** Hear each setup file that this module writes (needs.ts: a server need whose setup got the connection). */
 export function onSetup(fn: (file: string) => void): () => void { setupSubs.add(fn); return () => { setupSubs.delete(fn); }; }
 
+/** Tell the listeners that a setup file changed: every writer of a setup file calls this, so no listener depends on who wrote it. */
+export function announceSetup(file: string): void { for (const f of setupSubs) try { f(file); } catch { /* one listener never stops the write */ } }
+
+/** A browser was removed: no setup names it any more (the types' files and the standing agents' own files). Only the `browser` list changes;
+ *  an item names it as `<name>/<service>`. Returns the files that changed. A file that is not valid JSON stays as it is. */
+export function dropBrowserFromSetups(name: string): string[] {
+  const files: string[] = [];
+  try { for (const t of readdirSync(join(agentsDir(), "types"))) if (TYPE.test(t)) files.push(fileOf(t)); } catch { /* no setups */ }
+  try { for (const a of readdirSync(standingDir())) if (AGENT.test(a)) files.push(agentFile(a)); } catch { /* no standing agents */ }
+  const changed: string[] = [];
+  for (const file of files) {
+    try {
+      const text = readFileSync(file, "utf8"), own = JSON.parse(text) as Record<string, unknown>;
+      if (!Array.isArray(own.browser)) continue;
+      const keep = own.browser.filter((x) => !(typeof x === "string" && BROWSER_ITEM.exec(x)?.[1] === name));
+      if (keep.length === own.browser.length) continue;
+      writeKept(file, text, withField(text, "browser", keep), `the setup ${file}`); changed.push(file);
+    } catch { /* an unreadable setup is left for its owner */ }
+  }
+  return changed;
+}
+
 /** Write `next` in place of `text`, unless the file changed meanwhile (409). */
 function writeKept(file: string, text: string, next: string, what: string) {
   if (next === text) return;
@@ -116,7 +138,7 @@ function writeKept(file: string, text: string, next: string, what: string) {
   writeFileSync(tmp, next, { mode: statSync(file).mode & 0o777 });
   if (readFileSync(file, "utf8") !== text) { rmSync(tmp, { force: true }); throw new BrowserError(`${what} changed meanwhile: read it again`, 409); }
   renameSync(tmp, file);
-  for (const f of setupSubs) try { f(file); } catch { /* one listener never stops the write */ }
+  announceSetup(file);
 }
 
 // ---- a standing agent's own file (agents/<name>/setup.json): a connection's tools, and the move of the connect window ----------------

@@ -77,3 +77,17 @@ test("when Chrome ends, the picture ends and the input does nothing", async () =
   await run.screen!.input([{ kind: "text", text: "x" }]); // no throw
   void cdp;
 });
+
+test("a Chrome that refuses the hidden page until its remote debugging has started: the call goes again (G940)", async () => {
+  process.env.AGENTNET_FAKE_HIDDEN_AFTER_MS = "700";
+  try {
+    if (!s.getBrowser("n-late")) s.addBrowser({ name: "n-late" }); s.ensureFolders("n-late");
+    const raw = await chromeLauncher.start({ profile: s.profileDir("n-late"), control: true, args: [] });
+    const run = await nativeSignIn(raw, "http://shop.test/login", false, 30); runs.push(run);
+    expect((await state(raw.cdp!)).targets.length).toBe(1);
+    // with no time to wait, the refusal is the error: the owner reads Chrome's own words
+    if (!s.getBrowser("n-late2")) s.addBrowser({ name: "n-late2" }); s.ensureFolders("n-late2");
+    const raw2 = await chromeLauncher.start({ profile: s.profileDir("n-late2"), control: true, args: [] }); runs.push(raw2);
+    await expect(nativeSignIn(raw2, "http://shop.test/login", false, 30, 0)).rejects.toThrow(/Hidden target can be created only when remote debugging is enabled/);
+  } finally { delete process.env.AGENTNET_FAKE_HIDDEN_AFTER_MS; }
+});
