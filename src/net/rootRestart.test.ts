@@ -13,7 +13,7 @@ useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
 const rr = await import("./rootRestart");
 const cs = await import("../runtime/claudeStart");
-const { launchSettings } = await import("./statusLineSettings");
+const { launchSettings } = await import("../runtime/statusLineSettings");
 const qq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const { createCheck } = await import("./checks");
 

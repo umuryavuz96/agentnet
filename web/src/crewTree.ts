@@ -16,7 +16,7 @@ export function crewState(r: AgentRow | null): CrewState {
 
 /** A name never breaks before its trailing number: "agentnet-designer-1" may wrap at a hyphen, not as "designer-" + "1". */
 export const brk = (n: string) => n.replace(/-(\d+)$/, "-\u2060$1");
-/** The one model label: "Opus 5.5" for an Opus id, the family alone for an alias (no number is invented), and `anthropic` for the logo. A release date and a context suffix are not shown. A model of another maker keeps its name and gets no logo. */
+/** The one model label: "<Family> 5.5" for a versioned id, the family alone for an alias (no number is invented), and `anthropic` for the logo. A release date and a context suffix are not shown. A model of another maker keeps its name and gets no logo. */
 export function modelName(m: string | null | undefined, info?: ModelInfo | null): { text: string; anthropic: boolean } | null {
   const mi = modelInfoOf(m, info);
   if (!mi) return null;

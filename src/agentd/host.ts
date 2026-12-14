@@ -5,7 +5,7 @@ import { mkdirSync, openSync, closeSync, readdirSync, readFileSync, rmSync, stat
 import { join } from "node:path";
 import { dir as dataDir } from "../core/config";
 import { logEvent } from "../core/logger";
-import { underTest } from "../net/tmuxBin";
+import { underTest } from "../runtime/tmuxBin";
 import { agentdDir } from "./paths";
 import { ask } from "./words";
 

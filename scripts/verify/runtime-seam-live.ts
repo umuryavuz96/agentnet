@@ -31,7 +31,7 @@ const { ensureSecrets } = await import("../../src/core/auth");
 const store = await import("../../src/net/store");
 const { db } = await import("../../src/core/db");
 const { usageByAgent } = await import("../../src/net/usage");
-const { agentSession } = await import("../../src/net/tmuxBin");
+const { agentSession } = await import("../../src/runtime/tmuxBin");
 ensureSecrets(); store.ensureSchema();
 const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: makeFetch(buildApp()), idleTimeout: 0 });
 const say = (k: string, v: unknown) => console.log(`${k.padEnd(10)} ${typeof v === "string" ? v : JSON.stringify(v)}`);

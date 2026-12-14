@@ -1,7 +1,7 @@
 // Real `tmux capture-pane -p` captures of a Claude Code 2.1.339 session (a scratch folder). `-scroll` ones also hold
 // the scrollback (`-S`). Each name says the tool and the pane width. A chat card that offered only "No" came from these.
 import { describe, expect, test } from "bun:test";
-import { parsePermission, promptUp, switchesMode } from "../src/net/paneDialog";
+import { parsePermission, promptUp, switchesMode } from "../src/runtime/paneDialog";
 import { choicesUnread } from "../web/src/next/chat/shelf";
 import { screen } from "./fixtures/dialogs/fake";
 

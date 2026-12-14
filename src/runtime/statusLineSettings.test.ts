@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const { statusLineSetting, withStatusLine, launchSettings } = await import("./statusLineSettings");
 const { spawnSettings } = await import("./channelPlugins");
-const { directorCommand, sq } = await import("./director");
+const { directorCommand, sq } = await import("../net/director");
 
 const cfg = (settings?: object) => { const d = mkdtempSync(join(tmpdir(), "an-sl-")); if (settings) writeFileSync(join(d, "settings.json"), JSON.stringify(settings)); return d; };
 const cmdOf = (s: string) => (JSON.parse(s).statusLine as { type: string; command: string });

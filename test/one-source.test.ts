@@ -106,7 +106,7 @@ test("one hookName: catalogue and file names, a custom one, a plugin's without i
   expect(hookName("python3 /x/foo.py --flag")).toBe("foo.py");
   expect(hookName("echo hi | cat")).toBe("Custom hook");
   expect(hookName("echo hi | cat", "acme")).toBe("acme");
-  const { nameOf } = await import("../src/net/hookRuns");
+  const { nameOf } = await import("../src/runtime/hookRuns");
   expect(nameOf("python3 /x/foo.py --flag")).toBe(hookName("python3 /x/foo.py --flag"));
 });
 

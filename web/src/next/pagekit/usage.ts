@@ -1,6 +1,7 @@
 // Usage as data (agentnet-mac Sources/Screens/Stats/UsageScreen.swift, old pages/Usage.vue): the week meter's marks and
 // words, the live cost and the ranked agents of a window.
 import type { UsageAgent } from "../../net";
+import { MODE_CAPS } from "./routing";
 
 export type Win = "fiveHour" | "weekly";
 export const WINS: readonly (readonly [Win, string])[] = [["fiveHour", "5 Hours"], ["weekly", "Week"]];
@@ -16,7 +17,7 @@ export function modeRule(m: Mode | null): string {
   const stop = Math.round(m?.thresholds.reserve ?? 95), eco = Math.round(m?.thresholds.eco ?? 50);
   switch (m?.mode) {
     case "careful": return `Big models only where they matter. At ${eco}% eco mode starts.`;
-    case "eco": return `Builders run on Sonnet at most, light roles on Haiku, one job team of up to 3 agents. At ${stop}% heavy work stops and only chat runs.`;
+    case "eco": return `${MODE_CAPS.eco} At ${stop}% heavy work stops and only chat runs.`;
     case "reserve": return "Only light work and chat until the window resets.";
     default: return "Routing picks models by task size, no limits.";
   }

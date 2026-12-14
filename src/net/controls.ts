@@ -19,7 +19,7 @@ import { loadedOf } from "./loaded";
 import { loadedReport, mcpSwitch, mcpView } from "./mcpControl";
 import { terminalDo, WORDS } from "../agentd/host";
 import { pluginStaleRoutes } from "./pluginStale";
-import { pluginInstallRoutes } from "./pluginInstall";
+import { pluginInstallRoutes } from "../runtime/pluginInstall";
 import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
 import { isHeld } from "./restartHold";
 import { startAgent, stopAgent, wakeAgent } from "./sleep";

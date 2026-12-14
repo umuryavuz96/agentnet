@@ -11,9 +11,9 @@ import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, withLinks, type Named } from "./agentEnv";
-import { mcpJsonServers, preAnswerProject } from "./claude-trust";
+import { mcpJsonServers, preAnswerProject } from "../runtime/claude-trust";
 import { claudeHome } from "./feed";
-import { showThinking, THINKING_KEY } from "./thinking";
+import { showThinking, THINKING_KEY } from "../runtime/thinking";
 import { agentTextOf } from "./standing";
 
 export const baseDir = () => join(ROOT, "claude", "base");

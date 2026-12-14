@@ -28,11 +28,12 @@ const stub = Bun.serve({ port: 0, async fetch(req) {
   return Response.json({ id: `stub-${calls}`, model: b.model, choices: [{ index: 0, message, finish_reason: message.tool_calls ? "tool_calls" : "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 50 } });
 } });
 mkdirSync(join(home, "config"), { recursive: true });
+mkdirSync(join(home, "agents-empty"), { recursive: true });
 writeFileSync(join(home, "config", "runtimes.json"), JSON.stringify({ api: { baseUrl: `http://127.0.0.1:${stub.port}/v1`, keyEnv: "SCRATCH_STUB_KEY", maxTurns: 4, models: [{ id: "stub-model-1", match: "stub-model-1", label: "Stub 1", family: "stub", in: 3, out: 15, window: 128000 }] } }));
 say("home", home); say("stub", `http://127.0.0.1:${stub.port}/v1`);
 
 const port = 20000 + (process.pid % 20000), url = `http://127.0.0.1:${port}/api/v1/agentnet`;
-const env = { ...process.env, AGENTNET_HOME: home, AGENTNET_PORT: String(port), AGENTNET_HOST: "127.0.0.1", AGENTNET_LOOPBACK_ROOT: "on", AGENTNET_PANEL_LOGIN: "off", AGENTNET_TMUX_SOCKET_PREFIX: `scratch-${process.pid}-`, AGENTNET_URL: url, AGENTNET_HOMES: join(home, "homes") /* inside the scratch home: sleep only touches rows whose token file is in its home (inHome) */ };
+const env = { ...process.env, AGENTNET_HOME: home, AGENTNET_AGENTS_DIR: join(home, "agents-empty") /* an empty scratch folder: the run never reads the real ~/.agents/types */, AGENTNET_PORT: String(port), AGENTNET_HOST: "127.0.0.1", AGENTNET_LOOPBACK_ROOT: "on", AGENTNET_PANEL_LOGIN: "off", AGENTNET_TMUX_SOCKET_PREFIX: `scratch-${process.pid}-`, AGENTNET_URL: url, AGENTNET_HOMES: join(home, "homes") /* inside the scratch home: sleep only touches rows whose token file is in its home (inHome) */ };
 let server = Bun.spawn(["bun", "src/server.ts"], { cwd: repo, env, stdout: "ignore", stderr: "ignore" });
 const up = async () => { for (let i = 0; i < 100; i++) { try { if ((await fetch(`${url}/agents`)).status < 500) return; } catch { /* not yet */ } await Bun.sleep(200); } throw new Error("server did not start"); };
 const call = async (method: string, path: string, body?: unknown, token?: string) => {

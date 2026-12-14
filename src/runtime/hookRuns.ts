@@ -5,7 +5,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dir } from "../core/config";
-import { externalHooks, hookName, listHooks } from "./hooks";
+import { externalHooks, hookName, listHooks } from "../net/hooks";
 
 export type HookState = "ok" | "blocked" | "error" | "cancelled";
 /** A finished hook of one tool call. */

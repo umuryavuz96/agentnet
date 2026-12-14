@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 import { claudeStateFile, userStateFile } from "../core/layout";
-import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
+import { CONFIG_DIR_ENV } from "./claudeEnv";
 
 export const claudeJsonPath = (env: Record<string, string | undefined> = process.env, home = homedir()): string =>
   env[CONFIG_DIR_ENV] ? claudeStateFile(env[CONFIG_DIR_ENV]!) : userStateFile(home);

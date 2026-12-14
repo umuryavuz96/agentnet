@@ -3,7 +3,7 @@
 // director told the owner an agent that never ran was starting (docs/plans/agent-capability-discovery.md 2.6).
 import { join } from "node:path";
 import { HOST, PORT, ROOT } from "../core/config";
-import { pluginDir } from "../core/pluginDir";
+import { pluginDir } from "../runtime/pluginDir";
 
 const REPO = join(import.meta.dir, "..", "..");
 type Json = Record<string, unknown>;
