@@ -18,6 +18,7 @@ function browserTitle(n: Pick<Need, "kind" | "what">): string {
 /** `name`: an agent that signs in by itself has its own name as `what`. */
 export const needTitle = (n: Pick<Need, "kind" | "what">, name: string): string =>
   n.kind === "browser-ask" || n.kind === "browser-sign-in" ? browserTitle(n)
+  : n.kind === "api-turn" ? "The api endpoint failed"
   : n.kind === "mcp-sign-in" ? `Sign in to the ${n.what} server` : n.kind === "connection-sign-in" ? `Sign in to the connection ${n.what}` : n.what === name || n.what === "claude" ? "Sign in to Claude" : `Sign in to Claude, account ${n.what}`;
 /** The action's text in pieces: a command in backticks is code. */
 export const actionParts = (action: string): { text: string; code: boolean }[] => action.split("`").map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text);

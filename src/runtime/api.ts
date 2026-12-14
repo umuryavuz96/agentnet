@@ -1,0 +1,188 @@
+// The api adapter: an agent that runs as a loop inside the server, over an OpenAI-compatible chat endpoint
+// (POST <baseUrl>/chat/completions with function tools). No process, no terminal. It talks to agentnet over the same HTTP API
+// the plugin uses, with the agent's own token: hello, poll, ack, events and the tool routes (plugin/hooks/register.ts ROUTES).
+// The endpoint, the key's env var name, the models and the turn limit come from one config entry (apiConfig); no provider or
+// model name is typed here. Design: docs/research/provider-agnostic.md §2 row api, migration step 4.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { db } from "../core/db";
+import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
+import type { Caps, Command, Handle, HistoryItem, ModelInfo, Runtime, StartResult, Tok, Usage } from "./types";
+
+export const API_KIND = "api";
+const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false };
+
+/** The one config entry: `api` in <AGENTNET_HOME>/config/runtimes.json (AGENTNET_RUNTIMES_FILE wins). */
+export interface ApiModel extends ModelInfo { id: string; window?: number }
+export interface ApiConfig { baseUrl: string; keyEnv?: string; models: ApiModel[]; maxTurns?: number; tools?: string[] }
+export const runtimesFile = () => process.env.AGENTNET_RUNTIMES_FILE ?? join(ROOT, "config", "runtimes.json");
+export function apiConfig(file = runtimesFile()): ApiConfig | null {
+  try { const c = (JSON.parse(readFileSync(file, "utf8")) as { api?: ApiConfig }).api; return c?.baseUrl ? { ...c, models: c.models ?? [] } : null; } catch { return null; }
+}
+/** The agentnet tools an api agent gets, unless the config names its own list. */
+export const API_TOOLS = ["send", "inbox", "report", "set_status", "plan_set", "step_done", "step_add"];
+const DEFAULT_TURNS = 8;
+const POLL_S = 25;
+
+type Json = Record<string, unknown>;
+interface Msg { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: Call[]; tool_call_id?: string }
+interface Call { id: string; type: "function"; function: { name: string; arguments: string } }
+/** The plugin's tool data, read from the plugin file itself: the schema, the route, the description. Never copied by hand. */
+interface ToolData { SCHEMAS: Record<string, Json>; ROUTES: Record<string, (a: Json) => { method: string; path: string; body?: Json }>; describe: (id: string) => string }
+export const toolData = async (): Promise<ToolData> => {
+  // a path, not a literal: the plugin is built against Claude Code's types, which the server's typecheck does not load
+  const reg = await import(join(import.meta.dir, "..", "..", "plugin", "hooks", "register.ts")) as Pick<ToolData, "SCHEMAS" | "ROUTES">, caps = await import("../core/capabilities");
+  return { SCHEMAS: reg.SCHEMAS, ROUTES: reg.ROUTES, describe: caps.descriptionOf };
+};
+
+/** One agent's loop: its token, its conversation, its queue. */
+interface Loop { id: string; name: string; token: string; model: string; messages: Msg[]; queue: string[]; stop: AbortController; running: Promise<void> | null; wake: () => void; spec: import("./types").StartSpec }
+export interface ApiDeps { fetch?: typeof fetch; base?: string; config?: () => ApiConfig | null; env?: Record<string, string | undefined> }
+
+const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+const toUsage = (raw: Json): Usage => ({ input: n(raw.prompt_tokens), output: n(raw.completion_tokens), cacheRead: n((raw.prompt_tokens_details as Json | undefined)?.cached_tokens ?? raw.cached_tokens), cacheWrite: 0, turns: 1 });
+
+export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, Loop> } {
+  const http = deps.fetch ?? fetch, cfg = deps.config ?? (() => apiConfig()), env = deps.env ?? process.env;
+  const base = () => deps.base ?? env.AGENTNET_URL ?? `http://${DEFAULT_HOST}:${PORT}/api/v1/agentnet`;
+  const loops = new Map<string, Loop>();
+  let tools: Promise<ToolData> | null = null;
+
+  /** One call on the agentnet API with the agent's token. */
+  const agentnet = async (l: Loop, method: string, path: string, body?: Json, signal?: AbortSignal): Promise<{ status: number; text: string }> => {
+    const r = await http(base() + path, { method, signal, headers: { authorization: `Bearer ${l.token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, text: await r.text() };
+  };
+  const events = (l: Loop, list: Json[]) => agentnet(l, "POST", "/events", { events: list }).catch(() => null);
+
+  const modelOf = (c: ApiConfig, asked: string | null): string => c.models.find((m) => m.id === asked)?.id ?? c.models[0]?.id ?? asked ?? "";
+  const priceOf = (c: ApiConfig, model: string, u: Usage): number | null => {
+    const m = c.models.find((x) => x.id === model); if (!m) return null;
+    return (u.input * m.in + u.output * m.out + u.cacheRead * (m.cacheRead ?? m.in)) / 1e6;
+  };
+
+  /** One turn: the endpoint is called until it answers with no tool call or the turn limit is reached. */
+  async function turn(l: Loop, text: string): Promise<void> {
+    const c = cfg(); if (!c) return;
+    const td = await (tools ??= toolData()), names = (c.tools ?? API_TOOLS).filter((t) => td.SCHEMAS[t] && td.ROUTES[t]);
+    const fns = names.map((name) => ({ type: "function", function: { name, description: td.describe(name), parameters: td.SCHEMAS[name] } }));
+    const turnId = `${l.id}:${Date.now()}`, started = Date.now(), total: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 };
+    await events(l, [{ type: "TurnStarted", data: { turn: turnId, by: "message", prompt: text }, dedup: `turn:${turnId}:start` }]);
+    l.messages.push({ role: "user", content: text });
+    let answer: string | null = null, reason = "answer";
+    try {
+      for (let i = 0; i < (c.maxTurns ?? DEFAULT_TURNS); i++) {
+        const key = c.keyEnv ? env[c.keyEnv] : undefined;
+        const r = await http(c.baseUrl.replace(/\/$/, "") + "/chat/completions", { method: "POST", signal: l.stop.signal, headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model: l.model, messages: l.messages, tools: fns }) });
+        // A failed turn ends as reason "error" with a fixed phrase: the status or the shape. The body is never copied (it may echo a key).
+        if (!r.ok) { reason = "error"; answer = `endpoint ${r.status}`; break; }
+        const j = await r.json().catch(() => null) as { choices?: { message?: Msg }[]; usage?: Json } | null;
+        if (!j) { reason = "error"; answer = "endpoint answer is not JSON"; break; }
+        const u = toUsage(j.usage ?? {}); total.input += u.input; total.output += u.output; total.cacheRead += u.cacheRead; total.turns++;
+        const m = j.choices?.[0]?.message;
+        if (!m) { reason = "error"; answer = "endpoint answer has no choices"; break; }
+        l.messages.push({ role: "assistant", content: m.content ?? null, ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}) });
+        if (!m.tool_calls?.length) { answer = m.content ?? ""; break; }
+        for (const call of m.tool_calls) {
+          const name = call.function.name, t0 = Date.now();
+          let args: Json = {}; try { args = JSON.parse(call.function.arguments || "{}") as Json; } catch { /* bad json: empty args */ }
+          await events(l, [{ type: "ToolStarted", data: { tool: name, target: typeof args.to === "string" ? args.to : null, tool_use_id: call.id } }]);
+          let out: string, ok = true;
+          if (!names.includes(name)) { out = `unknown tool ${name}`; ok = false; }
+          else { const rt = td.ROUTES[name]!(args), res = await agentnet(l, rt.method, rt.path, rt.body, l.stop.signal).catch((e) => ({ status: 0, text: String(e) })); out = res.text; ok = res.status >= 200 && res.status < 300; }
+          await events(l, [{ type: "ToolFinished", data: { tool: name, target: typeof args.to === "string" ? args.to : null, ok, ms: Date.now() - t0, tool_use_id: call.id } }]);
+          l.messages.push({ role: "tool", tool_call_id: call.id, content: out });
+        }
+        if (i === (c.maxTurns ?? DEFAULT_TURNS) - 1) reason = "turn-limit";
+      }
+    } catch (e) { if (l.stop.signal.aborted) return; reason = "error"; answer = (e as Error).message; }
+    const usd = priceOf(c, l.model, total);
+    await events(l, [
+      { type: "TurnEnded", data: { turn: turnId, reason, durationMs: Date.now() - started, text: answer, usage: { model: l.model, prompt_tokens: total.input, completion_tokens: total.output, cached_tokens: total.cacheRead } }, dedup: `turn:${turnId}:end` },
+      ...(usd == null ? [] : [{ type: "CostMeasured", data: { usd: Math.round((usd + (costSoFar.get(l.id) ?? 0)) * 1e6) / 1e6, src: "tokens" } }]),
+    ]);
+    if (usd != null) costSoFar.set(l.id, (costSoFar.get(l.id) ?? 0) + usd);
+  }
+  const costSoFar = new Map<string, number>();
+
+  /** Poll for mail, hand it to a turn, repeat until stopped. */
+  async function run(l: Loop): Promise<void> {
+    while (!l.stop.signal.aborted) {
+      if (l.queue.length) { await turn(l, l.queue.shift()!); continue; }
+      const res = await agentnet(l, "GET", `/poll?wait=${POLL_S}`, undefined, l.stop.signal).catch(() => null);
+      if (l.stop.signal.aborted) return;
+      if (!res || res.status !== 200) { await new Promise((r) => setTimeout(r, 500)); continue; }
+      const j = JSON.parse(res.text || "{}") as { messages?: { id: number }[]; text?: string | null; owner?: { text: string }[] };
+      if (j.messages?.length) await agentnet(l, "POST", "/ack", { ids: j.messages.map((m) => m.id) }).catch(() => null);
+      for (const o of j.owner ?? []) l.queue.push(o.text);
+      if (j.text) l.queue.push(j.text);
+    }
+  }
+
+  /** The conversation so far, from the agent's own events: each TurnStarted prompt and the TurnEnded text after it. */
+  function replay(id: string): Msg[] {
+    try {
+      const rows = db().query("SELECT type, data FROM agent_events WHERE agent_id = ? AND type IN ('TurnStarted', 'TurnEnded') ORDER BY seq").all(id) as { type: string; data: string }[];
+      return rows.flatMap((r): Msg[] => { const d = JSON.parse(r.data) as Json; return r.type === "TurnStarted" && typeof d.prompt === "string" ? [{ role: "user" as const, content: d.prompt }] : r.type === "TurnEnded" && typeof d.text === "string" ? [{ role: "assistant" as const, content: d.text }] : []; });
+    } catch { return []; }
+  }
+
+  /** The start spec of a live row of this kind, read from the store: what a restart needs when no loop is in memory. */
+  function specOf(name: string, by: string): import("./types").StartSpec | null {
+    try {
+      const r = db().query("SELECT id, name, token_file, model, project FROM agents WHERE name = ? AND provider = ? AND archived_at IS NULL ORDER BY gen DESC LIMIT 1").get(name, API_KIND) as { id: string; name: string; token_file: string | null; model: string | null; project: string | null } | null;
+      return r?.token_file ? { id: r.id, name: r.name, session: "", tokenFile: r.token_file, conversation: r.id, model: r.model, launch: { argv: [], env: {}, cwd: r.project ?? "" }, by } : null;
+    } catch { return null; }
+  }
+  const lastCost = (id: string): number => {
+    try { const r = db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'CostMeasured' ORDER BY seq DESC LIMIT 1").get(id) as { data: string } | null; return n((r ? JSON.parse(r.data) as Json : {}).usd); } catch { return 0; }
+  };
+  const handleOf = (l: Loop): Handle => ({ agent: l.name, session: "", pid: null, conversation: l.id, project: l.spec.launch.cwd });
+  const none = (): never => { throw new Error("The api runtime runs no command line."); };
+  const cmd: Command = { argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
+
+  const rt: Runtime & { loops: Map<string, Loop> } = {
+    kind: API_KIND, caps: CAPS, cmd, loops,
+    async start(spec): Promise<StartResult> {
+      const c = cfg(); if (!c) return { state: "failed", detail: `No api entry in ${runtimesFile()}.` };
+      const old = loops.get(spec.name); if (old) await rt.stop(handleOf(old));
+      let token: string; try { token = readFileSync(spec.tokenFile, "utf8").trim(); } catch { return { state: "failed", detail: "The agent's token file cannot be read." }; }
+      const l: Loop = { id: spec.id, name: spec.name, token, model: modelOf(c, spec.model), messages: replay(spec.id), queue: spec.prompt ? [spec.prompt] : [], stop: new AbortController(), running: null, wake: () => {}, spec };
+      const hi = await agentnet(l, "POST", "/hello", { session: spec.id, pid: null, client: API_KIND, model: l.model, plugin: null }).catch((e) => ({ status: 0, text: String(e) }));
+      if (hi.status !== 200) return { state: "failed", detail: `hello failed: ${hi.status}` };
+      loops.set(spec.name, l);
+      costSoFar.set(l.id, lastCost(l.id)); // the cost so far survives a restart: the next CostMeasured adds to it
+      l.running = run(l).catch(() => {});
+      return { state: "done" };
+    },
+    async stop(h) {
+      const l = loops.get(h.agent); if (!l) return false;
+      l.stop.abort(); loops.delete(h.agent); await l.running; return true;
+    },
+    async restart(agent, o) {
+      const l = loops.get(agent), spec = l ? { ...l.spec, prompt: undefined, by: o.by } : specOf(agent, o.by);
+      if (!spec) return { ok: false, code: "not-found", detail: `${agent} has no live api row.` };
+      return { ok: true, session: "", done: (l ? rt.stop(handleOf(l)) : Promise.resolve(true)).then(() => rt.start(spec)) };
+    },
+    async send(h, msg) {
+      const l = loops.get(h.agent); if (!l) return { ok: false, code: "not-running", detail: `${h.agent} has no running loop.` };
+      l.queue.push(msg.text); return { ok: true, session: "" };
+    },
+    async history(h, o): Promise<HistoryItem[]> {
+      const id = h.conversation ?? loops.get(h.agent)?.id; if (!id) return [];
+      try {
+        const rows = db().query("SELECT seq, ts, type FROM agent_events WHERE agent_id = ? AND type IN ('TurnStarted', 'ToolFinished', 'TurnEnded') ORDER BY seq").all(id) as { seq: number; ts: number; type: string }[];
+        const items = rows.map((r) => ({ id: String(r.seq), ts: r.ts, kind: r.type === "TurnStarted" ? "user" : r.type === "ToolFinished" ? "tool" : "assistant" }));
+        return o?.max ? items.slice(-o.max) : items;
+      } catch { return []; }
+    },
+    transcriptPath: () => null,
+    transcriptDir: () => "",
+    transcriptFile: () => "",
+    transcriptFiles: () => [],
+    usage: (raw) => toUsage(raw),
+    tokens(raw): Tok { const u = toUsage(raw); return [u.input, u.output, u.cacheRead, 0, 0, 1]; },
+    models: () => (cfg()?.models ?? []).map(({ id, window: _w, ...m }) => ({ ...m, match: m.match ?? id })),
+  };
+  return rt;
+}

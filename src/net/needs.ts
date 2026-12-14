@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { providerOf, resolveRuntime, type Runtime } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
+import { API_KIND } from "../runtime/api";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
@@ -36,7 +37,7 @@ const WHY = { browser: "The browser is not signed in to this service: its pages 
 export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect }) | null, by: Need["by"] = "check") {
   const had = get(id)?.needs?.find((x) => x.kind === kind && x.what === what), same = (a?: NeedConnect, b?: NeedConnect) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   if (!had && !todo) return;
-  if (had && todo && had.button === todo.button && same(had.connect, todo.connect)) return;
+  if (had && todo && had.button === todo.button && had.why === todo.why && same(had.connect, todo.connect)) return;
   emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
 }
 
@@ -106,6 +107,16 @@ export function startNeedsWatch() {
   if (!watching) { watching = true; onConnection(connectionChanged); onBrowser(browserChanged); onSetup(setupChanged); } // a connection need does not ask Claude Code, so it does not wait for the auth check
   if (timer || authCheckOff()) return;
   timer = setInterval(() => { void held("tick needs", () => checkSignIns()).catch(() => { /* next tick */ }); }, WATCH_MS); timer.unref?.();
+}
+
+// ---------- the api endpoint (runtime/api.ts) ----------
+const ENDPOINT = "endpoint";
+/** An api agent's turn ended (routes.ts /events). `error`: the endpoint failed, `text` is the adapter's fixed phrase (never the key)
+ *  and the need says it; `answer`: a good turn clears the need. Other rows and other reasons: nothing. */
+export function apiTurnOver(id: string, reason: string, text: string) {
+  if (providerOf(id) !== API_KIND) return;
+  if (reason === "answer") setNeed(id, "api-turn", ENDPOINT, null, "turn");
+  else if (reason === "error") setNeed(id, "api-turn", ENDPOINT, { action: "Check the endpoint address and its key variable in runtimes.json, then send the agent a message.", button: null, why: `The endpoint failed in the last turn: ${text.slice(0, 200)}.` }, "turn");
 }
 
 // ---------- MCP servers ----------

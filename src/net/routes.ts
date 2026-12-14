@@ -10,7 +10,7 @@ import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
 import { ownFolder, pluginDir } from "../core/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
-import { NEUTRAL_EVENT_TYPES, providerOf, rowCaps } from "../runtime";
+import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps } from "../runtime";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, rowFacts, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig, markLead, spawnableTypes } from "./hierarchy";
 import { takeTrustNote } from "./launch";
@@ -63,7 +63,7 @@ import { makePlace, workOf, DefError } from "./agentHome";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
 import { aboveSaid, readReport } from "./loaded";
 import { sessionList, sessionRead, sessionSearch } from "./sessions";
-import { restarted, serversSaid, turnOver } from "./needs";
+import { apiTurnOver, restarted, serversSaid, turnOver } from "./needs";
 import { showThinking } from "./thinking";
 import { activeStep, addError, briefSteps, cleanSteps, currentJob, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
 import { artifactPosted, bindArtifact, bindEvidence, prepareEvidence } from "./artifacts/bind";
@@ -1086,6 +1086,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const s0 = get(a.id), mirror = isDirector(a) || a.kind === "member" || !!(s0 && openJob(s0)?.legacy);
     for (const e of list as Record<string, unknown>[]) {
       const how = answered(e); if (how !== undefined) turnOver(a.id, how); // needs.ts: a refused sign-in, or one that works
+      if (e.type === "TurnEnded") { const d = (e.data ?? {}) as Record<string, unknown>; apiTurnOver(a.id, String(d.reason ?? ""), String(d.text ?? "")); } // needs.ts: an api endpoint that failed, or a good api turn
       if (!EVENT_TYPES.has(String(e.type)) || (!mirror && /^Task(Added|Started|Done)$/.test(String(e.type)))) continue;
       emit({ agent: a.id, type: String(e.type), data: (e.data ?? {}) as Record<string, unknown>, source: (typeof e.source === "string" ? e.source : "mod") as Source, ts: Number(e.ts) || undefined, dedup: typeof e.dedup === "string" ? `${a.id}:${e.dedup}`.slice(0, 200) : undefined, transient: e.type === "ToolStarted" }); n++;
     }
@@ -1251,6 +1252,8 @@ export function agentnetRoutes(api: Hono<Env>) {
     const standingRow = b.kind !== "member" && b.copy_of == null && typeof b.name === "string" ? byName(b.name) : null; // G903: a live standing agent of that name takes the work: a new job and a message that wakes it, no second agent
     if (standingRow?.standing && !["gone", "failed"].includes(get(standingRow.id)?.life ?? "gone")) return openJobRoute(c, { agent: standingRow.name, goal: str(b.goal) ?? str(b.job), job: b.job, brief: b.brief, goal_id: b.goal_id, steps: b.steps, max_steps: b.max_steps, work: b.work });
     if (isLead(a) && !b.boss) b.boss = a.name; // a lead's member reports to the lead (leads.ts refuses any other boss)
+    const provider = str(b.provider) ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); only the default kind has a launcher
+    if (provider !== DEFAULT_PROVIDER) { try { resolveRuntime({ provider }); } catch (e) { return bad(c, (e as Error).message); } if (b.kind === "member" || b.channel != null) return bad(c, `provider ${provider} runs agents only`); b.launch = false; }
     if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a, await spawnReading()); if (lim) return problem(c, lim.status, "Limit", lim.error, { rule: lim.rule }); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
     try {
       const kind = b.kind === "member" ? "member" : "agent";
@@ -1285,6 +1288,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const wt = !env && !sf && cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // a job agent: only when another of its family edits code in that repo
       const rw = !env && !sf && !wt && kind === "agent" && (edits ?? true) ? repoWorktree(name, home, false, goalNum(b.goal_id) || null) : null; // a job agent in a connected repo (repos.ts): its own worktree
       const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: sf?.path ?? wt?.path ?? rw?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, envDef, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}), ...(rr ? { spawn_reason: rr.say } : {}), ...(members ? { member_types: members } : {}) });
+      if (provider !== DEFAULT_PROVIDER) { db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]); void resolveRuntime({ provider }).start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model: plan?.model ?? str(b.model) ?? null, launch: { argv: [], env: {}, cwd: sf?.path ?? wt?.path ?? rw?.path ?? home ?? "" }, by: a.name }).then((r) => { if (r.state === "failed") logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); }); }
       if (plan && !isDirector(a) && ownerAsksOn()) { // the spawner sets the goal: made after the row, so a refused spawn leaves no goal behind
         const x = goalForChild(a, b, readBrief(str(b.brief) ?? undefined), cp?.type ?? plan.brain?.name ?? plan.role);
         if ("under" in x) b.goal_id = childGoal(x.under, str(b.job) ?? name, str(b.goal) ?? str(b.job) ?? name, a.name);

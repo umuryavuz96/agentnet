@@ -9,8 +9,8 @@
 # PATH_ALLOWED is empty since move 5: the resume transcript checks live in src/runtime/claudeStart.ts. The list may not grow.
 # Fourth check: no file outside src/runtime/ names send-keys. Fifth: nobody imports interrupt from windows.ts (it is gone).
 #
-# Tenth (move 7): the agent folders have one path source, src/core/layout.ts. This counts the non-test source files outside src/runtime/ and
-# core/layout.ts that build a path (a join or resolve call on a code line, comment lines left out) with "projects", "sessions" or .claude, and
+# Tenth (move 7, by line since move 8): the agent folders have one path source, src/core/layout.ts. This counts the code lines in non-test
+# source files outside src/runtime/ and core/layout.ts that build a path (a join or resolve call on a code line, comment lines left out) with "projects", "sessions" or .claude, and
 # fails when the count is above scripts/verify/runtime-seam-paths.count. The broad word grep of the brief (comments too) is printed for the record.
 #
 #   scripts/verify/runtime-seam.sh            check; exit 1 when the count rose or a moved symbol is used again
@@ -26,8 +26,9 @@ MOVED=("loadPrices" "tokOf" "transcriptFor" "inputReady" "resumeArgv" "freshArgv
 PATH_ALLOWED=()
 
 PATHS_FILE=scripts/verify/runtime-seam-paths.count
-# files with a path join of "projects", "sessions" or .claude on a code line; --list-paths prints the files
-path_files() { grep -rn -E '"projects"|"sessions"|\.claude' src --include='*.ts' | grep -vE '\.test\.ts:|^src/runtime/|^src/core/layout\.ts:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|/\*)' | grep -E '(join|resolve)\(' | cut -d: -f1 | sort -u; }
+# the path joins of "projects", "sessions" or .claude on a code line, one row (file:line) per line, so a second join in a file that
+# is already counted raises the count (root #19411); --list-paths prints the rows
+path_files() { grep -rn -E '"projects"|"sessions"|\.claude' src --include='*.ts' | grep -vE '\.test\.ts:|^src/runtime/|^src/core/layout\.ts:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|/\*)' | grep -E '(join|resolve)\(' | cut -d: -f1,2 | sort -u; }
 words_files() { grep -rlE '"projects"|"sessions"|\.claude' src --include='*.ts' | grep -vE '\.test\.ts$|^src/runtime/|^src/core/layout\.ts$' | sort; }
 
 files() { grep -rliE 'claude|tmux' src --include='*.ts' | grep -vE '\.test\.ts$|^src/runtime/' | sort; }
@@ -96,7 +97,7 @@ else echo "PASS no model family name in web/src (routing page excepted)"; fi
 # Tenth (move 7): the path-join count may only fall.
 pnow=$(path_files | wc -l | tr -d ' '); prec=""; [ -f "$PATHS_FILE" ] && prec=$(tr -d ' \n' < "$PATHS_FILE")
 if [ -z "$prec" ]; then echo "FAIL no recorded path-join count in $PATHS_FILE"; status=1
-elif [ "$pnow" -gt "$prec" ]; then echo "FAIL files outside src/runtime and core/layout.ts that join a path with projects, sessions or .claude: $pnow, recorded $prec (the count may only fall):"; path_files | sed 's/^/  /'; status=1
+elif [ "$pnow" -gt "$prec" ]; then echo "FAIL lines outside src/runtime and core/layout.ts that join a path with projects, sessions or .claude: $pnow, recorded $prec (the count may only fall):"; path_files | sed 's/^/  /'; status=1
 elif [ "$pnow" -lt "$prec" ]; then echo "PASS path joins of projects/sessions/.claude outside layout.ts: $pnow, recorded $prec (lower: run --record and commit)"
 else echo "PASS path joins of projects/sessions/.claude outside layout.ts: $pnow, recorded $prec"; fi
 echo "INFO word grep (comments too) of the same three words: $(words_files | wc -l | tr -d ' ') files"
