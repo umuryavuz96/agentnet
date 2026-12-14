@@ -32,7 +32,7 @@ import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
-import { can, runsNow } from "../next/agents/agent";
+import { can, freshView, runsNow } from "../next/agents/agent";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -62,6 +62,7 @@ const st = computed<St>(() => directorRowState(st0.value, !!isRoot.value, boot.v
 const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
+  const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (isRoot.value && gone.value) return "notrunning";
   if (r.life === "starting") return "starting";
   if (r.life === "stopping") return "stopping";
@@ -71,7 +72,7 @@ const st0 = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value]));
+const word = computed(() => freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });
