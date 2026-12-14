@@ -1,7 +1,10 @@
 // Move 5 (G1033): the command line and the new session are built in src/runtime. These tests pin the text to what the callers built before the move:
 // the tmux arguments of an agent start, a director restart and a first director start, and the flags the helpers add.
 import { describe, expect, test } from "bun:test";
-import { claudeCommand as cmd } from "./claudeStart";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeCommand as cmd, transcriptSlug } from "./claudeStart";
 import { newSession, newSessionArgs, NEW_SESSION } from "./terminal";
 
 describe("newSessionArgs: the arguments the three callers built by hand", () => {
@@ -45,5 +48,35 @@ describe("the command helpers", () => {
   test("resumeArgv needs the prompt and puts --resume last", () => {
     expect(cmd.resumeArgv(["claude", "--model", "a"], "s1", "b", "hi", "low")).toEqual(["claude", "hi", "--model", "b", "--effort", "low", "--resume", "s1"]);
     expect(cmd.resumeArgv(["claude"], null, null, "hi")).toEqual(["claude", "hi"]);
+  });
+});
+
+describe("hasConversation: keyed on the real folder, as Claude Code's cwd is (G1035 G1, G2)", () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "an-hasconv-")));
+  const cfg = join(scratch, "cfg"), env = { CLAUDE_CONFIG_DIR: cfg, HOME: join(scratch, "user") };
+  const save = (realDir: string, id: string) => { const d = join(cfg, "projects", transcriptSlug(realDir)); mkdirSync(d, { recursive: true }); writeFileSync(join(d, `${id}.jsonl`), "{}\n"); };
+  test("unmoved: a real folder gives the same answer as before", () => {
+    const real = join(scratch, "u", "repo"); mkdirSync(real, { recursive: true }); save(real, "s-u");
+    expect(cmd.hasConversation(env, real, "s-u")).toBe(true);
+    expect(cmd.hasConversation(env, real, "other")).toBe(false);
+  });
+  test("Way B: work -> repo (real). The transcript is under the slug of repo, so the stored work path says yes", () => {
+    const repo = join(scratch, "b", "repo"); mkdirSync(repo, { recursive: true }); symlinkSync("repo", join(scratch, "b", "work")); save(repo, "s-b");
+    expect(cmd.hasConversation(env, join(scratch, "b", "work"), "s-b")).toBe(true);
+    expect(cmd.hasConversation(env, repo, "s-b")).toBe(true);
+  });
+  test("trap: repo -> work (moved). The transcript is under the slug of the old repo path, claude looks under work: no", () => {
+    const old = join(scratch, "t", "repo"); mkdirSync(old, { recursive: true }); save(old, "s-t");
+    renameSync(old, join(scratch, "t", "work")); symlinkSync("work", old);
+    expect(cmd.hasConversation(env, old, "s-t")).toBe(false);
+  });
+  test("a path that does not exist keeps its own slug", () => {
+    const gone = join(scratch, "nope", "x"); save(gone, "s-g");
+    expect(cmd.hasConversation(env, gone, "s-g")).toBe(true);
+  });
+  test("ensureConversation resolves the same way", () => {
+    const repo = join(scratch, "e", "repo"); mkdirSync(repo, { recursive: true }); symlinkSync("repo", join(scratch, "e", "work"));
+    const legacy = join(scratch, "user", ".claude", "projects", transcriptSlug(repo)); mkdirSync(legacy, { recursive: true }); writeFileSync(join(legacy, "s-e.jsonl"), "{}\n");
+    expect(cmd.ensureConversation(join(scratch, "e", "work"), "s-e", null, join(scratch, "user"))).toBe(true);
   });
 });

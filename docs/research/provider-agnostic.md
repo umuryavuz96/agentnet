@@ -147,14 +147,17 @@ Dated older sessions (`current`, `2026-12-13-1403`) move to `agentnet/sessions/<
 | `agentHome.ts` `agentRoot/agentHome/homeNames`, `makePlace`, `.session.json`, `leftWork` (`repo/`) | know `config`, `repo`, `work`, `<type>` levels | rename `repo` to `work` in the path function only; keep reading both |
 | Running agents | the process holds `CLAUDE_CONFIG_DIR` and its transcript path open | never move a live agent: the move happens at its restart (stop, move, start) |
 | Hooks and status line scripts with a baked path (`hooks/agentnet-statusline.py`, `claude-usage.json`) | absolute path in generated `settings.json` | `settings.json` is rebuilt at every start by `buildEnv`, so a restart fixes it |
-| Claude's project trust (`.claude.json` `projects["<dir>"]`) and `--resume` | keyed by the work dir path: a new work path asks the trust question again and `--resume` finds no conversation | move `work/` first only for agents that start fresh; keep the old `work` path as a symlink for resumed ones; `preAnswerProject` runs at start |
+| Claude's project trust (`.claude.json` `projects["<dir>"]`) and `--resume` | keyed by the work dir path: a new work path asks the trust question again and `--resume` finds no conversation | move `work/` by Way B (the real folder stays at the old path, `work/` is a symlink to it); a symlink at the old path alone is not enough; `preAnswerProject` runs at start |
 
 The transcript slug is the work path with each non-alphanumeric character as `-`. If the work path changes, the transcript folder name changes. This is the main trap: a path change is a conversation loss for `--resume`.
 
 ### Migration, one agent first
 
 1. Add `providerDir(name, kind)`, `agentnetDir(name)`, `workDir(name)` to `core/layout.ts`. Each returns the old path while the agent is unmoved (like the `legacy*` fallbacks there). Nothing moves.
-2. Pick one temporary agent that has no transcript to keep. Move its folder at its next start: write `agentnet/` and `provider/claude-code/` (a rename of `config/`, `claude/`), leave a symlink at the old path, record `layout: 2` in its `session.json`.
+2. Pick one temporary agent. Move its folder only while it sleeps or is stopped, then wake it. Write `agentnet/` and `provider/claude-code/` (a rename of `config/`, `claude/`) and keep `config` as a symlink to `provider/claude-code`. Record `layout: 2` in its `session.json`. Move `work/` by **Way B**: the real folder stays at the old path (`repo/`) and the new `work/` is a symlink to it.
+   - The symlink-only move (real folder at `work/`, a symlink at the old path) is dropped. It loses `--resume`: Claude Code starts in the real folder, so the transcript slug and the trust entry are keyed on the new real path and the old transcript is not found.
+   - Way B keeps the slug and the trust entry. The conversation check (`transcriptSlug` in `src/runtime/claudeStart.ts`) resolves the stored path first, as the OS does for Claude Code's cwd, so a `work/` symlink and the real `repo/` give the same answer.
+   - A real move is gated on the transcript: before the move and after the wake, the `<session>.jsonl` that `--resume` names must exist and its sha256 must be equal. `scripts/verify/folder-move.ts` runs this on scratch homes (rows U, M, B pass; A and T lose the conversation).
 3. Run that agent a full cycle: start, work, restart with `--resume`, sleep, wake, `trail_search`, feed, cost. Compare the feed, cost and usage numbers with an unmoved agent.
 4. Move the others when they restart. Remove the symlinks and the three legacy fallbacks (`layout.ts` one-folder fallbacks marked "remove after 0.7") when no row has `layout < 2`.
 5. The director moves last. Its launcher file names `CLAUDE_CONFIG_DIR`: change the launcher data, not the code (`director-one-lifecycle.md`).

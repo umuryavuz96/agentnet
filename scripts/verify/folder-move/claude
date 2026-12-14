@@ -1,0 +1,40 @@
+#!/opt/homebrew/bin/node
+// Stand-in for `claude` for scripts/verify/folder-move.ts. Not a model. Like the real one it keeps a transcript at
+// $CLAUDE_CONFIG_DIR/projects/<slug of the real working folder>/<session>.jsonl and, on --resume <id>, reads that file back:
+// no file = "No conversation found" and exit 1. It also reads the trust answer for the working folder from $CLAUDE_CONFIG_DIR/.claude.json.
+// Each start is logged to stub-claude.log (agent, folder, --resume id, transcript path found or not, sha256, trust answer).
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+const a = process.argv.slice(2);
+if (["plugin", "auth", "mcp"].includes(a[0])) { if (a[0] === "plugin") console.log("[]"); process.exit(0); }
+if (a[0] === "--version" || a[0] === "-v") { console.log("2.9.9 (stand-in)"); process.exit(0); }
+const tf = process.env.AGENTNET_TOKEN_FILE, cfg = process.env.CLAUDE_CONFIG_DIR, i = a.indexOf("--resume"), resume = i >= 0 ? a[i + 1] : null;
+const cwd = process.cwd(); // the real folder: getcwd() resolves symlinks, as Claude Code's process.cwd() does
+// G5: this file sits at <scratch>/bin/claude. A start whose folder is not under <scratch> (tmux could not chdir to a missing path and fell back to the real home) does nothing.
+const scratchRoot = dirname(dirname(realpathSync(process.argv[1]))), inScratch = cwd === scratchRoot || cwd.startsWith(scratchRoot + "/");
+const slug = cwd.replace(/[^A-Za-z0-9]/g, "-"), dir = cfg ? join(cfg, "projects", slug) : null;
+const log = (o) => tf && appendFileSync(join(dirname(tf), "..", "stub-claude.log"), JSON.stringify({ agent: process.env.AGENTNET_AGENT, ...o }) + "\n");
+if (!inScratch) { log({ event: "start", pid: process.pid, argv: a, cwd, resume, refused: "cwd outside the scratch folder", found: false, file: null, sha256: null, trustAnswered: false }); console.log("stand-in: refused, the folder is outside the scratch folder"); process.exit(1); }
+let trust = null; try { trust = JSON.parse(readFileSync(join(cfg, ".claude.json"), "utf8")).projects?.[cwd]?.hasTrustDialogAccepted === true; } catch { trust = false; }
+const file = resume && dir ? join(dir, `${resume}.jsonl`) : null, found = !!file && existsSync(file);
+const sha = found ? createHash("sha256").update(readFileSync(file)).digest("hex") : null;
+log({ event: "start", pid: process.pid, argv: a, cwd, pwd: process.env.PWD ?? null, slug, resume, found, file, sha256: sha, trustAnswered: trust });
+if (resume && !found) { console.log(`No conversation found with session ID: ${resume}`); process.exit(1); }
+if (!trust) { console.log("Do you trust the files in this folder?"); } // the real one stops here and asks; the stand-in goes on, the log says it
+console.log("Claude Code v2.9.9 (stand-in)\n");
+const session = resume ?? randomUUID();
+if (dir && !found) { // two records Claude Code would write: a user turn and an assistant turn with usage (the feed, the cost and the history read them)
+  mkdirSync(dir, { recursive: true });
+  const base = { cwd, sessionId: session, version: "2.9.9", timestamp: "2026-12-14T08:00:00.000Z" };
+  writeFileSync(join(dir, `${session}.jsonl`), [
+    { ...base, type: "user", uuid: "u1", message: { role: "user", content: "stand-in turn 1" } },
+    { ...base, type: "assistant", uuid: "a1", message: { id: "msg_standin_1", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "text", text: "stand-in answer 1" }], usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 500, cache_creation_input_tokens: 100 } } },
+  ].map((o) => JSON.stringify(o)).join("\n") + "\n");
+}
+if (!tf) { console.log("stand-in: no AGENTNET_TOKEN_FILE"); } else {
+  const r = await fetch(`${process.env.AGENTNET_URL}/hello`, { method: "POST", headers: { authorization: `Bearer ${readFileSync(tf, "utf8").trim()}`, "content-type": "application/json" }, body: JSON.stringify({ session, pid: process.pid, plugin: "0.0.0", client: "claude-code", caps: [], model: "claude-haiku-stand-in" }) }).catch((e) => ({ status: String(e) }));
+  log({ event: "hello", status: r.status, session });
+  console.log("\n──────────\n❯ \n──────────");
+}
+setInterval(() => {}, 1 << 30);
