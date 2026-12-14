@@ -307,7 +307,6 @@ it("after a sign-in the hosts of the check page and of the sites' first pages ar
   } });
   const base = `http://127.0.0.1:${site.port}`;
   put(join(t, "agents", "library", "servers.json"), { pics: { browser: { start: `${base}/login`, check: `${base}/account`, sites: ["127.0.0.1", "home.localhost", "gone.localhost", "*.pics.localhost"] } } });
-  si.configureSignIn({ hasScreen: () => true });
   try {
     expect((await call("POST", "/v1/panel/browsers/pics/sign-in", { service: "pics" })).status).toBe(202);
     for (const t0 = Date.now(); !["signed-in", "closed", "failed", "timeout"].includes(si.signInOf("pics")?.state ?? "") && Date.now() - t0 < 45_000;) await Bun.sleep(200);

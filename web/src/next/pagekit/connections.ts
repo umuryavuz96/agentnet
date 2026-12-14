@@ -185,7 +185,7 @@ export function rowSignIns(tools: boolean, browser: boolean): { button: "tools" 
 /** The Browser cell. `again`: the owner can repair it with a new sign-in. */
 export function browserStatusOf(a: Account, computer: (v: SignInView) => string): Status & { again: boolean; add: boolean } {
   const r = a.signIn;
-  if (r?.state === "open") return { tone: "info", word: "Signing in", note: r.picture ? "It shows in agentnet: Show the sign-in." : `A window is open on ${computer(r)}.`, signIn: false, again: false, add: false };
+  if (r?.state === "open") return { tone: "info", word: "Signing in", note: "It shows in agentnet: Show the sign-in.", signIn: false, again: false, add: false };
   if (r?.state === "checking") return { tone: "info", word: "Checking", note: "agentnet checks the sign-in.", signIn: false, again: false, add: false };
   if (a.web?.state === "signed-in") return { tone: "ok", word: "Signed in", note: a.web.reason ? sentence(a.web.reason) : a.typed ? "agentnet cannot see which account." : a.account === null && a.browser !== firstName(a.service) ? "In the browser of your websites." : "In a browser of its own.", signIn: false, again: false, add: false };
   if (a.web?.state === "needs-sign-in") return { tone: "warn", word: "Needs you", note: sentence(a.web.reason ?? "") || "Sign in again.", signIn: true, again: true, add: false };
@@ -209,7 +209,6 @@ export function windowLook(v: SignInView, label: string, where: string, o: { too
       ? { tone: "ok", word: "Signed in", title: `${label}'s browser is signed in.`, note: `The tools need their own sign-in: press Sign in on the row of ${label}.`, next: "done" }
       : { tone: "ok", word: "Signed in", title: `${label} is connected.`, note: why || "No agent uses it yet. You choose which agents get it.", next: "done" };
     case "refused": return { tone: "bad", word: "Not signed in", title: `${label} did not accept agentnet's browser.`, note: "Your account is safe. Nothing was saved.", next: o.tools ? "tools" : "again" };
-    case "no-screen": return { tone: "bad", word: "No window", title: `${v.computer} has no screen for the window.`, note: why, next: o.tools ? "tools" : "again" };
     case "failed": return { tone: "bad", word: "Not checked", title: "agentnet could not check the sign-in.", note: why, next: "again" };
     case "cannot-tell": return { tone: "warn", word: "Cannot tell", title: "agentnet cannot tell whether you signed in.", note: why, next: "again" };
     case "cancelled": if (o.kept) return { tone: "ok", word: "Signed in", title: "You cancelled. Your earlier sign-in still works.", note: "The agents go on with it.", next: "done" };

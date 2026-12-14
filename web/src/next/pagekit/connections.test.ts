@@ -9,7 +9,7 @@ const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail
 const conn = (name: string, service: string): ConnectionView => ({ name, service, rights: "read", state: "ready", reason: null, tools: [], added: 1, usedBy: [], signIn: null });
 const br = (name: string, p: Partial<BrowserView> = {}): BrowserView => ({ name, created: 1, lastWake: null, state: "asleep", agents: [], sleepsAt: null, ...p });
 const ok = { state: "signed-in" as const, at: 1, reason: null, signedOutAt: "https://shop.example/login" };
-const run = (p: Partial<SignInView>): SignInView => ({ browser: "main", service: "shop", connection: null, onePress: false, state: "open", reason: null, started: 1, ended: null, computer: "box", picture: false, ...p });
+const run = (p: Partial<SignInView>): SignInView => ({ browser: "main", service: "shop", connection: null, onePress: false, state: "open", reason: null, started: 1, ended: null, computer: "box", ...p });
 
 test("one row per account: the first in main beside its connection, a next account in its own browser", () => {
   const rows = accountsOf([conn("mail", "mail"), conn("mail-work", "mail"), conn("code", "code")], services, [
@@ -25,7 +25,7 @@ test("one row per account: the first in main beside its connection, a next accou
   expect(browserStatusOf(code, () => "box").note).toBe("No browser for this service");
   expect(browserStatusOf(shop, () => "box")).toMatchObject({ tone: "warn", word: "Needs you", note: "Shop signed this browser out.", again: true });
   expect(news.typed).toBe(true);
-  expect(browserStatusOf(news, (v) => v.computer)).toMatchObject({ tone: "info", word: "Signing in", note: "A window is open on box." });
+  expect(browserStatusOf(news, (v) => v.computer)).toMatchObject({ tone: "info", word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
 });
 
 test("a tools-only account of a service with a browser offers to add the browser", () => {
@@ -43,10 +43,10 @@ test("names: the first account is the service's, a next one never takes a used n
 
 test("every state of the window has its look; a cancel keeps an earlier sign-in green", () => {
   const o = { tools: true, kept: false, typed: false };
-  const looks = (["open", "checking", "signed-in", "refused", "closed", "cancelled", "timeout", "no-screen", "failed", "cannot-tell"] as const)
+  const looks = (["open", "checking", "signed-in", "refused", "closed", "cancelled", "timeout", "failed", "cannot-tell"] as const)
     .map((state) => [state, windowLook(run({ state, reason: "why" }), "Shop", "on this computer", o)] as const);
   expect(looks.map(([s, l]) => `${s} ${l.tone} ${l.next}`)).toEqual([
-    "open info wait", "checking info wait", "signed-in ok done", "refused bad tools", "closed  again", "cancelled  again", "timeout  again", "no-screen bad tools", "failed bad again", "cannot-tell warn again",
+    "open info wait", "checking info wait", "signed-in ok done", "refused bad tools", "closed  again", "cancelled  again", "timeout  again", "failed bad again", "cannot-tell warn again",
   ]);
   expect(windowLook(run({ state: "cancelled" }), "Shop", "", { ...o, kept: true })).toMatchObject({ tone: "ok", next: "done" });
   expect(windowLook(run({ state: "open" }), "news.example", "", { ...o, typed: true }).note).toContain("Press Done");
@@ -117,7 +117,7 @@ test("the first account of a service in a shared browser other than main is one 
 });
 
 test("a sign-in in the page says where it shows, not a window", () => {
-  const rows = accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", picture: true }) });
+  const rows = accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page" }) });
   expect(browserStatusOf(rows[0]!, () => "studio")).toMatchObject({ word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
 });
 

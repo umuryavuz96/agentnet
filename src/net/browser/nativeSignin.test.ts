@@ -1,0 +1,79 @@
+// The native sign-in (nativeSignin.ts) on the FAKE Chrome (test/fixtures/fake-chrome): a hidden page, a screenshot loop for the
+// picture, Input.* for the owner, the page's own visits for the end check. No real Chrome starts.
+import { afterAll, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const { chromeLauncher } = await import("./chrome");
+const { nativeSignIn, CHAIN_END } = await import("./nativeSignin");
+const s = await import("./store");
+const { ownerEvents } = await import("./watch");
+
+const runs: { quit(): Promise<void> }[] = [];
+afterAll(async () => { for (const r of runs) await r.quit().catch(() => {}); rmSync(s.browsersDir(), { recursive: true, force: true }); });
+async function start(name: string, shotMs = 30) {
+  if (!s.getBrowser(name)) s.addBrowser({ name }); s.ensureFolders(name);
+  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [], open: true });
+  const run = await nativeSignIn(raw, "http://shop.test/login", false, shotMs); runs.push(run);
+  return { run, cdp: raw.cdp! };
+}
+const state = async (cdp: Awaited<ReturnType<typeof start>>["cdp"]) => await cdp.send("FakeChrome.state") as { inputs: { method: string; params: Record<string, any> }[]; targets: { targetId: string; url: string }[] };
+
+test("the page is a hidden target: no window, the start page loads in it", async () => {
+  const { cdp } = await start("n-hidden");
+  const st = await state(cdp);
+  expect(st.targets.length).toBe(1);
+  expect(st.targets[0]!.url).toBe("http://shop.test/login");
+  const log = (await Bun.file(`${s.profileDir("n-hidden")}/fake-chrome-args.json`).json()) as string[];
+  expect(log).toContain("--remote-debugging-pipe");
+  expect(log.some((a) => a.startsWith("--headless"))).toBe(false); // no switch hides it: only the hidden target has no window
+});
+
+test("the picture is a screenshot loop that runs only while somebody watches, and ends with the sign-in", async () => {
+  const { run } = await start("n-pic");
+  const frames: Uint8Array[] = []; let ended = false;
+  const stop = run.screen!.watch((j) => frames.push(j), () => { ended = true; });
+  await sleep(150); stop();
+  expect(frames.length).toBeGreaterThanOrEqual(1);
+  expect([frames[0]![0], frames[0]![1]]).toEqual([0xff, 0xd8]); // a JPEG
+  expect(frames.length).toBe(1); // the fake's page never changes: the same picture is sent once
+  const watch2 = run.screen!.watch(() => {}, () => { ended = true; });
+  await run.quit(); watch2();
+  expect(ended).toBe(true);
+});
+
+test("the owner's mouse, text and keys reach the page as Input.* on its own session", async () => {
+  const { run, cdp } = await start("n-in");
+  const events = ownerEvents({ events: [{ kind: "mouse", action: "down", x: 0.5, y: 0.25 }, { kind: "mouse", action: "up", x: 0.5, y: 0.25 }, { kind: "text", text: "a" }, { kind: "key", action: "down", key: "Enter", code: "Enter" }] })!;
+  expect(events).not.toBeNull();
+  await run.screen!.input(events);
+  const st = await state(cdp);
+  expect(st.inputs.map((i) => i.method)).toEqual(["Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.insertText", "Input.dispatchKeyEvent"]);
+  expect(st.inputs[0]!.params).toMatchObject({ type: "mousePressed", x: 640, y: 225, button: "left" }); // places 0..1 of the 1280x900 page
+});
+
+test("visits come from the page's own navigations, each a chain end; a popup is closed and its address loads in the hidden page", async () => {
+  const { run, cdp } = await start("n-visit");
+  await sleep(50);
+  const since = Date.now() - 1;
+  await cdp.send("FakeChrome.openPopup", { url: "http://id.test/consent" });
+  await sleep(100);
+  const seen = await run.visits!(0);
+  expect(seen.map((v) => v.url)).toEqual(["http://shop.test/login", "http://id.test/consent"]);
+  expect(seen.every((v) => v.t === CHAIN_END)).toBe(true);
+  expect((await run.visits!(Date.now() + 1000))).toEqual([]);
+  expect((await run.visits!(since)).length).toBeGreaterThanOrEqual(1);
+  const st = await state(cdp);
+  expect(st.targets.length).toBe(1); // the popup's target is gone
+  expect(st.targets[0]!.url).toBe("http://id.test/consent");
+});
+
+test("when Chrome ends, the picture ends and the input does nothing", async () => {
+  const { run, cdp } = await start("n-end");
+  let ended = false; run.screen!.watch(() => {}, () => { ended = true; });
+  await run.quit();
+  expect(ended).toBe(true);
+  await run.exited;
+  await run.screen!.input([{ kind: "text", text: "x" }]); // no throw
+  void cdp;
+});

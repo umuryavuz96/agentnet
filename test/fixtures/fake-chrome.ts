@@ -51,6 +51,12 @@ if (argv.includes("--remote-debugging-pipe")) {
       }
       case "Target.closeTarget": { const ok = targets.delete(p.targetId); if (ok) queueMicrotask(() => out({ method: "Target.targetDestroyed", params: { targetId: p.targetId } })); return { success: ok }; }
       case "Page.navigate": { const t = targetOf(sessionId); if (!t) throw { code: -32000, message: "no page on this session" }; return navigate(t, String(p.url), sessionId); }
+      case "Page.getLayoutMetrics": return { cssVisualViewport: { clientWidth: 1280, clientHeight: 900 }, layoutViewport: { clientWidth: 1280, clientHeight: 900 } };
+      case "FakeChrome.openPopup": { // a page that opens another page: a visible window in real Chrome
+        const t: Target = { targetId: `T${++n}`, type: "page", url: "about:blank", title: "", hidden: false }; targets.set(t.targetId, t);
+        queueMicrotask(() => { out({ method: "Target.targetCreated", params: { targetInfo: info(t) } }); t.url = String(p.url); out({ method: "Target.targetInfoChanged", params: { targetInfo: info(t) } }); });
+        return { targetId: t.targetId };
+      }
       case "Page.captureScreenshot": return { data: FAKE_JPEG.toString("base64") };
       case "Runtime.evaluate": {
         const t = targetOf(sessionId), e = String(p.expression ?? "").trim();
