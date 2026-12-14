@@ -278,6 +278,34 @@ test("a tab that holds an open page loads the public hosts of its page; a listed
   for (const [url, want] of table) expect([url, g.openAllowed(url, LIST)]).toEqual([url, want]);
 });
 
+test("a tab that holds an open page stays open past HOP_MS, its init script does not throw, and its cookies go when the line closes", async () => {
+  const c = await raw(one.token, FAKE); await c.send("Target.getTargets");
+  const from = fake.sent.length;
+  const r = await c.send("Target.createTarget", { url: "about:blank" });
+  const targetId = r.result!.targetId as string;
+  await until(() => c.events.some((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === targetId), 5000, "attached");
+  const agentSession = c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === targetId)!.params.sessionId as string;
+  const nav = await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, agentSession);
+  expect(nav.error).toBeUndefined();
+  // the page lands: the gate's guard hears of it, as Chrome says it
+  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${targetId}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
+  await Bun.sleep(2 * g.HOP_MS + 500);
+  expect(fake.sent.slice(from).some((x) => x.method === "Page.navigate" && x.sessionId === `G-${targetId}` && x.params.url === "about:blank")).toBe(false);
+  expect(fake.sent.slice(from).some((x) => x.method === "Target.closeTarget" && x.params.targetId === targetId)).toBe(false);
+  // the agent's init script reaches Chrome as it is: no gate line in front of it that throws on this page
+  const add = await c.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.probe = 1" }, agentSession);
+  expect(add.error).toBeUndefined();
+  const sentAdd = fake.sent.filter((x) => x.method === "Page.addScriptToEvaluateOnNewDocument").at(-1)!;
+  expect(sentAdd.params.source).toBe("window.probe = 1");
+  // the cookies that the page left in the shared profile go when its line closes
+  fake.jar = [{ name: "sid", domain: "www.amazon.nl", path: "/" }];
+  const cut = fake.sent.length;
+  c.close();
+  await Bun.sleep(300);
+  fake.jar = [];
+  expect(fake.sent.slice(cut).some((x) => x.method === "Network.deleteCookies" && x.params.name === "sid")).toBe(true);
+}, 20_000);
+
 // ======================= before any browser =======================
 
 test.skipIf(!chrome)("no token, a wrong token, the owner's token, an agent with no grant and an unknown browser get no line", async () => {
