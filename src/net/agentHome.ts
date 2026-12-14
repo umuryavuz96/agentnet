@@ -45,7 +45,7 @@ const oldHome = (name: string) => join(homesDir(), name);
 /** The folder of `name` that holds its sessions and what outlives one (memory): new layout, else the old folder, else where a new agent goes. */
 export const agentRoot = (name: string, row?: TypeRow | null): string => placed(name) ?? (existsSync(oldHome(name)) || rowOf(name, row)?.director ? oldHome(name) : join(agentsDir(), ...(isTemporary(name, row) ? [TEMP] : []), typeOfAgent(name, row), name));
 /** The live session of `name`: agents/<type>/<name>/current when it exists, else the old home, else where a new agent goes. */
-export const agentHome = (name: string, row?: TypeRow | null): string => { const p = placed(name); return p && existsSync(join(p, "current")) ? join(p, "current") : existsSync(oldHome(name)) || rowOf(name, row)?.director ? oldHome(name) : join(agentRoot(name, row), "current"); }; // the director keeps its own folder (directorFresh.ts), never the new layout
+export const agentHome = (name: string, row?: TypeRow | null): string => { const p = placed(name); return p && existsSync(join(p, "current")) ? join(p, "current") : existsSync(oldHome(name)) || rowOf(name, row)?.director ? oldHome(name) : join(agentRoot(name, row), "current"); }; // the director keeps its own folder (agentFresh.ts versionDeps), never the new layout
 const ownerFile = () => join(homesDir(), ".agentnet");
 /** The homes belong to one agentnet home: a scratch service may not build in the folders of the live one. */
 const ours = (): boolean => { try { return readFileSync(ownerFile(), "utf8").split("\n")[0]!.trim() === ROOT; } catch { return !existsSync(homesDir()) || !readdirSync(homesDir()).length; } };

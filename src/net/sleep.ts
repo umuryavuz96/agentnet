@@ -80,21 +80,22 @@ function hasMail(id: string, name: string): boolean {
 }
 
 /** Stop the agent's process and keep its conversation. The caller has checked neverSleeps. */
-export function sleepAgent(name: string, d: Partial<AgentDeps> = {}): Promise<{ ok: true } | Refusal> {
+export function sleepAgent(name: string, d: Partial<AgentDeps> = {}, o: { /** it starts fresh next: no conversation to keep */ fresh?: boolean } = {}): Promise<{ ok: true } | Refusal> {
   const use: AgentDeps = { ...deps, ...d };
   const row = NAME_RE.test(name) ? byName(name) : null;
   if (row && get(row.id)?.life === "live" && runsNoProcess(row.id)) return track(sleepLoop(name));
   return track((async () => {
-    const t = resumable(name, use);
+    const t = resumable(name, use, !o.fresh);
     if (!t.ok) return t;
     const { id, pid, session, conversation, launch } = t;
     holdAgent(id, pid);
+    if (o.fresh) want(id, "stopped"); // nothing wakes it in the old conversation: the fresh start sets running again
     try {
       const was = getLaunch(id); // the record keeps the allowlisted environment only (launchRecord.ts)
       saveLaunch({ agent_id: id, argv: launch.argv, cwd: launch.cwd, env: launch.env, files: was?.files, first_prompt: was?.first_prompt, session_id: conversation, tmux_session: session });
       if (launch.env.PATH) savePath(id, launch.env.PATH);
       launches.set(id, launch);
-      if (!(await runtimeFor(id).stop({ agent: name, session, pid, conversation, project: launch.cwd }, use))) return no("failed", "The process did not stop.");
+      if (!(await runtimeFor(id).stop({ agent: name, session, pid, conversation, project: launch.cwd }, use))) { if (o.fresh) want(id, "running"); return no("failed", "The process did not stop."); }
       if (get(id)?.life !== "live") return no("not-found", "The agent was closed while it stopped.");
       asleep(name, id, use.now());
       logEvent("info", "agentnet: agent asleep", { agent: name, session, pid, conversation });
@@ -215,7 +216,6 @@ export async function startAgent(name: string, o: { fresh?: boolean; force?: boo
   if (o.fresh && !o.noRotate) { const f = await import("./agentFresh"); if (f.freshConfig().rotate && (await import("./agentHome")).rotatable(name)) { const r = await f.freshRestart(name, o.by ?? "start", o); return r.ok ? { ok: true, session: getLaunch(byName(name)?.id ?? "")?.tmux_session ?? "", done: r.done as Promise<Restarted> } : r; } }
   const a = NAME_RE.test(name) ? byName(name) : null; let s = a ? get(a.id) : null;
   if (!a || !s) return no("not-found", "No agent by that name.");
-  if (a.director) return no("director", "The director has its own restart (Restart fresh).");
   if (isHeld(a.id)) return no("busy", `${name} is starting already.`);
   if (!a.token_file || !ownsRow(a.id)) return no("foreign", `${name} was started by another agentnet home. Nothing was touched.`);
   const runs = s.life !== "gone" && s.life !== "failed" && !s.asleepAt;

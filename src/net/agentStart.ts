@@ -7,16 +7,18 @@ import { BASIC_ENV, readDef, resolveDef, startFields, withLinks } from "./agentE
 import { agentHome, checkPlace, DefError, isTemporary, typeOfAgent, type Place } from "./agentHome";
 import { channelEnv, channelOf, channelVars, parseChannel, readEnvFile } from "./channels";
 import { db } from "../core/db";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { ROOT } from "../core/config";
+import { logEvent } from "../core/logger";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { brainNames } from "./brains";
-import { directorConfig } from "./directorFresh";
 import { runtimeOfName } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
-import { directorName, directorRow } from "./roles";
+import { directorName, directorRow, directorRuntime } from "./roles";
 import { inUse } from "./owned";
 import { emit, flush, get } from "./store";
+import { enqueueMessage, PANEL, resolveTo } from "./routes";
 import { browserNeeds, connectionNeeds, hasSignIn, noSignIn } from "./needs";
 
 /** The `env_def` column. `dir`: the folder it was built in; `work`: the folder it runs in; `from`: the project. */
@@ -86,10 +88,14 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
 /** agentnet's own variables that go along. Never the director's token (AGENTNET_ROOT_TOKEN_FILE). */
 const OWN_VARS = [...["HOME", "BIN", "MOD", "AGENT", "JOB", "BOSS", "URL", "TOKEN_FILE"].map((k) => `AGENTNET_${k}`), "CLAUDE_CODE_AUTO_COMPACT_WINDOW"];
 /** The start of an agent with a setup of its own, made new from its last one; null for an agent without one. */
-export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: Row | null, l: L): { launch: L; missing: string[] } | null {
+export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: (Row & { director?: unknown }) | null, l: L): { launch: L; missing: string[]; /** the flags of the setup */ args: string[] } | null {
+  if (a && !envDefOf(a.env_def) && a.director) { // the director's setup is in config/director.json: its start is the same, from there
+    const cmd = runtimeOfName(a.name).cmd, own = directorFromDef(l.env); if (!own) return null;
+    return { launch: { ...l, env: own.env, cwd: own.work, argv: swapEnvArgs(l.argv, cmd.argvHead(l.argv), own.last, own.args) }, missing: own.missing, args: own.args };
+  }
   if (!a || !envDefOf(a.env_def)) return null;
   const cmd = runtimeOfName(a.name).cmd, b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, cmd.argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
-  if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing };
+  if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing, args: b.args };
   // a standing agent's file: its model, effort, window and boss count at every start, also when the owner changed them after the last one
   const env = f.context_window ? { ...b.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: `${Math.round(f.context_window / 1000)}k` } : b.env;
   const was = db().query("SELECT boss FROM agents WHERE id = ?").get(a.id) as { boss: string | null } | null, now = Date.now();
@@ -97,7 +103,7 @@ export function startFromDef<L extends { argv: string[]; env: Record<string, str
   if (f.effort && get(a.id)?.effort !== f.effort) emit({ agent: a.id, type: "EffortMeasured", data: { effort: f.effort }, source: "service", ts: now }); // the restart reads the effort from the fold
   if (f.boss && was && was.boss !== f.boss) emit({ agent: a.id, type: "BossChanged", data: { boss: f.boss, was: was.boss }, source: "service", ts: now });
   flush();
-  return { launch: { ...l, env, argv: cmd.setFlag(cmd.setFlag(argv, "--model", f.model), "--effort", f.effort) }, missing: b.missing };
+  return { launch: { ...l, env, argv: cmd.setFlag(cmd.setFlag(argv, "--model", f.model), "--effort", f.effort) }, missing: b.missing, args: b.args };
 }
 /** Its folder, its flags (`last`: those of the start before) and only its own variables. `now`: the variables of the start before. */
 function remake(a: Row, project: string, now: Record<string, string | undefined>, own = OWN_VARS): Remade {
@@ -113,4 +119,33 @@ export function directorFromDef(now: Record<string, string | undefined> = proces
   const name = directorName(), work = join(agentHome(name), "work"), e: EnvDef = { def, ...(env_file ? { env_file } : {}), work, from: work };
   const b = remake({ id: directorRow<Row>()?.id ?? "", name, env_def: JSON.stringify(e) }, work, now, [...OWN_VARS, "AGENTNET_ROOT_TOKEN_FILE"]); // its own token; no other agent gets that one
   mkdirSync(work, { recursive: true, mode: 0o700 }); return b;
+}
+
+// The setup data of the director that agents have no use for: its own start command.
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** How the owner wants the director started: config/director.json under the agentnet home. */
+export const directorConfig = (root = ROOT): { launcher?: unknown; def?: unknown; env_file?: unknown } => { try { return JSON.parse(readFileSync(join(root, "config", "director.json"), "utf8")) ?? {}; } catch { return {}; } };
+/** Run `argv` with these variables only. They go through the script, never through the command that ps shows. */
+export function scriptCommand(file: string, argv: string[], env: Record<string, string>): string {
+  writeFileSync(file, directorRuntime().cmd.startScript(argv, env), { mode: 0o600 }); return `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh ${q(file)}`;
+}
+/** The own start command of a row that names one. Only the director does, in config/director.json: it sets the environment, flags and channels the owner wants.
+ *  The owner's own start command for the director: `{"launcher": "/path"}` (or ~/path) in config/director.json under the
+ *  agentnet home. It must pass its arguments on to claude, after its own flags. Null when there is none, or it is not a file. */
+export function directorLauncher(root = ROOT): string | null {
+  const raw = directorConfig(root).launcher;
+  if (typeof raw !== "string") return null;
+  const p = raw.startsWith("~/") ? homedir() + raw.slice(1) : raw;
+  try { if (isAbsolute(p) && statSync(p).isFile()) return p; } catch { /* missing */ }
+  logEvent("warn", "director launcher is not a file: not used", { launcher: raw });
+  return null;
+}
+export const launcherCommand = (launcher: string, args: string[]): string => `exec ${[q(launcher), ...args.map(q)].join(" ")}`;
+
+/** The start command a row names, or null. A row property, not a name: today only a director row can have one. */
+export const launcherOf = (a: { director?: unknown } | null | undefined): string | null => (a?.director ? directorLauncher() : null);
+
+/** Its setup cannot be used now, so it runs on its last good one (agentStart.ts): it is told, as a boss is for an agent. */
+export function tellLastGood(missing: string[]) {
+  const to = missing.length ? resolveTo(directorName()) : null; if (to) enqueueMessage(PANEL, to, `You run on your last good setup, because the one in config/director.json cannot be used now: ${missing.join(", ")}`, "info", null, "Your setup cannot be used");
 }
