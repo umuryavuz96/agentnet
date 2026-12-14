@@ -149,14 +149,14 @@ function startOf(a: AgentRow): { launch: Launch; session: string } | null {
   return launch && session ? { launch, session } : null;
 }
 /** Start it in the conversation, or with its first prompt in a new one. A conversation Claude Code does not find counts as none for one that stays. */
-function begin(a: AgentRow, s: Snapshot, how: { launch: Launch; session: string }, conversation: string | null, prompt: string, by: string): Promise<Restarted> {
+function begin(a: AgentRow, s: Snapshot, how: { launch: Launch; session: string }, conversation: string | null, prompt: string, by: string, own = false): Promise<Restarted> {
   holdAgent(a.id, 0);
   emit({ agent: a.id, type: "AgentWoke", data: {}, source: "service", ts: deps.now() }); flush();
   logEvent("info", "agentnet: agent waking", { agent: a.name, session: how.session, conversation });
-  return track(startSession({ id: a.id, name: a.name, session: how.session, tokenFile: a.token_file!, conversation, model: s.model, launch: how.launch, prompt: conversation ? prompt : getLaunch(a.id)?.first_prompt ?? prompt, by }, deps).then((r) => {
+  return track(startSession({ id: a.id, name: a.name, session: how.session, tokenFile: a.token_file!, conversation, model: s.model, launch: how.launch, prompt: conversation || own ? prompt : getLaunch(a.id)?.first_prompt ?? prompt, by }, deps).then((r) => {
     if (r.state === "done" || !conversation || !stays(a) || !/No conversation found/i.test(r.detail) || desiredOf(a.id) !== "running") return r;
     tellBoss(a, `Claude Code did not find the conversation of ${a.name} (${conversation}), so it starts with a new conversation`);
-    return begin(a, s, how, null, prompt, by);
+    return begin(a, s, how, null, prompt, by, own);
   }).finally(() => launches.delete(a.id)));
 }
 export const tellBoss = (a: AgentRow, body: string) => { logEvent("warn", `agentnet: ${body}`, { agent: a.name }); enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, resolveTo(liveBossFrom(a.boss ?? ADMIN.name)) ?? ADMIN, body, "info", null); };
@@ -178,7 +178,8 @@ export async function stopAgent(name: string, o: { force?: boolean } = {}): Prom
   return r;
 }
 /** Start an agent that does not run: stopped, asleep, or gone with its process. `fresh` begins a new conversation, also for one that runs. */
-export async function startAgent(name: string, o: { fresh?: boolean; force?: boolean } = {}): Promise<{ ok: true; session: string; done: Promise<Restarted> } | Refusal> {
+export async function startAgent(name: string, o: { fresh?: boolean; force?: boolean; /** no rotation of current/ (agentFresh.ts calls with it) */ noRotate?: boolean; prompt?: string; cwd?: string; by?: string } = {}): Promise<{ ok: true; session: string; done: Promise<Restarted> } | Refusal> {
+  if (o.fresh && !o.noRotate) { const f = await import("./agentFresh"); if (f.freshConfig().rotate && (await import("./agentHome")).rotatable(name)) { const r = await f.freshRestart(name, o.by ?? "start", o); return r.ok ? { ok: true, session: getLaunch(byName(name)?.id ?? "")?.tmux_session ?? "", done: r.done as Promise<Restarted> } : r; } }
   const a = NAME_RE.test(name) ? byName(name) : null; let s = a ? get(a.id) : null;
   if (!a || !s) return no("not-found", "No agent by that name.");
   if (a.director) return no("director", "The director has its own restart (Restart fresh).");
@@ -188,12 +189,13 @@ export async function startAgent(name: string, o: { fresh?: boolean; force?: boo
   if (runs && !o.fresh) return no("running", `${name} runs already.`);
   if (runs && s.turn && !o.force) return no("working", inTurn(name));
   if (runs) { const r = await sleepAgent(name); if (!r.ok && r.code !== "not-running") return r; s = get(a.id)!; }
-  const how = startOf(a), conversation = o.fresh ? null : s.session;
+  const was = startOf(a), conversation = o.fresh ? null : s.session, how = was && o.cwd ? { ...was, launch: { ...was.launch, cwd: o.cwd } } : was; // a rotated agent starts in its new current folder
   if (!how) return no("failed", `agentnet kept no record of how ${name} was started. Spawn it again.`);
   if (!o.fresh && (!conversation || !deps.transcript(how.launch.env, how.launch.cwd, conversation))) return no("no-conversation", `${name} has no saved conversation to go on with. Start it with --fresh for a new one.`);
   const taken = await channelTaken(name, deps); if (taken) return no("channel-held", taken);
   closeSession(a, s); want(a.id, "running"); resumes.delete(a.id); told.delete(a.id);
-  return { ok: true, session: how.session, done: begin(a, s, how, conversation, RESUME_PROMPT, "start") };
+  if (o.cwd) { const r = getLaunch(a.id); if (r) saveLaunch({ ...r, agent_id: a.id, cwd: o.cwd }); }
+  return { ok: true, session: how.session, done: begin(a, s, how, conversation, o.prompt ?? RESUME_PROMPT, "start", !!o.prompt) };
 }
 /** The terminal a dead process left: its boot shell still holds the session name. */
 function closeSession(a: AgentRow, s: Snapshot) {
