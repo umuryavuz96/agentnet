@@ -12,11 +12,11 @@ import { signInEnd, startSignIn } from "../connections/oauth";
 import { browserService, getConnection, onConnection } from "../connections/store";
 import { siteRule } from "../publicHost";
 export { siteRule };
-import { holderOf, startChrome } from "./holder";
-import { addBrowser, browsersDir, getBrowser, mustBrowser, profileDir, quietFolder, updateBrowser } from "./store";
+import { holderOf, startChrome, startNative, stagingWindow } from "./holder";
+import { addBrowser, browsersDir, dropStaging, getBrowser, mustBrowser, profileDir, quietFolder, stagingDir, swapStaging, updateBrowser } from "./store";
 import { CHAIN_END } from "./nativeSignin";
 import { hostIn } from "./wayout";
-import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type Screen, type ServiceSignIn, type SignInState, type SignInView } from "./types";
+import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type LaunchOptions, type Screen, type ServiceSignIn, type SignInState, type SignInView } from "./types";
 
 const OPEN_MS = 15 * 60_000, POLL_MS = 1000, PAGE_MS = 20_000, STILL_MS = 1000;
 /** After a sign-in agentnet also opens the first page of the service's exact site hosts, to learn the hosts that its pages load from. */
@@ -132,11 +132,11 @@ async function endAddress(cdp: Cdp, url: string, o: { ms?: number; hosts?: Set<s
  *  The messages name no page text or address; the stack shows where it failed. */
 const why = (e: unknown) => ({ error: (e as Error).name, message: (e as Error).message, stack: (e as Error).stack?.split("\n").slice(1, 6).map((l) => l.trim()).join(" | ") });
 /** The check page in a new empty folder, never kept: where it ends with no sign-in. */
-async function emptyEnd(browser: string, url: string): Promise<string> {
+async function emptyEnd(browser: string, url: string, native = false): Promise<string> {
   const dir = join(browsersDir(), `.check-${randomBytes(6).toString("hex")}`), profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 }); quietFolder(profile);
   let run: Launched | null = null;
-  try { run = await startChrome({ profile, control: true, args: [], open: true, throwaway: true }, browser); return await endAddress(run.cdp!, url); }
+  try { run = await (native ? startNative : (o: LaunchOptions) => startChrome(o, browser))({ profile, control: true, args: [], open: true, throwaway: true }); return await endAddress(run.cdp!, url); }
   finally { await run?.quit().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
 }
 /** The first page of each exact host of the service's sites, at most FIRST_PAGES, on the scheme and port of its start page. */
@@ -154,9 +154,10 @@ async function ownEnd(browser: string, url: string): Promise<string> {
  *  direct, not through the agents' way out (wayout.ts): a sign-in can pass hosts that are on no agent's list. There agentnet also learns
  *  the hosts that the service's pages load from: the check page's, and when signed in the first pages of its sites. A first page that
  *  does not load changes nothing. No page of an agent is ever read for this. */
-async function twoPages(browser: string, entry: BrowserEntry): Promise<{ alike: boolean; signedOutAt: string; hosts: string[] }> {
-  const empty = await emptyEnd(browser, entry.check), hosts = new Set<string>();
-  const run = await startChrome({ profile: profileDir(browser), control: true, args: [], open: true }, browser);
+async function twoPages(browser: string, entry: BrowserEntry, staged = false): Promise<{ alike: boolean; signedOutAt: string; hosts: string[] }> {
+  const empty = await emptyEnd(browser, entry.check, staged), hosts = new Set<string>();
+  const o = { profile: staged ? stagingDir(browser) : profileDir(browser), control: true, args: [], open: true };
+  const run = await (staged ? startNative(o) : startChrome(o, browser));
   try {
     const alike = key(await endAddress(run.cdp!, entry.check, { hosts })) === key(empty);
     if (!alike) for (const u of firstPages(entry)) await endAddress(run.cdp!, u, { ms: FIRST_MS, hosts }).catch(() => "");
@@ -179,7 +180,7 @@ function learn(browser: string, service: string, entry: BrowserEntry, hosts: str
 
 /** How the window ended. */
 type End = "consent" | "history" | "refused" | "closed" | "done" | "cancelled" | "timeout";
-interface Run { view: SignInView; target: Target; win: Launched | null; /** settles when the window is open, or will not open */ opened: Promise<void>; ending: End | null; finished: Promise<void>; end(how: End): void }
+interface Run { /** a re-sign-in into `profile.next/` of a box record */ staging?: boolean; view: SignInView; target: Target; win: Launched | null; /** settles when the window is open, or will not open */ opened: Promise<void>; ending: End | null; finished: Promise<void>; end(how: End): void }
 /** The open or the last sign-in of each browser. */
 const runs = new Map<string, Run>();
 /** The one open sign-in: the owner has one pair of hands. */
@@ -194,15 +195,16 @@ export function signInOf(browser: string): SignInView | null { const r = runs.ge
 export function signInScreen(browser: string): Screen | null { return open?.view.browser === browser && !open.ending ? open.win?.screen ?? null : null; }
 
 /** Open the sign-in page. Answers at once with the state `open`. */
-export async function openSignIn(browser: string, body: Record<string, unknown>): Promise<SignInView> {
+export async function openSignIn(browser: string, body: Record<string, unknown>, staging = false): Promise<SignInView> {
   if (open) throw new BrowserError(`a sign-in is open already in the browser ${open.view.browser}: finish or cancel it first`, 409);
   const target = targetOf(body);
+  if (staging && !getBrowser(browser)) throw new BrowserError(`no browser ${browser}`, 404);
   if (!getBrowser(browser)) addBrowser({ name: browser, kind: body.kind });
   let isOpen = () => {}; const opened = new Promise<void>((r) => { isOpen = r; });
   let settle = () => {}; const finished = new Promise<void>((r) => { settle = r; });
   const run: Run = {
     view: { browser, service: target.service, connection: target.connection, onePress: false, state: "open", reason: null, started: Date.now(), ended: null, computer: computer() },
-    target, win: null, opened, ending: null, finished, end: (how) => { if (run.ending) return; run.ending = how; void close(run).finally(settle); },
+    ...(staging ? { staging } : {}), target, win: null, opened, ending: null, finished, end: (how) => { if (run.ending) return; run.ending = how; void close(run).finally(settle); },
   };
   open = run; runs.set(browser, run);
   try {
@@ -211,13 +213,32 @@ export async function openSignIn(browser: string, body: Record<string, unknown>)
       const r = await startSignIn(target.connection).catch((e) => { logEvent("info", "browser sign-in without the API consent", { connection: target.connection, error: (e as Error).name }); return null; });
       if (r && "url" in r) { first = r.url; run.view.onePress = true; }
     }
-    if (target.typed) { const b = getBrowser(browser)!; updateBrowser(browser, { addresses: { ...b.addresses, [target.service]: target.entry } }); }
-    run.win = await holderOf(browser).openWindow([first]);
-  } catch (e) { open = null; runs.delete(browser); holderOf(browser).signInOver(); settle(); throw e; } finally { isOpen(); }
+    if (target.typed && !staging) { const b = getBrowser(browser)!; updateBrowser(browser, { addresses: { ...b.addresses, [target.service]: target.entry } }); }
+    if (staging) { dropStaging(browser); mkdirSync(stagingDir(browser), { recursive: true, mode: 0o700 }); quietFolder(stagingDir(browser)); run.win = await stagingWindow(stagingDir(browser), first); }
+    else run.win = await holderOf(browser).openWindow([first]);
+  } catch (e) { open = null; runs.delete(browser); if (staging) dropStaging(browser); else holderOf(browser).signInOver(); settle(); throw e; } finally { isOpen(); }
   watch(run);
   emit(run);
   logEvent("info", "browser sign-in open", { browser, service: target.service, pid: run.win.pid });
   return { ...run.view };
+}
+
+/** Sign in again on this computer (spec §8): a native sign-in into `profile.next/` of a box record. Signed in: the box ends, `profile.next/` becomes
+ *  `profile/`, `kind` and `volume` go from browser.json. Any other end deletes `profile.next/` and changes nothing else. A record with no signed-in
+ *  service has nothing to sign in again: it converts at once on an empty folder (`converted`). The service comes from the body, else the record's first signed-in one. */
+export async function resignIn(browser: string, body: Record<string, unknown>): Promise<{ converted: true; browser: BrowserRecord } | { converted: false; signIn: SignInView }> {
+  const b = mustBrowser(browser);
+  if (b.kind !== "box") throw new BrowserError(`the browser ${browser} runs on this computer already`, 409);
+  if (open?.view.browser === browser) throw new BrowserError(`a sign-in is open already in the browser ${browser}: finish or cancel it first`, 409);
+  const signedIn = Object.entries(b.services ?? {}).filter(([, v]) => v.state === "signed-in").map(([k]) => k);
+  const given = ["service", "connection", "address"].some((k) => body[k] !== undefined);
+  if (!given && !signedIn.length) {
+    await holderOf(browser).sleep();
+    dropStaging(browser); mkdirSync(stagingDir(browser), { recursive: true, mode: 0o700 }); quietFolder(stagingDir(browser));
+    return { converted: true, browser: swapStaging(browser) };
+  }
+  const first = signedIn[0], typed = first && !browserService(first) ? b.addresses?.[first] : undefined; // a typed site signs in again by its address
+  return { converted: false, signIn: await openSignIn(browser, given ? body : typed ? { address: typed.start } : { service: first }, true) };
 }
 
 /** The three ends, and the time. Each poll runs after the one before. */
@@ -252,7 +273,8 @@ async function close(run: Run): Promise<void> {
   if (how === "cancelled") { state = "cancelled"; reason = "you cancelled the sign-in. Nothing changed"; }
   else if (how === "refused") { state = "refused"; reason = `${label} did not accept this browser. Your account is safe. Nothing was saved`; }
   else try {
-    const { alike, signedOutAt, hosts } = await twoPages(view.browser, target.entry);
+    const { alike, signedOutAt, hosts } = await twoPages(view.browser, target.entry, !!run.staging);
+    const set = (v: Omit<ServiceSignIn, "at">) => { if (!run.staging) setService(view.browser, target.service, v); }; // a re-sign-in changes nothing until it is signed in
     if (!alike) { state = "signed-in"; setService(view.browser, target.service, { state, reason: null, signedOutAt }); learn(view.browser, target.service, target.entry, hosts, signedOutAt); }
     else if (target.typed && how === "done") {
       state = "signed-in"; reason = `${label} looks the same signed in and not, so agentnet takes your Done as the answer`;
@@ -261,11 +283,21 @@ async function close(run: Run): Promise<void> {
     else {
       state = how === "timeout" ? "timeout" : "closed";
       reason = how === "timeout" ? `no sign-in after ${Math.round(openMs / 60_000) || 1} minutes, so agentnet closed the window` : `the window closed with no sign-in at ${label}`;
-      setService(view.browser, target.service, { state: "needs-sign-in", reason: `not signed in at ${label}`, signedOutAt });
+      set({ state: "needs-sign-in", reason: `not signed in at ${label}`, signedOutAt });
     }
   } catch (e) {
     state = "failed"; reason = `agentnet could not check the sign-in: ${e instanceof BrowserError ? e.message : "the browser did not start"}`;
     logEvent("warn", "browser sign-in check failed", { browser: view.browser, ...why(e) });
+  }
+  if (run.staging) {
+    // Signed in: the box ends, the staged folder becomes the profile, the record loses kind and volume. Any other end: the staged folder goes, nothing else changes.
+    try {
+      if (state === "signed-in") {
+        if (target.typed) { const b = mustBrowser(view.browser); updateBrowser(view.browser, { addresses: { ...b.addresses, [target.service]: target.entry } }); }
+        await holderOf(view.browser).sleep(); swapStaging(view.browser);
+      }
+      else dropStaging(view.browser);
+    } catch (e) { state = "failed"; reason = `agentnet could not switch to the new sign-in: ${e instanceof BrowserError ? e.message : "the folder did not move"}`; logEvent("warn", "browser re-sign-in swap failed", { browser: view.browser, ...why(e) }); try { dropStaging(view.browser); } catch { /* the folder is gone or stays */ } }
   }
   holderOf(view.browser).signInOver(); // the agents come back: the check is over
   Object.assign(view, { state, reason, ended: Date.now() });

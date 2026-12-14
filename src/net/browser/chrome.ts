@@ -47,11 +47,11 @@ export function pipeCdp(write: Writable, read: Readable): Cdp & { closed: Promis
   };
 }
 
-/** Only a `profile` folder in agentnet's browsers: never the user's own Chrome folder, never one that a link moves out. */
+/** Only a `profile` (or a re-sign-in's `profile.next`) folder in agentnet's browsers: never the user's own Chrome folder, never one that a link moves out. */
 function checkProfile(profile: string) {
   const real = (p: string) => { try { return realpathSync(p); } catch { return ""; } };
   const at = real(profile), base = real(browsersDir());
-  if (!at || !base || dirname(dirname(at)) !== base || basename(at) !== "profile") throw new BrowserError(`refusing a browser folder outside ${browsersDir()}: ${profile}`, 422);
+  if (!at || !base || dirname(dirname(at)) !== base || !["profile", "profile.next"].includes(basename(at))) throw new BrowserError(`refusing a browser folder outside ${browsersDir()}: ${profile}`, 422);
 }
 /** HELD_MS bounds only the wait for an old Chrome that never ends; the wait itself ends when the process is gone. An old Chrome whose
  *  agentnet ended ends by itself: in under 0.1 s, but in 10.3 s on a computer at load 140 (6 of 6 tries). The bound was 5 s, and a start

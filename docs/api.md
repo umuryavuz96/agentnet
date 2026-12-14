@@ -274,6 +274,7 @@ agentnet looks into the page. Code: `src/net/browser/signin.ts`. Every route is 
 
 | Route | Does |
 |---|---|
+| `POST /v1/panel/browsers/{name}/resignin {service \| connection \| address}` | Sign in again on this computer, for a box record only (409 for a native one). A native sign-in into `profile.next/` of the record; its picture, input, Done and Cancel are the sign-in routes. Signed in: the box ends, `profile.next/` becomes `profile/` (the old one stays as `profile.box-old/`), `kind` and `volume` leave browser.json. Any other end deletes `profile.next/` and changes nothing else. With no body and no signed-in service the record converts at once on an empty profile: `200 {browser}`. Else `202 {signIn}` |
 | `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. Every sign-in is a picture inside agentnet: no window opens on this computer, and `no-screen` and `signIn.picture` are gone |
 | `GET /v1/panel/browsers/{name}/sign-in` | `{signIn}`: the open sign-in of this browser, else its last one since agentnet started, else null |
 | `POST /v1/panel/browsers/{name}/sign-in/done` | The owner says that the sign-in is done: the window closes and the check runs. `{signIn}`. 409 when no sign-in is open in this browser |
