@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ACCOUNT_DEFAULTS } from "../net/agent-config";
 import { channelEnv, type Channel } from "../net/channels";
 import { THINKING_KEY } from "./thinking";
 import { claudeConfigDir, statusLineSetting } from "./statusLineSettings";
@@ -43,5 +44,6 @@ export function spawnSettings(configDir = claudeConfigDir(), thinking = true, ch
   if (ids.length) s.enabledPlugins = Object.fromEntries(ids.map((id) => [id, channel?.spec === `plugin:${id}`]));
   if (channel) s.env = channelEnv(channel);
   if (ownSetup) s.disableAllHooks = false;
+  else { Object.assign(s, ACCOUNT_DEFAULTS); s.env = { ...(s.env as object | undefined), DISABLE_AUTOUPDATER: "1" }; } // the shared path: safe defaults above the owner's settings, no owner file changes
   return JSON.stringify(s);
 }

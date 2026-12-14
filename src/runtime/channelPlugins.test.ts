@@ -37,8 +37,10 @@ describe("channel plugins are switched off for spawned agents", () => {
     expect(s.showThinkingSummaries).toBe(true);
     expect(s.enabledPlugins).toEqual({ "key@m": false, "kw@m": false, "src@m": false });
   });
-  test("thinking off and no channel plugin: only agentnet's status line", () => {
-    expect(Object.keys(JSON.parse(spawnSettings(mkdtempSync(join(tmpdir(), "an-chan-")), false)))).toEqual(["statusLine"]);
+  test("thinking off and no channel plugin: the status line and the safe defaults of the shared path; an own setup has only the status line", () => {
+    const d = mkdtempSync(join(tmpdir(), "an-chan-"));
+    expect(Object.keys(JSON.parse(spawnSettings(d, false))).sort()).toEqual(["disableClaudeAiConnectors", "disableDeepLinkRegistration", "env", "statusLine", "syncClaudeAiPlugins", "syncClaudeAiSkills"]);
+    expect(Object.keys(JSON.parse(spawnSettings(d, false, undefined, true)))).toEqual(["statusLine", "disableAllHooks"]);
   });
 });
 
@@ -51,6 +53,7 @@ describe("an agent with its own channel", () => {
     const own = JSON.parse(spawnSettings(cfg, true, { spec: "plugin:stub@market", state: "/s/one" }));
     expect(own).toMatchObject({ enabledPlugins: { "stub@market": true, "other@market": false }, env: { STUB_STATE_DIR: "/s/one" } });
     expect(JSON.parse(spawnSettings(cfg, true, { spec: "server:stub", state: "/s/one" })).enabledPlugins).toEqual({ "stub@market": false, "other@market": false });
-    expect(JSON.parse(spawnSettings(cfg)).env).toBeUndefined();
+    expect(JSON.parse(spawnSettings(cfg)).env).toEqual({ DISABLE_AUTOUPDATER: "1" });
+    expect(JSON.parse(spawnSettings(cfg, true, undefined, true)).env).toBeUndefined();
   });
 });
