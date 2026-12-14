@@ -22,7 +22,7 @@ import { costText, marksOf, runText } from "../cardParts";
 import { needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
-import { can, freshView, runsNow } from "../next/agents/agent";
+import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
 import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 
@@ -56,6 +56,7 @@ const st0 = computed<St>(() => {
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
 const word = computed(() => freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+const finish = computed(() => finishLeft(props.row, net.now));
 const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
 const boot = computed(() => !!props.dir && launch.busy.value && props.row?.life !== "live");
@@ -151,6 +152,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
             <span class="hr-bar"><i :style="{ transform: `scaleX(${Math.max(0.02, Math.min(1, ctxv.pct / 100))})` }" /></span>
             <span class="num">{{ Math.round(ctxv.pct) }}% of {{ tok(ctxv.window) }}</span>
           </span>
+          <span v-if="finish" class="hr-fin num" title="The server finishes this agent when the time ends, or at once when its boss grades the job">{{ finish }}</span>
         </span>
       </template>
       <span v-else-if="hadRoot && folder" class="hr-r do" :title="last?.dir ?? undefined"><span class="num">{{ folder }}</span></span>
@@ -221,6 +223,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 .hr-more{display:grid;gap:6px;padding:0 34px 10px 48px;min-width:0}
 .hr-r{display:flex;align-items:center;gap:6px;min-width:0;min-height:18px;font-size:12px;line-height:18px}
 .hr-r.chips{flex-wrap:nowrap;align-items:flex-start;overflow:hidden}
+.hr-fin{flex:none;min-width:17ch;margin-left:auto;text-align:right;color:var(--pend);font-weight:550;font-variant-numeric:tabular-nums;white-space:nowrap}
 .hr-word{flex:none;margin-left:auto;color:var(--sc);font-weight:600;white-space:nowrap}
 .hr[data-s="idle"] .hr-word{color:var(--muted)}
 .hr-r.do{display:block;height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}

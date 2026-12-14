@@ -32,7 +32,7 @@ import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
-import { can, freshView, runsNow } from "../next/agents/agent";
+import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -111,9 +111,10 @@ const hooked = computed<ReturnType<typeof hookCard>>((prev) => {
 // the clock is read only where a card shows a time, so a tick renders no other card
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
+const finish = computed(() => finishLeft(props.row, net.now)); // a finished agent waits for its boss: the server finishes it then
 const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
-const foot = computed(() => !!props.row && (!!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
+const foot = computed(() => !!props.row && (!!finish.value || !!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
 
 // a director that ran before and is gone: where it ran and when
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -194,6 +195,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
       <span v-if="foot" class="fft">
         <span v-if="cost || runTime" class="fcost"><RollText v-if="cost" :text="cost" :class="{ shim: st === 'working' }" /><template v-if="cost && runTime"> · </template>{{ runTime }}</span>
         <span v-if="marks.length" class="ftl" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="15" /><Icon v-else :name="m.icon" :size="15" /></template></span>
+        <span v-if="finish" class="ffin num" title="The server finishes this agent when the time ends, or at once when its boss grades the job">{{ finish }}</span>
         <FoldKey v-if="kids" :n="kids" :folded="!!folded" noun="report" @fold="emit('fold')" />
       </span>
       <span v-if="offer" class="acts" @click.stop @keydown.stop>
@@ -295,6 +297,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fspin[data-s="working"],.fspin[data-s="setup"]{--pc:var(--on)}.fspin[data-s="waiting"]{--pc:var(--warn)}.fspin[data-s="blocked"]{--pc:var(--bad);border-color:var(--bad)}
 .xf-enter-active,.xf-leave-active{transition:opacity .45s ease}
 .xf-enter-from,.xf-leave-to{opacity:0}
+.ffin{flex:none;min-width:17ch;margin-left:auto;text-align:right;color:var(--pend);font-weight:550;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fchip{display:inline-flex;align-items:center;gap:3px;height:16px;padding:0 5px;border-radius:5px;font-weight:550;font-size:10.5px;line-height:16px;color:var(--muted);background:color-mix(in srgb,var(--ink) 7%,transparent);white-space:nowrap}
 .fchip.byp{color:var(--bad);background:color-mix(in srgb,var(--bad) 15%,transparent)}
 .fchip.grew{color:var(--pend);background:color-mix(in srgb,var(--pend) 13%,transparent)}
