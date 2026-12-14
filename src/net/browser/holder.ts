@@ -4,13 +4,13 @@ import { logEvent } from "../../core/logger";
 import { chromeLauncher } from "./chrome";
 import { nativeSignIn } from "./nativeSignin";
 import { admit, roomChanged, setPool } from "./room";
-import { ensureFolders, getBrowser, mustBrowser, profileDir, updateBrowser } from "./store";
-import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
+import { ensureFolders, hasLeftover, mustBrowser, profileDir, updateBrowser } from "./store";
+import { BrowserError, type BrowserRecord, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
 
 /** A browser with no agent sleeps after this time (design.md section 3). */
 export const SLEEP_AFTER_MS = 10 * 60_000;
 let launcher: Launcher = chromeLauncher, sleepAfterMs = SLEEP_AFTER_MS;
-/** Tests, and job 7's closed box, give another launcher; tests a shorter sleep. */
+/** Tests give another launcher; tests a shorter sleep. */
 export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: number }): void {
   if (o.launcher) launcher = o.launcher;
   if (o.sleepAfterMs !== undefined) sleepAfterMs = o.sleepAfterMs;
@@ -18,21 +18,11 @@ export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: numbe
 const argFns = new Set<(browser: string) => string[]>();
 /** More switches for every start of every browser: job 2's way out adds its proxy here. Returns the function that removes them. */
 export function startArgs(fn: (browser: string) => string[]): () => void { argFns.add(fn); return () => { argFns.delete(fn); }; }
-const kinds = new Map<string, Launcher>();
-/** A kind of browser with its own launcher (box.ts: "box"). A browser of that kind always starts with it, whatever `configureBrowsers` says. */
-export function kindLauncher(kind: string, l: Launcher): void { kinds.set(kind, l); }
-const launcherOf = (browser?: string): Launcher => (browser && kinds.get(getBrowser(browser)?.kind ?? "")) || launcher;
-/** The system that this browser's Chrome runs on: the owner's keys follow it (watch.ts keyParams: Cmd or Control, the Mac editing commands). */
-export const chromePlatform = (browser: string): NodeJS.Platform => launcherOf(browser).platform ?? process.platform;
-/** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts), with the launcher of `browser`'s kind. */
-export const startChrome = (o: LaunchOptions, browser?: string): Promise<Launched> => launcherOf(browser).start(o);
-
-/** Native Chrome on a folder outside any holder, whatever kind the record has: the staging folder of a re-sign-in (signin.ts). It opens a
- *  hidden page with a picture and input (nativeSignin.ts). The record's own browser stays as it is. */
-export const startNative = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
+/** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts). */
+export const startChrome = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
 export async function stagingWindow(profile: string, url: string): Promise<Launched> {
-  const run = await launcher.start({ profile, control: true, args: [], open: true });
-  try { return await nativeSignIn(run, url, (launcher.platform ?? process.platform) === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
+  const run = await launcher.start({ profile, control: true, args: [] });
+  try { return await nativeSignIn(run, url, process.platform === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
 }
 
 let useTick = 0;
@@ -52,7 +42,8 @@ class Holder {
   private signIn: { done: Promise<void>; over: () => void } | null = null;
   constructor(readonly name: string) {}
 
-  view(): BrowserView { return { ...mustBrowser(this.name), state: this.state, agents: [...new Set(this.users.values())].sort(), sleepsAt: this.sleepsAt }; }
+  /** `kind` and `volume` of a leftover record stay out of the view: `signInAgain` says the record needs a sign-in on this computer (store.ts hasLeftover). */
+  view(): BrowserView { const { kind: _k, volume: _v, ...rec } = mustBrowser(this.name) as BrowserRecord & { kind?: unknown; volume?: unknown }; return { ...rec, ...(hasLeftover(mustBrowser(this.name)) ? { signInAgain: true as const } : {}), state: this.state, agents: [...new Set(this.users.values())].sort(), sleepsAt: this.sleepsAt }; }
   pid(): number | null { return this.run?.pid ?? null; }
   live(): boolean { return this.state !== "asleep"; }
   signingIn(): boolean { return !!this.signIn; }
@@ -80,7 +71,7 @@ class Holder {
     this.state = "starting"; this.admitting = true;
     let r: Launched;
     try { await admit(this.name); } catch (e) { this.admitting = false; this.state = "asleep"; throw e; }
-    try { r = await launcherOf(this.name).start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; roomChanged(); throw e; }
+    try { r = await launcher.start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; roomChanged(); throw e; }
     if (!r.cdp) { await r.quit(); this.state = "asleep"; roomChanged(); throw new BrowserError("the browser started with no control line", 502); }
     this.run = r; this.state = "awake"; this.usedAt = ++useTick;
     void r.exited.then(() => { // ended by itself: a crash, or the user closed it
@@ -118,7 +109,7 @@ class Holder {
   }
 
   /** The sign-in page (signin.ts): the browser quits, so each agent's lease ends, and a Chrome opens on the same folder with `args`
-   *  (its first page last): a hidden page with a picture and input (nativeSignin.ts), or a box's own screen. Until `signInOver`, the state is `sign-in` and wake and use wait. */
+   *  (its first page last): a hidden page with a picture and input (nativeSignin.ts). Until `signInOver`, the state is `sign-in` and wake and use wait. */
   async openWindow(args: string[]): Promise<Launched> {
     if (this.signIn) throw new BrowserError(`a sign-in is open in ${this.name} already`, 409);
     let over = () => {}; const done = new Promise<void>((r) => { over = r; });
@@ -127,11 +118,9 @@ class Holder {
       await this.sleep();
       mustBrowser(this.name); ensureFolders(this.name);
       this.state = "sign-in";
-      const l = launcherOf(this.name);
-      if (l.ownScreen) return await l.start({ profile: profileDir(this.name), control: false, args, open: true });
       // Native Chrome: the control pipe and a hidden page, the picture by screenshots (nativeSignin.ts). The one place that differs by method.
-      const run = await l.start({ profile: profileDir(this.name), control: true, args: [], open: true });
-      try { return await nativeSignIn(run, args.at(-1)!, chromePlatform(this.name) === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
+      const run = await launcher.start({ profile: profileDir(this.name), control: true, args: [] });
+      try { return await nativeSignIn(run, args.at(-1)!, process.platform === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
     } catch (e) { this.signInOver(); throw e; }
   }
   /** The window has ended: the agents may wake the browser again. */
@@ -161,12 +150,6 @@ export function holderOf(name: string): Holder {
   let h = holders.get(name);
   if (!h) holders.set(name, (h = new Holder(name)));
   return h;
-}
-/** Room for another start: each awake browser (of `kind`, or any with null) with no agent and no sign-in sleeps now, except `keep`. Their names. */
-export async function sleepIdle(kind: string | null, keep: string): Promise<string[]> {
-  const idle = [...holders.values()].filter((h) => h.name !== keep && (kind === null || getBrowser(h.name)?.kind === kind) && h.idleAwake());
-  await Promise.all(idle.map((h) => h.sleep()));
-  return idle.map((h) => h.name);
 }
 setPool({
   awake: () => [...holders.values()].filter((h) => h.holdsMemory()).map((h) => h.name),

@@ -5,7 +5,6 @@
 import { chmodSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
-import { chromePlatform } from "./holder";
 import { browsersDir } from "./store";
 import type { Cdp } from "./types";
 
@@ -229,7 +228,7 @@ export class TabWatch {
   }
   /** The owner's clicks and keys, sent on the gate's session: they reach the page only. Nothing of them is kept or logged. */
   async input(events: OwnerEvent[]): Promise<void> {
-    await dispatchOwnerEvents(this.cdp, this.session, events, chromePlatform(this.browser) === "darwin", () => this.held === "owner" && !this.closed);
+    await dispatchOwnerEvents(this.cdp, this.session, events, process.platform === "darwin", () => this.held === "owner" && !this.closed);
   }
 
   /** The tab closed, or its agent was stopped: pictures end, waiting calls go on (and fail at Chrome), the owner's routes forget it. */

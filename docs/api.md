@@ -214,7 +214,7 @@ Every route is owner only, the read too: an agent token gets 403. The sign-in wi
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/browsers` | `{browsers, room, box}` (`room`: see Room; `box`: the container service). Each browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
+| `GET /v1/panel/browsers` | `{browsers, room}` (`room`: see Room). Each browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
 | `POST /v1/panel/browsers {name}` | Adds it, asleep: 201 `{browser}`. 409 when the name is taken |
 | `POST /v1/panel/browsers/{name}/wake` | Starts it: `{browser}`. 501 when this computer has no Chrome |
 | `POST /v1/panel/browsers/{name}/sleep` | Quits it now: `{browser}`. The sign-in stays in its folder |
@@ -264,7 +264,7 @@ next start is signed in.
 
 **Files:** `$AGENTNET_HOME/browsers/<name>/` (0700) holds `profile/` (0700, Chrome's own folder with the sign-in) and `browser.json`
 (0600, no secret). A folder outside agentnet's, also through a link, never starts. An agent runs as the same user, so its shell can
-still copy the folder: only another user or a closed box stops that. In a new folder Chrome's own questions are off: "Save
+still copy the folder: only another user stops that. In a new folder Chrome's own questions are off: "Save
 password?", sign in to Chrome, the welcome page.
 
 ### Sign-in window
@@ -274,8 +274,8 @@ agentnet looks into the page. Code: `src/net/browser/signin.ts`. Every route is 
 
 | Route | Does |
 |---|---|
-| `POST /v1/panel/browsers/{name}/resignin {service \| connection \| address}` | Sign in again on this computer, for a box record only (409 for a native one). A native sign-in into `profile.next/` of the record; its picture, input, Done and Cancel are the sign-in routes. Signed in: the box ends, `profile.next/` becomes `profile/` (the old one stays as `profile.box-old/`), `kind` and `volume` leave browser.json. Any other end deletes `profile.next/` and changes nothing else. With no body and no signed-in service the record converts at once on an empty profile: `200 {browser}`. Else `202 {signIn}` |
-| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. Every sign-in is a picture inside agentnet: no window opens on this computer, and `no-screen` and `signIn.picture` are gone |
+| `POST /v1/panel/browsers/{name}/resignin {service \| connection \| address}` | Sign in again on this computer, for a leftover record of the old sealed browser only (409 for any other). Such a record shows `signInAgain: true` in `GET /browsers`. A native sign-in into `profile.next/` of the record; its picture, input, Done and Cancel are the sign-in routes. Signed in: the old profile ends, `profile.next/` becomes `profile/` (the old one stays as `profile.box-old/`), the old fields `kind` and `volume` leave browser.json (the volume stays on disk, agentnet never reads it). Any other end deletes `profile.next/` and changes nothing else. With no body and no signed-in service the record converts at once on an empty profile: `200 {browser}`. Else `202 {signIn}` |
+| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address}` | As above. Every sign-in is a picture inside agentnet: no window opens on this computer, and `no-screen` and `signIn.picture` are gone |
 | `GET /v1/panel/browsers/{name}/sign-in` | `{signIn}`: the open sign-in of this browser, else its last one since agentnet started, else null |
 | `POST /v1/panel/browsers/{name}/sign-in/done` | The owner says that the sign-in is done: the window closes and the check runs. `{signIn}`. 409 when no sign-in is open in this browser |
 | `POST /v1/panel/browsers/{name}/sign-in/cancel` | The window closes, no check: `{signIn}` with the state `cancelled`. 409 when no sign-in is open in this browser |
@@ -372,74 +372,27 @@ the browser's part of it.
 **Stream:** with the topic `browsers` on, the panel stream also sends the frame `tab` (`{browser, tab}`) when a tab opens, lands, gets a
 step, changes hands or closes (`tab.closed: true`).
 
-### Browser in a box
+### Sign-in picture
 
-A browser of the kind `box` runs in a closed box: Google Chrome, unchanged, on a virtual screen in a container. The owner signs in
-through the picture of that screen inside agentnet, so the sign-in works from any computer that opens agentnet. Code:
-`src/net/browser/box.ts`, the image in `src/net/browser/box/`. Every route is owner only: an agent's token gets 403, also the director's.
+The owner signs in through a picture of a hidden page of Chrome inside agentnet, so the sign-in works from any computer or phone that opens
+agentnet. A passkey does not work through the picture: use a password with a code, or the phone prompt. Code: `src/net/browser/nativeSignin.ts`.
+Every route is owner only: an agent's token gets 403, also the director's.
 
 | Route | Does |
 |---|---|
-| `POST /v1/panel/browsers {name, kind: "box"}` | Adds a browser in a box. `kind` is `window` (the default: Chrome on this computer) or `box`, and it never changes: a sign-in is tied to the machine it was made on. 501 with one sentence when no container service runs here |
-| `GET /v1/panel/browsers` | Also `box: {ready, reason}`: `ready` is true when a container service runs; `reason` is one sentence for the owner when not. Each browser has `kind` |
-| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. Every sign-in is a picture inside agentnet: no window opens on this computer, and `no-screen` and `signIn.picture` are gone |
-| `GET /v1/panel/browsers/{name}/sign-in/picture` | The page of the sign-in while it is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. For a native browser it is a hidden page of Chrome (`Target.createTarget {hidden: true}`: no window), a `Page.captureScreenshot` loop every 500 ms while somebody watches (a screencast gives no frame on a hidden page). It ends when the sign-in ends. 409 when no sign-in is open in this browser |
-| `POST /v1/panel/browsers/{name}/sign-in/input {events}` | The owner's clicks and keys into the box's screen: 204. The events of `tabs/{tab}/input`, at most 100. 409 when no sign-in in a box is open in this browser |
+| `GET /v1/panel/browsers/{name}/sign-in/picture` | The page of the sign-in while it is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. It is a hidden page of Chrome (`Target.createTarget {hidden: true}`: no window), a `Page.captureScreenshot` loop every 500 ms while somebody watches (a screencast gives no frame on a hidden page). It ends when the sign-in ends. 409 when no sign-in is open in this browser |
+| `POST /v1/panel/browsers/{name}/sign-in/input {events}` | The owner's clicks and keys into the page: 204. The events of `tabs/{tab}/input`, at most 100. 409 when no sign-in is open in this browser |
 
-**Which kind, for the owner** (the page says it before the sign-in starts):
-- `window`: the sign-in opens a Chrome window on the computer where agentnet runs, so the owner must sit at that computer. A passkey and the computer's saved passwords work there. It uses this computer's memory while awake.
-- `box`: the sign-in shows as a picture inside agentnet, so it works from any computer or phone that opens agentnet. A passkey does not work through the picture: use a password with a code, or the phone prompt. It runs in the container service with a memory limit of 700 MB.
+**The states** of the sign-in are: `open`, `checking`, `signed-in`, `refused`, `closed` (the page ended, or the owner pressed Done with no sign-in), `cancelled`, `timeout`, `failed`, `cannot-tell`.
 
-**The states** of the sign-in are those of the window: `open`, `checking`, `signed-in`, `refused`, `closed` (the owner closed the box's
-window, or pressed Done with no sign-in), `cancelled`, `timeout`, `failed`, `cannot-tell`.
+**Native sign-in (G940 T2):** Chrome runs with the control pipe on the saved folder, the page is hidden (1280x900), the owner's input is `Input.*` on it, and the end check reads the page's own visits (every committed navigation), not Chrome's history file. A page that opens another page gets no window: it is closed and its address loads in the hidden page.
 
-**Native sign-in (G940 T2):** Chrome runs with the control pipe on the saved folder, the page is hidden (1280x900), the owner's input is `Input.*` on it, and the end check reads the page's own visits (every committed navigation), not Chrome's history file. A page that opens another page gets no window: it is closed and its address loads in the hidden page. The box keeps its own screen below.
+**What the owner types** goes to the page only: no log, no event, no file, no message, no error text. No picture is kept.
 
-**No control line during the sign-in (box only):** the picture and the input go through the box's virtual screen, never through the browser's
-debug protocol. After the sign-in the box starts the browser with its control pipe, and the rest is the code of a window browser:
-the check, the gate, the way out, sleep, watch and stop.
-
-**What the owner types** goes to the box's screen only: no log, no event, no file, no message, no error text. No picture is kept.
-
-**The box:** no network of its own (`--network none`): the way out reaches it through `docker exec`, and nothing else does. No port is
-open. No folder of this computer is in it; its profile is a container volume of its own. It runs as a user with no rights, with no
-Linux capability, a read-only system, and a memory limit. agentnet starts, sleeps and ends it by its container id. When agentnet ends,
-also when it is killed, the box ends itself. agentnet never installs or starts the container service.
-
-**Rights beyond the container service's default:** one. The box's system-call filter (`box/seccomp.json`) is the default profile of
-moby/profiles (commit `a0fa70805f74`) plus `clone`, `unshare` and `chroot` with no limit on their arguments. Chrome's own sandbox needs
-them: it puts each page in new user, PID and network namespaces and moves it into an empty root. Without them Chrome would need
-`--no-sandbox`, which removes its sandbox. No Linux capability is added (`--cap-drop ALL`), and `no-new-privileges` is on.
-
-**The download:** only after the owner adds a browser in a box, agentnet makes the box's image once. It downloads Google Chrome
-159.0.8154.58 for Linux from Google's own package list (`dl.google.com`): 141.6 MB for arm64, 151.9 MB for amd64. It checks the
-package's SHA-256 against `box/chrome.json` before it uses a byte, and unpacks it on this computer. The rest of the image is
-`debian:trixie-slim` by its digest and Debian's packages from `snapshot.debian.org` at 2026-12-01. Chrome is not changed: no switch hides
-automation, and its name and fingerprint are Chrome's own. On disk the image takes 1.32 GB (`docker system df -v`): 632.6 MB of base (Debian and its packages) and 689.3 MB of Chrome. Packed it is 367,720,042 bytes (`docker image inspect`, base 148,213,134). A change of the box's files makes a new image; agentnet does not remove the old one.
-
-**Measured** (`BOX_COST=1 bun test src/net/browser/box.test.ts`, this computer, the picture read on loopback): a key to the new
-picture takes 104 ms in the median, 113 ms at p90, 118 ms at most (20 keys). The screen is read 10 times a second at most, so about
-100 ms of that is the wait for the next read. Typing 4 keys a second for one minute sends 13.58 MB in 236 pictures; a still screen sends
-nothing (0 bytes in a minute). The box uses 227 MB with no tab and 360 MB with a large page (4 MB of script data, 16,000 elements), under
-its limit of 700 MB. Not measured: a real home network or another network; the bytes are the same there, the delay grows by the
-network's own time.
-
-**Memory:** before a box starts, agentnet reads the free memory of the container machine. A box needs about 360 MB (the measure
-above, with a large page). With less free, an awake box with no agent and no sign-in sleeps first. With still too little, the start
-answers 503 with one sentence for the owner and the agent: `not enough memory in the container service for a browser: X MB free, it
-needs about 360 MB`. agentnet never changes the container service's memory.
-
-**The window's tabs:** a sign-in window, in a box or on this computer, shows only its own first page. Chrome starts with
+**The window's tabs:** a sign-in page shows only its own first page. Chrome starts with
 `--restore-last-session`, because only that keeps the cookies with no end date of a signed-in account. That switch also brings back the
 tabs of the last window, so each window start first removes Chrome's saved tabs (`Default/Sessions*` in the profile). The cookies stay:
 they are in Chrome's cookie file. The agents' browser opens no window of the last session (`--no-startup-window`).
-
-**Keys:** the box's Chrome runs on Linux (`Launcher.platform`), so a Mac's Cmd becomes Control, and the Mac editing commands are off,
-in the sign-in picture and in a tab of a box browser. The events are those of `tabs/{tab}/input`.
-
-**The wall, and what still passes it:** a program of this computer cannot read the box's profile in its folder: the folder holds no
-cookie. Whoever may use the container service can: with this computer's user, `docker cp`, `docker exec` or a new container with the
-volume read it. The container machine's disk file is readable by the same user too. The volume is not encrypted.
 
 ### Agents in the browser
 
@@ -533,7 +486,7 @@ presses the button in it, never the agent. Questions live in memory: a restart o
 
 **What stays open** (from the gate's report): a page's WebSocket can reach another site of the same browser's list, because Chrome's
 request guard does not see WebSockets and the way out knows the browser, not the agent. A page's scripts read its cookies that are not
-`HttpOnly`. A program of the same computer user can copy the browser folder with the sign-in: only another user or a closed box stops that.
+`HttpOnly`. A program of the same computer user can copy the browser folder with the sign-in: only another user stops that.
 A sign-in page in a frame inside the agent's own site does not count as "on the sign-in page": the gate looks at the tab's main page,
 so `Input.*` and scripts reach that frame.
 
