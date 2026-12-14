@@ -564,6 +564,12 @@ text (or `identity.md`), the identity's `rules.md`, then the agent's `rules.md`.
 For `permissions`, `settings` and one connection's rights the agent's value wins, key by key. Only `permissions.deny` adds up:
 the identity's rules, then the agent's, without doubles; `effective` shows the identity's ones with `from: "identity"`. A `deny` of
 the base or of the identity stays: no agent file can take it away. The row's `env_def.def` points at the agent file, so a start, a wake, a restart and a reboot build the folder from it.
+
+**Account defaults.** Every built `settings.json` starts with four keys: `disableClaudeAiConnectors: true`, `syncClaudeAiSkills: false`,
+`syncClaudeAiPlugins: false` and `disableDeepLinkRegistration: "disable"`. They keep the owner's claude.ai account and the OS link handler
+out of an agent. A `settings` block in a setup (base, identity or agent) overrides each key. The source is `ACCOUNT_DEFAULTS` in `src/net/agent-config.ts`.
+The director's own folder (`prepareConfig`) gets the same defaults; the base `settings.json` overrides them.
+
 `model`, `effort`, `context_window` and `boss` count at every start; `project` and `channel` at a new start (`.../start`).
 A spawn with `--def` of an agent file answers `brain_text: null` and `soul: "<identity>@v<n>"`: the identity text is in the built
 `CLAUDE.md` once, not in the system prompt too.
