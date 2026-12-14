@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { agentHome, homesDir } from "./agentHome";
-import { baseFile, browserText, emptyIdentity, readDef, typeDir, type Def } from "./agentEnv";
+import { baseFile, baseSetup, browserText, emptyIdentity, readDef, typeDir, type Def } from "./agentEnv";
 import { projectClaudeDir } from "../core/layout";
 import { denyRules, memoryDir, ownConfigDir, ownTranscriptDeny, projectOf, workDirOf } from "./agent-config";
 import { userBrainFile } from "./brains";
@@ -69,7 +69,7 @@ function memoryOf(name: string | null, base: Json, I: Def | null, own: Json | nu
 
 /** What a level has on top of its view's effective lists. `name` and `own`: a standing agent and its file; `id`: an identity. */
 function hasOf(level: Level, eff: Eff, o: { name?: string; own?: Json; id?: string }): Has {
-  const base = readJson(baseFile()), bs = obj(base.settings), common = join(dirname(baseFile()), "rules.md");
+  const base = baseSetup(), bs = obj(base.settings), common = join(dirname(baseFile()), "rules.md");
   const agentDef = (): Def | null => { try { return o.name ? readDef(agentFileOf(o.name)) : null; } catch { return null; } };
   const id = o.id ?? (typeof o.own?.identity === "string" ? o.own.identity : ""), idDef = (): Def | null => {
     if (!id) return null; try { return existsSync(join(typeDir(id), "setup.json")) ? readDef(join(typeDir(id), "setup.json")) : emptyIdentity(id); } catch { return emptyIdentity(id); }
