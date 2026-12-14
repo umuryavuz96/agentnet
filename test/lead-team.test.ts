@@ -85,6 +85,23 @@ describe("a lead has a team", () => {
     expect(tm.getTeam("agentnet")!.members).toContain("backend-75");
     expect(boss("backend-75")).toBe(copy);
   });
+  test("a second epic lead of the same product leads a team of its own: it does not take the team of the live lead", async () => {
+    const w2 = goal("a second epic of the same product"), t2 = goal("a ticket of the second epic", w2);
+    const r = await post("root", "/spawn", { name: "lead-y", job: "standing product lead", goal: "each work comes back as one result", goal_id: `G${w2}`, project: product, product, lead: true, lead_type: "product-lead", standing: true });
+    expect(r.status).toBe(201); await hello(r); await startWork("lead-y", w2);
+    expect(tm.getTeam("agentnet")!.lead).toBe("lead-x"); // the first lead keeps its team
+    const own = tm.teamsOf("lead-y").find((t) => t.lead === "lead-y");
+    expect(own).toMatchObject({ state: "active", parent_id: null });
+    expect(own!.id).not.toBe("agentnet");
+    const flag = (n: string) => (db().query("SELECT lead FROM agents WHERE name = ? AND archived_at IS NULL").get(n) as { lead: number }).lead;
+    expect([flag("lead-x"), flag("lead-y")]).toEqual([1, 1]);
+    const m = await post("lead-y", "/spawn", { name: "backend-78", job: "build one ticket", goal: "the ticket check passes", goal_id: `G${t2}`, project: product });
+    expect(m.status).toBe(201); await hello(m);
+    expect(tm.getTeam(own!.id)!.members).toContain("backend-78");
+    expect(boss("backend-78")).toBe("lead-y");
+    const x = await post("lead-x", "/spawn", { name: "backend-79", job: "build a second ticket", goal: "the ticket check passes", goal_id: `G${ticket2}`, project: product });
+    expect(x.status).toBe(201); // the first lead still leads and spawns
+  });
   test("a lead that started with no team: its first member makes the lead's product team", async () => {
     const other = join(mkdtempSync(join(tmpdir(), "an-leadteam-repo-")), "card-game"); mkdirSync(other);
     await join_("lead-old", { lead: true, lead_type: "product-lead", product: other, standing: true }); await startWork("lead-old", work);

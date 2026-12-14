@@ -2,7 +2,7 @@
 // Memory only. A claude that waits at a dialog (trust folder, approve MCP server, login) inside the hidden tmux session never
 // says hello; without this the page waits forever with no reason. connected = a root hello that arrived after startedAt.
 import { realpathSync } from "node:fs";
-import { chooseOption } from "./paneDialog";
+import { chooseOption, developmentAsk } from "./paneDialog";
 import { all } from "./store";
 import { isDirector, isScan } from "./roles";
 import { deathOf, hasSession as tmuxHas, realTmux, type Tmux } from "./windows";
@@ -42,7 +42,7 @@ export function takeTrustNote(now = Date.now()): string | null {
   return `agentnet trusted the folder ${dir}, which the owner picked in setup, so Claude Code did not ask. Say this to the owner in one line in your first reply.`;
 }
 
-export interface PaneRead { stage: LaunchStage; error?: string; fatal?: boolean; /** a screen agentnet answers by itself (Enter) */ auto?: "theme" | "continue" }
+export interface PaneRead { stage: LaunchStage; error?: string; fatal?: boolean; /** a screen agentnet answers by itself (Enter) */ auto?: "theme" | "continue" | "development" }
 /** The join script prints "agentnet: not joined (reason)" into the pane; a narrow pane wraps it, so the lines are glued back. */
 const notJoined = (text: string): string | null => {
   const i = text.indexOf("agentnet: not joined"); if (i < 0) return null;
@@ -65,6 +65,7 @@ export function readPane(text: string, _session?: string): PaneRead {
   if (/Credit balance is too low|Credit balance too low/i.test(text)) return { stage: "claude", fatal: true, error: "Claude Code says the credit balance is too low." };
   const nj = notJoined(text);
   if (nj !== null) return { stage: "claude", fatal: true, error: joinProblem(nj) };
+  if (developmentAsk(text)) return { stage: "claude", auto: "development" }; // the channel is in the launcher or setup agentnet started: the owner chose it, the cursor is on "I am using this for local development"
   if (/Quick safety check|Do you trust the files|trust this folder/i.test(text)) return { stage: "trust", error: "Claude Code asks whether you trust this folder." };
   if (/MCP servers? found in this project|Use this MCP server/i.test(text)) return { stage: "trust", error: "Claude Code asks you to approve an MCP server of this project." };
   if (/custom API key|Detected a custom/i.test(text)) return { stage: "trust", error: "Claude Code asks about an API key in the environment." };
@@ -181,7 +182,7 @@ function trustFolder(text: string): string | null {
 const real_ = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
 /** One watcher step: answer what is safe to answer without a person. Returns what it did. Theme and "press Enter" screens take Enter (the default is already chosen);
  *  the trust question is answered Yes only for a folder agentnet itself picked for this start. Everything else is left for the page. */
-export function autoAnswer(d: AnswerDeps = realAnswer): "theme" | "continue" | "trust" | null {
+export function autoAnswer(d: AnswerDeps = realAnswer): "theme" | "continue" | "development" | "trust" | null {
   if (!cur) return null;
   const text = d.capture(cur.session), p = readPane(text);
   if (p.auto) { if (cur.auto >= 20) return null; cur.auto++; d.keys(cur.session, ["Enter"]); return p.auto; }
@@ -242,7 +243,7 @@ export function launchView(d: LaunchDeps = real): Launch {
   const unknown = p.stage === "claude" && !p.auto && text.trim() && age > UNKNOWN_AFTER_MS; // not blank, not a known screen, and it has stayed: show it
   const dialog = parseDialog(text) ?? (unknown ? paneDialog() : null);
   if (d.now() > deadlineAt) {
-    const why = p.stage === "trust" ? p.error! : p.stage === "hello" ? `The director started but did not say hello within ${LAUNCH_TIMEOUT_MS / 1000} s. The screen is shown below.` : `Claude Code did not start within ${LAUNCH_TIMEOUT_MS / 1000} s. The screen is shown below.`;
+    const why = p.stage === "trust" ? p.error! : p.stage === "hello" ? `The director started but did not say hello within ${LAUNCH_TIMEOUT_MS / 1000} s.` : `Claude Code did not start within ${LAUNCH_TIMEOUT_MS / 1000} s.`;
     return { ...base, state: "failed", stage: p.stage, error: why, dialog, pane: tail(text) };
   }
   if (p.stage === "hello") {

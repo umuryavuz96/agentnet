@@ -12,7 +12,7 @@ import { holdersOf, leadTypeFor, refusal } from "./leads";
 import { connect, NOTICE_FROM } from "./mapPanel";
 import { ancestorsOf, goalById, jobClosed, levelOf, linksOf, syncLinked } from "./ownerAsks";
 import { planSpawn } from "./placement";
-import { foldersOf } from "./projects";
+import { repoFolderOf } from "./projects";
 import { isLead } from "./roles";
 import { byName, enqueueMessage, launchRoute, openJobRoute, planInput, type AgentRow } from "./routes";
 import { emit, flush, get } from "./store";
@@ -39,7 +39,7 @@ export function assignPlan(epic: number, lead: string | null): AssignPlan | Err 
     const h = holdersOf(epic);
     if (h.length) return { status: 409, rule: "epic-has-lead", error: `agentnet: assign refused (epic-has-lead): G${epic} has lead ${h[0]}. Do: name another lead to move it.` };
   }
-  const p = projectOf(epic), folder = (p ? foldersOf(p) : [])[0] ?? null; // the lead type of the project's folder (hierarchy.json products), else the director's first
+  const p = projectOf(epic), folder = p ? repoFolderOf(p) : null; // the project's repo folder; its lead type comes from hierarchy.json products, else the director's first
   return { start: { lead_type: leadTypeFor(folder), folder } };
 }
 

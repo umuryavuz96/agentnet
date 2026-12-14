@@ -27,3 +27,6 @@ scripts/release-private.txt
 
 # verifier and builder screenshots: they go to ~/.agents/brains/briefs/, never into the repo
 /shots/
+
+# run.sh output saved by hand: it holds local agent paths, never commit it
+scripts/verify/director-restart/last-run*.txt
