@@ -114,3 +114,19 @@ test("the startup window is minimized, never closed: closing the last window end
   await life;
   await expect(cdp.send("FakeChrome.state")).rejects.toThrow();
 });
+
+test("a hidden page that never gives a picture (Chrome 159 on Linux, G1100): the sign-in page is a normal page, and the picture runs", async () => {
+  process.env.AGENTNET_FAKE_HIDDEN_NO_SHOT = "1";
+  try {
+    if (!s.getBrowser("n-noshot")) s.addBrowser({ name: "n-noshot" }); s.ensureFolders("n-noshot");
+    const raw = await chromeLauncher.start({ profile: s.profileDir("n-noshot"), control: true, args: [], window: true });
+    const run = await nativeSignIn(raw, "http://shop.test/login", false, 30, 10_000, 100); runs.push(run);
+    const st = await state(raw.cdp!) as { targets: { url: string; hidden: boolean }[] };
+    const page = (await raw.cdp!.send("FakeChrome.state") as { targets: { url: string; hidden: boolean }[] }).targets.find((t) => t.url === "http://shop.test/login")!;
+    expect(page.hidden).toBe(false);
+    expect(st.targets.filter((t) => t.url === "http://shop.test/login").length).toBe(1); // the hidden one is closed
+    const frames: Uint8Array[] = []; const stop = run.screen!.watch((j) => frames.push(j), () => {});
+    await sleep(150); stop();
+    expect(frames.length).toBe(1);
+  } finally { delete process.env.AGENTNET_FAKE_HIDDEN_NO_SHOT; }
+});
