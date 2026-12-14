@@ -27,6 +27,11 @@ export const isChosen = (c: Pick<Choice, "tools" | "browser" | "server">): boole
 export function ticked(q: WhoQuery, on: boolean): Pick<Choice, "tools" | "browser" | "server"> {
   return { ...(q.connection ? { tools: on ? "read" : "off" } : {}), ...(q.browser ? { browser: on ? "on" : "off" } : {}), ...(q.server ? { server: on ? "on" : "off" } : {}) };
 }
+/** A tick again on a type that was chosen when the sheet opened gives back what it had, so tick, untick, tick sends nothing. */
+export function tickFor(q: WhoQuery, on: boolean, was?: Choice): Pick<Choice, "tools" | "browser" | "server"> {
+  if (on && was && isChosen(was)) return { tools: was.tools, browser: was.browser, server: was.server };
+  return ticked(q, on);
+}
 /** The changes from what the route gave to what the owner set, one per field. "some" (a list of tools) stays unless the owner set it. */
 export function changesOf(before: readonly Choice[], after: Readonly<Record<string, Pick<Choice, "tools" | "browser" | "server">>>): Change[] {
   const out: Change[] = [];
