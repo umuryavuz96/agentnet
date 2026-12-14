@@ -12,6 +12,7 @@ import ModelBreakdown from "../next/pagekit/ModelBreakdown.vue";
 import { useStopLines, type StopKey } from "../next/pagekit/stopLines";
 import { atText, fiveNote, resetText, shareText, tokensText, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
 import { modelName } from "../crewTree";
+import { MODE_CAPS } from "../next/pagekit/routing";
 import { vMore } from "../next/pagekit/more";
 import { api } from "../ui/api";
 import { net, usage, useUsage, type UsageAgent } from "../net";
@@ -44,8 +45,8 @@ const fiveSt = computed(() => (noFive.value ? null : windowStatus(five.value, fi
 const barTone = (t: string | undefined, p: number) => (p > 90 ? "bad" : t ?? "");
 const RULE: Record<string, string> = {
   normal: "Routing picks models by task size, no limits.",
-  careful: "Effort drops one level and Fable falls back to Opus unless asked for.",
-  eco: "Builders run on Sonnet at most, light roles on Haiku, one job team of up to 3 agents.",
+  careful: MODE_CAPS.careful,
+  eco: MODE_CAPS.eco,
   reserve: "Heavy work stops; only chat and light checks run.",
 };
 const since = computed(() => (mode.value ? ({ normal: 0, ...mode.value.thresholds } as Record<string, number>)[mode.value.mode] : 0));

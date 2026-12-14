@@ -273,7 +273,7 @@ describe("without --def", () => {
     await boot("back-1", "--def", def("builder")); rt.retireAgent(rt.byName("back-1")!, "despawn", Date.now(), () => {});
     const s = await boot("back-1"); expect(s.env.CLAUDE_CONFIG_DIR).toBeUndefined(); expect(cfg.configDirOf("back-1")).toBe(join(t, ".claude"));
   }, 30_000);
-  test("no star stands for every server", () => { for (const f of ["scripts/spawn-agent.sh", "src/net/claude-trust.ts"]) expect(readFileSync(join(REPO, f), "utf8")).not.toMatch(/MCP='\*'|has\("\*"\)/); });
+  test("no star stands for every server", () => { for (const f of ["scripts/spawn-agent.sh", "src/runtime/claude-trust.ts"]) expect(readFileSync(join(REPO, f), "utf8")).not.toMatch(/MCP='\*'|has\("\*"\)/); });
 });
 
 describe("a standing agent from its file (agents/<name>/setup.json)", () => {

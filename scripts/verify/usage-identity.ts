@@ -18,7 +18,7 @@ const { useDatabase } = await import("../../src/core/db");
 const st = await import("../../src/net/store");
 const { usageByAgent } = await import("../../src/net/usage");
 const { windowCost } = await import("../../src/net/scores");
-const { UsageScan } = await import("../../src/net/liveCost");
+const { UsageScan } = await import("../../src/runtime/liveCost");
 const prices = await import("../../src/core/prices");
 
 useDatabase(new Database(":memory:")); st._reset();

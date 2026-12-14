@@ -5,8 +5,8 @@
 // added by hand. org-approval-mcp-input.txt is a real Claude Code 2.1.334 MCP dialog with input fields (an ask rule, a plugin
 // ahead of agentnet that keeps the classic events), its rule lines and choices replaced by hand with the organization's.
 import { describe, expect, test } from "bun:test";
-import { parsePermission, pressPermission } from "../src/net/paneDialog";
-import { fakePane, screen } from "./fixtures/dialogs/fake";
+import { parsePermission, pressPermission } from "./paneDialog";
+import { fakePane, screen } from "../../test/fixtures/dialogs/fake";
 
 const labels = (name: string) => parsePermission(screen(name))!.options.map((o) => o.label);
 

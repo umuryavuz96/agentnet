@@ -2,7 +2,7 @@
 // Memory only. A claude that waits at a dialog (trust folder, approve MCP server, login) inside the hidden tmux session never
 // says hello; without this the page waits forever with no reason. connected = a root hello that arrived after startedAt.
 import { realpathSync } from "node:fs";
-import { chooseOption, developmentAsk } from "./paneDialog";
+import { chooseOption, developmentAsk } from "../runtime/paneDialog";
 import { all } from "./store";
 import { isDirector, isScan } from "./roles";
 import { deathOf, hasSession as tmuxHas, realTmux, type Tmux } from "./windows";

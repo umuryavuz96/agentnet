@@ -15,7 +15,7 @@ import { polledLately } from "./liveness";
 import { loadedOf, type Report } from "./loaded";
 import { isDirector } from "./roles";
 import type { AgentRow } from "./routes";
-import { checkSignIn, refreshSignIn, signInDue, WATCH_MS, type SignIn } from "./signin";
+import { checkSignIn, refreshSignIn, signInDue, WATCH_MS, type SignIn } from "../runtime/signin";
 import { emit, flush, get, live, type Need, type NeedConnect } from "./store";
 import { getConnection, onConnection, serviceOfServer } from "./connections/store";
 import { getBrowser, onBrowser } from "./browser/store";

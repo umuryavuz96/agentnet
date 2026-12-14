@@ -25,18 +25,18 @@ import { retireAgent, type AgentRow } from "./routes";
 import { director, directorRow, directorRuntime, DIRECTOR_NAME, isDirector } from "./roles";
 import { newSessionArgs } from "../runtime/terminal";
 import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootSession, type Tmux } from "./windows";
-import { attachCommand, runOn, socketOfSession, targetOf } from "./tmuxBin";
+import { attachCommand, runOn, socketOfSession, targetOf } from "../runtime/tmuxBin";
 import { directorPid } from "./paneOf";
 import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
 import { clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
-import { acceptTrust, preAnswerProject } from "./claude-trust";
+import { acceptTrust, preAnswerProject } from "../runtime/claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
-import { launchSettings } from "./statusLineSettings";
-import { pluginDir } from "../core/pluginDir";
-import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "./signin";
+import { launchSettings } from "../runtime/statusLineSettings";
+import { pluginDir } from "../runtime/pluginDir";
+import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "../runtime/signin";
 
 export const REPO = join(import.meta.dir, "..", "..");
 /** The director runs in the root agent's tmux session, so Open window on root finds it. */

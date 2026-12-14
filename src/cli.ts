@@ -95,7 +95,7 @@ const tokenFile = (): string => process.env.AGENTNET_TOKEN_FILE || process.env.A
 /** JSON headers plus the bearer above: the server needs a token on every API route. */
 const authed = (): Record<string, string> => { const t = readToken(tokenFile()); return { "content-type": "application/json", ...(t ? { authorization: `Bearer ${t}` } : {}) }; };
 // loaded on demand: core/config reads the env file, which the CLI loads itself first
-const pluginDir = async (): Promise<string> => (await import("./core/pluginDir")).pluginDir(REPO, ROOT);
+const pluginDir = async (): Promise<string> => (await import("./runtime/pluginDir")).pluginDir(REPO, ROOT);
 const version = (): string => JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version;
 
 async function runScript(script: string, args: string[]): Promise<never> {
@@ -241,11 +241,11 @@ async function metrics(args: string[]): Promise<number> {
   return 0;
 }
 
-/** agentnet plugin install | uninstall | status [--json]: the agentnet plugin in the owner's own Claude Code (src/net/pluginInstall.ts). Changes nothing but on install or uninstall. */
+/** agentnet plugin install | uninstall | status [--json]: the agentnet plugin in the owner's own Claude Code (src/runtime/pluginInstall.ts). Changes nothing but on install or uninstall. */
 async function pluginCmd(args: string[]): Promise<number> {
   const sub = args[0] ?? "status";
   if (!["install", "uninstall", "status"].includes(sub) || args.slice(1).some((a) => a !== "--json")) { console.error("usage: agentnet plugin install | uninstall | status [--json]"); return 2; }
-  const m = await import("./net/pluginInstall");
+  const m = await import("./runtime/pluginInstall");
   try {
     const st = sub === "install" ? await m.installPlugin() : sub === "uninstall" ? await m.uninstallPlugin() : await m.pluginStatus();
     console.log(args.includes("--json") ? JSON.stringify(st) : m.statusText(st));
@@ -696,12 +696,12 @@ async function main(): Promise<number> {
       const s = `agentnet-${rest[0] ?? ""}`, { inAgentd } = await import("./agentd/host");
       if (!rest[0] || rest[0].startsWith("-")) { console.error("usage: agentnet attach <name>"); return 2; }
       if (inAgentd(s)) return (await import("./agentd/attach")).attach(s);
-      return await Bun.spawn(["sh", "-c", (await import("./net/tmuxBin")).attachCommand(s)], { stdio: ["inherit", "inherit", "inherit"] }).exited;
+      return await Bun.spawn(["sh", "-c", (await import("./runtime/tmuxBin")).attachCommand(s)], { stdio: ["inherit", "inherit", "inherit"] }).exited;
     }
     case "tail": { // the text of an agent's terminal, read only
       const [name, n = "50"] = rest;
       if (!name || name.startsWith("-") || !/^[1-9]\d{0,4}$/.test(n)) { console.error("usage: agentnet tail <name> [lines]"); return 2; }
-      const r = (await import("./net/tmuxBin")).realTmux.run(["capture-pane", "-p", "-S", `-${n}`, "-t", `=agentnet-${name}:`]);
+      const r = (await import("./runtime/tmuxBin")).realTmux.run(["capture-pane", "-p", "-S", `-${n}`, "-t", `=agentnet-${name}:`]);
       if (r.code !== 0) { console.error(`agentnet: ${name} has no terminal`); return 1; }
       console.log(r.out.trimEnd().split("\n").slice(-Number(n)).join("\n")); return 0;
     }
@@ -715,14 +715,14 @@ async function main(): Promise<number> {
     case "trust": { // agentnet trust <dir> [--enable a,b | --enable-folder (each server the folder declares)]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
       const i = rest.indexOf("--enable"), folder = rest.includes("--enable-folder"), dir = rest.filter((x, k) => x !== "--enable" && x !== "--enable-folder" && (i < 0 || k !== i + 1))[0];
       if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b | --enable-folder]"); return 2; }
-      const { mcpJsonServers, preAnswerProject } = await import("./net/claude-trust");
+      const { mcpJsonServers, preAnswerProject } = await import("./runtime/claude-trust");
       const r = preAnswerProject(dir, folder ? { enable: mcpJsonServers(dir) } : i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
       if (r.error) { console.error(`agentnet: trust: ${r.error}`); return 1; }
       console.log(r.changed.length ? `trusted ${dir}; mcp enabled: ${r.enabled.join(",") || "-"}; disabled: ${r.disabled.join(",") || "-"}` : `${dir}: nothing to change`);
       return 0;
     }
     case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
-      const { spawnSettings } = await import("./net/channelPlugins");
+      const { spawnSettings } = await import("./runtime/channelPlugins");
       const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
       const j = spawnSettings(undefined, !rest.includes("--no-thinking"), val("--channel") ? { spec: val("--channel"), state: val("--channel-state") } : undefined, rest.includes("--own-setup")); // an agent with its own channel (net/channels.ts)
       const project = val("--project") || process.cwd(), { leanMcp, leanSettings } = await import("./net/lean");

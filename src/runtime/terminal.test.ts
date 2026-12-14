@@ -96,7 +96,7 @@ test("send when tmux refuses the keys is failed", async () => {
 const DIALOG = ["────────────────────────────", " Bash command", "", "   ls /tmp", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and don't ask again", "   3. No", "", " Esc to cancel"].join("\n");
 const MOVED = DIALOG.replace("❯ 1. Yes", "  1. Yes").replace("  2. Yes, and", "❯ 2. Yes, and");
 test("answerPermission moves the cursor with Down, checks the screen, presses Enter", async () => {
-  const { parsePermission } = await import("../net/paneDialog");
+  const { parsePermission } = await import("./paneDialog");
   const hash = parsePermission(DIALOG)!.hash;
   let shown = DIALOG; const argv: string[][] = [];
   setTerminal({ tmux: { run: (a) => { argv.push(a); if (a[0] === "send-keys" && a.includes("Down")) shown = MOVED; if (a.at(-1) === "Enter") shown = "done"; return { code: 0, out: a[0] === "capture-pane" ? shown : "" }; } }, sleep: async () => {} });

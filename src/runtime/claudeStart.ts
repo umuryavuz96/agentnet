@@ -5,7 +5,7 @@
 import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { outOfBundle } from "../core/pluginDir";
+import { outOfBundle } from "./pluginDir";
 import type { Command, DirectorOpts } from "./types";
 
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);

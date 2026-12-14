@@ -15,6 +15,8 @@ export interface Mode { mode: ModeName; usagePct: number; windows: Win[]; paces:
 export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; routed?: string | null; override?: string | null; effort: string; hours: number | null; pct?: number | null; priority?: string | null; pieces?: Piece[]; like?: string[]; time_band?: string; reason: string; status: string; warnings: string[] }
 /** One step of the brief as the reader estimated it, with its place among the public tasks. */
 export interface Piece { n: number; text?: string; minutes: number; time_band?: string; pct?: number; like?: string[] }
+/** The router's own words for what a mode caps (the routing config names these families, not the adapter's catalog). */
+export const MODE_CAPS = { careful: "Effort drops one level and Fable falls back to Opus unless asked for.", eco: "Builders run on Sonnet at most, light roles on Haiku, one job team of up to 3 agents." };
 export interface Routing { models: string[]; efforts: string[]; fields: Field[]; mode: Mode; decisions: Decision[]; backups: string[]; error: string | null }
 export interface Compact { default: string; roles: Record<string, string>; min: string; max: string }
 

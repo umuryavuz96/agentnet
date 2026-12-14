@@ -12,7 +12,7 @@ import { logEvent } from "../core/logger";
 import { listChecks } from "./checks";
 import { openAsks, currentJob } from "./jobs";
 import { launchView, markLaunch } from "./launch";
-import { claudeJsonPath, preAnswerProject } from "./claude-trust";
+import { claudeJsonPath, preAnswerProject } from "../runtime/claude-trust";
 import { goalsView } from "./ownerAsks";
 import { ownsRow, ownsSession } from "./owns";
 import { swapEnvArgs } from "./agent-config";
@@ -25,7 +25,7 @@ import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, p
 import { directorPid } from "./paneOf";
 import { autoPrompt } from "../core/autoPrompts";
 import { newSession } from "../runtime/terminal";
-import { claudeConfigDir, launchSettings, withStatusLine } from "./statusLineSettings";
+import { claudeConfigDir, launchSettings, withStatusLine } from "../runtime/statusLineSettings";
 
 export const HANDOFF_WAIT_MS = 90_000;
 const POLL_MS = 1_000, STOP_MS = 15_000, FORCED_MS = 3_000, SETTLE_MS = 3_000;

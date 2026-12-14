@@ -6,7 +6,7 @@
 import { readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { agentdHost, inAgentd, startAgentd } from "../agentd/host";
-import { NEW_SESSION } from "../runtime/terminal";
+import { NEW_SESSION } from "./terminal";
 import { askAgentd, askAgentdAsync, NO_ANSWER } from "../agentd/words";
 import { ROOT, tmuxSocketPrefix } from "../core/config";
 

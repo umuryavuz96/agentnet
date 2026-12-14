@@ -44,7 +44,7 @@ type Start = { agent: string; event: string; argv: string[]; cwd: string; resume
 const starts = (n: string): Start[] => { try { return readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.agent === n && e.event === "start"); } catch { return []; } };
 const sha = (f: string | null) => { try { return f ? createHash("sha256").update(readFileSync(f)).digest("hex") : null; } catch { return null; } };
 const rootToken = readFileSync(join(ROOT, "run", "root.token"), "utf8").trim();
-const liveCost = await at("src/net/liveCost");
+const liveCost = await at("src/runtime/liveCost");
 const { FeedParser } = await at("src/net/feed");
 const h8 = (x: string) => createHash("sha256").update(x).digest("hex").slice(0, 12);
 /** What the server shows for the agent: its transcript file, its feed (the parser the chat uses), the history route, the cost read from the file. `r`: the row as it was while the agent ran. */

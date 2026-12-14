@@ -10,11 +10,11 @@ const { Hono } = await import("hono");
 const { useDatabase } = await import("../core/db");
 const { tracing } = await import("../core/http");
 type Env = import("../core/http").Env;
-const st = await import("./store");
-const rt = await import("./routes");
-const oc = await import("./ownerChat");
+const st = await import("../net/store");
+const rt = await import("../net/routes");
+const oc = await import("../net/ownerChat");
 const jt = await import("./jobtail");
-const { projectDir } = await import("../runtime/claude");
+const { projectDir } = await import("./claude");
 
 const SLUG = "-work-jt-proj", CWD = "/work/jt-proj";
 const tmp = join(dir, "claude-tmp"), tasks = join(tmp, SLUG, "sess-j", "tasks");
@@ -154,7 +154,7 @@ describe("jobState", () => {
 
 describe("bg rows when a session ends", () => {
   const T0 = 1_700_000_000_000;
-  const ev = (s: import("./store").Snapshot | null, type: string, data: Record<string, unknown>, ts: number) => st.reduce(s, { type, ts, data, source: "hook" })!;
+  const ev = (s: import("../net/store").Snapshot | null, type: string, data: Record<string, unknown>, ts: number) => st.reduce(s, { type, ts, data, source: "hook" })!;
   const base = () => {
     let s = ev(null, "AgentSpawned", { id: "a", name: "a" }, T0);
     s = ev(s, "AgentConnected", { session: "s1", pid: 10 }, T0 + 1);

@@ -10,7 +10,7 @@ import type { Context, Hono } from "hono";
 import { audit } from "../core/logger";
 import { logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
-import { setupSeams, widenPath } from "./setup";
+import { setupSeams, widenPath } from "../net/setup";
 
 export const MARKET = "agentnet", PLUGIN_ID = "agentnet@agentnet";
 const REPO = resolve(import.meta.dir, "../..");

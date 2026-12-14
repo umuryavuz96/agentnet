@@ -7,7 +7,7 @@ import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
-import { ownFolder, pluginDir } from "../core/pluginDir";
+import { ownFolder, pluginDir } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps } from "../runtime";
@@ -64,7 +64,7 @@ import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type 
 import { aboveSaid, readReport } from "./loaded";
 import { sessionList, sessionRead, sessionSearch } from "./sessions";
 import { apiTurnOver, restarted, serversSaid, turnOver } from "./needs";
-import { showThinking } from "./thinking";
+import { showThinking } from "../runtime/thinking";
 import { activeStep, addError, briefSteps, cleanSteps, currentJob, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
 import { artifactPosted, bindArtifact, bindEvidence, prepareEvidence } from "./artifacts/bind";
 import { gitPass } from "./artifacts/kinds";

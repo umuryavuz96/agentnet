@@ -13,7 +13,7 @@ import { ROOT, dir } from "../core/config";
 import { allowOwnerPath, assertInHome } from "../core/paths";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
-import { seenOf } from "./hookRuns";
+import { seenOf } from "../runtime/hookRuns";
 import { EVENTS, HookInputError, MATCHER_EVENTS, templates, validateHook, type HookSpec, type HookTemplate } from "./hook-templates";
 import { topicKind, type TopicStart } from "./topics";
 

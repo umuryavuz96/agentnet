@@ -9,7 +9,7 @@ const { ROOT } = await import("../src/core/config");
 const { db } = await import("../src/core/db");
 const { createAgent } = await import("../src/net/routes");
 const { emit, flush, get, onBoard, onPatch } = await import("../src/net/store");
-const n = await import("../src/net/needs"), sign = await import("../src/net/signin");
+const n = await import("../src/net/needs"), sign = await import("../src/runtime/signin");
 const { prepareEnv } = await import("../src/net/agentStart"), { ownConfigDir } = await import("../src/net/agent-config");
 
 const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));

@@ -13,7 +13,7 @@ const { tracing } = await import("../core/http");
 type Env = import("../core/http").Env;
 const st = await import("./store");
 const rt = await import("./routes");
-const tb = await import("./tmuxBin");
+const tb = await import("../runtime/tmuxBin");
 const win = await import("./windows");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);

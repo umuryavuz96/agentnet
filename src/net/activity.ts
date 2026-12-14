@@ -7,8 +7,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { redactText, stepTitle } from "./feed";
 import { externalHooks, listHooks, scriptOf } from "./hooks";
-import { nameOf, noteRun, usualOf } from "./hookRuns";
-import { noteSpanRun } from "./hookSpans";
+import { nameOf, noteRun, usualOf } from "../runtime/hookRuns";
+import { noteSpanRun } from "../runtime/hookSpans";
 
 /** `block`: not a running thing, the last "no" of a hook (the map shows it until the next call or turn). */
 export interface Span { id: string; kind: "hook" | "tool" | "think" | "write" | "prepare" | "compact" | "block"; since: number; event?: string; tool?: string; use?: string; file?: string; reason?: string }

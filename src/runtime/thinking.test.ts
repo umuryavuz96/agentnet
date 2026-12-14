@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { directorCommand } from "./director";
+import { directorCommand } from "../net/director";
 import { saveThinking, showThinking, thinkingSettings, THINKING_KEY } from "./thinking";
 
 const old = process.env.AGENTNET_SPAWN_FILE;
@@ -26,7 +26,7 @@ describe("Show thinking in chats", () => {
   });
   test("it keeps the compact window in the same file", async () => {
     fresh();
-    const { saveCompact, readCompact } = await import("./compact");
+    const { saveCompact, readCompact } = await import("../net/compact");
     saveCompact({ default: "200k" }); saveThinking(false);
     expect(readCompact().default).toBe("200k");
     saveCompact({ default: "250k" });
