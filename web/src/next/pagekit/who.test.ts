@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { changesOf, changeText, isChosen, moveBody, saveChanges, ticked, usedChips, whoPath, whoQuery, type Choice } from "./who";
+import { changesOf, changeText, isChosen, moveBody, saveChanges, tickFor, ticked, usedChips, whoPath, whoQuery, type Choice } from "./who";
 
 const acc = (o: Partial<Parameters<typeof whoQuery>[0]>) => ({ tools: null, browser: "main", service: "kettle", inBrowser: false, ...o }) as Parameters<typeof whoQuery>[0];
 
@@ -55,4 +55,21 @@ test("a program: the query names it, a tick puts it on, and its change is one PU
 test("a type that names the service directly: the move sends the connection with move, and the tools that it gets", () => {
   expect(moveBody({ type: "a", tools: "off", direct: true, version: "v1" }, "mail")).toEqual({ version: "v1", connection: "mail", tools: "read", move: true });
   expect(moveBody({ type: "a", tools: "all", direct: true, version: "v1" }, "mail")).toEqual({ version: "v1", connection: "mail", tools: "all", move: true });
+});
+
+test("one tick: browser and tools together; untick all off; a row with tools only shows ticked and unchanged sends nothing", () => {
+  const q = { connection: "c", browser: "b" };
+  const tools: Choice = { type: "t", tools: "read", browser: "off", version: "1" };
+  expect(isChosen(tools)).toBe(true);
+  expect(changesOf([tools], { t: { tools: "read", browser: "off" } })).toEqual([]);
+  expect(changesOf([tools], { t: tickFor(q, false, tools) })).toEqual([{ type: "t", tools: "off" }]);
+  expect(tickFor(q, true, tools)).toEqual({ tools: "read", browser: "off", server: undefined });
+  const none: Choice = { type: "n", tools: "off", browser: "off", version: "2" };
+  expect(changesOf([none], { n: tickFor(q, true, none) })).toEqual([{ type: "n", tools: "read", browser: "on" }]);
+  const all: Choice = { type: "a", tools: "all", browser: "on", version: "3" };
+  expect(changesOf([all], { a: tickFor(q, true, all) })).toEqual([]);
+  expect(changesOf([all], { a: tickFor(q, false, all) })).toEqual([{ type: "a", tools: "off", browser: "off" }]);
+  const prog: Choice = { type: "p", server: "off", version: "4" };
+  expect(changesOf([prog], { p: tickFor({ server: "s" }, true, prog) })).toEqual([{ type: "p", server: "on" }]);
+  expect(changesOf([prog], { p: tickFor({ server: "s" }, false, prog) })).toEqual([]);
 });
