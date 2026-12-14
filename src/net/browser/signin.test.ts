@@ -13,7 +13,7 @@ const { Database } = await import("bun:sqlite");
 (await import("../../core/db")).useDatabase(new Database(":memory:")); (await import("../store"))._reset();
 const { buildApp, makeFetch } = await import("../../server");
 const s = await import("./store"), h = await import("./holder"), si = await import("./signin");
-const { findChrome } = await import("./chrome");
+const { findChrome, chromeLauncher } = await import("./chrome");
 const cs = await import("../connections/store"), oauth = await import("../connections/oauth"), gateway = await import("../connections/gateway");
 
 /** The shop: /login?hand=1 signs in by itself (the stand-in for the owner's hand), /login?hand=refuse goes to /rejected (the site does not
@@ -76,10 +76,22 @@ const call = async (method: string, path: string, body?: unknown, token = root) 
   return { status: r.status, text, json };
 };
 const view = async (name: string) => (await call("GET", `/v1/panel/browsers/${name}/sign-in`)).json.signIn as SignInView | null;
-/** Waits until the sign-in of this browser has one of these states. */
+/** The last log lines about browsers and sign-ins (with the message and stack of a failed check). A random failure names its cause here (AGENT-1188). */
+async function signInLog(): Promise<string> {
+  try {
+    const { dir } = await import("../../core/config");
+    return readFileSync(join(dir("logs"), "agentnet.jsonl"), "utf8").trim().split("\n").filter((l) => /"message":"browser /.test(l)).slice(-8).join("\n");
+  } catch { return "(no log)"; }
+}
+/** Waits until the sign-in of this browser has one of these states. A state `failed` or no state in time prints the log first. */
 async function until(name: string, states: string[], ms = 40_000): Promise<SignInView> {
   const t = Date.now();
-  for (;;) { const v = await view(name); if (v && states.includes(v.state)) return v; if (Date.now() - t > ms) throw new Error(`state ${v?.state} after ${ms} ms, not ${states}`); await Bun.sleep(200); }
+  for (;;) {
+    const v = await view(name);
+    if (v && states.includes(v.state)) { if (v.state === "failed") console.error(`sign-in of ${name} failed: ${v.reason}\n${await signInLog()}`); return v; }
+    if (Date.now() - t > ms) throw new Error(`state ${v?.state} after ${ms} ms, not ${states}\n${await signInLog()}`);
+    await Bun.sleep(200);
+  }
 }
 /** The main process of a Chrome in this browser's folder (its children have --type=), with its switches. */
 function mainChrome(name: string): { pid: number; args: string }[] {
@@ -89,7 +101,12 @@ function mainChrome(name: string): { pid: number; args: string }[] {
 }
 const services = (name: string) => s.getBrowser(name)?.services ?? {};
 
+// Every Chrome of this file runs with --headless=new, so no window shows on the screen of a person who runs the tests. What this no longer
+// covers: a window that a person sees and closes by hand, the macOS window count of a visible window (headless Chrome still has one
+// window in the system's list, 756x556), and the app's own quit request to a window that is on the screen. The sign-in logic is the same.
+const headless = { ...chromeLauncher, start: (o: Parameters<typeof chromeLauncher.start>[0]) => chromeLauncher.start({ ...o, args: ["--headless=new", ...o.args] }) };
 beforeAll(async () => {
+  h.configureBrowsers({ launcher: headless });
   root = await rootToken(); mkdirSync(join(agents, "library"));
   const browser = (start: string) => ({ start, check: `${w.url}/account`, sites: ["127.0.0.1"], refused: ["127.0.0.1/rejected*"] });
   writeFileSync(join(agents, "library", "servers.json"), JSON.stringify({
@@ -101,7 +118,7 @@ beforeAll(async () => {
 });
 beforeEach(() => { process.env.AGENTNET_AGENTS_DIR = agents; si.configureSignIn({ hasScreen: () => true, openMs: undefined, windows: undefined, addressRule: undefined }); });
 afterEach(async () => { await si.endSignIns(); });
-afterAll(async () => { await si.endSignIns(); await h.endBrowsers(); w.stop(); api.stop(); delete process.env.AGENTNET_AGENTS_DIR; });
+afterAll(async () => { await si.endSignIns(); await h.endBrowsers(); w.stop(); api.stop(); h.configureBrowsers({ launcher: chromeLauncher }); delete process.env.AGENTNET_AGENTS_DIR; });
 
 test("a new browser folder has Chrome's own questions off", () => {
   if (!s.getBrowser("fresh")) s.addBrowser({ name: "fresh" });
