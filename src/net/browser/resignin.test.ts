@@ -73,6 +73,19 @@ test("no sign-in before the time ends: the check cannot tell, nothing changes, p
   expect(record("r-time").kind).toBe(LEGACY);
 });
 
+test("a check that takes too long ends in failed with a reason, so the dialog offers Retry and never stays on Checking (G1097)", async () => {
+  const dir = box("r-slow"), before = readFileSync(join(dir, "browser.json"), "utf8");
+  si.configureSignIn({ checkMs: 1 });
+  try {
+    await si.resignIn("r-slow", {});
+    si.doneSignIn("r-slow");
+    await until(() => si.signInOf("r-slow")?.ended != null);
+  } finally { si.configureSignIn({ checkMs: undefined }); }
+  expect(si.signInOf("r-slow")?.state).toBe("failed");
+  expect(si.signInOf("r-slow")?.reason).toMatch(/too long/);
+  expect(readFileSync(join(dir, "browser.json"), "utf8")).toBe(before);
+});
+
 test("a check that cannot run (the address is refused as a site): nothing changes", async () => {
   const dir = box("r-fail"), before = readFileSync(join(dir, "browser.json"), "utf8");
   await expect(si.resignIn("r-fail", { address: "not an address" })).rejects.toBeInstanceOf(BrowserError);

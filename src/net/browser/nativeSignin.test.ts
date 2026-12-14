@@ -13,7 +13,7 @@ const runs: { quit(): Promise<void> }[] = [];
 afterAll(async () => { for (const r of runs) await r.quit().catch(() => {}); rmSync(s.browsersDir(), { recursive: true, force: true }); });
 async function start(name: string, shotMs = 30) {
   if (!s.getBrowser(name)) s.addBrowser({ name }); s.ensureFolders(name);
-  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [] });
+  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [], window: true }); // like the sign-in starts (holder.ts)
   const run = await nativeSignIn(raw, "http://shop.test/login", false, shotMs); runs.push(run);
   return { run, cdp: raw.cdp! };
 }
@@ -22,8 +22,7 @@ const state = async (cdp: Awaited<ReturnType<typeof start>>["cdp"]) => await cdp
 test("the page is a hidden target: no window, the start page loads in it", async () => {
   const { cdp } = await start("n-hidden");
   const st = await state(cdp);
-  expect(st.targets.length).toBe(1);
-  expect(st.targets[0]!.url).toBe("http://shop.test/login");
+  expect(st.targets.map((t) => t.url).sort()).toEqual(["chrome://newtab/", "http://shop.test/login"]); // the minimized startup window stays (G1097)
   const log = (await Bun.file(`${s.profileDir("n-hidden")}/fake-chrome-args.json`).json()) as string[];
   expect(log).toContain("--remote-debugging-pipe");
   expect(log.some((a) => a.startsWith("--headless"))).toBe(false); // no switch hides it: only the hidden target has no window
@@ -64,8 +63,7 @@ test("visits come from the page's own navigations, each a chain end; a popup is 
   expect((await run.visits!(Date.now() + 1000))).toEqual([]);
   expect((await run.visits!(since)).length).toBeGreaterThanOrEqual(1);
   const st = await state(cdp);
-  expect(st.targets.length).toBe(1); // the popup's target is gone
-  expect(st.targets[0]!.url).toBe("http://id.test/consent");
+  expect(st.targets.map((t) => t.url).sort()).toEqual(["chrome://newtab/", "http://id.test/consent"]); // the popup's target is gone: the startup page and the hidden page stay
 });
 
 test("when Chrome ends, the picture ends and the input does nothing", async () => {
@@ -100,7 +98,19 @@ test("a profile that ran before: the sign-in start still gets its hidden page, a
   const h = holderOf("n-again");
   const first = await h.openWindow(["http://shop.test/login"]); await first.quit(); h.signInOver();
   const second = await h.openWindow(["http://shop.test/login"]); runs.push(second);
-  const st = await (second.cdp as NonNullable<typeof second.cdp>).send("FakeChrome.state") as { args: string[]; targets: { type: string; url: string }[] };
-  expect(st.targets.filter((t) => t.type === "page").map((t) => t.url)).toEqual(["http://shop.test/login"]); // the hidden page only: the startup window's page is closed
+  const st = await (second.cdp as NonNullable<typeof second.cdp>).send("FakeChrome.state") as { args: string[]; targets: { type: string; url: string; hidden: boolean; minimized: boolean }[] };
+  expect(st.targets.filter((t) => t.type === "page").map((t) => t.url).sort()).toEqual(["chrome://newtab/", "http://shop.test/login"]); // the startup window stays: it was the last window
   expect(st.args).not.toContain("--no-startup-window");
+});
+
+test("the startup window is minimized, never closed: closing the last window ends Chrome and the hidden page with it (G1097)", async () => {
+  const { cdp } = await start("n-last");
+  const st = await cdp.send("FakeChrome.state") as { targets: { url: string; hidden: boolean; minimized: boolean }[] };
+  expect(st.targets.find((t) => !t.hidden)!.minimized).toBe(true);
+  await sleep(150);
+  expect(((await cdp.send("FakeChrome.state")) as { targets: unknown[] }).targets.length).toBe(2); // Chrome is still up
+  // The fake models the real exit: the last window closes, Chrome ends.
+  const life = new Promise<boolean>((r) => { cdp.send("Target.closeTarget", { targetId: "T0" }).catch(() => {}); setTimeout(() => r(true), 500); });
+  await life;
+  await expect(cdp.send("FakeChrome.state")).rejects.toThrow();
 });
