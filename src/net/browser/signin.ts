@@ -51,11 +51,14 @@ const atCheck = (entry: BrowserEntry, url: string) => { const c = new URL(entry.
 
 // ---- configuration ------------------------------------------------------------------------------------------------------------
 
-let openMs = OPEN_MS, pollMs = POLL_MS, addressRule = siteRule;
+/** The check after the window ends may not run for ever: a browser that ended in a bad way can hold its folder, and the dialog would stay on "Checking". */
+const CHECK_MS = 90_000;
+let openMs = OPEN_MS, pollMs = POLL_MS, checkMs = CHECK_MS, addressRule = siteRule;
 /** Tests: a shorter time, a rule for typed addresses. A key with undefined puts back the default. */
-export function configureSignIn(o: { openMs?: number; pollMs?: number; addressRule?: (u: URL) => string | null }): void {
+export function configureSignIn(o: { openMs?: number; pollMs?: number; checkMs?: number; addressRule?: (u: URL) => string | null }): void {
   if ("openMs" in o) openMs = o.openMs ?? OPEN_MS;
   if ("pollMs" in o) pollMs = o.pollMs ?? POLL_MS;
+  if ("checkMs" in o) checkMs = o.checkMs ?? CHECK_MS;
   if ("addressRule" in o) addressRule = o.addressRule ?? siteRule;
 }
 
@@ -273,7 +276,11 @@ async function close(run: Run): Promise<void> {
   if (how === "cancelled") { state = "cancelled"; reason = "you cancelled the sign-in. Nothing changed"; }
   else if (how === "refused") { state = "refused"; reason = `${label} did not accept this browser. Your account is safe. Nothing was saved`; }
   else try {
-    const { alike, signedOutAt, hosts } = await twoPages(view.browser, target.entry, !!run.staging);
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const { alike, signedOutAt, hosts } = await Promise.race([
+      twoPages(view.browser, target.entry, !!run.staging),
+      new Promise<never>((_, no) => { late = setTimeout(() => no(new BrowserError("the check took too long", 502)), checkMs); }),
+    ]).finally(() => clearTimeout(late));
     const set = (v: Omit<ServiceSignIn, "at">) => { if (!run.staging) setService(view.browser, target.service, v); }; // a re-sign-in changes nothing until it is signed in
     if (!alike) { state = "signed-in"; setService(view.browser, target.service, { state, reason: null, signedOutAt }); learn(view.browser, target.service, target.entry, hosts, signedOutAt); }
     else if (target.typed && how === "done") {

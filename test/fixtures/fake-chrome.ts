@@ -19,7 +19,7 @@ export const FAKE_JPEG = Buffer.concat([Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD
 
 const STARTED = Date.now();
 if (argv.includes("--remote-debugging-pipe")) {
-  type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; hidden: boolean };
+  type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; hidden: boolean; minimized?: boolean };
   const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
   let n = 0;
   // A start with no --no-startup-window opens a window: its startup page is a visible target (nativeSignIn closes it).
@@ -63,7 +63,16 @@ if (argv.includes("--remote-debugging-pipe")) {
         queueMicrotask(() => out({ method: "Target.attachedToTarget", params: { sessionId: sid, targetInfo: { ...info(t), attached: true }, waitingForDebugger: false } }));
         return { sessionId: sid };
       }
-      case "Target.closeTarget": { const ok = targets.delete(p.targetId); if (ok) queueMicrotask(() => out({ method: "Target.targetDestroyed", params: { targetId: p.targetId } })); return { success: ok }; }
+      case "Target.closeTarget": {
+        // Like Chrome 158 (measured): the last window closes, Chrome exits, and a hidden page (it has no window) goes with it.
+        // A minimized window still counts as a window.
+        const was = targets.get(p.targetId), ok = targets.delete(p.targetId);
+        if (ok) queueMicrotask(() => out({ method: "Target.targetDestroyed", params: { targetId: p.targetId } }));
+        if (ok && was && !was.hidden && ![...targets.values()].some((t) => t.type === "page" && !t.hidden)) setTimeout(() => process.exit(0), 5);
+        return { success: ok };
+      }
+      case "Browser.getWindowForTarget": { const t = targets.get(p.targetId); if (!t || t.hidden) throw { code: -32000, message: "No window with given id found" }; return { windowId: Number(t.targetId.slice(1)) + 1000, bounds: { left: 22, top: 52, width: 1200, height: 953, windowState: "normal" } }; }
+      case "Browser.setWindowBounds": { const t = [...targets.values()].find((x) => !x.hidden && Number(x.targetId.slice(1)) + 1000 === p.windowId); if (t) t.minimized = p.bounds?.windowState === "minimized"; return {}; }
       case "Page.navigate": { const t = targetOf(sessionId); if (!t) throw { code: -32000, message: "no page on this session" }; return navigate(t, String(p.url), sessionId); }
       case "Page.getLayoutMetrics": return { cssVisualViewport: { clientWidth: 1280, clientHeight: 900 }, layoutViewport: { clientWidth: 1280, clientHeight: 900 } };
       case "FakeChrome.openPopup": { // a page that opens another page: a visible window in real Chrome
@@ -80,7 +89,7 @@ if (argv.includes("--remote-debugging-pipe")) {
       }
       case "Target.getTargetInfo": { const t = targets.get(p.targetId); if (!t) throw { code: -32602, message: "No target with given id found" }; return { targetInfo: info(t) }; }
       case "Browser.close": setTimeout(() => process.exit(0), 5); return {};
-      case "FakeChrome.state": return { args: argv, inputs, targets: [...targets.values()].map(info) };
+      case "FakeChrome.state": return { args: argv, inputs, targets: [...targets.values()].map((t) => ({ ...info(t), hidden: t.hidden, minimized: !!t.minimized })) };
       default:
         if (method.startsWith("Input.")) { inputs.push({ method, params: p, ...(sessionId ? { sessionId } : {}) }); return {}; }
         return {}; // Page.enable, Emulation.*, Network.*, Fetch.*, Page.startScreencast (no frames), ...
