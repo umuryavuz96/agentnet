@@ -14,6 +14,8 @@ import { goalKey, goals, levelOf, loadGoal, loadGoals } from "../../../works/goa
 import { goalPanels, goalRevOf } from "../../../works/goalPanel";
 import { openWork } from "../../../works/panel";
 import { lastWord, stateTone } from "../../../works/view";
+import JobGradeLine from "../../JobGradeLine.vue";
+import { jobGradeOf, loadJobGrades } from "../../../jobGradesLoad";
 
 const props = defineProps<{ goal: number; tab: string; label: string }>();
 const d = computed(() => goals.detail[props.goal] ?? null);
@@ -30,6 +32,8 @@ const files = (fs: { kind: string; url?: string; name?: string; path?: string }[
 const short = (c: string) => c.slice(0, 8);
 const pct = (s: { done: number; total: number } | null) => (s && s.total ? Math.round((s.done / s.total) * 100) : 0);
 const tone = stateTone;
+// the grade line of a job reads the score rows (grade, auto grade, estimate, actual), not only the grade the goal panel carries
+watch(() => (p.value?.jobs ?? []).map((j) => `${j.agent}:${j.job}:${j.grade ?? ""}:${j.closedAt ?? ""}`).join(","), () => { for (const a of new Set((p.value?.jobs ?? []).map((j) => j.agent))) void loadJobGrades(a); }, { immediate: true });
 // a project or an epic (works-projects, AGENT-1161): its own tiles (ProjectView), and the owner, decision, feature and design tiles
 // only when they hold something, as the mock shows them
 // the level comes from the goal list: the tiles wait for its first read, so a project or an epic never draws as a plain goal first
@@ -55,7 +59,8 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
         <ul v-else class="sk-ls">
           <li v-for="j in p.jobs" :key="`${j.agent}-${j.job}`" class="sk-nr" :data-job="`${j.agent}#${j.job}`">
             <b>{{ j.agent }} · job {{ j.job }}</b>
-            <span class="sk-nm"><span class="sk-st" :data-tone="tone(j.state)"><i aria-hidden="true" />{{ j.state }}</span><span>{{ lastWord(j.closedAt ?? j.openedAt) }}</span><span v-if="j.grade != null">grade {{ j.grade }}</span><span v-if="j.branch" class="mono">{{ j.branch }}</span></span>
+            <span class="sk-nm"><span class="sk-st" :data-tone="tone(j.state)"><i aria-hidden="true" />{{ j.state }}</span><span>{{ lastWord(j.closedAt ?? j.openedAt) }}</span><span v-if="j.branch" class="mono">{{ j.branch }}</span></span>
+            <p v-if="j.closedAt != null" class="gv-gl"><JobGradeLine :row="jobGradeOf(j.agent, j.job)" :event-grade="j.grade" /></p>
             <div class="sk-pg"><span class="sk-bar" aria-hidden="true"><b :style="{ width: pct(j.steps) + '%' }" /></span><span class="sk-n">{{ j.steps.done }} / {{ j.steps.total }}</span></div>
             <p v-if="j.now" class="gv-now">Now: {{ j.now }}</p>
             <div v-if="j.commits.length" class="gv-chips"><Chip v-for="c in j.commits" :key="c" tone="ref" icon="git-commit-horizontal" :text="short(c)" /></div>
@@ -139,6 +144,7 @@ const tdone = computed(() => (p.value?.head.tickets ?? []).filter((x) => x.statu
 </template>
 
 <style scoped>
+.gv-gl{margin:0}
 .gv-now{margin:0;font-size:13px;line-height:19px;color:color-mix(in srgb,var(--ink) 82%,transparent)}
 .gv-pics{display:flex;flex-wrap:wrap;gap:6px}
 .gv-pics img{display:block;width:112px;height:80px;object-fit:cover;border-radius:8px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
