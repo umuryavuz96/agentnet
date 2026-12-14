@@ -1,0 +1,65 @@
+// G1087: an install with the old layout (tokens, claude/base/settings.json, no ~/.agents) gets safe defaults from code and one boot step.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ROOT } from "../core/config";
+import { Database } from "bun:sqlite";
+import { db, useDatabase } from "../core/db";
+import { agentTokenFile } from "../core/layout";
+import "./director"; // load order: director first (routes <-> director import cycle)
+import * as st from "./store";
+import { buildEnv, chromeSeat } from "./agent-config";
+import { defaultDef } from "./agentEnv";
+import { postUpdateNotice, runPostUpdate } from "./postUpdate";
+import { upgradeLayout } from "./layoutUpgrade";
+
+const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
+const t = mkdtempSync(join(tmpdir(), "an-lu-")), agents = join(t, "agents"), homes = join(t, "homes", "agents"), project = join(t, "app");
+const TOKENS = ["tok-alpha-4f8a1c9e77d2", "tok-bravo-0b6e53a2c8f1"], sha = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
+const tree = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p} d`, ...tree(p)] : [`${p} ${statSync(p).mtimeMs}`]; }) : []);
+const put = (f: string, s: string) => { mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, s, { mode: 0o600 }); };
+
+beforeAll(() => {
+  process.env.AGENTNET_CLAUDE_HOME = join(t, ".claude"); process.env.AGENTNET_AGENTS_DIR = agents; process.env.AGENTNET_HOMES = homes; // no ~/.agents here: the old shape
+  mkdirSync(project, { recursive: true }); useDatabase(new Database(":memory:")); st._reset(); st.ensureSchema();
+  ["a1", "a2"].forEach((n, i) => { put(agentTokenFile(n), TOKENS[i]!); db().run("INSERT INTO agents (id, name, gen, spawned_at) VALUES (?, ?, 1, 1)", [n, n]); });
+  put(join(ROOT, "claude", "base", "settings.json"), JSON.stringify({ hooks: { Stop: [] }, model: "old" }));
+  put(join(ROOT, "accounts", "main", "oauth-token"), "made-up\n");
+});
+afterAll(() => { for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+
+test("the type is the default with no file written by hand", () => {
+  expect(defaultDef("web-dev")).toBe(join(agents, "types", "web-dev", "setup.json"));
+});
+
+test("a type with no setup.json builds with the safe defaults", () => {
+  const def = defaultDef("web-dev")!, b = buildEnv("a1", { def, project, vars: {} });
+  expect(b.missing).toEqual([]);
+  const s = JSON.parse(readFileSync(join(b.dir, "settings.json"), "utf8"));
+  expect(s.disableClaudeAiConnectors).toBe(true); expect(s.env.DISABLE_AUTOUPDATER).toBe("1");
+  expect(chromeSeat()).not.toBe(b.dir);
+});
+
+test("upgradeLayout: backup first, folders, marker, notice; tokens untouched", () => {
+  const before = TOKENS.map((v, i) => sha(readFileSync(agentTokenFile(`a${i + 1}`))));
+  const r = upgradeLayout(); expect(r.ran).toBe(true);
+  const m = JSON.parse(readFileSync(join(ROOT, "data", "layout-v2.json"), "utf8"));
+  expect(m.migrated).toBe(2); expect(existsSync(m.backup)).toBe(true); expect(m.backup).toStartWith(join(ROOT, "backups", "layout-"));
+  expect(existsSync(join(m.backup, "agentnet.db"))).toBe(true); expect(existsSync(join(m.backup, "settings.json"))).toBe(true);
+  for (const d of ["base", "types", "library"]) expect(statSync(join(agents, d)).mode & 0o777).toBe(0o700);
+  expect(statSync(join(agents, "base")).birthtimeMs).toBeGreaterThanOrEqual(statSync(m.backup).birthtimeMs); // the backup came first
+  expect(existsSync(join(agents, "base", "setup.json"))).toBe(false); // no setup file is written
+  expect(TOKENS.map((v, i) => sha(readFileSync(agentTokenFile(`a${i + 1}`))))).toEqual(before);
+  for (const f of readdirSync(m.backup)) { const buf = readFileSync(join(m.backup, f)); for (const v of TOKENS) expect(buf.includes(v)).toBe(false); }
+  expect(JSON.parse(readFileSync(join(m.backup, "manifest.json"), "utf8")).agents.map((a: { name: string; sha256: string }) => [a.name, a.sha256])).toEqual([["a1", before[0]], ["a2", before[1]]]);
+  runPostUpdate({ deps: { director: () => null } });
+  expect(postUpdateNotice({ director: () => null })!.changes).toContain(`Migrated 2 agents to the new layout. Backup: ${m.backup}. Your old claude/base/settings.json is kept and not used for new agents.`);
+});
+
+test("a second run changes nothing", () => {
+  const before = [...tree(ROOT), ...tree(agents), ...tree(homes)].filter((l) => !l.includes("/logs/") && !l.endsWith(".db d") && !/agentnet\.db/.test(l));
+  expect(upgradeLayout().ran).toBe(false);
+  expect([...tree(ROOT), ...tree(agents), ...tree(homes)].filter((l) => !l.includes("/logs/") && !l.endsWith(".db d") && !/agentnet\.db/.test(l))).toEqual(before);
+});

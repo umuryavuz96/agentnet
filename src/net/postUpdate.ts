@@ -12,6 +12,7 @@ import { ROOT, VERSION } from "../core/config";
 import { logEvent, audit } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { baseDir } from "./agent-config";
+import { dismissLayoutNotice, layoutNotice } from "./layoutUpgrade";
 import { userBrainFile } from "./brains";
 import { ensureLocation, locationBrainsDir as locationBrainsDirOf } from "./locations";
 import { directorPid } from "./paneOf";
@@ -68,12 +69,12 @@ export function runPostUpdate(o: { deps?: PostUpdateDeps } = {}): PostUpdateResu
 export interface PostUpdateNotice { changes: string[]; director: { dir: string; text: string; button: string } | null }
 /** The notice for the app: the summary (only when the step changed something) and the director line (only while the director still runs outside its folder). Null after dismiss or when there is nothing. */
 export function postUpdateNotice(deps: PostUpdateDeps = real): PostUpdateNotice | null {
-  const s = readState(); if (!s || s.dismissed) return null;
-  const dir = s.directorDir ? outside(deps) : null;
-  if (!s.changes.length && !dir) return null;
-  return { changes: s.changes, director: dir ? { dir, text: `The director still runs in ${dir}. Stop and start it to move it to its own folder.`, button: "Stop and start director" } : null };
+  const s = readState(), shown = s && !s.dismissed ? s : null, layout = layoutNotice(); // the layout notice has its own dismiss: an old dismiss does not hide it
+  const dir = shown?.directorDir ? outside(deps) : null, changes = [...(shown?.changes ?? []), ...(layout ? [layout] : [])];
+  if (!changes.length && !dir) return null;
+  return { changes, director: dir ? { dir, text: `The director still runs in ${dir}. Stop and start it to move it to its own folder.`, button: "Stop and start director" } : null };
 }
-export function dismissPostUpdate(): void { const s = readState(); if (s) writeState({ ...s, dismissed: true }); }
+export function dismissPostUpdate(): void { const s = readState(); if (s) writeState({ ...s, dismissed: true }); dismissLayoutNotice(); }
 
 /** The button: restart the director fresh (handoff first, as Restart fresh does) but in $AGENTNET_HOME/director. */
 export function moveDirectorHome(restart: typeof restartRoot = restartRoot) {

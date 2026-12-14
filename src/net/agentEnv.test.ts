@@ -59,7 +59,7 @@ describe("resolveDef", () => {
   });
   test("each named thing that is not there is named, all at once", () => {
     const m = machine(); rmSync(m.guard); rmSync(m.rules); const r = resolveDef(m.def("skills: [tdd, nope]\nservers: [ghost, keyed, careless]\nplugins: [none]\nkeys: [NO_SUCH]\nhooks: { Stop: [{ hooks: [{ type: command, command: 'python3 /no/hook.py' }] }] }"), { ...m.where, vars: {} });
-    expect(r.missing).toEqual(["skill nope", "plugin none", "server ghost", "key NO_SUCH", "key SHOP_KEY", "key OTHER (not in the keys of the server careless)", `rule file ${m.rules}`, `hook file ${m.guard}`, "hook file /no/hook.py"]);
+    expect(r.missing).toEqual(["skill nope", "plugin none", "server ghost", "key NO_SUCH", "key SHOP_KEY", "key OTHER (not in the keys of the server careless)", `hook file ${m.guard}`, "hook file /no/hook.py"]);
   });
   test("its own hooks, rights and rules come on top of the base", () => {
     const m = machine(), own = put(join(m.project, "own.py"), "x"), more = put(join(m.agents, "types", "builder", "rules.md"), "mine");
@@ -68,9 +68,9 @@ describe("resolveDef", () => {
     expect(r.permissions).toEqual({ defaultMode: "dontAsk", allow: ["Read", "WebFetch"], deny: ["Bash(sudo rm:*)", "Bash(kill *)"] });
     expect(resolveDef(m.def("common: false"), m.where)).toMatchObject({ rules: [more], hookFiles: [m.guard] });
   });
-  test("a base that is gone or broken is named: its hooks and rights would be lost without a word", () => {
+  test("a base that is broken is named; one that is gone is the shipped base: its hooks and rights would be lost without a word", () => {
     const m = machine(), d = m.def(); put(m.base, { hooks: { PreToolUse: "guard" }, permision: {} }); expect(resolveDef(d, m.where).missing).toEqual([`field hooks of ${m.base} (bad)`, `field permision of ${m.base} (bad)`]);
-    for (const x of ["{", "[]"]) { put(m.base, x); expect(resolveDef(d, m.where).missing).toEqual([`file ${m.base}`]); } rmSync(m.base); expect(resolveDef(d, m.where).missing).toEqual([`file ${m.base}`]);
+    for (const x of ["{", "[]"]) { put(m.base, x); expect(resolveDef(d, m.where).missing).toEqual([`file ${m.base}`]); } rmSync(m.base); expect(resolveDef(d, m.where).missing).toEqual([]); // no file: the base that ships with agentnet
     put(m.base, {}); expect(resolveDef(d, m.where)).toMatchObject({ missing: [], hooks: {}, permissions: { allow: [], deny: [] } }); // no opinion of its own: an empty base is a base
   });
 });

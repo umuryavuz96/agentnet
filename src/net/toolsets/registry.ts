@@ -5,7 +5,7 @@
 // all off. Absent: the sets in DEFAULT_ON (the browser). A set that is off is not offered and every call of it is refused.
 import { readFileSync } from "node:fs";
 import { ALL_CAPABILITIES } from "../../core/capabilities";
-import { baseFile } from "../agentEnv";
+import { baseBroken, baseSetup } from "../agentEnv";
 
 type Json = Record<string, unknown>;
 /** One tool as the model sees it. */
@@ -47,7 +47,8 @@ export const removeToolset = (name: string) => { const i = SETS.findIndex((s) =>
 export const DEFAULT_ON: readonly string[] = ["browser"];
 /** The setting, read at each call: a change of base/setup.json counts at once. true = every set; a list = those sets. */
 function setting(): true | readonly string[] {
-  let v: unknown; try { v = (JSON.parse(readFileSync(baseFile(), "utf8")) as Json)?.builtin_toolsets; } catch { return []; }
+  if (baseBroken()) return [];
+  const v: unknown = baseSetup().builtin_toolsets;
   if (v === true) return true;
   if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
   return v === undefined ? DEFAULT_ON : [];

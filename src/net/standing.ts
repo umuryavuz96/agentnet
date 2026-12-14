@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { db } from "../core/db";
-import { AGENT_FIELDS, agentsDir, BASE_FIELDS, FIELD_WHY, baseFile, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, typeDir, type Def, type Hooks } from "./agentEnv";
+import { AGENT_FIELDS, agentsDir, BASE_FIELDS, FIELD_WHY, baseFile, baseSetup, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, typeDir, type Def, type Hooks } from "./agentEnv";
 import { DefError } from "./agentHome";
 import { brainNames, brainsDir, commitBrainFile, loadBrain, nextBrainHead, userBrainFile } from "./brains";
 import { builtAt } from "./agent-config";
@@ -80,7 +80,7 @@ export interface Effective {
 /** What `merged` gets with the source of each thing. `own`: the agent's file (absent for an identity). `vars`: the variables its env file
  *  gives; only whether a key is there goes out, never its value. */
 function effectiveOf(merged: Def, identity: Def | null, own: Json | null, vars: Record<string, string>): Effective {
-  const base = readJson(baseFile()), I = identity ?? merged, mine = (k: string, n: string) => !!own && strings(own[k]).includes(n) && !strings((I as unknown as Json)[k]).includes(n);
+  const base = baseSetup(), I = identity ?? merged, mine = (k: string, n: string) => !!own && strings(own[k]).includes(n) && !strings((I as unknown as Json)[k]).includes(n);
   const cat = catalog(), src = (k: string) => (n: string): From => (mine(k, n) ? "agent" : "identity");
   const servers = merged.servers.map((name) => ({ name, ...serverLine(name, obj(cat[name])), from: src("servers")(name) }));
   const keyFrom = new Map<string, From>(); for (const k of merged.keys) keyFrom.set(k, src("keys")(k));
@@ -346,7 +346,7 @@ export function removeAgent(name: string, now = Date.now()) {
 
 /** What a setup can add, each with one plain line. */
 export function setupLibrary() {
-  const lib = join(agentsDir(), "library"), cat = catalog(), base = obj(readJson(baseFile()).permissions);
+  const lib = join(agentsDir(), "library"), cat = catalog(), base = obj(baseSetup().permissions);
   let skills: string[] = []; try { skills = readdirSync(join(lib, "skills")).filter((n) => existsSync(join(lib, "skills", n, "SKILL.md"))).sort(); } catch { /* none */ }
   const services = Object.keys(cat).filter((id) => browserService(id)?.browser).sort();
   return {

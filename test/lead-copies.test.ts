@@ -2,7 +2,7 @@
 // other tasks. A copy that edits code in a repo where another member of its family edits code gets its own worktree and branch work/G<m>;
 // a research copy shares the checkout. After merge and retire, owned.ts removes the worktrees. The repo here is a real temp git repo.
 import { beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -46,6 +46,8 @@ async function join_(name: string, i: Partial<SpawnInput>, goalId?: number) {
 const copyBody = (of: string, g: number, more: Record<string, unknown> = {}) => ({ copy_of: of, job: `ticket G${g}`, goal: "the ticket check passes", goal_id: `G${g}`, project: repo, ...more });
 
 beforeAll(async () => {
+  // the copies run in the shared setup here: a scratch base says the shipped default is off
+  process.env.AGENTNET_AGENTS_DIR = join(mkdtempSync(join(tmpdir(), "an-copies-agents-")), "agents"); mkdirSync(join(process.env.AGENTNET_AGENTS_DIR, "base"), { recursive: true }); writeFileSync(join(process.env.AGENTNET_AGENTS_DIR, "base", "setup.json"), '{"default":false}');
   useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(new Database(":memory:"));
   oa.ensureSchema();
   git(repo, "init", "-q", "-b", "main"); git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t");
