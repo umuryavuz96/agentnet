@@ -14,7 +14,7 @@ import { HOST, PORT } from "../core/config";
 import { DEFAULT_ACCOUNT } from "./accounts";
 import { DefError } from "./agentHome";
 import { packOf } from "../packs/load";
-import { browserService, CONNECTION_NAME, getConnection } from "./connections/store";
+import { browserService, CONNECTION_NAME, getConnection, linkedConnections } from "./connections/store";
 import { getBrowser } from "./browser/store";
 import { brainNames } from "./brains";
 import { EFFORTS, MODELS } from "./routing";
@@ -245,6 +245,9 @@ export function namedBy(def: Def, add: { skills?: string[]; servers?: string[] }
   const type = namesIn({ ...part(def as unknown as Json, def.settings), hooks: ownHooks(def, packOf(def.file)), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections), ...uniq(namedIn(def).map((x) => browserServer(x.browser)))], skills: def.skills, rules: ruleFilesOf(def) }, "type", project);
   return [...namesIn({ ...part(b, obj(b.settings)), ...(def.settings.enabledPlugins ? { plugins: {} } : {}), ...(def.settings.autoMemoryDirectory ? { memory: null } : {}), rules: def.common ? [common] : [], skills: strings(b.skills) }, "base", project), ...type, ...namesIn(add, "job", project)];
 }
+
+/** `def` with the built-in connections that name agent `agent` (connections/store.ts): a link is on the connection, not in the setup. */
+export const withLinks = (def: Def, agent: string): Def => ({ ...def, connections: { ...def.connections, ...linkedConnections(agent) } });
 
 /** How an agent reaches connection `name`: an MCP server at agentnet's address, with the agent's own token. No secret. */
 export const connectionEntry = (name: string) => ({

@@ -73,6 +73,7 @@ test("a browser keeps the owner's label and purpose; both are optional and short
 test("the list of services holds an entry with only a whole browser field, with no API address", async () => {
   const { services } = (await call("GET", "/v1/panel/connections")).json;
   expect(services).toEqual([
+    expect.objectContaining({ id: "telegram", from: "builtin" }), // built in (connections/builtin)
     { id: "post", label: "Post", url: "http://127.0.0.1:9/mcp", from: "own" },
     { id: "shop", label: "Shop", url: null, browser: SHOP, from: "own" },
     { id: "deep", label: "Deep", url: null, browser: { start: "https://login.deep.example/", check: "https://app.deep.example/me", sites: ["*.deep.example"] }, from: "own" },

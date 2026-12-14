@@ -6,6 +6,7 @@ import { VERSION } from "../../core/config";
 import { bearer, problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { agentByToken } from "../routes";
+import { builtinEntry, text as say } from "./builtin";
 import { Down, ensureUp } from "./local";
 import { accessToken } from "./oauth";
 import { getConnection, readSecret, serviceFor, updateConnection } from "./store";
@@ -115,6 +116,26 @@ function answerFor(c: Connection | null, name: string, grant: Grant, m: Msg, why
   return { jsonrpc: "2.0", id: m.id, error: { code: -32000, message: why } };
 }
 
+/** The answers of a built-in service to the requests of one body (builtin/index.ts). Nothing goes out of this computer except what a tool sends. */
+async function serveBuiltin(name: string, grant: Grant, msgs: Msg[], signal: AbortSignal): Promise<unknown[]> {
+  const c = getConnection(name), entry = c && builtinEntry(c.service), ok = (m: Msg, result: unknown) => ({ jsonrpc: "2.0", id: m.id, result });
+  const out: unknown[] = [];
+  for (const m of msgs.filter((x) => x.method && x.id !== undefined)) {
+    if (!c || !entry) { out.push({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `${name} is not connected any more` } }); continue; }
+    if (m.method === "initialize") out.push(ok(m, { protocolVersion: m.params?.protocolVersion ?? PROTOCOL, capabilities: { tools: {} }, serverInfo: { name, version: VERSION } }));
+    else if (m.method === "ping") out.push(ok(m, {}));
+    else if (m.method === "tools/list") out.push(ok(m, { tools: entry.tools.filter((t) => allowed(grant, t)).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: t.readOnly } })) }));
+    else if (m.method === "tools/call") {
+      const tool = entry.tools.find((t) => t.name === m.params?.name), args = isObj(m.params?.arguments) ? m.params.arguments : {}, key = readSecret(name).apiKey;
+      if (!tool || !allowed(grant, tool)) { logEvent("info", "connection tool refused", { name, tool: String(m.params?.name).slice(0, 80) }); out.push(ok(m, say(`This agent may not use the tool ${String(m.params?.name).slice(0, 80)} of ${name}.`, true))); }
+      else if (c.state !== "ready" || !key) out.push(ok(m, say(`${name} has no working key. The owner sees it. Go on with other work.`, true)));
+      else if (signal.aborted) out.push(ok(m, say("the call was ended", true)));
+      else out.push(ok(m, await entry.call(tool.name, args, { key, conn: c }).catch(() => say(`${name} failed. Try again later.`, true))));
+    } else out.push({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "no such method" } });
+  }
+  return out;
+}
+
 /** Never answers 401: Claude Code would then start a sign-in of its own. `token` is a parameter for the tests. */
 export function gatewayRoute(app: Hono<Env>, grants: Grants, token = accessToken) {
   app.all("/connections/:name/mcp", async (c) => {
@@ -129,6 +150,12 @@ export function gatewayRoute(app: Hono<Env>, grants: Grants, token = accessToken
       const list = Array.isArray(body) ? body : [body];
       if (!list.length || !list.every(isObj)) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "the body is not a JSON-RPC message" } }, 400);
       msgs = list;
+    }
+    const conn = getConnection(name);
+    if (conn && builtinEntry(conn.service)) { // agentnet serves it itself: no outside service, no stream
+      if (method !== "POST") return c.body(null, method === "DELETE" ? 200 : 405);
+      const a = await serveBuiltin(name, grant, msgs, c.req.raw.signal);
+      return a.length ? c.json(Array.isArray(body) ? a : a[0]) : c.body(null, 202);
     }
     /** the same answer to every request of the body */
     const local = (why: string) => {

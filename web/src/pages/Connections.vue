@@ -10,6 +10,8 @@ import ConnectFlow from "../next/pagekit/ConnectFlow.vue";
 import WhoSheet, { type WhoTarget } from "../next/pagekit/WhoSheet.vue";
 import ChipLine from "../next/pagekit/ChipLine.vue";
 import ReturnAddress from "../next/pagekit/ReturnAddress.vue";
+import Bots from "../next/pagekit/Bots.vue";
+import { isBuiltin } from "../next/pagekit/bots";
 import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
 import { accountsOf, browserStatusOf, connectionFor, endOf, rowSignIns, isThisComputer, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
@@ -28,7 +30,9 @@ onMounted(() => { stop = showConnections(); });
 onBeforeUnmount(() => stop());
 
 /** Services before sites typed by address: a typed site has no tools. */
-const accounts = computed(() => { const all = accountsOf(conn.list, conn.services, conn.browsers, conn.signIns); return [...all.filter((a) => !a.typed), ...all.filter((a) => a.typed)]; });
+/** A built-in service (a bot) has its own section (Bots.vue), so it is no row here. */
+const builtinIds = computed(() => new Set(conn.services.filter(isBuiltin).map((s) => s.id)));
+const accounts = computed(() => { const all = accountsOf(conn.list, conn.services, conn.browsers, conn.signIns).filter((a) => !builtinIds.value.has(a.service)); return [...all.filter((a) => !a.typed), ...all.filter((a) => a.typed)]; });
 /** The owner's own services (library/servers.json) that have no account yet. */
 const notYet = computed(() => conn.services.filter((s) => s.from === "own" && !accounts.value.some((a) => a.service === s.id)));
 
@@ -58,7 +62,7 @@ function backToList() { if (fromList) { fromList = false; history.back(); } else
 async function readCatalog(fresh = false) { await loadCatalog("services", fresh); await loadConnections(); }
 watch(adding, (a) => { if (a) void readCatalog(); }, { immediate: true });
 const SITE = "-site";
-const cards = computed<ServiceCard[]>(() => serviceCardsOf(conn.services, catalog.view?.items ?? [],
+const cards = computed<ServiceCard[]>(() => serviceCardsOf(conn.services.filter((s) => !isBuiltin(s)), catalog.view?.items ?? [],
   [{ id: SITE, label: "Another site", about: "Any site with a web address, in agentnet's own browser", category: "own", words: ["web", "address", "url", "site"], group: "top" }]));
 /** The filters of a category: what connecting asks for, the property that decides (the service's auth kind). */
 const FILTERS: Filter<ServiceCard>[] = [
@@ -256,6 +260,8 @@ async function remove() {
               </div>
             </TransitionGroup>
           </section>
+
+          <Bots />
 
           <section v-if="programs?.length || programsErr" class="sx-sec" aria-labelledby="cn-h-pc">
             <h2 id="cn-h-pc" class="sx-h">On this computer<span class="cnt2">{{ programs?.length ?? 0 }}</span></h2>

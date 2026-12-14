@@ -3,7 +3,7 @@
 // gets the folder's flags and named variables only. An agent without one never comes here.
 import { accountFile } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
-import { BASIC_ENV, readDef, resolveDef, startFields } from "./agentEnv";
+import { BASIC_ENV, readDef, resolveDef, startFields, withLinks } from "./agentEnv";
 import { agentHome, checkPlace, DefError, isTemporary, typeOfAgent, type Place } from "./agentHome";
 import { channelEnv, channelOf, channelVars, parseChannel, readEnvFile } from "./channels";
 import { db } from "../core/db";
@@ -51,7 +51,7 @@ function seatFree(name: string) {
 }
 /** Why this agent may not start from its setup now: thrown as a DefError. Makes nothing. Answers what the agent row keeps. */
 export function checkEnv(a: { name: string; channel?: string | null }, e: EnvDef, project: string): EnvDef {
-  const d = readDef(e.def), own = d.account === "own", seat = d.chrome && !own, r = resolveDef({ ...d, skills: [...d.skills, ...(e.add_skills ?? [])], servers: [...d.servers, ...(e.add_servers ?? [])] }, { project, vars: varsOf(e) });
+  const d = withLinks(readDef(e.def), a.name), own = d.account === "own", seat = d.chrome && !own, r = resolveDef({ ...d, skills: [...d.skills, ...(e.add_skills ?? [])], servers: [...d.servers, ...(e.add_servers ?? [])] }, { project, vars: varsOf(e) });
   const channel = channelOf(a.channel), spec = channel && parseChannel(channel.spec), missing = [...r.missing]; // a missing sign-in is said on the agent (signInFirst), so it needs its row
   if (spec?.kind === "plugin") throw new DefError(`a setup installs no plugin for a channel: use --channel server:${spec.name} and name that server in the setup`);
   if (spec && !(spec.name in r.mcpServers)) missing.push(`server ${spec.name} (its channel)`);

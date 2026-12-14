@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { db } from "../../core/db";
 import { readDef, typeDir, agentsDir } from "../agentEnv";
 import { live } from "../store";
+import { builtinEntry } from "./builtin";
 import { getConnection } from "./store";
 import type { Connection, Grant, Grants } from "./types";
 
@@ -22,10 +23,17 @@ export function cut(grant: Grant, c: Pick<Connection, "rights" | "tools">): Gran
 export const setupGrants: Grants = {
   of(agentId, connection) {
     const r = db().query("SELECT env_def FROM agents WHERE id = ?").get(agentId) as { env_def: string | null } | null, file = setupOf(r?.env_def);
-    const grant = file ? grantIn(file, connection) : undefined, c = getConnection(connection);
+    const c = getConnection(connection);
+    if (c && builtinEntry(c.service)) { // a built-in service: the connection names its agents, no setup does
+      const name = (db().query("SELECT name FROM agents WHERE id = ?").get(agentId) as { name: string } | null)?.name;
+      return name && c.agents?.includes(name) ? cut("all", c) : null;
+    }
+    const grant = file ? grantIn(file, connection) : undefined;
     return grant === undefined || !c ? null : cut(grant, c);
   },
   usedBy(connection) {
+    const own = getConnection(connection);
+    if (own && builtinEntry(own.service)) return (own.agents ?? []).map((agent) => ({ type: "agent", agents: 1, agent }));
     let types: string[] = []; try { types = readdirSync(join(agentsDir(), "types")).sort(); } catch { /* no setups */ }
     const ids = new Set(live().map((s) => s.id)), rows = db().query("SELECT id, env_def FROM agents WHERE archived_at IS NULL AND env_def IS NOT NULL").all() as { id: string; env_def: string }[];
     return types.flatMap((type) => {
