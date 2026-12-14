@@ -21,3 +21,16 @@ test("logoOf hands the icon to Logo: the service's own, the connections' one, th
   expect(logoOf({ id: "none" })).toMatchObject({ icon: null, src: null });
   expect(logoOf(null)).toMatchObject({ icon: null, src: null });
 });
+
+const SITE = "v1/panel/catalog/site-icons/";
+test("logoOf: a row with no catalog icon gets the site's own icon by the host it already has; the catalog icon still wins", () => {
+  conn.services = [{ id: "google", label: "Google", url: null, from: "own", browser: { start: "https://accounts.google.com/signin", check: "x", sites: [] } }, { id: "plane", label: "Plane", url: "https://plane.example/mcp", from: "own" }] as never;
+  catalogOf("services").view = { items: [{ id: "linear", icon: "linear.svg" }] } as never;
+  expect(logoOf({ id: "google" }).icon).toEndWith(`${SITE}accounts.google.com`);
+  expect(logoOf({ id: "plane", url: "https://plane.example/mcp" }).icon).toEndWith(`${SITE}plane.example`);
+  expect(logoOf({ id: "mobbin", home: "https://Mobbin.com/docs" }).icon).toEndWith(`${SITE}mobbin.com`);
+  expect(logoOf({ id: "mobbin.com", host: "mobbin.com" }).icon).toEndWith(`${SITE}mobbin.com`); // a typed site
+  expect(logoOf({ id: "linear", home: "https://linear.app" }).icon).toEndWith(`${ICON}linear.svg`);
+  expect(logoOf({ id: "local", url: "http://localhost:3000/mcp" }).icon).toBeNull(); // no dot, no web host
+  expect(logoOf({ id: "none" }).icon).toBeNull();
+});

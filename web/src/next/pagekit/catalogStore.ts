@@ -23,11 +23,24 @@ export async function loadCatalog<K extends CatalogKind>(kind: K, fresh = false)
 export const catalogLogo = (id: string) => url(`v1/panel/catalog/services/logos/${encodeURIComponent(id)}.svg`);
 /** The maker's own icon of a service of the list, by its file name (`<id>.svg` or `<id>.png`), served by agentnet. */
 export const catalogIcon = (file: string) => url(`v1/panel/catalog/services/icons/${encodeURIComponent(file)}`);
-type Pictured = { id: string; logo?: boolean; icon?: string; color?: string };
-/** The props of Logo.vue for a service: the maker's icon in its own colours when agentnet has one, else the one-colour logo (a bundled
- *  logo still wins over that), else the letter. The icon comes from the service itself, else from the connections' service of the
- *  same id (the server gives an own entry the icon of the same service in the list), else from the list. */
+/** A site's own icon, found on its home page by agentnet (src/net/siteIcon.ts), by host. */
+export const siteIconUrl = (host: string) => url(`v1/panel/catalog/site-icons/${encodeURIComponent(host)}`);
+type Pictured = { id: string; logo?: boolean; icon?: string; color?: string; host?: string; home?: string; url?: string | null; browser?: { start?: string } };
+/** The host of a row's site, from what the row already has: its own `host` (a typed site), the maker's page, the browser's first page,
+ *  else the service's address. null when none is a web address. */
+export function siteHostOf(s: Pictured | undefined | null): string | null {
+  for (const a of [s?.host, s?.home, s?.browser?.start, s?.url]) {
+    if (!a) continue;
+    try { const h = new URL(a.includes("://") ? a : `https://${a}`).hostname.toLowerCase(); if (h.includes(".")) return h; } catch { /* next */ }
+  }
+  return null;
+}
+/** The props of Logo.vue for a service: the maker's icon in its own colours (the catalog's, else the site's own, one mechanism for
+ *  every row), else the one-colour logo (a bundled logo still wins over that), else the letter. The catalog icon comes from the service
+ *  itself, else from the connections' service of the same id (the server gives an own entry the icon of the same service in the
+ *  list), else from the list. A picture that does not load gives way to the logo and the letter (Logo.vue). */
 export function logoOf(s: Pictured | undefined | null) {
   const icon = s && (s.icon ?? conn.services.find((x) => x.id === s.id)?.icon ?? catalogOf("services").view?.items.find((c) => c.id === s.id)?.icon);
-  return { src: s?.logo ? catalogLogo(s.id) : null, color: s?.color, icon: icon ? catalogIcon(icon) : null };
+  const host = s && !icon ? siteHostOf(s) ?? siteHostOf(conn.services.find((x) => x.id === s.id)) : null;
+  return { src: s?.logo ? catalogLogo(s.id) : null, color: s?.color, icon: icon ? catalogIcon(icon) : host ? siteIconUrl(host) : null };
 }
