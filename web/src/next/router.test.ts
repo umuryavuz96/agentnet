@@ -7,11 +7,11 @@ test("isNextHash only takes the next prefix", () => {
 });
 test("pages and their query", () => {
   expect(parseNext("#/next/usage")).toEqual({ kind: "page", page: "usage", query: {} });
-  expect(parseNext("#/next/agents?agent=a%20b")).toEqual({ kind: "page", page: "agents", query: { agent: "a b" } });
+  expect(parseNext("#/next/home?agent=a%20b")).toEqual({ kind: "page", page: "home", query: { agent: "a b" } });
 });
-test("unknown or malformed falls back to agents", () => {
+test("unknown or malformed falls back to home", () => {
   for (const h of ["#/next", "#/next/", "#/next/nope", "#/next/usage/x", "#/next/chat", "#/next/chat/", "#/next/chat/%E0%A4%A"])
-    expect(parseNext(h)).toEqual({ kind: "page", page: "agents", query: {} });
+    expect(parseNext(h)).toEqual({ kind: "page", page: "home", query: {} });
 });
 test("chat window route", () => {
   expect(parseNext("#/next/chat/root")).toEqual({ kind: "chat", agent: "root", query: {} });

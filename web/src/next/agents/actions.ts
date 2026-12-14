@@ -1,13 +1,14 @@
-// What the Agents page and the inspector do to an agent: open its chat, show its details, open or close its terminal
-// window on the server Mac. The routes are the old panel's (pages/Agents.vue, AgentnetPanel.vue).
+// What Home and the inspector do to an agent: open its chat, show its details, open or close its terminal
+// window on the server Mac. The routes are the old panel's (pages/Home.vue, AgentnetPanel.vue).
 import { reactive } from "vue";
 import { windowCall, type AgentRow } from "../../net";
-import { directorName } from "../../director";
+import { directorName, directorState } from "../../director";
 import { api, toast } from "../../ui/api";
 import { shell } from "../shell/state";
 import { openChatWindow } from "../chat/windows";
 import type { MenuItem } from "../ui/menu";
-import { isGone } from "./agent";
+import { can, isGone, runsNow, startWord } from "./agent";
+import { rowOf } from "../chat/view";
 import { marked, type ChildLink } from "./children";
 import { panelOf } from "../chat/questions";
 import { tab } from "../inspectors/tab";
@@ -24,14 +25,22 @@ export function openChild(agent: string, row: Pick<AgentRow, "id"> | undefined, 
 }
 
 /** askMove: the director's window call said it runs outside tmux, so the page asks to move it. askRestart: the agent
- *  whose restart the confirm sheet asks about. */
-export const director = reactive({ askMove: false, askRestart: null as string | null, askStop: null as string | null, restarting: false });
+ *  whose restart the confirm sheet asks about. refused: by agent, why its last restart or start was refused; the card and the
+ *  connect window show it until the owner reads it (a toast alone goes in seconds). */
+export const director = reactive({ askMove: false, askRestart: null as string | null, askStop: null as string | null, restarting: false, refused: {} as Record<string, string> });
+/** The question before a restart. One that does not run (stopped or asleep) starts in its conversation and loses nothing. */
+export function restartAsk(name: string, runs: boolean, root: boolean): { title: string; body: string; button: string; /** it cuts work off */ danger: boolean } {
+  if (root) return { title: "Restart the director fresh?", body: "It first writes a handoff note (up to 90 seconds). Then it stops for about a minute and starts again from that note. This conversation ends. Other agents keep running.", button: "Restart fresh", danger: true };
+  return runs
+    ? { title: `Restart ${name}?`, body: "Its session stops and starts again with the same conversation, name, boss and team. What it is doing right now is cut off, including background commands. Messages sent meanwhile arrive afterwards.", button: "Restart", danger: true }
+    : { title: `Start ${name}?`, body: "It does not run now. It starts in its own conversation, with the same name, boss and team. Messages sent meanwhile arrive afterwards.", button: "Start", danger: false };
+}
 
 /** The menu items of a running agent: reload its plugins at once, or restart it (RestartSheet.vue asks first). The
  *  director's restart starts an empty conversation; another agent's resumes its own. */
-export const restartItems = (a: Pick<AgentRow, "name" | "life"> | undefined): MenuItem[] => (a?.life !== "live" ? [] : [
+export const restartItems = (a: Pick<AgentRow, "name" | "life" | "asleepAt"> | undefined): MenuItem[] => (a?.life !== "live" ? [] : [
   { label: "Reload Plugins", icon: "refresh-cw", sep: true, run: () => void reloadPlugins(a.name) },
-  { label: a.name === directorName() ? "Restart Fresh…" : "Restart…", icon: "rotate-ccw", danger: true, run: () => { director.askRestart = a.name; } },
+  { label: a.name === directorName() ? "Restart Fresh…" : `${startWord(runsNow(a))}…`, icon: "rotate-ccw", danger: a.name === directorName() || runsNow(a), run: () => { director.askRestart = a.name; } },
 ]);
 /** The items of a chat header's ... menu. In a pane the first is "Open in Own Window" (it works for an agent that is
  *  not running too), then a hairline above the running agent's reload and restart, then Stop Agent… (hairline above)
@@ -41,8 +50,8 @@ export function sessionMenuItems(a: Pick<AgentRow, "name" | "life" | "director">
   if (!openWindow) return rest.map((i, k) => ({ ...i, sep: k > 0 && i.label === "Stop Agent…" }));
   return [{ label: "Open in Own Window", icon: "app-window", run: openWindow }, ...rest];
 }
-async function agentPost(path: string, done: string) {
-  try { await api(`v1/panel/${path}`, { method: "POST" }); toast(done); }
+async function agentPost(path: string, done: string, body?: unknown) {
+  try { await api(`v1/panel/${path}`, { method: "POST", body }); toast(done); }
   catch (e) { toast((e as Error).message || "That did not work"); }
 }
 export const reloadPlugins = (name: string) => agentPost(`agents/${encodeURIComponent(name)}/reload`, `Sent /reload-plugins to ${name}`);
@@ -65,12 +74,19 @@ async function watchRestart(poll: number, limit: number): Promise<RestartView["s
   toast("The director restart is taking longer than expected. Check its terminal.");
   return "lost";
 }
-export async function restartAgent(name: string) {
+/** Restart an agent; one that does not run starts (the same route). False: refused, and director.refused says why until it is read. */
+export async function restartAgent(name: string): Promise<boolean> {
   director.askRestart = null;
-  if (name !== directorName()) return agentPost(`agents/${encodeURIComponent(name)}/restart`, `${name} is restarting`);
+  if (name !== directorName()) {
+    const runs = runsNow(rowOf(directorState.agents, name));
+    delete director.refused[name];
+    try { await api(`v1/panel/agents/${encodeURIComponent(name)}/restart`, { method: "POST", body: { force: true } }); toast(`${name} is ${runs ? "restarting" : "starting"}`); return true; } // the sheet says that the turn is cut
+    catch (e) { const why = (e as Error).message || "That did not work"; director.refused[name] = why; toast(why); return false; }
+  }
   try { await api("v1/panel/director/restart", { method: "POST" }); toast("The director writes its handoff, then restarts"); }
-  catch (e) { toast((e as Error).message || "That did not work"); return; }
+  catch (e) { toast((e as Error).message || "That did not work"); return false; }
   void watchDirectorRestart();
+  return true;
 }
 
 async function windowOp(path: string, done: string) {
@@ -88,8 +104,10 @@ export function agentMenu(a: AgentRow): MenuItem[] {
     { label: "Open Chat in New Window", icon: "app-window", run: () => openChatWindow(a.name) },
     { label: "Open Chat Here", icon: "panel-right", run: () => chatBeside(a.name) },
     { label: "Show Details", icon: "info", keys: "⌥⌘I", run: () => showDetails(a) },
-    { label: "Open Terminal Window", icon: "square-terminal", sep: true, disabled: isGone(a), run: () => void openTerminal(a.name) },
-    { label: "Close Terminal Window", icon: "x", disabled: isGone(a), run: () => void closeTerminal(a.name) },
+    ...(can(a, "screen") ? <MenuItem[]>[
+      { label: "Open Terminal Window", icon: "square-terminal", sep: true, disabled: isGone(a), run: () => void openTerminal(a.name) },
+      { label: "Close Terminal Window", icon: "x", disabled: isGone(a), run: () => void closeTerminal(a.name) },
+    ] : []),
     ...restartItems(a),
   ];
 }

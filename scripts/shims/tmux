@@ -27,7 +27,7 @@ if [ $scratch = 0 ]; then
   case "$sock" in agentnet-*) [ "$sock" = "$mine" ] || refuse ;; esac
   case "$cmd" in
     kill-session|kill-pane|kill-window)
-      if [ -n "${TMUX:-}" ]; then
+      if [ -n "${TMUX:-}${AGENTNET_AGENT:-}" ]; then   # an agent in agentd has no TMUX
         t=""; for ((j=i+1; j<${#args[@]}; j++)); do [ "${args[$j]}" = "-t" ] && { t="${args[$((j+1))]:-}"; break; }; done
         t="${t#=}"
         case "$t" in scratch-*) ;; *) refuse ;; esac

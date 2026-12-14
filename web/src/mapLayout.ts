@@ -15,8 +15,9 @@ export type Pt = [number, number];
 /** A card's box. A drawn one also carries `bus`, the drop from its bottom to the row its lines turn on, and `mid`, where a
  *  trunk meets it from its left: both are tweened with the box, so a line never steps along the grid while a size changes. */
 export interface Box { x: number; y: number; w: number; h: number; bus?: number; mid?: number }
-/** `w` is the whole node; with a tray beside the card it is wider than the card, whose own width is `card`. */
-export interface LNode { id: string; w: number; h: number; card?: number; dock?: number; kids: LNode[] }
+/** `w` is the whole node; with a tray beside the card it is wider than the card, whose own width is `card`. `room` is what
+ *  hangs under the card (a sign-in it needs): free space below it, not part of its box, so its lines still leave the card. */
+export interface LNode { id: string; w: number; h: number; room?: number; card?: number; dock?: number; kids: LNode[] }
 
 export const INDENT = 2 * GRID; // reports sit this far right of their boss
 export const SPINE = GRID; // a boss's line leaves this far in from its left edge
@@ -39,12 +40,13 @@ interface Sub { w: number; h: number; at: Map<string, Pt> }
 /** A node and every report under it, placed relative to the node's top left. */
 export function subtree(n: LNode): Sub {
   const at = new Map<string, Pt>([[n.id, [0, 0]]]);
-  if (!n.kids.length) return { w: n.w, h: n.h, at };
+  const own = n.h + (n.room ?? 0);
+  if (!n.kids.length) return { w: n.w, h: own, at };
   const subs = n.kids.map(subtree), k = colsFor(subs.length);
   const colW = Array.from({ length: k }, (_, c) => Math.max(...subs.filter((_, i) => i % k === c).map((s) => up(s.w))));
   const colX: number[] = []; let x = INDENT;
   for (let c = 0; c < k; c++) { colX.push(x); x += colW[c] + COL_GAP; }
-  let y = up(n.h + 2 * GRID), w = n.w, h = n.h;
+  let y = up(own + 2 * GRID), w = n.w, h = own;
   for (let r = 0; r * k < subs.length; r++) {
     const row = subs.slice(r * k, r * k + k);
     row.forEach((s, c) => { for (const [id, [px, py]] of s.at) at.set(id, [colX[c] + px, y + py]); w = Math.max(w, colX[c] + s.w); h = Math.max(h, y + s.h); });
@@ -123,10 +125,10 @@ export function layoutMap(dir: LNode | null, teams: Team[], aspect: number, narr
 /** A node as drawn: its box and everything its lines are worked out from. A team's name card also holds the gutter (`vx`)
  *  and the row (`vy`) its trunk comes down by; with no gutter they are the trunk's own last bend, so a gutter that comes
  *  or goes slides out of the straight route and back into it. */
-export interface Place extends Required<Box> { vx: number; vy: number }
-export function places(m: MapOut, size: (id: string) => { w: number; h: number; card?: number }, dir: string | null): Map<string, Place> {
+export interface Place extends Required<Box> { vx: number; vy: number; room?: number }
+export function places(m: MapOut, size: (id: string) => { w: number; h: number; room?: number; card?: number }, dir: string | null): Map<string, Place> {
   const out = new Map<string, Place>();
-  for (const [id, [x, y]] of m.at) { const { w, h, card } = size(id), b = { x, y, w, h }; out.set(id, { ...b, bus: busY(y + h) - y - h, mid: midOf({ ...b, w: card ?? w }), vx: 0, vy: 0 }); }
+  for (const [id, [x, y]] of m.at) { const { w, h, card, room } = size(id), b = { x, y, w, h }; out.set(id, { ...b, bus: busY(y + h) - y - h, mid: midOf({ ...b, w: card ?? w }), vx: 0, vy: 0, ...(room ? { room } : {}) }); }
   const d = dir ? out.get(dir) : undefined;
   for (const [team, v] of m.via) { const t = out.get(m.heads.get(team) ?? "rg:" + team); if (t) { t.vx = v?.x ?? t.x + t.mid; t.vy = v?.turn ?? (d ? busOf(d) : 0); } }
   for (const [id, f] of m.fields) out.set("f:" + id, { ...f, bus: 0, mid: 0, vx: 0, vy: 0 });
@@ -146,7 +148,7 @@ export function lerpPlace(a: Place, b: Place, e: number): Place {
 export function pinPlaces(next: Map<string, Place>, now: ReadonlyMap<string, Place>, pin: string): Map<string, Place> {
   const held = now.get(pin), at = next.get(pin), dx = held && at ? held.x - at.x : 0, dy = held && at ? held.y - at.y : 0;
   const out = new Map<string, Place>();
-  for (const [id, p] of next) { const o = now.get(id); out.set(id, o ? { ...o, w: p.w, h: p.h } : { ...p, x: p.x + dx, y: p.y + dy, vx: p.vx + dx, vy: p.vy + dy }); }
+  for (const [id, p] of next) { const o = now.get(id); out.set(id, o ? { ...o, w: p.w, h: p.h, room: p.room } : { ...p, x: p.x + dx, y: p.y + dy, vx: p.vx + dx, vy: p.vy + dy }); }
   return out;
 }
 
@@ -154,6 +156,8 @@ export function pinPlaces(next: Map<string, Place>, now: ReadonlyMap<string, Pla
  *  Fit (`release`). */
 export const holds = (held: boolean, folded: boolean, treeChanged: boolean, release: boolean, joined = false) => !release && (held || joined || (folded && treeChanged));
 
+/** A placed node with what hangs under it. */
+const whole = (p: Place): Box => ({ x: p.x, y: p.y, w: p.w, h: p.h + (p.room ?? 0) });
 const meets = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** Free places for the nodes that joined a held map. A joined node and its joined reports move as one block: under the lowest
@@ -177,7 +181,7 @@ export function placeNew(kept: ReadonlyMap<string, Place>, added: ReadonlyMap<st
     const own = new Set(boss ? chain(boss).filter((id) => id.startsWith("rg:")).map((id) => "f:" + id.slice(3)) : []);
     const padded = (p: Box) => ({ x: p.x - PAD, y: p.y - PAD, w: p.w + 2 * PAD, h: p.h + 2 * PAD });
     // its team's field grows around it, so the room is checked with the field's padding
-    const free = (to: [string, Place][]) => to.every(([, p]) => [...all].every(([id, q]) => own.has(id) || !meets(padded(p), q)));
+    const free = (to: [string, Place][]) => to.every(([, p]) => [...all].every(([id, q]) => own.has(id) || !meets(padded(whole(p)), whole(q))));
     const grown = (f: Place, to: [string, Place][]) => ({ ...f, w: Math.max(f.w, ...to.map(([, p]) => up(p.x + p.w) + PAD - f.x)), h: Math.max(f.h, ...to.map(([, p]) => up(p.y + p.h) + PAD - f.y)) });
     // a trunk to a block out of the packed rows comes down on the head's own middle
     const d = boss && !bossOf.has(boss) ? all.get(boss) : undefined;
@@ -188,7 +192,7 @@ export function placeNew(kept: ReadonlyMap<string, Place>, added: ReadonlyMap<st
       const inSub = (id: string) => (id.startsWith("f:") ? "rg:" + id.slice(2) !== boss && chain("rg:" + id.slice(2)).includes(boss) : chain(id).includes(boss));
       const under = [...all].filter(([id]) => inSub(id));
       const sib = under.filter(([id]) => bossOf.get(id) === boss).sort((a, b) => b[1].y - a[1].y)[0]?.[1];
-      const x = sib ? sib.x : all.get(boss)!.x + INDENT, y = up(Math.max(...under.map(([, p]) => p.y + p.h)) + ROW_GAP);
+      const x = sib ? sib.x : all.get(boss)!.x + INDENT, y = up(Math.max(...under.map(([, p]) => p.y + whole(p).h)) + ROW_GAP);
       const tryAt = moved(x - head.x, y - head.y);
       if (free(tryAt)) { at = tryAt; inField = true; }
     }
@@ -207,7 +211,7 @@ export function holdPlaces(next: ReadonlyMap<string, Place>, now: ReadonlyMap<st
   const kept = new Map<string, Place>(), added = new Map<string, Place>();
   for (const [id, p] of next) {
     const o = now.get(id);
-    if (!o) added.set(id, p); else kept.set(id, id.startsWith("f:") && id !== shrink ? o : { ...o, w: p.w, h: p.h });
+    if (!o) added.set(id, p); else kept.set(id, id.startsWith("f:") && id !== shrink ? o : { ...o, w: p.w, h: p.h, room: p.room });
   }
   return new Map([...kept, ...placeNew(kept, added, bossOf)]);
 }

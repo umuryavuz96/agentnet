@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { beforeAll, afterAll } from "bun:test";
+import { claudeRuntime } from "../../src/runtime/claude";
+import { modelCatalog } from "../../src/runtime/modelInfo";
+import { setCatalog } from "./next/agents/agent";
 import { buildCrew, crewState, modelName, flatCount, splitCrew } from "./crewTree";
 import type { AgentRow } from "./net";
+
+beforeAll(() => setCatalog(modelCatalog(claudeRuntime()))); afterAll(() => setCatalog([]));
 
 const row = (name: string, boss: string | null, o: Partial<AgentRow> = {}) => ({ id: name, name, boss, life: "live", state: "idle", ...o }) as unknown as AgentRow;
 const R: Record<string, AgentRow> = { lead: row("lead", "root"), a: row("a", "lead"), b: row("b", "a"), c: row("c", "root"), z: row("z", "z") };
@@ -74,4 +80,11 @@ test("one tree component draws the connector lines; People and Plans have no cop
   // a line down to the next sibling, and an elbow that reaches up over the row gap to the boss
   expect(src("TreeList.vue")).toContain("li:not(:last-child)::after");
   expect(src("TreeList.vue")).toContain("top:calc(-1 * var(--tl-gap))");
+});
+
+test("modelName: the logo follows the row's vendor, not the id text", () => {
+  expect(modelName("claude-opus-5-5", { id: "claude-opus-5-5", label: "opus 5.5", family: "opus", vendor: "acme" })?.anthropic).toBe(false);
+  expect(modelName("zed-1", { id: "zed-1", label: "zed 1", family: "zed", vendor: "anthropic" })?.anthropic).toBe(true);
+  setCatalog([]);
+  try { expect(modelName("claude-opus-5-5")).toEqual({ text: "claude-opus-5-5", anthropic: false }); } finally { setCatalog(modelCatalog(claudeRuntime())); }
 });

@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { channelEnv, type Channel } from "./channels";
 import { THINKING_KEY } from "./thinking";
 import { claudeConfigDir, statusLineSetting } from "./statusLineSettings";
 
@@ -33,10 +34,14 @@ export function channelPluginIds(configDir = claudeConfigDir()): string[] {
   return out;
 }
 
-/** The JSON for `claude --settings` of a spawned agent: agentnet's status line always, thinking and channel plugins off as set. */
-export function spawnSettings(configDir = claudeConfigDir(), thinking = true): string {
+/** The JSON for `claude --settings` of a spawned agent: agentnet's status line always, thinking and channel plugins off as set. An agent
+ *  with its own channel keeps that one plugin on, and its server gets the state folder here: the settings travel with every later start.
+ *  `ownSetup`: the hooks of its setup (and agentnet's own) also run in a repo whose files say `disableAllHooks`; these settings win over a repo's. */
+export function spawnSettings(configDir = claudeConfigDir(), thinking = true, channel?: Channel, ownSetup = false): string {
   const ids = channelPluginIds(configDir), s: Record<string, unknown> = { statusLine: statusLineSetting(configDir) };
   if (thinking) s[THINKING_KEY] = true;
-  if (ids.length) s.enabledPlugins = Object.fromEntries(ids.map((id) => [id, false]));
+  if (ids.length) s.enabledPlugins = Object.fromEntries(ids.map((id) => [id, channel?.spec === `plugin:${id}`]));
+  if (channel) s.env = channelEnv(channel);
+  if (ownSetup) s.disableAllHooks = false;
   return JSON.stringify(s);
 }

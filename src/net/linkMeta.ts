@@ -13,27 +13,20 @@ import type { Hono } from "hono";
 import { lookup as dnsLookup } from "node:dns";
 import http from "node:http";
 import https from "node:https";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
 import { itemOf } from "../../plugin/hooks/links";
 import { placeholderTitle } from "../../plugin/hooks/providers";
 import { problem, type Env } from "../core/http";
 import { keptFor, keptMissing, linkCardFor, linkSites } from "./linkCards";
+import { publicAddress } from "./publicHost";
+export { publicAddress };
 
 export interface LinkMeta { title?: string; icon?: string; /** how many milliseconds the cached answer stays good */ freshMs?: number }
 export const KEEP_MS = 10 * 60_000;
 const MCP_RETRY_MS = 45_000; // under a minute: a chip drawn at a restart is typed within one
 const KEPT_MAX = 500, TIMEOUT_MS = 5_000, PAGE_MAX = 512 * 1024, ICON_MAX = 48 * 1024, HOPS = 3, TITLE_MAX = 200, URL_MAX = 2_000;
 
-const closed = new BlockList();
-for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4]] as const) closed.addSubnet(net, bits, "ipv4");
-// only global unicast IPv6 is open; inside it, the ranges that carry an IPv4 address or are not routed
-const open6 = new BlockList(); open6.addSubnet("2000::", 3, "ipv6");
-for (const [net, bits] of [["2001::", 23], ["2001:db8::", 32], ["2002::", 16], ["3fff::", 20]] as const) closed.addSubnet(net, bits, "ipv6");
-export function publicAddress(ip: string): boolean {
-  const v = isIP(ip);
-  return v === 4 ? !closed.check(ip, "ipv4") : v === 6 && open6.check(ip, "ipv6") && !closed.check(ip, "ipv6");
-}
 
 const ACTS = /(?:^|[/_.-])(?:log-?in|log-?out|sign-?in|sign-?out|sign-?up|auth|oauth|sso|reset|verify|confirm|activate|unsubscribe|subscribe|invite|magic|accept|approve|delete|remove|revoke)(?:$|[/_.-])/i;
 const KEYS = /(?:token|secret|key|sig|signature|auth|password|passwd|pwd|code|session|ticket|nonce|jwt|otp|credential)/i;

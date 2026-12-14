@@ -65,7 +65,7 @@ const liveRow = (n: string): AgentRow | null => {
   if (r.id === ADMIN.id) return r;
   const life = get(r.id)?.life; return life === "failed" || life === "gone" ? null : r;
 };
-const NOTICE_FROM: AgentRow = { ...ADMIN, id: "@agentnet", name: "agentnet" };
+export const NOTICE_FROM: AgentRow = { ...ADMIN, id: "@agentnet", name: "agentnet" };
 const tell = (to: AgentRow | null, subject: string, text: string) => { if (to) enqueueMessage(NOTICE_FROM, to, text, "info", null, subject); };
 export type Connected = { agent: string; boss: string | null; was: string | null } | { status: 404 | 422; error: string };
 /** The owner moved a connection: `agent` now reports to `boss` (null: to nobody, root takes its reports). The boss field, the

@@ -4,7 +4,7 @@
 // an agent asks these functions; none of them compares an agent's name. "No pane" is one path for every row: a joined
 // terminal and a director outside tmux behave the same.
 import { activityOf as activityLine, type Line } from "./activity";
-import { transcriptFor } from "./feed";
+import { transcriptFileOf } from "../runtime";
 import { directorName, isDirector } from "./roles";
 import { live, type AgentOrigin, type Snapshot } from "./store";
 import { agentSession, findRootSession, hasSession, isAgentSession, LEGACY_ROOT, parentOf, realTmux, rootSession, type Tmux } from "./windows";
@@ -12,7 +12,7 @@ import { agentSession, findRootSession, hasSession, isAgentSession, LEGACY_ROOT,
 export { isOrigin, type AgentOrigin } from "./store";
 
 /** What the locator needs of a row: the fold (Snapshot) has all of it. */
-export interface Who { name: string; director?: boolean | number | null; origin?: AgentOrigin | null; pane?: string | null; pid: number | null; session: string | null; project: string | null; turn?: { startedAt: number } | null }
+export interface Who { id?: string; name: string; director?: boolean | number | null; origin?: AgentOrigin | null; pane?: string | null; pid: number | null; session: string | null; project: string | null; turn?: { startedAt: number } | null }
 /** A pane agentnet may act on. `own`: the session is the agentnet-* one agentnet started for this row (detach and kill are safe). */
 export interface Pane { target: string; session: string; own: boolean }
 
@@ -84,7 +84,7 @@ export const paneAtHello = (a: Who, pid: number | null, t: Tmux = realTmux, ppid
   offLoop(t, ppid, (known, parent) => helloPane(a, pid, known, parent));
 
 /** The agent's transcript file, or null while its session has none. */
-export const transcriptOf = (a: Who): string | null => transcriptFor({ session: a.session, project: a.project, pid: a.pid, name: a.name });
+export const transcriptOf = (a: Who): string | null => transcriptFileOf(a);
 /** What runs for the agent now (activity.ts), or null. */
 export const activityOf = (a: Who): Line | null => activityLine(a.name, a.pid, a.project, undefined, undefined, a.turn?.startedAt ?? null);
 

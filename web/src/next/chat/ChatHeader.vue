@@ -3,6 +3,7 @@
 // ChatHeader.swift): the name pill with the context bar inside, the view switcher, and the model (window) or the
 // close button (pane; its own-window action is in the ... menu). A narrow header drops the chips and the state before the switcher.
 import { computed } from "vue";
+import { ctxLabel, ctxView } from "../../ctx";
 import type { AgentRow } from "../../net";
 import HeaderRound from "./HeaderRound.vue";
 import Globe from "../pagekit/Globe.vue";
@@ -19,9 +20,10 @@ const act = computed(() => chatActivity[props.agent] ?? null);
 const sending = computed(() => chatSending[props.agent] ?? null);
 const now = useNow(1000, () => props.row?.state === "working" || !!act.value?.hook || sending.value !== null);
 const state = computed(() => stateWord(props.row, now.value, act.value, sending.value));
-const model = computed(() => modelFamily(props.row?.model));
-const pct = computed(() => Math.min(100, Math.max(0, props.row?.context?.pct ?? 0)));
-const ctx = computed(() => (props.row?.context ? `Context ${Math.round(pct.value)}%` : "Context unknown"));
+const model = computed(() => modelFamily(props.row?.model, props.row?.modelInfo));
+const view = computed(() => ctxView(props.row));
+const pct = computed(() => Math.min(100, Math.max(0, view.value?.pct ?? 0)));
+const ctx = computed(() => ctxLabel(view.value));
 const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--an-hue-l))`);
 </script>
 

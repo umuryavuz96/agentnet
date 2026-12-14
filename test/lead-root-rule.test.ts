@@ -2,8 +2,9 @@
 // (1 no live lead on the product, 2 no product or ops work, 3 a lead or lead copy, 4 triage route=solo and risk 0). Any other root
 // spawn on a led product is "assign G<n> to <lead>": with leads.root_rule warn the spawn goes through and names the rule, with refuse
 // it is a 422. plan_spawn shows the rule that applied. Release, deploy and server work (an ops member type) is case 2.
+// AGENT-1159: the lead of a work is the live lead that holds its epic (works-projects spec 3), never the lead of its folder.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -44,15 +45,23 @@ beforeAll(async () => {
   work = (oa.rootGoal("a work on the led product") as { id: number }).id;
   writeFileSync(solo, `Goal: G${work}\n[triage] kind=fix complexity=1 risk=0 route=solo\n`);
   writeFileSync(team, `Goal: G${work}\n[triage] kind=feature complexity=4 risk=2 route=team\n`);
-  for (const [name, i] of [["root", { director: true }], ["lead-x", { lead: true, product: led, standing: true, boss: "root" }]] as const) {
+  for (const [name, i] of [["root", { director: true }], ["lead-x", { lead: true, product: led, standing: true, boss: "root" }], ["lead-y", { lead: true, standing: true, boss: "root" }]] as const) {
     const made = rt.createAgent({ name, job: "t", goal: "g", by: "root", ...i }); tok[name] = made.token;
     await app.request("/api/v1/agentnet/hello", { method: "POST", headers: { authorization: `Bearer ${made.token}` } });
   }
+  hold("lead-x", work);
 });
+/** `name` gets a job on goal `g` (a second one is paused), as `goal assign` gives it. */
+function hold(name: string, g: number) {
+  const id = (db().query("SELECT id FROM agents WHERE name = ?").get(name) as { id: string }).id, bp = join(cfgDir, `brief-${name}-${g}.md`);
+  writeFileSync(bp, `Goal: G${g}\n`); rt.startJob(id, { by: "root", goal: "fixture job", brief: bp, steps: ["x"], paused: oa.heldGoals(name).length > 0 });
+}
 
 describe("rootRule: the four cases", () => {
-  test("case 1: the product has no live lead", () => {
-    expect(rootRule({ goal_id: `G${work}` }, free, "", ["backend"])).toMatchObject({ case: 1 });
+  test("case 1: no live lead holds the work or its epic", () => {
+    const loose = (oa.rootGoal("a work nobody leads") as { id: number }).id;
+    expect(rootRule({ goal_id: `G${loose}` }, free, "", ["backend"])).toMatchObject({ case: 1 });
+    expect(rootRule({ goal_id: `G${loose}` }, led, "", ["backend"])).toMatchObject({ case: 1 }); // a lead row of the folder is no lead of the work
   });
   test("case 2: no product, or an ops type (release, deploy, server work) on a led product", () => {
     expect(rootRule({}, "", "", ["backend"])).toMatchObject({ case: 2 });
@@ -70,6 +79,43 @@ describe("rootRule: the four cases", () => {
     const r = rootRule({ goal_id: `G${work}` }, led, "", ["backend"]);
     expect(r).toMatchObject({ case: 0, lead: "lead-x" });
     expect(r.rule).toContain(`assign G${work} to lead-x`);
+  });
+});
+
+describe("rootRule say: one plain sentence (AGENT-1164)", () => {
+  const plain = (s: string) => { expect(s).not.toMatch(/case|\d|\//i); return s; };
+  test("each case says its reason in plain words", () => {
+    const orchard = join(free, "orchard-site"); mkdirSync(orchard);
+    const loose = (oa.rootGoal("a work in the orchard site") as { id: number }).id;
+    expect(rootRule({ goal_id: `G${loose}` }, orchard, "", ["backend"]).say).toBe("The work has no lead running");
+    expect(rootRule({}, "", "", ["backend"]).say).toBe("The work belongs to no project");
+    expect(rootRule({ goal_id: `G${work}` }, led, "", ["devops"]).say).toBe("Release and server work is one agent's job");
+    expect(rootRule({}, led, readFileSync(solo, "utf8"), ["backend"]).say).toBe("A small job for one agent");
+    expect(rootRule({ lead: true }, led, "", ["architect"]).say).toBe("A lead for this project");
+    expect(plain(rootRule({ goal_id: `G${work}` }, led, "", ["backend"]).say)).toBe("Started past the lead lead-x");
+  });
+  test("case 0 with no lead says the work needs a team", () => {
+    const r = rootRule({ team: true }, free, "", ["backend"]);
+    expect(r).toMatchObject({ case: 0, lead: null });
+    expect(r.say).toBe("The work needs a team, and no lead was started");
+  });
+  test("the rule text for the director stays as it was", () => {
+    expect(rootRule({ goal_id: `G${work}` }, led, "", ["backend"]).rule).toContain(`assign G${work} to lead-x`);
+    expect(rootRule({}, "", "", ["backend"]).rule).toBe("case 2: the work has no product");
+  });
+  test("team: \"true\" as text counts like team: true; a team id does not", () => {
+    expect(rootRule({ team: "true" }, free, "", ["backend"])).toMatchObject({ case: 0, team: "team: true" });
+    expect(rootRule({ team: "backend-crew" }, free, "", ["backend"])).toMatchObject({ case: 1 });
+    expect(rootRule({ goal_id: `G${work}`, team: "true" }, led, "", ["devops"])).toMatchObject({ case: 0 });
+    expect(rootRule({ goal_id: `G${work}`, team: "backend-crew" }, led, "", ["devops"])).toMatchObject({ case: 2 });
+  });
+  test("spawn_reason stores and answers the say line", async () => {
+    mode("warn");
+    const r = await post("root", "/spawn", body("backend-say1"));
+    const j = await r.json() as { spawn_reason: string; root_rule: string };
+    expect(j.spawn_reason).toBe("Started past the lead lead-x");
+    expect(j.root_rule).toContain("assign G");
+    expect(db().query("SELECT spawn_reason FROM agents WHERE name = 'backend-say1'").get()).toEqual({ spawn_reason: "Started past the lead lead-x" });
   });
 });
 
@@ -117,6 +163,23 @@ describe("leads.root_rule warn and refuse", () => {
   });
 });
 
+describe("rootRule reads the epic holder (AGENT-1159)", () => {
+  test("two epics of one repo each have their own lead", () => {
+    const e1 = (oa.rootGoal("epic one of the shared repo") as { id: number }).id, e2 = (oa.rootGoal("epic two of the shared repo") as { id: number }).id;
+    const t1 = oa.ticketSplit(e1, [{ title: "a ticket of epic one", check: "it passes" }], "root") as { tickets: { id: number }[] };
+    hold("lead-y", e2);
+    expect(rootRule({ goal_id: `G${work}` }, led, "", ["backend"])).toMatchObject({ case: 0, lead: "lead-x" });
+    expect(rootRule({ goal_id: `G${e2}` }, led, "", ["backend"])).toMatchObject({ case: 0, lead: "lead-y" });
+    expect(rootRule({ goal_id: `G${e2}` }, led, "", ["backend"]).rule).toContain(`assign G${e2} to lead-y`);
+    expect(rootRule({ goal_id: `G${e1}` }, led, "", ["backend"])).toMatchObject({ case: 0, lead: null, start: { goal_id: `G${e1}` } }); // the same repo, no holder: start a lead
+    hold("lead-x", e1);
+    const onTicket = rootRule({ goal_id: `G${t1.tickets[0]!.id}` }, led, "", ["backend"]);
+    expect(onTicket).toMatchObject({ case: 0, lead: "lead-x" }); // a ticket goes to its epic's holder
+    expect(onTicket.rule).toContain(`assign G${e1} to lead-x`);
+    expect(rootRule({ team: true, goal_id: `G${e2}` }, led, "", ["backend"])).toMatchObject({ case: 0, lead: "lead-y" }); // team work too
+  });
+});
+
 describe("goal assign G<n> <lead>", () => {
   test("root only; the target must be a live lead", async () => {
     expect((await post("lead-x", `/goals/${work}/assign`, { lead: "lead-x" })).status).toBe(403);
@@ -124,17 +187,20 @@ describe("goal assign G<n> <lead>", () => {
     expect((await post("root", "/goals/999999/assign", { lead: "lead-x" })).status).toBe(404);
   });
   test("a free lead gets a job on G<n>; a busy lead holds a second work as a paused job, and a work it holds is only a message", async () => {
-    const r = await post("root", `/goals/${work}/assign`, { lead: "lead-x" });
+    const first = (oa.rootGoal("a first work for lead z") as { id: number }).id;
+    const z = rt.createAgent({ name: "lead-z", job: "t", goal: "g", by: "root", lead: true, standing: true, boss: "root" }); tok["lead-z"] = z.token;
+    await app.request("/api/v1/agentnet/hello", { method: "POST", headers: { authorization: `Bearer ${z.token}` } });
+    const r = await post("root", `/goals/${first}/assign`, { lead: "lead-z" });
     expect(r.status).toBe(201);
     const j = await r.json() as { agent: string; job: number };
-    expect(j.agent).toBe("lead-x");
-    expect(oa.bossGoals("lead-x")).toContain(work);
-    const again = await post("root", `/goals/${work}/assign`, { lead: "lead-x" });
-    expect(await again.json()).toMatchObject({ job: null, goal: `G${work}` });
-    const second = (oa.rootGoal("a second work for lead x") as { id: number }).id;
-    expect(await (await post("root", `/goals/${second}/assign`, { lead: "lead-x" })).json()).toMatchObject({ agent: "lead-x", paused: true });
-    expect(oa.heldGoals("lead-x")).toEqual([work, second]);
-    expect(oa.bossGoals("lead-x")).toEqual([work]);
+    expect(j.agent).toBe("lead-z");
+    expect(oa.bossGoals("lead-z")).toContain(first);
+    const again = await post("root", `/goals/${first}/assign`, { lead: "lead-z" });
+    expect(await again.json()).toMatchObject({ job: null, goal: `G${first}` });
+    const second = (oa.rootGoal("a second work for lead z") as { id: number }).id;
+    expect(await (await post("root", `/goals/${second}/assign`, { lead: "lead-z" })).json()).toMatchObject({ agent: "lead-z", paused: true });
+    expect(oa.heldGoals("lead-z")).toEqual([first, second]);
+    expect(oa.bossGoals("lead-z")).toEqual([first]);
   });
 });
 

@@ -18,7 +18,8 @@ const oc = await import("./ownerChat");
 const wn = await import("./windows");
 const op = await import("./ownerPlugin");
 const lv = await import("./liveness");
-const { projectDir, sent } = await import("./feed");
+const { sent } = await import("./feed");
+const { projectDir } = await import("../runtime/claude");
 const { JobFeed, LOOK_WAIT_MS } = await import("./jobtail");
 
 const calls: string[][] = [], sessions = new Set<string>(["agentnet-oc-1"]);
@@ -274,6 +275,7 @@ describe("POST /send-now: the plugin ends the turn, nothing is pressed", () => {
     working(); sent.add("oc-1", "what is 2+2", "sn-1");
     const r = await now("oc-1", { nonce: "sn-1" });
     expect(r.status).toBe(200); expect(await r.json()).toEqual({ agent: "oc-1", nonce: "sn-1", interrupted: true });
+    expect(op.cutEndsCommands("oc-1")).toBe(false); // a running command goes on
     expect(op.ownerTakeCut("oc-1")).toBe("t1");
     expect(calls).toEqual([]);
   });

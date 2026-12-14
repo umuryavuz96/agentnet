@@ -4,10 +4,11 @@
 // them is `legacy` and has no caps. Doc: docs/task-discipline.md.
 import type { Event, Snapshot, Task } from "./store";
 
-export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected";
+export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected" | "missing";
 /** `expected: <text>` marks a failure the step meant to show (a forged proof on a scratch server). Never verified on its own; it only
  *  keeps a failed `check:` line of the same step that it names out of the auto grade (finish.ts signalsOf). */
-export const EVIDENCE_KINDS: EvidenceKind[] = ["commit", "file", "check", "shot", "msg", "none", "expected"];
+export const EVIDENCE_KINDS: EvidenceKind[] = ["commit", "file", "check", "shot", "msg", "none", "expected", "missing"];
+/** `missing: <kind> <why>`: a proof kind the agent cannot make (proofSetting.ts). Never verified; it is said, not hidden. */
 /** `ok`: what the server could verify (true / false), null when it cannot be checked (`none`, an unknown project). */
 export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | null }
 export type Origin = "brief" | "boss" | "self";
@@ -23,11 +24,12 @@ export interface Step {
   /** Work tool calls the server saw while the step was active. Absent on steps taken over from an old task list. */
   workCalls?: number;
 }
-export type Outcome = "done" | "blocked" | "failed" | "dropped";
+export type Outcome = "done" | "blocked" | "failed" | "dropped" | /** the epic went to another lead (epicAssign.ts) */ "moved";
 export interface Job {
   id: number; goal: string | null; brief: string | null; openedBy: string; openedAt: number; closedAt: number | null; outcome: Outcome | null;
   /** Steps in the plan when it was set: the fixed total. Steps added later are counted apart. */
   plan: number; /** A plan larger than PLAN_MAX that root allowed for this job. */ planMax?: number;
+  /** Steps up to this number are from before the job got a new brief: the plan now starts after them. */ kept?: number;
   /** Times the plan was set: once from the brief (or by the agent), and one adjust. */
   planSets?: number;
   /** Planned with the old task tools: no caps, no evidence expected. */
@@ -78,20 +80,23 @@ export function jobCounts(j: Job) {
 /** A step that is ceremony, not an outcome: report, status, read the brief, commit. plan_set warns about these. */
 export const isCeremony = (text: string) => /^\s*(final\s+|send\s+(the\s+)?|write\s+(the\s+)?)?(report|status(\s+line)?|read\s+(the\s+)?(brief|rules?)|commit(\s+and\s+report)?)\b/i.test(text);
 export const cleanSteps = (x: unknown): string[] => (Array.isArray(x) ? x : []).map((t) => String((t && typeof t === "object" ? (t as { text?: unknown }).text : t) ?? "").replace(/\s+/g, " ").trim()).map(clip).filter(Boolean);
+/** The steps of the brief the job works on now: those of an earlier brief stay on the record, outside the plan rules. */
+const sincePlan = (j: Job) => j.steps.filter((x) => x.n > (j.kept ?? 0));
 /** Why this plan cannot be set, or null. */
 export function planError(j: Job | null, steps: string[]): string | null {
   const max = j?.planMax ?? PLAN_MAX;
   if (!steps.length) return "agentnet: plan_set needs steps: 1 to " + max + " short outcomes, taken from the brief.";
   if (steps.length > max) return `agentnet: a plan has at most ${max} steps and this has ${steps.length}. Merge them into outcomes (a fix or a review comment is not a step; the report is not a step).`;
   if ((j?.planSets ?? 0) >= 2 && !j?.legacy) return "agentnet: the plan was set and adjusted once already. From here: step_add for new scope from your boss, step_drop for a step that no longer applies.";
-  if (j?.steps.some((x) => x.status === "done")) return "agentnet: the plan is fixed once a step is closed. Use step_add for new scope from your boss, or step_drop for a step that no longer applies.";
+  if (j && sincePlan(j).some((x) => x.status === "done")) return "agentnet: the plan is fixed once a step is closed. Use step_add for new scope from your boss, or step_drop for a step that no longer applies.";
   return null;
 }
 /** Why a step cannot be added, or null. `origin` is already checked against the message by the caller. */
 export function addError(j: Job, origin: Origin, text: string): string | null {
   if (!text) return "agentnet: step_add needs a text.";
   if (j.legacy) return null;
-  if (j.steps.length >= STEPS_MAX) return `agentnet: this job has ${j.steps.length} steps and the cap is ${STEPS_MAX}. Report what is done and ask your boss for a new job (job_open) for the rest.`;
+  const held = sincePlan(j).filter((x) => x.status !== "dropped").length; // a dropped step frees its place
+  if (held >= STEPS_MAX) return `agentnet: this job has ${held} steps and the cap is ${STEPS_MAX}. Report what is done and ask your boss for a new job (job_open) for the rest.`;
   if (origin === "self" && jobCounts(j).selfAdded >= SELF_MAX) return `agentnet: you added ${SELF_MAX} steps of your own to this job already. More scope needs a message from your boss: pass its id as because.`;
   return null;
 }
@@ -132,6 +137,17 @@ const evidenceOf = (x: unknown): Evidence[] => (Array.isArray(x) ? x : []).filte
 const closeAsks = (asks: Ask[] | undefined, at: number, by: Ask["closedBy"], pick: (a: Ask) => boolean, step?: number): Ask[] | undefined =>
   asks?.some((a) => a.closedAt == null && pick(a)) ? asks.map((a) => (a.closedAt == null && pick(a) ? { ...a, closedAt: at, closedBy: by, ...(step != null ? { step } : {}) } : a)) : asks;
 
+/** A director owes no done report (routes.ts), so nothing else ends its job: a plan with no open step ends at its last
+ *  step. It runs after every event, so a job stored open before this rule ends at the director's next event. */
+export function settleJob(n: Snapshot): void {
+  if (!n.director) return;
+  const j = n.jobs && openJob(n);
+  if (!j || j.legacy || !j.steps.length || openSteps(j).length) return;
+  const closedAt = Math.max(j.openedAt, ...j.steps.map((x) => x.closedAt ?? 0));
+  n.jobs = n.jobs!.map((x) => (x.id === j.id ? { ...j, closedAt, outcome: "done" } : x));
+  n.tasks = tasksOf(currentJob(n));
+}
+
 /** Fold one event into the jobs, the asks and the old `tasks` view of `n` (a fresh copy of the snapshot: it is changed in place). */
 export function foldJob(n: Snapshot, e: Event): void {
   const d = e.data, at = e.ts;
@@ -170,6 +186,11 @@ export function foldJob(n: Snapshot, e: Event): void {
     case "JobOpened": {
       const paused = d.paused === true && !!j;
       if (paused) { n.activeJob = j!.id; j = null; } // a second work of a lead: the job in hand stays active
+      if (j && d.replace === true) { // a new brief for the job in hand: closed steps stay, open ones go, the plan is free again
+        const { planMax: _p, ...rest } = j, planMax = num(d.planMax);
+        put({ ...rest, goal: str(d.goal) ?? j.goal, brief: str(d.brief) ?? j.brief, ...(planMax ? { planMax } : {}), planSets: 0, kept: nextN() - 1, plan: j.steps.filter((x) => x.status === "done" && !x.added).length,
+          steps: j.steps.map((x) => (x.status === "pending" || x.status === "active" ? { ...x, status: "dropped", closedAt: at, reason: "replaced by a new brief" } : x)) });
+      }
       if (!j) open(str(d.by) ?? "root", d.legacy === true, str(d.goal) ?? n.goal ?? null, str(d.brief), num(d.planMax));
       break;
     }
@@ -177,8 +198,8 @@ export function foldJob(n: Snapshot, e: Event): void {
     case "PlanSet": {
       if (!j) open(str(d.by) ?? n.name, false);
       const texts = cleanSteps(d.steps), origin: Origin = d.origin === "brief" || d.origin === "boss" ? d.origin : "self";
-      const { legacy: _l, ...rest } = j!;
-      put(activate({ ...rest, plan: texts.length, planSets: (rest.planSets ?? 0) + 1, steps: texts.map((text, i) => ({ n: i + 1, text, origin, originMsg: null, status: "pending", evidence: [], addedAt: at, workCalls: 0 })) }, at));
+      const { legacy: _l, ...rest } = j!, kept = rest.kept ?? 0, old = rest.steps.filter((x) => x.n <= kept);
+      put(activate({ ...rest, plan: old.filter((x) => x.status === "done" && !x.added).length + texts.length, planSets: (rest.planSets ?? 0) + 1, steps: [...old, ...texts.map((text, i): Step => ({ n: kept + i + 1, text, origin, originMsg: null, status: "pending", evidence: [], addedAt: at, workCalls: 0 }))] }, at));
       break;
     }
     case "StepAdded": case "TaskAdded": {
@@ -211,7 +232,7 @@ export function foldJob(n: Snapshot, e: Event): void {
       put(activate({ ...j, steps: j.steps.map((x) => (x.n === id ? { ...x, status: "dropped", closedAt: at, reason: String(d.reason ?? "").slice(0, 200) } : x)) }, at, id ?? undefined));
       break;
     }
-    case "JobClosed": if (j) { const o = str(d.outcome); close(o === "blocked" || o === "failed" || o === "dropped" ? o : "done", str(d.reason) ?? o ?? "closed"); } break;
+    case "JobClosed": if (j) { const o = str(d.outcome); close(o === "blocked" || o === "failed" || o === "dropped" || o === "moved" ? o : "done", str(d.reason) ?? o ?? "closed"); } break;
     case "AgentGone": for (const o of jobs.filter((x) => x.closedAt == null)) { j = o; const ph = n.reported?.phase; close(ph === "blocked" || ph === "failed" ? ph : openSteps(o).length ? "dropped" : "done", "despawn"); } break; // close-out: nothing stays open on a gone agent
     case "JobGraded": { const id = num(d.job); jobs = jobs.map((x) => (x.id === id ? { ...x, grade: num(d.grade), gradeNote: str(d.note) } : x)); break; }
   }

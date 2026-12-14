@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Team side panel (Agents page): same shell as the agent panel (desktop sheet on the right, phone bottom sheet), three tabs:
+// Team side panel (Home): same shell as the agent panel (desktop sheet on the right, phone bottom sheet), three tabs:
 // People (crew as indented rows), Channel (the team's chat, posts as root), Plans (one row per member: the step it is on,
 // its plan line, its open asks; a tap opens that agent on its Trail tab). The shared team board is retired: a team that
 // still has board tasks shows them folded and read only. Data: GET /agentnet-panel/teams/:id every 3 s while open; member state comes from the live stream.

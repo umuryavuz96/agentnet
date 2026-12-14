@@ -1,0 +1,76 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#fff;font:17px/1.35 -apple-system,Helvetica,Arial,sans-serif;color:#111}
+#c{width:1920px;padding:30px 40px;box-sizing:border-box}
+h1{font-size:28px;margin:0 0 6px}
+.sub{color:#444;margin-bottom:18px;font-size:16px}
+.layer{display:flex;align-items:stretch;gap:14px;margin-bottom:6px}
+.lab{width:150px;flex:none;font-weight:700;font-size:15px;color:#333;display:flex;align-items:center;text-transform:uppercase;letter-spacing:.04em}
+.b{border:2px solid #333;border-radius:10px;padding:10px 14px;background:#f7f7f7;flex:1}
+.b b{display:block;font-size:17px;margin-bottom:3px}
+.b small{color:#444;font-size:14px;display:block}
+.ui{background:#e8f0ff;border-color:#3b6fd8}
+.core{background:#eaf7ea;border-color:#2e8b2e}
+.if{background:#fff4dc;border-color:#c98a00}
+.cl{background:#f3e8ff;border-color:#7b3fc4}
+.nw{background:#fde8e8;border-color:#c0392b}
+.flow{display:flex;gap:14px;margin:2px 0 6px}
+.flow .sp{width:150px;flex:none}
+.flow div.a{flex:1;text-align:center;font-size:15px;color:#333;padding:3px 0}
+.mv{border:2px dashed #7b3fc4;border-radius:10px;padding:10px 14px;background:#fbf7ff;margin-top:14px}
+.mv table{border-collapse:collapse;width:100%;font-size:14.5px}
+.mv td,.mv th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left}
+.mv th{color:#555}
+code{background:#eee;padding:0 4px;border-radius:4px;font-size:14px}
+</style></head><body><div id="c">
+<h1>Provider-agnostic agentnet: UI → core → Runtime interface → providers</h1>
+<div class="sub">No product name above the interface. Commands go down; neutral events and usage come up. Claude Code is the first adapter; its parts move into it.</div>
+
+<div class="layer"><div class="lab">UI (web)</div>
+  <div class="b ui"><b>Pages and chat</b><small>Agents, Map, Chat, Sidekick, Usage, Loaded, Event sources</small></div>
+  <div class="b ui"><b>Reads capability flags, not names</b><small><code>caps.interrupt</code> <code>caps.permissions</code> <code>caps.screen</code> <code>caps.resume</code> <code>caps.sleep</code> <code>caps.accountWindows</code></small></div>
+  <div class="b ui"><b>Models from <code>models()</code></b><small>label, family (light / builder / max), price. Chip never strips "claude-".</small></div>
+</div>
+<div class="flow"><div class="sp"></div><div class="a">▲ snapshot + stream: agent rows with <code>provider</code>, <code>caps</code>, neutral events &nbsp;&nbsp;|&nbsp;&nbsp; ▼ owner actions: send, stop, answer, spawn</div></div>
+
+<div class="layer"><div class="lab">Core server</div>
+  <div class="b core"><b>Rows and work</b><small>agent row, jobs, goals, steps, teams, messages, owner queue, Sidekick works, chat blocks</small></div>
+  <div class="b core"><b>Event log and fold</b><small><code>agent_events</code>: TurnStarted, ToolStarted, TurnEnded, AwaitingInput, ContextMeasured, CostMeasured (one shape)</small></div>
+  <div class="b core"><b>Usage and routing policy</b><small>windows per provider account, 90 % reserve per list, role → provider + model tier, price math from <code>models()</code></small></div>
+  <div class="b core"><b>Agentnet tools (HTTP)</b><small>send, report, step_done, work_draft … served the same way to every provider</small></div>
+</div>
+<div class="flow"><div class="sp"></div><div class="a">▼ <code>start · stop · send · interrupt · answer · resume</code> &nbsp;&nbsp;&nbsp;&nbsp; ▲ <code>events() · history() · models() · account()</code> + <code>caps</code></div></div>
+
+<div class="layer"><div class="lab">Interface</div>
+  <div class="b if" style="text-align:center"><b>Runtime  (src/runtime/types.ts)</b><small>six calls, one event stream, one Usage shape, one Caps record. No tmux, no jsonl, no settings.json in this layer.</small></div>
+</div>
+<div class="flow"><div class="sp"></div><div class="a">▼ ▲ &nbsp; one adapter per provider kind, chosen by <code>agent.provider</code> &nbsp; ▼ ▲</div></div>
+
+<div class="layer"><div class="lab">Providers</div>
+  <div class="b cl"><b>claude-code  (first, delegates to today's code)</b>
+    <small><b style="display:inline">start</b>: <code>agentStart, agentRestart, director, rootRestart</code> + tmux host</small>
+    <small><b style="display:inline">send / answer</b>: <code>send-keys</code>, channel push, <code>launch.ts</code> pane questions</small>
+    <small><b style="display:inline">events</b>: plugin module, hooks, status line</small>
+    <small><b style="display:inline">history, usage</b>: <code>.jsonl</code> reader, <code>tokOf</code>, <code>claudeUsage</code></small>
+    <small><b style="display:inline">config</b>: <code>.mcp.json</code>, <code>settings.json</code>, account token, <code>--resume</code></small></div>
+  <div class="b nw"><b>cli-agent  (later: another terminal agent)</b>
+    <small>Reuses the tmux host helper</small>
+    <small>Events from its log or exit code</small>
+    <small>caps: no plugin, maybe no resume</small>
+    <small>history: its own log file</small></div>
+  <div class="b nw"><b>api  (later: no tmux, no screen)</b>
+    <small>Runs in the server process: model call loop + agentnet tools</small>
+    <small>Emits the events itself</small>
+    <small>caps: screen, permissions, plugin = false</small>
+    <small>history: <code>agent_events</code> rows; sleep is free</small></div>
+</div>
+
+<div class="mv"><b>Where today's Claude parts move</b>
+<table><tr><th>Today</th><th>Moves to</th></tr>
+<tr><td><code>agentStart / agentRestart / director / rootRestart</code> (argv, tmux new-session, launcher)</td><td>claude adapter <code>start/stop/resume</code>; tmux in a shared terminal helper</td></tr>
+<tr><td><code>launch.ts, sleep.ts answerDevelopment, claude-trust.ts</code> (pane text)</td><td>claude adapter <code>answer()</code>; core sees a neutral <code>AwaitingInput</code></td></tr>
+<tr><td><code>feed.ts, liveCost.ts, trailSearch.ts</code> (.jsonl)</td><td>claude adapter <code>history()</code> and <code>events()</code> usage; core folds one Usage shape</td></tr>
+<tr><td><code>core/prices.ts, routing.ts MODELS, web chips</code></td><td>adapter <code>models()</code>; routing picks provider + family</td></tr>
+<tr><td><code>accounts.ts, claudeUsage.ts</code> (token, <code>claude auth</code>, rate_limits)</td><td>claude adapter <code>account()</code>; core keeps windows as numbers</td></tr>
+<tr><td><code>hooks.ts, plugin/hooks, statusLineSettings.ts</code></td><td>claude adapter event source; the Hooks page becomes "Event sources"</td></tr></table>
+</div>
+</div></body></html>

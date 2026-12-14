@@ -9,10 +9,12 @@ test("the director selected by name selects its row-id node on the map", () => {
   expect(selectedNodeId("root", "root", undefined)).toBe("root");
 });
 
-test("the map and the cards view ring the card of the open chat, director included", () => {
+test("the map and the tree ring the row of the open chat, director included", () => {
   const map = readFileSync("web/src/components/AgentnetFiberMap.vue", "utf8");
   expect(map).not.toMatch(/props\.selected(?!,\s*directorName)/);
-  const agents = readFileSync("web/src/pages/Agents.vue", "utf8");
-  expect(agents).toContain(':sel="ringed === directorName()"');
-  expect(agents).toContain('acts :sel="ringed === id"');
+  const home = readFileSync("web/src/pages/Home.vue", "utf8");
+  expect(home).toMatch(/<HomeTree[^>]*:selected="ringed"/);
+  const tree = readFileSync("web/src/components/HomeTree.vue", "utf8");
+  expect(tree).toContain('props.selected === directorName()');
+  expect(tree).toContain('props.selected === r.node.id');
 });

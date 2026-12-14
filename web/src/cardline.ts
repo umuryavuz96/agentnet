@@ -2,6 +2,9 @@
 // Pure (row + clock in, text out), so the stream tick re-evaluates it and tests pin it down.
 import type { AgentRow, Check } from "./net";
 
+/** The word of an idle row. Stopped: only a start brings it back, no message wakes it. Asleep: a message wakes it. */
+export const restWord = (r: Pick<AgentRow, "asleepAt" | "presence">): "Stopped" | "Asleep" | "Idle" => (!r.asleepAt ? "Idle" : r.presence?.state === "stopped" ? "Stopped" : "Asleep");
+
 /** A tool call this young is "what it does now"; older, the in-progress task text is the better sentence. */
 export const TOOL_FRESH_MS = 20_000;
 /** A set_status text older than newer tool activity by more than this is dropped. */
@@ -86,7 +89,7 @@ export function cardLine(r: AgentRow, now: number, checks: Check[] = []): string
   const task = r.tasks?.find((k) => k.status === "in_progress")?.text;
   if (r.state === "idle" && now - r.stateSince > IDLE_SHOW_MS) {
     const what = last ?? task;
-    return what ? `${r.asleepAt ? "Asleep" : "Idle"} · last: ${what} ${ago(now - (tAt || r.stateSince))} ago` : null;
+    return what ? `${restWord(r)} · last: ${what} ${ago(now - (tAt || r.stateSince))} ago` : null;
   }
   if (tAt && now - tAt < TOOL_FRESH_MS && last) return last;
   if (task) return task;

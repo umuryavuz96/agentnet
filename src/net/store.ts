@@ -2,7 +2,7 @@
 // single in-process writer that commits events and the fold in the same transaction.
 // Flag: AGENTNET=1 (index.ts mounts nothing without it). Tasks live inside the fold (no separate table: smaller).
 import { db, schema } from "../core/db";
-import { foldJob, type Ask, type Job } from "./jobs";
+import { foldJob, settleJob, type Ask, type Job } from "./jobs";
 import { readParts, type CtxPart } from "../../plugin/hooks/ctxparts";
 
 // The DDL is registered only when the feature is mounted (AGENTNET=1) or a test asks for it: importing this module must
@@ -51,14 +51,15 @@ export function ensureSchema() {
   try { db().run("ALTER TABLE agents ADD COLUMN account TEXT DEFAULT 'main'"); } catch { /* fresh or already added */ } // the Claude account it logs in with (accounts.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN standing INTEGER NOT NULL DEFAULT 0"); } catch { /* fresh or already added */ } // never auto-finished (finish.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN keep_list TEXT"); } catch { /* fresh or already added */ } // the agent's keep tool: [{pid?, port?, reason}]
+  try { db().run("ALTER TABLE agents ADD COLUMN proof TEXT"); } catch { /* fresh or already added */ } // the proof it delivers, JSON (proofSetting.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN pending_kill_at INTEGER"); } catch { /* fresh or already added */ } // finish.ts: session kill due (sweep.ts)
   try { db().run("ALTER TABLE teams ADD COLUMN parent_id TEXT"); } catch { /* fresh or already added */ } // a sub-team's product team (hierarchy doc 5: depth 2)
   try { db().run("ALTER TABLE teams ADD COLUMN standing INTEGER NOT NULL DEFAULT 0"); } catch { /* fresh or already added */ } // a standing team: each member is standing (teams.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN permission_mode TEXT"); } catch { /* fresh or already added */ } // claude --permission-mode it was spawned with; kept by a respawn
   // Roles are row properties (roles.ts). Added once; the first add backfills the rows that held a role by their start name until then.
   for (const col of ["protected", "singleton", "scan"]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* fresh or already added */ }
-  // Lead layer (docs/plans/lead-layer-spec-2026-12-06.md 2): lead = a product lead or a lead copy, product = the repo it leads, copy_of = the lead row a copy serves, lead_type = a key of hierarchy.json lead_types, edits_code = the spawn said it edits code (1) or not (0), null = its type decides (copies.ts).
-  for (const [col, t] of [["lead", "INTEGER NOT NULL DEFAULT 0"], ["product", "TEXT"], ["copy_of", "TEXT"], ["lead_type", "TEXT"], ["edits_code", "INTEGER"]]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} ${t}`); } catch { /* fresh or already added */ }
+  // Lead layer (docs/plans/lead-layer-spec-2026-12-06.md 2): lead = a product lead or a lead copy, product = the repo it leads, copy_of = the lead row a copy serves, lead_type = a key of hierarchy.json lead_types, edits_code = the spawn said it edits code (1) or not (0), null = its type decides (copies.ts), spawn_reason = the root rule case of a director's direct spawn (AGENT-1164), member_types = a lead's spawnable types, JSON (AGENT-1165).
+  for (const [col, t] of [["lead", "INTEGER NOT NULL DEFAULT 0"], ["product", "TEXT"], ["copy_of", "TEXT"], ["lead_type", "TEXT"], ["edits_code", "INTEGER"], ["spawn_reason", "TEXT"], ["member_types", "TEXT"]]) try { db().run(`ALTER TABLE agents ADD COLUMN ${col} ${t}`); } catch { /* fresh or already added */ }
   try {
     db().run("ALTER TABLE agents ADD COLUMN director INTEGER NOT NULL DEFAULT 0");
     db().run("UPDATE agents SET director = 1, protected = 1, singleton = 1, standing = 1 WHERE name = 'root'");
@@ -81,11 +82,19 @@ export function ensureSchema() {
     db().run("ALTER TABLE agents ADD COLUMN restart TEXT NOT NULL DEFAULT 'auto'");
     db().run("UPDATE agents SET restart = 'never' WHERE kind = 'member' OR scan = 1");
   } catch { /* fresh or already added */ }
+  try { db().run("ALTER TABLE agents ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude-code'"); } catch { /* fresh or already added */ } // which runtime adapter runs it (src/runtime/index.ts)
+  try { db().run("ALTER TABLE agents ADD COLUMN channel TEXT"); } catch { /* fresh or already added */ } // an agent with its own channel: JSON {spec, state, env_file?} (channels.ts)
+  try { db().run("ALTER TABLE agents ADD COLUMN env_def TEXT"); } catch { /* fresh or already added */ } // what an agent with a setup of its own starts from: JSON EnvDef (agentStart.ts); {"shared": reason} for a start that keeps the shared setup
   // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.
   db().run(`CREATE TABLE IF NOT EXISTS agent_launch (agent_id TEXT PRIMARY KEY, argv TEXT NOT NULL, first_prompt TEXT, cwd TEXT, env TEXT NOT NULL DEFAULT '{}', files TEXT NOT NULL DEFAULT '[]',
      session_id TEXT, tmux_socket TEXT, tmux_session TEXT, source TEXT NOT NULL DEFAULT 'spawn', updated_at INTEGER NOT NULL)`);
   for (const col of ["options", "answer", "answer_tone"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE messages ADD COLUMN subject TEXT"); } catch { /* fresh table has it; the live table from 2026-11-07 did not */ }
+  // A message its receiver answered is handled (routes.ts enqueueMessage marks it). This marks the rows answered before that rule. Mail to
+  // @admin is the director's.
+  db().run(`UPDATE messages SET state = 'read', read_at = COALESCE(read_at, ?) WHERE state IN ('queued', 'delivered', 'held') AND (id, to_agent) IN (
+    SELECT reply_to, from_agent FROM messages WHERE reply_to IS NOT NULL
+    UNION SELECT m.reply_to, '@admin' FROM messages m JOIN agents a ON a.id = m.from_agent AND a.director = 1 WHERE m.reply_to IS NOT NULL)`, [Date.now()]);
 }
 
 // ---------- events ----------
@@ -118,7 +127,21 @@ export const SCHEDULE_MAX = 20;
 const endSession = (rows: BgRow[] | undefined, at: number): BgRow[] =>
   (rows ?? []).filter((b) => b.kind === "shell" && (b.state === "running" || at - (b.endedAt ?? at) < BG_KEEP_MS))
     .map((b) => (b.state === "running" ? { ...b, state: "killed", lost: true, endedAt: at } : b));
+/** The channel of an agent as the service sees it (channelWatch.ts). `poller`: the pid of its own one. Never the token. */
+export interface ChannelView { id: string; server: string; state: "ok" | "down" | "held" | "unknown" | "off"; poller: number | null; token: boolean; /** The plugin's word for the MCP server; null = not reported. */ plugin: string | null; held_by?: number }
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
+/** Something only a person can do for the agent (needs.ts). `what`: the account, the server or the connection; `action`: what to do, in a sentence; `button`: where
+ *  it is done: save a token for the account `what`, the agent's own terminal, or the Connections page; null = only the sentence. `by`: a check said it, or a turn that failed. */
+/** A server need that the connect window can do (needs.ts connectOf): the window's service, its label, and the agent type whose direct entry the connection takes the place of. */
+/** `type`: the setup whose `servers` entry the connection takes the place of (a type, or a standing agent's identity). `agent`: a standing
+ *  agent whose own file names the server: the move goes there (PUT /v1/panel/who/agent/{agent}), not to the type. */
+/** `given`: that setup has the connection now in place of the server (needs.ts givenOf); what is left is a start, and a new process clears the need. */
+export interface NeedConnect { service: string; label: string; type: string; agent?: string; given?: true }
+export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask" | "api-turn"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
+const connectOf = (x: unknown): { connect?: NeedConnect } => {
+  const c = x && typeof x === "object" ? x as Record<string, unknown> : null;
+  return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type, ...(typeof c.agent === "string" ? { agent: c.agent } : {}), ...(c.given === true ? { given: true as const } : {}) } } : {};
+};
 export interface Snapshot {
   id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
   /** Where it runs (paneOf.ts): from the agents row; absent on folds from before it existed (originOf reads the roles). */ origin?: AgentOrigin;
@@ -128,10 +151,16 @@ export interface Snapshot {
   state: Activity; stateSince: number;
   /** Asleep since (sleep.ts): `life` stays live, no process runs, a message resumes the same conversation. */
   asleepAt?: number | null;
+  /** Only an agent with its own channel. */
+  channel?: ChannelView;
   /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
   ownerHoldAt?: number | null;
+  /** The last event that was handed to it (events.ts): the reason it woke. */
+  lastEvent?: { event: number; source: string; kind: string; subject: string; title: string; at: number } | null;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
   waitingOn?: string | null;
+  /** What it needs from a person, oldest first; absent or empty = nothing. */
+  needs?: Need[];
   turn: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns: number;
   action: { tool: string; target: string | null; at: number } | null;
   lastTool: { tool: string; target: string | null; ok: boolean; ms: number | null; at: number } | null;
@@ -191,6 +220,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   const n: Snapshot = { ...s, lastEventAt: Math.max(s.lastEventAt, at) };
   const state = (x: Activity) => { if (n.state !== x) { n.state = x; n.stateSince = at; } };
   const life = (x: Life) => { if (n.life !== x) { n.life = x; n.lifeSince = at; } };
+  if (n.channel && (e.type === "AgentSlept" || e.type === "AgentGone")) n.channel = { ...n.channel, state: "off", poller: null };
   // A report goes stale when later work supersedes it: a task start/done, a message the agent then acted on (a tool call after it), or more than
   // 3 min of tool activity after it. A blocked report also clears on the first successful tool call more than 60 s after it. A new report replaces all of it.
   const rep = n.reported && !n.reported.expired ? { ...n.reported } : null;
@@ -203,8 +233,9 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     n.reported = rep;
   }
   switch (e.type) {
+    case "ChannelChecked": n.channel = d as unknown as ChannelView; break;
     case "AgentSlept": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; n.pid = null; n.asleepAt = at; state("idle"); break;
-    case "AgentWoke": n.asleepAt = null; break;
+    case "AgentWoke": n.asleepAt = null; if (s.life === "gone" || s.life === "failed") { life("live"); n.goneReason = null; } break; // a gone one is started again (sleep.ts startAgent)
     case "AgentConnected": {
       if (s.asleepAt) n.asleepAt = null;
       const pid = num(d.pid);
@@ -214,8 +245,10 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     }
     case "AgentStopping": life("stopping"); break;
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
-    case "AgentGone": if (s.asleepAt) n.asleepAt = null; n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
+    case "AgentGone": if (s.asleepAt) n.asleepAt = null; if (s.needs) n.needs = []; // a process that is gone needs nothing; a refused start says it again
+      n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
     case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; break;
+    case "DesiredChanged": if (d.desired === "retired" && s.needs) n.needs = []; break; // it never starts again
     case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; n.model = str(d.model) ?? n.model; state("working"); break;
     case "ToolStarted": n.action = { tool: String(d.tool), target: str(d.target), at }; if (n.turn) n.turn.tools++; if (!n.reported?.blockedOn) state("working"); break;
     case "ToolFinished": n.lastTool = { tool: String(d.tool), target: str(d.target), ok: d.ok !== false, ms: num(d.ms), at }; n.recentTools = [...(s.recentTools ?? []).filter((t) => t !== String(d.tool)), String(d.tool)].slice(-RECENT_TOOLS_MAX); if (n.action?.tool === d.tool || !n.action?.tool) n.action = null; if (!n.reported?.blockedOn) state("working"); break;
@@ -225,6 +258,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "MessageSent": n.lastMsg = { id: num(d.msg_id), dir: "out", peer: String(d.peer), kind: str(d.kind) ?? "info", snippet: String(d.snippet ?? "").slice(0, 120), at }; break;
     case "MessageReceived": n.lastMsg = { id: num(d.msg_id), dir: "in", peer: String(d.peer), kind: str(d.kind) ?? "info", snippet: String(d.snippet ?? "").slice(0, 120), at }; break;
     case "Reported": n.lastReport = { to: String(d.to), at }; break;
+    case "EffortMeasured": n.effort = str(d.effort) ?? n.effort; break;
     case "ContextMeasured": {
       const own = d.src === "tokens"; if (own) n.own = { ...s.own, context: true };
       // parts come only with Claude Code's figure: its post without them drops the old ones; an own-token figure keeps them
@@ -264,6 +298,11 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "BossChanged": n.boss = str(d.boss); break;
     case "OwnerHeld": n.ownerHoldAt = at; break;
     case "OwnerReleased": n.ownerHoldAt = null; break;
+    case "EventRouted": n.lastEvent = { event: Number(d.event), source: str(d.source) ?? "", kind: str(d.kind) ?? "", subject: str(d.subject) ?? "", title: str(d.title) ?? "", at }; break;
+    case "NeedChanged": {
+      const rest = (s.needs ?? []).filter((x) => x.kind !== d.kind || x.what !== d.what), action = str(d.action);
+      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], ...connectOf(d.connect), at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
+    }
     case "WindowChanged": n.window = { open: d.open === true }; break;
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;
     default: break;
@@ -275,6 +314,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   else if (s.waitingOn && !n.turn && n.state === "working") state("idle");
   if (wait || s.waitingOn) n.waitingOn = wait;
   foldJob(n, e); // jobs, steps, asks and the `tasks` view (also the old TaskAdded / TaskStarted / TaskDone)
+  settleJob(n);
   return n;
 }
 
@@ -316,7 +356,17 @@ export function desiredOf(id: string): Desired | null {
   return r?.desired ?? null;
 }
 /** A card leaves the board only when its agent is retired. A lost or failed one stays (presence.ts). A fold with no agents row keeps the old rule. */
+/** The state word that every list shows: an agent that sleeps says asleep, or stopped when the owner stopped it; else its state. */
+export const shownState = (s: Pick<Snapshot, "id" | "asleepAt" | "state">, desired: Desired | null = desiredOf(s.id)): string => (s.asleepAt ? (desired === "stopped" ? "stopped" : "asleep") : s.state);
 const isRemoved = (desired: Desired | null, s: Snapshot): boolean => (desired ?? (s.life === "gone" || s.life === "failed" ? "retired" : "running")) === "retired";
+/** Events that cut an open turn: after one of them no turn of the old process goes on (schedules.ts reads the same cut). */
+const TURN_CUTS = new Set(["AgentGone", "AgentSlept", "AgentFailed", "AgentRestarted", "TurnStarted"]);
+/** The TurnEnded the server writes for a turn the agent never closed. It ends at the cut; durationMs runs to the turn's last work event. */
+function closeTurn(cut: Pending, turn: NonNullable<Snapshot["turn"]>): Pending {
+  const ts = cut.ts ?? Date.now();
+  const last = db().query("SELECT MAX(ts) AS t FROM agent_events WHERE agent_id = ? AND type IN ('ToolStarted', 'ToolFinished') AND ts >= ? AND ts <= ?").get(cut.agent, turn.startedAt, ts) as { t: number | null };
+  return { agent: cut.agent, type: "TurnEnded", data: { turn: turn.id, reason: "closed-by-server", durationMs: Math.max(0, (last.t ?? turn.startedAt) - turn.startedAt), by: cut.type }, source: "service", ts };
+}
 /** Queue one event; the writer commits it within DRAIN_MS. `transient` applies to the fold in memory only (ToolStarted). */
 export function emit(p: Pending) { queue.push(p); timer ??= setTimeout(() => { timer = null; flush(); }, DRAIN_MS); }
 /** Commit the queue now (tests call this directly). Returns the patches it produced. */
@@ -329,21 +379,26 @@ export function flush(): Patch[] {
   const ins = d.query("INSERT OR IGNORE INTO agent_events (agent_id, v, type, schema, ts, source, corr, dedup, data) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)");
   const up = d.query("INSERT INTO agent_status (agent_id, seq, v, json, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET seq = excluded.seq, v = excluded.v, json = excluded.json, updated_at = excluded.updated_at");
   d.transaction(() => {
-    for (const p of batch) {
+    const apply = (p: Pending) => {
       const prev = status.get(p.agent) ?? null, ts = p.ts ?? Date.now();
-      if (p.type === "ToolStarted" && typeof p.data.tool_use_id === "string" && finished.get(p.agent)?.includes(p.data.tool_use_id)) continue; // late start for a finished tool
+      if (p.type === "ToolStarted" && typeof p.data.tool_use_id === "string" && finished.get(p.agent)?.includes(p.data.tool_use_id)) return; // late start for a finished tool
       if (p.type === "ToolFinished" && typeof p.data.tool_use_id === "string") { const l = finished.get(p.agent) ?? []; l.push(p.data.tool_use_id); if (l.length > FINISHED_KEEP) l.shift(); finished.set(p.agent, l); }
       const ev: Event = { type: p.type, ts, data: p.data, source: p.source };
       const next = reduce(prev, ev);
-      if (!next) continue; // unknown agent (no AgentSpawned yet): dropped, never a row without a spawn
-      if (p.transient) { next.seq = prev?.seq ?? 0; next.v = prev?.v ?? 0; status.set(p.agent, next); patches.set(p.agent, { id: p.agent, snapshot: next, removed: false }); continue; }
+      if (!next) return; // unknown agent (no AgentSpawned yet): dropped, never a row without a spawn
+      if (p.transient) { next.seq = prev?.seq ?? 0; next.v = prev?.v ?? 0; status.set(p.agent, next); patches.set(p.agent, { id: p.agent, snapshot: next, removed: false }); return; }
       const v = (prev?.v ?? 0) + 1;
       const r = ins.run(p.agent, v, p.type, ts, p.source, p.corr ?? null, p.dedup ?? null, JSON.stringify(p.data));
-      if (r.changes === 0) continue; // duplicate (dedup key seen): the first one stands
+      if (r.changes === 0) return; // duplicate (dedup key seen): the first one stands
       next.seq = Number(r.lastInsertRowid); next.v = v;
       up.run(p.agent, next.seq, v, JSON.stringify(next), ts);
       status.set(p.agent, next);
       patches.set(p.agent, { id: p.agent, snapshot: next, removed: isRemoved(desiredOf(p.agent), next) });
+    };
+    for (const p of batch) {
+      const turn = status.get(p.agent)?.turn;
+      if (turn && TURN_CUTS.has(p.type) && !(p.type === "TurnStarted" && String(p.data.turn ?? "") === turn.id)) apply(closeTurn(p, turn)); // the agent stopped or began again with a turn open: the server ends it
+      apply(p);
     }
   })();
   const out = [...patches.values()];

@@ -9,7 +9,7 @@ import { api, toast } from "../ui/api";
 import "../reviews/reviews.css";
 import DetailPane from "../reviews/DetailPane.vue";
 import { act, loadDetail, loadQueue, reviews, startReviews } from "../reviews/store";
-import { ageText, holdView, modelFamily, modelLabel, nextAfter, onTab, oldIsLate, paneId, RISK_LABEL, signedAdd, signedDel, TABS, tabCount, VERDICT_LABEL, visible, waitingOwner, withAgent, type ReviewCard, type Tab } from "../reviews/model";
+import { ageText, holdView, modelLabel, modelSlot, nextAfter, onTab, oldIsLate, paneId, RISK_LABEL, signedAdd, signedDel, TABS, tabCount, VERDICT_LABEL, visible, waitingOwner, withAgent, type ReviewCard, type Tab } from "../reviews/model";
 
 const tab = ref<Tab>("all"), openId = ref<number | null>(null), help = ref(false), todayOpen = ref<boolean | null>(null);
 const q = computed(() => reviews.queue), items = computed(() => visible(q.value));
@@ -108,7 +108,7 @@ void api; void toast; void loadQueue; void posting;
                 <span v-if="c.unsure" class="rv-sure u"><Icon name="circle-question" :size="13" />Unsure</span>
                 <span v-if="c.author" class="au">{{ c.author }}</span>
                 <span v-if="c.add !== null" class="rv-sz"><span class="a">{{ signedAdd(c.add) }}</span><span class="d">{{ signedDel(c.del) }}</span></span>
-                <span class="grow" /><span class="mdl"><span class="fam" :data-fam="modelFamily(c.model)" />{{ modelLabel(c.model) }}</span>
+                <span class="grow" /><span class="mdl"><span class="fam" :data-slot="modelSlot(c.model)" />{{ modelLabel(c.model) }}</span>
               </span>
             </button>
           </li>
@@ -191,7 +191,7 @@ void api; void toast; void loadQueue; void posting;
 .rv-sure{display:inline-flex;align-items:center;gap:4px;font:600 12px var(--body);color:var(--muted)}.rv-sure.u{color:var(--pend)}
 .mdl{display:inline-flex;align-items:center;gap:5px;font:500 12px var(--mono);color:var(--muted)}
 .fam{width:9px;height:9px;border-radius:50%;background:var(--muted)}
-.fam[data-fam=opus]{background:#5da0eb}.fam[data-fam=sonnet]{background:#ad8be7}.fam[data-fam=haiku]{background:#1fafa5}.fam[data-fam=fable]{background:#cd9117}
+.fam[data-slot="0"]{background:#5da0eb}.fam[data-slot="1"]{background:#cd9117}.fam[data-slot="2"]{background:#ad8be7}.fam[data-slot="3"]{background:#1fafa5}
 .spin{animation:rvspin 1s linear infinite}@keyframes rvspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}.rv-prog .bar b,.rv-hold .ring .v{transition:none}}
 .rv-empty{padding:18px 12px;color:var(--muted);font-size:13px}

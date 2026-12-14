@@ -21,20 +21,39 @@ const HELP = `agentnet: a local network for Claude Code agents
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
+  tail <name> [lines]       print the last lines of an agent's terminal (50)
+  attach <name>             show an agent's terminal here; Ctrl-b d leaves it, the agent keeps running
+  stop <name> [--force]     stop an agent and keep it: its conversation stays, and nothing wakes it; --force cuts a running turn
+  restart <name> [--fresh] [--force]   same conversation; --fresh = the agent writes a handoff, then a new session opens in a new current folder
+  start <name> [--fresh] [--force]   start a stopped or ended agent again, same conversation; --fresh = a new one, also for an agent that runs
+  terminal [tmux|agentd [<name>] | stop]   where agents' terminals live: no argument = the state; tmux or agentd = for new agents (default tmux);
+                            with a name = restart that agent there, same conversation; stop = stop agentd (refused while an agent is in it)
   context [G<n>] [owner|decisions|features|designs|jobs]   an owner goal's context; no G<n> = your own job's goal; no part = an index with counts
   context add feature "<line>" | design <picture path> [G<n>]   file a feature line or a design on your job's goal (or G<n>)
   goal new "<text>"         root: make a goal for internal work that has no owner message; prints G<n>. Refuses work a goal covers
                             ("matches G<n>: <title>"); --force files it anyway
   goal relate G<a> G<b>     root: keep two goals together as related work (Works panel, context, owner_goals)
-  goal assign G<n> <lead> [--brief F]   root: hand a work to a lead (a job on it; a paused job when it is busy)
+  goal assign G<n> [<lead>] [--brief F]   root: hand an epic to a lead (a job on it; paused when busy). No lead: start a new lead. A lead that holds it already: move it
   goal focus G<n> <lead>    root or the lead's boss: make a goal the lead holds its active goal
   goal parent G<child> G<parent>   root: put a goal under another (repairs a flat goal; refuses a cycle)
   goal done G<n> "<why>"    root: close a goal by hand (goals also close by themselves when their jobs are done)
   goal drop G<n> "<why>"    root: drop a goal that is not work or no longer wanted
   goal reopen G<n> ["<why>"]   root: set a goal back to doing; it closes by itself again after a job closes done
+  project new "<name>" [--text "<goal>"] [--folder DIR]...   root: make a project (a goal of kind project); each folder sorts the top goals
+                            whose agents and tracked works ran only there into it; prints G<n>
+  project folder G<p> add|remove DIR   root: add or remove a folder of a project (a folder belongs to one project)
+  project epic G<p> "<text>"   root: a new epic in a project
+  project move G<n> G<p>|none   root: move a goal to a project, or out of every project (the sort never moves it again)
+  project archive G<p> done|drop ["<why>"]   root: close a project (done waits for its open epics)
+  team check|add|list|remove|run|runs|stop|find   team packs: a team of agents with its flows, in one folder or git repository
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
+  agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]   give a standing agent with a setup of its own a file made from an
+                            identity. On types/<name>: that folder is its identity, --text adds its text. Else an existing one, or a new one
+                            from a text. --dry-run writes nothing and prints the files and a table
+                            "today / after". It never stops or starts the agent; the change counts at its next start. The old files stay
   status                    health and agent list of the running server
+  claim-home                after you copied or moved the data folder: its agents may start from this folder (stop the service of the old folder first)
   login                     print a one-time sign-in link for the web panel (one use, 60 s)
   init [dir] [--start]      first run: check the setup, print the command that starts the director; --start runs it in tmux
   discipline [--day [YYYY-MM-DD]] [--json]   task discipline score per agent and per day; --day also writes the daily snapshot
@@ -89,9 +108,9 @@ async function runScript(script: string, args: string[]): Promise<never> {
   process.exit(await proc.exited);
 }
 
-async function getJson(u: string, ms: number): Promise<any | null> {
+async function getJson(u: string, ms: number, headers: Record<string, string> = {}): Promise<any | null> {
   try {
-    const r = await fetch(u, { signal: AbortSignal.timeout(ms) });
+    const r = await fetch(u, { headers, signal: AbortSignal.timeout(ms) });
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }
@@ -150,13 +169,22 @@ async function login(): Promise<number> {
   } catch (e) { console.error(`agentnet: login failed: ${(e as Error).message}`); return 1; }
 }
 
+/** agentnet claim-home: the user says that the agents of this copied or moved database run from this folder (src/net/homeMark.ts). */
+async function claimHomeCmd(): Promise<number> {
+  const { ensureSchema } = await import("./net/store"); ensureSchema();
+  const was = (await import("./net/homeMark")).claimHome();
+  console.log(was ? `The database of ${was} now belongs to ${ROOT}. A running service starts its standing agents in a few seconds.` : `This database belongs to ${ROOT} already.`);
+  return 0;
+}
+
 async function status(): Promise<number> {
   const origin = new URL(url()).origin;
   const h = await getJson(`${origin}/v1/health`, 3000);
   if (!h) { console.log(`agentnet is not running at ${origin}`); return 1; }
   console.log(`agentnet ${h.version} api ${h.api} at ${origin}`);
-  const a = await getJson(`${url()}/agents`, 3000);
-  for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.state}  ${x.doing ?? ""}`);
+  if (h.held) console.log(h.held);
+  const a = await getJson(`${url()}/agents`, 3000, authed());
+  for (const x of a?.agents ?? []) console.log(`${x.name}  ${x.life}  ${x.asleepAt ? (x.desired === "stopped" ? "stopped" : "asleep") : x.state}${x.channel ? `  channel ${x.channel.state}` : ""}  ${x.doing ?? ""}`);
   return 0;
 }
 
@@ -245,8 +273,8 @@ async function lines(args: string[]): Promise<number> {
 }
 
 async function doctor(): Promise<number> {
-  const { doctorLines, formatDoctorLine } = await import("./update/doctor");
-  const lines = await doctorLines({ root: ROOT, host: HOST, port: PORT });
+  const { channelLines, doctorLines, formatDoctorLine } = await import("./update/doctor");
+  const lines = [...await doctorLines({ root: ROOT, host: HOST, port: PORT }), ...channelLines((await getJson(`${url()}/agents`, 3000, authed()))?.agents ?? [])];
   for (const l of lines) console.log(formatDoctorLine(l));
   return lines.some((l) => l.level === "FAIL") ? 1 : 0;
 }
@@ -388,7 +416,8 @@ async function migrateCmd(args: string[]): Promise<number> {
     for (const id of r.fold.differ) console.log(`  differ ${id}`);
     console.log(`marks ${join(resolve(to), "data", "migrated-from.json")}`);
     for (const s of r.skipped) console.log(`skip ${s}`);
-    if (dryRun && r.ok) console.log(`next: AGENTNET_HOME=${resolve(to)} AGENTNET_PORT=3196 AGENTNET_SWEEP=0 agentnet serve`);
+    if (dryRun && r.ok) console.log(`next: AGENTNET_HOME=${resolve(to)} AGENTNET_PORT=3196 AGENTNET_SWEEP=0 AGENTNET_RESTART_STANDING=0 agentnet serve   (a copy: it starts no agent)`);
+    if (!dryRun && r.ok) console.log("next: stop the old server, run agentnet serve, then agentnet claim-home: before that no agent starts by itself");
     console.log(r.ok ? (dryRun ? `migrate ok (dry run in ${resolve(to)})` : "migrate ok") : "migrate FAILED");
     return r.ok ? 0 : 1;
   } catch (e) { console.error((e as Error).message); return 1; }
@@ -460,6 +489,31 @@ async function context(args: string[]): Promise<number> {
     console.log(t); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
+/** `agentnet project new|folder|epic|move|archive` (root, works-projects spec 2). */
+async function projectCmd(args: string[]): Promise<number> {
+  const G = (x: string | undefined) => /^G?(\d+)$/i.exec(x ?? "")?.[1], usage = () => { console.error('usage: agentnet project new "<name>" [--text "<goal>"] [--folder DIR]... | agentnet project folder G<p> add|remove DIR | agentnet project epic G<p> "<text>" | agentnet project move G<n> G<p>|none | agentnet project archive G<p> done|drop ["<why>"]'); return 2; };
+  const call = async (path: string, b: Record<string, unknown>, say: (j: any) => string): Promise<number> => {
+    try {
+      const r = await fetch(`${url()}${path}`, { method: "POST", headers: authed(), body: JSON.stringify(b), signal: AbortSignal.timeout(60000) }); // a folder runs the sort
+      const j = await r.json().catch(() => ({})) as any;
+      if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+      console.log(say(j)); return 0;
+    } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+  };
+  const moved = (j: any) => (j.moved?.length ? ` (moved into it: ${j.moved.join(", ")})` : "");
+  const [op, a, b, ...more] = args;
+  if (op === "new") {
+    const rest = args.slice(1), folders: string[] = [], words: string[] = []; let text: string | undefined;
+    for (let i = 0; i < rest.length; i++) { const x = rest[i]!; if (x === "--folder" && rest[i + 1]) folders.push(resolve(rest[++i]!)); else if (x === "--text" && rest[i + 1]) text = rest[++i]; else words.push(x); }
+    if (!words.join(" ").trim()) return usage();
+    return call("/goals", { kind: "project", title: words.join(" ").trim(), ...(text ? { text } : {}), ...(folders.length ? { folders } : {}) }, (j) => `G${j.goal}${moved(j)}`);
+  }
+  if (op === "folder" && G(a) && (b === "add" || b === "remove") && more[0]) return call(`/projects/${G(a)}/folders`, { path: resolve(more[0]), remove: b === "remove" }, (j) => `${j.goal} folders: ${j.folders.join(", ") || "none"}${moved(j)}`);
+  if (op === "epic" && G(a) && [b, ...more].join(" ").trim()) return call(`/projects/${G(a)}/epics`, { text: [b, ...more].join(" ").trim() }, (j) => `${j.goal} (epic of ${j.parent})`);
+  if (op === "move" && G(a) && (G(b) || b === "none")) return call(`/goals/${G(a)}/project`, { project: b === "none" ? null : `G${G(b)}` }, (j) => `${j.goal} is ${j.project ? `in ${j.project}` : "in no project"}`);
+  if (op === "archive" && G(a) && (b === "done" || b === "drop")) return call(`/projects/${G(a)}/archive`, { as: b, reason: more.join(" ") }, (j) => `${j.goal}: ${j.status}`);
+  return usage();
+}
 /** `agentnet goal new "<text>"` (root). */
 async function goalCmd(args: string[]): Promise<number> {
   if (args[0] === "title") return goalTitle(args.slice(1));
@@ -480,15 +534,15 @@ async function goalCmd(args: string[]): Promise<number> {
     console.log(`G${j.goal}`); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
-/** `agentnet goal assign G<n> <lead> [--brief FILE.md]` (root only): open a job for the work on the lead (paused when it is busy). */
+/** `agentnet goal assign G<n> [<lead>] [--brief FILE.md]` (root only): open a job for the work on the lead (paused when it is busy); with no lead, the server starts one. */
 async function goalAssign(args: string[]): Promise<number> {
-  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), lead = args[1], bi = args.indexOf("--brief"), brief = bi >= 0 ? args[bi + 1] : undefined;
-  if (!m || !lead || lead.startsWith("--") || (bi >= 0 && !brief)) { console.error("usage: agentnet goal assign G<n> <lead> [--brief FILE.md]"); return 2; }
+  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), lead = args[1]?.startsWith("--") ? undefined : args[1], bi = args.indexOf("--brief"), brief = bi >= 0 ? args[bi + 1] : undefined;
+  if (!m || (bi >= 0 && !brief)) { console.error("usage: agentnet goal assign G<n> [<lead>] [--brief FILE.md]   (no lead: start a new lead)"); return 2; }
   try {
-    const r = await fetch(`${url()}/goals/${m[1]}/assign`, { method: "POST", headers: authed(), body: JSON.stringify({ lead, ...(brief ? { brief: resolve(brief) } : {}) }), signal: AbortSignal.timeout(120000) }); // a copy runs the launcher
+    const r = await fetch(`${url()}/goals/${m[1]}/assign`, { method: "POST", headers: authed(), body: JSON.stringify({ ...(lead ? { lead } : {}), ...(brief ? { brief: resolve(brief) } : {}) }), signal: AbortSignal.timeout(120000) }); // a copy runs the launcher
     const j = await r.json().catch(() => ({})) as any;
     if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
-    console.log(j.job ? `G${m[1]}: job ${j.job} opened on ${j.agent}${j.paused ? " (paused)" : ""}` : `G${m[1]}: ${j.note}`); return 0;
+    console.log(j.job ? `G${m[1]}: job ${j.job} opened on ${j.agent}${j.paused ? " (paused)" : ""}` : `G${m[1]}: ${j.note ?? (j.started_lead ? `lead ${j.lead} started` : "done")}`); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
 /** `agentnet goal focus G<n> <lead>` and `agentnet goal parent G<child> G<parent>` (goal-handover spec 2 and 5). */
@@ -636,25 +690,54 @@ async function main(): Promise<number> {
     case "install-hooks": return installHooks(rest);
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
+    case "stop": case "start": case "restart": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
+    case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed(), local: tokenFile() === ROOT_TOKEN() });
+    case "attach": {
+      const s = `agentnet-${rest[0] ?? ""}`, { inAgentd } = await import("./agentd/host");
+      if (!rest[0] || rest[0].startsWith("-")) { console.error("usage: agentnet attach <name>"); return 2; }
+      if (inAgentd(s)) return (await import("./agentd/attach")).attach(s);
+      return await Bun.spawn(["sh", "-c", (await import("./net/tmuxBin")).attachCommand(s)], { stdio: ["inherit", "inherit", "inherit"] }).exited;
+    }
+    case "tail": { // the text of an agent's terminal, read only
+      const [name, n = "50"] = rest;
+      if (!name || name.startsWith("-") || !/^[1-9]\d{0,4}$/.test(n)) { console.error("usage: agentnet tail <name> [lines]"); return 2; }
+      const r = (await import("./net/tmuxBin")).realTmux.run(["capture-pane", "-p", "-S", `-${n}`, "-t", `=agentnet-${name}:`]);
+      if (r.code !== 0) { console.error(`agentnet: ${name} has no terminal`); return 1; }
+      console.log(r.out.trimEnd().split("\n").slice(-Number(n)).join("\n")); return 0;
+    }
     case "adopt": return adopt(rest);
-    case "trust": { // agentnet trust <dir> [--enable a,b]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
-      const i = rest.indexOf("--enable"), dir = rest.filter((x, k) => x !== "--enable" && k !== i + 1)[0];
-      if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b]"); return 2; }
-      const { preAnswerProject } = await import("./net/claude-trust");
-      const r = preAnswerProject(dir, i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
+    case "agents": {
+      if (rest[0] !== "adopt") { console.error("usage: agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]"); return 2; }
+      const { Database } = await import("bun:sqlite"), file = join(ROOT, "data", "agentnet.db");
+      if (!existsSync(file)) { console.error(`agentnet: no database at ${file}`); return 1; }
+      return (await import("./net/standingAdopt")).adoptCommand(rest.slice(1), (readonly) => { const d = new Database(file, readonly ? { readonly: true } : {}); d.run("PRAGMA busy_timeout = 5000"); return d; });
+    }
+    case "trust": { // agentnet trust <dir> [--enable a,b | --enable-folder (each server the folder declares)]: answer Claude Code's trust + .mcp.json questions for a folder (spawn-agent.sh calls this)
+      const i = rest.indexOf("--enable"), folder = rest.includes("--enable-folder"), dir = rest.filter((x, k) => x !== "--enable" && x !== "--enable-folder" && (i < 0 || k !== i + 1))[0];
+      if (!dir) { console.error("usage: agentnet trust <dir> [--enable a,b | --enable-folder]"); return 2; }
+      const { mcpJsonServers, preAnswerProject } = await import("./net/claude-trust");
+      const r = preAnswerProject(dir, folder ? { enable: mcpJsonServers(dir) } : i >= 0 && rest[i + 1] ? { enable: rest[i + 1]!.split(",").filter(Boolean) } : {});
       if (r.error) { console.error(`agentnet: trust: ${r.error}`); return 1; }
       console.log(r.changed.length ? `trusted ${dir}; mcp enabled: ${r.enabled.join(",") || "-"}; disabled: ${r.disabled.join(",") || "-"}` : `${dir}: nothing to change`);
       return 0;
     }
     case "spawn-settings": { // agentnet spawn-settings [--no-thinking]: the JSON spawn-agent.sh gives `claude --settings` (thinking summaries on, channel plugins off)
       const { spawnSettings } = await import("./net/channelPlugins");
-      const j = spawnSettings(undefined, !rest.includes("--no-thinking"));
-      if (j) console.log(j);
+      const val = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] ?? "" : ""; }, list = (f: string) => val(f).split(",").map((x) => x.trim()).filter(Boolean);
+      const j = spawnSettings(undefined, !rest.includes("--no-thinking"), val("--channel") ? { spec: val("--channel"), state: val("--channel-state") } : undefined, rest.includes("--own-setup")); // an agent with its own channel (net/channels.ts)
+      const project = val("--project") || process.cwd(), { leanMcp, leanSettings } = await import("./net/lean");
+      try { // --lean --project DIR [--skills a,b] [--plugins a,b]: everything not named is off; --mcp a,b --mcp-file F: only these servers (net/lean.ts)
+        console.log(rest.includes("--lean") ? JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }) : j);
+        if (val("--mcp-file")) writeFileSync(val("--mcp-file"), JSON.stringify(leanMcp(project, list("--mcp"))), { mode: 0o600 }); // 0600: a definition can hold a key
+      } catch (e) { console.error(`agentnet: lean: ${(e as Error).message}`); return 1; }
       return 0;
     }
     case "context": return context(rest);
     case "goal": return goalCmd(rest);
+    case "project": return projectCmd(rest);
+    case "team": return (await import("./packs/cli")).teamCmd(rest, { panel: `${url()}-panel`, headers: authed() });
     case "status": return status();
+    case "claim-home": return claimHomeCmd();
     case "login": return login();
     case "init": return init(rest);
     case "doctor": return doctor();

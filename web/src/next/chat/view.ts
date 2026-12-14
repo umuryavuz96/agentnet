@@ -2,6 +2,8 @@
 import { REVIEW_QID, splitBlocks, type Block } from "../../chatBlocks";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
+import { modelInfoOf, type ModelInfo } from "../agents/agent";
+import { restWord } from "../../cardline";
 import { aroundTool, hookShort, SHOW_MS, type HookLive } from "./hooks";
 import { isDirectorName } from "../../director";
 
@@ -27,23 +29,23 @@ export function stateWord(a: AgentRow | undefined, now: number, act?: Activity |
   if (act?.hook || act?.turn || SAID_BY_RUN.has(act?.kind ?? "")) return { text: "Working", tone: "on", for: since(now - act!.since) };
   // an idle row that changed after the send: its turn ran and ended
   if (sending !== null && !(a!.stateSince > sending)) return { text: "Working", tone: "on", for: since(now - sending) };
-  return { text: a!.asleepAt ? "Asleep" : "Idle", tone: "muted" };
+  return { text: restWord(a!), tone: "muted" };
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;
 
-/** The model's family, as the header chip says it: "claude-sonnet-5" is "sonnet". */
-export const modelFamily = (model: string | null | undefined): string => (model ?? "").replace(/^claude-/, "").split(/[-[]/)[0] ?? "";
+/** The model's family, as the header chip says it (one lowercase word). */
+export const modelFamily = (model: string | null | undefined, info?: ModelInfo | null): string => modelInfoOf(model, info)?.family ?? "";
 
 /** The agent's row for a name: net.agents is keyed by id, so the live one of that name wins. */
 export function rowOf(agents: Record<string, AgentRow>, name: string): AgentRow | undefined {
   const all = Object.values(agents).filter((a) => a.name === name);
-  return all.find((a) => a.life !== "gone") ?? all[0];
+  return all.find((a) => !isGone(a)) ?? all[0];
 }
 
 /** The words of an empty chat (agentnet-mac ChatEmpty.words). The director never retires. */
-export function emptyWords(terminal: boolean, agent: string, gone: boolean): { title: string; line: string } {
+export function emptyWords(terminal: boolean, agent: string, gone: boolean, waits = false): { title: string; line: string } {
   if (terminal) return { title: "No terminal activity yet", line: `What ${agent} types and runs shows here, live.` };
-  return { title: "No messages yet", line: gone && !isDirectorName(agent) ? `${agent} is retired and left no messages.` : `Write below to message ${agent}.` };
+  return { title: "No messages yet", line: waits ? `${agent} has not started. It needs you to sign in first.` : gone && !isDirectorName(agent) ? `${agent} is retired and left no messages.` : `Write below to message ${agent}.` };
 }
 
 /** What an empty list says. "wait": the service has not sent the chat yet, or a turn runs (its live line says the rest); "empty": the words of an empty chat. */

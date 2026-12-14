@@ -7,7 +7,7 @@ process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-livecost-"));
 const { useDatabase, db } = await import("../core/db");
 const st = await import("./store");
 const { UsageScan, liveCostSync, _reset } = await import("./liveCost");
-const { projectDir } = await import("./feed");
+const { projectDir } = await import("../runtime/claude");
 
 const T0 = 1_800_000_000_000;
 const call = (id: string, model: string, u: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -76,4 +76,11 @@ test("a first read of big transcripts is spread over ticks, and sends nothing un
   expect(sent[0]).toBe(0); // 41 MB is more than one tick reads
   expect(sent.reduce((a, b) => a + b, 0)).toBe(2); // then one cost and one context, from the whole file
   expect(st.get("big#1")!.context?.tokens).toBe(2 + 300 + 6000 + 800);
+});
+
+test("the effort of the last reply is the effort of the agent; a subagent's, an unknown word and an older client change nothing", () => {
+  const f = agent("e", call("m1", "claude-sonnet-5-5", U(2, 100, 0, 0), { effort: "low" }) + call("m2", "claude-sonnet-5-5", U(2, 100, 0, 0), { effort: "medium" }));
+  liveCostSync(T0 + 10_000, st.live(), true); st.flush(); expect(st.get("e#1")!.effort).toBe("medium");
+  appendFileSync(f, call("m3", "claude-sonnet-5-5", U(2, 1, 0, 0), { effort: "max", isSidechain: true }) + call("m4", "claude-sonnet-5-5", U(2, 1, 0, 0), { effort: "odd; x" }) + call("m5", "claude-sonnet-5-5", U(2, 1, 0, 0)));
+  liveCostSync(T0 + 20_000, st.live(), true); st.flush(); expect(st.get("e#1")!.effort).toBe("medium");
 });

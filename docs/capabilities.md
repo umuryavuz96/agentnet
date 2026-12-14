@@ -14,12 +14,15 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `step_add` | plan | worker, director, scan | start | 0.8.0 | Add one step to your plan when the scope grew; it runs after the active step. |
 | `step_drop` | plan | worker, director, scan | start | 0.8.0 | Drop an open step that no longer applies; the reason shows on your plan and in the report. |
 | `set_status` | plan | worker, director, scan | start | 0.8.0 | Tell the network what you are doing right now, your progress and what blocks you. |
-| `job_open` | plan | worker, director, scan | deferred | 0.8.0 | Boss or root: give one of your live reports a new job when its last job is closed. |
+| `job_open` | plan | worker, director, scan | deferred | 0.8.0 | Boss or root: give one of your live reports a new job, or a new brief for the job it has open. |
 | `task_add` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: use plan_set or step_add. |
 | `task_start` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: not needed, the next open step is active by itself. |
 | `task_done` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: use step_done, which takes the proof. |
 | `keep` | plan | worker, director, scan | deferred | 0.8.0 | Keep a process running after you finish, by pid or port, with the reason it must stay up. |
 | `trail_search` | trail | worker, director, scan | start | 0.8.0 | Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits. |
+| `session_list` | trail | worker, director, scan | deferred | 0.8.0 | List your own earlier sessions as a compact table: name, start, end, goal, which handoff files exist. |
+| `session_search` | trail | worker, director, scan | deferred | 0.8.0 | Search your own earlier sessions (transcripts, handoffs). At most 5 ranked hits of about 300 characters, plus a total. |
+| `session_read` | trail | worker, director, scan | deferred | 0.8.0 | Read one search hit with the turns around it, or the handoff of one session. At most 4 KB a call; offset pages. |
 | `ask_owner_check` | owner | worker, director, scan | start | 0.8.0 | Ask the owner to check something only they can see, with 2-4 answer buttons, then stop. |
 | `agentnet_chat_guide` | chat | worker, director, scan | start | 0.8.0 | How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules. |
 | `work_draft` | sidekick | worker, director, scan | start | 0.8.0 | Open or change a Sidekick work beside the chat: tickets, text, list, table, review; link designs and a plan. |
@@ -29,9 +32,9 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `propose_skill` | admin | worker, director, scan | deferred | 0.8.0 | Propose a skill for your line: name, summary and files [{path, content}], 64 KB in total. |
 | `propose_rule` | admin | worker, director, scan | deferred | 0.8.0 | Propose a rule (20-300 chars). target line: for your own line; target house: for every agent, the owner decides. |
 | `list_agents` | agents | director | start | 0.8.0 | Root: one compact row per agent (name, life, state, model, boss, goal, doing, cost), newest first. |
-| `get_status` | agents | director | start | 0.8.0 | Root: one live agent's whole status snapshot and its last events (at most 50). |
+| `get_status` | agents | director, lead | start | 0.8.0 | Root, or a lead for its own members: one live agent's whole status snapshot and its last events (at most 50). |
 | `spawn` | agents | director, lead | start | 0.8.0 | Root, or a lead of a team for its own goals: create a new agent and start it. Picks model, effort and persona. |
-| `plan_spawn` | agents | director | start | 0.8.0 | Root: where a new agent would land (name, boss, team, model, effort, persona), with no side effects. |
+| `plan_spawn` | agents | director | start | 0.8.0 | Root: where a new agent would land (name, boss, team, model, effort, persona, lead type), with no side effects. |
 | `grade` | agents | director, lead | start | 0.8.0 | Root, or a lead for its own members: grade a closed job of an agent (1-5) for its scorecard. |
 | `despawn` | agents | director | start | 0.8.0 | Root: retire an agent (token revoked, session closed). |
 | `review_list` | agents | director | start | 0.8.0 | Root: the auto grades waiting for review. A done report gives a provisional grade. |

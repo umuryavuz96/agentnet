@@ -23,10 +23,16 @@ import RollText from "./RollText.vue";
 import FoldKey from "./FoldKey.vue";
 import GoalLine from "./GoalLine.vue";
 import HookAct from "./HookAct.vue";
+import NeedSignIn from "./NeedSignIn.vue";
+import { needKey } from "../needs";
 import { hookCard, type MapHook } from "../next/chat/hooks";
 import { useNow } from "../next/chat/useNow";
 import { same } from "../mapCtx";
+import { useDirectorLaunch } from "../ui/directorLaunch";
+import { directorRowState, launchErrorLine } from "../ui/launchText";
+import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
+import { can, runsNow } from "../next/agents/agent";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -47,9 +53,13 @@ const now = () => net.now || Date.now();
 const gone = computed(() => !!props.row && (props.row.life === "gone" || props.row.life === "failed"));
 const isRoot = computed(() => props.dir || !!props.row?.director);
 /** A director that is not running (its row is gone, or Open found no session): the card offers Resume and Start fresh, never Open. */
-const offer = computed(() => isRoot.value && !!props.hadRoot && (!!props.stopped || gone.value));
+const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
+const boot = computed(() => isRoot.value && launch.busy.value && props.row?.life !== "live");
+const failText = computed(() => launchErrorLine(launch.error.value, boot.value)?.text ?? null);
+const offer = computed(() => isRoot.value && !!props.hadRoot && (!!props.stopped || gone.value || boot.value));
 type St = "setup" | "notrunning" | "starting" | "stopping" | "closed" | "failed" | "working" | "idle" | "waiting" | "blocked";
-const st = computed<St>(() => {
+const st = computed<St>(() => directorRowState(st0.value, !!isRoot.value, boot.value));
+const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   if (isRoot.value && gone.value) return "notrunning";
@@ -61,7 +71,7 @@ const st = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? "Asleep" : WORD[st.value]));
+const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value]));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });
@@ -101,6 +111,7 @@ const hooked = computed<ReturnType<typeof hookCard>>((prev) => {
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
 const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
+const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const foot = computed(() => !!props.row && (!!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
 
 // a director that ran before and is gone: where it ran and when
@@ -155,7 +166,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
           <button v-if="row" type="button" class="fdet" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop @pointerdown.stop><Icon name="panel-right" :size="14" /></button>
         </span>
         <span v-if="row" class="fr fmr">
-          <ModelLabel v-if="row.model" class="fmd" :model="row.model" />
+          <ModelLabel v-if="row.model" class="fmd" :model="row.model" :info="row.modelInfo" />
           <span v-if="isRoot" class="fchip role">Director</span><span v-else-if="isLead" class="fchip role">Lead</span>
           <span v-if="row.standing && !isRoot" class="fchip" title="Standing: not finished or put to sleep">Standing</span>
           <span v-if="winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
@@ -167,8 +178,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 
     <template v-if="row">
       <GoalLine :held="row.held" />
-      <span v-if="hook !== undefined || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
-        <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
+      <span v-if="hook !== undefined || failText || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
+        <span v-if="failText" :key="'f' + failText" class="fline bad fx" :title="failText">{{ shortenAt(failText, STEP_MAX) }}</span>
+        <span v-else-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
         <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fstep fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>
         <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
         <span v-else-if="doing" :key="doing" class="fline fx" :title="doing">{{ shortenAt(doing, STEP_MAX) }}</span>
@@ -176,25 +188,27 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
       </span>
 
       <TrailLine :row="row" />
+      <!-- Cards view: a sign-in it needs. On the map the strip stands under the card (MapNeeds.vue) -->
+      <div v-if="acts && needs.length" class="fneed"><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :runs="runsNow(row)" :need="n" @token="emit('details')" /></div>
       <span v-if="foot" class="fft">
         <span v-if="cost || runTime" class="fcost"><RollText v-if="cost" :text="cost" :class="{ shim: st === 'working' }" /><template v-if="cost && runTime"> · </template>{{ runTime }}</span>
         <span v-if="marks.length" class="ftl" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="15" /><Icon v-else :name="m.icon" :size="15" /></template></span>
         <FoldKey v-if="kids" :n="kids" :folded="!!folded" noun="report" @fold="emit('fold')" />
       </span>
       <span v-if="offer" class="acts" @click.stop @keydown.stop>
-        <button type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
-        <button type="button" class="fresh" @click="emit('fresh')">Start fresh</button>
+        <button v-if="can(row, 'resume')" type="button" class="cta" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="14" /></template></button>
+        <button type="button" class="fresh" :disabled="boot" @click="emit('fresh')">Start fresh</button>
       </span>
       <span v-else-if="acts" class="acts" @click.stop @keydown.stop>
-        <button type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
-        <button type="button" class="btn sm ghost" :disabled="btnOff" :title="gone ? 'Agent is gone' : 'Closes its Terminal window; the agent keeps running'" :aria-label="`Close ${name} window`" @click="emit('close')"><Icon name="x" :size="14" /> Close</button>
+        <button v-if="can(row, 'screen')" type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
+        <button v-if="can(row, 'screen')" type="button" class="btn sm ghost" :disabled="btnOff" :title="gone ? 'Agent is gone' : 'Closes its Terminal window; the agent keeps running'" :aria-label="`Close ${name} window`" @click="emit('close')"><Icon name="x" :size="14" /> Close</button>
       </span>
     </template>
     <template v-else>
-      <span class="fline">{{ hadRoot ? "The director ran before and is not running now." : "No director connected yet." }}</span>
+      <span class="fline" :title="failText ?? undefined">{{ failText ?? (hadRoot ? "The director ran before and is not running now." : "No director connected yet.") }}</span>
       <span v-if="hadRoot && folder" class="flast" :title="last?.dir ?? undefined"><span class="mono">{{ folder }}</span><span v-if="ago">last active {{ ago }}</span></span>
       <span v-if="hadRoot" class="acts" @click.stop @keydown.stop>
-        <button type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
+        <button v-if="can(row, 'resume')" type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
         <button type="button" class="fresh" @click="emit('fresh')">Start fresh</button>
       </span>
       <span v-else class="acts"><span class="cta">Set up now <Icon name="arrow-up-right" :size="14" /></span></span>
@@ -288,6 +302,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fline{color:color-mix(in srgb,var(--ink) 86%,var(--muted));font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .norow .fline{display:block;color:var(--muted)}
 .fline.bad{color:var(--bad)}
+/* a sign-in it needs: it stays bright on a card that stepped back; its button is the card's own button, 8 */
+.fneed{--nb-r:8px;position:relative;z-index:1;display:grid;gap:10px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--lock) 40%,transparent)}
+.fcard > .fneed{opacity:1!important}
 .s-waiting .fline{color:var(--warn)}
 /* the action line's box. A hook line lies over the card's own line, which stays drawn but unseen, so nothing changes size;
    on the map the box is there without a line too */
@@ -336,7 +353,8 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .acts .btn.ghost{background:transparent}
 .cta{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 13px;border:0;border-radius:8px;background:var(--ink);color:var(--bg);font:600 13px/32px var(--body);cursor:pointer}
 .fresh{border:0;border-radius:8px;background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink);font:550 13px var(--body);min-height:32px;padding:0 13px;cursor:pointer;transition:background-color var(--hd) var(--he)}
-.fresh:hover{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.cta:disabled,.fresh:disabled{opacity:.45;cursor:default}
+.fresh:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 12%,transparent)}
 .acts button:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .flast{display:grid;gap:2px;min-width:0;color:var(--muted);font-size:12px;line-height:1.35}
 .flast .mono{font-family:var(--mono);overflow-wrap:anywhere}

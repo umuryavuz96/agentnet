@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// "New team" dialog (Agents page, root only: the panel acts as root). Name, goal, lead and members are picked from the live agents as chips
+// "New team" dialog (Home, root only: the panel acts as root). Name, goal, lead and members are picked from the live agents as chips
 // (no free text for known sets), project is optional. POST /agentnet-panel/teams, then the page opens the new team's panel.
 import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";

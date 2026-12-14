@@ -26,12 +26,12 @@ const plain = (why) => PLAIN.find(([pattern]) => pattern.test(why))?.[1] ?? "The
 const CLOSE = { id: "close", label: "Close" };
 
 /** What the window shows for a state of the updater: the one source of all its screens. */
-function updateView({ phase, running, version, percent = 0, notes = "", why = "", installFailed }) {
+function updateView({ phase, running, version, percent = 0, notes = "", why = "", installFailed, damaged }) {
   const have = `You have version ${running}.`;
-  const warning = installFailed ? `The last install did not work: ${installFailed}.` : "";
+  const warning = damaged ? `This copy of agentnet is damaged: ${damaged}. It still runs, but macOS can refuse its next start. Install version ${running} or later again from the disk image.` : installFailed ? `The last install did not work: ${installFailed}.` : "";
   switch (phase) {
     case "downloading":
-      return { phase, title: `Downloading version ${version}`, text: `${have} If you close this window, the download goes on.`, percent, actions: [CLOSE] };
+      return { phase, title: `Downloading version ${version}`, text: `${have} If you close this window, the download goes on.`, percent, warning, actions: [CLOSE] };
     case "ready":
       return {
         phase, key: version, title: `Version ${version} is ready`, text: `${have} If you choose Later, it installs when you quit.`,
@@ -40,9 +40,9 @@ function updateView({ phase, running, version, percent = 0, notes = "", why = ""
     case "current":
       return { phase, title: "agentnet is up to date", text: have, notesTitle: `New in version ${running}`, notes, warning, actions: [CLOSE] };
     case "failed":
-      return { phase, title: "The update did not work", text: `You still have version ${running}.`, reason: plain(why), detail: why, actions: [CLOSE, { id: "retry", label: "Try again" }] };
+      return { phase, title: "The update did not work", text: `You still have version ${running}.`, reason: plain(why), detail: why, warning, actions: [CLOSE, { id: "retry", label: "Try again" }] };
     default: // checking, and idle before the first look
-      return { phase: "checking", title: "Checking for updates…", text: have, actions: [CLOSE] };
+      return { phase: "checking", title: "Checking for updates…", text: have, warning, actions: [CLOSE] };
   }
 }
 

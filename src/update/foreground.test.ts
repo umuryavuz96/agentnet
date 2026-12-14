@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { listenerPid, makeService, restartForeground, waitHealth } from "./service";
 import { recordLaunch } from "./launch";
 
-const PORT = 3297, HOST = "127.0.0.1";
+const HOST = "127.0.0.1";
+// A free port from the system: a fixed one fails when anything else on the machine holds it.
+const probe = Bun.serve({ hostname: HOST, port: 0, fetch: () => new Response() });
+const PORT = probe.port!;
+await probe.stop(true);
 const dir = mkdtempSync(join(tmpdir(), "an-fg-")), data = join(dir, "home"), repo = join(dir, "repo");
 mkdirSync(data); mkdirSync(repo);
 // The fake server reports whatever is in ./version at start, like a new checkout would.

@@ -12,6 +12,7 @@ import { openChatWindow } from "./chat/windows";
 import { useDesktop } from "./desktop";
 import StopKey from "./agents/StopKey.vue";
 import RestartSheet from "./agents/RestartSheet.vue";
+import NeedConnect from "./pagekit/NeedConnect.vue";
 import StopSheet from "./agents/StopSheet.vue";
 import BannerStack from "../ui/BannerStack.vue";
 import Toast from "../ui/Toast.vue";
@@ -44,6 +45,7 @@ watch(() => shell.chat, (c) => { if (c) { shell.chat = null; if (agent.value !==
     <StopKey :window-agent="agent || null" />
     <RestartSheet />
     <StopSheet />
+    <NeedConnect />
   </div>
 </template>
 

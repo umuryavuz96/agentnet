@@ -7,15 +7,17 @@ import Icon from "../ui/Icon.vue";
 import MetricsTrend from "../components/MetricsTrend.vue";
 import Seg from "../next/ui/Seg.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
+import { modelText } from "../next/agents/agent";
 import { band } from "../next/pagekit/scores";
 import { vMore } from "../next/pagekit/more";
 import { DISCIPLINE_CHECKS as CHK, scores, useScores, type GroupScoreRow } from "../net";
+import { RATIO_OVER, ratioFlag } from "../../../src/net/gradeRatio";
 
 const stop = useScores();
 onBeforeUnmount(stop);
 const d = computed(() => scores.data);
 const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const short = (m: string | null) => (m ? m.replace(/^claude-/, "").replace(/-(\d)-(\d)$/, " $1.$2").replace(/-/g, " ") : "–");
+const short = (m: string | null) => modelText(m) || "–";
 
 const byModel = computed(() => (d.value?.byModel ?? []).filter((m) => m.score != null).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)));
 const FALLBACK = "Grade next to cost: is the dearer model worth it?";
@@ -54,7 +56,7 @@ const pc = (n: number | null | undefined) => (n == null ? "–" : Math.round(n) 
 const since = computed(() => { const f = d.value?.discipline.days[0]; return f && f.jobs != null ? new Date(f.day + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : ""; });
 
 type Kind = "agents" | "roles" | "brains" | "trends";
-const KINDS = [["agents", "Agents"], ["roles", "Roles"], ["brains", "Brains"], ["trends", "Trends"]] as const;
+const KINDS = [["agents", "Agents"], ["roles", "Roles"], ["brains", "Identities"], ["trends", "Trends"]] as const;
 const kind = ref<Kind>("agents");
 const best = computed(() => [...scored.value].sort((a, b) => b.score! - a.score! || b.graded - a.graded).slice(0, 20));
 const low = computed(() => [...scored.value].sort((a, b) => a.score! - b.score! || a.graded - b.graded).slice(0, 10));
@@ -70,6 +72,16 @@ const BAR: Record<string, string> = { great: "ok", good: "ok", fair: "warn", poo
 const title = computed(() => (kind.value === "trends" ? "Is it improving?" : "Best scores"));
 const note = computed(() => (kind.value === "trends" ? "" : "Score, graded tasks, cost a task"));
 const money = (n: number | null) => (n != null ? usd(n) : "–");
+// ---- grades: root against the machine (src/net/scores.ts gradeStats) ----
+const G = computed(() => scores.grades);
+const GRADES = [5, 4, 3, 2, 1] as const;
+const gMax = computed(() => Math.max(1, ...GRADES.map((n) => Math.max(G.value?.spread[n] ?? 0, G.value?.auto_spread[n] ?? 0))));
+const gCount = (m: Record<number, number> | undefined, n: number) => m?.[n] ?? 0;
+const gScale = (n: number) => `scaleX(${Math.min(1, n / gMax.value)})`;
+const gShare = (n: number | undefined, of: number | undefined) => (n != null && of ? Math.round((n / of) * 100) + "%" : "–");
+const gTotal = (m: Record<number, number> | undefined) => GRADES.reduce((t, n) => t + gCount(m, n), 0);
+const ratioTxt = (n: number) => "x" + (n >= 10 ? Math.round(n) : n.toFixed(1));
+const flagOf = (n: number) => ratioFlag(n) ?? "on";
 const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0, (s ?? 0) / 100))})`;
 </script>
 
@@ -104,6 +116,36 @@ const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0
 
       <div class="sx-cols two">
         <div v-more class="sx-col fd">
+          <section class="sx-sec" aria-label="Grade spread">
+            <h2 class="sx-h" style="--th:262"><Icon name="chart-column" :size="14" />Grade spread<span class="grow" /><span class="nt">Last {{ G?.days ?? 30 }} days</span></h2>
+            <div class="sx-card">
+              <div class="sx-r pg-l gs-h" aria-hidden="true"><span class="gs-n" /><span class="gs-t root">Root · {{ gTotal(G?.spread) }}</span><span class="gs-c" /><span class="gs-t auto">Auto · {{ gTotal(G?.auto_spread) }}</span><span class="gs-c" /></div>
+              <div v-for="n in GRADES" :key="n" class="sx-r pg-l gs">
+                <span class="gs-n">{{ n }}</span>
+                <div class="pg-bar"><b :style="{ transform: gScale(gCount(G?.spread, n)) }" /></div><span class="pg-m gs-c">{{ G ? gCount(G.spread, n) : "–" }}</span>
+                <div class="pg-bar purple"><b :style="{ transform: gScale(gCount(G?.auto_spread, n)) }" /></div><span class="pg-m gs-c">{{ G ? gCount(G.auto_spread, n) : "–" }}</span>
+              </div>
+              <div class="sx-notes">
+                <p v-if="G && G.agree.n">Root and auto agree on <b>{{ gShare(G.agree.exact, G.agree.n) }}</b> of {{ G.agree.n.toLocaleString("en-GB") }} jobs root graded, and are within 1 grade on <b>{{ gShare(G.agree.within1, G.agree.n) }}</b>.</p>
+                <p v-else>{{ G ? "No job has both a root grade and an auto grade in this window yet." : "Grade spread not available." }}</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="sx-sec" aria-label="Cost against estimate by role">
+            <h2 class="sx-h" style="--th:40"><Icon name="chart-pie" :size="14" />Cost against estimate<span class="grow" /><span class="nt">By role</span></h2>
+            <div class="sx-card">
+              <div v-for="r in G?.roles ?? []" :key="r.role" class="sx-r pg-l rr">
+                <span class="mn">{{ r.role }}</span>
+                <span class="pg-m rr-v" :class="'fl-' + flagOf(r.median_cost_ratio)">{{ ratioTxt(r.median_cost_ratio) }}</span>
+                <span class="pg-m d rr-o">{{ Math.round(r.over_share * 100) }}% over</span>
+                <span class="pg-m d rr-n">{{ r.n }} {{ r.n === 1 ? "job" : "jobs" }}</span>
+              </div>
+              <p v-if="!G?.roles.length" class="empty">No job has a cost and an estimate yet.</p>
+              <div class="sx-notes"><p>Median cost of a job divided by its estimate. Over means more than {{ RATIO_OVER }} times the estimate.</p></div>
+            </div>
+          </section>
+
           <section class="sx-sec" aria-label="Habits kept">
             <h2 class="sx-h" style="--th:212"><Icon name="square-check" :size="14" />Habits kept<span class="grow" /><span class="nt">Today</span></h2>
             <div class="sx-card">
@@ -157,7 +199,7 @@ const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0
                   <div class="pg-bar"><b :style="{ transform: scale(g.score) }" /></div>
                   <span class="pg-m sv">{{ g.score ?? "–" }}</span><span class="pg-m gr" :class="few(g.graded) ? 'few' : 'd'" :title="`${g.graded} of ${g.tasks} tasks graded`">{{ g.graded }}/{{ g.tasks }}</span><span class="pg-m d money">{{ money(g.costPerTask) }}</span>
                 </div>
-                <p v-if="!groups.length" class="empty">{{ kind === "brains" ? "No job from a brain has closed yet." : "Nothing scored here yet." }}</p>
+                <p v-if="!groups.length" class="empty">{{ kind === "brains" ? "No job from an identity has closed yet." : "Nothing scored here yet." }}</p>
               </template>
             </div>
           </section>
@@ -184,6 +226,8 @@ const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0
 <style scoped>
 .seg-w{width:330px}
 .sc .two{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}
+/* the columns share the page height and scroll inside: the grid must be allowed to shrink below its content */
+.sc .two{min-height:0}
 .word{text-transform:capitalize}
 .pg-bar.purple b{background:hsl(262 var(--an-hue-s) var(--an-hue-l))}
 .habit{flex:none;width:96px;font-weight:500}.pc{width:40px}
@@ -196,6 +240,13 @@ const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0
 .sv{flex:none;width:24px;font-weight:700}
 .bd{flex:none;width:36px;font:var(--an-font-sx-tag);color:var(--an-on)}.bd.warn{color:var(--an-pend)}.bd.bad{color:var(--an-bad)}
 .gc{width:80px}.cost{width:92px}
+.gs-h{min-height:0;padding-block:8px 0;border-bottom:0}.gs-t{flex:1;min-width:0;font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
+.gs-t::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:var(--an-sx-bar)}.gs-t.auto::before{background:hsl(262 var(--an-hue-s) var(--an-hue-l))}
+.gs-n{flex:none;width:24px;font-weight:700}
+.gs-c{flex:none;width:44px}
+.rr .mn{width:190px;overflow-wrap:anywhere}
+.rr-v{flex:none;width:56px;font-weight:700}.fl-over{color:var(--an-bad)}
+.rr-o{width:80px}.rr-n{width:64px}
 .sx-col>.sx-sec.best{flex:3 1 0}.sx-col>.sx-sec.low{flex:2 1 0}.sx-col>.sx-sec.best.wide{flex-grow:6}
 .best,.low{container-type:inline-size}
 .pg-nm{width:200px}.gname{font-weight:600}

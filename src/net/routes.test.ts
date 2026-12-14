@@ -204,6 +204,8 @@ describe("outbox", () => {
     expect((await waiting).body.mcp).toEqual({ set: [] });
     expect(Date.now() - t0).toBeLessThan(2000);
     expect((await call("backend-1", "POST", "/mcp", { servers: [{ name: "probe", status: "connected", on: true }] })).status).toBe(204);
+    await call("backend-1", "POST", "/mcp", { loaded: { servers: [{ name: "probe", scope: "user", state: "connected" }] } });
+    expect(mc.loadedReport("backend-1", id)).toEqual({ at: expect.any(Number), report: { servers: [{ name: "probe", scope: "user", state: "connected" }] } }); // the list of what it has loaded (loaded.ts)
     expect(mc.mcpSwitch("backend-1", id, "probe", false)).toBe(true);
     expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.mcp).toEqual({ set: [{ server: "probe", on: false }] });
     expect(rt.agentPath("/api/v1/agentnet/mcp")).toBe(true); expect(rt.agentPath("/api/v1/agentnet/agents/backend-1/mcp")).toBe(false);
@@ -227,6 +229,14 @@ describe("outbox", () => {
     expect(Date.now() - t0).toBeLessThan(rt.BURST_MS / 2);
     expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.abort).toBeUndefined();
   });
+  test("the poll says whether the cut ends the turn's commands: Stop does, Send now keeps them (AGENT-1096)", async () => {
+    const op = await import("./ownerPlugin"), { live } = await import("./store"), id = live().find((a) => a.name === "backend-1")!.id;
+    for (const [keep, says] of [[false, true], [true, undefined]] as const) {
+      expect(op.cutTurn("backend-1", id, "t8", Date.now(), keep)).toBe(true);
+      expect((await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body).toMatchObject({ abort: "t8", ...(says ? { endCommands: true } : {}) });
+      op.cutTurn("backend-1", id, "t8", Date.now(), keep); expect(op.cutEndsCommands("backend-1")).toBe(!keep); op.ownerTakeCut("backend-1");
+    }
+  });
   test("owner-drop: the plugin says Claude Code dropped a send; only its own sends are marked", async () => {
     const { sent } = await import("./feed");
     sent.add("backend-1", "mine", "od-1"); sent.add("sre-1", "theirs", "od-2");
@@ -235,6 +245,31 @@ describe("outbox", () => {
     expect(sent.pending("backend-1").find((e) => e.nonce === "od-1")!.failed).toBe(true);
     expect(sent.pending("sre-1").find((e) => e.nonce === "od-2")!.failed).toBeUndefined();
     sent.drop("backend-1", "od-1"); sent.drop("sre-1", "od-2");
+  });
+  test("owner-drop: a refused command keeps its reason; a command that ran is not marked", async () => {
+    const { sent } = await import("./feed");
+    sent.add("backend-1", "/model", "od-3"); sent.add("backend-1", "/compact", "od-4");
+    await call("backend-1", "POST", "/owner-drop", { nonce: "od-3", why: "only in its terminal" });
+    await call("backend-1", "POST", "/owner-drop", { nonce: "od-4", ran: true });
+    expect(sent.pending("backend-1").map((e) => [e.nonce, e.failed, e.why]).slice(-2)).toEqual([["od-3", true, "only in its terminal"], ["od-4", undefined, undefined]]);
+    sent.drop("backend-1", "od-3"); sent.drop("backend-1", "od-4");
+  });
+  test("a slash command goes to the plugin as a command; a path or a sentence does not", async () => {
+    const op = await import("./ownerPlugin"); op.ownerReset(); op.setOwnerCapable("backend-1", true);
+    for (const text of ["/compact keep the plan", "/clear", "/Users/me/a.md is wrong", "see /clear"]) op.ownerPush("backend-1", { nonce: null, text, at: Date.now() });
+    const got = (await j(await call("backend-1", "GET", "/poll", undefined, "?wait=0"))).body.owner as { command?: unknown }[];
+    expect(got.map((o) => o.command)).toEqual([{ name: "compact", args: "keep the plan" }, { name: "clear", args: "" }, undefined, undefined]);
+    op.ownerReset();
+  });
+  test("a turn that ended leaves no tool or thinking line, whatever the plugin's last post said", async () => {
+    const { activityOf, clearActivity } = await import("./activity"), line = () => activityOf("backend-1", null, null, () => "", () => [])?.text ?? null;
+    await call("backend-1", "POST", "/activity", { boot: "b", seq: 1, spans: [{ id: "tool:1", kind: "tool", tool: "Bash", since: Date.now() - 50 }, { id: "model", kind: "think", since: Date.now() - 90 }] });
+    expect(line()).toBe("Running Bash");
+    await call("backend-1", "POST", "/events", { events: [{ type: "TurnEnded", data: { turn: "t-stop", reason: "aborted" } }] });
+    expect(line()).toBeNull();
+    await call("backend-1", "POST", "/activity", { boot: "b", seq: 2, spans: [{ id: "tool:2", kind: "tool", tool: "Read", since: Date.now() }] });
+    expect(line()).toBe("Running Read"); // the next turn speaks again
+    clearActivity("backend-1");
   });
   test("an owner item answers the long-poll at once: no burst wait for agent mail", async () => {
     const op = await import("./ownerPlugin"); op.ownerReset(); op.setOwnerCapable("backend-1", true);

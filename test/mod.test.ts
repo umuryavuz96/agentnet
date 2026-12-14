@@ -94,6 +94,44 @@ describe("the owner's tap on a question, in the mod", () => {
   });
 });
 
+describe("a slash command typed in the chat", () => {
+  /** One owner text on the first poll, on a host that lists `list` (null: a host without $.command). */
+  const run = async (text: string, command: { name: string; args: string } | undefined, list: { name: string; source: string }[] | null, fail?: string) => {
+    let polls = 0;
+    const h = await host((p) => p === "/poll" ? (polls++ ? { ok: false, status: 401, text: "{}" } : ok({ messages: [], owner: [{ nonce: "n1", text: `mark ${text}`, ...(command ? { command } : {}) }] })) : ok({ root: false }));
+    if (list) (h.$ as Record<string, unknown>).command = { list: async () => list, run: async (c: { command: string; args?: string }) => { h.done.push(`run /${c.command} ${c.args ?? ""}`.trim()); if (fail) throw new Error(fail); return {}; } };
+    await h.fire("session.start"); await settle();
+    h.afters.splice(0).forEach((f) => f()); await settle();
+    return { done: h.done, drops: h.drops.map((d) => JSON.parse(d) as { nonce: string; ran?: boolean; why?: string }) };
+  };
+  const LIST = [{ name: "compact", source: "builtin" }, { name: "model", source: "builtin" }, { name: "loop", source: "builtin" }, { name: "deploy", source: "user" }];
+  test("/compact runs as a command, with its words, and is never a prompt", async () => {
+    const r = await run("/compact keep the plan", { name: "compact", args: "keep the plan" }, LIST);
+    expect(r.done).toEqual(["run /compact keep the plan"]);
+    expect(r.drops).toEqual([{ nonce: "n1", ran: true }]); // no turn comes: the page stops "Sending"
+  });
+  test("a command of the user, a plugin or an MCP server runs", async () => {
+    expect((await run("/deploy", { name: "deploy", args: "" }, LIST)).done).toEqual(["run /deploy"]);
+  });
+  test("a command that opens a panel in the terminal is refused in plain words", async () => {
+    const r = await run("/model", { name: "model", args: "" }, LIST);
+    expect(r.done).toEqual([]);
+    expect(r.drops).toEqual([{ nonce: "n1", why: "Claude Code takes /model only in its terminal" }]);
+  });
+  test("a built-in skill, or a word that is no command, is the owner's text as before", async () => {
+    expect((await run("/loop 5m", { name: "loop", args: "5m" }, LIST)).done).toEqual(["submit mark /loop 5m"]);
+    expect((await run("/tmp is full", { name: "tmp", args: "is full" }, LIST)).done).toEqual(["submit mark /tmp is full"]);
+  });
+  test("a run that Claude Code refuses says why", async () => {
+    expect((await run("/compact", { name: "compact", args: "" }, LIST, "Not enough messages to compact.")).drops).toEqual([{ nonce: "n1", why: "Not enough messages to compact." }]);
+  });
+  test("a host without $.command says so instead of sending the words", async () => {
+    const r = await run("/compact", { name: "compact", args: "" }, null);
+    expect(r.done).toEqual([]);
+    expect(r.drops[0]!.why).toBe("This Claude Code takes /compact only in its terminal");
+  });
+});
+
 describe("owner Stop and Send now in the mod", () => {
   /** A session in turn `t1` whose polls answer `answers` one after the other, then end. */
   const run = async (answers: unknown[], engine: Parameters<typeof host>[2] = {}, busy = true) => {
@@ -114,6 +152,32 @@ describe("owner Stop and Send now in the mod", () => {
   });
   test("idle: nothing to end", async () => {
     expect((await run([{ messages: [], abort: "" }], {}, false)).done).toEqual([]);
+  });
+  // AGENT-1096: Claude Code moves the command of a cut turn to the background, and what the aborted hook posts about it is lost.
+  const cutCommand = async (poll: Record<string, unknown>, call: (e: Record<string, unknown>) => Promise<unknown>, agentId?: string) => {
+    const h = await run([{ messages: [], ...poll }]), fetch = h.$.http.fetch, stopped: unknown[] = []; let aborted = true;
+    h.$.http.fetch = async (url, init) => { if (aborted) throw new Error("the dispatch was abandoned"); return fetch(url, init); };
+    Object.assign(h.$.tool, { call: async (e: Record<string, unknown>) => { stopped.push(e); return call(e); } });
+    await h.handlers["tool.call"]!.at(-1)!(h.$, { tool: "Bash", tool_use_id: "b1", command: "./build.sh", ...(agentId ? { agentId } : {}) }, async () => ({ result: { backgroundTaskId: "bn7l0", backgroundedByTurnAbort: true } }));
+    aborted = false; h.bodies.length = 0;
+    await h.fire("turn.complete", { turnId: "t1", reason: "aborted" }); await settle();
+    h.afters.splice(0).forEach((f) => f()); await settle();
+    return { stopped, rows: h.bodies.flatMap((b) => (JSON.parse(b) as { items: { id: string; state: string; label?: string }[] }).items).filter((i) => i.id === "bg:bn7l0") };
+  };
+  test("Stop ends the command that the cut moved to the background: that task, nothing else", async () => {
+    const r = await cutCommand({ abort: "t1", endCommands: true }, async () => ({ result: {} }));
+    expect(r.stopped).toEqual([{ tool: "TaskStop", task_id: "bn7l0" }]);
+    expect(r.rows).toMatchObject([{ state: "running", label: "./build.sh" }, { state: "killed" }]);
+  });
+  test("Stop ends a subagent's command too", async () => {
+    expect((await cutCommand({ abort: "t1", endCommands: true }, async () => ({ result: {} }), "sub")).stopped).toEqual([{ tool: "TaskStop", task_id: "bn7l0" }]);
+  });
+  test("a command that Stop cannot end stays on the page as running", async () => {
+    for (const no of [async () => ({ deny: "no" }), async () => { throw new Error("no such tool"); }]) expect((await cutCommand({ abort: "t1", endCommands: true }, no)).rows).toMatchObject([{ state: "running", label: "./build.sh" }]);
+  });
+  test("Send now keeps the command, and the page shows it", async () => {
+    const r = await cutCommand({ abort: "t1" }, async () => ({ result: {} }));
+    expect(r.stopped).toEqual([]); expect(r.rows).toMatchObject([{ state: "running", label: "./build.sh" }]);
   });
   test("a send Claude Code drops is reported; one it takes is not", async () => {
     const h = await run([{ messages: [], owner: [{ nonce: "n1", text: "lost" }, { nonce: "n2", text: "kept" }, { nonce: "n3", text: "refused" }] }],
@@ -259,7 +323,7 @@ describe("a delivery that lands while the last turn is ending", () => {
 
 describe("per-session MCP switch in the mod", () => {
   /** A fake engine with two servers; the polls answer `answers`, then end. */
-  const run = async (answers: unknown[], claude = "2.1.332", extra: { name: string; serverName: string }[] = [], joins: string[] = [], withMcp = true) => {
+  const run = async (answers: unknown[], claude = "2.1.332", extra: { name: string; serverName: string }[] = [], joins: string[] = [], withMcp = true, told: { state?: Record<string, unknown>; breakdown?: object } = {}) => {
     const { register } = await import(`../plugin/hooks/register.ts?m=${++n}`);
     const handlers: Record<string, H[]> = {}, posts: { path: string; body: Record<string, unknown> }[] = [], rows: string[] = [], state = new Map<string, unknown>(), afters: (() => void)[] = [];
     const byTool: Record<string, H> = {}; // the per-tool tool.call handlers, by their filter
@@ -268,8 +332,8 @@ describe("per-session MCP switch in the mod", () => {
     const $ = {
       env: { get: async (k: string) => (k === "AGENTNET_TOKEN_FILE" ? tokenFile : null) }, fs: { read: async () => "tok" },
       session: { id: async () => "sid", model: async () => "m", version: async () => ({ version: claude }), append: async (a: { message: { content: { text: string }[] } }) => { rows.push(a.message.content[0]!.text); },
-        usage: async () => ({ context: { breakdown: { mcpTools: [{ name: "mcp__probe__ping", serverName: "probe" }, ...extra] } } }) },
-      state: { get: async (r: { key: string }) => ({ value: state.get(r.key), version: 0 }), set: async (r: { key: string }, v: unknown) => { state.set(r.key, v); return { isSet: true, version: 1 }; } },
+        usage: async () => ({ context: { breakdown: { mcpTools: [{ name: "mcp__probe__ping", serverName: "probe" }, ...extra], ...told.breakdown } } }) },
+      state: { get: async (r: { plugin?: string; key: string }) => ({ value: r.plugin === "engine" ? told.state?.[r.key] : state.get(r.key), version: 0 }), set: async (r: { key: string }, v: unknown) => { state.set(r.key, v); return { isSet: true, version: 1 }; } },
       mcp: { connect: async (s: string) => (s === "broken" ? { isConnected: false, reason: "failed" } : extra.some((x) => x.serverName === s && !joins.includes(s) && s !== "probe") ? { isConnected: false, reason: "unlisted" } : { isConnected: true, server: s }) },
       process: { run: async () => ({ stdout: "4242\n" }) }, prompt: { submit: async () => ({}) }, ui: { status: () => {}, log: () => {}, invalidate: () => { invalidated++; } }, tool: { register: async () => {} },
       clock: { after: (_ms: number, f: () => void) => { afters.push(f); }, sleep: async () => {} },
@@ -283,13 +347,31 @@ describe("per-session MCP switch in the mod", () => {
     afters.splice(0).forEach((f) => f()); await settle();
     const pool = { value: [{ name: "Bash", mcp: false }, { name: "mcp__probe__ping", mcp: true }, { name: "mcp__other__ping", mcp: true }] };
     const names = async () => ((await fire("tool.list", {}, pool)) as typeof pool).value.map((t) => t.name);
-    return { posts, rows, state, names, invalidated: () => invalidated, report: () => posts.filter((p) => p.path === "/mcp").at(-1)?.body.servers };
+    return { posts, rows, state, names, fire, invalidated: () => invalidated, report: () => posts.filter((p) => p.path === "/mcp" && p.body.servers).at(-1)?.body.servers, loaded: () => posts.filter((p) => p.path === "/mcp" && p.body.loaded).at(-1)?.body.loaded };
   };
   test("an ask reports every server with its status; nothing is taken out of the tools", async () => {
     const h = await run([{ mcp: { set: [] } }]);
     expect(h.report()).toEqual([{ name: "broken", status: "failed", on: true }, { name: "probe", status: "connected", on: true, tools: 1 }]);
     expect(await h.names()).toEqual(["Bash", "mcp__probe__ping", "mcp__other__ping"]);
     expect(h.invalidated()).toBe(0);
+  });
+  test("the report says what the session loaded, in Claude Code's words; a list the host does not tell is left out", async () => {
+    const engine = { mode: "auto", servers: [{ name: "probe", scope: "user", state: "connected" }], plugins: [{ name: "agentnet", scope: "session", state: "enabled" }], rules: { rules: [{ behavior: "deny", rule: "Bash(x:*)", source: "user" }], directories: [] } };
+    const h = await run([{ mcp: { set: [] } }], "2.1.332", [], [], true, { state: engine, breakdown: { memoryFiles: [{ path: "/c/CLAUDE.md", type: "User", tokens: 5 }], skills: { skillFrontmatter: [{ name: "kit:go", source: "plugin", pluginName: "kit", tokens: 9 }] } } });
+    expect(h.loaded()).toEqual({ mode: "auto", servers: engine.servers, plugins: engine.plugins, rules: engine.rules.rules, files: [{ path: "/c/CLAUDE.md", type: "User" }], skills: [{ name: "kit:go", source: "plugin", plugin: "kit" }] });
+    expect((await run([{ mcp: { set: [] } }])).loaded()).toEqual({});
+  });
+  test("a server that wants a sign-in is told without an ask: at the start, and once for each change", async () => {
+    const s = (state: string) => [{ name: "probe", scope: "user", state }], said = (h: Awaited<ReturnType<typeof run>>) => h.posts.filter((p) => p.path === "/mcp" && p.body.loaded).length;
+    expect(said(await run([], "2.1.332", [], [], true, { state: { servers: s("needs-auth") } }))).toBe(1);
+    const h = await run([], "2.1.332", [], [], true, { state: { servers: s("connected") } }); expect(said(h)).toBe(0);
+    const now = async (state: string) => { await h.fire("state.set", { plugin: "engine", key: "servers", value: s(state) }); await settle(); return said(h); };
+    expect([await now("pending"), await now("needs-auth"), await now("needs-auth"), await now("connected")]).toEqual([0, 1, 1, 2]);
+  });
+  test("a turn that ended in an API error is told with Claude Code's word for it; a subagent's is not", async () => {
+    const h = await run([]); await h.fire("classic.StopFailure", { error: "authentication_failed" }); await h.fire("classic.StopFailure", { error: "rate_limit", agent_id: "a1" }); await settle();
+    const events = h.posts.filter((p) => p.path === "/events").flatMap((p) => p.body.events as { type: string; data: unknown }[]);
+    expect(events.filter((e) => e.type === "TurnFailed").map((e) => e.data)).toEqual([{ error: "authentication_failed" }]);
   });
   test("tools count by their wire name: a server listed under another spelling still has its count", async () => {
     const h = await run([{ mcp: { set: [] } }], "2.1.332", [{ name: "mcp__claude_ai_Docs__read", serverName: "claude_ai_Docs" }], ["claude.ai Docs"]);
@@ -383,6 +465,17 @@ describe("the activity line: what the mod says runs now", () => {
     for (; !r.done; r = await gen.next()) out.push(r.value);
     expect(out).toEqual(chunks); expect(r.value).toBe("result");
     expect(said(h).map((p) => p.spans.map((s) => s.kind + (s.tool ? ` ${s.tool}` : "")).join())).toEqual(["think", "write", "prepare Bash", ""]);
+  });
+  test("Stop: the clear that the aborted call lost is said again when the turn ends", async () => {
+    const h = await start(), fetch = h.$.http.fetch;
+    let aborted = false;
+    h.$.http.fetch = async (url, init) => { if (aborted) throw new Error("the dispatch was abandoned"); return fetch(url, init); };
+    await h.fire("turn.start", { turnId: "t1", text: "work" });
+    await h.handlers["tool.call"]!.at(-1)!(h.$, { tool: "Bash", tool_use_id: "b1", command: "sleep 60" }, async () => { aborted = true; return { result: "moved to the background" }; });
+    expect(said(h).at(-1)!.spans).toMatchObject([{ kind: "tool", tool: "Bash" }]); // the service still holds it
+    aborted = false;
+    await h.fire("turn.complete", { turnId: "t1", reason: "aborted" });
+    expect(said(h).at(-1)!.spans).toEqual([]);
   });
   test("a subagent's hooks and steps are not said", async () => {
     const h = await start();

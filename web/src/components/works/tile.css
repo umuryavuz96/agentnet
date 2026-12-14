@@ -6,6 +6,9 @@
 [data-sidekick] .sk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-content:start;padding:8px 16px 16px}
 [data-sidekick] .sk-t{grid-column:1 / -1;display:flex;flex-direction:column;gap:12px;min-width:0;margin:0;padding:var(--sk-pad);border-radius:var(--sk-r);background:var(--tile)}
 [data-sidekick] .sk-t.half{grid-column:auto}
+/* an agent chip in a tile stands near its corners (tracked works, drafts, reviews): it takes the tile's inner radius, not the pill */
+[data-sidekick] .sk-t{--an-r:var(--sk-r);--an-inset:var(--sk-pad)}
+[data-sidekick] .sk-t .agc{border-radius:var(--an-r-in)}
 /* anything in the grid that is not a tile (a kind without a tile of its own) takes the full width */
 [data-sidekick] .sk-grid > :not(.sk-t){grid-column:1 / -1}
 [data-sidekick] .sk-t.tint{background:linear-gradient(165deg,hsl(var(--th) 70% 48% / .2),hsl(var(--th) 70% 48% / .07)),var(--tile)}
@@ -122,3 +125,13 @@
 [data-sidekick] .sk-seg.many button{flex:1 0 auto;padding:0 12px;white-space:nowrap}
 [data-sidekick] .sk-seg.sm{margin:0;height:32px;align-self:flex-start;background:color-mix(in srgb,var(--ink) 8%,transparent)}
 @media (prefers-reduced-motion:reduce){[data-sidekick] .sk-w,[data-sidekick] .sk-r,[data-sidekick] .sk-bn,[data-sidekick] .sk-ib,[data-sidekick] .sk-seg button,[data-sidekick] .sk-l .cv{transition:none}}
+/* a goal panel's shared parts (views/GoalView.vue, views/ProjectView.vue): the title and words, chip rows, a link row "G<n> title" */
+[data-sidekick] .gv-q{color:var(--pend)}
+[data-sidekick] .gv-ti{font-size:15px;line-height:22px;color:var(--ink)}
+[data-sidekick] .gv-tx{margin:0;font-size:14px;line-height:21px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+[data-sidekick] .gv-chips{display:flex;flex-wrap:wrap;gap:6px}
+[data-sidekick] .gv-rl{all:unset;display:flex;align-items:baseline;gap:8px;min-width:0;cursor:pointer;font-size:14px;line-height:21px;color:var(--ink);border-radius:6px}
+[data-sidekick] .gv-rl b{font-weight:600;overflow-wrap:anywhere}
+[data-sidekick] .gv-rl .mono{flex:none;color:var(--muted)}
+[data-sidekick] .gv-rl:hover b{text-decoration:underline}
+[data-sidekick] .gv-rl:focus-visible{outline:2px solid var(--accent, currentColor);outline-offset:2px}

@@ -13,11 +13,12 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { problem, type Env } from "../core/http";
 import { inHome, realOf } from "../core/paths";
+import { transcriptFileOf } from "../runtime";
 import { sniff } from "./chatImages";
+import { connectionsDir } from "./connections/store";
 import { sniffVideo, VIDEO_MAX, VIDEO_TYPES } from "./videoType";
 import { NAME_RE } from "./routes";
 import { live } from "./store";
-import { transcriptFor } from "./feed";
 import { resolveChatFile, workFolders } from "./workFolders";
 
 export const TEXT_MAX = 200 * 1024;
@@ -50,6 +51,7 @@ export function readChatFile(base: string | null, path: string, lines?: string):
   if (!inHome(abs, base)) return null;
   const real = realOf(abs);
   if (!real || real.split(/[\\/]/).some((s) => SECRET.test(s))) return null;
+  if (inHome(real, connectionsDir())) return null; // the sign-ins of the services
   const ext = extOf(real), isImg = ext in IMG_TYPE || ext === "jpeg", isVid = ext in VIDEO_TYPES;
   try {
     const st = statSync(real);
@@ -93,7 +95,7 @@ export function chatFileRoutes(api: Hono<Env>) {
     const r = live().find((a) => a.name === name);
     // A path is looked up in the folders the agent's turn worked in, then its project, then the home (workFolders.ts); the first hit wins.
     let transcript: string | null = null;
-    try { transcript = r ? transcriptFor({ session: r.session, project: r.project, pid: r.pid, name }) : null; } catch { /* no transcript: project and home only */ }
+    try { transcript = r ? transcriptFileOf({ ...r, name }) : null; } catch { /* no transcript: project and home only */ }
     const hit = resolveChatFile(workFolders(transcript, r?.project ?? null), c.req.query("path") ?? "", c.req.query("lines") ?? undefined), f = hit?.file ?? null;
     // probe=1: the chat only asks whether the file is there (a path becomes a chip), so a miss is an answer, not a 404. `path` is the full path found, for the chip's hover.
     if (c.req.query("probe") === "1") return c.json({ found: !!f, ...(hit ? { path: f?.kind === "dir" ? f.path.replace(/\/?$/, "/") : hit.full } : {}) }, 200, { "Cache-Control": "private, no-cache" });

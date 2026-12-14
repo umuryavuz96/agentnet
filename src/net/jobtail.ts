@@ -6,7 +6,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { redactText, transcriptFor } from "./feed";
+import { redactText } from "./feed";
+import { transcriptFileOf } from "../runtime";
 import { all, type BgRow, type Snapshot } from "./store";
 
 export const TAIL_LINES = 200, LINE_MAX = 2_000;
@@ -219,7 +220,7 @@ export class JobFeed {
     if (t.settled) return null;
     const id = row.id.slice(3);
     // the session that started the job, and no other transcript of the same folder
-    const path = transcriptFor({ session: row.session ?? snap.session, project: snap.project, pid: snap.pid, name: this.agent });
+    const path = transcriptFileOf({ ...snap, name: this.agent }, row.session ?? snap.session);
     let job: Job | undefined;
     if (path) { const s = scanOf(path); await s.update(); job = s.jobs.get(id); }
     let chunk: Chunk | null = null, wroteAt: number | null = null, read = true;

@@ -1,30 +1,23 @@
 <script setup lang="ts">
 // Claude account card (mock C, SPEC-step5 section 2). The token goes to POST /api/v1/accounts once and is never shown again:
-// the field is cleared right after the call, success or not, and the value never reaches a toast, a log, the URL or storage.
+// tokenSave.ts clears the field and keeps the value out of every other place.
 // Used in the setup window (Import path, `setup` prop: Continue and Skip) and on the Settings page.
 import { onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { api, toast } from "../ui/api";
+import { useTokenSave } from "../tokenSave";
 
 // "rows": the same account as the Settings page's rows (canvas Settings, inside the Director card).
 const props = defineProps<{ setup?: boolean; rows?: boolean }>();
 const emit = defineEmits<{ next: []; skip: []; back: [] }>();
 interface Account { id: string; kind: string; added: number; agents: number }
-const list = ref<Account[] | null>(null), loadErr = ref(""), err = ref(""), saving = ref(false), removing = ref(""), copied = ref(false);
+const list = ref<Account[] | null>(null), loadErr = ref(""), removing = ref(""), copied = ref(false);
 const field = ref<HTMLInputElement | null>(null);
 const main = () => list.value?.find((a) => a.id === "main") ?? null;
 
 async function load() { try { list.value = (await api<{ accounts: Account[] }>("api/v1/accounts")).accounts; loadErr.value = ""; } catch (e) { loadErr.value = (e as Error).message; list.value = list.value ?? []; } }
 onMounted(load);
-async function save() {
-  const el = field.value; if (!el) return;
-  const token = el.value; el.value = ""; // cleared before the call returns: nothing keeps the value
-  if (!token.trim()) { err.value = "Paste the token first."; el.focus(); return; }
-  saving.value = true; err.value = "";
-  try { await api("api/v1/accounts", { method: "POST", body: { id: "main", token } }); await load(); }
-  catch (e) { err.value = (e as Error).message; el.focus(); }
-  finally { saving.value = false; }
-}
+const { err, saving, save } = useTokenSave(field, () => "main", load);
 async function remove(id: string) {
   removing.value = id; err.value = "";
   try { await api("api/v1/accounts/" + encodeURIComponent(id), { method: "DELETE" }); await load(); } catch (e) { err.value = (e as Error).message; } finally { removing.value = ""; }

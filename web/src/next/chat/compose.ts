@@ -38,7 +38,7 @@ export function placeholder(off: string | null, agent: string, t: Turn, busy: Ch
 }
 
 /** Why the box cannot send, or null (ComposerView.swift offLine). */
-export const offLine = (agent: string, gone: boolean): string | null => (gone ? `${agent} is closed` : null);
+export const offLine = (agent: string, gone: boolean, waits = false): string | null => (gone ? `${agent} ${waits ? "has not started" : "is closed"}` : null);
 
 export function sendTitle(sendKey: ChatPrefs["sendKey"], saving: boolean): string {
   if (saving) return "Saving the picture";

@@ -14,8 +14,8 @@ test("a host-set alias hash is not posted back normalized; a changed route still
   g.window = { parent: { postMessage: (m: unknown, o: string) => sent.push([m, o]) } };
   g.location = { origin: "http://127.0.0.1:3096", hash: "" };
   noteRoute("");
-  noteHostHash("#/teams?team=x");            // the host set the alias; the router normalizes it to #/agents?team=x
-  postRoute("#/agents?team=x");
+  noteHostHash("#/teams?team=x");            // the host set the alias; the router normalizes it to #/home?team=x
+  postRoute("#/home?team=x");
   expect(sent).toEqual([]);
   postRoute("#/usage");                       // a real in-frame navigation still reaches the host
   expect(sent).toEqual([[{ type: "agentnet:route", hash: "#/usage" }, "http://127.0.0.1:3096"]]);

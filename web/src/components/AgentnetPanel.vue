@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The agent detail panel (Agents page). Desktop: the split's right pane, so the map or the cards make room for it
+// The agent detail panel (Home). Desktop: the split's right pane, so the map or the cards make room for it
 // (ChatDock.vue); in a window too narrow for that it floats over their right edge. Phone: a bottom sheet (the view
 // teleports it to <body>). Layout after Vercel's
 // deployment drawer and the GitHub Actions run sidebar (docs/research/agent-panel.md): header, a row of key numbers,
@@ -8,24 +8,37 @@
 import "../ui/system.css";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentTrail from "./AgentTrail.vue";
+import { startReason, startRows } from "../agentStartRows";
 import Globe from "../next/pagekit/Globe.vue";
 import { brk } from "../crewTree";
+import { can, modelInfoOf, modelText } from "../next/agents/agent";
 import TrailLine from "./TrailLine.vue";
 import Icon from "../ui/Icon.vue";
 import AgentnetJobs from "./AgentnetJobs.vue";
-import AgentnetControls from "./AgentnetControls.vue";
+import SchedulesTab from "./schedules/SchedulesTab.vue";
+import SchedulesBar from "./schedules/SchedulesBar.vue";
+import { agentIs, useSchedules } from "./schedules/useSchedules";
 import { director, reloadPlugins } from "../next/agents/actions";
 import AgentnetUsage from "./AgentnetUsage.vue";
 import AgentnetScore from "./AgentnetScore.vue";
+import LoadedTab from "./LoadedTab.vue";
+import BrowserTab from "./browser/BrowserTab.vue";
+import NeedSignIn from "./NeedSignIn.vue";
+import { needKey, tokenFocus } from "../needs";
 import { isBypass, modeText } from "../permissionMode";
 import { phrase } from "../trail";
+import { restWord } from "../cardline";
 import { short, trailView } from "../trailView";
 import { earlierJobs, openAsks, planCount, type PlanCount } from "../plan";
-import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, type AgentRow, type HookFire, type Job } from "../net";
+import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, fetchAgentScore, type AgentRow, type Estimate, type HookFire, type Job } from "../net";
+import JobGradeLine from "./JobGradeLine.vue";
+import JobGradeParts from "./JobGradeParts.vue";
+import { jobGradeOf, loadJobGrades } from "../jobGradesLoad";
 import { isDirectorName } from "../director";
 import { canStop, stopText, stopAgent as stopCall } from "../next/agents/despawn";
 import { api, toast } from "../ui/api";
 import StandingSwitch from "./StandingSwitch.vue";
+import { runsNow, startWord } from "../next/agents/agent";
 
 const props = defineProps<{ row: AgentRow | null; name: string; sheet: boolean; startTab?: "trail" }>();
 const emit = defineEmits<{ close: []; open: []; closeWin: []; chat: [] }>();
@@ -52,6 +65,14 @@ const oldestAsk = computed(() => (asks.value.length ? Math.min(...asks.value.map
 /** Jobs before the current one, newest first. Each opens to its steps, read only: the same rail, fed a still row. */
 const earlier = computed(() => { const x = r.value; return !x ? [] : earlierJobs(x).map((j) => ({ j, c: planCount(j), row: { ...x, jobs: [j], asks: [], tasks: [], life: "live" as const, state: "idle" as const, action: null, lastTool: null, bg: [] } })); });
 const openEarlier = ref(false), openJob = ref(0), seenJobs = ref(new Set<number>());
+// Grade, auto grade, points, estimate and actual of each closed job come from the score rows, not only from the JobGraded event (an auto grade has no event).
+const gen = computed(() => Number(/#(\d+)$/.exec(r.value?.id ?? "")?.[1] ?? 0) || undefined);
+const gradeRow = (id: number) => jobGradeOf(props.name, id, gen.value);
+const gradeKey = computed(() => earlier.value.map((e) => `${e.j.id}:${e.j.grade ?? ""}`).join(","));
+watch([() => props.name, gradeKey], () => { if (props.name) void loadJobGrades(props.name); }, { immediate: true });
+// The open job shows what it is expected to take; its numbers come from the score read.
+const estimate = ref<Estimate | null>(null);
+watch([() => props.name, () => job.value?.id, () => job.value?.closedAt], async ([n]) => { estimate.value = null; const s = n ? await fetchAgentScore(n) : null; if (n === props.name) estimate.value = s?.estimate ?? null; }, { immediate: true });
 const toggleJob = (id: number) => { seenJobs.value.add(id); openJob.value = openJob.value === id ? 0 : id; };
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const TH_C = 2 * Math.PI * 18;
@@ -66,9 +87,9 @@ const dot = computed(() => {
   return x.state;
 });
 const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", closed: "closed", failed: "failed", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
-const model = computed(() => r.value?.model?.replace(/^claude-/, "").replace(/-\d+(-\d+)*$/, "") ?? null);
+const model = computed(() => modelInfoOf(r.value?.model, r.value?.modelInfo)?.family ?? null);
 const modelChip = computed(() => (model.value ? model.value + (r.value?.effort ? " · " + r.value.effort : "") : null));
-const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? (r.value.asleepAt ? "asleep" : r.value.waitingOn ?? r.value.state) : r.value.life === "gone" ? "closed" : r.value.life) : ""));
+const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? (r.value.asleepAt ? restWord(r.value).toLowerCase() : r.value.waitingOn ?? r.value.state) : r.value.life === "gone" ? "closed" : r.value.life) : ""));
 const stateFor = computed(() => (r.value ? since(r.value.life === "live" ? r.value.stateSince : r.value.lifeSince) : null));
 const ctx = computed(() => ctxView(r.value));
 const ctxPct = computed(() => (ctx.value ? Math.min(100, Math.round(ctx.value.pct)) : 0));
@@ -91,7 +112,8 @@ const goalReview = computed(() => !!r.value?.goal && r.value.life === "live" && 
 const idRows = computed(() => {
   const x = r.value; if (!x) return [];
   const rows: [string, string | null, string?][] = [
-    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Brain", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", x.audit ?? null],
+    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Identity", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", x.audit ?? null],
+    ...startRows(x),
     ["Project", x.project?.split("/").filter(Boolean).pop() ?? null, x.project ?? undefined], ["Up since", x.spawnedAt ? `${new Date(x.spawnedAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${since(x.spawnedAt)})` : null],
     ["Session", x.session ? x.session.slice(0, 8) : null, x.session ?? undefined], ["PID", x.pid ? String(x.pid) : null],
   ];
@@ -110,6 +132,7 @@ const failed = computed(() => agentFires.value.filter((f) => !f.ok && !f.skipped
 const openId = ref(false), openHooks = ref(false);
 const teamName = computed(() => { const t = teams.list.find((x) => x.members.includes(props.name)); return t ? (t.name || t.id) : null; });
 const projectName = computed(() => r.value?.project?.split("/").filter(Boolean).pop() ?? null);
+const why = computed(() => (r.value ? startReason(r.value) : null));
 
 // ---- action bar (board page 03): Message, Open window, Interrupt, More; Stop asks inside the pane ----
 const menuOpen = ref(false), stopAsk = ref(false), acting = ref("");
@@ -128,8 +151,8 @@ async function stopAgent() {
 /** The chat is its own view now (owner 8362): Message and an ask open it. */
 const goMsg = () => { menuOpen.value = false; emit("chat"); };
 
-// Segmented tabs: Now | Trail | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
-const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "usage", label: "Usage" }] as const;
+// Segmented tabs: Now | Trail | Browser | Schedules | Loaded | Usage (the chat left the panel, owner 8362). Background jobs are a fixed collapsible panel under them, visible on both. Switching slides the body a few px and fades (transform + opacity only).
+const TABS = [{ id: "now", label: "Now" }, { id: "trail", label: "Trail" }, { id: "browser", label: "Browser" }, { id: "schedules", label: "Schedules" }, { id: "loaded", label: "Loaded" }, { id: "usage", label: "Usage" }] as const;
 type Tab = (typeof TABS)[number]["id"];
 const tab = ref<Tab>(props.startTab ?? "now"); // the team panel's Plans tab opens an agent on its Trail
 const tabIdx = computed(() => TABS.findIndex((t) => t.id === tab.value));
@@ -140,6 +163,10 @@ function tabKey(e: KeyboardEvent) {
   e.preventDefault(); const n = TABS[(tabIdx.value + d + TABS.length) % TABS.length].id; setTab(n);
   nextTick(() => el.value?.querySelector<HTMLElement>(`[data-tab="${n}"]`)?.focus());
 }
+// the footer asks one thing at a time: the schedule form or its delete question takes the place of "Stop agent"
+const sched = useSchedules(() => props.name, () => tab.value === "schedules", () => agentIs(r.value, net.connected));
+const schedBar = computed(() => tab.value === "schedules" && !!(sched.form || sched.ask));
+watch(schedBar, (on) => { if (on) { stopAsk.value = false; menuOpen.value = false; } });
 watch(() => props.name, () => { tab.value = "now"; menuOpen.value = false; stopAsk.value = false; openEarlier.value = false; openJob.value = 0; seenJobs.value.clear(); });
 
 // ---- phone: drag the sheet down by its header to close it ----
@@ -185,6 +212,9 @@ function showPlan() {
   }, 340);
 }
 watch(() => planFocus.n, showPlan);
+watch(() => tokenFocus.n, () => { if (tokenFocus.agent === props.name) setTab("now"); }); // a card's "Save token": the field is on the first tab
+/** A sign-in it needs from the owner. */
+const needs = computed(() => (gone.value && r.value?.life === "gone" ? [] : r.value?.needs ?? []));
 onMounted(showPlan);
 defineExpose({ el });
 </script>
@@ -203,19 +233,23 @@ defineExpose({ el });
       <div class="fold-r hdf"><div class="fold-in">
       <p v-if="r?.goal || r?.job || isRoot" class="goal-t">{{ r?.goal ?? r?.job ?? "Director of every agent · main session" }}</p>
       <TrailLine v-if="r && !isRoot" class="hdtl" :row="r" />
-      <p v-if="r?.boss" class="boss">Reports to <a :href="'#/agents?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template><template v-if="r.permissionMode"> · Permissions: <span :class="{ byp: isBypass(r.permissionMode) }">{{ modeText(r.permissionMode) }}</span></template></p>
+      <p v-if="r?.boss" class="boss">Reports to <a :href="'#/home?agent=' + encodeURIComponent(r.boss)">{{ r.boss }}</a><template v-if="projectName"> · {{ projectName }}</template><template v-if="r.permissionMode"> · Permissions: <span :class="{ byp: isBypass(r.permissionMode) }">{{ modeText(r.permissionMode) }}</span></template></p>
+      <p v-if="why" class="boss why">Why: {{ why }}</p>
       <StandingSwitch v-if="r?.standingSwitch && !gone" :on="!!r.standing" :agent="name" />
       </div></div>
       <div class="tabs" role="tablist" aria-label="Agent sections" @keydown="tabKey">
-        <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span></button>
+        <button v-for="t in TABS" :key="t.id" type="button" role="tab" :id="`ap-tab-${t.id}`" :data-tab="t.id" :aria-selected="tab === t.id" :aria-controls="`ap-pn-${t.id}`" :tabindex="tab === t.id ? 0 : -1" :class="{ on: tab === t.id }" @click="setTab(t.id)">{{ t.label }}<span v-if="t.id === 'trail' && tv?.count" class="tc ap-num">{{ tv.count }}</span><span v-if="t.id === 'schedules' && sched.count" class="tc ap-num">{{ sched.count }}</span></button>
       </div>
     </header>
 
     <div class="bd">
-     <Transition :name="'tab-' + slide" mode="out-in">
+     <Transition :name="'tab-' + slide">
       <div :id="`ap-pn-${tab}`" :key="tab" class="ap-pn" role="tabpanel" :aria-labelledby="`ap-tab-${tab}`">
-      <p v-if="!r" class="none">No live reading for {{ name }} yet.</p>
+      <SchedulesTab v-if="tab === 'schedules'" :s="sched" />
+      <BrowserTab v-else-if="tab === 'browser'" :key="name" :name="name" />
+      <p v-else-if="!r" class="none">No live reading for {{ name }} yet.</p>
       <template v-else-if="tab === 'now'">
+        <TransitionGroup name="need"><div v-for="n in needs" :key="needKey(n)" class="need"><NeedSignIn :agent="name" :live="r.life === 'live'" :runs="runsNow(r)" :need="n" focuses /></div></TransitionGroup>
         <!-- Now: the loudest block, GitHub Actions style -->
         <section :class="['now', { working: dot === 'working', blocked: !!rep?.blockedOn }]" aria-label="Now">
           <p v-if="rep?.blockedOn" class="blk"><Icon name="triangle-alert" :size="16" /><span>Blocked on {{ rep.blockedOn }}</span></p>
@@ -239,16 +273,16 @@ defineExpose({ el });
           <p class="lm">{{ r.lastMsg.dir === "out" ? "to" : "from" }} {{ r.lastMsg.peer }} · {{ r.lastMsg.kind }} · {{ ago(r.lastMsg.at) }}<template v-if="r.lastTool"><br /><span>{{ phrase(r.lastTool) }}</span> · {{ ago(r.lastTool.at) }}</template></p>
         </section>
         <AgentnetJobs mode="jobs" :name="name" :tasks="tasks" />
-        <AgentnetControls v-if="!isRoot && !gone" mode="schedules" :name="name" />
       </template>
       <section v-else-if="tab === 'trail'" class="sec" aria-label="Trail">
         <div class="th">
-          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : r.waitingOn || ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ r.model.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2") }}</span></span></div>
+          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : r.waitingOn || ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ modelText(r.model, r.modelInfo) }}</span></span></div>
           <div class="th-big"><span class="th-row"><b class="ap-num">{{ tv?.count || "–" }}</b><span v-if="plan?.added" :class="['plus', { grew: plan.grew }]" :title="`${plan.added} ${plan.added === 1 ? 'step' : 'steps'} added after the plan was set`">+{{ plan.added }}</span></span><span class="th-lbl">{{ plan ? "brief steps" : "steps" }}</span></div>
           <div :class="['th-ring', { hi: ctxPct >= 80 }]" role="img" :aria-label="`Context used ${ctx ? ctxPct : 0} percent`"><svg viewBox="0 0 44 44"><circle class="rt" cx="22" cy="22" r="18" /><circle v-if="ctx" class="rf" cx="22" cy="22" r="18" :stroke-dasharray="TH_C.toFixed(1)" :stroke-dashoffset="(TH_C * (1 - ctxPct / 100)).toFixed(1)" /></svg><span>{{ ctx ? ctxPct + "%" : "–" }}</span></div>
         </div>
         <h3 v-if="plan && job" class="trh"><span class="tl">Job {{ job.id }} · plan</span><span v-if="plan.grew" class="grew-c" title="The plan grew by more than half of the brief's steps">Scope grew</span><span class="sp" /><span class="ap-num">{{ job.closedAt != null ? "closed " + time(job.closedAt) : `opened ${time(job.openedAt)} by ${job.openedBy}` }}</span></h3>
         <h3 v-else-if="tasks.length" class="trh"><span class="tl">Trail</span><span class="sp" /><span class="ap-num">{{ thDone }} of {{ tasks.length }} done</span></h3>
+        <p v-if="plan && job && job.closedAt == null && estimate" class="ej-est"><JobGradeLine :row="null" :estimate="estimate" estimate-only /></p>
         <AgentTrail :row="r" @msg="goMsg" />
         <section v-if="asks.length" class="asks-b" aria-label="Open asks">
           <p class="asks-h"><span class="tl">Open asks</span><span class="ap-num">{{ asks.length }}</span></p>
@@ -261,13 +295,15 @@ defineExpose({ el });
             <div v-for="e in earlier" :key="e.j.id" class="job">
               <button type="button" class="job-h" :aria-expanded="openJob === e.j.id" :aria-controls="`ap-ej-${e.j.id}`" @click="toggleJob(e.j.id)">
                 <span class="jn">Job {{ e.j.id }}</span><span class="jg">{{ e.j.goal ?? e.j.brief ?? "No goal written" }}</span>
-                <span class="job-m"><span :class="['out', { bad: e.j.outcome !== 'done' }]">{{ cap(e.j.outcome ?? "open") }}</span><span v-if="!e.j.legacy">{{ e.c.done }}/{{ e.c.plan }}<template v-if="e.c.added"> +{{ e.c.added }}</template></span><span v-else>{{ e.j.steps.filter((x) => x.status === "done").length }}/{{ e.j.steps.length }}</span><span>{{ e.j.grade != null ? "grade " + e.j.grade : "not graded" }}</span><span v-if="e.j.closedAt != null">closed {{ time(e.j.closedAt) }}</span></span>
+                <span class="job-m"><span :class="['out', { bad: e.j.outcome !== 'done' }]">{{ cap(e.j.outcome ?? "open") }}</span><span v-if="!e.j.legacy">{{ e.c.done }}/{{ e.c.plan }}<template v-if="e.c.added"> +{{ e.c.added }}</template></span><span v-else>{{ e.j.steps.filter((x) => x.status === "done").length }}/{{ e.j.steps.length }}</span><span v-if="e.j.closedAt != null">closed {{ time(e.j.closedAt) }}</span></span>
+                <span class="job-g"><JobGradeLine :row="gradeRow(e.j.id)" :event-grade="e.j.grade ?? null" /></span>
               </button>
-              <div :id="`ap-ej-${e.j.id}`" class="fb" :class="{ 'is-open': openJob === e.j.id }" :inert="openJob !== e.j.id || undefined"><div><AgentTrail v-if="seenJobs.has(e.j.id)" :row="e.row" @msg="goMsg" /></div></div>
+              <div :id="`ap-ej-${e.j.id}`" class="fb" :class="{ 'is-open': openJob === e.j.id }" :inert="openJob !== e.j.id || undefined"><div><JobGradeParts v-if="gradeRow(e.j.id)?.parts" :row="gradeRow(e.j.id)" /><AgentTrail v-if="seenJobs.has(e.j.id)" :row="e.row" @msg="goMsg" /></div></div>
             </div>
           </div></div>
         </section>
       </section>
+      <LoadedTab v-else-if="tab === 'loaded'" :key="name" :name="name" />
       <template v-else-if="tab === 'usage'">
         <!-- key numbers, Vercel-style: one glance before any detail -->
         <div class="ap-hero">
@@ -303,7 +339,7 @@ defineExpose({ el });
         <AgentnetScore v-if="!isRoot" :only="name" class="ap-score" />
       <section v-if="r && idRows.length" class="sec fold">
         <button type="button" class="fh" :aria-expanded="openId" aria-controls="ap-id" @click="openId = !openId">
-          <span>Details</span><span class="ap-hint">{{ isRoot ? "session, pid" : "project, session, brain" }}</span><Icon name="chevron-down" :size="16" class="cv-i" />
+          <span>Details</span><span class="ap-hint">{{ isRoot ? "session, pid" : "project, session, identity" }}</span><Icon name="chevron-down" :size="16" class="cv-i" />
         </button>
         <div id="ap-id" class="fb" :class="{ 'is-open': openId }" :inert="!openId || undefined">
           <div><dl class="ap-kv"><template v-for="[k, v, full] in idRows" :key="k"><dt>{{ k }}</dt><dd :title="full ?? v" class="mono">{{ v }}</dd></template></dl></div>
@@ -328,8 +364,9 @@ defineExpose({ el });
      </Transition>
     </div>
 
-    <footer v-if="r" class="bar">
-      <div v-if="stopAsk" class="confirm" role="alertdialog" :aria-label="`Stop ${name}?`" @keydown.esc.stop="stopAsk = false">
+    <footer v-if="r || schedBar" class="bar">
+      <SchedulesBar v-if="schedBar" :s="sched" />
+      <div v-else-if="stopAsk && r" class="confirm" role="alertdialog" :aria-label="`Stop ${name}?`" @keydown.esc.stop="stopAsk = false">
         <p><b>Stop {{ name }}?</b> {{ stopText(r) }}</p>
         <div class="row"><button type="button" class="btn sm solid-danger" :disabled="!!acting" @click="stopAgent"><Icon name="square" :size="15" /> Stop agent</button><button type="button" class="btn sm ghost" :disabled="!!acting" @click="stopAsk = false">Cancel</button></div>
       </div>
@@ -337,18 +374,18 @@ defineExpose({ el });
         <button type="button" class="btn sm pri" @click="goMsg"><Icon name="send" :size="15" /> Message</button>
         <button type="button" class="btn sm" :disabled="!windows.available || !!windows.busy || gone" @click="emit('open')"><Icon name="app-window" :size="15" /> Open window</button>
         <span class="sp" />
-        <button v-if="canAct" type="button" class="btn sm ghost" :disabled="!!acting" title="End the current turn; the agent stays alive" @click="interrupt"><Icon name="circle-stop" :size="15" /> Interrupt</button>
+        <button v-if="canAct && can(r, 'interrupt')" type="button" class="btn sm ghost" :disabled="!!acting" title="End the current turn; the agent stays alive" @click="interrupt"><Icon name="circle-stop" :size="15" /> Interrupt</button>
         <button type="button" class="btn sm ghost ico" aria-label="More actions" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><Icon name="ellipsis" :size="18" /></button>
       </div>
       <div v-if="menuOpen && !stopAsk" class="menu" role="menu">
         <button type="button" role="menuitem" :disabled="!windows.available || !!windows.busy" @click="menuOpen = false; emit('closeWin')"><Icon name="x" :size="16" /> Close window</button>
-        <a v-if="teamName" role="menuitem" :href="'#/agents?team=' + encodeURIComponent(teams.list.find((x) => x.members.includes(name))?.id ?? '')" @click="menuOpen = false"><Icon name="users" :size="16" /> Open team</a>
+        <a v-if="teamName" role="menuitem" :href="'#/home?team=' + encodeURIComponent(teams.list.find((x) => x.members.includes(name))?.id ?? '')" @click="menuOpen = false"><Icon name="users" :size="16" /> Open team</a>
         <hr v-if="canAct" />
         <button v-if="canAct" type="button" role="menuitem" class="bad" @click="menuOpen = false; stopAsk = true"><Icon name="square" :size="16" /> Stop agent</button>
         <template v-if="r?.life === 'live'">
           <hr />
           <button type="button" role="menuitem" @click="menuOpen = false; reloadPlugins(r.name)"><Icon name="refresh-cw" :size="16" /> Reload plugins</button>
-          <button type="button" role="menuitem" class="bad" @click="menuOpen = false; director.askRestart = r.name"><Icon name="rotate-ccw" :size="16" /> {{ isRoot ? "Restart fresh…" : "Restart…" }}</button>
+          <button type="button" role="menuitem" class="bad" @click="menuOpen = false; director.askRestart = r.name"><Icon name="rotate-ccw" :size="16" /> {{ isRoot ? "Restart fresh…" : `${startWord(runsNow(r))}…` }}</button>
         </template>
       </div>
     </footer>
@@ -373,7 +410,7 @@ defineExpose({ el });
 .tc{font-weight:500;opacity:.75}
 .bar{flex:none;position:relative;padding:12px 16px;border-top:1px solid var(--line);background:var(--panel-2)}
 .bar .row{display:flex;align-items:center;gap:8px}.bar .sp{flex:1}
-.bar .btn.ico{padding-inline:8px}
+.ap .bar :deep(.btn){border-radius:10px}.bar .btn.ico{padding-inline:8px}
 .confirm{display:grid;gap:10px}.confirm p{margin:0;font-size:14px;line-height:1.45}
 .menu{position:absolute;right:16px;bottom:calc(100% - 4px);width:240px;display:grid;padding:6px;border-radius:16px;background:var(--glass);border:.75px solid var(--glass-b);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-sh);z-index:3}
 .menu > *{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:8px;font:500 14px var(--body);color:var(--ink);cursor:pointer}
@@ -421,6 +458,10 @@ defineExpose({ el });
 .now-h .ap-ph{margin-left:auto;font-family:var(--body);max-width:60%}
 .blk{display:flex;gap:7px;align-items:flex-start;margin:0;padding:8px 12px;border-radius:14px;background:var(--warn-bg);color:var(--warn);font:600 13.5px/1.35 var(--body);overflow-wrap:anywhere}
 .blk .icon{flex:none;margin-top:1px}
+/* a sign-in it needs: 14 - 1 border - 12 padding is under half, so the field and button take 7 */
+.need{--nb-r:7px;padding:12px;border:1px solid color-mix(in srgb,var(--lock) 45%,transparent);border-radius:14px;background:color-mix(in srgb,var(--lock) 10%,transparent)}
+.need-enter-active{transition:opacity .24s var(--ease),transform .24s cubic-bezier(.23,1,.32,1)}.need-leave-active{transition:opacity .16s var(--ease)}
+.need-enter-from{opacity:0;transform:translateY(-6px)}.need-leave-to{opacity:0}
 .doing{margin:0;font:600 15.5px/1.35 var(--body);overflow-wrap:anywhere;transition:opacity .2s var(--ease)}
 .doing.dim{opacity:.6}
 .rage{display:block;margin-top:2px;color:var(--muted);font:500 12px/1.3 var(--body)}
@@ -473,6 +514,8 @@ defineExpose({ el });
 .job-h .jn{font:600 11px/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .job-h .jg{overflow-wrap:anywhere}
 .job-m{grid-column:2;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font:500 12px/1.4 var(--mono);color:var(--muted)}
+.job-g{grid-column:2;min-width:0}
+.ej-est{margin:-4px 0 12px}
 .job-m .out{font-family:var(--body);font-weight:600;color:var(--ink)}
 .job-m .out.bad{color:var(--bad)}
 .job>.fb>div{padding-inline:12px}
@@ -515,8 +558,10 @@ defineExpose({ el });
 .tabs button{position:relative;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 10px;border:0;background:transparent;color:var(--muted);font:600 13px/1 var(--body);cursor:pointer;transition:color .2s var(--ease)}
 .tabs button{box-shadow:inset 0 -2px 0 transparent}.tabs button.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink)}
 .tabs button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
-.ap-pn{display:grid;gap:16px;min-width:0}
-.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .14s var(--ease),transform .14s cubic-bezier(.2,.8,.2,1)}
+.ap-pn{grid-area:1 / 1;align-self:start;display:grid;gap:16px;min-width:0}
+/* both tabs share one cell and cross-fade: the old one out before the new one comes in left an empty body between them */
+.tab-fwd-enter-active,.tab-back-enter-active{transition:opacity .16s var(--ease),transform .16s cubic-bezier(.2,.8,.2,1)}
+.tab-fwd-leave-active,.tab-back-leave-active{pointer-events:none;transition:opacity .09s var(--ease),transform .09s var(--ease)}
 .tab-fwd-enter-from,.tab-back-leave-to{opacity:0;transform:translateX(10px)}
 .tab-fwd-leave-to,.tab-back-enter-from{opacity:0;transform:translateX(-10px)}
 .ap-spin{animation:spin 1.1s linear infinite}
@@ -526,5 +571,5 @@ defineExpose({ el });
 
 .sheet .hd{padding-top:8px;touch-action:none;cursor:grab}
 .grab{justify-self:center;width:40px;height:5px;border-radius:3px;background:color-mix(in srgb,var(--ink) 28%,transparent)}
-@media (prefers-reduced-motion:reduce){.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .16s}.tab-fwd-enter-from,.tab-back-leave-to,.tab-fwd-leave-to,.tab-back-enter-from{transform:none}.ap-dot.s-working,.ap-spin{animation:none}.rf,.ap-bar i,.cv-i,.fb,.fb > div{transition:none}.ap.sheet,.fold-r{transition:none}}
+@media (prefers-reduced-motion:reduce){.need-enter-from{transform:none}.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .16s}.tab-fwd-enter-from,.tab-back-leave-to,.tab-fwd-leave-to,.tab-back-enter-from{transform:none}.ap-dot.s-working,.ap-spin{animation:none}.rf,.ap-bar i,.cv-i,.fb,.fb > div{transition:none}.ap.sheet,.fold-r{transition:none}}
 </style>

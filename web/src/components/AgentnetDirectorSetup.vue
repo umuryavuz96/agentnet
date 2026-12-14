@@ -62,7 +62,7 @@ const why = computed(() => {
   const i = info.value; if (!i) return "";
   if (!i.tools.tmux) return "tmux is not installed, so agentnet cannot start it for you. Copy the command instead.";
   if (!i.tools.claude) return "Claude Code is not installed yet. Install it, then copy the command.";
-  if (i.session && !t0.value) return "A director session is already running. Reset the director on the Agents page to start a new one.";
+  if (i.session && !t0.value) return "A director session is already running. Reset the director on Home to start a new one.";
   return "";
 });
 const pc = computed(() => info.value?.precheck);

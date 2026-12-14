@@ -140,10 +140,10 @@ const label = (i: number) => { const c = b.value.cols[i]!; return `${c.title}: $
 .bd{--bd-more0:color-mix(in srgb,var(--an-ink) 55%,transparent);--bd-more1:color-mix(in srgb,var(--an-ink) 40%,transparent);--bd-more2:color-mix(in srgb,var(--an-ink) 27%,transparent);
   --bd-lg0:color-mix(in srgb,var(--an-ink) 85%,transparent);--bd-lg1:color-mix(in srgb,var(--an-ink) 58%,transparent);--bd-lg2:color-mix(in srgb,var(--an-ink) 36%,transparent);
   padding:16px 18px 14px;position:relative}
-.opus{--h0:var(--an-model-opus0);--h1:var(--an-model-opus1);--h2:var(--an-model-opus2)}
-.fable{--h0:var(--an-model-fable0);--h1:var(--an-model-fable1);--h2:var(--an-model-fable2)}
-.sonnet{--h0:var(--an-model-sonnet0);--h1:var(--an-model-sonnet1);--h2:var(--an-model-sonnet2)}
-.haiku{--h0:var(--an-model-haiku0);--h1:var(--an-model-haiku1);--h2:var(--an-model-haiku2)}
+.m0{--h0:var(--an-model-s0-0);--h1:var(--an-model-s0-1);--h2:var(--an-model-s0-2)}
+.m1{--h0:var(--an-model-s1-0);--h1:var(--an-model-s1-1);--h2:var(--an-model-s1-2)}
+.m2{--h0:var(--an-model-s2-0);--h1:var(--an-model-s2-1);--h2:var(--an-model-s2-2)}
+.m3{--h0:var(--an-model-s3-0);--h1:var(--an-model-s3-1);--h2:var(--an-model-s3-2)}
 .more{--h0:var(--bd-more0);--h1:var(--bd-more1);--h2:var(--bd-more2)}
 .s0{background:var(--h0)}.s1{background:var(--h1)}.s2{background:var(--h2)}
 

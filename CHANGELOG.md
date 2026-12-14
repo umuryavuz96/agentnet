@@ -1,5 +1,68 @@
 # Changelog
 
+## Unreleased
+
+**Connections**
+
+- Sign in to a service once. All agents that may use it get it. One refresh serves every agent.
+- The Connections page is one hub for services and programs. Choose which agents may use each account.
+- Connect opens a discovery window with tabs, search and the maker's own icon for each service.
+- A service that takes an API key can be connected.
+- agentnet tells you at once when a sign-in cannot be refreshed.
+
+**Browser**
+
+- agentnet runs its own browser for agents. It starts, sleeps, wakes and quits by itself.
+- Watch an agent's tab live in its Browser tab. Take it over, hand it back, or stop the agent.
+- Agents can open any public https page in a context without cookies.
+- A sign-in shows the web page alone, in this page or in a window.
+
+**Agents and their setup**
+
+- Each agent type has a setup: its tools, memory, Claude Code settings and connections. Each agent starts in its own worktree and home.
+- The setup window shows what an agent really has, and where each item comes from.
+- Standing agents start, restart and wake from their own file. Adopt moves a standing agent to a file.
+- The Agents page is now Home, with an org chart of your agents. Brains is now Agents.
+- Tool sets: the browser set is on by default. A change reaches a running agent without a restart.
+- Agents can list, search and read past sessions.
+- Restart, stop and a crash keep the agent's conversation.
+
+**Teams, leads and projects**
+
+- Team packs: add a pack and the director finds the right team for a task. Each report goes to the next agent.
+- Works group goals by project and epic. Assign an epic to a lead, or move it to another lead.
+- A lead ends with its epic. The director gets a notice when an epic has nobody on it.
+- Each owner goal shows the sum of its job cost.
+
+**Schedules and events**
+
+- A Schedules tab in the agent panel. Write times in plain words. A wrong time says what is wrong.
+- Events: per-agent event rules, Plane webhooks and a GitHub poller, with an hourly limit.
+
+**Grades and proof**
+
+- A measured rubric grades each job. The job card and the Scores page show the grade and its parts.
+- Each agent has a proof setting. agentnet tells the agent at start and checks it at close.
+
+**Agent controls**
+
+- An agent's controls show only what its model can do. The model list comes from the runtime.
+
+**Director**
+
+- The director row shows Starting with the seconds while the director boots. Resume and Start fresh wait until it is up.
+
+**Providers**
+
+- A runtime seam sits between agentnet and the model provider, so a provider is one entry and not a code branch.
+- Agent controls and model labels in the UI come from what the runtime reports.
+- A new api agent type exists. It works only against a local stub in this release.
+
+**Fixes**
+
+- The public copy never gets a commit that holds a private name. Such a commit joins the next clean one.
+- Tests that failed only on a busy machine now wait for the state, not for a fixed time.
+
 ## 0.8.20
 
 - Maintenance release.

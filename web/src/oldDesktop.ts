@@ -1,6 +1,6 @@
 // The desktop app's menus on these screens (the #/next screens have their own side in next/desktop.ts): a menu sends an
 // event here, and the page reports what the menus show. Without a report the app keeps its page items off. A browser has
-// no bridge: nothing runs. The agent panel belongs to the Agents page, so "Show Inspector" stays off.
+// no bridge: nothing runs. The agent panel belongs to Home, so "Show Inspector" stays off.
 import { computed, onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { bridge, checkUpdates, menuKey, stop, stoppable, type MenuEvent, type MenuState } from "./next/desktop";
 import { rowOf } from "./next/chat/view";

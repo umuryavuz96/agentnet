@@ -1,6 +1,7 @@
 // `agentnet doctor` checks. Returns lines and prints nothing, so the update path can compare before and after.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ChannelView } from "../net/store";
 import { isAgentnetHealth } from "../core/healthIdentity";
 import { MIN_CLAUDE, RECOMMENDED_CLAUDE, olderThan } from "../core/claudeMin";
 
@@ -8,6 +9,17 @@ export interface DoctorLine { level: "ok" | "warn" | "FAIL"; check: string; hint
 
 export const formatDoctorLine = (l: DoctorLine): string =>
   l.level === "ok" ? `ok   ${l.check}${l.hint ? " " + l.hint : ""}` : `${l.level.padEnd(4)} ${l.check}: ${l.hint}`;
+
+/** One line for every agent with its own channel, from the rows of GET /agents. */
+export const channelLines = (agents: { name: string; channel?: ChannelView }[]): DoctorLine[] => agents.flatMap(({ name, channel: c }) => {
+  if (!c) return [];
+  const token = c.token ? "token present" : "no token in its folder", plugin = c.plugin ? `, plugin ${c.plugin}` : "";
+  const say = (level: DoctorLine["level"], text: string) => [{ level, check: level === "ok" ? `channel ${name} ${c.id}:` : `channel ${name} ${c.id}`, hint: `${text}, ${token}${plugin}` }];
+  if (c.state === "ok") return say(c.token ? "ok" : "warn", `poller ${c.poller}`);
+  if (c.state === "off") return say("ok", "does not run");
+  if (c.state === "unknown") return say("warn", "its server keeps no pid file, so the poller is not seen");
+  return say("FAIL", c.state === "held" ? `pid ${c.held_by} holds its folder, which is not the agent's own` : "no poller; agentnet types /mcp reconnect");
+});
 
 async function getJson(u: string, ms: number): Promise<any | null> {
   try { const r = await fetch(u, { signal: AbortSignal.timeout(ms) }); return r.ok ? await r.json() : null; } catch { return null; }

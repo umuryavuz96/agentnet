@@ -1,4 +1,4 @@
-// Step 7b: the server finishes an agent on its accepted done report, and an agent that checks results also on its failed report (docs/internal/one-folder/SPEC-step7b-despawn.md).
+// Step 7b: the server finishes an agent on its accepted done report (after a reachable wait for its boss, AGENT-1171), and an agent that checks results also on its failed report (docs/internal/one-folder/SPEC-step7b-despawn.md).
 // In the same request: a provisional auto grade with notes and the cost record, the handover file, cleanup of the agent's processes and
 // bg jobs (a keep-list is honoured, worktrees are only listed here; owned.ts removes them later), unfinished-work warnings, one message per dependent, despawn through
 // retireAgent, the onDespawn handlers and one AgentFinished event. Root reviews afterwards: the review bucket (auto grades not yet
@@ -15,12 +15,15 @@ import { runLater } from "../core/run";
 import { ownedRunning, stopJob } from "./bgjobs";
 import { jobsOf, openAsks, openJob, openSteps, type Ask, type Job } from "./jobs";
 import { checksResult } from "./leads";
+import { rubric } from "./rubric";
 import { ADMIN, byName, enqueueMessage, goodPid, inTree, resolveTo, retireAgent, type AgentRow } from "./routes";
-import { clearAutoGrade, reviewBucket, setAutoGrade, windowCost } from "./scores";
+import { clearAutoGrade, jobScoreRow, recomputeGoalsOf, recomputeRow, reviewBucket, setAutoGrade, storeActuals, storeRubric, verifyOf, windowCost } from "./scores";
+export { recomputeGoalsOf, recomputeRow, verifyOf };
 /** Step 8a: root's grade or confirm replaced an auto grade (fired from scores.ts); lines.ts re-runs keep/revert on it. */
 export { onRegrade, type Regrade } from "./scores";
 import { all, emit, flush, get } from "./store";
 import { clearPendingKill, markPendingKill } from "./sweep";
+import { workOf } from "./agentHome";
 import { gitLater, worktreesAfter } from "./owned";
 import { trailsDir } from "./trails";
 import { realTmux, underTest, type Tmux } from "./windows";
@@ -29,15 +32,9 @@ import { readSession } from "./tmuxBin";
 import { directorPid, homeSession } from "./paneOf";
 
 // ---------- the grade ----------
-export interface Signals { steps: number; verified: number; refusals: number; failedChecks: number; /** Failed checks left out: an `expected:` line of the same step names them. */ expected?: number }
-/** 1-5 from hard signals only: the share of closed steps with verified proof, refused step_done/report calls, failed checks in the evidence. */
-export function autoGrade(s: Signals): number {
-  const share = s.steps > 0 ? s.verified / s.steps : 0.5;
-  let g = share >= 0.9 ? 5 : share >= 0.7 ? 4 : share >= 0.5 ? 3 : share >= 0.25 ? 2 : 1;
-  g -= s.refusals >= 5 ? 2 : s.refusals >= 2 ? 1 : 0;
-  g -= Math.min(2, s.failedChecks);
-  return Math.max(1, Math.min(5, g));
-}
+export type { Signals } from "./rubric";
+import type { Signals } from "./rubric";
+export { gradeOfPoints, outcomePart, rubric, type RubricParts, type RubricSignals } from "./rubric";
 export const signalNote = (s: Signals) => `auto: ${s.verified}/${s.steps} steps verified, ${s.refusals} refusal${s.refusals === 1 ? "" : "s"}, ${s.failedChecks} failed check${s.failedChecks === 1 ? "" : "s"}${s.expected ? `, ${s.expected} expected` : ""}`;
 const failed = (v: string) => /\bFAIL(ED|URE)?\b/.test(v) || /\b[1-9]\d* fail/i.test(v); // same test as evidence.ts
 /** A failed check line is named by an `expected:` line of its step: one contains the other (case-insensitive). A short `expected:`
@@ -164,9 +161,10 @@ export function cleanup(a: AgentRow, seen: Seen, d: Procs, serverPid: number): {
 /** Unfinished work, never blocking: one line per dirty repo in the project (the project itself, or the repos one level down), and open steps. */
 async function warningsOf(a: AgentRow, job: Job | null, git: typeof realGit): Promise<string[]> {
   const out: string[] = [];
-  if (a.project && existsSync(a.project)) {
-    const repos = await git(["rev-parse", "--show-toplevel"], a.project) != null ? [a.project]
-      : (() => { try { return readdirSync(a.project!).map((n) => join(a.project!, n)).filter((p) => existsSync(join(p, ".git"))); } catch { return []; } })();
+  const at = workOf(a) ?? a.project;
+  if (at && existsSync(at)) {
+    const repos = await git(["rev-parse", "--show-toplevel"], at) != null ? [at]
+      : (() => { try { return readdirSync(at).map((n) => join(at, n)).filter((p) => existsSync(join(p, ".git"))); } catch { return []; } })();
     for (const r of repos) { const n = (await git(["status", "--porcelain"], r) ?? "").split("\n").filter(Boolean).length; if (n) out.push(`${r}: ${n} uncommitted file${n > 1 ? "s" : ""}`); }
   }
   const open = job ? openSteps(job) : [];
@@ -265,7 +263,7 @@ async function runHandlers(p: FinishPayload) {
 }
 
 // ---------- finish ----------
-export interface Finished { grade: number; provisional: true; stopped: Stopped[]; kept: Kept[]; left: string[]; warnings: string[]; handover: string; told: string[] }
+export interface Finished { grade: number; provisional: boolean; stopped: Stopped[]; kept: Kept[]; left: string[]; warnings: string[]; handover: string; told: string[] }
 export const finishDeps: { procs: Procs; git: typeof realGit; serverPid: number } = { procs: realProcs(), git: realGit, serverPid: process.pid };
 /** A standing agent is never auto-finished. */
 export const isStanding = (a: Pick<AgentRow, "standing">) => Number(a.standing ?? 0) === 1;
@@ -275,23 +273,27 @@ export const isStanding = (a: Pick<AgentRow, "standing">) => Number(a.standing ?
 export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, d = finishDeps, now = Date.now()): Promise<Finished | null> {
   const s = get(a.id), job = s ? jobsOf(s).filter((j) => j.closedAt != null).sort((x, y) => x.closedAt! - y.closedAt!).at(-1) ?? null : null; // the job closed last, not the newest id
   if (!s || !job) throw new Error(`${a.name} has no closed job to finish`);
-  const sig = signalsOf(a.id, job, checksResult(a)), grade = autoGrade(sig);
+  const checker = checksResult(a), sig = signalsOf(a.id, job, checker);
+  let grade = 1;
   let graded = false;
   try {
     const [seen, warnings, left] = await Promise.all([look(a, d.procs), warningsOf(a, job, d.git), worktreesAfter(a.project, a.spawned_at, d.git)]);
     const after = get(a.id);
     if (byName(a.name)?.id !== a.id || (after && openJob(after))) { logEvent("info", "auto-finish skipped: the agent changed during the read", { agent: a.name }); return null; }
-    const c = windowCost(a.id, a.spawned_at, now);
-    graded = setAutoGrade(a.id, job.id, { grade, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "", tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd,
-      wallMs: now - a.spawned_at, model: s.model ?? a.model, effort: s.effort ?? a.effort }, now);
+    const from = job.id === 1 ? a.spawned_at : job.openedAt, c = windowCost(a.id, from, now), had = jobScoreRow(a.id, job.id), real = had?.grade != null && had.provisional === 0 ? had.grade : null; // the boss graded it in the reachable wait: that grade stays
+    const est = had?.est_cost_usd ?? null, r = rubric({ ...sig, outcome: job.outcome ?? "done", verifier: checker, ...verifyOf(a.id, job.id), costRatio: est && est > 0 && c.costUsd != null ? c.costUsd / est : null, rework: !!had?.rework });
+    grade = r.grade;
+    storeActuals(a.id, job.id, { tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd, wallMs: now - from, model: s.model ?? a.model, effort: s.effort ?? a.effort }); // measured, whoever grades
+    if (real == null) graded = setAutoGrade(a.id, job.id, { grade, points: r.points, parts: r.parts, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "" }, now);
+    else storeRubric(a.id, job.id, r); // the boss's grade stays; the machine value sits beside it
     if (left.length) warnings.push(`worktrees left in place: ${left.join(", ")}`);
     const handover = writeHandover(a, ctx.report, ctx.gotchas, warnings);
     const { stopped, kept } = cleanup(a, seen, d.procs, d.serverPid);
     const told = tellDependents(a, job, ctx.report, ctx.asksAtReport);
     retireAgent(a, "despawn", now, () => { /* cleanup() above stopped the processes and ends the session */ });
-    const finished: Finished = { grade, provisional: true, stopped, kept, left, warnings, handover, told };
-    await runHandlers({ agent: a.name, gen: a.gen, job: job.id, grade, provisional: true, finished });
-    emit({ agent: a.id, type: "AgentFinished", data: { agent: a.name, gen: a.gen, job: job.id, grade, ts: now }, source: "service", ts: now, dedup: `finished:${a.id}:${job.id}` }); flush();
+    const g = real ?? grade, finished: Finished = { grade: g, provisional: real == null, stopped, kept, left, warnings, handover, told };
+    await runHandlers({ agent: a.name, gen: a.gen, job: job.id, grade: g, provisional: real == null, finished });
+    emit({ agent: a.id, type: "AgentFinished", data: { agent: a.name, gen: a.gen, job: job.id, grade: g, ts: now }, source: "service", ts: now, dedup: `finished:${a.id}:${job.id}` }); flush();
     return finished;
   } catch (e) {
     if (graded) clearAutoGrade(a.id, job.id);
@@ -301,6 +303,47 @@ export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: 
     flush();
     throw e;
   }
+}
+
+// ---------- reachable after done (AGENT-1171) ----------
+/** Minutes a finished agent stays reachable for its boss after its done report: `reachable_min` in config/despawn.json, 0-1440, default 10. 0 = finish at once. */
+export function reachableMin(): number {
+  try { const v = (JSON.parse(readFileSync(join(dir("config"), "despawn.json"), "utf8")) as { reachable_min?: unknown }).reachable_min; if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1440) return v; } catch { /* default */ }
+  return 10;
+}
+/** One agent that reported done and waits for its grade. The report context is kept for the finish. */
+export interface Waiting { id: string; name: string; job: number; at: number; until: number; report: string; gotchas?: unknown; asksAtReport: Ask[] }
+const waitFile = () => join(dir("data"), "reachable.json");
+let waiting: Waiting[] | null = null; // cache of the file; the file makes the list survive a restart
+const readWaiting = (): Waiting[] => { if (waiting) return waiting; try { const v = JSON.parse(readFileSync(waitFile(), "utf8")); waiting = Array.isArray(v) ? v : []; } catch { waiting = []; } return waiting; };
+const writeWaiting = (l: Waiting[]) => { waiting = l; mkdirSync(dir("data"), { recursive: true }); writeFileSync(waitFile(), JSON.stringify(l)); };
+export const _resetReachable = () => { writeWaiting([]); };
+export const _forgetReachableCache = () => { waiting = null; };
+/** The agents in the wait, oldest first. */
+export const reachableList = (): Waiting[] => [...readWaiting()];
+/** Put an agent whose done report was accepted on the wait list. Returns the time it finishes unless its boss grades it first. */
+export function holdFinish(a: AgentRow, job: number, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, now = Date.now()): number {
+  const until = now + reachableMin() * 60_000;
+  writeWaiting([...readWaiting().filter((w) => w.id !== a.id), { id: a.id, name: a.name, job, at: now, until, report: ctx.report, gotchas: ctx.gotchas, asksAtReport: ctx.asksAtReport }]);
+  return until;
+}
+const take = (pick: (w: Waiting) => boolean): Waiting[] => { const l = readWaiting(), out = l.filter(pick); if (out.length) writeWaiting(l.filter((w) => !pick(w))); return out; };
+async function finishWaiting(w: Waiting): Promise<Finished | null> {
+  const a = byName(w.name);
+  if (!a || a.id !== w.id) return null; // retired meanwhile (despawn)
+  try { return await finishAgent(a, { report: w.report, gotchas: w.gotchas, asksAtReport: w.asksAtReport }); } catch { return null; /* finishAgent told root */ }
+}
+/** A grade of the waiting job (by the boss or root) finishes the agent at once. */
+export async function finishOnGrade(agentId: string, job: number): Promise<Finished | null> {
+  const [w] = take((x) => x.id === agentId && x.job === job);
+  return w ? finishWaiting(w) : null;
+}
+/** One sweep: drop entries whose agent is gone or has a new open job (a new job keeps it), finish those whose time passed. Returns the finished names. */
+export async function reachableTick(now = Date.now()): Promise<string[]> {
+  take((w) => { const a = byName(w.name), s = a && a.id === w.id ? get(a.id) : undefined; return !s || !!openJob(s); });
+  const done: string[] = [];
+  for (const w of take((x) => x.until <= now)) if (await finishWaiting(w)) done.push(w.name);
+  return done;
 }
 
 // ---------- review bucket ----------
@@ -326,4 +369,7 @@ export function reviewTick(now = Date.now()): boolean {
   return true;
 }
 let reviewTimer: ReturnType<typeof setInterval> | null = null;
-export function startReviewTimer() { if (!reviewTimer) { reviewTimer = setInterval(() => { try { held("tick review", () => reviewTick()); } catch (e) { logEvent("warn", "review tick failed", { error: String(e) }); } }, 60_000); reviewTimer.unref?.(); } }
+export function startReviewTimer() { if (!reviewTimer) { reviewTimer = setInterval(() => {
+  try { held("tick review", () => reviewTick()); } catch (e) { logEvent("warn", "review tick failed", { error: String(e) }); }
+  reachableTick().catch((e) => logEvent("warn", "reachable sweep failed", { error: String(e) })); // the finished agents whose reachable_min passed
+}, 60_000); reviewTimer.unref?.(); } }

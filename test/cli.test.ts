@@ -186,12 +186,12 @@ describe("despawn / status", () => {
   test("status lists agents", async () => {
     const f = fake({
       "GET /v1/health": () => json({ name: "agentnet", version: PKG.version, api: 1, minClientApi: 1, features: [] }),
-      "GET /api/v1/agentnet/agents": () => json({ agents: [{ name: "a-1", life: "live", state: "working", doing: "x" }] }),
+      "GET /api/v1/agentnet/agents": () => json({ agents: [{ name: "a-1", life: "live", state: "working", doing: "x" }, { name: "a-2", life: "live", state: "idle", asleepAt: 1, desired: "running" }, { name: "a-3", life: "live", state: "idle", asleepAt: 1, desired: "stopped" }] }),
     });
     const r = await cli(["status"], { AGENTNET_URL: `${f.url}/api/v1/agentnet` });
     expect(r.code).toBe(0);
     expect(r.out).toContain(`agentnet ${PKG.version} api 1 at http://127.0.0.1:`);
-    expect(r.out).toMatch(/^a-1  live  working/m);
+    expect(r.out).toMatch(/^a-1  live  working/m); expect(r.out).toMatch(/^a-2  live  asleep/m); expect(r.out).toMatch(/^a-3  live  stopped/m);
     expect((await cli(["status"], { AGENTNET_URL: "http://127.0.0.1:9/api/v1/agentnet" })).code).toBe(1);
   });
 });

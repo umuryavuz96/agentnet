@@ -5,7 +5,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Popover from "../ui/Popover.vue";
 import Icon from "../../ui/Icon.vue";
-import { ctxView } from "../../ctx";
+import { ctxLabel, ctxView } from "../../ctx";
 import { band, blockPad, blockText, countText, fmtTokens, lerpNums, pctText, popoverModel } from "./ctxMap";
 import type { ChatData } from "./useChat";
 
@@ -26,7 +26,7 @@ const tip = computed(() => {
   const left = b.x + b.w + 8 <= MAP_W - TIP_W ? b.x + b.w + 8 : b.x - 8 - TIP_W >= 0 ? b.x - 8 - TIP_W : Math.max(0, Math.min(b.x, MAP_W - TIP_W));
   return { b, left, top: Math.max(0, Math.min(b.y, MAP_H - TIP_H)), ofUsed: b.kind === "free" ? null : (b.tokens / Math.max(1, v.tokens)) * 100, ofWindow: (b.tokens / Math.max(1, v.window)) * 100 };
 });
-const label = computed(() => (view.value ? `Context ${Math.round(view.value.pct)}% of ${fmtTokens(view.value.window)}` : "Context not measured yet"));
+const label = computed(() => ctxLabel(view.value));
 // Motion (AGENT-1000). Figures count from what they show to the new value; they start at 0 on each open.
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const targets = computed(() => {

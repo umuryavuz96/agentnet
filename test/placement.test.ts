@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOOP, fetchAsRoot } from "./helpers";
@@ -90,4 +90,19 @@ test("a team with a lead is never auto-joined by project", async () => {
   (await import("../src/net/teams")).createTeam({ id: "led-team", name: "led-team", project: "/tmp/proj-led", lead: "architect-9", members: ["architect-9"] } as any);
   const p = await plan({ job: "make a logo", role: "designer", project: "/tmp/proj-led", boss: "root" });
   expect(p.team).toBeNull(); expect(p.boss).toBe("root"); // no auto team, and the led team is not joined by project
+});
+
+test("plan_spawn shows the team that fits, and nothing else in the plan changes", async () => {
+  const { checkPack, packsDir } = await import("../src/packs/load"), example = join(import.meta.dir, "../examples/packs/web-feature"), at = join(packsDir(), "web-feature");
+  const JOB = { job: "Add a settings page to the web app", project: "/tmp/none" }, line = /^team web-feature fits \("page", "web"\): agentnet team run web-feature "<task>"/;
+  const bare = await plan(JOB); expect(bare.pack).toBeNull(); expect(bare.reasons.join("\n")).not.toContain("agentnet team run");
+  try {
+    mkdirSync(packsDir(), { recursive: true }); cpSync(example, at, { recursive: true }); const c = checkPack(at); if (!c.ok) throw new Error("bad example");
+    writeFileSync(`${at}.json`, JSON.stringify({ name: "web-feature", version: "1.0.0", source: example, commit: null, digest: c.pack.digest, hooks_ok: false, accepted_at: 1 }));
+    const p = await plan(JOB); expect(p.pack).toMatchObject({ pack: "web-feature", flow: "build", why: '"page", "web"' }); expect(p.reasons.filter((r: string) => line.test(r))).toHaveLength(1);
+    expect({ ...p, pack: null, reasons: p.reasons.filter((r: string) => !line.test(r)) }).toEqual(bare);
+    const none = await plan({ ...JOB, job: "Move the database to a new server" }); expect(none.pack).toBeNull(); expect(none.reasons.join("\n")).not.toContain("agentnet team run");
+    const { planSpawn } = await import("../src/net/placement");
+    for (const more of [{ brain: "web-feature/builder" }, { lead: true, product: "/tmp/none" }, { copyOf: "x" }]) expect((await planSpawn({ ...JOB, ...more })).pack).toBeNull();
+  } finally { rmSync(packsDir(), { recursive: true, force: true }); }
 });

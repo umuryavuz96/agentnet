@@ -53,7 +53,8 @@ export interface Shown {
 export function shown(row: BgRow, j: ShellJob | undefined): Shown {
   const state: ShellState = j?.state ?? (row.lost ? "stopped" : row.state);
   const end = j ? j.endedAt : row.endedAt, exit = j?.exit ?? null;
-  const ranMs = end != null && (state === "done" || state === "failed" || state === "killed") ? Math.max(0, end - row.startedAt) : null;
+  // a row first heard of at its end (the start was lost with a stopped call) has no known time: no "0 ms"
+  const ranMs = end != null && end > row.startedAt && (state === "done" || state === "failed" || state === "killed") ? end - row.startedAt : null;
   const of = (word: string, tone: Shown["tone"]): Shown => ({ state, word, tone, ticking: state === "running", ranMs });
   switch (state) {
     case "running": return of("", "run");

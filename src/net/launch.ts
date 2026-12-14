@@ -2,10 +2,11 @@
 // Memory only. A claude that waits at a dialog (trust folder, approve MCP server, login) inside the hidden tmux session never
 // says hello; without this the page waits forever with no reason. connected = a root hello that arrived after startedAt.
 import { realpathSync } from "node:fs";
-import { chooseOption } from "./paneDialog";
+import { chooseOption, developmentAsk } from "./paneDialog";
 import { all } from "./store";
 import { isDirector, isScan } from "./roles";
 import { deathOf, hasSession as tmuxHas, realTmux, type Tmux } from "./windows";
+import { press, screen, sessionTarget } from "../runtime/terminal";
 
 export type LaunchState = "idle" | "starting" | "waiting" | "connected" | "failed";
 export type LaunchStage = "session" | "claude" | "trust" | "hello";
@@ -27,6 +28,12 @@ export function markLaunch(session: string, now = Date.now(), failed?: string, t
   watcher.unref?.();
 }
 export const clearLaunch = (): void => { cur = null; clearInterval(watcher); };
+/** A start is in progress: the director boots, has not said hello, and the deadline has not passed. A start that waits for the owner at a dialog is not busy: Retry stays possible. */
+export function launchBusy(d: LaunchDeps = real): boolean {
+  if (!cur || cur.failed || d.now() > cur.deadlineAt) return false;
+  const v = launchView(d);
+  return v.state === "starting" || (v.state === "waiting" && v.stage === "hello");
+}
 /** The one line the director says to the owner after a start that trusted the folder they picked in setup. Given once per start, only for a fresh one. */
 let trustTold = 0;
 export function takeTrustNote(now = Date.now()): string | null {
@@ -36,7 +43,7 @@ export function takeTrustNote(now = Date.now()): string | null {
   return `agentnet trusted the folder ${dir}, which the owner picked in setup, so Claude Code did not ask. Say this to the owner in one line in your first reply.`;
 }
 
-export interface PaneRead { stage: LaunchStage; error?: string; fatal?: boolean; /** a screen agentnet answers by itself (Enter) */ auto?: "theme" | "continue" }
+export interface PaneRead { stage: LaunchStage; error?: string; fatal?: boolean; /** a screen agentnet answers by itself (Enter) */ auto?: "theme" | "continue" | "development" }
 /** The join script prints "agentnet: not joined (reason)" into the pane; a narrow pane wraps it, so the lines are glued back. */
 const notJoined = (text: string): string | null => {
   const i = text.indexOf("agentnet: not joined"); if (i < 0) return null;
@@ -59,6 +66,7 @@ export function readPane(text: string, _session?: string): PaneRead {
   if (/Credit balance is too low|Credit balance too low/i.test(text)) return { stage: "claude", fatal: true, error: "Claude Code says the credit balance is too low." };
   const nj = notJoined(text);
   if (nj !== null) return { stage: "claude", fatal: true, error: joinProblem(nj) };
+  if (developmentAsk(text)) return { stage: "claude", auto: "development" }; // the channel is in the launcher or setup agentnet started: the owner chose it, the cursor is on "I am using this for local development"
   if (/Quick safety check|Do you trust the files|trust this folder/i.test(text)) return { stage: "trust", error: "Claude Code asks whether you trust this folder." };
   if (/MCP servers? found in this project|Use this MCP server/i.test(text)) return { stage: "trust", error: "Claude Code asks you to approve an MCP server of this project." };
   if (/custom API key|Detected a custom/i.test(text)) return { stage: "trust", error: "Claude Code asks about an API key in the environment." };
@@ -123,7 +131,7 @@ export const PANE_KEYS: Record<string, string[]> = { enter: ["Enter"], "down-ent
 const paneDialog = (): Dialog => ({ kind: "pane", title: "Claude Code shows a screen agentnet does not know. Read it below and choose a key.", options: [{ id: "enter", label: "Press Enter", selected: false }, { id: "down-enter", label: "Move down one, then Enter", selected: false }, { id: "esc", label: "Press Esc", selected: false }] });
 
 export interface AnswerDeps { capture: (s: string) => string; keys: (s: string, keys: string[]) => void; pause: () => void }
-const realAnswer: AnswerDeps = { capture: (s) => capturePane(s), keys: (s, k) => { realTmux.run(["send-keys", "-t", `=${s}:`, ...k]); }, pause: () => Bun.sleepSync(200) };
+const realAnswer: AnswerDeps = { capture: (s) => capturePane(s), keys: (s, k) => { press(sessionTarget(s), k); }, pause: () => Bun.sleepSync(200) };
 /** Answer the dialog the pane shows right now with option `id`: move the cursor, check on screen that it sits on that option, then Enter. Never sends a key when the pane shows no known dialog or no such option. */
 export function answerDialog(id: string, d: AnswerDeps = realAnswer): { ok: true; kind: Dialog["kind"] } | { ok: false; reason: string } {
   if (!cur) return { ok: false, reason: "no director start in progress" };
@@ -175,7 +183,7 @@ function trustFolder(text: string): string | null {
 const real_ = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
 /** One watcher step: answer what is safe to answer without a person. Returns what it did. Theme and "press Enter" screens take Enter (the default is already chosen);
  *  the trust question is answered Yes only for a folder agentnet itself picked for this start. Everything else is left for the page. */
-export function autoAnswer(d: AnswerDeps = realAnswer): "theme" | "continue" | "trust" | null {
+export function autoAnswer(d: AnswerDeps = realAnswer): "theme" | "continue" | "development" | "trust" | null {
   if (!cur) return null;
   const text = d.capture(cur.session), p = readPane(text);
   if (p.auto) { if (cur.auto >= 20) return null; cur.auto++; d.keys(cur.session, ["Enter"]); return p.auto; }
@@ -202,7 +210,7 @@ const realPluginLoaded = (s: string, t: Tmux = realTmux): boolean | null => {
   const ps = Bun.spawnSync(["ps", "-ax", "-o", "pid=,ppid=,args="]);
   return ps.exitCode === 0 ? pluginInPs(new TextDecoder().decode(ps.stdout), pid) : null;
 };
-const capturePane = (s: string, t: Tmux = realTmux): string => { const r = t.run(["capture-pane", "-p", "-t", `=${s}:`]); return r.code === 0 ? r.out : ""; };
+const capturePane = (s: string): string => screen(sessionTarget(s)) ?? "";
 /** Latest connectedAt of a live director or of the setup scan. */
 const rootHelloAt = (): number | null => { const r = all().filter((a) => (isDirector(a) || isScan(a)) && a.life === "live").map((a) => a.connectedAt ?? 0); return r.length ? Math.max(...r) : null; };
 const rootRan = (since: number): boolean => all().some((a) => (isDirector(a) || isScan(a)) && (a.connectedAt ?? 0) >= since);
@@ -236,7 +244,7 @@ export function launchView(d: LaunchDeps = real): Launch {
   const unknown = p.stage === "claude" && !p.auto && text.trim() && age > UNKNOWN_AFTER_MS; // not blank, not a known screen, and it has stayed: show it
   const dialog = parseDialog(text) ?? (unknown ? paneDialog() : null);
   if (d.now() > deadlineAt) {
-    const why = p.stage === "trust" ? p.error! : p.stage === "hello" ? `The director started but did not say hello within ${LAUNCH_TIMEOUT_MS / 1000} s. The screen is shown below.` : `Claude Code did not start within ${LAUNCH_TIMEOUT_MS / 1000} s. The screen is shown below.`;
+    const why = p.stage === "trust" ? p.error! : p.stage === "hello" ? `The director started but did not say hello within ${LAUNCH_TIMEOUT_MS / 1000} s.` : `Claude Code did not start within ${LAUNCH_TIMEOUT_MS / 1000} s.`;
     return { ...base, state: "failed", stage: p.stage, error: why, dialog, pane: tail(text) };
   }
   if (p.stage === "hello") {

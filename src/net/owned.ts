@@ -5,11 +5,12 @@
 // than 7 days is listed once to root and never removed; a scratchpad is removed 3 days after its agent is gone. Nothing is removed
 // while a process holds a file in it. Every git call, file listing and delete goes through `OwnedDeps`, so tests never touch real ones.
 import { held } from "../core/slowLog";
-import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { db, schema } from "../core/db";
 import { runLater } from "../core/run";
 import { logEvent } from "../core/logger";
+import { isWorktree, unsaved } from "./agentHome";
 import { ownsRow } from "./owns";
 
 schema(`CREATE TABLE IF NOT EXISTS owned (
@@ -66,15 +67,20 @@ const insert = (r: Omit<OwnedRow, "id" | "removed_at" | "listed_at" | "note">) =
     ON CONFLICT(kind, path) DO UPDATE SET agent_id = excluded.agent_id, agent = excluded.agent, repo = excluded.repo, branch = excluded.branch, gone_at = excluded.gone_at, removed_at = NULL, listed_at = NULL`,
     [r.agent_id, r.agent, r.kind, r.path, r.repo, r.branch, r.recorded_at, r.gone_at]);
 
+/** A started agent has this folder: the row of an earlier agent of its name must not remove it. */
+export const inUse = (path: string) => { db().run("UPDATE owned SET removed_at = ?, note = 'in use again' WHERE path = ? AND removed_at IS NULL", [Date.now(), path]); };
+
 /** Record what a retiring agent leaves on disk. Called once from retireAgent; never throws. Returns the rows recorded. */
-export function recordOwned(a: { id: string; name: string; project: string | null }, session: string | null, git: Git = gitRun, now = Date.now()): { kind: OwnedKind; path: string }[] {
+export function recordOwned(a: { id: string; name: string; project: string | null; env_def?: string | null }, session: string | null, git: Git = gitRun, now = Date.now()): { kind: OwnedKind; path: string }[] {
   const out: { kind: OwnedKind; path: string }[] = [];
   try {
     // Only the worktree the agent was spawned in: one made later by someone may belong to another live agent of the same repo.
+    const e = JSON.parse(a.env_def ?? "{}") as { work?: string; from?: string }, cwd = e.work ?? a.project;
+    if (e.work && e.work !== e.from) { const kind = "home"; insert({ agent_id: a.id, agent: a.name, kind, path: e.work, repo: e.from ?? null, branch: null, recorded_at: now, gone_at: now }); out.push({ kind, path: e.work }); }
     const w = a.project && existsSync(a.project) ? linkedWorktree(a.project, git) : null;
     if (w) { const path = real(a.project!); insert({ agent_id: a.id, agent: a.name, kind: "worktree", path, repo: w.repo, branch: w.branch, recorded_at: now, gone_at: now }); out.push({ kind: "worktree", path }); }
-    if (a.project && session) {
-      const s = scratchDirOf(a.project, session);
+    if (cwd && session) {
+      const s = scratchDirOf(cwd, session);
       if (existsSync(s)) { insert({ agent_id: a.id, agent: a.name, kind: "scratch", path: s, repo: null, branch: null, recorded_at: now, gone_at: now }); out.push({ kind: "scratch", path: s }); }
     }
   } catch (e) { logEvent("warn", "owned: record failed", { agent: a.name, error: String(e) }); }
@@ -99,6 +105,14 @@ export const OWNED_KINDS = {
       return { remove: true };
     },
     remove(r, d) { if (d.git(["worktree", "remove", "--force", r.path], r.repo!) == null) throw new Error("git worktree remove failed"); },
+  },
+  home: { // the folder an agent with a setup of its own started in (agentHome.ts): a worktree, whose branch stays, or a plain folder
+    decide(r, _d, now) {
+      if (!existsSync(r.path)) return { gone: true };
+      const left = (isWorktree(r.path) ? unsaved(r.path) : readdirSync(r.path)).join(", "); if (!left) return { remove: true };
+      return now - r.gone_at > LIST_UNMERGED_AFTER_MS ? { list: left } : { keep: left };
+    },
+    remove(r, d) { if (!isWorktree(r.path)) d.rm(r.path); else if (d.git(["worktree", "remove", r.path], r.repo!) == null) throw new Error("git worktree remove failed"); },
   },
   scratch: {
     decide(r, d, now) {

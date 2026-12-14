@@ -1,14 +1,13 @@
 /* Colour and type tokens plus the base rules the copied components rely on (from Server OS style.css). */
 :root{
   --bg:#0d0d0f; --panel:#151517; --panel-2:#111113; --line:#26262a; --ink:#f2f2f3; --muted:#9a9aa1;
-  --on:#2fd38a; --on-bg:rgba(47,211,138,.12); --off:#83838b; --warn:#ffb21e; --warn-bg:rgba(255,178,30,.12); --bad:#ff3b45; --bad-bg:rgba(255,59,69,.12);
+  --on:#2fd38a; --on-bg:rgba(47,211,138,.12); --off:#83838b; --warn:#ffb21e; --warn-bg:rgba(255,178,30,.12); --bad:#ff3b45; --bad-bg:rgba(255,59,69,.12); --bad-fill:#d3222d;
   --accent:#f2f2f3; --sel:#5aa9ff; --red:#e00018; --red-hi:#ff2b3d; --chrome:#c9ccd1; --track:#1f1f23; --lock:#b9b3ff;
   --ease:cubic-bezier(.25,.1,.25,1); --spring:cubic-bezier(.3,1.25,.5,1);
   --display:"Barlow Condensed","Segoe UI",sans-serif; --body:"Figtree",-apple-system,"Segoe UI",sans-serif; --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
   --bar-h:52px;
   /* pending = waiting for the owner (amber), readable on both themes */
   --pend:#ffb21e; --pend-bg:rgba(255,178,30,.14); --pend-ink:#ffcf6b;
-  --floor:#232326; --wall:#1f1f24; /* 3D map only */
   /* agent trail (map board 10-agent-trail): the fiber rail, its lit part and the light that runs down it */
   --fiber:#4a60a6; --lit:#dce7ff; --head:#ffffff; --tr-track:rgba(150,175,255,.14);
   --card:#1e1e21; /* a card lifted over the panel (chat trail, cards) */
@@ -22,10 +21,9 @@
 /* Server OS ships a dark theme only; this block is the same palette with the neutrals inverted and the status colours darkened for contrast. */
 :root[data-theme="light"]{
   --bg:#f4f4f6; --panel:#ffffff; --panel-2:#eeeef1; --line:#d9d9de; --ink:#16161a; --muted:#62626b;
-  --on:#0e7550; --on-bg:rgba(14,117,80,.12); --off:#686870; --warn:#a86500; --warn-bg:rgba(168,101,0,.12); --bad:#c8202b; --bad-bg:rgba(200,32,43,.1);
+  --on:#0e7550; --on-bg:rgba(14,117,80,.12); --off:#686870; --warn:#a86500; --warn-bg:rgba(168,101,0,.12); --bad:#c8202b; --bad-bg:rgba(200,32,43,.1); --bad-fill:#c8202b;
   --accent:#16161a; --sel:#1f6fd6; --track:#e3e3e8; --lock:#5b52c9; --chrome:#55585e;
   --pend:#9a5b00; --pend-bg:rgba(154,91,0,.12); --pend-ink:#7a4800;
-  --floor:#e4e4e8; --wall:#d8d8de;
   --glass:#fbfbfc; --glass-b:rgba(22,22,26,.1); --glass-hi:rgba(255,255,255,.9); --glass-sh:0 10px 30px -14px rgba(22,22,26,.28);
   --card:#fbfbfc; --tile:#ffffff; --tile-hi:#fbfbfc; --fiber:#9fadcf; --lit:#3557c8; --head:#3557c8; --tr-track:rgba(40,70,170,.13);
   color-scheme:light;

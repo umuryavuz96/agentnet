@@ -1,26 +1,27 @@
 // What a card, the map popover and the inspector read from one agent row, with the Mac app's words (agentnet-mac
 // Screens/Agents/AgentTiles.swift:45-70, Screens/Support/Format.swift). Pure, so it is unit tested.
+import type { Caps } from "../../../../src/runtime/types";
 import { curJob } from "../../plan";
 import type { AgentRow, BgKind, BgRow, Job, Step } from "../../net";
 import { ctxView } from "../../ctx";
+import { restWord } from "../../cardline";
+import { rowOfId } from "./catalog";
 
 export const isGone = (a: Pick<AgentRow, "life">) => a.life === "gone" || a.life === "failed";
+/** Does its process run now? A live row that sleeps or that the owner stopped has none (src/net/sleep.ts), so nothing of it is cut off. */
+export const runsNow = (a: { life: string; asleepAt?: number | null } | undefined): boolean => !!a && (a.life === "live" || a.life === "starting") && !a.asleepAt;
+/** The word of the button that starts its process again: Restart when it runs, Start when it does not. */
+export const startWord = (runs: boolean): "Restart" | "Start" => (runs ? "Restart" : "Start");
 
-/** Cards: live rows keep their groups; closed and failed rows leave them for one list, by name. A group with no live row is dropped. */
-export function foldClosed(groups: { boss: string; ids: string[] }[], rows: Record<string, Pick<AgentRow, "name" | "life"> | undefined>): { live: { boss: string; ids: string[] }[]; closed: string[] } {
-  const closed: string[] = [];
-  const live = groups.map((g) => ({ boss: g.boss, ids: g.ids.filter((id) => { const r = rows[id]; if (!r) return false; if (isGone(r)) { closed.push(id); return false; } return true; }) })).filter((g) => g.ids.length);
-  return { live, closed: closed.sort((x, y) => (rows[x]?.name ?? x).localeCompare(rows[y]?.name ?? y)) };
-}
 /** The live chip: rows that run. A closed or failed row is on the board but does not count. */
 export const liveCount = (rows: Record<string, Pick<AgentRow, "life">>) => Object.values(rows).filter((a) => !isGone(a)).length;
 
 /** The state word of a card. */
-export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt">): string {
+export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence">): string {
   if (a.life === "starting") return "Starting";
   if (a.life === "stopping") return "Stopping";
   if (isGone(a)) return a.life === "failed" ? "Failed" : "Closed"; // an ended session is not stopping
-  return a.state === "working" ? a.waitingOn ?? "Working" : a.state === "waiting" ? "Needs you" : a.state === "blocked" ? "Blocked" : a.asleepAt ? "Asleep" : "Idle";
+  return a.state === "working" ? a.waitingOn ?? "Working" : a.state === "waiting" ? "Needs you" : a.state === "blocked" ? "Blocked" : restWord(a);
 }
 /** The token colour of that word. */
 export function stateColor(a: Pick<AgentRow, "life" | "state">): string {
@@ -58,15 +59,30 @@ export function contextShare(a: Pick<AgentRow, "context"> & { compactWindow?: nu
   return c ? Math.max(0, Math.min(1, c.pct / 100)) : null;
 }
 
-/** "claude-opus-5-5" is "opus". */
-export const family = (model: string) => model.replace(/^claude-/, "").split("-")[0];
-/** "claude-opus-5-5" is "opus 5.5"; unknown shapes keep their family. */
-export function modelText(model: string | null | undefined): string {
-  if (!model) return "";
-  const [fam, ...rest] = model.replace(/^claude-/, "").split("-");
-  const nums = rest.slice(0, 2).filter((p) => /^\d{1,2}$/.test(p));
-  return nums.length ? `${fam} ${nums.join(".")}` : fam;
+/** A model as the snapshot row carries it (src/runtime/modelInfo.ts): the id, a short label, the family and the maker. */
+export interface ModelInfo { id: string; label: string; family: string; vendor?: string }
+export { setCatalog, catalogFamilies, familySlot, type CatalogRow } from "./catalog";
+/** The one reader of a model's text. The row's `modelInfo` (made by the adapter of its provider) wins. A row with none (an old
+ *  snapshot, or a place that has only an id) gets a neutral read of the id: a vendor word before the family is dropped, a date and a
+ *  `[context]` suffix are not shown, and up to two version numbers follow the family. An id with no vendor word and a hyphen keeps its text.
+ *  The family and the maker of such an id come from the adapter's catalog row that matches it, when the usage feed has sent the catalog. */
+export function modelInfoOf(model: string | null | undefined, info?: ModelInfo | null): ModelInfo | null {
+  if (!model) return null;
+  if (info && info.id === model) return info;
+  const bare = model.replace(/\[.*\]$/, "").trim(), rest = bare.replace(/^[a-z]+-(?=[a-z])/, ""), row = rowOfId(bare);
+  const [fam = "", ...parts] = rest.replace(/-\d{8}$/, "").split("-");
+  const own = row ? { family: row.family, ...(row.vendor ? { vendor: row.vendor } : {}) } : { family: fam };
+  if (rest === bare && parts.length) return { id: model, label: bare, ...own };
+  const nums = parts.slice(0, 2).filter((p) => /^\d{1,2}$/.test(p));
+  return { id: model, label: nums.length ? `${fam} ${nums.join(".")}` : fam, ...own };
 }
+/** Can this agent's runtime do `flag`? The flag is the adapter's (src/runtime/types.ts Caps), never a provider name. A row with no caps
+ *  (an old snapshot) or no row at all keeps every control it had. */
+export const can = (row: { caps?: Partial<Record<keyof Caps, boolean>> } | null | undefined, flag: keyof Caps): boolean => row?.caps?.[flag] ?? true;
+/** The family of an id (one lowercase word). */
+export const family = (model: string, info?: ModelInfo | null) => modelInfoOf(model, info)?.family ?? "";
+/** The short label of an id (family and up to two numbers); unknown shapes keep their family. */
+export const modelText = (model: string | null | undefined, info?: ModelInfo | null): string => modelInfoOf(model, info)?.label ?? "";
 export const usd = (v: number) => (v < 1000 ? `$${v.toFixed(2)}` : `$${Math.round(v).toLocaleString("en-US")}`);
 
 /** "45s", "3m 11s", "3h 29m". */

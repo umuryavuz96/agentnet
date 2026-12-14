@@ -17,6 +17,7 @@ const st = await import("../src/net/store");
 const rt = await import("../src/net/routes");
 const sc = await import("../src/net/scores");
 const oa = await import("../src/net/ownerAsks");
+const pj = await import("../src/net/projects");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};
@@ -429,6 +430,44 @@ test("owner-asks: a blocked report while the agent keeps calling tools does not 
   await oa.ownerTick(L + 15 * 60_000);
   expect(toRoot().filter((m) => m.subject === `G${g} stalling`).length).toBe(1);
 });
+const blocks = (id: string, blockedOn: string, ts: number) => { st.emit({ agent: id, type: "StatusReported", data: { phase: "blocked", blockedOn }, source: "mcp", ts }); st.flush(); };
+test("owner-asks: a blocked agent's goal alarm names the agent and what it waits for, not a time; the blocked one gets none", async () => {
+  const g = (await oa.ingest(msg("140", "sort the backlog by how much each task can break"), T0))!;
+  const a = await agent(["sort"], `Goal: G${g}\n`), b = await agent(["show"], `Goal: G${g}\n`), L = oa.linksOf(g)[0]!.at;
+  blocks(b.id, "Blocked: the login of the test site.", L + 60_000); await oa.ownerTick(L + 2 * 60_000);
+  const mail = toAgentMsgs(a.id); expect(mail).toHaveLength(1); expect(mail[0]!.body).toContain(`${b.name} is blocked: the login of the test site`);
+  expect(mail[0]!.body).not.toMatch(/\d+ min|report blocked/); expect(toAgentMsgs(b.id)).toHaveLength(0);
+  const r = toRoot().filter((m) => m.subject === `G${g} stalling`); expect(r).toHaveLength(1); expect(r[0]!.body).toContain(`${b.name} is blocked: the login of the test site`); expect(r[0]!.body).not.toContain("0 min");
+});
+for (const [what, column] of [["standing", "standing = 1"], ["with a channel", `channel = '{"spec":"server:stub","state":"/s"}'`]] as const)
+  test(`owner-asks: an agent ${what} never sets the goal alarm off and never gets it`, async () => {
+    const g = (await oa.ingest(msg(`141-${what}`, `order the tasks and answer the chat ${what}`), T0))!;
+    const bot = await agent(["answer"], `Goal: G${g}\n`); db().run(`UPDATE agents SET ${column} WHERE id = ?`, [bot.id]);
+    const L = oa.linksOf(g)[0]!.at, alarms = () => toRoot().filter((m) => m.subject === `G${g} stalling`);
+    blocks(bot.id, "the owner's next message", L + 60_000); await oa.ownerTick(L + 2 * 60_000); await oa.ownerTick(L + 136 * 60_000);
+    expect(alarms()).toHaveLength(0); expect(toAgentMsgs(bot.id)).toHaveLength(0); expect(notified).toHaveLength(0); expect(oa.goalById(g)!.status).not.toBe("stuck");
+    const a = await agent(["order"], `Goal: G${g}\n`), A = oa.linksOf(g).find((l) => l.agent === a.name)!.at;
+    await oa.ownerTick(A + 91 * 60_000); // the job beside it still gets the alarm, and the bot is not in the list
+    expect(toAgentMsgs(a.id)).toHaveLength(1); expect(toAgentMsgs(bot.id)).toHaveLength(0); expect(alarms()).toHaveLength(1); expect(alarms()[0]!.body).toContain(a.name); expect(alarms()[0]!.body).not.toContain(bot.name);
+  });
+test("owner-asks: an agent that waits for its first prompt is no stall; once it has one, it is", async () => {
+  const g = (await oa.ingest(msg("142", "test the life of an agent from start to end"), T0))!;
+  const a = await agent(["answer the first prompt", "report it"], undefined, g), L = oa.linksOf(g)[0]!.at;
+  st.emit({ agent: a.id, type: "TurnStarted", data: { turn: "boot" }, source: "mod", ts: L }); st.flush();
+  blocks(a.id, "no prompt arrived", L + 60_000); await oa.ownerTick(L + 2 * 60_000); await oa.ownerTick(L + 50 * 60_000);
+  expect(toRoot().filter((m) => m.subject === `G${g} stalling`)).toHaveLength(0); expect(toAgentMsgs(a.id)).toHaveLength(0);
+  rt.enqueueMessage(rt.byName("root")!, rt.byName(a.name)!, "T1: answer this", "task", null, undefined, L + 50 * 60_000);
+  st.emit({ agent: a.id, type: "StatusReported", data: { phase: "progress", doing: "answers" }, source: "mcp", ts: L + 51 * 60_000 }); st.flush();
+  await oa.ownerTick(L + 94 * 60_000); expect(toAgentMsgs(a.id)).toHaveLength(0); // the clock starts at the prompt
+  await oa.ownerTick(L + 96 * 60_000); expect(toAgentMsgs(a.id)).toHaveLength(1); expect(toAgentMsgs(a.id)[0]!.body).toContain("no step closed for 46 min");
+});
+test("owner-asks: an agent without a brief that worked and then blocked is a stall", async () => {
+  const g = (await oa.ingest(msg("143", "measure the disk before the move"), T0))!;
+  const a = await agent(["measure"], undefined, g), L = oa.linksOf(g)[0]!.at;
+  st.emit({ agent: a.id, type: "TurnStarted", data: { turn: "boot" }, source: "mod", ts: L }); st.emit({ agent: a.id, type: "ToolFinished", data: { tool: "Bash", target: "df -h" }, source: "mod", ts: L + 1000 }); st.flush();
+  blocks(a.id, "the disk is not mounted", L + 60_000); await oa.ownerTick(L + 2 * 60_000);
+  expect(toRoot().filter((m) => m.subject === `G${g} stalling`)).toHaveLength(1);
+});
 test("owner-asks: root links a finished (archived) agent's closed job", async () => {
   const g = (await oa.ingest(msg("131", "write more drawn cards per company type"), T0))!;
   const a = await agent(["cards", "grid"]);
@@ -496,4 +535,63 @@ test("owner-asks: a parent with an open ticket and no open job leaves doing (mem
   expect(ao.closeGoneJobs(goneAt + ao.GONE_JOB_MS)).toContain(lead.name);
   expect(oa.goalById(g)!.status).toBe("open");
   expect(oa.goalById(t)!.status).toBe("open");
+});
+
+// ---------- one owner-goal helper (works-projects go-live): a goal under a project is the owner's own goal; a project row is not ----------
+const mkProject = (title: string, status = "open") => Number(db().run("INSERT INTO owner_goals (source, msg_id, text, title, status, created_at, updated_at, kind) VALUES ('root', ?, ?, ?, ?, 1, 1, 'project')", [`proj-${title}`, `the ${title} project`, title, status]).lastInsertRowid);
+
+test("owner-goal: the helper says yes on top and under a project, no for a project and a ticket", async () => {
+  const p = mkProject("Orchard");
+  const g = (await oa.ingest(msg("og1", "plant the apple trees in the orchard rows"), T0))!, h = (await oa.ingest(msg("og2", "paint the orchard fence white"), T0))!;
+  oa.goalParent(g, p, "root");
+  const t = ticket(h, "buy the paint");
+  expect([g, h, p, t].map((x) => oa.isOwnerGoal(oa.goalById(x)!))).toEqual([true, true, false, false]);
+  const sql = (db().query(`SELECT id FROM owner_goals WHERE ${oa.ownerGoalSql()} ORDER BY id`).all() as { id: number }[]).map((r) => r.id);
+  expect(sql).toEqual([g, h]); // the SQL and the JS say the same
+});
+
+test("owner-goal: coverage checks a goal under a project, never the project row", async () => {
+  const p = mkProject("Beehive");
+  const g = (await oa.ingest(msg("og3", "build the hive stand and also the smoker and the veil"), T0))!;
+  oa.goalParent(g, p, "root");
+  const a = await agent(["stand", "smoker"], `Goal: G${g}\n`);
+  const end = await finish(a.name, 2);
+  db().run("UPDATE owner_goals SET status = 'open' WHERE id = ?", [g]);
+  uncovered("the veil");
+  await oa.coverageTick(end + 11 * MIN);
+  expect(coverCalls).toBe(1);
+  expect(pings().length).toBe(1);
+  expect(oa.goalById(p)!.coverage_at).toBeNull();
+});
+
+test("owner-goal: a project with an open epic is not dropped or archived; a closed project takes no new epic", async () => {
+  const p = mkProject("Kitchen"), e = (await oa.ingest(msg("og4", "replace the kitchen tap in the sink"), T0))!;
+  oa.goalParent(e, p, "root");
+  const drop = oa.rootDrop(p, "not wanted") as { error: string; status: number };
+  expect(drop.status).toBe(409); expect(drop.error).toContain(`G${e}`);
+  expect(oa.goalById(p)!.status).toBe("open");
+  const arch = pj.archiveProject(p, "drop", "", "root") as { error: string; status: number };
+  expect(arch.status).toBe(409); expect(oa.goalById(p)!.status).toBe("open");
+  const closed = mkProject("Attic", "done");
+  const ne = pj.newEpic(closed, "insulate the attic roof beams", "root") as { error: string; status: number };
+  expect(ne.status).toBe(409); expect(ne.error).toContain("refused");
+  expect(db().query("SELECT COUNT(*) AS n FROM owner_goals WHERE parent_id = ?").get(closed)).toEqual({ n: 0 });
+  oa.rootDrop(e, "not wanted"); // with no open epic the project drops
+  expect((oa.rootDrop(p, "not wanted") as { status: string }).status).toBe("dropped");
+});
+
+test("owner-goal: digest, cleanup and merge plan leave project rows out", async () => {
+  const p = mkProject("Greenhouse");
+  db().run("UPDATE owner_goals SET created_at = ?, updated_at = ? WHERE id = ?", [T0 - 3 * 86_400_000, T0, p]);
+  const g = (await oa.ingest(msg("og5", "water the seedlings every morning"), T0))!;
+  oa.goalParent(g, p, "root");
+  const d = new Date(2026, 10, 25, 10, 0).getTime();
+  db().run("UPDATE owner_goals SET updated_at = ? WHERE id IN (?, ?)", [d, p, g]);
+  const sent = oa.ownerDeps.send; oa.ownerDeps.send = () => true;
+  try { const md = oa.digestTick(d + 12 * 3_600_000, "21:30")!; expect(md).toContain("1 without a job"); expect(md).not.toContain("Greenhouse"); expect(md).not.toContain("greenhouse project"); }
+  finally { oa.ownerDeps.send = sent; }
+  const c = oa.goalCleanup(false, T0 + 3 * 86_400_000);
+  expect(c.noJob.map((x) => x.id)).toEqual([g]); expect(c.scanned).toBe(1);
+  calls = []; await oa.mergePlan(T0 + 1000);
+  expect(calls.join("\n")).not.toContain("Greenhouse");
 });

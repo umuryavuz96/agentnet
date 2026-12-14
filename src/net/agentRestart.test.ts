@@ -1,11 +1,14 @@
 // Per agent: Reload plugins (typed into its pane) and Restart (same command, same conversation). Scratch AGENTNET_HOME,
 // in-memory store, tmux is a stub: no real session is ever touched here.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tmux } from "./windows";
 import { withChatOrigin } from "./chatOrigin";
+import { inputReady } from "../runtime/claude";
+import { setTerminal } from "../runtime/terminal";
+afterAll(() => setTerminal(null));
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "ar-agentnet-"));
 const { Database } = await import("bun:sqlite");
@@ -19,9 +22,12 @@ useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
 const ar = await import("./agentRestart");
 const rr = await import("./rootRestart");
+const cs = await import("../runtime/claudeStart");
+const resume = (argv: string[], s: string | null, m: string | null, p = ar.RESUME_PROMPT, e: string | null = null) => cs.resumeArgv(argv, s, m, p, e);
 const hold = await import("./restartHold");
 const lv = await import("./liveness");
 const controls = await import("./controls");
+const { inAgentd, leaveAgentd } = await import("../agentd/host");
 const { ownerPush, ownerReset } = await import("./ownerPlugin");
 
 const RULE = "─".repeat(40), dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
@@ -32,54 +38,54 @@ const DIALOG = [" Do you want to proceed?", " \x1b[38;5;153m❯\x1b[39m 1. Yes",
 
 describe("inputReady: keys are typed only into an empty input box", () => {
   test("empty, or only the dim hint Claude Code puts there", () => {
-    expect(ar.inputReady(IDLE)).toBe(true);
-    expect(ar.inputReady(pane(`\x1b[39m❯ ${dim("Press up to edit queued messages")}`))).toBe(true);
-    expect(ar.inputReady(pane(`❯ \x1b[2mTry "fix the tests"\x1b[22m`))).toBe(true);
+    expect(inputReady(IDLE)).toBe(true);
+    expect(inputReady(pane(`\x1b[39m❯ ${dim("Press up to edit queued messages")}`))).toBe(true);
+    expect(inputReady(pane(`❯ \x1b[2mTry "fix the tests"\x1b[22m`))).toBe(true);
   });
   test("not over typed text, a dialog, a second input line or a shell", () => {
-    expect(ar.inputReady(pane("\x1b[39m❯ half typed draft"))).toBe(false);
-    expect(ar.inputReady(DIALOG)).toBe(false);
-    expect(ar.inputReady([RULE, "❯ ", "  second line of a draft", RULE].join("\n"))).toBe(false);
-    expect(ar.inputReady("bash-3.2$ \n")).toBe(false);
-    expect(ar.inputReady("")).toBe(false);
+    expect(inputReady(pane("\x1b[39m❯ half typed draft"))).toBe(false);
+    expect(inputReady(DIALOG)).toBe(false);
+    expect(inputReady([RULE, "❯ ", "  second line of a draft", RULE].join("\n"))).toBe(false);
+    expect(inputReady("bash-3.2$ \n")).toBe(false);
+    expect(inputReady("")).toBe(false);
   });
 });
 
 describe("resumeArgv: the same command, minus the first prompt, resuming its own conversation", () => {
   test("an older app copy of the plugin is replaced by the current plugin folder", () => {
     const old = join(ROOT, "plugin", "0.0.1");
-    const argv = ar.resumeArgv(["claude", "--plugin-dir", old], "s", null);
+    const argv = resume(["claude", "--plugin-dir", old], "s", null);
     expect(argv).not.toContain(old);
     expect(argv[argv.indexOf("--plugin-dir") + 1]).toEndWith("/plugin");
   });
   const spawned = ["claude", "--model", "sonnet", "--effort", "medium", "--permission-mode", "acceptEdits", "--plugin-dir", "/p/plugin", "--append-system-prompt-file", "/h/soul.md", "-n", "builder-one", "You are builder-one on the agentnet.\nYour brief: /b.md. Read it and start."];
   const want = (sid: string) => ["claude", ar.RESUME_PROMPT, ...spawned.slice(1, -1), "--resume", sid];
   test("flags stay in order, the first prompt is replaced by a short note, --resume comes last", () => {
-    expect(ar.resumeArgv(spawned, "sid-1", null)).toEqual(want("sid-1"));
+    expect(resume(spawned, "sid-1", null)).toEqual(want("sid-1"));
   });
   test("there is always a prompt: without one Claude Code may stop a resumed session at a question about its old, large context", () => {
-    expect(ar.resumeArgv(["claude"], "s", null)).toEqual(["claude", ar.RESUME_PROMPT, "--resume", "s"]);
+    expect(resume(["claude"], "s", null)).toEqual(["claude", ar.RESUME_PROMPT, "--resume", "s"]);
     expect(ar.RESUME_PROMPT).toContain("same conversation");
   });
   test("the model it runs now wins over the one it started with", () => {
-    expect(ar.resumeArgv(spawned, "sid-1", "claude-opus-x")).toContain("claude-opus-x");
-    expect(ar.resumeArgv(spawned, "sid-1", "claude-opus-x")).not.toContain("sonnet");
-    expect(ar.resumeArgv(["claude", "--model=sonnet"], "s", "m2")).toEqual(["claude", ar.RESUME_PROMPT, "--model", "m2", "--resume", "s"]);
-    expect(ar.resumeArgv(["claude"], "s", "m2")).toEqual(["claude", ar.RESUME_PROMPT, "--model", "m2", "--resume", "s"]);
+    expect(resume(spawned, "sid-1", "claude-opus-x")).toContain("claude-opus-x");
+    expect(resume(spawned, "sid-1", "claude-opus-x")).not.toContain("sonnet");
+    expect(resume(["claude", "--model=sonnet"], "s", "m2")).toEqual(["claude", ar.RESUME_PROMPT, "--model", "m2", "--resume", "s"]);
+    expect(resume(["claude"], "s", "m2")).toEqual(["claude", ar.RESUME_PROMPT, "--model", "m2", "--resume", "s"]);
   });
   test("an earlier resume is replaced, not repeated", () => {
-    const once = ar.resumeArgv(spawned, "sid-1", null);
-    expect(ar.resumeArgv(once, "sid-2", null)).toEqual(want("sid-2"));
-    expect(ar.resumeArgv(["claude", "-c", "--fork-session", "--session-id=a"], "s", null)).toEqual(["claude", ar.RESUME_PROMPT, "--resume", "s"]);
+    const once = resume(spawned, "sid-1", null);
+    expect(resume(once, "sid-2", null)).toEqual(want("sid-2"));
+    expect(resume(["claude", "-c", "--fork-session", "--session-id=a"], "s", null)).toEqual(["claude", ar.RESUME_PROMPT, "--resume", "s"]);
   });
 });
 
 describe("keptArgs: only the positional prompt and the resume flags are dropped", () => {
   test("variadic flags keep their values; a one-word value of an unknown flag stays; text after -- goes", () => {
-    expect(rr.keptArgs(["--channels", "plugin:a@b", "--add-dir", "/x y", "/z", "--model", "m", "do the thing now"])).toEqual(["--channels", "plugin:a@b", "--add-dir", "/x y", "/z", "--model", "m"]);
-    expect(rr.keptArgs(["--some-new-flag", "value", "--verbose", "read the brief and start"])).toEqual(["--some-new-flag", "value", "--verbose"]);
-    expect(rr.keptArgs(["--settings={}", "--append-system-prompt", "be short and clear", "--", "go on"])).toEqual(["--settings={}", "--append-system-prompt", "be short and clear"]);
-    expect(rr.keptArgs(["hello", "--model", "m"])).toEqual(["--model", "m"]);
+    expect(cs.keptArgs(["--channels", "plugin:a@b", "--add-dir", "/x y", "/z", "--model", "m", "do the thing now"])).toEqual(["--channels", "plugin:a@b", "--add-dir", "/x y", "/z", "--model", "m"]);
+    expect(cs.keptArgs(["--some-new-flag", "value", "--verbose", "read the brief and start"])).toEqual(["--some-new-flag", "value", "--verbose"]);
+    expect(cs.keptArgs(["--settings={}", "--append-system-prompt", "be short and clear", "--", "go on"])).toEqual(["--settings={}", "--append-system-prompt", "be short and clear"]);
+    expect(cs.keptArgs(["hello", "--model", "m"])).toEqual(["--model", "m"]);
   });
 });
 
@@ -127,6 +133,7 @@ function world(o: { session?: string; screen?: string; paneDead?: boolean; dies?
       if (o.hello !== false && w.started.length && !o.paneDead) await call(ids.token, "POST", "/hello", { session: "sid-1", pid: 900, model: "claude-sonnet-x" });
     },
   };
+  setTerminal({ tmux, sleep: deps.sleep }); // the adapter types through the terminal helpers, not through deps.tmux
   return { w, deps };
 }
 
@@ -204,10 +211,54 @@ describe("restart", () => {
   test("the running turn and its session schedules end with the old process", async () => {
     store.emit({ agent: ids.id, type: "TurnStarted", data: { turn: "t1", snippet: "x" }, source: "mod" });
     store.emit({ agent: ids.id, type: "ScheduleAdded", data: { id: "c1", cron: "* * * * *", prompt: "p" }, source: "mod" }); store.flush();
-    const r = ar.restartAgent("builder-one", "test", world().deps);
+    const r = ar.restartAgent("builder-one", "test", world().deps, undefined, true);
     if (r.ok) await r.done;
     const s = store.get(ids.id)!;
     expect([s.state, s.turn, s.schedules ?? []]).toEqual(["idle", null, []]);
+  });
+
+  test("a turn is not cut without a word: refused until it ends or the caller says force", async () => {
+    store.emit({ agent: ids.id, type: "TurnStarted", data: { turn: "t1", snippet: "x" }, source: "mod" }); store.flush();
+    const { w, deps } = world();
+    expect(ar.restartAgent("builder-one", "test", deps)).toMatchObject({ ok: false, code: "working", detail: expect.stringContaining("force") });
+    expect([w.calls.some((c) => c[0] === "kill-session"), hold.isHeld(ids.id)]).toEqual([false, false]);
+    const a = new Hono<Env>(); a.use("*", tracing); controls.agentRestartRoutes(a, deps);
+    const post = (body?: unknown) => a.request("/agentnet/agents/builder-one/restart", { method: "POST", body: JSON.stringify(body ?? null) });
+    expect((await post({ host: "agentd" })).status).toBe(409); expect(inAgentd("agentnet-builder-one")).toBe(false);
+    expect((await post()).status).toBe(409);
+    expect((await post({ force: true })).status).toBe(202); while (hold.isHeld(ids.id)) await Bun.sleep(1);
+    expect(store.get(ids.id)!.turn).toBeNull();
+  });
+
+  test("a message the agent handled is not sent again: a turn ended after it, or the agent answered it", async () => {
+    const send = (text: string) => routes.enqueueMessage(routes.PANEL, routes.byName("builder-one")!, text, "info", null, text).id!;
+    const ack = (id: number, at: number) => { db().run("UPDATE messages SET state = 'delivered', delivered_at = ? WHERE id = ?", [at, id]); return id; };
+    const now = Date.now(), handled = ack(send("handled"), now - 3000), answered = ack(send("answered"), now - 1000), cut = ack(send("came in the cut turn"), now - 1000);
+    store.emit({ agent: ids.id, type: "TurnEnded", data: {}, source: "mod", ts: now - 2000 });
+    store.emit({ agent: ids.id, type: "TurnStarted", data: { turn: "t2" }, source: "mod", ts: now - 1500 }); store.flush();
+    await call(ids.token, "POST", "/send", { to: "root", body: "pong", kind: "answer", reply_to: answered });
+    const r = ar.restartAgent("builder-one", "test", world().deps, undefined, true);
+    expect(r.ok && await r.done).toEqual({ state: "done" });
+    expect([state(handled), state(answered), state(cut)]).toEqual(["delivered", "read", "queued"]);
+  });
+
+  test("after a restart inbox gives the mail that was never opened, and not the answered one", async () => {
+    const send = (text: string) => routes.enqueueMessage(routes.PANEL, routes.byName("builder-one")!, text, "info", null, text).id!;
+    const answered = send("answered"), unopened = send("never opened"), ended = Date.now() + 1000;
+    await call(ids.token, "POST", "/ack", { ids: [answered, unopened] }); // both came as a pointer line
+    await call(ids.token, "POST", "/send", { to: "root", body: "pong", kind: "answer", reply_to: answered });
+    store.emit({ agent: ids.id, type: "TurnEnded", data: {}, source: "mod", ts: ended }); store.flush();
+    const r = ar.restartAgent("builder-one", "test", world().deps);
+    expect(r.ok && await r.done).toEqual({ state: "done" });
+    const box = await (await call(ids.token, "POST", "/inbox", {})).json() as { messages: { id: number }[]; unread_left: number };
+    expect([box.messages.map((m) => m.id), box.unread_left]).toEqual([[unopened], 0]);
+  });
+
+  test("the effort the session has now goes on, not the one of the start", async () => {
+    store.emit({ agent: ids.id, type: "EffortMeasured", data: { effort: "medium" }, source: "service" }); store.flush();
+    const { w, deps } = world(), r = ar.restartAgent("builder-one", "test", deps);
+    expect(r.ok && await r.done).toEqual({ state: "done" });
+    expect(w.scriptText).toContain("'--effort' 'medium'"); expect(w.scriptText).not.toContain("'low'");
   });
 
   test("a new process that exits at once: the card goes, mail is held, the output is told", async () => {
@@ -264,9 +315,9 @@ test("the saved conversation is looked for in the agent's own Claude config fold
   const { mkdirSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
   mkdirSync(join(cfg, "projects", "-work-my-project"), { recursive: true });
   writeFileSync(join(cfg, "projects", "-work-my-project", "sid-9.jsonl"), "{}\n");
-  expect(ar.hasConversation({ CLAUDE_CONFIG_DIR: cfg }, "/work/my.project", "sid-9")).toBe(true);
-  expect(ar.hasConversation({ CLAUDE_CONFIG_DIR: cfg }, "/work/other", "sid-9")).toBe(false);
-  expect(ar.hasConversation({ HOME: cfg }, "/work/my.project", "sid-9")).toBe(false);
+  expect(cs.hasConversation({ CLAUDE_CONFIG_DIR: cfg }, "/work/my.project", "sid-9")).toBe(true);
+  expect(cs.hasConversation({ CLAUDE_CONFIG_DIR: cfg }, "/work/other", "sid-9")).toBe(false);
+  expect(cs.hasConversation({ HOME: cfg }, "/work/my.project", "sid-9")).toBe(false);
 });
 
 describe("panel routes", () => {
@@ -283,6 +334,18 @@ describe("panel routes", () => {
     expect((await post("/agentnet/agents/builder-one/restart")).status).toBe(409);
     expect((await post("/agentnet/agents/nobody/restart")).status).toBe(404);
     expect((await post("/agentnet/agents/root/restart")).status).toBe(403);
+  });
+  test("restart with a host moves the agent: its old session ends on the old host, the new one starts on the new host", async () => {
+    const { w, deps } = world(), S = "agentnet-builder-one", where: string[] = [], run = deps.tmux.run;
+    const post = (body: unknown) => { const a = new Hono<Env>(); a.use("*", tracing); controls.agentRestartRoutes(a, { ...deps, tmux: { run: (x) => { if (/^(kill|new)-session$/.test(x[0]!)) where.push(`${x[0]} ${inAgentd(S) ? "agentd" : "tmux"}`); return run(x); } } }); return a.request("/agentnet/agents/builder-one/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); };
+    expect((await post({ host: "screen" })).status).toBe(422); expect(where).toEqual([]);
+    w.alive = true; expect((await post(null)).status).toBe(202); while (hold.isHeld(ids.id)) await Bun.sleep(1); expect(where.splice(0)).toEqual(["kill-session tmux", "new-session tmux"]); // no host: where it is
+    for (const host of ["agentd", "tmux"]) { w.alive = true; expect((await post({ host })).status).toBe(202); while (hold.isHeld(ids.id)) await Bun.sleep(1); }
+    expect(where).toEqual(["kill-session tmux", "new-session agentd", "kill-session agentd", "new-session tmux"]);
+    expect(w.scriptText).toContain("'--resume' 'sid-1'");
+    w.started = []; store.emit({ agent: ids.id, type: "AgentSlept", data: {}, source: "service" }); store.flush();
+    const r = await post({ host: "agentd" }); expect([r.status, inAgentd(S), w.started]).toEqual([200, true, []]); // a sleeper has no process: it starts there when it wakes
+    leaveAgentd(S);
   });
   test("both are root-only panel writes, on both path forms", async () => {
     const { isPanelWrite, toLegacy } = await import("./mount");

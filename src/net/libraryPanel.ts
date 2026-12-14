@@ -2,12 +2,13 @@
 import type { Context, Hono } from "hono";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
+import { setupLibrary } from "./standing";
 import { deletePrompt, importSkills, listPrompts, listSkills, savePrompt, usePrompt } from "./library";
 
 const idOf = (s: string) => (/^\d{1,9}$/.test(s) ? Number(s) : 0);
 
 export function libraryRoutes(api: Hono<Env>) {
-  api.get("/library", (c) => c.json({ skills: listSkills().map(({ path, ...s }) => ({ ...s, path: path.replace(process.env.HOME ?? "\0", "~") })), prompts: listPrompts() }));
+  api.get("/library", (c) => c.json({ skills: listSkills().map(({ path, ...s }) => ({ ...s, path: path.replace(process.env.HOME ?? "\0", "~") })), prompts: listPrompts(), setup: setupLibrary() })); // setup: what a standing agent or identity can add (standing.ts)
   const save = (id: number | null) => async (c: Context<Env>) => {
     const b = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (!b || typeof b !== "object") return problem(c, 400, "Bad Request", "JSON body needed");

@@ -11,16 +11,23 @@ const claudeDir = () => process.env.AGENTNET_CLAUDE_DIR ?? join(homedir(), ".cla
 
 export interface Skill { name: string; description: string; source: "mine" | "plugin" | "project"; plugin: string | null; path: string; files: string[] }
 
-/** The frontmatter of a SKILL.md as strings. Falls back to line parsing when the YAML does not parse (a bare colon in a description). */
-function frontmatter(raw: string): Record<string, string> {
+/** The frontmatter of a SKILL.md as strings, white space made one space. The one reader for every place that shows a skill's line.
+ *  Falls back to line parsing when the YAML does not parse (a bare colon in a description); that reads block scalars (`>`, `|`) too. */
+export function skillFrontmatter(raw: string): Record<string, string> {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
   if (!m) return {};
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = {}, one = (v: string) => v.replace(/\s+/g, " ").trim();
   try {
     const y = (Bun.YAML.parse(m[1]!) ?? {}) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(y)) if (typeof v === "string") out[k] = v.replace(/\s+/g, " ").trim();
+    for (const [k, v] of Object.entries(y)) if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") out[k] = one(String(v));
   } catch {
-    for (const l of m[1]!.split("\n")) { const k = /^([A-Za-z_-]+):\s*(.*)$/.exec(l); if (k) out[k[1]!] = k[2]!.replace(/^["']|["']$/g, "").trim(); }
+    const lines = m[1]!.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const k = /^([A-Za-z_-]+):\s*(.*)$/.exec(lines[i]!); if (!k) continue;
+      let v = k[2]!;
+      if (/^[>|][+-]?$/.test(v)) { const block: string[] = []; while (i + 1 < lines.length && /^(\s|$)/.test(lines[i + 1]!)) block.push(lines[++i]!); v = block.join(" "); }
+      out[k[1]!] = one(v.replace(/^["']|["']$/g, ""));
+    }
   }
   return out;
 }
@@ -34,7 +41,7 @@ function skillsIn(dir: string, source: Skill["source"], plugin: string | null): 
     const file = join(folder, "SKILL.md");
     if (!existsSync(file)) continue;
     let fm: Record<string, string> = {};
-    try { fm = frontmatter(readFileSync(file, "utf8")); } catch { /* unreadable: listed by folder name */ }
+    try { fm = skillFrontmatter(readFileSync(file, "utf8")); } catch { /* unreadable: listed by folder name */ }
     const files = readdirSync(folder).filter((n) => !n.startsWith(".")).sort();
     out.push({ name: fm.name || e.name, description: fm.description ?? "", source, plugin, path: folder, files });
   }
@@ -106,8 +113,10 @@ let ddl = false;
 const ensure = () => {
   if (ddl) return; ddl = true;
   schema(`CREATE TABLE IF NOT EXISTS library_prompts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, handle TEXT NOT NULL UNIQUE, category TEXT NOT NULL DEFAULT '',
-    text TEXT NOT NULL, created INTEGER NOT NULL, edited INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, used_at INTEGER)`);
-  if (!(db().query("PRAGMA table_info(library_prompts)").all() as { name: string }[]).some((c) => c.name === "meta")) schema(`ALTER TABLE library_prompts ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'`);
+    text TEXT NOT NULL, created INTEGER NOT NULL, edited INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, used_at INTEGER, meta TEXT NOT NULL DEFAULT '{}')`);
+  // A table made before the column gets it here, once, on this database: schema() replays its statements on each next database
+  // (useDatabase), and there an ALTER would fail on a table that has the column ("duplicate column name: meta").
+  if (!(db().query("PRAGMA table_info(library_prompts)").all() as { name: string }[]).some((c) => c.name === "meta")) db().run(`ALTER TABLE library_prompts ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'`);
   schema(`CREATE TABLE IF NOT EXISTS library_uses (id INTEGER PRIMARY KEY AUTOINCREMENT, prompt_id INTEGER NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, vals TEXT NOT NULL DEFAULT '{}')`);
   schema(`CREATE TABLE IF NOT EXISTS library_sources (path TEXT PRIMARY KEY, added INTEGER NOT NULL)`);
 };

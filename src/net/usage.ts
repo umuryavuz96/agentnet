@@ -10,22 +10,20 @@ import { all, ensureSchema } from "./store";
 import { currentUsage } from "./routing";
 import { planWindows } from "./claudeUsage";
 import { agentnetScoreRoutes } from "./scores";
-import { costUsd, loadPrices, priceFor, type Tok } from "../core/prices";
-import { tokOf } from "./liveCost";
+import { costUsd, priceFor, type Tok } from "../core/prices";
+import { allCatalog, allModels, providerOf, resolveRuntime, type Runtime, type Usage } from "../runtime";
 
 const FIVE_H = 5 * 3600_000, WEEK = 7 * 86400_000;
-export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number }
+export type Tokens = Usage;
 export interface AgentUsage { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
 const zero = (): Tokens => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 });
-const add = (t: Tokens, u: Record<string, unknown>) => { const n = (k: string) => (typeof u[k] === "number" && Number.isFinite(u[k]) ? (u[k] as number) : 0); t.input += n("input_tokens"); t.output += n("output_tokens"); t.cacheRead += n("cache_read_input_tokens"); t.cacheWrite += n("cache_creation_input_tokens"); t.turns++; };
+const add = (t: Tokens, x: Usage) => { t.input += x.input; t.output += x.output; t.cacheRead += x.cacheRead; t.cacheWrite += x.cacheWrite; t.turns += x.turns; };
 /** One model in a window: its tokens, turns and list-price dollars per part (core/prices.ts); cost null when the model has no price. */
 export interface ModelUse { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; turns: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null }
 /** The models of a window, and the same window just before it; prev is null when that one has no turn. */
 export interface ModelWindow { models: ModelUse[]; prev: { cost: number | null; tokens: number; turns: number } | null }
-/** TurnEnded usage keeps the 5m/1h cache-write split flat; tokOf (liveCost.ts) reads it under cache_creation, as in a transcript. */
-const tokOfTurn = (u: Record<string, unknown>) => tokOf({ ...u, cache_creation: { ephemeral_5m_input_tokens: u.ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: u.ephemeral_1h_input_tokens } });
 const addTok = (a: Tok, b: Tok) => { for (let i = 0; i < 6; i++) a[i]! += b[i]!; };
-function modelWindow(now: Map<string, Tok>, before: Map<string, Tok>, prices = loadPrices()): ModelWindow {
+function modelWindow(now: Map<string, Tok>, before: Map<string, Tok>, prices = allModels()): ModelWindow {
   const part = (t: Tok, keep: number[]) => t.map((v, i) => (keep.includes(i) ? v : 0)) as Tok;
   const priced = (model: string, t: Tok) => { const p = priceFor(model, prices); return p ? { input: costUsd(part(t, [0]), p), output: costUsd(part(t, [1]), p), cacheRead: costUsd(part(t, [2]), p), cacheWrite: costUsd(part(t, [3, 4]), p) } : null; };
   const models = [...now].map(([model, t]) => ({ model, input: t[0], output: t[1], cacheRead: t[2], cacheWrite: t[3] + t[4], turns: t[5], cost: priced(model, t) }));
@@ -52,18 +50,21 @@ export function usageByAgent(now = Date.now()) {
   const rows = db().query("SELECT agent_id, ts, data FROM agent_events WHERE type = 'TurnEnded' AND ts >= ?").all(Math.min(weekStart - WEEK, fiveStart - FIVE_H)) as { agent_id: string; ts: number; data: string }[];
   const win = { weekly: new Map<string, Tok>(), weekPrev: new Map<string, Tok>(), fiveHour: new Map<string, Tok>(), fivePrev: new Map<string, Tok>() };
   const into = (m: Map<string, Tok>, model: string, t: Tok) => addTok(m.get(model) ?? m.set(model, [0, 0, 0, 0, 0, 0]).get(model)!, t);
+  const runtimes = new Map<string, Runtime>(); // one adapter per agent id: the adapter maps its provider's usage keys
   for (const r of rows) {
+    const rt = runtimes.get(r.agent_id) ?? runtimes.set(r.agent_id, resolveRuntime({ provider: providerOf(r.agent_id) })).get(r.agent_id)!;
     let usage: Record<string, unknown> | null = null; try { usage = (JSON.parse(r.data) as { usage?: Record<string, unknown> | null }).usage ?? null; } catch { /* skip */ }
     if (!usage) continue;
     if (typeof usage.model === "string" && usage.model) {
-      const t = tokOfTurn(usage);
+      const t = rt.tokens(usage, "event");
       if (r.ts >= weekStart) into(win.weekly, usage.model, t); else if (r.ts >= weekStart - WEEK) into(win.weekPrev, usage.model, t);
       if (r.ts >= fiveStart) into(win.fiveHour, usage.model, t); else if (r.ts >= fiveStart - FIVE_H) into(win.fivePrev, usage.model, t);
     }
     if (r.ts < weekStart && r.ts < fiveStart) continue;
     const u = get(r.agent_id.split("#")[0]), model = typeof usage.model === "string" ? usage.model : "unknown";
-    if (r.ts >= weekStart) { add(u.weekly, usage); add(u.byModel[model] ??= zero(), usage); }
-    if (r.ts >= fiveStart) add(u.fiveHour, usage);
+    const x = rt.usage(usage);
+    if (r.ts >= weekStart) { add(u.weekly, x); add(u.byModel[model] ??= zero(), x); }
+    if (r.ts >= fiveStart) add(u.fiveHour, x);
   }
   const agents = [...by.values()], total = agents.reduce((a, u) => a + billable(u.weekly), 0);
   for (const u of agents) u.weeklyShare = total ? Math.round((billable(u.weekly) / total) * 1000) / 10 : null;
@@ -84,6 +85,7 @@ export function usageByAgent(now = Date.now()) {
     },
     agents,
     models: { weekly: modelWindow(win.weekly, win.weekPrev), fiveHour: modelWindow(win.fiveHour, win.fivePrev) },
+    catalog: allCatalog(), // the adapters' model rows without prices: the web reads maker, family and hue slot from them
   };
 }
 

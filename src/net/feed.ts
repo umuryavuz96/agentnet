@@ -2,8 +2,7 @@
 // and the owner's typed prompts. Ported (not imported) from server-dash modules/bots/transcript.ts + dashsent.ts + botRoutes.ts.
 // The parser follows the file by byte offset and hands out only the items that changed. Reads only; every text is redacted.
 import { StringDecoder } from "node:string_decoder";
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { autoKind } from "../core/autoPrompts";
 import { join } from "node:path";
 import { redactText as redactSecrets } from "./bgsum";
@@ -61,7 +60,6 @@ export function redactText(text: string): string {
   return kept.length ? out.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)] ?? "") : out;
 }
 const IMG_FILE = /\.(png|jpe?g|gif|webp)$/i;
-import { configDirOf } from "./agent-config";
 import { withoutChatOrigin } from "./chatOrigin";
 
 export interface FeedItem {
@@ -72,7 +70,7 @@ export interface FeedItem {
   /** an owner message that came in through a channel plugin (Telegram), not the terminal or the page: its name */ via?: string;
   /** the text is a server summary of the agent's words, not the words */ summarized?: boolean;
   /** an event line: the automatic prompt behind it, folded (autoPrompts.ts) */ body?: string; /** kind delivery: it came in while a turn ran, so it did not start one */ mid?: boolean;
-  text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean; /** held by the service until the agent's turn ends: the queue above the composer */ held?: boolean;
+  text?: string; nonce?: string; /** the page sent it and the transcript has not shown it yet */ sending?: boolean; /** Claude Code dropped it before the agent read it */ failed?: boolean; /** why, in plain words */ error?: string; /** held by the service until the agent's turn ends: the queue above the composer */ held?: boolean;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; /** a short form of what the call was given (the command, the old and new text, the pattern), for the page's In box */ inp?: string; /** what kind of tool a step ran */ tool?: ToolKind; /** the picture of a step: the image file it read, or the kept copy of one its result returned (toolImages.ts); chatImages.ts serves both */ img?: string; /** agentnet message id of a delivery */ msg?: number;
   /** a step through an MCP connector: the chat shows the connector's tile and name (agentnet's own tools are not one) */
   mcp?: StepMcp;
@@ -140,7 +138,7 @@ const unpaste = (s: string) => withoutChatOrigin(s).replace(/<pasted_content id=
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 const TTL = 30 * 60_000, SKEW = 5_000, CLAIMED_MAX = 2_000;
 export class Sent {
-  private list = new Map<string, { text: string; nonce: string | null; at: number; failed?: boolean }[]>();
+  private list = new Map<string, { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[]>();
   add(agent: string, text: string, nonce: string | null, now = Date.now()) {
     const l = (this.list.get(agent) ?? []).filter((e) => now - e.at < TTL);
     l.push({ text, nonce, at: now }); this.list.set(agent, l.slice(-50)); // as typed: the page splits picture lines out of it
@@ -167,7 +165,7 @@ export class Sent {
   had(agent: string, nonce: string) { return this.got.has(`${agent}\n${nonce}`); }
   private got = new Set<string>(); // agent + nonce of every claimed send
   /** Claude Code dropped this send before the agent read it: the page shows a retry. */
-  fail(agent: string, nonce: string) { const e = this.list.get(agent)?.find((x) => x.nonce === nonce); if (e) e.failed = true; }
+  fail(agent: string, nonce: string, why?: string) { const e = this.list.get(agent)?.find((x) => x.nonce === nonce); if (e) { e.failed = true; if (why) e.why = why; } }
   /** A retry of the same nonce replaces the failed entry. */
   drop(agent: string, nonce: string | null) { const l = this.list.get(agent); if (l && nonce) this.list.set(agent, l.filter((e) => e.nonce !== nonce)); }
   /** Sends not yet claimed: the page shows them as "sending". */
@@ -268,7 +266,8 @@ export class FeedParser {
     if (type !== "user" && type !== "assistant") return;
     const content = o.message?.content;
     if (type === "assistant") { this.assistant(content, uuid, ts); return; }
-    if (o.isMeta) { if (this.isInterrupt(content)) this.interrupt(uuid, ts); return; } // other meta lines are Claude Code's own context
+    // other meta lines are Claude Code's own context; a channel message (Telegram) that finds the agent idle is meta too
+    if (o.isMeta && o.origin?.kind !== "channel") { if (this.isInterrupt(content)) this.interrupt(uuid, ts); return; }
     if (Array.isArray(content)) {
       let text = "", n = 0;
       for (const b of content as Record<string, any>[]) {
@@ -348,7 +347,10 @@ export class FeedParser {
     const s = unpaste(raw).trim();
     if (!s || s.startsWith("<system-reminder>") || s.startsWith("<local-command-caveat>") || s.includes("<task-notification>")) return;
     const cmd = tag(s, "command-name");
-    if (cmd) { this.put({ id: uuid, kind: "event", ts, text: redactText(`Ran ${cmd} ${tag(s, "command-args") ?? ""}`.trim()) }); return; }
+    if (cmd) {
+      const line = `${cmd} ${tag(s, "command-args") ?? ""}`.trim(), mine = this.claim(this.agent, line, ts, uuid); // typed in the chat: this line is the send
+      this.put({ id: uuid, kind: "event", ts, text: redactText(`Ran ${line}`), ...(mine?.nonce ? { nonce: mine.nonce } : {}) }); return;
+    }
     if (tag(s, "local-command-stdout") !== null) return;
     if (INTERRUPT_RE.test(s)) { this.interrupt(uuid, ts); return; }
     const auto = autoKind(s);
@@ -367,24 +369,7 @@ export class FeedParser {
   }
 }
 
-// ---------- which file is the agent's transcript ----------
-export const claudeHome = () => process.env.AGENTNET_CLAUDE_HOME ?? join(homedir(), ".claude");
-/** The transcript folder of a working dir; with an agent, inside that agent's own config dir when it runs on one (agent-config.ts). */
-export const projectDir = (cwd: string, agent?: string | null) => join(agent ? configDirOf(agent) : claudeHome(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
-/** The session's own transcript: status-row session -> its jsonl; else ~/.claude/sessions/<pid>.json -> session + cwd; else null.
- *  Never "the newest jsonl of the project folder": Claude Code writes a session's file only after its first prompt, and until
- *  then the newest file there is another session's (the one before a director reset, a hook's `claude -p`, a teammate). */
-export function transcriptFor(a: { session: string | null; project: string | null; pid: number | null; name?: string }): string | null {
-  const ok = (p: string) => (existsSync(p) ? p : null), who = a.name ?? null;
-  if (a.session && a.project) { const p = ok(join(projectDir(a.project, who), `${a.session}.jsonl`)); if (p) return p; }
-  if (a.pid) {
-    try {
-      const j = JSON.parse(readFileSync(join(who ? configDirOf(who) : claudeHome(), "sessions", `${a.pid}.json`), "utf8")) as { sessionId?: string; cwd?: string };
-      if (j.sessionId && j.cwd) return ok(join(projectDir(j.cwd, who), `${j.sessionId}.jsonl`));
-    } catch { /* no pid file */ }
-  }
-  return null;
-}
+export { claudeHome } from "../runtime/claude";
 
 /** A message the owner sent through a channel plugin, as Claude Code hands it over:
  *  `<channel source="plugin:telegram:telegram" ... image_path="/x.jpg">text</channel>`. The text, its picture as an

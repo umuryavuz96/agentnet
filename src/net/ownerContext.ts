@@ -7,13 +7,15 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { db, schema } from "../core/db";
 import { jobsOf, openJob, type Job } from "./jobs";
-import { ensureSchema as ownerSchema, goalById, itemsOf, keepFiles, linksOf, relatedOf, type ChainRole, type GoalRow, type OwnerFile, type Related } from "./ownerAsks";
+import { ensureSchema as ownerSchema, goalById, itemsOf, keepFiles, levelOf, linksOf, relatedOf, type ChainRole, type GoalRow, type OwnerFile, type Related } from "./ownerAsks";
+import { leadsByGoal, treeIndex } from "./projects";
 import { spawnLimit, type SpawnReading } from "./leads";
 import { isLead } from "./roles";
 import type { AgentRow } from "./routes";
 import { get } from "./store";
 import { notesOfJob } from "./trails";
 import { imageFile, latestVersion } from "./works/pictures";
+import { goalCosts } from "./goalCost";
 
 export const PARTS = ["owner", "decisions", "features", "designs", "jobs"] as const;
 export type Part = (typeof PARTS)[number];
@@ -118,7 +120,12 @@ export function goalContext(goal: number): GoalContext | null {
 export interface GoalSummary { id: number; text: string; /** the model's or root's title, else the newest job's line, else the owner's first words */ title: string;
   /** the light model's 2-4 sentences on the work, null until it wrote them */ description: string | null; status: string; source: string; created_at: number; updated_at: number;
   counts: { owner: number; files: number; features: number; designs: number; jobs: number }; jobs: { agent: string; job: number; state: string }[];
-  /** lead layer (spec 4): the work a ticket belongs to; a work's tickets done of all; a ticket's child row */ parent_id: number | null; tickets: { done: number; total: number } | null; ticket: TicketLine | null; agents: PanelAgent[] }
+  /** lead layer (spec 4): the work a ticket belongs to; a work's tickets done of all; a ticket's child row */ parent_id: number | null; tickets: { done: number; total: number } | null; ticket: TicketLine | null; agents: PanelAgent[];
+  /** works-projects spec 2: 'project' or null; the top project above the row (null on a project and on a goal with no project); the live lead
+   *  that holds an epic (null on a project or a ticket); the done leaves of the subtree (an epic with no tickets is 1 leaf) */
+  kind: string | null; project_id: number | null; lead: string | null; leaves: { done: number; total: number };
+  /** summed cost_usd of the jobs linked to this goal (a job on N goals counts 1/N); null with no linked job. cost_total_usd adds the goals below it. goalCost.ts */
+  cost_usd: number | null; cost_total_usd: number | null }
 /** The first line of `text`, cut between words to at most `max` characters, with an ellipsis when cut. */
 export function cutTitle(text: string, max = 60): string {
   const t = text.split("\n")[0]!.replace(/\s+/g, " ").trim(); if (t.length <= max) return t;
@@ -139,25 +146,31 @@ function titleOf(g: GoalRow, links: readonly { agent_id: string; at: number }[])
 export function goalSummaries(limit = 50, cursor = 0, now?: SpawnReading): { goals: GoalSummary[]; next_cursor: number | null } {
   ensureSchema();
   const gs = db().query(`SELECT * FROM owner_goals WHERE dup_of IS NULL ${cursor ? "AND id < ?" : ""} ORDER BY id DESC LIMIT ?`).all(...(cursor ? [cursor, limit + 1] : [limit + 1])) as GoalRow[];
-  const page = gs.slice(0, limit), kids = new Map<number, TicketLine[]>();
+  const costs = goalCosts().byGoal, below = new Map<number, number[]>();
+  for (const r of db().query("SELECT id, parent_id FROM owner_goals WHERE parent_id IS NOT NULL AND dup_of IS NULL").all() as { id: number; parent_id: number }[]) (below.get(r.parent_id) ?? below.set(r.parent_id, []).get(r.parent_id)!).push(r.id);
+  const settled = (id: number) => { const c = costs.get(id); return c && c.unsettled < c.jobs ? c.usd : null; }; // every linked job still unsettled: no number yet
+  const treeCost = (id: number, seen = new Set<number>()): number | null => { if (seen.has(id)) return null; seen.add(id); const parts = [settled(id), ...(below.get(id) ?? []).map((k) => treeCost(k, seen))].filter((x): x is number => x != null); return parts.length ? parts.reduce((a, b) => a + b, 0) : null; };
+  const page = gs.slice(0, limit), kids = new Map<number, TicketLine[]>(), tree = treeIndex(), leads = leadsByGoal();
   const ticketOf = (g: GoalRow) => { const p = g.parent_id; if (p == null) return null; if (!kids.has(p)) kids.set(p, ticketsOf(p, (x) => queueLimit(x, now))); return kids.get(p)!.find((t) => t.id === g.id) ?? null; };
   const countOf = (id: number) => { const r = db().query("SELECT count(*) AS total, sum(status = 'done') AS done FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").get(id) as { total: number; done: number | null };
     return r.total ? { done: r.done ?? 0, total: r.total } : null; };
   return { next_cursor: gs.length > limit ? page.at(-1)!.id : null, goals: page.map((g) => {
     const owner = chainOf(g.id), links = linksOf(g.id), jobs = links.map((l) => { const s = get(l.agent_id), j = s ? jobsOf(s).find((x) => x.id === l.job_id) : undefined; return { agent: l.agent, job: l.job_id, state: !j ? "unknown" : j.closedAt == null ? "open" : j.outcome ?? "closed" }; });
-    return { id: g.id, text: g.text.split("\n")[0]!.slice(0, 200), title: titleOf(g, links), description: g.description ?? null, status: g.status, source: g.source, created_at: g.created_at, updated_at: g.updated_at,
+    return { id: g.id, text: g.text.split("\n")[0]!.slice(0, 200), title: titleOf(g, links), description: g.description ?? null, status: g.status, source: g.source, created_at: g.created_at, updated_at: g.kind === "project" || levelOf(g) === "epic" ? tree.last(g.id) : g.updated_at,
       counts: { owner: owner.length, files: owner.reduce((n, m) => n + m.files.length, 0), features: featuresOfGoal(g.id).length, designs: picturesOfGoal(g.id).length, jobs: jobs.length }, jobs,
-      parent_id: g.parent_id ?? null, tickets: countOf(g.id), ticket: ticketOf(g), agents: agentsOf(g.id) };
+      parent_id: g.parent_id ?? null, tickets: countOf(g.id), ticket: ticketOf(g), agents: agentsOf(g.id),
+      kind: g.kind ?? null, project_id: tree.projectOf(g.id), lead: levelOf(g) === "epic" ? leads.get(g.id) ?? null : null, leaves: tree.leaves(g.id), cost_usd: settled(g.id), cost_total_usd: treeCost(g.id) };
   }) };
 }
-/** One ticket (a goal with parent_id, lead-layer spec 4) as its child row shows it: the agent of its newest job, that job's step bar and
+/** One ticket (a goal with parent_id, lead-layer spec 4) as its child row shows it: the agent of its newest job that is not dropped, that job's step bar and
  *  branch, and the name of the limit that holds it when no job works on it yet (`queued`). */
-/** An agent on a work: the lead first, its copies next to it (lead-layer spec 3.4), then the members in the order they joined. */
+/** An agent on a work: the lead first, its copies next to it (lead-layer spec 3.4), then the members in the order they joined. A link to a dropped job is left out. */
 export interface PanelAgent { name: string; /** the lead row this agent is a copy of */ copyOf: string | null; lead: boolean; live: boolean }
 export function agentsOf(goal: number): PanelAgent[] {
   const seen = new Map<string, PanelAgent>();
   for (const l of linksOf(goal)) {
     if (seen.has(l.agent)) continue;
+    const s = get(l.agent_id); if (s && jobsOf(s).find((x) => x.id === l.job_id)?.outcome === "dropped") continue; // a dropped job does not work on the goal (AGENT-1171)
     const a = db().query("SELECT a.lead, a.archived_at, c.name AS copy_of FROM agents a LEFT JOIN agents c ON c.id = a.copy_of OR c.name = a.copy_of WHERE a.id = ?").get(l.agent_id) as { lead: number | null; archived_at: number | null; copy_of: string | null } | null;
     seen.set(l.agent, { name: l.agent, copyOf: a?.copy_of ?? null, lead: !!a?.lead && !a.copy_of, live: !!a && a.archived_at == null });
   }
@@ -179,7 +192,7 @@ export function ticketsOf(parent: number, limit: (p: number) => string | null = 
   const rows = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL ORDER BY id").all(parent) as GoalRow[];
   let held: string | null | undefined;
   return rows.map((g) => {
-    const links = linksOf(g.id), j = jobsOfGoal(g.id).sort((a, b) => b.openedAt - a.openedAt)[0] ?? null, ended = g.status === "done" || g.status === "dropped";
+    const links = linksOf(g.id), j = jobsOfGoal(g.id).filter((x) => x.state !== "dropped").sort((a, b) => b.openedAt - a.openedAt)[0] ?? null, ended = g.status === "done" || g.status === "dropped";
     const queued = !ended && !j ? (held === undefined ? (held = limit(parent)) : held) : null;
     return { id: g.id, title: titleOf(g, links), status: g.status, agent: j?.agent ?? null, job: j?.job ?? null, jobState: j?.state ?? null, steps: j?.steps ?? null, branch: j?.branch ?? null, queued, updated_at: g.updated_at };
   });

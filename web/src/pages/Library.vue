@@ -91,7 +91,7 @@ function useInChat(i: Item) {
   if (i.prompt) void api(`v1/panel/library/prompts/${i.prompt.id}/use`, { method: "POST", body: { who: directorName() ?? "root", values: i === sel.value ? { ...vals } : {} } }).then(loadLibrary).catch(() => {});
   const chat = directorName();
   if (chat) setScope(chat);
-  location.hash = chat ? `#/agents?chat=${encodeURIComponent(chat)}&work=home` : "#/agents";
+  location.hash = chat ? `#/home?chat=${encodeURIComponent(chat)}&work=home` : "#/home";
 }
 
 // ---- add, change, delete a prompt ----

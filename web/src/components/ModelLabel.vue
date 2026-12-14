@@ -2,9 +2,10 @@
 // The one model label: the Anthropic mark and the name with its version (crewTree.ts modelName). The raw id is the tooltip.
 import { computed } from "vue";
 import { modelName } from "../crewTree";
+import type { ModelInfo } from "../next/agents/agent";
 
-const props = withDefaults(defineProps<{ model: string | null; size?: number }>(), { size: 11 });
-const mn = computed(() => modelName(props.model));
+const props = withDefaults(defineProps<{ model: string | null; info?: ModelInfo | null; size?: number }>(), { size: 11 });
+const mn = computed(() => modelName(props.model, props.info));
 </script>
 
 <template>

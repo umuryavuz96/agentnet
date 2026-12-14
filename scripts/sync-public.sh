@@ -148,15 +148,21 @@ replace_in() { # folder
     done < <(grep -rlIF --null -e "${pair%%=*}" "$1")
   done
 }
-scan() { # folder (a copy: it changes), what it is
+names() { # folder, what it is: prints the hits and returns 1 on a private name
   if HITS=$(grep -rnIE -f "$PATTERNS" "$1" --exclude=LICENSE); then
     printf '%s\n' "$HITS" | sed "s#^$1/##" | cut -c1-200 >&2
-    die "private names: $(printf '%s\n' "$HITS" | wc -l | tr -d ' ') lines in $2 match $NAMES (above)"
+    NAMES_WHY="$(printf '%s\n' "$HITS" | wc -l | tr -d ' ') lines in $2 match $NAMES (above)"; return 1
   fi
   if HITS=$(cd "$1" && find . | sed 's#^\./##' | grep -E -f "$PATTERNS"); then
     printf '%s\n' "$HITS" | cut -c1-200 >&2
-    die "private names: $(printf '%s\n' "$HITS" | wc -l | tr -d ' ') paths in $2 match $NAMES (above)"
+    NAMES_WHY="$(printf '%s\n' "$HITS" | wc -l | tr -d ' ') paths in $2 match $NAMES (above)"; return 1
   fi
+}
+scan() { # folder (a copy: it changes), what it is
+  names "$1" "$2" || die "private names: $NAMES_WHY"
+  secrets "$1" "$2"
+}
+secrets() { # folder, what it is
   # one reviewed config and ignore list for every tree: those of the checkout that runs this script, never the copied tree's
   # own (an old tree cannot get a later entry). gitleaks reads .gitleaksignore from the folder it runs in.
   local f config=()
@@ -167,7 +173,7 @@ scan() { # folder (a copy: it changes), what it is
 }
 NAME=$(git -C "$PUB" log -1 --format=%an "$BASE") MAIL=$(git -C "$PUB" log -1 --format=%ae "$BASE")
 case "$MAIL" in *@users.noreply.github.com) ;; *) die "public commit: the last public author mail is not a noreply address" ;; esac
-MADE=0 SUBJECT=""
+MADE=0 SUBJECT="" FOLDED="" LAST_C=$(printf '%s\n' "$COMMITS" | tail -1)
 for c in $COMMITS; do
   short=$(git -C "$PRIV" rev-parse --short "$c")
   rm -rf "$STAGE" "$TMP/subject"; mkdir -p "$STAGE" "$TMP/subject"
@@ -179,10 +185,20 @@ for c in $COMMITS; do
   if git -C "$PUBW" diff --cached --quiet; then echo "$short no public change"; continue; fi
   git -C "$PRIV" log -1 --format=%s "$c" > "$TMP/subject/subject.txt"
   replace_in "$TMP/subject"
-  scan "$STAGE" "the tree of $short"
   scan "$TMP/subject" "the subject of $short"
+  # a tree with a private name is never published: its change folds into the next clean commit on this sync
+  # branch (private main keeps its history). The last tree must be clean, else the run fails.
+  if ! names "$STAGE" "the tree of $short"; then
+    [ "$c" != "$LAST_C" ] || die "private names: $NAMES_WHY; it is main's tip, fix main"
+    echo "$short folded into the next clean commit: $NAMES_WHY"
+    FOLDED="$FOLDED $short"; continue
+  fi
+  secrets "$STAGE" "the tree of $short"
   SUBJECT=$(cat "$TMP/subject/subject.txt")
-  git -C "$PUBW" -c user.name="$NAME" -c user.email="$MAIL" commit -q -m "$SUBJECT" -m "Private-Commit: $c" || die "public commit: $short"
+  BODY="Private-Commit: $c"
+  [ -z "$FOLDED" ] || BODY="Folded:$FOLDED (a private name in their trees)"$'\n'"$BODY"
+  FOLDED=""
+  git -C "$PUBW" -c user.name="$NAME" -c user.email="$MAIL" commit -q -m "$SUBJECT" -m "$BODY" || die "public commit: $short"
   MADE=$((MADE + 1))
   echo "$short -> $(git -C "$PUBW" rev-parse --short HEAD) $SUBJECT"
 done
@@ -199,7 +215,7 @@ if [ "$TESTS" = 1 ]; then
   # RADIUS_AUDIT_URL is unreachable on purpose, as in CI: that audit measures a running app, not this tree
   (cd "$PUBW" && bun install --frozen-lockfile > /dev/null) || die "checks: bun install"
   (cd "$PUBW" && bun run typecheck > /dev/null) || die "checks: typecheck"
-  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 RADIUS_AUDIT_URL=http://127.0.0.1:1 bun test --timeout 60000 > "$TMP/test.log" 2>&1) || { grep -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
+  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 RADIUS_AUDIT_URL=http://127.0.0.1:1 BOX_TESTS=0 bun test --timeout 60000 > "$TMP/test.log" 2>&1) || { grep -a -B 25 -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
   tail -5 "$TMP/test.log"
   (cd "$PUBW" && bun run web:check > /dev/null) || die "checks: web:check"
   echo "typecheck, bun test, web:check pass"

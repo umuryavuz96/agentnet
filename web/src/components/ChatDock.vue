@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The chat of the new screens (next/chat/Chat.vue) inside the old Agents page: beside the page with a draggable divider,
+// The chat of the new screens (next/chat/Chat.vue) inside the old Home: beside the page with a draggable divider,
 // or over it when there is no room for both (always on a phone). The page's address stays the truth for which chat is
 // open; the chat's own parts talk through the new screens' `shell` state, which this component keeps in step with it.
 // The new tokens only define --an-* names and .an-* classes, and the chat's look hangs on ".an-app" on the pane, so the
@@ -25,7 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{ show: [name: string]; close: []; full: [on: boolean]; details: [id: string | null, covering: boolean] }>();
 
 // a change of page keeps the chat on screen while the old page fades out
-const here = () => route.value.page === "agents";
+const here = () => route.value.page === "home";
 watch(() => [props.agent, props.full] as const, ([agent, full]) => {
   if (here()) shell.chat = agent ? { agent, beside: !full } : null;
 }, { immediate: true });
@@ -46,7 +46,7 @@ watch(() => split.value.mode, (mode) => { if (mode === "page") still.value = fal
 const stillPanel = ref(!!(props.details || route.value.query.agent || route.value.query.team));
 watch([held, () => props.details], ([h, d], [was]) => { if (!d || (was && !h)) stillPanel.value = false; });
 // The split's mode is known only once the room is measured. Until that is on screen (data-fresh) the page's parts take
-// their places for it without motion (pages/Agents.vue).
+// their places for it without motion (pages/Home.vue).
 const fresh = ref(true);
 // a tab, "+" or an agent's name in the chat picks another agent
 watch(() => shell.chat?.agent, (a) => { if (a && a !== props.agent && here()) emit("show", a); });

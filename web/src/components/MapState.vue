@@ -1,13 +1,14 @@
 <script setup lang="ts">
-// States of the Agents map (board page 14): loading, empty, offline, stale, 3D failed, service not answering.
+// States of the Agents map (board page 14): loading, empty, offline, stale, service not answering.
 // One overlay over the map area. It never moves people on old data: offline greys and freezes the map (class set by the page).
 // The "connection lost" line itself is the window's banner stack (ui/BannerStack.vue), not drawn here.
 import { computed, onBeforeUnmount, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import { net, staleSince, retryStream } from "../net";
+import { mapLoad } from "../mapLoad";
 
-const props = defineProps<{ count: number; cmd: string; failed3d: string | null }>();
-const emit = defineEmits<{ open2d: []; try3d: [] }>();
+/** waiting: the map has agents but has not drawn them yet (it waits for the team list and the card sizes) */
+const props = defineProps<{ count: number; cmd: string; waiting?: boolean }>();
 
 const born = Date.now(), waited = ref(0);
 const t = setInterval(() => (waited.value = Date.now() - born), 1_000);
@@ -16,13 +17,7 @@ const copied = ref(false);
 async function copy() { try { await navigator.clipboard.writeText(props.cmd); copied.value = true; setTimeout(() => (copied.value = false), 1500); } catch { /* clipboard blocked: the command stays visible */ } }
 const mins = (ms: number) => Math.max(1, Math.round((net.now - ms) / 60_000));
 
-const everLive = computed(() => net.lastFrameAt > 0);
-const state = computed<"loading" | "slow" | "down" | "empty" | "offline" | "none">(() => {
-  if (!everLive.value) return waited.value > 30_000 ? "down" : waited.value > 15_000 ? "slow" : "loading";
-  if (!net.connected) return "offline";
-  if (!props.count) return "empty";
-  return "none";
-});
+const state = computed(() => mapLoad({ everLive: net.lastFrameAt > 0, connected: net.connected, count: props.count, waiting: !!props.waiting, waited: waited.value }));
 const stale = computed(() => (state.value === "none" ? staleSince.value : null));
 defineExpose({ frozen: computed(() => state.value === "offline") });
 const rooms: [number, number, number, number][] = [[4, 6, 30, 40], [37, 6, 26, 40], [66, 6, 30, 40], [14, 52, 34, 42], [52, 52, 34, 42]];
@@ -31,13 +26,15 @@ const rooms: [number, number, number, number][] = [[4, 6, 30, 40], [37, 6, 26, 4
 <template>
   <div class="ms" aria-live="polite">
     <div v-if="stale" class="bar" role="status"><Icon name="loader" :size="16" /><b>Last update {{ mins(stale) }} min ago</b><span>The service answers, but no event came in. Agents stay where they were.</span></div>
-    <div v-else-if="failed3d" class="bar" role="status"><Icon name="circle-x" :size="16" /><b>3D could not start</b><span>{{ failed3d }}. The 2D map shows the same agents, teams and messages.</span><button type="button" class="b" @click="emit('try3d')">Try 3D again</button></div>
 
-    <template v-if="state === 'loading' || state === 'slow'">
-      <div v-for="(r, i) in rooms" :key="i" class="sk-room" :style="{ left: r[0] + '%', top: r[1] + '%', width: r[2] + '%', height: r[3] + '%' }"><i class="sk" /></div>
-      <p v-if="state === 'slow'" class="slow"><Icon name="loader" :size="14" />Still loading: the service is slow to answer.<button type="button" class="b" @click="retryStream">Retry</button></p>
-    </template>
-    <div v-else-if="state === 'down'" class="center"><div class="box"><Icon name="circle-x" :size="26" /><h2>agentnet is not answering</h2><p>No answer from this service for 30 s. Agents keep working; only this page cannot see them. Start the service, for example with <code>agentnet install-service</code>.</p><div class="row"><button type="button" class="b pri" @click="retryStream"><Icon name="rotate-ccw" :size="15" />Retry</button></div></div></div>
+    <!-- the skeleton fades out as the map's cards fade in (opacity only) -->
+    <Transition name="ms-out">
+      <div v-if="state === 'loading' || state === 'slow'" class="sk-all" aria-busy="true">
+        <div v-for="(r, i) in rooms" :key="i" class="sk-room" :style="{ left: r[0] + '%', top: r[1] + '%', width: r[2] + '%', height: r[3] + '%' }"><i class="sk" /></div>
+        <p v-if="state === 'slow'" class="slow"><Icon name="loader" :size="14" />Still loading: the service is slow to answer.<button type="button" class="b" @click="retryStream">Retry</button></p>
+      </div>
+    </Transition>
+    <div v-if="state === 'down'" class="center"><div class="box"><Icon name="circle-x" :size="26" /><h2>agentnet is not answering</h2><p>No answer from this service for 30 s. Agents keep working; only this page cannot see them. Start the service, for example with <code>agentnet install-service</code>.</p><div class="row"><button type="button" class="b pri" @click="retryStream"><Icon name="rotate-ccw" :size="15" />Retry</button></div></div></div>
     <div v-else-if="state === 'empty'" class="center"><div class="box"><Icon name="network" :size="26" /><h2>No agents running</h2><p>The map fills when an agent starts. Start one with the command below, or start Claude Code with the agentnet plugin and it joins on its own.</p><div class="cmd"><code>{{ cmd }}</code><button type="button" class="b" @click="copy"><Icon :name="copied ? 'check' : 'copy'" :size="14" />{{ copied ? "Copied" : "Copy" }}</button></div></div></div>
   </div>
 </template>
@@ -59,6 +56,11 @@ const rooms: [number, number, number, number][] = [[4, 6, 30, 40], [37, 6, 26, 4
 .cmd code{flex:1;min-width:0;overflow-wrap:anywhere;font:12px/1.5 var(--mono);color:var(--muted);padding:8px 10px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line)}
 .sk-room{--an-r:16px;--an-inset:14px;position:absolute;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);background:color-mix(in srgb,var(--panel) 50%,transparent)}
 .sk{position:absolute;left:14px;top:14px;width:46%;height:16px;border-radius:var(--an-r-in);background:var(--track)}
+.sk-all{position:absolute;inset:0;pointer-events:none}
+.sk-all .slow{pointer-events:auto}
+.ms-out-leave-active{transition:opacity .2s ease}
+.ms-out-leave-to{opacity:0}
+@media (prefers-reduced-motion:reduce){.ms-out-leave-active{transition:none}}
 .slow{position:absolute;left:12px;right:12px;bottom:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;padding:10px 14px;border-radius:12px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);font-size:13px}
 .slow .b{margin-left:auto}
 </style>

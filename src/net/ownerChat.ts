@@ -24,27 +24,29 @@ import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTa
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "./jobtail";
-import { parsePermission, pressPermission, promptUp } from "./paneDialog";
+import { parsePermission, promptUp } from "./paneDialog";
 import { answerPermit, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, type Snapshot } from "./store";
+import { isMarked } from "../core/autoPrompts";
 import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
 import { isDirector } from "./roles";
 import { topicKind } from "./topics";
 import { realTmux, type Tmux } from "./windows";
+import { runtimeOfName } from "../runtime";
 
 export const PROMPT_MAX = 8 * 1024;
-/** The time Claude Code gets to redraw a dialog after a key. */
-const PRESS_PAUSE_MS = 250;
 export const NO_ABORT = "This agent's plugin cannot stop the turn. The message goes when the turn ends.";
 export const NO_PLUGIN = "Waiting: this agent's agentnet plugin is not connected. It gets the message as soon as it connects.";
 
 export interface ChatDeps { tmux: Tmux; sleep: (ms: number) => Promise<void>; ppid?: (p: number) => number | null; tickMs: number }
 const defaults: ChatDeps = { tmux: realTmux, sleep: (ms) => Bun.sleep(ms), tickMs: 1000 };
 
+/** The agent's terminal as a Runtime handle: only the name and the pane target are known here. */
+const handleOf = (agent: string, terminal: string) => ({ agent, session: "", pid: null, conversation: null, project: null, terminal });
 /** The tmux target of the agent's pane (paneOf.ts), for chatRefs and the terminal notices. Null = no pane agentnet may use. */
 export function terminalOf(name: string, d: Pick<ChatDeps, "tmux" | "ppid">): string | null {
   const w = whoIs(name);
@@ -61,10 +63,10 @@ setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "
 setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
 setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } promptTaken(name); });
-/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). */
-export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean }[] {
+/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself is no send of the page. */
+export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
-  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].sort((a, b) => a.at - b.at);
+  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].filter((e) => !isMarked(e.text)).sort((a, b) => a.at - b.at);
 }
 export const UNKNOWN = "agentnet does not have this message (it restarted before keeping it). The page sends it again.";
 
@@ -128,7 +130,7 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     // no turn to end: the message is going in (held only in the moment after an earlier Send now's cut: it goes now)
     if (row?.state === "idle" || row?.waitingOn) { ownerRelease(name, nonce); return c.json({ agent: name, nonce, interrupted: false }); }
     if (cutLately(name)) { ownerRelease(name, nonce); return c.json({ agent: name, nonce, interrupted: false, already: true }); }
-    if (!cutTurn(name, row?.id ?? ADMIN.id, row?.turn?.id ?? "")) return problem(c, 409, "Can't do that", NO_ABORT, { code: "NO_ABORT" });
+    if (!cutTurn(name, row?.id ?? ADMIN.id, row?.turn?.id ?? "", Date.now(), true)) return problem(c, 409, "Can't do that", NO_ABORT, { code: "NO_ABORT" });
     ownerRelease(name, nonce); // after the cut is accepted: a refused cut leaves the message in the queue
     audit(c.get("actor"), "agentnet.send-now", name, "ok", c.get("trace"));
     return c.json({ agent: name, nonce, interrupted: true });
@@ -166,16 +168,16 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       const pane = terminalOf(name, d), option = String(b.option ?? ""), [, hash, n] = /^pane:(\w+):(\d+)$/.exec(option) ?? [];
       if (!hash) return problem(c, 409, "Not answered", "That choice is not in the dialog. Nothing was pressed.");
       const why = !pane ? "The agent's terminal is not in tmux any more. Nothing was pressed."
-        : pressPermission(hash, Number(n), { capture: () => paneText(pane, d.tmux) ?? "", keys: (k) => { d.tmux.run(["send-keys", "-t", pane, ...k]); }, pause: () => Bun.sleepSync(PRESS_PAUSE_MS) });
+        : (runtimeOfName(name).answerPermission?.(handleOf(name, pane), hash, Number(n)) ?? "This agent's runtime cannot press a choice. Nothing was pressed.");
       lookAtPane(name, d);
       if (why) return problem(c, 409, "Not answered", why);
       audit(c.get("actor"), "agentnet.permission-answer", name, "ok", c.get("trace"), { tool: ask.title, option: ask.options.find((o) => o.id === option)?.label ?? option });
       return c.json({ agent: name, id: ask.id });
     }
     if (ask?.terminal && b.option === "no") {
-      const pane = terminalOf(name, d), shown = pane ? d.tmux.run(["capture-pane", "-p", "-t", pane]) : null;
-      if (!pane || shown?.code !== 0 || !/Esc to cancel/.test(shown.out)) return problem(c, 409, "Can't do that", "The terminal shows no prompt to refuse.");
-      if (d.tmux.run(["send-keys", "-t", pane, "Escape"]).code !== 0) return problem(c, 500, "Not refused", "tmux refused the key");
+      const pane = terminalOf(name, d), refused = pane ? runtimeOfName(name).refusePermission?.(handleOf(name, pane)) : undefined;
+      if (!refused || (!refused.ok && refused.reason === "no-prompt")) return problem(c, 409, "Can't do that", "The terminal shows no prompt to refuse.");
+      if (!refused.ok) return problem(c, 500, "Not refused", "tmux refused the key");
     }
     const done = answerPermit(name, String(b.id ?? ""), String(b.option ?? ""));
     if (!done) return problem(c, 409, "Already answered", "This prompt is not waiting any more.");
@@ -301,7 +303,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     function done() { clearTimeout(t); wake = null; dirty = false; res(); }
     wake = done;
   });
-  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
+  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true, ...(e.why ? { error: e.why } : {}) } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
   while (!sink.aborted()) {
     const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
     path = w ? transcriptOf(w.who) : null;

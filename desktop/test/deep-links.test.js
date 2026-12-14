@@ -7,8 +7,8 @@ import pkg from "../package.json";
 
 describe("routeOf", () => {
   test("a chat, a work and a goal map to the web app's own addresses", () => {
-    expect(routeOf("agentnet://chat/root")).toBe("#/agents?chat=root");
-    expect(routeOf("agentnet://chat/web-dev-1/")).toBe("#/agents?chat=web-dev-1");
+    expect(routeOf("agentnet://chat/root")).toBe("#/home?chat=root");
+    expect(routeOf("agentnet://chat/web-dev-1/")).toBe("#/home?chat=web-dev-1");
     expect(routeOf("agentnet://work/7")).toBe("#/works?work=7");
     expect(routeOf("agentnet://work/W7")).toBe("#/works?work=w7");
     expect(routeOf("agentnet://goal/G866")).toBe("#/works?work=g866");
@@ -16,7 +16,7 @@ describe("routeOf", () => {
   });
 
   test("the web router reads each address back", () => {
-    expect(parseHash(routeOf("agentnet://chat/root"))).toEqual({ page: "agents", query: { chat: "root" } });
+    expect(parseHash(routeOf("agentnet://chat/root"))).toEqual({ page: "home", query: { chat: "root" } });
     expect(parseHash(routeOf("agentnet://goal/G866"))).toEqual({ page: "works", query: { work: "g866" } });
   });
 
@@ -76,7 +76,7 @@ describe("opening", () => {
     s.load("https://example.com/");
     expect(s.run).toEqual([]);
     s.load(`${origin}/`);
-    expect(s.run).toEqual(['location.hash = "#/agents?chat=root"']);
+    expect(s.run).toEqual(['location.hash = "#/home?chat=root"']);
     s.load(`${origin}/`); // a reload does not open it again
     expect(s.run.length).toBe(1);
   });

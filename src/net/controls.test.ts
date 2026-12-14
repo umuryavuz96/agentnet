@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setTerminal } from "../runtime/terminal";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ const { sent } = await import("./feed");
 
 const spawned: string[] = [], exits: ((code: number) => void)[] = [], keys: string[][] = [], sessions = new Set<string>(["agentnet-ctl-agent"]);
 const tmux: import("./windows").Tmux = { run: (a) => { keys.push(a); if (a[0] === "has-session") return { code: sessions.has(a[2]!.replace(/^=/, "")) ? 0 : 1, out: "" }; return { code: 0, out: "" }; } };
+setTerminal({ tmux }); afterAll(() => setTerminal(null));
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {} }); app.route("/api/v1", api);
 const req = (method: string, path: string, body?: unknown) => app.request(`/api/v1/agentnet/agents/ctl-agent${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 const inbox = (to: string) => (rt.nameMap(), (useDatabaseRows(to)));
@@ -76,7 +78,7 @@ describe("schedulesOf", () => {
     const out = ct.schedulesOf(snap({ schedules: [mk("a", "*/15 * * * *", true, now - 3600_000), mk("old", "*/15 * * * *", true, now - 8 * 86_400_000), mk("fired", "0 9 * * *", false, now - 3600_000 * 9), mk("pending", "0 18 * * *", false, now - 60_000)] }), now);
     const sc = out.filter((x) => x.kind === "session-cron");
     expect(sc.map((x) => x.id)).toEqual(["a", "pending"]);
-    expect(sc[0]!).toMatchObject({ kind: "session-cron", cron: "*/15 * * * *", nextRunAt: new Date(2026, 10, 9, 14, 15).getTime(), canRun: true, source: "CronCreate" });
+    expect(sc[0]!).toMatchObject({ kind: "session-cron", cron: "*/15 * * * *", nextRunAt: new Date(2026, 10, 9, 14, 15).getTime(), canRun: false, source: "CronCreate" });
     expect(sc[1]!.nextRunAt).toBe(new Date(2026, 10, 9, 18, 0).getTime());
   });
   test("monitor: only running ones, with start time and no run now", () => {
@@ -103,14 +105,12 @@ describe("routes", () => {
     expect(b.schedules.map((x) => x.id)).toContain("j1"); expect(b.schedules.find((x) => x.id === "j1")!.nextRunAt).toBeGreaterThan(Date.now());
     expect((await app.request("/api/v1/agentnet/agents/nobody-here/schedules")).status).toBe(404);
   });
-  test("Run now, session cron: the agent gets a task message from admin with the prompt; the boss is told", async () => {
+  test("Run now, session cron: not offered and refused, because only the session has the whole prompt", async () => {
     await bg({ id: "j1", kind: "schedule", state: "active", cron: "*/5 * * * *", prompt: "ping the build" });
-    const r = await req("POST", "/run-schedule", { id: "j1" }); expect(r.status).toBe(200);
-    const msgs = inbox(aid("ctl-agent")); expect(msgs).toHaveLength(1);
-    expect(msgs[0]).toMatchObject({ from_agent: "@panel", kind: "task", body: "run scheduled job j1 now: ping the build" });
-    const told = inbox(aid("lead-1")); expect(told).toHaveLength(1);
-    expect(told[0]!.subject).toBe("admin: run-now ctl-agent"); expect(told[0]!.kind).toBe("info");
-    expect(told[0]!.body).toMatch(/^The owner triggered job j1 on ctl-agent from the agentnet panel at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.$/);
+    const b = (await (await req("GET", "/schedules")).json()) as { schedules: { id: string; canRun: boolean }[] };
+    expect(b.schedules.find((x) => x.id === "j1")).toMatchObject({ canRun: false });
+    expect((await req("POST", "/run-schedule", { id: "j1" })).status).toBe(422);
+    expect(inbox(aid("ctl-agent"))).toHaveLength(0); expect(inbox(aid("lead-1"))).toHaveLength(0);
   });
   test("Run now, cron job: runs the exact all.cron command (\\% unescaped), nothing for a monitor or unknown id", async () => {
     const r = await req("POST", "/run-schedule", { id: "cron:digest-job" }); expect(r.status).toBe(200);
@@ -146,7 +146,7 @@ describe("routes", () => {
     sent.add("ctl-agent", "queued", "stop-1"); sessions.clear(); // no tmux session needed
     const r = await req("POST", "/stop"); expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ stopped: true, wasWorking: true });
-    expect(op.ownerTakeCut("ctl-agent")).toBe("t9");
+    expect(op.cutEndsCommands("ctl-agent")).toBe(true); expect(op.ownerTakeCut("ctl-agent")).toBe("t9");
     expect(keys.filter((k) => k[0] === "send-keys")).toEqual([]);
     expect(sent.pending("ctl-agent").find((e) => e.nonce === "stop-1")!.failed).toBeUndefined();
     expect(inbox(aid("lead-1")).at(-1)!.subject).toBe("admin: interrupt ctl-agent");

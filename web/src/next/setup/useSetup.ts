@@ -1,4 +1,4 @@
-// The checklist's state shared by the Agents page (which owns the modal) and the director card (which reopens it):
+// The checklist's state shared by Home (which owns the modal) and the director card (which reopens it):
 // whether it is open, and the server's view, asked again while it is open so rows turn green by themselves.
 import { onBeforeUnmount, reactive, watch } from "vue";
 import { api, toast } from "../../ui/api";

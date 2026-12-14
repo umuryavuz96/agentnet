@@ -43,6 +43,22 @@ describe("reference chips", () => {
     for (const text of ["https://github.com/o/r/pull/12/files", "https://github.com/o/r/pull/12#issuecomment-1"]) expect(mdParse(text)).toContain('data-ref="pr" data-id="12" data-repo="o/r"');
     expect(mdParse("`https://github.com/o/r/pull/12`")).not.toContain("data-repo");
   });
+  // AGENT-1076: "PR #12" and its link beside it drew two chips, a bare "PR #12" one (no repository: a chat reference) and the
+  // pull request's own. The link has the repository, so it is the one chip. Every other bare "PR #n" stays a reference chip.
+  test("a bare PR number right before its own link is that link's chip, not a second chip", () => {
+    const pr = "https://github.com/o/r/pull/12";
+    for (const text of [`PR #12 ${pr}`, `PR #12: ${pr}`, `PR #12 — ${pr}`, `**PR #12** ${pr}`, `- PR #12 - ${pr} (merged)`, `PR #12 [fix it](${pr})`, `PR #12\n${pr}`]) {
+      const h = mdParse(text);
+      expect(h.match(/cx-ref/g)?.length).toBe(1);
+      expect(h).toContain("<b>o/r#12</b>");
+      expect(h).not.toContain("<b>PR #12</b>");
+    }
+    expect(mdParse(`PR #12: ${pr}`)).toMatch(/^<p><a class="cx-chip cx-ref"/); // no ": " left in front of the chip
+    expect(mdParse(`Merged PR #12 ${pr} today`)).toMatch(/^<p>Merged <a [^>]*>.*<\/a> today<\/p>/s);
+    // a different number, another kind of link, or words between them: the bare chip stays
+    for (const text of [`PR #13 ${pr}`, `PR #12 was merged, see ${pr}`, `PR #12 https://github.com/o/r/issues/12`, `PR #12 https://example.com/pull/12`]) expect(mdParse(text)).toContain("<b>PR #1");
+    expect(mdParse("closes PR #12 and #12")).toContain("<b>PR #12</b>");
+  });
   test("a backticked branch is a branch chip; a path with a file ending stays a file", () => {
     for (const b of ["main", "feat/desktop-updater", "fix/map-chips-logos", "agentnet/mcl"]) expect(codespanKind(b)).toBe("branch");
     expect(codespanKind("fix/a.ts")).toBe("file");

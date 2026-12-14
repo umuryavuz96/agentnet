@@ -14,10 +14,10 @@ const { chatAgent, shownKey, toggleHome, openWork } = await import("../../works/
 
 describe("sidekick in a chat window", () => {
   beforeAll(() => { g.location = at; g.history = { state: null, pushState: write, replaceState: write }; at.hash = "#/next/chat/web%20dev"; route.value = parseHash(at.hash); });
-  afterAll(() => { g.location = was.location; g.history = was.history; route.value = { page: "agents", query: {} }; });
+  afterAll(() => { g.location = was.location; g.history = was.history; route.value = { page: "home", query: {} }; });
 
   test("the address names the chat", () => {
-    expect(parseHash("#/next/chat/web%20dev?work=7")).toEqual({ page: "agents", query: { chat: "web dev", work: "7" } });
+    expect(parseHash("#/next/chat/web%20dev?work=7")).toEqual({ page: "home", query: { chat: "web dev", work: "7" } });
     expect(chatAgent.value).toBe("web dev");
   });
   test("button and chip open the panel and keep the window's address", () => {

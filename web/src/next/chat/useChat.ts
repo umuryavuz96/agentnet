@@ -5,13 +5,13 @@
 //   POST .../prompt  .../stop  .../message  .../send-now  .../image  .../permission  .../answer
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { held as heldRefs, takeRefs } from "../../works/refer";
-import { buildRows, feedItems, foldTraffic, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
+import { buildRows, feedItems, foldTraffic, pendingSends, picProblem, promptHistory, queueOf, queuedOutcome, resetChat, settleQueued, splitImages, staleRefusals, withImages, type FeedItem, type PlanBit, type Row } from "../../chatFeed";
 import { agentnetFeed } from "../../agentnetRows";
 import { loadSites, putLinks, putSites, type Sites } from "../../linkStore";
 import { prefs } from "../../chatPrefs";
 import { curJob, planSteps } from "../../plan";
 import { net, watchFeed, type Msg } from "../../net";
-import { isDirectorName } from "../../director";
+import { isDirectorName, waitsToStart } from "../../director";
 import { api, toast, url } from "../../ui/api";
 import { byteCount, cutsTurn, LIMIT, offLine, PIC_MAX, PICS_MAX } from "./compose";
 import { filter } from "./filter";
@@ -35,6 +35,8 @@ const newNonce = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) =
 export const chatActivity = reactive<Record<string, Activity | null>>({});
 /** When each open chat's owner message is on its way (view.ts pillSince), by agent name: the chat header's state reads it. */
 export const chatSending = reactive<Record<string, number | null>>({});
+/** When the owner last spoke in each open chat, by agent name: the chat header decides "Started by event" from it. */
+export const chatOwnerAt = reactive<Record<string, number | null>>({});
 
 export function useChat(name: string) {
   void loadSites(); // the self-hosted sites, so their keys are links
@@ -42,7 +44,7 @@ export function useChat(name: string) {
   const items = shallowRef(new Map<string, FeedItem>());
   const serverPending = shallowRef<FeedItem[]>([]);
   const local = shallowRef<FeedItem[]>([]);
-  const hidden = shallowRef(new Set<string>()); // failed sends the owner discarded
+  const hidden = shallowRef(new Set<string>()); // failed sends the owner discarded, and refused ones of an older chat or page
   const waits = shallowRef(new Set<string>()); // sends held until the agent's plugin connects
   /** The one gate of the first draw: the message list, the questions and the shelf show nothing before it, then all draw in one flush. */
   const loaded = ref(false);
@@ -77,6 +79,7 @@ export function useChat(name: string) {
       const d = data as { chat: string | null; items: FeedItem[]; pending: FeedItem[]; jobsPending?: boolean };
       putLinks(d.items); // before the items show, so their chips are filled at once
       const v = resetChat({ chat, items: items.value, local: local.value }, d);
+      hidden.value = new Set([...hidden.value, ...staleRefusals(d.pending, v.fresh, performance.timeOrigin)]);
       chat = v.chat; items.value = v.items; local.value = v.local; serverPending.value = d.pending; got.value = true;
       if (d.jobsPending === false) loaded.value = true; // the job events came before this reset
       else boot ??= setTimeout(() => { loaded.value = true; }, BOOT_MS);
@@ -101,7 +104,7 @@ export function useChat(name: string) {
   // the stream is down: the feed says both again when it is back
   const unconn = watch(() => net.connected, (up) => { if (!up) { clearTimeout(early); activity.value = null; permits.value = []; } });
   const arm = setTimeout(() => { loaded.value = true; }, 3000);
-  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); clearTimeout(boot); delete chatActivity[name]; delete chatSending[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
+  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); clearTimeout(boot); delete chatActivity[name]; delete chatSending[name]; delete chatOwnerAt[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
 
   const firstKey = () => items.value.keys().next().value as string | undefined;
   /** The page before the oldest item. `around` runs with the change, so the list can hold the reader's place. */
@@ -149,10 +152,12 @@ export function useChat(name: string) {
   /** When the owner last spoke: a closed plan leaves the shelf after that. */
   const ownerAt = computed(() => { for (let i = all.value.length - 1; i >= 0; i--) if (all.value[i]!.kind === "owner") return all.value[i]!.ts; return null; });
 
+  watch(() => (loaded.value ? ownerAt.value : undefined), (t) => { if (t === undefined) delete chatOwnerAt[name]; else chatOwnerAt[name] = t; }, { immediate: true });
+
   // ---------- the box ----------
   const text = draftOf(name);
   const error = ref(""), stopping = ref(false);
-  const off = computed(() => offLine(name, gone.value));
+  const off = computed(() => offLine(name, gone.value, waitsToStart(agent.value)));
   const turn = computed(() => ({ working: working.value, isRoot }));
   const bytes = computed(() => byteCount(text.value));
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The first-open checklist: a modal over the dimmed map. Rows turn green one by one; when all are, the same box (one fixed
-// size, so nothing jumps) turns into the director start, and once root is live it closes onto the map. The Agents page
+// size, so nothing jumps) turns into the director start, and once root is live it closes onto the map. Home
 // mounts this once; the director card reopens it (useSetup openSetup).
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import Sheet from "../pagekit/Sheet.vue";

@@ -3,31 +3,26 @@
 // is those tokens times the model's list price (core/prices.ts). It is the one cost the card shows. Claude Code's own
 // session.measure figure arrives only at the end of a turn: the store keeps it as `ccCost`, a check, never the shown number.
 import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { costUsd, loadPrices, priceFor, type ModelPrice, type Tok } from "../core/prices";
-import { transcriptFor } from "./feed";
+import { costUsd, priceFor, type ModelPrice, type Tok } from "../core/prices";
+import { allModels, resolveRuntime, transcriptFileOf, type Runtime } from "../runtime";
+import { EFFORTS } from "./routing";
 import { emit, live, type Snapshot } from "./store";
 
 /** A model call: what it read and wrote, and which model ran it. */
 interface Call { model: string; tok: Tok; side: boolean }
-const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
-/** Tokens of a usage object: [in, out, cache read, cache write 5m, cache write 1h, 1]. A write with no split counts as 5m. */
-export function tokOf(u: Record<string, any>): Tok {
-  const cc = u.cache_creation ?? {}, w5 = num(cc.ephemeral_5m_input_tokens), w1 = num(cc.ephemeral_1h_input_tokens), all = num(u.cache_creation_input_tokens);
-  return [num(u.input_tokens), num(u.output_tokens), num(u.cache_read_input_tokens), w5 + w1 ? w5 : all, w5 + w1 ? w1 : 0, 1];
-}
-export interface Reading { usd: number | null; tokens: number; context: number | null; model: string | null; calls: number }
+export interface Reading { usd: number | null; tokens: number; context: number | null; model: string | null; calls: number; /** The effort the session had at its last reply. */ effort: string | null }
 
 /** Follows one transcript by byte offset and keeps the model calls it has seen. */
 export class UsageScan {
   calls = new Map<string, Call>();
-  private offset = 0; private rest: Buffer = Buffer.alloc(0); private lastMain: string | null = null;
+  private offset = 0; private rest: Buffer = Buffer.alloc(0); private lastMain: string | null = null; private effort: string | null = null;
   /** Bytes the last update read, and whether the file holds more than it has read. */
   took = 0; behind = false;
-  constructor(public path: string, private prices: ModelPrice[] = loadPrices()) {}
+  constructor(public path: string, private prices: ModelPrice[] = allModels(), private rt: Runtime = resolveRuntime({})) {}
   update(max = Infinity): boolean {
     this.took = 0; this.behind = false;
     let size: number; try { size = statSync(this.path).size; } catch { return false; }
-    if (size < this.offset) { this.offset = 0; this.rest = Buffer.alloc(0); this.calls.clear(); this.lastMain = null; }
+    if (size < this.offset) { this.offset = 0; this.rest = Buffer.alloc(0); this.calls.clear(); this.lastMain = null; this.effort = null; }
     if (size === this.offset) return false;
     this.behind = size - this.offset > max;
     if (max <= 0) return false;
@@ -46,8 +41,8 @@ export class UsageScan {
     const m = o.message;
     if (o.type !== "assistant" || !m?.usage || typeof m.model !== "string" || m.model.startsWith("<")) return false; // <synthetic>: no model call
     const id = String(m.id ?? o.uuid ?? o.requestId ?? this.calls.size), side = o.isSidechain === true;
-    this.calls.set(id, { model: m.model, tok: tokOf(m.usage), side });
-    if (!side) this.lastMain = id;
+    this.calls.set(id, { model: m.model, tok: this.rt.tokens(m.usage), side });
+    if (!side) { this.lastMain = id; if (EFFORTS.includes(o.effort)) this.effort = o.effort; }
     return true;
   }
   read(): Reading {
@@ -57,7 +52,7 @@ export class UsageScan {
       const p = priceFor(c.model, this.prices); if (p) { usd += costUsd(c.tok, p); priced++; }
     }
     const last = this.lastMain ? this.calls.get(this.lastMain) ?? null : null;
-    return { usd: priced ? usd : null, tokens, context: last ? last.tok[0] + last.tok[1] + last.tok[2] + last.tok[3] + last.tok[4] : null, model: last?.model ?? null, calls: this.calls.size };
+    return { usd: priced ? usd : null, tokens, context: last ? last.tok[0] + last.tok[1] + last.tok[2] + last.tok[3] + last.tok[4] : null, model: last?.model ?? null, calls: this.calls.size, effort: this.effort };
   }
 }
 
@@ -79,7 +74,7 @@ export function liveCostSync(now = Date.now(), agents: Snapshot[] = live(), forc
   let n = 0, left = READ_BUDGET, behind = false; const ids = new Set<string>();
   for (const s of agents) {
     ids.add(s.id);
-    const path = transcriptFor({ session: s.session, project: s.project, pid: s.pid, name: s.name });
+    const path = transcriptFileOf(s);
     if (!path) continue;
     let sc = scans.get(s.id); if (!sc || sc.path !== path) scans.set(s.id, (sc = new UsageScan(path)));
     if (sc.update(left)) unsent.add(s.id);
@@ -87,6 +82,7 @@ export function liveCostSync(now = Date.now(), agents: Snapshot[] = live(), forc
     if (sc.behind) { behind = true; continue; } // a part of a transcript gives a cost that is too low: wait for the whole
     if (!unsent.delete(s.id) && sent.has(s.id)) continue;
     const r = sc.read(), key = `${r.usd}|${r.context}`;
+    if (r.effort && r.effort !== s.effort) { emit({ agent: s.id, type: "EffortMeasured", data: { effort: r.effort }, source: "service", ts: now }); n++; } // changed in the session: a later start keeps it
     if (sent.get(s.id) === key) continue;
     sent.set(s.id, key);
     if (r.usd != null) { emit({ agent: s.id, type: "CostMeasured", data: { usd: r.usd, src: "tokens", calls: r.calls }, source: "service", ts: now }); n++; }

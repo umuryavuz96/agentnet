@@ -70,6 +70,10 @@ const cut = computed(() => long.value && !props.open);
 <style scoped>
 .own{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0;padding-left:14px}
 .bub{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:680px;padding:9px 12px 10px;border-radius:var(--an-radius-card) var(--an-radius-card) 4px var(--an-radius-card)}
+.bub{--an-r:var(--an-radius-card);--an-inset:13px}
+/* a chip in the bubble (a pill or a plain chip) takes the bubble's inner corner: 14 - (border 1 + padding 12) = 13, so 7,
+   never a full pill inside the rounded bubble */
+.bub :deep(:is(.cx-chip[class],.agc)){border-radius:var(--an-r-in)}
 .bub.sending{opacity:.7}
 .bub.failed{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-bad) 60%,transparent)}
 .pics{display:flex;flex-wrap:wrap;gap:6px;margin:0}

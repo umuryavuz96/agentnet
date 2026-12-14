@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Hono } from "hono";
 import { ROOT } from "../core/config";
 import type { Env } from "../core/http";
-import { brainsDir } from "./brains";
+import { userBrains } from "./brains";
 import { decide } from "../../scripts/evals/decide";
 import { brainLessons } from "../../scripts/evals/run";
 
@@ -173,13 +173,12 @@ export const DUE_CANDIDATES = 5;
 type RawLesson = { id: string; text: string; theme?: string; origin_project?: string; status?: string; added?: string };
 /** The lessons and the batch-due mark of every brain file with lessons. A candidate is new when it was added after the day of the
  *  brain's newest exam run (`added` is a date only, so a lesson added on that same day waits for the next day). */
-export function brainLessonsView(home: string, brains: string, rows: EvalRun[]): Map<string, { lessons: LessonRow[]; due: Due }> {
+export function brainLessonsView(home: string, brains: string | undefined, rows: EvalRun[]): Map<string, { lessons: LessonRow[]; due: Due }> {
   const out = new Map<string, { lessons: LessonRow[]; due: Due }>();
-  if (!existsSync(brains)) return out;
   let ds: ReturnType<typeof decide> = [], err = "";
   try { ds = decide(home, brains); } catch (e) { err = (e as Error).message; }
-  for (const file of readdirSync(brains).filter((f) => /^[a-z0-9][a-z0-9-]*\.md$/.test(f)).sort()) {
-    const name = file.slice(0, -3), raw = readFileSync(join(brains, file), "utf8"), list = brainLessons(raw) as RawLesson[];
+  for (const { name, file } of userBrains(brains)) {
+    const raw = readFileSync(file, "utf8"), list = brainLessons(raw) as RawLesson[];
     if (!list.length) continue;
     const front = /^---\n([\s\S]*?)\n---/.exec(raw)?.[1];
     let version: unknown; try { version = front ? (Bun.YAML.parse(front) as { version?: unknown } | null)?.version : undefined; } catch { /* a broken frontmatter has no version */ }
@@ -216,7 +215,7 @@ export function evalsRoutes(api: Hono<Env>, o: { home?: string; brains?: string 
       const projects = new Map(exams.map((e) => [e.id, e.project]));
       const sum = evalsSummary(rows, excluded, (t) => projects.get(t) ?? t);
       // every brain with lessons gets its table, a brain with lessons and no exam run too
-      const view = brainLessonsView(home, o.brains ?? brainsDir(), rows);
+      const view = brainLessonsView(home, o.brains, rows);
       for (const name of view.keys()) if (!sum.brains.some((b) => b.name === name)) sum.brains.push({ name, smoke: false, arms: [], noiseBand: null, paired: pairedOf([]) });
       sum.brains.sort((a, b) => a.name.localeCompare(b.name));
       for (const b of sum.brains) Object.assign(b, view.get(b.name) ?? { lessons: [], due: { due: false, why: "no lessons" } });

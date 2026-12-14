@@ -1,4 +1,4 @@
-// Brains as data (agentnet-mac Sources/Screens/Brains/BrainsScreen.swift, old pages/Brains.vue): the fixed agent
+// Brains as data (agentnet-mac Sources/Screens/Brains/BrainsScreen.swift, old pages/Brains.vue, now pages/Identities.vue): the fixed agent
 // inventory every spawn starts from.
 export interface Change { v: number | null; date: string | null; source: string | null; change: string }
 export interface BrainRow { name: string; version: number | null; description: string; changelog: Change[]; reads: string[]; skills: string[]; lines: number; roles: string[]; source: BrainSource; shadows: BrainSource[]; uses: number; graded: number; grade_avg: number | null; error?: string }

@@ -41,3 +41,16 @@ describe("channel plugins are switched off for spawned agents", () => {
     expect(Object.keys(JSON.parse(spawnSettings(mkdtempSync(join(tmpdir(), "an-chan-")), false)))).toEqual(["statusLine"]);
   });
 });
+
+describe("an agent with its own channel", () => {
+  test("its plugin is on, every other channel plugin stays off, and the state folder goes to the server", () => {
+    const cfg = mkdtempSync(join(tmpdir(), "an-own-ch-"));
+    const add = (id: string) => { const d = join(cfg, "p", id); mkdirSync(join(d, ".claude-plugin"), { recursive: true }); writeFileSync(join(d, ".claude-plugin", "plugin.json"), JSON.stringify({ name: id, channels: [{}] })); return [id, [{ installPath: d }]]; };
+    const plugins = Object.fromEntries(["stub@market", "other@market"].map(add)); mkdirSync(join(cfg, "plugins"));
+    writeFileSync(join(cfg, "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+    const own = JSON.parse(spawnSettings(cfg, true, { spec: "plugin:stub@market", state: "/s/one" }));
+    expect(own).toMatchObject({ enabledPlugins: { "stub@market": true, "other@market": false }, env: { STUB_STATE_DIR: "/s/one" } });
+    expect(JSON.parse(spawnSettings(cfg, true, { spec: "server:stub", state: "/s/one" })).enabledPlugins).toEqual({ "stub@market": false, "other@market": false });
+    expect(JSON.parse(spawnSettings(cfg)).env).toBeUndefined();
+  });
+});

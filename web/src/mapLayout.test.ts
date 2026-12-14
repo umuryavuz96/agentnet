@@ -262,3 +262,14 @@ describe("a join or leave while folded", () => {
     expect(holds(false, false, true, true, true)).toBe(false);
   });
 });
+
+test("a card with a sign-in under it keeps that room free: in its column, above its reports, and for a card that joins (AGENT-1084)", () => {
+  const y = (root: LNode, id: string) => subtree(root).at.get(id)![1];
+  const boss = (room?: number) => card("boss", [{ ...card("a"), room }, card("b")]);
+  expect(y(boss(120), "b")).toBeGreaterThanOrEqual(y(boss(), "a") + 197 + 120);
+  expect(y({ ...card("boss", [card("a")]), room: 120 }, "a")).toBeGreaterThanOrEqual(197 + 120);
+  expect(subtree({ ...card("a"), room: 120 }).h).toBe(317); // the map's own box holds it, so the last row is not cut
+  const at = (id: string, py: number, room?: number): [string, Place] => [id, { x: 0, y: py, w: 320, h: 197, bus: 0, mid: 0, vx: 0, vy: 0, room }];
+  const now = new Map([at("dir", 0), at("a", 240, 120)]), ups = new Map([["a", "dir"], ["new", "dir"]]);
+  expect(holdPlaces(new Map([...now, at("new", 480)]), now, ups).get("new")!.y).toBeGreaterThanOrEqual(240 + 197 + 120);
+});

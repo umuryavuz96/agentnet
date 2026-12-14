@@ -30,6 +30,11 @@ beforeEach(() => { process.env.USAGE_GUARD_FILE ??= NO_USAGE; });
 const NO_BRAINS = "/nonexistent/agentnet-test-brains";
 process.env.AGENTNET_BRAINS_DIR = NO_BRAINS;
 beforeEach(() => { process.env.AGENTNET_BRAINS_DIR ??= NO_BRAINS; });
+// The same for the types and the library (~/.agents/types, library, base: agentEnv.ts).
+const NO_AGENTS = "/nonexistent/agentnet-test-agents";
+process.env.AGENTNET_AGENTS_DIR = NO_AGENTS;
+process.env.AGENTNET_HOMES = join(NO_AGENTS, "homes"); // the homes of agents with a setup of their own: never the real folder
+beforeEach(() => { process.env.AGENTNET_AGENTS_DIR ??= NO_AGENTS; process.env.AGENTNET_HOMES ??= join(NO_AGENTS, "homes"); });
 // The brains shipped in config/brains are off in tests too, for the same reason; test/brains-layers.test.ts points this at its own folder.
 process.env.AGENTNET_SHIPPED_BRAINS_DIR = NO_BRAINS;
 beforeEach(() => { process.env.AGENTNET_SHIPPED_BRAINS_DIR ??= NO_BRAINS; });

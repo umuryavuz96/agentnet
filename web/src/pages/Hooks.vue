@@ -1,24 +1,24 @@
 <script setup lang="ts">
 // Hooks page (design file "Hooks"): one row per hook, not per settings entry (a hook set on 10 events is one row). Three
-// tiles on top (what a prompt waits for, failing, switched on), then the hooks by the moment they run at, and a 420 px
-// pane for the picked hook. Switching backs up settings.json on the server; Undo switches the same entries back for 10 s.
-import { ref, computed, onMounted, watch } from "vue";
+// tiles on top (what a prompt waits for, failing, switched on), then the hooks by the moment they run at, in the shared
+// 960 px column (.sx-page, AGENT-1187). The picked hook opens in a window (Sheet, as an agent does on the Agents page), its
+// address is #/hooks?hook=<id of its first entry>. Switching backs up settings.json on the server; Undo switches the same entries back for 10 s.
+import { ref, computed, nextTick, onMounted, watch } from "vue";
 import { route, toHash } from "../router";
 import { takeLists } from "../lists";
 import { api, ago, toast } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import type { IconName } from "../ui/icons";
 import Switch from "../next/ui/Switch.vue";
+import Sheet from "../next/pagekit/Sheet.vue";
+import "../next/agentsetup/setup.css";
 import { failingList, failingText, groupHooks, hookSections, msText as ms, promptWait, tilde, timeText, type HookGroup, type HooksData as Res, type HookInfo, type MomentId } from "../next/pagekit/hooks";
 import HookAddSheet from "./HookAddSheet.vue";
 import { vMore } from "../next/pagekit/more";
 
-const hooks = ref<HookInfo[]>([]), backups = ref<string[]>([]), err = ref(""), loaded = ref(false), busy = ref<string | null>(null), open = ref<string | null>(null);
+const hooks = ref<HookInfo[]>([]), backups = ref<string[]>([]), err = ref(""), loaded = ref(false), busy = ref<string | null>(null);
 const groups = computed(() => groupHooks(hooks.value));
-const columns = computed(() => {
-  const all = hookSections(groups.value), left: MomentId[] = ["prompt", "every"];
-  return [all.filter((s) => left.includes(s.id)), all.filter((s) => !left.includes(s.id))];
-});
+const sections = computed(() => hookSections(groups.value));
 const LOOK: Record<MomentId, { icon: IconName; hue: number }> = { prompt: { icon: "message", hue: 212 }, every: { icon: "asterisk", hue: 262 }, tool: { icon: "terminal", hue: 150 }, session: { icon: "play", hue: 307 }, other: { icon: "webhook", hue: 28 } };
 const failing = computed(() => failingList(groups.value));
 const failingCount = computed(() => groups.value.filter((g) => g.failures > 0).length);
@@ -33,7 +33,22 @@ const waitText = computed(() => {
   return g ? `The ${w.count} prompt hooks run side by side, so a prompt waits for the slowest: ${g.name}, ${ms(g.p95Ms)} at p95${g.avgMs != null ? ` (${ms(g.avgMs)} on average)` : ""}. ${w.logged} of the ${w.count} have a log.` : "";
 });
 const setText = computed(() => `${hooks.value.length} entries across agentnet settings, your settings and plugins${hooks.value.length > groups.value.length ? ": a hook set on several events is one hook" : ""}. ${loggedCount.value} of ${groups.value.length} write a log this page can read.`);
-const picked = computed(() => groups.value.find((g) => g.key === open.value) ?? null);
+/** The picked hook lives in the address (?hook=<id of an entry>), so a link, a reload and Back all open or close the same window. */
+const openId = computed(() => (route.value.page === "hooks" ? route.value.query.hook ?? "" : ""));
+const picked = computed(() => (openId.value ? groups.value.find((g) => g.entries.some((h) => h.id === openId.value)) ?? null : null));
+const open = computed(() => picked.value?.key ?? null);
+let pushed = false;
+function setHook(id: string | null, push: boolean) {
+  const { hook: _h, ...rest } = route.value.query;
+  const to = { page: "hooks" as const, query: id ? { ...rest, hook: id } : rest };
+  if (push) { pushed = true; location.hash = toHash(to); } else { route.value = to; history.replaceState(null, "", toHash(to)); }
+}
+/** Close the window: Back when this page pushed it (so the history stays as it was), else replace the address. Focus goes back to the row. */
+function closeHook() {
+  const key = open.value; if (!key) return;
+  if (pushed) { pushed = false; history.back(); } else setHook(null, false);
+  void nextTick(() => document.getElementById("hk-" + key.replace(/\W/g, "_"))?.querySelector<HTMLElement>(".hk-pick")?.focus());
+}
 const take = (r: Res) => { takeLists(r); hooks.value = r.hooks; backups.value = r.backups; err.value = r.error ?? ""; loaded.value = true; };
 async function load() { try { take(await api<Res>("v1/panel/hooks")); } catch (e) { err.value = (e as Error).message; loaded.value = true; } }
 
@@ -72,7 +87,7 @@ const recent = (g: HookGroup) => g.entries.flatMap((h) => h.recent).sort((a, b) 
 const runs = computed(() => (picked.value ? recent(picked.value) : []));
 const lastFail = computed(() => runs.value.find((r) => !r.ok) ?? null);
 const showRuns = ref(false);
-const pick = (g: HookGroup) => { open.value = open.value === g.key ? null : g.key; showRuns.value = false; };
+const pick = (g: HookGroup) => { showRuns.value = false; setHook(g.entries[0]!.id, true); };
 
 /** Add flow: the sheet reports a new hook; scroll its row in with a short highlight, offer Undo while its backup is still the newest. */
 const adding = ref(false), starter = ref(false), hl = ref<string | null>(null), undo = ref<{ name: string; backup: string } | null>(null), confirmRm = ref<string | null>(null);
@@ -80,7 +95,7 @@ let undoTimer = 0, hlTimer = 0;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 async function reveal(id: string) {
   const g = groups.value.find((x) => x.entries.some((h) => h.id === id)); if (!g) return;
-  open.value = g.key; await Promise.resolve();
+  await nextTick();
   document.getElementById("hk-" + g.key.replace(/\W/g, "_"))?.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
   if (!reduced()) { hl.value = g.key; clearTimeout(hlTimer); hlTimer = window.setTimeout(() => { hl.value = null; }, 1500); }
 }
@@ -96,7 +111,7 @@ async function remove(g: HookGroup) {
   if (busy.value) return;
   if (confirmRm.value !== g.key) { confirmRm.value = g.key; return; }
   busy.value = g.key; confirmRm.value = null;
-  try { for (const h of g.entries) take(await api<Res>(`v1/panel/hooks/${h.id}`, { method: "DELETE" })); open.value = null; toast(`${g.name} removed`); }
+  try { for (const h of g.entries) take(await api<Res>(`v1/panel/hooks/${h.id}`, { method: "DELETE" })); pushed = false; setHook(null, false); toast(`${g.name} removed`); }
   catch (e) { toast((e as Error).message); await load(); } finally { busy.value = null; }
 }
 onMounted(load);
@@ -110,7 +125,9 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
 </script>
 
 <template>
-  <div class="sx hk" :class="{ pk: !!picked }">
+  <div class="sx hk">
+    <div v-more class="sx-fill hk-fill">
+    <div class="sx-page">
     <div class="sx-top">
       <h1>Hooks</h1>
       <div class="acts">
@@ -151,16 +168,14 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
     </div>
     <p class="hk-ph">{{ failingCount ? failingCount + " failing" : "none failing" }} · {{ groups.length }} hooks · {{ hooks.length }} entries</p>
 
-    <div class="sx-split hk-body">
-      <div v-more class="sx-fill hk-list">
+    <div class="hk-list">
         <div v-if="loaded && !hooks.length && !err" class="sx-card hk-empty">
           <p>No hooks yet. The starter set adds agentnet's recommended hooks in one step: safety blockers, prompt triage, usage guard, task-list reminder and context warning.</p>
           <button type="button" class="sx-b pri" @click="starter = true; adding = true"><Icon name="plus" :size="13" />Review the starter set</button>
         </div>
         <p v-else-if="!loaded" class="sx-foot">Loading.</p>
-        <div v-else class="sx-cols">
-          <div v-for="(col, c) in columns" :key="c" class="sx-col">
-            <section v-for="s in col" :key="s.id" class="sx-sec" :aria-label="s.title">
+        <div v-else class="sx-col">
+            <section v-for="s in sections" :key="s.id" class="sx-sec" :aria-label="s.title">
               <h2 class="sx-h" :style="{ '--th': LOOK[s.id].hue }"><Icon :name="LOOK[s.id].icon" :size="14" />{{ s.title }}<b class="cnt2">{{ s.rows.length }}</b><template v-if="s.id === 'prompt'"><i class="grow" /><span class="hk-hint">Run side by side: the slowest sets the wait · {{ wait.logged }} of all {{ wait.count }} prompt hooks keep a log</span></template></h2>
               <ul class="sx-card">
                 <li v-for="{ g, name, tags } in s.rows" :id="rid(g)" :key="g.key" class="sx-r tab hk-r" :class="{ cur: open === g.key, off: !g.enabled, hl: hl === g.key }">
@@ -180,13 +195,15 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
                 </li>
               </ul>
             </section>
-          </div>
         </div>
-      </div>
+    </div>
+    </div>
+    </div>
 
-      <aside v-if="picked" class="sx-det hk-pane" aria-label="Hook detail">
-        <header><span class="lbl"><Icon name="webhook" :size="14" />Hook</span><button type="button" class="sx-b ico" aria-label="Close" @click="open = null"><Icon name="x" :size="14" /></button></header>
-        <h3>{{ picked.name }}</h3>
+    <Sheet :open="!!picked" fit :width="600" :height="760" :label="`Hook ${picked?.name ?? ''}`" @close="closeHook">
+      <div v-if="picked" class="sx hk-win">
+        <header class="hk-hd"><span class="lbl"><Icon name="webhook" :size="14" />Hook</span><button type="button" class="as-x" aria-label="Close" @click="closeHook"><Icon name="x" :size="16" /></button></header>
+        <h2 class="hk-t2">{{ picked.name }}</h2>
         <p class="hk-pa">{{ picked.about || "No description yet" }}</p>
         <dl class="hk-dl">
           <dt>Runs on</dt><dd>{{ picked.events.join(", ") }}<template v-if="picked.entries[0].matcher"> · on {{ picked.entries[0].matcher }}</template></dd>
@@ -214,8 +231,8 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
           <button v-if="picked.source === 'agentnet'" type="button" class="sx-b dng" :disabled="!!busy" @click="remove(picked)"><Icon name="trash" :size="13" />{{ confirmRm === picked.key ? "Click again to remove for good" : "Remove" }}</button>
         </div>
         <p class="hk-sm">A change applies to new sessions. Settings are backed up first; Undo stays for 10 s.</p>
-      </aside>
-    </div>
+      </div>
+    </Sheet>
   </div>
 </template>
 
@@ -232,11 +249,17 @@ button:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
 .sx-tile{margin:0}
 .sx-tile .f.hk-wait,.sx-tile .f.hk-fl{flex-direction:column;align-items:stretch;justify-content:center;gap:2px}
 .hk-wait>span,.hk-fl>span{display:flex;align-items:center;gap:8px;min-width:0;min-height:24px}
+.sx-tile .f.hk-fl{white-space:normal}
+.hk-fl>span{flex-wrap:wrap;gap:0 8px}
+.hk-fl>span>span:last-child{min-width:0;overflow-wrap:anywhere}
+.hk-wait>span>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sx-tile .f.hk-wrap{flex-wrap:wrap;white-space:normal}
 .hk-ph{display:none;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
-.hk-body{grid-template-columns:minmax(0,1fr);align-items:stretch}
-.pk .hk-body{grid-template-columns:minmax(0,1fr) 420px}
+/* the list scrolls inside the page: a gutter on both edges keeps the column centred as on Settings, whether or not a scrollbar shows */
+.hk-fill{flex:1;scrollbar-gutter:stable both-edges}
 .hk-list>.sx-foot{margin:0}
+/* the sheet pads 20 on every side; a window taller than the sheet scrolls inside that padding, so the last line keeps its 20 px */
+.hk-win{flex:none;gap:12px;min-height:0;max-height:calc(min(760px,100dvh - 32px) - 40px);overflow:auto;overscroll-behavior:contain}
 .hk-hint{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
 .sx-h{flex-wrap:wrap}
 .hk-r{min-height:52px;padding:0 12px 0 0;scroll-margin:60px;transition:background var(--an-dur-hover),box-shadow .4s}
@@ -247,23 +270,25 @@ button:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
 .hk-r .k{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font:var(--an-font-sx-kb);white-space:normal}
 .hk-n{min-width:0;overflow-wrap:anywhere}
 .hk-r .s{overflow-wrap:anywhere}
-.hk-src{padding:2px 7px;border-radius:999px;font:var(--an-font-sx-tag);color:var(--an-sx-soft);background:var(--an-sx-fill)}
-.tgc{display:inline-flex;align-items:center;height:21px;padding:0 8px;border-radius:6px;font:var(--an-font-pill);font-weight:700;color:var(--an-bg);background:color-mix(in srgb,var(--an-ink) 80%,var(--an-bg))}
+/* the source chip and the moment tag (Before, After…) are the same quiet tag as .as-tag: a fill, soft ink, a small corner; not a button */
+.hk-src,.tgc{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font:var(--an-font-chip);color:var(--an-sx-soft2);background:var(--an-sx-fill);white-space:nowrap}
 .hk-t{flex:none;font:var(--an-font-sx-mono);color:var(--an-sx-soft2);white-space:nowrap}
 .hk-t.no{font:var(--an-font-sx-v);color:var(--an-sx-dim)}
 .hk-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:2px;font:var(--an-font-sx-tag);font-variant-numeric:tabular-nums;color:var(--an-sx-soft)}
 .hk-meta .pg-mt{flex:0 0 110px}
 .hk-empty{align-items:flex-start;gap:12px;padding:16px;font:var(--an-font-sx-v);color:var(--an-sx-soft)}.hk-empty p{max-width:60ch}
-.hk-pane header{display:flex;align-items:center;justify-content:space-between}
-.hk-pane .lbl{display:flex;align-items:center;gap:6px}
+.hk-hd{display:flex;align-items:center;justify-content:space-between}
+.hk-win .lbl{display:flex;align-items:center;gap:6px;font:var(--an-font-sx-lbl);color:var(--an-sx-soft)}
+.hk-t2{margin:0;font:var(--an-font-sx-det);color:var(--an-ink);overflow-wrap:anywhere}
+.hk-win .sx-b{border-radius:var(--an-r-in)}
 .hk-pa{font:var(--an-font-sx-v)}
 .hk-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 18px;font:var(--an-font-sx-v)}
 .hk-dl dt{color:var(--an-sx-soft)}.hk-dl dd{font-weight:600;overflow-wrap:anywhere}
-.sx .hk-dl dd.mono,.hk-box{font:var(--an-font-sx-mono)}
+.hk-dl dd.mono,.hk-box{font:var(--an-font-sx-mono)}
 .hk-pips{display:flex;align-items:center;gap:10px}.hk-pips small,.hk-sm{font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
-.hk-pane .pg-mt{flex:none}
+.hk-win .pg-mt{flex:none}
 .hk-cap{font:var(--an-font-sx-tag);color:var(--an-sx-soft)}
-.hk-box{display:block;padding:10px 12px;border-radius:12px;background:var(--an-sx-fill);color:var(--an-sx-soft2);overflow-wrap:anywhere}
+.hk-box{display:block;padding:10px 12px;border-radius:var(--an-r-in);background:var(--an-sx-fill);color:var(--an-sx-soft2);overflow-wrap:anywhere}
 .hk-runs li{display:grid;grid-template-columns:84px 64px minmax(0,1fr);gap:10px;color:var(--an-sx-soft)}
 .hk-runs li.bad{color:var(--an-bad)}.hk-runs li span:last-child{overflow-wrap:anywhere}
 .hk-acts{display:flex;flex-wrap:wrap;gap:8px}
@@ -271,10 +296,7 @@ button:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
   .sx-tile.t2,.sx-tile.t3,.hk-wait{display:none}
   .sx-tile .f.hk-wait{display:none}
   .hk-ph{display:block}
-  .hk-body,.pk .hk-body{grid-template-columns:minmax(0,1fr)}
   .hk-meta .pg-mt,.hk-r .s{display:none}
-  .sx .hk-pane .sx-b.ico{width:44px}
-  .hk-pane{position:fixed;left:8px;right:8px;bottom:calc(68px + env(safe-area-inset-bottom));max-height:58vh;z-index:25;box-shadow:0 -8px 28px color-mix(in srgb,var(--an-shade) 40%,transparent)}
 }
 @media (prefers-reduced-motion:reduce){.hk-r{transition:none}}
 </style>

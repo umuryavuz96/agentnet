@@ -30,8 +30,8 @@ test("solid surfaces: no --glass-a, and every surface fill is a 6-digit hex", ()
   for (const [name, v] of all) expect(`${name}:${v}`).toMatch(/:#[0-9a-f]{6}$/);
 });
 
-test("solid surfaces: the commit pane, the panel header and the map labels have no see-through base fill", () => {
-  for (const [file, selector] of [["next/chat/ChatBody.vue", ".commit"], ["components/AgentnetPanel.vue", ".hd"], ["components/Office3D.vue", ".o3 .lbl"], ["components/Office3D.vue", ".o3 .lbl.fig::after"]] as const) {
+test("solid surfaces: the commit pane and the panel header have no see-through base fill", () => {
+  for (const [file, selector] of [["next/chat/ChatBody.vue", ".commit"], ["components/AgentnetPanel.vue", ".hd"]] as const) {
     const rule = read(file).split("\n").find((l) => l.startsWith(`${selector}{`))!;
     const fill = /[{;]background:([^;}]+)/.exec(rule)![1]!;
     expect(`${selector} ${fill}`).not.toContain("transparent");

@@ -138,6 +138,28 @@ describe("plan rules", () => {
     const closed = ev(plan(base()), "StepClosed", { evidence: [] }).jobs![0]!;
     expect(jb.planError(closed, ["a"])).toContain("fixed once a step is closed");
   });
+  test("a dropped step frees its place under the cap (AGENT-1100)", () => {
+    let s = plan(base(), 7);
+    for (let i = 0; i < 5; i++) s = ev(s, "StepAdded", { text: `b${i}`, origin: "boss", originMsg: 100 + i }, T0 + 2 + i);
+    s = ev(s, "StepDropped", { n: 7, reason: "not needed" }, T0 + 20);
+    expect(jb.addError(s.jobs![0]!, "boss", "one more")).toBeNull();
+    s = ev(s, "StepAdded", { text: "one more", origin: "boss", originMsg: 200 }, T0 + 21);
+    expect(jb.addError(s.jobs![0]!, "boss", "again")).toContain("this job has 12 steps and the cap is 12");
+  });
+  test("a new brief on an open job: closed steps stay, open ones are dropped, the plan is free again (AGENT-1100)", () => {
+    let s = ev(plan(base(), 3), "StepClosed", { evidence: [{ kind: "none", value: "x", ok: null }] }, T0 + 2);
+    expect(jb.planError(s.jobs![0]!, ["a"])).toContain("fixed once a step is closed");
+    s = ev(s, "JobOpened", { by: "root", goal: "new goal", brief: "/p/NEW.md", replace: true }, T0 + 3);
+    expect(s.jobs).toHaveLength(1); expect(s.jobs![0]).toMatchObject({ id: 1, goal: "new goal", brief: "/p/NEW.md", closedAt: null });
+    expect(statuses(s)).toEqual(["done", "dropped", "dropped"]); expect(s.jobs![0]!.steps[1]!.reason).toBe("replaced by a new brief");
+    expect(jb.planError(s.jobs![0]!, Array(7).fill("x"))).toBeNull();
+    s = ev(s, "PlanSet", { steps: ["n1", "n2"], origin: "self" }, T0 + 4);
+    expect(s.jobs![0]!.steps.map((x) => [x.n, x.text, x.status])).toEqual([[1, "step 1", "done"], [2, "step 2", "dropped"], [3, "step 3", "dropped"], [4, "n1", "active"], [5, "n2", "pending"]]);
+    expect(jb.jobCounts(s.jobs![0]!)).toMatchObject({ plan: 3, planDone: 1, dropped: 2, open: 2, added: 0 });
+    s = ev(s, "PlanSet", { steps: ["n1", "n2", "n3"], origin: "self" }, T0 + 5); // the one adjust, as in a new job
+    expect(s.jobs![0]!.steps.filter((x) => x.status !== "dropped").map((x) => x.text)).toEqual(["step 1", "n1", "n2", "n3"]);
+    expect(jb.planError(s.jobs![0]!, ["a"])).toContain("set and adjusted once already");
+  });
   test("step_add: 12 in total, 2 of your own; a legacy job has no cap", () => {
     let s = plan(base(), 7);
     for (let i = 0; i < 5; i++) s = ev(s, "StepAdded", { text: `b${i}`, origin: "boss", originMsg: 100 + i }, T0 + 2 + i);
@@ -176,5 +198,28 @@ describe("plan rules", () => {
     s = ev(s, "StepDropped", { n: 2, reason: "moved to job 2" }, T0 + 3);
     const text = jb.planSummary(s.jobs![0]!, [{ id: 9, from: "root", subject: "fix the header", at: T0, closedAt: null }]);
     expect(text).toBe("Plan of job 1: 1/2 done, 1 dropped\n1.1 done: step 1 [commit abc1234 ok] (no work seen)\n1.2 dropped: step 2 (moved to job 2)\nOpen asks: #9 fix the header");
+  });
+});
+
+// AGENT-1074: a director owes no done report, so nothing else closes its plan and the chat's progress pin never resolved
+describe("a director's job", () => {
+  const boss = (): S => st.reduce(null, { type: "AgentSpawned", ts: T0, data: { id: "root#1", name: "root", gen: 1, director: true }, source: "spawn" })!;
+  const done = (s: S, ts: number) => ev(s, "StepClosed", { evidence: [] }, ts);
+  test("closes when its last step closes, at that step's time", () => {
+    const one = done(plan(boss(), 2), T0 + 2);
+    expect(one.jobs![0]).toMatchObject({ closedAt: null, outcome: null });
+    expect(done(one, T0 + 3).jobs![0]).toMatchObject({ closedAt: T0 + 3, outcome: "done" });
+  });
+  test("closes when its last open step is dropped", () => {
+    const s = ev(done(plan(boss(), 2), T0 + 2), "StepDropped", { n: 2, reason: "not needed" }, T0 + 3);
+    expect(s.jobs![0]).toMatchObject({ closedAt: T0 + 3, outcome: "done" });
+  });
+  test("a stored job with every step closed ends at the director's next event, at the last step's time", () => {
+    const stuck = done(done(plan(base(), 2), T0 + 2), T0 + 3); // folded before this rule: still open
+    const s = work({ ...stuck, director: true }, T0 + 99_000);
+    expect(s.jobs![0]).toMatchObject({ closedAt: T0 + 3, outcome: "done" });
+  });
+  test("any other agent's job stays open until its report", () => {
+    expect(done(done(plan(base(), 2), T0 + 2), T0 + 3).jobs![0]).toMatchObject({ closedAt: null, outcome: null });
   });
 });

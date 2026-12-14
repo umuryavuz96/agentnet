@@ -40,3 +40,7 @@ test("next run: impossible date and invalid input", () => {
   expect(nextRun("nope", at(2026, 1, 1))).toBeNull();
   expect(nextRun("0 0 29 2 *", at(2026, 3, 1))).toBe(at(2028, 2, 29, 0, 0)); // leap day
 });
+
+test("next run: a step in the day field is a limit, not every day", () => {
+  expect(nextRun("0 9 */10 * *", at(2026, 11, 2, 10, 0))).toBe(at(2026, 11, 11, 9, 0));
+});

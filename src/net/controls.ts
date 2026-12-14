@@ -8,21 +8,25 @@ import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
-import { hasSession, interrupt, realTmux, type Tmux } from "./windows";
+import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
+import { runtimeFor } from "../runtime";
 import { homeSession } from "./paneOf";
 import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
 import { guardProtected } from "./roles";
 import { cutTurn } from "./ownerPlugin";
-import { mcpSwitch, mcpView } from "./mcpControl";
+import { loadedOf } from "./loaded";
+import { loadedReport, mcpSwitch, mcpView } from "./mcpControl";
+import { terminalDo, WORDS } from "../agentd/host";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "./pluginInstall";
-import { reloadPlugins, restartAgent, type AgentDeps, type Refusal } from "./agentRestart";
-import { wakeAgent } from "./sleep";
+import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
+import { isHeld } from "./restartHold";
+import { startAgent, stopAgent, wakeAgent } from "./sleep";
 
 export interface Schedule {
   id: string; kind: "session-cron" | "monitor" | "cron-job"; label: string; cron?: string; nextRunAt?: number; startedAt?: number;
-  source: string; /** a Run now exists for this row (monitors have none) */ canRun: boolean;
+  source: string; /** a Run now exists for this row (cron jobs only) */ canRun: boolean;
   /** cron jobs started with Run now: running since startedAt; the last finished run (time, ok, duration) */
   running?: boolean; lastRun?: { at: number; ok: boolean; ms: number };
 }
@@ -72,7 +76,7 @@ export function schedulesOf(s: Snapshot, now = Date.now()): Schedule[] {
     const at = x.recurring ? nextRun(x.cron, now) : nextRun(x.cron, x.createdAt);
     if (at === null || at <= now && !x.recurring) continue;           // a one-shot that already fired
     if (x.recurring && now - x.createdAt > SESSION_CRON_TTL_MS) continue; // auto-expired
-    out.push({ id: x.id, kind: "session-cron", label: x.prompt.slice(0, 80) || x.id, cron: x.cron, nextRunAt: at, startedAt: x.createdAt, source: "CronCreate", canRun: true });
+    out.push({ id: x.id, kind: "session-cron", label: x.prompt.slice(0, 80) || x.id, cron: x.cron, nextRunAt: at, startedAt: x.createdAt, source: "CronCreate", canRun: false }); // only the session has the whole prompt
   }
   for (const b of s.bg ?? []) if (b.kind === "monitor" && b.state === "running") out.push({ id: b.id, kind: "monitor", label: b.label, startedAt: b.startedAt, source: "Monitor", canRun: false });
   const mine = cardAgents();
@@ -116,17 +120,48 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
   const refused = (c: Context<Env>, r: Refusal) =>
     problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
   const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session ? { ok: true as const, session } : null; };
+  /** A live agent with no process (the owner stopped it, or a wake did not go): Restart starts it as Start does, with Start's refusals. */
+  const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; return s?.life === "live" && s.asleepAt ? startAgent(name) : null; };
   api.post("/agentnet/agents/:name/reload", async (c) => {
     const name = String(c.req.param("name")), r = woken(name) ?? await reloadPlugins(name, deps);
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.reload", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "reload", "") });
   });
-  api.post("/agentnet/agents/:name/restart", (c) => {
-    const name = String(c.req.param("name")), r = woken(name) ?? restartAgent(name, c.get("actor") ?? "panel", deps);
+  api.post("/agentnet/agents/:name/restart", async (c) => {
+    const name = String(c.req.param("name")), { host, force, fresh } = ((await c.req.json().catch(() => null)) ?? {}) as { host?: Host; force?: unknown; fresh?: unknown }; // host: move it to tmux or to agentd; force: cut the turn that runs; fresh: a new session (agentFresh.ts)
+    if (fresh === true && !host) {
+      const f = await import("./agentFresh"), r = await f.freshRestart(name, c.get("actor") ?? "panel", { force: force === true });
+      if (!r.ok) return refused(c, r);
+      audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
+      return c.json({ agent: name, fresh: r.fresh, ...f.freshState(name) }, 202);
+    }
+    if (host !== undefined && !HOSTS.includes(host)) return problem(c, 422, "Can't do that", `host is one of ${HOSTS.join(", ")}`);
+    const row = host && NAME_RE.test(name) ? byName(name) : null;
+    if (host && row && get(row.id)?.asleepAt && !isHeld(row.id)) { moveTo(agentSession(name), host); audit(c.get("actor"), "agentnet.terminal", name, "ok", c.get("trace")); return c.json({ agent: name, session: agentSession(name), asleep: true }); }
+    const r = (host ? null : woken(name) ?? await started(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host, force === true); // a host move never starts a stopped agent
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);
+  });
+  api.get("/agentnet/agents/:name/fresh", async (c) => { // where a fresh restart stands (agentFresh.ts)
+    const name = String(c.req.param("name")); if (!NAME_RE.test(name) || !byName(name)) return problem(c, 404, "Can't do that", "No agent by that name.");
+    const f = await import("./agentFresh"); return c.json({ agent: name, ...f.freshState(name) });
+  });
+  api.post("/agentnet/agents/:name/desired", async (c) => { // stop an agent and keep it, or start it again (sleep.ts)
+    const name = String(c.req.param("name")), b = ((await c.req.json().catch(() => null)) ?? {}) as { state?: unknown; fresh?: unknown; force?: unknown }, force = b.force === true;
+    if (b.state !== "stopped" && b.state !== "running") return problem(c, 422, "Can't do that", "state is stopped or running");
+    const r = b.state === "stopped" ? await stopAgent(name, { force }) : await startAgent(name, { fresh: b.fresh === true, force, by: c.get("actor") ?? "panel" });
+    if (!r.ok) return refused(c, r);
+    audit(c.get("actor"), `agentnet.${b.state === "stopped" ? "stop" : "start"}`, name, "ok", c.get("trace"));
+    return c.json({ agent: name, state: b.state }, b.state === "stopped" ? 200 : 202);
+  });
+  api.post("/agentnet/terminal", async (c) => { // the host for new agents, or the stop of agentd
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { do?: unknown }, word = WORDS.find((w) => w === b.do);
+    if (!word) return problem(c, 422, "Can't do that", `do is one of ${WORDS.join(", ")}`);
+    const r = await terminalDo(word); if (!r.ok) return problem(c, 409, "Can't do that", r.detail);
+    audit(c.get("actor"), "agentnet.terminal", word, "ok", c.get("trace"));
+    return c.json({ detail: r.detail });
   });
 }
 export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
@@ -143,24 +178,15 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>, id = typeof b.id === "string" ? b.id : "";
     const sched = schedulesOf(s).find((x) => x.id === id);
     if (!sched) return problem(c, 404, "Not Found", "no such scheduled job on this agent");
-    if (sched.kind === "monitor") return problem(c, 422, "Can't do that", "a monitor has no run now");
-    let told: string[];
-    if (sched.kind === "session-cron") {
-      const prompt = s.schedules?.find((x) => x.id === id)?.prompt ?? "";
-      const out = enqueueMessage(PANEL, t, `run scheduled job ${id} now: ${prompt}`, "task", null, subjectOf(`run scheduled job ${id} now`, ""));
-      flush();
-      if (out.state === "gone") return problem(c, 410, "Gone", `${t.name} is gone; nothing stored`);
-      told = adminAction(t, "run-now", id);
-    } else {
-      const line = cronLineOf(id.slice(5));
-      if (!line) return problem(c, 404, "Not Found", "that job is not in all.cron");
-      if (inFlight.has(line.job)) return problem(c, 409, "Already running", `${line.job} is already running`);
-      const t0 = Date.now(); inFlight.set(line.job, t0);
-      const done = (code: number) => { inFlight.delete(line.job); lastRuns.set(line.job, { at: Date.now(), ok: code === 0, ms: Date.now() - t0 }); };
-      try { deps.spawn(unescapePct(line.command), done); } catch (e) { inFlight.delete(line.job); return problem(c, 500, "Run failed", (e as Error).message); }
-      logEvent("info", "agentnet: run now", { agent: t.name, job: line.job });
-      told = adminAction(t, "run-now", line.job);
-    }
+    if (sched.kind !== "cron-job") return problem(c, 422, "Can't do that", sched.kind === "monitor" ? "a monitor has no run now" : "the agent made this job in its session, and only the agent can run it");
+    const line = cronLineOf(id.slice(5));
+    if (!line) return problem(c, 404, "Not Found", "that job is not in all.cron");
+    if (inFlight.has(line.job)) return problem(c, 409, "Already running", `${line.job} is already running`);
+    const t0 = Date.now(); inFlight.set(line.job, t0);
+    const done = (code: number) => { inFlight.delete(line.job); lastRuns.set(line.job, { at: Date.now(), ok: code === 0, ms: Date.now() - t0 }); };
+    try { deps.spawn(unescapePct(line.command), done); } catch (e) { inFlight.delete(line.job); return problem(c, 500, "Run failed", (e as Error).message); }
+    logEvent("info", "agentnet: run now", { agent: t.name, job: line.job });
+    const told = adminAction(t, "run-now", line.job);
     audit(c.get("actor"), "agentnet.run-now", `${t.name}:${id}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, id, kind: sched.kind, started: true, told });
   });
@@ -168,6 +194,13 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const t = find(String(c.req.param("name")));
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
     return c.json({ agent: t.name, ...mcpView(t.name, t.id) });
+  });
+  // What it has loaded and where each thing comes from (loaded.ts). `at`: when the agent last said what it has; null = it has not yet.
+  api.get("/agentnet/agents/:name/loaded", (c) => {
+    const t = find(String(c.req.param("name")));
+    if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
+    const { at, report } = loadedReport(t.name, t.id);
+    return c.json({ agent: t.name, at, ...loadedOf(t.name, t.project ?? "", report) });
   });
   api.post("/agentnet/agents/:name/mcp", async (c) => {
     const t = find(String(c.req.param("name")));
@@ -178,7 +211,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     audit(c.get("actor"), "agentnet.mcp", `${t.name}:${b.server}:${b.on ? "on" : "off"}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, ...mcpView(t.name, t.id) });
   });
-  api.post("/agentnet/agents/:name/stop", (c) => {
+  api.post("/agentnet/agents/:name/stop", async (c) => {
     const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "stopped from the panel");
     if (no) return problem(c, 403, "Forbidden", no);
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
@@ -189,7 +222,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
       const session = homeSession(t);
       if (!session || !hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
       if (!ownsRow(t.id) || !ownsSession(t.id, session, deps.tmux ?? realTmux)) return problem(c, 409, "Can't do that", `${t.name} was started by another agentnet home. Nothing was typed.`);
-      if (!interrupt(session, deps.tmux)) return problem(c, 500, "Stop failed", "tmux refused the keys");
+      if (!(await runtimeFor(t.id).interrupt?.({ agent: t.name, session, pid: null, conversation: null, project: null }))) return problem(c, 500, "Stop failed", "tmux refused the keys");
       if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
     }
     holdForOwner(t); // no new turn from agent or system messages until the owner speaks

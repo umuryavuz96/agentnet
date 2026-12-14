@@ -37,8 +37,8 @@ watch(open, (on) => {
   void nextTick(() => { if (t?.isConnected && document.activeElement === document.body) t.focus({ preventScroll: true }); });
 });
 watch(() => open.value && phone.value, (sheet) => { document.documentElement.style.overflow = sheet ? "hidden" : ""; });
-// a Status line cites a chat message: off the Agents page, go to that chat (pages/Agents.vue does it there)
-watch(() => works.cite?.n, () => { const c = works.cite; if (c && route.value.page !== "agents") openChat(c.agent); });
+// a Status line cites a chat message: off Home, go to that chat (pages/Home.vue does it there)
+watch(() => works.cite?.n, () => { const c = works.cite; if (c && route.value.page !== "home") openChat(c.agent); });
 
 /** Full screen and back, as a picture that grows from the pane's edge (next/split/split.css). */
 function flip(on: boolean) {

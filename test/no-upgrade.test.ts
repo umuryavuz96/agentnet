@@ -1,7 +1,7 @@
 // The self-upgrade gate is gone. A line agent closes its first step with no refusal, the boot prompt asks for no upgrade, the tool is not
 // in the capability list, a grade writes no upgrade notice, and line lessons and rules still reach the boot prompt. Scratch home, in-memory DBs.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-noup-"));
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { useDatabase } = await import("../src/core/db");
+const { dir } = await import("../src/core/config");
 const { tracing } = await import("../src/core/http");
 type Env = import("../src/core/http").Env;
 const st = await import("../src/net/store");
@@ -27,12 +28,13 @@ fin.finishDeps.procs = { table: () => [], panePids: () => [], portPids: () => []
 const told: string[] = [];
 beforeAll(async () => {
   process.env.AGENTNET_LINES = "1";
+  mkdirSync(dir("config"), { recursive: true }); writeFileSync(join(dir("config"), "despawn.json"), JSON.stringify({ reachable_min: 0 })); // the finish in the report request (reachable wait: finish-reachable.test.ts)
   useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(new Database(":memory:"));
   tok.root = rt.createAgent({ name: "root", job: "t", by: "test", standing: true }).token;
   await ln.registerLineHandlers();
   ln.setLineTell((t) => { told.push(t); });
 });
-afterAll(() => { delete process.env.AGENTNET_LINES; });
+afterAll(() => { delete process.env.AGENTNET_LINES; rmSync(join(dir("config"), "despawn.json"), { force: true }); });
 async function spawn(name: string, steps = 2) {
   const made = rt.createAgent({ name, boss: "root", job: "t", goal: "g", by: "test", project: "/fixture/noup" }, Date.now() - 60_000);
   tok[name] = made.token;

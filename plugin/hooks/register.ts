@@ -9,6 +9,7 @@ import { detectArtifacts } from "./artifacts";
 import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from "./capabilities.gen";
 import { providerById } from "./providers";
 import { partsOf } from "./ctxparts";
+import { apiBlocks, applyToolsets, heldName } from "./toolsets";
 import { localText, LOCAL_HEAD } from "./locallayer";
 import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, saysGone, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
 
@@ -22,7 +23,7 @@ const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */
 const PLUGIN_VERSION = "0.8.20";
 /** The work kinds the agent tool opens and the content each takes: a copy of src/net/works/kinds.ts, written by scripts/sync-kinds.ts (a test keeps them equal). */
-const WORK_KINDS: Record<string, string> = {"tickets":"{items*: [{id, title*, description, type, points, parent}], meta: {project, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","checklist":"{items*: [{id, text*, done}]}","table":"{meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}","text":"{body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","review":"{meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, risk: high|medium|low, riskWhy: [string], summary, author, add, del, files, ci: passed|failed|running, sources: [{label*, kind}], head, dryRun, preparing}, items: [{id, kind*: bug|question|nit, text*, file, line, sure, note, evidence: {label*, detail}, diff: [{k*: ctx|add|del, n, t*}], mark}]}"};
+const WORK_KINDS: Record<string, string> = {"tickets":"{items*: [{id, title*, description, type, points, parent, check, key, url}], meta: {project, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, parent}}","checklist":"{items*: [{id, text*, done}]}","table":"{meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}","text":"{body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","review":"{meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, risk: high|medium|low, riskWhy: [string], summary, author, add, del, files, ci: passed|failed|running, sources: [{label*, kind}], head, dryRun, preparing}, items: [{id, kind*: bug|question|nit, text*, file, line, sure, note, evidence: {label*, detail}, diff: [{k*: ctx|add|del, n, t*}], mark}]}"};
 const olderThan = (v: string, min: string) => { const a = (/\d+(?:\.\d+){0,2}/.exec(v)?.[0] ?? "").split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) { const x = a[i] ?? 0; if (x !== b[i]) return x < b[i]!; } return false; };
 /** Does this host offer an event? Call it once with an argument that names nothing: a host without it throws a TypeError, and any other answer or error means it is there. (The engine only lets $ be spelled $.noun.event(...) at a call site, so a typeof read is refused.) */
 const offered = async (call: () => unknown) => { try { await call(); return true; } catch (e) { return !(e instanceof TypeError); } };
@@ -64,6 +65,9 @@ export const SCHEMAS: Record<string, Json> = {
   task_done: obj({ id: int("task id"), ...NOTE_FIELDS }, ["id"]),
   team_send: obj({ team: str("team id"), subject: str("one line, up to 60 characters"), body: str("the message"), kind: { type: "string", enum: ["task", "question", "answer", "report", "info"], description: "default info" } }, ["team", "body"]),
   team_tasks: obj({ team: str("team id"), action: { type: "string", enum: ["list", "add", "claim", "start", "done"] }, id: int("team task id for claim/start/done"), text: str("task text for add"), owner: str("member name for add, optional") }, ["team"]),
+  session_list: obj({}),
+  session_search: obj({ query: str("words that must all match; \"a phrase\" in quotes; the last word may be a prefix") }, ["query"]),
+  session_read: obj({ hit: int("a hit id from session_search"), session: str("a session name from session_list, for its handoff files"), offset: int("page start, from next_offset") }),
   trail_search: obj({ query: str("what you are about to do, in a few words"), repo: str("absolute repo path to scope to, optional"), limit: int("1-3, default 3") }, ["query"]),
   ask_owner_check: obj({ question: str("a plain question to the owner, one sentence"), options: { type: "array", minItems: 2, maxItems: 4, description: "answer buttons, in order", items: { type: "object", properties: { label: str("short button text, max ~5 words"), tone: { type: "string", enum: ["good", "bad", "neutral"], description: "good = green, bad = red, neutral = grey" } }, required: ["label", "tone"] } }, detail: str("how to check it, optional") }, ["question"]),
   agentnet_chat_guide: obj({}),
@@ -77,15 +81,15 @@ export const SCHEMAS: Record<string, Json> = {
   owner_goals: obj({ since: int("ms epoch; default 7 days ago"), limit: int("goals per page, default 8, max 20"), cursor: str("next_cursor of the last answer"), goal: int("one goal number, whole text") }),
   owner_goal_link: obj({ goal: int("goal number, G12 = 12"), agent: str("agent name") }, ["goal", "agent"]),
   goal_switch: obj({ goal: str("a goal you hold, G<n>"), agent: str("root or a boss only: the lead to switch; omit for yourself") }, ["goal"]),
-  ticket_split: obj({ goal: str("the work to split, G<n>"), tickets: { type: "array", description: "1-7 tickets", items: obj({ title: str("the ticket in a few words"), description: str("optional, 2-4 sentences"), check: str("REQUIRED: the checkable line that means done"), team: str("optional sub-team name") }, ["title", "check"]) } }, ["goal", "tickets"]),
+  ticket_split: obj({ goal: str("the work to split, G<n>"), tickets: { type: "array", description: "1-7 tickets", items: obj({ title: str("the ticket in a few words"), description: str("optional, 2-4 sentences"), check: str("REQUIRED: the checkable line that means done"), team: str("optional sub-team name"), key: str("optional outside tracker key; binds the ticket to that key's tracked work"), url: str("optional http(s) link of that key") }, ["title", "check"]) } }, ["goal", "tickets"]),
   owner_goal_drop: obj({ goal: int("goal number"), reason: str("why") }, ["goal", "reason"]),
   owner_item_link: obj({ item: int("item id"), agent: str("agent name"), step: int("step number") }, ["item", "agent", "step"]),
   owner_item_done: obj({ item: int("item id"), proof: str("one evidence line") }, ["item", "proof"]),
   list_checks: obj({ state: { type: "string", enum: ["pending", "answered"] }, limit: int("checks per page, default 25, max 100"), cursor: str("next_cursor of the last answer") }),
   list_agents: obj({ all: { type: "boolean", description: "include gone and failed agents" }, limit: int("rows per page, default 25, max 100"), cursor: str("next_cursor of the last answer"), since: int("only agents spawned at or after this ms epoch"), life: { type: "string", enum: ["starting", "live", "stopping", "gone", "failed"], description: "only this life; gone and failed need no all" }, boss: str("only agents that report to this boss") }),
   get_status: obj({ agent: str("agent name"), events: int("how many recent events, default 0, max 50"), jobs: { type: "string", enum: ["all"], description: "all: keep the evidence of every job" } }, ["agent"]),
-  spawn: obj({ permissionMode: PERMISSION_MODE, name: str("agent name, e.g. web-dev-1; omit for the next free <role>-N"), role: str("role when the name is omitted"), job: str("what it is for"), goal: str("REQUIRED, 8+ chars: the outcome that means this agent is done (what finished looks like), not what it does"), boss: str("its boss; omit to place by project"), model: str("model alias; omit to have agentnet pick it"), unlike: str("an agent name: pick a model other than that agent's"), effort: str("effort; omit to have agentnet pick it"), soul: str("persona id; omit to have agentnet pick it"), risk: int("0-3, default 1: a floor under the model the job's size picks"), need: str("persona keywords"), ask: str("the owner's words (a model named there wins)"), project: str("project folder"), team: str("team id to join"), brief: str("absolute path of the brief .md: its `## Steps` section (numbered lines, at most 7) becomes the agent's plan"), max_steps: int("plan size for a long recipe, up to 12; default 7"), work: int("a tracked Sidekick work the first job is for (its id); a brief line `Work: W42` does the same"), goal_id: str("the goal this job is for, G<n> (owner_goals lists them; `agentnet goal new` makes one). Needed unless the brief has a line `Goal: G<n>` or the boss\'s job has a goal") }, ["name", "job", "goal"]),
-  plan_spawn: obj({ job: str("what it is for"), goal: str("the outcome that means it is done (needed by spawn, ignored here)"), project: str("project folder"), role: str("role, else inferred from the job"), name: str("fixed name, else the next free <role>-N"), boss: str("explicit boss"), team: str("explicit team id"), model: str("explicit model"), unlike: str("an agent name: pick a model other than that agent's"), effort: str("explicit effort"), soul: str("explicit persona id"), risk: int("0-3, default 1"), need: str("persona keywords"), ask: str("the owner\'s words"), permissionMode: PERMISSION_MODE }, ["job"]),
+  spawn: obj({ permissionMode: PERMISSION_MODE, name: str("agent name, e.g. web-dev-1; omit for the next free <role>-N"), on_demand: { type: "boolean", description: "true: an agent on demand, not the owner's agent that fits the job (own_agents in the answer)" }, role: str("role when the name is omitted"), job: str("what it is for"), goal: str("REQUIRED, 8+ chars: the outcome that means this agent is done (what finished looks like), not what it does"), boss: str("its boss; omit to place by project"), model: str("model alias; omit to have agentnet pick it"), unlike: str("an agent name: pick a model other than that agent's"), effort: str("effort; omit to have agentnet pick it"), soul: str("persona id; omit to have agentnet pick it"), risk: int("0-3, default 1: a floor under the model the job's size picks"), need: str("persona keywords"), ask: str("the owner's words (a model named there wins)"), project: str("project folder"), team: { type: ["string", "boolean"], description: "a team id to join, or true: the work needs more than one agent, so it goes to a lead (root_rule in the answer names it)" }, brief: str("absolute path of the brief .md: its `## Steps` section (numbered lines, at most 7) becomes the agent's plan"), max_steps: int("plan size for a long recipe, up to 12; default 7"), work: int("a tracked Sidekick work the first job is for (its id); a brief line `Work: W42` does the same"), goal_id: str("the goal this job is for, G<n> (owner_goals lists them; `agentnet goal new` makes one). Needed unless the brief has a line `Goal: G<n>` or the boss\'s job has a goal"), lead_type: str("a lead type of the hierarchy file (its lead_types): the agent is a lead of that type, with its text, setup, model and team. A name or role that is a lead type does the same"), product: str("the repo folder a lead leads; default the project") }, ["name", "job", "goal"]),
+  plan_spawn: obj({ job: str("what it is for"), goal: str("the outcome that means it is done (needed by spawn, ignored here)"), project: str("project folder"), role: str("role, else inferred from the job"), name: str("fixed name, else the next free <role>-N"), boss: str("explicit boss"), team: { type: ["string", "boolean"], description: "explicit team id, or true: the work needs more than one agent (root_rule names the lead)" }, model: str("explicit model"), unlike: str("an agent name: pick a model other than that agent's"), effort: str("explicit effort"), soul: str("explicit persona id"), risk: int("0-3, default 1"), need: str("persona keywords"), ask: str("the owner\'s words"), permissionMode: PERMISSION_MODE, lead_type: str("a lead type of the hierarchy file (its lead_types): the agent is a lead of that type, with its text, setup, model and team. A name or role that is a lead type does the same"), product: str("the repo folder a lead leads; default the project") }, ["job"]),
   grade: obj({ agent: str("agent name"), job: int("the job number, e.g. 2 for the agent's second job; default the newest closed one"), gen: int("which run of that name (web-dev-2#3 is gen 3); default the newest"), grade: int("1-5"), note: str("short note; a 'rework:' prefix also marks rework"), rework: { type: "boolean", description: "a fix was requested on this job" }, owner_rounds: int("rounds the owner needed, 0 = right first time"), task_id: int("only for a per-task record from before jobs existed") }, ["agent", "grade"]),
   ask_close: obj({ agent: str("agent name"), id: int("the message id of the ask") }, ["agent", "id"]),
   review_list: obj({}),
@@ -97,12 +101,12 @@ export const SCHEMAS: Record<string, Json> = {
 };
 /** A tool spec: the schema here, the description and load from the registry (capabilityOf throws for a tool without an entry). */
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
-const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
+const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "session_list", "session_search", "session_read", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
 const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
 const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "goal_switch", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn", "propose_lesson"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
-/** A lead row (lead-layer spec 2): spawn and grade, scoped by the server to the members of its own work. */
-const LEAD_TOOLS: ToolSpec[] = ["spawn", "grade", "ticket_split", "goal_switch"].map(toolOf);
+/** A lead row (lead-layer spec 2): spawn, get_status and grade, scoped by the server to the members of its own work. */
+const LEAD_TOOLS: ToolSpec[] = ["spawn", "get_status", "grade", "ticket_split", "goal_switch"].map(toolOf);
 /** The four tool lists, for the registry test. */
 export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS, lead: LEAD_TOOLS };
 /** No tool answer passes whole above this many bytes: it becomes a short notice that says how to page. inbox is the one exception (its answer is already capped on the service, and what it returns is marked read). */
@@ -128,6 +132,9 @@ export const ROUTES: Record<string, (a: Json) => { method: string; path: string;
   team_send: (a) => ({ method: "POST", path: "/send", body: { to: "team:" + String(a.team), body: a.body, subject: a.subject, kind: a.kind } }),
   team_tasks: (a) => { const t = encodeURIComponent(String(a.team)), act = String(a.action ?? "list"); return act === "list" ? { method: "GET", path: `/teams/${t}` } : act === "add" ? { method: "POST", path: `/teams/${t}/tasks`, body: { text: a.text, owner: a.owner } } : { method: "POST", path: `/teams/${t}/tasks/${Number(a.id)}/${act === "claim" ? "claim" : act === "start" ? "start" : "done"}` }; },
   trail_search: (a) => ({ method: "POST", path: "/trail/search", body: a }),
+  session_list: () => ({ method: "POST", path: "/sessions/list", body: {} }),
+  session_search: (a) => ({ method: "POST", path: "/sessions/search", body: { query: a.query } }),
+  session_read: (a) => ({ method: "POST", path: "/sessions/read", body: { hit: a.hit, session: a.session, offset: a.offset } }),
   ask_owner_check: (a) => ({ method: "POST", path: "/checks", body: { question: a.question, detail: a.detail, options: a.options } }),
   owner_goals: (a) => ({ method: "GET", path: `/owner-goals${qs({ ...a, compact: 1 }, ["compact", "since", "limit", "cursor", "goal"])}` }),
   owner_goal_link: (a) => ({ method: "POST", path: `/owner-goals/${Number(a.goal)}/link`, body: { agent: a.agent } }),
@@ -261,6 +268,23 @@ function bgNotice($: $, text: string) {
   const k = id ? [`bg:${id}`, `sa:${id}`].find((x) => BG.seen.has(x)) ?? (/<status>/.test(text) ? `bg:${id}` : undefined) : undefined;
   if (id && k) bgMark($, k, BG.kind.get(k) ?? "shell", st === "completed" ? "done" : st === "killed" || st === "stopped" ? "killed" : "failed");
 }
+/** Commands that ran when a turn was cut. Claude Code moves them to the background and they run on; what the aborted tool.call hook
+ *  posts about them is lost, so turn.complete says it. `end`: the turn the owner stopped with Stop, whose commands end too (Send now keeps them). */
+const CUT = { end: "", moved: [] as { ev: Json; r: { result?: unknown }; task: string }[] };
+function cutMoved(ev: Json, r: { result?: unknown }): boolean {
+  const res = (r.result ?? {}) as Json;
+  if (res.backgroundedByTurnAbort !== true || typeof res.backgroundTaskId !== "string") return false;
+  CUT.moved.push({ ev, r, task: res.backgroundTaskId });
+  return true;
+}
+/** The row goes up first: a command that cannot be ended stays on the page as running. TaskStop ends that one task of this session. */
+async function cutEnded($: $, turn: string) {
+  const end = CUT.end === turn; CUT.end = "";
+  for (const { ev, r, task } of CUT.moved.splice(0)) {
+    bgTool($, ev, r);
+    if (end) await $.tool.call({ tool: "TaskStop", task_id: task }).then((x) => { if (x.deny === undefined && x.isError !== true) bgMark($, `bg:${task}`, "shell", "killed"); }, () => {});
+  }
+}
 function post($: $, events: Json[]) { if (S.token) void api($, "POST", "/events", { events }).catch(() => {}); }
 /** The status line is drawn with a warning triangle whatever we write, so it exists only while something is wrong. */
 function status($: $, text: string | undefined) { const t = text ?? ""; if (t === S.status) return; S.status = t; $.ui.status(text); }
@@ -289,7 +313,7 @@ async function note($: $) { let rule = ""; try { rule = readRule(await manualPat
 /** MCP servers of this session, switched off or on for it alone: nothing is written to any config file. Off takes the
  *  server's tools out through tool.list from the next turn; its connection stays open. Both lists live in $.state, so they
  *  outlive a reload of this module and end with the session. `seen`: every server name met (a failed one has no tools). */
-const MCP = { tools: new Map<string, number>(), seen: new Set<string>() };
+const MCP = { tools: new Map<string, number>(), seen: new Set<string>(), /** the servers that want a sign-in, as last told */ want: "" };
 const MCP_OFF = { plugin: "agentnet", key: "mcpOff" } as const, MCP_SEEN = { plugin: "agentnet", key: "mcpSeen" } as const;
 const mcpPrefix = (server: string) => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, "_")}__`;
 /** Every name goes into the module's set first: servers join side by side, and a write built from the stored list alone
@@ -330,6 +354,25 @@ async function mcpReport($: $) {
     servers.push({ name, status: !r ? "unknown" : r.isConnected ? "connected" : r.reason, on: !off.has(name), ...(tools ? { tools } : {}) });
   }
   await api($, "POST", "/mcp", { servers });
+  await api($, "POST", "/mcp", { loaded: await loadedNow($) }); // apart: a long list that the service refuses costs no server switch
+}
+const serversNow = async ($: $) => (await $.state.get({ plugin: "engine", key: "servers" })).value ?? [];
+/** A server began to want a sign-in, or no longer wants one: say how the servers stand, without waiting for the panel to ask. */
+function signInsWanted($: $, servers: readonly { name: string; state: string }[]) {
+  const want = servers.filter((s) => s.state === "needs-auth").map((s) => s.name).sort().join("\n");
+  if (S.token && want !== MCP.want) { MCP.want = want; void mcpReport($).catch(() => {}); }
+}
+/** What this session loaded, in Claude Code's own words; the service puts the source next to each (src/net/loaded.ts). A list this host does not tell is left out. */
+async function loadedNow($: $): Promise<Json> {
+  const [servers, plugins, rules, mode, use] = await Promise.all([
+    $.state.get({ plugin: "engine", key: "servers" }).catch(() => null), $.state.get({ plugin: "engine", key: "plugins" }).catch(() => null),
+    $.state.get({ plugin: "engine", key: "rules" }).catch(() => null), $.state.get({ plugin: "engine", key: "mode" }).catch(() => null), $.session.usage({ breakdown: "summary" }).catch(() => null)]);
+  const parts = use?.context.breakdown;
+  return {
+    ...(servers?.value ? { servers: servers.value } : {}), ...(plugins?.value ? { plugins: plugins.value } : {}), ...(rules?.value ? { rules: rules.value.rules } : {}), ...(mode?.value ? { mode: mode.value } : {}),
+    ...(parts?.memoryFiles ? { files: parts.memoryFiles.map((f) => ({ path: f.path, type: f.type })) } : {}),
+    ...(parts?.skills?.skillFrontmatter ? { skills: parts.skills.skillFrontmatter.map((k) => ({ name: k.name, source: k.source, ...(k.pluginName ? { plugin: k.pluginName } : {}) })) } : {}),
+  };
 }
 /** Link chips (plugin/hooks/links.ts): a link in a reply is read through this session's own MCP servers while the reply
  *  is written, and the card goes to the service. Beside the turn: nothing awaits it and nothing is said to the model.
@@ -451,6 +494,12 @@ function actSend($: $) {
   ACT.told = now;
   void api($, "POST", "/activity", { boot: ACT.boot, seq: ++ACT.seq, spans }).catch(() => {});
 }
+/** The turn is over: say what is left, also when it was said before. A Stop abandons the running tool call, and the post that call made
+ *  for its end never leaves; the service would hold "Running Bash" until the next turn. */
+function actTurnEnd($: $) {
+  for (const [id, s] of ACT.spans) if (s.kind !== "hook" && s.kind !== "block") ACT.spans.delete(id); // a stopped turn leaves nothing running; a hook's "no" stays
+  ACT.told = ""; actSend($);
+}
 function actStart($: $, id: string, span: Json) { ACT.spans.set(id, { id, since: Date.now(), ...span }); actSend($); }
 function actEnd($: $, id: string) { if (ACT.spans.delete(id)) actSend($); }
 /** Runs the hooks of one classic event and says so at once, whatever their time: the service shows the span only when a hook is configured for the event and tool (activity.ts). A subagent's are not said. */
@@ -561,10 +610,12 @@ async function hello($: $): Promise<boolean> {
   LINES.on = h.json?.lines === true;
   S.main = typeof h.json?.main_checkout === "string" ? h.json.main_checkout : "";
   if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
+  await applyToolsets($, h.json?.toolsets).catch(() => {}); // the built-in sets of this agent (toolsets.ts)
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
   await note($);
   LINKS.told = ""; linkReportSoon($);
+  MCP.want = ""; void serversNow($).then((l) => signInsWanted($, l), () => {}); // one that wanted it before this hello
   return true;
 }
 /** hello again with the poll backoff until it works (the service may be restarting while the agent boots). */
@@ -588,6 +639,29 @@ async function deliverAnswers($: $, answers: { id: number; text: string }[]) {
   await hand($, answers.map((a) => a.text).join("\n\n"));
   await api($, "POST", "/ack", { ids: [], answers: answers.map((a) => a.id) });
 }
+/** Built-in commands that need the person at the terminal: they open a panel there, or end the session. Run from the chat, one would leave
+ *  the agent waiting at a screen nobody sees. `$.command.list()` does not say which these are, so they are named here, aliases too. */
+const TERMINAL_ONLY = new Set(("add-dir agents allowed-tools app bashes bug chrome color config context copy cost desktop diff doctor effort exit export extra-usage fast feedback fork branch help hooks ide "
+  + "install-github-app install-slack-app ios keybindings login logout mcp memory mobile model new output-style passes permissions plan plugin plugins marketplace privacy-settings quit rc remote-control remote-env "
+  + "rename reset resume continue rewind checkpoint sandbox settings skills stats status stickers tag tasks terminal-setup theme upgrade usage vim voice").split(" "));
+/** Built-in commands that run without a panel. Any other built-in is a skill: the model starts it from the owner's words. */
+const RUNS = new Set(["compact", "clear", "reload-plugins"]);
+/** A slash command typed in the chat: `$.prompt.submit` hands the model the words and runs nothing, so it goes to `$.command.run`.
+ *  False = not a command for here (a word after a slash, a built-in skill): the owner's text goes on as a prompt. */
+async function ownerCommand($: $, o: { nonce?: unknown; command?: unknown }): Promise<boolean> {
+  const c = o.command as { name: string; args: string } | undefined;
+  if (!c) return false;
+  const tell = (r: Json) => { if (typeof o.nonce === "string") void api($, "POST", "/owner-drop", { nonce: o.nonce, ...r }).catch(() => {}); };
+  let list: { name: string; source: string }[] | null = null; try { list = await $.command.list(); } catch { /* an older host has no $.command */ }
+  const own = list?.some((x) => x.name === c.name && x.source !== "builtin"); // the user's own command may carry a built-in's name
+  if (!own && TERMINAL_ONLY.has(c.name)) { tell({ why: `Claude Code takes /${c.name} only in its terminal` }); return true; }
+  if (!own && !RUNS.has(c.name)) return false;
+  if (!list) { tell({ why: `This Claude Code takes /${c.name} only in its terminal` }); return true; }
+  said(`/${c.name}`, "chat");
+  // not awaited: the engine runs it once the session is idle
+  void $.command.run({ command: c.name, args: c.args }).then(() => tell({ ran: true }), (e: unknown) => tell({ why: (e instanceof Error ? e.message : String(e)).slice(0, 300) || `Claude Code did not run /${c.name}` }));
+  return true;
+}
 async function poll($: $) {
   let backoff = BACKOFF_MIN;
   while (S.alive) {
@@ -600,10 +674,13 @@ async function poll($: $) {
       backoff = BACKOFF_MIN; S.downSince = 0; status($, undefined);
       // Made lead after hello (a team update): the lead tools join this session now, before the message that says so is handed over.
       if (r.json?.lead === true && S.role === "worker") { S.role = "lead"; await Promise.all(LEAD_TOOLS.map((t) => $.tool.register(t))); }
+      // A setup change: the server sends the agent's sets again; new tools join, gone ones leave.
+      if (r.json?.toolsets) await applyToolsets($, r.json.toolsets).catch(() => {});
       // Owner chat: the owner's own words, submitted bare as theirs.
       // Not awaited: the engine holds it until the running turn ends, as it holds a prompt typed mid-turn.
       // A send Claude Code drops (a stop in the terminal, a hook) is reported, so the page offers a retry.
-      for (const o of (r.json?.owner ?? []) as { text?: unknown; nonce?: unknown }[]) if (typeof o.text === "string" && o.text) {
+      for (const o of (r.json?.owner ?? []) as { text?: unknown; nonce?: unknown; command?: unknown }[]) if (typeof o.text === "string" && o.text) {
+        if (await ownerCommand($, o)) continue;
         const lost = () => { if (typeof o.nonce === "string") void api($, "POST", "/owner-drop", { nonce: o.nonce }).catch(() => {}); };
         said(saidKey(o.text), "chat");
         void $.prompt.submit({ text: o.text, asUser: true }).then((res) => { if (res?.drop) lost(); }, lost);
@@ -611,7 +688,7 @@ async function poll($: $) {
       // The owner's Stop or Send now, after the words above are queued. Not a keypress: Claude Code keeps and runs what it
       // holds after $.turn.abort, where an Escape drops it. An id of another turn is stale: leave the running one alone.
       const cut = r.json?.abort;
-      if (typeof cut === "string" && S.busy && S.turnId && (!cut || cut === S.turnId)) await $.turn.abort({ turnId: S.turnId }).catch(() => {});
+      if (typeof cut === "string" && S.busy && S.turnId && (!cut || cut === S.turnId)) { if (r.json?.endCommands === true) CUT.end = S.turnId; await $.turn.abort({ turnId: S.turnId }).catch(() => {}); }
       // The per-session MCP switch: applied in order, then the servers are reported (not awaited: mail never waits for it).
       if (r.json?.mcp) { await mcpSwitch($, (r.json.mcp as { set?: { server?: unknown; on?: unknown }[] }).set ?? []).catch(() => {}); void mcpReport($).catch(() => {}); void linkReport($).catch(() => {}); }
       // Links of another chat that this session's servers can read (the service picked it).
@@ -855,10 +932,10 @@ export const register: Register = (on) => {
     // before TurnEnded goes out: a turn that ends on a running agent is not idle
     if (S.token) await bgPoll($);
     if (!e.agentId) {
-      for (const [id, s] of ACT.spans) if (s.kind !== "hook" && s.kind !== "block") ACT.spans.delete(id); // a stopped turn leaves nothing running; a hook's "no" stays
-      actSend($);
+      actTurnEnd($);
       for (const a of [...PERM.open]) if (!a.agent) permitOver($, a); // a subagent may still be asked after the main turn
       S.busy = false; const u = (e as unknown as { usage?: Json }).usage; post($, [{ type: "TurnEnded", data: { turn: e.turnId, reason: e.reason, durationMs: e.durationMs, usage: u ?? null }, dedup: `turn:${e.turnId}:end` }]);
+      void cutEnded($, e.turnId);
       // a message appended after the model's last step was never read: the turn ended on it, so start a turn with it
       const late = S.late; S.late = null;
       if (late && S.alive) $.clock.after(0, () => { if (!S.busy) void $.prompt.submit({ text: late }).catch(() => {}); });
@@ -897,13 +974,14 @@ export const register: Register = (on) => {
     try { r = await next(e); } finally { if (!ev.agentId) actEnd($, `tool:${id}`); permitDone($, id, String(e.tool)); PERM.calls.delete(id); }
     if (S.token) linkOwn(ev, r as { result?: unknown; deny?: string; isError?: boolean });
     if (S.token) void artifactsFound($, ev, id, t0, r as { result?: unknown; text?: string; deny?: string; isError?: boolean }).catch(() => {}); // sub-agents too: they work for this agent's job
-    if (ev.agentId) { bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean }); return r; }
+    const moved = S.token !== "" && cutMoved(ev, r as { result?: unknown });
+    if (ev.agentId) { if (!moved) bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean }); return r; }
     if (S.token) pictureFound($, String(e.tool), id, r as { result?: unknown; deny?: string; isError?: boolean });
     const ok = r.deny === undefined && r.isError !== true, out: Json[] = [{ type: "ToolFinished", data: { tool: e.tool, target: t, tool_use_id: id, ok, ms: Date.now() - t0 }, dedup: `post:${S.session}:${id}` }];
     if (ok && e.tool === "TaskCreate") out.push({ type: "TaskAdded", data: { text: String(ev.subject ?? ev.description ?? "task") }, dedup: `task:${S.session}:${id}` });
     if (ok && e.tool === "TaskUpdate" && (ev.status === "in_progress" || ev.status === "completed")) out.push({ type: ev.status === "completed" ? "TaskDone" : "TaskStarted", data: { id: Number(ev.taskId) }, dedup: `task:${S.session}:${id}` });
     post($, out);
-    bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean });
+    if (!moved) bgTool($, ev, r as { result?: unknown; deny?: string; isError?: boolean });
     return r;
   });
   // Permission prompts in the owner's chat. tool.check only notes the call and why it asks; tool.run says the ask was
@@ -917,6 +995,18 @@ export const register: Register = (on) => {
     const id = String((e as unknown as Json).tool_use_id ?? ""), call = PERM.calls.get(id);
     permitDone($, id, e.tool); if (call) call.ran = true;
     return next(e);
+  });
+  // A tool of a built-in set (toolsets.ts): served at tool.run, the one place an answer may carry image blocks.
+  on("tool.run", { tool: /^mcp__agentnet__/ }, async ($, e, next) => {
+    const name = heldName(String(e.tool));
+    if (!name) return next(e);
+    if (!S.token) return { deny: "agentnet: this session has no agentnet identity" };
+    const { tool: _t, tool_use_id: _id, consent: _c, ...args } = e as unknown as Json;
+    const r = await api($, "POST", "/toolsets/call", { tool: name, args }).catch(() => null);
+    if (!r?.ok) return { deny: String(r?.json?.detail ?? r?.json?.error ?? `agentnet: HTTP ${r?.status ?? 0}`) };
+    const content = apiBlocks(Array.isArray(r.json?.content) ? r.json.content as Json[] : []), text = content.flatMap((b) => (b.type === "text" ? [String(b.text)] : [])).join("\n");
+    if (r.json?.isError === true) return { deny: text || `${name} failed` };
+    return { result: guardAnswer(name, text), content: content as never };
   });
   on("classic.PermissionRequest", async ($, e, next) => {
     if (!S.token) return next(e);
@@ -948,6 +1038,9 @@ export const register: Register = (on) => {
   on("classic.PostToolUse", ($, e, next) => timed($, "PostToolUse", e, () => next(e)));
   on("classic.PostToolUseFailure", ($, e, next) => timed($, "PostToolUseFailure", e, () => next(e)));
   on("classic.Stop", ($, e, next) => timed($, "Stop", e, () => next(e)));
+  // A turn that ended in an API error, in Claude Code's own word: a refused sign-in is something only a person can fix (src/net/needs.ts).
+  on("classic.StopFailure", ($, e, next) => { if (!e.agent_id) post($, [{ type: "TurnFailed", data: { error: e.error } }]); return next(e); });
+  on("state.set", { plugin: "engine", key: "servers" }, ($, e, next) => { signInsWanted($, e.value ?? []); return next(e); });
   on("classic.SubagentStop", ($, e, next) => timed($, "SubagentStop", e, () => next(e)));
   on("classic.PreCompact", ($, e, next) => timed($, "PreCompact", e, () => next(e)));
   // The model's response as it streams: waiting and thinking, then the reply text or a tool call being written.

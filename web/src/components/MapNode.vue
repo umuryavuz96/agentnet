@@ -5,6 +5,7 @@
 import { computed, inject } from "vue";
 import AgentCard from "./AgentCard.vue";
 import MapAsk from "./MapAsk.vue";
+import MapNeeds from "./MapNeeds.vue";
 import { cardAsk } from "../cardAsk";
 import { net } from "../net";
 import MapTray from "./MapTray.vue";
@@ -15,6 +16,7 @@ import { shortenAt, GOAL_MAX } from "../cardParts";
 import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
 import type { MapHook } from "../next/chat/hooks";
 import type { DockLinks } from "../mapPlaces";
+import { runsNow } from "../next/agents/agent";
 
 const props = defineProps<{ id: string; kind: "dir" | "team" | "card" | "quiet" | "field" }>();
 const m = inject(MAP)!;
@@ -74,7 +76,10 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
     <AgentCard v-if="kind === 'dir'" :id="id" name="root" :row="row" dir :had-root="hadRoot" :stopped="stopped" :last="last" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded"
       @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => row && m.onHover(id, on, el)" @resume="m.resume()" @fresh="m.fresh()" />
     <AgentCard v-else :id="id" :name="name!" :row="row" :lead="lead" :hook="hook" :sel="sel" :hot="hot" :near="near" :kids="kids" :folded="folded" @pick="m.pick(id)" @details="m.details(id)" @fold="m.fold(id)" @hover="(on, el) => m.onHover(id, on, el)" />
-    <MapAsk v-if="row" :agent="row.name" :ask="ask" @open="m.pick(id)" />
+    <div v-if="row" class="under">
+      <MapAsk :agent="row.name" :ask="ask" @open="m.pick(id)" />
+      <MapNeeds :agent="row.name" :live="row.life === 'live'" :runs="runsNow(row)" :needs="row.life === 'gone' ? [] : row.needs ?? []" @open="m.pick(id)" @token="m.details(id)" />
+    </div>
     <MapTray v-if="row?.bg?.length" :agent="name ?? 'root'" :id="id" :bg="row.bg" />
   </div>
   <div v-else-if="kind === 'quiet' && quiet.length" class="fquiet" :data-q="id"><div class="fqh"><span>{{ quiet.length }} quiet</span></div><div v-for="q in quiet" :key="q.id" class="fqr"><Globe :name="q.name" :size="14" /><button type="button" @click="m.pick(q.id)">{{ q.name }}</button><span>{{ q.done ? "All done" : "No task list" }}</span></div></div>
@@ -97,8 +102,10 @@ button.dock{margin:0;padding:0;border:0;background:none;color:var(--cd)}
 :global(.fm:not(.wiring) .cardwrap button.dock.linked:is(:hover,:focus-visible) svg){opacity:1;transform:none}
 .dock:focus-visible{outline:2px solid var(--sel);outline-offset:1px;border-radius:50%}
 @media (prefers-reduced-motion:reduce){.dock,.dock::after,.dock svg{transition:none}}
-/* its capsule lies over what is under the card, so that node draws above the rest */
-:global(.vue-flow__node:has(.mapask)){z-index:4!important}
+/* what waits on the owner: it starts at the card's drawn bottom edge, outside the node's box */
+.under{position:absolute;left:16px;width:calc(var(--cw) - 32px);top:calc(100% + var(--mgrow,0px))}
+/* it lies over what is under the card, so that node draws above the rest */
+:global(.vue-flow__node:has(:is(.mapask,.mapneed))){z-index:4!important}
 /* a team's field: a faint area in its colour, shown on hover and when picked */
 .frg{--tc:hsl(var(--th,0) var(--ts) var(--tl));position:relative;border-radius:22px;cursor:pointer}
 .frg::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:color-mix(in srgb,var(--tc) 7%,transparent);opacity:0;transition:opacity var(--hv-d) var(--hv-e)}

@@ -4,6 +4,7 @@
 import { held } from "../core/slowLog";
 import { logEvent } from "../core/logger";
 import { db } from "../core/db";
+import { inAgentd } from "../agentd/host";
 import { isHeld } from "./restartHold";
 import { emit, flush, live, goneKey, waitingOn, BG_KEEP_MS, type Snapshot } from "./store";
 import { bgCards } from "./bgjobs";
@@ -51,7 +52,7 @@ export function decide(s: Snapshot, o: { polling: boolean; lastPoll: number | nu
 export const LOST_SWEEPS = 3, HOLD_MS = 24 * 3600_000; // same hold time as routes.ts HOLD_MS
 const seenInTmux = new Set<string>();  // agent id -> its session existed at some sweep
 const missing = new Map<string, number>(); // agent id -> consecutive sweeps without its session
-const startedAt = (pid: number): number | null => { const r = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)]); const t = Date.parse(new TextDecoder().decode(r.stdout).trim()); return Number.isFinite(t) ? t : null; };
+const startedAt = (pid: number): number | null => { const r = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], { env: { TZ: "UTC", LC_ALL: "C" } }); const t = Date.parse(`${new TextDecoder().decode(r.stdout).trim()} UTC`); return Number.isFinite(t) ? t : null; };
 /** Same process as at hello? true when the pid exists and started before (or at) the agent connected. */
 export const sameProcess = (pid: number, connectedAt: number | null, check: (pid: number) => boolean = alive, start: (pid: number) => number | null = startedAt): boolean => {
   if (!check(pid)) return false;
@@ -71,6 +72,20 @@ export function holdUnread(agent: string, now = Date.now()): number {
   return db().run("UPDATE messages SET state = 'held', held_until = ? WHERE to_agent = ? AND state = 'queued'", [now + HOLD_MS, agent]).changes;
 }
 
+let hostLost: (s: Snapshot, now: number) => boolean = () => false;
+/** sleep.ts: what to do with an agent whose terminal host ended. False = nothing to resume, so it is gone. */
+export const setHostLost = (f: typeof hostLost): void => { hostLost = f; };
+/** Did agentd end, and this agent's process with it? Its session is marked as one in agentd and agentd does not have it (a process that
+ *  ended by itself stays in the list). Then the agent is asleep, not gone. `has`: is the session there; null = not known. */
+export function lostWithHost(s: Snapshot | null, has: (session: string) => boolean | null, pidAlive: boolean, now = Date.now()): boolean {
+  const home = s?.life === "live" && !s.asleepAt ? homeSession(s) : null;
+  return !!home && inAgentd(home) && !pidAlive && has(home) === false && hostLost(s!, now);
+}
+
+let crashed: (s: Snapshot, now: number) => boolean = () => false;
+/** sleep.ts: what to do with an agent whose process ended by itself. False = it is gone. */
+export const setCrashed = (f: typeof crashed): void => { crashed = f; };
+
 const LIST_SESSIONS = ["list-sessions", "-F", "#{session_name}"];
 export function sweep(now = Date.now(), check: (pid: number) => boolean = alive, tmux: Tmux | null = realTmux, start: (pid: number) => number | null = startedAt) {
   let n = 0;
@@ -80,7 +95,9 @@ export function sweep(now = Date.now(), check: (pid: number) => boolean = alive,
   for (const s of live()) {
     if (isHeld(s.id) || s.asleepAt) continue; // agentnet is restarting it, or it sleeps: no process is expected
     if (attached && s.life === "live") { const home = homeSession(s), open = !!home && attached.has(home); if (open !== (s.window?.open ?? false) || s.window === null) { emit({ agent: s.id, type: "WindowChanged", data: { open }, source: "service", ts: now }); n++; } }
+    if (lostWithHost(s, (x) => sessions && sessions.has(x), s.pid ? sameProcess(s.pid, s.connectedAt, check, start) : false, now)) { n++; continue; }
     if (lostCheck(s, sessions, { polling: isPolling(s.id), same: () => (s.pid ? sameProcess(s.pid, s.connectedAt, check, start) : false) })) {
+      if (crashed(s, now)) { n++; continue; }
       holdUnread(s.id, now);
       emit({ agent: s.id, type: "AgentGone", data: { reason: "lost" }, source: "service", ts: now, dedup: goneKey(s, s.id) }); n++; continue;
     }
@@ -90,6 +107,7 @@ export function sweep(now = Date.now(), check: (pid: number) => boolean = alive,
       if (!s.turn && waitingOn(s, now) !== (s.waitingOn ?? null)) { emit({ agent: s.id, type: "ActivityReconciled", data: { state: "idle" }, source: "reconcile", ts: now }); n++; }
       continue;
     }
+    if (d.type === "AgentGone" && s.pid && crashed(s, now)) { n++; continue; }
     // its pid died and its tmux session is gone too: that is "lost" (senders get 409), not a plain exit. Unread messages wait for the respawn either way.
     if (d.type === "AgentGone") { const home = homeSession(s); if (sessions && !isDirector(s) && home && !sessions.has(home) && seenInTmux.has(s.id)) d.reason = "lost"; holdUnread(s.id, now); }
     emit({ agent: s.id, type: d.type, data: { reason: d.reason }, source: "service", ts: now, dedup: d.type === "AgentFailed" ? `failed:${s.id}:${s.spawnedAt}` : goneKey(s, s.id) }); n++;

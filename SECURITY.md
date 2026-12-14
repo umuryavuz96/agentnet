@@ -70,8 +70,18 @@ agentnet guards tokens in layers:
 3. On the server side, a stolen agent token is only that agent: no root routes, no spawn, no panel writes, and at most 300
    writes a minute.
 
+4. An agent's session does not act with the owner's credential. For a local call with `run/root.token` or `run/panel.token`,
+   and for a write with no token under a house flag, the server looks up the process that holds the connection. When that
+   process runs inside the session of an agent, the call is refused (403, rule `agent-as-owner`). So an agent that clears
+   `AGENTNET_TOKEN_FILE`, or sends the owner's token itself, does not become the owner. Your terminal, the director and a
+   Claude session that you started keep working.
+
 The limits:
 
+- Layer 4 reads the process tree, so it is a guard, not a wall. These still pass: a process that detached from the agent's
+  session (its parent is then the system), a call that goes through a local reverse proxy or a browser the agent drives there,
+  an agent whose plugin never reported its process, and a machine without `lsof`. An agent can also change the files in this
+  folder directly. Reads with no token under `AGENTNET_PANEL_LOGIN=off` stay open to every local program.
 - All agents run as the same OS user, and a 0600 file is readable by that user. A shell command such as `cat` is not
   reliably stopped by the permission rules, which cover Claude Code's file tools.
 - Claude Code's Bash sandbox can deny reads, but turning it on also limits network access and writes outside the working

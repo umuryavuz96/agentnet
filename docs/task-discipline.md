@@ -19,9 +19,9 @@ New scope is a new job, not more steps on the old one. A follow-up ask ("the hea
 |---|---|---|
 | `plan_set(steps[])` | Sets the whole plan. Step 1 becomes active. | More than 7 steps (or the job's `max_steps`, up to 12); a step is already closed; the plan was set and adjusted once already; the job is closed |
 | `step_done(evidence[], note?)` | Closes the active step; the next open step becomes active. | No evidence line; no open step |
-| `step_add(text, because)` | Adds a step after the active one. `because` is the id of a message from the boss or root, or `self`. | 12 steps in the job; a third step of the agent's own; `because` is not a message to the agent from its boss or root |
+| `step_add(text, because)` | Adds a step after the active one. `because` is the id of a message from the boss or root, or `self`. | 12 steps in the job (a dropped step does not count); a third step of the agent's own; `because` is not a message to the agent from its boss or root |
 | `step_drop(n, reason)` | Drops an open step. | No reason |
-| `job_open(agent, goal, brief?, steps?, max_steps?)` | Boss or root: a new job on a live agent. | The agent's job is still open; the caller is not its boss or root |
+| `job_open(agent, goal, brief?, steps?, max_steps?)` | Boss or root: a new job on a live agent. When its job is open, a brief or steps replace the open steps of that job: the closed steps stay and the agent may set its plan again. | The agent's job is open and no brief or steps came with the call; the brief is for a goal the agent does not hold; the caller is not its boss or root |
 | `report(state=done)` | Closes the job. The server adds the plan summary to the report. The report is never a step. | A step is still open |
 
 Every refusal is written to the agent's event log as `Refused` with the rule (`plan`, `evidence`, `because`, `self-cap`, `step-cap`,

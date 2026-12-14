@@ -3,11 +3,12 @@
 import { copyFileSync, chmodSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ROOT } from "../core/config";
+import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { db } from "../core/db";
 import { ensureSchema } from "./store";
 
 /** The only environment variables a record keeps. */
-export const ENV_ALLOW = ["AGENTNET_AGENT", "AGENTNET_JOB", "AGENTNET_BOSS", "AGENTNET_URL", "AGENTNET_TOKEN_FILE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "LANG"] as const;
+export const ENV_ALLOW = ["AGENTNET_AGENT", "AGENTNET_JOB", "AGENTNET_BOSS", "AGENTNET_URL", "AGENTNET_TOKEN_FILE", CONFIG_DIR_ENV, "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "LANG"] as const;
 const SECRETISH = /TOKEN|SECRET|KEY|PASSWORD/i;
 export const FILE_MAX = 1 << 20;
 export type LaunchSource = "spawn" | "backfill" | "restore";

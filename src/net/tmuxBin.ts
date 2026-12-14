@@ -5,7 +5,10 @@
 // Migration: agents started before the split sit on the default socket; a session not found on its own socket is looked for there.
 import { readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { tmuxSocketPrefix } from "../core/config";
+import { agentdHost, inAgentd, startAgentd } from "../agentd/host";
+import { NEW_SESSION } from "../runtime/terminal";
+import { askAgentd, askAgentdAsync, NO_ANSWER } from "../agentd/words";
+import { ROOT, tmuxSocketPrefix } from "../core/config";
 
 /** `list`: the same answer as `run` for a command that names no session, without holding the loop (the liveness tick).
  *  `ask`: the same for any command (POST /hello). */
@@ -91,13 +94,21 @@ export function targetOf(args: string[]): { cmd: string; session: string | null;
   return { cmd, session: v || null, id: false };
 }
 
-const MUTATES_ONE = new Set(["new-session"]); // never retried on the shared socket: a new session starts on its own
+const MUTATES_ONE = new Set([NEW_SESSION]); // never retried on the shared socket: a new session starts on its own
 /** The router behind `realTmux`: a command about one session runs on that session's socket (then on the shared one for a session
  *  from before the split); a pane id goes to the shared one; a command about nothing (list-sessions, list-clients, list-panes -a)
  *  runs on every socket and the answers are joined. */
 export function route(args: string[]): { code: number; out: string } {
-  if (!tmuxBin()) return { code: 127, out: "" };
   const t = targetOf(args);
+  if (t.session && inAgentd(t.session)) return askAgentd(args, startAgentd);
+  if (!t.session && !t.id && agentdHost().length) return plusAgentd(routeTmux(args, t), askAgentd(args));
+  return routeTmux(args, t);
+}
+/** The sessions in agentd join a list. tmux not there = no session there; agentd not answering = the whole list is unknown. */
+const plusAgentd = (tmux: { code: number; out: string }, agentd: { code: number; out: string }): { code: number; out: string } =>
+  agentd.code === NO_ANSWER ? { code: 127, out: "" } : { code: tmux.code === 0 || agentd.code === 0 ? 0 : 1, out: tmux.out + agentd.out };
+function routeTmux(args: string[], t: ReturnType<typeof targetOf>): { code: number; out: string } {
+  if (!tmuxBin()) return { code: 127, out: "" };
   if (t.id) return legacyAllowed() ? tmuxFor(DEFAULT).run(args) : { code: 1, out: "" };
   if (t.session) {
     const own = socketOfSession(t.session);
@@ -112,6 +123,7 @@ export function route(args: string[]): { code: number; out: string } {
 }
 /** `route` for a read about one session, with nothing held while tmux answers. */
 export async function readSession(session: string, args: string[]): Promise<{ code: number; out: string }> {
+  if (inAgentd(session)) return askAgentdAsync(args);
   if (!tmuxBin()) return { code: 127, out: "" };
   const own = socketOfSession(session);
   if (own === null) return legacyAllowed() ? runOnAsync(DEFAULT, args) : { code: 1, out: "" };
@@ -134,6 +146,11 @@ let turn: Promise<unknown> = Promise.resolve();
 const nextTurn = () => (turn = turn.then(() => new Promise(setImmediate)));
 /** `route` for a command about nothing, with every socket asked at the same time and nothing held while they answer. */
 async function listEverywhere(args: string[]): Promise<{ code: number; out: string }> {
+  if (!agentdHost().length) return listTmux(args);
+  const [tmux, agentd] = await Promise.all([listTmux(args), askAgentdAsync(args)]);
+  return plusAgentd(tmux, agentd);
+}
+async function listTmux(args: string[]): Promise<{ code: number; out: string }> {
   if (!tmuxBin()) return { code: 127, out: "" };
   const sockets = tmuxSockets();
   return joined(sockets, await Promise.all(sockets.map(async (s) => { await nextTurn(); return runOnAsync(s, args); })));
@@ -153,8 +170,9 @@ export function socketHolding(session: string, t: (socket: string) => boolean = 
   return legacyAllowed() && t(DEFAULT) ? DEFAULT : own;
 }
 /** The command that attaches a terminal to a session, for the Open window file and the text the app shows. */
-export function attachCommand(session: string, socket: string | null = socketHolding(session)): string {
+export function attachCommand(session: string, socket: string | null = inAgentd(session) ? null : socketHolding(session)): string {
   const q = (x: string) => /^[\w.=:@%+-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`;
+  if (inAgentd(session)) return `AGENTNET_HOME=${q(ROOT)} ${q(join(import.meta.dir, "..", "..", "bin", "agentnet"))} attach ${q(session.slice(SESSION_PREFIX.length))}`;
   return `tmux ${socket && socket !== DEFAULT ? `-L ${q(socket)} ` : ""}attach -t '=${session}'`;
 }
 

@@ -195,7 +195,9 @@ describe("cli", () => {
     const lines = ok.out.trim().split("\n");
     expect(lines[lines.length - 1]).toStartWith("migrate ok (dry run in ");
     expect(lines[lines.length - 2]).toStartWith("next: AGENTNET_HOME=");
-    expect(lines[lines.length - 2]).toContain("AGENTNET_SWEEP=0 agentnet serve");
+    expect(lines[lines.length - 2]).toContain("AGENTNET_SWEEP=0 AGENTNET_RESTART_STANDING=0 agentnet serve"); // AGENT-1103: nothing starts from the copy
+    const to = /dry run in (.+)\)$/.exec(lines.at(-1)!)![1]!, d = new Database(join(to, "data", "agentnet.db"), { readonly: true });
+    try { expect((d.query("SELECT home FROM home_mark").get() as { home: string }).home).toBe(fx.dir); } finally { d.close(); } // also without the two switches
     expect(run("migrate-from-server-os").code).toBe(2);
     expect(run("migrate-from-server-os", "--source", fx.dir, "--dry-run", "--members", "Bad Name").code).toBe(2);
     const bad = run("export-legacy", "--to", fx.dir, "--from", fresh());

@@ -11,6 +11,7 @@
 //   - 5 s in all, 10 MB at most, only a picture content type whose bytes are a PNG, JPEG, GIF or WebP
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { claudeStateFile } from "../core/layout";
 import { configDirOf } from "./agent-config";
 import { userClaudeJson } from "./adopt-safe";
 import { IMAGE_MAX, sniff, storeDir } from "./chatImages";
@@ -44,7 +45,7 @@ export function configuredHosts(files: string[], project: string | null, server:
 /** The config files of one agent: its own .claude.json or the owner's, and its project's .mcp.json. */
 function agentHosts(agent: string, server: string): string[] {
   const own = configDirOf(agent), project = live().find((a) => a.name === agent)?.project ?? null;
-  return configuredHosts([own === claudeHome() ? userClaudeJson() : join(own, ".claude.json"), ...(project ? [join(project, ".mcp.json")] : [])], project, server);
+  return configuredHosts([own === claudeHome() ? userClaudeJson() : claudeStateFile(own), ...(project ? [join(project, ".mcp.json")] : [])], project, server);
 }
 
 export function toolPictures(o: { root?: string; get?: Get; hosts?: (agent: string, server: string) => string[]; timeoutMs?: number } = {}) {

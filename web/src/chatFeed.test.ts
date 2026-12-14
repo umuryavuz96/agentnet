@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "bun:test";
-import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, queueOf, queuedOutcome, settleQueued, harnessNote, foldTraffic, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
+import { RUN_MS, buildRows, doneWord, groupCalls, railSteps, squares, feedItems, pendingSends, queueOf, queuedOutcome, settleQueued, staleRefusals, harnessNote, foldTraffic, lastStep, monogram, ownerKey, picProblem, promptHistory, rail, runs, splitImages, ticks, turns, withImages, resetChat, workLine, workSum, type FeedItem, type PlanBit, type Row } from "./chatFeed";
 import type { Msg } from "./net";
 
 const step = (n: number, status: FeedItem["status"] = "ok"): FeedItem => ({ id: `t${n}`, ts: 1000 + n, kind: "step", title: `Step ${n}`, status });
@@ -82,6 +82,9 @@ describe("pendingSends", () => {
   test("the page's copy wins, and a send the server says was dropped turns failed", () => {
     const out = pendingSends([item("a", { sending: false }), item("b", { sending: false })], [item("a", { failed: true }), item("b", { sending: true }), item("c", { sending: true })], new Set());
     expect(out.map((i) => [i.nonce, !!i.failed, !!i.sending])).toEqual([["a", true, false], ["b", false, false], ["c", false, false]]);
+  });
+  test("a send the agent could not take says why, on the page's own copy too", () => {
+    expect(pendingSends([item("a", { sending: false })], [item("a", { failed: true, error: "only in its terminal" })], new Set())[0]).toMatchObject({ failed: true, error: "only in its terminal" });
   });
   test("a retry on its way is not failed again by the server's older answer; discarded sends stay away", () => {
     expect(pendingSends([item("a", { sending: true })], [item("a", { failed: true })], new Set())[0]!.failed).toBeUndefined();
@@ -241,6 +244,16 @@ describe("railSteps", () => {
     expect(doneWord(0)).toBe("Done");
     expect(doneWord(1)).toBe("Done, 1 failed");
   });
+});
+
+describe("staleRefusals: a refused command leaves with its chat or its page", () => {
+  const item = (id: string, o: Partial<FeedItem>): FeedItem => ({ id, ts: 0, kind: "owner", nonce: id, ...o });
+  const refused = item("m", { ts: 1_000, text: "/model opus", failed: true, error: "Claude Code takes /model only in its terminal" }), lost = item("l", { ts: 1_000, text: "Fix the header", failed: true });
+  const shown = (fresh: boolean, since: number) => pendingSends([], [refused, lost], new Set(staleRefusals([refused, lost], fresh, since))).map((i) => i.nonce);
+  test("after /clear the refused command is gone and the lost message keeps its Retry", () => expect(shown(true, 0)).toEqual(["l"]));
+  test("after a reload too", () => expect(shown(false, 2_000)).toEqual(["l"]));
+  test("a reconnect of the same page keeps it: the owner may not have read it yet", () => expect(shown(false, 500)).toEqual(["m", "l"]));
+  test("the page's own copy goes with it", () => expect(pendingSends([{ ...refused, id: "sending:m" }], [refused], new Set(staleRefusals([refused], true, 0)))).toEqual([]));
 });
 
 describe("resetChat: what the chat shows after the stream's reset", () => {
