@@ -137,7 +137,7 @@ export interface ChannelView { id: string; server: string; state: "ok" | "down" 
  *  agent whose own file names the server: the move goes there (PUT /v1/panel/who/agent/{agent}), not to the type. */
 /** `given`: that setup has the connection now in place of the server (needs.ts givenOf); what is left is a start, and a new process clears the need. */
 export interface NeedConnect { service: string; label: string; type: string; agent?: string; given?: true }
-export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
+export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask" | "api-turn"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
 const connectOf = (x: unknown): { connect?: NeedConnect } => {
   const c = x && typeof x === "object" ? x as Record<string, unknown> : null;
   return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type, ...(typeof c.agent === "string" ? { agent: c.agent } : {}), ...(c.given === true ? { given: true as const } : {}) } } : {};

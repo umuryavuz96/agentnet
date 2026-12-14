@@ -15,7 +15,7 @@ import { channelWanted, keepChannel, rowChannel, withChannelArgv } from "./chann
 import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
-import { resolveRuntime, runtimeFor } from "../runtime";
+import { DEFAULT_PROVIDER, providerOf, resolveRuntime, runtimeFor } from "../runtime";
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
@@ -174,6 +174,8 @@ export function requeueUnhandled(id: string) {
 /** Check that the agent can be restarted, then do it in the background. `by` goes into the log; `host` moves it there. A running turn is cut only with `force`. */
 export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}, host?: Host, force = false): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
   if (isDirector(byName(name))) return no("director", "The director has its own restart (Restart fresh).");
+  const row = byName(name); // a row of another kind runs no process here: its adapter restarts it
+  if (row && providerOf(row.id) !== DEFAULT_PROVIDER) return { ok: true, session: "", done: runtimeFor(row.id).restart(name, { by, force }).then((r): Promise<Restarted> | Restarted => (r.ok ? r.done : { state: "failed", detail: r.detail })) };
   const d: AgentDeps = { ...realDeps, ...deps }, t = resumable(name, d);
   if (!t.ok) return t;
   const { id, pid, session, tokenFile, conversation, launch } = t;
