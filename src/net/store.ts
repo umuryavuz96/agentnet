@@ -151,6 +151,8 @@ export interface Snapshot {
   state: Activity; stateSince: number;
   /** Asleep since (sleep.ts): `life` stays live, no process runs, a message resumes the same conversation. */
   asleepAt?: number | null;
+  /** A fresh restart in progress (agentFresh.ts): the phase and when the run began. Absent when none runs. */
+  fresh?: { state: "asking" | "stopping" | "rotating" | "starting"; since: number } | null;
   /** Only an agent with its own channel. */
   channel?: ChannelView;
   /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
@@ -244,6 +246,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; if (str(d.pane)) n.pane = str(d.pane); n.version = str(d.version) ?? n.version; n.plugin = str(d.plugin) ?? n.plugin ?? null; n.connectedAt = at; n.model = str(d.model) ?? n.model; life("live"); break;
     }
     case "AgentStopping": life("stopping"); break;
+    case "FreshChanged": n.fresh = typeof d.state === "string" ? { state: d.state as NonNullable<Snapshot["fresh"]>["state"], since: num(d.since) ?? at } : null; break;
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
     case "AgentGone": if (s.asleepAt) n.asleepAt = null; if (s.needs) n.needs = []; // a process that is gone needs nothing; a refused start says it again
       n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;

@@ -64,10 +64,13 @@ export async function watchDirectorRestart(poll = 2000, limit = 120): Promise<Re
   try { return await watchRestart(poll, limit); } finally { director.restarting = false; director.restartingSince = 0; }
 }
 async function watchRestart(poll: number, limit: number): Promise<RestartView["state"] | "lost"> {
+  let seen = false; // a run that was busy and now reads idle ended with its state forgotten (agentnet restarted): the banner must not wait for a "done" that never comes
   for (let i = 0; i < limit; i++) {
     await new Promise((r) => setTimeout(r, poll));
     let s: RestartView | undefined;
     try { s = (await api<{ restart?: RestartView }>("v1/panel/director")).restart; } catch { continue; } // agentnet may be away a moment
+    if (s && s.state !== "idle") seen = true;
+    if (s?.state === "idle" && seen) return "done";
     if (s?.state === "done") { toast("The director restarted fresh"); return "done"; }
     if (s?.state === "failed") { toast(`The director did not restart: ${s.detail ?? "no reason given"}`); return "failed"; }
   }
