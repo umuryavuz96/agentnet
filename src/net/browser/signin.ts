@@ -158,7 +158,7 @@ async function emptyEnd(browser: string, url: string): Promise<string> {
   const dir = join(browsersDir(), `.check-${randomBytes(6).toString("hex")}`), profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 }); quietFolder(profile);
   let run: Launched | null = null;
-  try { run = await startChrome({ profile, control: true, args: [], open: true }, browser); return await endAddress(run.cdp!, url); }
+  try { run = await startChrome({ profile, control: true, args: [], open: true, throwaway: true }, browser); return await endAddress(run.cdp!, url); }
   finally { await run?.quit().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
 }
 /** The first page of each exact host of the service's sites, at most FIRST_PAGES, on the scheme and port of its start page. */
