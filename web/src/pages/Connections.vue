@@ -14,7 +14,7 @@ import Bots from "../next/pagekit/Bots.vue";
 import { isBuiltin } from "../next/pagekit/bots";
 import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
-import { accountsOf, browserStatusOf, connectionFor, endOf, rowSignIns, isThisComputer, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
+import { accountsOf, awakeWord, browserStatusOf, connectionFor, endOf, rowSignIns, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
 import { conn, loadConnections, showConnections } from "../next/pagekit/connectionsStore";
 import { vMore } from "../next/pagekit/more";
 import Icon from "../ui/Icon.vue";
@@ -44,9 +44,9 @@ async function loadPrograms() {
   catch (e) { programsErr.value = sentence((e as Error).message); }
 }
 onMounted(loadPrograms);
-// The window opens where agentnet runs: on this computer, or on another one that has its name.
-const computerOf = (v: { computer: string }) => (isThisComputer(location.hostname) ? "this computer" : v.computer);
-const web = (a: Account) => browserStatusOf(a, computerOf);
+const web = (a: Account) => browserStatusOf(a);
+/** The state word of the account's browser: Asleep, Open for <agent>, Waiting for room (connections.ts awakeWord). Only a signed-in one has it. */
+const awake = (a: Account) => (a.web?.state === "signed-in" && !isOpen(a.signIn ?? undefined) ? awakeWord(conn.browsers.find((b) => b.name === a.browser), conn.room) : null);
 const signIns = (a: Account) => rowSignIns(!!a.tools && !!statusOf(a.tools, authOf(a.tools.service), a.label).signIn, web(a).again);
 const sheet = ref<Intent | null>(null);
 
@@ -83,6 +83,9 @@ const authOf = (id: string) => conn.services.find((s) => s.id === id)?.auth;
 const keyed = (id: string) => authOf(id) === "key";
 /** Connected: agents can use it now. A connection that still waits for its sign-in or key is not. */
 const connected = (id: string) => conn.list.some((c) => c.service === id && c.state === "ready") || conn.browsers.some((b) => b.services?.[id]?.state === "signed-in");
+/** A connected service can get a next account when the next one is different: it has a browser, or tools with a sign-in or a key. A service with
+ *  no sign-in, no key and no browser has one account only. */
+const another = (c: Card) => { const s = conn.services.find((x) => x.id === c.id); return !!s && c.id !== SITE && (!!s.browser || (!!s.url && s.auth !== "none")); };
 const isOn = (c: Card) => c.id !== SITE && connected(c.id);
 /** The flow of the window's connecting step. A service with a connection that is not finished (no sign-in or no key yet) goes on with
  *  that one, not a second account. A typed address that matched no service goes to another site. */
@@ -104,9 +107,6 @@ function chooseAgents(id: string) {
   if (a && whoQuery(a)) setTimeout(() => { choosing.value = accountTarget(a); }, 0);
 }
 function sheetClosed() { sheet.value = null; }
-/** The first account is there, so the service can get another one. A service with no sign-in, no key and no browser has one account
- *  only: a second one would be the same. */
-const canAnother = (a: Account) => a.account === null && !a.typed && (a.hasBrowser || a.hasTools) && (!!a.tools || a.inBrowser) && (a.hasBrowser || authOf(a.service) !== "none");
 const browserAgain = (a: Account): Intent => ({ kind: "browser", browser: a.browser, service: a.service, typed: a.typed });
 const addTools = (a: Account): Intent => ({ kind: "add-tools", service: a.service, name: connectionFor(a.browser, a.service, conn.browsers) });
 /** An open sign-in comes back after a reload of the page, and when another page asks for it (the question's Allow): never a sign-in
@@ -181,7 +181,7 @@ async function remove() {
 <template>
   <Discover ref="win" :open="adding" title="Connect a service" placeholder="Search services by name, use or maker" :cards="cards" :categories="catalog.view?.categories ?? []" :end-of="endOfCard"
     :curated="catalog.view?.curated ?? null" :view="catalog.view" :loading="catalog.loading" :refreshing="catalog.refreshing" :err="catalog.err"
-    :on="isOn" on-word="Connected" plus="Connect" plus-to="step" uses-label="What do you want to do?" because-label="Because you use" own-label="Your own" :filters="FILTERS"
+    :on="isOn" on-word="Connected" plus="Connect" plus-to="step" :again="{ word: 'Add another account', can: another }" uses-label="What do you want to do?" because-label="Because you use" own-label="Your own" :filters="FILTERS"
     @close="backToList" @refresh="readCatalog(true)" @agents="chooseAgents">
     <template #mark="{ card }"><Icon v-if="card.id === SITE" name="globe" :size="22" /><Logo v-else :server="card.id" :size="26" v-bind="logoOf(card)" /></template>
     <template #body="{ card }">
@@ -245,6 +245,7 @@ async function remove() {
                   <span v-if="a.hasBrowser || a.inBrowser" class="part" :title="'Browser'"><Icon name="globe" :size="13" class="pi" />
                     <!-- The link to an open window sits beside the chip: a row keeps its height while a sign-in runs -->
                     <span v-if="web(a).word && web(a).word !== 'Not connected'" class="stc" :class="web(a).tone">{{ web(a).word }}</span>
+                    <span v-if="awake(a)" class="stc awake" :class="awake(a)!.tone" :title="'The state of the browser'">{{ awake(a)!.word }}</span>
                     <button v-if="a.signIn?.state === 'open' || a.signIn?.state === 'checking'" type="button" class="lnk" @click="sheet = { kind: 'show', browser: a.browser }"><Icon name="app-window" :size="13" />Show the sign-in</button>
                     <button v-else-if="web(a).add" type="button" class="lnk" :disabled="removing === a.key" @click="sheet = browserAgain(a)"><Icon name="plus" :size="13" />Add the browser</button>
                     <button v-else-if="signIns(a).browserLink" type="button" class="lnk" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} in the browser`" @click="sheet = browserAgain(a)"><Icon name="app-window" :size="13" />Sign in to the browser</button>
@@ -254,7 +255,6 @@ async function remove() {
                 <div class="do">
                   <button v-if="a.tools && signIns(a).button === 'tools'" type="button" class="sx-b" :class="{ pri: statusOf(a.tools, authOf(a.tools.service), a.label).tone }" :disabled="removing === a.key" :aria-label="`${keyed(a.tools.service) ? 'Give the API key' : 'Sign in the tools'} of ${a.label} again`" @click="sheet = { kind: 'tools', name: a.tools.name }">{{ keyed(a.tools.service) ? "Enter key" : "Sign in" }}</button>
                   <button v-else-if="signIns(a).button === 'browser'" type="button" class="sx-b" :class="{ pri: web(a).tone }" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} again`" @click="sheet = browserAgain(a)">Sign in again</button>
-                  <button v-if="canAnother(a)" type="button" class="sx-b ic" :disabled="removing === a.key" :aria-label="`Add another ${a.label} account`" :title="`Add another ${a.label} account`" @click="sheet = { kind: 'another', service: a.service }"><Icon name="plus" :size="15" /></button>
                   <button type="button" class="sx-b rm" :disabled="removing === a.key || a.signIn?.state === 'open' || a.signIn?.state === 'checking'" :aria-label="`Remove ${a.label}${a.account ? ` ${a.account}` : ''}`" @click="asked = { a, at: $event.currentTarget as HTMLElement }">{{ removing === a.key ? "Removing…" : "Remove" }}</button>
                 </div>
               </div>
@@ -355,7 +355,6 @@ a.sd:hover{text-decoration:underline}
 .used .lnk,.used > .s{flex:none}
 .used .chip{display:inline-flex;align-items:center;gap:5px}
 .do{display:flex;justify-content:flex-end;gap:8px}
-.ic{width:36px;padding:0;justify-content:center}
 .rm{min-width:84px}
 .msg{padding:16px;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 .empty{align-items:center;justify-content:center;gap:8px;padding:28px 16px;text-align:center}

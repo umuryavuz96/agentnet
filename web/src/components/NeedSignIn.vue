@@ -5,7 +5,7 @@
 // the service gives. `compact` (map, card) has no room for the token field: its button asks for the panel, where the field is.
 // `runs`: its process runs now (agents/agent.ts runsNow). When the token or the connection is there, what is left is "Start <agent>" or
 // "Restart <agent>"; a refused one stays here (director.refused) until the owner reads it.
-// A question of agentnet's browser ("X wants to sign in to Y") has its answer here: Allow opens the sign-in window, No tells the agent.
+// A question of agentnet's browser ("X wants to sign in to Y") has its answer here: Allow opens the sign-in sheet, No tells the agent.
 import { computed, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, saysAll, tokenFocus, tokenSaved, type Need } from "../needs";
@@ -51,9 +51,9 @@ async function answer(how: "allow" | "no") {
     const a = asks.find((x) => x.agent === props.agent && x.address === props.need.what);
     if (!a) throw new Error("This question is gone: it was answered, or agentnet started again and the agent asks again");
     const r = await api<{ signIn?: { browser: string } }>(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
-    // a box browser signs in in the page: the Connections page shows its picture, the same as its own Sign in
+    // the sign-in shows as the page picture: the Connections page opens its sheet, the same as its own Sign in
     if (how === "allow" && r.signIn) { conn.show = r.signIn.browser; toConnections(); return; }
-    toast(how === "allow" ? "A sign-in window opens. Press the button there yourself" : `${props.agent} does not sign in there`);
+    toast(how === "allow" ? "The sign-in opens in the Connections page. Press the button there yourself" : `${props.agent} does not sign in there`);
   } catch (e) { askErr.value = (e as Error).message; } finally { answering.value = ""; }
 }
 watch(() => tokenFocus.n, focusField);

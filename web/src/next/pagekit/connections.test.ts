@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, endOf, sentence, statusOf, toolsText, whatComes, windowLook } from "./connections";
+import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, endOf, sentence, statusOf, toolsText, whatComes, windowLook, roomLine, awakeWord, PROFILE_MB } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
@@ -22,15 +22,15 @@ test("one row per account: the first in main beside its connection, a next accou
   ]);
   const code = rows[0]!, shop = rows[4]!, news = rows[3]!;
   expect([code.hasTools, code.hasBrowser, code.inBrowser]).toEqual([true, false, false]);
-  expect(browserStatusOf(code, () => "box").note).toBe("No browser for this service");
-  expect(browserStatusOf(shop, () => "box")).toMatchObject({ tone: "warn", word: "Needs you", note: "Shop signed this browser out.", again: true });
+  expect(browserStatusOf(code).note).toBe("No browser for this service");
+  expect(browserStatusOf(shop)).toMatchObject({ tone: "warn", word: "Needs you", note: "Shop signed this browser out.", again: true });
   expect(news.typed).toBe(true);
-  expect(browserStatusOf(news, (v) => v.computer)).toMatchObject({ tone: "info", word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
+  expect(browserStatusOf(news)).toMatchObject({ tone: "info", word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
 });
 
 test("a tools-only account of a service with a browser offers to add the browser", () => {
   const [a] = accountsOf([conn("mail", "mail")], services, [], {});
-  expect(browserStatusOf(a!, () => "")).toMatchObject({ word: "Not connected", add: true });
+  expect(browserStatusOf(a!)).toMatchObject({ word: "Not connected", add: true });
 });
 
 test("names: the first account is the service's, a next one never takes a used name", () => {
@@ -44,19 +44,19 @@ test("names: the first account is the service's, a next one never takes a used n
 test("every state of the window has its look; a cancel keeps an earlier sign-in green", () => {
   const o = { tools: true, kept: false, typed: false };
   const looks = (["open", "checking", "signed-in", "refused", "closed", "cancelled", "timeout", "failed", "cannot-tell"] as const)
-    .map((state) => [state, windowLook(run({ state, reason: "why" }), "Shop", "on this computer", o)] as const);
+    .map((state) => [state, windowLook(run({ state, reason: "why" }), "Shop", o)] as const);
   expect(looks.map(([s, l]) => `${s} ${l.tone} ${l.next}`)).toEqual([
     "open info wait", "checking info wait", "signed-in ok done", "refused bad tools", "closed  again", "cancelled  again", "timeout  again", "failed bad again", "cannot-tell warn again",
   ]);
-  expect(windowLook(run({ state: "cancelled" }), "Shop", "", { ...o, kept: true })).toMatchObject({ tone: "ok", next: "done" });
-  expect(windowLook(run({ state: "open" }), "news.example", "", { ...o, typed: true }).note).toContain("Press Done");
+  expect(windowLook(run({ state: "cancelled" }), "Shop", { ...o, kept: true })).toMatchObject({ tone: "ok", next: "done" });
+  expect(windowLook(run({ state: "open" }), "news.example", { ...o, typed: true }).note).toContain("Press Done");
 });
 
 test("a next account keeps its row after a first try that failed, also after a restart that forgot the try", () => {
   const work = br("shop-work", { label: "Work", purpose: "orders" });
   const after = accountsOf([], services, [work], { "shop-work": run({ browser: "shop-work", state: "refused", ended: 2 }) });
   expect(after.map((r) => [r.key, r.account, r.purpose])).toEqual([["shop-work/shop", "Work", "orders"]]);
-  expect(browserStatusOf(after[0]!, () => "")).toMatchObject({ word: "Not signed in", again: true });
+  expect(browserStatusOf(after[0]!)).toMatchObject({ word: "Not signed in", again: true });
   expect(accountsOf([], services, [work], {}).map((r) => r.key)).toEqual(["shop-work/shop"]);
   expect(accountsOf([], services, [br("main")], { main: run({ state: "refused", ended: 2 }) })).toEqual([]); // main is shared: a failed first try leaves no row
 });
@@ -68,8 +68,8 @@ test("a reason that starts with a web address keeps it lower case", () => {
 
 test("a window that signed in the browser but gave no API consent says that the tools still need a sign-in", () => {
   const o = { tools: true, kept: false, typed: false };
-  expect(windowLook(run({ state: "signed-in", connection: "post", onePress: false }), "Post", "", o).title).toBe("Post's browser is signed in.");
-  expect(windowLook(run({ state: "signed-in", connection: "post", onePress: true }), "Post", "", o).title).toBe("Post is connected.");
+  expect(windowLook(run({ state: "signed-in", connection: "post", onePress: false }), "Post", o).title).toBe("Post's browser is signed in.");
+  expect(windowLook(run({ state: "signed-in", connection: "post", onePress: true }), "Post", o).title).toBe("Post is connected.");
 });
 
 test("a row whose tools and browser both need a sign-in gives each part its own way in", () => {
@@ -100,7 +100,7 @@ test("an account that other sites let you sign in with has its own browser from 
   expect(browserForKind("box", "news.example", [br("idp", box)], all)).toEqual({ name: "main", add: "box" });
   expect(browserForKind("box", "news.example", [br("main"), br("idp", { ...box, services: { idp: ok } })], all)).toEqual({ name: "page", add: "box" });
   const list = [br("idp", { ...box, services: { idp: ok } }), br("main", { ...box, services: { shop: ok } })], rows = accountsOf([], all, list, {});
-  expect(rows.map((r) => [r.key, r.account, browserStatusOf(r, () => "").note])).toEqual([["idp/idp", null, "In a browser of its own."], ["main/shop", null, "In the browser of your websites."]]);
+  expect(rows.map((r) => [r.key, r.account, browserStatusOf(r).note])).toEqual([["idp/idp", null, "In a browser of its own."], ["main/shop", null, "In the shared browser."]]);
   expect(browserFor({ name: "idp", service: "idp" }, list)).toBe("idp");
   expect(connectionFor("idp", "idp", list)).toBe("idp");
 });
@@ -113,12 +113,12 @@ test("the first account of a service in a shared browser other than main is one 
   expect(connectionFor("page", "mail", [br("main"), page])).toBe("mail");
   expect(connectionFor("mail-work", "mail", [br("mail-work", { label: "Work" })])).toBe("mail-work");
   expect(accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", state: "refused", ended: 2 }) })).toEqual([]); // shared like main
-  expect(browserStatusOf(rows[0]!, () => "")).toMatchObject({ note: "In the browser of your websites." });
+  expect(browserStatusOf(rows[0]!)).toMatchObject({ note: "In the shared browser." });
 });
 
 test("a sign-in in the page says where it shows, not a window", () => {
   const rows = accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page" }) });
-  expect(browserStatusOf(rows[0]!, () => "studio")).toMatchObject({ word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
+  expect(browserStatusOf(rows[0]!)).toMatchObject({ word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
 });
 
 test("a service that takes an API key says key, not sign-in, in its status", () => {
@@ -161,4 +161,25 @@ test("the window's end view says what statusOf says: an unproven key is saved, n
   expect(endOf(statusOf(c, "key", "Render"), "Render")).toEqual({ tone: "ok", word: "Connected", line: "Render is connected." });
   expect(endOf(statusOf(c, "oauth", "Gmail"), "Gmail")).toEqual({ tone: "ok", word: "Signed in", line: "Gmail is signed in." });
   expect(endOf(statusOf({ ...c, reason: "the sign-in ends in 2 days" }, "oauth", "Gmail"), "Gmail")).toEqual({ tone: "warn", word: "Ends soon", line: "Ends soon. The sign-in ends in 2 days." });
+});
+
+const room = (o: Partial<{ awake: number; max: number; more: number; waiting: number }> = {}) => ({ awake: 3, max: 8, availableMb: 4000, perBrowserMb: 450, more: 5, waiting: 0, ...o });
+
+test("the room line says the disk of an account and the room for open browsers; with no room Connect waits", () => {
+  expect(PROFILE_MB).toBe(240);
+  expect(roomLine(null)).toBeNull();
+  expect(roomLine(room())).toEqual({ text: "Uses about 240 MB of disk. Room for 5 more open browsers now.", wait: false });
+  expect(roomLine(room({ more: 1 }))?.text).toBe("Uses about 240 MB of disk. Room for 1 more open browser now.");
+  expect(roomLine(room({ awake: 8, more: 0 }))).toEqual({ text: "All 8 browsers are in use. The sign-in opens when one closes.", wait: true });
+});
+
+test("the row of an account says asleep, open for its agents, or waiting for room", () => {
+  const b = (state: "asleep" | "starting" | "awake" | "stopping" | "sign-in", agents: string[] = []) => ({ state, agents });
+  expect(awakeWord(undefined, room())).toBeNull();
+  expect(awakeWord(b("asleep"), room())).toEqual({ word: "Asleep", tone: "" });
+  expect(awakeWord(b("awake", ["scout", "writer"]), room())).toEqual({ word: "Open for scout, writer", tone: "ok" });
+  expect(awakeWord(b("starting", ["scout"]), room({ waiting: 1, more: 0 }))).toEqual({ word: "Waiting for room", tone: "warn" });
+  expect(awakeWord(b("starting", ["scout"]), room())?.word).toBe("Open for scout");
+  expect(awakeWord(b("stopping"), room())).toBeNull();
+  expect(awakeWord(b("sign-in"), room())).toBeNull();
 });
