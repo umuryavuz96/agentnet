@@ -47,7 +47,7 @@ regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']
 [[allowlists]]
 targetRules = ["private-key"]
 condition = "AND"
-paths = ['''^src/net/jobtail\.test\.ts$''']
+paths = ['''^src/(net|runtime)/jobtail\.test\.ts$''']
 regexes = ['''^-----BEGIN RSA PRIVATE KEY-----\\nMIIEowIBAAKCAQEA\\nshort\+body\\n"\);\n    expect\(f\.read\(\)!\.lines\)\.toEqual\(\["API_TOKEN=•••", "••• private key"\]\);\n    f\.add\("more\\n-----END RSA PRIVATE KEY-----$''']
 
 [[allowlists]]
