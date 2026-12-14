@@ -74,6 +74,7 @@ import { disciplineConfig, gateReason } from "./discipline";
 import { createCheck, listChecks } from "./checks";
 import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
+import { epicTeamName, isLeadTeamId, leadTeamName } from "./teamNames";
 import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } from "./ownerContext";
 import { bossGoals, goalById, goalFor, goalNum, goalParent, goalRequired, heldGoals, heldView, ownerAsksOn, matchGoal, maySplit, placeRule, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
 import { closeBareTickets, goalClosedFns, goalsView, jobClosed, linkOpenedJob, linksOf, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, rootReopen, stepGate, syncLinked } from "./ownerAsks";
@@ -1295,7 +1296,7 @@ export function agentnetRoutes(api: Hono<Env>) {
         else if ("goal" in x) b.goal_id = x.goal;
       }
       const tm = plan?.team;
-      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members, parent: tm.parent });
+      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: b.lead === true && tm.lead && isLeadTeamId(tm.id, tm.lead) ? (str(b.team_name) ? epicTeamName(str(b.team_name), tm.id) : leadTeamName(tm.id, goalNum(b.goal_id))) : tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members, parent: tm.parent });
       else if (tm && getTeam(tm.id)) { for (const m of new Set([tm.lead, ...tm.members, name])) if (m && liveAgent(m)) addMember(tm.id, m); if (tm.lead && getTeam(tm.id)!.lead !== tm.lead) updateTeam(tm.id, { lead: tm.lead }); } // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
       if (rw || sf?.repo) joinRepoTeam(name, (rw?.repo ?? sf!.repo!).path); // the map shows the agent inside its repo team
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
