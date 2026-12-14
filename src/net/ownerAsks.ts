@@ -14,9 +14,12 @@ import { logEvent } from "../core/logger";
 import { redactText } from "./bgsum";
 import { currentJob, jobsOf, openJob, type Evidence, type Job } from "./jobs";
 import { ensureArtifactSchema, rebindJob, workEvent } from "./artifacts/bind";
-import { checksResult } from "./leads";
+import { checksResult, refusal } from "./leads";
+import { sortOnFirstLink } from "./projects";
+import { keyAnchor, keyWork } from "./works/anchors";
+import { anchorWork } from "./works/store";
 import { lightModel } from "./routing";
-import { stays } from "./roles";
+import { isDirector, isLead, stays } from "./roles";
 import { ADMIN, byName, enqueueMessage, resolveTo, type AgentRow } from "./routes";
 import { ensureSchema as storeSchema, get, live, type Snapshot } from "./store";
 
@@ -27,7 +30,7 @@ export const OWNER_DDL = [
   `CREATE TABLE IF NOT EXISTS owner_goals (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, msg_id TEXT NOT NULL, text TEXT NOT NULL,
      status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER, stuck_level INTEGER NOT NULL DEFAULT 0,
      level_at INTEGER, unlinked_pinged INTEGER NOT NULL DEFAULT 0, dup_of INTEGER, coverage TEXT, coverage_at INTEGER, note TEXT, drop_reason TEXT, title TEXT,
-     description TEXT, title_by TEXT, desc_at INTEGER, desc_due INTEGER NOT NULL DEFAULT 0, parent_id INTEGER, team TEXT, verify_fails INTEGER NOT NULL DEFAULT 0)`, // parent_id: the work a ticket belongs to, team: its sub-team, verify_fails: failed verifies (lead-layer spec 3.2, 3.5)
+     description TEXT, title_by TEXT, desc_at INTEGER, desc_due INTEGER NOT NULL DEFAULT 0, parent_id INTEGER, team TEXT, verify_fails INTEGER NOT NULL DEFAULT 0, kind TEXT)`, // parent_id: the work a ticket belongs to, team: its sub-team, verify_fails: failed verifies (lead-layer spec 3.2, 3.5); kind: 'project' or null (works-projects spec 2)
   `CREATE TABLE IF NOT EXISTS owner_links (goal_id INTEGER NOT NULL, agent_id TEXT NOT NULL, agent TEXT NOT NULL, job_id INTEGER NOT NULL, how TEXT NOT NULL,
      at INTEGER NOT NULL, PRIMARY KEY (goal_id, agent_id, job_id))`,
   `CREATE TABLE IF NOT EXISTS owner_items (id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id INTEGER NOT NULL, origin TEXT NOT NULL, text TEXT NOT NULL,
@@ -44,6 +47,10 @@ export const OWNER_DDL = [
   `CREATE TABLE IF NOT EXISTS goal_relations (goal_a INTEGER NOT NULL, goal_b INTEGER NOT NULL, kind TEXT NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL,
      PRIMARY KEY (goal_a, goal_b))`,
   "CREATE INDEX IF NOT EXISTS goal_relations_b ON goal_relations (goal_b)",
+  // projects (works-projects spec 2): a folder belongs to one project; each move of a goal to a project (or to none) is one row, by 'sort' or by a person
+  "CREATE TABLE IF NOT EXISTS project_folders (path TEXT PRIMARY KEY, project_id INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS project_moves (goal INTEGER, project INTEGER, at INTEGER, by TEXT)",
+  "CREATE INDEX IF NOT EXISTS project_moves_goal ON project_moves (goal, at)",
 ];
 
 let ddl = false;
@@ -56,7 +63,7 @@ export function ensureSchema() {
   if (!(d.query("PRAGMA table_info(owner_msgs)").all() as { name: string }[]).some((c) => c.name === "files_json")) d.run("ALTER TABLE owner_msgs ADD COLUMN files_json TEXT"); // a table made before the column
   // the goal's short title and description (the light model's, or root's title) and when the model must write them again
   const have = new Set((d.query("PRAGMA table_info(owner_goals)").all() as { name: string }[]).map((c) => c.name));
-  for (const [c, t] of [["title", "TEXT"], ["description", "TEXT"], ["title_by", "TEXT"], ["desc_at", "INTEGER"], ["desc_due", "INTEGER NOT NULL DEFAULT 0"], ["parent_id", "INTEGER"], ["team", "TEXT"], ["verify_fails", "INTEGER NOT NULL DEFAULT 0"]]) if (!have.has(c!)) d.run(`ALTER TABLE owner_goals ADD COLUMN ${c} ${t}`);
+  for (const [c, t] of [["title", "TEXT"], ["description", "TEXT"], ["title_by", "TEXT"], ["desc_at", "INTEGER"], ["desc_due", "INTEGER NOT NULL DEFAULT 0"], ["parent_id", "INTEGER"], ["team", "TEXT"], ["verify_fails", "INTEGER NOT NULL DEFAULT 0"], ["kind", "TEXT"]]) if (!have.has(c!)) d.run(`ALTER TABLE owner_goals ADD COLUMN ${c} ${t}`);
   // messages filed on a goal before the chain table (or by an older server) join its chain: the goal's own message is the ask, the rest are details
   d.run(`INSERT OR IGNORE INTO owner_goal_msgs (goal_id, source, msg_id, role, at) SELECT m.goal_id, m.source, m.msg_id,
     CASE WHEN g.source = m.source AND g.msg_id = m.msg_id THEN 'ask' ELSE 'detail' END, m.ts FROM owner_msgs m JOIN owner_goals g ON g.id = m.goal_id
@@ -69,7 +76,8 @@ export interface GoalRow { id: number; source: string; msg_id: string; text: str
   stuck_level: number; level_at: number | null; unlinked_pinged: number; dup_of: number | null; coverage: string | null; coverage_at: number | null; note: string | null; drop_reason: string | null;
   /** the work in a few words and 2-4 sentences, written by the light model; title_by 'root' when root named it; desc_due 1 = an owner message changed the goal */
   title?: string | null; description?: string | null; title_by?: string | null; desc_at?: number | null; desc_due?: number;
-  /** lead layer: the work a ticket belongs to, its sub-team, its failed verifies */ parent_id?: number | null; team?: string | null; verify_fails?: number }
+  /** lead layer: the work a ticket belongs to, its sub-team, its failed verifies */ parent_id?: number | null; team?: string | null; verify_fails?: number;
+  /** works-projects spec 1: 'project' for a project, else null (an epic and a ticket are places in the tree) */ kind?: string | null }
 export interface ItemRow { id: number; goal_id: number; origin: "owner" | "brief"; text: string; agent_id: string | null; agent: string | null; job_id: number | null;
   step_n: number | null; status: "open" | "doing" | "done" | "dropped"; proof: string | null; mark: string | null; at: number; done_at: number | null; drop_reason: string | null }
 export interface LinkRow { goal_id: number; agent_id: string; agent: string; job_id: number; how: string; at: number }
@@ -448,8 +456,18 @@ export const heldOf = (s: Snapshot): number[] => {
   const active = openJob(s), open = jobsOf(s).filter((j) => j.closedAt == null).sort((x, y) => Number(y.id === active?.id) - Number(x.id === active?.id));
   return [...new Set(open.flatMap((j) => linksOfJob(s.id, j.id).map((l) => l.goal_id)))];
 };
-/** The held goals with their titles: the card and header line, list_agents and get_status. */
-export const heldView = (s: Snapshot) => heldOf(s).map((goal) => { const g = goalById(goal); return { goal, title: g ? g.title || g.text.split("\n")[0]!.slice(0, 120) : "" }; });
+const titleLine = (g: GoalRow | null) => (g ? g.title || g.text.split("\n")[0]!.slice(0, 120) : "");
+/** The held goals with their titles, and the epic and project each one sits in (works-projects spec 2): the card and header line, list_agents,
+ *  get_status and Home's tree. */
+export const heldView = (s: Snapshot) => heldOf(s).map((goal) => ({ goal, title: titleLine(goalById(goal)), ...placeOf(goal) }));
+type Place = { goal: number; title: string } | null;
+/** The epic and the project of `goal` from its chain (itself, then ancestorsOf): an epic is itself when it is one, a ticket's parent. */
+export function placeOf(goal: number): { epic: Place; project: Place } {
+  const chain = [goal, ...ancestorsOf(goal)].map(goalById).filter((g): g is GoalRow => !!g);
+  const p = chain.find((g) => g.kind === "project") ?? null;
+  const e = chain.find((g) => levelOf(g) === "epic" && (g.parent_id != null || !!db().query("SELECT 1 FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL LIMIT 1").get(g.id))) ?? null; // a top goal with no tickets is plain work
+  return { epic: e ? { goal: e.id, title: titleLine(e) } : null, project: p ? { goal: p.id, title: titleLine(p) } : null };
+}
 /** The distinct `Goal: G<n>` lines of a brief. */
 export const briefGoals = (brief: string): number[] => [...new Set([...brief.matchAll(/^\s*(?:owner\s+)?goal:\s*G?(\d+)\b/gim)].map((m) => Number(m[1])))];
 /** The goals above `goal`, nearest first. */
@@ -458,12 +476,42 @@ export function ancestorsOf(goal: number): number[] {
   for (let p = goalById(goal)?.parent_id; p && p !== goal && !out.includes(p); p = goalById(p)?.parent_id) out.push(p);
   return out;
 }
+// ---------- the tree (works-projects spec 1): project > epic > ticket, depth at most 3 ----------
+export const MAX_DEPTH = 3;
+/** What a goal is by its kind and its place: a project; an epic (on top, or under a project); a ticket (under an epic). */
+export function levelOf(g: GoalRow): "project" | "epic" | "ticket" {
+  if (g.kind === "project") return "project";
+  return g.parent_id == null || goalById(g.parent_id)?.kind === "project" ? "epic" : "ticket";
+}
+/** The owner's own goal: not a project, and on top or directly under a project (an epic). A ticket of an epic is not one. */
+export const isOwnerGoal = (g: GoalRow): boolean => levelOf(g) === "epic";
+/** The same test as `isOwnerGoal`, for a WHERE clause (`a` is the table alias, "" for none). One source: the JS and the SQL say the same. */
+export const ownerGoalSql = (a = ""): string => { const c = a ? `${a}.` : ""; return `${c}kind IS NOT 'project' AND (${c}parent_id IS NULL OR ${c}parent_id IN (SELECT id FROM owner_goals WHERE kind = 'project'))`; };
+/** The levels of the subtree of `id`, itself included (1 = no children). Merged goals do not count. */
+export function heightOf(id: number, seen = new Set<number>()): number {
+  if (seen.has(id)) return 0; seen.add(id);
+  const kids = db().query("SELECT id FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL").all(id) as { id: number }[];
+  return 1 + Math.max(0, ...kids.map((k) => heightOf(k.id, seen)));
+}
+/** The tree rule for `child` placed under `parent` (child null: a new goal with no children; `project`: the new goal is a project).
+ *  A project never has a parent; a ticket does not sit directly under a project; depth stays at most 3 (a sub-team's ticket under a
+ *  ticket still fits when no project is above). */
+export function placeRule(child: GoalRow | null, parent: GoalRow, project = false): Err | null {
+  const c = child ? `G${child.id}` : "a new goal";
+  if (project || child?.kind === "project") return { error: `${c} is a project: a project never has a parent`, status: 422 };
+  if (parent.kind === "project" && child && levelOf(child) === "ticket") return { error: `${c} is a ticket of G${child.parent_id}: a ticket sits under an epic, not directly under the project G${parent.id}. Move its epic, or put it under an epic of G${parent.id}`, status: 422 };
+  const depth = 1 + ancestorsOf(parent.id).length + (child ? heightOf(child.id) : 1);
+  if (depth > MAX_DEPTH) return { error: `${c} under G${parent.id} (a ${levelOf(parent)}) makes depth ${depth}: the most is ${MAX_DEPTH} (project > epic > ticket)`, status: 422 };
+  return null;
+}
+/** A move never changes updated_at: it is the goal's last activity, and the move is in the work event and project_moves. */
 /** `agentnet goal parent G<child> G<parent>`: repairs a goal that was made flat. The caller's right is checked by the route. */
 export function goalParent(child: number, parent: number, by: string, now = Date.now()): GoalRow | Err {
   ensureSchema();
   if (!goalById(child) || !goalById(parent)) return { error: `no goal G${goalById(child) ? parent : child}`, status: 404 };
   if (child === parent || ancestorsOf(parent).includes(child)) return { error: `G${parent} is G${child} or sits under it: that makes a cycle`, status: 422 };
-  db().run("UPDATE owner_goals SET parent_id = ?, updated_at = ? WHERE id = ?", [parent, now, child]);
+  const no = placeRule(goalById(child), goalById(parent)!); if (no) return no;
+  db().run("UPDATE owner_goals SET parent_id = ? WHERE id = ?", [parent, child]);
   workEvent(child, "created", {}, { source: "parent", parent, by }, now);
   return goalById(child)!;
 }
@@ -498,27 +546,47 @@ export function trackGoal(agentId: string, title: string, now = Date.now()): num
 export function ticketVerifyFailed(agentId: string, jobId: number, fixRounds: number, now = Date.now()): number[] {
   ensureSchema(); const stuck: number[] = [];
   for (const id of [...new Set(linksOfJob(agentId, jobId).map((l) => l.goal_id))]) {
-    const g = goalById(id); if (!g || g.parent_id == null) continue; // tickets only
+    const g = goalById(id); if (!g || levelOf(g) !== "ticket") continue; // tickets only
     const n = (g.verify_fails ?? 0) + 1;
     db().run("UPDATE owner_goals SET verify_fails = ? WHERE id = ?", [n, id]);
     if (n > fixRounds) { setGoal(id, { status: "stuck" }, now); stuck.push(id); }
   }
   return stuck;
 }
+/** Who may split G<n>: root, or a lead whose open job holds it. */
+export const maySplit = (a: AgentRow | null, goal: number): boolean => !!a && (isDirector(a) || (isLead(a) && heldGoals(a.name).includes(goal)));
 /** ticket_split (lead-layer spec 3.2, hierarchy doc 9): split work G<n> into child goals, at most MAX_TICKETS a call, each with a
  *  checkable check line and an optional sub-team. The caller's right to split G<n> is checked by the route (root, or the lead that holds it). */
 export const MAX_TICKETS = 7;
 export function ticketSplit(goal: number, tickets: unknown, by: string, now = Date.now()): { goal: number; tickets: GoalRow[] } | Err {
-  ensureSchema(); if (!goalById(goal)) return { error: `no goal G${goal}`, status: 404 };
+  ensureSchema(); const parent = goalById(goal); if (!parent) return { error: `no goal G${goal}`, status: 404 };
+  if (parent.kind === "project") return { error: `G${goal} is a project: a ticket goes under an epic. Make an epic in G${goal} first (agentnet project epic G${goal} "<text>")`, status: 422 };
+  const no = placeRule(null, parent); if (no) return no;
   if (!Array.isArray(tickets) || !tickets.length || tickets.length > MAX_TICKETS) return { error: `tickets: 1 to ${MAX_TICKETS} per call`, status: 422 };
   const one = (x: unknown) => (typeof x === "string" ? x.replace(/\s+/g, " ").trim() : "");
-  const ts = tickets.map((t: Record<string, unknown>) => ({ title: one(t?.title).slice(0, 120), description: one(t?.description).slice(0, 2000) || null, check: one(t?.check).slice(0, 500), team: one(t?.team).slice(0, 60) || null }));
+  const ts = tickets.map((t: Record<string, unknown>) => ({ title: one(t?.title).slice(0, 120), description: one(t?.description).slice(0, 2000) || null, check: one(t?.check).slice(0, 500), team: one(t?.team).slice(0, 60) || null,
+    key: one(t?.key).slice(0, 80) || null, url: one(t?.url).slice(0, 500) || null }));
   const bad = ts.findIndex((t) => !t.title || !t.check);
   if (bad >= 0) return { error: `ticket ${bad + 1}: title and a checkable check line are required`, status: 422 };
+  // an outside tracker key binds through work_anchors (keyWork, as work_draft track does): one work per key, and that work is the ticket's
+  const row = byName(by), who = { id: row?.id ?? by, name: by, project: row?.project ?? null, branch: null };
+  const anchors = ts.map((t) => (t.key ? keyAnchor(who, t.key, now) : null));
+  for (const [i, t] of ts.entries()) {
+    if (t.url && !/^https?:\/\//i.test(t.url)) return { error: `ticket ${i + 1}: url must start with http:// or https://`, status: 422 };
+    if (t.url && !t.key) return { error: `ticket ${i + 1}: a url needs its key`, status: 422 };
+    if (!t.key) continue;
+    const twin = ts.findIndex((x) => x.key?.toLowerCase() === t.key!.toLowerCase());
+    if (twin < i) return { error: `ticket ${i + 1}: key ${ts[twin]!.key} is ticket ${twin + 1} too`, status: 422 };
+    const a = anchors[i]!, w = anchorWork(a.source, a.kind, a.key), g = w === null ? null : goalOfWork(w);
+    if (g) return { error: `ticket ${i + 1}: key ${a.key} is work G${g} already`, status: 409 };
+  }
   const ids = ts.map((t, i) => {
     const id = Number(db().run(`INSERT INTO owner_goals (source, msg_id, text, status, created_at, updated_at, level_at, unlinked_pinged, title, description, title_by, desc_due, parent_id, team)
       VALUES ('lead', ?, ?, 'open', ?, ?, ?, 1, ?, ?, ?, 0, ?, ?)`, [`split-${goal}-${now}-${i}`, `${t.title}. Check: ${t.check}`, now, now, now, t.title, t.description, by, goal, t.team]).lastInsertRowid);
-    workEvent(id, "created", {}, { source: "lead", parent: goal, by }, now); return id;
+    workEvent(id, "created", {}, { source: "lead", parent: goal, by }, now);
+    const a = anchors[i];
+    if (a) db().run("UPDATE works SET goal_id = ? WHERE id = ?", [id, keyWork(a, t.title, who.project, t.url, `ticket_split of G${goal}`, now).id]);
+    return id;
   });
   return { goal, tickets: ids.map((id) => goalById(id)!) };
 }
@@ -550,6 +618,7 @@ export function link(goal: number, agentId: string, agent: string, job: number, 
   if (db().run("INSERT OR IGNORE INTO owner_links (goal_id, agent_id, agent, job_id, how, at) VALUES (?, ?, ?, ?, ?, ?)", [goal, agentId, agent, job, how, now]).changes) {
     workEvent(goal, "job_linked", { agentId, jobId: job }, { how }, now);
     rebindJob(agentId, job, goal, now); // spec 3.6: what the job made before the link joins the goal
+    if ((db().query("SELECT count(*) AS n FROM owner_links WHERE goal_id = ?").get(goal) as { n: number }).n === 1) sortOnFirstLink(goal, now); // projects.ts: a top goal's first link sorts it
   }
   const g = goalById(goal); if (g && (g.status === "open" || g.status === "stuck")) setGoal(goal, { status: "doing", level_at: now, stuck_level: 0 }, now);
   syncGoal(goal, now);
@@ -695,6 +764,8 @@ export function rootLink(goal: number, agent: string, now = Date.now()): GoalRow
 export function rootDrop(goal: number, reason: string, now = Date.now()): GoalRow | Err {
   const g = goalById(goal); if (!g) return { error: "no such goal", status: 404 };
   if (!reason.trim()) return { error: "a reason is required", status: 422 };
+  const open = g.kind === "project" ? openTickets(goal) : [];
+  if (open.length) { const r = refusal("project_open", `G${goal} is a project with open epics ${open.map((k) => `G${k}`).join(", ")}`, "close or drop them first", 409, "drop"); return { error: r.error, status: 409 }; }
   setGoal(goal, { status: "dropped", drop_reason: clip(reason, 200) }, now); return goalById(goal)!;
 }
 /** `agentnet goal done G<n> "<why>"` (root): close a goal by hand. The reason is kept in drop_reason; a later sync does not reopen it unless new work opens. */
@@ -717,7 +788,7 @@ export function rootReopen(goal: number, by: string, reason: string, now = Date.
  *  for root to drop or keep. `held` lists goals that close only if `loose` lets go of owner items that matched no step. A dry run (apply = false) writes nothing. It never drops or deletes a goal, and it never notifies. */
 export function goalCleanup(apply: boolean, now = Date.now(), loose = false) {
   ensureSchema();
-  const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck') AND dup_of IS NULL ORDER BY id").all() as GoalRow[];
+  const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck') AND dup_of IS NULL AND kind IS NOT 'project' ORDER BY id").all() as GoalRow[];
   const close: { id: number; text: string; jobs: string[] }[] = [], held: { id: number; text: string; items: string[] }[] = [], noJob: { id: number; at: number; text: string }[] = [];
   for (const g of gs) {
     const links = linksOf(g.id);
@@ -788,11 +859,11 @@ export function digestTick(now = Date.now(), at = notifyConfig()?.digest_at ?? n
   if (d.getHours() * 60 + d.getMinutes() < h * 60 + m) return null;
   const day = localDay(now); try { if ((JSON.parse(readFileSync(digestFile(), "utf8")) as { day?: string }).day === day) return null; } catch { /* first */ }
   const start = new Date(now); start.setHours(0, 0, 0, 0);
-  const touched = (db().query("SELECT COUNT(*) AS n FROM owner_goals WHERE updated_at >= ? AND dup_of IS NULL").get(start.getTime()) as { n: number }).n;
+  const touched = (db().query("SELECT COUNT(*) AS n FROM owner_goals WHERE updated_at >= ? AND dup_of IS NULL AND kind IS NOT 'project'").get(start.getTime()) as { n: number }).n;
   mkdirSync(dir("data"), { recursive: true }); writeFileSync(digestFile(), JSON.stringify({ day }));
   if (!touched) return null;
-  const by = (st: string) => db().query("SELECT * FROM owner_goals WHERE status = ? AND dup_of IS NULL ORDER BY id").all(st) as GoalRow[];
-  const doneToday = (db().query("SELECT * FROM owner_goals WHERE status = 'done' AND done_at >= ? ORDER BY done_at").all(start.getTime()) as GoalRow[]);
+  const by = (st: string) => db().query("SELECT * FROM owner_goals WHERE status = ? AND dup_of IS NULL AND kind IS NOT 'project' ORDER BY id").all(st) as GoalRow[];
+  const doneToday = (db().query("SELECT * FROM owner_goals WHERE status = 'done' AND done_at >= ? AND kind IS NOT 'project' ORDER BY done_at").all(start.getTime()) as GoalRow[]);
   const stuck = by("stuck"), doing = by("doing"), open = by("open");
   const line = (g: GoalRow) => { const it = itemsOf(g.id).filter((x) => x.status !== "dropped"); return `- G${g.id} ${clip(g.text, 70)} (${it.filter((x) => x.status === "done").length}/${it.length})`; };
   const md = [`Today: ${doneToday.length} done, ${doing.length} in work, ${stuck.length} stuck, ${open.length} without a job.`,
@@ -881,7 +952,7 @@ const REPORT_LINE = [/^(done )?report:?( (with|the|a))?( (commit|test|pass|fail|
 /** One coverage call per goal (again after an owner follow-up resets coverage_at), once its work is quiet: the goal and its tickets
  *  have no open job and no open ticket, and the newest job closed 10 min to 24 h ago. A ticket gets no call of its own. */
 export async function coverageTick(now = Date.now()) {
-  const gs = db().query("SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck', 'done') AND dup_of IS NULL AND parent_id IS NULL AND coverage_at IS NULL").all() as GoalRow[];
+  const gs = db().query(`SELECT * FROM owner_goals WHERE status IN ('open', 'doing', 'stuck', 'done') AND dup_of IS NULL AND ${ownerGoalSql()} AND coverage_at IS NULL`).all() as GoalRow[];
   for (const g of gs) {
     if (g.status === "done") continue; // a done goal has nothing left to cover: no model call, no ping (G677)
     const tickets = db().query("SELECT * FROM owner_goals WHERE parent_id = ? AND dup_of IS NULL AND status != 'dropped'").all(g.id) as GoalRow[];
@@ -964,7 +1035,7 @@ related = pairs of goals that are different work on the same app or feature, or 
  *  prints it (dry run) and applies it with mergeGoals and relate. */
 export async function mergePlan(now = Date.now(), model?: string) {
   ensureSchema();
-  const gs = db().query(`SELECT * FROM owner_goals WHERE dup_of IS NULL AND (status IN ('open', 'doing', 'stuck') OR (status = 'done' AND done_at >= ?1)
+  const gs = db().query(`SELECT * FROM owner_goals WHERE dup_of IS NULL AND kind IS NOT 'project' AND (status IN ('open', 'doing', 'stuck') OR (status = 'done' AND done_at >= ?1)
     OR (status = 'dropped' AND created_at >= ?1)) ORDER BY id`).all(now - DEDUP_DAYS * 86_400_000) as GoalRow[];
   const ids = new Set(gs.map((g) => g.id)), day = (t: number) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
   const input = gs.map((g) => `${g.id}: [${g.status}] ${day(g.created_at)} ${clip(redactText(g.title ?? g.text), 90)}${g.description ? ` - ${clip(redactText(g.description), 200)}` : ""} | he asked: ${clip(redactText(g.text), 160)}`).join("\n");

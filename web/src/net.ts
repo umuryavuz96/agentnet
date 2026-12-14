@@ -28,7 +28,7 @@ export interface Step {
 }
 export interface Job {
   id: number; goal: string | null; brief: string | null; openedBy: string; openedAt: number; closedAt: number | null;
-  outcome: "done" | "blocked" | "failed" | "dropped" | null;
+  outcome: "done" | "blocked" | "failed" | "dropped" | "moved" | null;
   /** Steps in the plan when it was set: the fixed total. */
   plan: number; planMax?: number; planSets?: number; /** Planned with the old task tools: a plain list, no proof expected. */ legacy?: true;
   steps: Step[]; grade?: number | null; gradeNote?: string | null;
@@ -53,7 +53,7 @@ export interface AgentRow {
   /** Set once the director got the notice: a lead holds goal `goal` and no agent works on it since `since` (src/net/idleEpic.ts). */ idle_epic?: { goal: number; since: number } | null;
   /** Why the director started this agent itself (the root rule line; src/net/leads.ts rowFacts). */ spawn_reason?: string;
   /** A lead's type and the member types it may start (src/net/leads.ts rowFacts). */ lead_type?: string | null; member_types?: string[];
-  activeJob?: number; held?: { goal: number; title: string }[];
+  activeJob?: number; held?: { goal: number; title: string; epic?: { goal: number; title: string } | null; project?: { goal: number; title: string } | null }[];
   context: { tokens: number; window: number; pct: number; parts?: { id: string; name: string; tokens: number }[] } | null; cost: number | null;
   lastMsg: { dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null;
   doing: string | null; seq: number; progressPct?: number | null;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-notices-"));
 const { db } = await import("../src/core/db");
+await import("../src/net/routes"); // routes first: it and ownerAsks import each other
 const { ensureSchema } = await import("../src/net/ownerAsks");
 const works = await import("../src/net/works/store");
 const { addPermit, permitsReset } = await import("../src/net/permits");
@@ -75,4 +76,12 @@ test("the snapshot carries notices for the owner's page, never for an agent's to
   };
   expect((await as("panel")).notices).toBeArray();
   expect((await as("agent")).notices).toBeUndefined();
+});
+
+test("the 'is done' notice fires for a goal under a project, not for the project or a ticket of an epic", () => {
+  db().run("INSERT INTO owner_goals (id, source, msg_id, text, title, status, created_at, updated_at, done_at, kind) VALUES (990, 'chat', 'm990', 'ask', 'a project', 'done', 1, 1, ?, 'project')", [NOW - 1000]);
+  goal(991, "done", "chat", { done_at: NOW - 1000, parent_id: 990 }); // an epic under the project
+  goal(992, "done", "chat", { done_at: NOW - 1000, parent_id: 991 }); // a ticket of that epic
+  const ids = of("goal").map((n) => n.title).filter((t) => /G99\d/.test(t));
+  expect(ids).toEqual(["G991 is done"]);
 });

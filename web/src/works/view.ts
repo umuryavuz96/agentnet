@@ -156,3 +156,6 @@ export const doneChip = (d: { agent: string; job: number; n: number; proof: { ki
 /** The footer of a quiet work (page 10): which step went quiet and for how long, and that nothing is asked of the owner. */
 export const quietLine = (q: { agent: string; job: number; n: number; since: number }, now = Date.now()): string =>
   `${q.agent} ${q.job}.${q.n}: no step event for ${Math.max(1, Math.floor((now - q.since) / 60_000))} min. Nothing is asked of you.`;
+/** The tone of a goal, job or ticket state on a Sidekick tile's state dot (.sk-st data-tone): done plain, failed or blocked red,
+ *  any other state amber, none grey. */
+export const stateTone = (st: string | null): "red" | "amber" | "grey" | undefined => (st === "done" ? undefined : st === "failed" || st === "blocked" ? "red" : st ? "amber" : "grey");

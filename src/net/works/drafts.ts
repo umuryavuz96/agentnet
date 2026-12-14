@@ -16,12 +16,12 @@ import { ASKS, MAX_ASK, checkContent, contentOf, isDraftKind, kindById, MAX_ACTI
 import type { Status } from "./model";
 import { addWorksDdl, addWorksMigration } from "./schema";
 import { bindArtifact } from "../artifacts/bind";
-import { goalOfWork, trackGoal } from "../ownerAsks";
+import { goalOfWork, maySplit, ticketSplit, trackGoal } from "../ownerAsks";
 import { Refused, created, emitWork, setStatus, sweep, workHead, type AgentLook } from "./status";
 import { addAnchor, anchorWork, attachChat, createWork, ensureSchema, makeRef, patchWork, setSuggestion, workById } from "./store";
 import type { WorkHead } from "./api";
 import { joinTracker, trackedOfJob } from "./workJobs";
-import { askTrack } from "./anchors";
+import { askTrack, keyAnchor, keyWork } from "./anchors";
 import { linkWork } from "./link";
 import { readWork } from "./workRead";
 import { COPY_SHOWS, panelShows } from "./panelShows";
@@ -204,24 +204,14 @@ function bindDraft(agentId: string, id: number, kind: string, title: string, pr:
   } catch { /* no goal tables yet: the draft stays unbound */ }
 }
 
-/** The enabled source that knows `key`, or null. */
-function keyHit(who: Parameters<Source["anchors"][number]["find"]>[1], key: string, now: number): { source: string; kind: string; key: string; label: string } | null {
-  const item: AnchorItem = { id: `track-${now}`, kind: "owner", text: key, ts: now, named: true };
-  for (const src of sourcesFor(who.project)) for (const rule of src.anchors) {
-    try { const h = rule.find(item, who).find((x) => x.key.toLowerCase() === key.toLowerCase()); if (h) return { source: src.id, kind: rule.kind, key: h.key, label: h.label }; } catch { /* a rule that throws finds nothing */ }
-  }
-  return null;
-}
-
 /** work_draft track {ask: true}: the agent thinks tracking is worth it, and the owner decides (AGENT-995). Null when the key has a
  *  work already: the caller joins it, with no question. */
 export function requestTrack(agent: AgentRef, b: Record<string, unknown>, now = Date.now()): { asked: boolean; label: string } | null {
   ensureSchema();
   const title = str(b.title, 200), key = str(b.key, 80);
   if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
-  const hit = key ? keyHit({ id: agent.id, name: agent.name, project: agent.project ?? null, branch: null }, key, now) : null;
-  if (hit && anchorWork(hit.source, hit.kind, hit.key) !== null) return null;
-  const s = hit ?? { source: "agent", kind: "track", key: key ?? title, label: key ?? title };
+  const s = key ? keyAnchor({ id: agent.id, name: agent.name, project: agent.project ?? null, branch: null }, key, now) : { source: "agent", kind: "track", key: title, label: title };
+  if (key && anchorWork(s.source, s.kind, s.key) !== null) return null;
   return { asked: !!askTrack({ ...s, agent: agent.name, title }, now), label: s.label };
 }
 
@@ -233,15 +223,13 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const title = str(b.title, 200), key = str(b.key, 80);
   if (!title) throw bad([{ path: "title", rule: "required", message: "title: 1 to 200 characters" }]);
   const who = { id: agent.id, name: agent.name, project: agent.project ?? null, branch: null };
-  const hit = key ? keyHit(who, key, now) : null;
-  // with no key the call names no other work: a job that already tracks one gets that work again
-  let wid = hit ? anchorWork(hit.source, hit.kind, hit.key) : key ? null : trackedOfJob(agent.id);
-  if (wid === null) {
-    wid = createWork(title, agent.project ?? null, now).id;
-    if (hit) addAnchor({ workId: wid, source: hit.source, kind: hit.kind, key: hit.key, ref: { kind: hit.kind, source: hit.source, target: { key: hit.key }, label: hit.label }, at: now });
-    attachChat(wid, agent.id, agent.name, null, now);
-    created(wid, "open", "agent", "the owner's prompt asked for it", now);
-  } else if (attachChat(wid, agent.id, agent.name, null, now)) emitWork(wid, ["meta"], undefined, now);
+  const why = "the owner's prompt asked for it";
+  // a key names one work (keyWork, also ticket_split's); with no key the call names no other work: a job that already tracks one gets that work again
+  const hit = key ? keyAnchor(who, key, now) : null;
+  const k = hit ? keyWork(hit, title, agent.project ?? null, null, why, now) : null;
+  let wid = k ? k.id : trackedOfJob(agent.id), made = !!k?.made;
+  if (wid === null) { wid = createWork(title, agent.project ?? null, now).id; created(wid, "open", "agent", why, now); made = true; }
+  if (attachChat(wid, agent.id, agent.name, null, now) && !made) emitWork(wid, ["meta"], undefined, now);
   if (key) for (const s of db().query("SELECT id, item, label, title FROM work_suggestions WHERE agent = ? AND key = ? AND state = 'open'").all(agent.name, hit?.key ?? key) as { id: number; item: string; label: string; title: string | null }[]) {
     setSuggestion(s.id, "yes", wid);
     emitWorks({ type: "work-suggest", id: s.id, agent: agent.name, item: s.item, label: s.label, title: s.title, state: "yes" });
@@ -253,6 +241,17 @@ export function trackWork(agent: AgentRef, b: Record<string, unknown>, now = Dat
   const ref = makeRef({ kind: "text", source: "draft", target: { draft: String(wid) }, label: workById(wid)!.title, workId: wid }, agent.name, now);
   const h = workHead(wid)!;
   return { id: wid, chip: chipOf(ref.id, h.title), status: h.status, rev: h.rev, goal: goal == null ? null : `G${goal}` };
+}
+
+/** The create action of a tickets draft that names its epic (meta.parent "G<n>"): the tickets become children of the epic through
+ *  ticket_split, each with the key and url the agent set. Null for any other draft. A refusal leaves the draft acting. */
+function splitDraft(d: DraftState, items: DraftItem[]): { id: string; key: string | null }[] | null {
+  if (d.kind !== "tickets" || typeof d.meta.parent !== "string") return null;
+  const goal = Number(d.meta.parent.slice(1));
+  if (!maySplit(byName(d.agent), goal)) throw new Refused(`${d.meta.parent} is not a work you hold: root or the lead that holds it splits it`, 403);
+  const out = ticketSplit(goal, items.map((i) => ({ title: i.title, description: i.description, check: i.check, key: i.key, url: i.url })), d.agent);
+  if ("error" in out) throw out.status === 404 || out.status === 409 ? new Refused(out.error, out.status) : one("items", "split", out.error);
+  return out.tickets.map((t, k) => ({ id: `G${t.id}`, key: str(items[k]!.key, 80) }));
 }
 
 // ---------- what the agent is told ----------
@@ -488,8 +487,9 @@ export function draftRoutes(api: Hono<Env>) {
         const act = run ?? d.actions.find((x) => x.id === b.action);
         if (!st || !act) throw bad([...(!act ? [{ path: "action", rule: "enum", message: `action: one of ${d.actions.map((x) => x.id).join(", ")}` }] : []), ...(!st ? [{ path: "state", rule: "enum", message: "state: done or failed" }] : [])]);
         const n = applyDraftOp(d, { set: Array.isArray(b.set) ? b.set : [] });
+        const split = st === "done" && d.actions.find((x) => x.primary)?.id === act.id ? splitDraft(d, n.items) : null;
         writeContent(d.id, { content: { items: n.items, meta: d.meta, body: d.body }, run: { action: act.id, label: act.label, note: str(b.note, 300), at: Date.now() } });
-        return c.json(agentAnswer(finish(d.id, st, "agent", str(b.note, 300), ["content"])));
+        return c.json({ ...agentAnswer(finish(d.id, st, "agent", str(b.note, 300), ["content"])), ...(split ? { tickets: split } : {}) });
       }
       dropEdits(d.id);   // close: the agent withdraws its draft
       return c.json(agentAnswer(finish(d.id, "closed", "agent", str(b.note, 300) ?? "withdrawn", [])));
