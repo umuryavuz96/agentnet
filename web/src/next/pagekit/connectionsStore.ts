@@ -15,8 +15,6 @@ export const conn = reactive({
   list: [] as ConnectionView[], services: [] as ServiceView[], browsers: [] as BrowserView[],
   /** the open or last sign-in window of each browser, by browser name */
   signIns: {} as Record<string, SignInView>,
-  /** whether a browser in a box can start here, and why not (docs/api.md "Browser in a box") */
-  box: { ready: false, reason: null as string | null },
   /** room for awake browsers (docs/api.md "Room"); null until the list is read */
   room: null as RoomView | null,
   /** a browser whose open sign-in the Connections page shows when it opens: another page asks for it (the question's Allow) */
@@ -30,13 +28,13 @@ export async function loadConnections(): Promise<void> {
   try {
     const [r, b] = await Promise.all([
       api<{ connections: ConnectionView[]; services: ServiceView[] }>("v1/panel/connections"),
-      api<{ browsers: BrowserView[]; box?: { ready: boolean; reason: string | null }; room?: RoomView }>("v1/panel/browsers"),
+      api<{ browsers: BrowserView[]; room?: RoomView }>("v1/panel/browsers"),
     ]);
     const runs = await Promise.all(b.browsers.map((x) => api<{ signIn: SignInView | null }>(`v1/panel/browsers/${x.name}/sign-in`).then((s) => s.signIn, () => null)));
     if (n !== turn) return;
     const signIns: Record<string, SignInView> = {};
     for (const v of runs) if (v) signIns[v.browser] = newer(conn.signIns[v.browser], v);
-    Object.assign(conn, { list: r.connections, services: r.services, browsers: b.browsers, signIns, box: b.box ?? { ready: false, reason: null }, room: b.room ?? null, loaded: true, err: "" });
+    Object.assign(conn, { list: r.connections, services: r.services, browsers: b.browsers, signIns, room: b.room ?? null, loaded: true, err: "" });
   } catch (e) { if (n === turn) conn.err = (e as Error).message; }
 }
 /** A frame can come before an answer that was read earlier: keep the later state of the same window. */

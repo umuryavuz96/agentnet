@@ -1,6 +1,5 @@
 // Where the agents' browsers are kept: $AGENTNET_HOME/browsers/<name>/ (0700) with profile/ (0700, Chrome's own folder, which holds the
 // sign-in) and browser.json (0600, no secret). No answer, event or log line reads profile/.
-import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../../core/config";
@@ -74,13 +73,12 @@ export function namesOf(v: { label?: unknown; purpose?: unknown }): Partial<Pick
   return out;
 }
 
-export function addBrowser(v: { name?: unknown; label?: unknown; purpose?: unknown; kind?: unknown }): BrowserRecord {
+export function addBrowser(v: { name?: unknown; label?: unknown; purpose?: unknown }): BrowserRecord {
   const { name } = v;
-  if (v.kind !== undefined && v.kind !== "window" && v.kind !== "box") throw new BrowserError("kind must be window or box", 422);
   if (typeof name !== "string" || !BROWSER_NAME.test(name)) throw new BrowserError("name must be 1-32 lowercase letters, digits or dashes, and start with a letter or digit", 422);
   const names = namesOf(v);
   if (existsSync(folder(name))) throw new BrowserError(`there is a browser ${name} already`, 409);
-  const b: BrowserRecord = { name, created: Date.now(), lastWake: null, ...names, ...(v.kind === "box" ? { kind: "box" as const, volume: `agentnet-browser-${randomBytes(8).toString("hex")}` } : {}) };
+  const b: BrowserRecord = { name, created: Date.now(), lastWake: null, ...names };
   if (b.purpose === "") delete b.purpose;
   write(b);
   logEvent("info", "browser added", { name });
@@ -94,8 +92,12 @@ export function updateBrowser(name: string, p: Partial<Pick<BrowserRecord, "last
   return b;
 }
 
-/** Make `profile.next/` the profile of a box record and drop `kind` and `volume` from browser.json (spec §8). The old `profile/` is moved to
- *  `profile.box-old[-n]/`, never deleted; the box's volume stays. The record name and every other key stay. */
+/** A record that an earlier version wrote for a sealed box keeps `kind` and `volume` in browser.json. Its profile is not a native one: it needs
+ *  a sign-in again on this computer. The volume stays on disk, agentnet never reads it. */
+export const hasLeftover = (b: object): boolean => "kind" in b || "volume" in b;
+
+/** Make `profile.next/` the profile of a leftover record and drop `kind` and `volume` from browser.json (spec §8). The old `profile/` is moved to
+ *  `profile.box-old[-n]/`, never deleted; the volume stays. The record name and every other key stay. */
 export function swapStaging(name: string): BrowserRecord {
   const b = mustBrowser(name), next = stagingDir(name), cur = profileDir(name);
   assertInHome(next, "browser"); assertInHome(cur, "browser");

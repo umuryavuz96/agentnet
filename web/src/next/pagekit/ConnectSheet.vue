@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The Connections page's sheet around ConnectFlow.vue: the header (the service's logo, the flow's title, the close button) and the frame.
-// `connected` and the slot `done` pass through to the flow (NeedConnect.vue uses them). It stays open, hidden, while a sign-in in a box shows its own large sheet, so the flow keeps its state.
+// `connected` and the slot `done` pass through to the flow (NeedConnect.vue uses them). It stays open, hidden, while a sign-in shows its own large sheet, so the flow keeps its state.
 import { computed, ref } from "vue";
 import "./kit.css";
 import Icon from "../../ui/Icon.vue";

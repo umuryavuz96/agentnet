@@ -55,7 +55,8 @@ const writeJson = (f: string, j: unknown, root = ROOT) => { assertInHome(f, "age
 /** Absolute-path permission patterns (Claude Code: `//abs/path`), for the home and, when it differs, its real path. */
 const absPats = (rel: string, root = ROOT): string[] => { const roots = new Set([root]); try { roots.add(realpathSync(root)); } catch { /* none */ } return [...roots].map((r) => `/${join(r, rel)}`); };
 /** What an agent's tools may never read or edit: the run dir (every token, its own too: the plugin reads its token in-process,
- *  not through a tool), the account secrets and any agent token file.
+ *  not through a tool), the account secrets, any agent token file, the agents' signed-in browser profiles (browsers/) and the backups
+ *  of the old box volumes (backups/browser-volumes/).
  *  No Bash sandbox on top (step 7, checked on Claude Code 2.1.327): turning it on also narrows network and writes, and neither can be
  *  opened back up. The CLI schema says "Unlike allowedDomains, a bare "*" is accepted here (deny-all)", so there is no allow-all
  *  network. The docs (code.claude.com/docs/en/sandboxing) say unlisted hosts follow the permission mode, and auto mode refuses them.
@@ -63,7 +64,7 @@ const absPats = (rel: string, root = ROOT): string[] => { const roots = new Set(
  *  So an agent keeps these permission rules only, and they cover the Read and Edit tools, not every shell command. */
 export function denyRules(): string[] {
   const out: string[] = [];
-  for (const rel of ["run/**", "accounts/**", "agents/*/token", "connections/**"]) for (const p of absPats(rel)) out.push(`Read(${p})`, `Edit(${p})`);
+  for (const rel of ["run/**", "accounts/**", "agents/*/token", "connections/**", "browsers/**", "backups/browser-volumes/**"]) for (const p of absPats(rel)) out.push(`Read(${p})`, `Edit(${p})`);
   for (const p of absPats("lines/**")) out.push(`Edit(${p})`); // step 8a: only the server writes a line's self; the agent may read its own
   return out;
 }

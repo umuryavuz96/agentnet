@@ -65,6 +65,10 @@ test("the agent's file tools may not open the connections folder", () => {
   expect(cfg.denyRules()).toEqual(expect.arrayContaining([`Read(/${join(ROOT, "connections/**")})`, `Edit(/${join(ROOT, "connections/**")})`]));
 });
 
+test("the agent's file tools may not open the browser profiles or the browser volume backups", () => {
+  for (const rel of ["browsers/**", "backups/browser-volumes/**"]) expect(cfg.denyRules()).toEqual(expect.arrayContaining([`Read(/${join(ROOT, rel)})`, `Edit(/${join(ROOT, rel)})`]));
+});
+
 test("an unknown connection refuses the start with a plain reason; a signed-out one does not", () => {
   const a = agent({ connections: { nope: "all" } });
   expect(() => prepareEnv(row(a.id), project)).toThrow("connection nope");

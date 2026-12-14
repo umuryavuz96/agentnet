@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import type { BrowserView, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, ServiceView } from "../../../../src/net/connections/types";
-import { accountsOf, browserFor, browserForKind, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, endOf, sentence, statusOf, toolsText, whatComes, windowLook, roomLine, awakeWord, PROFILE_MB } from "./connections";
+import { accountsOf, browserFor, browserForService, browserStatusOf, connectionFor, nextName, noneReads, rowSignIns, endOf, sentence, statusOf, toolsText, whatComes, windowLook, roomLine, awakeWord, PROFILE_MB } from "./connections";
 
 const SHOP = { start: "https://shop.example/login", check: "https://shop.example/account", sites: ["shop.example"] };
 const services: ServiceView[] = [{ id: "mail", label: "Mail", url: "https://mail.example/mcp", browser: SHOP }, { id: "shop", label: "Shop", url: null, browser: SHOP }, { id: "code", label: "Code", url: "https://code.example/mcp" }];
@@ -79,45 +79,41 @@ test("a row whose tools and browser both need a sign-in gives each part its own 
   expect(rowSignIns(false, false)).toEqual({ button: null, browserLink: false });
 });
 
-test("a new service signs in where the owner chooses: main when it has that kind, else a shared browser of that kind, else a new one", () => {
-  const box = { kind: "box" as const };
-  expect(browserForKind("box", "shop", [], services)).toEqual({ name: "main", add: "box" });
-  expect(browserForKind("window", "shop", [br("main")], services)).toEqual({ name: "main", add: null });
-  expect(browserForKind("box", "shop", [br("main")], services)).toEqual({ name: "page", add: "box" });
-  expect(browserForKind("box", "shop", [br("main"), br("page", box)], services)).toEqual({ name: "page", add: null });
-  // page holds shop already, and a next account's own box (it has a label) is never shared
-  expect(browserForKind("box", "shop", [br("main"), br("page", { ...box, services: { shop: ok } }), br("mail-work", { ...box, label: "Work" })], services)).toEqual({ name: "page-2", add: "box" });
-  expect(browserForKind("window", "shop", [br("main", box), br("window", { services: { shop: ok } })], services)).toEqual({ name: "window-2", add: "window" });
-  expect(browserForKind("box", "shop", [br("main", box)], services)).toEqual({ name: "main", add: null });
+test("a new service signs in in main; a leftover main (sign in again) is skipped for a native shared browser, else a new window", () => {
+  const old = { signInAgain: true as const };
+  expect(browserForService("shop", [], services)).toBe("main");
+  expect(browserForService("shop", [br("main")], services)).toBe("main");
+  expect(browserForService("shop", [br("main", old)], services)).toBe("window");
+  expect(browserForService("shop", [br("main", old), br("page")], services)).toBe("page");
+  // page holds shop already, and a next account's own browser (it has a label) is never shared
+  expect(browserForService("shop", [br("main", old), br("page", { services: { shop: ok } }), br("mail-work", { label: "Work" })], services)).toBe("window");
+  expect(browserForService("shop", [br("main", old), br("window", { services: { shop: ok } })], services)).toBe("window-2");
 });
 
 test("an account that other sites let you sign in with has its own browser from the first one on, and no website goes there", () => {
-  const box = { kind: "box" as const }, all: ServiceView[] = [...services, { id: "idp", label: "Idp", url: null, browser: { ...SHOP, asks: ["idp.example/oauth/*"] } }];
-  expect(browserForKind("box", "idp", [], all)).toEqual({ name: "idp", add: "box" });
-  expect(browserForKind("box", "idp", [br("main", box)], all)).toEqual({ name: "idp", add: "box" });
-  expect(browserForKind("box", "idp", [br("idp", box)], all)).toEqual({ name: "idp", add: null }); // a first try that was cancelled
-  expect(browserForKind("box", "idp", [br("idp")], all)).toEqual({ name: "idp-2", add: "box" }); // a browser's kind never changes
-  expect(browserForKind("box", "news.example", [br("idp", box)], all)).toEqual({ name: "main", add: "box" });
-  expect(browserForKind("box", "news.example", [br("main"), br("idp", { ...box, services: { idp: ok } })], all)).toEqual({ name: "page", add: "box" });
-  const list = [br("idp", { ...box, services: { idp: ok } }), br("main", { ...box, services: { shop: ok } })], rows = accountsOf([], all, list, {});
+  const all: ServiceView[] = [...services, { id: "idp", label: "Idp", url: null, browser: { ...SHOP, asks: ["idp.example/oauth/*"] } }];
+  expect(browserForService("idp", [], all)).toBe("idp");
+  expect(browserForService("idp", [br("main")], all)).toBe("idp");
+  expect(browserForService("news.example", [br("idp")], all)).toBe("main");
+  const list = [br("idp", { services: { idp: ok } }), br("main", { services: { shop: ok } })], rows = accountsOf([], all, list, {});
   expect(rows.map((r) => [r.key, r.account, browserStatusOf(r).note])).toEqual([["idp/idp", null, "In a browser of its own."], ["main/shop", null, "In the shared browser."]]);
   expect(browserFor({ name: "idp", service: "idp" }, list)).toBe("idp");
   expect(connectionFor("idp", "idp", list)).toBe("idp");
 });
 
 test("the first account of a service in a shared browser other than main is one row with its tools, and an agent names it browser/service", () => {
-  const page = br("page", { kind: "box", services: { mail: ok } });
+  const page = br("page", { services: { mail: ok } });
   const rows = accountsOf([conn("mail", "mail")], services, [br("main"), page], {});
   expect(rows.map((r) => [r.key, r.tools?.name ?? null, r.web?.state ?? null, r.account])).toEqual([["page/mail", "mail", "signed-in", null]]);
   expect(browserFor({ name: "mail", service: "mail" }, [br("main"), page])).toBe("page");
   expect(connectionFor("page", "mail", [br("main"), page])).toBe("mail");
   expect(connectionFor("mail-work", "mail", [br("mail-work", { label: "Work" })])).toBe("mail-work");
-  expect(accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page", state: "refused", ended: 2 }) })).toEqual([]); // shared like main
+  expect(accountsOf([], services, [br("page")], { page: run({ browser: "page", state: "refused", ended: 2 }) })).toEqual([]); // shared like main
   expect(browserStatusOf(rows[0]!)).toMatchObject({ note: "In the shared browser." });
 });
 
 test("a sign-in in the page says where it shows, not a window", () => {
-  const rows = accountsOf([], services, [br("page", { kind: "box" })], { page: run({ browser: "page" }) });
+  const rows = accountsOf([], services, [br("page")], { page: run({ browser: "page" }) });
   expect(browserStatusOf(rows[0]!)).toMatchObject({ word: "Signing in", note: "It shows in agentnet: Show the sign-in." });
 });
 
@@ -184,7 +180,7 @@ test("the row of an account says asleep, open for its agents, or waiting for roo
   expect(awakeWord(b("sign-in"), room())).toBeNull();
 });
 
-test("only an account of a box browser offers Sign in again on this computer (account.box)", () => {
-  const rows = accountsOf([], services, [br("main", { services: { shop: ok } }), br("old", { kind: "box", services: { mail: ok } })], {});
-  expect(rows.map((r) => [r.key, r.box])).toEqual([["old/mail", true], ["main/shop", false]]);
+test("only an account of a leftover record offers Sign in again on this computer (account.signInAgain)", () => {
+  const rows = accountsOf([], services, [br("main", { services: { shop: ok } }), br("old", { signInAgain: true, services: { mail: ok } })], {});
+  expect(rows.map((r) => [r.key, r.signInAgain])).toEqual([["old/mail", true], ["main/shop", false]]);
 });

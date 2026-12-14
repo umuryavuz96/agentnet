@@ -255,7 +255,7 @@ async function remove() {
                 </div>
                 <div class="do">
                   <button v-if="a.tools && signIns(a).button === 'tools'" type="button" class="sx-b" :class="{ pri: statusOf(a.tools, authOf(a.tools.service), a.label).tone }" :disabled="removing === a.key" :aria-label="`${keyed(a.tools.service) ? 'Give the API key' : 'Sign in the tools'} of ${a.label} again`" @click="sheet = { kind: 'tools', name: a.tools.name }">{{ keyed(a.tools.service) ? "Enter key" : "Sign in" }}</button>
-                  <button v-else-if="a.box && a.inBrowser && !a.signIn" type="button" class="sx-b" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} again on this computer`" @click="sheet = resignIn(a)">Sign in again on this computer</button>
+                  <button v-else-if="a.signInAgain && a.inBrowser && !a.signIn" type="button" class="sx-b" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} again on this computer`" @click="sheet = resignIn(a)">Sign in again on this computer</button>
                   <button v-else-if="signIns(a).button === 'browser'" type="button" class="sx-b" :class="{ pri: web(a).tone }" :disabled="removing === a.key" :aria-label="`Sign in to ${a.label} again`" @click="sheet = browserAgain(a)">Sign in again</button>
                   <button type="button" class="sx-b rm" :disabled="removing === a.key || a.signIn?.state === 'open' || a.signIn?.state === 'checking'" :aria-label="`Remove ${a.label}${a.account ? ` ${a.account}` : ''}`" @click="asked = { a, at: $event.currentTarget as HTMLElement }">{{ removing === a.key ? "Removing…" : "Remove" }}</button>
                 </div>
