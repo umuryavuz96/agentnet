@@ -238,8 +238,8 @@ describe("C: Claude Code minimum version", () => {
     const edge = await host(quiet, "2.1.293 (Claude Code)");
     await edge.fire("session.start"); await settle(); expect(edge.logs).toHaveLength(0);
   });
-  test("the numbers match src/core/claudeMin.ts", async () => {
-    const { MIN_CLAUDE, RECOMMENDED_CLAUDE } = await import("../src/core/claudeMin");
+  test("the numbers match src/runtime/claudeMin.ts", async () => {
+    const { MIN_CLAUDE, RECOMMENDED_CLAUDE } = await import("../src/runtime/claudeMin");
     const src = await Bun.file(join(import.meta.dir, "../plugin/hooks/register.ts")).text();
     expect(src).toContain(`MIN_VERSION = "${MIN_CLAUDE}", RECOMMENDED_VERSION = "${RECOMMENDED_CLAUDE}"`);
   });

@@ -3,6 +3,10 @@
 // Kinds: connection (lost / back), restart (the director), plugin (sessions on an old agentnet plugin), update (the
 // desktop app has a new version ready), setup (what the one-time step after an update changed, G891).
 
+/** Is the director's row restarting? Its fresh run is past the handoff (the card says "Writing handoff" until then, and no banner stands over it), or its life is stopping or starting.
+ *  The run comes from the stream (src/net/agentFresh.ts), so the banner ends with the run and never waits on a poll of this window. */
+export const restartOn = (row: { life?: string; fresh?: { state: string } | null } | undefined): boolean => (!!row?.fresh && row.fresh.state !== "asking") || ["stopping", "starting"].includes(row?.life ?? "");
+
 export type BannerKind = "connection" | "restart" | "plugin" | "update" | "setup";
 export type BannerTone = "warn" | "info" | "ok";
 export type BannerAction = "retry" | "reload" | "restart-app" | "move-director";
@@ -33,6 +37,8 @@ export interface BannerInputs {
   lastFrameAt: number;
   /** the director is restarting */
   restarting: boolean;
+  /** seconds since the restart began: the banner shows them, no countdown */
+  restartingFor?: number;
   /** sessions on an old plugin: how many, how many of them Reload all can reach, one line each, a reload in flight */
   stale: { count: number; reachable: number; lines: string[]; busy: boolean; words?: { label: string; busy: string; text?: string } };
   /** the desktop app's new version, once it is ready to install; null otherwise */
@@ -61,7 +67,7 @@ export function bannerList(i: BannerInputs): Banner[] {
   } else if (i.back) {
     out.push({ kind: "connection", key: "connection:back", tone: "ok", dismissible: false, title: "Connection is back" });
   }
-  if (i.restarting) out.push({ kind: "restart", key: "restart", tone: "info", dismissible: false, title: "The director is restarting", text: "It writes its handoff, then starts again. Chats pick up when it is back." });
+  if (i.restarting) out.push({ kind: "restart", key: "restart", tone: "info", dismissible: false, title: "Starting the director", text: `${i.restartingFor != null ? `${i.restartingFor} s. ` : ""}Chats pick up when it is back.` });
   if (i.stale.count > 0) {
     const words = i.stale.words ?? { label: "Reload all", busy: "Reloading" };
     out.push({

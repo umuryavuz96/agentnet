@@ -80,6 +80,13 @@ describe("schemas and generation", () => {
     expect(readFileSync(join(REPO, "docs/capabilities.md"), "utf8")).toBe(docsText());
     expect(readFileSync(join(REPO, "plugin", MANUAL_FILE), "utf8")).toBe(manualText(REPO));
   });
+  test("the manual carries the naming rules and spawn has team_name", () => {
+    const m = readFileSync(join(REPO, "plugin", MANUAL_FILE), "utf8");
+    expect(m).toContain("## Naming: teams and agents");
+    expect(m).toContain("The id never changes.");
+    expect(m).toContain("`team_name`");
+    expect(readFileSync(join(REPO, "plugin/hooks/register.ts"), "utf8")).toContain("team_name: str(");
+  });
   test("register.ts has no hand-written description for a registered tool", () => {
     const text = readFileSync(join(REPO, "plugin/hooks/register.ts"), "utf8");
     expect(/name: "[a-z_]+", description:/.test(text)).toBe(false);

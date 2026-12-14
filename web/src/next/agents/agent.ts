@@ -16,8 +16,24 @@ export const startWord = (runs: boolean): "Restart" | "Start" => (runs ? "Restar
 /** The live chip: rows that run. A closed or failed row is on the board but does not count. */
 export const liveCount = (rows: Record<string, Pick<AgentRow, "life">>) => Object.values(rows).filter((a) => !isGone(a)).length;
 
+/** A fresh restart on a row (src/net/agentFresh.ts) as a card shows it: the card state (stopping until the old process is
+ *  stopped, then starting) and the word of the phase. null: no restart runs. */
+export const FRESH_WORD = { asking: "Writing handoff", stopping: "Stopping", rotating: "Starting fresh", starting: "Starting fresh" } as const;
+export function freshView(a: Pick<AgentRow, "fresh"> | null | undefined): { st: "stopping" | "starting"; word: string } | null {
+  const f = a?.fresh; if (!f) return null;
+  return { st: f.state === "rotating" || f.state === "starting" ? "starting" : "stopping", word: FRESH_WORD[f.state] };
+}
+
+/** The wait of a finished agent (src/net/finish.ts) as a card shows it: "finishes in 8:42", ticking from `now`. null: no wait (a standing agent, a graded or a busy one). Minutes are not capped at 59: reachable_min goes to 1440. */
+export function finishLeft(a: Pick<AgentRow, "finishAt"> | null | undefined, now: number): string | null {
+  const t = a?.finishAt; if (!t) return null;
+  const s = Math.max(0, Math.ceil((t - now) / 1000));
+  return `finishes in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 /** The state word of a card. */
-export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence">): string {
+export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence" | "fresh">): string {
+  const f = freshView(a); if (f) return f.word;
   if (a.life === "starting") return "Starting";
   if (a.life === "stopping") return "Stopping";
   if (isGone(a)) return a.life === "failed" ? "Failed" : "Closed"; // an ended session is not stopping

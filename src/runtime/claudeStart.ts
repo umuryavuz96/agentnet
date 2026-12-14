@@ -1,11 +1,11 @@
 // The Claude Code command line and where its conversation lives (G1033, move 5 of the provider seam). Moved here, unchanged, from
-// agentRestart.ts, rootRestart.ts, agentStart.ts and director.ts: the flags a restart keeps, the --resume flag, the director's
+// agentRestart.ts, agentFresh.ts, agentStart.ts and director.ts: the flags a restart keeps, the --resume flag, the director's
 // shell command, the one-shot start script and the check that a conversation is saved where `--resume` looks. Nothing here starts
 // a process: the callers hand the text to tmux (terminal.ts newSession). The core reaches these through `Runtime.cmd`.
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { outOfBundle } from "../core/pluginDir";
+import { outOfBundle } from "./pluginDir";
 import type { Command, DirectorOpts } from "./types";
 
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
@@ -92,8 +92,9 @@ export function directorCommand(dir: string, o: DirectorOpts): string {
 export const AUTH_STATUS = "claude auth status";
 
 // ---------- is the conversation saved where --resume looks ----------
-/** claude keeps a conversation at <config>/projects/<cwd with every non-alphanumeric char as "-">/<session>.jsonl. */
-export const transcriptSlug = (dir: string): string => dir.replace(/[^A-Za-z0-9]/g, "-");
+/** claude keeps a conversation at <config>/projects/<cwd with every non-alphanumeric char as "-">/<session>.jsonl.
+ *  The cwd is the real folder: the OS resolves symlinks when it starts claude. So the slug is made from the resolved path (a path that is not there keeps its own). */
+export const transcriptSlug = (dir: string): string => { let real = dir; try { real = realpathSync(dir); } catch { /* not there: its own path */ } return real.replace(/[^A-Za-z0-9]/g, "-"); };
 /** Is the conversation saved where `claude --resume` of this process would look? */
 export const hasConversation = (env: Record<string, string>, cwd: string, session: string): boolean =>
   existsSync(join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "projects", transcriptSlug(cwd), `${session}.jsonl`));

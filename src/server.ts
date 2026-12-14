@@ -33,6 +33,7 @@ import { agentnetTeamPanelRoutes } from "./net/teamRoutes";
 import { agentnetRoutes, agentnetPanelSendRoute, agentPath, trailsPanelRoute, resolveTo } from "./net/routes";
 import { isDirector } from "./net/roles";
 import { closeStaleTeams, migrateLeads } from "./net/teams";
+import { nameLeadTeams } from "./net/teamNames";
 import { trailStatsRoute } from "./net/trailStats";
 import { agentnetStreamRoutes } from "./net/stream";
 import { worksRoutes } from "./net/works/routes";
@@ -50,7 +51,7 @@ import { standingRoutes } from "./net/standingPanel";
 import { evalsRoutes } from "./net/evals";
 import { routingRoutes } from "./net/routing";
 import { compactRoutes } from "./net/compact";
-import { thinkingRoutes } from "./net/thinking";
+import { thinkingRoutes } from "./runtime/thinking";
 import { hooksRoutes } from "./net/hooks";
 import { webRoutes } from "./net/web";
 import { ownerChatRoutes } from "./net/ownerChat";
@@ -61,7 +62,7 @@ import { commitRoutes } from "./net/commits";
 import { linkRoutes } from "./net/linkMeta";
 import { avatarRoutes } from "./net/avatars";
 import { agentnetWindowRoutes, healRootSession, startSessionReaper } from "./net/windows";
-import { sweepStaleSockets } from "./net/tmuxBin";
+import { sweepStaleSockets } from "./runtime/tmuxBin";
 import { agentControlRoutes } from "./net/controls";
 import { scheduleRoutes } from "./net/scheduleRoutes";
 import { startSchedules } from "./net/schedules";
@@ -83,6 +84,7 @@ import { setupRoutes } from "./net/setup";
 import { importRoutes, restartStanding } from "./net/agent-import";
 import { repoRoutes } from "./net/repos";
 import { postUpdateRoutes, runPostUpdate } from "./net/postUpdate";
+import { upgradeLayout } from "./net/layoutUpgrade";
 import { adoptRoutes } from "./net/adopt";
 import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
@@ -147,12 +149,14 @@ if (import.meta.main) {
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
   try { migrateLeads(); } catch (e) { logEvent("warn", "lead flag migration failed", { error: String(e) }); } // after the sweep: agents.lead follows teams.lead
+  try { const n = nameLeadTeams(); if (n) logEvent("info", "boot: lead teams named after their epic", { teams: n }); } catch (e) { logEvent("warn", "lead team naming failed", { error: String(e) }); } // names only, never ids
   try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
   try { const { DEFAULT_PROVIDER, runtimeFor } = await import("./runtime"), { db } = await import("./core/db"); for (const r of db().query("SELECT id, name FROM agents WHERE provider != ? AND archived_at IS NULL").all(DEFAULT_PROVIDER) as { id: string; name: string }[]) void runtimeFor(r.id).restart(r.name, { by: "boot" }); } catch (e) { logEvent("warn", "boot start of in-server agents failed", { error: String(e) }); } // an adapter with no process (api) runs inside this server: its loops start again
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
   try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
+  try { upgradeLayout(); } catch (e) { logEvent("warn", "layout upgrade failed", { error: String(e) }); } // once ever: backup, data folders, marker (G1087)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
   startLiveness(); startSleep(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
@@ -160,7 +164,7 @@ if (import.meta.main) {
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);
   // A terminal plugin the owner installed from Settings follows the app (new version, moved folder); it never installs one by itself.
-  if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./net/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();
+  if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./runtime/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();
   logEvent("info", "agentnet listening", { host: HOST, port: PORT, version: VERSION });
   console.log(`agentnet ${VERSION} on http://${HOST}:${PORT}`);
   const owned = ownerPaths(); // writes outside the home happen only where the owner pointed an env var

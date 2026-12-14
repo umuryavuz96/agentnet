@@ -10,7 +10,8 @@ import type { Cdp } from "./types";
 const { ROOT } = await import("../../core/config");
 const s = await import("./store");
 const h = await import("./holder");
-const { chromeLauncher, findChrome, waitForFolder } = await import("./chrome");
+import { realChrome } from "../../../test/real-chrome";
+const { chromeLauncher, waitForFolder } = await import("./chrome");
 const { BrowserError } = await import("./types");
 
 /** shop.test: /login?hand=1 signs in by itself (the stand-in for the owner's hand); /account knows the sign-in by its cookie. */
@@ -32,7 +33,7 @@ function site() {
   return { port: srv.port, hits, signOutAll: () => sess.clear(), stop: () => srv.stop(true) };
 }
 
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome();
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome();
 const w = site(), RULES = `--host-resolver-rules=MAP *.test 127.0.0.1:${w.port}`;
 const until = async (ok: () => boolean, ms: number, what: string) => { const t = Date.now(); while (!ok()) { if (Date.now() - t > ms) throw new Error(`no ${what} in ${ms} ms`); await Bun.sleep(50); } };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };

@@ -27,10 +27,10 @@ export function openChild(agent: string, row: Pick<AgentRow, "id"> | undefined, 
 /** askMove: the director's window call said it runs outside tmux, so the page asks to move it. askRestart: the agent
  *  whose restart the confirm sheet asks about. refused: by agent, why its last restart or start was refused; the card and the
  *  connect window show it until the owner reads it (a toast alone goes in seconds). */
-export const director = reactive({ askMove: false, askRestart: null as string | null, askStop: null as string | null, restarting: false, refused: {} as Record<string, string> });
+export const director = reactive({ askMove: false, askRestart: null as string | null, askStop: null as string | null, restarting: false, /** when this window asked for the restart (ms), 0 when none runs */ restartingSince: 0, refused: {} as Record<string, string> });
 /** The question before a restart. One that does not run (stopped or asleep) starts in its conversation and loses nothing. */
 export function restartAsk(name: string, runs: boolean, root: boolean): { title: string; body: string; button: string; /** it cuts work off */ danger: boolean } {
-  if (root) return { title: "Restart the director fresh?", body: "It first writes a handoff note (up to 90 seconds). Then it stops for about a minute and starts again from that note. This conversation ends. Other agents keep running.", button: "Restart fresh", danger: true };
+  if (root) return { title: "Restart the director fresh?", body: "It writes a handoff note. As soon as the note is complete, the session stops and a new one starts from it. This conversation ends. Other agents keep running.", button: "Restart fresh", danger: true };
   return runs
     ? { title: `Restart ${name}?`, body: "Its session stops and starts again with the same conversation, name, boss and team. What it is doing right now is cut off, including background commands. Messages sent meanwhile arrive afterwards.", button: "Restart", danger: true }
     : { title: `Start ${name}?`, body: "It does not run now. It starts in its own conversation, with the same name, boss and team. Messages sent meanwhile arrive afterwards.", button: "Start", danger: false };
@@ -60,14 +60,17 @@ interface RestartView { state: "idle" | "handoff" | "stopping" | "starting" | "d
 /** The director's restart runs for minutes in the background. Watch it and say how it ended, so a stall or failure is
  *  never silent. Gives up after `limit` polls. */
 export async function watchDirectorRestart(poll = 2000, limit = 120): Promise<RestartView["state"] | "lost"> {
-  director.restarting = true; // the window's banner stack says so until it ends
-  try { return await watchRestart(poll, limit); } finally { director.restarting = false; }
+  director.restarting = true; director.restartingSince = Date.now(); // the window's banner stack says so until it ends
+  try { return await watchRestart(poll, limit); } finally { director.restarting = false; director.restartingSince = 0; }
 }
 async function watchRestart(poll: number, limit: number): Promise<RestartView["state"] | "lost"> {
+  let seen = false; // a run that was busy and now reads idle ended with its state forgotten (agentnet restarted): the banner must not wait for a "done" that never comes
   for (let i = 0; i < limit; i++) {
     await new Promise((r) => setTimeout(r, poll));
     let s: RestartView | undefined;
     try { s = (await api<{ restart?: RestartView }>("v1/panel/director")).restart; } catch { continue; } // agentnet may be away a moment
+    if (s && s.state !== "idle") seen = true;
+    if (s?.state === "idle" && seen) return "done";
     if (s?.state === "done") { toast("The director restarted fresh"); return "done"; }
     if (s?.state === "failed") { toast(`The director did not restart: ${s.detail ?? "no reason given"}`); return "failed"; }
   }
@@ -83,7 +86,7 @@ export async function restartAgent(name: string): Promise<boolean> {
     try { await api(`v1/panel/agents/${encodeURIComponent(name)}/restart`, { method: "POST", body: { force: true } }); toast(`${name} is ${runs ? "restarting" : "starting"}`); return true; } // the sheet says that the turn is cut
     catch (e) { const why = (e as Error).message || "That did not work"; director.refused[name] = why; toast(why); return false; }
   }
-  try { await api("v1/panel/director/restart", { method: "POST" }); toast("The director writes its handoff, then restarts"); }
+  try { await api("v1/panel/director/restart", { method: "POST" }); toast("The director is restarting"); }
   catch (e) { toast((e as Error).message || "That did not work"); return false; }
   void watchDirectorRestart();
   return true;

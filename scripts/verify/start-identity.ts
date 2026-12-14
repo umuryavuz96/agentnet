@@ -14,7 +14,7 @@ process.env.AGENTNET_PLUGIN_DIR = ""; delete process.env.CLAUDE_CONFIG_DIR;
 const at = (p: string) => import(join(repo, p));
 const { Database: Db } = await import("bun:sqlite");
 const { useDatabase } = await at("src/core/db"), store = await at("src/net/store"), routes = await at("src/net/routes"), ar = await at("src/net/agentRestart");
-const rr = await at("src/net/rootRestart"), dr = await at("src/net/director"), { saveLaunch } = await at("src/net/launchRecord");
+const rr = await at("src/net/agentStart"), dr = await at("src/net/director"), { saveLaunch } = await at("src/net/launchRecord");
 useDatabase(new Db(":memory:")); store._reset();
 routes.createAgent({ name: "root", job: "Director", by: "test" });
 const made = routes.createAgent({ name: "bot-a", job: "bot", boss: "root", by: "t", standing: true });
@@ -42,6 +42,27 @@ async function start(label: string, o: { conversation: string | null; model: str
 await start("fresh start", { conversation: null, model: null });
 await start("resume restart", { conversation: "11111111-2222-3333-4444-555555555555", model: "claude-opus-x" });
 await start("wake", { conversation: "11111111-2222-3333-4444-555555555555", model: null, prompt: ar.WAKE_PROMPT });
+
+// sleep and wake of a claude row (sleep.ts): the tmux calls and the one-shot script of the wake, over a stub tmux and a fake process
+{
+  const sl = await at("src/net/sleep"), sleeper = routes.createAgent({ name: "sleeper", job: "bot", boss: "root", by: "t" });
+  store.emit({ agent: sleeper.id, type: "AgentConnected", data: { session: "sid-s", pid: 500, model: "claude-sonnet-x" }, source: "mod" }); store.flush();
+  const w = { calls: [] as string[][], scripts: [] as string[], now: 1_000_000, alive: true };
+  const sessions = new Map<string, number>([["agentnet-sleeper", 500]]);
+  const tmux = { run: (args: string[]) => {
+    if (args[0] === "list-panes") return { code: 0, out: [...sessions].map(([n, p], i) => `${n} %${i} ${p}`).join("\n") };
+    if (args[0] === "has-session") return { code: sessions.has(args[2]!.replace(/^=/, "")) ? 0 : 1, out: "" };
+    w.calls.push(args);
+    if (args[0] === "kill-session") { sessions.delete((args[args.indexOf("-t") + 1] ?? "").replace(/^=|:$/g, "")); w.alive = false; }
+    if (args[0] === "new-session") { sessions.set(args[args.indexOf("-s") + 1]!, 900); const m = /\/bin\/sh '([^']+)'/.exec(args[args.indexOf("-c") + 4] ?? ""); if (m) w.scripts.push(norm(readFileSync(m[1]!, "utf8"))); }
+    if (args[0] === "display-message") return { code: 0, out: "0 \n" };
+    return { code: 0, out: "" };
+  } };
+  const deps = { tmux, ppid: () => null, alive: () => w.alive, force: () => {}, now: () => w.now, proc: () => ({ argv: ["claude", "--model", "sonnet", "-n", "sleeper", "You are sleeper. Start the job now."], env: { AGENTNET_AGENT: "sleeper", AGENTNET_TOKEN_FILE: "/h/token" } }), cwd: () => "/work/project", transcript: () => true, sleep: async (ms: number) => { w.now += ms; } };
+  const slept = await sl.sleepAgent("sleeper", deps);
+  sl.useDeps(deps); sl.wakeAgent("sleeper"); await sl.settled();
+  out["sleep and wake"] = { slept, tmux: w.calls.map((c) => c.map(norm)), script: w.scripts };
+}
 
 const dopts = { repo: "/r", port: 3096, host: "127.0.0.1", home: "/h/director", rootToken: "/h/run/root.token" };
 out["director command"] = { clean: dr.directorCommand("/proj", { ...dopts, mode: "clean", resume: "sid-9", promptFile: "/h/p.md", args: ["--a", "b c"] }),

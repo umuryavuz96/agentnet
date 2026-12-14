@@ -230,7 +230,7 @@ const SIDE: Record<G, { reads: string; changes: string; shows: string }> = {
   account: { reads: "Nothing. You paste a token from `claude setup-token`.", changes: "Stores the token in the agentnet folder (accounts/main, readable only by you). It is never shown again.", shows: "Connected, with the date it was added. Skip keeps this machine's Claude login." },
   review: { reads: "~/.claude, ~/.claude.json and this folder's agent definitions. Never .env files, keys or token values.", changes: "Nothing until you import. Each switch is saved as your choice.", shows: "One row per item, grouped, with the reason and badges." },
   apply: { reads: "The plan you previewed. Each source is checked again before it is copied.", changes: "Only the files in the preview, all inside the agentnet folder. Your ~/.claude is never written.", shows: "Every step as it runs, and Undo import." },
-  start: { reads: "The terminal of the director session.", changes: "Starts a tmux session with Claude Code and the agentnet plugin. Answers Claude Code's first-run questions you approved.", shows: "Real stages and the last terminal lines. Waits up to 90 s, then shows what went wrong." },
+  start: { reads: "The terminal of the director session.", changes: "Starts a tmux session with Claude Code and the agentnet plugin. Answers Claude Code's first-run questions you approved.", shows: "Real stages and the last terminal lines. Waits for the session to connect, then shows what went wrong." },
   ready: { reads: "Nothing.", changes: "Nothing. Starter hooks are optional.", shows: "Your director is live. Talk to it in its terminal." },
 };
 const small = matchMedia("(max-width:760px)").matches;

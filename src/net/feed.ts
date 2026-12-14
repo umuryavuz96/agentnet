@@ -11,8 +11,8 @@ import type { Card } from "../../plugin/hooks/links";
 import { providersAt } from "../../plugin/hooks/providers";
 import { pictureLink } from "../../plugin/hooks/pictures";
 import { pictures, type ToolPictures } from "./toolImages";
-import { denyOf, hookRecord, nameOf, stopSummary, usualOf, type HookBlock, type HookRow } from "./hookRuns";
-import { spanRunsOf } from "./hookSpans";
+import { denyOf, hookRecord, nameOf, stopSummary, usualOf, type HookBlock, type HookRow } from "../runtime/hookRuns";
+import { spanRunsOf } from "../runtime/hookSpans";
 import { callOf, mcpOf, stepTitle, toolKind, type StepMcp, type ToolKind } from "./toolName";
 export { mcpOf, stepTitle, toolKind, type StepMcp, type ToolKind };
 

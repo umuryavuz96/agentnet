@@ -10,7 +10,7 @@ const { Database } = await import("bun:sqlite");
 const { useDatabase } = await import("../core/db");
 const st = await import("./store");
 const lv = await import("./liveness");
-const tb = await import("./tmuxBin");
+const tb = await import("../runtime/tmuxBin");
 
 const pre = `scratch-tick-${process.pid}-`, names = ["a", "b", "c"];
 let saved: string | undefined;
@@ -61,7 +61,7 @@ const startServers = () => { for (const n of names) tb.runOn(pre + n, ["new-sess
 test("a tick that comes while the last one still waits for tmux is skipped", async () => {
   let asked = 0; const open: (() => void)[] = [], swept: string[] = [];
   const slow = { run: () => ({ code: 1, out: "" }), list: (a: string[]) => { asked++; return new Promise<{ code: number; out: string }>((ok) => open.push(() => ok({ code: 0, out: `${a[0]}\n` }))); } };
-  const run = (t: import("./tmuxBin").Tmux) => { swept.push(t.run(["list-clients", "-F", "#{session_name}"]).out.trim(), t.run(["list-sessions", "-F", "#{session_name}"]).out.trim()); };
+  const run = (t: import("../runtime/tmuxBin").Tmux) => { swept.push(t.run(["list-clients", "-F", "#{session_name}"]).out.trim(), t.run(["list-sessions", "-F", "#{session_name}"]).out.trim()); };
   const first = lv.tick(slow, run);
   await lv.tick(slow, run);
   expect(asked).toBe(2); // one list-clients and one list-sessions, from the first tick only

@@ -12,6 +12,9 @@ export type Rights = "read" | "all";
 /** `readOnly`: the service marks the tool with `readOnlyHint: true`. No mark is false. */
 export interface Tool { name: string; readOnly: boolean }
 
+/** How agentnet starts the program behind a loopback address (local.ts): an absolute command, its arguments, extra env. */
+export interface LocalStart { command: string; args: string[]; env: Record<string, string> }
+
 /** A service with a browser sign-in: an entry of library/servers.json with a web address and no `keys`. */
 export interface Service {
   id: string;
@@ -29,7 +32,7 @@ export interface Service {
   /** for `key`: where the owner makes it and how it is sent */
   key?: KeyUse;
   /** `own`: library/servers.json; `catalog`: the public catalog, or the copy of a connection (docs/api.md "Public catalog") */
-  from: "own" | "catalog";
+  from: "own" | "catalog" | "builtin";
   /** the card of the public catalog */
   about?: string; category?: string; maker?: string; logo?: boolean; icon?: string; color?: string;
   /** the service's own page, from the public list; never made up */
@@ -38,6 +41,8 @@ export interface Service {
   card?: string;
   /** an own entry that reads its key from the owner's env file: the variable's name, and (in the page's list) whether the file sets it */
   keyFrom?: { name: string; found?: boolean };
+  /** an own entry of auth `key` or `none` with a loopback address: the program that agentnet starts and keeps up (local.ts) */
+  start?: LocalStart;
   /** an own entry without a label of its own (store.ts only; the list's label is used) */
   unnamed?: boolean;
 }
@@ -62,6 +67,12 @@ export interface Connection {
   unproven?: true;
   /** the service as it was in the public catalog when the owner connected; absent for an own service, which is read as it is now */
   copy?: ServiceCopy;
+  /** a built-in service (builtin/index.ts): what the service called the account when the key was checked, e.g. `@username` */
+  label?: string;
+  /** a built-in service: where a message goes when the caller names no place (a chat id) */
+  chat?: string;
+  /** a built-in service: the names of the agents that may use it. An own or catalog service is granted in setups instead. */
+  agents?: string[];
 }
 /** A started sign-in that has not ended: the service's page, where it returns, and until when (epoch ms) it is valid. */
 export interface SignInRunning { url: string; returnTo: string; refused?: string; until: number }
@@ -69,7 +80,7 @@ export interface SignInRunning { url: string; returnTo: string; refused?: string
 export interface SignInEnd { ok: boolean; reason: string | null }
 /** A connection as the API answers it. `usedBy`: the agent types whose setup names it, with their live agents. `signIn`: how its last
  *  sign-in ended; null while none ended since the last start. The page reads it here, because a hidden tab gets no frame. */
-export interface ConnectionView extends Connection { usedBy: { type: string; agents: number }[]; signIn: SignInEnd | null; /** the started sign-in, while valid */ running: SignInRunning | null }
+export interface ConnectionView extends Connection { /** the local program of the service: "running", "starting", "stopped" or "failed: <reason>"; absent when the service has none */ program?: string; usedBy: { type: string; agents: number; /** a built-in connection: the linked agent's name */ agent?: string }[]; signIn: SignInEnd | null; /** the started sign-in, while valid */ running: SignInRunning | null }
 
 /** `returnTo`: the return address the owner made it for (returnTo.ts); absent on a client made before, which was made for loopback. */
 export interface Client { id: string; secret?: string; returnTo?: string }

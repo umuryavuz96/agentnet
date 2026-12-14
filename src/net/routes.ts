@@ -7,7 +7,7 @@ import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
-import { ownFolder, pluginDir } from "../core/pluginDir";
+import { ownFolder, pluginDir } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps } from "../runtime";
@@ -64,7 +64,7 @@ import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type 
 import { aboveSaid, readReport } from "./loaded";
 import { sessionList, sessionRead, sessionSearch } from "./sessions";
 import { apiTurnOver, restarted, serversSaid, turnOver } from "./needs";
-import { showThinking } from "./thinking";
+import { showThinking } from "../runtime/thinking";
 import { activeStep, addError, briefSteps, cleanSteps, currentJob, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
 import { artifactPosted, bindArtifact, bindEvidence, prepareEvidence } from "./artifacts/bind";
 import { gitPass } from "./artifacts/kinds";
@@ -74,6 +74,7 @@ import { disciplineConfig, gateReason } from "./discipline";
 import { createCheck, listChecks } from "./checks";
 import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
+import { epicTeamName, isLeadTeamId, leadTeamName } from "./teamNames";
 import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } from "./ownerContext";
 import { bossGoals, goalById, goalFor, goalNum, goalParent, goalRequired, heldGoals, heldView, ownerAsksOn, matchGoal, maySplit, placeRule, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
 import { closeBareTickets, goalClosedFns, goalsView, jobClosed, linkOpenedJob, linksOf, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, rootReopen, stepGate, syncLinked } from "./ownerAsks";
@@ -1272,7 +1273,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const members = b.lead === true && str(b.lead_type) ? spawnableTypes(hierarchyConfig(), str(b.lead_type)!) : null; // AGENT-1165: the member types a lead may use
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
-      const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
+      const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
       if (!env && Object.keys(extrasOf(b)).length) return problem(c, 422, "Setup", "--add-mcp and --add-skill come on top of the setup of a type: this agent has the shared one (name a file with --def)");
       // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
       const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);
@@ -1295,7 +1296,7 @@ export function agentnetRoutes(api: Hono<Env>) {
         else if ("goal" in x) b.goal_id = x.goal;
       }
       const tm = plan?.team;
-      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members, parent: tm.parent });
+      if (tm?.action === "create" && !getTeam(tm.id)) createTeam({ id: tm.id, name: b.lead === true && tm.lead && isLeadTeamId(tm.id, tm.lead) ? (str(b.team_name) ? epicTeamName(str(b.team_name), tm.id) : leadTeamName(tm.id, goalNum(b.goal_id))) : tm.id, goal: str(b.goal)?.trim().slice(0, 500) ?? str(b.job), lead: tm.lead ?? undefined, project: plan!.project ?? undefined, members: tm.members, parent: tm.parent });
       else if (tm && getTeam(tm.id)) { for (const m of new Set([tm.lead, ...tm.members, name])) if (m && liveAgent(m)) addMember(tm.id, m); if (tm.lead && getTeam(tm.id)!.lead !== tm.lead) updateTeam(tm.id, { lead: tm.lead }); } // a create plan whose team appeared meanwhile joins it; an id that is no team id was dropped by the plan (old agmsg team names)
       if (rw || sf?.repo) joinRepoTeam(name, (rw?.repo ?? sf!.repo!).path); // the map shows the agent inside its repo team
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan

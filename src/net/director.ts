@@ -19,24 +19,25 @@ import { ownsRow } from "./owns";
 import { markSession } from "./sweep";
 import { audit, logEvent } from "../core/logger";
 import { directorFromDef, type Remade } from "./agentStart";
-import { directorLauncher, launcherCommand, scriptCommand, tellLastGood, restartRoot, restarting, restartState } from "./rootRestart";
+import { directorLauncher, launcherCommand, scriptCommand, tellLastGood } from "./agentStart";
+import { freshRestart, freshState, type FreshInfo, type FreshState } from "./agentFresh";
 import { all, flush, forgetByName, get, live } from "./store";
 import { retireAgent, type AgentRow } from "./routes";
-import { director, directorRow, directorRuntime, DIRECTOR_NAME, isDirector } from "./roles";
+import { director, directorName, directorRow, directorRuntime, DIRECTOR_NAME, isDirector } from "./roles";
 import { newSessionArgs } from "../runtime/terminal";
 import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootSession, type Tmux } from "./windows";
-import { attachCommand, runOn, socketOfSession, targetOf } from "./tmuxBin";
+import { attachCommand, runOn, socketOfSession, targetOf } from "../runtime/tmuxBin";
 import { directorPid } from "./paneOf";
 import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
 import { clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
-import { acceptTrust, preAnswerProject } from "./claude-trust";
+import { acceptTrust, preAnswerProject } from "../runtime/claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
-import { launchSettings } from "./statusLineSettings";
-import { pluginDir } from "../core/pluginDir";
-import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "./signin";
+import { launchSettings } from "../runtime/statusLineSettings";
+import { pluginDir } from "../runtime/pluginDir";
+import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "../runtime/signin";
 
 export const REPO = join(import.meta.dir, "..", "..");
 /** The director runs in the root agent's tmux session, so Open window on root finds it. */
@@ -333,15 +334,28 @@ export async function resetDirector(d: ResetDeps = realReset, now = Date.now()):
   return { ok: true, stopped, ...(cleaned.length ? { cleaned } : {}) };
 }
 
+/** What the page reads of a restart: the run of the director in agentFresh, in the words of its states. */
+export interface RestartState { state: "idle" | "handoff" | "stopping" | "starting" | "done" | "failed"; at: number; /** when the run began */ since: number; handoff?: string; wrote?: "root" | "agentnet"; detail?: string }
+const VIEW: Record<FreshState, RestartState["state"]> = { idle: "idle", asking: "handoff", stopping: "stopping", rotating: "starting", starting: "starting", done: "done", failed: "failed" };
+export const restartState = (): RestartState => {
+  const f: FreshInfo = freshState(directorName());
+  return { state: VIEW[f.state], at: f.at, since: f.since, ...(f.handoff ? { handoff: f.handoff } : {}), ...(f.wrote ? { wrote: f.wrote === "agent" ? "root" as const : "agentnet" as const } : {}), ...(f.detail ? { detail: f.detail } : {}) };
+};
+export const restarting = (): boolean => ["handoff", "stopping", "starting"].includes(restartState().state);
+/** Restart the running director fresh through the routine of agents. Answers at once: the director itself may be the caller. */
+export async function restartDirectorFresh(by: string, o: { cwd?: string } = {}): Promise<{ ok: true; session: string; handoff: string } | { ok: false; code: string; detail: string }> {
+  const r = await freshRestart(directorName(), by, { force: true, ...o });
+  return r.ok ? { ok: true, session: r.session ?? "", handoff: freshState(directorName()).handoff ?? "" } : { ok: false, code: r.code, detail: r.detail };
+}
 const STARTING = "The director is already starting. Wait for it to connect.";
-const RESTARTING = "The director is restarting. Wait about a minute.";
+const RESTARTING = "The director is restarting. Wait for it to connect.";
 export function directorRoutes(api: Hono<Env>): void {
   // While a restart runs the page sees no director: nothing else may start, move or reset one then.
   for (const p of ["start", "move", "reset"]) api.use(`/agent-director/${p}`, async (c, next) => (restarting() ? problem(c, 409, "restarting", RESTARTING) : next()));
-  // Restart the running director fresh (rootRestart.ts). Answers at once: the director itself may be the caller.
-  api.post("/agent-director/restart", (c) => {
-    const r = restartRoot(c.get("actor") ?? "unknown");
-    if (!r.ok) return problem(c, r.code === "busy" ? 409 : 422, r.code, r.detail);
+  // Restart the running director fresh: the one routine of every agent (agentFresh.ts). Answers at once: the director itself may be the caller.
+  api.post("/agent-director/restart", async (c) => {
+    const r = await restartDirectorFresh(c.get("actor") ?? "unknown");
+    if (!r.ok) return problem(c, r.code === "fresh-busy" ? 409 : 422, r.code, r.detail);
     audit(c.get("actor"), "agentnet.root-restart", r.session, "ok", c.get("trace"), { handoff: r.handoff });
     return c.json({ ok: true, session: r.session, handoff: r.handoff }, 202);
   });

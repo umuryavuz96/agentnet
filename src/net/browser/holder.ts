@@ -2,13 +2,15 @@
 // agentnet ends it with no code here: the control pipe breaks and Chrome ends itself, also when agentnet is killed (chrome.test.ts).
 import { logEvent } from "../../core/logger";
 import { chromeLauncher } from "./chrome";
-import { ensureFolders, getBrowser, mustBrowser, profileDir, updateBrowser } from "./store";
-import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
+import { nativeSignIn } from "./nativeSignin";
+import { admit, roomChanged, setPool } from "./room";
+import { ensureFolders, hasLeftover, mustBrowser, profileDir, updateBrowser } from "./store";
+import { BrowserError, type BrowserRecord, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
 
 /** A browser with no agent sleeps after this time (design.md section 3). */
 export const SLEEP_AFTER_MS = 10 * 60_000;
 let launcher: Launcher = chromeLauncher, sleepAfterMs = SLEEP_AFTER_MS;
-/** Tests, and job 7's closed box, give another launcher; tests a shorter sleep. */
+/** Tests give another launcher; tests a shorter sleep. */
 export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: number }): void {
   if (o.launcher) launcher = o.launcher;
   if (o.sleepAfterMs !== undefined) sleepAfterMs = o.sleepAfterMs;
@@ -16,15 +18,14 @@ export function configureBrowsers(o: { launcher?: Launcher; sleepAfterMs?: numbe
 const argFns = new Set<(browser: string) => string[]>();
 /** More switches for every start of every browser: job 2's way out adds its proxy here. Returns the function that removes them. */
 export function startArgs(fn: (browser: string) => string[]): () => void { argFns.add(fn); return () => { argFns.delete(fn); }; }
-const kinds = new Map<string, Launcher>();
-/** A kind of browser with its own launcher (box.ts: "box"). A browser of that kind always starts with it, whatever `configureBrowsers` says. */
-export function kindLauncher(kind: string, l: Launcher): void { kinds.set(kind, l); }
-const launcherOf = (browser?: string): Launcher => (browser && kinds.get(getBrowser(browser)?.kind ?? "")) || launcher;
-/** The system that this browser's Chrome runs on: the owner's keys follow it (watch.ts keyParams: Cmd or Control, the Mac editing commands). */
-export const chromePlatform = (browser: string): NodeJS.Platform => launcherOf(browser).platform ?? process.platform;
-/** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts), with the launcher of `browser`'s kind. */
-export const startChrome = (o: LaunchOptions, browser?: string): Promise<Launched> => launcherOf(browser).start(o);
+/** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts). */
+export const startChrome = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
+export async function stagingWindow(profile: string, url: string): Promise<Launched> {
+  const run = await launcher.start({ profile, control: true, args: [], window: true });
+  try { return await nativeSignIn(run, url, process.platform === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
+}
 
+let useTick = 0;
 class Holder {
   private state: BrowserState = "asleep";
   private run: Launched | null = null;
@@ -33,16 +34,26 @@ class Holder {
   private users = new Map<symbol, string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private sleepsAt: number | null = null;
+  /** A start waits for room: this browser holds no memory yet (room.ts). */
+  private admitting = false;
+  /** Order of the last use: the browser with the smallest one has been idle longest (room.ts sleeps it first). */
+  private usedAt = 0;
   /** set while the owner signs in (signin.ts): wake and use wait for `done` */
   private signIn: { done: Promise<void>; over: () => void } | null = null;
   constructor(readonly name: string) {}
 
-  view(): BrowserView { return { ...mustBrowser(this.name), state: this.state, agents: [...new Set(this.users.values())].sort(), sleepsAt: this.sleepsAt }; }
+  /** `kind` and `volume` of a leftover record stay out of the view: `signInAgain` says the record needs a sign-in on this computer (store.ts hasLeftover). */
+  view(): BrowserView { const { kind: _k, volume: _v, ...rec } = mustBrowser(this.name) as BrowserRecord & { kind?: unknown; volume?: unknown }; return { ...rec, ...(hasLeftover(mustBrowser(this.name)) ? { signInAgain: true as const } : {}), state: this.state, agents: [...new Set(this.users.values())].sort(), sleepsAt: this.sleepsAt }; }
   pid(): number | null { return this.run?.pid ?? null; }
   live(): boolean { return this.state !== "asleep"; }
   signingIn(): boolean { return !!this.signIn; }
   /** Awake with no agent and no sign-in: it may sleep now and lose nothing. */
   idleAwake(): boolean { return this.state === "awake" && !this.users.size && !this.signIn; }
+  /** It holds memory: running, starting with room, or a sign-in's Chrome. */
+  holdsMemory(): boolean { return this.live() && !this.admitting; }
+  agents(): string[] { return [...this.users.values(), ...(this.signIn ? ["a sign-in"] : [])]; }
+  lastUsed(): number { return this.usedAt; }
+  admitted(): void { this.admitting = false; }
 
   /** Start the browser if it sleeps; one start at a time. With no agent it sleeps again after the time. While the owner signs in, it
    *  waits until the sign-in has ended. */
@@ -57,14 +68,15 @@ class Holder {
   }
   private async up(): Promise<Cdp> {
     mustBrowser(this.name); ensureFolders(this.name);
-    this.state = "starting";
+    this.state = "starting"; this.admitting = true;
     let r: Launched;
-    try { r = await launcherOf(this.name).start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; throw e; }
-    if (!r.cdp) { await r.quit(); this.state = "asleep"; throw new BrowserError("the browser started with no control line", 502); }
-    this.run = r; this.state = "awake";
+    try { await admit(this.name); } catch (e) { this.admitting = false; this.state = "asleep"; throw e; }
+    try { r = await launcher.start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; roomChanged(); throw e; }
+    if (!r.cdp) { await r.quit(); this.state = "asleep"; roomChanged(); throw new BrowserError("the browser started with no control line", 502); }
+    this.run = r; this.state = "awake"; this.usedAt = ++useTick;
     void r.exited.then(() => { // ended by itself: a crash, or the user closed it
       if (this.run !== r) return;
-      this.run = null; this.state = "asleep"; this.users.clear(); this.idle();
+      this.run = null; this.state = "asleep"; this.users.clear(); this.idle(); roomChanged();
       logEvent("warn", "browser ended by itself", { name: this.name, pid: r.pid });
     });
     this.idle();
@@ -76,12 +88,12 @@ class Holder {
   /** An agent uses the browser until it releases the lease. `ended` (in the lease) tells job 2 when this run of the browser ends. */
   async use(agent: string): Promise<Lease> {
     const key = Symbol(agent);
-    this.users.set(key, agent); this.idle();
+    this.users.set(key, agent); this.usedAt = ++useTick; this.idle();
     let cdp: Cdp;
     try { cdp = await this.wake(); } catch (e) { this.users.delete(key); this.idle(); throw e; }
     this.users.set(key, agent); this.idle(); // a sign-in meanwhile ended the old run and its users
     const ended = this.run?.exited ?? Promise.resolve();
-    return { agent, cdp, ended, release: () => { if (this.users.delete(key)) this.idle(); } };
+    return { agent, cdp, ended, release: () => { if (this.users.delete(key)) { this.usedAt = ++useTick; this.idle(); roomChanged(); } } };
   }
 
   /** Quit now, by the process id. Agents that use it lose their line (job 2 closes their connections on `ended`). */
@@ -92,12 +104,12 @@ class Holder {
     if (!r) return this.stopping ?? undefined;
     return this.stopping ??= (async () => {
       this.state = "stopping"; this.run = null; this.users.clear();
-      try { await r.quit(); } finally { this.state = "asleep"; this.stopping = null; logEvent("info", "browser asleep", { name: this.name }); }
+      try { await r.quit(); } finally { this.state = "asleep"; this.stopping = null; logEvent("info", "browser asleep", { name: this.name }); roomChanged(); }
     })();
   }
 
-  /** The sign-in window (signin.ts): the browser quits, so each agent's lease ends, and a Chrome with no control line opens on the same
-   *  folder with `args` (its first page last). Until `signInOver`, the state is `sign-in` and wake and use wait. */
+  /** The sign-in page (signin.ts): the browser quits, so each agent's lease ends, and a Chrome opens on the same folder with `args`
+   *  (its first page last): a hidden page with a picture and input (nativeSignin.ts). Until `signInOver`, the state is `sign-in` and wake and use wait. */
   async openWindow(args: string[]): Promise<Launched> {
     if (this.signIn) throw new BrowserError(`a sign-in is open in ${this.name} already`, 409);
     let over = () => {}; const done = new Promise<void>((r) => { over = r; });
@@ -106,7 +118,13 @@ class Holder {
       await this.sleep();
       mustBrowser(this.name); ensureFolders(this.name);
       this.state = "sign-in";
-      return await launcherOf(this.name).start({ profile: profileDir(this.name), control: false, args, open: true });
+      // Native Chrome: the control pipe and a hidden page, the picture by screenshots (nativeSignin.ts). The one place that differs by method.
+      const run = await launcher.start({ profile: profileDir(this.name), control: true, args: [], window: true });
+      try { return await nativeSignIn(run, args.at(-1)!, process.platform === "darwin"); } catch (e) {
+        await run.quit().catch(() => {});
+        // A Chrome that refuses a call (CdpError) or ends at once is a plain Error: the owner gets the reason, not a 500.
+        throw e instanceof BrowserError ? e : new BrowserError(`Chrome did not open the sign-in page: ${(e as Error).message}`, 502);
+      }
     } catch (e) { this.signInOver(); throw e; }
   }
   /** The window has ended: the agents may wake the browser again. */
@@ -137,12 +155,16 @@ export function holderOf(name: string): Holder {
   if (!h) holders.set(name, (h = new Holder(name)));
   return h;
 }
-/** Room for another start: each awake browser of this kind with no agent and no sign-in sleeps now, except `keep`. Their names. */
-export async function sleepIdle(kind: string, keep: string): Promise<string[]> {
-  const idle = [...holders.values()].filter((h) => h.name !== keep && getBrowser(h.name)?.kind === kind && h.idleAwake());
-  await Promise.all(idle.map((h) => h.sleep()));
-  return idle.map((h) => h.name);
-}
+setPool({
+  awake: () => [...holders.values()].filter((h) => h.holdsMemory()).map((h) => h.name),
+  users: () => [...holders.values()].flatMap((h) => (h.holdsMemory() ? h.agents() : [])),
+  async sleepLongestIdle(keep) {
+    const h = [...holders.values()].filter((x) => x.name !== keep && x.idleAwake()).sort((a, b) => a.lastUsed() - b.lastUsed())[0];
+    if (!h) return null;
+    await h.sleep(); return h.name;
+  },
+  admitted: (name) => holders.get(name)?.admitted(),
+});
 /** The names of the browsers that run now. */
 export const liveBrowsers = (): string[] => [...holders.values()].filter((h) => h.live()).map((h) => h.name);
 /** Quit one browser and forget it: before its folder is removed. */

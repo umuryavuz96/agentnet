@@ -130,7 +130,7 @@ test("status line: an own config dir reports the usage windows, and the owner's 
 });
 
 test("readers: the agent's transcript is found in its own dir; an agent without an account uses ~/.claude", () => {
-  const dir = cfg.agentConfigDir("cfg-1"), slug = project.replace(/[^a-zA-Z0-9]/g, "-");
+  const dir = cfg.agentConfigDir("cfg-1"), slug = realpathSync(project).replace(/[^a-zA-Z0-9]/g, "-"); // the slug is made from the real folder (Claude Code's cwd), /var is /private/var here
   mkdirSync(join(dir, "projects", slug), { recursive: true }); writeFileSync(join(dir, "projects", slug, "s.jsonl"), "{}\n");
   expect(cfg.configDirOf("cfg-1")).toBe(dir);
   expect(feed.projectDir(project, "cfg-1")).toBe(join(dir, "projects", slug));

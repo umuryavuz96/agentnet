@@ -270,6 +270,33 @@ describe("sync-public.sh", () => {
     expect(git(s.remote, "show", "develop:VERSION")).toBe("1.0.2-dev");
   });
 
+  const lines = (first: string, a = "a", h = "h") => `${first}\n${a}\nb\nc\nd\ne\nf\ng\n${h}\n`;
+
+  test("a release made on develop that main ported with other changes in the same file passes", () => {
+    const s = setup();
+    commit(s.priv, "feat: first", { "notes.txt": lines("v1.0.0") });
+    expect(s.run(["--push", "--from", s.base]).code).toBe(0);
+    s.direct({ "notes.txt": lines("v1.0.1") });
+    commit(s.priv, "chore: port the release", { "notes.txt": lines("v1.0.1", "a", "h private") });
+    const r = s.run(["--push"]);
+    expect(r.out).not.toContain("FAILED");
+    expect(r.code).toBe(0);
+  });
+
+  test("a public-only change whose lines main's tip lacks still blocks, also when main has other edits in the file", () => {
+    const s = setup();
+    commit(s.priv, "feat: first", { "notes.txt": lines("v1.0.0") });
+    expect(s.run(["--push", "--from", s.base]).code).toBe(0);
+    s.direct({ "notes.txt": lines("v1.0.0", "a public") });
+    commit(s.priv, "feat: other edit", { "notes.txt": lines("v1.0.0", "a", "h private") });
+    const refs = s.refs();
+    const r = s.run(["--push"]);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("sync: FAILED at public changes");
+    expect(r.out).toContain("notes.txt");
+    expect(s.refs()).toBe(refs);
+  });
+
   test("a public-only deletion blocks while main still has the file, and passes once main drops it", () => {
     const s = setup();
     s.direct({}, ["a.txt"]);

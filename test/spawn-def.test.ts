@@ -35,7 +35,7 @@ const repoAt = (name: string) => cfg.realPath(join(agentHome(name), "repo")); //
 const lib = (...f: string[]) => join(t, "agents", "library", ...f);
 /** The setup of a type, its fields written as YAML. */
 const def = (name: string, fields = "") => put(join(t, "agents", "types", name, "setup.json"), Bun.YAML.parse(fields) ?? {});
-const base = (more: object = {}) => put(join(t, "agents", "base", "setup.json"), { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "$LIBRARY/hooks/guard.py" }] }] }, ...more });
+const base = (more: object = {}) => put(join(t, "agents", "base", "setup.json"), { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "$LIBRARY/hooks/guard.py" }] }] }, default: false, ...more }); // the shipped base is the default: these tests start from the owner who turned it off
 const brain = (name: string) => put(join(t, "brains", `${name}.md`), `---\nname: ${name}\nversion: 1\ndescription: x\nskills: []\n---\nYou are ${name}.\n`);
 beforeEach(() => {
   useDatabase(new Database(":memory:")); store._reset(); hold._reset(); sleep._reset();
@@ -217,7 +217,7 @@ describe("the type of the agent decides, without a flag, once the owner says so"
   test("on: the setup of its type, and none of the owner's by accident", async () => {
     types(true); const s = await boot("be-1", "--brain", "backend"), d = cfg.ownConfigDir("be-1"); isolated(s, d, [TOKEN]); expect(s.cwd).toBe(repoAt("be-1")); expect(readdirSync(join(d, "skills"))).toEqual(["tdd"]);
     expect(JSON.parse(row("be-1")!.env_def).def).toBe(join(t, "agents", "types", "backend", "setup.json")); expect(readFileSync(s.after("--append-system-prompt-file"), "utf8")).toStartWith("# Brain: backend v1");
-    const no = await spawn("w-1", "--print-boot", "--brain", "writer"); expect(no.code).toBe(1); expect(no.err).toContain("no setup for the type writer"); expect(row("w-1")).toBeNull();
+    const no = await spawn("w-1", "--print-boot", "--brain", "writer"); expect(no.code).toBe(0); expect(JSON.parse(row("w-1")!.env_def).def).toBe(join(t, "agents", "types", "writer", "setup.json")); // a type with no file is an empty identity (G1087)
     put(join(t, "agents", "base", "setup.json"), "{"); const broken = await spawn("be-3", "--print-boot", "--brain", "backend"); expect(broken.code).toBe(1); expect(broken.err).toContain("base/setup.json"); types(true); // never by accident with the owner's
     const kept = await boot("be-2", "--brain", "backend", "--shared", "why"); expect(kept.env.CLAUDE_CONFIG_DIR).toBeUndefined();
   }, 30_000);
@@ -273,7 +273,7 @@ describe("without --def", () => {
     await boot("back-1", "--def", def("builder")); rt.retireAgent(rt.byName("back-1")!, "despawn", Date.now(), () => {});
     const s = await boot("back-1"); expect(s.env.CLAUDE_CONFIG_DIR).toBeUndefined(); expect(cfg.configDirOf("back-1")).toBe(join(t, ".claude"));
   }, 30_000);
-  test("no star stands for every server", () => { for (const f of ["scripts/spawn-agent.sh", "src/net/claude-trust.ts"]) expect(readFileSync(join(REPO, f), "utf8")).not.toMatch(/MCP='\*'|has\("\*"\)/); });
+  test("no star stands for every server", () => { for (const f of ["scripts/spawn-agent.sh", "src/runtime/claude-trust.ts"]) expect(readFileSync(join(REPO, f), "utf8")).not.toMatch(/MCP='\*'|has\("\*"\)/); });
 });
 
 describe("a standing agent from its file (agents/<name>/setup.json)", () => {

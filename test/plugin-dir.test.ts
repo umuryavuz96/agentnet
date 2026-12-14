@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { outOfBundle, ownFolder, pluginDir } from "../src/core/pluginDir";
+import { outOfBundle, ownFolder, pluginDir } from "../src/runtime/pluginDir";
 import { directorCommand } from "../src/net/director";
 import { freshArgv } from "../src/runtime/claudeStart";
 

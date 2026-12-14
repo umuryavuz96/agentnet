@@ -7,11 +7,12 @@ import { agentByToken } from "../routes";
 import { logEvent } from "../../core/logger";
 import { OutsideHomeError } from "../../core/paths";
 import { topicKind } from "../topics";
-import { boxStatus, ensureBoxImage, mustBox, removeBoxVolume } from "./box";
+import { room } from "./room";
 import { forgetBrowser, holderOf } from "./holder";
-import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, signInOf, signInScreen, signOutService } from "./signin";
+import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, resignIn, signInOf, signInScreen, signOutService } from "./signin";
 import { addBrowser, getBrowser, listBrowsers, mustBrowser, onBrowser, removeBrowser } from "./store";
 import { BrowserError } from "./types";
+import { dropBrowserFromSetups } from "./who";
 import { gateControl, onTab, ownerEvents, pictureResponse, tabOf, tabsOf } from "./watch";
 
 const TITLE = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable" } as const;
@@ -35,18 +36,14 @@ export function browserRoutes(api: Hono<Env>) {
     try { return await run(c); } catch (e) {
       if (e instanceof BrowserError) return problem(c, e.status, TITLE[e.status], e.message);
       if (e instanceof OutsideHomeError) return problem(c, 422, TITLE[422], "this browser's folder is outside agentnet's folder");
-      logEvent("warn", "browser request failed", { error: (e as Error).name });
-      return problem(c, 500, "Internal Server Error", "the browser request failed");
+      logEvent("warn", "browser request failed", { error: (e as Error).name, message: (e as Error).message });
+      logEvent("debug", "browser request failed: stack", { stack: (e as Error).stack });
+      return problem(c, 500, "Internal Server Error", "the browser request failed: the reason is in the agentnet log");
     }
   };
   const view = (name: string) => holderOf(name).view();
-  api.get("/browsers", rootOnly, async (c) => c.json({ browsers: listBrowsers().map((b) => view(b.name)), box: await boxStatus() }));
-  /** A box needs the container service; its image is made at once in the background, so the first sign-in waits less. */
-  const boxFirst = async (b: Record<string, unknown>, name: unknown) => {
-    if (b.kind !== "box" || (typeof name === "string" && getBrowser(name))) return;
-    await mustBox(); void ensureBoxImage().catch((e) => logEvent("warn", "browser box image not made", { error: (e as Error).name }));
-  };
-  api.post("/browsers", rootOnly, guarded(async (c) => { const b = await body(c); await boxFirst(b, b.name); return c.json({ browser: view(addBrowser(b).name) }, 201); }));
+  api.get("/browsers", rootOnly, async (c) => c.json({ browsers: listBrowsers().map((b) => view(b.name)), room: room() }));
+  api.post("/browsers", rootOnly, guarded(async (c) => { return c.json({ browser: view(addBrowser(await body(c)).name) }, 201); }));
   api.post("/browsers/:name/wake", rootOnly, guarded(async (c) => {
     const name = c.req.param("name")!;
     if (holderOf(name).signingIn()) throw new BrowserError(`the owner signs in to ${name} now: it wakes when the sign-in ends`, 409);
@@ -55,8 +52,8 @@ export function browserRoutes(api: Hono<Env>) {
   api.post("/browsers/:name/sleep", rootOnly, guarded(async (c) => { const name = c.req.param("name")!; await holderOf(name).sleep(); return c.json({ browser: view(name) }); }));
   api.delete("/browsers/:name", rootOnly, guarded(async (c) => {
     const name = c.req.param("name")!;
-    if (getBrowser(name)) { await endSignIns(name); await forgetBrowser(name); await removeBoxVolume(name); } // the window and the browser end before the folder goes
-    removeBrowser(name); gateControl()?.forget(name);
+    if (getBrowser(name)) { await endSignIns(name); await forgetBrowser(name); } // the window and the browser end before the folder goes
+    removeBrowser(name); dropBrowserFromSetups(name); gateControl()?.forget(name);
     return c.json({ removed: name });
   }));
   // One service out of a shared browser: its cookies go, the other services stay (signin.ts signOutService).
@@ -64,9 +61,11 @@ export function browserRoutes(api: Hono<Env>) {
     const name = c.req.param("name")!; await signOutService(name, c.req.param("service")!); return c.json({ browser: view(name) });
   }));
   // The sign-in window (signin.ts): start, its state, Done and Cancel.
-  api.post("/browsers/:name/sign-in", rootOnly, guarded(async (c) => { const b = await body(c); await boxFirst(b, c.req.param("name")); return c.json({ signIn: await openSignIn(c.req.param("name")!, b) }, 202); }));
-  // The box's screen during a sign-in (box.ts): its picture and the owner's input, the owner only. What the owner types goes to the box only.
-  const screen = (c: Context<Env>) => { const name = c.req.param("name")!; mustBrowser(name); const s = signInScreen(name); if (!s) throw new BrowserError("no sign-in in a box is open in this browser", 409); return s; };
+  api.post("/browsers/:name/sign-in", rootOnly, guarded(async (c) => { return c.json({ signIn: await openSignIn(c.req.param("name")!, await body(c)) }, 202); }));
+  // Sign in again on this computer (signin.ts resignIn): a leftover record of the removed box moves to a native profile. Picture, input, Done and Cancel are the sign-in routes above.
+  api.post("/browsers/:name/resignin", rootOnly, guarded(async (c) => { const r = await resignIn(c.req.param("name")!, await body(c)); return c.json(r.converted ? { browser: view(r.browser.name) } : { signIn: r.signIn }, r.converted ? 200 : 202); }));
+  // The sign-in page's picture and the owner's input (nativeSignin.ts), the owner only. What the owner types goes to that page only.
+  const screen = (c: Context<Env>) => { const name = c.req.param("name")!; mustBrowser(name); const s = signInScreen(name); if (!s) throw new BrowserError("no sign-in is open in this browser", 409); return s; };
   api.get("/browsers/:name/sign-in/picture", ownerOnly, guarded(async (c) => pictureResponse(screen(c), c.req.raw.signal)));
   api.post("/browsers/:name/sign-in/input", ownerOnly, guarded(async (c) => {
     const s = screen(c), events = ownerEvents(await body(c));

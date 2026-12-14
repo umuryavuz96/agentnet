@@ -20,7 +20,7 @@ const op = await import("./ownerPlugin");
 const lv = await import("./liveness");
 const { sent } = await import("./feed");
 const { projectDir } = await import("../runtime/claude");
-const { JobFeed, LOOK_WAIT_MS } = await import("./jobtail");
+const { JobFeed, LOOK_WAIT_MS } = await import("../runtime/jobtail");
 
 const calls: string[][] = [], sessions = new Set<string>(["agentnet-oc-1"]);
 const tmux: import("./windows").Tmux = { run: (a) => {

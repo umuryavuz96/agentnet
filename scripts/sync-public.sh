@@ -3,7 +3,8 @@
 #   scripts/sync-public.sh [--push] [--skip-tests] [--from <sha>]
 # 1. start after <last>: --from, else the newest "Private-Commit:" trailer on origin/develop of the public clone
 #    ($AGENTNET_PUBLIC_DIR, default ~/projects/agentnet-public; cloned once) that main contains
-# 2. block when a commit made on the public develop itself is not in main (the copy would revert it)
+# 2. block when a commit made on the public develop itself is not in main (the copy would revert it); a change is in main
+#    when main's history has its blob, or main's tip holds it (its patch reverses cleanly)
 # 3. for each commit of <last>..main: copy its tree, minus scripts/release-exclude.txt, deletions included; no public change,
 #    no public commit. gitleaks and the private-name grep (scripts/release-private.txt: git-ignored, one regex per line) run on
 #    each tree and subject. Subject as in private, trailer "Private-Commit: <sha>", author as the public repo's last (noreply)
@@ -23,7 +24,7 @@ while [ $# -gt 0 ]; do
     --push) PUSH=1 ;;
     --skip-tests) TESTS=0 ;;
     --from) [ $# -gt 1 ] || die "arguments: --from needs a sha"; FROM=$2; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) die "arguments: unknown $1" ;;
   esac
   shift
@@ -105,7 +106,9 @@ if [ "$PUSH" = 1 ] && git -C "$PUB" for-each-ref --no-merged "$BASE" --format='%
 fi
 
 step "public changes"
-# a commit made on develop itself (a release, an outside pull request) must be in main, or the copy would revert it
+# a commit made on develop itself (a release, an outside pull request) must be in main, or the copy would revert it;
+# a change is in main when main's history has its blob, or main's tip holds it (its patch reverses cleanly)
+MAINIDX=""
 ANCHOR=$(git -C "$PUB" log --topo-order --no-merges -1 --format=%H --grep='^Private-Commit: ' "$BASE")
 [ -n "$ANCHOR" ] || ANCHOR=$(git -C "$PUB" log --topo-order --no-merges -1 --format=%H --grep='^sync: ' "$BASE")
 MISSING=""
@@ -117,6 +120,9 @@ for c in $(git -C "$PUB" rev-list --no-merges "$BASE" ${ANCHOR:+"^$ANCHOR"}); do
       git -C "$PRIV" cat-file -e "main:$path" 2> /dev/null || continue
     else
       [ -z "$(git -C "$PRIV" log -1 --format=%h --full-history -m --find-object="$blob" main -- "$path" 2> /dev/null)" ] || continue
+      if [ -z "$MAINIDX" ]; then MAINIDX=$TMP/main.idx; GIT_INDEX_FILE=$MAINIDX git -C "$PRIV" read-tree main; fi
+      git -C "$PUB" diff-tree -p --binary --root --no-renames --no-commit-id "$c" -- "$path" > "$TMP/change.patch"
+      ! GIT_INDEX_FILE=$MAINIDX git -C "$PRIV" apply --cached --check --reverse "$TMP/change.patch" 2> /dev/null || continue
     fi
     MISSING="$MISSING $path"
   done < <(git -C "$PUB" -c core.quotePath=false diff-tree -r --root --no-renames --no-commit-id --no-abbrev "$c")
@@ -215,7 +221,7 @@ if [ "$TESTS" = 1 ]; then
   # RADIUS_AUDIT_URL is unreachable on purpose, as in CI: that audit measures a running app, not this tree
   (cd "$PUBW" && bun install --frozen-lockfile > /dev/null) || die "checks: bun install"
   (cd "$PUBW" && bun run typecheck > /dev/null) || die "checks: typecheck"
-  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 RADIUS_AUDIT_URL=http://127.0.0.1:1 BOX_TESTS=0 bun test --timeout 60000 > "$TMP/test.log" 2>&1) || { grep -a -B 25 -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
+  (cd "$PUBW" && env -u AGENTNET_HOME AGENTNET_SWEEP=0 RADIUS_AUDIT_URL=http://127.0.0.1:1 bun test --timeout 60000 > "$TMP/test.log" 2>&1) || { grep -a -B 25 -E '^\(fail\)' "$TMP/test.log" | cut -c1-200 >&2; tail -5 "$TMP/test.log" >&2; die "checks: bun test (failing tests above)"; }
   tail -5 "$TMP/test.log"
   (cd "$PUBW" && bun run web:check > /dev/null) || die "checks: web:check"
   echo "typecheck, bun test, web:check pass"

@@ -10,7 +10,7 @@ import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
 import type { Caps, Command, Handle, HistoryItem, ModelInfo, Runtime, StartResult, Tok, Usage } from "./types";
 
 export const API_KIND = "api";
-const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false };
+const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false, process: false };
 
 /** The one config entry: `api` in <AGENTNET_HOME>/config/runtimes.json (AGENTNET_RUNTIMES_FILE wins). */
 export interface ApiModel extends ModelInfo { id: string; window?: number }

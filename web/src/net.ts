@@ -6,6 +6,7 @@ import { frames, helloed, onNewFrame, registerFrame } from "./frames";
 import { reactive, computed, watch } from "vue";
 import { api, url } from "./ui/api";
 import { keepAddress } from "./afterLogin";
+import { checkBuild } from "./ui/newBuild";
 import { setCatalog } from "./next/agents/catalog";
 import { directorState } from "./director";
 
@@ -65,6 +66,10 @@ export interface AgentRow {
   goal?: string | null;
   /** Asleep since (server sleep.ts): the agent is live, no process runs, a message wakes it in the same conversation. */
   asleepAt?: number | null;
+  /** A fresh restart in progress (src/net/agentFresh.ts): its phase and when the run began. */
+  fresh?: { state: "asking" | "stopping" | "rotating" | "starting"; since: number } | null;
+  /** When the server finishes this agent after its done report (src/net/finish.ts), ms. Absent: no wait. */
+  finishAt?: number | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
   /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
   plugin?: string | null; pluginStale?: boolean; /** How it gets the new plugin (src/net/pluginStale.ts). */ pluginMove?: "reload" | "restart" | "director" | "terminal";
@@ -173,6 +178,7 @@ function apply(f: Frame) {
     directorState.hello = String(d.director ?? ""); directorState.agents = net.agents;
     net.checks = {}; for (const k of (d.checks ?? []) as Check[]) putCheck(k);
     helloed();
+    checkBuild(d.build); // a page opened before the last build loads the new one
     return;
   }
   if (f.event === "ping") return;

@@ -20,7 +20,7 @@ import { getLaunch, saveLaunch } from "./launchRecord";
 import { setLinkCapable } from "./linkCards";
 import { setMcpCapable } from "./mcpControl";
 import { ownsRow, ownsSession } from "./owns";
-import { runtimeFor, runtimeOfName } from "../runtime";
+import { runsNoProcess, runtimeFor, runtimeOfName } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { homeSession } from "./paneOf";
 import { guardProtected, stays } from "./roles";
@@ -80,19 +80,22 @@ function hasMail(id: string, name: string): boolean {
 }
 
 /** Stop the agent's process and keep its conversation. The caller has checked neverSleeps. */
-export function sleepAgent(name: string, d: Partial<AgentDeps> = {}): Promise<{ ok: true } | Refusal> {
+export function sleepAgent(name: string, d: Partial<AgentDeps> = {}, o: { /** it starts fresh next: no conversation to keep */ fresh?: boolean } = {}): Promise<{ ok: true } | Refusal> {
   const use: AgentDeps = { ...deps, ...d };
+  const row = NAME_RE.test(name) ? byName(name) : null;
+  if (row && get(row.id)?.life === "live" && runsNoProcess(row.id)) return track(sleepLoop(name));
   return track((async () => {
-    const t = resumable(name, use);
+    const t = resumable(name, use, !o.fresh);
     if (!t.ok) return t;
     const { id, pid, session, conversation, launch } = t;
     holdAgent(id, pid);
+    if (o.fresh) want(id, "stopped"); // nothing wakes it in the old conversation: the fresh start sets running again
     try {
       const was = getLaunch(id); // the record keeps the allowlisted environment only (launchRecord.ts)
       saveLaunch({ agent_id: id, argv: launch.argv, cwd: launch.cwd, env: launch.env, files: was?.files, first_prompt: was?.first_prompt, session_id: conversation, tmux_session: session });
       if (launch.env.PATH) savePath(id, launch.env.PATH);
       launches.set(id, launch);
-      if (!(await runtimeFor(id).stop({ agent: name, session, pid, conversation, project: launch.cwd }, use))) return no("failed", "The process did not stop.");
+      if (!(await runtimeFor(id).stop({ agent: name, session, pid, conversation, project: launch.cwd }, use))) { if (o.fresh) want(id, "running"); return no("failed", "The process did not stop."); }
       if (get(id)?.life !== "live") return no("not-found", "The agent was closed while it stopped.");
       asleep(name, id, use.now());
       logEvent("info", "agentnet: agent asleep", { agent: name, session, pid, conversation });
@@ -102,6 +105,25 @@ export function sleepAgent(name: string, d: Partial<AgentDeps> = {}): Promise<{ 
       if (get(id)?.asleepAt) queueMicrotask(() => wakeIfMail(id)); // mail that landed while it stopped
     }
   })());
+}
+
+/** An agent whose runtime runs no process: stop its loop through the runtime. The history stays in agent_events, so a wake replays it. */
+async function sleepLoop(name: string): Promise<{ ok: true } | Refusal> {
+  const a = byName(name), s = a ? get(a.id) : null;
+  if (!a || !s || s.life !== "live") return no("not-found", "No live agent by that name.");
+  if (!ownsRow(a.id)) return no("foreign", `${name} was started by another agentnet home. Nothing was touched.`);
+  if (isHeld(a.id)) return no("busy", `${name} is restarting already.`);
+  holdAgent(a.id, 0);
+  try {
+    if (!(await runtimeFor(a.id).stop({ agent: name, session: "", pid: null, conversation: s.session, project: s.project }))) return no("not-running", `${name} has no running loop.`);
+    if (get(a.id)?.life !== "live") return no("not-found", "The agent was closed while it stopped.");
+    asleep(name, a.id, deps.now());
+    logEvent("info", "agentnet: agent asleep", { agent: name });
+    return { ok: true as const };
+  } finally {
+    releaseHold(a.id);
+    if (get(a.id)?.asleepAt) queueMicrotask(() => wakeIfMail(a.id)); // mail that landed while it stopped
+  }
 }
 
 /** Its process is gone and the agent stays. */
@@ -137,12 +159,23 @@ function fromRecord(id: string, account: string | null): Launch | null {
 export function wakeAgent(name: string, prompt = WAKE_PROMPT): string | null {
   const a = byName(name), s = a ? get(a.id) : null;
   if (!a?.token_file || !s?.asleepAt || s.life !== "live" || isHeld(a.id) || !inHome(a.token_file) || desiredOf(a.id) === "stopped") return null;
+  if (runsNoProcess(a.id)) { void wakeLoop(a, s); return ""; }
   const how = startOf(a);
   if (!how || (!s.session && !stays(a))) { logEvent("error", "agentnet: no record to wake from", { agent: name }); return null; }
   const saved = !!s.session && (!stays(a) || deps.transcript(how.launch.env, how.launch.cwd, s.session));
   if (!saved) tellBoss(a, `${name} lost its conversation (${s.session ?? "none"}: no file), so it starts with a new conversation`);
   void begin(a, s, how, saved ? s.session : null, prompt, "sleep");
   return how.session;
+}
+/** Start the loop of an agent that runs no process again. It reads its own history; the mail that woke it arrives by its poll. */
+function wakeLoop(a: AgentRow, s: Snapshot): Promise<unknown> {
+  holdAgent(a.id, 0);
+  emit({ agent: a.id, type: "AgentWoke", data: {}, source: "service", ts: deps.now() }); flush();
+  logEvent("info", "agentnet: agent waking", { agent: a.name });
+  const fail = (detail: string) => { emit({ agent: a.id, type: "AgentSlept", data: {}, source: "service", ts: deps.now() }); flush(); logEvent("error", "agentnet: agent wake failed", { agent: a.name, detail }); };
+  return track(runtimeFor(a.id).start({ id: a.id, name: a.name, session: "", tokenFile: a.token_file!, conversation: s.session, model: s.model, launch: { argv: [], env: {}, cwd: s.project ?? "" }, by: "sleep" })
+    .then((r) => { if (r.state === "failed") fail(r.detail); }, (e) => fail((e as Error).message))
+    .finally(() => releaseHold(a.id)));
 }
 /** How to start an agent that does not run, or null: nobody kept it. */
 function startOf(a: AgentRow): { launch: Launch; session: string } | null {
@@ -183,13 +216,16 @@ export async function startAgent(name: string, o: { fresh?: boolean; force?: boo
   if (o.fresh && !o.noRotate) { const f = await import("./agentFresh"); if (f.freshConfig().rotate && (await import("./agentHome")).rotatable(name)) { const r = await f.freshRestart(name, o.by ?? "start", o); return r.ok ? { ok: true, session: getLaunch(byName(name)?.id ?? "")?.tmux_session ?? "", done: r.done as Promise<Restarted> } : r; } }
   const a = NAME_RE.test(name) ? byName(name) : null; let s = a ? get(a.id) : null;
   if (!a || !s) return no("not-found", "No agent by that name.");
-  if (a.director) return no("director", "The director has its own restart (Restart fresh).");
   if (isHeld(a.id)) return no("busy", `${name} is starting already.`);
   if (!a.token_file || !ownsRow(a.id)) return no("foreign", `${name} was started by another agentnet home. Nothing was touched.`);
   const runs = s.life !== "gone" && s.life !== "failed" && !s.asleepAt;
   if (runs && !o.fresh) return no("running", `${name} runs already.`);
   if (runs && s.turn && !o.force) return no("working", inTurn(name));
   if (runs) { const r = await sleepAgent(name); if (!r.ok && r.code !== "not-running") return r; s = get(a.id)!; }
+  if (runsNoProcess(a.id)) { // no launch record, no terminal: the loop starts again from its own history
+    want(a.id, "running"); resumes.delete(a.id); told.delete(a.id);
+    return { ok: true, session: "", done: wakeLoop(a, o.fresh ? { ...s, session: null } : s).then((): Restarted => (get(a.id)?.asleepAt ? { state: "failed", detail: "the loop did not start" } : { state: "done" })) };
+  }
   const was = startOf(a), conversation = o.fresh ? null : s.session, how = was && o.cwd ? { ...was, launch: { ...was.launch, cwd: o.cwd } } : was; // a rotated agent starts in its new current folder
   if (!how) return no("failed", `agentnet kept no record of how ${name} was started. Spawn it again.`);
   if (!o.fresh && (!conversation || !deps.transcript(how.launch.env, how.launch.cwd, conversation))) return no("no-conversation", `${name} has no saved conversation to go on with. Start it with --fresh for a new one.`);

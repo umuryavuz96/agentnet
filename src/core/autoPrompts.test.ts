@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AUTO_PROMPTS, autoKind, autoPrompt, type AutoKind } from "./autoPrompts";
 import { RESUME_PROMPT, WAKE_PROMPT } from "../net/agentRestart";
-import { handoffPrompt } from "../net/rootRestart";
+import { freshPrompt as handoffPrompt } from "../net/agentFresh";
 import { SCAN_PROMPT } from "../net/director";
 
 describe("automatic prompts", () => {
   test("every source builds its text with the mark", () => {
     expect(autoKind(RESUME_PROMPT)?.kind).toBe("restart");
     expect(autoKind(WAKE_PROMPT)?.kind).toBe("wake");
-    expect(autoKind(handoffPrompt("/h/a.md"))?.kind).toBe("handoff");
+    expect(autoKind(handoffPrompt("/h"))?.kind).toBe("handoff-agent");
     expect(autoKind(SCAN_PROMPT)?.kind).toBe("scan");
     for (const k of Object.keys(AUTO_PROMPTS) as AutoKind[]) expect(autoKind(autoPrompt(k, "x"))?.kind).toBe(k);
   });

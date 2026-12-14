@@ -106,12 +106,11 @@ if (mode === "guards") {
   let clock = Date.now(), forced = 0;
   const now = () => (clock += 5_000), sleep = async () => {};
   const { restartAgent, reloadPlugins } = await import("../../src/net/agentRestart");
-  const { restartRoot } = await import("../../src/net/rootRestart");
   const agent = { tmux: fake, ppid: () => null, alive: () => true, proc: () => ({ argv: ["claude"], env: {} }), cwd: () => ROOT, transcript: () => true, force: () => { forced++; }, sleep, now };
   const reload = await reloadPlugins(NAME, agent);
   const restart = restartAgent(NAME, "test", agent);
   if (restart.ok) await restart.done;
-  const director = restartRoot("test", { tmux: { run: (a) => (a[0] === "list-panes" ? { code: 0, out: `agentnet-root ${SLEEP}\n` } : fake.run(a)) }, pid: () => SLEEP, ppid: () => null, alive: () => true, proc: () => ({ argv: ["claude"], env: {} }), cwd: () => ROOT, ask: () => false, sleep, now, force: () => { forced++; }, launcher: () => null });
+  const director = restartAgent("root", "test", agent); // the director restarts through the same routine as every agent
   if (director.ok) await director.done;
 
   const { moveDirector, resetDirector } = await import("../../src/net/director");

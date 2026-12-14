@@ -11,10 +11,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { HOST, PORT } from "../core/config";
-import { DEFAULT_ACCOUNT } from "./accounts";
+import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { DefError } from "./agentHome";
 import { packOf } from "../packs/load";
-import { browserService, CONNECTION_NAME, getConnection } from "./connections/store";
+import { browserService, CONNECTION_NAME, getConnection, linkedConnections } from "./connections/store";
 import { getBrowser } from "./browser/store";
 import { brainNames } from "./brains";
 import { EFFORTS, MODELS } from "./routing";
@@ -35,6 +35,17 @@ const uniq = (l: string[]) => [...new Set(l)];
 
 export const agentsDir = () => process.env.AGENTNET_AGENTS_DIR ?? join(homedir(), ".agents");
 export const baseFile = () => join(agentsDir(), "base", "setup.json");
+/** The base that ships with agentnet (config/setup/base.json): what every agent gets when the user wrote nothing. */
+const shippedBase = (): Json => readJson(join(import.meta.dir, "..", "..", "config", "setup", "base.json")) ?? {};
+/** The user's base/setup.json is there but no JSON object: its hooks and rights would be lost without a word. */
+export const baseBroken = (): boolean => existsSync(baseFile()) && !readJson(baseFile());
+/** The base of every agent: the shipped file, then the user's base/setup.json on top. A key of the user wins; `permissions.deny` is the union.
+ *  `user`: the user's part to use in place of the file (a change that is not written yet). */
+export function baseSetup(user: Json | null = readJson(baseFile())): Json {
+  const ship = shippedBase(), mine = user ?? {}, deny = uniq([...strings(obj(ship.permissions).deny), ...strings(obj(mine.permissions).deny)]);
+  const permissions = { ...obj(ship.permissions), ...obj(mine.permissions), ...(deny.length ? { deny } : {}) };
+  return { ...ship, ...mine, ...(Object.keys(permissions).length ? { permissions } : {}) };
+}
 export const typeDir = (type: string) => join(agentsDir(), "types", type);
 /** The folder of the standing agents' files: agents/<name>/setup.json (standing.ts). */
 export const standingDir = () => join(agentsDir(), "agents");
@@ -44,6 +55,7 @@ export function startFields(file: string): { model?: string; effort?: string; co
   if (!isAgentFile(file)) return null; const j = readJson(file) ?? {}, s = (k: string) => (typeof j[k] === "string" ? { [k]: j[k] as string } : {});
   return { ...s("model"), ...s("effort"), ...s("boss"), ...(Number.isInteger(j.context_window) ? { context_window: j.context_window as number } : {}) };
 }
+const isTypeFile = (file: string) => basename(file) === "setup.json" && dirname(dirname(file)) === join(agentsDir(), "types") && plain(basename(dirname(file)));
 /** An identity is a type with a setup or a brain (brains.ts). */
 export const identityExists = (id: string) => plain(id) && (existsSync(join(typeDir(id), "setup.json")) || brainNames().includes(id));
 const library = () => join(agentsDir(), "library");
@@ -102,7 +114,7 @@ export const AGENT_FIELDS: typeof FIELDS = {
 };
 export const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, skills: FIELDS.skills!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean", builtin_toolsets: (x) => typeof x === "boolean" || (Array.isArray(x) && x.every((v) => typeof v === "string")), proof: (x) => isProof(x) };
 /** The skills that the base gives every agent. */
-export const baseSkills = () => strings(readJson(baseFile())?.skills);
+export const baseSkills = () => strings(baseSetup().skills);
 const badFields = (j: Json, fields: typeof FIELDS) => Object.keys(j).filter((k) => !fields[k]?.(j[k]));
 /** Fields that can say where their value is bad and why: the path from the field ("events[0].where.foo") and one reason. The page maps a
  *  field by its first word, so a path starts with the field's name. */
@@ -112,7 +124,7 @@ export const badText = (k: string, v: unknown, fields: typeof FIELDS) => { const
 /** The setup in `file` (types/<type>/setup.json, or a standing agent's agents/<name>/setup.json merged with its identity).
  *  Throws a DefError that names every bad field. `raw`: the text to read in place of the file's (a change that is not written yet). */
 export function readDef(file: string, raw?: string): Def {
-  if (raw === undefined) try { raw = readFileSync(file, "utf8"); } catch { throw new DefError(`cannot read the setup ${file}`); }
+  if (raw === undefined) try { raw = readFileSync(file, "utf8"); } catch { if (isTypeFile(file)) return emptyIdentity(basename(dirname(file))); throw new DefError(`cannot read the setup ${file}`); }
   let fm: Json; try { const j: unknown = JSON.parse(raw); if (!isObj(j)) throw new Error("not an object"); fm = j; } catch (e) { throw new DefError(`the setup ${file}: ${(e as Error).message}`); }
   const agent = isAgentFile(file), fields = agent ? AGENT_FIELDS : FIELDS, bad = badFields(fm, fields), name = basename(dirname(file));
   if (basename(file) !== "setup.json" || !plain(name)) throw new DefError(`${file} is no setup: it is the file setup.json in a folder with the name of the type`);
@@ -194,12 +206,13 @@ export function browserText(def: Pick<Def, "browser">): string {
 }
 
 
-/** The setup of a type, once the owner makes this the default with `"default": true` in base/setup.json. Null: the start is as before. */
-export function defaultDef(type: string | null | undefined): string | null {
-  const base = readJson(baseFile()); if (!base && existsSync(baseFile())) throw new DefError(`${baseFile()} is no JSON object`); // it may say that this is the default
-  if (base?.default !== true) return null;
-  const f = join(typeDir(type ?? ""), "setup.json"); if (!type || !existsSync(f)) throw new DefError(`no setup for the type ${type ?? "(none)"} (${f}): write one, or say why it keeps the shared setup (--shared)`);
-  return f;
+/** The setup of a type, once the base says `"default": true` (the shipped base does). A type with no file gets an empty identity (readDef). Null: the start is as before. Also null while the spawn's account has no secret: the shared path then uses the owner's own sign-in. */
+export function defaultDef(type: string | null | undefined, account: string = DEFAULT_ACCOUNT): string | null {
+  if (baseBroken()) throw new DefError(`${baseFile()} is no JSON object`); // it may say that this is the default
+  if (baseSetup().default !== true || !accountFile(account)) return null;
+  const t = type || "misc"; // no type: the folder type `misc` (agentHome.ts), an empty identity
+  if (!plain(t)) throw new DefError(`no setup for the type ${t}: it is no name`);
+  return join(typeDir(t), "setup.json");
 }
 /** What a start passes on without being asked. */
 export const BASIC_ENV = ["HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "PATH", "SSH_AUTH_SOCK"];
@@ -241,10 +254,13 @@ export function namesIn(j: { hooks?: unknown; permissions?: unknown; plugins?: u
 }
 /** What the base, the type and the job name, one row for each. */
 export function namedBy(def: Def, add: { skills?: string[]; servers?: string[] }, project: string): Named[] {
-  const b = readJson(baseFile()) ?? {}, common = join(dirname(baseFile()), "rules.md"), part = (j: Json, set: Json) => ({ hooks: here(obj(j.hooks)), permissions: j.permissions, plugins: set.enabledPlugins, memory: set.autoMemoryDirectory });
+  const b = baseSetup(), common = join(dirname(baseFile()), "rules.md"), part = (j: Json, set: Json) => ({ hooks: here(obj(j.hooks)), permissions: j.permissions, plugins: set.enabledPlugins, memory: set.autoMemoryDirectory });
   const type = namesIn({ ...part(def as unknown as Json, def.settings), hooks: ownHooks(def, packOf(def.file)), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections), ...uniq(namedIn(def).map((x) => browserServer(x.browser)))], skills: def.skills, rules: ruleFilesOf(def) }, "type", project);
   return [...namesIn({ ...part(b, obj(b.settings)), ...(def.settings.enabledPlugins ? { plugins: {} } : {}), ...(def.settings.autoMemoryDirectory ? { memory: null } : {}), rules: def.common ? [common] : [], skills: strings(b.skills) }, "base", project), ...type, ...namesIn(add, "job", project)];
 }
+
+/** `def` with the built-in connections that name agent `agent` (connections/store.ts): a link is on the connection, not in the setup. */
+export const withLinks = (def: Def, agent: string): Def => ({ ...def, connections: { ...def.connections, ...linkedConnections(agent) } });
 
 /** How an agent reaches connection `name`: an MCP server at agentnet's address, with the agent's own token. No secret. */
 export const connectionEntry = (name: string) => ({
@@ -254,7 +270,7 @@ export const connectionEntry = (name: string) => ({
 
 /** Find everything `def` names, plus what the base gives. Reads only. */
 export function resolveDef(def: Def, o: Where): Resolved {
-  const all = o.base ?? readJson(baseFile()), missing = all ? badFields(all, BASE_FIELDS).map((k) => `field ${k} of ${baseFile()} (bad)`) : [`file ${baseFile()}`];
+  const all = baseSetup(o.base), missing = badFields(all, BASE_FIELDS).map((k) => `field ${k} of ${baseFile()} (bad)`); if (!o.base && baseBroken()) missing.push(`file ${baseFile()}`);
   const need = <T>(names: string[], what: string, find: (n: string) => T | undefined): Record<string, T> =>
     Object.fromEntries(uniq(names).flatMap((n) => { const x = find(n); if (x === undefined) missing.push(`${what} ${n}`); return x === undefined ? [] : [[n, x]]; }));
   // a setup of a team pack: its own library first, then the one of the user (contract line L1); a pack that changed after the yes does not start
@@ -262,7 +278,7 @@ export function resolveDef(def: Def, o: Where): Resolved {
   if (pk?.changed) missing.push(`the accepted files of the pack ${pk.name}: they changed after the install, or it is not installed. Install it again`);
   const kept = (dir: string, holds: string) => (n: string) => libs.map((l) => join(l, dir, n)).find((d) => existsSync(join(d, holds)));
 
-  const skills = need(uniq([...strings(all?.skills), ...def.skills]), "skill", kept("skills", "SKILL.md")), plugins = need(def.plugins, "plugin", kept("plugins", ".claude-plugin"));
+  const skills = need(uniq([...strings(all.skills), ...def.skills]), "skill", kept("skills", "SKILL.md")), plugins = need(def.plugins, "plugin", kept("plugins", ".claude-plugin"));
   const catalog: Json = Object.assign({}, ...libs.toReversed().map((l) => here(readJson(join(l, "servers.json")) ?? {}, l))), named = need(def.servers, "server", (n) => (isObj(catalog[n]) ? catalog[n] : undefined)), theirs = Object.values(named).flatMap((c) => strings(c.keys));
   const mcpServers: Json = Object.fromEntries(Object.entries(named).map(([n, c]) => [n, claudeEntry(c)])), env = uniq([...def.keys, ...theirs]);
   if (!isKeys(env)) missing.push("a server with a bad name in its keys");
@@ -278,15 +294,15 @@ export function resolveDef(def: Def, o: Where): Resolved {
     for (const { service } of namedIn(def).filter((x) => x.browser === b)) if (!browserService(service)?.browser && !rec?.addresses?.[service]) missing.push(`browser ${b}/${service}`);
     if (key in mcpServers) missing.push(`browser ${b} (a server has the same name)`); else mcpServers[key] = browserEntry(b, catalog);
   }
-  const common = join(dirname(baseFile()), "rules.md"), rules = [...(def.common ? [common] : []), ...ruleFilesOf(def)];
+  const common = join(dirname(baseFile()), "rules.md"), rules = [...(def.common && existsSync(common) ? [common] : []), ...ruleFilesOf(def)]; // base/rules.md only when it exists
   need(rules, "rule file", (f) => (existsSync(f) ? f : undefined));
 
-  const hooks: Hooks = here(isHooks(all?.hooks) ? all!.hooks as Hooks : {}); // a hook whose file is gone would let everything pass
+  const hooks: Hooks = here(isHooks(all.hooks) ? all.hooks as Hooks : {}); // a hook whose file is gone would let everything pass
   for (const [event, groups] of Object.entries(ownHooks(def, pk))) hooks[event] = [...(hooks[event] ?? []), ...groups];
   const files = uniq(commands(hooks).flatMap((c) => filesOf(c, o.project)));
   need(files, "hook file", (f) => (existsSync(f) ? f : undefined));
 
-  const base = obj(all?.permissions), mine = def.permissions, both = (k: string) => uniq([...strings(base[k]), ...strings(mine[k])]);
+  const base = obj(all.permissions), mine = def.permissions, both = (k: string) => uniq([...strings(base[k]), ...strings(mine[k])]);
   const permissions = { ...base, ...mine, allow: both("allow"), deny: both("deny") } as Permissions;
-  return { missing, skills, mcpServers, plugins, rules, env, hooks, hookFiles: files, permissions, settings: here({ ...obj(all?.settings), ...def.settings }) };
+  return { missing, skills, mcpServers, plugins, rules, env, hooks, hookFiles: files, permissions, settings: here({ ...obj(all.settings), ...def.settings }) };
 }

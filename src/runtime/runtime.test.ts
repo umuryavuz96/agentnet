@@ -161,7 +161,7 @@ test("account reads the Claude usage windows the status line wrote", () => {
 test("caps: the Claude adapter has the flags the UI reads; interrupt, answer and account exist when their flag is on", () => {
   const rt = claudeRuntime(fakes().parts);
   expect(rt.kind).toBe("claude-code");
-  expect(rt.caps).toMatchObject({ resume: true, interrupt: true, screen: true, permissions: true, transcript: true, accountWindows: true });
+  expect(rt.caps).toMatchObject({ resume: true, interrupt: true, screen: true, permissions: true, transcript: true, accountWindows: true, process: true });
   expect(typeof rt.interrupt).toBe("function"); expect(typeof rt.answer).toBe("function"); expect(typeof rt.account).toBe("function");
 });
 

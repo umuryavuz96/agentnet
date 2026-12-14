@@ -2,10 +2,10 @@
 // skills or plugins, so every other one found on the disk is turned off in `--settings`; MCP servers go through --strict-mcp-config.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { channelPluginIds } from "./channelPlugins";
-import { claudeJsonPath } from "./claude-trust";
+import { channelPluginIds } from "../runtime/channelPlugins";
+import { claudeJsonPath } from "../runtime/claude-trust";
 import { projectClaudeDir } from "../core/layout";
-import { claudeConfigDir } from "./statusLineSettings";
+import { claudeConfigDir } from "../runtime/statusLineSettings";
 
 type Json = Record<string, unknown>;
 const obj = (x: unknown): Json => (x && typeof x === "object" && !Array.isArray(x) ? (x as Json) : {});

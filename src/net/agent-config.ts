@@ -10,10 +10,10 @@ import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir } from ".
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, type Named } from "./agentEnv";
-import { mcpJsonServers, preAnswerProject } from "./claude-trust";
+import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, withLinks, type Named } from "./agentEnv";
+import { mcpJsonServers, preAnswerProject } from "../runtime/claude-trust";
 import { claudeHome } from "./feed";
-import { showThinking, THINKING_KEY } from "./thinking";
+import { showThinking, THINKING_KEY } from "../runtime/thinking";
 import { agentTextOf } from "./standing";
 
 export const baseDir = () => join(ROOT, "claude", "base");
@@ -55,7 +55,8 @@ const writeJson = (f: string, j: unknown, root = ROOT) => { assertInHome(f, "age
 /** Absolute-path permission patterns (Claude Code: `//abs/path`), for the home and, when it differs, its real path. */
 const absPats = (rel: string, root = ROOT): string[] => { const roots = new Set([root]); try { roots.add(realpathSync(root)); } catch { /* none */ } return [...roots].map((r) => `/${join(r, rel)}`); };
 /** What an agent's tools may never read or edit: the run dir (every token, its own too: the plugin reads its token in-process,
- *  not through a tool), the account secrets and any agent token file.
+ *  not through a tool), the account secrets, any agent token file, the agents' signed-in browser profiles (browsers/) and the backups
+ *  of the old box volumes (backups/browser-volumes/).
  *  No Bash sandbox on top (step 7, checked on Claude Code 2.1.327): turning it on also narrows network and writes, and neither can be
  *  opened back up. The CLI schema says "Unlike allowedDomains, a bare "*" is accepted here (deny-all)", so there is no allow-all
  *  network. The docs (code.claude.com/docs/en/sandboxing) say unlisted hosts follow the permission mode, and auto mode refuses them.
@@ -63,7 +64,7 @@ const absPats = (rel: string, root = ROOT): string[] => { const roots = new Set(
  *  So an agent keeps these permission rules only, and they cover the Read and Edit tools, not every shell command. */
 export function denyRules(): string[] {
   const out: string[] = [];
-  for (const rel of ["run/**", "accounts/**", "agents/*/token", "connections/**"]) for (const p of absPats(rel)) out.push(`Read(${p})`, `Edit(${p})`);
+  for (const rel of ["run/**", "accounts/**", "agents/*/token", "connections/**", "browsers/**", "backups/browser-volumes/**"]) for (const p of absPats(rel)) out.push(`Read(${p})`, `Edit(${p})`);
   for (const p of absPats("lines/**")) out.push(`Edit(${p})`); // step 8a: only the server writes a line's self; the agent may read its own
   return out;
 }
@@ -95,7 +96,7 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
   if (existsSync(join(dir, "env.json"))) clearLoaded(dir); // the name had a setup of its own before (buildEnv)
   mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
   // settings.json: the base, then ours on top
-  const base = readJson(join(baseDir(), "settings.json")), sf = join(dir, "settings.json"), s = { ...readJson(sf), ...structuredClone(base) } as Record<string, unknown>;
+  const base = readJson(join(baseDir(), "settings.json")), sf = join(dir, "settings.json"), s = { ...ACCOUNT_DEFAULTS, ...readJson(sf), ...structuredClone(base) } as Record<string, unknown>;
   const perms = (s.permissions && typeof s.permissions === "object" && !Array.isArray(s.permissions) ? { ...(s.permissions as Record<string, unknown>) } : {}) as Record<string, unknown>;
   perms.deny = [...new Set([...(Array.isArray(perms.deny) ? (perms.deny as unknown[]).filter((x): x is string => typeof x === "string") : []), ...denyRules(), ...ownTranscriptDeny(name)])];
   s.permissions = perms;
@@ -132,6 +133,8 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
 // --- AGENT-1083: the folder of an agent with a setup of its own (agentEnv.ts) ---
 // Nothing is linked and nothing shared is written. No flag tells Claude Code to ignore something: this folder is the only user level
 // it has, its work folder lies outside the owner's home (agentHome.ts), and a start passes named variables only (the launcher).
+/** Defaults every agent gets: the owner's claude.ai account (connectors, skills, plugins) and the OS link handler stay out. A setup's "settings" may override each one. */
+export const ACCOUNT_DEFAULTS = { disableClaudeAiConnectors: true, syncClaudeAiSkills: false, syncClaudeAiPlugins: false, disableDeepLinkRegistration: "disable" } as const;
 /** The one signed-in folder for jobs that need the owner's Chrome (a sign-in by hand cannot be repeated per job). One job at a time. */
 export const chromeSeat = () => join(ROOT, "claude", "chrome-seat");
 export const realPath = (p: string) => { try { return realpathSync(p); } catch { return p; } };
@@ -176,7 +179,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
     if (!last || (!acc && last.account !== "own" && last.dir !== chromeSeat())) throw e ?? new DefError(`${name} cannot start from ${o.def}, missing: ${why.join(", ")}`);
     return { ...last, missing: why, token: acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null };
   };
-  let d: ReturnType<typeof readDef>; try { d = readDef(o.def); } catch (e) { return giveUp([(e as Error).message], e); }
+  let d: ReturnType<typeof readDef>; try { d = withLinks(readDef(o.def), name); } catch (e) { return giveUp([(e as Error).message], e); }
   const own = d.account === "own", seat = d.chrome && !own, dir = seat ? chromeSeat() : ownConfigDir(name), root = seat ? ROOT : homesDir(), acc = own || seat ? null : accountFile(d.account);
   const { defaultMode: mode, ...rights } = d.permissions; // bypassPermissions is a flag with its own gate (agentStart.ts envOfBody), never a line in the folder
   const token = acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null, work = o.work ?? o.project;
@@ -193,7 +196,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   const texts = r.rules.map((f) => readFileSync(f, "utf8")), who = agentTextOf(d); if (who) texts.splice(d.common ? 1 : 0, 0, who); // a standing agent: its identity's text after the base rules (standing.ts)
   writeFileSync(join(dir, "CLAUDE.md"), head + texts.join("\n\n") + browserText(d), { mode: 0o600 });
   const settings = {
-    $comment: note, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
+    $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, relative(root, dir), root)])] },
     env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1" },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question

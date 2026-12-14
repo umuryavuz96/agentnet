@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dir as dataDir } from "../core/config";
-import * as tb from "../net/tmuxBin";
+import * as tb from "../runtime/tmuxBin";
 import { agentdHost, agentdPid, inAgentd, leaveAgentd, spawnsInAgentd, stopAgentd, useAgentd } from "./host";
 import { testHost, until } from "./testHost";
 

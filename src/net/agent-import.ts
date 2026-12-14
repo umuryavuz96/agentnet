@@ -22,7 +22,7 @@ import { MODELS } from "./routing";
 import { emit, flush, get, live } from "./store";
 import { startsHere } from "./homeMark";
 import { byName, killAgent, resolveTo, retireAgent, type AgentRow } from "./routes";
-import { realTmux, runOn } from "./tmuxBin";
+import { realTmux, runOn } from "../runtime/tmuxBin";
 import { archiveTeam, createTeam, getTeam, teamsOf } from "./teams";
 import { registerSouls, removeSouls, wsDir } from "./workspace";
 

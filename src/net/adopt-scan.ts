@@ -7,7 +7,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { allowedRead, denyReason, MAX_CLAUDE_JSON_BYTES, redactText, sha256Text } from "./adopt-safe";
 import { scriptOf } from "./hooks";
 import { EVENTS } from "./hook-templates";
-import { runOn } from "./tmuxBin";
+import { runOn } from "../runtime/tmuxBin";
 
 /** Behaviour lexicon: plain words, no product names. Whole-word, case-insensitive; `_ - / .` count as separators. */
 export const LEXICON = ["send", "inbox", "outbox", "message", "msg", "mail", "mailbox", "channel", "queue", "poll", "unread", "notify", "deliver", "relay", "broadcast", "handoff", "dispatch", "team", "coordinator", "report to"];
