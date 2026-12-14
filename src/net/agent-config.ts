@@ -11,7 +11,7 @@ import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, type Named } from "./agentEnv";
-import { preAnswerProject } from "./claude-trust";
+import { mcpJsonServers, preAnswerProject } from "./claude-trust";
 import { claudeHome } from "./feed";
 import { showThinking, THINKING_KEY } from "./thinking";
 import { agentTextOf } from "./standing";
@@ -197,6 +197,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, relative(root, dir), root)])] },
     env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1" },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question
+    ...offInRepo(Object.keys(d.connections).filter((n) => n in r.mcpServers), work, r.settings.disabledMcpjsonServers),
   };
   writeJson(join(dir, "settings.json"), settings, root);
   const cf = join(dir, ".claude.json"), { mcpServers: _, ...c } = readJson(cf);
@@ -211,6 +212,15 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   };
   mkdirSync(agentRecordsDir(name, ROOT), { recursive: true, mode: 0o700 }); writeJson(builtFile(name), built); writeJson(goodSettings(name), settings);
   return { ...built, missing: [], token };
+}
+/** A server of the work folder's .mcp.json (project level) wins over the agent's own entry (user level) of the same name in Claude Code. A
+ *  connection that the setup gives must win: that name of .mcp.json is switched off for this agent only, in its own settings
+ *  (disabledMcpjsonServers; checked with Claude Code 2.1.346: the user-level entry is then used, the other .mcp.json servers stay on).
+ *  The folder's file does not change. Nothing to switch off: no key. */
+function offInRepo(connections: string[], work: string, setup: unknown): { disabledMcpjsonServers?: string[] } {
+  const there = new Set(mcpJsonServers(work)), own = Array.isArray(setup) ? setup.filter((x): x is string => typeof x === "string") : [];
+  const off = [...new Set([...own, ...connections.filter((n) => there.has(n))])];
+  return off.length ? { disabledMcpjsonServers: off } : {};
 }
 /** `argv` with the flags of a newly built folder in place of those of the last one (they stand together). */
 export function swapEnvArgs(argv: string[], head: number, last: string[], args: string[]): string[] {

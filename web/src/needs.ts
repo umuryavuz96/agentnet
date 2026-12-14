@@ -6,8 +6,9 @@ import type { AgentRow } from "./net";
 import type { Need } from "../../src/net/store";
 export type { Need };
 
-/** Agents that sign in with the same account, or with the same server, have the same need. */
-export const needKey = (n: Pick<Need, "kind" | "what">): string => `${n.kind} ${n.what}`;
+/** Agents that sign in with the same account, or with the same server, have the same need. A need whose connection is given
+ *  asks for a start, not a sign-in: it is a need of its own. */
+export const needKey = (n: Pick<Need, "kind" | "what" | "connect">): string => `${n.kind} ${n.what}${n.connect?.given ? " given" : ""}`;
 /** A lost sign-in of agentnet's browser names `<browser>/<service>`; a question names the address, host and path. */
 function browserTitle(n: Pick<Need, "kind" | "what">): string {
   if (n.kind === "browser-ask") return `Sign in at ${n.what.split("/")[0]}?`;
@@ -30,6 +31,10 @@ export const holders = (rows: Iterable<Pick<AgentRow, "name" | "life" | "needs">
 };
 const all = computed(() => holders(Object.values(directorState.agents)));
 export const holdersOf = (n: Need): string[] => all.value.get(needKey(n)) ?? [];
+/** Does this card say the whole sentence? A small card (map, Cards) says it for the first holder only; a saved token or a given
+ *  connection leaves a start of this agent itself to do ("Start it" or "Restart it"), so each holder says that. */
+export const saysAll = (c: { compact?: boolean; names: readonly string[]; me: string; saved: boolean }): boolean =>
+  !c.compact || c.saved || c.names.length < 2 || c.names[0] === c.me;
 /** "Also needed by b and c" */
 export function alsoLine(names: readonly string[], me: string): string {
   const rest = names.filter((n) => n !== me);

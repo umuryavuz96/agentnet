@@ -119,6 +119,8 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
   const refused = (c: Context<Env>, r: Refusal) =>
     problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
   const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session ? { ok: true as const, session } : null; };
+  /** A live agent with no process (the owner stopped it, or a wake did not go): Restart starts it as Start does, with Start's refusals. */
+  const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; return s?.life === "live" && s.asleepAt ? startAgent(name) : null; };
   api.post("/agentnet/agents/:name/reload", async (c) => {
     const name = String(c.req.param("name")), r = woken(name) ?? await reloadPlugins(name, deps);
     if (!r.ok) return refused(c, r);
@@ -130,7 +132,7 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     if (host !== undefined && !HOSTS.includes(host)) return problem(c, 422, "Can't do that", `host is one of ${HOSTS.join(", ")}`);
     const row = host && NAME_RE.test(name) ? byName(name) : null;
     if (host && row && get(row.id)?.asleepAt && !isHeld(row.id)) { moveTo(agentSession(name), host); audit(c.get("actor"), "agentnet.terminal", name, "ok", c.get("trace")); return c.json({ agent: name, session: agentSession(name), asleep: true }); }
-    const r = (host ? null : woken(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host, force === true);
+    const r = (host ? null : woken(name) ?? await started(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host, force === true); // a host move never starts a stopped agent
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);

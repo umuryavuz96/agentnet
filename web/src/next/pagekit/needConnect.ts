@@ -11,10 +11,9 @@ import { moveBody, whoPath, type Choice, type WhoAnswer } from "./who";
 /** The one window of the app: which agent and which need opened it. `n` counts the presses, so the same card opens it again. */
 export const needConnect = reactive({ agent: "", need: null as Need | null, n: 0 });
 export function askConnect(agent: string, need: Need) { needConnect.agent = agent; needConnect.need = need; needConnect.n++; }
-/** When a setup got the connection here, by `<identity> <server>` or `agent <name> <server>`: until a newer need, the next thing to do is a new start. */
-export const givenAt = reactive<Record<string, number>>({});
-export const givenKey = (c: Pick<NeedConnect, "type" | "agent">, server: string) => `${c.agent ? `agent ${c.agent}` : c.type} ${server}`;
-export const given = (n: Need): boolean => !!n.connect && (givenAt[givenKey(n.connect, n.what)] ?? 0) > n.at;
+/** The setup has the connection now (the server says so on the need, src/net/needs.ts givenOf): the next thing to do is a start. The need
+ *  holds it, so a reload and every open page know it. */
+export const given = (n: Need): boolean => !!n.connect?.given;
 export const connectText = (n: Need): string => (n.connect ? `Connect ${n.connect.label}` : "");
 
 type Row = Pick<ConnectionView, "name" | "service" | "state" | "added">;

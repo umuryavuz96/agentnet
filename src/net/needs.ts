@@ -16,6 +16,7 @@ import { checkSignIn, refreshSignIn, signInDue, WATCH_MS, type SignIn } from "./
 import { emit, flush, get, live, type Need, type NeedConnect } from "./store";
 import { getConnection, onConnection, serviceOfServer } from "./connections/store";
 import { getBrowser, onBrowser } from "./browser/store";
+import { onSetup } from "./browser/who";
 import type { ConnectionEvent, ConnectionState } from "./connections/types";
 import { db } from "../core/db";
 import { held } from "../core/slowLog";
@@ -60,8 +61,10 @@ export const hasSignIn = (a: Row) => signedIn(a.id, (x) => x.by === "check");
 export function turnOver(id: string, error: string | null) {
   if (error === null) signedIn(id); else if (error === REFUSED) { const a = rowOf(id); if (a) { const s = signInOf(a); setNeed(id, "claude-sign-in", s.what, { ...s.todo, why: WHY.refused }, "turn"); } }
 }
-/** A new process said hello. A token that was saved after the refusal gets a new chance; the next turn says whether it works. */
-export function restarted(id: string) {
+/** A process said hello; `fresh`: a new one, not a plugin reload of the same. A token that was saved after the refusal gets a new chance; the next
+ *  turn says whether it works. A server whose setup got the connection is done by a new process: it starts with the connection. */
+export function restarted(id: string, fresh = true) {
+  if (fresh) for (const x of get(id)?.needs ?? []) if (x.connect?.given) setNeed(id, x.kind, x.what, null);
   const open = claudeNeeds(id); if (!open.length) return;
   const a = rowOf(id), f = a && signInOf(a).file; let saved = 0; try { if (f) saved = statSync(f).mtimeMs; } catch { /* gone */ }
   signedIn(id, (x) => saved > x.at);
@@ -98,7 +101,7 @@ export async function checkSignIns(ask: (command: string) => Promise<SignIn> = c
 }
 let timer: ReturnType<typeof setInterval> | null = null, watching = false;
 export function startNeedsWatch() {
-  if (!watching) { watching = true; onConnection(connectionChanged); onBrowser(browserChanged); } // a connection need does not ask Claude Code, so it does not wait for the auth check
+  if (!watching) { watching = true; onConnection(connectionChanged); onBrowser(browserChanged); onSetup(setupChanged); } // a connection need does not ask Claude Code, so it does not wait for the auth check
   if (timer || authCheckOff()) return;
   timer = setInterval(() => { void held("tick needs", () => checkSignIns()).catch(() => { /* next tick */ }); }, WATCH_MS); timer.unref?.();
 }
@@ -109,9 +112,33 @@ export function serversSaid(id: string, report: Report | undefined) {
   const a = rowOf(id); if (!a || !report?.servers) return;
   const want = new Set(report.servers.some((s) => s.state === "needs-auth") ? loadedOf(a.name, a.project ?? "", report).rows.filter((r) => r.kind === "server" && r.defined && r.state === "needs-auth").map((r) => r.name) : []);
   for (const x of get(id)?.needs ?? []) if (x.kind === "mcp-sign-in" && !want.has(x.what)) setNeed(id, x.kind, x.what, null);
-  for (const name of want) { const connect = connectOf(a, name); setNeed(id, "mcp-sign-in", name, connect ? { ...CONNECT_TODO, connect, why: WHY.mcp } : { ...MCP_TODO, why: WHY.mcp }); }
+  for (const name of want) setNeed(id, "mcp-sign-in", name, serverTodo(a, name));
 }
 const CONNECT_TODO: Todo = { action: "Connect it once: the agent then uses the connection in place of this server.", button: "connect" };
+/** What a person does about a server that wants a sign-in: connect it in the window, start the agent when its setup has the connection now, else the terminal. */
+function serverTodo(a: Row, server: string): Todo & { why: string; connect?: NeedConnect } {
+  const connect = connectOf(a, server); if (connect) return { ...CONNECT_TODO, connect, why: WHY.mcp };
+  const given = givenOf(a, server, get(a.id)?.needs?.find((x) => x.kind === "mcp-sign-in" && x.what === server)?.connect);
+  return given ? { action: "Start the agent again: its next start uses the connection.", button: "connect", connect: given, why: `${given.label} is connected. The agent uses it from its next start.` } : { ...MCP_TODO, why: WHY.mcp };
+}
+/** The setup no longer names `server` and has a connection of its service in its place (browser/who.ts move): the need is done once a new
+ *  process runs. The place stays the one the need named. Null: the setup still names it, or has no such connection. */
+function givenOf(a: Row, server: string, had?: NeedConnect): NeedConnect | null {
+  try {
+    const def = a.env_def ? (JSON.parse(a.env_def) as { def?: string }).def : undefined; if (!def || !existsSync(def)) return null;
+    const d = readDef(def), s = serviceOfServer(server); if (!s || d.servers.includes(server)) return null;
+    if (!Object.keys(d.connections).some((n) => getConnection(n)?.service === s.id)) return null;
+    const place = had ? { type: had.type, ...(had.agent ? { agent: had.agent } : {}) } : isAgentFile(def) ? { type: String((JSON.parse(readFileSync(def, "utf8")) as { identity?: unknown }).identity ?? ""), agent: basename(dirname(def)) } : { type: basename(dirname(def)) };
+    return { service: s.id, label: s.label, ...place, given: true };
+  } catch { return null; }
+}
+/** A setup file changed (browser/who.ts onSetup): each open server need of a live agent reads its setup again. */
+export function setupChanged() {
+  for (const s of live()) {
+    const a = rowOf(s.id); if (!a) continue;
+    for (const x of s.needs ?? []) if (x.kind === "mcp-sign-in" && x.button === "connect") setNeed(a.id, x.kind, x.what, serverTodo(a, x.what));
+  }
+}
 /** The connect window can do a server need when a setup of the agent names the server under `servers` (so a move can take its place) and
  *  the server's address is a service of the window (connections/store.ts serviceOfServer). The place: the agent's type; for a standing
  *  agent with a file, its own part when that names the server (`agent`), else its identity. A server of the repo or of no setup stays in
