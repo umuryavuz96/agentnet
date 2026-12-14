@@ -1273,7 +1273,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const members = b.lead === true && str(b.lead_type) ? spawnableTypes(hierarchyConfig(), str(b.lead_type)!) : null; // AGENT-1165: the member types a lead may use
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
-      const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
+      const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
       if (!env && Object.keys(extrasOf(b)).length) return problem(c, 422, "Setup", "--add-mcp and --add-skill come on top of the setup of a type: this agent has the shared one (name a file with --def)");
       // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
       const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);

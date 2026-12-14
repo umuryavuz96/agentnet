@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { HOST, PORT } from "../core/config";
-import { DEFAULT_ACCOUNT } from "./accounts";
+import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { DefError } from "./agentHome";
 import { packOf } from "../packs/load";
 import { browserService, CONNECTION_NAME, getConnection, linkedConnections } from "./connections/store";
@@ -206,10 +206,10 @@ export function browserText(def: Pick<Def, "browser">): string {
 }
 
 
-/** The setup of a type, once the base says `"default": true` (the shipped base does). A type with no file gets an empty identity (readDef). Null: the start is as before. */
-export function defaultDef(type: string | null | undefined): string | null {
+/** The setup of a type, once the base says `"default": true` (the shipped base does). A type with no file gets an empty identity (readDef). Null: the start is as before. Also null while the spawn's account has no secret: the shared path then uses the owner's own sign-in. */
+export function defaultDef(type: string | null | undefined, account: string = DEFAULT_ACCOUNT): string | null {
   if (baseBroken()) throw new DefError(`${baseFile()} is no JSON object`); // it may say that this is the default
-  if (baseSetup().default !== true) return null;
+  if (baseSetup().default !== true || !accountFile(account)) return null;
   const t = type || "misc"; // no type: the folder type `misc` (agentHome.ts), an empty identity
   if (!plain(t)) throw new DefError(`no setup for the type ${t}: it is no name`);
   return join(typeDir(t), "setup.json");
