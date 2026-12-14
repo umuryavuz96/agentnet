@@ -97,14 +97,19 @@ export function forgetTabs(profile: string): void {
   for (const f of names) if (f.startsWith(start)) rmSync(join(dir, f), { recursive: true, force: true });
 }
 
+/** The switch for a profile that is thrown away: Chrome keeps its cookie key in memory and never asks the login keychain (no prompt).
+ *  A saved login (an account) never gets it: its cookies stay readable after a restart. */
+export const MOCK_KEYCHAIN = "--use-mock-keychain";
+
 export const chromeLauncher: Launcher = {
-  async start({ profile, control, args }) {
+  async start({ profile, control, args, throwaway }) {
     checkProfile(profile);
     const bin = findChrome();
     if (!bin) throw new BrowserError("no Chrome found on this computer: install Chrome or Chromium, or set AGENTNET_CHROME to its program", 501);
     await waitForFolder(profile, HELD_MS);
     if (!control) forgetTabs(profile);
     const p = spawn(bin, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+      ...(throwaway || process.env.AGENTNET_MOCK_KEYCHAIN === "1" ? [MOCK_KEYCHAIN] : []),
       ...(control ? ["--remote-debugging-pipe", ...CONTROL_SWITCHES] : []),
       "--restore-last-session", // keeps the cookies that have no end date (findings.md 5)
       ...args], { stdio: ["ignore", "ignore", "ignore", ...(control ? ["pipe", "pipe"] as const : [])] });

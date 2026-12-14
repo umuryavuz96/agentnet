@@ -1,0 +1,3 @@
+#!/bin/sh
+# The fake Chrome: tests set AGENTNET_CHROME to this file (test/preload.ts), so no test starts the real Chrome.
+exec "${AGENTNET_FAKE_BUN:-bun}" "$(dirname "$0")/fake-chrome.ts" "$@"

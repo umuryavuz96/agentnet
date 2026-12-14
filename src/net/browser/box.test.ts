@@ -18,12 +18,13 @@ const { ROOT } = await import("../../core/config");
 const { agentByToken, createAgent } = await import("../routes");
 const s = await import("./store"), h = await import("./holder"), si = await import("./signin"), w = await import("./wayout"), g = await import("./gate");
 const box = await import("./box");
+import { realChrome } from "../../../test/real-chrome";
 const { chromeLauncher } = await import("./chrome");
 const { buildApp, makeFetch } = await import("../../server");
 
 const docker = (...a: string[]) => { const p = Bun.spawnSync(["docker", ...a], { stdout: "pipe", stderr: "pipe" }); return { ok: p.exitCode === 0, out: p.stdout.toString().trim() }; };
-const OFF = process.env.BOX_TESTS === "0", READY = !OFF && (await box.boxStatus()).ready, it = READY ? test : test.skip;
-if (!READY) console.log(`box.test: ${OFF ? "BOX_TESTS=0" : "no container service runs here"}; the box tests are skipped`);
+const OFF = process.env.BOX_TESTS === "0" || !realChrome(), READY = !OFF && (await box.boxStatus()).ready, it = READY ? test : test.skip;
+if (!READY) console.log(`box.test: ${OFF ? "BOX_TESTS=0 or no AGENTNET_REAL_CHROME=1" : "no container service runs here"}; the box tests are skipped`);
 const PW = process.env.PLAYWRIGHT_MCP ?? "", pwIt = READY && PW && existsSync(PW) ? test : test.skip;
 if (READY && !(PW && existsSync(PW))) console.log("box.test: the Playwright part is skipped; set PLAYWRIGHT_MCP to the cli.js of @playwright/mcp to run it");
 const costIt = READY && process.env.BOX_COST ? test : test.skip;
@@ -312,7 +313,7 @@ it("the open way out: only public addresses, only while the sign-in runs, only f
   expect(w.openWayOuts()).toBe(0);
 }, T);
 
-it("a still screen of the box shows in a real <img> with exactly one frame (the next part's headers come with it)", async () => {
+(realChrome() ? it : test.skip)("a still screen of the box shows in a real <img> with exactly one frame (the next part's headers come with it)", async () => {
   enoughMemory();
   await call("POST", "/v1/panel/browsers/boxa/sign-in", { service: "still", kind: "box" });
   await firstPicture("boxa"); await Bun.sleep(3000); // the page has loaded: from now on the screen does not change

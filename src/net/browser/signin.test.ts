@@ -13,7 +13,8 @@ const { Database } = await import("bun:sqlite");
 (await import("../../core/db")).useDatabase(new Database(":memory:")); (await import("../store"))._reset();
 const { buildApp, makeFetch } = await import("../../server");
 const s = await import("./store"), h = await import("./holder"), si = await import("./signin");
-const { findChrome, chromeLauncher } = await import("./chrome");
+import { realChrome } from "../../../test/real-chrome";
+const { chromeLauncher } = await import("./chrome");
 const cs = await import("../connections/store"), oauth = await import("../connections/oauth"), gateway = await import("../connections/gateway");
 
 /** The shop: /login?hand=1 signs in by itself (the stand-in for the owner's hand), /login?hand=refuse goes to /rejected (the site does not
@@ -67,7 +68,7 @@ function service() {
 }
 
 // Linux with no screen (a CI machine): a Chrome with a window ends at once there, so the real window tests are skipped; no-screen still runs.
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome(), it = chrome ? test : test.skip;
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome(), it = chrome ? test : test.skip;
 const w = shop(), api = service(), agents = mkdtempSync(join(tmpdir(), "an-signin-")), f = makeFetch(buildApp());
 let root = "";
 const call = async (method: string, path: string, body?: unknown, token = root) => {

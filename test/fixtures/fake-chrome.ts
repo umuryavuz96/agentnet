@@ -1,0 +1,80 @@
+// A fake Chrome for tests. It speaks the part of the DevTools protocol that agentnet's browser code uses, over the control pipe
+// (fd 3 reads, fd 4 writes, one JSON message per NUL byte). No window, no network, no keychain. It also writes the switches it got
+// to `<profile>/fake-chrome-args.json`, and answers the made-up method `FakeChrome.state` with the switches and the recorded input.
+import { mkdirSync, writeFileSync, createReadStream, writeSync } from "node:fs";
+import { join } from "node:path";
+
+const argv = process.argv.slice(2);
+const profile = argv.find((a) => a.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
+if (profile) { try { mkdirSync(profile, { recursive: true }); writeFileSync(join(profile, "fake-chrome-args.json"), JSON.stringify(argv)); } catch { /* a folder that cannot be written */ } }
+process.on("SIGTERM", () => process.exit(0));
+process.on("SIGINT", () => process.exit(0));
+
+/** A 1x1 JPEG: the picture of every page. */
+export const FAKE_JPEG = Buffer.concat([Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64"), Buffer.from([0xff, 0xd9])]);
+
+if (argv.includes("--remote-debugging-pipe")) {
+  type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; hidden: boolean };
+  const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
+  let n = 0;
+  const out = (m: unknown) => { try { writeSync(4, JSON.stringify(m) + "\0"); } catch { process.exit(0); } };
+  const info = (t: Target) => ({ targetId: t.targetId, type: t.type, title: t.title, url: t.url, attached: false, canAccessOpener: false, ...(t.browserContextId ? { browserContextId: t.browserContextId } : {}) });
+  const titleOf = (url: string) => (url === "about:blank" ? "" : "Fake page");
+  const navigate = (t: Target, url: string, sessionId?: string) => {
+    t.url = url; t.title = titleOf(url);
+    const frameId = `F-${t.targetId}`, loaderId = `L${++n}`;
+    queueMicrotask(() => {
+      out({ method: "Page.frameNavigated", params: { frame: { id: frameId, loaderId, url, mimeType: "text/html" } }, ...(sessionId ? { sessionId } : {}) });
+      out({ method: "Page.domContentEventFired", params: { timestamp: Date.now() / 1000 }, ...(sessionId ? { sessionId } : {}) });
+      out({ method: "Page.loadEventFired", params: { timestamp: Date.now() / 1000 }, ...(sessionId ? { sessionId } : {}) });
+      out({ method: "Target.targetInfoChanged", params: { targetInfo: info(t) } });
+    });
+    return { frameId, loaderId };
+  };
+  const targetOf = (sessionId?: string) => { const id = sessionId && sessions.get(sessionId); return id ? targets.get(id) : undefined; };
+  const answer = (method: string, p: Record<string, any>, sessionId?: string): Record<string, unknown> => {
+    switch (method) {
+      case "Browser.getVersion": return { protocolVersion: "1.3", product: "FakeChrome/1.0", revision: "fake", userAgent: "FakeChrome/1.0", jsVersion: "fake" };
+      case "Target.createBrowserContext": return { browserContextId: `CTX-${++n}` };
+      case "Target.createTarget": {
+        const t: Target = { targetId: `T${++n}`, type: "page", url: "about:blank", title: "", hidden: !!p.hidden, ...(p.browserContextId ? { browserContextId: p.browserContextId } : {}) };
+        targets.set(t.targetId, t);
+        queueMicrotask(() => { out({ method: "Target.targetCreated", params: { targetInfo: info(t) } }); if (p.url && p.url !== "about:blank") navigate(t, p.url); });
+        return { targetId: t.targetId };
+      }
+      case "Target.getTargets": return { targetInfos: [...targets.values()].map(info) };
+      case "Target.attachToTarget": {
+        const t = targets.get(p.targetId); if (!t) throw { code: -32602, message: "No target with given id found" };
+        const sid = `S${++n}`; sessions.set(sid, t.targetId);
+        queueMicrotask(() => out({ method: "Target.attachedToTarget", params: { sessionId: sid, targetInfo: { ...info(t), attached: true }, waitingForDebugger: false } }));
+        return { sessionId: sid };
+      }
+      case "Target.closeTarget": { const ok = targets.delete(p.targetId); if (ok) queueMicrotask(() => out({ method: "Target.targetDestroyed", params: { targetId: p.targetId } })); return { success: ok }; }
+      case "Page.navigate": { const t = targetOf(sessionId); if (!t) throw { code: -32000, message: "no page on this session" }; return navigate(t, String(p.url), sessionId); }
+      case "Page.captureScreenshot": return { data: FAKE_JPEG.toString("base64") };
+      case "Runtime.evaluate": {
+        const t = targetOf(sessionId), e = String(p.expression ?? "").trim();
+        const value = e === "location.href" || e === "document.location.href" ? t?.url : e === "document.title" ? t?.title : undefined;
+        return value === undefined ? { result: { type: "undefined" } } : { result: { type: "string", value } };
+      }
+      case "Browser.close": setTimeout(() => process.exit(0), 5); return {};
+      case "FakeChrome.state": return { args: argv, inputs, targets: [...targets.values()].map(info) };
+      default:
+        if (method.startsWith("Input.")) { inputs.push({ method, params: p, ...(sessionId ? { sessionId } : {}) }); return {}; }
+        return {}; // Page.enable, Emulation.*, Network.*, Fetch.*, Page.startScreencast (no frames), ...
+    }
+  };
+  let buf = Buffer.alloc(0);
+  createReadStream("", { fd: 3, autoClose: false }).on("data", (d) => {
+    buf = Buffer.concat([buf, d as Buffer]);
+    for (let i; (i = buf.indexOf(0)) >= 0;) {
+      let m: { id?: number; method?: string; params?: Record<string, any>; sessionId?: string } = {}; try { m = JSON.parse(buf.subarray(0, i).toString()); } catch { /* skipped */ }
+      buf = buf.subarray(i + 1);
+      if (m.id === undefined || !m.method) continue;
+      try { out({ id: m.id, result: answer(m.method, m.params ?? {}, m.sessionId), ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
+      catch (e) { out({ id: m.id, error: { code: (e as any).code ?? -32000, message: (e as any).message ?? "failed" }, ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
+    }
+  }).on("close", () => process.exit(0));
+} else {
+  setInterval(() => {}, 1 << 30); // a window with no control line stays until it is asked to end
+}
