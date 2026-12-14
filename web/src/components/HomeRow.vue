@@ -24,6 +24,7 @@ import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
 import { runsNow } from "../next/agents/agent";
 import { useDirectorLaunch } from "../ui/directorLaunch";
+import { directorRowState, launchErrorLine } from "../ui/launchText";
 
 const props = defineProps<{
   row: AgentRow | null; name: string; detailed: boolean; sel?: boolean; lead?: boolean;
@@ -40,7 +41,8 @@ const emit = defineEmits<{ details: []; open: []; close: []; resume: []; fresh: 
 
 const gone = computed(() => !!props.row && (props.row.life === "gone" || props.row.life === "failed"));
 type St = "setup" | "notrunning" | "starting" | "stopping" | "closed" | "failed" | "working" | "idle" | "waiting" | "blocked";
-const st = computed<St>(() => {
+const st = computed<St>(() => directorRowState(st0.value, !!props.dir, boot.value));
+const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   if (props.dir && gone.value) return "notrunning";
@@ -65,6 +67,8 @@ const pl = computed(() => (props.row && st.value !== "notrunning" && !blockedOn.
 const doing = computed(() => { const t = props.row ? humanDoing(props.row.doing) ?? "" : ""; return t && t.toLowerCase() !== word.value.toLowerCase() && t.toLowerCase() !== st.value ? t : ""; });
 const ended = computed(() => { const p = pl.value; return p && !("no" in p) ? endedText(p, short(net.now - p.ended.closedAt!)) : ""; });
 const line = computed<{ no?: string; text: string; bad?: boolean }>(() => {
+  const fail = props.dir ? launchErrorLine(launch.error.value, boot.value) : null;
+  if (fail) return fail;
   if (!props.row) return { text: props.hadRoot ? "The director ran before and is not running now." : "No director connected yet." };
   if (blockedOn.value) return { text: "Blocked: " + blockedOn.value, bad: true };
   const p = pl.value;
@@ -114,7 +118,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <b class="hr-nm" :title="name">{{ row ? brk(name) : hadRoot ? "Director" : "Set up your director" }}</b>
       <span class="hr-rl"><span v-if="dir" class="hr-chip role">Director</span></span>
       <span class="hr-goal" :title="goalTip || undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span><span v-fit="{ text: goalShown[0]!.title, on: true, room: 'max' }" class="hr-gt" /><span v-if="goalShown.length > 1" class="num">+{{ goalShown.length - 1 }}</span></template></span>
-      <span :class="['hr-ln', { bad: line.bad }]" :title="detailed ? undefined : lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span><span v-fit="{ text: line.text, on: !detailed }" class="hr-tx" /></span>
+      <span :class="['hr-ln', { bad: line.bad }]" :title="detailed && !line.bad ? undefined : lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span><span v-fit="{ text: line.text, on: !detailed }" class="hr-tx" /></span>
       <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
           <button type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
