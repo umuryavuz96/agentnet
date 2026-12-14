@@ -65,8 +65,8 @@ scripts/sync-public.sh [--push] [--skip-tests] [--from <sha>]
 - **Start.** After the newest `Private-Commit` trailer on public `develop` that `main` contains. `--from <sha>` names the
   last synced private commit instead (needed once, while `develop` has no trailer).
 - **Public changes.** A commit made on `develop` itself (`chore(release)`, an outside pull request) must be in private
-  `main` first. Each file version it made must exist in the history of `main`, and a file it deleted must be gone from
-  `main`. Else nothing is pushed and the paths are named. Backport the change into private `main`, then run again.
+  `main` first. Each file version it made must exist in the history of `main`, or `main`'s tip must hold the change (its
+  patch reverses cleanly onto `main`), and a file it deleted must be gone from `main`. Else nothing is pushed and the paths are named. Backport the change into private `main`, then run again.
 - **Copy.** Each commit's tree, minus the paths in `scripts/release-exclude.txt`, deletions included, on a branch
   `sync/<date>-<main sha>` of the public clone (`~/projects/agentnet-public`, cloned on first use).
 - **Gates.** gitleaks and a grep for the private names in `scripts/release-private.txt` (git-ignored, one regex per
