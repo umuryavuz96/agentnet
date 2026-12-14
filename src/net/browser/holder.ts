@@ -3,6 +3,7 @@
 import { logEvent } from "../../core/logger";
 import { chromeLauncher } from "./chrome";
 import { nativeSignIn } from "./nativeSignin";
+import { admit, roomChanged, setPool } from "./room";
 import { ensureFolders, getBrowser, mustBrowser, profileDir, updateBrowser } from "./store";
 import { BrowserError, type BrowserState, type BrowserView, type Cdp, type Launched, type Launcher, type LaunchOptions, type Lease } from "./types";
 
@@ -26,6 +27,7 @@ export const chromePlatform = (browser: string): NodeJS.Platform => launcherOf(b
 /** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts), with the launcher of `browser`'s kind. */
 export const startChrome = (o: LaunchOptions, browser?: string): Promise<Launched> => launcherOf(browser).start(o);
 
+let useTick = 0;
 class Holder {
   private state: BrowserState = "asleep";
   private run: Launched | null = null;
@@ -34,6 +36,10 @@ class Holder {
   private users = new Map<symbol, string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private sleepsAt: number | null = null;
+  /** A start waits for room: this browser holds no memory yet (room.ts). */
+  private admitting = false;
+  /** Order of the last use: the browser with the smallest one has been idle longest (room.ts sleeps it first). */
+  private usedAt = 0;
   /** set while the owner signs in (signin.ts): wake and use wait for `done` */
   private signIn: { done: Promise<void>; over: () => void } | null = null;
   constructor(readonly name: string) {}
@@ -44,6 +50,11 @@ class Holder {
   signingIn(): boolean { return !!this.signIn; }
   /** Awake with no agent and no sign-in: it may sleep now and lose nothing. */
   idleAwake(): boolean { return this.state === "awake" && !this.users.size && !this.signIn; }
+  /** It holds memory: running, starting with room, or a sign-in's Chrome. */
+  holdsMemory(): boolean { return this.live() && !this.admitting; }
+  agents(): string[] { return [...this.users.values(), ...(this.signIn ? ["a sign-in"] : [])]; }
+  lastUsed(): number { return this.usedAt; }
+  admitted(): void { this.admitting = false; }
 
   /** Start the browser if it sleeps; one start at a time. With no agent it sleeps again after the time. While the owner signs in, it
    *  waits until the sign-in has ended. */
@@ -58,14 +69,15 @@ class Holder {
   }
   private async up(): Promise<Cdp> {
     mustBrowser(this.name); ensureFolders(this.name);
-    this.state = "starting";
+    this.state = "starting"; this.admitting = true;
     let r: Launched;
-    try { r = await launcherOf(this.name).start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; throw e; }
-    if (!r.cdp) { await r.quit(); this.state = "asleep"; throw new BrowserError("the browser started with no control line", 502); }
-    this.run = r; this.state = "awake";
+    try { await admit(this.name); } catch (e) { this.admitting = false; this.state = "asleep"; throw e; }
+    try { r = await launcherOf(this.name).start({ profile: profileDir(this.name), control: true, args: [...argFns].flatMap((f) => f(this.name)) }); } catch (e) { this.state = "asleep"; roomChanged(); throw e; }
+    if (!r.cdp) { await r.quit(); this.state = "asleep"; roomChanged(); throw new BrowserError("the browser started with no control line", 502); }
+    this.run = r; this.state = "awake"; this.usedAt = ++useTick;
     void r.exited.then(() => { // ended by itself: a crash, or the user closed it
       if (this.run !== r) return;
-      this.run = null; this.state = "asleep"; this.users.clear(); this.idle();
+      this.run = null; this.state = "asleep"; this.users.clear(); this.idle(); roomChanged();
       logEvent("warn", "browser ended by itself", { name: this.name, pid: r.pid });
     });
     this.idle();
@@ -77,12 +89,12 @@ class Holder {
   /** An agent uses the browser until it releases the lease. `ended` (in the lease) tells job 2 when this run of the browser ends. */
   async use(agent: string): Promise<Lease> {
     const key = Symbol(agent);
-    this.users.set(key, agent); this.idle();
+    this.users.set(key, agent); this.usedAt = ++useTick; this.idle();
     let cdp: Cdp;
     try { cdp = await this.wake(); } catch (e) { this.users.delete(key); this.idle(); throw e; }
     this.users.set(key, agent); this.idle(); // a sign-in meanwhile ended the old run and its users
     const ended = this.run?.exited ?? Promise.resolve();
-    return { agent, cdp, ended, release: () => { if (this.users.delete(key)) this.idle(); } };
+    return { agent, cdp, ended, release: () => { if (this.users.delete(key)) { this.usedAt = ++useTick; this.idle(); roomChanged(); } } };
   }
 
   /** Quit now, by the process id. Agents that use it lose their line (job 2 closes their connections on `ended`). */
@@ -93,7 +105,7 @@ class Holder {
     if (!r) return this.stopping ?? undefined;
     return this.stopping ??= (async () => {
       this.state = "stopping"; this.run = null; this.users.clear();
-      try { await r.quit(); } finally { this.state = "asleep"; this.stopping = null; logEvent("info", "browser asleep", { name: this.name }); }
+      try { await r.quit(); } finally { this.state = "asleep"; this.stopping = null; logEvent("info", "browser asleep", { name: this.name }); roomChanged(); }
     })();
   }
 
@@ -142,12 +154,22 @@ export function holderOf(name: string): Holder {
   if (!h) holders.set(name, (h = new Holder(name)));
   return h;
 }
-/** Room for another start: each awake browser of this kind with no agent and no sign-in sleeps now, except `keep`. Their names. */
-export async function sleepIdle(kind: string, keep: string): Promise<string[]> {
-  const idle = [...holders.values()].filter((h) => h.name !== keep && getBrowser(h.name)?.kind === kind && h.idleAwake());
+/** Room for another start: each awake browser (of `kind`, or any with null) with no agent and no sign-in sleeps now, except `keep`. Their names. */
+export async function sleepIdle(kind: string | null, keep: string): Promise<string[]> {
+  const idle = [...holders.values()].filter((h) => h.name !== keep && (kind === null || getBrowser(h.name)?.kind === kind) && h.idleAwake());
   await Promise.all(idle.map((h) => h.sleep()));
   return idle.map((h) => h.name);
 }
+setPool({
+  awake: () => [...holders.values()].filter((h) => h.holdsMemory()).map((h) => h.name),
+  users: () => [...holders.values()].flatMap((h) => (h.holdsMemory() ? h.agents() : [])),
+  async sleepLongestIdle(keep) {
+    const h = [...holders.values()].filter((x) => x.name !== keep && x.idleAwake()).sort((a, b) => a.lastUsed() - b.lastUsed())[0];
+    if (!h) return null;
+    await h.sleep(); return h.name;
+  },
+  admitted: (name) => holders.get(name)?.admitted(),
+});
 /** The names of the browsers that run now. */
 export const liveBrowsers = (): string[] => [...holders.values()].filter((h) => h.live()).map((h) => h.name);
 /** Quit one browser and forget it: before its folder is removed. */

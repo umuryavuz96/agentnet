@@ -214,11 +214,34 @@ Every route is owner only, the read too: an agent token gets 403. The sign-in wi
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/browsers` | `{browsers}`. A browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
+| `GET /v1/panel/browsers` | `{browsers, room, box}` (`room`: see Room; `box`: the container service). Each browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
 | `POST /v1/panel/browsers {name}` | Adds it, asleep: 201 `{browser}`. 409 when the name is taken |
 | `POST /v1/panel/browsers/{name}/wake` | Starts it: `{browser}`. 501 when this computer has no Chrome |
 | `POST /v1/panel/browsers/{name}/sleep` | Quits it now: `{browser}`. The sign-in stays in its folder |
 | `DELETE /v1/panel/browsers/{name}` | Quits it, then deletes its folder with the sign-in |
+
+### Room
+
+An account is disk (75-240 MB, no limit on the count). An awake browser is memory, so the awake count and the live free memory are
+bounded. Code: `src/net/browser/room.ts`. The numbers have one source: the defaults in `room.ts`, `config/browsers.json` over them
+(read at each use).
+
+| Setting | Default | Means |
+|---|---|---|
+| `maxAwake` | 8 | most browsers awake at once |
+| `perBrowserMb` | 450 | memory one awake browser needs |
+| `reserveMb` | 1536 | free memory that stays for the computer |
+
+`room` in `GET /v1/panel/browsers`: `{awake, max, availableMb, perBrowserMb, more, waiting}`. `availableMb` is `MemAvailable` from
+`/proc/meminfo` when that file exists, else `vm_stat` (free + inactive + speculative + purgeable pages × page size); null when the
+computer cannot say (then only the cap counts). `more = max(0, min(max - awake, floor((availableMb - reserveMb) / perBrowserMb)))`.
+`waiting` is the number of starts in the queue.
+
+`Holder.up` asks for room before the launcher starts. With `more > 0` it starts. Else the awake browser with no agent and no sign-in
+that was used longest ago sleeps, and the memory is read again. Else the start waits in a first-in first-out queue for up to 60 s
+(it tries again when a browser closes or goes idle, and each second). Then 503: `No room for another browser now: <awake> of <max> are
+in use by <agents>. It opens when one closes.` A sign-in browser counts as awake and never sleeps for room. Idle sleep (10 minutes
+with no agent) stays.
 
 **Start:** Chrome is controlled through a pipe, never through a port: a port is open to every program of this user. It has no window
 until a page opens. `AGENTNET_CHROME` names the program; else agentnet looks in the usual place (macOS) or on the `PATH` (Linux:
